@@ -1,14 +1,33 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync } from 'node:fs';
+import { globSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
+const script = join(import.meta.dirname, 'phone-icons.mjs');
+
+test('the icons named directly in the phone apps have drawings', () => {
+  const list = execFileSync(process.execPath, [script, 'list'], { encoding: 'utf8' });
+  const icons = new Set(list.trim().split('\n'));
+  const root = join(import.meta.dirname, '..');
+  for (const pattern of ['ios/Meh/**/*.swift', 'android/app/src/main/**/*.kt']) {
+    const literal = /(?:\b(?:Icon|IconButton|RoundButton)\(\s*(?:name:\s*)?|\bicon\s*[:=]\s*)"([^"]+)"/g;
+    let checked = 0;
+    for (const file of globSync(pattern, { cwd: root })) {
+      for (const [, name] of readFileSync(join(root, file), 'utf8').matchAll(literal)) {
+        assert.ok(icons.has(name), `${file} names a missing icon, ${name}`);
+        checked++;
+      }
+    }
+    assert.ok(checked > 0, pattern);
+  }
+});
+
 test('both phones get the Lucide pack and an unchanged catalog stays untouched', (t) => {
   const folder = mkdtempSync(join(tmpdir(), 'meh-icons-'));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
-  const generate = (platform) => execFileSync(process.execPath, [join(import.meta.dirname, 'phone-icons.mjs'), platform, folder]);
+  const generate = (platform) => execFileSync(process.execPath, [script, platform, folder]);
   generate('ios');
   generate('android');
   const ios = join(folder, 'Lucide.xcassets');
