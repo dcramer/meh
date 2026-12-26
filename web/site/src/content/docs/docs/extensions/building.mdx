@@ -315,7 +315,7 @@ What `render`, `glance` and an action of a panel can do with the `thread` they g
 | `thread.list(path)` | `read` | What's in a folder, each with `name` and `folder`. `null` for a file |
 | `thread.read(path)` | `read` | `{ text }`, or `{ too_big: true }` over 512 KB, or `{ not_text: true }`. Fails if it isn't there |
 | `thread.search(words)` | `read` | The paths of up to 50 files whose path has all the words, those with the last word in their name first. Leaves out what Git ignores. Needs all of `read`, not only some paths |
-| `thread.subthreads()` | `threads` | [The threads](#pages) it started, and those they started. Archived ones only if it's archived itself. Not in `glance` |
+| `thread.subthreads()` | `threads` | [The threads](#pages) below it in its project, at every level. Archived ones only if it's archived itself. Not in `glance` |
 
 </May>
 
@@ -367,7 +367,7 @@ export default extension({
 | --- | --- |
 | `page.render` | Gets the project and `at`, and returns [what to draw](#drawing). `at` is the same as for a panel |
 | `project.id`, `project.name` | |
-| `project.threads()` | A promise of its open threads, each with `id`, `title`, `state`, and `parent` if another thread started it. Needs the scope `threads` |
+| `project.threads()` | A promise of its open threads, each with `id`, `title`, `state`, and `parent` if it's a subthread. Needs the scope `threads` |
 | `state` | What a thread's mark says: `needs_you`, `failed`, `unread`, `working`, `later` or `quiet` |
 
 When a thread starts, ends or gets another state, the page is drawn again. A page can't send, start or save anything, so its buttons can

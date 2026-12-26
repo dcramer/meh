@@ -69,7 +69,7 @@ async fn agents_reach_meh_through_mcp() {
     place.until_event(test, by_the_parent).await;
     let refused = place.use_tool(&its_own, "thread_answer", answer);
     assert!(
-        refused.contains("only the thread that started it"),
+        refused.contains("only the thread directly above it"),
         "{refused}"
     );
     place.until_in_a_turn(test).await;

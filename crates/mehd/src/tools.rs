@@ -495,7 +495,7 @@ impl Tools {
                     if let Some(why) = known.why_not_all {
                         return Err(why.into());
                     }
-                    let problem = Problem::refused("you can only stop threads you started");
+                    let problem = Problem::refused("you can only stop your own subthreads");
                     return Err(problem.hint("thread_list, to see them"));
                 };
                 if below.listed.worker == outpost.own() {
@@ -1604,10 +1604,11 @@ fn described(
         false => format!("\"{title}\", {state}, on branch {branch}"),
     };
     let asks = worker.asks(thread).map_err(say)?.map(|asks| {
-        let who_answers = match asks.only_the_person {
+        let is_only_for_the_person = asks.only_the_person || listed.summary.parent.is_none();
+        let who_answers = match is_only_for_the_person {
             true => "Only the person can answer it.".to_owned(),
             false => format!(
-                "The person was asked. The thread that started it can answer too, with \
+                "The person was asked. The thread directly above it can answer too, with \
                  thread_answer: thread {thread}, question {}.",
                 asks.id
             ),

@@ -800,7 +800,7 @@ impl Store {
         Ok(self.db.query_row(known, its, |row| row.get(0))?)
     }
 
-    pub fn has_subthreads(&self, thread: ThreadId) -> Result<bool> {
+    pub fn has_started_subthreads(&self, thread: ThreadId) -> Result<bool> {
         let has = "SELECT EXISTS (
              SELECT 1 FROM events WHERE thread = ?1 AND body ->> '$.kind' = 'subthread_started'
          )";

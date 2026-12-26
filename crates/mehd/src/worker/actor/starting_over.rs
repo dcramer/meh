@@ -50,6 +50,7 @@ struct Record {
     entries: Vec<Entry>,
     plan: Option<String>,
     not_heard: Vec<u64>,
+    is_started_by_a_thread: bool,
 }
 
 #[derive(Default)]
@@ -210,6 +211,7 @@ impl Actor {
 
     fn recall(&self, record: &mut Record, seq: u64, kind: EventKind) {
         match kind {
+            EventKind::Created { parent, .. } => record.is_started_by_a_thread = parent.is_some(),
             EventKind::UserMessage {
                 id,
                 content,
@@ -220,7 +222,7 @@ impl Actor {
                 let is_from_a_thread = device.is_none();
                 let who = match from {
                     Some(from) => format!("The thread \"{}\" ({})", from.title, from.thread),
-                    None if is_from_a_thread && self.summary.parent.is_some() => {
+                    None if is_from_a_thread && record.is_started_by_a_thread => {
                         "The thread that started this one".to_owned()
                     }
                     None => "The person".to_owned(),

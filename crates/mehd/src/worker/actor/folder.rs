@@ -358,8 +358,9 @@ impl Actor {
 
     async fn branch_for_its_title(&mut self) -> Result<Option<String>> {
         let store = &self.shared.store;
-        let has_subthreads = store.with(|store| store.has_subthreads(self.thread))?;
-        if self.local.removed || self.summary.parent.is_some() || has_subthreads {
+        let has_started_subthreads =
+            store.with(|store| store.has_started_subthreads(self.thread))?;
+        if self.local.removed || self.summary.parent.is_some() || has_started_subthreads {
             return Ok(None);
         }
         let title = self.summary.title.clone();

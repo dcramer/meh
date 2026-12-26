@@ -307,13 +307,13 @@
     },
     {
       "name": "thread_list",
-      "about": "List the threads you started, or every open thread in a project.",
+      "about": "List your subthreads, or every open thread in a project.",
       "arguments": [
         {
           "name": "scope",
           "kind": "enum",
           "required": false,
-          "about": "Defaults to children, the ones you started. With another project, it's always all of them",
+          "about": "Defaults to children, your subthreads. With another project, it's always all of them",
           "values": [
             "children",
             "project"
@@ -347,7 +347,7 @@
     },
     {
       "name": "thread_stop",
-      "about": "Stop a thread you started, and all it left running.",
+      "about": "Stop one of your subthreads, and all it left running.",
       "arguments": [
         {
           "name": "thread",
@@ -359,7 +359,7 @@
     },
     {
       "name": "thread_answer",
-      "about": "Answer a question of a thread you started, in place of the person. Only if you know the answer from your task or conversation. Otherwise leave it for them: they were asked too.",
+      "about": "Answer a question of a thread directly below yours, in place of the person. Only if you know the answer from your task or conversation. Otherwise leave it for them: they were asked too.",
       "arguments": [
         {
           "name": "thread",

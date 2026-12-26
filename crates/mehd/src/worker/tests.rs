@@ -3195,6 +3195,34 @@ async fn a_thread_whose_session_is_gone_starts_over_from_mehs_log() {
 }
 
 #[tokio::test]
+async fn a_new_session_knows_who_started_the_thread_whoever_is_above_it_now() {
+    let elsewhere = ThreadId::made_at(9);
+    let coordinator = Sender {
+        thread: elsewhere,
+        title: "Coordinator".into(),
+    };
+    for (started_by, now_below, who) in [
+        (Some(elsewhere), None, "The thread that started this one: "),
+        (None, Some(coordinator), "The person: "),
+    ] {
+        let mut bench = Bench::new();
+        let thread = match started_by {
+            Some(parent) => bench.child(parent).await,
+            None => bench.thread("one").await,
+        };
+        bench.started().await;
+        bench.finish().await;
+        bench.worker.set_parent(thread, now_below).await.unwrap();
+        bench.lose_the_session();
+        bench.say_as_a_person(thread, "Go on.").await;
+        bench.started().await;
+        let heard = bench.fake.heard().pop().unwrap();
+        let (_, past) = so_far(&heard).split_once("\n\n").expect(&heard);
+        assert!(past.starts_with(who), "{heard}");
+    }
+}
+
+#[tokio::test]
 async fn any_other_trouble_leaves_the_session_alone() {
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;

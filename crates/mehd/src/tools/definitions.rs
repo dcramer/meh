@@ -402,12 +402,12 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "thread_list",
-        about: "List the threads you started, or every open thread in a project.",
+        about: "List your subthreads, or every open thread in a project.",
         arguments: &[
             argument(
                 "scope",
                 Kind::OneOf(&["children", "project"]),
-                "Defaults to children, the ones you started. With another project, it's always \
+                "Defaults to children, your subthreads. With another project, it's always \
                  all of them",
             ),
             IN_PROJECT,
@@ -424,13 +424,13 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "thread_stop",
-        about: "Stop a thread you started, and all it left running.",
+        about: "Stop one of your subthreads, and all it left running.",
         arguments: &[THREAD],
         before: &[],
     },
     Tool {
         name: "thread_answer",
-        about: "Answer a question of a thread you started, in place of the person. Only if you \
+        about: "Answer a question of a thread directly below yours, in place of the person. Only if you \
                 know the answer from your task or conversation. Otherwise leave it for them: they \
                 were asked too.",
         arguments: &[

@@ -11,7 +11,7 @@ use meh_link::{
 use meh_proto::{event::Sender, id::QuestionId};
 
 const OVER: &str = "that question was already answered or withdrawn";
-const NOT_ITS_PARENT: &str = "only the thread that started it can answer its question";
+const NOT_ITS_PARENT: &str = "only the thread directly above it can answer its question";
 const NOT_BELOW: &str = "an agent can only do that to threads below its own";
 
 fn thread(at: u64) -> ThreadId {

@@ -47,7 +47,7 @@ const ARCHIVED: Record<string, string> = {
   closed: ", because its pull request was closed",
   empty: ", because it hadn't been used for a day",
   unused: ", because it hadn't been used for a while",
-  with_parent: ", along with the thread that started it",
+  with_parent: ", along with the thread above it",
 };
 
 const GOAL_OVER: Record<GoalEnd, string> = {

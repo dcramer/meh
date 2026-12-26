@@ -56,7 +56,7 @@ Its agents ask through it, so its key can ask the same without them. `together/f
 `components/github/rules.rs` check that against the shared settings, never against what the worker says of itself:
 
 - **Only projects its group allows.** For the rest, there's no such thread. Without a group that's every project.
-- **It starts, stops, renames and archives threads below its own,** answers only what one asks that it started, and writes to
+- **It starts, stops, renames and archives threads below its own,** answers only what one directly below it asks, and writes to
   others only as one of its own.
 - **meh's own git fetches and pushes only its projects' repositories,** and only branches that start with `meh/` and belong to one of that worker's own threads.
 - **It calls a connector only for a thread of its own,** if the project has it. `components/connectors/serving.rs` checks each

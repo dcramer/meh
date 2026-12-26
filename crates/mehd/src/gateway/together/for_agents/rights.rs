@@ -10,7 +10,7 @@ const NOT_ITS_OWN: &str = "a device can only speak for its own threads";
 const NOT_BESIDE: &str =
     "a thread can only start others in its project, or outside a sandbox in one of the same group";
 const NOT_BELOW: &str = "an agent can only do that to threads below its own";
-const NOT_ITS_PARENT: &str = "only the thread that started it can answer its question";
+const NOT_ITS_PARENT: &str = "only the thread directly above it can answer its question";
 const NOT_FOR_AGENTS: &str = "an agent can't do that to another thread";
 
 fn only_if(is_allowed: bool, why: &str) -> Result<()> {
