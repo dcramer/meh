@@ -25,7 +25,7 @@ pub fn wsl_distro() -> Option<String> {
     })
 }
 
-pub fn wsl_login_path() -> Option<String> {
+pub fn wsl_session_path() -> Option<String> {
     let mut finds = Command::new("wslpath");
     let wsl = run_stdout(finds.args(["-u", r"C:\Windows\System32\wsl.exe"]))?;
     let mut asks = Command::new(wsl.trim());

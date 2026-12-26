@@ -1,6 +1,6 @@
 use super::Actor;
 use crate::{
-    formatting::capitalize_sentence,
+    formatting::format_sentence,
     now_ms,
     runner::CloseWhen,
     store::{Change, Local, SavedRun, Store, StoreError, Written, ends_a_turn},
@@ -340,7 +340,7 @@ impl Actor {
 pub(super) fn failed(error: &str) -> EventKind {
     EventKind::turn_finished(
         TurnEnd::Failed {
-            error: capitalize_sentence(error),
+            error: format_sentence(error),
         },
         Usage::default(),
     )
@@ -353,7 +353,7 @@ pub(super) fn stopped() -> EventKind {
 pub(super) fn didnt_get(name: &str, why: &str) -> EventKind {
     EventKind::note(format!(
         "The agent didn't get \"{name}\". {}",
-        capitalize_sentence(why)
+        format_sentence(why)
     ))
 }
 

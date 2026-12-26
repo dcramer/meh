@@ -53,14 +53,14 @@ pub fn format_offline_device(
     }
 }
 
-pub fn capitalize_sentence(text: &str) -> String {
+pub fn format_sentence(text: &str) -> String {
     let mut letters = text.chars();
     let first = letters.next().map(|first| first.to_ascii_uppercase());
     let end = text.ends_with(char::is_alphanumeric).then_some('.');
     first.into_iter().chain(letters).chain(end).collect()
 }
 
-pub fn lowercase_leading_article(text: &str) -> String {
+pub fn lowercase_leading_determiner(text: &str) -> String {
     let first = text.split_whitespace().next().unwrap_or_default();
     if matches!(first, "No" | "That" | "Every" | "Any" | "A") {
         format!("{}{}", first.to_lowercase(), &text[first.len()..])
@@ -157,7 +157,7 @@ mod tests {
             ("trying again...", "Trying again..."),
             ("", ""),
         ] {
-            assert_eq!(capitalize_sentence(text), expected);
+            assert_eq!(format_sentence(text), expected);
         }
     }
 
@@ -181,7 +181,7 @@ mod tests {
     #[test]
     fn a_thread_that_cant_run_says_who_is_away() {
         let gpu = Where::Tag { tag: "gpu".into() };
-        let why = || lowercase_leading_article("No gpu device is online");
+        let why = || lowercase_leading_determiner("No gpu device is online");
         let problem = no_device_problem(why(), &gpu, vec![("linux-02", None)], false);
         assert_eq!(problem.exit, Exit::Unreachable);
         assert_eq!(
@@ -193,7 +193,7 @@ mod tests {
         let problem = no_device_problem(why(), &Where::Anywhere, vec![("a", None)], true);
         assert_eq!((problem.exit, problem.details), (Exit::Refused, vec![]));
         assert_eq!(
-            lowercase_leading_article("Atlas is offline"),
+            lowercase_leading_determiner("Atlas is offline"),
             "Atlas is offline"
         );
     }

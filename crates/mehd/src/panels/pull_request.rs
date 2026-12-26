@@ -1,6 +1,6 @@
 use super::{Context, Panel, plural, show};
 use crate::adapter::Reply;
-use crate::formatting::{capitalize_sentence, error_string};
+use crate::formatting::{error_string, format_sentence};
 use meh_link::{
     answer::Failure,
     shared::{GITHUB, State},
@@ -116,7 +116,7 @@ impl Panel for PullRequest {
             match view {
                 Err(why) if has_done_it => Ok(show(View::nothing_since(
                     "That worked, but this can't be shown now",
-                    capitalize_sentence(&why.words),
+                    format_sentence(&why.words),
                 ))),
                 shown => shown,
             }
@@ -479,10 +479,7 @@ fn note(pr: &PrDetail) -> String {
             let who = merging.set_by.as_ref();
             who.map(|who| format!("{who} turned on auto-merge"))
         }
-        PrStatus::Dropped => merging
-            .dropped
-            .and_then(Dropped::why)
-            .map(capitalize_sentence),
+        PrStatus::Dropped => merging.dropped.and_then(Dropped::why).map(format_sentence),
         _ => None,
     };
     note.unwrap_or_default()

@@ -48,7 +48,7 @@ async fn meets_version(needed: &Needed, program: &Path, path: &str) -> bool {
     output.is_some_and(|output| needed.is_new_enough(&String::from_utf8_lossy(&output.stdout)))
 }
 
-pub async fn missing_programs<'a>(
+pub async fn unmet_requirements<'a>(
     needed: &'a [Needed],
     found: &FoundPrograms,
     path: &str,
@@ -66,7 +66,7 @@ pub async fn missing_programs<'a>(
     missing
 }
 
-pub fn readable_paths(found: &FoundPrograms) -> Vec<PathBuf> {
+pub fn sandbox_read_paths(found: &FoundPrograms) -> Vec<PathBuf> {
     let mut paths = vec![];
     for program in found.values() {
         paths.push(program.clone());
@@ -106,7 +106,7 @@ mod tests {
         let lacking = async |version: &str| {
             let needed = needs(version);
             let found = find_programs(&needed, &path);
-            let missing = missing_programs(&needed, &found, "/usr/bin:/bin").await;
+            let missing = unmet_requirements(&needed, &found, "/usr/bin:/bin").await;
             missing
                 .into_iter()
                 .map(|it| it.key().to_owned())
@@ -115,7 +115,7 @@ mod tests {
         assert!(lacking("5.2").await.is_empty());
         assert_eq!(lacking("5.3").await, ["toy-stable"]);
         let found = find_programs(&needs("5.2"), &path);
-        let mut reads = readable_paths(&found);
+        let mut reads = sandbox_read_paths(&found);
         reads.sort();
         let mut expected = [
             bin.join("toy"),

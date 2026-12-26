@@ -120,7 +120,8 @@ impl Ready {
     ) -> Result<Checked, String> {
         let folders = folders_in(path.as_ref().map(|(_, path)| path));
         let found = program_lookup::find_programs(&ours.server.requires, &folders);
-        let lacks = program_lookup::missing_programs(&ours.server.requires, &found, &folders).await;
+        let lacks =
+            program_lookup::unmet_requirements(&ours.server.requires, &found, &folders).await;
         if !lacks.is_empty() {
             return Ok(Checked {
                 works: lacking(&lacks),
@@ -134,7 +135,9 @@ impl Ready {
                 reads: vec![],
             },
         };
-        checked.reads.extend(program_lookup::readable_paths(&found));
+        checked
+            .reads
+            .extend(program_lookup::sandbox_read_paths(&found));
         Ok(checked)
     }
 

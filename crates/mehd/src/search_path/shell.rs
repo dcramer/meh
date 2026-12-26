@@ -102,7 +102,7 @@ fn given(own: String) -> Given {
         return Given::all_stays(own);
     }
     let systemds = systemds.unwrap_or_else(|| service::PATH_WITHOUT_A_SHELL.to_owned());
-    match is_wsl.then(host_environment::wsl_login_path).flatten() {
+    match is_wsl.then(host_environment::wsl_session_path).flatten() {
         Some(session) => Given {
             path: with_what_it_lacks(&session, &systemds),
             stays: systemds,

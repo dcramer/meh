@@ -129,7 +129,7 @@ impl StreamRewriter {
     }
 
     fn match_https_url(&self, rest: &[u8], eof: bool) -> MatchResult {
-        if !starts_with_ignore_ascii_case(rest, HTTPS_SCHEME) {
+        if !prefixes_match_ignore_ascii_case(rest, HTTPS_SCHEME) {
             return MatchResult::NoMatch;
         }
         let Some(rest) = rest.get(HTTPS_SCHEME.len()..) else {
@@ -138,7 +138,7 @@ impl StreamRewriter {
         let mut result = MatchResult::NoMatch;
         for host in &self.http_hosts {
             for candidate in [host.clone(), format!("{host}{DEFAULT_HTTPS_PORT}")] {
-                if !starts_with_ignore_ascii_case(rest, candidate.as_bytes()) {
+                if !prefixes_match_ignore_ascii_case(rest, candidate.as_bytes()) {
                     continue;
                 }
                 let boundary = rest
@@ -161,7 +161,7 @@ impl StreamRewriter {
     }
 }
 
-fn starts_with_ignore_ascii_case(text: &[u8], prefix: &[u8]) -> bool {
+fn prefixes_match_ignore_ascii_case(text: &[u8], prefix: &[u8]) -> bool {
     let len = text.len().min(prefix.len());
     text[..len].eq_ignore_ascii_case(&prefix[..len])
 }

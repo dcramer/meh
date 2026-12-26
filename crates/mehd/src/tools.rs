@@ -1294,7 +1294,7 @@ async fn nowhere(
 ) -> Problem {
     let problem = Problem::from(Failure::new(
         why.kind,
-        formatting::lowercase_leading_article(&why.words),
+        formatting::lowercase_leading_determiner(&why.words),
     ));
     let Ok(all) = known_computers(outpost, project).await else {
         return problem;
