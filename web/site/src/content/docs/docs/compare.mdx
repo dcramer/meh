@@ -24,12 +24,15 @@ each other by themselves.
 
 ## meh is a hub
 
-A typical meta-harness is an app on your computer. You install it, and it works. If you add a second computer, that computer usually
-has its own settings and sign-ins, and your app connects to each one separately.
+A typical meta-harness is an app on your computer. You install it, and it works. If you add a second computer, that computer
+usually has its own settings and sign-ins, and your app connects to each one separately. It's like having every taxi driver's
+number and calling them yourself.
 
-meh works more like your home Wi-Fi router. Your computers and phone all connect to the router, and that's how they talk to each
-other. In meh, the [gateway](/docs/gateway/) plays that role. It's a program that runs on one of your computers. Engineers call
-this hub and spoke.
+meh is more like a taxi company with a dispatcher. You make one call, and the dispatcher knows every car and sends one. A driver
+who needs a second car asks the dispatcher too.
+
+In meh, the dispatcher is the [gateway](/docs/gateway/), a program that runs on one of your computers. The cars are your
+computers, and the drivers are your agents. Engineers call this hub and spoke.
 
 ## What the hub gets you
 
@@ -46,8 +49,8 @@ You have to run the gateway yourself. On a single computer, the desktop app sets
 computer sleeps. To keep going while your laptop is closed, both the gateway and your agents have to be on a computer that stays
 on. To reach the gateway from your phone when you're out, you also need a [VPN](/docs/gateway/#away-from-home).
 
-When the gateway is off, agents on your other computers keep running, and your apps still show recent threads. You can't start
-new threads or use connectors, and any replies you send wait until the gateway is back.
+When the gateway is off, agents on your other computers finish the turn they're on, and then they wait. Your apps are close to
+useless until it's back. You can read recent threads, but you can't start new ones, and nothing you send goes out.
 
 Whoever controls your gateway holds your keys and controls every connected computer.
 [Put the gateway on a computer you trust](/docs/security/).
