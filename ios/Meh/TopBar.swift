@@ -23,6 +23,7 @@ struct TopBarProfile {
 
 struct Bar<Content: View>: View {
     var back: (() -> Void)?
+    var backToThreads = false
     @ViewBuilder let content: Content
     @Environment(\.showSidebar) private var showSidebar
     @Environment(\.column) private var column
@@ -32,7 +33,12 @@ struct Bar<Content: View>: View {
             if let back {
                 IconButton(icon: "chevron-left", name: "Back", action: back)
             } else if let showSidebar {
-                IconButton(icon: "panel-left", name: "Show the sidebar") { showSidebar() }
+                switch showSidebar {
+                case .sliding where backToThreads:
+                    IconButton(icon: "chevron-left", name: "Threads", says: "Back to threads") { showSidebar() }
+                case .sliding, .asColumn:
+                    IconButton(icon: "panel-left", name: "Show the sidebar") { showSidebar() }
+                }
             }
             content
         }
@@ -51,6 +57,7 @@ struct TopBar<Trailing: View>: View {
     var device: TopBarDevice?
     var pr: PullRequests?
     var back: (() -> Void)?
+    var backToThreads = false
     @ViewBuilder var trailing: Trailing
     @Environment(\.look) private var look
     @Environment(\.column) private var column
@@ -105,7 +112,7 @@ struct TopBar<Trailing: View>: View {
     }
 
     private var bar: some View {
-        Bar(back: back) {
+        Bar(back: back, backToThreads: backToThreads) {
             if let parent {
                 Button(action: parent.open) {
                     words.holdsText(Size.bar).contentShape(Rectangle())

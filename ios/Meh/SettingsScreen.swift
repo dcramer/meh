@@ -41,7 +41,7 @@ struct SettingsScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TopBar(title: "Settings") { EmptyView() }
+            TopBar(title: "Settings", backToThreads: true) { EmptyView() }
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     RowGroup(title: "Gateway") {

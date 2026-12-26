@@ -263,7 +263,11 @@ final class Phone {
     func showSidebar() {
         let search = named("Jump to anything")
         if hasColumns || (search.exists && search.isHittable) { return }
-        tap(XCUIDevice.shared.hinge == nil ? "Show the sidebar" : "Threads")
+        see(sidebarButton, "the button to the sidebar").tap()
+    }
+
+    var sidebarButton: XCUIElement {
+        app.buttons.matching(NSPredicate(format: "identifier == 'Threads' OR identifier == 'Show the sidebar'")).firstMatch
     }
 
     func back() {
@@ -343,7 +347,7 @@ final class Phone {
     var window: CGRect { app.windows.firstMatch.frame }
 
     func swipeFromLeftEdge() {
-        let button = named(XCUIDevice.shared.hinge == nil ? "Show the sidebar" : "Threads")
+        let button = sidebarButton
         let edge = button.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 4 - button.frame.minX, dy: 120))
         edge.press(forDuration: 0.05, thenDragTo: edge.withOffset(CGVector(dx: window.width * 0.6, dy: 0)), withVelocity: .fast, thenHoldForDuration: 0)
     }

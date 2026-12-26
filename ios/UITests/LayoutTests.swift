@@ -24,6 +24,7 @@ final class LayoutTests: PhoneTests {
             phone.shown(sidebar, "the sidebar, brought back")
         } else {
             phone.gone(sidebar, "the sidebar, once a thread is open")
+            phone.shown(phone.named("Threads"), "the button back to the threads")
             phone.swipeFromLeftEdge()
             phone.shown(sidebar, "the sidebar, from the edge")
             phone.shoot("swiped-out")
@@ -88,7 +89,7 @@ final class LayoutTests: PhoneTests {
         phone.swipeBack()
         phone.leaves(phone.named("Back"), "devices, once swiped back,")
         phone.shown(phone.named("Devices"), "settings after swiping back from devices")
-        phone.shown(phone.named(XCUIDevice.shared.hinge == nil ? "Show the sidebar" : "Threads"), "the sidebar button on settings root")
+        phone.shown(phone.named("Threads"), "the button back to the threads on settings root")
         XCTAssertFalse(sidebar.isHittable, "swiping back pops the pushed screen instead of opening the sidebar")
         phone.shoot("popped-to-settings")
 
