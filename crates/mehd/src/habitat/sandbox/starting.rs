@@ -1,5 +1,5 @@
 use super::{
-    Lodging,
+    SandboxInstance,
     door::{Keys, RoomDoor},
     layout::SandboxLayout,
     on_device::Landlord,
@@ -73,12 +73,17 @@ struct OwnSignIn {
 }
 
 impl InRoom {
-    pub fn new(grounds: Arc<Grounds>, thread: ThreadId, its: Lodging, work: PathBuf) -> Self {
+    pub fn new(
+        grounds: Arc<Grounds>,
+        thread: ThreadId,
+        instance: SandboxInstance,
+        work: PathBuf,
+    ) -> Self {
         Self {
             grounds,
             thread,
-            layout: its.room,
-            store: its.store,
+            layout: instance.room,
+            store: instance.store,
             work,
             opened: Mutex::default(),
         }

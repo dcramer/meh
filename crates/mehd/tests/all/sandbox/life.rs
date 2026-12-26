@@ -82,7 +82,7 @@ fn a_life() -> Life {
     fs::write(local.join("SKILL.md"), "Only here.").unwrap();
 
     let thread = ThreadId::made_at(1);
-    let room = SandboxLayout::for_thread(&home.rooms(), thread);
+    let layout = SandboxLayout::for_thread(&home.rooms(), thread);
     let new = NewTree {
         repo: repo.clone(),
         root: home.worktrees(),
@@ -91,15 +91,15 @@ fn a_life() -> Life {
     };
     fs::create_dir_all(&new.root).unwrap();
     let sandbox = NewSandbox {
-        room,
+        layout,
         stores: home.stores(),
         git_proxy: None,
     };
-    let (tree, lodging) = sandbox.make(&new).unwrap();
+    let (tree, instance) = sandbox.create(&new).unwrap();
     let project = Arc::new(OneProject {
         repo: repo.clone(),
         turn: RwLock::default(),
-        lives: OnceLock::from((tree.clone(), LivesIn::Sandbox(lodging.clone()))),
+        lives: OnceLock::from((tree.clone(), LivesIn::Sandbox(instance.clone()))),
     });
     let grounds = grounds(home.clone(), Internet::nowhere());
     let on_host = Runners::new(home.clone(), grounds.program.clone(), Arc::new(Nobody));
@@ -110,7 +110,7 @@ fn a_life() -> Life {
         repos: project,
         runtime: multi_runtime.runtime(),
         tree,
-        lodging,
+        instance,
     };
     Life {
         _folder: folder,

@@ -17,7 +17,7 @@ use meh_proto::{event::FileChange, folder::Look as InFolder, id::ThreadId};
 pub use question::{
     LARGEST_SHOWN, Question, cant_show, in_wsl, read_file, sniff_mime, within, without_line,
 };
-pub use sandbox::{Lodging, NewSandbox};
+pub use sandbox::{NewSandbox, SandboxInstance};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
@@ -124,7 +124,7 @@ pub enum LivesIn {
     #[default]
     Host,
     Folder,
-    Sandbox(Lodging),
+    Sandbox(SandboxInstance),
 }
 
 pub struct NewTree {
@@ -139,8 +139,8 @@ pub fn make(
     sandbox: Option<NewSandbox>,
 ) -> Result<(Worktree, LivesIn), WorkerError> {
     if let Some(sandbox) = sandbox {
-        let (tree, lodging) = sandbox.make(new)?;
-        return Ok((tree, LivesIn::Sandbox(lodging)));
+        let (tree, instance) = sandbox.create(new)?;
+        return Ok((tree, LivesIn::Sandbox(instance)));
     }
     let tree = worktree::create(&new.repo, &new.root, &new.title, &new.from)?;
     Ok((tree, LivesIn::Host))

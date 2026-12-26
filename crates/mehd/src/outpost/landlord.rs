@@ -40,14 +40,14 @@ impl Outpost {
 
     fn lodger(&self, thread: ThreadId) -> Result<Lodger, String> {
         let local = self.0.worker.local(thread).map_err(error_string)?;
-        let LivesIn::Sandbox(lodging) = local.lives_in else {
+        let LivesIn::Sandbox(instance) = local.lives_in else {
             return Err("that thread has no sandbox".to_owned());
         };
         let profile = self.0.worker.summary(thread).map_err(error_string)?.profile;
         Ok(Lodger {
             thread,
             profile,
-            repository: lodging.repository,
+            repository: instance.repository,
             port: local.port,
             models: self.gets_to_its_models(profile)?,
         })

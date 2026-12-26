@@ -18,7 +18,7 @@ use meh_proto::{
 use meh_testing::{Need, needs};
 use mehd::{
     adapter::{Reply, Work},
-    habitat::Lodging,
+    habitat::SandboxInstance,
     habitat::sandbox::{
         Grounds, InRoom, Landlord,
         door::{Keeper, Lodger, Refused},
@@ -186,12 +186,12 @@ fn in_room(
     internet: Internet,
 ) -> Arc<InRoom> {
     let grounds = Arc::new(grounds(Home(folder.join("meh")), internet));
-    let lodging = Lodging {
+    let instance = SandboxInstance {
         room: room.clone(),
         store: folder.join("stores/acme/api.git"),
         repository: "acme/api".to_owned(),
     };
-    Arc::new(InRoom::new(grounds, thread, lodging, work.to_owned()))
+    Arc::new(InRoom::new(grounds, thread, instance, work.to_owned()))
 }
 
 fn runners(its: &Arc<InRoom>) -> Arc<Runners> {
@@ -382,12 +382,12 @@ async fn it_reads_what_an_extension_needs_but_never_a_folder_with_everything() {
         landlord: Arc::new(WithExtensions(reads.into_iter().chain(more).collect())),
         ..grounds(Home(home), Internet::nowhere())
     };
-    let lodging = Lodging {
+    let instance = SandboxInstance {
         room: its.room.clone(),
         store: its.folder.join("store"),
         repository: "acme/api".to_owned(),
     };
-    let room = InRoom::new(Arc::new(grounds), its.thread, lodging, its.work.clone());
+    let room = InRoom::new(Arc::new(grounds), its.thread, instance, its.work.clone());
     its.runners = runners(&Arc::new(room));
     assert_eq!(its.says(&tool.display().to_string()).await, "It works\n");
     let writes = format!("echo changed > '{}'", app.join("data").display());
@@ -686,7 +686,7 @@ async fn an_added_agent_gets_only_its_profiles_sign_in_and_may_renew_it() {
         profile,
         was_updated: was_updated.clone(),
     });
-    let lodging = Lodging {
+    let instance = SandboxInstance {
         room: its.room.clone(),
         store: its.folder.join("stores/acme/api.git"),
         repository: "acme/api".to_owned(),
@@ -694,7 +694,7 @@ async fn an_added_agent_gets_only_its_profiles_sign_in_and_may_renew_it() {
     its.its = Arc::new(InRoom::new(
         Arc::new(grounds),
         its.thread,
-        lodging,
+        instance,
         its.work.clone(),
     ));
     its.runners = runners(&its.its);

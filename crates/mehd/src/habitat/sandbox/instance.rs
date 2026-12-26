@@ -35,7 +35,7 @@ use tokio::time::timeout;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-pub struct Lodging {
+pub struct SandboxInstance {
     pub room: SandboxLayout,
     pub store: PathBuf,
     pub repository: String,
@@ -47,34 +47,34 @@ pub struct Sandbox {
     pub repos: Arc<dyn Repos>,
     pub runtime: Arc<dyn Runtime>,
     pub tree: Worktree,
-    pub lodging: Lodging,
+    pub instance: SandboxInstance,
 }
 
-const ANSWERS_WITHIN: Duration = Duration::from_secs(10 * 60);
-const MOST_TRIES_TO_COME_HOME: usize = 5;
-const ASKED_WHILE_IT_RESTS: [Question; 2] = [Question::LastWorkedIn, Question::IsUntouched];
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+const MAX_SYNC_RETRIES: usize = 5;
+const CACHED_IDLE_QUESTIONS: [Question; 2] = [Question::LastWorkedIn, Question::IsUntouched];
 
 pub(super) type Outcome<T> = Result<T, WorkerError>;
 
-fn agent(error: impl ToString) -> WorkerError {
+fn agent_error(error: impl ToString) -> WorkerError {
     WorkerError::Agent(error.to_string())
 }
 
 pub struct NewSandbox {
-    pub room: SandboxLayout,
+    pub layout: SandboxLayout,
     pub stores: PathBuf,
     pub git_proxy: Option<GitProxy>,
 }
 
 impl NewSandbox {
-    pub fn make(self, new: &NewTree) -> Outcome<(Worktree, Lodging)> {
+    pub fn create(self, new: &NewTree) -> Outcome<(Worktree, SandboxInstance)> {
         let Self {
-            room,
+            layout,
             stores,
             git_proxy,
         } = self;
         let repository =
-            super::refused::github_repository_of(&new.repo, &new.from).map_err(agent)?;
+            super::refused::github_repository_of(&new.repo, &new.from).map_err(agent_error)?;
         let store = store::store_of(&stores, &repository);
         if let Err(error) = store::bring_up_to_date(&store, &new.repo, git_proxy.as_ref()) {
             if !store.exists() {
@@ -82,35 +82,36 @@ impl NewSandbox {
             }
             tracing::warn!("exception.message" = %error, "a sandbox starts from what's known");
         }
-        room.remove()
-            .and_then(|()| room.create_dirs())
-            .map_err(agent)?;
+        layout
+            .remove()
+            .and_then(|()| layout.create_dirs())
+            .map_err(agent_error)?;
         let made = clone::create(&clone::New {
             store: &store,
             repo: &new.repo,
             root: &new.root,
-            git: &room.git_dir(),
+            git: &layout.git_dir(),
             title: &new.title,
             from: &new.from,
         });
         let tree = made.inspect_err(|_| {
-            let _ = room.remove();
+            let _ = layout.remove();
         })?;
-        let lodging = Lodging {
-            room,
+        let instance = SandboxInstance {
+            room: layout,
             store,
             repository,
         };
-        Ok((tree, lodging))
+        Ok((tree, instance))
     }
 }
 
 impl Sandbox {
-    pub(super) async fn inside<T: DeserializeOwned>(&self, what: SandboxAction) -> Outcome<T> {
-        Ok(self.asks(what).await?)
+    pub(super) async fn request<T: DeserializeOwned>(&self, what: SandboxAction) -> Outcome<T> {
+        Ok(self.send_request(what).await?)
     }
 
-    pub(super) async fn asks<T: DeserializeOwned>(
+    pub(super) async fn send_request<T: DeserializeOwned>(
         &self,
         what: SandboxAction,
     ) -> Result<T, NoAnswer> {
@@ -118,30 +119,30 @@ impl Sandbox {
         let request = self
             .runtime
             .ask_room(self.thread, SandboxRequest { tree, what });
-        let said = timeout(ANSWERS_WITHIN, request).await;
-        let said = said.map_err(|_| "the sandbox doesn't answer".to_owned())?;
-        serde_json::from_value(said?).map_err(|error| error.to_string().into())
+        let reply = timeout(REQUEST_TIMEOUT, request).await;
+        let reply = reply.map_err(|_| "the sandbox doesn't answer".to_owned())?;
+        serde_json::from_value(reply?).map_err(|error| error.to_string().into())
     }
 
-    fn is_awake(&self) -> bool {
+    fn is_running(&self) -> bool {
         self.runtime.rooms_awake().contains(&self.thread)
     }
 
-    fn has_last_said(&self) -> Option<CachedStatus> {
-        match self.is_awake() {
+    fn cached_status(&self) -> Option<CachedStatus> {
+        match self.is_running() {
             true => None,
-            false => self.lodging.room.read_cached_status(),
+            false => self.instance.room.read_cached_status(),
         }
     }
 
-    async fn says_its_last(&self) -> Outcome<CachedStatus> {
-        let look = self.inside(SandboxAction::Look).await?;
+    async fn capture_idle_status(&self) -> Outcome<CachedStatus> {
+        let look = self.request(SandboxAction::Look).await?;
         let mut answers = vec![];
-        for question in ASKED_WHILE_IT_RESTS {
+        for question in CACHED_IDLE_QUESTIONS {
             let action = SandboxAction::Question {
                 question: question.clone(),
             };
-            answers.push((question, self.inside(action).await?));
+            answers.push((question, self.request(action).await?));
         }
         Ok(CachedStatus { answers, look })
     }
@@ -154,74 +155,75 @@ impl Sandbox {
         T: Send + 'static,
         E: Into<WorkerError> + Send + 'static,
     {
-        let its = self.clone();
+        let sandbox = self.clone();
         meh_telemetry::blocking(move || {
-            let repo = its.repos.repo_of(its.thread)?;
-            work(&repo, &its).map_err(E::into)
+            let repo = sandbox.repos.repo_of(sandbox.thread)?;
+            work(&repo, &sandbox).map_err(E::into)
         })
         .await?
     }
 
-    async fn brings_home(&self) -> Outcome<String> {
-        for _ in 0..MOST_TRIES_TO_COME_HOME {
-            let starts_from = self.in_repo(|repo, its| {
-                let was = commits::last_home(repo, &its.tree.branch).map_err(agent)?;
-                Ok::<_, WorkerError>((was, store::tips(&its.lodging.store)?))
+    async fn sync_commits_to_repo(&self) -> Outcome<String> {
+        for _ in 0..MAX_SYNC_RETRIES {
+            let baseline = self.in_repo(|repo, sandbox| {
+                let last_synced =
+                    commits::last_home(repo, &sandbox.tree.branch).map_err(agent_error)?;
+                Ok::<_, WorkerError>((last_synced, store::tips(&sandbox.instance.store)?))
             });
-            let (was, known) = starts_from.await?;
-            let packed: Packed = self.inside(SandboxAction::Pack { known }).await?;
-            let taken = self.in_repo(move |repo, its| {
-                let (store, branch) = (&its.lodging.store, &its.tree.branch);
-                match commits::take_in(store, repo, branch, &was, &packed) {
+            let (last_synced, known) = baseline.await?;
+            let packed: Packed = self.request(SandboxAction::Pack { known }).await?;
+            let applied = self.in_repo(move |repo, sandbox| {
+                let (store, branch) = (&sandbox.instance.store, &sandbox.tree.branch);
+                match commits::take_in(store, repo, branch, &last_synced, &packed) {
                     Ok(()) => Ok(Some(packed.commit)),
                     Err(commits::NotTaken::Outrun(_)) => Ok(None),
-                    Err(error) => Err(agent(error)),
+                    Err(error) => Err(agent_error(error)),
                 }
             });
-            if let Some(commit) = taken.await? {
+            if let Some(commit) = applied.await? {
                 return Ok(commit);
             }
         }
         let branch = &self.tree.branch;
-        Err(agent(format!(
+        Err(agent_error(format!(
             "{branch} keeps changing while its commits are brought over"
         )))
     }
 
-    async fn brings_home_whats_left(&self, has_folder: bool) -> Outcome<()> {
-        let git = self.lodging.room.git_dir();
-        let mut its = self.clone();
+    async fn sync_remaining_commits(&self, has_folder: bool) -> Outcome<()> {
+        let git = self.instance.room.git_dir();
+        let mut sandbox = self.clone();
         if !has_folder || !self.is_there() {
-            if !git.exists() || self.lodging.room.no_extra_work_marker().exists() {
+            if !git.exists() || self.instance.room.no_extra_work_marker().exists() {
                 return Ok(());
             }
-            its.tree.path = git;
+            sandbox.tree.path = git;
         }
-        let Err(error) = its.brings_home().await else {
+        let Err(error) = sandbox.sync_commits_to_repo().await else {
             return Ok(());
         };
         tracing::warn!("exception.message" = %error, "a sandbox's last commits get a branch of their own");
-        let known = self.in_repo(|_, its| store::tips(&its.lodging.store));
+        let known = self.in_repo(|_, sandbox| store::tips(&sandbox.instance.store));
         let known = known.await?;
-        let packed: Packed = its.inside(SandboxAction::Pack { known }).await?;
-        self.in_repo(move |repo, its| {
-            let (store, branch) = (&its.lodging.store, &its.tree.branch);
-            commits::take_in_beside(store, repo, branch, &packed).map_err(agent)
+        let packed: Packed = sandbox.request(SandboxAction::Pack { known }).await?;
+        self.in_repo(move |repo, sandbox| {
+            let (store, branch) = (&sandbox.instance.store, &sandbox.tree.branch);
+            commits::take_in_beside(store, repo, branch, &packed).map_err(agent_error)
         })
         .await
     }
 
-    async fn goes(&self, has_folder: bool) -> Outcome<()> {
+    async fn teardown(&self, has_folder: bool) -> Outcome<()> {
         let ended = self.runtime.end_room(self.thread).await;
         ended.map_err(WorkerError::Agent)?;
-        self.in_repo(move |repo, its| {
-            clone::discard(repo, &its.tree, has_folder)?;
-            its.lodging.room.remove().map_err(agent)
+        self.in_repo(move |repo, sandbox| {
+            clone::discard(repo, &sandbox.tree, has_folder)?;
+            sandbox.instance.room.remove().map_err(agent_error)
         })
         .await
     }
 
-    async fn asks_what_was_pushed(
+    async fn fetch_pushed_head(
         &self,
         gateway_client: Option<GatewayClient>,
     ) -> Outcome<Option<String>> {
@@ -234,59 +236,61 @@ impl Sandbox {
             }
             None => None,
         };
-        self.in_repo(move |repo, its| {
-            commits::was_pushed(repo, &its.tree.branch, git_proxy.as_ref()).map_err(agent)
+        self.in_repo(move |repo, sandbox| {
+            commits::was_pushed(repo, &sandbox.tree.branch, git_proxy.as_ref()).map_err(agent_error)
         })
         .await
     }
 
-    async fn name(&self, title: &str) -> Outcome<Option<String>> {
+    async fn rename_branch_if_untouched(&self, title: &str) -> Outcome<Option<String>> {
         let question = Question::Folder(InFolder::Branch);
-        let now: Option<String> = self.inside(SandboxAction::Question { question }).await?;
+        let current: Option<String> = self.request(SandboxAction::Question { question }).await?;
         let own = &self.tree.branch;
-        let to = match now {
-            Some(now) if now == *own => {
+        let to = match current {
+            Some(current) if current == *own => {
                 let question = Question::IsUntouched;
-                let is_untouched: bool = self.inside(SandboxAction::Question { question }).await?;
+                let is_untouched: bool = self.request(SandboxAction::Question { question }).await?;
                 if !is_untouched {
                     return Ok(None);
                 }
                 let title = title.to_owned();
-                let named = self
-                    .in_repo(move |repo, its| worktree::free_name(repo, &its.tree.branch, &title));
+                let named = self.in_repo(move |repo, sandbox| {
+                    worktree::free_name(repo, &sandbox.tree.branch, &title)
+                });
                 let Some(to) = named.await? else {
                     return Ok(None);
                 };
-                self.renames_inside(own, &to).await?;
+                self.rename_branch_in_sandbox(own, &to).await?;
                 to
             }
-            Some(now) if worktree::is_named_after(title, own, &now) => now,
+            Some(current) if worktree::is_named_after(title, own, &current) => current,
             _ => return Ok(None),
         };
         let renamed = to.clone();
-        let done = self.in_repo(move |repo, its| clone::rename(repo, &its.tree.branch, &renamed));
+        let done =
+            self.in_repo(move |repo, sandbox| clone::rename(repo, &sandbox.tree.branch, &renamed));
         if let Err(error) = done.await {
-            self.renames_inside(&to, own).await?;
+            self.rename_branch_in_sandbox(&to, own).await?;
             return Err(error);
         }
         Ok(Some(to))
     }
 
-    async fn renames_inside(&self, from: &str, to: &str) -> Outcome<()> {
+    async fn rename_branch_in_sandbox(&self, from: &str, to: &str) -> Outcome<()> {
         let rename = SandboxAction::Rename {
             from: from.to_owned(),
             to: to.to_owned(),
         };
-        self.inside(rename).await
+        self.request(rename).await
     }
 
-    async fn save(&self, on_unsaved: OnUnsaved) -> Outcome<bool> {
-        let nothing_else = self.lodging.room.no_extra_work_marker();
-        let saved: Outcome<SaveResult> = self.inside(SandboxAction::Save { on_unsaved }).await;
+    async fn save_before_removal(&self, on_unsaved: OnUnsaved) -> Outcome<bool> {
+        let marker = self.instance.room.no_extra_work_marker();
+        let saved: Outcome<SaveResult> = self.request(SandboxAction::Save { on_unsaved }).await;
         let saved = match saved {
             Err(error) if on_unsaved == OnUnsaved::GoAnyway => {
                 tracing::warn!("exception.message" = %error, "a sandbox goes without its last word");
-                remove(&nothing_else).map_err(agent)?;
+                remove(&marker).map_err(agent_error)?;
                 return Ok(true);
             }
             saved => saved?,
@@ -294,16 +298,16 @@ impl Sandbox {
         if !saved.is_saved {
             return Ok(false);
         }
-        let is_home = match self.brings_home().await {
+        let synced = match self.sync_commits_to_repo().await {
             Err(error) if on_unsaved != OnUnsaved::Save => {
                 tracing::warn!("exception.message" = %error, "only a sandbox's own repository has its last commits");
                 false
             }
-            home => home.map(|_| true)?,
+            synced => synced.map(|_| true)?,
         };
-        match is_home && saved.leaves_nothing_else {
-            true => fs::write(nothing_else, "").map_err(agent)?,
-            false => remove(&nothing_else).map_err(agent)?,
+        match synced && saved.leaves_nothing_else {
+            true => fs::write(marker, "").map_err(agent_error)?,
+            false => remove(&marker).map_err(agent_error)?,
         }
         Ok(true)
     }
@@ -319,7 +323,7 @@ impl Habitat for Sandbox {
     }
 
     fn answers_at_once(&self) -> bool {
-        self.is_there() && self.is_awake()
+        self.is_there() && self.is_running()
     }
 
     fn runs_in(&self) -> PathBuf {
@@ -327,17 +331,17 @@ impl Habitat for Sandbox {
     }
 
     fn opened(&self) -> Result<PathBuf, WorkerError> {
-        Err(agent("that doesn't work in a sandbox yet"))
+        Err(agent_error("that doesn't work in a sandbox yet"))
     }
 
     fn ask(&self, question: Question) -> Reply<'_, Value> {
         Box::pin(async move {
-            let said = self.has_last_said().into_iter();
-            let mut answers = said.flat_map(|said| said.answers);
+            let cached = self.cached_status().into_iter();
+            let mut answers = cached.flat_map(|cached| cached.answers);
             if let Some((_, answer)) = answers.find(|(asked, _)| *asked == question) {
                 return Ok(answer);
             }
-            self.inside(SandboxAction::Question { question }).await
+            self.request(SandboxAction::Question { question }).await
         })
     }
 
@@ -354,24 +358,24 @@ impl Habitat for Sandbox {
             if !self.is_there() {
                 return Ok(WorktreeStatus::CLEAN);
             }
-            match self.has_last_said() {
-                Some(said) => Ok(said.look),
-                None => self.inside(SandboxAction::Look).await,
+            match self.cached_status() {
+                Some(cached) => Ok(cached.look),
+                None => self.request(SandboxAction::Look).await,
             }
         })
     }
 
     fn has_nothing_saved(&self) -> Reply<'_, bool> {
-        Box::pin(self.in_repo(|repo, its| -> Done<bool> {
-            let has_nothing_else = its.lodging.room.no_extra_work_marker().exists();
-            Ok(has_nothing_else && worktree::has_nothing_saved(repo, &its.tree)?)
+        Box::pin(self.in_repo(|repo, sandbox| -> Done<bool> {
+            let no_extra = sandbox.instance.room.no_extra_work_marker().exists();
+            Ok(no_extra && worktree::has_nothing_saved(repo, &sandbox.tree)?)
         }))
     }
 
     fn comes_back_at(&self) -> Reply<'_, String> {
         Box::pin(async move {
             self.comes_home().await?;
-            self.in_repo(|repo, its| worktree::saved_head_commit(repo, &its.tree))
+            self.in_repo(|repo, sandbox| worktree::saved_head_commit(repo, &sandbox.tree))
                 .await
         })
     }
@@ -379,7 +383,7 @@ impl Habitat for Sandbox {
     fn comes_home(&self) -> Reply<'_, ()> {
         Box::pin(async move {
             match self.is_there() {
-                true => self.brings_home().await.map(drop),
+                true => self.sync_commits_to_repo().await.map(drop),
                 false => Ok(()),
             }
         })
@@ -388,28 +392,31 @@ impl Habitat for Sandbox {
     fn was_pushed(&self, gateway_client: Option<GatewayClient>) -> Reply<'_, ()> {
         Box::pin(async move {
             self.comes_home().await?;
-            self.asks_what_was_pushed(gateway_client).await.map(drop)
+            self.fetch_pushed_head(gateway_client).await.map(drop)
         })
     }
 
     fn push(&self, gateway_client: Option<GatewayClient>) -> Reply<'_, Pushed> {
         Box::pin(async move {
             let question = Question::CheckedOut;
-            let is: Option<(String, Option<String>)> =
-                self.inside(SandboxAction::Question { question }).await?;
+            let checked: Option<(String, Option<String>)> =
+                self.request(SandboxAction::Question { question }).await?;
             let own = &self.tree.branch;
-            let why = is.and_then(|(_, on)| why_off_its_own(own, on.as_deref(), Within::ASandbox));
+            let why =
+                checked.and_then(|(_, on)| why_off_its_own(own, on.as_deref(), Within::ASandbox));
             if let Some(why) = why {
-                return Err(agent(why));
+                return Err(agent_error(why));
             }
-            let commit = self.brings_home().await?;
+            let commit = self.sync_commits_to_repo().await?;
             let push = SandboxAction::Push {
                 commit: commit.clone(),
             };
-            let _: Value = self.inside(push).await?;
+            let _: Value = self.request(push).await?;
             let branch = self.tree.branch.clone();
-            if self.asks_what_was_pushed(gateway_client).await? != Some(commit) {
-                return Err(agent(format!("{branch} on GitHub isn't what was pushed")));
+            if self.fetch_pushed_head(gateway_client).await? != Some(commit) {
+                return Err(agent_error(format!(
+                    "{branch} on GitHub isn't what was pushed"
+                )));
             }
             self.in_repo(move |repo, _| {
                 let on_github =
@@ -427,7 +434,7 @@ impl Habitat for Sandbox {
     fn pack(&self) -> Reply<'_, Commits> {
         Box::pin(async move {
             self.comes_home().await?;
-            self.in_repo(|repo, its| repository::pack(repo, &its.tree.branch))
+            self.in_repo(|repo, sandbox| repository::pack(repo, &sandbox.tree.branch))
                 .await
         })
     }
@@ -435,11 +442,12 @@ impl Habitat for Sandbox {
     fn hears_of(&self, branch: String) -> Reply<'_, ()> {
         Box::pin(async move {
             let name = branch.clone();
-            let packed = self.in_repo(move |repo, its| {
-                commits::pack_for_a_room(&its.lodging.store, repo, &branch).map_err(agent)
+            let packed = self.in_repo(move |repo, sandbox| {
+                commits::pack_for_a_room(&sandbox.instance.store, repo, &branch)
+                    .map_err(agent_error)
             });
             let packed = packed.await?;
-            self.inside(SandboxAction::BringIn { packed, name }).await
+            self.request(SandboxAction::BringIn { packed, name }).await
         })
     }
 
@@ -448,69 +456,72 @@ impl Habitat for Sandbox {
             if self.answers_at_once() {
                 self.comes_home().await?;
             }
-            self.in_repo(|repo, its| {
-                let at = worktree::saved_head_commit(repo, &its.tree)?;
-                let copied = agent_worktree_include_files(repo, &its.tree.base)?;
-                for_agents(repo.to_owned(), &at, &copied)
+            self.in_repo(|repo, sandbox| {
+                let commit = worktree::saved_head_commit(repo, &sandbox.tree)?;
+                let copied = agent_worktree_include_files(repo, &sandbox.tree.base)?;
+                for_agents(repo.to_owned(), &commit, &copied)
             })
             .await
         })
     }
 
     fn name_branch(&self, title: String) -> Reply<'_, Option<String>> {
-        Box::pin(async move { self.name(&title).await })
+        Box::pin(async move { self.rename_branch_if_untouched(&title).await })
     }
 
     fn copy_in(&self) -> Reply<'_, ()> {
         Box::pin(async move {
-            let from = self.lodging.room.shared_files_dir();
-            let files = self.in_repo(|repo, its| {
+            let from = self.instance.room.shared_files_dir();
+            let files = self.in_repo(|repo, sandbox| {
                 let files =
-                    worktree_include_files(repo, &its.tree.base).map_err(WorkerError::from)?;
-                let given = its.lodging.room.shared_files_dir();
-                fs::create_dir_all(&given)
-                    .and_then(|()| repository::copy(repo, &given, &files))
+                    worktree_include_files(repo, &sandbox.tree.base).map_err(WorkerError::from)?;
+                let shared = sandbox.instance.room.shared_files_dir();
+                fs::create_dir_all(&shared)
+                    .and_then(|()| repository::copy(repo, &shared, &files))
                     .map_err(|error| {
-                        agent(format!("couldn't copy the project's files: {error}"))
+                        agent_error(format!("couldn't copy the project's files: {error}"))
                     })?;
                 Ok::<_, WorkerError>(files)
             });
             let files = files.await?;
-            self.inside(SandboxAction::CopyIn { from, files }).await
+            self.request(SandboxAction::CopyIn { from, files }).await
         })
     }
 
     fn rests(&self) -> Reply<'_, bool> {
         Box::pin(async move {
-            if !self.is_awake() {
+            if !self.is_running() {
                 return Ok(false);
             }
             if self.is_there() {
-                let said = self.says_its_last().await?;
-                self.lodging
+                let status = self.capture_idle_status().await?;
+                self.instance
                     .room
-                    .write_cached_status(&said)
-                    .map_err(agent)?;
+                    .write_cached_status(&status)
+                    .map_err(agent_error)?;
             }
-            let rests = self.runtime.rest_room(self.thread).await;
-            if !matches!(rests, Ok(true)) {
-                self.lodging.room.clear_cached_status().map_err(agent)?;
+            let rested = self.runtime.rest_room(self.thread).await;
+            if !matches!(rested, Ok(true)) {
+                self.instance
+                    .room
+                    .clear_cached_status()
+                    .map_err(agent_error)?;
             }
-            let rests = rests.map_err(WorkerError::Agent)?;
-            Ok(rests)
+            let rested = rested.map_err(WorkerError::Agent)?;
+            Ok(rested)
         })
     }
 
     fn put_away(&self, on_unsaved: OnUnsaved) -> Reply<'_, Option<StagedDeletion>> {
         Box::pin(async move {
-            if self.is_there() && !self.save(on_unsaved).await? {
+            if self.is_there() && !self.save_before_removal(on_unsaved).await? {
                 return Ok(None);
             }
             let ended = self.runtime.end_room(self.thread).await;
             ended.map_err(WorkerError::Agent)?;
-            self.in_repo(move |repo, its| {
-                let staged = clone::put_away(repo, &its.tree)?;
-                its.lodging.room.cleanup_ephemeral();
+            self.in_repo(move |repo, sandbox| {
+                let staged = clone::put_away(repo, &sandbox.tree)?;
+                sandbox.instance.room.cleanup_ephemeral();
                 Ok::<_, WorkerError>(Some(staged))
             })
             .await
@@ -519,11 +530,11 @@ impl Habitat for Sandbox {
 
     fn restore(&self) -> Reply<'_, Restored> {
         Box::pin(async move {
-            self.lodging.room.create_dirs().map_err(agent)?;
-            remove(&self.lodging.room.no_extra_work_marker()).map_err(agent)?;
-            let git = self.lodging.room.git_dir();
-            let () = self.inside(SandboxAction::Restore { git }).await?;
-            let is_back = self.in_repo(|repo, its| clone::is_back(repo, &its.tree));
+            self.instance.room.create_dirs().map_err(agent_error)?;
+            remove(&self.instance.room.no_extra_work_marker()).map_err(agent_error)?;
+            let git = self.instance.room.git_dir();
+            let () = self.request(SandboxAction::Restore { git }).await?;
+            let is_back = self.in_repo(|repo, sandbox| clone::is_back(repo, &sandbox.tree));
             if let Err(error) = is_back.await {
                 tracing::warn!("exception.message" = %error, "a sandbox is back, but not all its refs are");
             }
@@ -533,26 +544,26 @@ impl Habitat for Sandbox {
 
     fn has_come_back(&self) -> Reply<'_, bool> {
         Box::pin(async move {
-            let its = (self as &dyn Habitat).checked_out().await?;
-            Ok(its.is_some_and(|(_, on)| on.as_ref() == Some(&self.tree.branch)))
+            let checked = (self as &dyn Habitat).checked_out().await?;
+            Ok(checked.is_some_and(|(_, on)| on.as_ref() == Some(&self.tree.branch)))
         })
     }
 
     fn expire(&self) -> Reply<'_, ()> {
         Box::pin(async move {
-            self.brings_home_whats_left(false).await?;
-            self.in_repo(|repo, its| worktree::delete_saved_refs(repo, &its.tree))
+            self.sync_remaining_commits(false).await?;
+            self.in_repo(|repo, sandbox| worktree::delete_saved_refs(repo, &sandbox.tree))
                 .await?;
-            self.goes(false).await
+            self.teardown(false).await
         })
     }
 
     fn discard(&self, has_folder: bool) -> Reply<'_, ()> {
         Box::pin(async move {
-            if let Err(error) = self.brings_home_whats_left(has_folder).await {
+            if let Err(error) = self.sync_remaining_commits(has_folder).await {
                 tracing::warn!("exception.message" = %error, "a sandbox goes with commits that didn't come home");
             }
-            self.goes(has_folder).await
+            self.teardown(has_folder).await
         })
     }
 }

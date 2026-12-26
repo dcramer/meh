@@ -460,12 +460,12 @@ impl Shared {
         match &local.lives_in {
             LivesIn::Host => Arc::new(Host::new(thread, self.clone(), local)),
             LivesIn::Folder => Arc::new(Folder::new(local)),
-            LivesIn::Sandbox(lodging) => Arc::new(Sandbox {
+            LivesIn::Sandbox(instance) => Arc::new(Sandbox {
                 thread,
                 repos: self.clone(),
                 runtime: self.runtime.clone(),
                 tree: local.worktree.clone(),
-                lodging: lodging.clone(),
+                instance: instance.clone(),
             }),
         }
     }

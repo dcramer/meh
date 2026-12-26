@@ -294,7 +294,7 @@ async fn works_in_a_sandbox(harness: Harness, pays: Pays) {
     let mut new = its.bench.new_thread("Fix it");
     let thread = new.id;
     new.sandbox = Some(NewSandbox {
-        room: SandboxLayout::for_thread(&its.home.rooms(), thread),
+        layout: SandboxLayout::for_thread(&its.home.rooms(), thread),
         stores: its.home.stores(),
         git_proxy: None,
     });

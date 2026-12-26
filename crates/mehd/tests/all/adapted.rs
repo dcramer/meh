@@ -30,7 +30,7 @@ use meh_testing::Within;
 use mehd::{
     adapter::{Asks, Known, Reply, Work},
     habitat::{
-        Lodging,
+        SandboxInstance,
         sandbox::{
             Grounds, InRoom, Landlord,
             door::{Keeper, Lodger, Refused},
@@ -367,14 +367,14 @@ fn in_a_sandbox(folder: &Path, agent: &Agent, internet: SocketAddr) -> Arc<InRoo
         internet: leads_to(internet),
     };
     let thread = ThreadId::made_at(1);
-    let lodging = Lodging {
+    let instance = SandboxInstance {
         room: SandboxLayout::for_thread(&folder.join("rooms"), thread),
         store: folder.join("stores/acme/api.git"),
         repository: "acme/api".to_owned(),
     };
-    lodging.room.create_dirs().unwrap();
+    instance.room.create_dirs().unwrap();
     let work = folder.join("work");
-    Arc::new(InRoom::new(Arc::new(grounds), thread, lodging, work))
+    Arc::new(InRoom::new(Arc::new(grounds), thread, instance, work))
 }
 
 struct Place<'a> {

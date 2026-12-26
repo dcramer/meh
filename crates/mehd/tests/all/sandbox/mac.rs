@@ -2,7 +2,7 @@ use super::{Sandboxed, all_end, grounds, needs_a_sandbox, runners, who_works_in}
 use meh_proto::id::ThreadId;
 use mehd::{
     habitat::{
-        Lodging,
+        SandboxInstance,
         sandbox::{Grounds, InRoom, away_from_the_keychain},
     },
     home::Home,
@@ -226,12 +226,12 @@ async fn a_room_starts_also_if_mehd_is_a_link_that_leads_over_another() {
         program,
         ..grounds(Home(its.folder.join("meh")), Internet::nowhere())
     };
-    let lodging = Lodging {
+    let instance = SandboxInstance {
         room: its.room.clone(),
         store: its.folder.join("store"),
         repository: "acme/api".to_owned(),
     };
-    let room = InRoom::new(Arc::new(grounds), its.thread, lodging, its.work.clone());
+    let room = InRoom::new(Arc::new(grounds), its.thread, instance, its.work.clone());
     let runners = runners(&Arc::new(room));
     let script = runners.runtime().start_script(its.script("true")).await;
     (&mut script.unwrap().done).await.unwrap();

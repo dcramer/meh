@@ -45,7 +45,7 @@ fn a_sandbox(project: &Project) -> Sandbox {
             lies: Box::new(|_| {}),
         }),
         tree: tree.unwrap(),
-        lodging: Lodging {
+        instance: SandboxInstance {
             room,
             store: project.store.clone(),
             repository: "acme/api".to_owned(),
@@ -88,7 +88,7 @@ async fn commits_that_couldnt_come_home_do_before_a_sandbox_is_deleted() {
     git(&project.repo(), remove).unwrap();
     its.discard(false).await.unwrap();
     assert_eq!(branches_with(&project, &head), its.tree.branch);
-    assert!(!its.lodging.room.exists());
+    assert!(!its.instance.room.exists());
 }
 
 #[tokio::test]
@@ -106,7 +106,7 @@ async fn a_worktree_where_a_sandboxs_was_stays_and_its_own_commits_come_home() {
     std::fs::write(its.tree.path.join("notes"), "not committed").unwrap();
     its.discard(false).await.unwrap();
     assert_eq!(branches_with(&project, &head), its.tree.branch);
-    assert!(its.tree.path.join("notes").exists() && !its.lodging.room.exists());
+    assert!(its.tree.path.join("notes").exists() && !its.instance.room.exists());
 }
 
 #[tokio::test]
@@ -167,7 +167,7 @@ async fn is_put_away_with(project: &Project, more: &[&[&str]]) -> (Sandbox, Stri
         git(&its.tree.path, *asked).unwrap();
     }
     std::fs::write(its.tree.path.join("notes"), "not committed").unwrap();
-    std::fs::write(its.lodging.room.agent_dir().join("session.jsonl"), "said").unwrap();
+    std::fs::write(its.instance.room.agent_dir().join("session.jsonl"), "said").unwrap();
     let staged = its.put_away(OnUnsaved::SaveSome).await.unwrap().unwrap();
     staged.delete().unwrap();
     (its, head)
@@ -179,7 +179,7 @@ async fn an_expired_sandbox_goes_whole_once_the_repository_has_all_its_commits()
     let (its, head) = is_put_away_with(&project, &[&["branch", "same-commits"]]).await;
     for _ in 0..2 {
         its.expire().await.unwrap();
-        assert!(!its.lodging.room.exists());
+        assert!(!its.instance.room.exists());
     }
     assert_eq!(branches_with(&project, &head), its.tree.branch);
     its.discard(false).await.unwrap();
@@ -190,7 +190,7 @@ async fn an_expired_sandboxs_commits_that_cant_come_home_get_a_branch_of_their_o
     let project = Project::new();
     let (its, head) = is_put_away_with_commits_that_cant_come_home(&project).await;
     its.expire().await.unwrap();
-    assert!(!its.lodging.room.exists());
+    assert!(!its.instance.room.exists());
     let own = format!("{}-sandbox-1", its.tree.branch);
     assert_eq!(branches_with(&project, &head), own);
 }
@@ -199,7 +199,7 @@ async fn an_expired_sandboxs_commits_that_cant_come_home_get_a_branch_of_their_o
 async fn an_expired_sandbox_stays_until_its_branch_came_home_and_then_goes_at_once() {
     let project = Project::new();
     let (its, head) = is_put_away_with_commits_that_cant_come_home(&project).await;
-    let layout = &its.lodging.room;
+    let layout = &its.instance.room;
     let aside = project.repo().with_extension("aside");
     std::fs::rename(project.repo(), &aside).unwrap();
     its.expire().await.unwrap_err();
@@ -219,7 +219,7 @@ async fn an_expired_sandbox_keeps_no_other_branches_of_its_own() {
     let project = Project::new();
     let (its, _) = is_put_away_with(&project, &[on_its_own, commits]).await;
     its.expire().await.unwrap();
-    assert!(!its.lodging.room.exists());
+    assert!(!its.instance.room.exists());
 }
 
 #[tokio::test]

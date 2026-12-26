@@ -1,6 +1,6 @@
 use super::{
     inside::parts::{DEEPEST, Entry, Kind, Listing, MOST_ENTRIES, Mark, PART},
-    lives::{Outcome, Sandbox},
+    instance::{Outcome, Sandbox},
     older,
     requests::SandboxAction,
 };
@@ -117,7 +117,7 @@ impl Sandbox {
             path: path.clone(),
             may_be_a_folder: limits.allow_directory,
         };
-        let listed: Result<Listing, ExportError> = match self.asks(action).await {
+        let listed: Result<Listing, ExportError> = match self.send_request(action).await {
             Err(NoAnswer::IsOlder) => {
                 let bytes = older::take_out(self, path.clone(), limits).await?;
                 return self.keeps(path, bytes).await;
@@ -157,7 +157,7 @@ impl Sandbox {
                 mark,
                 from,
             };
-            let read: Result<Bytes, ExportError> = self.inside(action).await?;
+            let read: Result<Bytes, ExportError> = self.request(action).await?;
             let Bytes(part) = read?;
             if part.len() as u64 != (mark.bytes - from).min(PART) {
                 return Err(ExportError::Changed.into());
@@ -178,7 +178,7 @@ impl Sandbox {
     }
 
     async fn makes_a_place(&self, bytes: u64) -> Result<TempDir, Stops> {
-        let layout = self.lodging.room.clone();
+        let layout = self.instance.room.clone();
         let makes = move || {
             layout.cleanup_stale_exports();
             let place = TempDir::new_in(&layout.exports_dir())?;

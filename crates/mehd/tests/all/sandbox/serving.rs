@@ -3,7 +3,7 @@ use meh_proto::id::ProfileId;
 use meh_proto::id::ThreadId;
 use mehd::{
     adapter::Reply,
-    habitat::Lodging,
+    habitat::SandboxInstance,
     habitat::sandbox::{
         Grounds, InRoom, Landlord,
         door::{Keeper, Lodger, Refused},
@@ -57,7 +57,7 @@ async fn its_dev_server_answers_outside_only_while_it_runs() {
         landlord: Arc::new(Serves(port)),
         ..grounds(Home(folder.join("meh")), Internet::nowhere())
     };
-    let lodging = Lodging {
+    let instance = SandboxInstance {
         room,
         store: folder.join("store"),
         repository: "acme/api".to_owned(),
@@ -65,7 +65,7 @@ async fn its_dev_server_answers_outside_only_while_it_runs() {
     let its = Arc::new(InRoom::new(
         Arc::new(grounds),
         thread,
-        lodging,
+        instance,
         work.clone(),
     ));
     assert_eq!(its.preview_host(), None, "nobody runs there yet");

@@ -101,7 +101,7 @@ mod tests {
     use super::super::{Change, STEPS, tests::with_thread};
     use super::*;
     use crate::{
-        habitat::{Lodging, sandbox::layout::SandboxLayout},
+        habitat::{SandboxInstance, sandbox::layout::SandboxLayout},
         migrate::migrate,
     };
 
@@ -188,12 +188,12 @@ mod tests {
     fn a_sandboxes_sessions_go_with_the_sandbox() {
         let mut store = Store::in_memory().unwrap();
         let (thread, _) = with_thread(&mut store);
-        let lodging = Lodging {
+        let instance = SandboxInstance {
             room: SandboxLayout::for_thread("/rooms".as_ref(), thread),
             store: "/stores/acme/api.git".into(),
             repository: "acme/api".to_owned(),
         };
-        is_in(&mut store, thread, "one", LivesIn::Sandbox(lodging));
+        is_in(&mut store, thread, "one", LivesIn::Sandbox(instance));
         store.delete(thread, 6).unwrap();
         assert_eq!(left(&store), []);
     }

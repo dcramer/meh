@@ -211,7 +211,7 @@ impl Outpost {
         can.map_err(|its| its.why)?;
         let home = &self.0.home;
         Ok(NewSandbox {
-            room: SandboxLayout::for_thread(&home.rooms(), thread),
+            layout: SandboxLayout::for_thread(&home.rooms(), thread),
             stores: home.stores(),
             git_proxy: self.git_proxy(repo, Toward::Fetching).await,
         })

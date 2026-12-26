@@ -5,8 +5,8 @@ pub mod door;
 #[cfg(test)]
 mod fixture;
 mod inside;
+mod instance;
 pub mod layout;
-mod lives;
 mod objects;
 mod older;
 mod on_device;
@@ -17,7 +17,7 @@ mod starting;
 mod store;
 pub mod wall;
 
-pub use lives::{Lodging, NewSandbox, Sandbox};
+pub use instance::{NewSandbox, Sandbox, SandboxInstance};
 pub use on_device::{Landlord, Lodgers, OnDevice};
 pub use requests::SandboxRequest;
 pub use starting::{Grounds, InRoom};

@@ -10,7 +10,7 @@ use super::Outpost;
 use crate::{
     formatting::error_string,
     group_access::{GroupAccess, check_path},
-    habitat::{LivesIn, Lodging},
+    habitat::{LivesIn, SandboxInstance},
     mcp::{self, Start},
     process::Process,
     processes::{self, Environment},
@@ -235,7 +235,7 @@ impl Outpost {
             .join(mark);
         let (data, cache, opens) = match self.worker().local(thread).map_err(error_string)?.lives_in
         {
-            LivesIn::Sandbox(Lodging { room, .. }) if !package.runs_on_the_device() => (
+            LivesIn::Sandbox(SandboxInstance { room, .. }) if !package.runs_on_the_device() => (
                 room.extension_data_dir(&folder),
                 room.extension_cache_dir(&folder),
                 None,
