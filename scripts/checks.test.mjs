@@ -114,6 +114,7 @@ test('an extension is packed again when it changes, and tested when it or what i
   assert.deepEqual(tested('extensions/github/icon.svg'), ['meh-app', 'meh-bundle']);
   assert.deepEqual(extensionsToTest(['extensions/browser/test/server.test.mjs', 'extensions/graph/plugin.json'], false), ['browser']);
   assert.deepEqual(tested('extensions/files/test/main.ts'), ['meh-extensions', 'meh-phone'], 'its views are tested where they are drawn');
+  assert.deepEqual(tested('scripts/phone-icons.mjs'), ['meh-phone']);
   assert.deepEqual(tested('extensions/graph/tools.meh/view.ts'), ['meh-bundle', 'meh-extensions', 'mehd']);
   assert.ok(!extensionsToTest(['extensions/files/test/main.ts'], false).includes('files'));
   assert.deepEqual(extensionsToTest(['agents/claude.mjs'], true), ['pi'], 'also when what they read changes');

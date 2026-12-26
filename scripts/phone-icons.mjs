@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '..');
@@ -14,36 +14,14 @@ for (const name of ours) {
 }
 
 function lucide() {
-  const metadata = execFileSync('cargo', ['metadata', '--locked', '--format-version', '1'], {
+  const host = execFileSync('rustc', ['--print', 'host-tuple'], { cwd: root, encoding: 'utf8' }).trim();
+  const metadata = execFileSync('cargo', ['metadata', '--locked', '--format-version', '1', '--filter-platform', host], {
     cwd: root,
     maxBuffer: 1 << 28,
   });
   const packs = JSON.parse(metadata).packages.filter((pkg) => pkg.name === 'gpui-kit-assets');
   if (packs.length !== 1) throw new Error('Expected one gpui-kit-assets in Cargo.lock');
   return join(dirname(packs[0].manifest_path), 'assets/icons');
-}
-
-const [platform, destination] = process.argv.slice(2);
-if (!['ios', 'android', 'list'].includes(platform)) throw new Error('Expected ios, android or list');
-const ios = platform === 'ios';
-const output = join(destination ?? join(root, 'target'), ios ? 'Lucide.xcassets' : 'lucide');
-const stamp = join(output, '.inputs');
-const hash = createHash('sha256')
-  .update(readFileSync(join(root, 'Cargo.lock')))
-  .update(readFileSync(import.meta.filename))
-  .update(JSON.stringify(ours))
-  .digest('hex');
-if (ios && existsSync(stamp) && readFileSync(stamp, 'utf8') === hash) process.exit(0);
-
-const source = lucide();
-const icons = readdirSync(source)
-  .filter((file) => file.endsWith('.svg'))
-  .map((file) => file.slice(0, -4))
-  .filter((name) => !ours.includes(name));
-if (!icons.includes('puzzle')) throw new Error('Missing Lucide fallback icon');
-if (platform === 'list') {
-  console.log([...icons, ...ours].join('\n'));
-  process.exit(0);
 }
 
 const number = String.raw`[-+]?(?:\d*\.)?\d+`;
@@ -53,22 +31,57 @@ function separateArcFlags(svg) {
   return svg.replace(/([aA])([\d., +\-]+)/g, (_, command, args) => command + args.replace(arc, '$1$2 $3 $4'));
 }
 
-const info = { author: 'xcode', version: 1 };
-const properties = { 'preserves-vector-representation': true, 'template-rendering-intent': 'template' };
-rmSync(output, { recursive: true, force: true });
-mkdirSync(output, { recursive: true });
-for (const name of icons) {
-  const filename = name + '.svg';
-  const folder = ios ? join(output, name + '.imageset') : output;
-  if (ios) {
-    mkdirSync(folder);
-    const images = [{ filename, idiom: 'universal' }];
-    writeFileSync(join(folder, 'Contents.json'), JSON.stringify({ images, info, properties }));
-  }
-  const svg = readFileSync(join(source, filename), 'utf8');
-  writeFileSync(join(folder, filename), separateArcFlags(svg).replaceAll('currentColor', '#000'));
+const [platform, destination] = process.argv.slice(2);
+if (!['ios', 'android', 'list'].includes(platform)) throw new Error('Expected ios, android or list');
+const ios = platform === 'ios';
+const output = join(destination ?? join(root, 'target'), ios ? 'Lucide.xcassets' : 'lucide');
+const stamp = join(output, '.inputs');
+const lock = readFileSync(join(root, 'Cargo.lock'), 'utf8');
+const pack = lock.split('[[package]]').filter((pkg) => /^name = "gpui-kit-assets"$/m.test(pkg));
+const hash = createHash('sha256')
+  .update(pack.length === 1 ? pack[0] : lock)
+  .update(readFileSync(import.meta.filename))
+  .update(JSON.stringify(ours))
+  .digest('hex');
+if (ios && existsSync(stamp) && readFileSync(stamp, 'utf8') === hash) process.exit(0);
+const list = join(root, 'target/phone-icons', hash);
+if (platform === 'list' && existsSync(list)) {
+  process.stdout.write(readFileSync(list));
+} else {
+  generate();
 }
-if (ios) {
-  writeFileSync(join(output, 'Contents.json'), JSON.stringify({ info }));
-  writeFileSync(stamp, hash);
+
+function generate() {
+  const source = lucide();
+  const icons = readdirSync(source)
+    .filter((file) => file.endsWith('.svg'))
+    .map((file) => file.slice(0, -4))
+    .filter((name) => !ours.includes(name));
+  if (!icons.includes('puzzle')) throw new Error('Missing Lucide fallback icon');
+  const names = [...icons, ...ours].join('\n') + '\n';
+  mkdirSync(dirname(list), { recursive: true });
+  const temporary = list + '.' + process.pid;
+  writeFileSync(temporary, names);
+  renameSync(temporary, list);
+  if (platform === 'list') return process.stdout.write(names);
+
+  const info = { author: 'xcode', version: 1 };
+  const properties = { 'preserves-vector-representation': true, 'template-rendering-intent': 'template' };
+  rmSync(output, { recursive: true, force: true });
+  mkdirSync(output, { recursive: true });
+  for (const name of icons) {
+    const filename = name + '.svg';
+    const folder = ios ? join(output, name + '.imageset') : output;
+    if (ios) {
+      mkdirSync(folder);
+      const images = [{ filename, idiom: 'universal' }];
+      writeFileSync(join(folder, 'Contents.json'), JSON.stringify({ images, info, properties }));
+    }
+    const svg = readFileSync(join(source, filename), 'utf8');
+    writeFileSync(join(folder, filename), separateArcFlags(svg).replaceAll('currentColor', '#000'));
+  }
+  if (ios) {
+    writeFileSync(join(output, 'Contents.json'), JSON.stringify({ info }));
+    writeFileSync(stamp, hash);
+  }
 }

@@ -48,7 +48,7 @@ const ALSO_READ_BY = [
   { files: /^web\/site\/src\/docs\/commands\.json$/, crates: ['mehd'] },
   { files: /^web\/site\/src\/docs\/tools\.json$/, crates: ['mehd'] },
   { files: /^ios\/Meh\/(Column|Rounded|Theme)\.swift$/, crates: ['meh-client'] },
-  { files: /^ios\/Meh\/Assets\.xcassets\/Icons\//, crates: ['meh-phone'] },
+  { files: /^(ios\/Meh\/Assets\.xcassets\/Icons\/|scripts\/phone-icons\.mjs$)/, crates: ['meh-phone'] },
 ];
 const DECIDES_WHAT_A_MAC_LINKS =
   /^(Cargo\.(toml|lock)|crates\/[^/]+\/Cargo\.toml|extensions\/[^/]+\/native\/Cargo\.toml|\.cargo\/.+|rust-toolchain\.toml|mise\.(toml|lock)|scripts\/((mehd|mac-sign|symbols|built-in)\.sh|mac-frameworks\/.+))$/;
