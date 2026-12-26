@@ -128,32 +128,6 @@ If the text changes while approval is pending, signing stops. Run Notice again a
 It only chooses between things a release already allows. It never says what to run, where to get it or whose signature
 counts, and can't turn reports on.
 
-## Switching the site to the notice branch
-
-Do this once, **before landing the redirect**. Keep release and notice changes off `main` until the switch is complete.
-With permission, copy the exact Git blob that the site serves to an independent branch. In a checkout with the old site
-still on `origin/main`, run these commands in Bash.
-
-```bash
-set -euo pipefail
-git fetch origin main
-blob=$(git rev-parse origin/main:web/site/public/releases/notice)
-compare_notice() {
-  curl -fsSL "$1" | cmp - <(git cat-file blob "$blob")
-}
-compare_notice https://meh.tools/releases/notice
-tree=$(printf '100644 blob %s\tnotice\n' "$blob" | git mktree)
-seed=$(git commit-tree "$tree" -m "chore(release): Keep the current signed notice")
-git push origin "$seed:refs/heads/release-notice"
-compare_notice https://raw.githubusercontent.com/dcramer/meh/release-notice/notice
-git fetch origin main
-test "$blob" = "$(git rev-parse origin/main:web/site/public/releases/notice)"
-```
-
-Stop on any difference. Once the bytes match, land the redirect and removal of the static file together.
-After the production deployment, check that `curl -fsSI https://meh.tools/releases/notice` points to that raw URL
-and run `compare_notice https://meh.tools/releases/notice` in the same shell. Only then offer another notice.
-
 ## What's set up once
 
 | What | Where |
