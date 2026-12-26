@@ -78,7 +78,7 @@ impl Asked {
         let Self { tree, what } = self;
         Ok(match what {
             Inside::Question { question } => question.answer(&tree)?,
-            Inside::Look => json!(worktree::look(&tree.path, &tree)?),
+            Inside::Look => json!(worktree::inspect(&tree.path, &tree)?),
             Inside::TakeOut { file } => json!(older::read_file_in(&tree.path, &file)),
             Inside::List {
                 path,

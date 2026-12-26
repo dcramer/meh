@@ -2,7 +2,7 @@ use super::{
     ExportError, ExportLimits, ExportedFile, Habitat, OnUnsaved, Pushed, Question, Reply, Repos,
     Restored,
     exported_file::resolve_path,
-    worktree::{self, Leaving, Look, Worktree},
+    worktree::{self, Leaving, Worktree, WorktreeStatus},
 };
 use crate::{
     gateway_client::GatewayClient,
@@ -103,8 +103,8 @@ impl Habitat for Host {
         })
     }
 
-    fn look(&self) -> Reply<'_, Look> {
-        self.in_repo(|repo, host| worktree::look(repo, &host.tree))
+    fn look(&self) -> Reply<'_, WorktreeStatus> {
+        self.in_repo(|repo, host| worktree::inspect(repo, &host.tree))
     }
 
     fn has_nothing_saved(&self) -> Reply<'_, bool> {

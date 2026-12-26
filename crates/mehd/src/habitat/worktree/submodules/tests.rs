@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    habitat::worktree::{OnUnsaved, last_worked_in_ms, look, look::Look, restore},
+    habitat::worktree::{OnUnsaved, WorktreeStatus, inspect, last_worked_in_ms, restore},
     repository::fixture::{Repo, commit, give_identity},
 };
 use meh_testing::Folder;
@@ -82,16 +82,16 @@ impl Thread<'_> {
         fs::write(self.at(path), "work").unwrap();
     }
 
-    fn look(&self) -> Look {
-        look(&self.project.repo.repo(), &self.tree).unwrap()
+    fn status(&self) -> WorktreeStatus {
+        inspect(&self.project.repo.repo(), &self.tree).unwrap()
     }
 
     fn can_be_saved(&self) -> bool {
-        self.look().can_all_be_saved()
+        self.status().can_snapshot_all()
     }
 
     fn says_it_has_work(&self) -> bool {
-        self.look().unsaved.uncommitted
+        self.status().unsaved.uncommitted
     }
 
     fn goes_if(&self, on_unsaved: OnUnsaved) -> bool {
@@ -115,7 +115,7 @@ fn goes(project: &Project, change: impl FnOnce(&Thread)) {
 fn stays(project: &Project, change: impl FnOnce(&Thread)) {
     let thread = project.with_submodules("Stays");
     change(&thread);
-    let left = thread.look().unsaved;
+    let left = thread.status().unsaved;
     assert!(left.uncommitted, "the thread says so");
     assert!(!thread.can_be_saved());
     assert!(!thread.goes_if(OnUnsaved::Save), "while its thread is open");
@@ -356,7 +356,7 @@ fn a_link_to_the_worktree_itself_doesnt_make_git_go_round_forever() {
     let monitor = format!("config core.fsmonitor {}", hook.display());
     run(&thread.tree.path, &monitor);
 
-    assert!(thread.look().unsaved.uncommitted);
+    assert!(thread.status().unsaved.uncommitted);
     last_worked_in_ms(&thread.tree).unwrap();
     let asked = fs::read_to_string(times).unwrap().lines().count();
     assert!(asked <= 20, "git asked {asked} times");
@@ -447,7 +447,7 @@ fn a_merged_pull_request_says_nothing_about_a_submodules_commits() {
     let thread = project.with_submodules("Merged");
     commit(&thread.at("libs/sub"), "work");
     run(&thread.tree.path, "commit --quiet --all -m bump");
-    assert!(!thread.look().loses_nothing());
+    assert!(!thread.status().is_clean());
 }
 
 #[test]

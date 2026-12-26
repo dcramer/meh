@@ -1,7 +1,7 @@
 use super::{
     ExportError, ExportLimits, ExportedFile, Habitat, OnUnsaved, Pushed, Question, Reply, Restored,
     exported_file::resolve_path,
-    worktree::{Leaving, Look},
+    worktree::{Leaving, WorktreeStatus},
 };
 use crate::{
     gateway_client::GatewayClient, repository::ForAgents, store::Local, worker::WorkerError,
@@ -73,8 +73,8 @@ impl Habitat for Folder {
         })
     }
 
-    fn look(&self) -> Reply<'_, Look> {
-        Box::pin(async { Ok(Look::NOTHING_IS_THERE) })
+    fn look(&self) -> Reply<'_, WorktreeStatus> {
+        Box::pin(async { Ok(WorktreeStatus::CLEAN) })
     }
 
     fn has_nothing_saved(&self) -> Reply<'_, bool> {

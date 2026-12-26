@@ -10,8 +10,8 @@ use crate::{
     git::Result as Done,
     git_proxy::GitProxy,
     habitat::{
-        ExportError, ExportLimits, ExportedFile, Habitat, Leaving, Look, NewTree, OnUnsaved,
-        Pushed, Question, Reply, Repos, Restored,
+        ExportError, ExportLimits, ExportedFile, Habitat, Leaving, NewTree, OnUnsaved, Pushed,
+        Question, Reply, Repos, Restored, WorktreeStatus,
         worktree::{self, Within, Worktree, why_off_its_own},
     },
     private::remove,
@@ -342,10 +342,10 @@ impl Habitat for Sandbox {
         Box::pin(self.carries_out(path, limits))
     }
 
-    fn look(&self) -> Reply<'_, Look> {
+    fn look(&self) -> Reply<'_, WorktreeStatus> {
         Box::pin(async move {
             if !self.is_there() {
-                return Ok(Look::NOTHING_IS_THERE);
+                return Ok(WorktreeStatus::CLEAN);
             }
             match self.has_last_said() {
                 Some(said) => Ok(said.look),

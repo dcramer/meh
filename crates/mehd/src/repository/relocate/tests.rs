@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    habitat::{OnUnsaved, Project, create, has_any_of, look, put_away, restore},
+    habitat::{OnUnsaved, Project, create, has_any_of, inspect, put_away, restore},
     repository::fixture::Repo,
 };
 use std::os::unix::fs::symlink;
@@ -81,7 +81,7 @@ fn submodules_move_along_more_than_once() {
                 assert_eq!(top, folder.canonicalize().unwrap());
             }
         }
-        assert!(!look(&to, &thread.tree).unwrap().unsaved.uncommitted);
+        assert!(!inspect(&to, &thread.tree).unwrap().unsaved.uncommitted);
         from = to;
     }
     let leaving = put_away(&from, &thread.tree, OnUnsaved::Save, false).unwrap();

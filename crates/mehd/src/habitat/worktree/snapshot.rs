@@ -1,6 +1,6 @@
 use super::{
     Worktree,
-    look::{a_snapshot_misses, has_too_much_new, path_in, status},
+    status::{entry_blocks_snapshot, entry_path, exceeds_untracked_limit, porcelain_status},
     submodules, uncommitted,
 };
 use crate::git::{self, GitError, Result, commit_at, git, git_bytes, run};
@@ -30,18 +30,18 @@ pub fn save(repo: &Path, tree: &Worktree) -> Result<bool> {
 pub fn save_some(repo: &Path, tree: &Worktree, is_chat: bool) -> Result<()> {
     let staged = git(&tree.path, ["write-tree"]).ok();
     let copy = IndexCopy::of(tree)?;
-    let entries = status(&tree.path)?;
-    let is_missed = |entry: &&String| !entry.starts_with("u ") && a_snapshot_misses(entry);
+    let entries = porcelain_status(&tree.path)?;
+    let is_missed = |entry: &&String| !entry.starts_with("u ") && entry_blocks_snapshot(entry);
     let missed = entries
         .iter()
         .filter(is_missed)
-        .filter_map(|it| path_in(it));
+        .filter_map(|it| entry_path(it));
     let but = missed.map(|path| format!(":(top,exclude,literal){path}"));
     let which: Vec<_> = [":/".to_owned()].into_iter().chain(but).collect();
     let list = copy.index.with_file_name("meh-paths");
     std::fs::write(&list, which.join("\0"))?;
     let from = format!("--pathspec-from-file={}", list.display());
-    let what = match is_chat || !has_too_much_new(tree, &entries) {
+    let what = match is_chat || !exceeds_untracked_limit(tree, &entries) {
         true => "--all",
         false => "--update",
     };
@@ -155,7 +155,7 @@ fn put_back(tree: &Worktree, started: &str, saved: &str, to: &str) -> Result<()>
 mod tests {
     use super::*;
     use crate::{
-        habitat::worktree::{look::MOST_NEW_BYTES, *},
+        habitat::worktree::{status::MAX_UNTRACKED_BYTES, *},
         repository::fixture::{Repo, commit, give_identity},
     };
     use std::{ffi::OsStr, fs};
@@ -169,7 +169,7 @@ mod tests {
         fs::remove_file(tree.path.join("old")).unwrap();
         fs::write(tree.path.join("changed"), "again").unwrap();
         fs::write(tree.path.join("new"), "x").unwrap();
-        assert!(look(&repo.repo(), &tree).unwrap().can_all_be_saved());
+        assert!(inspect(&repo.repo(), &tree).unwrap().can_snapshot_all());
         assert!(repo.puts_away(&tree, OnUnsaved::Save));
         assert!(!tree.path.exists());
 
@@ -178,7 +178,7 @@ mod tests {
         assert_eq!(read("old"), None);
         assert_eq!(read("changed").unwrap(), "again");
         assert_eq!(read("new").unwrap(), "x");
-        assert!(!look(&repo.repo(), &tree).unwrap().loses_nothing());
+        assert!(!inspect(&repo.repo(), &tree).unwrap().is_clean());
 
         assert!(repo.puts_away(&tree, OnUnsaved::Save));
         forget(&repo.repo(), &tree).unwrap();
@@ -208,7 +208,7 @@ mod tests {
         let before = status(&tree);
         assert_eq!(before.lines().count(), 6, "{before}");
 
-        assert!(look(&repo.repo(), &tree).unwrap().can_all_be_saved());
+        assert!(inspect(&repo.repo(), &tree).unwrap().can_snapshot_all());
         assert!(repo.puts_away(&tree, OnUnsaved::Save));
         restore(&repo.repo(), &tree).unwrap();
         assert_eq!(status(&tree), before);
@@ -445,7 +445,7 @@ mod tests {
         for is_chat in [false, true] {
             let tree = repo.thread("Built");
             let built = fs::File::create(tree.path.join("built")).unwrap();
-            built.set_len(MOST_NEW_BYTES + 1).unwrap();
+            built.set_len(MAX_UNTRACKED_BYTES + 1).unwrap();
             fs::write(tree.path.join("README.md"), "changed").unwrap();
             assert!(!goes(&tree, OnUnsaved::Save, is_chat), "it's still open");
             assert!(goes(&tree, OnUnsaved::SaveSome, is_chat));

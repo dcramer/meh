@@ -1,4 +1,4 @@
-use super::{Worktree, look::is_dirty};
+use super::{Worktree, status::is_dirty};
 use crate::git::{GitError, Result, git, git_bytes};
 use std::{
     ffi::{OsStr, OsString},

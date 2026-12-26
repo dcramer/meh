@@ -182,8 +182,8 @@ impl Actor {
         if on_unsaved != OnUnsaved::Save {
             return Ok(None);
         }
-        let look = self.habitat().look().await?;
-        Ok((!look.can_all_be_saved()).then_some(Cleanup::Kept))
+        let status = self.habitat().look().await?;
+        Ok((!status.can_snapshot_all()).then_some(Cleanup::Kept))
     }
 
     pub(super) async fn cleaned_up(

@@ -26,12 +26,12 @@ use std::{
     sync::RwLockReadGuard,
 };
 pub use worktree::{
-    Counted, Leaving, Look, MadeSince, OnUnsaved, PutAwayTree, Worktree, delete, delete_whats_left,
-    drop_merged, has_any_of, slug, start_chat, where_it_ended,
+    Counted, Leaving, MadeSince, OnUnsaved, PutAwayTree, Worktree, WorktreeStatus, delete,
+    delete_whats_left, drop_merged, has_any_of, slug, start_chat, where_it_ended,
 };
 #[cfg(test)]
 pub(crate) use worktree::{
-    Project, checked_out, comes_back_at, create, discard, has_nothing_saved, look, put_away,
+    Project, checked_out, comes_back_at, create, discard, has_nothing_saved, inspect, put_away,
     restore,
 };
 
@@ -50,7 +50,7 @@ pub trait Habitat: Send + Sync {
         limits: ExportLimits,
     ) -> Reply<'_, Result<ExportedFile, ExportError>>;
 
-    fn look(&self) -> Reply<'_, Look>;
+    fn look(&self) -> Reply<'_, WorktreeStatus>;
     fn has_nothing_saved(&self) -> Reply<'_, bool>;
     fn comes_back_at(&self) -> Reply<'_, String>;
     fn comes_home(&self) -> Reply<'_, ()>;

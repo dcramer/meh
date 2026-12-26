@@ -1,7 +1,6 @@
 mod branches;
 mod changes;
 mod chat;
-mod look;
 mod made;
 mod naming;
 mod off_branch;
@@ -9,6 +8,7 @@ mod pushing;
 mod put_away;
 mod record;
 mod snapshot;
+mod status;
 mod submodules;
 
 use crate::{
@@ -33,7 +33,6 @@ pub(crate) use submodules::tests::Project;
 pub use branches::{PutAwayTree, drop_merged};
 pub use changes::{changes, diff};
 pub use chat::{commit_all, start_chat, start_chat_over};
-pub use look::{Look, OnUnsaved, last_worked_in_ms, look};
 pub use made::{Counted, MadeSince, made_since};
 pub use naming::{free_name, is_named_after, name_branch, slug};
 pub use pushing::{Within, is_on_its_own, push, why_not, why_off_its_own};
@@ -41,6 +40,7 @@ pub use put_away::{
     LEAVING, Leaving, comes_back_at, delete, delete_whats_left, discard, forget, is_back, put_away,
     restore,
 };
+pub use status::{OnUnsaved, WorktreeStatus, inspect, last_worked_in_ms};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]

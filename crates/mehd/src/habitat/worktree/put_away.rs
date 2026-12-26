@@ -1,6 +1,6 @@
 use super::{
-    OnUnsaved, Worktree, checked_out, kept, look, look::is_there, off_branch, own_branch,
-    record::Record, snapshot, submodules, uncommitted, was_on, where_it_ended,
+    OnUnsaved, Worktree, checked_out, inspect, kept, off_branch, own_branch, record::Record,
+    snapshot, status::worktree_exists, submodules, uncommitted, was_on, where_it_ended,
 };
 use crate::{
     git::{GitError, Result, commit_at, git},
@@ -42,7 +42,7 @@ pub fn put_away(
             return Ok(None);
         }
         or_go(on_unsaved, keep_where_it_ended(repo, tree))?;
-        if !is_there(tree)? {
+        if !worktree_exists(tree)? {
             or_go(on_unsaved, give_branches(repo, tree))?;
         }
         take_out(repo, tree).map(Some)
@@ -65,11 +65,11 @@ pub fn is_saved(
     on_unsaved: OnUnsaved,
     is_chat: bool,
 ) -> Result<bool> {
-    let look = look(repo, tree)?;
-    if look.loses_nothing() {
+    let status = inspect(repo, tree)?;
+    if status.is_clean() {
         return Ok(true);
     }
-    let is_all_saved = match look.can_all_be_saved() {
+    let is_all_saved = match status.can_snapshot_all() {
         true => snapshot::save(repo, tree),
         false => Ok(false),
     };
@@ -81,7 +81,7 @@ pub fn is_saved(
     if !may_lose_some || matches!(is_all_saved, Ok(true)) {
         return is_all_saved;
     }
-    if is_there(tree)? {
+    if worktree_exists(tree)? {
         or_go(on_unsaved, give_branches(repo, tree))?;
         or_go(on_unsaved, snapshot::save_some(repo, tree, is_chat))?;
     }
@@ -146,7 +146,7 @@ pub fn keep(repo: &Path, tree: &Worktree, commit: &str) -> Result<()> {
 }
 
 pub fn move_aside(tree: &Worktree) -> Result<Leaving> {
-    Ok(Leaving(match is_there(tree)? {
+    Ok(Leaving(match worktree_exists(tree)? {
         true => {
             let name = tree.path.file_name().unwrap_or_default().to_string_lossy();
             let to = format!("{LEAVING}{name}-{}", now_ms());
@@ -583,7 +583,12 @@ mod tests {
         assert!(repo.puts_away(&moved, OnUnsaved::Save));
 
         fs::remove_dir_all(records.join(own_name(&forgotten.branch))).unwrap();
-        assert!(look(&repo.repo(), &forgotten).unwrap().unsaved.uncommitted);
+        assert!(
+            inspect(&repo.repo(), &forgotten)
+                .unwrap()
+                .unsaved
+                .uncommitted
+        );
         assert!(
             !repo.puts_away(&forgotten, OnUnsaved::Save),
             "nobody can tell"
@@ -623,7 +628,7 @@ mod tests {
         for tree in [&merged, &detached] {
             let moved = repo.dir.join("moved");
             fs::rename(&tree.path, &moved).unwrap();
-            assert!(look(&main, tree).unwrap().unsaved.uncommitted);
+            assert!(inspect(&main, tree).unwrap().unsaved.uncommitted);
             assert!(!repo.puts_away(tree, OnUnsaved::Save));
             fs::rename(&moved, &tree.path).unwrap();
         }
@@ -746,10 +751,10 @@ mod tests {
         let tree = repo.thread("Away");
         let trees = tree.path.parent().unwrap();
         fs::rename(trees, repo.dir.join("away")).unwrap();
-        assert!(look(&repo.repo(), &tree).is_err());
+        assert!(inspect(&repo.repo(), &tree).is_err());
         assert!(put_away(&repo.repo(), &tree, OnUnsaved::GoAnyway, false).is_err());
         fs::rename(repo.dir.join("away"), trees).unwrap();
-        assert!(!look(&repo.repo(), &tree).unwrap().unsaved.uncommitted);
+        assert!(!inspect(&repo.repo(), &tree).unwrap().unsaved.uncommitted);
     }
 
     #[test]

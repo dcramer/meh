@@ -1,6 +1,6 @@
 use crate::{
     git::git,
-    habitat::worktree::{OnUnsaved, Worktree, commit_all, look, restore},
+    habitat::worktree::{OnUnsaved, Worktree, commit_all, inspect, restore},
     repository::fixture::{Repo, commit},
 };
 use std::fs;
@@ -12,11 +12,11 @@ fn run(tree: &Worktree, line: &str) -> bool {
 fn stays(repo: &Repo, tree: &Worktree) {
     let title = &tree.branch;
     assert!(
-        look(&repo.repo(), tree).unwrap().unsaved.uncommitted,
+        inspect(&repo.repo(), tree).unwrap().unsaved.uncommitted,
         "{title}"
     );
     assert!(
-        !look(&repo.repo(), tree).unwrap().can_all_be_saved(),
+        !inspect(&repo.repo(), tree).unwrap().can_snapshot_all(),
         "{title}"
     );
     assert!(!repo.puts_away(tree, OnUnsaved::Save), "{title}");
@@ -26,11 +26,11 @@ fn stays(repo: &Repo, tree: &Worktree) {
 fn goes(repo: &Repo, tree: &Worktree) {
     let title = &tree.branch;
     assert!(
-        !look(&repo.repo(), tree).unwrap().unsaved.uncommitted,
+        !inspect(&repo.repo(), tree).unwrap().unsaved.uncommitted,
         "{title}"
     );
     assert!(
-        look(&repo.repo(), tree).unwrap().can_all_be_saved(),
+        inspect(&repo.repo(), tree).unwrap().can_snapshot_all(),
         "{title}"
     );
     assert!(repo.puts_away(tree, OnUnsaved::Save));
@@ -48,7 +48,7 @@ fn what_an_unfinished_rebase_or_patch_put_aside_keeps_the_worktree() {
     assert!(run(&tree, "rebase --continue"));
     let changed = fs::read_to_string(tree.path.join("one")).unwrap();
     assert_eq!(changed, "changed");
-    assert!(look(&repo.repo(), &tree).unwrap().can_all_be_saved());
+    assert!(inspect(&repo.repo(), &tree).unwrap().can_snapshot_all());
 
     let tree = repo.thread("Patch");
     let patch = repo.dir.join("a.patch");
@@ -169,7 +169,7 @@ fn a_rebase_on_no_branch_keeps_the_worktree_until_it_is_pushed() {
         assert!(run(&tree, "update-ref refs/heads/resolved HEAD"));
         assert!(run(&tree, &format!("switch --quiet {}", tree.branch)));
         assert!(
-            !look(&repo.repo(), &tree).unwrap().unsaved.uncommitted,
+            !inspect(&repo.repo(), &tree).unwrap().unsaved.uncommitted,
             "{how}"
         );
         assert!(run(&tree, "branch --quiet -D resolved"));
@@ -211,7 +211,7 @@ fn whats_only_looked_at_or_had_a_branch_doesnt_keep_the_worktree() {
     assert!(run(&tree, &format!("switch --quiet {}", tree.branch)));
     assert!(run(&tree, "branch --quiet -D renamed"));
     assert!(
-        !look(&repo.repo(), &tree).unwrap().unsaved.uncommitted,
+        !inspect(&repo.repo(), &tree).unwrap().unsaved.uncommitted,
         "a deleted branch"
     );
     assert!(run(&tree, &format!("switch --quiet --detach {theirs}")));

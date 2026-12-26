@@ -1,6 +1,6 @@
 use crate::{
     habitat::{
-        Look, Question,
+        Question, WorktreeStatus,
         worktree::{LEAVING, delete},
     },
     log_error,
@@ -27,7 +27,7 @@ pub struct Room(PathBuf);
 #[derive(Serialize, Deserialize)]
 pub struct LastSaid {
     pub answers: Vec<(Question, Value)>,
-    pub look: Look,
+    pub look: WorktreeStatus,
 }
 
 pub fn threads_in(rooms: &Path) -> BTreeSet<ThreadId> {
