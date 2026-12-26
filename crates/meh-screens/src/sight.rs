@@ -85,11 +85,12 @@ impl Sight {
             return false;
         };
         let at = eased(glide.began, glide.lasts, now);
-        self.view = Some(glide.from.between(glide.to, at));
         if at >= 1. {
-            self.glide = None;
+            self.jumps(glide.to);
+            return false;
         }
-        self.glide.is_some()
+        self.view = Some(glide.from.between(glide.to, at));
+        true
     }
 
     pub fn belongs_at(&self, its: &OnScreen, mode: Mode, agent: Option<Side>) -> Option<View> {
@@ -306,6 +307,22 @@ mod tests {
         assert_ne!(sight.view(), Some(to));
         assert!(!sight.goes_on(began + GLIDES_FOR * 2));
         assert_eq!(sight.view(), Some(to));
+    }
+
+    #[test]
+    fn it_still_follows_after_a_glide_and_a_drag_that_moves_nothing() {
+        for high in [585.14, 613.7, 700.3, 811.9] {
+            let mut sight = page_in_a_panel();
+            sight.room = (399.24, high);
+            sight.jumps(sight.fits().unwrap().whole());
+            sight.glides(
+                sight.fits().unwrap().agent(Some((641.3, 402.7))),
+                GLIDES_FOR,
+            );
+            sight.goes_on(Instant::now() + GLIDES_FOR * 2);
+            assert_eq!(sight.moves((0., -30.)), (0., -30.));
+            assert_eq!(sight.keeps, Keeps::Agent, "{high}");
+        }
     }
 
     #[test]

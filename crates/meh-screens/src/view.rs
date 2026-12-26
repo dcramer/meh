@@ -6,6 +6,7 @@ const READABLE: f32 = 0.5;
 const WHEEL: f32 = 450.;
 const MOST_AT_ONCE: f32 = 0.5;
 const CALM: f32 = 0.7;
+const ROUNDING: f32 = 0.01;
 
 pub type Side = (f32, f32);
 
@@ -58,7 +59,7 @@ impl Fits {
         let zoom = view.zoom.clamp(self.least(), CLOSEST);
         let along = |at: f32, its: f32, room: f32| {
             let left = room - its * zoom;
-            if left >= 0. {
+            if left > -ROUNDING {
                 left / 2.
             } else {
                 at.clamp(left, 0.)
@@ -225,6 +226,18 @@ mod tests {
         assert!(is_near(left, (0., -30.)));
         let (_, left) = PANEL.moved(PANEL.whole(), (5., 5.));
         assert!(is_near(left, (5., 5.)));
+    }
+
+    #[test]
+    fn a_page_that_just_fills_the_room_has_nowhere_to_go() {
+        for high in [470., 480., 613.7, 700.3] {
+            let fits = Fits {
+                room: (400., high),
+                ..PANEL
+            };
+            let view = fits.agent(None);
+            assert_eq!(fits.moved(view, (0., -30.)), (view, (0., -30.)));
+        }
     }
 
     #[test]
