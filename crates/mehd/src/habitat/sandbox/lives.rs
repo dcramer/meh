@@ -15,7 +15,9 @@ use crate::{
         worktree::{self, Within, Worktree, why_off_its_own},
     },
     private::remove,
-    repository::{self, ForAgents, Toward, for_agents, included, included_for_agents},
+    repository::{
+        self, ForAgents, Toward, agent_worktree_include_files, for_agents, worktree_include_files,
+    },
     runner::{NoAnswer, Runtime},
     worker::WorkerError,
 };
@@ -437,7 +439,7 @@ impl Habitat for Sandbox {
             }
             self.in_repo(|repo, its| {
                 let at = worktree::comes_back_at(repo, &its.tree)?;
-                let copied = included_for_agents(repo, &its.tree.base)?;
+                let copied = agent_worktree_include_files(repo, &its.tree.base)?;
                 for_agents(repo.to_owned(), &at, &copied)
             })
             .await
@@ -452,7 +454,8 @@ impl Habitat for Sandbox {
         Box::pin(async move {
             let from = self.lodging.room.given_files();
             let files = self.in_repo(|repo, its| {
-                let files = included(repo, &its.tree.base).map_err(WorkerError::from)?;
+                let files =
+                    worktree_include_files(repo, &its.tree.base).map_err(WorkerError::from)?;
                 let given = its.lodging.room.given_files();
                 fs::create_dir_all(&given)
                     .and_then(|()| repository::copy(repo, &given, &files))

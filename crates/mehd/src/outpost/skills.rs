@@ -15,7 +15,10 @@ use crate::{
     home::Home,
     log_error,
     packs::{about::shortened, is_a_name, is_a_sum, sum_of},
-    repository::{self, ForAgents, Toward, for_agents, included_for_agents, included_in_a_new_one},
+    repository::{
+        self, ForAgents, Toward, agent_worktree_include_files,
+        agent_worktree_include_files_at_start, for_agents,
+    },
 };
 use meh_link::{
     api::{for_worker, order::GivenSkill},
@@ -228,7 +231,7 @@ impl Outpost {
         let Ok(Some(repo)) = self.known_checkout(project).map(|it| it.filter(|_| !skips)) else {
             return vec![];
         };
-        let look = meh_telemetry::blocking(move || included_in_a_new_one(&repo));
+        let look = meh_telemetry::blocking(move || agent_worktree_include_files_at_start(&repo));
         let found = tokio::time::timeout(NEWEST_WITHIN, look).await;
         found
             .ok()
@@ -257,7 +260,7 @@ impl Outpost {
         let _ = tokio::time::timeout(NEWEST_WITHIN, fetch).await;
         self.lay_out_for_agents(move || match repository::would_start_at(&repo) {
             Some(start) => {
-                let copied = included_for_agents(&repo, &start)?;
+                let copied = agent_worktree_include_files(&repo, &start)?;
                 for_agents(repo, &start, &copied)
             }
             None => Ok(ForAgents::default()),

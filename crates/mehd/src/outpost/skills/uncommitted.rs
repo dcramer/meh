@@ -4,7 +4,7 @@ use crate::{
     formatting::error_string,
     outpost::Outpost,
     packs::sum_of,
-    repository::{included_in_a_new_one, uncommitted_skills},
+    repository::{agent_worktree_include_files_at_start, uncommitted_skills},
 };
 use meh_proto::id::ProjectId;
 use std::{
@@ -34,7 +34,7 @@ impl Outpost {
             return Ok(None);
         };
         let look = meh_telemetry::blocking(move || {
-            uncommitted_skills(&repo, &included_in_a_new_one(&repo)?)
+            uncommitted_skills(&repo, &agent_worktree_include_files_at_start(&repo)?)
         });
         let found = tokio::time::timeout(NEWEST_WITHIN, look).await;
         let found = found.map_err(|_| "looking for them took too long")?;

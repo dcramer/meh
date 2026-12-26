@@ -7,7 +7,9 @@ use crate::{
     gateway_client::GatewayClient,
     git,
     git_proxy::GitProxy,
-    repository::{self, ForAgents, Toward, for_agents, included, included_for_agents},
+    repository::{
+        self, ForAgents, Toward, agent_worktree_include_files, for_agents, worktree_include_files,
+    },
     search_path,
     store::Local,
     worker::WorkerError,
@@ -144,7 +146,7 @@ impl Habitat for Host {
                 return Ok(ForAgents::default());
             }
             let at = worktree::comes_back_at(repo, &host.tree)?;
-            let copied = included_for_agents(repo, &host.tree.base)?;
+            let copied = agent_worktree_include_files(repo, &host.tree.base)?;
             for_agents(repo.to_owned(), &at, &copied)
         })
     }
@@ -155,7 +157,7 @@ impl Habitat for Host {
 
     fn copy_in(&self) -> Reply<'_, ()> {
         self.in_repo(|repo, host| {
-            let files = included(repo, &host.tree.base)?;
+            let files = worktree_include_files(repo, &host.tree.base)?;
             let copied = repository::copy(repo, &host.tree.path, &files);
             copied.map_err(|error| {
                 WorkerError::Agent(format!("couldn't copy the project's files: {error}"))

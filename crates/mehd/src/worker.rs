@@ -1231,7 +1231,8 @@ impl Worker {
             let sandbox = new.sandbox;
             let make = move || {
                 let (tree, lives_in) = habitat::make(&its, sandbox)?;
-                let gets_files = !is_chat && repository::includes_any(&its.repo, &tree.base);
+                let gets_files =
+                    !is_chat && repository::has_worktree_includes(&its.repo, &tree.base);
                 Ok::<_, WorkerError>((tree, lives_in, gets_files))
             };
             meh_telemetry::blocking(make).await??
