@@ -5,65 +5,71 @@ Tags, releases and the Release workflow need the user's yes. What has to stay tr
 
 ## A release
 
-GitHub builds, inspects and signs it, and stops before signing until the person has approved that there. Then it tries the Mac apps
-on its own Macs, Linux on x64 tries the rest in throwaway VMs, and the person publishes it.
+1. On GitHub, choose **Actions > Release > Run workflow** on `main`. Leave both fields empty for the newest commit and
+   the next minor version. After 0.4.0 that's 0.5.0. To choose another commit on `main`, paste its full hash. For fixes
+   only, enter a version such as `0.4.1`. Resolve [#596](https://github.com/dcramer/meh/issues/596) before the first
+   patch release. A device coming from a nightly can otherwise interrupt running agents.
+2. GitHub opens an empty draft on that commit, then tests, builds and inspects the downloads. Read the run summary.
+   Only the person chooses **Review deployments > release > Approve and deploy**. GitHub keeps the signed files for 14 days from upload.
+3. GitHub signs the files and tries them on Linux x64 and Macs. Wait for **ready**. It compares GitHub's checksums
+   with the files that passed and puts the signed notice in the draft last. The run keeps the pictures. It doesn't
+   install or update on Windows or Linux on ARM. Before starting a release, Windows can be tried on a nightly
+   with `mise release verify nightly`.
+4. Follow the draft link from **ready**. Read and edit the proposed notes. They're what **Changelog** opens.
+   Only the person clicks **Publish release**. Leave it a full release and the latest. Publishing makes the tag
+   and fixes the files for good. Publishing an empty draft uses up the version and breaks new downloads.
+5. **Offer** starts on publication. It checks the signed files and tag, puts the notice on `release-notice`,
+   starts [TestFlight](#the-iphone-app) for Beta and checks the notice and downloads at meh.tools.
 
-1. `mise test --clean` runs a release's checks on the last commit, in a fresh clone. `mise audit-packages` looks for known
-   security problems.
-2. If `version` in `Cargo.toml` isn't the one you want, change it and commit it with `Cargo.lock`.
-3. Write `release-notes/<version>.md` and commit it. It's the release's page on GitHub, and what **Changelog** in the app opens:
-   what people can do now, what changed for them and what doesn't work yet, at a high level. No list of commits.
-4. `git tag v0.2.0 && git push origin main v0.2.0`. This starts nothing.
-5. Put the next minor version in `Cargo.toml` and `Cargo.lock` on `main`, such as 0.3.0 after 0.2.0: nightlies are named after
-   it. If the next release turns out to only fix things, step 2 still makes it 0.2.1. Its build number is higher, so nightlies
-   update to it too.
-6. `gh workflow run release.yml -f tag=v0.2.0`, always from `main`: it's the only branch that gets the keys. It takes about an
-   hour, and then waits for **Review deployments** on the run's page, which says what gets signed. Approving signs it, makes the
-   draft, and tries the Mac apps. Without a tag
-   it only checks what's [set up once](#whats-set-up-once), and with `-f builds=true` it tries the builds of `main`.
-7. On Linux on x64, check out the tag and get what was signed: `gh run download <run> -n signed -D ~/meh-0.2.0`. Then
-   `mise release verify ~/meh-0.2.0` installs, uses and updates the draft's files in throwaway VMs. What the same run found on
-   GitHub's Macs goes beside it: `gh run download <run> -n verified-macs -D ~/meh-0.2.0.verified`. `offer` needs both. What nothing
-   tries yet, try by hand on a computer where it can replace nothing: Linux on ARM.
-   `mise release ready ~/meh-0.2.0` then says if anything is missing.
-8. Publish the draft on GitHub. New downloads get it at once. Never mark it as a pre-release: the links on meh.tools would skip
-   it.
-9. On `main`, `mise release offer ~/meh-0.2.0` pushes the notice that was verified, waits until meh.tools has it, and checks what the
-   site serves. Gateways and apps then update.
+### If it stops halfway
 
-| Verifies | Needs |
-| --- | --- |
-| **Linux on x64,** also in WSL | Docker that works without `sudo`, `/dev/kvm`, 24 GB of memory, 45 GB of free space |
-| **A Mac** with Apple silicon | macOS 14 or newer, `brew install openai/tools/tart`, 80 GB of free space |
-
-Both need the repository, `mise setup` and `gh auth login`. A Mac of your own is only for when GitHub's can't do it, or to try what
-they can't: a restart, and a Mac without the internet. Get the signed files there too, run the same command, and copy `mac.json` and
-the pictures from its `~/meh-0.2.0.verified`.
+- **Before signing**, a change to workflow files on `main` can keep GitHub from making the draft on an earlier commit.
+  Use a newer commit. A new Release run replaces an empty draft. Before a new Release run, the person
+  must publish a finished draft or delete a draft with files.
+- **For an interruption**, use **Re-run failed jobs**. If only a check was wrong, fix it on `main`. Within 14 days
+  run **Actions > Verify > Run workflow** on `main` with the number at the end of the original Release run's URL.
+  It tries those same signed files on Linux and Macs and finishes the original draft. It never signs.
+- **If ready stopped**, rerun the failed jobs. Matching files stay. If a file differs, have the person delete
+  the draft and start a new Release run. Never publish a partially filled draft.
+- **If Offer stopped**, rerun it or run `mise release offer` on an up-to-date `main` with the tags and Docker on
+  Linux x64. If a newer notice or a change to `notice.txt` intervened, review that change first. When the latest
+  release should go out, [run Notice](#changing-something-without-a-release), then rerun Offer to finish.
+  If only TestFlight failed, rerun its own job.
+- **To withdraw a release**, set `version` in `notice.txt` to the previous version and [run Notice](#changing-something-without-a-release).
+  People who already updated keep their version.
 
 ### When GitHub can't build it
 
-The same scripts run on your own computers, and only replace step 6. The draft, the downloads and what deploys meh.tools are on
-GitHub too, so if all of it is down, wait.
+If Actions can't build, use the same scripts on your computers. Drafts and publishing still need GitHub.
+With permission, tag the chosen commit on `main` and push the tag, for example `git tag v0.5.0 && git push origin v0.5.0`.
+Check out that tag on every computer. Prepare the notes in a separate file following the
+[guide](../release-notes/README.md). Run `mise setup`, `gh auth login` and `mise x -- sentry auth login` on each computer.
 
-Check out the tag on every computer first: `mac`, `apps` and `draft` refuse files from another commit. If the run got as far as
-**Review deployments,** its files are fine, so don't build them again: `gh run download <run> -n built -D ~/meh-0.2.0`, and go on
-with `draft`. Cancel that run, so nobody approves it later.
+| Where | What it needs |
+| --- | --- |
+| Linux x64, also in WSL | Docker without `sudo`, `/dev/kvm`, 24 GB of memory, 45 GB free |
+| Mac with Apple silicon | [Apple signing](#signing-and-releasing-from-a-mac), macOS 14 or newer, `brew install openai/tools/tart`, 80 GB free |
+| Linux ARM or the same Mac | Docker for ARM |
 
-Otherwise build them. That takes a Mac with [what signs for Apple](#signing-and-releasing-from-a-mac), Docker on Linux on x64, and
-Docker on ARM, which can be the same Mac. Run `mise setup` and `mise x -- sentry auth login` on each.
+Copy the whole folder between computers after each step and compare the SHA-256 sums.
 
 ```bash
-mise release mac ~/meh-0.2.0                                  # on the Mac: every mehd, and both Mac apps
-mise release apps ~/meh-0.2.0                                 # with Docker on ARM: the Linux app for ARM
-mise release apps ~/meh-0.2.0                                 # on Linux on x64: its Linux app, and the Windows app
-mise release verify ~/meh-0.2.0                               # there too: inspect the files before they're signed
-scripts/release-here.sh draft ~/meh-0.2.0 ~/primary-key.pem   # the person, where their key is: it asks for the passphrase
+mise release mac ~/meh-0.5.0
+mise release apps ~/meh-0.5.0
+mise release apps ~/meh-0.5.0
+mise release verify ~/meh-0.5.0 inspect
+scripts/release-here.sh draft ~/meh-0.5.0 ~/notes.md ~/primary-key.pem
 ```
 
-**Copy the whole folder** to the next computer after each step, such as with `scp -r`, and compare every sha256. What `draft` signed
-goes to Linux on x64 and to a Mac, which both verify it: it now has `notice` in it. Then go on with `mise release verify` in step 7.
+Run `mac` on the Mac, `apps` first on ARM and then on Linux x64, and `inspect` on Linux x64. Only the person runs
+`draft` in their terminal with the key. That leaves the signed notice in the folder, outside the draft.
 
-`scripts/release-here.sh notice ~/primary-key.pem` signs a notice without GitHub. Run that on `main`, not on the tag.
+Run `mise release verify ~/meh-0.5.0` on both Linux x64 and the Mac with that folder. Copy the Mac's `mac.json` and
+pictures to Linux in `~/meh-0.5.0.verified`. Run `mise release ready ~/meh-0.5.0` there and check `pictures.html`.
+After the person publishes, run `mise release offer ~/meh-0.5.0` on `main`. Without a notice in the release,
+automatic Offer does nothing. The local command needs both verification records and starts TestFlight for Beta.
+
+For a notice alone, the person can run `scripts/release-here.sh notice ~/primary-key.pem`. This signs and publishes it.
 
 If a GPUI update changed the Windows app's shaders, `scripts/windows.sh` stops and says how to compile them again.
 
@@ -72,10 +78,11 @@ If a GPUI update changed the Windows app's shaders, `scripts/windows.sh` stops a
 
 ### The iPhone app
 
-`mise release offer` starts `gh workflow run testflight.yml -f ref=v0.2.0 -f to=beta`. On a Mac with the tag checked out,
+Offer starts `gh workflow run testflight.yml -f ref=v0.5.0 -f to=beta` for 0.5.0. On a Mac with the tag checked out,
 `mise ios testflight beta` does the same. It builds it, uploads it, waits until Apple has processed it, and gives it to the
 testers in `Beta`, with the release notes. Apple reviews the first build of a version before outside testers get it. A release's
-number at Apple ends in `.1`, so it's never taken for a nightly of the same commit. The App Store then takes that build.
+number at Apple ends in `.1`, so it's never taken for a nightly of the same commit. If Apple already has a higher build of
+this version, the job stops before building. Beta keeps the newer one.
 
 ## A nightly
 
@@ -84,34 +91,30 @@ GitHub makes one every night, on its own schedule in [`nightly.yml`](../.github/
 the same files, signs them with the nightly key, inspects them, and publishes a pre-release. Only then does it offer it, by
 replacing `notice` on the branch `nightly-notice`, since a published release can't change. If anything fails before that, people
 keep the last one. Then the iPhone app goes to TestFlight. If only that fails, computers have the nightly and phones don't. Only
-`mise release verify nightly` tries one in the VMs. Run it before a release's tag, so a verifier that fell behind the app shows there.
+`mise release verify nightly` tries one in the VMs. Run it before a release to catch changes to setup that the checks missed.
 
 However a run ends early, also by hand, what's missing runs again by itself, 3 times in all, or until the same tests failed twice in
 a row. If that isn't enough, GitHub opens the issue "Nightlies don't get through", and closes it once one works.
 
 **To stop a bad nightly,** add `nightly none` to [`notice.txt`](../scripts/notice.txt), then
-[have it signed, and push it](#changing-something-without-a-release). Gateways read it within 20 minutes, and then install none. Who has it
+[run Notice](#changing-something-without-a-release). Gateways stop taking nightlies on their next check. Who has it
 keeps it until the next release or nightly. So fix `main`, let the next nightly get out, and only then take the line away again:
 before that, it would offer the bad one again.
 
 ## Builds between releases
 
-`scripts/version.sh` gives every build a number, so of any two one is newer: `0.1.1-dev.131+698edcc` is made from the 131st
-commit of `main`, on the way to 0.1.1. A branch has the number of the commit it left `main` at. What follows `+` says which
+`scripts/version.sh` gives every build a number, so of any two one is newer: `0.5.0-dev.131+698edcc` is made from the 131st
+commit of `main`, on the way to 0.5.0. A branch has the number of the commit it left `main` at. What follows `+` says which
 code it is, not which is newer. A release has a number too, and phones show it behind the version.
 
 ## Changing something without a release
 
 Every gateway and app reads the signed `meh.tools/releases/notice` every 15 minutes. 0.1.0 and the first nightly do every 6 hours.
 Change [`notice.txt`](../scripts/notice.txt), push that to `main`, then run `gh workflow run notice.yml`. Its page shows what gets
-signed. Once the person has approved that there, put it on the site, commit it and push again:
+signed. Only the person approves it. The workflow writes the signed notice directly to `release-notice`.
+If the text changes while approval is pending, signing stops. Run Notice again and review the new text.
 
-```bash
-made=$(mktemp -d)
-gh run download <run> -n notice -D "$made" && cp "$made/notice" web/site/public/releases/
-```
-
-| Line | |
+| Line | Meaning |
 | --- | --- |
 | `version latest` | The version on offer. To withdraw a release, name the one before. Who has the new one keeps it |
 | `agent codex 0.200.3` | The newest version meh installs of an agent. Nobody goes back to an older one |
@@ -122,6 +125,32 @@ gh run download <run> -n notice -D "$made" && cp "$made/notice" web/site/public/
 It only chooses between things a release already allows. It never says what to run, where to get it or whose signature
 counts, and can't turn reports on.
 
+## Switching the site to the notice branch
+
+Do this once, **before landing the redirect**. Keep release and notice changes off `main` until the switch is complete.
+With permission, copy the exact Git blob that the site serves to an independent branch. In a checkout with the old site
+still on `origin/main`, run these commands in Bash.
+
+```bash
+set -euo pipefail
+git fetch origin main
+blob=$(git rev-parse origin/main:web/site/public/releases/notice)
+compare_notice() {
+  curl -fsSL "$1" | cmp - <(git cat-file blob "$blob")
+}
+compare_notice https://meh.tools/releases/notice
+tree=$(printf '100644 blob %s\tnotice\n' "$blob" | git mktree)
+seed=$(git commit-tree "$tree" -m "chore(release): Keep the current signed notice")
+git push origin "$seed:refs/heads/release-notice"
+compare_notice https://raw.githubusercontent.com/dcramer/meh/release-notice/notice
+git fetch origin main
+test "$blob" = "$(git rev-parse origin/main:web/site/public/releases/notice)"
+```
+
+Stop on any difference. Once the bytes match, land the redirect and removal of the static file together.
+After the production deployment, check that `curl -fsSI https://meh.tools/releases/notice` points to that raw URL
+and run `compare_notice https://meh.tools/releases/notice` in the same shell. Only then offer another notice.
+
 ## What's set up once
 
 | What | Where |
@@ -130,8 +159,8 @@ counts, and can't turn reports on.
 | **Two nightly keys.** The first signs on GitHub, for `main` only. The spare is kept offline | Both public halves in [`nightly-keys.txt`](../scripts/nightly-keys.txt), secret `MEH_NIGHTLY_KEY` in the environment `nightly` |
 | **Apple certificate,** a "Developer ID Application" `.p12` | Secrets `MAC_CERTIFICATE` (base64), `MAC_CERTIFICATE_PASSWORD` in the environment `apple`, for `main` only |
 | **App Store Connect API key,** a team key (Admin role) `.p8` | Secrets `APPLE_KEY` (the `.p8` file, or base64), `APPLE_KEY_ID`, `APPLE_ISSUER` in the environment `apple` |
-| **OpenAI API key** that has a model write what's new in a nightly. Without it, that's a list of commit titles | Secret `OPENAI_API_KEY` in the environment `nightly-notes`, for `main` only |
-| **A branch that says which nightly is on offer.** It shares nothing with `main`, and only the nightly job writes to it | Branch `nightly-notice` |
+| **OpenAI API key** for proposed release and nightly notes. Without it, that's a list of commit titles | Secret `OPENAI_API_KEY` in the environment `nightly-notes`, for `main` only |
+| **Signed notices** served through the temporary redirects at meh.tools | File `notice` on `release-notice` for releases and `nightly-notice` for nightlies |
 | **Sentry project** that stores no IP addresses | Variable `MEH_SENTRY_DSN`, secret `SENTRY_AUTH_TOKEN` for debug files |
 | **GitHub OAuth app,** with the callback `http://127.0.0.1/auth/callback` and device flow off. Its secret is in every download, so it isn't one | Variable `MEH_GITHUB_APP`: client ID, space, client secret |
 | **Sentry app,** a public one with the callback `http://127.0.0.1/auth/callback`. It has no secret | Variable `MEH_SENTRY_APP`: client ID |
