@@ -46,19 +46,19 @@ use tokio::{sync::mpsc, task::JoinSet};
 
 const DATABASE: &str = "threads.db";
 const MAY_REPEAT: &str = "(You may already have heard this.";
-const HERE: usize = 0;
-const THERE: usize = 1;
+const LOCAL_DEVICE: usize = 0;
+const REMOTE_DEVICE: usize = 1;
 
 #[derive(Clone, Debug)]
-struct Heard {
+struct DeliveredMessage {
     who: ThreadId,
     handover: String,
     text: String,
 }
 
 #[derive(Default)]
-struct Room {
-    heard: Vec<Heard>,
+struct FakeRuntimeState {
+    heard: Vec<DeliveredMessage>,
     outputs: HashMap<ThreadId, mpsc::UnboundedSender<SessionOutput>>,
     next_seq: HashMap<ThreadId, u64>,
     is_led: bool,
@@ -66,19 +66,19 @@ struct Room {
 }
 
 #[derive(Clone, Default)]
-struct Crowd(Arc<Mutex<Room>>);
+struct FakeAgentRuntime(Arc<Mutex<FakeRuntimeState>>);
 
-struct Member {
+struct FakeSession {
     thread: ThreadId,
     title: String,
-    crowd: Crowd,
+    crowd: FakeAgentRuntime,
 }
 
 fn turn_ends(end: TurnEnd) -> EventKind {
     EventKind::turn_finished(end, Usage::default())
 }
 
-impl Crowd {
+impl FakeAgentRuntime {
     fn led() -> Self {
         let crowd = Self::default();
         crowd.is_led(true);
@@ -118,7 +118,7 @@ impl Crowd {
 
     fn hears(&self, who: ThreadId, handover: &str, content: &[Block]) {
         let text = texts(content).collect::<Vec<_>>().join("\n");
-        self.0.lock().unwrap().heard.push(Heard {
+        self.0.lock().unwrap().heard.push(DeliveredMessage {
             who,
             handover: handover.to_owned(),
             text,
@@ -144,7 +144,7 @@ impl Crowd {
     }
 }
 
-impl Session for Member {
+impl Session for FakeSession {
     fn send<'a>(
         &'a self,
         handover: &'a str,
@@ -188,7 +188,7 @@ impl Session for Member {
     }
 }
 
-impl Catalog for Crowd {
+impl Catalog for FakeAgentRuntime {
     fn prepare(&self, launch: Launch) -> Reply<'_, Prepared, NotStarted> {
         pretend::ready(launch.pretend(Harness::IN_MEH[0]))
     }
@@ -216,7 +216,7 @@ impl Catalog for Crowd {
     }
 }
 
-impl Runtime for Crowd {
+impl Runtime for FakeAgentRuntime {
     fn start_session(&self, spec: StartSession, _: Option<ProgramMatch>) -> Reply<'_, StartResult> {
         if self.0.lock().unwrap().cant_start {
             return Box::pin(async { Ok(StartResult::Failed("It can't start".to_owned())) });
@@ -231,7 +231,7 @@ impl Runtime for Crowd {
         let title = spec.title.unwrap_or_default();
         let id = format!("session of {title}");
         let crowd = self.clone();
-        let member = Member {
+        let member = FakeSession {
             thread,
             title,
             crowd,
@@ -280,9 +280,9 @@ impl Runtime for Crowd {
 }
 
 #[derive(Clone, Default)]
-struct GitHub(Arc<Mutex<(Vec<PrDetail>, u64)>>);
+struct FakeGitHub(Arc<Mutex<(Vec<PrDetail>, u64)>>);
 
-impl GitHub {
+impl FakeGitHub {
     fn has(pr: PrDetail) -> Self {
         Self(Arc::new(Mutex::new((vec![pr], 0))))
     }
@@ -340,7 +340,7 @@ fn has_settled(outpost: &Outpost, thread: ThreadId) -> bool {
     its.iter().all(|its| !its.fixing.is_unsettled())
 }
 
-async fn be_its_gateway(outpost: Outpost, github: GitHub) {
+async fn be_its_gateway(outpost: Outpost, github: FakeGitHub) {
     let all = github.now();
     if all.is_empty() {
         return;
@@ -396,21 +396,21 @@ async fn be_its_gateway(outpost: Outpost, github: GitHub) {
 
 type News = (SubthreadEnd, bool, String);
 
-struct Stop {
+struct Checkpoint {
     folder: PathBuf,
     heard_so_far: usize,
 }
 
-struct World {
+struct Simulation {
     dir: PathBuf,
     folder: PathBuf,
     setup: Setup,
     project: ProjectId,
-    crowd: Crowd,
-    github: GitHub,
+    crowd: FakeAgentRuntime,
+    github: FakeGitHub,
     fixes_itself: bool,
     devices: Vec<Outpost>,
-    stops: Arc<Mutex<Vec<Stop>>>,
+    stops: Arc<Mutex<Vec<Checkpoint>>>,
     running: JoinSet<()>,
     _whole: Option<meh_testing::Folder>,
 }
@@ -439,7 +439,7 @@ async fn carry_letters(from: Outpost, to: Vec<Outpost>) {
     }
 }
 
-impl World {
+impl Simulation {
     fn new(devices: usize) -> Self {
         let mut world = Self::not_started(devices);
         world.start(&world.folder.clone(), true);
@@ -460,8 +460,8 @@ impl World {
             folder,
             setup: Setup::default(),
             project: ProjectId::made_at(1),
-            crowd: Crowd::led(),
-            github: GitHub::default(),
+            crowd: FakeAgentRuntime::led(),
+            github: FakeGitHub::default(),
             fixes_itself: true,
             devices: vec![],
             stops: Arc::default(),
@@ -469,8 +469,8 @@ impl World {
         }
     }
 
-    fn after(&self, stop: &Stop) -> Self {
-        let crowd = Crowd::default();
+    fn after(&self, stop: &Checkpoint) -> Self {
+        let crowd = FakeAgentRuntime::default();
         let so_far = self.crowd.0.lock().unwrap().heard[..stop.heard_so_far].to_vec();
         crowd.0.lock().unwrap().heard = so_far;
         let mut world = Self {
@@ -504,7 +504,7 @@ impl World {
                     let folder = dir.join(stops.len().to_string());
                     let heard_so_far = crowd.times_heard();
                     copy_databases(&databases, &folder);
-                    stops.push(Stop {
+                    stops.push(Checkpoint {
                         folder,
                         heard_so_far,
                     });
@@ -629,7 +629,10 @@ impl World {
     }
 
     fn news(&self, parent: ThreadId) -> Vec<News> {
-        let log = self.devices[HERE].worker().after(parent, 0, 1000).unwrap();
+        let log = self.devices[LOCAL_DEVICE]
+            .worker()
+            .after(parent, 0, 1000)
+            .unwrap();
         let news = log.into_iter().filter_map(|event| match event.kind {
             EventKind::SubthreadFinished {
                 summary,
@@ -649,10 +652,10 @@ impl World {
 
     async fn finds_everything_told(&self, parent: ThreadId) {
         self.settles().await;
-        if self.devices[HERE].worker().summary(parent).is_err() {
+        if self.devices[LOCAL_DEVICE].worker().summary(parent).is_err() {
             return;
         }
-        self.tell(HERE, parent, "anything else?").await;
+        self.tell(LOCAL_DEVICE, parent, "anything else?").await;
         self.settles().await;
         for outpost in &self.devices {
             for (thread, (_, summary)) in outpost.worker().all().unwrap() {
@@ -661,7 +664,7 @@ impl World {
                 }
             }
         }
-        let rows = rows(&self.devices[HERE], parent);
+        let rows = rows(&self.devices[LOCAL_DEVICE], parent);
         let order: Vec<_> = rows.iter().filter_map(|row| row.heard_as).collect();
         assert!(order.is_sorted(), "{}: {rows:?}", self.dir.display());
         let is_open = |row: &Row| matches!(row.state.as_str(), "waiting" | "handed");
@@ -692,7 +695,7 @@ impl World {
         };
         let starts = lines(|kind| *kind == EventKind::TurnStarted);
         let ends = lines(|kind| matches!(kind, EventKind::TurnFinished { .. }));
-        let news = rows(&self.devices[HERE], parent);
+        let news = rows(&self.devices[LOCAL_DEVICE], parent);
         let prefix = format!("over:{child}:");
         let told: Vec<u64> = news
             .iter()
@@ -709,7 +712,10 @@ impl World {
             let went_on = starts.iter().any(|at| (two[0]..two[1]).contains(at));
             assert!(went_on, "{place}: \"{title}\" was told twice, {told:?}");
         }
-        let parents = self.devices[HERE].worker().after(parent, 0, 1000).unwrap();
+        let parents = self.devices[LOCAL_DEVICE]
+            .worker()
+            .after(parent, 0, 1000)
+            .unwrap();
         let shown = parents.iter().filter(|event| {
             matches!(&event.kind, EventKind::SubthreadFinished { thread, .. } if *thread == child)
         });

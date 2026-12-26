@@ -238,7 +238,7 @@ mod tests {
                 branch: "second".into(),
                 head: head.trim().to_owned(),
                 state,
-                ..crate::world::pull_requests::opened()
+                ..crate::simulation::pull_requests::sample_open_pr()
             };
             let pr = Known {
                 is: pr,

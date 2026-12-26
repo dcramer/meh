@@ -1,7 +1,7 @@
 use super::{
-    HERE, World,
+    LOCAL_DEVICE, Simulation,
     news::are_over,
-    pull_requests::{opened, passed},
+    pull_requests::{passed, sample_open_pr},
     turn_ends,
 };
 use crate::{
@@ -56,9 +56,9 @@ async fn queue(worker: &Worker, thread: ThreadId, text: &str) -> MessageId {
 
 #[tokio::test]
 async fn a_message_held_by_archiving_starts_nothing_when_the_thread_is_back() {
-    let world = World::new(1);
-    let worker = world.devices[HERE].worker();
-    let thread = world.thread(HERE, "One", None).await;
+    let world = Simulation::new(1);
+    let worker = world.devices[LOCAL_DEVICE].worker();
+    let thread = world.thread(LOCAL_DEVICE, "One", None).await;
     queue(worker, thread, "two").await;
     worker.archive(thread, Archived::ByHand).await.unwrap();
     assert!(!is_due(worker, thread));
@@ -69,13 +69,13 @@ async fn a_message_held_by_archiving_starts_nothing_when_the_thread_is_back() {
 
 #[tokio::test]
 async fn stopping_a_setup_holds_what_was_queued() {
-    let mut world = World::new(1);
+    let mut world = Simulation::new(1);
     world.setup = Setup {
         script: Some("sleep 60".into()),
         ..Setup::default()
     };
-    let thread = world.create(HERE, "One", None).await;
-    let worker = world.devices[HERE].worker();
+    let thread = world.create(LOCAL_DEVICE, "One", None).await;
+    let worker = world.devices[LOCAL_DEVICE].worker();
     queue(worker, thread, "two").await;
     worker.stop_turn(thread).await.unwrap();
     assert!(!is_due(worker, thread));
@@ -83,17 +83,17 @@ async fn stopping_a_setup_holds_what_was_queued() {
 
 #[tokio::test]
 async fn a_thread_stays_due_while_a_message_is_left() {
-    let world = World::new(1);
-    let worker = world.devices[HERE].worker();
+    let world = Simulation::new(1);
+    let worker = world.devices[LOCAL_DEVICE].worker();
     worker.set_most_turns(Some(2)).unwrap();
-    let first = world.thread(HERE, "First", None).await;
-    let _blocker = world.thread(HERE, "Blocker", None).await;
+    let first = world.thread(LOCAL_DEVICE, "First", None).await;
+    let _blocker = world.thread(LOCAL_DEVICE, "Blocker", None).await;
     worker.set_most_turns(Some(1)).unwrap();
     let ids = [
         queue(worker, first, "two").await,
         queue(worker, first, "three").await,
     ];
-    world.ends(HERE, first, "First").await;
+    world.ends(LOCAL_DEVICE, first, "First").await;
     assert!(is_due(worker, first));
     worker.remove(first, ids[0]).await.unwrap();
     assert!(is_due(worker, first));
@@ -103,9 +103,9 @@ async fn a_thread_stays_due_while_a_message_is_left() {
 
 #[tokio::test]
 async fn what_starts_a_turn_makes_it_due_with_the_same_event() {
-    let world = World::new(1);
-    let worker = world.devices[HERE].worker();
-    let thread = world.thread(HERE, "One", None).await;
+    let world = Simulation::new(1);
+    let worker = world.devices[LOCAL_DEVICE].worker();
+    let thread = world.thread(LOCAL_DEVICE, "One", None).await;
     let mut updates = worker.updates();
 
     let pull_request = |pr| {
@@ -116,13 +116,16 @@ async fn what_starts_a_turn_makes_it_due_with_the_same_event() {
             looked: None,
         }])
     };
-    worker.know(thread, pull_request(opened())).await.unwrap();
+    worker
+        .know(thread, pull_request(sample_open_pr()))
+        .await
+        .unwrap();
     let far = ThreadId::made_at(7);
     let threads = vec![far];
     for what in [Awaited::Checks { pr: None }, Awaited::Threads { threads }] {
         let id = WaitId::made_at(now_ms());
         let fact = match what {
-            Awaited::Checks { pr: None } => pull_request(passed(opened())),
+            Awaited::Checks { pr: None } => pull_request(passed(sample_open_pr())),
             _ => are_over(&[id], &[(far, 5)]),
         };
         let wait = Wait {
@@ -132,7 +135,7 @@ async fn what_starts_a_turn_makes_it_due_with_the_same_event() {
             until_ms: u64::MAX,
         };
         worker.wait(thread, wait).await.unwrap();
-        world.ends(HERE, thread, "One").await;
+        world.ends(LOCAL_DEVICE, thread, "One").await;
         assert!(!is_due(worker, thread));
         worker.know(thread, fact).await.unwrap();
         let ended = |kind: &EventKind| matches!(kind, EventKind::WaitOver { .. });
@@ -143,7 +146,7 @@ async fn what_starts_a_turn_makes_it_due_with_the_same_event() {
 
     let asked = worker.ask_user(thread, "Ship it?".into(), vec![], None);
     asked.await.unwrap();
-    world.ends(HERE, thread, "One").await;
+    world.ends(LOCAL_DEVICE, thread, "One").await;
     let question = worker.summary(thread).unwrap().question.unwrap();
     let person = DeviceId::made_at(1);
     let answer = worker.answer(thread, question, "Yes".into(), person, None);
@@ -154,10 +157,10 @@ async fn what_starts_a_turn_makes_it_due_with_the_same_event() {
 
 #[tokio::test]
 async fn a_thread_that_was_cut_off_is_due_when_it_resumes() {
-    let mut world = World::new(1);
-    let thread = world.thread(HERE, "One", None).await;
+    let mut world = Simulation::new(1);
+    let thread = world.thread(LOCAL_DEVICE, "One", None).await;
     world.restart().await;
-    let worker = world.devices[HERE].worker();
+    let worker = world.devices[LOCAL_DEVICE].worker();
     world.until_heard(thread, 2).await;
     let log = worker.after(thread, 0, 1000).unwrap();
     let resumed = log.iter().any(|event| event.kind == EventKind::Resumed);
@@ -186,13 +189,13 @@ async fn a_thread_that_was_cut_off_is_due_when_it_resumes() {
 
 #[tokio::test]
 async fn apps_hear_that_a_thread_was_woken_though_nothing_was_said() {
-    let world = World::new(1);
-    let outpost = &world.devices[HERE];
+    let world = Simulation::new(1);
+    let outpost = &world.devices[LOCAL_DEVICE];
     let worker = outpost.worker();
-    let woken = world.thread(HERE, "Woken", None).await;
-    world.ends(HERE, woken, "Woken").await;
+    let woken = world.thread(LOCAL_DEVICE, "Woken", None).await;
+    world.ends(LOCAL_DEVICE, woken, "Woken").await;
     worker.set_most_turns(Some(1)).unwrap();
-    world.thread(HERE, "Busy", None).await;
+    world.thread(LOCAL_DEVICE, "Busy", None).await;
     let (_session, mut reports) = outpost.open(None).await;
     let mut next = async |wanted: bool| {
         let next = async {

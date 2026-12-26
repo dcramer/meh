@@ -290,7 +290,7 @@ impl Outpost {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::pull_requests::opened;
+    use crate::simulation::pull_requests::sample_open_pr;
     use meh_proto::event::{Archived, PrState};
     use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -304,14 +304,20 @@ mod tests {
             as_of_ms,
             trouble: None,
         };
-        outpost.take_pr(thread, &looked(1, opened())).await.unwrap();
+        outpost
+            .take_pr(thread, &looked(1, sample_open_pr()))
+            .await
+            .unwrap();
         outpost.archive(thread, Archived::ByHand).await.unwrap();
         outpost.worker().stop().await;
 
-        outpost.take_pr(thread, &looked(2, opened())).await.unwrap();
+        outpost
+            .take_pr(thread, &looked(2, sample_open_pr()))
+            .await
+            .unwrap();
         let renamed = PrDetail {
             title: "Fix it for good".into(),
-            ..opened()
+            ..sample_open_pr()
         };
         let told = outpost.take_pr(thread, &looked(3, renamed)).await;
         assert!(matches!(told, Err(WorkerError::Gone)), "{told:?}");
@@ -330,7 +336,10 @@ mod tests {
             (11 * minute, PrState::Open, PrState::Open),
         ] {
             let looked = Known {
-                is: PrDetail { state, ..opened() },
+                is: PrDetail {
+                    state,
+                    ..sample_open_pr()
+                },
                 as_of_ms,
                 trouble: None,
             };
@@ -349,7 +358,7 @@ mod tests {
                 number,
                 url: format!("https://github.com/acme/api/pull/{number}"),
                 state,
-                ..opened()
+                ..sample_open_pr()
             },
             as_of_ms,
             trouble: None,
@@ -383,7 +392,10 @@ mod tests {
         let outpost = crate::test_worker::outpost(&folder);
         let thread = crate::outpost::tests::with_a_thread(&outpost, &folder).await;
         let looked = |as_of_ms, state| Known {
-            is: PrDetail { state, ..opened() },
+            is: PrDetail {
+                state,
+                ..sample_open_pr()
+            },
             as_of_ms,
             trouble: None,
         };

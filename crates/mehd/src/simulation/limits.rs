@@ -1,4 +1,4 @@
-use super::{HERE, World};
+use super::{LOCAL_DEVICE, Simulation};
 use crate::runner::{EphemeralOutput, SessionOutput};
 use meh_link::api::Report;
 use meh_proto::quota::Reading;
@@ -16,9 +16,9 @@ fn reading(window: &str, used_percent: f64, as_of_ms: u64) -> Reading {
 
 #[tokio::test]
 async fn a_device_that_comes_back_says_how_much_of_each_limit_is_used() {
-    let world = World::new(1);
-    let thread = world.thread(HERE, "One", None).await;
-    let outpost = &world.devices[HERE];
+    let world = Simulation::new(1);
+    let thread = world.thread(LOCAL_DEVICE, "One", None).await;
+    let outpost = &world.devices[LOCAL_DEVICE];
     let mut updates = outpost.worker().updates();
     let newest = [reading("5-hour", 40., 2), reading("week", 9., 1)];
     for readings in [

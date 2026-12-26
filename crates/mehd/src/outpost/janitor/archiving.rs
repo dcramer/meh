@@ -499,7 +499,7 @@ pub mod tests {
         ] {
             let is = PrDetail {
                 state,
-                ..crate::world::pull_requests::opened()
+                ..crate::simulation::pull_requests::sample_open_pr()
             };
             let looked = Known {
                 is,

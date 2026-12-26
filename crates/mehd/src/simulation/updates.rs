@@ -1,4 +1,4 @@
-use super::{HERE, World};
+use super::{LOCAL_DEVICE, Simulation};
 use crate::{home::Home, update::Updater};
 use meh_link::{
     api::NewVersion,
@@ -13,8 +13,8 @@ const NEWER: &str = "#!/bin/sh\necho mehd 99.0.0\n";
 
 #[tokio::test]
 async fn turns_start_again_when_a_new_version_cant_be_put_in_place() {
-    let world = World::new(1);
-    let outpost = world.devices[HERE].clone();
+    let world = Simulation::new(1);
+    let outpost = world.devices[LOCAL_DEVICE].clone();
     let home = Home(world.dir.join("home"));
     let own = world.dir.join("mehd");
     let in_its_way = home.0.join("updates/previous");
@@ -58,8 +58,8 @@ async fn turns_start_again_when_a_new_version_cant_be_put_in_place() {
     assert_eq!((&told.rolled_back, told.again_ms), (&None, None));
     assert!(told.never_ran);
     assert_eq!(std::fs::read_to_string(&own).unwrap(), "the old one");
-    let thread = world.thread(HERE, "Still works", None).await;
-    world.ends(HERE, thread, "Still works").await;
+    let thread = world.thread(LOCAL_DEVICE, "Still works", None).await;
+    world.ends(LOCAL_DEVICE, thread, "Still works").await;
     assert!(!ready.is_finished(), "it waits until it's installed again");
 
     std::fs::remove_dir(in_its_way).unwrap();
@@ -71,17 +71,17 @@ async fn turns_start_again_when_a_new_version_cant_be_put_in_place() {
 
 #[tokio::test]
 async fn an_agents_update_waits_for_its_turns_but_not_for_one_that_is_only_open() {
-    let world = World::new(1);
-    let outpost = &world.devices[HERE];
+    let world = Simulation::new(1);
+    let outpost = &world.devices[LOCAL_DEVICE];
     let agent = Harness::IN_MEH[0];
     let now = || (outpost.has_a_turn(agent), outpost.is_agent_open(agent));
     assert_eq!(now(), (false, false));
 
     world.crowd.is_led(true);
-    let thread = world.thread(HERE, "Fix race", None).await;
+    let thread = world.thread(LOCAL_DEVICE, "Fix race", None).await;
     assert_eq!(now(), (true, true));
 
-    world.ends(HERE, thread, "Fix race").await;
-    world.until_idle(HERE, thread).await;
+    world.ends(LOCAL_DEVICE, thread, "Fix race").await;
+    world.until_idle(LOCAL_DEVICE, thread).await;
     assert_eq!(now(), (false, true), "its copy is still used");
 }

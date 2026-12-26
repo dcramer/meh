@@ -64,6 +64,8 @@ pub mod search_path;
 mod secrets;
 pub mod service;
 mod service_request;
+#[cfg(test)]
+mod simulation;
 mod steps;
 pub mod store;
 mod stored_secrets;
@@ -78,8 +80,6 @@ pub mod tools;
 mod traced;
 pub mod update;
 pub mod worker;
-#[cfg(test)]
-mod world;
 
 use meh_harness::{notes, now_ms, patience, process, processes, rpc};
 use meh_proto::id::ThreadId;

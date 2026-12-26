@@ -35,7 +35,7 @@ async fn a_thread_that_finished_before_its_device_heard_who_adopted_it_tells_the
     assert_eq!(its.told(), 0, "nobody coordinates it");
     its.belongs_to(Some(its.parent)).await;
     assert_eq!(its.hears(1).await, [finished("result of Child")]);
-    its.world.tell(HERE, its.child, "carry on").await;
+    its.world.tell(LOCAL_DEVICE, its.child, "carry on").await;
     its.ends().await;
     its.hears(2).await;
 }

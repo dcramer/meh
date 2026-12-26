@@ -9,7 +9,7 @@ ignores:
   - 'crates/mehd/src/store.rs'
   - 'crates/mehd/src/store/**'
   - 'crates/mehd/src/worker/**'
-  - 'crates/mehd/src/world/**'
+  - 'crates/mehd/src/simulation/**'
 rule:
   any:
     - kind: identifier

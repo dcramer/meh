@@ -46,7 +46,7 @@ async fn a_parent_hears_the_whole_question_and_its_row_stays_short() {
     says_all_of_it(&heard, its.child, id);
 
     let tools = Tools::new();
-    tools.connect(its.world.devices[HERE].clone());
+    tools.connect(its.world.devices[LOCAL_DEVICE].clone());
     let last = json!({"thread": its.child, "limit": 1});
     let read = tools.run(its.parent, "thread_read", last).await.unwrap();
     assert!(read.contains(QUESTION), "{read}");
@@ -94,7 +94,7 @@ async fn a_question_from_elsewhere_arrives_once_whichever_of_its_two_ways_is_fir
         if summary_is_first {
             its.worker().know(its.parent, ended).await.unwrap();
             its.world.until_heard(its.parent, 2).await;
-            its.world.ends(HERE, its.parent, "Parent").await;
+            its.world.ends(LOCAL_DEVICE, its.parent, "Parent").await;
             its.worker().put_news(news, None).unwrap();
             its.next_words_to(its.parent).await;
         } else {
