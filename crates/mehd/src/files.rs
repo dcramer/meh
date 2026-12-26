@@ -339,6 +339,9 @@ fn touches_secrets(files_root: &Path, path: &Path) -> bool {
     }
     let root = normalized_components(files_root);
     let candidate = normalized_components(path);
+    if root.starts_with(candidate.as_slice()) {
+        return true;
+    }
     let Some(within) = candidate.strip_prefix(root.as_slice()) else {
         return false;
     };
@@ -475,6 +478,7 @@ mod tests {
         std::fs::write(&parcel, "ok").unwrap();
 
         for secret in [
+            folder.to_path_buf(),
             files.root().to_path_buf(),
             files.of(thread),
             files.secrets(thread),
@@ -487,7 +491,15 @@ mod tests {
                 secret.display()
             );
         }
-        assert!(!files.holds_a_secret_at(&parcel));
-        assert!(!path_touches_secrets(files.root(), &parcel));
+        let worktree = folder.join("worktrees/proj/t1");
+        let chat = folder.join("chats/t1");
+        for safe in [&parcel, &worktree, &chat] {
+            assert!(!files.holds_a_secret_at(safe), "{}", safe.display());
+            assert!(
+                !path_touches_secrets(files.root(), safe),
+                "{}",
+                safe.display()
+            );
+        }
     }
 }

@@ -492,7 +492,7 @@ async fn a_letter_that_cant_be_read_doesnt_keep_the_next_from_being_sent() {
             ..far_news(to)
         };
         serde_json::to_string(&Body::Over {
-            finished,
+            finished: Box::new(finished),
             work: None,
         })
         .unwrap()

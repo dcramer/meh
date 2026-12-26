@@ -2558,3 +2558,38 @@ test("a finished subthread's shown delivery chip opens that thing directly witho
     { call: "openPanel", name: "thread", detail: subthread },
   ]);
 });
+
+test("a named shown picture opened on its own copies and saves its block, and nested prose resolves siblings", async () => {
+  const { tab, scene } = await host.open("heardBack");
+  await tab.run(`
+    meh.hear({
+      tell: "only",
+      thread: ${JSON.stringify(scene.thread)},
+      hasExpired: false,
+      at: { seq: 12, index: 1 },
+      block: { type: "image", mime: "image/png", data: { text: "" }, name: "sheets/21.png" },
+    });
+    ${atRest}
+  `);
+  await tab.run(`posted.length = 0; document.querySelector(".viewer-bar button[title='Copy']").click(); document.querySelector(".viewer-bar button[title='Save']").click();`);
+  assert.deepEqual(await tab.run("return posted.map(({ token, thread, ...rest }) => rest)"), [
+    { call: "copyBlock", block: { seq: 12, index: 1 } },
+    { call: "saveBlock", block: { seq: 12, index: 1 } },
+  ]);
+
+  await tab.run(`
+    meh.hear({
+      tell: "only",
+      thread: ${JSON.stringify(scene.thread)},
+      hasExpired: false,
+      at: { seq: 12, index: 0 },
+      block: { type: "resource", uri: "meh://shown/docs/report.md", mime: "text/markdown", data: { text: "See [sheet](../sheets/21.png)." } },
+      beside: [{ path: "sheets/21.png", at: { seq: 12, index: 1 } }],
+    });
+    ${atRest}
+  `);
+  await tab.run(`posted.length = 0; document.querySelector(".prose .link").click();`);
+  assert.deepEqual(await tab.run("return posted.map(({ token, thread, ...rest }) => rest)"), [
+    { call: "openPanel", name: "attachment", detail: "12/1" },
+  ]);
+});

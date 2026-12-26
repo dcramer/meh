@@ -1,4 +1,5 @@
 import { el } from "../dom.ts";
+import { shownPathOf } from "../items.ts";
 import { MarkdownView, type ResolveFile, type Send } from "../markdown-view.ts";
 import type { BesideBlock, Block } from "../proto.ts";
 import type { Component, Files, Its } from "./component.ts";
@@ -23,11 +24,11 @@ function resolveRelative(base: string, raw: string): string | null {
   return parts.length ? parts.join("/") : null;
 }
 
-function resolverOf(its: Pick<Its, "path" | "name" | "beside" | "send">): ResolveFile | undefined {
+function resolverOf(block: Block, its: Pick<Its, "path" | "name" | "beside" | "send">): ResolveFile | undefined {
   if (!its.beside?.length) return undefined;
   const byPath = new Map<string, BesideBlock["at"]>();
   for (const one of its.beside) byPath.set(one.path, one.at);
-  const base = its.path ?? its.name;
+  const base = shownPathOf(block) ?? its.path ?? its.name;
   return (rawPath) => {
     const resolved = resolveRelative(base, rawPath);
     const at = resolved ? byPath.get(resolved) : undefined;
@@ -44,7 +45,7 @@ function drawn(text: string, send: Send, resolveFile?: ResolveFile): HTMLElement
 
 export const prose: Component<Files | Extract<Block, { type: "text" }>> = {
   draws: (block, its) => {
-    const resolveFile = resolverOf(its);
+    const resolveFile = resolverOf(block, its);
     return block.type === "text"
       ? el("div", { class: "preview prose" }, drawn(block.text, its.send, resolveFile))
       : fromWords(block, its, (text) => el("div", { class: "prose" }, drawn(text, its.send, resolveFile)));

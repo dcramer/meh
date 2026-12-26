@@ -1455,15 +1455,11 @@ impl<V: View> Conversation<V> {
         if let (Some((at, block)), Some(thread)) = (&self.only, self.thread()) {
             let at = *at;
             let has_expired = self.has_expired;
-            let (shown_self, beside) = match self.only_file.is_some() {
-                true => (None, vec![]),
-                false => {
-                    let shown_self = shown_path(block);
-                    let beside = self.beside_blocks(at.seq);
-                    (shown_self, beside)
-                }
+            let beside = match self.only_file.is_some() {
+                true => vec![],
+                false => self.beside_blocks(at.seq),
             };
-            let path = self.only_file.as_deref().or(shown_self.as_deref());
+            let path = self.only_file.as_deref();
             let beside = (!beside.is_empty()).then_some(beside.as_slice());
             self.tell(&Tells::Only {
                 thread,

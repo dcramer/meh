@@ -164,7 +164,11 @@ async fn home_paths_expand_in_the_room_and_secrets_and_agent_state_are_refused()
     fs::create_dir_all(home.join(".local/share")).unwrap();
     fs::write(home.join(".local/share/report.md"), "ok").unwrap();
     fs::create_dir_all(its.sandbox.instance.room.agent_dir()).unwrap();
-    fs::write(its.sandbox.instance.room.agent_dir().join("state"), "private").unwrap();
+    fs::write(
+        its.sandbox.instance.room.agent_dir().join("state"),
+        "private",
+    )
+    .unwrap();
     let files_root = its._project.fixture.dir.join("files");
     let secrets = files_root
         .join(its.sandbox.thread.to_string())
@@ -182,7 +186,9 @@ async fn home_paths_expand_in_the_room_and_secrets_and_agent_state_are_refused()
     drop(exported);
 
     assert_eq!(
-        its.takes("~/agent/state", limits.clone()).await.unwrap_err(),
+        its.takes("~/agent/state", limits.clone())
+            .await
+            .unwrap_err(),
         ExportError::IsASecret
     );
     assert_eq!(

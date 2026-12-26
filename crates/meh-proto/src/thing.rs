@@ -117,13 +117,24 @@ impl Thing {
         match &event.kind {
             EventKind::Shown { content, title, .. } => {
                 let title = title.as_deref().map(str::trim).filter(|t| !t.is_empty());
+                let is_shown_file = |block: &Block| {
+                    matches!(block, Block::Image { .. })
+                        || matches!(block, Block::Resource { uri, .. } if uri.starts_with("meh://shown/"))
+                };
+                let is_prose_file = |block: &Block| {
+                    matches!(block, Block::Resource { uri, .. } if uri.starts_with("meh://shown/"))
+                        && Kind::of(block) == Kind::Text
+                };
                 let grouped = title.is_some()
-                    || (content.len() > 1 && !matches!(content.first(), Some(Block::Image { .. })));
+                    || (content.len() > 1
+                        && content.iter().all(is_shown_file)
+                        && content.iter().any(is_prose_file));
                 if grouped {
-                    let Some(first) = content.first() else {
+                    if content.is_empty() {
                         return vec![];
-                    };
-                    let mut thing = Self::shown(at(0), event.at_ms, first);
+                    }
+                    let primary = content.iter().position(is_prose_file).unwrap_or(0);
+                    let mut thing = Self::shown(at(primary), event.at_ms, &content[primary]);
                     if let Some(title) = title {
                         thing.title = Some(in_short(title));
                     }
@@ -352,12 +363,45 @@ mod tests {
         assert_eq!(titled[0].title.as_deref(), Some("Critic report"));
         assert_eq!(titled[0].kind, Kind::Text);
 
-        let untitled_report = Thing::all_in(&event(vec![report, sheet.clone()], None));
+        let untitled_report = Thing::all_in(&event(vec![report.clone(), sheet.clone()], None));
         assert_eq!(untitled_report.len(), 1);
+        assert_eq!(untitled_report[0].at, At { seq: 5, index: 0 });
         assert_eq!(untitled_report[0].title.as_deref(), Some("report.md"));
+
+        let reversed = Thing::all_in(&event(vec![sheet.clone(), report.clone()], None));
+        assert_eq!(reversed.len(), 1);
+        assert_eq!(reversed[0].at, At { seq: 5, index: 1 });
+        assert_eq!(reversed[0].title.as_deref(), Some("report.md"));
+        assert_eq!(reversed[0].kind, Kind::Text);
+
+        let reversed_titled =
+            Thing::all_in(&event(vec![sheet.clone(), report], Some("Critic report")));
+        assert_eq!(reversed_titled.len(), 1);
+        assert_eq!(reversed_titled[0].at, At { seq: 5, index: 1 });
+        assert_eq!(reversed_titled[0].title.as_deref(), Some("Critic report"));
+        assert_eq!(reversed_titled[0].kind, Kind::Text);
 
         let untitled_images = Thing::all_in(&event(vec![sheet.clone(), sheet.clone()], Some("  ")));
         assert_eq!(untitled_images.len(), 2);
+
+        let model = |name: &str| Block::Resource {
+            uri: format!("meh://shown/{name}"),
+            mime: crate::content::MODEL.into(),
+            data: Data::Base64(String::new()),
+            looks: Looks::default(),
+            card: None,
+        };
+        let models = Thing::all_in(&event(vec![model("a.glb"), model("b.glb")], None));
+        assert_eq!(models.len(), 2);
+
+        let link = |n: usize| Block::ResourceLink {
+            uri: format!("https://acme.dev/{n}"),
+            name: String::new(),
+            mime: None,
+            bytes: None,
+        };
+        let pages = Thing::all_in(&event(vec![link(1), link(2), link(3)], None));
+        assert_eq!(pages.len(), 3);
 
         let titled_images = Thing::all_in(&event(vec![sheet.clone(), sheet], Some("Sheets")));
         assert_eq!(titled_images.len(), 1);

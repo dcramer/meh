@@ -38,7 +38,7 @@ pub fn of(
         line: Some(summary.seq),
         question: question.map(Box::new),
         from_project: None,
-        shown,
+        shown: shown.map(Box::new),
     })
 }
 
@@ -317,8 +317,8 @@ mod tests {
             .unwrap();
         let finished = of(&store.db, thread, parent, &summary, &[]).unwrap();
         assert_eq!(
-            finished.shown,
-            Some(Delivered {
+            finished.shown.as_deref(),
+            Some(&Delivered {
                 at: At {
                     seq: shown_ev.seq,
                     index: 0,

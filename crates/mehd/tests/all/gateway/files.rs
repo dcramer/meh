@@ -564,6 +564,93 @@ async fn a_file_another_thread_sent_downloads_from_the_device_it_is_on() {
     assert_eq!(place(&office, child, &report).await, Found::Answer(shows));
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn chat_given_files_and_home_links_to_own_worktree_open_while_meh_internals_stay_closed() {
+    let office = linked().await;
+    let home = office.own.home().clone();
+    let user = home.0.parent().unwrap().to_path_buf();
+    let echoes = office.remote.net.echoes.clone();
+    let outpost = Outpost::new(
+        office.own.own(),
+        home,
+        user.clone(),
+        office.own.worker().clone(),
+        echoes.clone(),
+        echoes,
+    )
+    .unwrap();
+    let own = folder_of(&outpost, office.parent);
+    let inside = own.join("inside.txt");
+    fs::write(&inside, "in worktree").unwrap();
+
+    let rel_to_user = inside
+        .strip_prefix(&user)
+        .expect("worktree under user home");
+    let home_link = format!("~/{}", rel_to_user.display());
+    let home_db = outpost
+        .home()
+        .0
+        .join("threads.db")
+        .strip_prefix(&user)
+        .map(|rel| format!("~/{}", rel.display()))
+        .unwrap();
+    let msg = format!("Read [inside]({home_link}) and [db]({home_db}).");
+    outpost
+        .worker()
+        .hear(
+            office.parent,
+            mehd::worker::Said::new(vec![Block::text(msg)], None),
+        )
+        .await
+        .unwrap();
+    settled(outpost.worker()).await;
+
+    let read_worktree = outpost
+        .look_in_folder(office.parent, Look::Read { path: home_link })
+        .await
+        .unwrap();
+    assert_eq!(
+        read_worktree.found,
+        Found::Answer(json!({"text": "in worktree"}))
+    );
+    let read_db = outpost
+        .look_in_folder(office.parent, Look::Read { path: home_db })
+        .await
+        .unwrap();
+    assert!(matches!(read_db.found, Found::Failed(_)), "{read_db:?}");
+
+    let chat_dir = outpost.home().chats().join("other-chat");
+    fs::create_dir_all(&chat_dir).unwrap();
+    let chat_note = chat_dir.join("notes.md");
+    fs::write(&chat_note, "from chat").unwrap();
+    let uri = url::Url::from_file_path(&chat_note).unwrap().to_string();
+    let block = Block::ResourceLink {
+        uri,
+        name: "notes.md".into(),
+        mime: None,
+        bytes: None,
+    };
+    outpost
+        .worker()
+        .hear(
+            office.parent,
+            mehd::worker::Said::new(vec![block, Block::text("Here.")], None),
+        )
+        .await
+        .unwrap();
+    settled(outpost.worker()).await;
+    let read_chat = outpost
+        .look_in_folder(
+            office.parent,
+            Look::Read {
+                path: chat_note.display().to_string(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(read_chat.found, Found::Answer(json!({"text": "from chat"})));
+}
+
 fn resident() -> u64 {
     let status = fs::read_to_string("/proc/self/status").unwrap();
     let line = status

@@ -10,6 +10,7 @@ use meh_proto::{
     id::ThreadId,
 };
 use serde::Deserialize;
+use std::{collections::BTreeMap, path::Path};
 
 const MOST_DELIVERY: u64 = 50 * 1024 * 1024;
 const UNKNOWN_KIND: &str = "application/octet-stream";
@@ -34,7 +35,12 @@ pub async fn shown(
         .map(str::trim)
         .filter(|t| !t.is_empty())
         .map(str::to_owned);
-    let rels = relative_names(&show.files);
+    let base = outpost
+        .worker()
+        .habitat(thread)
+        .ok()
+        .map(|habitat| habitat.runs_in());
+    let rels = relative_names(&show.files, base.as_deref(), Some(outpost.user()));
     let mut left = MOST_DELIVERY;
     let mut all = Vec::with_capacity(show.files.len());
     for (file, rel) in show.files.iter().zip(rels) {
@@ -47,6 +53,32 @@ pub async fn shown(
         })?);
     }
     Ok((all, title))
+}
+
+fn resolve_raw(raw: &str, base: Option<&Path>, home: Option<&Path>) -> String {
+    let unified = raw.replace('\\', "/");
+    if let Some(rest) = unified.strip_prefix("~/")
+        && let Some(home) = home
+    {
+        return format!("{}/{rest}", home.to_string_lossy().replace('\\', "/"));
+    }
+    if unified == "~"
+        && let Some(home) = home
+    {
+        return home.to_string_lossy().replace('\\', "/");
+    }
+    let is_abs = unified.starts_with('/')
+        || unified
+            .as_bytes()
+            .get(1)
+            .is_some_and(|b| *b == b':' && unified.as_bytes()[0].is_ascii_alphabetic());
+    if !is_abs
+        && !unified.starts_with("~/")
+        && let Some(base) = base
+    {
+        return format!("{}/{unified}", base.to_string_lossy().replace('\\', "/"));
+    }
+    unified
 }
 
 fn normalize_path(raw: &str) -> Vec<String> {
@@ -72,8 +104,11 @@ fn normalize_path(raw: &str) -> Vec<String> {
     parts
 }
 
-fn relative_names(files: &[String]) -> Vec<String> {
-    let parsed: Vec<Vec<String>> = files.iter().map(|f| normalize_path(f)).collect();
+fn relative_names(files: &[String], base: Option<&Path>, home: Option<&Path>) -> Vec<String> {
+    let parsed: Vec<Vec<String>> = files
+        .iter()
+        .map(|f| normalize_path(&resolve_raw(f, base, home)))
+        .collect();
     if parsed.len() == 1 {
         return vec![basename(&parsed[0])];
     }
@@ -95,16 +130,37 @@ fn relative_names(files: &[String]) -> Vec<String> {
         }
     }
     let has_meaningful_common = common > 0 && !(common == 1 && dirs[0][0].is_empty());
-    if !has_meaningful_common {
-        return parsed.iter().map(|p| basename(p)).collect();
+    if has_meaningful_common {
+        return parsed
+            .iter()
+            .map(|parts| {
+                let rest = &parts[common..];
+                match rest.is_empty() {
+                    true => basename(parts),
+                    false => rest.join("/"),
+                }
+            })
+            .collect();
+    }
+    let bases: Vec<String> = parsed.iter().map(|p| basename(p)).collect();
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for b in &bases {
+        *counts.entry(b.as_str()).or_default() += 1;
+    }
+    if counts.values().all(|&n| n == 1) {
+        return bases;
     }
     parsed
         .iter()
         .map(|parts| {
-            let rest = &parts[common..];
-            match rest.is_empty() {
-                true => basename(parts),
-                false => rest.join("/"),
+            let non_empty: Vec<&str> = parts
+                .iter()
+                .map(String::as_str)
+                .filter(|s| !s.is_empty())
+                .collect();
+            match non_empty.is_empty() {
+                true => "file".to_owned(),
+                false => non_empty.join("/"),
             }
         })
         .collect()
@@ -232,6 +288,8 @@ mod tests {
 
     #[test]
     fn relative_names_strip_the_common_folder_and_keep_subfolders() {
+        let base = Path::new("/w/tree");
+        let home = Path::new("/home/alice");
         let files = [
             "~/.local/share/holdouts-models/critic/report.md",
             "~/.local/share/holdouts-models/critic/21.jpg",
@@ -239,12 +297,30 @@ mod tests {
         ]
         .map(str::to_owned);
         assert_eq!(
-            relative_names(&files),
+            relative_names(&files, Some(base), Some(home)),
             ["report.md", "21.jpg", "sheets/01.jpg"]
         );
-        let mixed = ["/tmp/a.md", "src/b.png"].map(str::to_owned);
-        assert_eq!(relative_names(&mixed), ["a.md", "b.png"]);
+        let rel = ["report.md", "sheets/21.jpg"].map(str::to_owned);
+        assert_eq!(
+            relative_names(&rel, Some(base), Some(home)),
+            ["report.md", "sheets/21.jpg"]
+        );
+        let mixed = ["/w/tree/critic/report.md", "critic/sheets/21.jpg"].map(str::to_owned);
+        assert_eq!(
+            relative_names(&mixed, Some(base), Some(home)),
+            ["report.md", "sheets/21.jpg"]
+        );
+        let disjoint = ["/tmp/a.md", "/var/b.png"].map(str::to_owned);
+        assert_eq!(
+            relative_names(&disjoint, Some(base), Some(home)),
+            ["a.md", "b.png"]
+        );
+        let colliding = ["/a/report.md", "/b/report.md"].map(str::to_owned);
+        assert_eq!(
+            relative_names(&colliding, Some(base), Some(home)),
+            ["a/report.md", "b/report.md"]
+        );
         let one = ["~/.local/share/holdouts-models/critic/report.md".to_owned()];
-        assert_eq!(relative_names(&one), ["report.md"]);
+        assert_eq!(relative_names(&one, Some(base), Some(home)), ["report.md"]);
     }
 }

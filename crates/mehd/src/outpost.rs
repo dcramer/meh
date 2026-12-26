@@ -271,6 +271,10 @@ impl Outpost {
         &self.0.home
     }
 
+    pub fn user(&self) -> &std::path::Path {
+        &self.0.user
+    }
+
     pub fn is_broken(&self) -> bool {
         let own = &self.0;
         own.worker.is_broken()

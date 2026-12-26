@@ -90,10 +90,31 @@ fn ending(mime: &str) -> &'static str {
     usual_ending(mime).unwrap_or("txt")
 }
 
-fn last(uri: &str) -> Option<&str> {
+fn decode_percent(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3])
+            && let Ok(byte) = u8::from_str_radix(hex, 16)
+        {
+            out.push(byte);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| raw.to_owned())
+}
+
+fn last(uri: &str) -> Option<String> {
     let path = uri.split(['?', '#']).next()?;
-    let name = path.rsplit('/').next();
-    name.filter(|name| name.contains('.'))
+    let name = path.rsplit('/').next()?;
+    let decoded = decode_percent(name);
+    decoded.contains('.').then_some(decoded)
 }
 
 fn without_its_ending(name: &str) -> Option<(&str, &str)> {
@@ -108,7 +129,8 @@ fn name_of_card(card: &Card, uri: &str, mime: &str) -> String {
     if card.original.is_some() {
         return name.clone();
     }
-    let in_its_address = || Some(last(uri).and_then(without_its_ending)?.1);
+    let last_name = last(uri);
+    let in_its_address = || Some(last_name.as_deref().and_then(without_its_ending)?.1);
     let its = usual_ending(mime).or_else(in_its_address);
     let its = its.or_else(|| mime.starts_with("text/").then_some("txt"));
     let Some(its) = its else {
@@ -139,10 +161,9 @@ pub fn file_name(block: &Block) -> String {
             format!("{}.{}", name.as_deref().unwrap_or("image"), ending(mime))
         }
         Block::Audio { mime, .. } => format!("audio.{}", ending(mime)),
-        Block::Resource { uri, mime, .. } => last(uri).map_or_else(
-            || format!("{}.{}", block.name(), ending(mime)),
-            str::to_owned,
-        ),
+        Block::Resource { uri, mime, .. } => {
+            last(uri).unwrap_or_else(|| format!("{}.{}", block.name(), ending(mime)))
+        }
         Block::Structured { .. } => "data.json".into(),
         Block::Text { .. } | Block::ResourceLink { .. } => "text.txt".into(),
     };
@@ -301,6 +322,23 @@ mod tests {
         ] {
             assert_eq!(saves(name, uri, mime, false), expected);
         }
+        let shown = |uri: &str, mime: &str| {
+            file_name(&Block::Resource {
+                uri: uri.into(),
+                mime: mime.into(),
+                data: Data::Text(String::new()),
+                looks: Looks::default(),
+                card: None,
+            })
+        };
+        assert_eq!(
+            shown("meh://shown/Critic%20report.md", "text/markdown"),
+            "Critic report.md"
+        );
+        assert_eq!(
+            shown("meh://shown/sheets/my%20cube.glb", MODEL),
+            "my cube.glb"
+        );
     }
 
     #[test]

@@ -186,6 +186,7 @@ impl Outpost {
         } else if is_under(&canonical, &self.home().0)
             && !is_under(&canonical, &self.home().files().of(thread))
             && !is_under(&canonical, &self.home().worktrees())
+            && !is_under(&canonical, &self.home().chats())
         {
             return Err(OUTSIDE.into());
         }
@@ -234,7 +235,8 @@ impl Outpost {
             let outpost = self.clone();
             let opened = move || {
                 let resolved = openable(&user, &path)?;
-                if is_under(&resolved, &folder) {
+                let in_worktree = is_under(&resolved, &folder);
+                if in_worktree {
                     let root = folder.canonicalize().unwrap_or_else(|_| folder.clone());
                     let rel = resolved
                         .strip_prefix(&folder)
@@ -246,7 +248,7 @@ impl Outpost {
                         None => return Err(OUTSIDE.into()),
                     };
                 }
-                outpost.file_at(thread, resolved, true)
+                outpost.file_at(thread, resolved, !in_worktree)
             };
             return meh_telemetry::blocking(opened)
                 .await

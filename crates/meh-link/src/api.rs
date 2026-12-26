@@ -1142,7 +1142,7 @@ pub struct Finished {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_project: Option<ProjectId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shown: Option<meh_proto::event::Delivered>,
+    pub shown: Option<Box<meh_proto::event::Delivered>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

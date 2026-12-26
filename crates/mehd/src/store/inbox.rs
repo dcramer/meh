@@ -29,7 +29,7 @@ pub struct Kept {
 #[serde(tag = "is", rename_all = "snake_case")]
 pub enum Body {
     Over {
-        finished: Finished,
+        finished: Box<Finished>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         work: Option<String>,
     },
@@ -421,7 +421,10 @@ fn send(db: &Connection, finished: Finished) -> Result<()> {
         over(finished.thread, finished.line.unwrap_or_default()),
     );
     let work = None;
-    let body = serde_json::to_string(&Body::Over { finished, work })?;
+    let body = serde_json::to_string(&Body::Over {
+        finished: Box::new(finished),
+        work,
+    })?;
     db.execute(
         "INSERT OR IGNORE INTO outbox (to_thread, id, body, tries, next_at_ms)
          VALUES (?1, ?2, ?3, 0, 0)",
@@ -436,7 +439,14 @@ fn put_news(db: &Connection, finished: Finished, work: Option<String>) -> Result
         Some(line) => over(finished.thread, line),
         None => format!("over:{}:at:{}", finished.thread, crate::now_ms()),
     };
-    let (id, body, starts) = (Id::Is(id), Body::Over { finished, work }, false);
+    let (id, body, starts) = (
+        Id::Is(id),
+        Body::Over {
+            finished: Box::new(finished),
+            work,
+        },
+        false,
+    );
     put(db, parent, &NewItem { id, body, starts }, None)
 }
 
@@ -926,7 +936,7 @@ impl Store {
             let letter = Letter {
                 n,
                 to: thread,
-                finished,
+                finished: *finished,
                 tries,
             };
             letters.next.push((letter, next_at_ms as u64));

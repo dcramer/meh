@@ -409,7 +409,7 @@ async fn an_agent_shows_images_by_their_paths() {
             EventKind::Shown { content, title, .. } => Some((content, title)),
             _ => None,
         })
-        .last()
+        .next_back()
         .unwrap();
     assert_eq!(delivery.len(), 2);
     assert_eq!(delivery_title.as_deref(), Some("Critic report"));
