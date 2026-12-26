@@ -9,7 +9,7 @@ use crate::{
     adapter::Reply,
     git::{commit_at, git},
     habitat::{
-        sandbox::{Asked, asked::Inside},
+        sandbox::{SandboxRequest, requests::SandboxAction},
         worktree::Worktree,
     },
     repository::fixture::Repo,
@@ -48,13 +48,13 @@ impl Runtime for Inhabited {
     fn end_room(&self, _: ThreadId) -> Reply<'_, ()> {
         Box::pin(async { Ok(()) })
     }
-    fn ask_room(&self, _: ThreadId, asked: Asked) -> Reply<'_, Value, NoAnswer> {
+    fn ask_room(&self, _: ThreadId, request: SandboxRequest) -> Reply<'_, Value, NoAnswer> {
         Box::pin(async move {
-            let is_listing = matches!(asked.what, Inside::List { .. });
+            let is_listing = matches!(request.what, SandboxAction::List { .. });
             if self.is_older && is_listing {
                 return Err(NoAnswer::IsOlder);
             }
-            let mut said = asked.answer().map_err(|error| error.to_string())?;
+            let mut said = request.execute().map_err(|error| error.to_string())?;
             if is_listing {
                 (self.lies)(&mut said);
             }

@@ -1,8 +1,8 @@
 use super::{
-    asked::{Asked, Inside, Saved},
     clone, commits,
     layout::{CachedStatus, SandboxLayout},
     objects::Packed,
+    requests::{SandboxAction, SandboxRequest, SaveResult},
     store,
 };
 use crate::{
@@ -106,14 +106,19 @@ impl NewSandbox {
 }
 
 impl Sandbox {
-    pub(super) async fn inside<T: DeserializeOwned>(&self, what: Inside) -> Outcome<T> {
+    pub(super) async fn inside<T: DeserializeOwned>(&self, what: SandboxAction) -> Outcome<T> {
         Ok(self.asks(what).await?)
     }
 
-    pub(super) async fn asks<T: DeserializeOwned>(&self, what: Inside) -> Result<T, NoAnswer> {
+    pub(super) async fn asks<T: DeserializeOwned>(
+        &self,
+        what: SandboxAction,
+    ) -> Result<T, NoAnswer> {
         let tree = self.tree.clone();
-        let asked = self.runtime.ask_room(self.thread, Asked { tree, what });
-        let said = timeout(ANSWERS_WITHIN, asked).await;
+        let request = self
+            .runtime
+            .ask_room(self.thread, SandboxRequest { tree, what });
+        let said = timeout(ANSWERS_WITHIN, request).await;
         let said = said.map_err(|_| "the sandbox doesn't answer".to_owned())?;
         serde_json::from_value(said?).map_err(|error| error.to_string().into())
     }
@@ -130,13 +135,13 @@ impl Sandbox {
     }
 
     async fn says_its_last(&self) -> Outcome<CachedStatus> {
-        let look = self.inside(Inside::Look).await?;
+        let look = self.inside(SandboxAction::Look).await?;
         let mut answers = vec![];
         for question in ASKED_WHILE_IT_RESTS {
-            let asked = Inside::Question {
+            let action = SandboxAction::Question {
                 question: question.clone(),
             };
-            answers.push((question, self.inside(asked).await?));
+            answers.push((question, self.inside(action).await?));
         }
         Ok(CachedStatus { answers, look })
     }
@@ -164,7 +169,7 @@ impl Sandbox {
                 Ok::<_, WorkerError>((was, store::tips(&its.lodging.store)?))
             });
             let (was, known) = starts_from.await?;
-            let packed: Packed = self.inside(Inside::Pack { known }).await?;
+            let packed: Packed = self.inside(SandboxAction::Pack { known }).await?;
             let taken = self.in_repo(move |repo, its| {
                 let (store, branch) = (&its.lodging.store, &its.tree.branch);
                 match commits::take_in(store, repo, branch, &was, &packed) {
@@ -198,7 +203,7 @@ impl Sandbox {
         tracing::warn!("exception.message" = %error, "a sandbox's last commits get a branch of their own");
         let known = self.in_repo(|_, its| store::tips(&its.lodging.store));
         let known = known.await?;
-        let packed: Packed = its.inside(Inside::Pack { known }).await?;
+        let packed: Packed = its.inside(SandboxAction::Pack { known }).await?;
         self.in_repo(move |repo, its| {
             let (store, branch) = (&its.lodging.store, &its.tree.branch);
             commits::take_in_beside(store, repo, branch, &packed).map_err(agent)
@@ -237,12 +242,12 @@ impl Sandbox {
 
     async fn name(&self, title: &str) -> Outcome<Option<String>> {
         let question = Question::Folder(InFolder::Branch);
-        let now: Option<String> = self.inside(Inside::Question { question }).await?;
+        let now: Option<String> = self.inside(SandboxAction::Question { question }).await?;
         let own = &self.tree.branch;
         let to = match now {
             Some(now) if now == *own => {
                 let question = Question::IsUntouched;
-                let is_untouched: bool = self.inside(Inside::Question { question }).await?;
+                let is_untouched: bool = self.inside(SandboxAction::Question { question }).await?;
                 if !is_untouched {
                     return Ok(None);
                 }
@@ -268,7 +273,7 @@ impl Sandbox {
     }
 
     async fn renames_inside(&self, from: &str, to: &str) -> Outcome<()> {
-        let rename = Inside::Rename {
+        let rename = SandboxAction::Rename {
             from: from.to_owned(),
             to: to.to_owned(),
         };
@@ -277,7 +282,7 @@ impl Sandbox {
 
     async fn save(&self, on_unsaved: OnUnsaved) -> Outcome<bool> {
         let nothing_else = self.lodging.room.no_extra_work_marker();
-        let saved: Outcome<Saved> = self.inside(Inside::Save { on_unsaved }).await;
+        let saved: Outcome<SaveResult> = self.inside(SandboxAction::Save { on_unsaved }).await;
         let saved = match saved {
             Err(error) if on_unsaved == OnUnsaved::GoAnyway => {
                 tracing::warn!("exception.message" = %error, "a sandbox goes without its last word");
@@ -332,7 +337,7 @@ impl Habitat for Sandbox {
             if let Some((_, answer)) = answers.find(|(asked, _)| *asked == question) {
                 return Ok(answer);
             }
-            self.inside(Inside::Question { question }).await
+            self.inside(SandboxAction::Question { question }).await
         })
     }
 
@@ -351,7 +356,7 @@ impl Habitat for Sandbox {
             }
             match self.has_last_said() {
                 Some(said) => Ok(said.look),
-                None => self.inside(Inside::Look).await,
+                None => self.inside(SandboxAction::Look).await,
             }
         })
     }
@@ -391,14 +396,14 @@ impl Habitat for Sandbox {
         Box::pin(async move {
             let question = Question::CheckedOut;
             let is: Option<(String, Option<String>)> =
-                self.inside(Inside::Question { question }).await?;
+                self.inside(SandboxAction::Question { question }).await?;
             let own = &self.tree.branch;
             let why = is.and_then(|(_, on)| why_off_its_own(own, on.as_deref(), Within::ASandbox));
             if let Some(why) = why {
                 return Err(agent(why));
             }
             let commit = self.brings_home().await?;
-            let push = Inside::Push {
+            let push = SandboxAction::Push {
                 commit: commit.clone(),
             };
             let _: Value = self.inside(push).await?;
@@ -434,7 +439,7 @@ impl Habitat for Sandbox {
                 commits::pack_for_a_room(&its.lodging.store, repo, &branch).map_err(agent)
             });
             let packed = packed.await?;
-            self.inside(Inside::BringIn { packed, name }).await
+            self.inside(SandboxAction::BringIn { packed, name }).await
         })
     }
 
@@ -471,7 +476,7 @@ impl Habitat for Sandbox {
                 Ok::<_, WorkerError>(files)
             });
             let files = files.await?;
-            self.inside(Inside::CopyIn { from, files }).await
+            self.inside(SandboxAction::CopyIn { from, files }).await
         })
     }
 
@@ -517,7 +522,7 @@ impl Habitat for Sandbox {
             self.lodging.room.create_dirs().map_err(agent)?;
             remove(&self.lodging.room.no_extra_work_marker()).map_err(agent)?;
             let git = self.lodging.room.git_dir();
-            let () = self.inside(Inside::Restore { git }).await?;
+            let () = self.inside(SandboxAction::Restore { git }).await?;
             let is_back = self.in_repo(|repo, its| clone::is_back(repo, &its.tree));
             if let Err(error) = is_back.await {
                 tracing::warn!("exception.message" = %error, "a sandbox is back, but not all its refs are");

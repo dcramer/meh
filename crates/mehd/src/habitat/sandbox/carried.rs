@@ -1,8 +1,8 @@
 use super::{
-    asked::Inside,
     inside::parts::{DEEPEST, Entry, Kind, Listing, MOST_ENTRIES, Mark, PART},
     lives::{Outcome, Sandbox},
     older,
+    requests::SandboxAction,
 };
 use crate::{
     disk_reserve::{check_room, describe_write_error},
@@ -113,11 +113,11 @@ impl Sandbox {
     }
 
     async fn copies(&self, path: String, limits: ExportLimits) -> Result<ExportedFile, Stops> {
-        let asked = Inside::List {
+        let action = SandboxAction::List {
             path: path.clone(),
             may_be_a_folder: limits.allow_directory,
         };
-        let listed: Result<Listing, ExportError> = match self.asks(asked).await {
+        let listed: Result<Listing, ExportError> = match self.asks(action).await {
             Err(NoAnswer::IsOlder) => {
                 let bytes = older::take_out(self, path.clone(), limits).await?;
                 return self.keeps(path, bytes).await;
@@ -152,12 +152,12 @@ impl Sandbox {
     async fn fills(&self, mut to: File, file: PathBuf, mark: Mark) -> Result<(), Stops> {
         let mut from = 0;
         while from < mark.bytes {
-            let asked = Inside::Read {
+            let action = SandboxAction::Read {
                 file: file.clone(),
                 mark,
                 from,
             };
-            let read: Result<Bytes, ExportError> = self.inside(asked).await?;
+            let read: Result<Bytes, ExportError> = self.inside(action).await?;
             let Bytes(part) = read?;
             if part.len() as u64 != (mark.bytes - from).min(PART) {
                 return Err(ExportError::Changed.into());

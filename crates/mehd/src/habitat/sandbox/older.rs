@@ -1,4 +1,4 @@
-use super::{asked::Inside, carried::Stops, lives::Sandbox};
+use super::{carried::Stops, lives::Sandbox, requests::SandboxAction};
 use crate::habitat::exported_file::{ExportError, ExportLimits, read_up_to, resolve_path};
 use meh_link::pairing::Bytes;
 use serde::{Deserialize, Serialize};
@@ -33,7 +33,7 @@ pub async fn take_out(
     file: String,
     limits: ExportLimits,
 ) -> Result<Vec<u8>, Stops> {
-    let taken: Result<Bytes, Refused> = from.inside(Inside::TakeOut { file }).await?;
+    let taken: Result<Bytes, Refused> = from.inside(SandboxAction::TakeOut { file }).await?;
     let Bytes(taken) = taken.map_err(|why| match why {
         Refused::Missing => ExportError::IsMissing,
         Refused::NoFile => ExportError::IsNoFile,

@@ -23,7 +23,7 @@ use crate::{
     adapter::{Reply, Work},
     commands::{AskToRun, Run},
     formatting::error_string,
-    habitat::sandbox::Asked,
+    habitat::sandbox::SandboxRequest,
     ports::takes_connections,
     processes::{self, Environment},
     tools::definitions::INSTRUCTIONS,
@@ -288,7 +288,7 @@ pub trait Runtime: Send + Sync {
     fn can_make_rooms(&self) -> Reply<'_, (), WhyNot> {
         Box::pin(async { Err("this device can't make sandboxes".into()) })
     }
-    fn ask_room(&self, _thread: ThreadId, _asked: Asked) -> Reply<'_, Value, NoAnswer> {
+    fn ask_room(&self, _thread: ThreadId, _request: SandboxRequest) -> Reply<'_, Value, NoAnswer> {
         Box::pin(async { Err(NO_SANDBOX.to_owned().into()) })
     }
     fn rooms_awake(&self) -> Vec<ThreadId> {

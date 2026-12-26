@@ -1,6 +1,6 @@
 use crate::{
     commands::{AskToRun, Run},
-    habitat::sandbox::Asked,
+    habitat::sandbox::SandboxRequest,
     processes::Uses,
 };
 use meh_harness::version;
@@ -479,7 +479,7 @@ pub enum RunnerRequest {
         program_match: Option<ProgramMatch>,
     },
     AskRoom {
-        asked: Asked,
+        asked: SandboxRequest,
     },
     StopServer {
         thread: ThreadId,

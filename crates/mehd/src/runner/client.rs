@@ -15,7 +15,7 @@ use super::{
 use crate::{
     adapter::{Reply, Work},
     agent_socket,
-    habitat::sandbox::Asked,
+    habitat::sandbox::SandboxRequest,
     home::Home,
     mcp::Refusal,
     now_ms,
@@ -1731,7 +1731,7 @@ impl Runtime for Arc<Runners> {
         })
     }
 
-    fn ask_room(&self, _: ThreadId, asked: Asked) -> Reply<'_, Value, NoAnswer> {
+    fn ask_room(&self, _: ThreadId, asked: SandboxRequest) -> Reply<'_, Value, NoAnswer> {
         Box::pin(async move {
             let runner = self.ensure_own_runner().await?;
             let asked = RunnerRequest::AskRoom { asked };

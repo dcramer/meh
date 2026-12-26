@@ -7,7 +7,7 @@ use super::{
 use crate::{
     adapter::{Reply, Work},
     commands::{AskToRun, Run},
-    habitat::sandbox::Asked,
+    habitat::sandbox::SandboxRequest,
     mcp_servers::ServerLifetime,
     ports::takes_connections,
 };
@@ -502,12 +502,12 @@ impl Runtime for Arc<MultiRuntime> {
         self.sandboxes.check_available()
     }
 
-    fn ask_room(&self, thread: ThreadId, asked: Asked) -> Reply<'_, Value, NoAnswer> {
+    fn ask_room(&self, thread: ThreadId, request: SandboxRequest) -> Reply<'_, Value, NoAnswer> {
         Box::pin(async move {
             match self.sandboxes.sandbox_for(thread)? {
                 Some(_) => {
                     self.runtime_for_thread(thread)?
-                        .ask_room(thread, asked)
+                        .ask_room(thread, request)
                         .await
                 }
                 None => Err(NO_SANDBOX.to_owned().into()),

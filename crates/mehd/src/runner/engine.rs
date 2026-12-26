@@ -567,7 +567,7 @@ impl Engine {
                 RunnerReply::Ok
             }
             RunnerRequest::AskRoom { asked } => {
-                let said = meh_telemetry::blocking(move || asked.answer()).await;
+                let said = meh_telemetry::blocking(move || asked.execute()).await;
                 match said.map_err(WorkerError::from).flatten() {
                     Ok(said) => RunnerReply::RoomSaid { said },
                     Err(error) => RunnerReply::Error {
