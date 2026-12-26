@@ -166,6 +166,7 @@ export const outlined: Event[] = [
 export const live: Live[] = [
   {"live":"text","message":"00000000000000000000000001","append":"text"},
   {"live":"trouble","text":"text"},
+  {"live":"thinking","summary":"text"},
   {"live":"thinking"},
   {"live":"background","task":"text","command":"text","output":"text","last_output_ms":1},
   {"live":"background","task":"text","command":"text","output":"text","last_output_ms":null},

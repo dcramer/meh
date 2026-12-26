@@ -205,6 +205,9 @@ main:has(> .agent-off:not([hidden])) .resume { display: none; }
 .in-columns .now { color: var(--text); }
 .rest { grid-template-columns: var(--mark) minmax(0, 1fr); }
 .now-line { font-variant-numeric: tabular-nums; }
+.now-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.now-thought:not([hidden]), .now-thought-inline { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.now-line .says code { font-size: 12px; color: inherit; }
 
 .made { display: flex; flex-wrap: wrap; gap: 10px; font-size: var(--control); line-height: 20px; font-variant-numeric: tabular-nums; }
 .made > button { display: flex; flex-wrap: wrap; gap: 0 12px; padding: 7px var(--bleed); border-radius: var(--corner-card); background: var(--raise); color: var(--quiet); }

@@ -279,9 +279,10 @@ function beforeTheAnswer(items: Item[]): Item[] {
   return onTime.toSpliced(answer, 0, ...items.filter(isLate));
 }
 
-export function runningNow(turn: Turn): { steps: PlacedStep[]; isHelper: boolean } | null {
+export function runningNow(turn: Turn, scope?: Stretch): { steps: PlacedStep[]; isHelper: boolean } | null {
   if (turn.state !== "running") return null;
-  const groups = turn.items.filter((item): item is ItemOf<"steps"> => item.is === "steps");
+  const source = scope ? scope.items : turn.items;
+  const groups = source.filter((item): item is ItemOf<"steps"> => item.is === "steps");
   const steps = groups.findLast(({ helper, steps }) => helper === null && steps.some(isRunning))?.steps.filter(isRunning);
   if (steps) return { steps, isHelper: false };
   const ofHelpers = groups.flatMap(({ steps }) => withItsOwn(steps)).filter((step) => step.helper !== undefined && isRunning(step));

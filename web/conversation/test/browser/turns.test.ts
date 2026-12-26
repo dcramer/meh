@@ -2445,3 +2445,35 @@ test("what a step printed is asked for when it opens, once, and can be asked for
   assert.match(await output(), /Cannot find module "sharp"/);
   assert.equal((await wanted()).length, 2);
 });
+
+test("live thoughts and the file being read or edited show on the status line and clear when the turn moves on", async () => {
+  const { tab, scene } = await host.open("running");
+  const tell = teller(tab, scene);
+  const now = () => tab.run<string | undefined>("return document.querySelector('.now-line')?.innerText.replace(/\\s+/g, ' ').trim()");
+  const thoughtText = () => tab.run<string | undefined>("const node = document.querySelector('.now-thought'); return node && !node.hidden ? node.innerText.trim() : undefined");
+  await tell({ kind: "step", id: "s2", action: "run", subject: "npm test -- login", status: "done" });
+  assert.equal(await now(), "Thinking.");
+  await tab.run(`meh.hear({ tell: "live", live: { live: "thinking", summary: "Checking the retry handler" } }); ${frame}`);
+  assert.equal(await now(), "Checking the retry handler");
+  assert.equal(await thoughtText(), undefined);
+  await tab.run(`meh.hear({ tell: "live", live: { live: "thinking", summary: "Comparing the two layouts" } }); ${frame}`);
+  assert.equal(await now(), "Comparing the two layouts");
+  await tell({ kind: "step", id: "e1", action: "edit", subject: "web/detail-v4.html", status: "running" });
+  assert.equal(await thoughtText(), "Comparing the two layouts");
+  assert.equal(await now(), "Comparing the two layouts Editing detail-v4.html.");
+  await tell({ kind: "step", id: "e2", action: "edit", subject: "web/style.css", status: "running" });
+  assert.equal(await now(), "Comparing the two layouts Editing a file.");
+  await tell({ kind: "step", id: "e1", action: "edit", subject: "web/detail-v4.html", status: "done" });
+  await tell({ kind: "step", id: "e2", action: "edit", subject: "web/style.css", status: "done" });
+  assert.equal(await thoughtText(), undefined);
+  assert.equal(await now(), "Thinking.");
+  await tell({ kind: "step", id: "r1", action: "read", subject: "crates/mehd/src/session.rs", status: "running" });
+  assert.equal(await now(), "Reading session.rs.");
+  await tell({ kind: "step", id: "r1", action: "read", subject: "crates/mehd/src/session.rs", status: "done" });
+  await tab.run(`meh.hear({ tell: "live", live: { live: "thinking", summary: "Drafting the answer" } }); ${frame}`);
+  assert.equal(await now(), "Drafting the answer");
+  await tell(said("m9", "All fixed."));
+  assert.equal(await now(), "Thinking.");
+  await tell(finished);
+  assert.equal(await now(), undefined);
+});

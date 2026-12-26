@@ -229,7 +229,7 @@ export type Id = string;
 export type Live =
   | { "live": "text", message: Id, append: string }
   | { "live": "trouble", text: string }
-  | { "live": "thinking" }
+  | { "live": "thinking", summary?: string }
   | { "live": "background", task: string, command: string, output: string, last_output_ms: number | null }
   | { "live": "workflow", task: string, workflow: Workflow }
   | { "live": "unknown" };

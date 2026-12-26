@@ -310,19 +310,47 @@ function picksUp({ auto, tries, cutOff, until }: Paused, now: number): string {
 
 export interface Mood {
   trouble: string;
+  thought?: string;
   isAway: boolean;
   cutOff: string | null;
 }
 
-export function status({ state, workingSince, items }: Turn, { trouble, isAway, cutOff }: Mood, running?: Step, isHelper = false): string {
-  if (state === "paused") return "Starting again.";
-  if (workingSince === null) return "Waiting for your answer.";
-  if (cutOff) return `${cutOff}.`;
-  if (isAway) return "Offline.";
-  if (trouble) return trouble;
-  if (running) return `${initial(`${isHelper ? "a helper is " : ""}${DOING[running.action]}`)}.`;
+function singleFile(step: Step): Part | null {
+  if (step.action !== "read" && step.action !== "edit") return null;
+  const path = step.action === "edit"
+    ? step.files?.length === 1 ? step.files[0]!.path : !step.files?.length ? step.subject : ""
+    : step.subject;
+  const trimmed = path.trim();
+  if (!trimmed || trimmed.includes(", ") || /^https?:\/\//i.test(trimmed)) return null;
+  return file(trimmed);
+}
+
+export function statusParts({ state, workingSince, items }: Turn, { trouble, thought, isAway, cutOff }: Mood, running?: Step, isHelper = false, count = 1): Part[] {
+  if (state === "paused") return ["Starting again."];
+  if (workingSince === null) return ["Waiting for your answer."];
+  if (cutOff) return [`${cutOff}.`];
+  if (isAway) return ["Offline."];
+  if (trouble) return [trouble];
+  if (running) {
+    const target = !isHelper && count === 1 ? singleFile(running) : null;
+    if (target) return ended([`${initial(VERBS[running.action][0])} `, target]);
+    return [`${initial(`${isHelper ? "a helper is " : ""}${DOING[running.action]}`)}.`];
+  }
   const last = items.at(-1);
-  return last?.is === "said" && last.live ? "Writing." : "Thinking.";
+  if (last?.is === "said" && last.live) return ["Writing."];
+  const summary = thought?.trim();
+  return [summary || "Thinking."];
+}
+
+export function status(turn: Turn, mood: Mood, running?: Step, isHelper = false, count = 1): string {
+  return statusParts(turn, mood, running, isHelper, count).map((part) => (typeof part === "string" ? part : "code" in part ? `${part.code}${part.end ?? ""}` : "said" in part ? part.said : "")).join("");
+}
+
+export function liveThought({ state, workingSince, items }: Turn, { trouble, thought, isAway, cutOff }: Mood, hasRunning: boolean): string {
+  if (!hasRunning || state === "paused" || workingSince === null || cutOff || isAway || trouble) return "";
+  const last = items.at(-1);
+  if (last?.is === "said" && last.live) return "";
+  return thought?.trim() ?? "";
 }
 
 const BETWEEN_SENTENCES = /(?<!\b(?:vs|cf|e\.g|i\.e)\.)(?<=[.?!][)"”*_`]*)\s+/;

@@ -136,7 +136,12 @@ const menu = new MessageMenu(send, tellClosable, () => host.platform !== "mobile
 const opened = new Set<string>();
 const wholeSteps = new WholeSteps((seq) => send({ call: "needStep", seq }));
 const wholeTurns = new Asks<true>((seq) => send({ call: "needTurn", seq }));
-const mood: Mood = { trouble: "", isAway: false, cutOff: null };
+const mood: Mood = { trouble: "", thought: "", isAway: false, cutOff: null };
+
+const CLEARS_THOUGHT: ReadonlySet<Event["kind"]> = new Set([
+  "agent_message", "replied", "turn_started", "turn_finished", "delivered",
+  "asked", "secret_asked", "paused", "sign_in_needed",
+]);
 let answered: Id | null = null;
 const answer = (call: Call) => {
   if (call.call === "answer") answered = call.question;
@@ -445,12 +450,15 @@ function askForMissing() {
 
 function add(events: Event[], next: Summary, news: boolean) {
   if (!summary || next.seq >= summary.seq) summary = next;
+  let clearsThought = false;
   for (const event of log.add(events, next)) {
     apply(event);
+    if (CLEARS_THOUGHT.has(event.kind) || (event.kind === "step" && event.status !== "running")) clearsThought = true;
     if (news) aloud.hear(event, turns, agentName(names, summary.profile));
   }
   setAway();
   setTrouble();
+  if (clearsThought) setThought();
 }
 
 function apply(event: Event) {
@@ -484,6 +492,12 @@ function put(events: Event[], fold: HTMLElement | null = null): boolean {
 function setTrouble(trouble = "") {
   if (mood.trouble === trouble) return;
   mood.trouble = trouble;
+  moodChanged();
+}
+
+function setThought(thought = "") {
+  if ((mood.thought ?? "") === thought) return;
+  mood.thought = thought;
   moodChanged();
 }
 
@@ -635,6 +649,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     dropWhatLanded();
     hasLanded = false;
     setTrouble();
+    setThought();
     setAway();
     setExpired(next.has_expired);
     showAll(place);
@@ -708,10 +723,17 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
   },
   live({ live: next }) {
     if (!thread) return;
-    if (next.live === "trouble") return setTrouble(next.text);
-    if (next.live === "thinking") return setTrouble();
+    if (next.live === "trouble") {
+      setThought();
+      return setTrouble(next.text);
+    }
+    if (next.live === "thinking") {
+      setTrouble();
+      return setThought(next.summary ?? "");
+    }
     if (next.live !== "text") return;
     setTrouble();
+    setThought();
     turns.hear(next, Date.now());
     draw();
   },

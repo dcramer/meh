@@ -119,9 +119,16 @@ test("on a device that's offline, a turn says only that", () => {
 test("what it does between steps is thinking, writing, or trying again", () => {
   const turns = turnsOf(...work);
   assert.equal(status(turns.last!, calm), "Thinking.");
-  assert.equal(status(turns.last!, { ...calm, trouble: "Claude is overloaded. Trying again." }), "Claude is overloaded. Trying again.");
+  assert.equal(status(turns.last!, { ...calm, thought: "Checking the detail view" }), "Checking the detail view");
+  assert.equal(status(turns.last!, { ...calm, thought: "Checking", trouble: "Claude is overloaded. Trying again." }), "Claude is overloaded. Trying again.");
+  const reading = { id: "r1", action: "read" as const, subject: "src/session.rs", status: "running" as const };
+  const editing = { id: "e1", action: "edit" as const, subject: "src/detail-v4.html", status: "running" as const };
+  assert.equal(status(turns.last!, calm, reading), "Reading session.rs.");
+  assert.equal(status(turns.last!, calm, editing), "Editing detail-v4.html.");
+  assert.equal(status(turns.last!, calm, reading, false, 2), "Reading a file.");
+  assert.equal(status(turns.last!, calm, reading, true, 1), "A helper is reading a file.");
   turns.hear({ live: "text", message: "m", append: "It" }, MINUTE);
-  assert.equal(status(turns.last!, calm), "Writing.");
+  assert.equal(status(turns.last!, { ...calm, thought: "Checking" }), "Writing.");
 });
 
 test("a turn that waits for you says that instead", () => {

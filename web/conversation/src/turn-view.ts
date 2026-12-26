@@ -190,7 +190,7 @@ export class TurnView {
     this.#knowsIsCalm = this.#isCalm;
     const isInTheList = isOpen && this.#isCalm && isDoingSomething(all.at(-1)!);
     const now = turn.begun && !isOver && !isHeld && !isInTheList ? this.#now.el : null;
-    if (now) this.#now.show(turn, isOpen);
+    if (now) this.#now.show(turn, isOpen, all.at(-1));
     else this.#now.el.remove();
     const plan = all.at(-1)?.plan;
     const planNode = plan && this.#item(plan, news);
@@ -402,16 +402,23 @@ class NowLine {
   readonly el: HTMLElement;
   #context: ViewContext;
   #mark = el("span", { class: "mark" });
+  #thought = el("span", { class: "now-thought", hidden: true });
   #said = el("span", { class: "says" });
+  #body = el("span", { class: "now-body" }, this.#thought, this.#said);
   #turn: Turn | null = null;
+  #stretch: Stretch | undefined;
+  #isOpen = false;
+  #shown = "";
 
   constructor(context: ViewContext) {
     this.#context = context;
-    this.el = el("div", { class: "entry line now-line" }, this.#mark, this.#said);
+    this.el = el("div", { class: "entry line now-line" }, this.#mark, this.#body);
   }
 
-  show(turn: Turn, isWorkOpen: boolean) {
+  show(turn: Turn, isWorkOpen: boolean, stretch?: Stretch) {
     this.#turn = turn;
+    this.#stretch = stretch;
+    this.#isOpen = isWorkOpen;
     this.el.classList.toggle("inside", isWorkOpen);
     setIcon(this.#mark, turn.state === "paused" ? "paused" : turn.workingSince === null ? "wait" : "running");
     this.tick();
@@ -419,9 +426,23 @@ class NowLine {
 
   tick() {
     if (!this.#turn) return;
-    const now = runningNow(this.#turn);
-    const said = words.status(this.#turn, this.#context.mood, now?.steps[0], now?.isHelper);
-    if (this.#said.textContent !== said) this.#said.textContent = said;
+    const now = runningNow(this.#turn, this.#stretch);
+    const step = now?.steps[0];
+    const parts = words.statusParts(this.#turn, this.#context.mood, step, now?.isHelper, now?.steps.length ?? 0);
+    const key = JSON.stringify(parts);
+    if (this.#shown !== key) {
+      this.#shown = key;
+      this.#said.replaceChildren(...drawParts(parts, this.#context.send));
+    }
+    const thought = this.#isOpen ? "" : words.liveThought(this.#turn, this.#context.mood, !!step);
+    this.#thought.hidden = !thought;
+    if (this.#thought.textContent !== thought) {
+      this.#thought.textContent = thought;
+      this.#thought.title = thought;
+    }
+    const isThinking = !step && !this.#context.mood.trouble && !this.#context.mood.isAway && !this.#context.mood.cutOff && !!this.#context.mood.thought?.trim();
+    this.#said.classList.toggle("now-thought-inline", isThinking);
+    this.#said.title = isThinking ? this.#said.textContent ?? "" : "";
   }
 }
 
