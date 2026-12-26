@@ -46,6 +46,13 @@ if (platform === 'list') {
   process.exit(0);
 }
 
+const number = String.raw`[-+]?(?:\d*\.)?\d+`;
+const arc = new RegExp(`([ ,]*${number}[ ,]*${number}[ ,]+${number}[ ,]+)([01])[ ,]*([01])[ ,]*(${number}[ ,]*${number})`, 'gy');
+
+function separateArcFlags(svg) {
+  return svg.replace(/([aA])([\d., +\-]+)/g, (_, command, args) => command + args.replace(arc, '$1$2 $3 $4'));
+}
+
 const info = { author: 'xcode', version: 1 };
 const properties = { 'preserves-vector-representation': true, 'template-rendering-intent': 'template' };
 rmSync(output, { recursive: true, force: true });
@@ -59,7 +66,7 @@ for (const name of icons) {
     writeFileSync(join(folder, 'Contents.json'), JSON.stringify({ images, info, properties }));
   }
   const svg = readFileSync(join(source, filename), 'utf8');
-  writeFileSync(join(folder, filename), svg.replaceAll('currentColor', '#000'));
+  writeFileSync(join(folder, filename), separateArcFlags(svg).replaceAll('currentColor', '#000'));
 }
 if (ios) {
   writeFileSync(join(output, 'Contents.json'), JSON.stringify({ info }));

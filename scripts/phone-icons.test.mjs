@@ -34,6 +34,8 @@ test('both phones get the Lucide pack and an unchanged catalog stays untouched',
   const android = join(folder, 'lucide');
   const files = readdirSync(android);
   assert.ok(files.includes('rocket.svg') && files.includes('puzzle.svg'));
+  assert.match(readFileSync(join(android, 'barrel.svg'), 'utf8'), /a41 41 0 0 0 0 18/);
+  assert.match(readFileSync(join(android, 'leaf.svg'), 'utf8'), /a10 10 0 0 0 10-10 25\.9 25\.9 0 0 0 -1\.04/);
   const sets = readdirSync(ios).filter((name) => name.endsWith('.imageset'));
   assert.deepEqual(sets.sort(), files.map((file) => file.replace(/\.svg$/, '.imageset')).sort());
   for (const file of files) {
