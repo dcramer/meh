@@ -169,7 +169,7 @@ if [ "$step" = says ] || [ "$step" = notice ]; then
   main_notice
   latest=$(gh release view --json tagName --jq .tagName)
   offered=$(sed -n "s/^version latest$/version ${latest#v}/; s/^version //p" "$work/notice.txt")
-  gh release download "v$offered" --pattern release.txt --dir "$work" || fail "couldn't get what's published of $offered"
+  gh release download "v$offered" --pattern release.txt --dir "$work" || fail "couldn't get what's published of $offered. If v$offered was published empty, delete that release on GitHub and run Notice again. Nobody was offered the empty release"
   MEH_BUILD=$(sed -n 's/^build //p' "$work/release.txt")
   [ "$offered" != 0.1.0 ] || MEH_BUILD=1441
   export MEH_BUILD

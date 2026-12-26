@@ -309,7 +309,7 @@ test('the notice offers only what is published, signed with a key every meh trus
   const signed = join(folder, 'current');
   await program('gh', `case "$*" in *'download v0.2.0 '*) printf 'mehd 0.2.0\\nbuild 7\\n' > "$7/release.txt" ;; *download*) exit 1 ;; *tagName*) echo v0.2.0 ;; *'view v0.2.0 '*) echo false false ;; *'view v0.2.0-dev.9 '*) echo false true ;; *) echo true false ;; esac`);
   await writeFile(join(repo, 'scripts/notice.txt'), 'version 0.3.0\n');
-  await refuses(['notice'], /couldn't get what's published of 0\.3\.0/);
+  for (const step of ['says', 'notice']) await refuses([step], /If v0\.3\.0 was published empty, delete that release on GitHub and run Notice again/);
   assert.match(await readFile(signed, 'utf8'), /signed old/);
   await writeFile(join(repo, 'scripts/notice.txt'), 'version latest\nrun this\n');
   await refuses(['says'], /wouldn't understand: run this/);

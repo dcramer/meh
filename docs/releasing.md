@@ -31,6 +31,8 @@ Tags, releases and the Release workflow need the user's yes. What has to stay tr
   It tries those same signed files on Linux and Macs and finishes the original draft. It never signs.
 - **If ready stopped**, rerun the failed jobs. Matching files stay. If a file differs, have the person delete
   the draft and start a new Release run. Never publish a partially filled draft.
+- **If someone published an empty draft**, have them delete that release on GitHub. Nobody was offered it.
+  This restores downloads and lets Notice run again. The next release needs a new version.
 - **If Offer stopped**, rerun it or run `mise release offer` on an up-to-date `main` with the tags and Docker on
   Linux x64. If a newer notice or a change to `notice.txt` intervened, review that change first. When the latest
   release should go out, [run Notice](#changing-something-without-a-release), then rerun Offer to finish.
