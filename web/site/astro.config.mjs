@@ -7,7 +7,7 @@ import { icons, sharing } from "./src/head.js";
 const site = "https://meh.tools";
 const page = (name) => `docs/${name}`;
 const sidebar = [
-  { label: "Overview", items: ["docs", ...["setup", "security", "design", "roadmap"].map(page)] },
+  { label: "Overview", items: ["docs", ...["compare", "setup", "security", "design", "roadmap"].map(page)] },
   {
     label: "Architecture",
     items: ["gateway", "worker", "mehd", "placement", "pairing", "moving", "updates"].map(page),

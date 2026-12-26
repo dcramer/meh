@@ -1,0 +1,78 @@
+---
+title: How it compares
+description: meh next to T3 Code, Orca, Claude Code and Codex, including where they're better.
+sidebar:
+  label: Comparison
+---
+
+import Grid from "../../../drawings/Grid.astro";
+
+Claude Code and Codex are coding agents. meh, [T3 Code](https://t3.codes) and [Orca](https://orca.dev) are apps that run those
+agents, and others, for you. meh runs Claude Code, Codex, Antigravity and Pi, and extensions can add more.
+
+## The gateway, and what it costs you
+
+The big difference is meh's [gateway](/docs/gateway/), a server that runs on one of your computers. Each computer joins it once,
+and then they all share one list of threads and one set of projects, API keys and connectors. An agent on any of them can start
+another agent on any other, by name or by a [tag](/docs/placement/#tags) like `gpu`. You do still sign in to a Claude
+subscription on each computer.
+
+The cost is that you have to run that gateway. On a single computer, the desktop app sets it up for you, but threads stop when
+that computer sleeps. To keep them going while your laptop is closed, you need a machine that stays on, and a
+[VPN](/docs/gateway/#away-from-home) to reach it from your phone when you're out.
+
+<Grid
+  columns={["meh", "T3 Code", "Orca", "Claude Code, Codex"]}
+  rows={[
+    ["Agents it runs", { yes: "4 or more" }, { yes: "10 or more" }, { yes: "Any with a CLI" }, { partly: "Only its own" }],
+    ["Agents can hand work to a different agent", true, true, { partly: "Experimental" }, { no: "Not built in" }],
+    ["Several computers", { yes: "One gateway" }, { yes: "Linked in pairs" }, { yes: "SSH or linked" }, { yes: "Over SSH" }],
+    ["Phone app", { partly: "iOS beta" }, true, { partly: "Beta" }, true],
+    ["Phone works away from home without a VPN", false, true, true, true],
+    ["Can ask you before it acts", false, true, true, true],
+    ["Comes with a cloud to run in", false, false, { partly: "Your own VMs" }, true],
+    ["Open source", true, true, true, { partly: "Codex CLI only" }],
+  ]}
+/>
+
+## T3 Code
+
+T3 Code is easier to start with: you install the app and it works, with no gateway to think about. It runs more agents, its
+phone apps are in the stores, and T3 Connect reaches your computer from anywhere without a VPN. It can also move a thread to
+another computer, which meh can't do yet.
+
+Each computer runs its own T3 Code server, with its own settings and agent sign-ins. The app shows them all together, and agents
+can hand work to another computer once you link the two. If you mostly work on one or two computers, T3 Code is the simpler
+choice.
+
+## Orca
+
+Orca is closer to an IDE. It puts terminals, an editor, diffs and a browser in split panes, and runs any agent that has a
+command line. Its bots take jobs from Slack, Linear, GitHub or a schedule, which meh doesn't do.
+
+Orca reaches other computers over SSH, or through an Orca server on each that keeps its own projects and accounts. Agents can
+start other agents through its command line, though that's still marked experimental. Pick Orca if you want terminals and an
+editor beside your agents, or bots your team can reach from Slack.
+
+## Claude Code and Codex on their own
+
+If one company's agent covers your work, you may not need meh. Both can run several agents at once, work from your phone, and
+keep going in the cloud while your computer is off. There's nothing to host.
+
+Each only coordinates its own agents, though. Claude starts and messages other Claude sessions, and Codex starts other Codex
+agents. Getting one to use the other is up to you, for example through an MCP server. meh [runs both unmodified](/docs/agents/)
+on the subscriptions you already have, and lets them hand work to each other.
+
+## When not to use meh
+
+Don't use meh if you want to approve commands before an agent runs them. Agents in meh never ask. A [sandbox](/docs/sandbox/)
+can limit what they reach, but it's experimental and off by default.
+
+It's also a bad fit if you want agents to keep running while your laptop is closed, but don't want to look after a computer that
+stays on. Claude Code and Codex can do that in their own clouds. And if you need a finished phone app today, ours isn't one:
+iPhone and iPad are in [TestFlight beta](/docs/mobile/), and Android has to be built from source.
+
+If those trade-offs sound fine, [set up meh](/docs/setup/).
+
+Checked against each project's own docs on December 25, 2026. These tools change quickly, so if something here is out of date,
+[open an issue](https://github.com/dcramer/meh/issues).
