@@ -386,7 +386,7 @@ impl Shell {
         let body = match &dialog.step {
             Step::Add { asks, .. } => {
                 let about = words(asks.text.clone(), cx);
-                let asked = asked(&asks.extensions, cx).into_iter();
+                let asked = asked(asks, cx).into_iter();
                 [about].into_iter().chain(asked).collect()
             }
             Step::SetUp { .. } => self.render_set_up(dialog.id, cx),

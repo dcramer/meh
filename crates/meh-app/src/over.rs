@@ -26,11 +26,7 @@ use meh_client::query::LiveQuery;
 use meh_client::skills::Usage;
 use meh_client::usage::EachDayKept;
 use meh_client::{search::Quoted, sidebar::Place};
-use meh_link::{
-    api::extensions::shown::{Asked, Question},
-    client::ClientError,
-    find::score,
-};
+use meh_link::{api::extensions::shown::Question, client::ClientError, find::score};
 use meh_proto::{
     extension::ExtensionId, id::ThreadId, pr::drawn::Tone, profile::Harness, thread::State,
 };
@@ -376,7 +372,7 @@ pub struct Dialog {
     pub title: String,
     pub text: String,
     is_experimental: bool,
-    asked: Vec<Asked>,
+    question: Option<Box<Question>>,
     pub commands: Vec<(String, String)>,
     scroll: ScrollHandle,
     pub field: Option<Entity<InputState>>,
@@ -825,7 +821,7 @@ impl Shell {
             title: title.into(),
             text: text.into(),
             is_experimental: false,
-            asked: vec![],
+            question: None,
             commands,
             scroll: ScrollHandle::new(),
             field: None,
@@ -874,13 +870,18 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let programs = it.extensions.iter().filter_map(|it| it.runs.clone());
-        let programs = programs.map(|command| ("The program".to_owned(), command));
-        let programs = programs.collect();
-        self.confirm_with(it.title, it.text, programs, &it.button, run, window, cx);
+        self.confirm_with(
+            it.title.clone(),
+            it.text.clone(),
+            vec![],
+            &it.button,
+            run,
+            window,
+            cx,
+        );
         if let Some(Over::Dialog(dialog)) = &mut self.over {
-            dialog.asked = it.extensions;
             dialog.is_experimental = it.is_experimental;
+            dialog.question = Some(Box::new(it));
             dialog.removes = removes;
         }
     }
@@ -940,7 +941,7 @@ impl Shell {
             title: title.into(),
             text: String::new(),
             is_experimental: false,
-            asked: vec![],
+            question: None,
             commands: vec![],
             scroll: ScrollHandle::new(),
             field: Some(field),
@@ -1740,11 +1741,16 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let look = look(cx);
-        let (width, around) = match dialog.asked.is_empty() {
+        let (width, around) = match dialog.question.is_none() {
             true => (px(400.), px(400.)),
             false => (px(480.), px(364.)),
         };
         let details_height = (window.viewport_size().height - around).clamp(px(140.), px(460.));
+        let details = dialog
+            .question
+            .as_deref()
+            .map(|it| asked(it, cx))
+            .unwrap_or_default();
         let box_ = ui::popup(cx)
             .focus_trap("over", &self.list_focus)
             .key_context("List")
@@ -1774,9 +1780,8 @@ impl Shell {
                 )
             })
             .when(
-                !dialog.commands.is_empty() || !dialog.asked.is_empty(),
+                !dialog.commands.is_empty() || !details.is_empty(),
                 |popup| {
-                    let asked = asked(&dialog.asked, cx);
                     let commands = dialog.commands.iter().map(|(label, command)| {
                         div()
                             .flex()
@@ -1792,7 +1797,7 @@ impl Shell {
                     let (scroll, most) = (&dialog.scroll, details_height);
                     popup.child(scrolling(
                         "details",
-                        asked.into_iter().chain(commands),
+                        details.into_iter().chain(commands),
                         scroll,
                         most,
                         px(14.),

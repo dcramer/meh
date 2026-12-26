@@ -1,4 +1,8 @@
-use super::{lines::side_by_side, runs_on::ON_A_PAGE, why_not};
+use super::{
+    lines::{side_by_side, source_link},
+    runs_on::ON_A_PAGE,
+    why_not,
+};
 use crate::{
     emblem,
     look::look,
@@ -48,8 +52,15 @@ impl Shell {
         };
         let head = head.action(self.what_you_can_do(id, page, cx));
         let mut content = vec![head.render()];
-        if let Some(why) = page.trouble.clone() {
-            content.push(group([Row::new(why).refused(true).render(cx)]));
+        for button in &page.buttons {
+            if let Some(notice) = &button.notice
+                && let Some(action) = self.drawn_button(button, id.as_str(), Weight::Plain, cx)
+            {
+                let row = Row::new(notice.words.clone())
+                    .lead(needs_you(cx))
+                    .control(action);
+                content.push(group([row.render(cx)]));
+            }
         }
         let index = &self.hub.read(cx).index;
         let its = connectors::row_of(index, id.into());
@@ -78,12 +89,19 @@ impl Shell {
             content.extend((!gets.is_empty()).then(|| group(gets)));
         }
         if let Some(may) = &page.may {
-            let does = side_by_side(&page.brings, may, cx);
+            let does = side_by_side(&page.brings, may, page.runs.as_deref(), cx);
             content.push(section_of("What it does", div(), does));
         }
         if let Some(its) = &its {
             content.extend(self.what_it_brings(its, cx));
         }
+        if let Some(source) = &page.source {
+            content.push(group([source_link(source, true, cx)]));
+        }
+        if let Some(why) = page.trouble.clone() {
+            content.push(group([Row::new(why).lead(needs_you(cx)).render(cx)]));
+        }
+        content.extend(why);
         content
     }
 
@@ -96,7 +114,11 @@ impl Shell {
             let button = self.drawn_button(it, id, Weight::Plain, cx)?;
             Some(button.into_any_element())
         };
-        let buttons = page.buttons.iter().filter_map(|it| drawn(it, cx));
+        let buttons = page
+            .buttons
+            .iter()
+            .filter(|it| it.notice.is_none())
+            .filter_map(|it| drawn(it, cx));
         let buttons: Vec<_> = buttons.collect();
         div()
             .flex()
