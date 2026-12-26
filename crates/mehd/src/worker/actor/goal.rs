@@ -16,9 +16,12 @@ use meh_proto::{
 };
 use meh_thread::{goes_on_for_its_goal, is_after_its_goal};
 
-const HOW_IT_ENDS: &str = "Once it's met, check that it really is, and call goal_update with status \
-met and what proves it. If only the person can get you further, call it with status blocked and what \
-you need. Until then, meh starts another turn whenever yours ends. To wait for something, use wait.";
+const HOW_IT_ENDS: &str = "It's met once everything it asks for is true now, not a smaller version \
+of it. Match each part to evidence: a test result, a command's output or the file itself. Reuse a \
+check if nothing it covers has changed since, and don't check what the goal doesn't ask for. Then call \
+goal_update with status met and that evidence. If only the person can get you further, call it with \
+status blocked and what you need. Until then, meh starts another turn whenever yours ends. To wait for \
+something, use wait.";
 
 fn goes_on(goal: &Goal) -> String {
     format!(
