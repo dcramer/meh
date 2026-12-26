@@ -54,7 +54,8 @@ case "$1" in
     fi
     since=''
     [ "$last" = 0 ] || since=$(sed -n 's/^version \([0-9.]*-dev\.[0-9]*\)+.*$/v\1/p' "$work/notice")
-    release=v$(sed -n 's/^version //p' web/site/public/releases/notice 2> /dev/null || true)
+    gh api 'repos/{owner}/{repo}/contents/notice?ref=release-notice' -H 'Accept: application/vnd.github.raw+json' > "$work/stable"
+    release=v$(sed -n 's/^version //p' "$work/stable")
     is_before() { git merge-base --is-ancestor "refs/tags/$1" "$2" 2> /dev/null; }
     if is_before "$release" HEAD && { ! is_before "$since" HEAD || is_before "$since" "refs/tags/$release"; }; then since=$release; fi
     printf 'is_new=%s\ncommit=%s\nsince=%s\n' "$is_new" "$commit" "$since"

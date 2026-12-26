@@ -87,7 +87,7 @@ if ! is_nightly; then
   fi
   [ -f "$from/notice" ] || fail "there's no $from/notice. What the Release workflow signed has it, and so does the folder that scripts/release-here.sh draft signed"
   if [ "$only" = site ]; then
-    verify "$from" --only site ${3:+--site-until "$3"}
+    verify "$from" --only site ${3:+--site-until "$3"} ${4:+--site-notice "$4"}
     exit
   fi
 fi
@@ -126,12 +126,8 @@ else
   if is_asked update || is_asked windows-update || is_asked mac-update; then previous=$last; fi
   if [ -n "$previous" ]; then
     download "$previous"
-    offers_it() { grep -qx "version $previous" "$run/$previous/notice" 2> /dev/null; }
-    for commit_of_notice in $(git rev-list "$main" -- web/site/public/releases/notice); do
-      git show "$commit_of_notice:web/site/public/releases/notice" 2> /dev/null > "$run/$previous/notice" || continue
-      ! offers_it || break
-    done
-    offers_it || fail "main never had a notice that offers $previous"
+    git fetch --quiet origin release-notice
+    scripts/verify/previous.sh "$previous" "$run/$previous/notice"
   fi
 fi
 

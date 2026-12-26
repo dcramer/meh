@@ -45,7 +45,7 @@ test("a gateway finds releases, nightlies and the notice of each", async () => {
   assert.equal(lead("/releases/0.1.2/release.txt"), `${github}/v0.1.2/release.txt`);
   assert.equal(lead("/releases/0.1.2-dev.1500/release.txt"), `${github}/v0.1.2-dev.1500/release.txt`);
   assert.equal(lead("/releases/nightly/notice"), "https://raw.githubusercontent.com/dcramer/meh/nightly-notice/notice");
-  assert.equal(lead("/releases/notice"), null, "the site has that one itself");
+  assert.equal(lead("/releases/notice"), "https://raw.githubusercontent.com/dcramer/meh/release-notice/notice");
 });
 
 test("every download leads to a file the release has, or on Linux to the command", async () => {

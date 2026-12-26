@@ -20,7 +20,16 @@ const makeKey = (name) => {
   execFileSync('openssl', ['ecparam', '-name', 'prime256v1', '-genkey', '-noout', '-out', at]);
   return [readFileSync(at, 'utf8'), execFileSync(resolve(import.meta.dirname, 'release.sh'), ['--public', at], { encoding: 'utf8' })];
 };
-const program = (name, does) => writeFile(join(folder, 'bin', name), `#!/bin/sh\necho "${name} $*" >> '${folder}/calls'\n${does}\n`, { mode: 0o755 });
+const api = () => `case "$*" in
+  *'contents/scripts/notice.txt?ref=main'*) cat scripts/notice.txt; exit ;;
+  *'contents/notice?ref=release-notice'*) cat '${folder}/current'; exit ;;
+  *'PUT repos/{owner}/{repo}/contents/notice'*)
+    for each; do case "$each" in content=*) content=\${each#content=} ;; sha=*) sha=\${each#sha=} ;; esac; done
+    [ "$sha" = "$(git hash-object '${folder}/current')" ] && [ -z "\${CONFLICT:-}" ] || { echo 'HTTP 409' >&2; exit 1; }
+    echo "$content" | base64 -d > '${folder}/current'
+    exit ;;
+esac`;
+const program = (name, does) => writeFile(join(folder, 'bin', name), `#!/bin/sh\necho "${name} $*" >> '${folder}/calls'\n${name === 'gh' ? api() : ''}\n${does}\n`, { mode: 0o755 });
 const releaseWith = async (secret, asked, more = {}, typed = '') => {
   await writeFile(join(folder, 'calls'), '');
   await writeFile(join(folder, 'typed'), typed);
@@ -47,7 +56,7 @@ const releaseWith = async (secret, asked, more = {}, typed = '') => {
 const release = (...asked) => releaseWith(key, asked);
 const refusesWith = async (secret, asked, why) => {
   const { status, stderr, calls } = await releaseWith(secret, asked);
-  assert.equal(status, 1);
+  assert.equal(status, 1, stderr);
   assert.match(stderr, why);
   assert.doesNotMatch(calls, /release create|docker run/);
 };
@@ -166,9 +175,10 @@ test('only a pushed tag with everything people download becomes a draft', async 
 });
 
 test('only what was verified and published goes on the site, and without the key', async () => {
-  const on = join(repo, 'web/site/public/releases/notice');
+  const on = join(folder, 'current');
   const signed = await readFile(join(built, 'notice'), 'utf8');
-  const cargo = join(repo, 'Cargo.toml');
+  const old = 'meh notice 1\nversion 0.0.9\nbuild 1\nsigned old\n';
+  await writeFile(on, old);
   const text = join(repo, 'scripts/notice.txt');
   const buttons = join(repo, 'web/site/src/download.js');
   await mkdir(join(repo, 'web/site/src'), { recursive: true });
@@ -180,16 +190,6 @@ test('only what was verified and published goes on the site, and without the key
   };
   await offers('mac-arm64', 'windows-x64', 'linux-x64', 'linux-arm64');
   git('push', '-q', 'origin', 'HEAD:main');
-  await writeFile(text, 'version latest\nagent codex 0.200.3\n');
-  await refuses(['offer', built], /commit or put away/);
-  git('add', '-A');
-  git('commit', '-qm', 'an agent');
-  await refuses(['offer', built], /isn't main as GitHub has it/);
-  git('push', '-qf', 'origin', 'HEAD:main');
-  await refuses(['offer', built], /says something else by now/);
-  await writeFile(text, 'version latest\n');
-  onMain();
-
   const sums = { ...sumsIn(built), 'release.txt': 'list', 'release.txt.sig': 'signature', install: 'command' };
   const { notice: _, ...published } = sums;
   const onGitHub = (files, { latest = 'v0.1.0', before = 'v0.0.9' } = {}) => program('gh', `case "$*" in
@@ -250,22 +250,23 @@ test('only what was verified and published goes on the site, and without the key
 
   const { status: isReady, stderr: unready } = await release('ready', built);
   assert.equal(isReady, 0, unready);
-  await assert.rejects(readFile(on), { code: 'ENOENT' });
+  assert.equal(await readFile(on, 'utf8'), old);
   await refuses(['offer', built], /no button for meh-mac-x64\.dmg/);
   await offers('mac-arm64', 'mac-x64', 'windows-x64', 'linux-x64', 'linux-arm64');
   onMain();
-  await refuses(['offer', built], /says 0\.1\.0\. It needs a version after/);
-  await writeFile(cargo, '[workspace.package]\nversion = "0.1.1"\n');
-  onMain();
-
-  const mains = () => git('ls-remote', 'origin', 'refs/heads/main').split('\t')[0];
-  const before = mains();
-  const hook = join(folder, 'origin/hooks/pre-receive');
-  await writeFile(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
-  await refuses(['offer', built], /GitHub didn't take it.*nothing changed here/s);
-  assert.deepEqual([mains(), git('rev-parse', 'HEAD'), git('status', '--porcelain')], [before, before, '']);
-  assert.doesNotMatch(readFileSync(join(folder, 'calls'), 'utf8'), /workflow run/, 'phones get nothing that computers are not offered');
-  await rm(hook);
+  await writeFile(text, 'version latest\nagent codex 0.200.3\n');
+  await refuses(['offer', built], /says something else by now/);
+  await writeFile(text, 'version latest\n');
+  await writeFile(on, old.replace('build 1', 'build 2'));
+  await refuses(['offer', built], /isn't newer/);
+  await writeFile(on, old.replace('notice 1', 'notice 9999999999'));
+  await refuses(['offer', built], /has a newer notice/);
+  await writeFile(on, old);
+  const conflict = await releaseWith('', ['offer', built], { CONFLICT: 'yes' });
+  assert.equal(conflict.status, 1);
+  assert.match(conflict.stderr, /HTTP 409/);
+  assert.doesNotMatch(conflict.calls, /workflow run/);
+  assert.equal(await readFile(on, 'utf8'), old);
 
   const clock = join(folder, 'clock');
   await program('date', `[ "$*" = +%s ] && cat '${clock}'`);
@@ -275,15 +276,10 @@ test('only what was verified and published goes on the site, and without the key
   await serves(`echo 'meh notice 1' > "$2"`);
   const tooLate = await release('offer', built);
   assert.equal(tooLate.status, 1);
-  assert.match(tooLate.stderr, /main offers 0\.1\.0, but after 15 minutes meh\.tools still doesn't.*mise release verify .*built site/s);
+  assert.match(tooLate.stderr, /release-notice offers 0\.1\.0, but after 15 minutes meh\.tools still doesn't.*mise release verify .*built site/s);
   assert.equal(readFileSync(clock, 'utf8'), '1885\n', 'one more look could take longer than 15 minutes');
   assert.doesNotMatch(tooLate.calls, /^verify/m);
   assert.match(tooLate.calls, /^gh workflow run testflight\.yml --ref main -f ref=v0\.1\.0 -f to=beta$/m, 'phones get a release too, also if the site is late');
-  const commit = mains();
-  assert.equal(git('rev-parse', 'HEAD'), commit);
-  assert.equal(git('status', '--porcelain'), '');
-  assert.equal(git('log', '-1', '--format=%P %s'), `${before} chore(release): Offer 0.1.0`);
-  assert.equal(git('show', '--name-only', '--format='), 'web/site/public/releases/notice');
   assert.equal(await readFile(on, 'utf8'), signed);
 
   await serves(`echo 'meh notice 9999999999' > "$2"`);
@@ -291,8 +287,8 @@ test('only what was verified and published goes on the site, and without the key
   await serves(`[ "$(cat '${clock}')" -ge 2000 ] && cp '${join(built, 'notice')}' "$2"`);
   const again = await release('offer', built);
   assert.equal(again.status, 0, again.stderr);
-  assert.match(again.calls, /^verify .*built site \d+$/m);
-  assert.equal(mains(), commit, 'what main has already is not pushed again');
+  assert.match(again.calls, /^verify .*built site \d+ .*\/notice$/m);
+  assert.doesNotMatch(again.calls, /PUT/);
 
   const gh = readFileSync(join(folder, 'bin/gh'), 'utf8');
   await writeFile(join(folder, 'bin/gh'), gh.replace('case "$*" in', 'case "$*" in\n    *testflight*) exit 1 ;;'));
@@ -300,60 +296,48 @@ test('only what was verified and published goes on the site, and without the key
   await writeFile(join(folder, 'bin/gh'), gh);
   assert.equal(noPhones.status, 1);
   assert.match(noPhones.stderr, /Beta has no iPhone app of it yet\. Run this again/);
-  assert.match(noPhones.calls, /^verify .*built site \d+$/m, 'the site is checked all the same');
+  assert.match(noPhones.calls, /^verify .*built site \d+ .*\/notice$/m, 'the site is checked all the same');
 
-  git('reset', '-q', '--hard', before);
-  const stopped = await release('offer', built);
-  assert.equal(stopped.status, 0, `it was stopped after the push, before this checkout had it: ${stopped.stderr}`);
-  git('push', '-qf', 'origin', `${before}:refs/heads/main`);
-  await program('git', `/usr/bin/env PATH='${process.env.PATH}' git "$@" || exit; [ "$1" != push ]`);
-  const unheard = await release('offer', built);
-  await rm(join(folder, 'bin/git'));
-  assert.equal(git('rev-parse', 'HEAD~1'), before);
-  assert.equal(unheard.status, 0, `GitHub took it, and its answer was lost: ${unheard.stderr}`);
-  assert.equal(git('rev-parse', 'HEAD'), mains());
-
-  await writeFile(on, signed.replace(/^meh notice \d+/, 'meh notice 9999999999'));
-  git('commit', '-qam', 'a newer one');
-  git('push', '-q', 'origin', 'HEAD:main');
-  await refuses(['offer', built], /has a newer notice/);
-  await rm(on);
+  await writeFile(text, 'version latest\nagent codex 0.200.3\n');
+  const fresh = signed.replace('build 2', 'agent codex 0.200.3\nbuild 2');
+  await writeFile(on, fresh);
+  await serves(`cp '${on}' "$2"`);
+  const resumed = await release('offer', built);
+  assert.equal(resumed.status, 0, resumed.stderr);
+  assert.doesNotMatch(resumed.calls, /PUT/);
+  await writeFile(on, old);
   for (const name of ['date', 'sleep', 'curl']) await rm(join(folder, 'bin', name));
 });
 
 test('the notice offers only what is published, signed with a key every meh trusts', async () => {
-  const signed = join(repo, 'web/site/public/releases/notice');
+  const signed = join(folder, 'current');
   await program('gh', `case "$*" in *'download v0.2.0 '*) printf 'mehd 0.2.0\\nbuild 7\\n' > "$7/release.txt" ;; *download*) exit 1 ;; *tagName*) echo v0.2.0 ;; *'view v0.2.0 '*) echo false false ;; *'view v0.2.0-dev.9 '*) echo false true ;; *) echo true false ;; esac`);
   await writeFile(join(repo, 'scripts/notice.txt'), 'version 0.3.0\n');
   await refuses(['notice'], /couldn't get what's published of 0\.3\.0/);
-  await assert.rejects(readFile(signed), { code: 'ENOENT' });
+  assert.match(await readFile(signed, 'utf8'), /signed old/);
   await writeFile(join(repo, 'scripts/notice.txt'), 'version latest\nrun this\n');
-  await writeFile(join(repo, 'Cargo.toml'), '[workspace.package]\nversion = "0.2.1"\n');
   await refuses(['says'], /wouldn't understand: run this/);
   await writeFile(join(repo, 'scripts/notice.txt'), 'version latest\nagent codex 0.200.3\n');
-  await writeFile(join(repo, 'Cargo.toml'), '[workspace.package]\nversion = "0.2.0"\n');
-  await refuses(['notice'], /says 0\.2\.0\. It needs a version after/);
-  await writeFile(join(repo, 'Cargo.toml'), '[workspace.package]\nversion = "0.2.1"\n');
   await refusesWith(makeKey('stranger.pem')[0], ['notice'], /belongs to none of these/);
   await refusesWith('', ['notice'], /MEH_RELEASE_KEY isn't set/);
   const { status: canSign, stdout: approved } = await releaseWith('', ['says']);
   assert.equal(canSign, 0);
   assert.equal(approved, 'version 0.2.0\nagent codex 0.200.3\nbuild 7\n');
-  await assert.rejects(readFile(signed), { code: 'ENOENT' });
+  assert.match(await readFile(signed, 'utf8'), /signed old/);
   const changed = await releaseWith(key, ['notice'], { MEH_APPROVED: 'version 0.1.9\nbuild 6' });
   assert.match(changed.stderr, /something else than what was approved/);
-  await assert.rejects(readFile(signed), { code: 'ENOENT' });
+  assert.match(await readFile(signed, 'utf8'), /signed old/);
   const { status, stdout, stderr } = await releaseWith(key, ['notice'], { MEH_APPROVED: approved.trim() });
   assert.equal(status, 0, stderr);
   assert.match(stdout, /offers 0\.2\.0/);
   const [, says, signature] = (await readFile(signed, 'utf8')).match(/^(meh notice \d+\nversion 0\.2\.0\nagent codex 0\.200\.3\nbuild 7\n)signed (.+)\n$/);
   assert.ok(verify('sha256', Buffer.from(says), createPublicKey(key), Buffer.from(signature, 'base64')));
 
-  await rm(signed);
+  await writeFile(signed, 'meh notice 1\nversion 0.0.9\nbuild 1\nsigned old\n');
   const locked = join(folder, 'locked.pem');
   execFileSync('openssl', ['ec', '-in', join(folder, 'first.pem'), '-aes256', '-passout', 'pass:only you know', '-out', locked], { stdio: 'ignore' });
   await refusesWith('', ['notice', locked], /couldn't read the key/);
-  await assert.rejects(readFile(signed), { code: 'ENOENT' });
+  assert.match(await readFile(signed, 'utf8'), /signed old/);
   const here = await releaseWith('', ['notice', locked], {}, 'only you know\n');
   assert.equal(here.status, 0, here.stderr);
   assert.match(await readFile(signed, 'utf8'), /^meh notice \d+\nversion 0\.2\.0\n/);

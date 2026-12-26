@@ -17,11 +17,7 @@ last=$(scripts/verify/previous.sh "$version")
 [ -n "$last" ] || fail "GitHub says no release before $version"
 if [ "$only" = mac-update ] || [ "$only" = linux ]; then
   gh release download "v$last" --dir "$releases/$last"
-  for its in $(git rev-list origin/main -- web/site/public/releases/notice); do
-    git show "$its:web/site/public/releases/notice" > "$releases/$last/notice" 2> /dev/null || continue
-    ! grep -qx "version $last" "$releases/$last/notice" || break
-  done
-  grep -qx "version $last" "$releases/$last/notice" || fail "main never had a notice that offers $last"
+  scripts/verify/previous.sh "$last" "$releases/$last/notice"
   set -- --previous "$releases/$last"
 else
   set --

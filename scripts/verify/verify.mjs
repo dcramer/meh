@@ -15,7 +15,7 @@ const root = resolve(import.meta.dirname, '../..');
 const text = { type: 'string' };
 const { values, positionals } = parseArgs({
   allowPositionals: true,
-  options: { version: text, commit: text, keys: text, report: text, only: text, previous: text, last: text, installer: text, notes: text, 'written-notes': text, channel: { ...text, default: 'stable' }, 'nightly-keys': { ...text, default: '' }, unsigned: { type: 'boolean' }, here: { type: 'boolean', default: false }, 'site-until': text },
+  options: { version: text, commit: text, keys: text, report: text, only: text, previous: text, last: text, installer: text, notes: text, 'written-notes': text, channel: { ...text, default: 'stable' }, 'nightly-keys': { ...text, default: '' }, unsigned: { type: 'boolean' }, here: { type: 'boolean', default: false }, 'site-until': text, 'site-notice': text },
 });
 const release = resolve(positionals[0]);
 const { version, commit = '' } = values;
@@ -103,8 +103,8 @@ const run = async (scenario) => {
       skip: (name, why) => note(scenario, { name, outcome: 'not applicable', why }),
       release: ['inspect', 'site'].includes(scenario) ? { version } : about(release),
       previous: values.previous && about(resolve(values.previous)),
-      notice: scenario === 'site' ? join(release, 'notice') : undefined,
-      sums,
+      notice: scenario === 'site' ? values['site-notice'] ?? join(release, 'notice') : undefined,
+      sums: values['site-notice'] ? { ...sums, notice: sumOf(values['site-notice']) } : sums,
       until: Number(values['site-until'] ?? Date.now() / 1000 + SECONDS_FOR_THE_SITE),
     });
     record.checks[scenario].pop();

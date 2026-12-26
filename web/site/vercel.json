@@ -58,6 +58,11 @@
       "permanent": false
     },
     {
+      "source": "/releases/notice",
+      "destination": "https://raw.githubusercontent.com/dcramer/meh/release-notice/notice",
+      "permanent": false
+    },
+    {
       "source": "/releases/nightly/notice",
       "destination": "https://raw.githubusercontent.com/dcramer/meh/nightly-notice/notice",
       "permanent": false

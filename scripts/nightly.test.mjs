@@ -70,6 +70,7 @@ case "$1 $2" in
     [ -f "$HUB/../notice" ] || { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; }
     printf '{"content":"%s","sha":"%s"}' "$(openssl base64 -A -in "$HUB/../notice" | fold -w 60 | sed 's/$/\\\\n/' | tr -d '\\n')" "$(sha1sum < "$HUB/../notice" | cut -c 1-40)"
     ;;
+  'api repos/{owner}/{repo}/contents/notice?ref=release-notice') cat "$HUB/../stable" ;;
   'api --paginate') cat "$HUB/../tags" ;;
   'api --method')
     case "$3 $4" in
@@ -102,6 +103,7 @@ before(async () => {
   git('commit', '-qm', 'one');
   for (const name of FILES) await writeFile(join(built, name), name);
   await writeFile(join(folder, 'tags'), '');
+  await writeFile(join(folder, 'stable'), 'version 0.1.0');
 });
 after(() => rm(folder, { recursive: true }));
 
@@ -162,9 +164,7 @@ test('nothing new, no answer, or a release makes no nightly', async () => {
   refuses(['publish', signed, notes], /but this is 0\.1\.2-dev\.3/);
   assert.match(works(['look']), /^is_new=true\n.*\nsince=v0\.1\.2-dev\.2\n$/);
   git('tag', 'v0.1.2-dev.2', 'HEAD~1');
-  const release = join(repo, 'web/site/public/releases');
-  await mkdir(release, { recursive: true });
-  await writeFile(join(release, 'notice'), 'meh notice 1\nversion 0.1.1\nbuild 2\n');
+  await writeFile(join(folder, 'stable'), 'meh notice 1\nversion 0.1.1\nbuild 2\n');
   assert.match(works(['look']), /\nsince=v0\.1\.2-dev\.2\n$/, 'a release without a tag');
   git('tag', 'v0.1.1', 'HEAD~2');
   assert.match(works(['look']), /\nsince=v0\.1\.2-dev\.2\n$/, 'one from before is no news');
