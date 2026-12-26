@@ -1,4 +1,3 @@
-use super::fence;
 use gtk::glib::object::ObjectType as _;
 use raw_window_handle::{
     HandleError, HasWindowHandle, RawWindowHandle, WindowHandle, XlibWindowHandle,
@@ -79,10 +78,6 @@ pub fn never_shown() -> NeverShown {
 pub fn turns() {
     gtk::glib::timeout_add_local_once(Duration::from_millis(20), || {});
     gtk::main_iteration_do(true);
-}
-
-pub fn is_made(view: &WebView) {
-    fence::close_ways_out(view).unwrap();
 }
 
 #[link(name = "webkit2gtk-4.1")]

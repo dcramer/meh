@@ -79,6 +79,7 @@ gdkx11 = "0.19"
 gpui_platform_linux = "0.3"
 gtk = "0.19"
 libc.workspace = true
+webkit2gtk-sys = { version = "3.1", features = ["v2_24"] }
 ksni = { version = "0.3.9", default-features = false, features = ["async-io", "blocking"] }
 x11rb = { version = "0.13", features = ["shape"] }
 

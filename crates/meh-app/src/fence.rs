@@ -48,6 +48,8 @@ impl Reaches {
 pub struct Inside<'a> {
     pub builder: WebViewBuilder<'a>,
     pub is_closed: bool,
+    #[cfg(target_os = "linux")]
+    pub rules: Option<linux::Rules>,
 }
 
 pub async fn inside(reaches: Reaches, context: &mut Option<WebContext>) -> Inside<'_> {
@@ -86,9 +88,16 @@ async fn closed(builder: WebViewBuilder<'_>, port: u16) -> Inside<'_> {
         host: std::net::Ipv4Addr::LOCALHOST.to_string(),
         port: port.to_string(),
     });
+    let rules = linux::compile_rules().await;
+    let rules = rules
+        .inspect_err(|error| {
+            meh_telemetry::report!(error, "pages in a conversation can't be shown");
+        })
+        .ok();
     Inside {
         builder: builder.with_proxy_config(proxy),
-        is_closed: true,
+        is_closed: rules.is_some(),
+        rules,
     }
 }
 

@@ -30,7 +30,7 @@ use std::{
     task::{Context, Poll, Waker},
     time::{Duration, Instant},
 };
-use window::{NeverShown, crashes_now, is_made, never_shown, turns};
+use window::{NeverShown, crashes_now, never_shown, turns};
 use wry::{WebView, http::Response};
 
 const NAMED_HOSTS: &str = "a_page_only_gets_to_a_host_its_connector_named";
@@ -175,6 +175,13 @@ fn page(near: &[Near], udp: u16) -> String {
     )
 }
 
+const HINTS: &str = "<!doctype html>
+    <script>
+        const link = document.createElement('a');
+        [link.href, link.ping] = ['#', 'https://site.example/'];
+        link.click();
+        parent.postMessage(`ran, WebRTC is ${typeof RTCPeerConnection}`, '*');
+    </script>";
 const AROUND: &str = "<!doctype html><body><script>
     const tell = (words) => window.ipc.postMessage(words);
     addEventListener('message', ({ data }) => tell(data));
@@ -220,7 +227,8 @@ fn shows(reaches: Reaches, asks: &[&str], parent: &NeverShown, page: &str) -> We
         .with_url("meh://page/")
         .build_as_child(parent)
         .unwrap();
-    is_made(&view);
+    #[cfg(target_os = "linux")]
+    fence::close_ways_out(&view, &inside.rules.unwrap()).unwrap();
     for expected in ["picture", "ran, WebRTC is undefined"] {
         waits_for(expected, || {
             let told = told.borrow();
@@ -316,18 +324,20 @@ fn a_page_only_gets_to_a_host_its_connector_named() {
     let near = NEAR.map(Near::new);
     let page = page(&near, udp.local_addr().unwrap().port());
     let parent = never_shown();
-    let shown_in = |fence: Reaches, asks: &[&str]| {
-        let shown = shows(fence, asks, &parent, &page);
+    let shown_in = |fence: Reaches, asks: &[&str], page: &str| {
+        let shown = shows(fence, asks, &parent, page);
         assert_eq!(reached(&near, &udp), [""; 0]);
         drop(shown);
         site.try_iter().count() > 0
     };
-    let reaches = |asks: &[&str]| shown_in(Reaches::WhatACardNames, asks);
+    let reaches = |asks: &[&str]| shown_in(Reaches::WhatACardNames, asks, &page);
     assert!(!reaches(&[NAMED]), "nobody opened it");
     let gate = fence::gates().open(vec![NAMED.to_owned()]);
     assert!(reaches(&[NAMED]), "its connector named it");
+    let hinted = shown_in(Reaches::WhatACardNames, &[NAMED], HINTS);
+    assert!(!hinted, "the rules let no hint out");
     assert!(!reaches(&[]), "only another page's connector named it");
-    let of_an_extension = shown_in(Reaches::Nothing, &[NAMED]);
+    let of_an_extension = shown_in(Reaches::Nothing, &[NAMED], &page);
     assert!(!of_an_extension, "a card beside it named it");
     drop(gate);
     assert!(!reaches(&[NAMED]), "the page that named it is gone");

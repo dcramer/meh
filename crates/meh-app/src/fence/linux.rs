@@ -1,15 +1,86 @@
-use gtk::glib::object::ObjectType as _;
+use anyhow::Context as _;
+use futures_channel::oneshot;
+use gtk::{
+    gio::ffi::GAsyncResult,
+    glib::{
+        self,
+        ffi::{g_dir_make_tmp, gpointer},
+        gobject_ffi::{GObject, g_object_unref},
+        object::ObjectType as _,
+        translate::{ToGlibPtr as _, from_glib_full},
+    },
+};
+use meh_client::fence::ONLY_NAMES;
 use std::{
     ffi::{CStr, c_char, c_int, c_void},
     mem::transmute_copy,
+    path::PathBuf,
+    ptr::null_mut,
+};
+use webkit2gtk_sys::{
+    WebKitUserContentFilter, webkit_user_content_filter_store_new,
+    webkit_user_content_filter_store_save, webkit_user_content_filter_store_save_finish,
+    webkit_user_content_filter_unref, webkit_user_content_manager_add_filter,
+    webkit_web_view_get_settings, webkit_web_view_get_user_content_manager,
 };
 use wry::{WebView, WebViewExtUnix as _};
 
-const WAYS_OUT: [&CStr; 2] = [c"LinkPreconnect", c"LinkDNSPrefetch"];
+const PRECONNECT: &CStr = c"LinkPreconnect";
+const DNS_PREFETCH: [&CStr; 2] = [c"DNSPrefetching", c"LinkDNSPrefetch"];
 
-#[link(name = "webkit2gtk-4.1")]
-unsafe extern "C" {
-    fn webkit_web_view_get_settings(view: *mut c_void) -> *mut c_void;
+pub struct Rules(*mut WebKitUserContentFilter);
+
+impl Drop for Rules {
+    fn drop(&mut self) {
+        unsafe { webkit_user_content_filter_unref(self.0) };
+    }
+}
+
+struct Compiling {
+    folder: PathBuf,
+    tell: oneshot::Sender<Result<Rules, glib::Error>>,
+}
+
+pub async fn compile_rules() -> anyhow::Result<Rules> {
+    let folder = own_folder().context("a page's rules have no folder")?;
+    let (tell, told) = oneshot::channel();
+    unsafe {
+        let store = webkit_user_content_filter_store_new(folder.to_glib_none().0);
+        webkit_user_content_filter_store_save(
+            store,
+            c"meh-only-names".as_ptr(),
+            glib::Bytes::from_static(ONLY_NAMES.as_bytes())
+                .to_glib_none()
+                .0,
+            null_mut(),
+            Some(compiled),
+            Box::into_raw(Box::new(Compiling { folder, tell })).cast(),
+        );
+        g_object_unref(store.cast());
+    }
+    let made = told.await.context("a page's rules never came")?;
+    made.context("a page's rules")
+}
+
+fn own_folder() -> Result<PathBuf, glib::Error> {
+    let mut error = null_mut();
+    let made = unsafe { g_dir_make_tmp(c"meh-page-rules-XXXXXX".as_ptr(), &mut error) };
+    match made.is_null() {
+        true => Err(unsafe { from_glib_full(error) }),
+        false => Ok(unsafe { from_glib_full(made) }),
+    }
+}
+
+unsafe extern "C" fn compiled(store: *mut GObject, result: *mut GAsyncResult, its: gpointer) {
+    let Compiling { folder, tell } = *unsafe { Box::from_raw(its.cast::<Compiling>()) };
+    let mut error = null_mut();
+    let made =
+        unsafe { webkit_user_content_filter_store_save_finish(store.cast(), result, &mut error) };
+    let _ = std::fs::remove_dir_all(folder);
+    let _ = tell.send(match made.is_null() {
+        true => Err(unsafe { from_glib_full(error) }),
+        false => Ok(Rules(made)),
+    });
 }
 
 struct Switches {
@@ -42,25 +113,32 @@ unsafe fn found<F: Copy>(name: &CStr) -> Option<F> {
     (!at.is_null()).then(|| unsafe { transmute_copy(&at) })
 }
 
-pub fn close_ways_out(view: &WebView) -> anyhow::Result<()> {
+pub fn close_ways_out(view: &WebView, rules: &Rules) -> anyhow::Result<()> {
+    let view = view.webview().as_ptr().cast();
+    unsafe {
+        webkit_user_content_manager_add_filter(
+            webkit_web_view_get_user_content_manager(view),
+            rules.0,
+        );
+    }
     let Some(switches) = Switches::since_2_42() else {
         return Ok(());
     };
-    let mut closed = 0;
+    let mut is_preconnect_off = false;
     unsafe {
-        let settings = webkit_web_view_get_settings(view.webview().as_ptr().cast());
+        let settings = webkit_web_view_get_settings(view);
         let all = (switches.all)();
         for at in 0..(switches.count)(all) {
             let switch = (switches.one)(all, at);
             let name = CStr::from_ptr((switches.name)(switch));
-            if WAYS_OUT.contains(&name) {
-                (switches.set)(settings, switch, 0);
-                closed += 1;
+            if name == PRECONNECT || DNS_PREFETCH.contains(&name) {
+                (switches.set)(settings.cast(), switch, 0);
+                is_preconnect_off |= name == PRECONNECT;
             }
         }
         (switches.drop)(all);
     }
-    if closed != WAYS_OUT.len() {
+    if !is_preconnect_off {
         anyhow::bail!("WebKit's switches are gone");
     }
     Ok(())

@@ -239,7 +239,12 @@ impl Closed {
         let ink = cx.update(|_, cx| crate::look::look(cx).its.colours.ink)?;
         let [_, red, green, blue] = ink.0.to_be_bytes();
         let mut context = None;
-        let fence::Inside { builder, is_closed } = fence::inside(self.reaches, &mut context).await;
+        let fence::Inside {
+            builder,
+            is_closed,
+            #[cfg(target_os = "linux")]
+            rules,
+        } = fence::inside(self.reaches, &mut context).await;
         let builder = builder
             .with_background_color((red, green, blue, 0xff))
             .with_incognito(true)
@@ -258,8 +263,8 @@ impl Closed {
         };
         Web::make(web, cx, builder, crashed)?;
         #[cfg(target_os = "linux")]
-        if let Some(web) = web.upgrade()
-            && let Some(Err(error)) = web.view().map(fence::close_ways_out)
+        if let (Some(web), Some(rules)) = (web.upgrade(), rules)
+            && let Some(Err(error)) = web.view().map(|view| fence::close_ways_out(view, &rules))
         {
             meh_telemetry::report!(error, "pages in a conversation can't be shown");
             return Ok(false);

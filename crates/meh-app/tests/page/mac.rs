@@ -47,8 +47,6 @@ pub fn turns() {
     NSRunLoop::currentRunLoop().runUntilDate(&NSDate::dateWithTimeIntervalSinceNow(0.02));
 }
 
-pub fn is_made(_: &WebView) {}
-
 pub fn crashes_now(view: &WebView) {
     let page: i32 = unsafe { msg_send![&view.webview(), _webProcessIdentifier] };
     let killed = Command::new("kill")
