@@ -6,6 +6,7 @@ import { Refused, SESSION_GONE, later } from './asked.mjs';
 import { eachLine, writeLine } from './lines.mjs';
 import { environmentFor, fileOf, sessionsIn, settingsFor } from './settings.mjs';
 import { stepOf } from './steps.mjs';
+import { ThoughtLine } from './thought.mjs';
 
 const ITS_PROJECTS = '.agents/skills';
 const ITS_OWN_EFFORT = 'medium';
@@ -38,6 +39,7 @@ export class Session {
   #args = new Map();
   #replies = 0;
   #choice = {};
+  #thought = new ThoughtLine();
 
   constructor(say, asks) {
     this.#say = say;
@@ -223,6 +225,7 @@ export class Session {
       agent_settled: () => this.#minds(this.#settles(it)),
       message_start: () => {
         if (it.message.role !== 'assistant') return;
+        this.#thought.clear();
         this.#began = Date.now();
         this.#replies += 1;
       },
@@ -266,8 +269,18 @@ export class Session {
   }
 
   #writes({ type, delta, contentIndex }) {
-    if (type === 'text_delta') this.#say('writes', { reply: `${this.#replies}.${contentIndex}`, append: delta });
-    if (type === 'thinking_start') this.#say('thinks');
+    if (type === 'text_delta') {
+      this.#thought.clear();
+      this.#say('writes', { reply: `${this.#replies}.${contentIndex}`, append: delta });
+    }
+    if (type === 'thinking_start') {
+      this.#thought.clear();
+      this.#say('thinks');
+    }
+    if (type === 'thinking_delta') {
+      const summary = this.#thought.push(delta);
+      if (summary) this.#say('thinking', { summary });
+    }
   }
 
   #wrote(message) {

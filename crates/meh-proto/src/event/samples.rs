@@ -145,7 +145,9 @@ pub fn every_live() -> Vec<Live> {
             append: text(),
         },
         Live::Trouble { text: text() },
-        Live::Thinking,
+        Live::Thinking {
+            summary: Some(text()),
+        },
         Live::Background {
             task: text(),
             command: text(),
@@ -163,7 +165,7 @@ pub fn every_live() -> Vec<Live> {
         seen.insert(match live {
             Live::Text { .. } => 0,
             Live::Trouble { .. } => 1,
-            Live::Thinking => 2,
+            Live::Thinking { .. } => 2,
             Live::Background { .. } => 3,
             Live::Workflow { .. } => 4,
             Live::Unknown => 5,

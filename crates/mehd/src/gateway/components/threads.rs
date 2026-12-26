@@ -124,7 +124,7 @@ pub fn says_whats_there(view: &mut View, device: DeviceId) {
     terminals::is_back(view, device);
 }
 
-pub fn disconnected(view: &View, device: DeviceId) {
+pub fn disconnected(view: &mut View, device: DeviceId) {
     following::disconnected(view, device);
     terminals::disconnected(view, device);
 }

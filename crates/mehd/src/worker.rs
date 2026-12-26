@@ -423,6 +423,7 @@ struct Shared {
     runtime: Arc<dyn Runtime>,
     updates: broadcast::Sender<Update>,
     traces: Mutex<HashMap<ThreadId, String>>,
+    live_status: Mutex<HashMap<ThreadId, Live>>,
     tool_dones: Mutex<HashMap<ThreadId, u64>>,
     signed_out: Mutex<HashSet<ProfileId>>,
     quotas: Mutex<BTreeMap<ProfileId, Vec<Reading>>>,
@@ -454,6 +455,25 @@ impl Repos for Shared {
 impl Shared {
     fn agent_is_off(&self, profile: ProfileId) -> bool {
         self.agents_off.lock().unwrap().contains(&profile)
+    }
+
+    pub(super) fn record_live(&self, thread: ThreadId, live: &Live) {
+        let mut statuses = self.live_status.lock().unwrap();
+        let mut current = statuses.remove(&thread);
+        live.apply_status(&mut current);
+        if let Some(live) = current {
+            statuses.insert(thread, live);
+        }
+    }
+
+    pub(super) fn clear_live(&self, thread: ThreadId) {
+        self.live_status.lock().unwrap().remove(&thread);
+    }
+
+    pub(super) fn clear_live_on_event(&self, thread: ThreadId, kind: &EventKind) {
+        if kind.clears_live_status() {
+            self.clear_live(thread);
+        }
     }
 
     fn habitat(self: &Arc<Self>, thread: ThreadId, local: &Local) -> Arc<dyn Habitat> {
@@ -681,6 +701,7 @@ impl Worker {
             runtime: runtime.clone(),
             updates,
             traces: Mutex::default(),
+            live_status: Mutex::default(),
             trails: trails::Trails::default(),
             tool_dones: Mutex::default(),
             signed_out: Mutex::default(),
@@ -1544,6 +1565,20 @@ impl Worker {
         Ok(self.shared.store.with(|store| store.has_news(finished))?)
     }
 
+    pub fn live_status(&self, thread: ThreadId) -> Option<Live> {
+        self.shared
+            .live_status
+            .lock()
+            .unwrap()
+            .get(&thread)
+            .cloned()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_live_status(&self, thread: ThreadId, live: &Live) {
+        self.shared.record_live(thread, live);
+    }
+
     pub fn has_news_on_its_way(&self, parent: ThreadId, child: ThreadId) -> Result<bool> {
         let store = &self.shared.store;
         Ok(store.with(|store| store.has_news_on_its_way(parent, child))?)
@@ -1877,6 +1912,7 @@ impl Worker {
 
     pub async fn delete(&self, thread: ThreadId) -> Result<()> {
         self.ask(thread, Command::Delete).await?;
+        self.shared.clear_live(thread);
         self.threads.lock().unwrap().all.remove(&thread);
         Ok(())
     }

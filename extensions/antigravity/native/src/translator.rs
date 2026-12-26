@@ -1,6 +1,8 @@
 mod pace;
 
-use meh_harness::{Capabilities, Output, rpc::RpcError, shown, shows_itself, within};
+use meh_harness::{
+    Capabilities, Output, rpc::RpcError, shown, shows_itself, thought::ThoughtLine, within,
+};
 use meh_link::servers::{CONNECTORS, MEH};
 use meh_proto::{
     content::Block,
@@ -42,6 +44,7 @@ struct Said {
 pub struct Translator {
     folder: PathBuf,
     said: Option<Said>,
+    thought: ThoughtLine,
     calls: HashMap<String, Map<String, Value>>,
     used: Usage,
     pace: Pace,
@@ -54,6 +57,7 @@ impl Translator {
         Self {
             folder: folder.into(),
             said: None,
+            thought: ThoughtLine::default(),
             calls: HashMap::new(),
             used: Usage::default(),
             pace: Pace::default(),
@@ -69,6 +73,7 @@ impl Translator {
     pub fn update(&mut self, update: &Value, now_ms: u64) -> Vec<Output> {
         match update["sessionUpdate"].as_str() {
             Some("agent_message_chunk") => {
+                self.thought.clear();
                 let mut outputs = told(self.pace.writes());
                 outputs.extend(self.chunk(update, now_ms));
                 outputs
@@ -76,10 +81,12 @@ impl Translator {
             Some("agent_thought_chunk") => {
                 let mut outputs = told(self.pace.writes());
                 outputs.extend(self.finish_message());
-                outputs.push(Output::Live(Live::Thinking));
+                let text = update["content"]["text"].as_str().unwrap_or_default();
+                outputs.extend(self.thought.push(text));
                 outputs
             }
             Some("tool_call" | "tool_call_update") => {
+                self.thought.clear();
                 let mut outputs = self.finish_message();
                 outputs.extend(self.step(update, now_ms));
                 outputs
@@ -95,6 +102,7 @@ impl Translator {
                 .into_iter()
                 .collect(),
             Some("usage_update") => {
+                self.thought.clear();
                 let mut outputs = self.finish_message();
                 outputs.extend(told(self.pace.has_responded(now_ms)));
                 outputs
@@ -189,6 +197,7 @@ impl Translator {
     }
 
     pub fn finish(&mut self, was_stopped: bool, now_ms: u64) -> Vec<Output> {
+        self.thought.clear();
         let mut outputs = self.finish_message();
         outputs.extend(self.leave_calls());
         let end = std::mem::replace(&mut self.end, Ok(TurnEnd::Finished));
@@ -586,6 +595,23 @@ mod tests {
                 content: vec![Block::text("    code\n\nMore.  \nNext.")],
             })]
         );
+    }
+
+    #[test]
+    fn thought_chunks_emit_a_live_summary_when_ready() {
+        let mut agent = translator();
+        let thought = |text: &str| json!({"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": text}});
+        assert_eq!(
+            agent.update(&thought("Checking "), NOW),
+            [Output::Live(Live::Thinking { summary: None })]
+        );
+        assert_eq!(
+            agent.update(&thought("the layout. Next step."), NOW),
+            [Output::Live(Live::Thinking {
+                summary: Some("Checking the layout.".into()),
+            })]
+        );
+        assert_eq!(agent.update(&thought(" Still going."), NOW), []);
     }
 
     #[test]

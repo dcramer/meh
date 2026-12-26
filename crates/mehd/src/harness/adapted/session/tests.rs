@@ -600,6 +600,9 @@ async fn a_second_question_waits_until_the_first_is_answered() {
             .await;
     }
     adapter.says(json!({"method": "thinks"})).await;
+    adapter
+        .says(json!({"method": "thinking", "params": {"summary": "Checking the tests"}}))
+        .await;
     outputs.recv().await.unwrap();
     let asked = |output: Option<Output>| match output {
         Some(Output::Event(EventKind::Asked { id, question, .. })) => (id, question),
@@ -607,7 +610,16 @@ async fn a_second_question_waits_until_the_first_is_answered() {
     };
     let (first, text) = asked(outputs.recv().await);
     assert_eq!(text, "q1");
-    assert_eq!(outputs.recv().await, Some(Output::Live(Live::Thinking)));
+    assert_eq!(
+        outputs.recv().await,
+        Some(Output::Live(Live::Thinking { summary: None }))
+    );
+    assert_eq!(
+        outputs.recv().await,
+        Some(Output::Live(Live::Thinking {
+            summary: Some("Checking the tests".into()),
+        }))
+    );
     let agent = agent(session);
     for (id, question) in [(first, "q1"), (QuestionId::made_at(0), "q2")] {
         let id = match question {

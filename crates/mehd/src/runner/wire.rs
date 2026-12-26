@@ -923,7 +923,9 @@ mod tests {
                 question: QuestionId::made_at(2),
                 error: "closed".to_owned(),
             }),
-            SessionOutput::Ephemeral(EphemeralOutput::Live(Live::Thinking)),
+            SessionOutput::Ephemeral(EphemeralOutput::Live(Live::Thinking {
+                summary: Some("Checking".into()),
+            })),
             SessionOutput::Ephemeral(EphemeralOutput::Quota(vec![])),
             SessionOutput::Ephemeral(EphemeralOutput::Capabilities(Capabilities {
                 steer: true,

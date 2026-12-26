@@ -1,7 +1,7 @@
 use super::{background::Job, workflow::Progress};
 use meh_harness::{
     Capabilities, Output, background::CommandLogs, percent, retrying, shell_command::command_title,
-    shown, shows_itself, within,
+    shown, shows_itself, thought::ThoughtLine, within,
 };
 use meh_proto::{
     content::{Block, Data, Looks},
@@ -104,6 +104,8 @@ pub struct Translator {
     turns: u64,
     interrupting: bool,
     writing: Option<(u64, MessageId)>,
+    thinking_block: Option<u64>,
+    thought: ThoughtLine,
     responding: Option<Responding>,
     steps: HashMap<String, Step>,
     commands_started_ms: HashMap<String, u64>,
@@ -168,6 +170,8 @@ impl Translator {
             turns: 0,
             interrupting: false,
             writing: None,
+            thinking_block: None,
+            thought: ThoughtLine::default(),
             responding: None,
             steps: HashMap::new(),
             commands_started_ms: HashMap::new(),
@@ -764,13 +768,28 @@ impl Translator {
             )
         {
             self.writing = None;
-            return vec![Output::Live(Live::Thinking)];
+            self.thinking_block = event["index"].as_u64();
+            return vec![self.thought.start()];
+        }
+        if event["type"] == "content_block_stop" && event["index"].as_u64() == self.thinking_block {
+            self.thinking_block = None;
+            self.thought.clear();
+            return vec![];
+        }
+        if !self.thinks_in_notes
+            && event["delta"]["type"] == "thinking_delta"
+            && event["index"].as_u64() == self.thinking_block
+            && let Some(text) = event["delta"]["thinking"].as_str()
+        {
+            return self.thought.push(text).into_iter().collect();
         }
         let (Some(index), Some(text)) = (event["index"].as_u64(), event["delta"]["text"].as_str())
         else {
             self.writing = None;
             return vec![];
         };
+        self.thinking_block = None;
+        self.thought.clear();
         let message = match self.writing {
             Some((at, id)) if at == index => id,
             _ => MessageId::made_at(now_ms),
@@ -1548,7 +1567,18 @@ mod tests {
         let mut claude = Translator::new("/work");
         let thinks = json!({"type": "stream_event", "event": {"type": "content_block_start",
             "index": 0, "content_block": {"type": "thinking", "thinking": ""}}});
-        assert_eq!(claude.message(&thinks, NOW), [Output::Live(Live::Thinking)]);
+        assert_eq!(
+            claude.message(&thinks, NOW),
+            [Output::Live(Live::Thinking { summary: None })]
+        );
+        let delta = json!({"type": "stream_event", "event": {"type": "content_block_delta",
+            "index": 0, "delta": {"type": "thinking_delta", "thinking": "Checking the parser. Next"}}});
+        assert_eq!(
+            claude.message(&delta, NOW),
+            [Output::Live(Live::Thinking {
+                summary: Some("Checking the parser.".into()),
+            })]
+        );
         let shorter = json!({"type": "system", "subtype": "compact_boundary"});
         assert_eq!(
             events(claude.message(&shorter, NOW)),

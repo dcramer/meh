@@ -498,11 +498,16 @@ impl Session {
     }
 
     pub(super) fn watches(&self, thread: ThreadId, is_open: bool) {
-        let mut watched = self.watched.lock().unwrap();
-        match is_open {
-            true => watched.insert(thread),
-            false => watched.remove(&thread),
-        };
+        {
+            let mut watched = self.watched.lock().unwrap();
+            match is_open {
+                true => watched.insert(thread),
+                false => watched.remove(&thread),
+            };
+        }
+        if is_open && let Some(live) = self.outpost.0.worker.live_status(thread) {
+            let _ = self.out.try_send(Report::Live { thread, live });
+        }
     }
 
     pub(super) async fn answer(&self, order: u64, result: Answer) {

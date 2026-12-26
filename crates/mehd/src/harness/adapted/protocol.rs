@@ -241,6 +241,7 @@ pub enum Said {
     Writes { reply: String, append: String },
     Wrote(Wrote),
     Thinks,
+    Thinking { summary: String },
     Step(Step),
     Plan { items: Vec<PlanItem> },
     Compacted,

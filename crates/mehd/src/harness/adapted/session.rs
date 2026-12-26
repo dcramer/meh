@@ -220,7 +220,11 @@ impl State {
                     false => event(EventKind::AgentMessage { id, content }),
                 }
             }
-            Said::Thinks if self.in_turn => vec![Output::Live(Live::Thinking)],
+            Said::Thinks if self.in_turn => vec![Output::Live(Live::Thinking { summary: None })],
+            Said::Thinking { summary } if self.in_turn => {
+                let summary = (!summary.trim().is_empty()).then_some(summary);
+                vec![Output::Live(Live::Thinking { summary })]
+            }
             Said::Step(step) if self.in_turn => self.step(step),
             Said::Plan { items } => event(EventKind::Plan { items }),
             Said::Compacted => event(EventKind::Compacted),
@@ -299,6 +303,7 @@ impl State {
             | Said::Writes { .. }
             | Said::Wrote(_)
             | Said::Thinks
+            | Said::Thinking { .. }
             | Said::Step(_)
             | Said::Limits(_)
             | Said::Paused(_)

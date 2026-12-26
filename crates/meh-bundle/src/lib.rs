@@ -41,7 +41,7 @@ const ALL: &[Folder] = folders![
     "ios-simulator" ["film.mjs", "idb.mjs", "mcp.json", "server.mjs"],
     "opencode-go" with "icon.svg" [],
     "openrouter" with "icon.svg" [],
-    "pi" with "icon.svg" "radius.svg" ["adapter.mjs", "asked.mjs", "inside.mjs", "lines.mjs", "probe.mjs", "session.mjs", "settings.mjs", "steps.mjs"],
+    "pi" with "icon.svg" "radius.svg" ["adapter.mjs", "asked.mjs", "inside.mjs", "lines.mjs", "probe.mjs", "session.mjs", "settings.mjs", "steps.mjs", "thought.mjs"],
     "sentry" with "icon.svg" ["mcp.json", "tools.meh/main.ts"],
     "vercel" with "icon.svg" [],
 ];

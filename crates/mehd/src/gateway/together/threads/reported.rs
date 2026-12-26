@@ -29,7 +29,7 @@ fn is_elsewhere(core: &mut Core, thread: ThreadId, worker: DeviceId) -> bool {
 
 pub fn happened(core: &mut Core, worker: DeviceId, thread: ThreadId, news: ThreadNews) {
     if !is_elsewhere(core, thread, worker) {
-        threads::has_news(&core.view(), thread, news);
+        threads::has_news(&mut core.view(), thread, news);
     }
 }
 

@@ -9,6 +9,7 @@ use crate::gateway::{
 use meh_link::api::{ThreadNews, order, threads::FollowThread};
 use meh_proto::{
     brief::in_brief,
+    event::Live,
     id::{DeviceId, ThreadId},
 };
 use std::collections::HashMap;
@@ -27,14 +28,21 @@ pub enum Wake<T> {
 struct Watched {
     on: DeviceId,
     by: usize,
+    live: Option<Live>,
     wake: broadcast::Sender<Wake<ThreadNews>>,
 }
 
 #[derive(Default)]
 pub struct Followed(HashMap<ThreadId, Watched>);
 
-pub fn has_news(view: &View, thread: ThreadId, news: ThreadNews) {
-    if let Some(watched) = view.mine::<State>().followed.0.get(&thread) {
+pub fn has_news(view: &mut View, thread: ThreadId, news: ThreadNews) {
+    if let Some(watched) = view.mine_mut::<State>().followed.0.get_mut(&thread) {
+        match &news {
+            ThreadNews::Live { live } => live.apply_status(&mut watched.live),
+            ThreadNews::Event { event } if event.kind.clears_live_status() => watched.live = None,
+            ThreadNews::Gone => watched.live = None,
+            _ => {}
+        }
         let _ = watched.wake.send(Wake::News(news));
     }
 }
@@ -56,6 +64,7 @@ pub fn follow(view: &mut View) {
         let followed = &mut view.mine_mut::<State>().followed.0;
         if let Some(watched) = followed.get_mut(&thread) {
             watched.on = on;
+            watched.live = None;
             let _ = watched.wake.send(Wake::Back);
         }
     }
@@ -78,7 +87,12 @@ fn wakes(view: &View, device: DeviceId, wake: &Wake<ThreadNews>) {
     }
 }
 
-pub fn disconnected(view: &View, device: DeviceId) {
+pub fn disconnected(view: &mut View, device: DeviceId) {
+    for thread in followed_on(view, device) {
+        if let Some(watched) = view.mine_mut::<State>().followed.0.get_mut(&thread) {
+            watched.live = None;
+        }
+    }
     wakes(view, device, &Wake::Away);
 }
 
@@ -107,6 +121,7 @@ impl Following {
             let watched = followed.entry(thread).or_insert_with(|| Watched {
                 on: device,
                 by: 0,
+                live: None,
                 wake: broadcast::channel(NEWS_HELD).0,
             });
             watched.by += 1;
@@ -143,10 +158,30 @@ impl Following {
                 Err(error) => return Err(error),
             };
             drop(span);
-            if !(listener.hears(&state).await && self.passes_on(&listener).await) {
+            if !listener.hears(&state).await {
+                return Ok(());
+            }
+            if state == ThreadNews::CaughtUp
+                && let Some(live) = self.current_live()
+                && !listener.hears(&ThreadNews::Live { live }).await
+            {
+                return Ok(());
+            }
+            if !self.passes_on(&listener).await {
                 return Ok(());
             }
         }
+    }
+
+    fn current_live(&self) -> Option<Live> {
+        self.gateway.with(|core| {
+            core.view()
+                .mine::<State>()
+                .followed
+                .0
+                .get(&self.asked.thread)
+                .and_then(|watched| watched.live.clone())
+        })
     }
 
     async fn passes_on(&mut self, listener: &Listener<ThreadNews>) -> bool {

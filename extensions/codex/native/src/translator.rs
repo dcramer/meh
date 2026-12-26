@@ -1,7 +1,9 @@
 mod pace;
 
 use super::session;
-use meh_harness::{Capabilities, Output, retrying, shown, shows_itself, within};
+use meh_harness::{
+    Capabilities, Output, retrying, shown, shows_itself, thought::ThoughtLine, within,
+};
 use meh_proto::{
     content::Block,
     event::{
@@ -93,6 +95,7 @@ pub struct Translator {
     starts: Vec<Starts>,
     paces: HashMap<String, Pace>,
     readings: BTreeMap<(String, String), Reading>,
+    thought: ThoughtLine,
     pub on_plan: bool,
 }
 
@@ -145,6 +148,7 @@ impl Translator {
             starts: vec![],
             paces: HashMap::new(),
             readings: BTreeMap::new(),
+            thought: ThoughtLine::default(),
             on_plan: false,
         }
     }
@@ -157,6 +161,7 @@ impl Translator {
         self.follows_the_pace(method, params, now_ms);
         match (method, &helper) {
             ("turn/started", None) => {
+                self.thought.clear();
                 self.turn_start = self.total;
                 vec![Output::Event(EventKind::TurnStarted)]
             }
@@ -213,14 +218,29 @@ impl Translator {
                 vec![Output::Event(EventKind::Plan { items })]
             }
             ("item/started", None) if params["item"]["type"] == "reasoning" => {
-                vec![Output::Live(Live::Thinking)]
+                vec![self.thought.start()]
+            }
+            ("item/reasoning/summaryTextDelta", None) => {
+                let text = params["delta"].as_str().unwrap_or_default();
+                self.thought.push(text).into_iter().collect()
+            }
+            ("item/reasoning/summaryPartAdded", None) => {
+                self.thought.push("\n\n").into_iter().collect()
+            }
+            ("item/completed", None) if params["item"]["type"] == "reasoning" => {
+                self.thought.clear();
+                vec![]
             }
             ("item/completed", None) if params["item"]["type"] == "contextCompaction" => {
                 vec![Output::Event(EventKind::Compacted)]
             }
-            ("turn/completed", None) => self.turn_completed(&params["turn"], now_ms),
+            ("turn/completed", None) => {
+                self.thought.clear();
+                self.turn_completed(&params["turn"], now_ms)
+            }
             ("model/rerouted", _) => vec![Output::Event(EventKind::blocked(rerouted(params)))],
             ("item/agentMessage/delta", None) => {
+                self.thought.clear();
                 let (Some(item), Some(text)) =
                     (params["itemId"].as_str(), params["delta"].as_str())
                 else {
@@ -790,7 +810,14 @@ mod tests {
         let item = |kind: &str| json!({"threadId": "main", "item": {"id": "i", "type": kind}});
         assert_eq!(
             codex.notification("item/started", &item("reasoning"), 1),
-            [Output::Live(Live::Thinking)]
+            [Output::Live(Live::Thinking { summary: None })]
+        );
+        let delta = json!({"threadId": "main", "delta": "**Checking tests**\n"});
+        assert_eq!(
+            codex.notification("item/reasoning/summaryTextDelta", &delta, 2),
+            [Output::Live(Live::Thinking {
+                summary: Some("Checking tests".into()),
+            })]
         );
         let compacted = item("contextCompaction");
         assert_eq!(codex.notification("item/started", &compacted, 1), []);

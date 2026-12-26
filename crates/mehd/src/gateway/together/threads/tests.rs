@@ -30,6 +30,7 @@ use crate::gateway::{
     },
 };
 use axum::http::HeaderMap;
+use futures_core::Stream as _;
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{
@@ -45,7 +46,7 @@ use meh_link::{
 };
 use meh_proto::{
     content::Block,
-    event::{Archived, Event, EventKind, ModelChoice},
+    event::{Archived, Event, EventKind, Live, ModelChoice},
     id::{DeviceId, EditId, MessageId, ParcelId, ProfileId, ProjectId, ThreadId},
     profile::{Account, Harness},
     thread::{Summary, Trail},
@@ -671,6 +672,108 @@ async fn an_open_thread_goes_on_where_another_device_has_it() {
     home.far.is_asked(is_reading).await;
     drop(open);
     home.far.is_asked(watches(false)).await;
+}
+
+#[tokio::test]
+async fn a_second_follower_hears_the_cached_live_status_until_an_event_clears_it() {
+    let mut home = Home::new();
+    home.lists();
+    let thread = home.start.id;
+    let asked = FollowThread {
+        thread,
+        after: 0,
+        turns: None,
+    };
+    let (_until_out, session) = watch::channel(());
+    let headers = HeaderMap::new();
+    let first = listens(
+        (home.gateway.clone(), home.someone(), asked),
+        session.clone(),
+        &headers,
+        threads::follow_thread,
+    )
+    .await
+    .unwrap();
+    home.near
+        .is_asked(|what| matches!(what, What::Watch(_)))
+        .await;
+    let read = home.near.is_asked(is_reading).await;
+    home.near.answers(&home.gateway, read, &json!([]));
+
+    let live = Live::Thinking {
+        summary: Some("Comparing layouts".into()),
+    };
+    home.near.reports(
+        &home.gateway,
+        Report::Live {
+            thread,
+            live: live.clone(),
+        },
+    );
+
+    let second = listens(
+        (home.gateway.clone(), home.someone(), asked),
+        session.clone(),
+        &headers,
+        threads::follow_thread,
+    )
+    .await
+    .unwrap();
+    let read = home.near.is_asked(is_reading).await;
+    home.near.answers(&home.gateway, read, &json!([]));
+    let mut body = second.into_body().into_data_stream();
+    let mut seen = String::new();
+    while !seen.contains("Comparing layouts") {
+        let bytes = soon(std::future::poll_fn(|cx| {
+            std::pin::Pin::new(&mut body).poll_next(cx)
+        }))
+        .await
+        .unwrap()
+        .unwrap();
+        seen.push_str(&String::from_utf8_lossy(&bytes));
+    }
+    assert!(seen.contains(r#""type":"caught_up""#), "{seen}");
+    let caught = seen.find(r#""type":"caught_up""#).unwrap();
+    let thought = seen.find("Comparing layouts").unwrap();
+    assert!(caught < thought, "{seen}");
+
+    home.near.reports(
+        &home.gateway,
+        Report::Event {
+            thread,
+            event: Event {
+                seq: 1,
+                at_ms: 1,
+                kind: EventKind::AgentMessage {
+                    id: MessageId::made_at(1),
+                    content: vec![Block::text("Done.")],
+                },
+            },
+        },
+    );
+    let third = listens(
+        (home.gateway.clone(), home.someone(), asked),
+        session,
+        &headers,
+        threads::follow_thread,
+    )
+    .await
+    .unwrap();
+    let read = home.near.is_asked(is_reading).await;
+    home.near.answers(&home.gateway, read, &json!([]));
+    let mut body = third.into_body().into_data_stream();
+    let mut seen = String::new();
+    while !seen.contains(r#""type":"caught_up""#) {
+        let bytes = soon(std::future::poll_fn(|cx| {
+            std::pin::Pin::new(&mut body).poll_next(cx)
+        }))
+        .await
+        .unwrap()
+        .unwrap();
+        seen.push_str(&String::from_utf8_lossy(&bytes));
+    }
+    assert!(!seen.contains("Comparing layouts"), "{seen}");
+    drop(first);
 }
 
 #[tokio::test]

@@ -18,6 +18,7 @@ pub mod shell_command;
 pub mod skills;
 mod spec;
 pub mod terms;
+pub mod thought;
 
 use meh_link::{
     release::Version,

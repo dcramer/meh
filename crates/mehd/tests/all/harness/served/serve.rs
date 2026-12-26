@@ -281,7 +281,10 @@ fn live_said(live: Live) -> Said {
             append,
         },
         Live::Trouble { text } => Said::Retries { why: text },
-        Live::Thinking => Said::Thinks,
+        Live::Thinking {
+            summary: Some(summary),
+        } => Said::Thinking { summary },
+        Live::Thinking { summary: None } => Said::Thinks,
         Live::Background {
             task,
             command,

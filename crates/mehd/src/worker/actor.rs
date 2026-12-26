@@ -172,15 +172,20 @@ impl Shared {
             let has_panicked = panicked(running).await;
             self.steps_done.fetch_add(1, Ordering::SeqCst);
             if !has_panicked || self.store.is_poisoned() {
+                self.clear_live(thread);
                 return;
             }
             let goes_on = panics.can_go_on();
             tracing::warn!("gen_ai.conversation.id" = %thread, goes_on, "a thread crashed");
             match self.after_a_panic(thread, goes_on).await {
                 Ok(again) if goes_on => actor = again,
-                Ok(_) => return,
+                Ok(_) => {
+                    self.clear_live(thread);
+                    return;
+                }
                 Err(error) => {
                     meh_telemetry::report!(error, "gen_ai.conversation.id" = %thread, "couldn't start a thread again");
+                    self.clear_live(thread);
                     return;
                 }
             }
@@ -1328,6 +1333,7 @@ impl Actor {
             }
             Some(SessionOutput::Ephemeral(output)) => match output {
                 EphemeralOutput::Live(live) => {
+                    self.shared.record_live(self.thread, &live);
                     let _ = self.shared.updates.send(Update::Live {
                         thread: self.thread,
                         live,

@@ -1070,7 +1070,10 @@ pub enum Live {
     Trouble {
         text: String,
     },
-    Thinking,
+    Thinking {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        summary: Option<String>,
+    },
     Background {
         task: String,
         command: String,
@@ -1084,6 +1087,32 @@ pub enum Live {
     },
     #[serde(other)]
     Unknown,
+}
+
+impl Live {
+    pub fn apply_status(&self, current: &mut Option<Live>) {
+        match self {
+            Self::Thinking { .. } | Self::Trouble { .. } => *current = Some(self.clone()),
+            Self::Text { .. } => *current = None,
+            Self::Background { .. } | Self::Workflow { .. } | Self::Unknown => {}
+        }
+    }
+}
+
+impl EventKind {
+    pub fn clears_live_status(&self) -> bool {
+        match self {
+            Self::AgentMessage { .. }
+            | Self::TurnStarted
+            | Self::TurnFinished { .. }
+            | Self::Asked { .. }
+            | Self::SecretAsked(_)
+            | Self::Paused { .. }
+            | Self::SignInNeeded { .. } => true,
+            Self::Step(step) => step.status != StepStatus::Running,
+            _ => false,
+        }
+    }
 }
 
 #[cfg(any(test, feature = "typescript"))]
@@ -1121,5 +1150,93 @@ mod tests {
         assert_eq!(live.unwrap(), Live::Unknown);
         let what = serde_json::from_str::<Awaited>(r#"{"what": "rain", "where": "here"}"#);
         assert_eq!(what.unwrap(), Awaited::Unknown);
+    }
+
+    #[test]
+    fn live_thinking_stays_compatible_with_older_versions() {
+        #[derive(Debug, PartialEq, Deserialize)]
+        #[serde(tag = "live", rename_all = "snake_case")]
+        enum OlderLive {
+            Thinking,
+        }
+        let bare = serde_json::to_string(&Live::Thinking { summary: None }).unwrap();
+        assert_eq!(bare, r#"{"live":"thinking"}"#);
+        assert_eq!(
+            serde_json::from_str::<Live>(&bare).unwrap(),
+            Live::Thinking { summary: None }
+        );
+        let with_summary = serde_json::to_string(&Live::Thinking {
+            summary: Some("Checking".into()),
+        })
+        .unwrap();
+        assert_eq!(
+            serde_json::from_str::<OlderLive>(&with_summary).unwrap(),
+            OlderLive::Thinking
+        );
+        assert_eq!(
+            serde_json::from_str::<Live>(&with_summary).unwrap(),
+            Live::Thinking {
+                summary: Some("Checking".into())
+            }
+        );
+    }
+
+    #[test]
+    fn live_status_tracks_thinking_and_trouble_and_clears_on_text_or_progress() {
+        let mut status = None;
+        let thinking = Live::Thinking {
+            summary: Some("Checking tests".into()),
+        };
+        thinking.apply_status(&mut status);
+        assert_eq!(status, Some(thinking.clone()));
+        let background = Live::Background {
+            task: "b1".into(),
+            command: "cargo test".into(),
+            output: "ok".into(),
+            last_output_ms: None,
+        };
+        background.apply_status(&mut status);
+        assert_eq!(status, Some(thinking));
+        let trouble = Live::Trouble {
+            text: "Retrying".into(),
+        };
+        trouble.apply_status(&mut status);
+        assert_eq!(status, Some(trouble));
+        Live::Text {
+            message: MessageId::made_at(1),
+            append: "Done.".into(),
+        }
+        .apply_status(&mut status);
+        assert_eq!(status, None);
+
+        let running_step = EventKind::Step(Step {
+            id: "s1".into(),
+            kind: StepKind::Edit,
+            subject: "a.rs".into(),
+            status: StepStatus::Running,
+            about: None,
+            result: vec![],
+            brief: None,
+            files: vec![],
+            helper: None,
+            tool: None,
+        });
+        assert!(!running_step.clears_live_status());
+        let done_step = EventKind::Step(Step {
+            status: StepStatus::Done,
+            ..match running_step {
+                EventKind::Step(step) => step,
+                _ => unreachable!(),
+            }
+        });
+        assert!(done_step.clears_live_status());
+        assert!(EventKind::TurnStarted.clears_live_status());
+        assert!(
+            EventKind::AgentMessage {
+                id: MessageId::made_at(1),
+                content: vec![],
+            }
+            .clears_live_status()
+        );
     }
 }

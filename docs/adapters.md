@@ -384,10 +384,12 @@ Set `saved` to `true` only if the message is already written to the stored conve
 
 `reply` is the adapter's ID linking streamed `writes` chunks to the final `wrote` message. `writes` carries only the newly arrived
 text (`append`) and is displayed live; `wrote` is what meh saves, with `text`, blocks in `content`, or both (a `wrote` with neither
-is rejected). Send `thinks` while the agent is reasoning before writing.
+is rejected). Send `thinks` while the agent is reasoning before writing, or `thinking` with a short one-line `summary` when the
+agent provides a reasoning summary.
 
 ```json
 {"method": "thinks"}
+{"method": "thinking", "params": {"summary": "Checking the cart reducer"}}
 {"method": "writes", "params": {"reply": "r1", "append": "The cart "}}
 {"method": "wrote", "params": {"reply": "r1", "text": "The cart is empty because…"}}
 ```
