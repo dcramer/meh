@@ -258,6 +258,15 @@ pub enum Ask {
         models: BTreeSet<String>,
         on: bool,
     },
+    SetWord {
+        word: String,
+        on: bool,
+    },
+    SetHeardAs {
+        word: String,
+        heard: String,
+        on: bool,
+    },
     AddCloudProfile(adding::InACloud),
     StartAgentSignIn(ToAnAgent),
     SendAgentSignInCode {
@@ -463,6 +472,8 @@ impl Ask {
             | Self::AddProviderProfile(_)
             | Self::TurnKeyAgent(_)
             | Self::TurnKeyModels { .. }
+            | Self::SetWord { .. }
+            | Self::SetHeardAs { .. }
             | Self::SendAgentSignInCode { .. } => WhileLocked::IsRefused,
         }
     }

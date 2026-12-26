@@ -77,7 +77,7 @@ use meh_link::{
         notifications::SayHere,
         profiles::{AddProfile, GetAccounts, GroupProfile, RemoveProfile, RenameProfile},
         screen::FollowScreen,
-        settings::Change,
+        settings::{Change, SetHeardAs, SetWord},
         sign_ins::SignInTo,
         threads::{
             ArchiveThread, ChooseModel, DetachThread, MarkUnread, PinThread, RenameThread,
@@ -1765,6 +1765,12 @@ impl Actor {
             Ask::TurnKeyModels { key, models, on } => {
                 self.board.change(Change::KeyModels { key, models, on })
             }
+            Ask::SetWord { word, on } => {
+                return self.change_words(id, SetWord { word, on });
+            }
+            Ask::SetHeardAs { word, heard, on } => {
+                return self.change_words(id, SetHeardAs { word, heard, on });
+            }
             Ask::SeeNotifications => self.board.see_notifications(),
             Ask::SignIn { to } => {
                 if let Some(to) = sign_ins::named(&to) {
@@ -1954,6 +1960,24 @@ impl Actor {
             }
             Ask::SendNote { thread, text } => return self.send_note(id, thread, &text),
         }
+        self.reply(id, Ok(Value::Null));
+    }
+
+    fn change_words<E>(&mut self, id: Option<u64>, asked: E)
+    where
+        E: meh_link::shared::setting::Setting + Into<meh_client::settings::Wanted>,
+    {
+        if !self.manages() {
+            return self.reply(
+                id,
+                Err("That's turned off for this device. Turn it on in the desktop app, under Settings, then Devices.".into()),
+            );
+        }
+        let mut state = self.board.index.state.clone();
+        if let Err(error) = state.show(&asked, now_ms()) {
+            return self.reply(id, Err(sentence(&error.to_string())));
+        }
+        self.board.change(asked);
         self.reply(id, Ok(Value::Null));
     }
 

@@ -242,3 +242,66 @@ async fn a_removed_project_is_gone_for_whoever_changes_it_later() {
     assert!(matches!(gone, GatewayError::CantSet(CantSet::Gone(_))));
     assert_eq!(gone.to_string(), "that project was removed");
 }
+
+#[tokio::test]
+async fn a_phone_that_manages_can_change_speech_words() {
+    use meh_link::{keys::DeviceKey, pairing::DeviceKind, shared::Device};
+    use meh_proto::id::DeviceId;
+
+    let its = Office::new();
+    let phone = DeviceId::made_at(2);
+    its.bench
+        .edits(|state| {
+            state.devices.insert(
+                phone,
+                Device::new(
+                    "phone".into(),
+                    DeviceKind::Phone,
+                    DeviceKey::generate().public(),
+                ),
+            );
+        })
+        .unwrap();
+    let caller = its.bench.gateway.lets_in(phone, &[SetWord::SCOPE]).unwrap();
+    set(
+        its.bench.gateway.clone(),
+        caller.clone(),
+        SetWord {
+            word: "Cramer".into(),
+            on: true,
+        },
+    )
+    .await
+    .unwrap();
+    set(
+        its.bench.gateway.clone(),
+        caller.clone(),
+        SetHeardAs {
+            word: "Cramer".into(),
+            heard: "Kramer".into(),
+            on: true,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        its.state().words["Cramer"].heard_as,
+        ["Kramer".to_owned()].into()
+    );
+    its.bench
+        .edits(|state| {
+            state
+                .devices
+                .get_mut(&phone)
+                .unwrap()
+                .turn(Scope::Manage, false);
+        })
+        .unwrap();
+    assert!(its.bench.gateway.lets_in(phone, &[SetWord::SCOPE]).is_err());
+    assert!(
+        its.bench
+            .gateway
+            .lets_in(phone, &[SetHeardAs::SCOPE])
+            .is_err()
+    );
+}

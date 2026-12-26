@@ -49,7 +49,7 @@ use meh_link::{
         profiles::{AddProfile, GetAccounts, ProfileSource},
         projects::{AddProject, AddProjectFrom, AddedProject, RemoveProject},
         provider_keys::{GetKeysCredit, GetKeysModels, TurnKeysAgent, TurnKeysModels},
-        settings::ChangeSettings,
+        settings::{ChangeSettings, SetHeardAs, SetWord},
         sign_ins::SignInTo,
         skill_sources::{ReadSkill, SetSkills},
         skills::{GetProjectSkills, GetThreadSkills},
@@ -773,6 +773,20 @@ impl Mock {
             }
             TurnKeysModels::NAME => {
                 let asked: TurnKeysModels = parse(body)?;
+                let at_ms = self.advance_clock(&mut world);
+                let _ = world.index.state.show(&asked, at_ms);
+                world.says_settings();
+                reply(&())
+            }
+            SetWord::NAME => {
+                let asked: SetWord = parse(body)?;
+                let at_ms = self.advance_clock(&mut world);
+                let _ = world.index.state.show(&asked, at_ms);
+                world.says_settings();
+                reply(&())
+            }
+            SetHeardAs::NAME => {
+                let asked: SetHeardAs = parse(body)?;
                 let at_ms = self.advance_clock(&mut world);
                 let _ = world.index.state.show(&asked, at_ms);
                 world.says_settings();

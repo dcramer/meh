@@ -18,6 +18,7 @@ enum Screen: String, CaseIterable, Sendable {
     case devices
     case device
     case speech
+    case words
     case about
     case credits
     case licenses

@@ -123,6 +123,13 @@ struct ProjectInfo: Codable, Identifiable, Hashable, Sendable {
     let name: String
 }
 
+struct SpeechWord: Codable, Identifiable, Equatable, Sendable {
+    let word: String
+    let heardAs: [String]
+
+    var id: String { word }
+}
+
 struct DeviceInfo: Codable, Identifiable, Equatable, Sendable {
     let id: String
     let name: String
@@ -279,6 +286,7 @@ private struct ViewHeard: Codable {
     let devicesSay: String
     let devicesAreOld: Bool
     let manages: Bool
+    let words: [SpeechWord]
     let profiles: [ProfileInfo]
     let todos: [Todo]
     let signIns: [String]
@@ -394,6 +402,7 @@ final class Gateway {
     var devicesSay = ""
     var devicesAreOld = false
     var manages = false
+    var words: [SpeechWord] = []
     var profiles: [ProfileInfo] = []
     var groups: [String] = []
     var agentChoices: [AgentChoice] = []
@@ -964,6 +973,7 @@ final class Gateway {
         devicesSay = view.devicesSay
         devicesAreOld = view.devicesAreOld
         manages = view.manages
+        words = view.words
         profiles = view.profiles
         todos = view.todos
         signIns = view.signIns

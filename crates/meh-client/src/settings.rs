@@ -12,7 +12,7 @@ use meh_link::{
         profiles::{GroupProfile, RemoveProfile, RenameProfile},
         projects::RemoveProject,
         provider_keys::{TurnKeysAgent, TurnKeysModels},
-        settings::{Change, ChangeSettings},
+        settings::{Change, ChangeSettings, SetHeardAs, SetWord},
         updates::UseChannel,
     },
     shared::{State, setting::CantSet},
@@ -73,6 +73,8 @@ wanted!(
     RemoveExport,
     TurnKeysAgent,
     TurnKeysModels,
+    SetWord,
+    SetHeardAs,
     PinPage,
     TurnOption,
 );
@@ -104,6 +106,8 @@ impl From<Change> for Wanted {
             Change::KeyModels { key, models, on } => {
                 Self::TurnKeysModels(TurnKeysModels { key, models, on })
             }
+            Change::Word { word, on } => Self::SetWord(SetWord { word, on }),
+            Change::HeardAs { word, heard, on } => Self::SetHeardAs(SetHeardAs { word, heard, on }),
             change => Self::Changes(vec![change]),
         }
     }
@@ -143,6 +147,24 @@ mod tests {
         assert!(matches!(models, Wanted::TurnKeysModels(its) if its.key == key && its.on));
         let scopes = [TurnKeysAgent::SCOPE, TurnKeysModels::SCOPE];
         assert_eq!(scopes, [Scope::Manage; 2]);
+    }
+
+    #[test]
+    fn a_change_to_words_goes_by_the_request_that_a_phone_may_make() {
+        let added = Wanted::from(Change::Word {
+            word: "Cramer".into(),
+            on: true,
+        });
+        assert!(matches!(added, Wanted::SetWord(its) if its.word == "Cramer" && its.on));
+        let heard = Wanted::from(Change::HeardAs {
+            word: "Cramer".into(),
+            heard: "Kramer".into(),
+            on: true,
+        });
+        assert!(
+            matches!(heard, Wanted::SetHeardAs(its) if its.word == "Cramer" && its.heard == "Kramer" && its.on)
+        );
+        assert_eq!([SetWord::SCOPE, SetHeardAs::SCOPE], [Scope::Manage; 2]);
     }
 
     #[test]

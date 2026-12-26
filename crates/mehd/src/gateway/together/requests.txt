@@ -199,3 +199,5 @@ POST   /v2/updates/look                 admin    LookForRelease
 POST   /v2/updates/own                  member   UpdateItself
 GET    /v2/usage                        read     GetUsage
 POST   /v2/views/wait                   read     WaitForViews 1 MB
+PUT    /v2/words                        manage   SetWord
+PUT    /v2/words/heard-as               manage   SetHeardAs

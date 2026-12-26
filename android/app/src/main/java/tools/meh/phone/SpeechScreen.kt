@@ -13,16 +13,22 @@ import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 
 @Composable
-fun SpeechScreen(gateway: Gateway, back: () -> Unit) {
+fun SpeechScreen(gateway: Gateway, back: () -> Unit, openWords: () -> Unit) {
     val device = if (LocalConfiguration.current.smallestScreenWidthDp >= 600) "tablet" else "phone"
-    SettingsPage("Speech to text", back, spacing = 12.dp) {
-        SettingsGroup {
-            for (engine in gateway.speech.engines) EngineRow(gateway.speech, engine)
+    val words = gateway.state.rows("words")
+    SettingsPage("Speech to text", back, spacing = 24.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            SettingsGroup {
+                for (engine in gateway.speech.engines) EngineRow(gateway.speech, engine)
+            }
+            Text(
+                "Your voice never leaves this $device.", Modifier.padding(horizontal = 16.dp),
+                style = Type.besideTitle, color = LocalLook.current.quiet
+            )
         }
-        Text(
-            "Your voice never leaves this $device.", Modifier.padding(horizontal = 16.dp),
-            style = Type.besideTitle, color = LocalLook.current.quiet
-        )
+        RowGroup("Shared on gateway") {
+            HubRow("book-open", "Names and words", if (words.isEmpty()) "" else words.size.toString(), openWords)
+        }
     }
 }
 

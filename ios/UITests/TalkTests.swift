@@ -120,4 +120,33 @@ final class TalkTests: PhoneTests {
         phone.see(phone.named("Talk"), "Talk again")
         phone.shoot("on-again")
     }
+
+    func testNamesAndWordsCanBeAddedReplacedAndRemoved() {
+        let phone = Phone(paired: true)
+        phone.showSidebar()
+        phone.tap("Settings")
+        phone.tap("Speech to text")
+        phone.tap("Names and words")
+        let field = phone.see(phone.named("A name or word you use"), "the word field")
+        field.tap()
+        field.typeText("Cramer")
+        phone.tap("Add")
+        phone.see(phone.named("Remove Cramer"), "Cramer in the list")
+        field.tap()
+        field.typeText("Sentry")
+        phone.tap("Add")
+        phone.see(phone.named("Remove Sentry"), "Sentry in the list")
+        phone.tap("Replace something with Cramer")
+        let wrong = phone.see(phone.app.alerts.textFields.firstMatch, "the replacement field")
+        wrong.typeText("Kramer")
+        phone.see(phone.app.alerts.buttons["Replace"], "Replace button").tap()
+        phone.see(phone.named("Stop replacing Kramer with Cramer"), "Kramer tag under Cramer")
+        phone.shoot("words-populated")
+        phone.tap("Stop replacing Kramer with Cramer")
+        phone.leaves(phone.named("Stop replacing Kramer with Cramer"), "Kramer tag once removed")
+        phone.tap("Remove Cramer")
+        phone.leaves(phone.named("Remove Cramer"), "Cramer once removed")
+        phone.tap("Remove Sentry")
+        phone.leaves(phone.named("Remove Sentry"), "Sentry once removed")
+    }
 }

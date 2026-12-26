@@ -32,7 +32,7 @@ A request's scope goes by the worst it can lead to. Take the first that covers i
 | --- | --- |
 | **`read`** | Seeing what isn't a secret, and what a client says about itself, such as when it rings |
 | **`operate`** | What an agent could do in a thread, starting and cancelling included, and a new project. It loses no thread for good |
-| **`manage`** | The accounts, agents and skills that are there: signing in, installing and updating meh's agents, turning skills on, approving their new versions. It brings no command of its own |
+| **`manage`** | The accounts, agents, skills and speech words that are there: signing in, installing and updating meh's agents, turning skills on, approving their new versions, and editing names and words for speech to text. It brings no command of its own |
 | **`admin`** | Everything else: whatever runs a command that somebody chose, sends data elsewhere, lets a device in or deletes a thread |
 | **`work`** | Running threads, over `/link/`, and calling their connectors, over `/mcp` |
 | **`app`** | Choosing the gateway, picking the update channel, letting an extension's program run, and what a client may do. Only for somebody who sees the desktop app |
@@ -44,8 +44,8 @@ A request's scope goes by the worst it can lead to. Take the first that covers i
 - **What somebody changed is kept as a list** of these four in `Device.may`, and none that isn't in it is given. A fifth has to say in
   a database step which of those devices get it. Without a list, a device has what its kind usually has.
 - **Which projects a client sees isn't a scope,** and would be a field of its own.
-- **A phone only manages accounts, approves skills and signs in to what's there,** not devices, files or settings, since it's easier to
-  lose. It can't say whether a device is yours either.
+- **A phone only manages accounts, approves skills, edits speech words and signs in to what's there,** not devices, files or other
+  settings, since it's easier to lose. It can't say whether a device is yours either.
 - **A request doesn't compile without a scope.**
 - **What also depends on how things stand** is `beyond_doubt`, `not_itself` or `not_the_gateway`, beside the table.
 - **`meh` is a client,** so on a worker it needs an app's or a script's key. `cli/reach.rs` picks it.

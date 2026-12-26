@@ -37,6 +37,62 @@ endpoint!(ChangeSettings: POST "/v2/settings" (), Admin => () {
     const MOST: usize = 64 * 1024;
 });
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetWord {
+    pub word: String,
+    pub on: bool,
+}
+
+endpoint!(SetWord: PUT "/v2/words" (), Manage => ());
+
+impl SetWord {
+    fn change(&self) -> Change {
+        Change::Word {
+            word: self.word.clone(),
+            on: self.on,
+        }
+    }
+}
+
+impl Setting for SetWord {
+    fn apply(&self, state: &mut State, now_ms: u64) -> Result<(), CantSet> {
+        self.change().apply(state, now_ms)
+    }
+
+    fn describe(&self, state: &State) -> String {
+        self.change().describe(state)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetHeardAs {
+    pub word: String,
+    pub heard: String,
+    pub on: bool,
+}
+
+endpoint!(SetHeardAs: PUT "/v2/words/heard-as" (), Manage => ());
+
+impl SetHeardAs {
+    fn change(&self) -> Change {
+        Change::HeardAs {
+            word: self.word.clone(),
+            heard: self.heard.clone(),
+            on: self.on,
+        }
+    }
+}
+
+impl Setting for SetHeardAs {
+    fn apply(&self, state: &mut State, now_ms: u64) -> Result<(), CantSet> {
+        self.change().apply(state, now_ms)
+    }
+
+    fn describe(&self, state: &State) -> String {
+        self.change().describe(state)
+    }
+}
+
 impl ChangeSettings {
     pub fn check(&self) -> Result<(), CantSet> {
         if (1..=MOST_CHANGES).contains(&self.changes.len()) {
