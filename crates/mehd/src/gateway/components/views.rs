@@ -10,7 +10,7 @@ use crate::{
             kept::{KeptKind, keep, kept},
         },
     },
-    one_at_a_time::OneAtATime,
+    keyed_lock::KeyedLock,
 };
 use meh_link::api::views::{Did, mark_of};
 use meh_proto::{
@@ -171,7 +171,7 @@ pub struct KeptInTrial {
 #[derive(Default)]
 pub struct State {
     pub turns: Turns,
-    pub clicking: OneAtATime<ClickId>,
+    pub clicking: KeyedLock<ClickId>,
     receipts: BTreeMap<ClickId, Receipt>,
     watches: BTreeMap<(ThreadId, String), Weak<Watch>>,
     trials: BTreeMap<ThreadId, Trial>,

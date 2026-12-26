@@ -18,10 +18,10 @@ use crate::{
         self, Counted, Folder, Habitat, Host, LivesIn, MadeSince, NewSandbox, NewTree, Repo, Repos,
         Worktree, sandbox::Sandbox,
     },
+    keyed_lock::KeyedLock,
     log_error,
     media::{Found, Media},
     now_ms,
-    one_at_a_time::OneAtATime,
     refuses::{ThreadRefuses, may_start_with},
     repository,
     runner::{Attached, RunId, Runtime, ScriptKind},
@@ -430,7 +430,7 @@ struct Shared {
     sign_ins: Mutex<HashMap<ProfileId, u64>>,
     agents_off: Mutex<BTreeSet<ProfileId>>,
     were_told_its_off: Mutex<BTreeSet<ProfileId>>,
-    starting: Mutex<OneAtATime<ThreadId>>,
+    starting: Mutex<KeyedLock<ThreadId>>,
     knows_accounts: AtomicBool,
     without_account: Mutex<HashSet<ThreadId>>,
     steps_done: AtomicU64,
@@ -589,7 +589,7 @@ impl Shared {
     }
 
     fn starts(&self, thread: ThreadId) -> Arc<tokio::sync::Mutex<()>> {
-        self.starting.lock().unwrap().of(thread)
+        self.starting.lock().unwrap().get(thread)
     }
 }
 

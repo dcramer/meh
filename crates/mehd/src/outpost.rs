@@ -52,8 +52,8 @@ use crate::{
     gateway_client::GatewayClient,
     harness::Described,
     home::Home,
+    keyed_lock::KeyedLock,
     native_agents::uses_adapter,
-    one_at_a_time::OneAtATime,
     processes::Environment,
     proxy::Proxy,
     repository::Toward,
@@ -136,7 +136,7 @@ struct Inner {
     hardware: OwnHardware,
     commands: commands::Commands,
     offered: Mutex<parcels::Offered>,
-    receiving: Mutex<OneAtATime<(ThreadId, ParcelId)>>,
+    receiving: Mutex<KeyedLock<(ThreadId, ParcelId)>>,
 }
 
 struct Held {

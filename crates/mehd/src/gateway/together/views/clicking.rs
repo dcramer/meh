@@ -76,7 +76,7 @@ where
     let works = async move {
         let alone = gateway.with(|core| {
             let mut view = core.view();
-            view.mine_mut::<views::State>().clicking.of(click)
+            view.mine_mut::<views::State>().clicking.get(click)
         });
         let _alone = alone.lock_owned().await;
         let known = gateway.with(|core| views::receipt(&core.view(), click));

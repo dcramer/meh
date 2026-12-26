@@ -257,7 +257,7 @@ async fn is_settled_already(
 async fn waits_its_turn(gateway: &Gateway, message: MessageId) -> tokio::sync::OwnedMutexGuard<()> {
     let sending = gateway.with(|core| {
         let mut view = core.view();
-        view.mine_mut::<threads::State>().sending.of(message)
+        view.mine_mut::<threads::State>().sending.get(message)
     });
     sending.lock_owned().await
 }

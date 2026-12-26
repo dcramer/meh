@@ -67,8 +67,8 @@ pub use waiting_starts::{
 
 use crate::{
     gateway::{Result, Step, View, base::Tx},
+    keyed_lock::KeyedLock,
     media::Media,
-    one_at_a_time::OneAtATime,
 };
 use copies::Copies;
 use following::Followed;
@@ -82,7 +82,7 @@ use waited_for::Told;
 pub struct State {
     pub starts: Starts,
     are_being_listed: bool,
-    pub sending: OneAtATime<MessageId>,
+    pub sending: KeyedLock<MessageId>,
     pub listing: Listing,
     took_over: BTreeSet<DeviceId>,
     followed: Followed,
