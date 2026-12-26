@@ -25,7 +25,8 @@ function lucide() {
 }
 
 const number = String.raw`[-+]?(?:\d*\.)?\d+`;
-const arc = new RegExp(`([ ,]*${number}[ ,]*${number}[ ,]+${number}[ ,]+)([01])[ ,]*([01])[ ,]*(${number}[ ,]*${number})`, 'gy');
+const pair = `${number}[ ,]*${number}`;
+const arc = new RegExp(`([ ,]*${pair}(?:[ ,]+|(?=[+-]))${number}[ ,]+)([01])[ ,]*([01])[ ,]*(${pair})`, 'gy');
 
 function separateArcFlags(svg) {
   return svg.replace(/([aA])([\d., +\-]+)/g, (_, command, args) => command + args.replace(arc, '$1$2 $3 $4'));
