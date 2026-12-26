@@ -1,4 +1,4 @@
-use super::At;
+use super::ServerTarget;
 use crate::{
     mcp::{Answer, Client, Listed, Refusal, Token, skills},
     outpost::Outpost,
@@ -24,7 +24,7 @@ impl Reach {
         &self,
         outpost: &Outpost,
         thread: ThreadId,
-        at: &At,
+        at: &ServerTarget,
         method: &str,
         params: Value,
     ) -> Answer {
@@ -123,12 +123,18 @@ impl Reach {
     }
 }
 
-async fn ask(outpost: &Outpost, thread: ThreadId, at: &At, method: &str, params: Value) -> Answer {
+async fn ask(
+    outpost: &Outpost,
+    thread: ThreadId,
+    at: &ServerTarget,
+    method: &str,
+    params: Value,
+) -> Answer {
     let gateway_client = outpost
         .gateway_client()
         .ok_or("this device isn't connected to your gateway")?;
     let connector = at
-        .leads
+        .route_key
         .clone()
         .ok_or("meh can't tell which connector that is")?;
     let asked = AskConnector { thread, connector };

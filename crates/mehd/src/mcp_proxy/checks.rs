@@ -1,4 +1,4 @@
-use super::{At, Server, Setup, didnt_work};
+use super::{Server, ServerSetup, ServerTarget, record_server_failure};
 use crate::{
     formatting::error_string,
     mcp::{
@@ -32,14 +32,14 @@ type Turn = Arc<tokio::sync::Mutex<Programs>>;
 pub struct Checks(Mutex<HashMap<String, Check>>);
 
 struct Check {
-    setup: Setup,
+    setup: ServerSetup,
     answer: Answer,
     task: JoinHandle<()>,
     turn: Turn,
 }
 
 impl Checks {
-    pub async fn check(&self, outpost: &Outpost, setup: &Setup) -> Checked {
+    pub async fn check(&self, outpost: &Outpost, setup: &ServerSetup) -> Checked {
         let mut answer = self.start_or_join(outpost, setup);
         loop {
             let checked = answer.wait_for(Option::is_some).await;
@@ -50,16 +50,16 @@ impl Checks {
         }
     }
 
-    fn instead_of(&self, replaced: &Answer, setup: &Setup) -> Option<Answer> {
+    fn instead_of(&self, replaced: &Answer, setup: &ServerSetup) -> Option<Answer> {
         let running = self.0.lock().unwrap();
-        let newer = &running.get(&setup.serving.key())?.answer;
+        let newer = &running.get(&setup.config.key())?.answer;
         (!newer.same_channel(replaced)).then(|| newer.clone())
     }
 
-    fn start_or_join(&self, outpost: &Outpost, setup: &Setup) -> Answer {
+    fn start_or_join(&self, outpost: &Outpost, setup: &ServerSetup) -> Answer {
         let mut running = self.0.lock().unwrap();
         running.retain(|_, check| !check.is_over());
-        let key = setup.serving.key();
+        let key = setup.config.key();
         let before = running.get(&key);
         if let Some(same) = before.filter(|check| check.also_answers(setup)) {
             return same.answer.clone();
@@ -86,7 +86,7 @@ impl Checks {
 }
 
 impl Check {
-    fn start(outpost: Outpost, setup: Setup, turn: Turn) -> Self {
+    fn start(outpost: Outpost, setup: ServerSetup, turn: Turn) -> Self {
         let (tell, answer) = watch::channel(None);
         let (its, waits) = (setup.clone(), turn.clone());
         let outlasts_who_asked = async move {
@@ -94,7 +94,7 @@ impl Check {
             programs.have_ended().await;
             let run = Run {
                 programs: programs.clone(),
-                ..its.run()
+                ..its.run_context()
             };
             let _ = tell.send(Some(look(&outpost, &its, &run).await));
         };
@@ -106,8 +106,8 @@ impl Check {
         }
     }
 
-    fn also_answers(&self, setup: &Setup) -> bool {
-        let is_the_same = self.setup.still_fits(setup) && self.setup.token == setup.token;
+    fn also_answers(&self, setup: &ServerSetup) -> bool {
+        let is_the_same = self.setup.matches(setup) && self.setup.token == setup.token;
         is_the_same && !self.task.is_finished()
     }
 
@@ -117,53 +117,53 @@ impl Check {
     }
 }
 
-async fn look(outpost: &Outpost, setup: &Setup, run: &Run) -> Checked {
+async fn look(outpost: &Outpost, setup: &ServerSetup, run: &Run) -> Checked {
     let looking = async {
         let thread = crate::new_thread();
         let server = Server::start_direct(outpost, thread, setup, run).await?;
-        server.learn(outpost, thread).await
+        server.discover(outpost, thread).await
     };
     let looked = timeout(LONGEST, looking).await;
     let looked = looked.unwrap_or_else(|_| {
         let why = Refusal::took_too_long(run.words.so_far());
-        Err(didnt_work(outpost, &setup.serving, why))
+        Err(record_server_failure(outpost, &setup.config, why))
     });
-    if let (Ok(_), Some(id), Some(token)) = (&looked, setup.serving.connector_id(), &setup.token) {
+    if let (Ok(_), Some(id), Some(token)) = (&looked, setup.config.connector_id(), &setup.token) {
         outpost.hears_of_a_sign_in(id)(heard(&token.value, true));
     }
     match looked {
-        Err(why) if !setup.serving.is_sign_in_error(&why) => Err(why.into()),
-        _ => Ok(outpost.connectors().use_of(&setup.serving)),
+        Err(why) if !setup.config.is_sign_in_error(&why) => Err(why.into()),
+        _ => Ok(outpost.connectors().use_of(&setup.config)),
     }
 }
 
 pub async fn copy_of_a_skill(
     outpost: &Outpost,
-    setup: &Setup,
+    setup: &ServerSetup,
     asked: &order::CopyOfSkill,
 ) -> Result<String, Failure> {
     let gone = |why: &str| Failure::new(FailureKind::Gone, why);
-    let known = outpost.connectors().learned(&setup.serving);
+    let known = outpost.connectors().learned(&setup.config);
     let all = known.map(|known| known.skills).unwrap_or_default();
     let its = all.into_iter().find(|its| its.uri == asked.uri);
     let its = its.ok_or("its connector didn't say if it still has that skill")?;
     if its.sum().as_ref() != Some(&asked.sum) {
         return Err(gone("its connector has another version now"));
     }
-    let run = setup.run();
+    let run = setup.run_context();
     let fetching = async {
-        let (thread, at) = (crate::new_thread(), At::of(&setup.serving));
+        let (thread, target) = (crate::new_thread(), ServerTarget::for_config(&setup.config));
         let server = Server::start_direct(outpost, thread, setup, &run).await;
         let server = server.map_err(|why| Failure::from(why.message))?;
         let reads = async |what| {
             let asked = server
                 .reach
-                .request(outpost, thread, &at, "resources/read", what);
-            server.heard(outpost, asked.await)
+                .request(outpost, thread, &target, "resources/read", what);
+            server.record_response(outpost, asked.await)
         };
         let copy = fetch(&its, reads).await;
         if matches!(copy, Err(NotWhole::IsAnother(_))) {
-            let _ = server.learn(outpost, thread).await;
+            let _ = server.discover(outpost, thread).await;
         }
         server.reach.end_direct().await;
         copy.map_err(|why| match why {
@@ -195,7 +195,7 @@ mod tests {
         folder: meh_testing::Folder,
         outpost: Outpost,
         checks: Arc<Checks>,
-        setup: Setup,
+        setup: ServerSetup,
     }
 
     impl Bench {
@@ -211,7 +211,7 @@ mod tests {
                 .map(str::to_owned)
                 .into();
             wraps(&mut args);
-            let serving = ServerConfig {
+            let config = ServerConfig {
                 name: "notes".into(),
                 source: ServerSource::Connector(ConnectorId::made_at(1)),
                 server: McpServer::Command {
@@ -221,8 +221,8 @@ mod tests {
                 },
                 runs: ServerLifetime::Thread,
             };
-            let setup = Setup {
-                serving,
+            let setup = ServerSetup {
+                config,
                 secrets: Default::default(),
                 token: None,
                 signed_in_ms: None,
@@ -241,7 +241,7 @@ mod tests {
             self.check_with(self.setup.clone())
         }
 
-        fn check_with(&self, setup: Setup) -> JoinHandle<Checked> {
+        fn check_with(&self, setup: ServerSetup) -> JoinHandle<Checked> {
             let (checks, outpost) = (self.checks.clone(), self.outpost.clone());
             tokio::spawn(async move { checks.check(&outpost, &setup).await })
         }
@@ -275,7 +275,7 @@ mod tests {
             meh_testing::until(async || self.left(), Vec::is_empty).await;
         }
 
-        fn with_another_key(&self) -> Setup {
+        fn with_another_key(&self) -> ServerSetup {
             let mut setup = self.setup.clone();
             setup.secrets.insert("NOTES_KEY".into(), "new".into());
             setup
@@ -285,7 +285,7 @@ mod tests {
             let all = self
                 .outpost
                 .connectors()
-                .used(std::slice::from_ref(&self.setup.serving));
+                .used(std::slice::from_ref(&self.setup.config));
             all.into_values().next().unwrap_or_default()
         }
     }
@@ -374,7 +374,7 @@ mod tests {
         let server = Arc::new(server.await.unwrap());
         let learning = tokio::spawn({
             let (server, outpost) = (server.clone(), bench.outpost.clone());
-            async move { server.learn(&outpost, thread).await }
+            async move { server.discover(&outpost, thread).await }
         });
         bench.until_asked_for_tools(1).await;
         server.reach.end(bench.outpost.runtime()).await;

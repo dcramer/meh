@@ -3,13 +3,13 @@ use crate::{
     adapter::skills::{BY_ITSELF, IN_A_PLUGIN},
     formatting::error_string,
     harness::on_device,
+    mcp_proxy::skills::TOOL,
     mcp_servers::{
         ServerConfig,
         skill_sources::{LabelledServer, label_servers, strip_mcp_suffix},
     },
     outpost::Outpost,
     packs::{about::for_agents_at_most, sum_of},
-    proxy::skills::TOOL,
 };
 use meh_link::{
     api::order::GivenSkill,

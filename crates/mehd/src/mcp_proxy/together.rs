@@ -1,7 +1,7 @@
 use super::{
-    At, Proxy, ToolCall, agents_side, as_objects, before,
+    McpProxy, ServerTarget, ToolCall, agents_side, as_objects, before,
     instructions::{self, Said},
-    is_for, names,
+    is_visible_to, names,
 };
 use crate::{
     log_error,
@@ -57,7 +57,7 @@ impl PartialEq for Prompts {
 
 #[derive(PartialEq)]
 struct Part {
-    at: At,
+    at: ServerTarget,
     prefix: String,
     scheme: String,
     can: Value,
@@ -72,7 +72,7 @@ struct Named {
 
 #[derive(Default)]
 struct AllStarted {
-    all: Vec<(At, ServerCapabilities)>,
+    all: Vec<(ServerTarget, ServerCapabilities)>,
     locked_out: Vec<String>,
 }
 
@@ -88,7 +88,7 @@ impl Together {
         let AllStarted { all, locked_out } = all;
         let all: Vec<_> = all
             .into_iter()
-            .map(|(at, its)| (assign_name(&at.name, at.leads(), began_with), at, its))
+            .map(|(at, its)| (assign_name(&at.name, at.route_key(), began_with), at, its))
             .collect();
         let said = all.iter().map(|(prefix, at, its)| Said {
             name: &at.name,
@@ -110,7 +110,7 @@ impl Together {
             }
             let named = its.tools.into_iter().map(|is| {
                 let name = is["name"].as_str().unwrap_or_default();
-                let name = names::in_one_server(longest, &prefix, at.leads(), name, &mut taken);
+                let name = names::in_one_server(longest, &prefix, at.route_key(), name, &mut taken);
                 Named { name, part, is }
             });
             tools.extend(named);
@@ -136,7 +136,10 @@ impl Together {
     }
 
     fn tools(&self) -> Value {
-        let tools = self.tools.iter().filter(|tool| is_for(&tool.is, "model"));
+        let tools = self
+            .tools
+            .iter()
+            .filter(|tool| is_visible_to(&tool.is, "model"));
         let tools = tools.map(|tool| {
             let mut is = as_objects::tool(&tool.is);
             is["name"] = json!(tool.name);
@@ -146,7 +149,10 @@ impl Together {
     }
 
     fn called(&self, name: &Value) -> Result<Called<'_>, Refusal> {
-        let mut tools = self.tools.iter().filter(|tool| is_for(&tool.is, "model"));
+        let mut tools = self
+            .tools
+            .iter()
+            .filter(|tool| is_visible_to(&tool.is, "model"));
         let name = name.as_str().unwrap_or("that");
         if let Some(tool) = tools.find(|tool| tool.name == name) {
             return Ok(Called {
@@ -181,7 +187,7 @@ impl Together {
         let name = names::in_one_server(
             self.longest,
             &part.prefix,
-            part.at.leads(),
+            part.at.route_key(),
             name,
             &mut taken,
         );
@@ -241,7 +247,7 @@ impl Part {
     }
 }
 
-impl Proxy {
+impl McpProxy {
     async fn together(&self, outpost: &Outpost, thread: ThreadId, server: &str) -> Arc<Together> {
         let started = {
             let mut all = self.together.lock().unwrap();
@@ -271,9 +277,9 @@ impl Proxy {
         let servers = servers.filter(|its| !matches!(its.source, ServerSource::Extension { .. }));
         let mut starting = JoinSet::new();
         for (order, serving) in servers.enumerate() {
-            let (outpost, at) = (outpost.clone(), At::of(&serving));
+            let (outpost, at) = (outpost.clone(), ServerTarget::for_config(&serving));
             let starts = async move {
-                let learned = outpost.proxy().learned(&outpost, thread, &at);
+                let learned = outpost.mcp_proxy().get_capabilities(&outpost, thread, &at);
                 let too_long =
                     |_| Err("it took too long. It's there once this agent starts again".into());
                 let learned = timeout(STARTS_WITHIN, learned).await;
@@ -282,8 +288,8 @@ impl Proxy {
                     Ok(learned) => Ok((at, learned)),
                     Err(why) => {
                         let is_locked_out = serving.is_sign_in_error(&why);
-                        let proxy = outpost.proxy();
-                        proxy.tell_why_its_missing(&outpost, thread, &at, why).await;
+                        let proxy = outpost.mcp_proxy();
+                        proxy.report_server_error(&outpost, thread, &at, why).await;
                         Err(is_locked_out.then_some(at.name))
                     }
                 };
@@ -338,9 +344,9 @@ impl Proxy {
                     thread,
                     ToolCall {
                         id: call_id,
-                        at: &part.at,
+                        target: &part.at,
                         tool,
-                        mark: Some(&mark),
+                        rewrite_result: Some(&mark),
                     },
                     params,
                 )
@@ -399,7 +405,7 @@ impl Proxy {
                 self.request(outpost, thread, &part.at, method, params)
                     .await
             }
-            _ => Err(super::unsupported(method)),
+            _ => Err(super::unsupported_method(method)),
         }
     }
 
@@ -437,7 +443,7 @@ impl Proxy {
             let (outpost, at) = (outpost.clone(), part.at.clone());
             let asks = async move {
                 let pages = outpost
-                    .proxy()
+                    .mcp_proxy()
                     .every_page(&outpost, thread, &at, method, key);
                 let pages = timeout(LISTS_WITHIN, pages).await;
                 match pages.unwrap_or_else(|_| Err("it took too long".into())) {
@@ -460,7 +466,7 @@ impl Proxy {
         &self,
         outpost: &Outpost,
         thread: ThreadId,
-        at: &At,
+        at: &ServerTarget,
         method: &str,
         key: &str,
     ) -> Result<Vec<Value>, Refusal> {
@@ -549,7 +555,7 @@ mod tests {
             };
             let hello = json!({"capabilities": {"prompts": {}}});
             (
-                At::of(&serving),
+                ServerTarget::for_config(&serving),
                 ServerCapabilities::new(&serving, &hello, listed, None),
             )
         });
@@ -582,7 +588,7 @@ mod tests {
             let hello = json!({"capabilities": {"tools": {}}});
             let learned = ServerCapabilities::new(&serving, &hello, listed, None);
             let began = AllStarted {
-                all: vec![(At::of(&serving), learned)],
+                all: vec![(ServerTarget::for_config(&serving), learned)],
                 ..AllStarted::default()
             };
             let its = Together::of(server, began, &mut began_with);

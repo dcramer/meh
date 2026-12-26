@@ -13,6 +13,7 @@ use crate::{
     formatting::{self, error_string},
     log_error,
     mcp::Refusal,
+    mcp_proxy::McpProxy,
     names::{self, Named},
     new_thread, now_ms,
     outpost::{
@@ -22,7 +23,6 @@ use crate::{
     panels::{extension::not_from_the_gateway, reading},
     problem::{self, Exit, Problem},
     processes::Environment,
-    proxy::Proxy,
     runner::{AdapterSpec, CallContext, CallId, HostCall, SessionSetup, SignInSpec},
     store::SavedToolCall,
     traced,
@@ -661,10 +661,10 @@ impl Tools {
             }
             "panel_list" => Ok(reading::list(outpost, thread).await),
             "skill_load" => {
-                let loads = outpost.proxy().load_skill(outpost, thread, &arguments);
+                let loads = outpost.mcp_proxy().load_skill(outpost, thread, &arguments);
                 Ok(Box::pin(loads).await?)
             }
-            "skill_list" => Ok(Proxy::list_skills(outpost, thread, &arguments)?),
+            "skill_list" => Ok(McpProxy::list_skills(outpost, thread, &arguments)?),
             "pr_open" if worker.is_chat(thread) => Err(Problem::refused(
                 "a chat has no repository to open a pull request in",
             )),
@@ -803,7 +803,7 @@ impl HostCall for Arc<Tools> {
             let turn = outpost.worker().traceparent(thread);
             let tool = traced::tool_in(&method, &params);
             let span = traced::mcp("client", &method, tool, turn.as_deref());
-            let ask = outpost.proxy().agent_with_call(
+            let ask = outpost.mcp_proxy().handle_agent_call(
                 &outpost,
                 thread,
                 context.call_id.as_deref(),
@@ -921,7 +921,7 @@ impl SessionSetup for Arc<Tools> {
         let Ok(outpost) = self.outpost() else {
             return vec![];
         };
-        outpost.proxy().agent_starts(thread);
+        outpost.mcp_proxy().on_agent_start(thread);
         outpost.mcp_servers(thread)
     }
 

@@ -322,7 +322,7 @@ impl Outpost {
             }
         };
         self.is_checked(id, check);
-        self.proxy().end_replaced_servers(self);
+        self.mcp_proxy().end_replaced_servers(self);
         self.tell_connectors();
     }
 

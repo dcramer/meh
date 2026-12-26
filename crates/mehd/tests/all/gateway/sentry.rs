@@ -293,9 +293,9 @@ impl Remote {
         method: &str,
         params: Value,
     ) -> Result<Value, String> {
-        let proxy = self.outpost.proxy();
-        let answer = proxy
-            .agent(&self.outpost, thread, CONNECTORS, method, params)
+        let mcp_proxy = self.outpost.mcp_proxy();
+        let answer = mcp_proxy
+            .handle_agent_request(&self.outpost, thread, CONNECTORS, method, params)
             .await;
         answer.map_err(|why| why.message)
     }

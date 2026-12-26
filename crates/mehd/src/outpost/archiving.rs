@@ -14,7 +14,7 @@ const THREADS_AT_ONCE: usize = 8;
 impl Outpost {
     pub async fn archive(&self, thread: ThreadId, why: Archived) -> Result<(), WorkerError> {
         self.0.worker.archive(thread, why).await?;
-        self.0.proxy.forget(self, thread);
+        self.0.mcp_proxy.forget_thread(self, thread);
         let (mut above, mut seen) = (vec![thread], BTreeSet::from([thread]));
         while !above.is_empty() {
             let below = self.0.worker.look_up(|reads| reads.just_below(&above))?;
@@ -25,7 +25,7 @@ impl Outpost {
                     .worker
                     .archive(child, Archived::WithParent)
                     .await?;
-                outpost.0.proxy.forget(&outpost, child);
+                outpost.0.mcp_proxy.forget_thread(&outpost, child);
                 Ok::<_, WorkerError>(())
             });
             archived.await.into_iter().collect::<Result<(), _>>()?;
@@ -74,7 +74,7 @@ impl Outpost {
     ) -> Result<PutAway, Failure> {
         self.isnt_on_trial()?;
         self.0.worker.expire(thread, archived_at_ms).await?;
-        self.0.proxy.forget(self, thread);
+        self.0.mcp_proxy.forget_thread(self, thread);
         self.measures_soon();
         Ok(PutAway {
             expired_at_ms: self.0.worker.summary(thread)?.expired_at_ms,

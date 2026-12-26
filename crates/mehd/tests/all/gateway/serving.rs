@@ -294,8 +294,8 @@ async fn asks(
     params: Value,
 ) -> Result<Value, String> {
     let asked = outpost
-        .proxy()
-        .agent(outpost, thread, CONNECTORS, method, params);
+        .mcp_proxy()
+        .handle_agent_request(outpost, thread, CONNECTORS, method, params);
     asked.await.map_err(|why| why.message)
 }
 
@@ -369,7 +369,7 @@ async fn an_agent_has_the_gateways_services_and_the_devices_commands_as_one_serv
         bench
             .remote
             .outpost
-            .mcp_server(thread, &mehd::outpost::At::called("Tracker"))
+            .mcp_server(thread, &mehd::outpost::ServerTarget::by_name("Tracker"))
             .unwrap()
             .secrets
             .is_empty()
@@ -387,16 +387,26 @@ async fn an_app_a_service_shows_goes_on_asking_that_service() {
     let mut shown = events.iter();
     let shown = shown.find(|event| matches!(event.kind, EventKind::Shown { .. }));
     let at = (shown.expect("it's shown").seq, 0);
-    let asks = outpost
-        .proxy()
-        .app(outpost, thread, at, "tools/call", call("find"), None);
+    let asks = outpost.mcp_proxy().handle_app_request(
+        outpost,
+        thread,
+        at,
+        "tools/call",
+        call("find"),
+        None,
+    );
     assert_eq!(text(&asks.await.unwrap()), "through the gateway");
     let gone = Asks::RemoveConnector(bench.tracker);
     change(&bench.remote.app, [gone]).await;
     let refused = async || {
-        let asks = outpost
-            .proxy()
-            .app(outpost, thread, at, "tools/call", call("find"), None);
+        let asks = outpost.mcp_proxy().handle_app_request(
+            outpost,
+            thread,
+            at,
+            "tools/call",
+            call("find"),
+            None,
+        );
         asks.await.is_err()
     };
     meh_testing::until(refused, |is_refused| *is_refused).await;
@@ -435,7 +445,7 @@ async fn a_thread_keeps_the_connectors_it_began_with_and_one_thats_removed_fails
     }
     assert_eq!(bench.tools(thread).await, before);
 
-    bench.remote.outpost.proxy().agent_starts(thread);
+    bench.remote.outpost.mcp_proxy().on_agent_start(thread);
     let again = bench.tools(thread).await;
     assert!(again.contains(&"tracker-2_find".to_owned()), "{again:?}");
     let refused = bench.ask(thread, "tools/call", call("tracker_find")).await;
@@ -663,7 +673,7 @@ async fn a_project_uses_its_own_instead_of_everyones_also_before_its_signed_in()
     assert!(names.iter().all(|it| it.starts_with("notes_")), "{names:?}");
 
     bench.sets_the_key_of(own).await;
-    bench.remote.outpost.proxy().agent_starts(thread);
+    bench.remote.outpost.mcp_proxy().on_agent_start(thread);
     let found = bench.ask(thread, "tools/call", call("tracker_find")).await;
     assert_eq!(text(&found.unwrap()), "through the gateway");
     assert_eq!(service.times("tools/call"), 1);
@@ -737,9 +747,14 @@ async fn stopping_a_call_ends_it_at_the_service() {
     let at = (shown.unwrap().seq, 0);
     let asks = outpost.clone();
     let slow = tokio::spawn(async move {
-        let asks = asks
-            .proxy()
-            .app(&asks, thread, at, "tools/call", call("slow"), None);
+        let asks = asks.mcp_proxy().handle_app_request(
+            &asks,
+            thread,
+            at,
+            "tools/call",
+            call("slow"),
+            None,
+        );
         asks.await
     });
     meh_testing::until(times("tools/call"), |times| *times == 3).await;

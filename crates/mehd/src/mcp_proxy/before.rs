@@ -1,5 +1,5 @@
 use super::{
-    Proxy, names,
+    McpProxy, names,
     skills::{NAMES_BEFORE, listed::LIST},
 };
 use crate::{log_error, mcp::Answer, outpost::Outpost, tools::in_text};
@@ -15,7 +15,7 @@ pub fn taken_in(server: &str) -> BTreeSet<String> {
     }
 }
 
-impl Proxy {
+impl McpProxy {
     pub(super) async fn called_before(
         &self,
         outpost: &Outpost,

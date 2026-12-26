@@ -499,14 +499,17 @@ impl Daemon {
     pub async fn detach(&self) {
         self.runners.prepare_detach().await;
         self.outpost.worker().detach().await;
-        self.outpost.proxy().detach().await;
+        self.outpost.mcp_proxy().detach().await;
         let _ = self.outpost.catalog().stop().await;
         self.runners.close_connections();
     }
 
     pub async fn stop(&self) {
         self.outpost.worker().stop().await;
-        self.outpost.proxy().stop(self.outpost.runtime_arc()).await;
+        self.outpost
+            .mcp_proxy()
+            .stop(self.outpost.runtime_arc())
+            .await;
         let _ = self.outpost.catalog().stop().await;
         let threads = self.outpost.worker().threads();
         let _ = self.outpost.runtime().stop_processes(&threads, None).await;

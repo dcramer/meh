@@ -10,7 +10,7 @@ files:
 ignores: ['**/tests.rs', '**/tests/**', 'crates/mehd/src/gateway/bench.rs']
 utils:
   a-device-is-made-of-it:
-    regex: '^(adapter|agent_socket|cli|commands|connector_cache|daemon|doctor|git|group_access|habitat|harness|host_environment|install|link|outpost|panels|program_lookup|proxy|repository|runner|search_path|service|store|subthread_notifications|system_load|terminal|tools|worker)\b'
+    regex: '^(adapter|agent_socket|cli|commands|connector_cache|daemon|doctor|git|group_access|habitat|harness|host_environment|install|link|mcp_proxy|outpost|panels|program_lookup|repository|runner|search_path|service|store|subthread_notifications|system_load|terminal|tools|worker)\b'
 rule:
   any:
     - matches: a-device-is-made-of-it
@@ -41,8 +41,8 @@ message: >-
   A worker may run where no gateway is, so it uses nothing of it. It asks through its link, and reports what it knows. What
   both sides say goes beside them, such as thread_validation.rs.
 files:
-  - 'crates/mehd/src/{adapter,agent_socket,cli,commands,connector_cache,doctor,git,git_proxy,habitat,harness,install,names,open_files,outpost,panels,program_lookup,proxied,proxy,repository,runner,search_path,service,subthread_notifications,system_load,temp_dir,terminal,tools,traced,worker}.rs'
-  - 'crates/mehd/src/{adapter,agent_socket,cli,commands,connector_cache,doctor,git,git_proxy,habitat,harness,install,names,open_files,outpost,panels,program_lookup,proxied,proxy,repository,runner,search_path,service,subthread_notifications,system_load,temp_dir,terminal,tools,traced,worker}/**'
+  - 'crates/mehd/src/{adapter,agent_socket,cli,commands,connector_cache,doctor,git,git_proxy,habitat,harness,install,mcp_proxy,names,open_files,outpost,panels,program_lookup,proxied,repository,runner,search_path,service,subthread_notifications,system_load,temp_dir,terminal,tools,traced,worker}.rs'
+  - 'crates/mehd/src/{adapter,agent_socket,cli,commands,connector_cache,doctor,git,git_proxy,habitat,harness,install,mcp_proxy,names,open_files,outpost,panels,program_lookup,proxied,repository,runner,search_path,service,subthread_notifications,system_load,temp_dir,terminal,tools,traced,worker}/**'
 ignores: ['**/tests.rs', '**/tests/**']
 rule:
   any:
@@ -93,7 +93,7 @@ files:
 ignores: ['**/tests.rs', '**/tests/**']
 utils:
   is-above:
-    regex: '^(adapter|agent_socket|cli|commands|connector_cache|daemon|doctor|gateway|gateway_client|gateway_server|gateway_transfer|git|git_proxy|habitat|harness|install|link|outpost|panels|program_lookup|proxy|repository|runner|search_path|service|steps|store|subthread_notifications|system_load|terminal|tools|worker)\b'
+    regex: '^(adapter|agent_socket|cli|commands|connector_cache|daemon|doctor|gateway|gateway_client|gateway_server|gateway_transfer|git|git_proxy|habitat|harness|install|link|mcp_proxy|outpost|panels|program_lookup|repository|runner|search_path|service|steps|store|subthread_notifications|system_load|terminal|tools|worker)\b'
 rule:
   any:
     - matches: is-above

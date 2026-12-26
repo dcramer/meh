@@ -2,7 +2,7 @@ mod answer;
 pub mod listed;
 mod wanted;
 
-use super::{At, Proxy};
+use super::{McpProxy, ServerTarget};
 use crate::{
     formatting::error_string,
     outpost::{
@@ -29,9 +29,12 @@ async fn loads(outpost: &Outpost, thread: ThreadId, its: &Offered) -> Result<Cop
         .as_ref()
         .filter(|its| !its.runs_through_gateway())
     {
-        let (its, at) = (outpost.clone(), At::of(serving));
-        outpost.proxy().works(thread, async move {
-            its.proxy().learned(&its, thread, &at).await.map(drop)
+        let (its, target) = (outpost.clone(), ServerTarget::for_config(serving));
+        outpost.mcp_proxy().spawn_tracked(thread, async move {
+            its.mcp_proxy()
+                .get_capabilities(&its, thread, &target)
+                .await
+                .map(drop)
         });
     }
     Ok(copy)
@@ -42,7 +45,7 @@ fn asked_for(arguments: &Value) -> &str {
     skill.trim_start_matches(['$', '/'])
 }
 
-impl Proxy {
+impl McpProxy {
     pub fn list_skills(
         outpost: &Outpost,
         thread: ThreadId,

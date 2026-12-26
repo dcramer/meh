@@ -1,4 +1,4 @@
-use super::{At, Page, Server, page_of};
+use super::{Page, Server, ServerTarget, app_resource_uri};
 use crate::outpost::Outpost;
 use meh_cards::said::{self, CARD, Said};
 use meh_link::seen;
@@ -28,7 +28,7 @@ pub enum NotShown {
 pub struct From<'a> {
     pub outpost: &'a Outpost,
     pub thread: ThreadId,
-    pub at: &'a At,
+    pub at: &'a ServerTarget,
     pub server: &'a Server,
 }
 
@@ -40,7 +40,7 @@ struct Read {
 
 impl Shows {
     pub fn of(tool: &Value, result: &Value) -> Option<Self> {
-        let page = page_of(tool).map(str::to_owned);
+        let page = app_resource_uri(tool).map(str::to_owned);
         let card = Said::in_result(result);
         (page.is_some() || card.is_some()).then_some(Self { page, card })
     }
@@ -85,7 +85,9 @@ impl From<'_> {
         let has_card = card.is_some();
         let page = match page {
             Some(uri) => {
-                let page = self.server.page(self.outpost, self.thread, self.at, &uri);
+                let page = self
+                    .server
+                    .load_page(self.outpost, self.thread, self.at, &uri);
                 let page = timeout_at(until, page).await;
                 let page = page.unwrap_or_else(|_| Err("reading it took too long".into()));
                 let page = page.map_err(|why| match has_card {
@@ -146,7 +148,7 @@ impl From<'_> {
         let Page { html, hosts } = page;
         Block::App {
             server: self.at.name.clone(),
-            leads: self.at.leads.clone(),
+            leads: self.at.route_key.clone(),
             uri,
             html: Data::Text(html),
             domains: hosts.all(),
@@ -205,7 +207,9 @@ impl From<'_> {
         until: Instant,
         its: impl Fn(&Value) -> Result<File, String>,
     ) -> Result<File, String> {
-        let asked = self.server.reads(self.outpost, self.thread, self.at, uri);
+        let asked = self
+            .server
+            .read_resource(self.outpost, self.thread, self.at, uri);
         let answer = match timeout_at(until, asked).await {
             Ok(Ok(answer)) => answer,
             Ok(Err(why)) => {

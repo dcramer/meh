@@ -215,7 +215,7 @@ impl Outpost {
                 .record(thread, begun)
                 .await
                 .map_err(error_string)?;
-            self.0.proxy.end_replaced_servers(self);
+            self.0.mcp_proxy.end_replaced_servers(self);
         }
         drop(changing);
         let (ran, pictures) = self.how_it_went(thread, folder).await?;
@@ -281,7 +281,7 @@ impl Outpost {
             self.worker().record(thread, over).await?;
         }
         self.forget_trials_that_are_over()?;
-        self.0.proxy.end_replaced_servers(self);
+        self.0.mcp_proxy.end_replaced_servers(self);
         Ok(())
     }
 
@@ -336,7 +336,7 @@ impl Outpost {
             .record(thread, runs)
             .await
             .map_err(error_string)?;
-        self.0.proxy.end_replaced_servers(self);
+        self.0.mcp_proxy.end_replaced_servers(self);
         self.worker()
             .renew_agent(thread)
             .await
@@ -385,7 +385,7 @@ impl Outpost {
             agreed: None,
         };
         self.worker().record(thread, asks_again).await?;
-        self.0.proxy.end_replaced_servers(self);
+        self.0.mcp_proxy.end_replaced_servers(self);
         Ok(())
     }
 

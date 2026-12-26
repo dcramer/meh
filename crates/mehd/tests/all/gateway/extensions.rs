@@ -71,9 +71,9 @@ impl Remote {
         about: Value,
     ) -> Result<String, String> {
         let asked = json!({"name": tool, "arguments": about});
-        let proxy = self.outpost.proxy();
-        let answer = proxy
-            .agent(&self.outpost, thread, "toy", "tools/call", asked)
+        let mcp_proxy = self.outpost.mcp_proxy();
+        let answer = mcp_proxy
+            .handle_agent_request(&self.outpost, thread, "toy", "tools/call", asked)
             .await;
         let answer = answer.map_err(|why| why.message)?;
         Ok(answer["content"][0]["text"].as_str().unwrap().to_owned())
@@ -343,8 +343,9 @@ async fn a_server_only_runs_for_a_thread_that_uses_it() {
     let [asks, uses] = [remote.start("One").await, remote.start("Two").await];
     remote.serves(asks, true).await;
     let tools = async |thread| {
-        let proxy = remote.outpost.proxy();
-        let listed = proxy.agent(&remote.outpost, thread, "toy", "tools/list", json!({}));
+        let mcp_proxy = remote.outpost.mcp_proxy();
+        let listed =
+            mcp_proxy.handle_agent_request(&remote.outpost, thread, "toy", "tools/list", json!({}));
         listed.await.unwrap()["tools"].as_array().unwrap().len()
     };
     assert_eq!(tools(asks).await, TOOLS);
@@ -422,8 +423,9 @@ async fn one_on_the_device_gets_paths_from_the_worktree_and_is_no_part_of_it() {
     assert_eq!(why, "a key the person gave you stays in its file");
     let why = given(json!({"app": 1})).await.unwrap_err();
     assert_eq!(why, "app has to be text");
-    let listed = remote.outpost.proxy();
-    let listed = listed.agent(&remote.outpost, thread, "toy", "tools/list", json!({}));
+    let mcp_proxy = remote.outpost.mcp_proxy();
+    let listed =
+        mcp_proxy.handle_agent_request(&remote.outpost, thread, "toy", "tools/list", json!({}));
     let listed = listed.await.unwrap().to_string();
     assert!(listed.contains("given") && !listed.contains("takes"));
 }
@@ -1170,9 +1172,13 @@ impl Trial {
 
     async fn lists_its_tools(&self) {
         let outpost = &self.remote.outpost;
-        let listing = outpost
-            .proxy()
-            .agent(outpost, self.thread, "toy", "tools/list", json!({}));
+        let listing = outpost.mcp_proxy().handle_agent_request(
+            outpost,
+            self.thread,
+            "toy",
+            "tools/list",
+            json!({}),
+        );
         assert_eq!(
             listing.await.unwrap()["tools"].as_array().unwrap().len(),
             TOOLS
@@ -1364,7 +1370,11 @@ async fn a_tried_server_only_runs_once_one_of_its_tools_is_used() {
     let [asked, used] = started().try_into().unwrap();
     assert!(!is_running(&asked) && is_running(&used));
 
-    trial.remote.outpost.proxy().agent_starts(trial.thread);
+    trial
+        .remote
+        .outpost
+        .mcp_proxy()
+        .on_agent_start(trial.thread);
     trial.lists_its_tools().await;
     assert_eq!(started(), [asked, used.clone()], "it knows them by now");
 
@@ -1372,7 +1382,11 @@ async fn a_tried_server_only_runs_once_one_of_its_tools_is_used() {
     std::fs::write(trial.folder.join("toy.mjs"), newer).unwrap();
     trial.stops(&used).await;
     trial.agrees().await;
-    trial.remote.outpost.proxy().agent_starts(trial.thread);
+    trial
+        .remote
+        .outpost
+        .mcp_proxy()
+        .on_agent_start(trial.thread);
     trial.lists_its_tools().await;
     assert_eq!(started().len(), 3, "other files have to be asked again");
     assert!(!is_running(&started()[2]));

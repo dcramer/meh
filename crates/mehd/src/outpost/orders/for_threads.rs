@@ -42,9 +42,9 @@ impl Outpost {
             ForThread::App(app) => {
                 answer(app, async |app| {
                     let at = (app.seq, app.index);
-                    let proxy = &self.0.proxy;
-                    proxy
-                        .app(self, thread, at, &app.method, app.params, device)
+                    let mcp_proxy = &self.0.mcp_proxy;
+                    mcp_proxy
+                        .handle_app_request(self, thread, at, &app.method, app.params, device)
                         .await
                 })
                 .await
@@ -211,7 +211,7 @@ impl Outpost {
             ThreadCommand::Archive => self.archive(thread, Archived::ByHand).await,
             ThreadCommand::ArchiveAsThread { from } => {
                 worker.archive_as_thread(thread, from).await?;
-                self.0.proxy.forget(self, thread);
+                self.0.mcp_proxy.forget_thread(self, thread);
                 Ok(())
             }
             ThreadCommand::Expire { archived_at_ms } => {
@@ -238,7 +238,7 @@ impl Outpost {
                     Ok(())
                 }
                 Ok(()) => {
-                    self.0.proxy.forget(self, thread);
+                    self.0.mcp_proxy.forget_thread(self, thread);
                     self.measures_soon();
                     Ok(())
                 }

@@ -182,8 +182,9 @@ impl Bench {
     ) -> (String, bool) {
         let outpost = &self.remote.outpost;
         let asked = json!({"name": tool, "arguments": arguments});
-        let proxy = outpost.proxy();
-        let answer = proxy.agent(outpost, thread, CONNECTORS_BEFORE, "tools/call", asked);
+        let mcp_proxy = outpost.mcp_proxy();
+        let answer =
+            mcp_proxy.handle_agent_request(outpost, thread, CONNECTORS_BEFORE, "tools/call", asked);
         let answer = answer.await.unwrap();
         (text(&answer).to_owned(), answer["isError"] == true)
     }
@@ -542,8 +543,9 @@ async fn a_running_agents_shortened_names_last_whichever_server_is_asked_first()
     bench.thread_has(thread, connector, true).await;
     let outpost = &bench.remote.outpost;
     let its = async |server: &str| {
-        let listed = outpost.proxy();
-        let listed = listed.agent(outpost, thread, server, "tools/list", json!({}));
+        let mcp_proxy = outpost.mcp_proxy();
+        let listed =
+            mcp_proxy.handle_agent_request(outpost, thread, server, "tools/list", json!({}));
         let listed = listed.await.unwrap();
         let mut names = listed["tools"].as_array().unwrap().iter();
         let name = names.find_map(|tool| {

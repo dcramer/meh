@@ -3,8 +3,8 @@ use crate::{
     connector_cache::ConnectorCache,
     formatting::error_string,
     mcp::{Hidden, Refusal},
+    mcp_proxy::{self, ServerTarget},
     mcp_servers::{self, ServerConfig, ServerSource},
-    proxy::{self, At},
     secrets::Hears,
 };
 use meh_link::{
@@ -34,9 +34,9 @@ impl Outpost {
         all
     }
 
-    pub fn serves_as(&self, thread: ThreadId, at: &At) -> Option<ServerConfig> {
+    pub fn serves_as(&self, thread: ThreadId, target: &ServerTarget) -> Option<ServerConfig> {
         let mut servers = self.servers(thread).into_iter();
-        servers.find(|serving| at.is(serving))
+        servers.find(|serving| target.matches_config(serving))
     }
 
     pub fn serves(&self, thread: ThreadId, serving: &ServerConfig) -> bool {
@@ -56,21 +56,27 @@ impl Outpost {
         all.filter(|name| seen.insert(name.clone())).collect()
     }
 
-    pub fn mcp_server(&self, thread: ThreadId, at: &At) -> Result<proxy::Setup, Refusal> {
-        let name = &at.name;
-        let serving = self.serves_as(thread, at).ok_or_else(|| match &at.leads {
-            Some(_) => "it was removed or changed since this agent started".to_owned(),
-            None if self.0.trials.serves_as(thread, name) => {
-                "its program changed, so somebody has to agree to it again beside this \
+    pub fn mcp_server(
+        &self,
+        thread: ThreadId,
+        target: &ServerTarget,
+    ) -> Result<mcp_proxy::ServerSetup, Refusal> {
+        let name = &target.name;
+        let config = self
+            .serves_as(thread, target)
+            .ok_or_else(|| match &target.route_key {
+                Some(_) => "it was removed or changed since this agent started".to_owned(),
+                None if self.0.trials.serves_as(thread, name) => {
+                    "its program changed, so somebody has to agree to it again beside this \
                      thread"
-                    .to_owned()
-            }
-            None => format!("this project has no server called {name}"),
-        })?;
-        let (secrets, token, signed_in_ms) = self.lent_for(&serving)?;
+                        .to_owned()
+                }
+                None => format!("this project has no server called {name}"),
+            })?;
+        let (secrets, token, signed_in_ms) = self.lent_for(&config)?;
         let local = self.0.worker.local(thread).map_err(error_string)?;
-        Ok(proxy::Setup {
-            serving,
+        Ok(mcp_proxy::ServerSetup {
+            config,
             secrets,
             token,
             signed_in_ms,
@@ -140,11 +146,15 @@ impl Outpost {
         });
     }
 
-    fn set_up_by_itself(&self, id: ConnectorId, lent: &Lent) -> Result<proxy::Setup, String> {
+    fn set_up_by_itself(
+        &self,
+        id: ConnectorId,
+        lent: &Lent,
+    ) -> Result<mcp_proxy::ServerSetup, String> {
         let found = self.state().connectors.get(&id).cloned();
         let connector = found.ok_or("that connector was removed")?;
-        let serving = ServerConfig::from_connector(id, &connector);
-        let (secrets, token) = secrets_for(&serving, lent)?;
+        let config = ServerConfig::from_connector(id, &connector);
+        let (secrets, token) = secrets_for(&config, lent)?;
         let folder = match connector.used_in.only_for() {
             Some(project) => {
                 let held = self.0.held.lock().unwrap();
@@ -153,8 +163,8 @@ impl Outpost {
             }
             None => self.0.user.clone(),
         };
-        Ok(proxy::Setup {
-            serving,
+        Ok(mcp_proxy::ServerSetup {
+            config,
             secrets,
             token,
             signed_in_ms: None,
@@ -169,14 +179,17 @@ impl Outpost {
         lent: Lent,
     ) -> Result<ConnectorUse, String> {
         let setup = self.set_up_by_itself(id, &lent)?;
-        let used = self.0.proxy.look(self, &setup).await;
+        let used = self.0.mcp_proxy.check_server(self, &setup).await;
         self.tell_connectors();
         used
     }
 
     pub(super) async fn copy_of_a_skill(&self, asked: CopyOfSkill) -> Result<String, Failure> {
         let setup = self.set_up_by_itself(asked.connector, &asked.lent)?;
-        self.0.proxy.copy_of_a_skill(self, &setup, &asked).await
+        self.0
+            .mcp_proxy
+            .fetch_skill_archive(self, &setup, &asked)
+            .await
     }
 
     pub(super) fn describe_connector(&self, id: ConnectorId) -> Result<ConnectorTools, String> {

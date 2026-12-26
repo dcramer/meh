@@ -107,7 +107,7 @@ address through `components/connectors/serving.rs`.
 
 ### Connectors
 
-An agent has them as one MCP server, `meh_connectors`. The device puts it together in `mehd/src/proxy`: services from the
+An agent has them as one MCP server, `meh_connectors`. The device puts it together in `mehd/src/mcp_proxy`: services from the
 gateway's `/mcp`, and what `McpServer::is_on_the_device` says it runs or calls itself, a command or `localhost`.
 
 - **A service's key never goes to a device,** and a device never calls a service.

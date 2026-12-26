@@ -4,8 +4,8 @@ use crate::{
         Refusal,
         skills::{GET, Served, are_served, isnt_there},
     },
+    mcp_proxy::{McpProxy, ServerTarget},
     outpost::Outpost,
-    proxy::{At, Proxy},
 };
 use meh_link::api::{ask::WantSkill, skills::SkillIs};
 use meh_proto::id::ThreadId;
@@ -63,7 +63,7 @@ fn said(asked: &str, is: SkillIs) -> String {
     }
 }
 
-impl Proxy {
+impl McpProxy {
     pub(super) async fn asks_for(
         &self,
         outpost: &Outpost,
@@ -82,11 +82,11 @@ impl Proxy {
             uri,
         }) = &is
         {
-            let at = At {
+            let target = ServerTarget {
                 name: connector.clone(),
-                leads: Some(leads.clone()),
+                route_key: Some(leads.clone()),
             };
-            is = match self.looks_up(outpost, thread, &at, uri).await {
+            is = match self.looks_up(outpost, thread, &target, uri).await {
                 Ok(true) => {
                     want.was_found = true;
                     outpost.ask(want).await
@@ -108,25 +108,27 @@ impl Proxy {
         &self,
         outpost: &Outpost,
         thread: ThreadId,
-        at: &At,
+        target: &ServerTarget,
         uri: &str,
     ) -> Result<bool, Refusal> {
-        let server = self.server(outpost, thread, at).await?;
+        let server = self.connect_server(outpost, thread, target).await?;
         if !server.reach.hello().is_some_and(are_served) {
             return Ok(false);
         }
         let asked = json!({"uri": uri});
-        let asked = server.reach.request(outpost, thread, at, GET, asked);
+        let asked = server.reach.request(outpost, thread, target, GET, asked);
         let answer = timeout(LOOKS_WITHIN, asked).await;
         let answer = answer.map_err(|_| Refusal::took_too_long(String::new()))?;
         match server
-            .heard(outpost, answer)
+            .record_response(outpost, answer)
             .and_then(|answer| Served::at(uri, answer))
         {
             Err(why) if isnt_there(&why) => return Ok(false),
             its => its?,
         };
-        let learned = server.learn_with(outpost, thread, Some(uri)).await?;
+        let learned = server
+            .discover_with_extra(outpost, thread, Some(uri))
+            .await?;
         Ok(learned.skills.iter().any(|its| its.uri == uri))
     }
 }

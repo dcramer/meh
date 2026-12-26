@@ -44,7 +44,7 @@ mod usage;
 mod used;
 mod waits;
 
-pub use crate::proxy::At;
+pub use crate::mcp_proxy::ServerTarget;
 
 use crate::{
     adapter::Catalog,
@@ -54,9 +54,9 @@ use crate::{
     harness::Described,
     home::Home,
     keyed_lock::KeyedLock,
+    mcp_proxy::McpProxy,
     native_agents::uses_adapter,
     processes::Environment,
-    proxy::Proxy,
     repository::Toward,
     runner::{Runtime, ServerInventory},
     search_path,
@@ -104,7 +104,7 @@ struct Inner {
     own: DeviceId,
     home: Home,
     user: PathBuf,
-    proxy: Proxy,
+    mcp_proxy: McpProxy,
     connectors: ConnectorCache,
     worker: Worker,
     catalog: Arc<dyn Catalog>,
@@ -221,7 +221,7 @@ impl Outpost {
             own,
             home,
             user,
-            proxy: Proxy::default(),
+            mcp_proxy: McpProxy::default(),
             connectors: ConnectorCache::new(worker.clone()),
             worker,
             catalog,
@@ -302,11 +302,11 @@ impl Outpost {
     }
 
     pub fn attach_servers(&self, servers: Vec<ServerInventory>) {
-        self.0.proxy.attach(servers);
+        self.0.mcp_proxy.attach(servers);
     }
 
-    pub fn proxy(&self) -> &Proxy {
-        &self.0.proxy
+    pub fn mcp_proxy(&self) -> &McpProxy {
+        &self.0.mcp_proxy
     }
 
     pub fn needs_node(&self) -> bool {

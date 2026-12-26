@@ -2591,7 +2591,7 @@ createInterface({{ input: process.stdin }}).on('line', (line) => {{
     stay.abort();
     working.abort();
     worker.stop().await;
-    outpost.proxy().stop(runners.runtime()).await;
+    outpost.mcp_proxy().stop(runners.runtime()).await;
     runners.shutdown_all().await;
     guard.0.clear();
 }

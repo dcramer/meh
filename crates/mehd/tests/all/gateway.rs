@@ -54,7 +54,7 @@ use mehd::{
     install,
     internet::Internet,
     link,
-    outpost::{At, Outpost},
+    outpost::{Outpost, ServerTarget},
     problem::{Exit, Problem},
     runner::{
         Cloud, LocalServerSpec, ProgramMatch, Refusal, RunningScript, Runtime, SignInSpec,
@@ -2417,7 +2417,7 @@ async fn a_key_typed_once_works_on_every_computer() {
         async || {
             remote
                 .outpost
-                .mcp_server(thread, &At::called("docs"))
+                .mcp_server(thread, &ServerTarget::by_name("docs"))
                 .map(drop)
         },
         Result::is_ok,
@@ -2426,7 +2426,7 @@ async fn a_key_typed_once_works_on_every_computer() {
     .unwrap();
     let setup = remote
         .outpost
-        .mcp_server(thread, &At::called("docs"))
+        .mcp_server(thread, &ServerTarget::by_name("docs"))
         .unwrap();
     assert_eq!(setup.secrets["TOKEN"], "hush");
 
@@ -3364,7 +3364,7 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
     meh_testing::until(
         async || {
             outpost
-                .mcp_server(threads[0], &At::called("Tracker"))
+                .mcp_server(threads[0], &ServerTarget::by_name("Tracker"))
                 .map(drop)
         },
         Result::is_ok,
@@ -3374,8 +3374,8 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
     let ask = async |thread, method: &str| {
         let params = json!({"name": "tracker_find", "arguments": {}});
         let asked = outpost
-            .proxy()
-            .agent(outpost, thread, CONNECTORS, method, params);
+            .mcp_proxy()
+            .handle_agent_request(outpost, thread, CONNECTORS, method, params);
         asked.await.unwrap()
     };
     for thread in threads {
@@ -3397,7 +3397,7 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
     gateway.renew_sign_ins().await;
     let token = async || {
         outpost
-            .mcp_server(threads[0], &At::called("Tracker"))
+            .mcp_server(threads[0], &ServerTarget::by_name("Tracker"))
             .unwrap()
             .token
             .map(|token| token.value)
@@ -3429,8 +3429,9 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
         "it says you aren't allowed in. Try again, or sign in again in Settings, under Connectors";
     let calls = async || {
         let params = json!({"name": "tracker_find", "arguments": {}});
-        let proxy = outpost.proxy();
-        let asked = proxy.agent(outpost, threads[0], CONNECTORS, "tools/call", params);
+        let mcp_proxy = outpost.mcp_proxy();
+        let asked =
+            mcp_proxy.handle_agent_request(outpost, threads[0], CONNECTORS, "tools/call", params);
         asked.await
     };
     let shown = || gateway.index().connectors[&id].clone();
@@ -3500,7 +3501,7 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
     meh_testing::until(
         async || {
             outpost
-                .mcp_server(threads[0], &At::called("Tracker"))
+                .mcp_server(threads[0], &ServerTarget::by_name("Tracker"))
                 .map(drop)
         },
         Result::is_err,
@@ -3581,7 +3582,7 @@ async fn a_server_set_up_for_the_agents_is_imported_with_its_secrets() {
         async || {
             remote
                 .outpost
-                .mcp_server(thread, &At::called("notes-in-a-test"))
+                .mcp_server(thread, &ServerTarget::by_name("notes-in-a-test"))
                 .map(drop)
         },
         Result::is_ok,
@@ -3590,7 +3591,7 @@ async fn a_server_set_up_for_the_agents_is_imported_with_its_secrets() {
     .unwrap();
     let setup = remote
         .outpost
-        .mcp_server(thread, &At::called("notes-in-a-test"))
+        .mcp_server(thread, &ServerTarget::by_name("notes-in-a-test"))
         .unwrap();
     assert_eq!(setup.secrets["TOKEN"], "imported-hush");
 
