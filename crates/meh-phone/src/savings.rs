@@ -123,6 +123,7 @@ impl Savings {
     pub fn forgets(&mut self) {
         self.coming.clear();
         self.ready.clear();
+        let _ = std::fs::remove_dir_all(&self.folder);
     }
 
     pub fn is_ready(&mut self, path: &Path) {

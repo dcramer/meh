@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct PairScreen: View {
+    var onBack: (() -> Void)? = nil
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
     @State private var link = ""
@@ -12,10 +13,23 @@ struct PairScreen: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
+                if let onBack {
+                    Button(action: onBack) {
+                        HStack(spacing: 4) {
+                            Icon(name: "chevron-left", size: Size.iconAlone)
+                            Text("Back").font(.sans(Size.control, .medium))
+                        }
+                        .foregroundStyle(look.quiet)
+                        .holdsText()
+                    }
+                    .buttonStyle(Press())
+                    .padding(.top, 8)
+                    .named("Back")
+                }
                 Text("meh")
                     .font(.name(44, tight: 0.03))
                     .foregroundStyle(look.text)
-                    .padding(.top, 40)
+                    .padding(.top, onBack == nil ? 40 : 8)
                     .accessibilityAddTraits(.isHeader)
                 VStack(alignment: .leading, spacing: 8) {
                     Text(heading)
@@ -113,6 +127,7 @@ struct PairScreen: View {
 
     private var heading: String {
         if case .removed = gateway.standing { return "Pair it again" }
+        if gateway.isRemoved { return "Pair it again" }
         return "Pair this \(Platform.device)"
     }
 
@@ -120,7 +135,10 @@ struct PairScreen: View {
         let how = pasting
             ? "On your computer, open Settings, then Devices, then Add device. Choose iPhone or iPad, copy the link and paste it here."
             : "On your computer, open Settings, then Devices, then Add device, and choose iPhone or iPad. Point the camera at the code it shows."
-        if case .removed(let why) = gateway.standing { return "\(why). \(how)" }
+        if case .removed(let why) = gateway.standing, !why.isEmpty {
+            let lead = why.hasSuffix(".") ? why : "\(why)."
+            return "\(lead) \(how)"
+        }
         return how
     }
 

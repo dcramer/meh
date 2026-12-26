@@ -699,7 +699,11 @@ async fn stay(client: &Client, out: &UnboundedSender<Told>) {
                 ..
             } => {
                 absence.gives_way_to(Told::Suspended);
-                tokio::time::sleep(SUSPENDED_RETRY).await;
+                let mut hints = client.hints();
+                tokio::select! {
+                    _ = tokio::time::sleep(SUSPENDED_RETRY) => {}
+                    _ = hints.changed() => {}
+                }
                 continue;
             }
             ClientError::TooOld => {

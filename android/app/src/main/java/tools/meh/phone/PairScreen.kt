@@ -58,7 +58,7 @@ import kotlinx.coroutines.launch
 private const val outOfViewAfter = 1000L
 
 @Composable
-fun PairScreen(gateway: Gateway) {
+fun PairScreen(gateway: Gateway, onBack: (() -> Unit)? = null) {
     val look = LocalLook.current
     val context = LocalContext.current
     val focus = LocalFocusManager.current
@@ -68,7 +68,7 @@ fun PairScreen(gateway: Gateway) {
     var pasting by rememberSaveable { mutableStateOf(!camera || still || gateway.invited != null) }
     var link by remember { mutableStateOf("") }
     var pairing by remember { mutableStateOf(false) }
-    val removed = gateway.standing == "removed"
+    val removed = gateway.standing == "removed" || gateway.isRemoved
     val how = if (pasting) {
         "On your computer, open Settings, then Devices, then Add device. Choose Phone, copy the link and paste it here."
     } else {
@@ -109,14 +109,30 @@ fun PairScreen(gateway: Gateway) {
 
     Box(Modifier.fillMaxSize().background(look.ink).verticalScroll(rememberScrollState()), Alignment.TopCenter) {
         Column(
-            Modifier.widthIn(max = 440.dp).fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 40.dp, bottom = 24.dp),
+            Modifier.widthIn(max = 440.dp).fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = if (onBack == null) 40.dp else 12.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
+            if (onBack != null) {
+                Row(
+                    Modifier.heightIn(min = Size.row).press(action = onBack),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon("chevron-left", Size.iconAlone, look.quiet)
+                    Text("Back", style = Type.sans(Size.control, FontWeight.Medium), color = look.quiet)
+                }
+            }
             Text("meh", Modifier.semantics { heading() }, style = Type.name.copy(fontSize = 44.sp), color = look.text)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(if (removed) "Pair it again" else "Pair this $device", style = Type.pageTitle, color = look.text)
+                val explanation = if (removed && gateway.why.isNotEmpty()) {
+                    val lead = if (gateway.why.endsWith(".")) gateway.why else "${gateway.why}."
+                    "$lead $how"
+                } else {
+                    how
+                }
                 Text(
-                    if (removed) "${gateway.why}. $how" else how,
+                    explanation,
                     style = Type.reading, color = look.quiet, lineHeight = 24.sp
                 )
             }

@@ -52,6 +52,13 @@ pub struct Toasts {
     copied: Option<(SharedString, Task<()>)>,
 }
 
+#[cfg(all(test, target_os = "linux"))]
+impl Toasts {
+    pub fn is_empty(&self) -> bool {
+        self.all.is_empty()
+    }
+}
+
 impl Words {
     fn failed(what: &str, why: &str) -> Self {
         Self {

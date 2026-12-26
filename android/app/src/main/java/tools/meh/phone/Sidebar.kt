@@ -135,11 +135,6 @@ fun Sidebar(gateway: Gateway, acts: Acts, trail: Trail, hide: (() -> Unit)? = nu
             Spacer(Modifier.width(Edge.words - Edge.icon - Edge.face))
             Text("meh", Modifier.weight(1f).semantics { heading() }, color = look.text, style = Type.name)
             Row(Modifier.offset(x = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (gateway.isSuspended) {
-                    gateway.cutOff(device)?.let { cutOff ->
-                        ReachabilityButton(cutOff, gateway.outboxWaiting, showsReachability) { showsReachability = true }
-                    }
-                }
                 IconButton("settings", "Settings", trail.place is Place.Settings) { go(Place.Settings()) }
                 if (hide != null) IconButton("panel-left", "Hide the sidebar", action = hide)
             }
@@ -186,7 +181,6 @@ fun Sidebar(gateway: Gateway, acts: Acts, trail: Trail, hide: (() -> Unit)? = nu
                     val line = when {
                         gateway.state.bool("synced") -> "No threads yet."
                         gateway.standing == "connecting" -> "Loading threads…"
-                        gateway.standing == "suspended" -> "Threads will show up once this $device is resumed."
                         else -> "Threads will show up once ${gateway.name.ifEmpty { "your gateway" }} is back."
                     }
                     Text(line, Modifier.padding(Edge.icon), style = Type.threadTitle, color = look.quiet)
@@ -558,39 +552,6 @@ private fun ConnectionBox(gateway: Gateway, device: String, action: () -> Unit) 
                     Text("Update", style = Type.sans(Size.control, FontWeight.SemiBold), color = look.ink)
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun SidebarMark(active: Boolean, mark: @Composable () -> Unit) {
-    val look = LocalLook.current
-    Box(
-        Modifier.offset(x = 8.dp, y = (-8).dp).size(11.dp)
-            .background(if (active) look.pick else look.rail, CircleShape),
-        contentAlignment = Alignment.Center
-    ) { mark() }
-}
-
-@Composable
-private fun ReachabilityButton(name: String, waiting: Int, active: Boolean, action: () -> Unit) {
-    val look = LocalLook.current
-    Row(
-        Modifier.pick(active, look).press(action = action)
-            .clearAndSetSemantics {
-                contentDescription = if (waiting > 0) "$name, $waiting waiting" else name
-                selected = active
-            }
-            .sizeIn(minWidth = Size.row, minHeight = Size.row).padding(horizontal = if (waiting > 0) 8.dp else 0.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon("unplug", Size.iconAlone, color = if (active) look.text else look.quiet)
-            SidebarMark(active) { StateMark("failed") }
-        }
-        if (waiting > 0) {
-            Text(waiting.toString(), style = Type.besideTitle.copy(fontFeatureSettings = "tnum"), color = look.quiet)
         }
     }
 }

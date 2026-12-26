@@ -64,6 +64,9 @@ class MainActivity : FragmentActivity() {
                 LaunchedEffect(online) {
                     if (online && gateway.shot == "locked") lock.showLocked()
                 }
+                LaunchedEffect(gateway.isShutOut) {
+                    lock.protect()
+                }
                 Box(Modifier.fillMaxSize().background(look.ink), contentAlignment = Alignment.TopCenter) {
                     when {
                         !lock.known -> Unit
@@ -72,7 +75,11 @@ class MainActivity : FragmentActivity() {
                             ShotReady(gateway, online && gateway.shot == "locked" && lock.on)
                         }
                         gateway.standing == "starting" -> Unit
-                        gateway.standing == "unpaired" || gateway.standing == "removed" -> {
+                        gateway.isBlocked -> {
+                            BlockedScreen(gateway)
+                            ShotReady(gateway, gateway.shot == "sidebar")
+                        }
+                        gateway.standing == "unpaired" || gateway.isRemoved -> {
                             Box(Modifier.safeDrawingPadding()) { PairScreen(gateway) }
                             ShotReady(gateway, gateway.shot == "pair")
                         }
@@ -80,7 +87,7 @@ class MainActivity : FragmentActivity() {
                             LockOffer(gateway)
                             ShotReady(gateway, online && gateway.shot == "lock")
                         }
-                        gateway.state.has("threads") || gateway.hasReachabilityIssue -> pages.SaveableStateProvider(gateway.you) {
+                        gateway.state.has("threads") || gateway.hasReachabilityIssue -> pages.SaveableStateProvider(gateway.gatewayEpoch) {
                             if (lock.active) NotificationAccess(gateway)
                             PageActions(gateway)
                             Shell(gateway)

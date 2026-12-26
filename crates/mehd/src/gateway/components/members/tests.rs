@@ -90,7 +90,7 @@ async fn a_device_is_suspended_until_its_resumed_and_each_is_in_the_log_once() {
         };
         resume_device(gateway.clone(), by(), asked).await.unwrap();
     }
-    assert_eq!(its.bench.audited(), ["suspended gpu-2", "resumed gpu-2"]);
+    assert_eq!(its.bench.audited(), ["blocked gpu-2", "unblocked gpu-2"]);
 }
 
 #[tokio::test]

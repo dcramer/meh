@@ -267,11 +267,6 @@ impl Answers {
         self.keep();
     }
 
-    pub fn was_refused_by(&mut self, gateway: DeviceId) {
-        self.all.retain(|answer| answer.gateway != gateway);
-        self.keep();
-    }
-
     fn at(&self, number: u64) -> Option<usize> {
         let mut all = self.all.iter();
         all.position(|answer| answer.number == number)

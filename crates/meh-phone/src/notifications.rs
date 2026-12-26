@@ -59,8 +59,14 @@ impl Notifications {
         self.history = on.then(|| History::of(security));
     }
 
-    pub fn closes(&mut self) {
+    pub fn forgets(&mut self) {
         self.history = None;
+        self.push = None;
+    }
+
+    #[cfg(test)]
+    pub fn has_push(&self) -> bool {
+        self.push.is_some()
     }
 
     pub fn reaches_back(&mut self) {

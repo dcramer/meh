@@ -24,22 +24,22 @@ pub async fn run(what: Option<Device>, out: Out) -> Result<()> {
     match what {
         None => list(&reach, None, out),
         Some(Device::List { tag }) => list(&reach, tag.as_deref(), out),
-        Some(Device::Suspend { device: wanted }) => {
+        Some(Device::Block { device: wanted }) => {
             let (id, device) = reach.any_device(&wanted)?;
             let name = &device.name;
             if id == reach.gateway() {
-                let why = format!("{name} is your gateway, so it can't be suspended");
+                let why = format!("{name} is your gateway, so it can't be blocked");
                 return Err(Problem::refused(why).hint("meh stop, on that device"));
             }
             if device.suspended.is_none() {
                 reach.change(SuspendDevice { device: id }).await?;
             }
             out.say(format!(
-                "{name} is suspended. To let it back in: meh device resume '{wanted}'"
+                "{name} is blocked. To let it back in: meh device unblock '{wanted}'"
             ));
             out.data(&json!({"device": id, "suspended": true}));
         }
-        Some(Device::Resume { device }) => {
+        Some(Device::Unblock { device }) => {
             let (id, device) = reach.any_device(&device)?;
             let name = &device.name;
             if let Some(suspended) = &device.suspended {
@@ -49,9 +49,9 @@ pub async fn run(what: Option<Device>, out: Out) -> Result<()> {
                     since_ms,
                 };
                 reach.change(resume).await?;
-                out.say(format!("Resumed {name}. It's back in a few seconds."));
+                out.say(format!("Unblocked {name}. It's back in a few seconds."));
             } else {
-                out.say(format!("{name} isn't suspended."));
+                out.say(format!("{name} isn't blocked."));
             }
             out.data(&json!({"device": id, "suspended": false}));
         }
@@ -89,7 +89,7 @@ pub fn say(its: &DeviceState, now: u64) -> String {
     match (its.is, its.seen_ms) {
         (DeviceIs::Online, _) => "online".to_owned(),
         (DeviceIs::Restarting, _) => "updating, and back soon".to_owned(),
-        (DeviceIs::Suspended, _) => "suspended".to_owned(),
+        (DeviceIs::Suspended, _) => "blocked".to_owned(),
         (DeviceIs::Offline, Some(ms)) => {
             format!("offline since {}", formatting::relative_time(ms, now))
         }

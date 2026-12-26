@@ -54,26 +54,30 @@ approving it, such as through `meh setup code` or a script, the gateway marks it
 can confirm it. A device in doubt can't clear itself, approve other devices, or remove anyone else; it can only leave.
 
 A device's key appearing in two places at once, such as after someone copies its config folder, is proof the key was duplicated.
-meh flags it so you can suspend or remove the device. If an app's own key was copied, meh offers only **Remove…**, which cuts
+meh flags it so you can block or remove the device. If an app's own key was copied, meh offers only **Remove…**, which cuts
 off both copies so you can re-pair cleanly.
 
-## Suspending and removing devices
+<span id="suspending-and-removing-devices" />
 
-Both **Suspend** and **Remove** end a device's gateway sessions and tokens right away, drop any lent API keys or sign-in tokens
-from a worker, erase cached thread copies on a desktop app or phone the next time it connects, and leave a worker's threads and
-local agent sign-ins on disk. They differ in whether the cut is reversible and what happens to unsent work on an app.
+## Blocking and removing devices
 
-### Suspending a device
+Both **Block** and **Remove** end a device's gateway sessions and tokens right away, drop any lent API keys or sign-in tokens
+from a worker, and leave a worker's threads and local agent sign-ins on disk. A desktop app or phone keeps its local copies,
+drafts, and unsent messages on disk; they differ in whether access can be restored without pairing again.
 
-Choose **Suspend** or run [`meh device suspend`](/docs/command/#meh-device-suspend) to cut a device off temporarily without
-having to pair it again. A desktop app or phone keeps its drafts and unsent messages while suspended, and a worker keeps
-retrying until you choose **Resume** or run `meh device resume`. Your gateway itself can't be suspended.
+<span id="suspending-a-device" />
+
+### Blocking a device
+
+Choose **Block** or run [`meh device block`](/docs/command/#meh-device-block) to cut a device off temporarily without having to
+pair it again. A desktop app or phone covers its window or screen and keeps its data until you choose **Unblock** or run
+`meh device unblock`, and a worker keeps retrying until unblocked. Your gateway itself can't be blocked.
 
 ### Removing a device
 
 Choose **Remove** or run [`meh device remove`](/docs/command/#meh-device-remove) to end gateway access permanently. A desktop
-app or phone erases its drafts and unsent messages along with its cache the next time it connects. If a stolen device stays
-offline and never reconnects, its existing local cache won't be wiped remotely, though it can't fetch anything new.
+app or phone asks to be paired again, keeps its data if paired back with the same gateway, and erases it first if paired with a
+different gateway or unpaired on the device itself.
 
 To remove meh and its data from a removed worker, run [`meh setup uninstall`](/docs/repair/#remove-meh).
 

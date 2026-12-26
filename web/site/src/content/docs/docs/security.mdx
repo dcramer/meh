@@ -97,9 +97,9 @@ sign-ins and any keys it was lent.
 Put your gateway on the computer you trust most, with disk encryption turned on. The gateway stores your keys in plain text in
 its database, and every worker obeys it. [If it's stolen](/docs/moving/#if-it-was-stolen), act quickly.
 
-Removing or [suspending](/docs/pairing/#suspending-a-device) a device ends its tokens and open sessions on the gateway right
-away, and a refused worker drops any lent keys from memory. A desktop app or phone erases its cached copies the next time it
-reaches the gateway, so those copies stay readable if someone keeps the device offline.
+Removing or [blocking](/docs/pairing/#blocking-a-device) a device ends its tokens and open sessions on the gateway right away,
+and a refused worker drops any lent keys from memory. A desktop app or phone keeps its cached copies on disk until you unpair
+it on the device or pair it with a different gateway, so rely on device locks and disk encryption.
 
 ## Network and app protections
 

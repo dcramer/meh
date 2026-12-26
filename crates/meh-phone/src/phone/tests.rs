@@ -375,8 +375,11 @@ fn locked() -> (Bench, ThreadId, QuestionId) {
 fn nothing_of_a_gateway_is_left_once_the_phone_leaves_it() {
     let paired = |bench: &Bench| {
         let link = bench.actor.board.link.as_ref().expect("a link");
+        let mut other = link.paired().clone();
+        other.gateway = DeviceId::made_at(999);
         Done::Paired(
-            Ok(Box::new((link.paired().clone(), DeviceKey::generate()))),
+            bench.actor.pairing_attempt,
+            Ok(Box::new((other, DeviceKey::generate()))),
             None,
         )
     };
@@ -865,7 +868,7 @@ fn its_back_before_the_list_comes_if_it_has_one() {
 }
 
 #[test]
-fn a_suspended_phone_says_so_and_not_that_the_gateway_is_away() {
+fn a_blocked_phone_stays_covered_keeps_copies_and_recovers_when_unblocked() {
     let mut bench = bench();
     let index = Box::default();
     bench.actor.told(Told::News(News::All { index }));
@@ -881,15 +884,254 @@ fn a_suspended_phone_says_so_and_not_that_the_gateway_is_away() {
     bench.actor.copies.open(thread).1.closes(Some(copy));
     assert!(bench.actor.copies.open(thread).0.is_some());
     bench.actor.told(Told::Suspended);
-    assert!(bench.actor.copies.open(thread).0.is_none());
+    assert!(bench.actor.copies.open(thread).0.is_some());
     let heard = bench.heard();
-    let said = heard.iter().find(|said| said["heard"] == "standing");
+    let said = heard.iter().rfind(|said| said["heard"] == "standing");
     let said = said.expect("how it stands");
     assert_eq!(said["standing"], "suspended");
-    let why = said["why"].as_str().expect("a way back");
-    assert!(why.starts_with("Resume it in another app"), "{why}");
+    assert_eq!(said["shut_out"], "blocked");
+    bench.actor.told(Told::Offline("no internet".into()));
+    assert_eq!(bench.actor.shut_out.get(), Some(ShutOut::Blocked));
+    bench.actor.flush();
+    assert!(
+        !bench.heard().iter().any(|said| said["heard"] == "view"),
+        "cached views stay hidden while blocked"
+    );
     bench.actor.told(Told::Reached);
-    assert!(bench.actor.standing == Standing::Online, "it was resumed");
+    assert_eq!(bench.actor.shut_out.get(), None);
+    assert!(bench.actor.standing == Standing::Online, "it was unblocked");
+}
+
+#[test]
+fn cancelling_a_pairing_ignores_late_completion_and_keeps_data() {
+    let mut bench = bench();
+    let original = bench.actor.board.link.as_ref().unwrap().paired().clone();
+    paired::keeps(&bench.home, &original);
+    bench.ask(json!({"ask": "draft", "key": "new", "text": "Keep me"}));
+    bench.actor.told(Told::Suspended);
+    bench.actor.pairing_attempt += 1;
+    let stale_attempt = bench.actor.pairing_attempt;
+    bench.ask(json!({"ask": "cancel_pair"}));
+    let other_key = DeviceKey::generate();
+    let other_paired = Paired {
+        device: DeviceId::made_at(99),
+        gateway: DeviceId::made_at(100),
+        gateway_key: DeviceKey::generate().public(),
+        gateway_name: "other".into(),
+        addresses: vec!["127.0.0.1:9".into()],
+        certificate: meh_link::pairing::Bytes(vec![9]),
+    };
+    bench.actor.finished(Done::Paired(
+        stale_attempt,
+        Ok(Box::new((other_paired, other_key))),
+        Some(42),
+    ));
+    assert_eq!(bench.actor.shut_out.get(), Some(ShutOut::Blocked));
+    assert_eq!(bench.actor.board.drafts().text(&Of::New), "Keep me");
+    assert_eq!(
+        paired::kept_in(&bench.home).unwrap().gateway,
+        original.gateway
+    );
+
+    bench.heard();
+    bench.actor.finished(Done::Paired(
+        stale_attempt,
+        Err("unreachable".into()),
+        Some(43),
+    ));
+    let replies = bench.heard();
+    let cancelled = replies
+        .iter()
+        .find(|said| said["heard"] == "reply" && said["id"] == 43)
+        .expect("cancelled failure reply");
+    assert_eq!(cancelled["error"], "Pairing was cancelled");
+}
+
+#[test]
+fn drafts_notes_and_attachments_still_save_while_blocked_or_removed() {
+    let mut bench = bench();
+    let thread = bench.thread(None);
+    let key = thread.to_string();
+    bench.ask(json!({"ask": "draft", "key": &key, "text": "Before block"}));
+
+    bench.actor.told(Told::Suspended);
+    assert_eq!(bench.actor.shut_out.get(), Some(ShutOut::Blocked));
+    bench.heard();
+
+    bench.ask(json!({"ask": "draft", "key": &key, "text": "Typed right before block"}));
+    bench.ask(json!({"ask": "write_note", "thread": thread, "text": "Keep this note"}));
+    let file = bench.home.join("note.txt");
+    std::fs::write(&file, b"hello").unwrap();
+    bench.ask(json!({
+        "id": 90,
+        "ask": "attach",
+        "key": &key,
+        "path": file.display().to_string(),
+        "name": "note.txt",
+        "set": 1,
+    }));
+    assert!(
+        !bench
+            .heard()
+            .iter()
+            .any(|said| said["heard"] == "reply" && said["id"] == 90 && said["error"].is_string()),
+        "attach must pass the shut-out gate"
+    );
+    let kept = bench.actor.board.drafts().keeper().keep(
+        "note.txt",
+        Brings::Bytes(b"hello".to_vec()),
+        now_ms(),
+    );
+    bench
+        .actor
+        .finished(Done::Attached(Some(90), Of::Thread(thread), kept));
+    let attached = bench.actor.board.drafts().attached(&Of::Thread(thread));
+    assert_eq!(attached.len(), 1);
+    let attached_id = attached[0].id;
+    assert_eq!(
+        bench.actor.board.drafts().text(&Of::Thread(thread)),
+        "Typed right before block"
+    );
+    assert_eq!(
+        bench.actor.board.drafts().text(&Of::note(thread)),
+        "Keep this note"
+    );
+    assert!(
+        !bench.heard().iter().any(|said| said["heard"] == "attached"),
+        "attachment events stay hidden while blocked"
+    );
+
+    bench.actor.told(Told::Refused("removed".into()));
+    assert_eq!(bench.actor.shut_out.get(), Some(ShutOut::Removed));
+    bench.ask(json!({"ask": "detach", "key": &key, "file": attached_id}));
+    assert!(
+        bench
+            .actor
+            .board
+            .drafts()
+            .attached(&Of::Thread(thread))
+            .is_empty()
+    );
+    bench.ask(json!({"ask": "draft", "key": &key, "text": "Saved while removed"}));
+
+    bench.actor.told(Told::Reached);
+    assert_eq!(bench.actor.shut_out.get(), None);
+    assert_eq!(
+        bench.actor.board.drafts().text(&Of::Thread(thread)),
+        "Saved while removed"
+    );
+    assert_eq!(
+        bench.actor.board.drafts().text(&Of::note(thread)),
+        "Keep this note"
+    );
+}
+
+#[test]
+fn exports_wait_while_blocked_and_push_registration_clears_on_gateway_switch() {
+    let mut bench = bench();
+    let original = bench.actor.board.link.as_ref().unwrap().paired().clone();
+    paired::keeps(&bench.home, &original);
+    let registration = meh_link::api::notifications::PushRegistration {
+        token: "old-token".into(),
+        pass: "old-pass".into(),
+        key: meh_link::push::PushKeyPair::generate().public(),
+        sandbox: false,
+    };
+    bench
+        .actor
+        .notifications
+        .registers(&bench.actor.board, Some(registration));
+
+    bench.actor.told(Told::Suspended);
+    bench.heard();
+    let saved = bench.actor.savings.a_folder().join("report.txt");
+    std::fs::create_dir_all(saved.parent().unwrap()).unwrap();
+    std::fs::write(&saved, b"secret").unwrap();
+    bench.actor.finished(Done::KeptBlock(Ok(saved)));
+    assert!(
+        !bench.heard().iter().any(|said| said["heard"] == "saved"),
+        "exports stay withheld while blocked"
+    );
+
+    bench.actor.pairing_attempt += 1;
+    let attempt = bench.actor.pairing_attempt;
+    let other_paired = Paired {
+        device: DeviceId::made_at(77),
+        gateway: DeviceId::made_at(88),
+        gateway_key: DeviceKey::generate().public(),
+        gateway_name: "other".into(),
+        addresses: vec!["127.0.0.1:9".into()],
+        certificate: meh_link::pairing::Bytes(vec![7]),
+    };
+    bench.actor.finished(Done::Paired(
+        attempt,
+        Ok(Box::new((other_paired, DeviceKey::generate()))),
+        Some(9),
+    ));
+    assert!(
+        !bench.heard().iter().any(|said| said["heard"] == "saved"),
+        "exports from the old gateway are dropped on switch"
+    );
+    assert!(
+        !bench.actor.notifications.has_push(),
+        "old gateway push registration is cleared on switch"
+    );
+    bench.actor.notifications.is_back(&bench.actor.board);
+}
+
+#[test]
+fn pairing_with_same_gateway_keeps_data_and_different_gateway_erases_it() {
+    let mut bench = bench();
+    let original = bench.actor.board.link.as_ref().unwrap().paired().clone();
+    paired::keeps(&bench.home, &original);
+    bench.ask(json!({"ask": "draft", "key": "new", "text": "Unsent draft"}));
+    let saved_dir = bench.actor.savings.a_folder();
+    std::fs::create_dir_all(&saved_dir).unwrap();
+    std::fs::write(saved_dir.join("file.txt"), b"hello").unwrap();
+
+    bench.actor.told(Told::Refused("removed".into()));
+    assert_eq!(bench.actor.shut_out.get(), Some(ShutOut::Removed));
+    assert_eq!(bench.actor.board.drafts().text(&Of::New), "Unsent draft");
+
+    bench.actor.pairing_attempt += 1;
+    let same_attempt = bench.actor.pairing_attempt;
+    let same_paired = Paired {
+        device: DeviceId::made_at(55),
+        ..original.clone()
+    };
+    bench.actor.finished(Done::Paired(
+        same_attempt,
+        Ok(Box::new((same_paired, DeviceKey::generate()))),
+        Some(1),
+    ));
+    assert_eq!(bench.actor.shut_out.get(), None);
+    assert_eq!(bench.actor.board.drafts().text(&Of::New), "Unsent draft");
+    assert!(saved_dir.exists());
+
+    bench.actor.pairing_attempt += 1;
+    let other_attempt = bench.actor.pairing_attempt;
+    let other_paired = Paired {
+        device: DeviceId::made_at(77),
+        gateway: DeviceId::made_at(88),
+        gateway_key: DeviceKey::generate().public(),
+        gateway_name: "other".into(),
+        addresses: vec!["127.0.0.1:9".into()],
+        certificate: meh_link::pairing::Bytes(vec![7]),
+    };
+    bench.heard();
+    bench.actor.finished(Done::Paired(
+        other_attempt,
+        Ok(Box::new((other_paired, DeviceKey::generate()))),
+        Some(2),
+    ));
+    assert_eq!(bench.actor.board.drafts().text(&Of::New), "");
+    assert!(!saved_dir.exists());
+    assert!(
+        bench
+            .heard()
+            .iter()
+            .any(|said| said["heard"] == "left_gateway")
+    );
 }
 
 #[test]

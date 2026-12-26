@@ -7,7 +7,6 @@ use crate::{
     Minimize, NewThread, NextThread, NextWaiting, OpenNth, OpenSettings, Pick, PreviousThread,
     ShowKeys, Talk as TalkAction, ThreadAbove, ThreadBelow, ToggleSidebar, ToggleTerminal, Up,
     ZoomWindow,
-    activity::View,
     composer::Composer,
     door::LettingIn,
     edge::Held,
@@ -50,6 +49,7 @@ use meh_client::{
     notes,
     pleasantries::{Moment, say},
     said,
+    shut_out::ShutOut,
     sidebar::{self, Page, Showing, Way},
     skills,
     tabs::local_port,
@@ -214,6 +214,8 @@ pub struct Shell {
     pub html: HtmlView,
     pub held: Option<WeakEntity<Held>>,
     pub setup: Option<Setup>,
+    pub pairing_from_shut_out: bool,
+    was_shut_out: Option<ShutOut>,
     pub adding: Vec<Added>,
     pub settling: Option<Settling>,
     pub fields: Fields,
@@ -254,6 +256,7 @@ enum Role {
 }
 
 pub fn come_back(to: Option<At>, cx: &mut App) {
+    let to = to.filter(|_| hub(cx).read(cx).shut_out().is_none());
     if cx.windows().is_empty() {
         if !cx.has_global::<Opening>() {
             Shell::open(to, cx);
@@ -356,6 +359,13 @@ impl Shell {
                         }
                     }
                     HubEvent::Reconnected => shell.reopen(cx),
+                    HubEvent::Left(initiator) => {
+                        if *initiator == Some(cx.entity_id()) {
+                            shell.leave_for_switch(window, cx);
+                        } else {
+                            shell.leave_everything(window, cx);
+                        }
+                    }
                     HubEvent::Back => {
                         shell.search_again(cx);
                     }
@@ -473,6 +483,8 @@ impl Shell {
             html: HtmlView::default(),
             held: None,
             setup: None,
+            pairing_from_shut_out: false,
+            was_shut_out: None,
             adding: vec![],
             settling: None,
             fields: Fields::default(),
@@ -556,7 +568,7 @@ impl Shell {
     fn see_if_its_front(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.toasts.is_front = window.is_window_active();
         let id = window.window_handle().window_id();
-        let on_screen = self.thread_on_screen();
+        let on_screen = self.thread_on_screen(cx);
         let is_front = self.toasts.is_front;
         self.hub.update(cx, |hub, cx| {
             if is_front {
@@ -680,6 +692,41 @@ impl Shell {
 
     fn hub_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.follow_launch(cx);
+        let shut_out = self.hub.read(cx).shut_out();
+        if let Some(shut_out) = shut_out {
+            window.set_window_title("meh");
+            self.stop_talking(cx);
+            self.leave_over(window, cx);
+            self.let_go_of_page(cx);
+            self.tell_whats_open(window, cx);
+            if shut_out == ShutOut::Removed && !self.pairing_from_shut_out {
+                self.pairing_from_shut_out = true;
+                self.setup = Some(Setup::removed(&self.hub, window, cx));
+                self.setup_shown(window, cx);
+            } else if self.pairing_from_shut_out
+                && let Some(setup) = &mut self.setup
+            {
+                let step = setup.hub_changed(&self.hub, cx);
+                self.setup_moved(step, window, cx);
+            }
+            self.was_shut_out = Some(shut_out);
+            return cx.notify();
+        }
+        if self.was_shut_out.take().is_some() {
+            if self.pairing_from_shut_out {
+                self.pairing_from_shut_out = false;
+                self.setup = None;
+            }
+            let title = match self.at {
+                At::Thread(thread) => {
+                    meh_client::path(&self.hub.read(cx).index, thread).map(|(_, title)| title)
+                }
+                At::Extension(..) | At::PageOfAccount(_) => self.name_of_page(cx),
+                _ => None,
+            };
+            window.set_window_title(&title.unwrap_or_else(|| "meh".into()));
+            self.focus_main(window, cx);
+        }
         let hub = self.hub.read(cx);
         if hub.status == Status::Online {
             self.shows_trouble = false;
@@ -741,13 +788,13 @@ impl Shell {
         }
     }
 
-    pub fn thread_on_screen(&self) -> Option<ThreadId> {
-        let is_hidden = self.shows_trouble || self.is_covered();
+    pub fn thread_on_screen(&self, cx: &App) -> Option<ThreadId> {
+        let is_hidden = self.shows_trouble || self.is_covered(cx);
         self.at.thread().filter(|_| !is_hidden)
     }
 
     fn read_shown(&mut self, cx: &mut Context<Self>) {
-        let shown = self.thread_on_screen();
+        let shown = self.thread_on_screen(cx);
         if let Some(thread) = shown.filter(|thread| self.left_unread != Some(*thread)) {
             self.read(thread, cx);
         }
@@ -789,6 +836,9 @@ impl Shell {
     }
 
     pub fn go(&mut self, at: At, window: &mut Window, cx: &mut Context<Self>) {
+        if self.hub.read(cx).shut_out().is_some() {
+            return;
+        }
         self.chooses(at, cx);
         self.moves_to(at, window, cx);
     }
@@ -852,17 +902,37 @@ impl Shell {
         self.arrive(At::Settings(to), window, cx);
     }
 
-    pub fn leave_everything(&mut self, cx: &mut Context<Self>) {
+    pub fn leave_for_switch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.at = At::Nothing;
         self.back.clear();
-        (self.wanted, self.coming, self.shows_trouble) = (None, None, false);
-        self.fields.activity = View::default();
+        (self.wanted, self.returning, self.coming, self.shows_trouble) = (None, None, None, false);
+        self.left_unread = None;
+        self.peek = None;
+        self.over = None;
+        self.settling = None;
+        self.savings.clear();
+        self.letting_in = None;
+        self.showing.folded.clear();
+        self.kept.folded.clear();
+        self.fields = Fields::default();
+        self.in_projects = InProjects::default();
         self.page.update(cx, |page, _| page.close());
         self.side_left();
+        self.sync_html_page(window, cx);
+        window.set_window_title("meh");
+        cx.notify();
     }
 
-    pub fn is_covered(&self) -> bool {
-        self.page_of_setup().is_some()
+    pub fn leave_everything(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.setup = None;
+        self.settling = None;
+        self.pairing_from_shut_out = false;
+        self.toasts = Toasts::default();
+        self.leave_for_switch(window, cx);
+    }
+
+    pub fn is_covered(&self, cx: &App) -> bool {
+        self.page_of_setup().is_some() || self.hub.read(cx).shut_out().is_some()
     }
 
     pub fn reopen(&mut self, cx: &mut Context<Self>) {
@@ -1340,7 +1410,7 @@ impl Shell {
         let hub = self.hub.read(cx);
         hub.board.cut_off_since_ms().is_some()
             || hub.trouble_line().is_some()
-            || matches!(hub.status, Status::Suspended)
+            || hub.shut_out().is_some()
     }
 
     pub fn trouble_since(&self, cx: &App) -> Option<String> {
@@ -1744,6 +1814,104 @@ impl Shell {
             .into_any_element()
     }
 
+    fn render_blocked(&self, cx: &mut Context<Self>) -> AnyElement {
+        let look = look(cx);
+        let step = |number: &'static str, words: Div| {
+            div()
+                .flex()
+                .items_baseline()
+                .gap(px(14.))
+                .py(px(10.))
+                .text_size(px(15.))
+                .line_height(relative(1.35))
+                .child(
+                    div()
+                        .w(px(10.))
+                        .flex_none()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(look.quiet)
+                        .child(number),
+                )
+                .child(words.flex_1().min_w_0().text_color(look.thread))
+        };
+        let bold = |word: &'static str| {
+            div()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(look.text)
+                .child(word)
+        };
+        div()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .bg(look.ink)
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .px(px(32.))
+            .child(
+                ui::icon("meh-face-asleep")
+                    .size(px(56.))
+                    .text_color(look.text),
+            )
+            .child(
+                div()
+                    .mt(px(22.))
+                    .text_size(px(20.))
+                    .line_height(relative(1.25))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(look.text)
+                    .child("This computer is blocked"),
+            )
+            .child(
+                div()
+                    .mt(px(22.))
+                    .w_full()
+                    .max_w(px(340.))
+                    .bg(look.raise)
+                    .rounded(px(14.))
+                    .px(px(16.))
+                    .py(px(6.))
+                    .flex()
+                    .flex_col()
+                    .child(step("1", div().child("Open meh on another computer")))
+                    .child(step(
+                        "2",
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .child("Go to ")
+                            .child(bold("Settings"))
+                            .child(", then ")
+                            .child(bold("Devices")),
+                    ))
+                    .child(step(
+                        "3",
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .child("Choose this computer, then ")
+                            .child(bold("Unblock")),
+                    )),
+            )
+            .child(
+                div().mt(px(24.)).child(
+                    ui::button(
+                        "another-gateway",
+                        "Pair with another gateway",
+                        Weight::Plain,
+                        cx,
+                    )
+                    .on_click(cx.listener(|shell, _, window, cx| {
+                        shell.pairing_from_shut_out = true;
+                        shell.use_another_gateway(window, cx);
+                    })),
+                ),
+            )
+            .into_any_element()
+    }
+
     fn render_nothing(&self, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
         let hub = self.hub.read(cx);
@@ -1757,7 +1925,7 @@ impl Shell {
             Status::Refused(why) => format!("{} won't let this app in: {why}.", hub.gateway_name()),
             Status::Suspended => {
                 let back = how_to_resume(&hub.gateway_name());
-                format!("This app is suspended. {back}")
+                format!("This computer is blocked. {back}")
             }
             Status::TooOld => format!("{} needs a newer version of this app.", hub.gateway_name()),
             Status::Online => "Add a project to start a thread in it.".into(),
@@ -1903,7 +2071,84 @@ impl Render for Shell {
         let is_first_run = self.page_of_setup().is_some_and(Setup::is_first_run);
         let is_in_a_dialog = self.setup.as_ref().is_some_and(Setup::is_dialog);
         let sky = self.sky_in_the_corner(window, cx);
-        let body = if self.is_covered() {
+        let shut_out = self.hub.read(cx).shut_out();
+        if let Some(shut_out) = shut_out {
+            let show_pairing = self.pairing_from_shut_out || shut_out == ShutOut::Removed;
+            let bg = if show_pairing { look.rail } else { look.ink };
+            let place = {
+                let (region, holes) = (self.region.clone(), self.holes.clone());
+                let (page, under) = (self.page.clone(), self.under.clone());
+                let can_join = self.can_join;
+                let webs = self.side.webs(cx).into_iter().chain(self.html.webs(cx));
+                let webs: Vec<_> = webs.collect();
+                move |_: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
+                    window.defer(cx, move |window, cx| {
+                        let holes = holes.0.borrow();
+                        let (scale, zoom) = (window.scale_factor(), zoom::zoom(cx));
+                        page.update(cx, |page, _| {
+                            page.set_inset(under.get().into(), can_join);
+                        });
+                        let web = page.read(cx).web();
+                        web.place(region.get(), &holes, scale, zoom);
+                        for (web, bounds) in webs {
+                            web.place(bounds.get(), &holes, scale, zoom);
+                        }
+                    });
+                }
+            };
+            let cover = if show_pairing {
+                self.render_setup(window, cx)
+            } else {
+                self.render_blocked(cx)
+            };
+            return div()
+                .id("shell")
+                .key_context("Shell")
+                .track_focus(&self.focus)
+                .relative()
+                .size_full()
+                .flex()
+                .flex_col()
+                .bg(bg)
+                .text_color(look.text)
+                .font_family(crate::look::SANS)
+                .text_size(ui::CONTROL)
+                .on_key_down(cx.listener(|shell, event: &KeyDownEvent, window, cx| {
+                    let enter =
+                        event.keystroke.key == "enter" && !event.keystroke.modifiers.modified();
+                    if enter
+                        && shell.pairing_from_shut_out
+                        && shell.goes_on_with_enter()
+                        && shell.focus.is_focused(window)
+                    {
+                        shell.setup_next(window, cx);
+                    }
+                }))
+                .on_action(cx.listener(|_, _: &CloseWindow, window, _| window.remove_window()))
+                .on_action(cx.listener(|_, _: &Minimize, window, _| window.minimize_window()))
+                .on_action(cx.listener(|_, _: &ZoomWindow, window, _| window.zoom_window()))
+                .on_action(cx.listener(|_, _: &FullScreen, window, _| window.toggle_fullscreen()))
+                .children(titlebar::drag_strip(&self.grip, window))
+                .when(show_pairing && !is_first_run, |shell| {
+                    shell.child(self.render_setup_top(window, cx))
+                })
+                .child(cover)
+                .children(titlebar::render_buttons(
+                    show_pairing.then_some(sky).flatten(),
+                    window,
+                    cx,
+                ))
+                .child(
+                    deferred(
+                        canvas(place, |_, (), window, cx| names::tell(window, vec![], cx))
+                            .absolute()
+                            .size_0(),
+                    )
+                    .with_priority(100),
+                )
+                .into_any_element();
+        }
+        let body = if self.is_covered(cx) {
             self.render_setup(window, cx)
         } else {
             div()
@@ -2072,7 +2317,7 @@ impl Render for Shell {
             .on_mouse_move(cx.listener(|shell, _, _, cx| shell.hub.update(cx, Hub::is_used)))
             .on_scroll(cx.listener(|shell, _, _, cx| shell.hub.update(cx, Hub::is_used)))
             .children(titlebar::drag_strip(&self.grip, window))
-            .when(self.is_covered() && !is_first_run, |shell| {
+            .when(self.is_covered(cx) && !is_first_run, |shell| {
                 shell.child(self.render_setup_top(window, cx))
             })
             .child(body)
@@ -2082,6 +2327,7 @@ impl Render for Shell {
             .children(self.render_toasts(window, cx))
             .children(titlebar::render_buttons(sky, window, cx))
             .child(deferred(canvas(place, watch).absolute().size_0()).with_priority(100))
+            .into_any_element()
     }
 }
 

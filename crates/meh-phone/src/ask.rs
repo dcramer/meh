@@ -47,6 +47,7 @@ pub enum Ask {
         name: String,
         model: String,
     },
+    CancelPair,
     Mock {
         #[serde(default)]
         scenario: Option<String>,
@@ -345,6 +346,7 @@ impl Ask {
         matches!(
             self,
             Self::Pair { .. }
+                | Self::CancelPair
                 | Self::Mock { .. }
                 | Self::InFront
                 | Self::InBack
@@ -368,10 +370,36 @@ impl Ask {
         )
     }
 
+    pub fn works_while_shut_out(&self) -> bool {
+        matches!(
+            self,
+            Self::Pair { .. }
+                | Self::CancelPair
+                | Self::Forget
+                | Self::Mock { .. }
+                | Self::InFront
+                | Self::InBack
+                | Self::FallsAsleep
+                | Self::LookAgain
+                | Self::Zone { .. }
+                | Self::Covered { .. }
+                | Self::Leaving
+                | Self::Lock
+                | Self::Unlock
+                | Self::ChooseLock { .. }
+                | Self::Theme { .. }
+                | Self::Draft { .. }
+                | Self::WriteNote { .. }
+                | Self::Attach { .. }
+                | Self::Detach { .. }
+        )
+    }
+
     pub fn while_locked(&self) -> WhileLocked {
         match self {
             Self::Lock
             | Self::Unlock
+            | Self::CancelPair
             | Self::InFront
             | Self::InBack
             | Self::MayNotify { .. }

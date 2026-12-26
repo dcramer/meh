@@ -222,6 +222,9 @@ fn start(
     cx.set_reduce_motion(prefs.system_less_motion);
     menus::start(cx);
     cx.on_system_notification_response(|response, cx| {
+        if hub::hub(cx).read(cx).shut_out().is_some() {
+            return;
+        }
         let tag = notifications::Tag::read(&response.tag);
         if let (Some(notifications::Tag::Door(device)), Some(action)) = (tag, &response.action_id) {
             let hub = hub::hub(cx);

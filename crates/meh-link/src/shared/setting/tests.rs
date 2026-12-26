@@ -403,11 +403,11 @@ fn each_other_request_does_the_same_the_second_time() {
     };
     assert_eq!(all.does(&settled), "said gpu-01 is theirs");
     let resume = |since_ms| ResumeDevice { device, since_ms };
-    assert_eq!(all.does(&SuspendDevice { device }), "suspended gpu-01");
+    assert_eq!(all.does(&SuspendDevice { device }), "blocked gpu-01");
     let suspended = all.state.devices[&device].suspended.unwrap();
     assert_eq!(suspended.why, Some(Concern::CopiedKey));
     assert_eq!(suspended.since_ms, NOW, "not when it was sent again");
-    assert_eq!(all.does(&resume(None)), "resumed gpu-01");
+    assert_eq!(all.does(&resume(None)), "unblocked gpu-01");
 
     let again = all.adds("Another");
     all.does(&again);

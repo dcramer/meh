@@ -313,7 +313,7 @@ mod tests {
         let script = bench.index.state.devices.get_mut(&bench.script).unwrap();
         let (since_ms, why) = (1, None);
         script.suspended = Some(Suspended { since_ms, why });
-        assert_eq!(its(&bench, bench.script)["state"], "Suspended");
+        assert_eq!(its(&bench, bench.script)["state"], "Blocked");
         assert_eq!(online(&Index::default()), "");
     }
 

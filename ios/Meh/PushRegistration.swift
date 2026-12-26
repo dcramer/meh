@@ -103,6 +103,14 @@ final class PushRegistration {
 
     private func sync() {
         guard let gateway, Shot.asked == nil, Drive.folder == nil else { return }
+        if gateway.isShutOut {
+            PushStore.clearGatewayKey()
+            lastSentSignature = nil
+            inFlight?.cancel()
+            inFlight = nil
+            inFlightSignature = nil
+            return
+        }
         switch gateway.standing {
         case .unpaired, .removed:
             PushStore.clearGatewayKey()
@@ -140,7 +148,8 @@ final class PushRegistration {
         let secret = PushStore.loadOrCreateSecret()
         guard let pushPubKey = PushCrypto.publicKey(for: secret) else { return }
         let sandbox = Self.usesSandbox()
-        let signature = "\(token):\(gatewayKey):\(pushPubKey):\(sandbox)"
+        let device = gateway.you ?? ""
+        let signature = "\(token):\(gatewayKey):\(device):\(pushPubKey):\(sandbox)"
         if lastSentSignature == signature { return }
 
         if let cached = loadCachedPass(),
@@ -185,6 +194,15 @@ final class PushRegistration {
                 signature: signature
             )
         }
+    }
+
+    func clearGatewayCache() {
+        PushStore.clearGatewayKey()
+        UserDefaults.standard.removeObject(forKey: Self.cacheKey)
+        lastSentSignature = nil
+        inFlight?.cancel()
+        inFlight = nil
+        inFlightSignature = nil
     }
 
     private func sendRegistration(

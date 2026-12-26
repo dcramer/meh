@@ -450,7 +450,7 @@ export function whyNotGoing(absent: Absent | null, silent: string | null, going:
     case "updating":
       return { who: name, what: `${name} is updating`, next: `${goes} once it's done.${canClose}` };
     case "suspended":
-      return { who: name, what: `${name} is suspended`, next: `${goes} once you resume it.${canClose}` };
+      return { who: name, what: `${name} is blocked`, next: `${goes} once you unblock it.${canClose}` };
   }
 }
 

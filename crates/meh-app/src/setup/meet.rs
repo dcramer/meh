@@ -74,6 +74,9 @@ impl Setup {
 
 impl Shell {
     pub fn meet(&mut self, cx: &mut Context<Self>) {
+        if self.hub.read(cx).shut_out().is_some() {
+            return;
+        }
         let is_undecided = |setup: &&Setup| {
             matches!(setup.step, Step::Meet) && setup.is_someones_first() && !setup.waiting
         };

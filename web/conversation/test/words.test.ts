@@ -4,7 +4,7 @@ import type { Block, EventKind, Names, PullRequest, Step } from "../src/proto.ts
 import { type PlacedStep, type Turn, needsFix, runningNow, stretches } from "../src/items.ts";
 import { clock, spent } from "../src/time.ts";
 import { Turns } from "../src/turns.ts";
-import { asks, gallery, goesOn, headline, lastOutput, latest, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, quoted, setsGoal, status, stepLine, testResult, running, took, unanswered, waiting, worked } from "../src/words.ts";
+import { asks, gallery, goesOn, headline, lastOutput, latest, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, quoted, setsGoal, status, stepLine, testResult, running, took, unanswered, waiting, whyNotGoing, worked } from "../src/words.ts";
 import { PR } from "../src/pr-status.ts";
 import { prIconOf } from "../src/pr-view.ts";
 import { prints, pulls } from "./from-rust.ts";
@@ -313,4 +313,13 @@ test("small sentences", () => {
 test("only what sets a goal is shown as one", () => {
   for (const text of ["/goal All tests pass", "/goal clear the backlog", "/goal stop the leak", "/goal  resumes"]) assert.ok(setsGoal(text), text);
   for (const text of ["/goal", "/goal clear", "/goal Clear", "/goal stop", "/goal pause", "/goal  resume\n", "clear"]) assert.ok(!setsGoal(text), text);
+});
+
+test("blocked worker says blocked and unblock", () => {
+  const said = whyNotGoing({ name: "gpu-01", why: "suspended", since_ms: null }, null, [], today);
+  assert.deepEqual(said, {
+    who: "gpu-01",
+    what: "gpu-01 is blocked",
+    next: "What you send goes out once you unblock it.",
+  });
 });

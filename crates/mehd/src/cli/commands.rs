@@ -85,7 +85,7 @@ pub struct Run {
 
 #[derive(Subcommand)]
 pub enum Command {
-    #[command(about = "List your devices, and suspend, resume or remove one")]
+    #[command(about = "List your devices, and block, unblock or remove one")]
     Device {
         #[command(subcommand)]
         what: Option<Device>,
@@ -150,10 +150,13 @@ pub enum Device {
         #[arg(help = "Only ones with this tag", long)]
         tag: Option<String>,
     },
-    #[command(about = "Cut one off until you resume it. Also an app, phone or script")]
-    Suspend { device: String },
-    #[command(about = "Let a suspended one back in")]
-    Resume { device: String },
+    #[command(
+        alias = "suspend",
+        about = "Block one until you unblock it. Also an app, phone or script"
+    )]
+    Block { device: String },
+    #[command(alias = "resume", about = "Let a blocked one back in")]
+    Unblock { device: String },
     #[command(about = "Cut one off from your gateway. Also an app, phone or script")]
     Remove {
         device: String,

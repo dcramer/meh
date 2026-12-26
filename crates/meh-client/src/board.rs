@@ -925,15 +925,8 @@ impl Board {
     pub fn was_refused(&mut self) {
         self.is_not_there();
         self.leaves_what_its_doing();
-        self.forgets_what_it_knew();
-        if let Some(link) = &self.link {
-            self.outbox.was_refused_by(link.paired().gateway);
-            self.answers.was_refused_by(link.paired().gateway);
-        }
         self.queue.forget_all();
-        self.drafts.forget_all();
         self.has_changed = true;
-        self.send_what_waits();
     }
 
     pub fn starts_over(&mut self) {
@@ -1505,7 +1498,7 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn drafts_go_with_a_thread_off_the_list_and_when_the_gateway_removes_this_device() {
+    async fn drafts_go_with_a_thread_off_the_list_but_stay_when_the_gateway_removes_this_device() {
         let (mut board, _happened) = board(Bench::new());
         let thread = ThreadId::made_at(1);
         board.types(&Of::Thread(thread), "Never mind");
@@ -1517,6 +1510,9 @@ pub(crate) mod tests {
         let left: Vec<_> = board.drafts().iter().map(|(of, _)| of.clone()).collect();
         assert_eq!(left, [Of::New]);
         board.was_refused();
+        let left: Vec<_> = board.drafts().iter().map(|(of, _)| of.clone()).collect();
+        assert_eq!(left, [Of::New]);
+        board.forgets();
         assert_eq!(board.drafts().iter().count(), 0);
     }
 

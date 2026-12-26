@@ -59,6 +59,91 @@ struct LockedScreen: View {
     }
 }
 
+struct BlockedScreen: View {
+    let gateway: Gateway
+    let look: Look
+    let scale: TextScale
+
+    private var device: String { Platform.device }
+
+    var body: some View {
+        Group {
+            if gateway.pairingFromBlocked {
+                PairScreen {
+                    gateway.pairingFromBlocked = false
+                    gateway.tell(["ask": "cancel_pair"])
+                }
+            } else {
+                VStack(spacing: 0) {
+                    Spacer()
+                    Icon(name: "meh-face-asleep", size: 44)
+                        .foregroundStyle(look.text)
+                    Text("This \(device) is blocked")
+                        .font(.sans(22, .semibold))
+                        .foregroundStyle(look.text)
+                        .multilineTextAlignment(.center)
+                        .padding(.top, 22)
+                        .accessibilityAddTraits(.isHeader)
+                    VStack(alignment: .leading, spacing: 0) {
+                        step("1", Text("Open meh on your computer").foregroundStyle(look.thread))
+                        step(
+                            "2",
+                            Text("Go to ").foregroundStyle(look.thread)
+                                + Text("Settings").fontWeight(.semibold).foregroundStyle(look.text)
+                                + Text(", then ").foregroundStyle(look.thread)
+                                + Text("Devices").fontWeight(.semibold).foregroundStyle(look.text)
+                        )
+                        step(
+                            "3",
+                            Text("Choose this \(device), then ").foregroundStyle(look.thread)
+                                + Text("Unblock").fontWeight(.semibold).foregroundStyle(look.text)
+                        )
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(look.raise, in: RoundedRectangle(cornerRadius: 14))
+                    .padding(.top, 22)
+                    Spacer()
+                    Button {
+                        gateway.pairingFromBlocked = true
+                    } label: {
+                        Text("Pair with another gateway")
+                            .font(.sans(15, .medium))
+                            .foregroundStyle(look.quiet)
+                            .holdsText()
+                    }
+                    .buttonStyle(Press())
+                    .padding(.bottom, 16)
+                    .named("Pair with another gateway")
+                }
+                .padding(.horizontal, 32)
+                .frame(maxWidth: Layout.narrow)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(look.ink.ignoresSafeArea())
+            }
+        }
+        .environment(gateway)
+        .environment(\.look, look)
+        .environment(\.textScale, scale)
+        .tint(look.text)
+    }
+
+    private func step(_ number: String, _ words: Text) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 14) {
+            Text(number)
+                .font(.sans(16, .semibold))
+                .foregroundStyle(look.quiet)
+                .frame(width: 12, alignment: .leading)
+            words
+                .font(.sans(16, .regular))
+                .lineSpacing(4)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.vertical, 10)
+    }
+}
+
 struct LockRow: View {
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look

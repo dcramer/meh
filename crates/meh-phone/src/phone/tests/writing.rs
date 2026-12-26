@@ -127,7 +127,7 @@ fn a_file_picked_before_the_words_were_replaced_never_gets_in() {
     bench.actor.tell_drafts();
     let set = bench.actor.writing.set();
     bench.ask(json!({"ask": "draft", "key": "new", "text": "Private"}));
-    bench.actor.told(Told::Refused("it was removed".into()));
+    bench.actor.finished(Done::Forgot(None));
     let heard = bench.heard();
     let drafts = heard.iter().rfind(|said| said["heard"] == "drafts");
     let drafts = drafts.expect("the app hears that they're gone");

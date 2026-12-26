@@ -78,8 +78,8 @@ computer and the old one off.
 | | With another app | It's your only client |
 | --- | --- | --- |
 | **One no trusted desktop app added joins** | The others ask if it's yours | It asks you |
-| **A key is in two places** | The others ask: **Suspend** or **Ignore** | It offers **Remove…**, which cuts off both. Then connect again |
-| **A client is suspended** | Resume it in another | `meh device resume` on the gateway, or connect again |
+| **A key is in two places** | The others ask: **Block** or **Ignore** | It offers **Remove…**, which cuts off both. Then connect again |
+| **A client is blocked** | Unblock it on another computer | `meh device unblock` on the gateway, or connect again |
 | **A client is lost** | Remove it in another | `meh device remove` on the gateway |
 | **Only one nobody vouched for is left** | | It stays in doubt. The next app connected at the gateway is trusted, and asks about it |
 

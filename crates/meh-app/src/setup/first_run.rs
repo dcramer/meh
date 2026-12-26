@@ -304,7 +304,10 @@ impl Shell {
         }
         let waiting = setup.waiting;
         let is_leaving = setup.leaving.is_some();
-        let (title, detail) = match is_leaving {
+        let is_removed =
+            self.hub.read(cx).shut_out() == Some(meh_client::shut_out::ShutOut::Removed);
+        let shows_another = is_leaving || is_removed;
+        let (title, detail) = match shows_another {
             true => ("Another device", ""),
             false => ("A server", "You need SSH access to it"),
         };
@@ -312,16 +315,29 @@ impl Shell {
             answer("elsewhere", title, detail, waiting, cx)
                 .when(waiting, |row| row.opacity(0.5))
                 .child(chevron(cx))
-                .on_click(cx.listener(move |shell, _, window, cx| match is_leaving {
-                    true => shell.reach_another(Whose::Either, window, cx),
-                    false => shell.set_up_first(Place::Server, window, cx),
-                })),
+                .on_click(
+                    cx.listener(move |shell, _, window, cx| match shows_another {
+                        true => shell.reach_another(Whose::Either, window, cx),
+                        false => shell.set_up_first(Place::Server, window, cx),
+                    }),
+                ),
         );
+        let title = if is_removed {
+            "Connect again"
+        } else {
+            "Where should your agents run?"
+        };
         let mut content = vec![
-            heading("Where should your agents run?").into_any_element(),
+            heading(title).into_any_element(),
             group(rows).into_any_element(),
         ];
-        if let Some(gateway) = &setup.leaving {
+        if is_removed {
+            content.insert(
+                1,
+                text("This device was removed. Choose where your agents run.", cx)
+                    .into_any_element(),
+            );
+        } else if let Some(gateway) = &setup.leaving {
             let what = match self.is_connected(cx) {
                 true => format!("You decide next if what's on {gateway} moves there too."),
                 false => format!(
@@ -336,6 +352,9 @@ impl Shell {
             return content;
         }
         content.extend(self.render_shares(setup, cx));
+        if is_removed {
+            return content;
+        }
         let back = ui::button("stay", "Back", Weight::Plain, cx)
             .when(waiting, |button| button.opacity(0.5))
             .children(names::off(waiting))

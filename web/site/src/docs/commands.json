@@ -13,8 +13,8 @@
       ]
     },
     {
-      "name": "device suspend",
-      "about": "Cut one off until you resume it. Also an app, phone or script",
+      "name": "device block",
+      "about": "Block one until you unblock it. Also an app, phone or script",
       "args": [
         {
           "name": "device",
@@ -26,8 +26,8 @@
       "flags": []
     },
     {
-      "name": "device resume",
-      "about": "Let a suspended one back in",
+      "name": "device unblock",
+      "about": "Let a blocked one back in",
       "args": [
         {
           "name": "device",

@@ -925,11 +925,6 @@ impl Outbox {
         rows
     }
 
-    pub fn was_refused_by(&mut self, gateway: DeviceId) {
-        self.all.retain(|unsent| unsent.gateway != gateway);
-        self.shelf.forget_all_but(&self.all);
-    }
-
     pub fn forget_all(&mut self) {
         self.all.clear();
         self.shelf.forget_all_but(&self.all);

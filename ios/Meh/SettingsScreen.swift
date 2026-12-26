@@ -33,7 +33,7 @@ struct SettingsScreen: View {
         case .offline:
             return "It forgets \(name), which can't be reached, so remove this \(Platform.device) there too."
         case .suspended:
-            return "It forgets \(name). This \(Platform.device) is suspended, so remove it there too."
+            return "It forgets \(name). This \(Platform.device) is blocked, so remove it there too."
         default:
             return "It forgets \(name), and the gateway forgets it."
         }

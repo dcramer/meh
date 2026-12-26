@@ -576,28 +576,6 @@ fn what_waits_for_another_gateway_isnt_counted_and_is_told_about_when_it_goes() 
 }
 
 #[test]
-fn a_device_that_was_removed_keeps_nothing_it_couldnt_send() {
-    let mut trial = Trial::new();
-    let thread = trial.thread();
-    trial.say(thread, "Where the keys are");
-    trial.start("Fix the race");
-    let id = trial.say(thread, "Changed there meanwhile");
-    trial.next(WRITTEN);
-    fs::write(folder(&trial.home).join("damaged.json"), b"{").unwrap();
-    let elsewhere = device(8);
-    let listed = trial.bench.index.threads[&thread].clone();
-    let its = trial
-        .outbox
-        .say(elsewhere, thread, &listed, said("Go on"), WRITTEN);
-
-    trial.outbox.was_refused_by(trial.gateway());
-    assert_eq!(trial.files(), [format!("{its}.json")]);
-    assert_eq!(trial.outbox.went(id, Outcome::Unsure, WRITTEN), None);
-    trial.reopen();
-    assert!(trial.outbox.holds(its), "another gateway still knows it");
-}
-
-#[test]
 fn what_arrived_isnt_the_outboxs_to_change() {
     let mut trial = Trial::new();
     let thread = trial.thread();

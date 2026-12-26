@@ -60,6 +60,7 @@ use meh_client::{
     said::{self, BlockRef, Opens},
     saving::Went,
     search::{Looking, Typed},
+    shut_out::{ShutOut, ShutOutStore},
     sidebar,
     skills::Offers,
     speech::Words,
@@ -135,7 +136,7 @@ const ISNT_PAIRED: &str = "This phone isn't paired with a gateway yet";
 const ISNT_THERE: &str = "That isn't open any more";
 
 enum Done {
-    Paired(Result<Box<(Paired, DeviceKey)>, String>, Option<u64>),
+    Paired(u64, Result<Box<(Paired, DeviceKey)>, String>, Option<u64>),
     Forgot(Option<u64>),
     UsedScreen(
         Which,
@@ -347,6 +348,8 @@ struct Actor {
     html: HtmlView,
     offers: Offers,
     standing: Standing,
+    shut_out: ShutOutStore,
+    pairing_attempt: u64,
     last_heard_ms: Option<u64>,
     writing: Writing,
     told_outbox: usize,
@@ -439,7 +442,7 @@ impl Actor {
             gallery_seq: 0,
             savings: Savings::new(&home),
             handed: AllHanded::new(&home),
-            home,
+            home: home.clone(),
             mock: None,
             ear,
             eye,
@@ -460,6 +463,8 @@ impl Actor {
             }),
             offers: Offers::default(),
             standing: Standing::Unpaired,
+            shut_out: ShutOutStore::open(&home),
+            pairing_attempt: 0,
             last_heard_ms: None,
             writing: Writing::default(),
             told_outbox: 0,
@@ -539,6 +544,7 @@ impl Actor {
         self.tell(json!({
             "heard": "standing",
             "standing": standing,
+            "shut_out": self.shut_out.get().map(ShutOut::as_str),
             "why": why,
             "gateway": gateway,
             "gateway_key": gateway_key,
@@ -565,8 +571,11 @@ impl Actor {
 
     fn unlock(&mut self) {
         self.lock.unlock();
-        for asked in std::mem::take(&mut self.lock.waits) {
-            self.ask(asked);
+        let waits = std::mem::take(&mut self.lock.waits);
+        for asked in waits {
+            if !self.shut_out.is_shut_out() || asked.ask.works_while_shut_out() {
+                self.ask(asked);
+            }
         }
         self.dirty = true;
         self.say_its_used();
@@ -575,10 +584,11 @@ impl Actor {
     }
 
     fn is_disconnected(&self) -> bool {
-        matches!(
-            self.standing,
-            Standing::Offline(_) | Standing::Suspended | Standing::TooOld
-        )
+        self.shut_out.is_shut_out()
+            || matches!(
+                self.standing,
+                Standing::Offline(_) | Standing::Suspended | Standing::TooOld
+            )
     }
 
     fn set_standing(&mut self, standing: Standing) {
@@ -706,10 +716,12 @@ impl Actor {
     }
 
     async fn run(mut self, mut asks: UnboundedReceiver<Asked>, mut outcomes: Outcomes) {
-        self.tell_drafts();
         self.resume();
         self.tell_lock();
         self.tell_standing();
+        if !self.shut_out.is_shut_out() {
+            self.tell_drafts();
+        }
         let mut tick = tokio::time::interval(Duration::from_millis(80));
         let mut used = tokio::time::interval(A_MINUTE);
         used.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -874,6 +886,12 @@ impl Actor {
 
     fn flush(&mut self) {
         self.dirty = false;
+        if self.shut_out.is_shut_out() {
+            if self.board.waiting() != self.told_outbox {
+                self.tell_standing();
+            }
+            return;
+        }
         *self.words.lock().unwrap_or_else(PoisonError::into_inner) =
             Words::of(&self.board.index.state);
         if self.board.waiting() != self.told_outbox {
@@ -1089,9 +1107,35 @@ impl Actor {
     }
 
     fn resume(&mut self) {
-        if let Some(paired) = paired::with(&self.home) {
-            self.connect(paired);
+        match (paired::with(&self.home), self.shut_out.get()) {
+            (Some(_), Some(ShutOut::Removed)) => {
+                self.standing = Standing::Removed("This device was removed.".into());
+            }
+            (Some(paired), Some(ShutOut::Blocked)) => {
+                self.standing = Standing::Suspended;
+                self.connect(paired);
+            }
+            (Some(paired), None) => {
+                self.connect(paired);
+            }
+            (None, _) => {
+                self.shut_out.set(None);
+            }
         }
+    }
+
+    fn forget_gateway(&mut self) {
+        self.leaves_its_gateway();
+        self.forgets_older_drafts();
+        self.board.forgets();
+        let _ = std::fs::remove_file(self.home.join("folded.json"));
+        self.you.forgets();
+        if self.mock.is_none()
+            && let Err(error) = reporting::forget(&self.home)
+        {
+            meh_telemetry::report!(error, "couldn't forget the diagnostics setting");
+        }
+        self.tell(json!({"heard": "left_gateway"}));
     }
 
     fn save(&self, paired: &Paired) {
@@ -1125,7 +1169,7 @@ impl Actor {
         self.you.leaves_its_gateway();
         self.sign_ins = SignIns::default();
         self.offers = Offers::default();
-        self.notifications.closes();
+        self.notifications.forgets();
         (self.panel, self.large) = (Panel::default(), None);
         self.told_new = None;
         self.savings.forgets();
@@ -1152,6 +1196,7 @@ impl Actor {
         };
         let mock = Mock::new(scenario, pacing);
         self.leaves_its_gateway();
+        self.shut_out = ShutOutStore::memory();
         self.lock.turns_into(Lock::memory());
         self.you.remembers(Last::default());
         self.board.swap_stores(Stores::memory());
@@ -1174,6 +1219,7 @@ impl Actor {
         };
         self.board.swap_stores(stores);
         self.copies.moves_to(self.board.local());
+        self.shut_out = ShutOutStore::open(&self.home);
         self.lock.turns_into(Lock::load(lock::file(&self.home)));
         self.you.remembers(Last::load(last::file(&self.home)));
         self.tell_drafts();
@@ -1194,11 +1240,17 @@ impl Actor {
             Ok(link) => {
                 self.news = Some(link.follow());
                 self.board.connects(link);
-                self.board.recalls();
-                self.dirty = true;
-                self.set_standing(Standing::Connecting);
+                if !self.shut_out.is_shut_out() {
+                    self.board.recalls();
+                    self.dirty = true;
+                    self.set_standing(Standing::Connecting);
+                }
             }
-            Err(error) => self.set_standing(Standing::Offline(paired::words(&error))),
+            Err(error) => {
+                if !self.shut_out.is_shut_out() {
+                    self.set_standing(Standing::Offline(paired::words(&error)));
+                }
+            }
         }
     }
 
@@ -1211,14 +1263,30 @@ impl Actor {
         match told {
             Told::Reached => {
                 self.last_heard_ms = Some(now_ms());
+                let was_shut_out = self.shut_out.is_shut_out();
+                if was_shut_out {
+                    self.shut_out.set(None);
+                    self.pairing_attempt += 1;
+                    if !self.board.knows_a_list() {
+                        self.board.recalls();
+                    }
+                    self.tell_drafts();
+                }
                 self.board.reaches();
                 if let Standing::Connecting | Standing::Offline(_) | Standing::Suspended =
                     self.standing
                 {
-                    self.set_standing(match self.board.knows_a_list() {
+                    let next = match self.board.knows_a_list() {
                         true => Standing::Online,
                         false => Standing::Connecting,
-                    });
+                    };
+                    if self.standing == next && was_shut_out {
+                        self.tell_standing();
+                    } else {
+                        self.set_standing(next);
+                    }
+                } else if was_shut_out {
+                    self.tell_standing();
                 }
                 self.dirty = true;
             }
@@ -1226,9 +1294,19 @@ impl Actor {
                 self.last_heard_ms = Some(now_ms());
                 match &news {
                     News::All { .. } => {
+                        let was_shut_out = self.shut_out.is_shut_out();
+                        if was_shut_out {
+                            self.shut_out.set(None);
+                            self.pairing_attempt += 1;
+                            self.tell_drafts();
+                        }
                         self.has_synced = true;
                         self.you.has_a_fresh_list();
-                        self.set_standing(Standing::Online);
+                        if self.standing == Standing::Online && was_shut_out {
+                            self.tell_standing();
+                        } else {
+                            self.set_standing(Standing::Online);
+                        }
                     }
                     News::Alert { .. } | News::SignInAlert { .. } => {
                         if self.dirty || self.board.has_changed() {
@@ -1273,22 +1351,24 @@ impl Actor {
             }
             Told::Offline(why) => self.set_standing(Standing::Offline(why)),
             Told::Refused(why) => {
-                self.forgets_older_drafts();
+                let was_removed = self.shut_out.is_removed();
+                self.shut_out.set(Some(ShutOut::Removed));
                 self.board.was_refused();
-                self.copies.forget();
-                self.handed.forgets();
-                (self.panel, self.large) = (Panel::default(), None);
-                self.told_new = None;
-                self.tell_drafts();
-                self.set_standing(Standing::Removed(why));
+                let next = Standing::Removed(why);
+                if self.standing == next && !was_removed {
+                    self.tell_standing();
+                } else {
+                    self.set_standing(next);
+                }
             }
-            Told::Suspended if self.standing == Standing::Suspended => {}
             Told::Suspended => {
-                self.board.forgets_what_it_knew();
-                self.copies.forget();
-                self.handed.forgets();
-                self.told_new = None;
-                self.set_standing(Standing::Suspended);
+                let was_blocked = self.shut_out.is_blocked();
+                self.shut_out.set(Some(ShutOut::Blocked));
+                if self.standing == Standing::Suspended && !was_blocked {
+                    self.tell_standing();
+                } else {
+                    self.set_standing(Standing::Suspended);
+                }
             }
             Told::TooOld => self.set_standing(Standing::TooOld),
             Told::Moved(paired) => {
@@ -1322,31 +1402,53 @@ impl Actor {
             Done::Attached(id, of, kept) => {
                 let kept = kept.map(|file| {
                     self.board.attaches(&of, file);
-                    self.tell(writing::attached(&self.board, &of));
+                    if !self.shut_out.is_shut_out() {
+                        self.tell(writing::attached(&self.board, &of));
+                    }
                     Value::Null
                 });
                 self.reply(id, kept);
             }
-            Done::Paired(Ok(paired), id) => {
+            Done::Paired(attempt, Ok(paired), id) => {
                 let (paired, key) = *paired;
-                self.board.forgets_what_it_knew();
+                if attempt != self.pairing_attempt {
+                    self.runtime.spawn(async move {
+                        let _ = forget_this_app(paired, key).await;
+                    });
+                    return self.reply(id, Err("Pairing was cancelled".into()));
+                }
+                let same_gateway =
+                    paired::kept_in(&self.home).is_some_and(|was| was.is_same_gateway(&paired));
                 if let Err(error) = key.replace(&paired::key_file(&self.home)) {
                     return self.reply(id, Err(format!("Couldn't keep this phone's key: {error}")));
                 }
+                if !same_gateway {
+                    self.forget_gateway();
+                }
                 self.save(&paired);
-                self.board.starts_over();
-                if older_drafts::file(&self.home).exists()
+                self.shut_out.set(None);
+                self.told_new = None;
+                self.starting = Starting::default();
+                self.models = Models::default();
+                if same_gateway
+                    && older_drafts::file(&self.home).exists()
                     && let Ok(stores) = paired::stores_in(&self.home)
                 {
                     self.board.swap_stores(stores);
                     self.copies.moves_to(self.board.local());
-                    self.tell_drafts();
                 }
-                self.leaves_its_gateway();
                 self.connect(paired.clone());
+                self.tell_drafts();
+                self.tell_standing();
                 self.reply(id, Ok(json!({"gateway": paired.gateway_name})));
             }
-            Done::Paired(Err(error), id) => self.reply(id, Err(error)),
+            Done::Paired(attempt, Err(error), id) => {
+                if attempt == self.pairing_attempt {
+                    self.reply(id, Err(error));
+                } else {
+                    self.reply(id, Err("Pairing was cancelled".into()));
+                }
+            }
             Done::Titles(typed, Ok(found)) => {
                 if self.looking.words() == typed.trim() {
                     self.looking.found_titles(found);
@@ -1401,17 +1503,12 @@ impl Actor {
                 self.hand_over_saved();
             }
             Done::Forgot(id) => {
-                self.leaves_its_gateway();
-                self.forgets_older_drafts();
-                self.board.forgets();
+                self.pairing_attempt += 1;
+                self.shut_out.set(None);
+                self.forget_gateway();
                 self.lock.forget();
-                let _ = std::fs::remove_file(self.home.join("folded.json"));
-                self.you.forgets();
                 self.tell_drafts();
                 paired::forgets(&self.home);
-                if let Err(error) = reporting::forget(&self.home) {
-                    meh_telemetry::report!(error, "couldn't forget the diagnostics setting");
-                }
                 self.set_standing(Standing::Unpaired);
                 self.reply(id, Ok(Value::Null));
             }
@@ -1556,6 +1653,12 @@ impl Actor {
                 WhileLocked::IsRefused => return self.reply(id, Err("meh is locked".into())),
             }
         }
+        if self.shut_out.is_shut_out() && !ask.works_while_shut_out() {
+            if id.is_some() {
+                self.reply(id, Err("This device is blocked".into()));
+            }
+            return;
+        }
         if self.board.link.is_none() && !ask.works_without_a_gateway() {
             return self.reply(id, Err(ISNT_PAIRED.into()));
         }
@@ -1575,6 +1678,10 @@ impl Actor {
                 name,
                 model,
             } => return self.pair(id, &link, &code, name_to_pair_with(name, &model)),
+            Ask::CancelPair => {
+                self.pairing_attempt += 1;
+                return self.reply(id, Ok(Value::Null));
+            }
             Ask::Theme { theme, dark } => {
                 self.look = Look::of(theme, dark);
                 self.dirty = true;
@@ -2566,7 +2673,7 @@ impl Actor {
     }
 
     fn hand_over_saved(&mut self) {
-        if self.is_locked() {
+        if self.is_locked() || self.shut_out.is_shut_out() {
             return;
         }
         for save in self.savings.hands_over() {
@@ -2766,15 +2873,17 @@ impl Actor {
         }
     }
 
-    fn pair(&self, id: Option<u64>, link: &str, code: &str, name: String) {
+    fn pair(&mut self, id: Option<u64>, link: &str, code: &str, name: String) {
         let (addresses, code) = match paired::invited(link, code) {
             Ok(invited) => invited,
             Err(why) => return self.reply(id, Err(why.into())),
         };
+        self.pairing_attempt += 1;
+        let attempt = self.pairing_attempt;
         let done = self.done.clone();
         self.runtime.spawn(async move {
             let paired = paired::pairs(addresses, code, name).await;
-            let _ = done.send(Done::Paired(paired, id));
+            let _ = done.send(Done::Paired(attempt, paired, id));
         });
     }
 }

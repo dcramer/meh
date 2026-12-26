@@ -42,8 +42,20 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
         }
     }
 
+    func clearAll() {
+        wanted = nil
+        wantedSignIn = nil
+        let center = UNUserNotificationCenter.current()
+        center.removeAllDeliveredNotifications()
+        center.setBadgeCount(0)
+    }
+
     private func badge() {
         guard let gateway else { return }
+        if gateway.isShutOut {
+            UNUserNotificationCenter.current().setBadgeCount(0)
+            return
+        }
         let isPretend = Shot.asked != nil || Drive.folder != nil || Gateway.scenario != nil
         if gateway.standing == .online, !gateway.lock.isOffered, !asked, !isPretend {
             asked = true
@@ -148,6 +160,7 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
     func userNotificationCenter(
         _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
     ) async {
+        guard let gateway, !gateway.isShutOut else { return }
         let info = response.notification.request.content.userInfo
         if let to = info["sign_in"] as? String {
             wantedSignIn = to
@@ -164,9 +177,9 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
             answer = choices[at]
         }
         if let answer, !answer.isEmpty {
-            guard let gateway else { return }
             if gateway.lock.mayBeOn { wanted = .thread(thread) }
             guard await gateway.lock.opens() else { return }
+            guard !gateway.isShutOut else { return }
             let inBack = UIApplication.shared.applicationState == .background
             if inBack { gateway.awake.stays(for: gateway) }
             let left = UIApplication.shared.backgroundTimeRemaining
@@ -175,7 +188,7 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
             ask["question"] = question
             _ = try? await gateway.ask(ask, within: .seconds(limit))
         } else {
-            gateway?.chose(threads.count == 1 ? thread : nil)
+            gateway.chose(threads.count == 1 ? thread : nil)
             wanted = threads.count == 1 ? .thread(thread) : .notifications
         }
     }
@@ -183,6 +196,7 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
     func userNotificationCenter(
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        [.banner, .sound]
+        guard gateway?.isShutOut != true else { return [] }
+        return [.banner, .sound]
     }
 }

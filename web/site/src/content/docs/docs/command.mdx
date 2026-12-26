@@ -105,20 +105,20 @@ error: 1 thing needs attention`}
   usage={["meh device [list [--tag <tag>]]"]}
 />
 
-### `meh device suspend`
+### `meh device block`
 
 <Command
-  name="device suspend"
+  name="device block"
   scope="Only on your gateway, or where you have the app"
-  summary="<a href='/docs/pairing/#suspending-a-device'>Cuts a device, app, phone or script off</a> until you run <code>meh device resume</code>. Your gateway can't be suspended."
+  summary="<a href='/docs/pairing/#blocking-a-device'>Blocks a device, app, phone or script</a> until you run <code>meh device unblock</code>. Your gateway can't be blocked. <code>meh device suspend</code> does the same."
 />
 
-### `meh device resume`
+### `meh device unblock`
 
 <Command
-  name="device resume"
+  name="device unblock"
   scope="Only on your gateway, or where you have the app"
-  summary="Lets a suspended device, app, phone or script back in."
+  summary="Lets a blocked device, app, phone or script back in. <code>meh device resume</code> does the same."
 />
 
 ### `meh device remove`

@@ -183,7 +183,7 @@ impl Shell {
         suspended: Suspended,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let resume = ui::button("resume", "Resume", Weight::Plain, cx)
+        let resume = ui::button("resume", "Unblock", Weight::Plain, cx)
             .on_click(cx.listener(move |shell, _, _, cx| shell.change(resumes(id), cx)));
         let is_copied = suspended.why == Some(Concern::CopiedKey);
         let remove = is_copied.then(|| {
@@ -193,7 +193,7 @@ impl Shell {
         });
         let controls = div().flex().gap(px(8.)).child(resume).children(remove);
         let since = words::when(suspended.since_ms, meh_client::now_ms());
-        Row::new(format!("Suspended since {since}"))
+        Row::new(format!("Blocked {since}"))
             .detail(asks::why_suspended(&suspended))
             .control(controls)
             .render(cx)
@@ -359,7 +359,7 @@ impl Shell {
         let has_a_page = !its.switches.is_empty();
         let is_suspended = its.is == DeviceIs::Suspended;
         let what = match device.kind {
-            _ if is_suspended => "Suspended",
+            _ if is_suspended => "Blocked",
             DeviceKind::Script => "Script",
             _ => "",
         };
@@ -930,11 +930,11 @@ impl Shell {
         }
         let is_suspended = hub.index.device(id).is == DeviceIs::Suspended;
         if is_suspended {
-            lines.push(Line::new("Resume", move |shell, _, cx| {
+            lines.push(Line::new("Unblock", move |shell, _, cx| {
                 shell.change(resumes(id), cx);
             }));
         } else if !is_gateway && !own {
-            lines.push(Line::new("Suspend", move |shell, _, cx| {
+            lines.push(Line::new("Block", move |shell, _, cx| {
                 shell.change(SuspendDevice { device: id }, cx);
             }));
         }

@@ -38,6 +38,7 @@ class Notifications(private val gateway: Gateway) {
     fun clear() {
         pending = null
         openList = false
+        gateway.goTo = null
         center.cancelAll()
     }
 
@@ -66,7 +67,7 @@ class Notifications(private val gateway: Gateway) {
     fun sayIfAllowed() = gateway.ask("may_notify", "on" to isAllowed)
 
     fun alertToSignIn(event: JSONObject) {
-        if (!isAllowed || gateway.lock.active) return
+        if (!isAllowed || gateway.isShutOut || gateway.lock.active) return
         val to = event.str("to")
         val route = Uri.Builder().scheme("meh").authority("sign-in").appendPath(to).build()
         val note = NotificationCompat.Builder(context, channel)
@@ -80,7 +81,7 @@ class Notifications(private val gateway: Gateway) {
     }
 
     fun alert(event: JSONObject) {
-        if (!isAllowed) return
+        if (!isAllowed || gateway.isShutOut) return
         val threads = event.strings("threads")
         val thread = threads.firstOrNull() ?: return
         if (threads.size == 1 && visible == thread && gateway.lock.active) return
@@ -127,6 +128,7 @@ class Notifications(private val gateway: Gateway) {
     }
 
     fun respond(intent: Intent) {
+        if (gateway.isShutOut) return
         val uri = intent.data ?: return
         if (uri.host == "notifications") {
             gateway.ask("chose")

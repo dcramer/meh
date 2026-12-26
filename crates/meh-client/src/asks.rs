@@ -77,7 +77,7 @@ fn words_for_a_concern(concern: Concern) -> Words {
             of_one: "'s key is in two places",
             of_several: "' keys are in two places",
             of_itself: "Its key is in two places",
-            advice: "Two devices use it. Suspend it in Settings.",
+            advice: "Two devices use it. Block it in Settings.",
             settle: Some("Ignore"),
         },
         Concern::Outdated => Words {
@@ -201,7 +201,7 @@ pub fn label(answer: Answer, about: About) -> &'static str {
     match answer {
         Answer::Update => "Update",
         Answer::Remove => "Remove…",
-        Answer::Suspend => "Suspend",
+        Answer::Suspend => "Block",
         Answer::Settle(_) => words_for(about).settle.unwrap_or("Ignore"),
         Answer::RunNoThreads => "Don't run threads",
         Answer::SignIn(_) => "Sign in",
@@ -209,14 +209,14 @@ pub fn label(answer: Answer, about: About) -> &'static str {
 }
 
 pub fn how_to_resume(gateway: &str) -> String {
-    format!("Resume it in another app, or on {gateway} with meh device resume.")
+    format!("Unblock it on another computer, or on {gateway} with meh device unblock.")
 }
 
 pub fn why_suspended(suspended: &Suspended) -> &'static str {
     match suspended.why {
         Some(Concern::CopiedKey) => "Its key was copied. Remove it and add it again for a new one.",
         Some(Concern::Joined | Concern::Outdated | Concern::Unknown) | None => {
-            "It's cut off until you resume it."
+            "It's cut off until you unblock it."
         }
     }
 }

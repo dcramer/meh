@@ -199,7 +199,7 @@ fn a_copied_key_is_noted_once_with_how_it_ended_and_where_it_was_used() {
     let none = Vec::<String>::new;
     for (answer, did, places) in [
         ("settles", "Ignored", places()),
-        ("suspends", "Suspended", places()),
+        ("suspends", "Blocked", places()),
         ("removes", "Removed", none()),
     ] {
         let member = Member::is_in_two_places();

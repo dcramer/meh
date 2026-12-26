@@ -35,7 +35,6 @@ internal fun openAppUpdate(context: Context) {
 
 internal fun Gateway.cutOff(device: String) = when (standing) {
     "offline" -> "Can't reach ${name.ifEmpty { "your gateway" }}"
-    "suspended" -> "This $device is suspended"
     "too_old" -> "meh is too old"
     else -> null
 }

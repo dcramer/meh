@@ -205,7 +205,7 @@ impl Setting for SuspendDevice {
     }
 
     fn describe(&self, state: &State) -> String {
-        format!("suspended {}", state.device_name(self.device))
+        format!("blocked {}", state.device_name(self.device))
     }
 }
 
@@ -233,14 +233,14 @@ impl Setting for ResumeDevice {
         if let Some(suspended) = &device.suspended
             && is_another(suspended.since_ms, self.since_ms)
         {
-            return Err(CantSet::because("it was suspended again since"));
+            return Err(CantSet::because("it was blocked again since"));
         }
         device.suspended = None;
         Ok(())
     }
 
     fn describe(&self, state: &State) -> String {
-        format!("resumed {}", state.device_name(self.device))
+        format!("unblocked {}", state.device_name(self.device))
     }
 }
 

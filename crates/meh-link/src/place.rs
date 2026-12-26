@@ -237,7 +237,7 @@ pub(crate) fn tags(index: &Index, id: DeviceId) -> BTreeSet<String> {
 
 pub fn may_run(device: &Device, project: &Project) -> Result<(), String> {
     match &device.group {
-        _ if device.suspended.is_some() => Err(format!("{} is suspended", device.name)),
+        _ if device.suspended.is_some() => Err(format!("{} is blocked", device.name)),
         _ if device.no_threads => Err(format!("{} doesn't run threads", device.name)),
         _ if device.is_outdated() => Err(device.has_to_update()),
         Some(group) if !shares(&project.group, &device.group) => {

@@ -52,7 +52,7 @@ impl Shell {
     fn visible_page(&self, cx: &App) -> Visible {
         let title = || self.name_of_page(cx).unwrap_or_default();
         let its = match self.at {
-            _ if self.is_covered() => None,
+            _ if self.is_covered(cx) => None,
             At::Thread(thread) if self.is_side_open() => {
                 let looked = self.side.view.clone();
                 let looked = looked.filter(|_| self.side_trouble(cx).is_none());

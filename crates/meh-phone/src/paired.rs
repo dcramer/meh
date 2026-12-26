@@ -40,7 +40,7 @@ fn older_drafts(home: &Path, outbox: &mut Outbox) -> Result<Vec<(Of, String)>, S
     Ok(older.typed())
 }
 
-fn kept_in(home: &Path) -> Option<Paired> {
+pub fn kept_in(home: &Path) -> Option<Paired> {
     let kept = std::fs::read(file(home)).ok()?;
     serde_json::from_slice(&kept).ok()
 }

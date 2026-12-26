@@ -67,7 +67,7 @@ pub enum GatewayError {
     SignedOut,
     #[error("this device isn't paired with the gateway, or was removed")]
     NotPaired,
-    #[error("this device is suspended. Resume it on another one of yours")]
+    #[error("this device is blocked. Unblock it on another computer")]
     Suspended,
     #[error("{0} is offline")]
     Offline(String),

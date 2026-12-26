@@ -96,6 +96,11 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         private set
     var standing by mutableStateOf("starting")
         private set
+    var shutOut by mutableStateOf<String?>(null)
+        private set
+    var gatewayEpoch by mutableIntStateOf(0)
+        private set
+    var pairingFromBlocked by mutableStateOf(false)
     var why by mutableStateOf("")
         private set
     var name by mutableStateOf("")
@@ -109,8 +114,10 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     var networkLabel by mutableStateOf("Online")
         private set
     val isNetworkSatisfied get() = networkLabel != "Offline"
-    val isSuspended get() = standing == "suspended"
-    val hasConnectionBox get() = standing in listOf("offline", "too_old")
+    val isBlocked get() = shutOut == "blocked"
+    val isRemoved get() = shutOut == "removed"
+    val isShutOut get() = shutOut != null
+    val hasConnectionBox get() = !isShutOut && standing in listOf("offline", "too_old")
     val hasReachabilityIssue get() = standing in listOf("offline", "suspended", "too_old")
     val canLookAgain get() = standing in listOf("connecting", "online", "offline", "suspended")
     var start by mutableStateOf<JSONObject?>(null)
@@ -239,9 +246,16 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             pendingLink = uri
             return
         }
+        if (isBlocked) {
+            if (uri.host == "pair") {
+                invited = uri.toString()
+                pairingFromBlocked = true
+            }
+            return
+        }
         if (uri.host == "thread") {
             ask("open_link", "url" to uri.toString())
-        } else if (standing == "unpaired" || standing == "removed") {
+        } else if (standing == "unpaired" || isRemoved) {
             when (uri.host) {
                 "demo" -> demo(uri.path.orEmpty().trim('/').ifEmpty { "typical" })
                 "pair" -> invited = uri.toString()
@@ -442,48 +456,37 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         when (event.str("heard")) {
             "standing" -> {
                 val previous = standing
+                val nextShutOut = event.str("shut_out").ifEmpty { null }
                 standing = event.str("standing")
-                val isAnother = you.isNotEmpty() && you != event.str("you")
+                if (nextShutOut != shutOut) {
+                    shutOut = nextShutOut
+                    if (nextShutOut != "blocked") pairingFromBlocked = false
+                    if (nextShutOut != null) notifications.clear()
+                }
                 you = event.str("you")
                 name = event.str("gateway")
                 why = event.str("why")
                 gatewayAddress = event.str("address").ifEmpty { null }
                 outboxWaiting = event.optInt("outbox_waiting")
                 if (!event.isNull("last_heard_ms")) lastHeardMs = event.getLong("last_heard_ms")
-                if (standing == "unpaired" || standing == "removed") {
+                if (standing == "unpaired" || isRemoved) {
                     gatewayAddress = null
                     outboxWaiting = 0
                     if (previous != "starting") {
                         isDemo = false
                     }
                 }
-                if (standing == "unpaired" || standing == "removed" || isAnother) {
-                    lastHeardMs = null
-                    notifications.clear()
-                    speech.cancel()
-                    usage = null
-                    showsUsage = null
-                    deviceLoad = null
-                    keyPage = null
-                    signIn = null
-                    callback = null
-                    agentSignIn = null
-                    screens = null
-                    state = JSONObject()
-                    start = null
-                    models = JSONObject()
-                    pageWaiting.clear()
-                    answered.clear()
-                    found = null
-                    panel = null
-                    newIn = null
-                    overview = null
-                    things = null
-                    thing = null
-                    hasQueue = false
+                if (standing == "unpaired") {
+                    clearGatewayState()
                 }
                 delivery.standing()
                 pendingLink?.let { pendingLink = null; link(it) }
+            }
+            "left_gateway" -> {
+                clearGatewayState()
+                preferences.edit { remove("lastProject") }
+                java.io.File(context.cacheDir, "copies").deleteRecursively()
+                gatewayEpoch++
             }
             "view" -> {
                 state = event
@@ -585,5 +588,33 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             }
             "attached" -> attached[key] = event.rows("attached")
         }
+    }
+
+    private fun clearGatewayState() {
+        lastHeardMs = null
+        notifications.clear()
+        speech.cancel()
+        usage = null
+        showsUsage = null
+        deviceLoad = null
+        keyPage = null
+        signIn = null
+        callback = null
+        agentSignIn = null
+        screens = null
+        state = JSONObject()
+        start = null
+        models = JSONObject()
+        pageWaiting.clear()
+        answered.clear()
+        found = null
+        panel = null
+        newIn = null
+        overview = null
+        things = null
+        thing = null
+        hasQueue = false
+        drafts.clear()
+        attached.clear()
     }
 }

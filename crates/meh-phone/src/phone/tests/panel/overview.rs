@@ -737,13 +737,11 @@ fn away_from_the_gateway_the_list_shows_what_it_kept() {
 }
 
 #[test]
-fn a_gateway_that_removed_this_phone_leaves_no_list_and_nothing_open() {
+fn a_phone_that_leaves_its_gateway_leaves_no_list_and_nothing_open() {
     let mut its = listing();
     its.lists(json!({}));
     its.opens_thing("7.0");
-    its.bench
-        .actor
-        .told(Told::Refused("it was removed".to_owned()));
+    its.bench.actor.forget_gateway();
     its.draws();
     its.heard.clear();
     its.has(Some(vec![place(TOY, &[])]));
@@ -752,16 +750,16 @@ fn a_gateway_that_removed_this_phone_leaves_no_list_and_nothing_open() {
 }
 
 #[test]
-fn a_gateway_that_shut_this_phone_out_leaves_nothing_of_whats_new() {
+fn a_gateway_that_shut_this_phone_out_hides_views_until_back() {
     for shuts_out in [Told::Refused("it was removed".to_owned()), Told::Suspended] {
         let mut its = listing();
         its.is_shown_in_the_conversation(drawn_at(2));
         its.news(true);
         its.bench.actor.told(shuts_out);
-        assert_eq!(its.bench.actor.told_new, None);
         its.heard.clear();
         its.draws();
         let on = |said: &Value| said["heard"] == "something_new" && said["on"] == true;
         assert!(!its.heard.iter().any(on), "{:?}", its.heard);
+        assert!(!its.heard.iter().any(|said| said["heard"] == "view"));
     }
 }

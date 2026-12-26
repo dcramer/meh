@@ -226,16 +226,16 @@ async fn a_suspended_script_is_refused_until_its_resumed() {
     let asks = || place.run_with("meh device", &as_robot);
     assert_eq!(asks().code, 0);
 
-    let early = place.done("meh device resume robot").out;
-    assert!(early.contains("robot isn't suspended"), "{early}");
-    for _ in 0..2 {
-        let said = place.done("meh device suspend robot").out;
-        assert!(said.contains("robot is suspended"), "{said}");
+    let early = place.done("meh device unblock robot").out;
+    assert!(early.contains("robot isn't blocked"), "{early}");
+    for command in ["meh device block robot", "meh device suspend robot"] {
+        let said = place.done(command).out;
+        assert!(said.contains("robot is blocked"), "{said}");
     }
     let refused = asks();
     assert_eq!(refused.code, 3, "{}", refused.problem);
-    assert!(refused.problem.contains("suspended"), "{}", refused.problem);
-    let gateway = place.run("meh device suspend atlas");
+    assert!(refused.problem.contains("blocked"), "{}", refused.problem);
+    let gateway = place.run("meh device block atlas");
     assert_eq!(gateway.code, 3, "{}", gateway.problem);
     place.done("meh device resume robot");
     assert_eq!(asks().code, 0);
@@ -504,15 +504,15 @@ async fn a_worker_thats_cut_off_says_so_and_how_to_come_back() {
     let until = |code: i32| meh_testing::until(async || run("meh"), move |said| said.code == code);
     until(0).await;
 
-    place.done("meh device suspend gpu-01");
+    place.done("meh device block gpu-01");
     let suspended = until(3).await;
     assert_eq!(
         suspended.problem,
-        "error: atlas says this device is suspended. Resume it on another one of yours\n"
+        "error: atlas says this device is blocked. Unblock it on another computer\n"
     );
     let doctor = run("meh doctor").out;
     assert!(
-        doctor.contains("✗ atlas says this device is suspended"),
+        doctor.contains("✗ atlas says this device is blocked"),
         "{doctor}"
     );
 

@@ -21,6 +21,7 @@ use meh_client::{
     on_page::OutOfReach,
     reach::Reach,
     settings::Wanted,
+    shut_out::{ShutOut, ShutOutStore},
     sidebar::is_archived,
     sign_ins,
     tabs::Key,
@@ -78,6 +79,7 @@ pub enum HubEvent {
     Open(At, WindowId),
     Moved(String),
     Reconnected,
+    Left(Option<EntityId>),
     Back,
     Unsent(ThreadId, Problem),
     NotAnswered(Box<Answer>, Problem),
@@ -108,6 +110,7 @@ pub struct Hub {
     untold: VecDeque<Problem>,
     crowd: Option<Crowd>,
     pub status: Status,
+    shut_out: ShutOutStore,
     pub updates: AppUpdates,
     pub speech: Entity<Speech>,
     pub starting: bool,
@@ -184,6 +187,15 @@ impl Hub {
         let updates = AppUpdates::new(Updater::new(&folder));
         let speech = cx.new(|cx| Speech::new(&folder, network.handle(), cx));
         let (board, mut happened) = Board::new(stores);
+        let shut_out = match crowd {
+            Some(_) => ShutOutStore::memory(),
+            None => ShutOutStore::open(&folder.0),
+        };
+        let initial_status = match shut_out.get() {
+            Some(ShutOut::Blocked) => Status::Suspended,
+            Some(ShutOut::Removed) => Status::Refused("This computer was removed.".into()),
+            None => Status::Connecting,
+        };
         let hub = cx.new(|_| Self {
             folder,
             mock: None,
@@ -198,7 +210,8 @@ impl Hub {
             icons: Icons::default(),
             untold: VecDeque::new(),
             crowd,
-            status: Status::Connecting,
+            status: initial_status,
+            shut_out,
             updates,
             speech,
             starting: false,
@@ -234,9 +247,19 @@ impl Hub {
                 }
             }));
             if let Some(paired) = hub.prefs.paired.clone() {
-                hub.board.recalls();
-                hub.limit_copies();
-                hub.connect(paired, cx);
+                match hub.shut_out.get() {
+                    Some(ShutOut::Removed) => {}
+                    Some(ShutOut::Blocked) => {
+                        hub.connect(paired, cx);
+                    }
+                    None => {
+                        hub.board.recalls();
+                        hub.limit_copies();
+                        hub.connect(paired, cx);
+                    }
+                }
+            } else {
+                hub.shut_out.set(None);
             }
             hub.keep_app_updated(cx);
             let wanted = hub.prefs.speech;
@@ -283,6 +306,7 @@ impl Hub {
             untold: VecDeque::new(),
             crowd: None,
             status: Status::Connecting,
+            shut_out: ShutOutStore::memory(),
             updates,
             speech,
             starting: false,
@@ -363,6 +387,7 @@ impl Hub {
         let link = mock.link(self.network.handle());
         let mut following = link.follow();
         self.board.connects(link);
+        self.shut_out = ShutOutStore::memory();
         self.status = Status::Connecting;
         self.following = Some(cx.spawn(async move |hub, cx| {
             while let Some(told) = following.news.recv().await {
@@ -383,6 +408,10 @@ impl Hub {
             Status::Online => "refused",
             _ => "away",
         }
+    }
+
+    pub fn shut_out(&self) -> Option<ShutOut> {
+        self.shut_out.get()
     }
 
     pub fn trouble(&self) -> Option<String> {
@@ -465,17 +494,38 @@ impl Hub {
         paired: Paired,
         key: DeviceKey,
         wsl: Option<wsl::InWsl>,
+        initiator: Option<EntityId>,
         cx: &mut Context<Self>,
     ) -> std::io::Result<()> {
-        self.board.forgets_what_it_knew();
+        let had_gateway = self.prefs.paired.is_some();
         let key = self.folder.keep_key(&key)?;
+        if had_gateway {
+            self.forget_gateway(initiator, cx);
+        }
         (self.device, self.key) = (paired.device, key);
         self.prefs.device = Some(self.device);
-        (self.prefs.wsl, self.prefs.thread) = (wsl, None);
-        self.board.starts_over();
-        self.forget_copies();
+        self.prefs.wsl = wsl;
+        self.shut_out.set(None);
         self.pair(paired, cx);
         Ok(())
+    }
+
+    fn forget_gateway(&mut self, initiator: Option<EntityId>, cx: &mut Context<Self>) {
+        cx.emit(HubEvent::Left(initiator));
+        self.clear_delivered_notifications(cx);
+        self.board.forgets();
+        self.forget_copies();
+        self.arriving.clear();
+        self.untold.clear();
+        self.awake_for.clear();
+        self.answered_in.clear();
+        self.signs_in_to = None;
+        self.approving = None;
+        self.open.clear();
+        self.on_screen = None;
+        self.moves_to = None;
+        self.cancels_move = false;
+        self.prefs.forget_gateway();
     }
 
     pub fn replace_key(
@@ -488,6 +538,7 @@ impl Hub {
         let key = self.folder.keep_key(&key)?;
         (self.device, self.key) = (paired.device, key);
         self.prefs.device = Some(self.device);
+        self.shut_out.set(None);
         self.reconnect(paired, wsl, cx);
         Ok(())
     }
@@ -524,7 +575,9 @@ impl Hub {
     }
 
     fn connect(&mut self, mut paired: Paired, cx: &mut Context<Self>) {
-        self.status = Status::Connecting;
+        if !self.shut_out.is_shut_out() {
+            self.status = Status::Connecting;
+        }
         self.here = setup::worker_here();
         self.answered = false;
         self.awake_for.clear();
@@ -629,14 +682,20 @@ impl Hub {
         self.reach() == Reach::OnlyItsPc
     }
 
-    fn told(&mut self, told: Told, cx: &mut Context<Self>) {
+    pub(crate) fn told(&mut self, told: Told, cx: &mut Context<Self>) {
         if !matches!(told, Told::Reached | Told::News(_)) {
             self.board.is_cut_off();
         }
         match told {
             Told::Reached => {
+                if self.shut_out.is_shut_out() {
+                    self.shut_out.set(None);
+                    if !self.board.knows_a_list() {
+                        self.board.recalls();
+                    }
+                }
                 self.board.reaches();
-                if let Status::Connecting | Status::Offline(_) = self.status {
+                if let Status::Connecting | Status::Offline(_) | Status::Suspended = self.status {
                     self.status = match self.board.knows_a_list() {
                         true => Status::Online,
                         false => Status::Connecting,
@@ -663,6 +722,9 @@ impl Hub {
                 let settings = matches!(news, News::All { .. } | News::State { .. });
                 let is_back = matches!(news, News::All { .. });
                 let has_icons = is_back || matches!(news, News::Icons { .. });
+                if is_back && self.shut_out.is_shut_out() {
+                    self.shut_out.set(None);
+                }
                 self.status = Status::Online;
                 if is_back && self.board.has_an_older_gateway() {
                     self.answered = false;
@@ -698,17 +760,15 @@ impl Hub {
                 self.start_here(cx);
             }
             Told::Refused(why) => {
+                self.shut_out.set(Some(ShutOut::Removed));
                 self.status = Status::Refused(why);
-                self.forget_copies();
-                self.prefs.forgets_older_drafts();
-                self.save(cx);
+                self.clear_delivered_notifications(cx);
                 self.board.was_refused();
             }
-            Told::Suspended if self.status == Status::Suspended => {}
             Told::Suspended => {
+                self.shut_out.set(Some(ShutOut::Blocked));
                 self.status = Status::Suspended;
-                self.board.forgets_what_it_knew();
-                self.forget_copies();
+                self.clear_delivered_notifications(cx);
             }
             Told::TooOld if self.status == Status::TooOld => {}
             Told::TooOld => {
@@ -815,6 +875,9 @@ impl Hub {
     }
 
     fn alert(&mut self, thread: ThreadId, why: Why, text: &str, cx: &mut Context<Self>) {
+        if self.shut_out().is_some() {
+            return;
+        }
         if cx.active_window().is_some() && self.on_screen == Some(thread) {
             return;
         }
@@ -822,12 +885,20 @@ impl Hub {
             return;
         };
         ring(Tag::Thread(thread), title, text, cx);
-        if why == Why::NeedsYou || self.board.index.notifications.unread.contains_key(&thread) {
-            self.notified.insert(Tag::Thread(thread), vec![thread]);
-        }
+        let threads = if why == Why::NeedsYou
+            || self.board.index.notifications.unread.contains_key(&thread)
+        {
+            vec![thread]
+        } else {
+            vec![]
+        };
+        self.notified.insert(Tag::Thread(thread), threads);
     }
 
     fn alert_of_many(&mut self, threads: Vec<ThreadId>, titles: &str, cx: &mut Context<Self>) {
+        if self.shut_out().is_some() {
+            return;
+        }
         let Some(first) = threads.first() else {
             return;
         };
@@ -837,6 +908,9 @@ impl Hub {
     }
 
     fn alert_to_sign_in(&mut self, to: SignInTo, cx: &mut Context<Self>) {
+        if self.shut_out().is_some() {
+            return;
+        }
         let row = sign_ins::row(&self.board.index, to);
         if let Some(row) = row.filter(|_| cx.active_window().is_none()) {
             ring(Tag::SignIn(to), row.words(), "", cx);
@@ -845,6 +919,9 @@ impl Hub {
     }
 
     fn alert_about_a_device(&mut self, device: DeviceId, about: Concern, cx: &mut Context<Self>) {
+        if self.shut_out().is_some() {
+            return;
+        }
         let its = About::Concern(about);
         let mut asks = self.asks().into_iter();
         let is_asked = asks.any(|it| it.device == device && it.about == its);
@@ -857,6 +934,9 @@ impl Hub {
     }
 
     fn alert_at_the_door(&mut self, device: DeviceId, cx: &mut Context<Self>) {
+        if self.shut_out().is_some() {
+            return;
+        }
         let mut waiting = self.board.index.waiting.iter();
         let its = waiting.find(|it| it.device == device);
         let Some(its) = its.filter(|_| cx.active_window().is_none()) else {
@@ -997,6 +1077,22 @@ impl Hub {
 
     pub fn takes_untold(&mut self) -> VecDeque<Problem> {
         std::mem::take(&mut self.untold)
+    }
+
+    fn clear_delivered_notifications(&mut self, cx: &mut Context<Self>) {
+        let mut tags: BTreeSet<Tag> = std::mem::take(&mut self.notified).into_keys().collect();
+        for &thread in self.board.index.threads.keys() {
+            tags.insert(Tag::Thread(thread));
+            tags.insert(Tag::Several(thread));
+        }
+        for waiting in &self.board.index.waiting {
+            tags.insert(Tag::Door(waiting.device));
+        }
+        for tag in tags {
+            cx.dismiss_system_notification(&tag.to_string()).detach();
+        }
+        self.approving = None;
+        self.signs_in_to = None;
     }
 
     fn clear_answered(&mut self, cx: &mut Context<Self>) {

@@ -61,7 +61,7 @@ and a user-facing `detail` string. Branch on `code`, or fall back to the HTTP st
 | `too_large` | 413 | Request body exceeds the gateway limit |
 | `moved` | 421 | Another device is now the gateway (`moved` gives its details) |
 | `no_preview` | 422 | Preview cannot be generated for that image; fetch the original instead |
-| `suspended` | 423 | Device is suspended; retry periodically in case it is resumed |
+| `suspended` | 423 | Device is blocked; retry periodically in case it is unblocked |
 | `too_old` | 426 | Client version is too old for this gateway |
 | `busy` | 429 | Too many concurrent requests from this device; retry shortly |
 | `failed` | 500 | Internal gateway failure (such as a storage error) |

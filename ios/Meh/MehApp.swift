@@ -113,7 +113,9 @@ struct Root: View {
             case .unpaired, .removed:
                 PairScreen()
             default:
-                if gateway.lock.isOffered, shot == nil || shot?.screen == .lock {
+                if gateway.isRemoved {
+                    PairScreen()
+                } else if gateway.lock.isOffered, shot == nil || shot?.screen == .lock {
                     LockOffer()
                 } else if let host, let acts, placed, gateway.lock.hasOpened {
                     Shell(host: host, acts: acts, listHidden: !(shot?.screen.sidebarOut ?? true), trail: $trail)
@@ -123,9 +125,9 @@ struct Root: View {
                 }
             }
         }
-        .environment(\.scenePhase, gateway.lock.isUp ? .inactive : phase)
+        .environment(\.scenePhase, (gateway.lock.isUp || gateway.isBlocked) ? .inactive : phase)
         .background(look.ink.ignoresSafeArea())
-        .background { LockCover(lock: gateway.lock, look: look) }
+        .background { AppCover(gateway: gateway, lock: gateway.lock, look: look) }
         .environment(\.look, look)
         .environment(\.theme, theme)
         .environment(\.textScale, TextScale(shot?.text ?? systemText))
@@ -136,8 +138,8 @@ struct Root: View {
         .onChange(of: gateway.hasView) { placeFirst() }
         .onChange(of: gateway.profiles.isEmpty) { placeFirst() }
         .onChange(of: gateway.threads.isEmpty) { placeFirst() }
-        .onChange(of: gateway.you) { had, _ in
-            if had != nil { (placed, trail) = (false, Trail()) }
+        .onChange(of: gateway.gatewayEpoch) {
+            (placed, trail) = (false, Trail())
         }
         .onChange(of: gateway.goTo) {
             if let thread = gateway.goTo {
@@ -239,6 +241,7 @@ struct Root: View {
         case .pair:
             return gateway.standing == .unpaired
         case .thread, .sidebar, .jump:
+            if gateway.isBlocked { return true }
             if shot.say != nil, !ShotMarks.answered { return false }
             return showsThread
         case .page:

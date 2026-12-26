@@ -69,7 +69,7 @@ fn is_over(step: &Step, device: DeviceId, before: &Device) -> Option<Raised> {
     let (did, evidence) = match step.settings().devices.get(&device) {
         None => ("Removed", vec![]),
         Some(now) if now.concerns.contains_key(&Concern::CopiedKey) => return None,
-        Some(now) if now.suspended.is_some() => ("Suspended", evidence()),
+        Some(now) if now.suspended.is_some() => ("Blocked", evidence()),
         Some(_) => ("Ignored", evidence()),
     };
     Some(Raised {

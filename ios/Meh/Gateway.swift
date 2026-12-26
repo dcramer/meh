@@ -384,7 +384,15 @@ private let see: MehSee = { context, seen in
 final class Gateway {
     static let scenario = UserDefaults.standard.string(forKey: "MehMock").flatMap { $0.isEmpty ? nil : $0 }
 
+    enum ShutOut: String, Equatable {
+        case blocked
+        case removed
+    }
+
     var standing: Standing = .starting
+    var shutOut: ShutOut?
+    var gatewayEpoch = 0
+    var pairingFromBlocked = false
     var gatewayName: String?
     var gatewayKey: String?
     var gatewayAddress: String?
@@ -581,6 +589,13 @@ final class Gateway {
 
     func heard(link url: URL) {
         guard url.scheme == "meh" else { return }
+        if isBlocked {
+            if url.host() == "pair" {
+                invited = url.absoluteString
+                pairingFromBlocked = true
+            }
+            return
+        }
         if url.host() == "demo" {
             let name = url.path().trimmingCharacters(in: CharacterSet(charactersIn: "/"))
             enterDemo(scenario: name.isEmpty ? "typical" : name)
@@ -599,6 +614,7 @@ final class Gateway {
     }
 
     func enterDemo(scenario: String = "typical", instant: Bool = false) {
+        guard !isBlocked else { return }
         switch standing {
         case .starting, .unpaired, .removed:
             keepDrafts()
@@ -611,19 +627,26 @@ final class Gateway {
     var cutOff: String? {
         switch standing {
         case .offline: "Can't reach \(gatewayName ?? "your gateway")"
-        case .suspended: "This \(Platform.device) is suspended"
+        case .suspended: "This \(Platform.device) is blocked"
         case .tooOld: "meh is too old"
         case .starting, .unpaired, .connecting, .online, .removed: nil
         }
     }
 
-    var isSuspended: Bool {
-        if case .suspended = standing { return true }
-        return false
+    var isBlocked: Bool {
+        shutOut == .blocked
+    }
+
+    var isRemoved: Bool {
+        shutOut == .removed
+    }
+
+    var isShutOut: Bool {
+        shutOut != nil
     }
 
     var hasConnectionBox: Bool {
-        cutOff != nil && !isSuspended
+        cutOff != nil && !isShutOut
     }
 
     func chose(_ thread: String? = nil) {
@@ -893,6 +916,12 @@ final class Gateway {
         case "speech": speech.hear(said)
         case "answered":
             if let thread = said["thread"] as? String { answered.insert(thread) }
+        case "left_gateway":
+            leavesItsGateway()
+            UserDefaults.standard.removeObject(forKey: NewThreadScreen.lastProject)
+            PushRegistration.shared.clearGatewayCache()
+            Notifications.shared.clearAll()
+            gatewayEpoch += 1
         default: break
         }
     }
@@ -915,9 +944,17 @@ final class Gateway {
         if let ms = (said["last_heard_ms"] as? NSNumber)?.doubleValue {
             lastHeardAt = Date(timeIntervalSince1970: ms / 1000)
         }
-        let now = said["you"] as? String
-        if you != nil, you != now { leavesItsGateway() }
-        you = now
+        let nextShutOut = (said["shut_out"] as? String).flatMap(ShutOut.init(rawValue:))
+        if nextShutOut != shutOut {
+            shutOut = nextShutOut
+            if nextShutOut != .blocked {
+                pairingFromBlocked = false
+            }
+            if nextShutOut != nil {
+                Notifications.shared.clearAll()
+            }
+        }
+        you = said["you"] as? String
         let why = said["why"] as? String ?? ""
         switch said["standing"] as? String {
         case "unpaired":

@@ -199,7 +199,7 @@ pub fn in_a_word(is: DeviceIs) -> &'static str {
         DeviceIs::Online => "Online",
         DeviceIs::Restarting => "Updating",
         DeviceIs::Offline => "Offline",
-        DeviceIs::Suspended => "Suspended",
+        DeviceIs::Suspended => "Blocked",
         DeviceIs::Unknown => "",
     }
 }

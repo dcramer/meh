@@ -662,6 +662,8 @@ struct Driven<'a> {
     happened: UnboundedReceiver<Happened>,
     news: Following<Told>,
     is_online: bool,
+    is_suspended: bool,
+    is_refused: bool,
     said: Vec<board::Notice>,
 }
 
@@ -680,6 +682,8 @@ impl<'a> Driven<'a> {
             happened,
             news,
             is_online: false,
+            is_suspended: false,
+            is_refused: false,
             said: vec![],
         }
     }
@@ -703,9 +707,12 @@ impl<'a> Driven<'a> {
         atlas.until(what, || {
             while let Ok(told) = self.news.news.try_recv() {
                 self.is_online = matches!(told, Told::News(_));
+                self.is_suspended = matches!(told, Told::Suspended);
+                self.is_refused = matches!(told, Told::Refused(_));
                 match told {
                     Told::Reached => self.board.reaches(),
                     Told::News(news) => self.board.hears(news),
+                    Told::Suspended | Told::Refused(_) => self.board.was_refused(),
                     _ => self.board.is_cut_off(),
                 }
             }
@@ -1156,7 +1163,7 @@ fn a_resume_that_waited_doesnt_undo_a_newer_suspension() {
     atlas.suspends(device);
     atlas.is_back();
     let why = why_it_was_undone(&mut driven);
-    assert_eq!(why, "it was suspended again since");
+    assert_eq!(why, "it was blocked again since");
     assert!(is_out(&atlas.index()) && is_out(&driven.board.index));
 
     atlas.cut_off();
@@ -1472,4 +1479,134 @@ fn an_app_that_recognizes_its_gateway_only_after_pairing_stays_the_same_device()
     };
     assert_eq!(paired.device, laptop);
     assert_eq!(atlas.index().state.devices, before, "the new device left");
+}
+
+#[test]
+fn a_blocked_device_keeps_data_across_restart_and_sends_once_when_unblocked() {
+    let atlas = Atlas::new();
+    let (App { link, home, .. }, thread) = with_a_thread(&atlas);
+    let device = link.paired().device;
+    let mut driven = Driven::open(&atlas, link, &home);
+    driven.until("it's online", |it| {
+        it.board.index.threads.contains_key(&thread)
+    });
+    driven.is_cut_off();
+    driven.board.types(&Of::Thread(thread), "Keep this draft");
+    driven
+        .board
+        .write(thread, vec![Block::text("Send once after unblock")])
+        .unwrap();
+    driven.board.finish_keeping();
+
+    atlas.suspends(device);
+    atlas.is_back();
+    driven.until("it's blocked", |it| it.is_suspended);
+    assert_eq!(
+        driven.board.drafts().text(&Of::Thread(thread)),
+        "Keep this draft"
+    );
+    assert_eq!(driven.board.unsent(thread).len(), 1);
+    assert_eq!(atlas.told(thread), ["First"]);
+
+    let mut driven = driven.quits_and_opens(&home);
+    driven.board.recalls();
+    driven.until("still blocked after restart", |it| it.is_suspended);
+    assert_eq!(
+        driven.board.drafts().text(&Of::Thread(thread)),
+        "Keep this draft"
+    );
+    assert_eq!(driven.board.unsent(thread).len(), 1);
+    assert_eq!(atlas.told(thread), ["First"]);
+
+    atlas.hears(ResumeDevice {
+        device,
+        since_ms: None,
+    });
+    driven.until("it arrives after unblock", |_| {
+        atlas.told(thread).len() == 2
+    });
+    driven.until("nothing left unsent", |it| {
+        it.board.unsent(thread).is_empty()
+    });
+    assert_eq!(atlas.told(thread), ["First", "Send once after unblock"]);
+    assert_eq!(
+        driven.board.drafts().text(&Of::Thread(thread)),
+        "Keep this draft"
+    );
+}
+
+#[test]
+fn a_removed_device_paired_with_same_gateway_keeps_data_and_sends_once() {
+    let atlas = Atlas::new();
+    let (App { link, home, .. }, thread) = with_a_thread(&atlas);
+    let device = link.paired().device;
+    let old_paired = link.paired().clone();
+    let mut driven = Driven::open(&atlas, link, &home);
+    driven.until("it's online", |it| {
+        it.board.index.threads.contains_key(&thread)
+    });
+    driven.is_cut_off();
+    driven.board.types(&Of::Thread(thread), "Survives removal");
+    driven
+        .board
+        .write(thread, vec![Block::text("Send once after re-pair")])
+        .unwrap();
+    driven.board.finish_keeping();
+
+    atlas.removes(device);
+    atlas.is_back();
+    driven.until("it's removed", |it| it.is_refused);
+    assert_eq!(
+        driven.board.drafts().text(&Of::Thread(thread)),
+        "Survives removal"
+    );
+    assert_eq!(driven.board.unsent(thread).len(), 1);
+    assert_eq!(atlas.told(thread), ["First"]);
+    drop(driven);
+
+    let new_key = DeviceKey::generate();
+    let new_link = atlas.pair(new_key);
+    assert!(old_paired.is_same_gateway(new_link.paired()));
+    let mut driven = Driven::open(&atlas, new_link, &home);
+    driven.until("it arrives after re-pair", |_| {
+        atlas.told(thread).len() == 2
+    });
+    driven.until("nothing left unsent", |it| {
+        it.board.unsent(thread).is_empty()
+    });
+    assert_eq!(atlas.told(thread), ["First", "Send once after re-pair"]);
+    assert_eq!(
+        driven.board.drafts().text(&Of::Thread(thread)),
+        "Survives removal"
+    );
+}
+
+#[test]
+fn pairing_with_a_different_gateway_leaves_nothing_from_the_old_one() {
+    let (atlas, other) = (Atlas::new(), Atlas::new());
+    let (App { link, home, .. }, thread) = with_a_thread(&atlas);
+    let old_paired = link.paired().clone();
+    let mut driven = Driven::open(&atlas, link, &home);
+    driven.until("it's online", |it| {
+        it.board.index.threads.contains_key(&thread)
+    });
+    driven.is_cut_off();
+    driven.board.types(&Of::Thread(thread), "Old gateway draft");
+    driven
+        .board
+        .write(thread, vec![Block::text("Old gateway message")])
+        .unwrap();
+    driven.board.finish_keeping();
+
+    let new_link = other.pair(DeviceKey::generate());
+    assert!(!old_paired.is_same_gateway(new_link.paired()));
+    driven.board.forgets();
+    drop(driven);
+
+    let mut driven = Driven::open(&other, new_link, &home);
+    driven.until("it's online on the new gateway", |it| it.is_online);
+    assert!(!driven.board.index.threads.contains_key(&thread));
+    assert_eq!(driven.board.drafts().text(&Of::Thread(thread)), "");
+    assert!(driven.board.unsent(thread).is_empty());
+    assert_eq!(atlas.told(thread), ["First"]);
 }

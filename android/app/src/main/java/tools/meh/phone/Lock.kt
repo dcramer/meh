@@ -61,9 +61,9 @@ class PhoneLock(private val gateway: Gateway) {
         }, IntentFilter(Intent.ACTION_SCREEN_OFF))
     }
 
-    private fun protect() {
-        val preview = gateway.mockShot && gateway.shot == "locked"
-        if ((!known || on) && !preview) window?.addFlags(FLAG_SECURE) else window?.clearFlags(FLAG_SECURE)
+    fun protect() {
+        val preview = gateway.mockShot && (gateway.shot == "locked" || gateway.isShutOut)
+        if ((!known || on || gateway.isShutOut) && !preview) window?.addFlags(FLAG_SECURE) else window?.clearFlags(FLAG_SECURE)
     }
 
     fun failed() {

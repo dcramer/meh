@@ -67,6 +67,5 @@ Threads running on other [workers](/docs/worker/) are unaffected, because their 
 drafts or messages on the laptop, and any threads that ran on the laptop itself, are lost.
 
 [Remove the laptop](/docs/pairing/#removing-a-device) right away. A desktop app's device key has full gateway access, including
-managing devices and connectors. Removing it revokes access immediately and tells the app to wipe its cached copies the next
-time it reaches the gateway. Someone who keeps the laptop offline can still read the local cache on disk, so rely on full disk
-encryption.
+managing devices and connectors. Removing it revokes gateway access immediately so it can't fetch or send anything new, though
+it keeps its existing local cache on disk, so rely on full disk encryption.

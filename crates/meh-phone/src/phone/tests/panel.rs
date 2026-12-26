@@ -670,14 +670,12 @@ fn a_picture_that_failed_is_loaded_again_when_asked_and_once_the_gateway_is_back
 }
 
 #[test]
-fn a_gateway_that_removed_this_phone_leaves_no_panel_behind() {
+fn a_phone_that_leaves_its_gateway_leaves_no_panel_behind() {
     let mut its = shown();
     its.looks(json!({}));
     its.answers(&text("Theirs"));
     its.sees("Theirs");
-    its.bench
-        .actor
-        .told(Told::Refused("it was removed".to_owned()));
+    its.bench.actor.forget_gateway();
     its.draws();
     its.heard.clear();
     its.has(Some(vec![place(TOY, &[])]));

@@ -334,7 +334,7 @@ impl Shell {
     }
 
     pub fn see_panel(&self, window: &Window, cx: &mut Context<Self>) {
-        let is_on_screen = self.is_side_open() && self.thread_on_screen() == self.side.thread;
+        let is_on_screen = self.is_side_open() && self.thread_on_screen(cx) == self.side.thread;
         if let Some(at) = &self.side.tabs.at
             && is_on_screen
             && window.is_window_active()

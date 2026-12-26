@@ -95,6 +95,21 @@ impl Prefs {
     pub fn forgets_older_drafts(&mut self) {
         self.before_drafts.clear();
     }
+
+    pub fn forget_gateway(&mut self) {
+        self.wsl = None;
+        self.awake.clear();
+        self.window.folded.clear();
+        self.thread = None;
+        self.was_over = false;
+        self.used_ms = None;
+        self.places.clear();
+        self.tabs.clear();
+        self.before_drafts.clear();
+        self.last_place.clear();
+        self.last_project = None;
+        self.diagnostics = Diagnostics::default();
+    }
 }
 
 #[derive(Clone, Debug)]

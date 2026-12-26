@@ -1,3 +1,5 @@
+#[cfg(all(test, target_os = "linux"))]
+mod access_tests;
 pub mod add_device;
 mod bring;
 mod clones;
@@ -335,6 +337,10 @@ impl Setup {
         });
     }
 
+    pub fn removed(hub: &Entity<Hub>, window: &mut Window, cx: &mut Context<Shell>) -> Self {
+        Self::unpaired(hub, window, cx)
+    }
+
     pub fn first(hub: &Entity<Hub>, window: &mut Window, cx: &mut Context<Shell>) -> Self {
         let mut setup = Self::unpaired(hub, window, cx);
         setup.step = Step::Meet;
@@ -441,7 +447,7 @@ impl Setup {
                     Status::Refused(why) => self.trouble = Some(why.clone()),
                     Status::Suspended => {
                         let back = how_to_resume(&hub.gateway_name());
-                        self.trouble = Some(format!("This app is suspended. {back}"));
+                        self.trouble = Some(format!("This computer is blocked. {back}"));
                     }
                     _ => {}
                 }
@@ -721,9 +727,18 @@ impl Shell {
     }
 
     pub fn stay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shut_out = self.hub.read(cx).shut_out();
+        if shut_out == Some(meh_client::shut_out::ShutOut::Removed) {
+            return;
+        }
         if self.setup.as_ref().is_some_and(|setup| !setup.waiting) {
             self.setup = None;
-            self.focus_main(window, cx);
+            self.pairing_from_shut_out = false;
+            if shut_out.is_some() {
+                self.focus.focus(window, cx);
+            } else {
+                self.focus_main(window, cx);
+            }
             self.hub.update(cx, |_, cx| cx.notify());
         }
         cx.notify();
@@ -756,6 +771,13 @@ impl Shell {
             .map(|it| *it);
         if self.setup.is_some() {
             return self.setup_shown(window, cx);
+        }
+        if self.pairing_from_shut_out {
+            self.pairing_from_shut_out = false;
+            if self.hub.read(cx).shut_out().is_some() {
+                self.focus.focus(window, cx);
+                return cx.notify();
+            }
         }
         if self.at == At::Nothing {
             self.new_thread(window, cx);
@@ -940,8 +962,9 @@ impl Shell {
     }
 
     pub fn back_to_the_start(&mut self, cx: &mut Context<Self>) {
+        let is_shut_out = self.hub.read(cx).shut_out().is_some();
         if let Some(setup) = self.setup.as_mut().filter(|it| !it.stage.is_let_in()) {
-            let first = match setup.is_someones_first() {
+            let first = match setup.is_someones_first() && !is_shut_out {
                 true => Step::Meet,
                 false => Step::Choose,
             };
@@ -949,7 +972,9 @@ impl Shell {
             (setup.trouble, setup.step, setup.picked) = (None, first, None);
             setup.here = standing_here();
         }
-        self.meet(cx);
+        if !is_shut_out {
+            self.meet(cx);
+        }
         cx.notify();
     }
 
@@ -1177,21 +1202,27 @@ impl Shell {
         wsl: Option<wsl::InWsl>,
         cx: &mut Context<Self>,
     ) {
-        let current = self.link(cx);
-        let same_gateway = current.is_some_and(|link| link.paired().is_same_gateway(&paired));
+        let same_gateway = {
+            let hub = self.hub.read(cx);
+            let current = hub
+                .prefs
+                .paired
+                .as_ref()
+                .or_else(|| hub.link.as_ref().map(meh_client::link::Link::paired));
+            current.is_some_and(|was| was.is_same_gateway(&paired))
+        };
+        let initiator = Some(cx.entity_id());
         let (there, new_key) = (paired.clone(), key.clone());
         let switched = self.hub.update(cx, |hub, cx| match same_gateway {
             true => hub.replace_key(paired, key, wsl, cx),
-            false => hub.switch(paired, key, wsl, cx),
+            false => hub.switch(paired, key, wsl, initiator, cx),
         });
         if let Err(error) = switched {
             self.forget_there(there, new_key, cx);
             let error = format!("Couldn't save this app's key: {error}");
             return self.setup_failed(error, cx);
         }
-        if !same_gateway {
-            self.leave_everything(cx);
-        }
+        self.pairing_from_shut_out = false;
         self.finish_connecting(cx);
     }
 

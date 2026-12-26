@@ -72,6 +72,7 @@ pub mod saving;
 pub mod search;
 pub mod sending;
 pub mod settings;
+pub mod shut_out;
 pub mod sidebar;
 pub mod sign_ins;
 pub mod skills;

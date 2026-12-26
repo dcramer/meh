@@ -10,7 +10,7 @@ When something is wrong
   meh start           Start mehd. Also: stop, restart
   meh update          Install a newer version, or check for one
   meh device          List your devices
-                      suspend, resume, remove
+                      block, unblock, remove
   meh audit           What your devices did
 
 Setting up, once

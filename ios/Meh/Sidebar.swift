@@ -59,8 +59,7 @@ struct Sidebar: View {
     @Environment(\.textScale) private var scale
 
     private var whenThreadsShow: String {
-        if case .suspended = gateway.standing { return "Threads will show up once this \(Platform.device) is resumed." }
-        return "Threads will show up once \(gateway.gatewayName ?? "your gateway") is back."
+        "Threads will show up once \(gateway.gatewayName ?? "your gateway") is back."
     }
 
     private var gutter: EdgeInsets {
@@ -382,11 +381,6 @@ struct Sidebar: View {
             Spacer(minLength: 0)
             if !isPage {
                 HStack(spacing: 0) {
-                    if gateway.isSuspended, let cutOff = gateway.cutOff {
-                        ReachabilityButton(name: cutOff, waiting: gateway.outboxWaiting, isOn: showsReachability) {
-                            showsReachability = true
-                        }
-                    }
                     IconButton(icon: "settings", name: "Settings", isOn: isInSettings) { go(.settings) }
                     if let hide { IconButton(icon: "panel-left", name: "Hide the sidebar", action: hide) }
                 }
@@ -585,47 +579,6 @@ private struct ConnectionBox: View {
     }
 }
 
-private struct ReachabilityButton: View {
-    let name: String
-    let waiting: Int
-    let isOn: Bool
-    let action: () -> Void
-    @Environment(\.look) private var look
-
-    private var label: String {
-        waiting > 0 ? "\(name), \(waiting) waiting" : name
-    }
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                Icon(name: "unplug", size: Size.iconAlone)
-                    .foregroundStyle(isOn ? look.text : look.quiet)
-                    .overlay {
-                        StateMark(state: .failed)
-                            .background { Circle().fill(isOn ? look.pick : look.rail).frame(width: 11, height: 11) }
-                            .offset(x: 8, y: -8)
-                            .allowsHitTesting(false)
-                    }
-                if waiting > 0 {
-                    Text("\(waiting)")
-                        .font(.besideTitle)
-                        .monospacedDigit()
-                        .foregroundStyle(look.quiet)
-                }
-            }
-            .padding(.horizontal, waiting > 0 ? 8 : 0)
-            .frame(minWidth: Size.row)
-            .holdsText()
-            .background(isOn ? look.pick : .clear, in: RoundedRectangle(cornerRadius: Rounded.card))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(Press())
-        .accessibilityLabel(label)
-        .named("Reachability")
-    }
-}
-
 private struct ReachabilitySheet: View {
     @State private var retrying = false
     @Environment(Gateway.self) private var gateway
@@ -648,7 +601,7 @@ private struct ReachabilitySheet: View {
             return "meh will reconnect automatically once this \(Platform.device) is back online."
         }
         switch gateway.standing {
-        case .offline(let why), .suspended(let why), .tooOld(let why):
+        case .offline(let why), .tooOld(let why):
             return why
         default:
             return ""
