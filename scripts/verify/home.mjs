@@ -61,8 +61,8 @@ export const INSTALL = 'curl -fsSL https://meh.tools/install | sh';
 export const REFUSED = [6, 7, 28];
 
 export class Home {
-  constructor({ name, project, itself, guests, pictures, check, drew, release, at = 'desk' }) {
-    Object.assign(this, { name, project, itself, guests, pictures, drew, at, tested: release.version, density: 1 });
+  constructor({ name, project, itself, oldItself = itself, guests, pictures, check, drew, release, at = 'desk' }) {
+    Object.assign(this, { name, project, itself, oldItself, guests, pictures, drew, at, tested: release.version, density: 1 });
     this.check = (what, does) => check(what, async () => {
       try {
         await does();
@@ -254,6 +254,17 @@ export class Home {
     isSo(hour >= EVENING || hour < MORNING, `it's ${hour} o'clock on ${guest}, so the app shows a sun`);
   }
 
+  choosesItself(guest, release) {
+    this.screen(guest, 'click:Continue');
+    if (release.version === this.tested || this.shows(guest, `This ${this.itself}`, 10)) {
+      this.screen(guest, `click:This ${this.itself}`);
+    } else {
+      this.itself = this.oldItself;
+      this.screen(guest, `click:No, set up this ${this.itself}`);
+    }
+    this.screen(guest, `wait:Set up this ${this.itself}`);
+  }
+
   setsUp(guest) {
     this.screen(guest, `click:Set up this ${this.itself}`, "wait:I'll do this later");
   }
@@ -346,7 +357,7 @@ export async function setsUpByItself(home, release) {
   const { check } = home;
   await check('The app sets this computer up with the mehd it carries', async () => {
     isSo(!home.isThere('desk', '~/.local/bin/mehd'), 'there was a mehd before');
-    home.screen('desk', 'click:Continue', `click:This ${home.itself}`, `wait:Set up this ${home.itself}`);
+    home.choosesItself('desk', release);
     home.answersTheSystem('desk');
     await home.picture('desk', '2-where', `Set up this ${home.itself}`);
     await home.setsUp('desk');
