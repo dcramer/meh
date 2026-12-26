@@ -1,4 +1,4 @@
-use super::beside::TAKES;
+use super::file_arguments::TAKES_META_KEY;
 use serde_json::{Map, Value, json};
 
 const RESULT: &str = "#/properties/result";
@@ -20,7 +20,7 @@ pub fn tool(tool: &Value) -> Value {
         *schema = wrapped(schema.take());
     }
     if let Some(meta) = tool.get_mut("_meta").and_then(Value::as_object_mut)
-        && meta.remove(TAKES).is_some()
+        && meta.remove(TAKES_META_KEY).is_some()
         && meta.is_empty()
         && let Some(all) = tool.as_object_mut()
     {
@@ -116,9 +116,9 @@ mod tests {
     #[test]
     fn what_only_meh_needs_to_know_about_a_tool_stays_out_of_it() {
         let takes = json!({"files": ["app"]});
-        let marked = json!({"name": "a", "_meta": {TAKES: takes}});
+        let marked = json!({"name": "a", "_meta": {TAKES_META_KEY: takes}});
         assert_eq!(tool(&marked), json!({"name": "a"}));
-        let also = json!({"name": "a", "_meta": {TAKES: takes, "ui": {}}});
+        let also = json!({"name": "a", "_meta": {TAKES_META_KEY: takes, "ui": {}}});
         assert_eq!(tool(&also), json!({"name": "a", "_meta": {"ui": {}}}));
     }
 

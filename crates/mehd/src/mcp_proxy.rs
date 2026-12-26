@@ -50,9 +50,9 @@ use tracing::Instrument;
 mod agents_side;
 mod as_objects;
 mod before;
-mod beside;
 mod card;
 mod checks;
+mod file_arguments;
 mod instructions;
 pub mod names;
 mod server_connection;
@@ -881,7 +881,7 @@ impl McpProxy {
         params: Value,
     ) -> Answer {
         let tool_ref = (&server.config, tool);
-        let prepared = beside::prepare(outpost, thread, tool_ref, params).await?;
+        let prepared = file_arguments::prepare_arguments(outpost, thread, tool_ref, params).await?;
         let params = prepared.params.clone();
         self.send_to_server(
             server.clone(),
