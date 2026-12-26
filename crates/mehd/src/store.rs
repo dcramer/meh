@@ -1,5 +1,4 @@
 pub mod connector_names;
-mod counted;
 pub mod inbox;
 mod ledger;
 pub mod news;
@@ -17,6 +16,7 @@ mod things;
 pub mod tidying;
 mod trails;
 mod turns;
+mod usage_backfill;
 
 use crate::{
     blob_extraction::{ExtractedBlob, exceeds_inline_limit, extract, inline_blobs},
@@ -146,7 +146,7 @@ pub const STEPS: [Step; 54] = [
     code!(search::begin::note_whats_there),
     Step::Sql(turns::TABLE),
     code!(turns::outline_whats_there),
-    code!(counted::count_whats_there),
+    Step::Code("counted::count_whats_there", usage_backfill::backfill_usage),
     Step::Sql(inbox::begin::STEP),
     code!(repaired::count_each_turn_once),
     code!(ledger::begin),

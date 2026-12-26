@@ -2,7 +2,7 @@ use crate::migrate::Failure;
 use meh_proto::event::Usage;
 use rusqlite::{Transaction, params};
 
-pub fn count_whats_there(tx: &Transaction) -> std::result::Result<(), Failure> {
+pub fn backfill_usage(tx: &Transaction) -> std::result::Result<(), Failure> {
     let threads = {
         let mut query =
             tx.prepare("SELECT id FROM threads WHERE local ->> '$.session' IS NOT NULL")?;
@@ -20,23 +20,23 @@ pub fn count_whats_there(tx: &Transaction) -> std::result::Result<(), Failure> {
         };
         let turns = turns.iter().map(|usage| serde_json::from_str(usage));
         let turns = turns.collect::<serde_json::Result<Vec<Usage>>>()?;
-        let counted = serde_json::to_string(&counted(&turns))?;
+        let total = serde_json::to_string(&aggregate_usage(&turns))?;
         tx.execute(
             "UPDATE threads SET local = json_set(local, '$.counted', json(?2)) WHERE id = ?1",
-            params![thread, counted],
+            params![thread, total],
         )?;
     }
     Ok(())
 }
 
-fn counted(turns: &[Usage]) -> Usage {
-    turns.iter().fold(Usage::default(), |mut so_far, turn| {
-        let is_the_whole_thread = turn.includes(&so_far);
-        if is_the_whole_thread {
+fn aggregate_usage(turns: &[Usage]) -> Usage {
+    turns.iter().fold(Usage::default(), |mut total, turn| {
+        let is_cumulative = turn.includes(&total);
+        if is_cumulative {
             return *turn;
         }
-        so_far.add(turn);
-        so_far
+        total.add(turn);
+        total
     })
 }
 
@@ -65,8 +65,8 @@ mod tests {
             after_a_restart,
             turn(3, 100),
         ];
-        assert_eq!(counted(&turns), turn(130, 1800));
-        assert_eq!(counted(&[]), Usage::default());
+        assert_eq!(aggregate_usage(&turns), turn(130, 1800));
+        assert_eq!(aggregate_usage(&[]), Usage::default());
     }
 
     #[test]
