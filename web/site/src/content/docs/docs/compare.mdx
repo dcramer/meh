@@ -53,6 +53,19 @@ useless until it's back, because all they have of their own is a cache. You can'
 Whoever controls your gateway holds your keys and controls every connected computer.
 [Put the gateway on a computer you trust](/docs/security/).
 
+## What a meta-harness can't do
+
+The harness and its model still do the work. A meta-harness is mostly a user interface around them, so it can't make an agent
+smarter, and it only gets as much control as the harness gives it.
+
+meh goes one step further and leaves the agent's system prompt alone. Those are the instructions its maker wrote, and some
+meta-harnesses add their own. What we add, such as starting an agent on another computer or asking you a question, reaches the
+agent as extra tools through [MCP](/docs/agent-tools/).
+
+So each agent behaves the way its maker intended, and you keep getting what they improve. It also limits what we can do. We can
+offer an agent a tool, but the agent decides when to use it. If you don't like how Claude Code or Codex behaves, meh mostly
+can't change that.
+
 ## meh does a lot less
 
 A typical meta-harness has many more features and supports more agents. It can run tasks on a schedule, for example, which meh
