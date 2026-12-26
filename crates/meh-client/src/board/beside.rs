@@ -1,6 +1,6 @@
 use crate::{outbox::is_starting, queue::is_an_older_gateways};
 use meh_link::{
-    api::{ErrorCode, Index, Listed, News, Threads, family},
+    api::{ErrorCode, Index, Listed, News, Threads, ancestors, family},
     client::ClientError,
 };
 use meh_proto::id::ThreadId;
@@ -44,13 +44,14 @@ fn isnt_there(error: &ClientError) -> bool {
 fn families(all: &Threads, of: &BTreeSet<ThreadId>) -> BTreeSet<ThreadId> {
     let mut found = BTreeSet::new();
     for thread in of.iter().filter(|id| all.contains_key(id)) {
-        let above = |id: &ThreadId| {
-            let parent = all.get(id)?.summary.parent?;
+        let parent = |id| {
+            let parent = all.get(&id)?.summary.parent?;
             all.contains_key(&parent).then_some(parent)
         };
-        let top = std::iter::successors(Some(*thread), above).take(all.len());
-        let top = top.last().filter(|top| found.insert(*top));
-        found.extend(top.into_iter().flat_map(|top| family(all, top)));
+        let top = ancestors(*thread, parent).last().unwrap_or(*thread);
+        if found.insert(top) {
+            found.extend(family(all, top));
+        }
     }
     found
 }

@@ -1,7 +1,7 @@
 use crate::{now_ms, outpost::Outpost, worker::WorkerError};
 use meh_link::{
     answer::Failure,
-    api::{Threads, family, root},
+    api::{Threads, ancestors, family, root},
     shared::Archiving,
 };
 use meh_proto::{
@@ -9,7 +9,7 @@ use meh_proto::{
     id::ThreadId,
     thread::{Doing, Later, Summary},
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 const STALE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
@@ -130,21 +130,13 @@ impl Outpost {
     }
 
     fn stays_with_its_root(&self, summary: &Summary) -> bool {
-        let Some(mut above) = summary.parent else {
+        let Some(first) = summary.parent else {
             return false;
         };
-        let mut seen = BTreeSet::new();
-        while seen.insert(above) {
-            match self.worker().summary(above) {
-                Ok(Summary {
-                    parent: Some(parent),
-                    ..
-                }) => above = parent,
-                Ok(root) => return !root.pinned,
-                Err(_) => return false,
-            }
-        }
-        false
+        let parent = |id| self.worker().summary(id).ok()?.parent;
+        let top = ancestors(first, parent).last().unwrap_or(first);
+        let root = self.worker().summary(top);
+        root.is_ok_and(|root| root.parent.is_none() && !root.pinned)
     }
 
     fn has_a_busy_family(&self, thread: ThreadId) -> Result<bool, WorkerError> {

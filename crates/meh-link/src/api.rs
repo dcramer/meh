@@ -281,6 +281,33 @@ pub struct SkillsThere {
 
 pub type Threads = BTreeMap<ThreadId, Listed>;
 
+pub fn ancestors(
+    thread: ThreadId,
+    parent: impl Fn(ThreadId) -> Option<ThreadId>,
+) -> impl Iterator<Item = ThreadId> {
+    let (mut seen, mut last) = (BTreeSet::from([thread]), thread);
+    std::iter::from_fn(move || {
+        last = parent(last).filter(|id| seen.insert(*id))?;
+        Some(last)
+    })
+}
+
+pub fn descendants<'a, Below: IntoIterator<Item = &'a ThreadId>>(
+    thread: ThreadId,
+    just_below: impl Fn(ThreadId) -> Below,
+) -> Vec<ThreadId> {
+    let mut found = vec![thread];
+    let mut seen = BTreeSet::from([thread]);
+    let mut next = 0;
+    while let Some(parent) = found.get(next) {
+        let its = just_below(*parent).into_iter();
+        next += 1;
+        found.extend(its.filter(|id| seen.insert(**id)));
+    }
+    found.remove(0);
+    found
+}
+
 pub struct Families(BTreeMap<ThreadId, Vec<ThreadId>>);
 
 impl Families {
@@ -299,16 +326,7 @@ impl Families {
     }
 
     pub fn below(&self, thread: ThreadId) -> Vec<ThreadId> {
-        let mut found = vec![thread];
-        let mut seen = BTreeSet::from([thread]);
-        let mut next = 0;
-        while let Some(parent) = found.get(next) {
-            next += 1;
-            let its = self.0.get(parent).into_iter().flatten();
-            found.extend(its.filter(|id| seen.insert(**id)));
-        }
-        found.remove(0);
-        found
+        descendants(thread, |id| self.0.get(&id).into_iter().flatten())
     }
 }
 
@@ -320,11 +338,8 @@ pub fn with_families(
     all: &BTreeMap<ThreadId, (ProjectId, Option<ThreadId>)>,
     project: ProjectId,
 ) -> BTreeSet<ThreadId> {
-    let above = |id: &ThreadId| all.get(id)?.1.filter(|parent| all.contains_key(parent));
-    let root = |id: ThreadId| {
-        let line = std::iter::successors(Some(id), above);
-        line.take(all.len()).last().unwrap_or(id)
-    };
+    let parent = |id| all.get(&id)?.1.filter(|parent| all.contains_key(parent));
+    let root = |id| ancestors(id, parent).last().unwrap_or(id);
     let of_project = all.iter().filter(|(_, (its, _))| *its == project);
     let roots: BTreeSet<_> = of_project.map(|(id, _)| root(*id)).collect();
     let all = all.keys().copied();
@@ -335,16 +350,11 @@ pub fn threads_in(index: &Index, project: ProjectId) -> Vec<ThreadId> {
     let all = index.threads.iter();
     let open = all.filter(|(_, its)| its.project == project && its.summary.archived.is_none());
     let open: BTreeSet<_> = open.map(|(id, _)| *id).collect();
-    let above = |id: &ThreadId| {
-        index.threads[id]
-            .summary
-            .parent
-            .filter(|it| open.contains(it))
+    let parent = |id| {
+        let its = index.threads[&id].summary.parent;
+        its.filter(|it| open.contains(it))
     };
-    let top = |id: ThreadId| {
-        let line = std::iter::successors(Some(id), above);
-        line.take(open.len()).last()
-    };
+    let top = |id| ancestors(id, parent).last().unwrap_or(id);
     let mut sorted: Vec<_> = open.iter().copied().collect();
     sorted.sort_by_cached_key(|id| (Reverse(top(*id)), *id));
     sorted
@@ -377,14 +387,9 @@ pub fn read_with(index: &Index, thread: ThreadId) -> Vec<(ThreadId, u64)> {
 }
 
 pub fn root(all: &Threads, thread: ThreadId) -> Option<&Listed> {
-    let mut found = all.get(&thread)?;
-    for _ in all {
-        let Some(parent) = found.summary.parent else {
-            return Some(found);
-        };
-        found = all.get(&parent)?;
-    }
-    None
+    let parent = |id| all.get(&id)?.summary.parent;
+    let top = ancestors(thread, parent).last().unwrap_or(thread);
+    all.get(&top).filter(|its| its.summary.parent.is_none())
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1309,6 +1314,11 @@ mod tests {
         let families = Families::new([(one, Some(other)), (other, Some(one))]);
         assert_eq!(families.below(one), [other]);
         assert_eq!(families.below(other), [one]);
+        let parent = |id| Some(if id == one { other } else { one });
+        assert!(ancestors(one, parent).eq([other]));
+        let below_both = ThreadId::made_at(3);
+        assert!(ancestors(below_both, parent).eq([one, other]));
+        assert!(ancestors(one, |_| None).eq([]));
     }
 
     #[test]

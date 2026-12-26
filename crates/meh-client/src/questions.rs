@@ -1,8 +1,11 @@
 use crate::sidebar::archiving_stops;
-use meh_link::api::{Index, family};
+use meh_link::api::{Index, ancestors, family};
 use meh_proto::id::ThreadId;
 use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    iter::once,
+};
 
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Question {
@@ -23,13 +26,9 @@ pub fn before_archiving(index: &Index, thread: ThreadId) -> Option<Question> {
 
 pub fn before_archiving_each(index: &Index) -> BTreeMap<ThreadId, Question> {
     let busy = index.threads.iter().filter(|(_, it)| it.status.is_busy());
-    let mut stopping = BTreeSet::new();
-    for (busy, _) in busy {
-        let mut next = Some(*busy);
-        while let Some(thread) = next.filter(|thread| stopping.insert(*thread)) {
-            next = index.threads.get(&thread).and_then(|it| it.summary.parent);
-        }
-    }
+    let parent = |id| index.threads.get(&id)?.summary.parent;
+    let with_those_above = |id| once(id).chain(ancestors(id, parent));
+    let stopping: BTreeSet<_> = busy.flat_map(|(id, _)| with_those_above(*id)).collect();
     let asks = stopping.into_iter();
     asks.filter_map(|thread| Some((thread, before_archiving(index, thread)?)))
         .collect()

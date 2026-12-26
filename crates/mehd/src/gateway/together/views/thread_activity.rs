@@ -1,5 +1,5 @@
 use meh_link::api::{
-    Index, Listed,
+    Index, Listed, ancestors,
     thread_activity::{
         ActivityGroup, ActivityGroupDetails, Interval, PlanItem, PlanProgress, PullRequestStatus,
         Question, RunState, StepCount, StepSummary, Subagent, SubagentDetails, ThreadActivities,
@@ -18,6 +18,7 @@ use std::{
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet, btree_map::Entry},
     hash::{DefaultHasher, Hash as _, Hasher as _},
+    iter::once,
     sync::Arc,
 };
 
@@ -72,8 +73,8 @@ fn resolve_parents(index: &Index, nodes: &[ThreadNode]) -> BTreeMap<ThreadId, Op
     let parent = |thread: ThreadId| all.get(&thread).copied().flatten();
     let is_known = |thread: &ThreadId| all.contains_key(thread);
     let is_in_a_cycle = |from: ThreadId| {
-        let mut ancestors = std::iter::successors(parent(from), |it| parent(*it)).take(all.len());
-        ancestors.any(|it| it == from)
+        let top = ancestors(from, parent).last().unwrap_or(from);
+        parent(top) == Some(from)
     };
     let resolved = |thread: ThreadId| {
         let its = parent(thread).filter(is_known);
@@ -94,8 +95,8 @@ pub fn select_threads(index: &Index, nodes: &[ThreadNode]) -> (Vec<ThreadNode>, 
     });
     let mut selected = BTreeSet::new();
     for thread in all {
-        let ancestors = std::iter::successors(Some(thread), |it| parents[it]);
-        let branch: Vec<_> = ancestors.take_while(|it| !selected.contains(it)).collect();
+        let line = once(thread).chain(ancestors(thread, |id| parents[&id]));
+        let branch: Vec<_> = line.take_while(|it| !selected.contains(it)).collect();
         if selected.len() + branch.len() <= ThreadActivities::MAX_THREADS {
             selected.extend(branch);
         }

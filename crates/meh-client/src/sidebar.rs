@@ -5,7 +5,7 @@ use crate::{
     words,
 };
 use meh_link::{
-    api::{Index, Listed, family},
+    api::{Index, Listed, ancestors, family},
     shared::SourceMark,
 };
 use meh_proto::{
@@ -16,6 +16,7 @@ use meh_proto::{
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet},
+    iter::once,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -248,19 +249,14 @@ pub fn top_threads(sections: &[Section]) -> impl Iterator<Item = ThreadId> {
 
 fn families(index: &Index, showing: &Showing) -> BTreeMap<ThreadId, Vec<ThreadId>> {
     let mut families: BTreeMap<ThreadId, Vec<ThreadId>> = BTreeMap::new();
+    let parent = |id| index.threads.get(&id)?.summary.parent;
+    let shows = |id: &ThreadId| {
+        let listed = index.threads.get(id);
+        listed.is_some_and(|listed| !showing.is_put_away(*id, listed))
+    };
     for &thread in index.threads.keys() {
-        let mut top = None;
-        let mut next = Some(thread);
-        for _ in 0..=16 {
-            let Some((id, listed)) = next.and_then(|id| Some((id, index.threads.get(&id)?))) else {
-                break;
-            };
-            if !showing.is_put_away(id, listed) {
-                top = Some(id);
-            }
-            next = listed.summary.parent;
-        }
-        let Some(top) = top else {
+        let line = once(thread).chain(ancestors(thread, parent));
+        let Some(top) = line.filter(shows).last() else {
             continue;
         };
         let family = families.entry(top).or_default();
@@ -279,7 +275,7 @@ fn family_rows(index: &Index, showing: &Showing, top: ThreadId, below: &[ThreadI
         let is_over = finished || showing.is_put_away(*id, listed);
         !is_over || showing.open == Some(*id)
     };
-    let parent = |id: &ThreadId| index.threads.get(id)?.summary.parent;
+    let parent = |id| index.threads.get(&id)?.summary.parent;
     let stays = |id: &ThreadId| {
         let state = showing.state(*id, &index.threads[id]);
         showing.open == Some(*id) || state.is_for_you()
@@ -291,20 +287,15 @@ fn family_rows(index: &Index, showing: &Showing, top: ThreadId, below: &[ThreadI
             hidden.push(going);
             continue;
         }
-        let mut next = Some(going);
-        while let Some(id) = next.filter(|id| *id != top && shown.insert(*id)) {
-            next = parent(&id);
-        }
+        let line = once(going).chain(ancestors(going, parent));
+        shown.extend(line.take_while(|id| *id != top));
     }
     hidden.retain(|id| !shown.contains(id));
     let hidden: Vec<_> = hidden.iter().map(|id| row(index, showing, *id)).collect();
     let can_fold = !shown.is_empty() || !hidden.is_empty();
     let mut under: BTreeMap<ThreadId, Vec<ThreadId>> = BTreeMap::new();
     for id in shown {
-        under
-            .entry(parent(&id).unwrap_or(top))
-            .or_default()
-            .push(id);
+        under.entry(parent(id).unwrap_or(top)).or_default().push(id);
     }
     let mut rows = vec![];
     let mut next = vec![(top, 0)];

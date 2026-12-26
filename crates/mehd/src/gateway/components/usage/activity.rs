@@ -2,6 +2,7 @@ use super::{Book, capped, id};
 use crate::gateway::base::db::{self, Stored as Kept};
 use meh_link::api::{
     activity::{Activity, Amounts, Details, GetActivity, MOST_ROWS, Part},
+    ancestors,
     usage::{Did, Made, TurnUsed},
 };
 use meh_proto::id::{DeviceId, ProfileId, ThreadId};
@@ -13,7 +14,6 @@ use std::{
 };
 
 const LONGEST_TURN_MS: u64 = 24 * 60 * 60 * 1000;
-const DEEPEST: usize = 100;
 
 pub const FACTS: &str = "ALTER TABLE used ADD COLUMN work_ms INTEGER;
      ALTER TABLE used ADD COLUMN pull_request INTEGER;
@@ -351,14 +351,8 @@ fn parts(
         each.push((thread, its));
     }
     let root = |thread: ThreadId| {
-        let above = |id: &ThreadId| {
-            parents
-                .get(id)
-                .copied()
-                .or_else(|| knows.parents.get(id).copied())
-        };
-        let line = std::iter::successors(Some(thread), above).take(DEEPEST);
-        line.last().unwrap_or(thread)
+        let parent = |id| parents.get(&id).or_else(|| knows.parents.get(&id)).copied();
+        ancestors(thread, parent).last().unwrap_or(thread)
     };
     let mut by_thread = Sums::new();
     let mut all = Sums::new();

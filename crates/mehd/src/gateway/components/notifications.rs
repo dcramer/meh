@@ -27,7 +27,7 @@ use crate::gateway::{
 };
 use meh_link::{
     api::{
-        Listed, News, Threads,
+        Listed, News, Threads, ancestors,
         notifications::{
             Happened, ListNotifications, Notification, NotificationPage, PushRegistration,
             SayWhatRings,
@@ -42,7 +42,10 @@ use meh_proto::{
 use news::{Around, Next, next};
 use ringing::{is_away, last_used_ms};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    iter::once,
+};
 use store::{Asked, Entry, Place, Which};
 
 const MINUTE_MS: u64 = 60 * 1000;
@@ -167,9 +170,9 @@ impl<'a> Now<'a> {
     }
 
     fn and_above(&self, thread: ThreadId) -> impl Iterator<Item = (ThreadId, &'a Listed)> {
-        let parent = |(_, its): &(ThreadId, &Listed)| self.get(its.summary.parent?);
-        let most = self.known.len() + self.turned.len() + 1;
-        std::iter::successors(self.get(thread), parent).take(most)
+        let parent = |id| self.get(id)?.1.summary.parent;
+        let line = once(thread).chain(ancestors(thread, parent));
+        line.filter_map(|id| self.get(id))
     }
 
     fn is_put_away_by_you(&self, thread: ThreadId) -> bool {

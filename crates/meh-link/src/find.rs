@@ -1,9 +1,9 @@
 use crate::{
-    api::{Index, Listed, Threads, threads::SearchTitles},
+    api::{Index, Listed, Threads, ancestors, threads::SearchTitles},
     shared::State,
 };
 use meh_proto::id::ThreadId;
-use std::cmp::Reverse;
+use std::{cmp::Reverse, iter::once};
 
 pub const MOST_TITLES: usize = 50;
 
@@ -46,13 +46,13 @@ pub fn titles(index: &Index, asked: &SearchTitles) -> Vec<ThreadId> {
 
 pub fn with_those_above(all: &Threads, of: impl IntoIterator<Item = ThreadId>) -> Threads {
     let mut found = Threads::new();
+    let parent = |id| all.get(&id)?.summary.parent;
     for thread in of {
-        let mut next = Some(thread);
-        while let Some((id, listed)) = next.and_then(|id| all.get_key_value(&id)) {
-            if found.insert(*id, listed.clone()).is_some() {
+        for id in once(thread).chain(ancestors(thread, parent)) {
+            let Some(listed) = all.get(&id) else { break };
+            if found.insert(id, listed.clone()).is_some() {
                 break;
             }
-            next = listed.summary.parent;
         }
     }
     found

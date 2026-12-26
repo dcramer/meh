@@ -7,7 +7,7 @@ use super::{
 use crate::gateway::{
     Gateway, Result, Step, View, base::work::Did, shared::devices::others_on_its_computer,
 };
-use meh_link::api::{Families, ThreadCommand, order, work::Kind};
+use meh_link::api::{Families, ThreadCommand, ancestors, order, work::Kind};
 use meh_proto::id::{DeviceId, ThreadId};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -33,8 +33,8 @@ fn with_those_starting(view: &View) -> Placed {
 }
 
 fn above(all: &Placed, thread: ThreadId) -> impl Iterator<Item = ThreadId> {
-    let parent = |id: &ThreadId| all.get(id)?.1.filter(|parent| all.contains_key(parent));
-    std::iter::successors(parent(&thread), parent).take(all.len())
+    let parent = |id| all.get(&id)?.1.filter(|parent| all.contains_key(parent));
+    ancestors(thread, parent)
 }
 
 pub fn levels_above(view: &View, thread: ThreadId) -> Vec<ThreadId> {

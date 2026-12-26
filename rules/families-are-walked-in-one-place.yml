@@ -1,0 +1,30 @@
+id: families-are-walked-in-one-place
+language: rust
+severity: error
+message: >-
+  Don't walk from thread to thread yourself. Two devices can disagree for a moment about who is above whom, and then it
+  never ends. Use ancestors() and descendants() in meh_link::api.
+files: ['crates/meh-link/src/**', 'crates/meh-client/src/**', 'crates/meh-phone/src/**', 'crates/meh-app/src/**', 'crates/mehd/src/**']
+rule:
+  any:
+    - kind: call_expression
+      has:
+        field: function
+        regex: '(^|::)successors$'
+      inside:
+        stopBy: end
+        any:
+          - kind: function_item
+          - kind: closure_expression
+        regex: '\b(ThreadId|summary)\b'
+        has: { stopBy: end, regex: '^parents?$', any: [{ kind: identifier }, { kind: field_identifier }] }
+    - kind: assignment_expression
+      all:
+        - has: { field: right, regex: '\bsummary\s*\.\s*parent\b' }
+        - not: { has: { field: left, kind: field_expression } }
+      inside:
+        stopBy: end
+        any:
+          - kind: while_expression
+          - kind: for_expression
+          - kind: loop_expression

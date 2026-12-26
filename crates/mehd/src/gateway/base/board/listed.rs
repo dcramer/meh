@@ -1,4 +1,4 @@
-use meh_link::api::{Index, Listed, Threads};
+use meh_link::api::{Index, Listed, Threads, ancestors, descendants};
 use meh_proto::id::{ProfileId, ProjectId, ThreadId};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -83,17 +83,13 @@ impl ForApps {
     }
 
     pub fn family(&self, all: &Threads, thread: ThreadId) -> Vec<ThreadId> {
-        let above = |id: &ThreadId| {
-            let parent = all.get(id)?.summary.parent?;
+        let parent = |id| {
+            let parent = all.get(&id)?.summary.parent?;
             all.contains_key(&parent).then_some(parent)
         };
-        let top = std::iter::successors(Some(thread), above).take(all.len() + 1);
-        let mut family: Vec<_> = top.last().into_iter().collect();
-        let mut next = 0;
-        while let Some(id) = family.get(next).filter(|_| next < all.len()) {
-            family.extend(self.below.get(id).into_iter().flatten());
-            next += 1;
-        }
+        let top = ancestors(thread, parent).last().unwrap_or(thread);
+        let mut family = descendants(top, |id| self.below.get(&id).into_iter().flatten());
+        family.insert(0, top);
         family.retain(|id| all.contains_key(id));
         family
     }

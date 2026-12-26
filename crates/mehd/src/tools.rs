@@ -32,7 +32,7 @@ use definitions::{CHAT_INSTRUCTIONS, INSTRUCTIONS, as_now, definitions};
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{
-        Listed, PutAway, StartThread, ThreadCommand, Threads,
+        Listed, PutAway, StartThread, ThreadCommand, Threads, ancestors,
         ask::{self, KnownComputer},
         family, order,
         threads::MOST_LEVELS_BELOW,
@@ -1365,9 +1365,8 @@ async fn start(
         let why = format!("you already have {most} threads running, the most there can be");
         return Err(Problem::refused(why).hint("wait, for one of them"));
     }
-    let above = |id: &ThreadId| all.get(id)?.summary.parent;
-    let line = std::iter::successors(above(&parent), above);
-    if line.take(MOST_LEVELS_BELOW).count() == MOST_LEVELS_BELOW {
+    let above = ancestors(parent, |id| all.get(&id)?.summary.parent);
+    if above.count() >= MOST_LEVELS_BELOW {
         let why = "this thread is nested too deep to start more. Do the work yourself";
         return Err(Problem::refused(why));
     }

@@ -1,15 +1,14 @@
 use super::{SettingUp, SetupIs};
-use crate::api::{Index, Listed, News};
+use crate::api::{Index, Listed, News, ancestors};
 use meh_proto::{extension::Notes, id::DeviceId};
 use serde::{Deserialize, Serialize};
 use serde_json::to_value;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    iter::successors,
+    iter::once,
 };
 
 const NOTE: &str = "meh:sets-up";
-const DEEPEST: usize = 16;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetsUp {
@@ -30,10 +29,10 @@ impl SetsUp {
     }
 
     fn above(index: &Index, listed: &Listed) -> Option<Self> {
-        let above = |its: &&Listed| index.threads.get(&its.summary.parent?);
-        let first = index.threads.get(&listed.summary.parent?);
-        let mut all = successors(first, above).take(DEEPEST);
-        all.find_map(Self::noted)
+        let parent = |id| index.threads.get(&id)?.summary.parent;
+        let first = listed.summary.parent?;
+        let mut all = once(first).chain(ancestors(first, parent));
+        all.find_map(|id| Self::noted(index.threads.get(&id)?))
     }
 
     fn by(index: &Index, listed: &Listed) -> Option<Self> {

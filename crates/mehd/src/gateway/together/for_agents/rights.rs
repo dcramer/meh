@@ -1,6 +1,6 @@
 use crate::gateway::{Gateway, GatewayError, Result, View, shared::access::is_for};
 use meh_link::{
-    api::{Ask, StartThread, ThreadCommand, ask},
+    api::{Ask, StartThread, ThreadCommand, ancestors, ask},
     place,
 };
 use meh_proto::id::{DeviceId, ProjectId, ThreadId};
@@ -37,8 +37,7 @@ impl Rights<'_> {
 
     fn above(&self, thread: ThreadId) -> impl Iterator<Item = ThreadId> {
         let threads = &self.view.index().threads;
-        let parent = |id: &ThreadId| threads.get(id)?.summary.parent;
-        std::iter::successors(parent(&thread), parent).take(threads.len())
+        ancestors(thread, |id| threads.get(&id)?.summary.parent)
     }
 
     fn is_below(&self, thread: ThreadId, is_source: impl Fn(ThreadId) -> bool) -> bool {
