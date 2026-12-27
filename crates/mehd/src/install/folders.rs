@@ -71,18 +71,22 @@ impl InUse {
     }
 
     pub fn removes(&self, folder: &Path) -> io::Result<()> {
-        if fs::symlink_metadata(folder)?.is_file() {
-            return Ok(());
-        }
-        if is_coming(folder) {
-            return fs::remove_dir_all(folder);
-        }
-        let goes = beside(folder);
-        remove_if_there(&goes)?;
         let all = self.0.lock().unwrap();
         if all.get(folder).is_some_and(|its| its.strong_count() > 0) {
             return Ok(());
         }
+        match fs::symlink_metadata(folder) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+            Ok(its) if its.is_file() => return Ok(()),
+            Ok(_) => {}
+        }
+        if is_coming(folder) {
+            drop(all);
+            return fs::remove_dir_all(folder);
+        }
+        let goes = beside(folder);
+        remove_if_there(&goes)?;
         fs::rename(folder, &goes)?;
         drop(all);
         bring_folder_to_disk(&goes)?;
@@ -175,6 +179,32 @@ mod tests {
         writes("five", Ok(())).await.unwrap_err();
         may(0o700);
         assert_eq!(fs::read(its.join("program")).unwrap(), b"four");
+    }
+
+    #[test]
+    fn a_folder_that_went_with_its_command_meanwhile_is_no_error() {
+        let all = meh_testing::Folder::new();
+        let in_use = InUse::default();
+        let its = all.join("run");
+        fs::create_dir(&its).unwrap();
+        let held = in_use.holds(&its);
+        fs::remove_dir(&its).unwrap();
+        in_use.removes(&its).unwrap();
+        drop(held);
+        in_use.removes(&its).unwrap();
+    }
+
+    #[test]
+    fn a_file_beside_the_folders_stays() {
+        let all = meh_testing::Folder::new();
+        let files = ["notes", ".partial-notes"].map(|name| all.join(name));
+        for file in &files {
+            fs::write(file, "").unwrap();
+        }
+        for file in &files {
+            InUse::default().removes(file).unwrap();
+        }
+        assert!(files.iter().all(|file| file.exists()));
     }
 
     #[test]
