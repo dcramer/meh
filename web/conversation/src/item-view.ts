@@ -6,6 +6,8 @@ import { drawCard } from "./cards/card.ts";
 import { type IconName, el, icon, patch, setIcon } from "./dom.ts";
 import { drawFiles } from "./files.ts";
 import { type Item, type ItemOf, type Picture, type Turn, isTimer, needsFix } from "./items.ts";
+import { goesOutside, linked, openLink } from "./links.ts";
+import { target } from "./markdown.ts";
 import { type Send, drawLink, drawSaid } from "./markdown-view.ts";
 import { prIcon } from "./pr-view.ts";
 import { ARE_SHOWN, Rest, isMany } from "./rest.ts";
@@ -68,7 +70,7 @@ export function drawSender(sender: Sender | undefined, send: Send): (Node | stri
 export function drawNumbered(said: string, pr: PullRequest, send: Send): Node[] {
   const number = `#${pr.number}`;
   const at = said.indexOf(number);
-  const open = el("button", { class: "link", title: pr.url, onclick: () => send({ call: "openLink", url: pr.url }) }, number);
+  const open = linked(el("button", { class: "link", title: pr.url }, number), pr.url, send);
   if (at < 0) return [...drawSaid(said, send), document.createTextNode(" "), open];
   return [...drawSaid(said.slice(0, at), send), open, ...drawSaid(said.slice(at + number.length), send)];
 }
@@ -111,7 +113,7 @@ export class LineView implements ItemView {
         const said = words.paused(item, words.profileName(names, profile), now, hasKey);
         const signIn = el("button", { class: "button", onclick: () => send({ call: "signIn" }) }, hasKey ? "Replace key" : "Sign in");
         const stop = el("button", { class: "link", onclick: () => send({ call: "dontResume" }) }, "Don't resume");
-        const usage = el("button", { class: "link", title: CHATGPT_USAGE, onclick: () => send({ call: "openLink", url: CHATGPT_USAGE }) }, "See your usage");
+        const usage = linked(el("button", { class: "link", title: CHATGPT_USAGE }, "See your usage"), CHATGPT_USAGE, send);
         const acts = item.over ? [] : item.signIn ? [signIn] : [...(item.tries ? [usage] : []), ...(item.auto ? [stop] : [])];
         return ["paused", said, ...acts.flatMap((act, i) => [i ? " · " : " ", act])];
       }
@@ -168,8 +170,13 @@ export class LineView implements ItemView {
 
 function pageCard(block: Extract<Block, { type: "resource_link" }>, ref: BlockRef, context: ViewContext): HTMLElement {
   const [name, at] = [block.name, block.uri].map(words.address) as [string, string];
-  const open = () => context.send({ call: "openPanel", name: "page", detail: block.uri });
-  return drawCard({ ...block, name }, ref, name === at ? [] : [new Text(at)], context, open);
+  const to = target(block.uri);
+  const url = to && "url" in to ? to.url : undefined;
+  const act = (event?: MouseEvent) => {
+    if (url && goesOutside(url, event)) openLink(url, context.send, event);
+    else context.send({ call: "openPanel", name: "page", detail: block.uri });
+  };
+  return drawCard({ ...block, name }, ref, name === at ? [] : [new Text(at)], context, { act, url });
 }
 
 export class CardView implements ItemView {

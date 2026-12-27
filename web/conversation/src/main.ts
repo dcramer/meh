@@ -13,11 +13,11 @@ import { CLEARS_THOUGHT, CLEARS_TROUBLE } from "./live-status.ts";
 import { Log } from "./log.ts";
 import { type Picture } from "./items.ts";
 import type { ViewContext } from "./item-view.ts";
-import { MessageMenu } from "./message-menu.ts";
 import { messageNear } from "./message-view.ts";
 import { onSystemMotion } from "./motion.ts";
 import { openAround } from "./markdown-view.ts";
 import { setComputer } from "./computer.ts";
+import { ContextMenu } from "./context-menu.ts";
 import { redrawsWith, setExpired, setThread, triesAgain } from "./missing.ts";
 import type { Absent, AppReply, BlockRef, Call, Event, GalleryEntry, GalleryItem, Held, Host, Id, Look, Names, Made, Place, ScreenRef, Sending, SubthreadNow, Summary, Tell } from "./proto.ts";
 import { lineWith, pointOut } from "./found.ts";
@@ -133,7 +133,7 @@ const panel: Panel = {
 };
 let wholeStage: Stage | null = null;
 const viewer = new Viewer(send, panel, tellClosable);
-const menu = new MessageMenu(send, tellClosable, () => host.platform !== "mobile");
+const menu = new ContextMenu(send, tellClosable, () => host.platform !== "mobile");
 const opened = new Set<string>();
 const wholeSteps = new WholeSteps((seq) => send({ call: "needStep", seq }));
 const wholeTurns = new Asks<true>((seq) => send({ call: "needTurn", seq }));
@@ -789,6 +789,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
   },
   computer({ name, isOffline }) {
     setComputer(name, isOffline);
+    menu.close();
     if (!isOffline) triesAgain();
     asking.secret?.draw();
     conversation.tick(clock());
@@ -867,6 +868,7 @@ document.addEventListener("keydown", (event) => {
   if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
   if (HELD_KEYS.test(key) || event.isComposing) return;
   const plain = !ctrl && !meta && !alt;
+  if (plain && (key === "ContextMenu" || (shift && key === "F10"))) return;
   if (alt && !ctrl && !meta && key === " ") return;
   if (key === "Escape" && plain && (event.repeat || dismiss())) return event.preventDefault();
   if (viewer.open) {

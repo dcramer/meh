@@ -5,6 +5,7 @@ import { GalleryView } from "./gallery.ts";
 import { Glimpses } from "./glimpses.ts";
 import { CardView, type ItemView, LineView, PlanView, type ViewContext, drawMark, drawParts } from "./item-view.ts";
 import { type Ask, type Item, type ItemOf, type Stretch, type Turn, answersOf, isAsk, isDoingSomething, isMade, isPending, isUnseen, lead, picturesIn, runningNow, stretches, textsOf, wokenBy } from "./items.ts";
+import { linked } from "./links.ts";
 import { drawSaid } from "./markdown-view.ts";
 import { MessageView } from "./message-view.ts";
 import { arrive } from "./motion.ts";
@@ -262,9 +263,13 @@ export class TurnView {
     const all = turn.quiet ? [] : words.made(turn);
     const card = turn.quiet ? null : turn.card;
     if (!all.length && !card) return [];
-    const open = ({ opens }: words.Line) => send(opens === "changes" ? { call: "openPanel", name: "changes", detail: "" } : { call: "openLink", url: turn.pr!.url });
     if (!this.#made?.isConnected) this.#made = el("div", { class: `entry made${news ? " arrives" : ""}` });
-    const buttons = all.map((one) => el("button", { title: one.about, onclick: () => open(one) }, el("span", {}, one.opens === "pr" && prIcon(turn.pr!), ...drawParts(one.said, send)), one.verb && el("span", { class: "verb" }, one.verb)));
+    const buttons = all.map((one) => {
+      const button = el("button", { title: one.about }, el("span", {}, one.opens === "pr" && prIcon(turn.pr!), ...drawParts(one.said, send)), one.verb && el("span", { class: "verb" }, one.verb));
+      if (one.opens === "pr") return linked(button, turn.pr!.url, send);
+      button.addEventListener("click", () => send({ call: "openPanel", name: "changes", detail: "" }));
+      return button;
+    });
     this.#made!.replaceChildren(...buttons, ...(card ? [drawMade(card, send)] : []));
     return [this.#made!];
   }

@@ -1240,6 +1240,11 @@ impl Shell {
                 self.go_and_open(*thread, meh_client::tabs::Tab::thing(&thing), window, cx);
             }
             Wants::Link(url) => self.open_link(url, window, cx),
+            Wants::LinkOutside(url) => {
+                if said::opens_outside(url) {
+                    cx.open_url(url);
+                }
+            }
             Wants::Panel(name, detail) => self.open_from_page(*name, detail, window, cx),
             Wants::Gallery { items, at } => self.open_gallery(items.clone(), *at, window, cx),
             Wants::Screen(screen) => self.open_screen(screen, window, cx),

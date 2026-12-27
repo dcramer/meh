@@ -2146,6 +2146,98 @@ test("a right-click on what you selected gets the system's own menu", async () =
   assert.equal(await tab.run("return document.querySelector('.menu').hidden"), true);
 });
 
+const linkCalls = async (tab: Tab) => (await calls(tab)).filter((call) => call.call === "openLink" || call.call === "copy");
+const linesOfMenu = "return [...document.querySelectorAll('.menu:not([hidden]) > button')].map((line) => line.textContent)";
+const choose = (says: string) => `[...document.querySelectorAll(".menu > button")].find((line) => line.textContent === ${JSON.stringify(says)}).click()`;
+const withLinks = (scene: Scene) => {
+  const its = scene.events.find((event) => event.kind === "agent_message")!;
+  if (its.kind === "agent_message") its.content = [{ type: "text", text: `[the docs](${site}) and [the page itself](${page}) and [a letter](${letter})` }];
+};
+const site = "https://x.dev/docs";
+const page = "http://localhost:5173/a";
+const letter = "mailto:me@x.dev";
+const at = (url: string) => `a[data-url="${url}"]`;
+
+test("a right-click on a link opens it in the browser or the panel, or copies it", async () => {
+  const { tab } = await host.open("finished", { edit: withLinks });
+  await tab.rightClick(at(site));
+  assert.deepEqual(await tab.run(linesOfMenu), ["Open in your browser", "Copy link"]);
+  await tab.run(choose("Open in your browser"));
+  assert.deepEqual(await tab.run(linesOfMenu), []);
+  await tab.rightClick(at(page));
+  assert.deepEqual(await tab.run(linesOfMenu), ["Open in your browser", "Open in the panel", "Copy link"]);
+  await tab.run(choose("Open in the panel"));
+  await tab.rightClick(at(letter));
+  assert.deepEqual(await tab.run(linesOfMenu), ["Copy link"]);
+  await tab.run(choose("Copy link"));
+  assert.deepEqual((await linkCalls(tab)).map((call) => (call.call === "copy" ? call.text : call.call === "openLink" && [call.url, !!call.outside])), [[site, true], [page, false], letter]);
+});
+
+test("a menu on a link closes when its thread turns out to be on another device", async () => {
+  const { tab } = await host.open("finished", { edit: withLinks });
+  await tab.rightClick(at(page));
+  await tab.run(`meh.hear({ tell: "computer", name: "atlas", isOffline: false })`);
+  assert.deepEqual(await tab.run(linesOfMenu), []);
+});
+
+test("a page an agent shows has the menu of a link, and Ctrl opens it in your browser", async () => {
+  const { tab } = await host.open("pages");
+  const docs = "http://localhost:5173/docs/";
+  const card = `.card-button[data-url="${docs}"]`;
+  await tab.rightClick(card);
+  assert.deepEqual(await tab.run(linesOfMenu), ["Open in your browser", "Open in the panel", "Copy link"]);
+  await tab.run(`document.querySelector(${JSON.stringify(card)}).dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }))`);
+  await tab.run(`document.querySelector(${JSON.stringify(card)}).click()`);
+  const opened = (await calls(tab)).flatMap((call) => (call.call === "openLink" ? [[call.url, !!call.outside]] : call.call === "openPanel" ? [[call.name, call.detail]] : []));
+  assert.deepEqual(opened, [[docs, true], ["page", docs]]);
+});
+
+test("the menu key leaves what you selected in a link alone", async () => {
+  const { tab } = await host.open("finished", { edit: withLinks });
+  const menuKey = `const link = document.querySelector(${JSON.stringify(at(page))}); link.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ContextMenu" })); link.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));`;
+  await tab.run(`getSelection().selectAllChildren(document.querySelector(${JSON.stringify(at(page))})); ${menuKey}`);
+  assert.deepEqual(await tab.run(linesOfMenu), []);
+  assert.equal(await tab.run("return getSelection().toString()"), "the page itself");
+  await tab.run(`getSelection().removeAllRanges(); ${menuKey}`);
+  assert.deepEqual(await tab.run(linesOfMenu), ["Open in your browser", "Open in the panel", "Copy link"]);
+});
+
+test("the menu works by keyboard", async () => {
+  const { tab } = await host.open("finished", { edit: withLinks });
+  const isLeftToTheSystem = (init: string) => tab.run(`return document.querySelector(${JSON.stringify(at(page))}).dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ${init} }))`);
+  assert.deepEqual([await isLeftToTheSystem('key: "F10", shiftKey: true'), await isLeftToTheSystem('key: "ContextMenu"')], [true, true]);
+  await tab.rightClick(at(page));
+  const focused = "return document.activeElement.textContent";
+  assert.equal(await tab.run(focused), "Open in your browser");
+  await tab.key("ArrowDown");
+  assert.equal(await tab.run(focused), "Open in the panel");
+  await tab.key("ArrowDown");
+  await tab.key("ArrowDown");
+  assert.equal(await tab.run(focused), "Open in your browser");
+  await tab.key("ArrowUp");
+  assert.equal(await tab.run(focused), "Copy link");
+});
+
+test("a page on another device isn't offered in your browser", async () => {
+  const { tab } = await host.open("finished", { edit: withLinks });
+  await tab.run(`meh.hear({ tell: "computer", name: "atlas", isOffline: false })`);
+  await tab.rightClick(at(page));
+  assert.deepEqual(await tab.run(linesOfMenu), ["Open in the panel", "Copy link"]);
+  await tab.rightClick(at(site));
+  assert.deepEqual(await tab.run(linesOfMenu), ["Open in your browser", "Copy link"]);
+});
+
+test("Ctrl or Cmd opens a link in your browser, if it can load there", async () => {
+  const { tab } = await host.open("finished", { edit: withLinks });
+  const click = (held: string) => tab.run(`document.querySelector(${JSON.stringify(at(page))}).dispatchEvent(new MouseEvent("click", { bubbles: true, ${held} }))`);
+  await click("");
+  await click("ctrlKey: true");
+  await click("metaKey: true");
+  await tab.run(`meh.hear({ tell: "computer", name: "atlas", isOffline: false })`);
+  await click("ctrlKey: true");
+  assert.deepEqual((await linkCalls(tab)).map((call) => call.call === "openLink" && !!call.outside), [false, true, true, false]);
+});
+
 test("a right-click beside the messages opens no menu, also not the browser's", async () => {
   const { tab } = await host.open("finished");
   await tab.run("addEventListener('contextmenu', (event) => { window.isStopped = event.defaultPrevented; })");

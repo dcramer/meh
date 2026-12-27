@@ -49,7 +49,7 @@ export type Call =
   | { "call": "openSubthreadThing", subthread: Id, at: BlockRef, title: string, kind: ThingKind }
   | { "call": "openGallery", items: Array<GalleryItem>, at: number }
   | { "call": "openScreen", screen: ScreenRef }
-  | { "call": "openLink", url: string }
+  | { "call": "openLink", url: string, outside?: boolean }
   | { "call": "dontResume" }
   | { "call": "resume" }
   | { "call": "signIn" }

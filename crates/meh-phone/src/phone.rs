@@ -2577,7 +2577,7 @@ impl Actor {
                     "about": kind.word(),
                 }));
             }
-            Wants::Link(url) => {
+            Wants::Link(url) | Wants::LinkOutside(url) => {
                 self.open_link(&url);
                 self.sees(thread, &Key::Page(url));
             }

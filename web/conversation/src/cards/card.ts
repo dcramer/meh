@@ -1,4 +1,5 @@
 import { type IconName, el, icon, iconButton } from "../dom.ts";
+import { openLink } from "../links.ts";
 import { copyButton, type Send } from "../markdown-view.ts";
 import { target } from "../markdown.ts";
 import { blobUrl, drawCleared, isCleared, wentWithThread } from "../missing.ts";
@@ -47,14 +48,14 @@ export function drawCard(
   ref: BlockRef,
   by: Node[],
   context: CardContext,
-  openItself?: () => void,
+  openItself?: Omit<Opens, "icon">,
   beside?: readonly BesideBlock[],
 ): HTMLElement {
   if (block.type === "app" && !block.card) return appCard(block, ref, context);
   const { send, frames } = context;
   const name = nameOf(block);
   const about = el("span", { class: "about" }, el("span", { class: "name" }, name), by.length > 0 && el("span", { class: "by" }, ...by));
-  const opens: Opens | null = openItself ? (context.hasPanel ? { icon: "opens", act: openItself } : null) : canOpen(block, context) ? openingOf(block, ref, context) : null;
+  const opens: Opens | null = openItself ? (context.hasPanel ? { icon: "opens", ...openItself } : null) : canOpen(block, context) ? openingOf(block, ref, context) : null;
   const isLink = block.type === "resource_link";
   if (isGone(block)) return clearedCard(block);
   if (isLink && opens) return cardThatOpens(opens, about);
@@ -135,10 +136,12 @@ function isGone(block: Block): boolean {
 
 const clearedCard = (block: Block) => drawCleared(nameOf(block), kindOf(block) === "picture" ? "noPicture" : "noFile");
 
-type Opens = { icon: IconName; act: () => void };
+export type Opens = { icon: IconName; act: (event?: MouseEvent) => void; url?: string };
 
-export function cardThatOpens({ icon: shows, act }: Opens, ...what: Node[]): HTMLButtonElement {
-  return el("button", { class: "card-button", onclick: act }, ...what, icon(shows));
+export function cardThatOpens({ icon: shows, act, url }: Opens, ...what: Node[]): HTMLButtonElement {
+  const card = el("button", { class: "card-button", onclick: act }, ...what, icon(shows));
+  if (url) card.dataset.url = url;
+  return card;
 }
 
 function canOpen(block: Block, context: CardContext): boolean {
@@ -152,7 +155,7 @@ export const openingIcon = ({ hasPanel }: Panel): IconName => (hasPanel ? "panel
 function openingOf(block: Block, ref: BlockRef, context: CardContext): Opens {
   const { send, openWhole } = context;
   const to = leadsTo(block);
-  if (to && "url" in to) return { icon: "outside", act: () => send({ call: "openLink", url: to.url }) };
+  if (to && "url" in to) return { icon: "outside", act: (event) => openLink(to.url, send, event), url: to.url };
   if (to) return { icon: "opens", act: () => send({ call: "openPanel", name: "file", detail: to.path }) };
   return { icon: block.type === "resource_link" ? "opens" : openingIcon(context), act: () => openWhole(ref) };
 }

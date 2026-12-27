@@ -130,6 +130,9 @@ pub enum Said {
     },
     OpenLink {
         url: String,
+        #[serde(default)]
+        #[cfg_attr(test, ts(optional, as = "Option<bool>"))]
+        outside: bool,
     },
     DontResume,
     Resume,
@@ -598,6 +601,7 @@ mod tests {
             |token: &str| json!({"token": token, "call": "openLink", "url": "https://x.dev"});
         let said = Said::OpenLink {
             url: "https://x.dev".into(),
+            outside: false,
         };
         let without = json!({"call": "openLink", "url": "https://x.dev"});
         assert_eq!(hear(without, "secret", Some(open)), None);

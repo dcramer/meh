@@ -1461,7 +1461,10 @@ fn a_link_opens_outside_or_goes_to_its_thread() {
     };
     let link = |url: String| json!({"call": "openLink", "url": url});
     let outside = json!({"heard": "open_link", "url": "https://x.dev"});
-    assert_eq!(opens(link("https://x.dev".into())), [outside]);
+    let plain = opens(link("https://x.dev".into()));
+    assert_eq!(plain, std::slice::from_ref(&outside));
+    let with_ctrl = json!({"call": "openLink", "url": "https://x.dev", "outside": true});
+    assert_eq!(opens(with_ctrl), [outside]);
     assert_eq!(opens(link("file:///etc/passwd".into())), [] as [Value; 0]);
     let goes = json!({"heard": "go", "thread": other});
     let by_link = opens(link(meh_client::link_to(other)));

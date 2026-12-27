@@ -154,6 +154,7 @@ pub enum Wants {
         kind: meh_proto::thing::Kind,
     },
     Link(String),
+    LinkOutside(String),
     Panel(Opens, String),
     Gallery {
         items: Vec<GalleryItem>,
@@ -2028,7 +2029,8 @@ impl<V: View> Conversation<V> {
                 (self.queues, self.sends_when_stopped) = (on, goes);
                 Wants::Queues { goes }
             }
-            Said::OpenLink { url } => match read_link(&url) {
+            Said::OpenLink { url, outside: true } => Wants::LinkOutside(url),
+            Said::OpenLink { url, .. } => match read_link(&url) {
                 Some(thread) => Wants::Thread(thread),
                 None => Wants::Link(url),
             },

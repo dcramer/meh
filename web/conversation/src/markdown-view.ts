@@ -7,6 +7,7 @@ import { linesOf } from "./diff.ts";
 import { open as opens } from "./motion.ts";
 import { offsetOf, settledIn } from "./settled.ts";
 import { whose } from "./computer.ts";
+import { openLink } from "./links.ts";
 
 export type Send = (call: Call) => void;
 export type ResolveFile = (path: string) => (() => void) | null;
@@ -192,22 +193,20 @@ export function drawSaid(text: string, send: Send, options: Options = {}): Node[
   return drawInline(inline(text, options), send);
 }
 
-export function drawLink(title: string, label: Node[], open: () => void): HTMLElement {
+export function drawLink(title: string, label: Node[], open: (event: MouseEvent | KeyboardEvent) => void): HTMLElement {
   const node = el("a", { class: "link", title, onclick: open }, ...label);
   node.setAttribute("role", "link");
   node.tabIndex = 0;
   node.addEventListener("keydown", (event) => {
-    if (event.key === "Enter") open();
+    if (event.key === "Enter") open(event);
   });
   return node;
 }
 
 function link(to: Target, label: Node[], send: Send): HTMLElement {
-  const open = () =>
-    send("url" in to ? { call: "openLink", url: to.url } : { call: "openPanel", name: "file", detail: to.path });
-  const address = "url" in to ? to.url : to.path;
-  const node = drawLink(address, label, open);
-  if (!("url" in to)) return node;
+  if (!("url" in to)) return drawLink(to.path, label, () => send({ call: "openPanel", name: "file", detail: to.path }));
+  const node = drawLink(to.url, label, (event) => openLink(to.url, send, event));
+  node.dataset.url = to.url;
   const shown = node.textContent ?? "";
   const elsewhere = disguised(shown, to.url);
   if (elsewhere) return el("span", {}, node, ` (${elsewhere})`);

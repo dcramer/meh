@@ -6,9 +6,16 @@ let isOffline = false;
 export const onComputer = () => `on ${computer ?? "this device"}`;
 export const isAway = () => isOffline;
 
+const isLocal = (url: string) => /^(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])$/.test(new URL(url).hostname);
+
+export function placesFor(url: string): { browser: boolean; panel: boolean } {
+  const isOnlyThere = isLocal(url) && computer !== null;
+  return { browser: /^https?:/.test(url) && !isOnlyThere, panel: /^http:\/\/[^/@]*(?:\/|$)/.test(url) && isLocal(url) };
+}
+
 export function whose(url: string, label: string): HTMLElement | null {
-  const { host, hostname } = new URL(url);
-  if (!/^(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])$/.test(hostname)) return null;
+  if (!isLocal(url)) return null;
+  const { host } = new URL(url);
   const node = el("span", { class: "local" });
   node.dataset.host = label.includes(host) ? "" : host;
   say(node);
