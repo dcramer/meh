@@ -42,7 +42,8 @@ What meh says of itself is in its MCP server's `instructions`. Codex counts on t
 them in a file, so what matters most is in the tools' descriptions too.
 
 What connectors say of themselves goes together in the `instructions` of `meh_connectors`, with their names first. Codex lists only
-about 250 characters of it, and gives the rest with each tool it looks up. Claude Code cuts it at 4,096.
+its first line, up to 250 characters, so the first sentence of each is there too if it fits. It gives the rest with each tool it
+looks up. Claude Code cuts it at 4,096.
 
 ## Skills
 

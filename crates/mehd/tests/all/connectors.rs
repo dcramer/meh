@@ -216,8 +216,8 @@ async fn what_an_agent_speaks_is_between_it_and_meh() {
             hello["capabilities"],
             json!({"tools": {}, "resources": {}, "completions": {}, "experimental": {"a/b": {}}})
         );
-        let instructions =
-            "notes_: each tool's name starts with its connector's.\n\n# Notes\nLook first.";
+        let instructions = "notes_: each tool's name starts with its connector's. Notes: Look first.\n\n\
+                            # Notes\nLook first.";
         assert_eq!(hello["instructions"], instructions);
         assert_eq!(hello["serverInfo"]["name"], meh_link::servers::CONNECTORS);
 

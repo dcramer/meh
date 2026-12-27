@@ -1,5 +1,6 @@
 const LONGEST: usize = 4096;
 const LONGEST_MISSING: usize = 512;
+const LONGEST_FIRST_LINE: usize = 250;
 const CUT: &str = "…";
 
 pub struct Said<'a> {
@@ -12,13 +13,34 @@ fn starts(all: &[Said], locked_out: &[String]) -> String {
     let names = all.iter().map(|its| format!("{}_", its.prefix));
     let names = names.collect::<Vec<_>>().join(", ");
     let start = format!("{names}: each tool's name starts with its connector's.");
-    let start = (!all.is_empty()).then(|| cut(&start, LONGEST / 2));
+    let start = (!all.is_empty()).then(|| with_first_sentences(cut(&start, LONGEST / 2), all));
     let missing = cut(&locked_out.join(", "), LONGEST_MISSING);
     let missing = (!locked_out.is_empty()).then(|| {
         format!("No tools from these, since the person has to sign in to them in meh: {missing}.")
     });
     let both: Vec<_> = start.into_iter().chain(missing).collect();
     both.join("\n\n")
+}
+
+fn with_first_sentences(names: String, all: &[Said]) -> String {
+    let sentences = all.iter().map(|its| (its, first_sentence(its.words)));
+    let mut sentences: Vec<_> = sentences
+        .filter(|(_, sentence)| !sentence.is_empty())
+        .map(|(its, sentence)| format!(" {}: {sentence}.", its.name))
+        .collect();
+    sentences.sort_by_key(String::len);
+    sentences.into_iter().fold(names, |line, sentence| {
+        match line.len() + sentence.len() <= LONGEST_FIRST_LINE {
+            true => line + &sentence,
+            false => line,
+        }
+    })
+}
+
+fn first_sentence(words: &str) -> &str {
+    let line = words.trim().lines().next().unwrap_or_default().trim_end();
+    let sentence = line.split_once(". ").map_or(line, |(first, _)| first);
+    sentence.trim_end_matches('.')
 }
 
 pub fn together(all: &[Said], locked_out: &[String]) -> String {
@@ -80,9 +102,29 @@ mod tests {
             said("Linear", ""),
         ];
         let all = together(&both, &[]);
-        let expected = "sentry_, linear_: each tool's name starts with its connector's.\n\n\
+        let expected = "sentry_, linear_: each tool's name starts with its connector's. \
+                        Sentry: Find the issue first.\n\n\
                         # Sentry\nFind the issue first.";
         assert_eq!(all, expected);
+    }
+
+    #[test]
+    fn the_only_line_codex_shows_has_each_first_sentence_that_fits() {
+        let long = format!("Use it for {}. Then stop.", "issues, ".repeat(30));
+        let all = [
+            said("Tracker", &long),
+            said(
+                "Board",
+                "Call `check_in` before any work. Skip it for questions.",
+            ),
+            said("Docs", "Search first\nThen read"),
+        ];
+        let text = together(&all, &[]);
+        let expected = "tracker_, board_, docs_: each tool's name starts with its connector's. \
+                        Docs: Search first. Board: Call `check_in` before any work.";
+        assert_eq!(text.lines().next(), Some(expected));
+        assert!(expected.len() <= WHAT_CODEX_LISTS);
+        assert!(text.contains(long.trim()), "{text}");
     }
 
     #[test]
