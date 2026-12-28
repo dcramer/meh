@@ -1,5 +1,8 @@
-use super::{ALL_WORK, Kit, LONGEST_OF_ALL, Part, Ran, odd::Odd, pretend::Pretend};
-use crate::wall::Budget;
+use super::{
+    ALL_WORK, MAX_TEST_DURATION, Part, Ran, TestRunner, edge_cases::EdgeCaseResult,
+    mock_host::MockFixture,
+};
+use crate::wasm_runtime::Budget;
 use meh_extension_db::{ExtensionDb, MigrationStep};
 use meh_proto::extension::{Package, PageId, Reported, SampledPage, TEST, shortened};
 use serde_json::{Map, Value, json};
@@ -61,7 +64,7 @@ pub fn checks(package: &Package, test: Result<Option<String>, String>) -> Checke
         Ok(test) => (test, None),
         Err(why) => (None, Some(why)),
     };
-    let budget = Budget::new(ALL_WORK, *LONGEST_OF_ALL);
+    let budget = Budget::new(ALL_WORK, *MAX_TEST_DURATION);
     reports(package, (test, unread), Arc::new(budget))
 }
 
@@ -70,37 +73,37 @@ pub(super) fn reports(
     (test, unread): (Option<String>, Option<String>),
     budget: Arc<Budget>,
 ) -> Checked {
-    let kit = match Kit::main(package, &budget) {
+    let runner = match TestRunner::main(package, &budget) {
         Err(_) if !budget.is_spent() => return Checked::default(),
-        it => it.and_then(|it| Kit::around(it, budget, test.as_deref())),
+        it => it.and_then(|it| TestRunner::around(it, budget, test.as_deref())),
     };
-    let kit = match kit {
-        Ok(kit) => kit,
+    let runner = match runner {
+        Ok(runner) => runner,
         Err(why) => return vec![found(TESTS, Err(why))].into(),
     };
-    if kit.parts().is_empty() {
+    if runner.parts().is_empty() {
         return Checked::default();
     }
-    let (samples, broken) = match kit.samples() {
+    let (samples, broken) = match runner.samples() {
         Ok(samples) => (samples, None),
         Err(why) => (Map::new(), Some(found(SAMPLES, Err(why)))),
     };
     let Checked {
         report: mut all,
         pages,
-    } = drawn_with(&samples, broken.is_some(), &kit);
-    if !package.migrations.is_empty() || kit.it.is.scopes.database {
+    } = drawn_with(&samples, broken.is_some(), &runner);
+    if !package.migrations.is_empty() || runner.it.is.scopes.database {
         all.push(found(MIGRATIONS, check_migrations(package)));
     }
     all.extend(broken);
-    let odd = kit.odd(&samples);
+    let odd = runner.edge_cases(&samples);
     if !odd.is_empty() {
         all.push(found(ODD, in_odd_situations(odd)));
     }
-    let tests = match (unread.as_ref().or(kit.unread.as_ref()), test) {
+    let tests = match (unread.as_ref().or(runner.unread.as_ref()), test) {
         (Some(why), _) => Err(why.clone()),
         (None, None) => Ok(format!("There are none. Write them in {TEST}.")),
-        (None, Some(_)) => kit.tests().and_then(ran),
+        (None, Some(_)) => runner.tests().and_then(ran),
     };
     all.push(found(TESTS, tests));
     Checked { report: all, pages }
@@ -123,9 +126,9 @@ fn check_migrations(package: &Package) -> Result<String, String> {
     })
 }
 
-fn drawn_with(samples: &Map<String, Value>, are_broken: bool, kit: &Kit) -> Checked {
+fn drawn_with(samples: &Map<String, Value>, are_broken: bool, runner: &TestRunner) -> Checked {
     let mut all = Checked::default();
-    for (part, page, of) in kit.parts() {
+    for (part, page, of) in runner.parts() {
         let of_an_account = of.get("account").is_some();
         let sample = match (part, page) {
             (Part::Page, Some(id)) => samples
@@ -135,16 +138,16 @@ fn drawn_with(samples: &Map<String, Value>, are_broken: bool, kit: &Kit) -> Chec
             _ => samples.get(part.name()).cloned(),
         };
         let drew = sample.map(|its| {
-            Pretend::sample(part, its.clone())?;
-            let drew = kit.sample(part, page, &json!({}), &json!([]))?;
-            all.pages.extend(kit.page(part, page, its, &drew)?);
+            MockFixture::sample(part, its.clone())?;
+            let drew = runner.sample(part, page, &json!({}), &json!([]))?;
+            all.pages.extend(runner.page(part, page, its, &drew)?);
             Ok(drew.text)
         });
         let field = match (part, page) {
             (Part::Page, Some(id)) => format!("samples.pages.{id}"),
             _ => format!("samples.{}", part.name()),
         };
-        let drew = match (kit.lacks(part, page).map(Err).or(drew), of_an_account) {
+        let drew = match (runner.lacks(part, page).map(Err).or(drew), of_an_account) {
             (Some(drew), _) => drew,
             (None, true) if !are_broken => Err(format!(
                 "It isn't beside this thread, so draw it here: give it a sample in {TEST}, as {field}.",
@@ -157,9 +160,9 @@ fn drawn_with(samples: &Map<String, Value>, are_broken: bool, kit: &Kit) -> Chec
     all
 }
 
-fn in_odd_situations(all: Vec<Odd>) -> Result<String, String> {
+fn in_odd_situations(all: Vec<EdgeCaseResult>) -> Result<String, String> {
     let wrong = all.iter().filter_map(
-        |Odd {
+        |EdgeCaseResult {
              part,
              page,
              when,

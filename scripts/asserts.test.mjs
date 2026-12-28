@@ -1,6 +1,6 @@
 import nodes from 'node:assert/strict';
 import test from 'node:test';
-import { fine, wrong } from '../crates/meh-extensions/src/kit/asserts.mjs';
+import { fine, wrong } from '../crates/meh-extensions/src/test_runner/asserts.mjs';
 
 test("what meh/test's assert is tried with is so in Node", async () => {
   const fails = async (run) => {

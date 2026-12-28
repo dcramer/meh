@@ -1,9 +1,9 @@
 use crate::{
     Call, Drawn, Extension,
     api::{examples, frozen, package, within},
-    kit::{Kit, Part},
+    test_runner::{Part, TestRunner},
 };
-use grows::lost;
+use compat::breaking_changes;
 use jsonschema::Validator;
 use meh_proto::{
     extension::{self, API, Package, TEST},
@@ -12,7 +12,7 @@ use meh_proto::{
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, fs, path::Path};
 
-mod grows;
+mod compat;
 
 const SINCE_A_SCHEMA: u64 = 16;
 const PLUGIN: &str = "plugin.schema.json";
@@ -500,7 +500,7 @@ fn examples_draw() -> (Extension, Vec<Value>) {
     let its = frozen().join(API.to_string()).join("examples/every-part");
     let test = fs::read_to_string(its.join(TEST)).unwrap();
     let package = package(&its);
-    let kit = Kit::of(&package, &test).unwrap();
+    let runner = TestRunner::of(&package, &test).unwrap();
     let big = json!({"files": {"src/cart.ts": {"too_big": true}}});
     let gone = json!({"changes": []});
     let as_is = json!({});
@@ -523,7 +523,7 @@ fn examples_draw() -> (Extension, Vec<Value>) {
     ];
     let drew = all
         .iter()
-        .map(|(part, but, steps)| kit.sample(*part, None, but, steps).unwrap().data);
+        .map(|(part, but, steps)| runner.sample(*part, None, but, steps).unwrap().data);
     let drew = drew.collect();
     (Extension::own(&package).unwrap(), drew)
 }
@@ -661,7 +661,7 @@ fn nothing_that_an_older_schema_has_is_gone_or_needed_or_limited_now() {
                 its["$ref"] = json!(format!("#/definitions/{message}"));
                 its
             });
-            let lost = lost(&then, &now);
+            let lost = breaking_changes(&then, &now);
             assert!(
                 lost.is_empty(),
                 "{number:?}/{message}: {lost:#?}, and an interface only grows"
@@ -669,7 +669,7 @@ fn nothing_that_an_older_schema_has_is_gone_or_needed_or_limited_now() {
         }
         for name in [PLUGIN, VIEW] {
             let then = fs::read_to_string(number.join(name)).unwrap();
-            let lost = lost(&serde_json::from_str(&then).unwrap(), &now(name));
+            let lost = breaking_changes(&serde_json::from_str(&then).unwrap(), &now(name));
             assert!(
                 lost.is_empty(),
                 "{number:?}/{name}: {lost:#?}, and an interface only grows"

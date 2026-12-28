@@ -1,4 +1,9 @@
-use super::{Kit, Part, Pretend, Sample, names::Names, pretend::PretendActivity, steps::read};
+use super::{
+    Part, Sample, TestRunner,
+    id_aliases::IdAliases,
+    mock_host::{MockActivity, MockFixture},
+    ui_actions::parse_drawn,
+};
 use crate::{ThreadInList, shown};
 use meh_link::api::{
     thread_activity::{ThreadActivities, ThreadActivity, ThreadDetails},
@@ -102,8 +107,8 @@ fn with_defaults<T: DeserializeOwned>(
     serde_json::from_value(its).map_err(|why| why.to_string())
 }
 
-impl Pretend {
-    fn activity(&self) -> (&[PretendActivity], &[ThreadInList]) {
+impl MockFixture {
+    fn activity(&self) -> (&[MockActivity], &[ThreadInList]) {
         match self {
             Self::Thread(its) => (&its.activity, its.subthreads.as_deref().unwrap_or_default()),
             Self::Project(its) => (&its.activity, its.threads.as_deref().unwrap_or_default()),
@@ -158,7 +163,7 @@ impl Pretend {
     }
 }
 
-impl Kit {
+impl TestRunner {
     pub(super) fn page(
         &self,
         part: Part,
@@ -170,8 +175,8 @@ impl Kit {
             return Ok(None);
         };
         let clicks = serde_json::from_value(given["clicks"].clone()).unwrap_or_default();
-        let (given, names) = Pretend::sample(part, given)?;
-        let View::Html(its) = read(&names.known(data))?.view else {
+        let (given, names) = MockFixture::sample(part, given)?;
+        let View::Html(its) = parse_drawn(&names.known(data))?.view else {
             return Ok(None);
         };
         let field = match (part, page) {
@@ -189,7 +194,7 @@ impl Kit {
         let threads = threads.map(|items| json!(ThreadActivities { items, omitted: 0 }));
         let place = match (part, page, &given) {
             (Part::Page, Some(id), _) => format!("pages.{id}"),
-            (Part::Page, None, Pretend::Account(_)) => "page of its account".to_owned(),
+            (Part::Page, None, MockFixture::Account(_)) => "page of its account".to_owned(),
             (part, _, _) => part.name().to_owned(),
         };
         let page = SampledPage {
@@ -217,7 +222,7 @@ pub fn render_sample(
     place: &str,
     PageState { at, actions }: &PageState,
 ) -> Result<Option<SampledPage>, String> {
-    let kit = Kit::of(package, test)?;
+    let runner = TestRunner::of(package, test)?;
     let (part, page) = match place {
         "panel" => (Part::Panel, None),
         other => match other.strip_prefix("pages.") {
@@ -228,7 +233,7 @@ pub fn render_sample(
             None => (Part::Page, None),
         },
     };
-    let mut samples = kit.samples()?;
+    let mut samples = runner.samples()?;
     let given = match page {
         Some(id) => samples
             .get_mut("pages")
@@ -244,11 +249,11 @@ pub fn render_sample(
     if let Some(at) = at {
         call["at"] = at.clone();
     }
-    let sample = shown(&kit.runs(&call)?)?;
-    kit.page(part, page, given, &sample)
+    let sample = shown(&runner.runs(&call)?)?;
+    runner.page(part, page, given, &sample)
 }
 
-fn with_mock_names(names: &Names, page: &SampledPage) -> Result<SampledPage, String> {
+fn with_mock_names(names: &IdAliases, page: &SampledPage) -> Result<SampledPage, String> {
     let its = json!({"data": page.data, "threads": page.threads, "details": page.details});
     let its: Value =
         serde_json::from_str(&names.back(&its.to_string())).map_err(|why| why.to_string())?;

@@ -1,22 +1,24 @@
-mod names;
-pub mod odd;
+pub mod edge_cases;
+mod id_aliases;
+pub mod mock_host;
 pub mod page;
-pub mod pretend;
 pub mod report;
-mod steps;
+mod ui_actions;
 
 use crate::{
     Action, Ask, Call, Drew, Extension, Of, SqlStatement, SqlValue, WidgetStep, shown,
-    strip::without_types,
-    wall::{Budget, LONGEST_OF_ALL, MOST_WORK, Now, Ready, Wall},
+    ts_strip::strip_types,
+    wasm_runtime::{
+        Budget, CallOutcome, CompiledSnapshot, DEFAULT_FUEL, MAX_TEST_DURATION, WasmSandbox,
+    },
 };
+use id_aliases::IdAliases;
 use meh_extension_db::{ExtensionDb, MigrationStep, RenderBudget};
 use meh_proto::{
     extension::{Migration, Package, PageId, TEST},
     ui::pick::Then,
 };
-use names::Names;
-use pretend::{Effects, Host, Known, Need, Pretend};
+use mock_host::{Effects, MockFixture, MockHost, MockResponses, PendingRequest};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
@@ -26,9 +28,9 @@ use std::{
     sync::{Arc, Mutex},
     task::{Context, Poll, Waker},
 };
-use steps::{Step, in_words, read, rows_in_words};
+use ui_actions::{UiAction, format_drawn, format_rows, parse_drawn};
 
-const ALL_WORK: u64 = 20 * MOST_WORK;
+const ALL_WORK: u64 = 20 * DEFAULT_FUEL;
 const MAX_TEST_DBS: usize = 16;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,9 +39,9 @@ pub struct Ran {
     pub failed: Option<String>,
 }
 
-pub struct Kit {
+pub struct TestRunner {
     it: Extension,
-    test: Ready,
+    test: CompiledSnapshot,
     unread: Option<String>,
     budget: Arc<Budget>,
 }
@@ -94,7 +96,7 @@ enum Tries {
         #[serde(default)]
         at: Value,
         data: Value,
-        step: Step,
+        step: UiAction,
     },
     Runs {
         #[serde(flatten)]
@@ -102,7 +104,7 @@ enum Tries {
         action: Value,
     },
     GoesOn {
-        answers: Known,
+        answers: MockResponses,
     },
     DbOpen {
         #[serde(default)]
@@ -231,7 +233,7 @@ impl TestDbs {
 #[serde(untagged)]
 enum Said {
     Needs {
-        needs: Vec<Need>,
+        needs: Vec<PendingRequest>,
     },
     Missing {
         missing: String,
@@ -259,8 +261,8 @@ enum Said {
 }
 
 struct Going<'a> {
-    host: Arc<Host<'a>>,
-    names: Names,
+    host: Arc<MockHost<'a>>,
+    names: IdAliases,
     run: Pin<Box<dyn Future<Output = Result<Said, String>> + 'a>>,
 }
 
@@ -280,9 +282,13 @@ impl Going<'_> {
     }
 }
 
-impl Kit {
+impl TestRunner {
     pub fn of(package: &Package, test: &str) -> Result<Self, String> {
-        let it = Self::within(Budget::new(ALL_WORK, *LONGEST_OF_ALL), package, Some(test))?;
+        let it = Self::within(
+            Budget::new(ALL_WORK, *MAX_TEST_DURATION),
+            package,
+            Some(test),
+        )?;
         it.unread.clone().map_or(Ok(it), Err)
     }
 
@@ -299,8 +305,8 @@ impl Kit {
 
     fn around(it: Extension, budget: Arc<Budget>, test: Option<&str>) -> Result<Self, String> {
         let loads = |test: &str| {
-            let test = without_types(test, TEST)?;
-            Wall::around_a_test(&test, &it.code, budget.clone()).map(|its| its.ready())
+            let test = strip_types(test, TEST)?;
+            WasmSandbox::around_a_test(&test, &it.code, budget.clone()).map(|its| its.ready())
         };
         let (test, unread) = match test.map(loads) {
             Some(Ok(test)) => (test, None),
@@ -357,18 +363,20 @@ impl Kit {
     }
 
     fn runs(&self, call: &Value) -> Result<String, String> {
-        let mut wall = self.test.starts()?;
+        let mut sandbox = self.test.starts()?;
         let mut going = None;
         let mut dbs = TestDbs::default();
-        let mut now = wall.call(call)?;
+        let mut outcome = sandbox.call(call)?;
         loop {
-            now = match now {
-                Now::Said(words) => return Ok(words),
-                Now::Failed(why) => return Err(why),
-                Now::Asks(asks) if asks.is_empty() => return Err("It never finished.".to_owned()),
-                Now::Asks(asks) => {
+            outcome = match outcome {
+                CallOutcome::Said(words) => return Ok(words),
+                CallOutcome::Failed(why) => return Err(why),
+                CallOutcome::Asks(asks) if asks.is_empty() => {
+                    return Err("It never finished.".to_owned());
+                }
+                CallOutcome::Asks(asks) => {
                     let all = asks.into_iter();
-                    wall.answers(
+                    sandbox.answers(
                         all.map(|ask| (ask.id, self.tries(&ask.words, &mut going, &mut dbs))),
                     )?
                 }
@@ -428,13 +436,13 @@ impl Kit {
                 going
             }
             Tries::Draws { of, at } => {
-                let at = at.map(|at| Names::of(&mut of.given.clone()).known(at));
+                let at = at.map(|at| IdAliases::of(&mut of.given.clone()).known(at));
                 self.starts(of, dbs, |part, page, host| {
                     Box::pin(self.draws(part, page, host, at))
                 })?
             }
             Tries::Runs { of, action } => {
-                let action = Names::of(&mut of.given.clone()).known(action);
+                let action = IdAliases::of(&mut of.given.clone()).known(action);
                 self.starts(of, dbs, |part, _, host| {
                     Box::pin(self.clicks(part, host, action))
                 })?
@@ -449,10 +457,10 @@ impl Kit {
                 }));
             }
             Tries::Steps { of, at, data, step } => {
-                let names = Names::of(&mut of.given.clone());
-                let drawn = read(&data)?;
+                let names = IdAliases::of(&mut of.given.clone());
+                let drawn = parse_drawn(&data)?;
                 let taken = step.takes(of.part, &at, &drawn).or_else(|why| {
-                    let step: Step = shown(&names.known(&step).to_string())?;
+                    let step: UiAction = shown(&names.known(&step).to_string())?;
                     step.takes(of.part, &at, &drawn)
                         .map_err(|_| names.back(&why))
                 });
@@ -483,14 +491,14 @@ impl Kit {
         run: impl FnOnce(
             Part,
             Option<PageId>,
-            Arc<Host<'a>>,
+            Arc<MockHost<'a>>,
         ) -> Pin<Box<dyn Future<Output = Result<Said, String>> + 'a>>,
     ) -> Result<Going<'a>, String> {
-        let names = Names::of(&mut of.given);
-        let given = Pretend::read(of.part, of.given)?;
+        let names = IdAliases::of(&mut of.given);
+        let given = MockFixture::read(of.part, of.given)?;
         let db = match of.db {
             Some(id) => {
-                if of.part != Part::Page || !matches!(given, Pretend::Account(_)) {
+                if of.part != Part::Page || !matches!(given, MockFixture::Account(_)) {
                     return Err(
                         "db can only be passed to render.page({ account, db }) or render.glance({ account, db })"
                             .to_owned(),
@@ -501,7 +509,7 @@ impl Kit {
             None => None,
         };
         self.it.forgets();
-        let host = Arc::new(Host::with_db(&self.it, given, of.has_a_function, db));
+        let host = Arc::new(MockHost::with_db(&self.it, given, of.has_a_function, db));
         let run = run(of.part, of.page, host.clone());
         Ok(Going { host, names, run })
     }
@@ -510,7 +518,7 @@ impl Kit {
         &self,
         part: Part,
         page: Option<PageId>,
-        host: Arc<Host<'_>>,
+        host: Arc<MockHost<'_>>,
         at: Option<Value>,
     ) -> Result<Said, String> {
         let from_the_start = at.clone().unwrap_or_default();
@@ -519,7 +527,7 @@ impl Kit {
         let call = match (part, &known) {
             (Part::Panel, _) => Call::Panel { at: from_the_start },
             (Part::Settings, _) => Call::Settings { at },
-            (Part::Page, pretend::About::Project(_)) => Call::Page {
+            (Part::Page, mock_host::ResolvedFixture::Project(_)) => Call::Page {
                 page,
                 at: from_the_start,
             },
@@ -531,9 +539,9 @@ impl Kit {
         let of = self.whose(&known);
         let Drew { said, drawn } = self.it.draw(of, &call, |ask| host.answer(ask)).await?;
         Ok(Said::Drew {
-            text: in_words(part, &its_at, &drawn),
+            text: format_drawn(part, &its_at, &drawn),
             data: shown(&said)?,
-            rows: rows_in_words(&drawn.view),
+            rows: format_rows(&drawn.view),
             requests: host.requests(),
         })
     }
@@ -542,7 +550,7 @@ impl Kit {
         &self,
         part: Part,
         page: Option<PageId>,
-        host: Arc<Host<'_>>,
+        host: Arc<MockHost<'_>>,
     ) -> Result<Said, String> {
         let known = host.given().known_to(&self.it.id)?;
         let asks = |ask| host.answer(ask);
@@ -553,11 +561,11 @@ impl Kit {
                 shown::<Option<crate::Glance>>(&gave)?;
                 shown(&gave)?
             }
-            (Part::Page, pretend::About::Project(its)) => {
+            (Part::Page, mock_host::ResolvedFixture::Project(its)) => {
                 let gave = self.it.page_glance(its, page, asks).await?;
                 json!(gave)
             }
-            (Part::Page, pretend::About::Account(its)) => {
+            (Part::Page, mock_host::ResolvedFixture::Account(its)) => {
                 let gave = self.it.page_glance_of_account(its, page, asks).await?;
                 json!(gave)
             }
@@ -566,7 +574,12 @@ impl Kit {
         Ok(Said::Glance { glance })
     }
 
-    async fn clicks(&self, part: Part, host: Arc<Host<'_>>, action: Value) -> Result<Said, String> {
+    async fn clicks(
+        &self,
+        part: Part,
+        host: Arc<MockHost<'_>>,
+        action: Value,
+    ) -> Result<Said, String> {
         let Action { does, about } = Action::of(action)?;
         let known = host.given().known_to(&self.it.id)?;
         let call = match part {
@@ -584,16 +597,16 @@ impl Kit {
         Ok(Said::Did { effects, changes })
     }
 
-    fn whose<'a>(&'a self, known: &'a pretend::About) -> Of<'a> {
+    fn whose<'a>(&'a self, known: &'a mock_host::ResolvedFixture) -> Of<'a> {
         match known {
-            pretend::About::Thread(its) => Of::Thread(self.it.its(its)),
-            pretend::About::Project(its) => Of::Project(its),
-            pretend::About::Account(its) => Of::Account(its),
+            mock_host::ResolvedFixture::Thread(its) => Of::Thread(self.it.its(its)),
+            mock_host::ResolvedFixture::Project(its) => Of::Project(its),
+            mock_host::ResolvedFixture::Account(its) => Of::Account(its),
         }
     }
 }
 
 #[cfg(test)]
-pub mod ours;
+pub mod bundled_tests;
 #[cfg(test)]
 mod tests;

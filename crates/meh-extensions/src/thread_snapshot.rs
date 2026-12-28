@@ -6,7 +6,7 @@ use meh_link::{
 use meh_proto::id::ThreadId;
 
 impl Thread {
-    pub fn known(id: ThreadId, listed: &Listed, state: &State) -> Self {
+    pub fn from_listed(id: ThreadId, listed: &Listed, state: &State) -> Self {
         let project = state.projects.get(&listed.project);
         let repository = project.and_then(|project| project.on_github());
         Self {
@@ -23,7 +23,7 @@ impl Thread {
 }
 
 impl ThreadInList {
-    fn known(id: ThreadId, listed: &Listed) -> Self {
+    fn from_listed(id: ThreadId, listed: &Listed) -> Self {
         Self {
             id,
             title: listed.summary.title.clone(),
@@ -32,9 +32,9 @@ impl ThreadInList {
         }
     }
 
-    pub fn those(threads: Vec<ThreadId>, all: &Threads) -> Vec<Self> {
+    pub fn from_ids(threads: Vec<ThreadId>, all: &Threads) -> Vec<Self> {
         let threads = threads.into_iter();
-        let known = threads.filter_map(|id| Some(Self::known(id, all.get(&id)?)));
+        let known = threads.filter_map(|id| Some(Self::from_listed(id, all.get(&id)?)));
         known.collect()
     }
 }

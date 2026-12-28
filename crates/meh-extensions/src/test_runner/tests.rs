@@ -24,7 +24,7 @@ fn a_panel(draws: &str) -> Package {
 
 fn runs(package: &Package, test: &str) -> Vec<Ran> {
     let test = format!("import {{ assert, render, test }} from \"meh/test\";\n{test}");
-    Kit::of(package, &test).unwrap().tests().unwrap()
+    TestRunner::of(package, &test).unwrap().tests().unwrap()
 }
 
 fn once(package: &Package, body: &str) -> Result<(), String> {
@@ -122,7 +122,7 @@ fn a_test_reaches_nothing() {
     assert_eq!(once(&it, gone), Ok(()));
     for from in ["node:fs", "../plugin.json", "../../other/tools.meh/main.ts"] {
         let test = format!("import it from \"{from}\";\nit;");
-        let why = Kit::of(&it, &test).err().unwrap();
+        let why = TestRunner::of(&it, &test).err().unwrap();
         assert!(why.contains(from), "{why}");
     }
     let main = Package {
@@ -130,7 +130,7 @@ fn a_test_reaches_nothing() {
         ..it
     };
     assert!(
-        Kit::of(&main, "").is_err(),
+        TestRunner::of(&main, "").is_err(),
         "nor does an extension reach its tests"
     );
 }
@@ -412,11 +412,11 @@ await assert.rejects(async () => assert.ok(false, new RangeError(\"mine\")), Ran
 fn an_endless_loop_ends_at_its_time_also_in_the_interpreter_of_a_mac() {
     let within = Duration::from_millis(300);
     let too_long = Some("It took too long, so meh stopped it.".to_owned());
-    let endless = Wall::with_only_its_time("for (;;);", within);
+    let endless = WasmSandbox::with_only_its_time("for (;;);", within);
     assert_eq!(endless.err(), too_long);
     #[cfg(has_the_older_engine)]
     assert_eq!(
-        Wall::in_the_interpreter("for (;;);", within).err(),
+        WasmSandbox::in_the_interpreter("for (;;);", within).err(),
         too_long
     );
 }
@@ -451,12 +451,17 @@ fn all_tests_share_one_budget() {
     let test = "import { test } from \"meh/test\";
 test(\"never ends\", () => { for (;;); });
 test(\"is fine\", () => {});";
-    let kit = Kit::within(Budget::new(MOST_WORK, *LONGEST_OF_ALL), &it, Some(test)).unwrap();
-    let all = kit.tests().unwrap().into_iter().map(|ran| ran.failed);
+    let runner = TestRunner::within(
+        Budget::new(DEFAULT_FUEL, *MAX_TEST_DURATION),
+        &it,
+        Some(test),
+    )
+    .unwrap();
+    let all = runner.tests().unwrap().into_iter().map(|ran| ran.failed);
     let all: Vec<_> = all.map(Option::unwrap).collect();
     assert!(all[0].starts_with("It took too long"), "{all:?}");
     assert!(all[1].starts_with("It wasn't run"), "{all:?}");
-    let late = Kit::within(Budget::new(MOST_WORK, Duration::ZERO), &it, Some(test));
+    let late = TestRunner::within(Budget::new(DEFAULT_FUEL, Duration::ZERO), &it, Some(test));
     assert_eq!(late.err().unwrap(), "It took too long, so meh stopped it.");
 }
 
@@ -897,7 +902,10 @@ test("forgot await", async () => {
   const handle = await db.open();
   handle.exec("INSERT INTO items (id, name) VALUES (1, 'x')");
 });"#;
-    let failed = Kit::of(&package, unawaited).unwrap().tests().unwrap();
+    let failed = TestRunner::of(&package, unawaited)
+        .unwrap()
+        .tests()
+        .unwrap();
     assert!(
         failed[0]
             .failed

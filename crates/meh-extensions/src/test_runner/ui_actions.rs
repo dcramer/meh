@@ -9,7 +9,7 @@ use serde_json::Value;
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Step {
+pub enum UiAction {
     Open(String),
     Pick {
         label: String,
@@ -41,7 +41,7 @@ fn back(part: Part, at: &Value, drawn: &Drawn) -> Option<Value> {
     is_there.then_some(up)
 }
 
-pub fn in_words(part: Part, at: &Value, drawn: &Drawn) -> String {
+pub fn format_drawn(part: Part, at: &Value, drawn: &Drawn) -> String {
     let back = back(part, at, drawn).map(|_| "[Back]".to_owned());
     let all = [
         back.unwrap_or_default(),
@@ -73,7 +73,7 @@ fn the_one<T>(all: Vec<(&str, T)>, name: &str, what: &str, more: &str) -> Result
     }
 }
 
-impl Step {
+impl UiAction {
     pub fn takes(&self, part: Part, at: &Value, drawn: &Drawn) -> Result<Then, String> {
         let parts = parts(&drawn.view);
         match self {
@@ -191,7 +191,7 @@ fn clicks(button: &Button, typed: Option<&str>) -> Result<Then, String> {
     Ok(Then::Does(Asks::says(action, text)))
 }
 
-pub fn rows_in_words(view: &View) -> Vec<String> {
+pub fn format_rows(view: &View) -> Vec<String> {
     let parts = parts(view).into_iter();
     let rows = parts.filter_map(|part| match part {
         View::Rows { rows, .. } => Some(rows),
@@ -201,6 +201,6 @@ pub fn rows_in_words(view: &View) -> Vec<String> {
     rows.map(|row| row.in_words()).collect()
 }
 
-pub fn read(data: &Value) -> Result<Drawn, String> {
+pub fn parse_drawn(data: &Value) -> Result<Drawn, String> {
     serde_json::from_value(data.clone()).map_err(|error| error.to_string())
 }

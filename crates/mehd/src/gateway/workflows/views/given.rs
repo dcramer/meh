@@ -261,7 +261,7 @@ impl Given {
         let (about, listed) = match of {
             Of::Thread(thread) => {
                 where_it_runs(view, thread)?;
-                let its = Thread::known(thread, &index.threads[&thread], state);
+                let its = Thread::from_listed(thread, &index.threads[&thread], state);
                 (About::Thread(Box::new(its)), threads_of(index, of))
             }
             Of::Project(project, _) => {
@@ -288,7 +288,7 @@ impl Given {
             None
         };
         let listed = match scopes_in(manifest).is_ok_and(|scopes| scopes.threads) {
-            true => ThreadInList::those(listed, &index.threads),
+            true => ThreadInList::from_ids(listed, &index.threads),
             false => vec![],
         };
         let page_identity = page_key(id, of).and_then(|key| views::page_identity(view, key));

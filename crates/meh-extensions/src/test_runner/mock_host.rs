@@ -1,4 +1,4 @@
-use super::{Part, names::Names, odd::Otherwise};
+use super::{Part, edge_cases::FallbackHost, id_aliases::IdAliases};
 use crate::{
     Account, Ask, DbAsk, Destination, Extension, GitHub, InAccount, List, OfAccount, Project, Say,
     SendsTo, Thread, ThreadInList,
@@ -31,19 +31,19 @@ fn that_is_there<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Value>, D:
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum Pretend {
-    Thread(Box<PretendThread>),
-    Project(PretendProject),
-    Account(PretendAccount),
+pub enum MockFixture {
+    Thread(Box<MockThread>),
+    Project(MockProject),
+    Account(MockAccount),
 }
 
-pub enum About {
+pub enum ResolvedFixture {
     Thread(Box<Thread>),
     Project(Project),
     Account(InAccount),
 }
 
-impl Pretend {
+impl MockFixture {
     pub fn read(part: Part, given: Value) -> Result<Self, String> {
         let fields = given.as_object().into_iter().flat_map(Map::keys);
         if let Some(odd) = fields.clone().find(|its| !KINDS.contains(&&***its)) {
@@ -62,9 +62,9 @@ impl Pretend {
         is_fine.then_some(given).ok_or_else(why)
     }
 
-    pub fn sample(part: Part, mut given: Value) -> Result<(Self, Names), String> {
+    pub fn sample(part: Part, mut given: Value) -> Result<(Self, IdAliases), String> {
         let named = |why| format!("samples.{} in {TEST}: {why}", part.name());
-        let names = Names::of(&mut given);
+        let names = IdAliases::of(&mut given);
         let clicks = given.as_object_mut().and_then(|its| its.remove("clicks"));
         let clicks = serde_json::from_value::<Option<Vec<String>>>(clicks.unwrap_or_default());
         clicks.map_err(|why| named(format!("clicks: {why}")))?;
@@ -72,37 +72,37 @@ impl Pretend {
         Ok((given, names))
     }
 
-    pub fn known_to(&self, extension: &str) -> Result<About, String> {
+    pub fn known_to(&self, extension: &str) -> Result<ResolvedFixture, String> {
         Ok(match self {
-            Self::Thread(its) => About::Thread(Box::new(its.known_to(extension)?)),
-            Self::Project(its) => About::Project(its.known()),
-            Self::Account(its) => About::Account(its.known()),
+            Self::Thread(its) => ResolvedFixture::Thread(Box::new(its.known_to(extension)?)),
+            Self::Project(its) => ResolvedFixture::Project(its.known()),
+            Self::Account(its) => ResolvedFixture::Account(its.known()),
         })
     }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub struct PretendThread {
+pub struct MockThread {
     pub id: Option<ThreadId>,
     pub title: Option<String>,
     pub project: Option<String>,
     pub is_chat: bool,
-    pub pull_request: Option<ItsPullRequest>,
-    pub github: Option<ItsGitHub>,
+    pub pull_request: Option<MockPullRequest>,
+    pub github: Option<MockGitHub>,
     pub saved: Option<Value>,
     pub saved_for_project: Option<Value>,
     #[serde(deserialize_with = "that_is_there")]
     pub branch: Option<Value>,
     pub changes: Option<Vec<FileChange>>,
     pub diffs: BTreeMap<String, String>,
-    pub files: Option<BTreeMap<String, ItsFile>>,
+    pub files: Option<BTreeMap<String, MockFile>>,
     pub subthreads: Option<Vec<ThreadInList>>,
-    pub activity: Vec<PretendActivity>,
+    pub activity: Vec<MockActivity>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct PretendActivity {
+pub struct MockActivity {
     pub thread: ThreadId,
     #[serde(default)]
     pub details: Map<String, Value>,
@@ -112,7 +112,7 @@ pub struct PretendActivity {
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ItsPullRequest {
+pub struct MockPullRequest {
     pub number: u64,
     pub url: String,
     pub state: Value,
@@ -120,13 +120,13 @@ pub struct ItsPullRequest {
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ItsGitHub {
+pub struct MockGitHub {
     pub repository: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(untagged)]
-pub enum ItsFile {
+pub enum MockFile {
     Text(String),
     Else(BTreeMap<String, bool>),
     Gone(()),
@@ -134,23 +134,23 @@ pub enum ItsFile {
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub struct PretendProject {
+pub struct MockProject {
     pub id: Option<ProjectId>,
     pub name: Option<String>,
     pub threads: Option<Vec<ThreadInList>>,
-    pub activity: Vec<PretendActivity>,
+    pub activity: Vec<MockActivity>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub struct PretendAccount {
+pub struct MockAccount {
     pub signed_in: bool,
     pub user_id: Option<String>,
-    pub sends_to: Option<PretendChoice>,
-    pub responses: BTreeMap<String, Answer>,
+    pub sends_to: Option<MockChoice>,
+    pub responses: BTreeMap<String, MockResponse>,
 }
 
-impl Default for PretendAccount {
+impl Default for MockAccount {
     fn default() -> Self {
         Self {
             signed_in: true,
@@ -163,14 +163,14 @@ impl Default for PretendAccount {
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct PretendChoice {
+pub struct MockChoice {
     pub label: String,
     pub value: Value,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Answer {
+pub struct MockResponse {
     #[serde(default = "fine")]
     pub status: u16,
     #[serde(default)]
@@ -206,7 +206,7 @@ pub struct Posted {
     pub body: Value,
 }
 
-impl PretendThread {
+impl MockThread {
     pub fn known_to(&self, extension: &str) -> Result<Thread, String> {
         let pull_request = self.pull_request.as_ref().map(|its| {
             let its = json!({"number": its.number, "url": its.url, "state": its.state,
@@ -251,22 +251,22 @@ impl PretendThread {
 
     fn those_there(&self) -> Option<impl Iterator<Item = &String>> {
         let all = self.files.as_ref()?.iter();
-        let there = all.filter(|(_, its)| !matches!(its, ItsFile::Gone(())));
+        let there = all.filter(|(_, its)| !matches!(its, MockFile::Gone(())));
         Some(there.map(|(path, _)| path))
     }
 
     fn reads(&self, path: &str) -> Option<Result<Value, String>> {
         Some(match self.files.as_ref()?.get(path)? {
-            ItsFile::Text(text) => Ok(json!({ "text": text })),
-            ItsFile::Else(its) => Ok(json!(its)),
-            ItsFile::Gone(()) => Err(format!("{path} isn't there")),
+            MockFile::Text(text) => Ok(json!({ "text": text })),
+            MockFile::Else(its) => Ok(json!(its)),
+            MockFile::Gone(()) => Err(format!("{path} isn't there")),
         })
     }
 
     fn lists(&self, path: &str) -> Option<Result<Value, String>> {
         let its = self.files.as_ref()?.get(path);
         match its {
-            Some(ItsFile::Gone(())) => return Some(Err(format!("{path} isn't there"))),
+            Some(MockFile::Gone(())) => return Some(Err(format!("{path} isn't there"))),
             Some(_) => return Some(Ok(Value::Null)),
             None => {}
         }
@@ -290,7 +290,7 @@ impl PretendThread {
     }
 }
 
-impl PretendProject {
+impl MockProject {
     pub fn known(&self) -> Project {
         Project {
             id: self.id.unwrap_or_else(|| ProjectId::made_at(1)),
@@ -299,7 +299,7 @@ impl PretendProject {
     }
 }
 
-impl PretendAccount {
+impl MockAccount {
     pub fn known(&self) -> InAccount {
         InAccount {
             sign_in: "pretend".to_owned(),
@@ -315,21 +315,21 @@ impl PretendAccount {
     }
 }
 
-pub struct Host<'a> {
+pub struct MockHost<'a> {
     of: &'a Extension,
-    given: Pretend,
-    known: Option<Mutex<Known>>,
-    otherwise: Option<Otherwise>,
+    given: MockFixture,
+    known: Option<Mutex<MockResponses>>,
+    otherwise: Option<FallbackHost>,
     db: Mutex<Option<Arc<Mutex<ExtensionDb>>>>,
     db_budget: Mutex<RenderBudget>,
     effects: Mutex<Effects>,
     seen: Mutex<Seen>,
 }
 
-pub type Known = BTreeMap<String, Option<Answer>>;
+pub type MockResponses = BTreeMap<String, Option<MockResponse>>;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct Need {
+pub struct PendingRequest {
     id: String,
     url: String,
     method: &'static str,
@@ -343,7 +343,7 @@ pub struct Need {
 struct Seen {
     requests: Vec<String>,
     asked: usize,
-    needs: Vec<Need>,
+    needs: Vec<PendingRequest>,
     missing: Vec<String>,
 }
 
@@ -382,14 +382,14 @@ fn missing(ask: &Ask) -> String {
     format!("it asks for {asks}, and what's pretended has no {gives}")
 }
 
-impl<'a> Host<'a> {
-    pub fn of(of: &'a Extension, given: Pretend, has_a_function: bool) -> Self {
+impl<'a> MockHost<'a> {
+    pub fn of(of: &'a Extension, given: MockFixture, has_a_function: bool) -> Self {
         Self::with_db(of, given, has_a_function, None)
     }
 
     pub fn with_db(
         of: &'a Extension,
-        given: Pretend,
+        given: MockFixture,
         has_a_function: bool,
         db: Option<Arc<Mutex<ExtensionDb>>>,
     ) -> Self {
@@ -405,14 +405,14 @@ impl<'a> Host<'a> {
         }
     }
 
-    pub fn oddly(of: &'a Extension, given: Pretend, otherwise: Otherwise) -> Self {
+    pub fn with_fallback(of: &'a Extension, given: MockFixture, otherwise: FallbackHost) -> Self {
         Self {
             otherwise: Some(otherwise),
             ..Self::of(of, given, false)
         }
     }
 
-    pub fn given(&self) -> &Pretend {
+    pub fn given(&self) -> &MockFixture {
         &self.given
     }
 
@@ -428,11 +428,11 @@ impl<'a> Host<'a> {
         self.seen.lock().unwrap().missing.first().cloned()
     }
 
-    pub fn needs(&self) -> Vec<Need> {
+    pub fn needs(&self) -> Vec<PendingRequest> {
         std::mem::take(&mut self.seen.lock().unwrap().needs)
     }
 
-    pub fn knows(&self, more: Known) {
+    pub fn knows(&self, more: MockResponses) {
         if let Some(known) = &self.known {
             known.lock().unwrap().extend(more);
         }
@@ -444,13 +444,13 @@ impl<'a> Host<'a> {
         let answer = match ask {
             Ask::Say(say) => Some(Ok(self.says(say))),
             Ask::Look(look) => match &self.given {
-                Pretend::Thread(its) => its.looks(&look),
-                Pretend::Project(_) | Pretend::Account(_) => None,
+                MockFixture::Thread(its) => its.looks(&look),
+                MockFixture::Project(_) | MockFixture::Account(_) => None,
             },
             Ask::List(_) => match &self.given {
-                Pretend::Thread(its) => its.subthreads.as_ref().map(|its| Ok(json!(its))),
-                Pretend::Project(its) => its.threads.as_ref().map(|its| Ok(json!(its))),
-                Pretend::Account(_) => None,
+                MockFixture::Thread(its) => its.subthreads.as_ref().map(|its| Ok(json!(its))),
+                MockFixture::Project(its) => its.threads.as_ref().map(|its| Ok(json!(its))),
+                MockFixture::Account(_) => None,
             },
             Ask::Account(ask) => self.in_account(ask).await,
             Ask::Db(ask) => self.in_db(ask),
@@ -493,7 +493,7 @@ impl<'a> Host<'a> {
     }
 
     fn in_db(&self, ask: DbAsk) -> Option<Result<Value, String>> {
-        let Pretend::Account(its) = &self.given else {
+        let MockFixture::Account(its) = &self.given else {
             return None;
         };
         if !its.signed_in {
@@ -538,7 +538,7 @@ impl<'a> Host<'a> {
     }
 
     async fn in_account(&self, ask: OfAccount) -> Option<Result<Value, String>> {
-        let Pretend::Account(its) = &self.given else {
+        let MockFixture::Account(its) = &self.given else {
             return None;
         };
         if !its.signed_in {
@@ -591,11 +591,7 @@ impl<'a> Host<'a> {
         }
     }
 
-    async fn can_send_to(
-        &self,
-        its: &PretendAccount,
-        to: &Destination,
-    ) -> Option<Result<(), String>> {
+    async fn can_send_to(&self, its: &MockAccount, to: &Destination) -> Option<Result<(), String>> {
         let Destination {
             url,
             pointer,
@@ -619,22 +615,22 @@ impl<'a> Host<'a> {
 
     async fn answers(
         &self,
-        its: &PretendAccount,
+        its: &MockAccount,
         method: &'static str,
         url: String,
         body: Option<Value>,
         pages: Option<u32>,
-    ) -> Option<Answer> {
+    ) -> Option<MockResponse> {
         let Some(known) = &self.known else {
             let said = its.responses.get(&format!("{method} {url}"));
             let said = said.or_else(|| its.responses.get(&url)).cloned();
-            return said.or_else(|| self.otherwise.as_ref().map(Otherwise::service));
+            return said.or_else(|| self.otherwise.as_ref().map(FallbackHost::service));
         };
         let id = {
             let mut seen = self.seen.lock().unwrap();
             seen.asked += 1;
             let id = seen.asked.to_string();
-            seen.needs.push(Need {
+            seen.needs.push(PendingRequest {
                 id: id.clone(),
                 url,
                 method,
@@ -651,7 +647,7 @@ impl<'a> Host<'a> {
     }
 }
 
-impl Answer {
+impl MockResponse {
     fn fits(&self, host: &str) -> Result<(), String> {
         match self.json.to_string().len() > LARGEST_ANSWER {
             true => Err(address::answered_more_than(host, LARGEST_ANSWER)),

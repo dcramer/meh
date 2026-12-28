@@ -49,7 +49,7 @@ fn is_number(line: &str) -> bool {
     line.bytes().all(|it| it.is_ascii_digit())
 }
 
-pub fn without_types(code: &str, file: &'static str) -> Result<String, String> {
+pub fn strip_types(code: &str, file: &'static str) -> Result<String, String> {
     let map = Lrc::<SourceMap>::default();
     let heard = Heard::default();
     let listener = Listener {
@@ -79,7 +79,7 @@ mod tests {
     #[test]
     fn taking_types_out_moves_nothing() {
         let code = "import { type Thread } from \"meh\";\nconst a = (b: string) => b as unknown;\n";
-        let plain = without_types(code, MAIN).unwrap();
+        let plain = strip_types(code, MAIN).unwrap();
         assert_eq!(plain.lines().count(), code.lines().count());
         assert_eq!(plain.find("=> b"), code.find("=> b"));
         assert!(
@@ -91,7 +91,7 @@ mod tests {
     #[test]
     fn a_mistake_says_its_line() {
         for file in [MAIN, TEST] {
-            let wrong = without_types("const a = 1;\nconst b = ;\n", file).unwrap_err();
+            let wrong = strip_types("const a = 1;\nconst b = ;\n", file).unwrap_err();
             assert!(wrong.ends_with(&format!(" ({file}:2)")), "{wrong}");
         }
     }

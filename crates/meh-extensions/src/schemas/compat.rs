@@ -31,7 +31,7 @@ struct Both<'a> {
     seen: Vec<(&'a Value, &'a Value)>,
 }
 
-pub fn lost(then: &Value, now: &Value) -> Vec<String> {
+pub fn breaking_changes(then: &Value, now: &Value) -> Vec<String> {
     let mut both = Both {
         then,
         now,
@@ -260,7 +260,7 @@ fn with(at: &str, change: impl FnOnce(&mut Value)) -> Vec<String> {
     let mut now = then.clone();
     let its = now.pointer_mut(at);
     change(its.unwrap_or_else(|| panic!("there's no {at}")));
-    lost(&then, &now)
+    breaking_changes(&then, &now)
 }
 
 fn without(at: &str, name: &str) -> Vec<String> {
@@ -386,6 +386,6 @@ fn what_is_taken_from_a_message_is_named() {
     let mut now = then.clone();
     let open = now.pointer_mut("/definitions/PageRequest/oneOf/0/properties");
     open.unwrap().as_object_mut().unwrap().remove("target");
-    assert!(!lost(&then, &now).is_empty());
-    assert!(lost(&then, &then).is_empty());
+    assert!(!breaking_changes(&then, &now).is_empty());
+    assert!(breaking_changes(&then, &then).is_empty());
 }

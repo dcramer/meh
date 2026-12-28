@@ -9,7 +9,7 @@ enum Its<F: Future> {
     Done(F::Output),
 }
 
-pub async fn together<F: Future>(all: impl Iterator<Item = F>) -> Vec<F::Output> {
+pub async fn join_all<F: Future>(all: impl Iterator<Item = F>) -> Vec<F::Output> {
     let mut all: Vec<_> = all.map(|it| Its::Going(Box::pin(it))).collect();
     poll_fn(|cx| {
         let mut is_done = true;

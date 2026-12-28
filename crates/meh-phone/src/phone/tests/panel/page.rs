@@ -1,5 +1,5 @@
 use super::*;
-use meh_extensions::{Kit, Part};
+use meh_extensions::{Part, TestRunner};
 use meh_link::{api::ErrorCode, shared::Project};
 use meh_proto::ui::{Choice, Point};
 use std::{fs, path::Path};
@@ -132,7 +132,7 @@ impl Shown {
 fn sentrys() -> BTreeMap<&'static str, Value> {
     let test = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../extensions/sentry/test/main.ts");
     let test = fs::read_to_string(test).expect("its test has the samples");
-    let kit = Kit::of(&meh_bundle::package(SENTRY), &test).expect("it can be drawn");
+    let runner = TestRunner::of(&meh_bundle::package(SENTRY), &test).expect("it can be drawn");
     let there = json!({});
     let states = [
         ("all", &there, json!([])),
@@ -147,7 +147,7 @@ fn sentrys() -> BTreeMap<&'static str, Value> {
         ("nobody", &json!({"user_id": null}), json!([])),
     ];
     let draws = |(name, but, steps)| {
-        let drawn = kit.sample(Part::Page, None, but, &steps);
+        let drawn = runner.sample(Part::Page, None, but, &steps);
         (name, drawn.expect(name).data)
     };
     states.map(draws).into()

@@ -1,6 +1,6 @@
 use crate::{
     config::config_for,
-    strip::{MAIN, at_line},
+    ts_strip::{MAIN, at_line},
 };
 use meh_proto::extension::TEST;
 use serde::Serialize;
@@ -20,10 +20,10 @@ use wasmtime::{
 };
 
 const READY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/engine.cwasm"));
-pub const MOST_MEMORY: usize = 32 << 20;
+pub const MAX_MEMORY_BYTES: usize = 32 << 20;
 const MOST_SAID: usize = 4 << 20;
 const MOST_ASKED: usize = 256;
-pub const MOST_WORK: u64 = 1_000_000_000;
+pub const DEFAULT_FUEL: u64 = 1_000_000_000;
 
 const TOO_LONG: &str = "It took too long, so meh stopped it.";
 
@@ -60,7 +60,7 @@ impl Budget {
     fn on(engine: &Engine, work: u64, within: Duration) -> Self {
         Self {
             work: Mutex::new(work),
-            at_once: MOST_WORK,
+            at_once: DEFAULT_FUEL,
             until: Instant::now() + within,
             _alarm: alarm(engine.clone(), within),
         }
@@ -96,7 +96,7 @@ impl Budget {
     }
 }
 
-pub static LONGEST_OF_ALL: LazyLock<Duration> = LazyLock::new(|| config_for(OS).1);
+pub static MAX_TEST_DURATION: LazyLock<Duration> = LazyLock::new(|| config_for(OS).1);
 static LOADED: LazyLock<InstancePre<Inside>> = LazyLock::new(|| loaded(READY, OS));
 
 fn loaded(ready: &[u8], os: &str) -> InstancePre<Inside> {
@@ -109,18 +109,18 @@ fn loaded(ready: &[u8], os: &str) -> InstancePre<Inside> {
 }
 
 #[derive(Debug, PartialEq)]
-pub struct Asked {
+pub struct HostCall {
     pub id: u32,
     pub words: String,
 }
 
 struct Inside {
     limits: StoreLimits,
-    asked: Vec<Asked>,
+    asked: Vec<HostCall>,
     ended: Option<Result<String, String>>,
 }
 
-pub struct Wall {
+pub struct WasmSandbox {
     store: Store<Inside>,
     memory: Memory,
     room: TypedFunc<u32, u32>,
@@ -130,40 +130,41 @@ pub struct Wall {
     is_a_test: bool,
 }
 
-pub struct Ready {
+pub struct CompiledSnapshot {
     memory: Vec<u8>,
     budget: Option<Arc<Budget>>,
     is_a_test: bool,
 }
 
-impl Ready {
-    pub fn starts(&self) -> Result<Wall, String> {
+impl CompiledSnapshot {
+    pub fn starts(&self) -> Result<WasmSandbox, String> {
         self.starts_with(self.budget.clone())
     }
 
-    pub fn starts_with(&self, budget: Option<Arc<Budget>>) -> Result<Wall, String> {
+    pub fn starts_with(&self, budget: Option<Arc<Budget>>) -> Result<WasmSandbox, String> {
         const PAGE: usize = 64 * 1024;
-        let (mut wall, _) = Wall::empty(&LOADED)?;
-        let has = wall.memory.data_size(&wall.store);
+        let (mut sandbox, _) = WasmSandbox::empty(&LOADED)?;
+        let has = sandbox.memory.data_size(&sandbox.store);
         let more = self.memory.len().saturating_sub(has) / PAGE;
-        let grown = wall.memory.grow(&mut wall.store, more as u64);
+        let grown = sandbox.memory.grow(&mut sandbox.store, more as u64);
         grown.map_err(|error| error.to_string())?;
-        wall.memory.data_mut(&mut wall.store)[..self.memory.len()].copy_from_slice(&self.memory);
-        Ok(Wall {
+        sandbox.memory.data_mut(&mut sandbox.store)[..self.memory.len()]
+            .copy_from_slice(&self.memory);
+        Ok(WasmSandbox {
             budget,
             is_a_test: self.is_a_test,
-            ..wall
+            ..sandbox
         })
     }
 }
 
-pub enum Now {
-    Asks(Vec<Asked>),
+pub enum CallOutcome {
+    Asks(Vec<HostCall>),
     Said(String),
     Failed(String),
 }
 
-impl Wall {
+impl WasmSandbox {
     pub fn around(code: &str, is_older: bool, budget: Option<Arc<Budget>>) -> Result<Self, String> {
         Self::within(&LOADED, [code], budget, |it, store, [(at, length)]| {
             it.get_typed_func(&mut *store, "load")?
@@ -173,13 +174,13 @@ impl Wall {
 
     pub fn around_a_test(test: &str, main: &str, budget: Arc<Budget>) -> Result<Self, String> {
         let codes = [test, main];
-        let wall = Self::within(&LOADED, codes, Some(budget), |it, store, [test, main]| {
+        let sandbox = Self::within(&LOADED, codes, Some(budget), |it, store, [test, main]| {
             it.get_typed_func(&mut *store, "load_test")?
                 .call(store, (test.0, test.1, main.0, main.1))
         });
         Ok(Self {
             is_a_test: true,
-            ..wall?
+            ..sandbox?
         })
     }
 
@@ -237,7 +238,9 @@ impl Wall {
     }
 
     fn empty(engine: &InstancePre<Inside>) -> Result<(Self, Instance), String> {
-        let limits = StoreLimitsBuilder::new().memory_size(MOST_MEMORY).build();
+        let limits = StoreLimitsBuilder::new()
+            .memory_size(MAX_MEMORY_BYTES)
+            .build();
         let inside = Inside {
             limits,
             asked: vec![],
@@ -253,12 +256,12 @@ impl Wall {
         engine: &InstancePre<Inside>,
         mut store: Store<Inside>,
     ) -> Result<(Self, Instance), Trouble> {
-        store.set_fuel(MOST_WORK)?;
+        store.set_fuel(DEFAULT_FUEL)?;
         let it = engine.instantiate(&mut store)?;
         it.get_typed_func::<(), ()>(&mut store, "_initialize")?
             .call(&mut store, ())?;
         let memory = it.get_memory(&mut store, "memory");
-        let wall = Self {
+        let sandbox = Self {
             memory: memory.ok_or_else(|| Trouble::msg("the engine has no memory"))?,
             room: it.get_typed_func(&mut store, "room")?,
             call: it.get_typed_func(&mut store, "call")?,
@@ -267,19 +270,19 @@ impl Wall {
             is_a_test: false,
             store,
         };
-        Ok((wall, it))
+        Ok((sandbox, it))
     }
 
-    pub fn ready(&self) -> Ready {
-        Ready {
+    pub fn ready(&self) -> CompiledSnapshot {
+        CompiledSnapshot {
             memory: self.memory.data(&self.store).to_vec(),
             budget: self.budget.clone(),
             is_a_test: self.is_a_test,
         }
     }
 
-    pub fn ready_without_budget(&self) -> Ready {
-        Ready {
+    pub fn ready_without_budget(&self) -> CompiledSnapshot {
+        CompiledSnapshot {
             memory: self.memory.data(&self.store).to_vec(),
             budget: None,
             is_a_test: self.is_a_test,
@@ -290,33 +293,37 @@ impl Wall {
         !self.store.data().asked.is_empty()
     }
 
-    pub fn call(&mut self, call: &impl Serialize) -> Result<Now, String> {
+    pub fn call(&mut self, call: &impl Serialize) -> Result<CallOutcome, String> {
         self.store
-            .set_fuel(MOST_WORK)
+            .set_fuel(DEFAULT_FUEL)
             .map_err(|error| error.to_string())?;
         let words = serde_json::to_string(call).map_err(|error| error.to_string())?;
         let words = self.put(&words)?;
         let call = self.call.clone();
         self.work(|store| call.call(store, words))?;
-        self.now()
+        self.outcome()
     }
 
     pub fn answers(
         &mut self,
         all: impl IntoIterator<Item = (u32, Result<Value, String>)>,
-    ) -> Result<Now, String> {
+    ) -> Result<CallOutcome, String> {
         let mut more = vec![];
         let mut ended = None;
         for (id, answer) in all {
             match self.answer(id, answer)? {
-                Now::Asks(asks) => more.extend(asks),
+                CallOutcome::Asks(asks) => more.extend(asks),
                 done => ended = Some(done),
             }
         }
-        Ok(ended.unwrap_or(Now::Asks(more)))
+        Ok(ended.unwrap_or(CallOutcome::Asks(more)))
     }
 
-    pub fn answer(&mut self, id: u32, answer: Result<Value, String>) -> Result<Now, String> {
+    pub fn answer(
+        &mut self,
+        id: u32,
+        answer: Result<Value, String>,
+    ) -> Result<CallOutcome, String> {
         let (is_good, words) = match answer {
             Ok(value) => (1, value.to_string()),
             Err(why) => (0, why),
@@ -324,15 +331,15 @@ impl Wall {
         let (at, length) = self.put(&words)?;
         let answer = self.answer.clone();
         self.work(|store| answer.call(store, (id, is_good, at, length)))?;
-        self.now()
+        self.outcome()
     }
 
-    fn now(&mut self) -> Result<Now, String> {
+    fn outcome(&mut self) -> Result<CallOutcome, String> {
         let inside = self.store.data_mut();
         match inside.ended.take() {
-            Some(Ok(words)) => Ok(Now::Said(words)),
-            Some(Err(why)) => Ok(Now::Failed(in_a_line(&why))),
-            None => Ok(Now::Asks(std::mem::take(&mut inside.asked))),
+            Some(Ok(words)) => Ok(CallOutcome::Said(words)),
+            Some(Err(why)) => Ok(CallOutcome::Failed(in_a_line(&why))),
+            None => Ok(CallOutcome::Asks(std::mem::take(&mut inside.asked))),
         }
     }
 
@@ -442,7 +449,7 @@ fn link(engine: &Engine) -> Result<Linker<Inside>, Trouble> {
             if asked.len() == MOST_ASKED || so_far + words.len() > MOST_SAID {
                 return Err(Trouble::msg("It asked for too much at once."));
             }
-            asked.push(Asked { id, words });
+            asked.push(HostCall { id, words });
             Ok(())
         },
     )?;

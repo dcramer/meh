@@ -1,8 +1,8 @@
 use crate::{
     Drawn, Extension,
-    kit::{
-        ours::passes,
-        pretend::{Effects, Host, Pretend},
+    test_runner::{
+        bundled_tests::passes,
+        mock_host::{Effects, MockFixture, MockHost},
     },
 };
 use meh_proto::extension::{API, Package, PageId, SERVERS, TEST, package_of};
@@ -96,28 +96,28 @@ fn does(its: Result<(), String>, effects: Effects) -> Value {
 }
 
 async fn gives(it: &Extension, once: &Once) -> Value {
-    let given: Pretend = serde_json::from_value(once.given.clone()).unwrap();
-    let host = Host::of(it, given, false);
+    let given: MockFixture = serde_json::from_value(once.given.clone()).unwrap();
+    let host = MockHost::of(it, given, false);
     let asks = |ask| host.answer(ask);
     let (at, does_it) = (once.at.clone(), once.at.as_str().unwrap_or_default());
     let does_it = does_it.to_owned();
     let about = once.about.clone();
     match (&*once.call, host.given()) {
-        ("glance", Pretend::Thread(its)) => {
+        ("glance", MockFixture::Thread(its)) => {
             let its = its.known_to(&it.id).unwrap();
             let glance = it.glance(&its, asks).await;
             glance.map_or_else(Value::from, |its| serde_json::to_value(its).unwrap())
         }
-        ("draws", Pretend::Thread(its)) => {
+        ("draws", MockFixture::Thread(its)) => {
             as_drawn(it.panel(&its.known_to(&it.id).unwrap(), at, asks).await)
         }
-        ("draws", Pretend::Project(its)) => {
+        ("draws", MockFixture::Project(its)) => {
             as_drawn(it.page(&its.known(), once.page, at, asks).await)
         }
-        ("draws", Pretend::Account(its)) => {
+        ("draws", MockFixture::Account(its)) => {
             as_drawn(it.page_of_account(&its.known(), once.page, at, asks).await)
         }
-        ("settings", Pretend::Account(its)) => {
+        ("settings", MockFixture::Account(its)) => {
             let at = Some(at).filter(|at| !at.is_null());
             let view = it.settings(&its.known(), at, asks).await;
             as_drawn(view.map(|view| Drawn {
@@ -125,12 +125,12 @@ async fn gives(it: &Extension, once: &Once) -> Value {
                 around: Default::default(),
             }))
         }
-        ("clicks", Pretend::Thread(its)) => {
+        ("clicks", MockFixture::Thread(its)) => {
             let thread = its.known_to(&it.id).unwrap();
             let ran = it.click(&thread, (does_it, about), asks).await;
             does(ran, host.effects())
         }
-        ("clicks", Pretend::Account(its)) => {
+        ("clicks", MockFixture::Account(its)) => {
             let about = Some(about).filter(|about| !about.is_null());
             let its = its.known();
             let ran = it.click_in_settings(&its, does_it, about, asks).await;

@@ -1,7 +1,9 @@
 use super::{
-    Going, Kit, Part,
-    names::Names,
-    pretend::{Answer, Host, ItsFile, Pretend, PretendAccount, PretendProject, PretendThread},
+    Going, Part, TestRunner,
+    id_aliases::IdAliases,
+    mock_host::{
+        MockAccount, MockFile, MockFixture, MockHost, MockProject, MockResponse, MockThread,
+    },
 };
 use crate::Ask;
 use meh_proto::{
@@ -12,13 +14,13 @@ use serde_json::{Map, Value, json};
 use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Clone, Debug)]
-pub struct Otherwise {
+pub struct FallbackHost {
     file: Option<Value>,
-    service: Answer,
+    service: MockResponse,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Odd {
+pub struct EdgeCaseResult {
     pub part: Part,
     pub page: Option<PageId>,
     pub when: &'static str,
@@ -28,23 +30,23 @@ pub struct Odd {
 const TOO_BIG: &str = "too_big";
 const NOT_TEXT: &str = "not_text";
 
-fn says(status: u16, json: Value) -> Answer {
-    Answer { status, json }
+fn says(status: u16, json: Value) -> MockResponse {
+    MockResponse { status, json }
 }
 
-impl Otherwise {
+impl FallbackHost {
     fn with_a_file(its: Option<&str>) -> Self {
         let file = its.map(|its| json!({ its: true }));
         let service = says(404, Value::Null);
         Self { file, service }
     }
 
-    fn with_a_service(service: Answer) -> Self {
+    fn with_a_service(service: MockResponse) -> Self {
         let file = None;
         Self { file, service }
     }
 
-    pub fn service(&self) -> Answer {
+    pub fn service(&self) -> MockResponse {
         self.service.clone()
     }
 
@@ -60,23 +62,23 @@ impl Otherwise {
     }
 }
 
-type Situation = (&'static str, Pretend, Otherwise);
+type Situation = (&'static str, MockFixture, FallbackHost);
 
-fn of_a_thread(its: &PretendThread, reads: bool) -> Vec<Situation> {
+fn of_a_thread(its: &MockThread, reads: bool) -> Vec<Situation> {
     let with = |files: Option<&str>| {
         let all = its.files.iter().flatten();
         let all = all.filter(|_| files.is_some()).map(|(path, _)| {
             let file = BTreeMap::from_iter(files.map(|its| (its.to_owned(), true)));
-            (path.clone(), ItsFile::Else(file))
+            (path.clone(), MockFile::Else(file))
         });
-        let its = PretendThread {
+        let its = MockThread {
             files: Some(all.collect()),
             ..its.clone()
         };
-        let otherwise = Otherwise::with_a_file(files);
-        (Pretend::Thread(Box::new(its)), otherwise)
+        let otherwise = FallbackHost::with_a_file(files);
+        (MockFixture::Thread(Box::new(its)), otherwise)
     };
-    let in_a_chat = PretendThread {
+    let in_a_chat = MockThread {
         is_chat: true,
         pull_request: None,
         github: None,
@@ -85,11 +87,11 @@ fn of_a_thread(its: &PretendThread, reads: bool) -> Vec<Situation> {
         diffs: BTreeMap::new(),
         ..its.clone()
     };
-    let in_a_chat = Pretend::Thread(Box::new(in_a_chat));
+    let in_a_chat = MockFixture::Thread(Box::new(in_a_chat));
     let mut all = vec![(
         "in a chat, without a repository, a pull request or changes",
         in_a_chat,
-        Otherwise::with_a_file(None),
+        FallbackHost::with_a_file(None),
     )];
     let files = [
         ("when no file is there", None),
@@ -104,26 +106,26 @@ fn of_a_thread(its: &PretendThread, reads: bool) -> Vec<Situation> {
     all
 }
 
-fn of_a_project(its: &PretendProject) -> Vec<Situation> {
-    let its = PretendProject {
+fn of_a_project(its: &MockProject) -> Vec<Situation> {
+    let its = MockProject {
         threads: Some(vec![]),
         ..its.clone()
     };
-    let otherwise = Otherwise::with_a_file(None);
+    let otherwise = FallbackHost::with_a_file(None);
     vec![(
         "in a project without threads",
-        Pretend::Project(its),
+        MockFixture::Project(its),
         otherwise,
     )]
 }
 
-fn of_an_account(its: &PretendAccount) -> Vec<Situation> {
-    let signed_in = PretendAccount {
+fn of_an_account(its: &MockAccount) -> Vec<Situation> {
+    let signed_in = MockAccount {
         signed_in: true,
         responses: BTreeMap::new(),
         ..its.clone()
     };
-    let signed_out = PretendAccount {
+    let signed_out = MockAccount {
         signed_in: false,
         user_id: None,
         ..signed_in.clone()
@@ -140,13 +142,13 @@ fn of_an_account(its: &PretendAccount) -> Vec<Situation> {
     ];
     let all = all.into_iter();
     all.map(|(when, its, answers)| {
-        let otherwise = Otherwise::with_a_service(answers);
-        (when, Pretend::Account(its), otherwise)
+        let otherwise = FallbackHost::with_a_service(answers);
+        (when, MockFixture::Account(its), otherwise)
     })
     .collect()
 }
 
-impl Kit {
+impl TestRunner {
     pub(super) fn parts(&self) -> Vec<(Part, Option<PageId>, Value)> {
         let is = &self.it.is;
         let mut all = vec![];
@@ -166,7 +168,7 @@ impl Kit {
         all
     }
 
-    pub fn odd(&self, samples: &Map<String, Value>) -> Vec<Odd> {
+    pub fn edge_cases(&self, samples: &Map<String, Value>) -> Vec<EdgeCaseResult> {
         let reads = self.it.is.scopes.read.is_any();
         let mut all = vec![];
         for (part, page, nothing) in self.parts() {
@@ -180,16 +182,16 @@ impl Kit {
                     .cloned(),
                 _ => samples.get(part.name()).cloned(),
             };
-            let (given, names) = Pretend::sample(part, sample.unwrap_or_default())
-                .or_else(|_| Pretend::sample(part, nothing))
+            let (given, names) = MockFixture::sample(part, sample.unwrap_or_default())
+                .or_else(|_| MockFixture::sample(part, nothing))
                 .expect("nothing given is fine");
             let situations = match given {
-                Pretend::Thread(its) => of_a_thread(&its, reads),
-                Pretend::Project(its) => of_a_project(&its),
-                Pretend::Account(its) => of_an_account(&its),
+                MockFixture::Thread(its) => of_a_thread(&its, reads),
+                MockFixture::Project(its) => of_a_project(&its),
+                MockFixture::Account(its) => of_an_account(&its),
             };
             all.extend(situations.into_iter().map(|(when, given, otherwise)| {
-                Odd {
+                EdgeCaseResult {
                     part,
                     page,
                     when,
@@ -206,11 +208,17 @@ impl Kit {
         &self,
         part: Part,
         page: Option<PageId>,
-        names: &Names,
-        (given, otherwise): (Pretend, Otherwise),
+        names: &IdAliases,
+        (given, otherwise): (MockFixture, FallbackHost),
     ) -> Result<(), String> {
-        let host = || Arc::new(Host::oddly(&self.it, given.clone(), otherwise.clone()));
-        let ends = |host: Arc<Host<'_>>, run| {
+        let host = || {
+            Arc::new(MockHost::with_fallback(
+                &self.it,
+                given.clone(),
+                otherwise.clone(),
+            ))
+        };
+        let ends = |host: Arc<MockHost<'_>>, run| {
             let names = names.clone();
             let mut going = Going { host, names, run };
             going

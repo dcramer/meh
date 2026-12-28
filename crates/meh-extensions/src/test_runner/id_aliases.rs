@@ -6,7 +6,7 @@ use std::{
 };
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Names(BTreeMap<String, String>);
+pub struct IdAliases(BTreeMap<String, String>);
 
 fn real(word: &str) -> String {
     let mut hasher = DefaultHasher::new();
@@ -14,7 +14,7 @@ fn real(word: &str) -> String {
     format!("{:0>26}", format!("{:X}", hasher.finish()))
 }
 
-impl Names {
+impl IdAliases {
     pub fn of(given: &mut Value) -> Self {
         let mut names = Self::default();
         for (of, list) in [("thread", "subthreads"), ("project", "threads")] {

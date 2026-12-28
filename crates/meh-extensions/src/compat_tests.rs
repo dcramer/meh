@@ -56,18 +56,18 @@ fn as_sent_to_0_2_0(package: &Package) -> Package {
 fn in_the_engine_of_0_2_0(package: &Package) -> Extension {
     let it = Extension::read(package).unwrap();
     let behind = |of| {
-        let wall = Wall::of_0_2_0(&it.code).unwrap();
-        Mutex::new(Some(Kept { of, wall }))
+        let sandbox = WasmSandbox::of_0_2_0(&it.code).unwrap();
+        Mutex::new(Some(Kept { of, sandbox }))
     };
-    let (wall, settings, page) = (
+    let (sandbox, settings, page) = (
         behind(None),
         behind(Some(signed_in())),
         behind(Some(signed_in())),
     );
     Extension {
-        wall,
-        settings_wall: settings,
-        page_of_account_wall: page,
+        sandbox,
+        settings_sandbox: settings,
+        page_of_account_sandbox: page,
         ..it
     }
 }
@@ -110,21 +110,21 @@ async fn clicks(it: &Extension, does: &str, about: Value) -> (Vec<Say>, Result<(
 }
 
 fn runs_as_in_0_2_0(it: &Extension, asked: &Value) -> (Vec<Say>, Result<Value, String>) {
-    let Kept { of, mut wall } = it.wall.lock().unwrap().take().unwrap();
+    let Kept { of, mut sandbox } = it.sandbox.lock().unwrap().take().unwrap();
     let mut said = vec![];
-    let mut now = wall.call(asked).unwrap();
+    let mut outcome = sandbox.call(asked).unwrap();
     let ended = loop {
-        match now {
-            Now::Said(words) => break Ok(serde_json::from_str(&words).unwrap()),
-            Now::Failed(why) => break Err(why),
-            Now::Asks(asks) => {
+        match outcome {
+            CallOutcome::Said(words) => break Ok(serde_json::from_str(&words).unwrap()),
+            CallOutcome::Failed(why) => break Err(why),
+            CallOutcome::Asks(asks) => {
                 let [ask] = &asks[..] else { panic!("{asks:?}") };
                 said.push(serde_json::from_str(&ask.words).unwrap());
-                now = wall.answer(ask.id, Ok(Value::Null)).unwrap();
+                outcome = sandbox.answer(ask.id, Ok(Value::Null)).unwrap();
             }
         }
     };
-    *it.wall.lock().unwrap() = Some(Kept { of, wall });
+    *it.sandbox.lock().unwrap() = Some(Kept { of, sandbox });
     (said, ended)
 }
 
@@ -293,7 +293,7 @@ test(\"it's imported\", async () => {
   assert.ok(its);
   assert.equal((await render.panel({ thread: { saved: \"now\" } })).text, \"now\");
 });";
-    crate::kit::ours::passes("an older one", &moved, test);
+    crate::test_runner::bundled_tests::passes("an older one", &moved, test);
 }
 
 #[tokio::test]

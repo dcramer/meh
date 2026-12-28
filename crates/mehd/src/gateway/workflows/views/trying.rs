@@ -16,7 +16,7 @@ use crate::gateway::{
     },
 };
 use crate::log_error;
-use meh_extensions::{Checked, Extension, Glance, LONGEST_OF_ALL, checks};
+use meh_extensions::{Checked, Extension, Glance, MAX_TEST_DURATION, checks};
 use meh_link::api::{
     extensions::shown::Another,
     threads::StopTrial,
@@ -491,7 +491,7 @@ async fn runs_alone(package: Option<Package>, test: Said<Option<String>>) -> Che
         return Checked::default();
     };
     let busy = |why: &str| vec![Reported::found("Its tests", Err(why.to_owned()))].into();
-    let Ok(Ok(turn)) = timeout(*LONGEST_OF_ALL * MOST_BEFORE_IT, ONE_AT_A_TIME.acquire()).await
+    let Ok(Ok(turn)) = timeout(*MAX_TEST_DURATION * MOST_BEFORE_IT, ONE_AT_A_TIME.acquire()).await
     else {
         return busy("The gateway was busy with others. Try again.");
     };

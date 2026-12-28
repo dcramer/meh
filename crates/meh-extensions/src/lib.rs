@@ -1,15 +1,11 @@
 mod config;
-mod kit;
-mod known;
-mod strip;
-mod together;
-mod wall;
+mod join_all;
+mod test_runner;
+mod thread_snapshot;
+mod ts_strip;
+mod wasm_runtime;
 
-pub use kit::{
-    Kit, Part, Ran, Sample,
-    page::{PageState, render_sample},
-    report::{Checked, checks},
-};
+use join_all::join_all;
 pub use meh_extension_db::{SqlBatchResult, SqlRow, SqlStatement, SqlValue, SqlWrite};
 use meh_link::api::views::PageFiles;
 use meh_proto::{
@@ -32,10 +28,14 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use strip::{MAIN, PAGE};
-use together::together;
-pub use wall::LONGEST_OF_ALL;
-use wall::{Budget, Now, Ready, Wall};
+pub use test_runner::{
+    Part, Ran, Sample, TestRunner,
+    page::{PageState, render_sample},
+    report::{Checked, checks},
+};
+use ts_strip::{MAIN, PAGE};
+pub use wasm_runtime::MAX_TEST_DURATION;
+use wasm_runtime::{Budget, CallOutcome, CompiledSnapshot, WasmSandbox};
 
 const MOST_ASKED: usize = 1024;
 const MOST_REQUESTS: u32 = 20;
@@ -202,7 +202,7 @@ type Behind = Mutex<Option<Kept>>;
 
 struct Kept {
     of: Option<InAccount>,
-    wall: Wall,
+    sandbox: WasmSandbox,
 }
 
 #[derive(Deserialize)]
@@ -607,11 +607,11 @@ pub struct Extension {
     pub is_tried: bool,
     code: String,
     html: Option<PageSource>,
-    ready: Option<Ready>,
-    widget_ready: Mutex<Option<Ready>>,
-    wall: Behind,
-    settings_wall: Behind,
-    page_of_account_wall: Behind,
+    ready: Option<CompiledSnapshot>,
+    widget_ready: Mutex<Option<CompiledSnapshot>>,
+    sandbox: Behind,
+    settings_sandbox: Behind,
+    page_of_account_sandbox: Behind,
 }
 
 impl Extension {
@@ -629,13 +629,13 @@ impl Extension {
             service: package.service()?,
             migrations: package.migrations.clone(),
             is_tried: false,
-            code: strip::without_types(&package.code, MAIN)?,
+            code: ts_strip::strip_types(&package.code, MAIN)?,
             html: package.view.clone(),
             ready: None,
             widget_ready: Mutex::default(),
-            wall: Behind::default(),
-            settings_wall: Behind::default(),
-            page_of_account_wall: Behind::default(),
+            sandbox: Behind::default(),
+            settings_sandbox: Behind::default(),
+            page_of_account_sandbox: Behind::default(),
         })
     }
 
@@ -704,7 +704,7 @@ impl Extension {
         };
         Ok(Some(PageFiles {
             html: html.clone(),
-            code: strip::without_types(code, PAGE)?.into(),
+            code: ts_strip::strip_types(code, PAGE)?.into(),
         }))
     }
 
@@ -718,14 +718,14 @@ impl Extension {
         if parts.is_empty() && pages.is_empty() && widgets.is_empty() {
             return Ok(());
         }
-        match self.wall()?.call(&json!({
+        match self.sandbox()?.call(&json!({
             "call": "check",
             "parts": parts,
             "pages": pages,
             "widgets": widgets,
         }))? {
-            Now::Failed(why) => Err(why),
-            Now::Said(_) | Now::Asks(_) => Ok(()),
+            CallOutcome::Failed(why) => Err(why),
+            CallOutcome::Said(_) | CallOutcome::Asks(_) => Ok(()),
         }
     }
 
@@ -737,16 +737,16 @@ impl Extension {
         if !self.has_widget(&step.tool) {
             return Ok(None);
         }
-        let mut wall = self.widget_wall()?;
-        let called = wall.call(&json!({
+        let mut sandbox = self.widget_sandbox()?;
+        let called = sandbox.call(&json!({
             "call": "widget",
             "tool": &step.tool,
             "step": step,
         }))?;
         match called {
-            Now::Asks(_) => Err("a widget can't ask meh for anything".to_owned()),
-            Now::Failed(why) => Err(why),
-            Now::Said(words) => {
+            CallOutcome::Asks(_) => Err("a widget can't ask meh for anything".to_owned()),
+            CallOutcome::Failed(why) => Err(why),
+            CallOutcome::Said(words) => {
                 let value: Value = shown(&words)?;
                 if value.is_null() {
                     return Ok(None);
@@ -767,36 +767,41 @@ impl Extension {
         }
     }
 
-    fn widget_wall(&self) -> Result<Wall, String> {
+    fn widget_sandbox(&self) -> Result<WasmSandbox, String> {
         let budget = Arc::new(Budget::new(WIDGET_WORK, widget_timeout()));
         let mut slot = self.widget_ready.lock().unwrap();
         if let Some(ready) = slot.as_ref() {
             return ready.starts_with(Some(budget));
         }
         let load_budget = Arc::new(Budget::new(WIDGET_WORK, widget_timeout()));
-        let loaded = Wall::around(&self.code, self.is.is_in_the_old_shape(), Some(load_budget))?;
+        let loaded =
+            WasmSandbox::around(&self.code, self.is.is_in_the_old_shape(), Some(load_budget))?;
         if loaded.has_asked() {
             return Err("a widget can't ask meh for anything".to_owned());
         }
         let ready = loaded.ready_without_budget();
-        let wall = ready.starts_with(Some(budget))?;
+        let sandbox = ready.starts_with(Some(budget))?;
         *slot = Some(ready);
-        Ok(wall)
+        Ok(sandbox)
     }
 
-    fn wall(&self) -> Result<Wall, String> {
+    fn sandbox(&self) -> Result<WasmSandbox, String> {
         match &self.ready {
             Some(ready) => ready.starts(),
             None => self.loads(None),
         }
     }
 
-    fn loads(&self, budget: Option<Arc<Budget>>) -> Result<Wall, String> {
-        Wall::around(&self.code, self.is.is_in_the_old_shape(), budget)
+    fn loads(&self, budget: Option<Arc<Budget>>) -> Result<WasmSandbox, String> {
+        WasmSandbox::around(&self.code, self.is.is_in_the_old_shape(), budget)
     }
 
     fn forgets(&self) {
-        for behind in [&self.wall, &self.settings_wall, &self.page_of_account_wall] {
+        for behind in [
+            &self.sandbox,
+            &self.settings_sandbox,
+            &self.page_of_account_sandbox,
+        ] {
             behind.lock().unwrap().take();
         }
     }
@@ -870,21 +875,24 @@ impl Extension {
             return Ok(false);
         }
         let behind = match account {
-            Some(_) => &self.page_of_account_wall,
-            None => &self.wall,
+            Some(_) => &self.page_of_account_sandbox,
+            None => &self.sandbox,
         };
         let expected = account.cloned();
         let ready = behind.lock().unwrap().take();
-        let mut wall = match ready.filter(|kept| kept.of == expected) {
-            Some(kept) => kept.wall,
-            None => self.wall()?,
+        let mut sandbox = match ready.filter(|kept| kept.of == expected) {
+            Some(kept) => kept.sandbox,
+            None => self.sandbox()?,
         };
-        let result = wall.call(&json!({"call": "has_page_glance", "page": page}))?;
-        *behind.lock().unwrap() = Some(Kept { of: expected, wall });
+        let result = sandbox.call(&json!({"call": "has_page_glance", "page": page}))?;
+        *behind.lock().unwrap() = Some(Kept {
+            of: expected,
+            sandbox,
+        });
         match result {
-            Now::Said(words) => shown(&words),
-            Now::Failed(why) => Err(why),
-            Now::Asks(_) => Ok(false),
+            CallOutcome::Said(words) => shown(&words),
+            CallOutcome::Failed(why) => Err(why),
+            CallOutcome::Asks(_) => Ok(false),
         }
     }
 
@@ -1003,14 +1011,14 @@ impl Extension {
         }
     }
 
-    fn wall_for(&self, call: &Call) -> &Behind {
+    fn sandbox_for(&self, call: &Call) -> &Behind {
         match call {
-            Call::Settings { .. } | Call::ClickInSettings { .. } => &self.settings_wall,
+            Call::Settings { .. } | Call::ClickInSettings { .. } => &self.settings_sandbox,
             Call::PageOfAccount { .. }
             | Call::PageGlance {
                 of: PageOf::Account,
                 ..
-            } => &self.page_of_account_wall,
+            } => &self.page_of_account_sandbox,
             Call::Glance
             | Call::PageGlance {
                 of: PageOf::Project,
@@ -1018,7 +1026,7 @@ impl Extension {
             }
             | Call::Panel { .. }
             | Call::Page { .. }
-            | Call::Click { .. } => &self.wall,
+            | Call::Click { .. } => &self.sandbox,
         }
     }
 
@@ -1160,48 +1168,53 @@ impl Extension {
     where
         F: Future<Output = Result<Value, String>>,
     {
-        let behind = self.wall_for(call);
+        let behind = self.sandbox_for(call);
         let account = match of {
             Of::Account(its) => Some(its.clone()),
             Of::Thread(_) | Of::Project(_) => None,
         };
         let ready = behind.lock().unwrap().take();
-        let mut wall = match ready.filter(|kept| kept.of == account) {
-            Some(kept) => kept.wall,
-            None => self.wall()?,
+        let mut sandbox = match ready.filter(|kept| kept.of == account) {
+            Some(kept) => kept.sandbox,
+            None => self.sandbox()?,
         };
-        let keep = |wall| *behind.lock().unwrap() = Some(Kept { of: account, wall });
+        let keep = |sandbox| {
+            *behind.lock().unwrap() = Some(Kept {
+                of: account,
+                sandbox,
+            })
+        };
         let asked = Asked { call, of };
-        let mut now = wall.call(&asked)?;
+        let mut outcome = sandbox.call(&asked)?;
         let mut so_far = SoFar::for_call(call);
         loop {
-            let asks = match now {
-                Now::Said(words) => {
-                    keep(wall);
+            let asks = match outcome {
+                CallOutcome::Said(words) => {
+                    keep(sandbox);
                     return Ok(words);
                 }
-                Now::Failed(why) => {
-                    keep(wall);
+                CallOutcome::Failed(why) => {
+                    keep(sandbox);
                     return Err(why);
                 }
-                Now::Asks(asks) if asks.is_empty() => {
+                CallOutcome::Asks(asks) if asks.is_empty() => {
                     return Err("It never finished.".to_owned());
                 }
-                Now::Asks(asks) => asks,
+                CallOutcome::Asks(asks) => asks,
             };
             so_far.asked += asks.len();
             if so_far.asked > MOST_ASKED {
                 return Err("It asked for too much, so meh stopped it.".to_owned());
             }
             let answers = self.answers(call, &asks, &mut so_far, &host).await;
-            now = wall.answers(asks.iter().map(|ask| ask.id).zip(answers))?;
+            outcome = sandbox.answers(asks.iter().map(|ask| ask.id).zip(answers))?;
         }
     }
 
     async fn answers<F>(
         &self,
         call: &Call,
-        asks: &[wall::Asked],
+        asks: &[wasm_runtime::HostCall],
         so_far: &mut SoFar,
         host: &impl Fn(Ask) -> F,
     ) -> Vec<Result<Value, String>>
@@ -1257,7 +1270,7 @@ impl Extension {
             }
             Err(why) => (is_read, Duration::ZERO, Err(why)),
         });
-        let got = together(going).await;
+        let got = join_all(going).await;
         let http_elapsed = got
             .iter()
             .filter(|(is_read, ..)| *is_read)
@@ -1317,10 +1330,10 @@ fn shown<T: DeserializeOwned>(said: &str) -> Result<T, String> {
 
 #[cfg(test)]
 mod api;
+#[cfg(all(test, has_the_older_engine))]
+mod compat_tests;
 #[cfg(test)]
 mod contract;
-#[cfg(all(test, has_the_older_engine))]
-mod older;
 #[cfg(test)]
 mod schemas;
 #[cfg(test)]

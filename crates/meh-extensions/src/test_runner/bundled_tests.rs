@@ -1,5 +1,5 @@
 use super::*;
-use crate::{api, kit::report::checks};
+use crate::{api, test_runner::report::checks};
 use meh_proto::extension::{CODE, TEST};
 use serde_json::json;
 use std::{fs, path::Path, time::Duration};
@@ -11,8 +11,8 @@ fn here(path: &str) -> impl Fn(&str, &str) -> Option<String> {
 
 pub fn passes(name: &str, package: &Package, test: &str) {
     let only_by_its_work = Budget::new(ALL_WORK, Duration::from_hours(1));
-    let all = Kit::within(only_by_its_work, package, Some(test))
-        .and_then(|kit| kit.unread.clone().map_or_else(|| kit.tests(), Err));
+    let all = TestRunner::within(only_by_its_work, package, Some(test))
+        .and_then(|runner| runner.unread.clone().map_or_else(|| runner.tests(), Err));
     let all = all.unwrap_or_else(|why| panic!("{name}: {why}"));
     assert!(!all.is_empty(), "{name} has no test");
     let failed = all

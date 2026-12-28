@@ -584,7 +584,7 @@ test(\"it works\", async () => {
   assert.deepEqual(effects.sent, [\"Split these into smaller files:\\n\\na.ts\"]);
 });";
     let it = Package::new(first_in_spec("json"), first_in_spec("ts"));
-    let all = Kit::of(&it, test).unwrap().tests().unwrap();
+    let all = TestRunner::of(&it, test).unwrap().tests().unwrap();
     assert_eq!(all[0].failed, None);
 }
 
@@ -1558,8 +1558,8 @@ test("page.glance works in meh/test for account + db and named project page", as
   });
   assert.equal(absent, undefined);
 });"#;
-    let kit = Kit::of(&pkg, test_code).unwrap();
-    let results = kit.tests().unwrap();
+    let runner = TestRunner::of(&pkg, test_code).unwrap();
+    let results = runner.tests().unwrap();
     assert_eq!(results.len(), 1);
     assert_eq!(results[0].failed, None, "{results:?}");
 
@@ -1886,8 +1886,8 @@ test("renders a widget", async () => {
     package
         .files
         .insert(extension::SERVERS.to_owned(), servers.into());
-    let kit = Kit::of(&package, test).unwrap();
-    let ran = kit.tests().unwrap();
+    let runner = TestRunner::of(&package, test).unwrap();
+    let ran = runner.tests().unwrap();
     assert_eq!(ran.len(), 1);
     assert_eq!(ran[0].failed, None, "{ran:?}");
 }
