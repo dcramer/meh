@@ -1,24 +1,30 @@
+mod connection;
+mod conversation;
+mod html;
+mod media;
+mod panel;
+mod project_icons;
+mod screens;
+
 use crate::{
-    ask::{Ask, Asked, Does, PageOf, WhileLocked},
-    handed::{AllHanded, Handed},
+    ask::{Ask, Asked, PageOf, WhileLocked},
+    handed::AllHanded,
     keys::{self, Keys},
     last::{self, Last},
     load::DeviceLoad,
     lock::{self, Lock, Moment},
     models::{self, Models},
     naming::name_to_pair_with,
-    notifications::{self, Notifications},
-    older_drafts,
+    notifications::Notifications,
     outside::{FromOutside, Outside},
     paired,
     panel::{
-        self, Click, Panel,
-        html_page::{Confirmed, HtmlView},
-        large::{Large, Opens as OpensThing, ShownId},
-        overview::{Around as AroundList, is_only_for_a_computer},
+        Panel,
+        html_page::HtmlView,
+        large::{Large, ShownId},
     },
     profiles,
-    savings::{self, Savings},
+    savings::Savings,
     screens::{
         Eye, Screens, Which,
         glass::{Does as OnGlass, Glass, Wants as FromGlass},
@@ -36,28 +42,23 @@ use crate::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use jiff::tz::TimeZone;
+use media::Attachments;
 use meh_client::{
     acts::{Act, Ended},
-    answers::Answer,
     asks::how_to_resume,
-    blocks::{self, Clip},
-    board::{Board, Changed, FilledIn, Happened, Notice, Problem, Stores},
-    compose,
-    conversation::{Around, Came, Conversation, Framed, Own, View, Waiting, Wants},
+    board::{Board, Happened, Notice, Problem, Stores},
+    conversation::{Around, Came, Conversation, Own, View, Waiting},
     copies::Copies,
     door::Door,
-    drafts::{self, Brings, Of, Written},
+    drafts::{self, Brings, Of},
     fence::{Fence, Gates},
-    files::{self, Linked, Opened},
-    html_page::{GATEWAY_IS_AWAY, PAGE_IS_GONE, PageAction, PageLocation, RequestRef},
-    link::{Following, Link, Network, Told, forget_this_app, needs_a_newer_mehd},
+    files::{Linked, Opened},
+    html_page::RequestRef,
+    link::{Following, Link, Network, Told},
     look::{Look, Theme},
-    mock::{Mock, Pacing, Scenario},
+    mock::Mock,
     now_ms,
-    outbox::is_starting,
-    overview::Row,
-    query::SAYS_LOADING_AFTER,
-    said::{self, BlockRef, Opens},
+    said::{self, BlockRef},
     saving::Went,
     search::{Looking, Typed},
     shut_out::{ShutOut, ShutOutStore},
@@ -66,40 +67,31 @@ use meh_client::{
     speech::Words,
     tabs::Key,
     tells::{Host, Platform},
-    to_thread::ToThread,
-    views::{CHANGE, Clicks, FILE, SharedDid, needs_a_newer_gateway, what_opens},
+    views::SharedDid,
     words::sentence,
 };
 use meh_link::{
     api::{
-        InTurn, Input, News, OnScreen, Said, Scope, ScreenRef, StartThread, Whose,
+        InTurn, Said, Scope, ScreenRef, Whose,
         agents::InstallAgent,
         notifications::SayHere,
         profiles::{AddProfile, GetAccounts, GroupProfile, RemoveProfile, RenameProfile},
-        screen::FollowScreen,
         settings::{Change, SetHeardAs, SetWord},
         sign_ins::SignInTo,
-        threads::{
-            ArchiveThread, ChooseModel, DetachThread, MarkUnread, PinThread, RenameThread,
-            RestoreThread, ThreadsFound, UseScreen,
-        },
+        threads::ThreadsFound,
         updates::{CheckAgent, UpdateAgent},
-        views::{ClickInPanel, Clicked, Did},
+        views::Clicked,
     },
     client::{ClientError, Paired},
-    habitat::{HabitatKind, Wanted},
+    habitat::HabitatKind,
     keys::DeviceKey,
     reporting,
-    shared::{PromptSource, Where},
 };
 use meh_proto::{
-    content::Block,
-    extension::{ExtensionId, Notes},
-    goal,
-    id::{DeviceId, FileId, MessageId, ProfileId, ProjectId, ThreadId},
-    thing::{At, Thing},
+    id::{DeviceId, ProfileId, ThreadId},
     words,
 };
+use project_icons::ProjectIcons;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -328,9 +320,7 @@ struct Actor {
     you: You,
     told_new: Option<Value>,
     large: Option<Large<ToApp>>,
-    file_meta: std::collections::BTreeMap<String, (String, u64)>,
-    galleries: std::collections::BTreeMap<String, (Vec<meh_client::said::GalleryItem>, usize)>,
-    gallery_seq: u64,
+    attachments: Attachments,
     home: PathBuf,
     mock: Option<Mock>,
     ear: Ear,
@@ -369,8 +359,7 @@ struct Actor {
     look: Look,
     other_threads_open: bool,
     show_working: bool,
-    project_icons: BTreeMap<String, Vec<u8>>,
-    asking_icons: BTreeSet<String>,
+    project_icons: ProjectIcons,
     sign_ins: SignIns,
     savings: Savings,
     handed: AllHanded,
@@ -403,24 +392,11 @@ async fn next<T>(following: Option<&mut Following<T>>) -> Option<T> {
     }
 }
 
-fn frame(page: Framed) -> Value {
-    json!({"policy": page.policy, "bytes": STANDARD.encode(page.html)})
-}
-
 fn answer_to(id: Option<u64>, answer: Result<Value, String>) -> Value {
     match answer {
         Ok(value) => json!({"heard": "reply", "id": id, "ok": value}),
         Err(error) => json!({"heard": "reply", "id": id, "error": error}),
     }
-}
-
-fn copied(block: &Block, bytes: Vec<u8>, handed: &Handed) -> io::Result<Value> {
-    Ok(match blocks::clip(block, bytes) {
-        Clip::Picture { mime, bytes } => {
-            json!({"heard": "copy", "mime": mime, "picture": handed.over(&bytes)?})
-        }
-        Clip::Text(text) => json!({"heard": "copy", "text": text}),
-    })
 }
 
 impl Actor {
@@ -444,9 +420,7 @@ impl Actor {
             you: You::were_in(Last::load(last::file(&home))),
             told_new: None,
             large: None,
-            file_meta: std::collections::BTreeMap::new(),
-            galleries: std::collections::BTreeMap::new(),
-            gallery_seq: 0,
+            attachments: Attachments::default(),
             savings: Savings::new(&home),
             handed: AllHanded::new(&home),
             home: home.clone(),
@@ -490,8 +464,7 @@ impl Actor {
             look: Look::of(Theme::System, true),
             other_threads_open: false,
             show_working: false,
-            project_icons: BTreeMap::new(),
-            asking_icons: BTreeSet::new(),
+            project_icons: ProjectIcons::default(),
             sign_ins: SignIns::default(),
         };
         let outcomes = Outcomes {
@@ -615,91 +588,10 @@ impl Actor {
         }
     }
 
-    fn tell_drafts(&mut self) {
-        let said = self.writing.starts_over(&self.board);
-        self.tell(said);
-    }
-
-    fn forgets_older_drafts(&self) {
-        if self.mock.is_some() {
-            return;
-        }
-        let _ = std::fs::remove_file(older_drafts::file(&self.home));
-    }
-
-    fn attach(&mut self, id: Option<u64>, of: Of, name: String, brings: Brings) {
-        *self.arriving.entry(of.clone()).or_default() += 1;
-        let generation = self.draft_generations.get(&of).copied().unwrap_or(0);
-        let (keeper, done) = (self.board.drafts().keeper(), self.done.clone());
-        self.runtime.spawn(async move {
-            let keeps = meh_telemetry::blocking(move || keeper.keep(&name, brings, now_ms()));
-            let kept = keeps.await.unwrap_or_else(|error| Err(error.to_string()));
-            let _ = done.send(Done::Attached(id, of, generation, kept));
-        });
-    }
-
-    fn put_back(&mut self, thread: ThreadId, words: &str) {
-        self.board.puts_back(&Of::Thread(thread), words);
-        self.tell(writing::back(&Of::Thread(thread), words));
-    }
-
-    fn answered(&mut self, answer: &Answer) {
-        let thread = answer.thread;
-        self.tell(json!({"heard": "answered", "thread": thread}));
-        let id = self.outside.ended(answer.question);
-        self.reply(id, Ok(Value::Null));
-    }
-
-    fn not_answered(&mut self, answer: &Answer, Problem { what, why, .. }: &Problem) {
-        if let Some(words) = &answer.typed {
-            self.tell(writing::back(&Of::Thread(answer.thread), words));
-        }
-        let id = self.outside.ended(answer.question);
-        self.reply(id, Err(format!("{what}: {why}")));
-    }
-
     fn wakes(&mut self) {
         if let Some(link) = &self.board.link {
             link.look_again();
             self.news.get_or_insert_with(|| link.follow());
-        }
-    }
-
-    fn answer_from_outside(&mut self, answer: FromOutside) {
-        if self.has_synced && self.news.is_some() {
-            return self.send_from_outside(&answer, false);
-        }
-        self.wakes();
-        self.put_back(answer.thread, &answer.text);
-        self.outside.waits(answer);
-    }
-
-    fn send_answered_early(&mut self) {
-        for answer in self.outside.waited() {
-            let of = Of::Thread(answer.thread);
-            match self.board.drafts().typed(&of, &answer.text) {
-                None => self.reply(answer.id, Ok(Value::Null)),
-                Some(_) => self.send_from_outside(&answer, true),
-            }
-        }
-    }
-
-    fn send_from_outside(&mut self, answer: &FromOutside, is_in_the_composer: bool) {
-        let (thread, text) = (answer.thread, &answer.text);
-        let sent = self
-            .outside
-            .sends(&mut self.board, answer, is_in_the_composer);
-        match sent {
-            Ok(()) if is_in_the_composer => {
-                self.tell_each(writing::taken(&self.board, &Of::Thread(thread), text));
-            }
-            Ok(()) => {}
-            Err(why) => {
-                if !is_in_the_composer {
-                    self.put_back(thread, text);
-                }
-                self.reply(answer.id, Err(why.into()));
-            }
         }
     }
 
@@ -767,83 +659,6 @@ impl Actor {
             }
             self.settle();
         }
-    }
-
-    fn has_open(&mut self, thread: ThreadId, open: Vec<OnScreen>) {
-        let refs = open.iter().map(OnScreen::which).collect();
-        self.page.has_open(thread, refs);
-        self.screens.glass().has_open(thread, &open);
-        self.tell(json!({"heard": "glass"}));
-        self.dirty = true;
-        self.screens.are(thread, open);
-        self.lacks = self.what_screens_lack();
-        self.tell_screens();
-    }
-
-    fn open_screens(&self) -> Option<(ThreadId, &[OnScreen])> {
-        let thread = self.screens.of()?;
-        Some((thread, self.screens.on(thread)?))
-    }
-
-    fn what_screens_lack(&self) -> Vec<Option<String>> {
-        let index = &self.board.index;
-        let (thread, all) = self.open_screens().unzip();
-        let lacks = |its: &OnScreen| index.what_a_screen_lacks(thread?, &its.by);
-        all.into_iter().flatten().map(lacks).collect()
-    }
-
-    fn tell_screens(&self) {
-        #[derive(serde::Serialize)]
-        struct Shown<'a> {
-            #[serde(flatten)]
-            its: &'a OnScreen,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            lacks: &'a Option<String>,
-        }
-        let Some((thread, all)) = self.open_screens() else {
-            return;
-        };
-        let shown = all
-            .iter()
-            .zip(&self.lacks)
-            .map(|(its, lacks)| Shown { its, lacks });
-        let open: Vec<_> = shown.collect();
-        self.tell(json!({"heard": "screens", "thread": thread, "open": open}));
-    }
-
-    fn follow_screens(&mut self) {
-        let has_some = |thread: &ThreadId| {
-            self.panel.lists() == Some(*thread)
-                || self.screens.watched(*thread).next().is_some()
-                || self.page.shows_a_screen()
-        };
-        let sees = self
-            .page
-            .thread()
-            .filter(|_| self.is_looked_at())
-            .filter(has_some);
-        if sees != self.screens.of() {
-            self.screens.follow(sees.zip(self.board.live()));
-        }
-    }
-
-    fn use_screen(&self, which: Which, inputs: Option<(InTurn, Vec<Input>)>) {
-        let (Some((in_turn, inputs)), Some(live)) = (inputs, self.board.live()) else {
-            return;
-        };
-        let (thread, by, id) = which.clone();
-        let about = meh_screens::viewer::asks_what_is_at(&inputs);
-        let sent = live.uses(UseScreen {
-            thread,
-            by,
-            id,
-            inputs,
-            in_turn: Some(in_turn),
-        });
-        let done = self.done.clone();
-        self.runtime.spawn(async move {
-            let _ = done.send(Done::UsedScreen(which, in_turn, about, sent.await));
-        });
     }
 
     fn settle(&mut self) {
@@ -959,141 +774,6 @@ impl Actor {
         self.finds_your_place();
     }
 
-    fn sees_panel(&mut self) {
-        if !self.is_looked_at() {
-            return;
-        }
-        let large = self.large.as_ref().and_then(|large| {
-            let At { seq, index } = large.its.thing.as_block()?;
-            Some((large.its.thread, Key::Block { seq, index }))
-        });
-        let watched = self.screens.all_watched().map(|(thread, by, id)| {
-            let (by, id) = (by.clone(), id.clone());
-            (*thread, Key::Screen { by, id })
-        });
-        for (thread, key) in watched.chain(large).collect::<Vec<_>>() {
-            self.sees(thread, &key);
-        }
-    }
-
-    fn sees(&mut self, thread: ThreadId, key: &Key) {
-        self.dirty |= self.board.see(thread, key, None);
-    }
-
-    fn tell_whats_new(&mut self) {
-        let thread = self.page.thread();
-        let threads = &self.board.index.threads;
-        let listed = thread.and_then(|thread| threads.get(&thread));
-        let is_shut_out = matches!(self.standing, Standing::Removed(_) | Standing::Suspended);
-        let on = listed
-            .filter(|_| !is_shut_out)
-            .and_then(|its| its.whats_new.as_ref())
-            .is_some_and(|new| {
-                let is_new = new.things().iter().any(|its| !is_only_for_a_computer(its));
-                is_new || !new.screens().is_empty()
-            });
-        let said = json!({"heard": "something_new", "thread": thread, "on": on});
-        if self.told_new.as_ref() != Some(&said) {
-            self.tell(said.clone());
-            self.told_new = Some(said);
-        }
-    }
-
-    fn came_for_the_panel(&mut self, came: Came) {
-        if let Some(large) = &mut self.large {
-            large.page.came(came, &self.board);
-        }
-        self.dirty = true;
-    }
-
-    fn draws_once_its_slow(&self) {
-        let done = self.done.clone();
-        self.runtime.spawn(async move {
-            tokio::time::sleep(SAYS_LOADING_AFTER).await;
-            let _ = done.send(Done::Waited);
-        });
-    }
-
-    fn open_thing(&mut self, opens: OpensThing) {
-        let OpensThing { thread, thing } = opens.clone();
-        let to = ToApp {
-            ear: self.ear.clone(),
-            of: Some(PageOf::Thing(thing.clone())),
-        };
-        let gates = {
-            let fence = self.fence.lock().unwrap_or_else(PoisonError::into_inner);
-            fence.gates()
-        };
-        let page = page(to, self.copies.clone(), gates);
-        self.large = match thing {
-            ShownId::Block(at) => {
-                let known = (self.page.thread() == Some(thread))
-                    .then(|| self.page.event_at(at.seq))
-                    .flatten();
-                Large::new(&self.board, opens, known, page)
-            }
-            ShownId::File(path) => {
-                let (mime, size) = self.file_meta.get(&path).cloned().unwrap_or_else(|| {
-                    let mime = files::viewed_kind(&path)
-                        .map(|(_, mime)| mime)
-                        .unwrap_or_else(|| "application/octet-stream".to_owned());
-                    (mime, 0)
-                });
-                Large::new_file(&self.board, opens, path, mime, size, page)
-            }
-            ShownId::Gallery(id) => {
-                let Some((items, at)) = self.galleries.get(&id).cloned() else {
-                    return;
-                };
-                let known = if self.page.thread() == Some(thread) {
-                    self.page.events_for_gallery(&items)
-                } else {
-                    vec![]
-                };
-                Large::new_gallery(&self.board, opens, items, at, known, page)
-            }
-        };
-        if let Some(large) = &mut self.large {
-            large.page.set_up(&self.board, around(self.look));
-        }
-        self.sees_panel();
-        self.draws_once_its_slow();
-        self.dirty = true;
-    }
-
-    fn why_no_panels(&self) -> Option<String> {
-        match &self.standing {
-            _ if !needs_a_newer_gateway(&self.board.index) => None,
-            _ if self.board.cant_ask_for_views() => {
-                Some(needs_a_newer_mehd(&self.board.gateway_name()))
-            }
-            Standing::Connecting | Standing::Online => None,
-            _ => Some(self.board.nothing_new()),
-        }
-    }
-
-    fn tell_panel(&mut self) {
-        let why_none = self.why_no_panels();
-        let (screens, why_no_screens) = match self.panel.lists() {
-            Some(of) => (self.screens.on(of), self.screens.why_not(of)),
-            None => (None, None),
-        };
-        let around = AroundList {
-            board: &self.board,
-            connected: self.has_synced && !self.is_disconnected(),
-            why_none: why_none.as_deref(),
-            screens,
-            why_no_screens,
-        };
-        for said in self.panel.news(&around) {
-            self.tell(said);
-        }
-        if let Some(said) = self.large.as_mut().and_then(Large::news) {
-            self.tell(said);
-        }
-        self.tell_whats_new();
-    }
-
     fn read_open(&mut self) {
         let is_looked_at = self.is_looked_at() && self.standing == Standing::Online;
         if let Some(thread) = self.you.reads(self.page.thread(), is_looked_at) {
@@ -1123,445 +803,15 @@ impl Actor {
         self.dirty = true;
     }
 
-    fn resume(&mut self) {
-        match (paired::with(&self.home), self.shut_out.get()) {
-            (Some(_), Some(ShutOut::Removed)) => {
-                self.standing = Standing::Removed("This device was removed.".into());
-            }
-            (Some(paired), Some(ShutOut::Blocked)) => {
-                self.standing = Standing::Suspended;
-                self.connect(paired);
-            }
-            (Some(paired), None) => {
-                self.connect(paired);
-            }
-            (None, _) => {
-                self.shut_out.set(None);
-            }
-        }
-    }
-
-    fn forget_gateway(&mut self) {
-        self.leaves_its_gateway();
-        self.forgets_older_drafts();
-        self.board.forgets();
-        self.project_icons.clear();
-        self.asking_icons.clear();
-        let _ = std::fs::remove_file(self.home.join("folded.json"));
-        self.you.forgets();
-        if self.mock.is_none()
-            && let Err(error) = reporting::forget(&self.home)
-        {
-            meh_telemetry::report!(error, "couldn't forget the diagnostics setting");
-        }
-        self.tell(json!({"heard": "left_gateway"}));
-    }
-
-    fn save(&self, paired: &Paired) {
-        if self.mock.is_none() {
-            paired::keeps(&self.home, paired);
-        }
-    }
-
-    fn wanted_project_icon_sums(&self) -> BTreeSet<String> {
-        self.board
-            .index
-            .state
-            .projects
-            .values()
-            .filter_map(|project| {
-                project
-                    .icon
-                    .as_ref()?
-                    .image
-                    .as_ref()
-                    .map(|it| it.sum.clone())
-            })
-            .collect()
-    }
-
-    fn tell_project_icons_delta(&self, added: &BTreeMap<String, Vec<u8>>, removed: &[String]) {
-        if added.is_empty() && removed.is_empty() {
-            return;
-        }
-        let added: BTreeMap<_, _> = added
-            .iter()
-            .map(|(sum, png)| (sum.as_str(), STANDARD.encode(png)))
-            .collect();
-        self.tell(json!({
-            "heard": "project_icons",
-            "added": added,
-            "removed": removed,
-        }));
-    }
-
-    fn bring_project_icons(&mut self) {
-        let wanted = self.wanted_project_icon_sums();
-        let removed: Vec<String> = self
-            .project_icons
-            .keys()
-            .filter(|sum| !wanted.contains(*sum))
-            .cloned()
-            .collect();
-        for sum in &removed {
-            self.project_icons.remove(sum);
-        }
-        self.asking_icons.retain(|sum| wanted.contains(sum));
-
-        let mut added = BTreeMap::new();
-        for sum in &wanted {
-            if self.project_icons.contains_key(sum) {
-                continue;
-            }
-            if let Some(png) = self.copies.cached_icon(sum) {
-                self.project_icons.insert(sum.clone(), png.clone());
-                added.insert(sum.clone(), png);
-            }
-        }
-        self.tell_project_icons_delta(&added, &removed);
-
-        let Some(link) = self.board.link.clone() else {
-            return;
-        };
-        for sum in wanted {
-            if self.project_icons.contains_key(&sum) || !self.asking_icons.insert(sum.clone()) {
-                continue;
-            }
-            let asked = self.copies.icon(&link, sum.clone());
-            let done = self.done.clone();
-            self.runtime.spawn(async move {
-                let png = asked.await.ok();
-                let _ = done.send(Done::ProjectIcon(sum, png));
-            });
-        }
-    }
-
-    fn follow_diagnostics(&self) {
-        if self.mock.is_some() {
-            return;
-        }
-        let state = &self.board.index.state;
-        state.apply_to_reports();
-        if let Err(error) = reporting::save(&self.home, state) {
-            meh_telemetry::report!(error, "couldn't save the diagnostics setting");
-        }
-    }
-
-    fn leaves_its_gateway(&mut self) {
-        self.news = None;
-        self.last_heard_ms = None;
-        self.told_outbox = 0;
-        self.has_synced = false;
-        self.page.close();
-        self.starting = Starting::default();
-        self.models = Models::default();
-        self.looking = Looking::default();
-        self.copies.forget();
-        self.handed.forgets();
-        self.you.leaves_its_gateway();
-        self.sign_ins = SignIns::default();
-        self.offers = Offers::default();
-        self.notifications.forgets();
-        (self.panel, self.large) = (Panel::default(), None);
-        self.draft_generations
-            .values_mut()
-            .for_each(|generation| *generation += 1);
-        self.told_new = None;
-        self.savings.forgets();
-        self.tell(self.savings.said());
-        let locked = std::mem::take(&mut self.lock.waits).into_iter();
-        let ids = locked.map(|it| it.id).chain(self.outside.leaves());
-        for id in ids.filter(Option::is_some) {
-            self.reply(id, Err(LEFT.into()));
-        }
-    }
-
-    fn enter_mock(&mut self, id: Option<u64>, scenario: Option<String>, instant: bool) {
-        let scenario = match scenario.as_deref() {
-            Some(name) => match name.parse::<Scenario>() {
-                Ok(scenario) => scenario,
-                Err(_) => return self.reply(id, Err(format!("Unknown mock scenario: {name}"))),
-            },
-            None => Scenario::Typical,
-        };
-        let pacing = if instant {
-            Pacing::Instant
-        } else {
-            Pacing::Interactive
-        };
-        let mock = Mock::for_device(scenario, pacing, meh_link::pairing::DeviceKind::Phone);
-        self.leaves_its_gateway();
-        self.shut_out = ShutOutStore::memory();
-        self.lock.turns_into(Lock::memory());
-        self.you.remembers(Last::default());
-        self.board.swap_stores(Stores::memory());
-        self.copies.moves_to(self.board.local());
-        let link = mock.link(self.runtime.clone());
-        self.news = Some(link.follow());
-        self.board.connects(link);
-        self.mock = Some(mock);
-        self.set_standing(Standing::Connecting);
-        self.tell_drafts();
-        self.reply(id, Ok(Value::Null));
-    }
-
-    fn exit_mock(&mut self, id: Option<u64>) {
-        self.mock = None;
-        self.leaves_its_gateway();
-        let stores = match paired::stores_in(&self.home) {
-            Ok(stores) => stores,
-            Err(error) => return self.reply(id, Err(error.to_string())),
-        };
-        self.board.swap_stores(stores);
-        self.copies.moves_to(self.board.local());
-        self.shut_out = ShutOutStore::open(&self.home);
-        self.lock.turns_into(Lock::load(lock::file(&self.home)));
-        self.you.remembers(Last::load(last::file(&self.home)));
-        self.tell_drafts();
-        self.set_standing(Standing::Unpaired);
-        self.resume();
-        self.reply(id, Ok(Value::Null));
-    }
-
-    fn connect(&mut self, paired: Paired) {
-        self.news = None;
-        self.page.close();
-        self.has_synced = false;
-        let key = match DeviceKey::load_or_create(&paired::key_file(&self.home)) {
-            Ok(key) => key,
-            Err(error) => return self.set_standing(Standing::Offline(error.to_string())),
-        };
-        match Link::new(paired, key, self.runtime.clone()) {
-            Ok(link) => {
-                self.news = Some(link.follow());
-                self.board.connects(link);
-                if !self.shut_out.is_shut_out() {
-                    self.board.recalls();
-                    self.bring_project_icons();
-                    self.dirty = true;
-                    self.set_standing(Standing::Connecting);
-                }
-            }
-            Err(error) => {
-                if !self.shut_out.is_shut_out() {
-                    self.set_standing(Standing::Offline(paired::words(&error)));
-                }
-            }
-        }
-    }
-
-    fn told(&mut self, told: Told) {
-        if !matches!(told, Told::Reached | Told::News(_)) {
-            self.board.is_cut_off();
-            self.dirty = true;
-            self.sign_ins.is_cut_off();
-        }
-        match told {
-            Told::Reached => {
-                self.last_heard_ms = Some(now_ms());
-                let was_shut_out = self.shut_out.is_shut_out();
-                if was_shut_out {
-                    self.shut_out.set(None);
-                    self.pairing_attempt += 1;
-                    if !self.board.knows_a_list() {
-                        self.board.recalls();
-                        self.bring_project_icons();
-                    }
-                    self.tell_drafts();
-                }
-                self.board.reaches();
-                if let Standing::Connecting | Standing::Offline(_) | Standing::Suspended =
-                    self.standing
-                {
-                    let next = match self.board.knows_a_list() {
-                        true => Standing::Online,
-                        false => Standing::Connecting,
-                    };
-                    if self.standing == next && was_shut_out {
-                        self.tell_standing();
-                    } else {
-                        self.set_standing(next);
-                    }
-                } else if was_shut_out {
-                    self.tell_standing();
-                }
-                self.dirty = true;
-            }
-            Told::News(news) => {
-                self.last_heard_ms = Some(now_ms());
-                match &news {
-                    News::All { .. } => {
-                        let was_shut_out = self.shut_out.is_shut_out();
-                        if was_shut_out {
-                            self.shut_out.set(None);
-                            self.pairing_attempt += 1;
-                            self.tell_drafts();
-                        }
-                        self.has_synced = true;
-                        self.you.has_a_fresh_list();
-                        if self.standing == Standing::Online && was_shut_out {
-                            self.tell_standing();
-                        } else {
-                            self.set_standing(Standing::Online);
-                        }
-                    }
-                    News::Alert { .. } | News::SignInAlert { .. } => {
-                        if self.dirty || self.board.has_changed() {
-                            self.flush();
-                        }
-                        if let Some(said) = notifications::alert(&self.board.index, &news) {
-                            self.tell(said);
-                        }
-                    }
-                    _ => {}
-                }
-                let learns = matches!(news, News::All { .. } | News::State { .. });
-                let is_back = matches!(news, News::All { .. });
-                self.board.hears(news);
-                let sign_in = self.sign_ins.follow(&self.board.index);
-                self.tell_each(sign_in);
-                self.keep_up_with_skills();
-                if learns {
-                    self.follow_diagnostics();
-                }
-                if is_back {
-                    self.notifications.is_back(&self.board);
-                    self.copies.is_back();
-                    self.asking_icons.clear();
-                    self.panel.tries_pictures_again();
-                    self.send_answered_early();
-                    if let Some(to) = self.sign_ins.waited() {
-                        self.sign_in(to);
-                    }
-                }
-                if learns {
-                    self.bring_project_icons();
-                }
-                if let Some(link) = &self.board.link {
-                    self.copies.keep_up(link, &self.board.index);
-                }
-                if learns
-                    && let Some(link) = &self.board.link
-                    && let Some(addresses) = link.learn(&self.board.index.state)
-                {
-                    let mut paired = link.paired().clone();
-                    paired.addresses = addresses;
-                    self.save(&paired);
-                }
-                self.dirty = true;
-            }
-            Told::Offline(why) => self.set_standing(Standing::Offline(why)),
-            Told::Refused(why) => {
-                let was_removed = self.shut_out.is_removed();
-                self.shut_out.set(Some(ShutOut::Removed));
-                self.board.was_refused();
-                let next = Standing::Removed(why);
-                if self.standing == next && !was_removed {
-                    self.tell_standing();
-                } else {
-                    self.set_standing(next);
-                }
-            }
-            Told::Suspended => {
-                let was_blocked = self.shut_out.is_blocked();
-                self.shut_out.set(Some(ShutOut::Blocked));
-                if self.standing == Standing::Suspended && !was_blocked {
-                    self.tell_standing();
-                } else {
-                    self.set_standing(Standing::Suspended);
-                }
-            }
-            Told::TooOld => self.set_standing(Standing::TooOld),
-            Told::Moved(paired) => {
-                self.save(&paired);
-                self.connect(*paired);
-            }
-        }
-    }
-
     fn finished(&mut self, done: Done) {
         match done {
             Done::UsedScreen(which, in_turn, about, answer) => {
-                if let Err(error) = &answer {
-                    tracing::warn!("couldn't use a screen: {error}");
-                }
-                let more = self.screens.arrived(&which, in_turn, answer.is_ok());
-                self.use_screen(which.clone(), more);
-                match (answer, about) {
-                    (Ok(said), Some(at)) => {
-                        let unsaid = self.board.drafts().text(&Of::note(which.0));
-                        let said = said.map(Said::pointed);
-                        self.screens.glass().found(&which, at, said, unsaid);
-                        self.tell(json!({"heard": "glass"}));
-                    }
-                    (Ok(Some(text)), None) => {
-                        self.tell(json!({"heard": "copy", "text": text.words()}));
-                    }
-                    _ => {}
-                }
+                self.used_screen(which, in_turn, about, answer);
             }
             Done::Attached(id, of, generation, kept) => {
-                self.arriving.retain(|its, left| {
-                    *left -= usize::from(its == &of);
-                    *left > 0
-                });
-                let current = self.draft_generations.get(&of).copied().unwrap_or(0);
-                if generation != current {
-                    if let Ok(file) = kept {
-                        file.discard();
-                    }
-                    self.reply(id, Ok(Value::Null));
-                    return;
-                }
-                let kept = kept.map(|file| {
-                    self.board.attaches(&of, file);
-                    if !self.shut_out.is_shut_out() {
-                        self.tell(writing::attached(&self.board, &of));
-                    }
-                    Value::Null
-                });
-                self.reply(id, kept);
+                self.attached(id, of, generation, kept);
             }
-            Done::Paired(attempt, Ok(paired), id) => {
-                let (paired, key) = *paired;
-                if attempt != self.pairing_attempt {
-                    self.runtime.spawn(async move {
-                        let _ = forget_this_app(paired, key).await;
-                    });
-                    return self.reply(id, Err("Pairing was cancelled".into()));
-                }
-                let same_gateway =
-                    paired::kept_in(&self.home).is_some_and(|was| was.is_same_gateway(&paired));
-                if let Err(error) = key.replace(&paired::key_file(&self.home)) {
-                    return self.reply(id, Err(format!("Couldn't keep this phone's key: {error}")));
-                }
-                if !same_gateway {
-                    self.forget_gateway();
-                }
-                self.save(&paired);
-                self.shut_out.set(None);
-                self.told_new = None;
-                self.starting = Starting::default();
-                self.models = Models::default();
-                if same_gateway
-                    && older_drafts::file(&self.home).exists()
-                    && let Ok(stores) = paired::stores_in(&self.home)
-                {
-                    self.board.swap_stores(stores);
-                    self.copies.moves_to(self.board.local());
-                }
-                self.connect(paired.clone());
-                self.tell_drafts();
-                self.tell_standing();
-                self.reply(id, Ok(json!({"gateway": paired.gateway_name})));
-            }
-            Done::Paired(attempt, Err(error), id) => {
-                if attempt == self.pairing_attempt {
-                    self.reply(id, Err(error));
-                } else {
-                    self.reply(id, Err("Pairing was cancelled".into()));
-                }
-            }
+            Done::Paired(attempt, result, id) => self.paired(attempt, result, id),
             Done::Titles(typed, Ok(found)) => {
                 if self.looking.words() == typed.trim() {
                     self.looking.found_titles(found);
@@ -1602,17 +852,7 @@ impl Actor {
                 self.html.settle(request, details);
             }
             Done::PictureFailed(thread, path) => self.panel.picture_failed(thread, path),
-            Done::ProjectIcon(sum, png) => {
-                self.asking_icons.remove(&sum);
-                let wanted = self.wanted_project_icon_sums();
-                if let Some(png) = png
-                    && wanted.contains(&sum)
-                {
-                    let added = BTreeMap::from([(sum.clone(), png.clone())]);
-                    self.project_icons.insert(sum, png);
-                    self.tell_project_icons_delta(&added, &[]);
-                }
-            }
+            Done::ProjectIcon(sum, png) => self.finished_project_icon(sum, png),
             Done::Waited => self.dirty = true,
             Done::KeptBlock(Ok(path)) => {
                 self.savings.is_ready(&path);
@@ -1626,16 +866,7 @@ impl Actor {
                 self.tell(self.savings.said());
                 self.hand_over_saved();
             }
-            Done::Forgot(id) => {
-                self.pairing_attempt += 1;
-                self.shut_out.set(None);
-                self.forget_gateway();
-                self.lock.forget();
-                self.tell_drafts();
-                paired::forgets(&self.home);
-                self.set_standing(Standing::Unpaired);
-                self.reply(id, Ok(Value::Null));
-            }
+            Done::Forgot(id) => self.forgot(id),
         }
     }
 
@@ -2201,18 +1432,7 @@ impl Actor {
             }
             Ask::Click(click) => return self.clicks(id, click),
             Ask::AnswerHtmlConfirmation { number, yes } => {
-                if let Some(confirmed) = self.html.answer_confirmation(number, yes) {
-                    match confirmed {
-                        Confirmed::Action { request, clicks } => {
-                            self.run_html_action(request, *clicks);
-                        }
-                        Confirmed::Prompt {
-                            text,
-                            project,
-                            source,
-                        } => self.apply_prompt_from_html(text, project, source),
-                    }
-                }
+                self.answer_html_confirmation(number, yes);
             }
             Ask::Picture { thread, path } => return self.picture(id, Linked { thread, path }),
             Ask::SaveFile { thread, path } => {
@@ -2245,27 +1465,9 @@ impl Actor {
             Ask::Watch {
                 watching,
                 thread,
-                screen: ScreenRef { by, id: its },
+                screen,
                 takes_video,
-            } => {
-                let eye = self.eye.clone();
-                let screen = FollowScreen {
-                    thread,
-                    by,
-                    id: its,
-                    takes_video,
-                    takes_agent: true,
-                    watch: None,
-                };
-                let Some(live) = self.board.live() else {
-                    return;
-                };
-                let ear = self.ear.clone();
-                let redraws = move || ear(json!({"heard": "glass"}).to_string());
-                self.screens
-                    .watch(&self.runtime, &live, watching, screen, eye, redraws);
-                self.sees_panel();
-            }
+            } => self.watch_screen(watching, thread, screen, takes_video),
             Ask::Unwatch { watching } => self.screens.unwatch(watching),
             Ask::UseScreen {
                 thread,
@@ -2312,293 +1514,6 @@ impl Actor {
         self.reply(id, Ok(Value::Null));
     }
 
-    fn forgets(&mut self, id: Option<u64>) {
-        if self.mock.is_some() {
-            return self.exit_mock(id);
-        }
-        let Some(link) = &self.board.link else {
-            return self.reply(id, Err(ISNT_PAIRED.into()));
-        };
-        let (paired, done) = (link.paired().clone(), self.done.clone());
-        let key = DeviceKey::load_or_create(&paired::key_file(&self.home));
-        self.runtime.spawn(async move {
-            if let Ok(key) = key {
-                let gone =
-                    tokio::time::timeout(Duration::from_secs(5), forget_this_app(paired, key));
-                let _ = gone.await;
-            }
-            let _ = done.send(Done::Forgot(id));
-        });
-    }
-
-    fn picture(&self, id: Option<u64>, linked: Linked) {
-        let (turns, done) = (self.panel.takes_turns(), self.done.clone());
-        let handed = self.handed.to_a_panel.clone();
-        self.asking(id, |link| async move {
-            let _turn = turns.acquire_owned().await;
-            let whole = files::whole(&link, linked.clone()).await;
-            if whole.is_err() {
-                let _ = done.send(Done::PictureFailed(linked.thread, linked.path));
-            }
-            let bytes = whole?;
-            let picture = meh_telemetry::blocking(move || handed.over(&bytes)).await;
-            let picture = picture.map_err(io::Error::other).flatten();
-            let picture = picture.map_err(|it| ClientError::GaveUp(it.to_string()))?;
-            Ok(json!({"picture": picture}))
-        });
-    }
-
-    fn sync_html(&mut self) {
-        if let Some((at, why)) = self.panel.failed_html_step() {
-            self.html.open_failed(at.as_ref(), &sentence(&why));
-        }
-        if self.board.link.is_none() || self.board.has_lost_its_gateway() {
-            self.html.refresh_failed(GATEWAY_IS_AWAY);
-        } else if let Some(why) = self.panel.failed_html_refresh() {
-            self.html.refresh_failed(&sentence(&why));
-        }
-        let visible = self.panel.visible_page();
-        let closed = self.html.sync(visible, &self.board, &self.look);
-        self.panel.html_problem = self.html.problem();
-        self.tell_each(closed);
-    }
-
-    fn handle_html_message(&mut self, message: &Value, attaching_new: bool) {
-        let action = self.html.handle_message(message);
-        self.dirty |= self.html.problem().is_some();
-        match action {
-            None | Some(PageAction::Loaded) => {}
-            Some(PageAction::OpenStep { at, replace }) => {
-                self.panel.open_html_step(&self.board, at, replace);
-                self.dirty = true;
-            }
-            Some(PageAction::OpenThread(request, thread)) => {
-                self.html.accept(request);
-                self.open_thread_from_html(thread);
-            }
-            Some(PageAction::OpenLink(request, url)) => {
-                self.html.accept(request);
-                match meh_client::read_link(&url) {
-                    Some(thread) => self.open_thread_from_html(thread),
-                    None => self.open_link(&url),
-                }
-            }
-            Some(PageAction::Copy(request, text)) => {
-                self.html.accept(request);
-                self.tell(json!({"heard": "copy", "text": text}));
-            }
-            Some(PageAction::Refresh) => {
-                if self.board.link.is_none() || self.board.has_lost_its_gateway() {
-                    self.html.refresh_failed(GATEWAY_IS_AWAY);
-                } else if self.panel.refresh_html() {
-                    self.dirty = true;
-                } else {
-                    self.html.refresh_failed(PAGE_IS_GONE);
-                }
-            }
-            Some(PageAction::OpenPrompt {
-                request,
-                text,
-                project,
-                source,
-            }) => {
-                self.html.accept(request);
-                self.open_prompt_from_html(text, project, source, attaching_new);
-            }
-            Some(PageAction::RunAction {
-                request,
-                action,
-                confirm,
-                user_activation,
-            }) => {
-                let clicks = self.panel.html_action(action);
-                let clicks = clicks.map(|its| its.activated(user_activation));
-                match (clicks, confirm) {
-                    (None, _) => {
-                        self.html.settle(request, Err(PAGE_IS_GONE.to_owned()));
-                    }
-                    (Some(clicks), Some(question)) => {
-                        let confirm = self.html.confirm(request, &question, clicks);
-                        self.tell(confirm);
-                    }
-                    (Some(clicks), None) => self.run_html_action(request, clicks),
-                }
-            }
-            Some(PageAction::ReadThreadDetails { request, read }) => {
-                let Some(link) = &self.board.link else {
-                    self.html.settle(request, Err(GATEWAY_IS_AWAY.to_owned()));
-                    return;
-                };
-                let (details, done) = (link.ask(read), self.done.clone());
-                self.runtime.spawn(async move {
-                    let details = details.await.map_err(|error| paired::words(&error));
-                    let _ = done.send(Done::HtmlDetailsRead(request, details));
-                });
-            }
-            Some(
-                PageAction::KeyDown { .. }
-                | PageAction::KeyUp(_)
-                | PageAction::PointerDown
-                | PageAction::CoverPressed,
-            ) => {
-                self.you.uses();
-            }
-        }
-    }
-
-    fn open_thread_from_html(&self, thread: ThreadId) {
-        self.tell(json!({"heard": "open_thread_from_html", "thread": thread}));
-    }
-
-    fn open_prompt_from_view(&mut self, text: String, source: Option<String>, attaching_new: bool) {
-        if meh_proto::ui::html_page::validate_prompt(&text, source.as_deref()).is_some() {
-            return;
-        }
-        let text = meh_proto::ui::html_page::sanitize_prompt(&text);
-        if text.trim().is_empty() {
-            return;
-        }
-        let (project, thread, source) = self.panel.prompt_context(source);
-        self.open_prompt_with_thread(text, project, thread, source, attaching_new, false);
-    }
-
-    fn open_prompt_from_html(
-        &mut self,
-        text: String,
-        project: Option<ProjectId>,
-        source: Option<(ExtensionId, String)>,
-        attaching_new: bool,
-    ) {
-        let thread = self.html.key().and_then(|key| match key.location {
-            PageLocation::Thread(thread) => Some(thread),
-            _ => None,
-        });
-        self.open_prompt_with_thread(text, project, thread, source, attaching_new, true);
-    }
-
-    fn open_prompt_with_thread(
-        &mut self,
-        text: String,
-        project: Option<ProjectId>,
-        thread: Option<ThreadId>,
-        source: Option<(ExtensionId, String)>,
-        attaching_new: bool,
-        from_html: bool,
-    ) {
-        let state = &self.board.index.state;
-        let prompt_source = source.and_then(|(ext, src)| state.prompt_source(ext, src));
-        let resolved = project
-            .filter(|project| state.projects.contains_key(project))
-            .or_else(|| {
-                thread
-                    .and_then(|thread| self.board.index.threads.get(&thread))
-                    .map(|listed| listed.project)
-            })
-            .or_else(|| {
-                prompt_source
-                    .as_ref()
-                    .and_then(|ps| state.prompt_project(ps.extension, &ps.source))
-            });
-        let has_text = !self.board.drafts().text(&Of::New).trim().is_empty();
-        let has_files = !self.board.drafts().attached(&Of::New).is_empty();
-        let has_in_flight = attaching_new || self.arriving.contains_key(&Of::New);
-        if has_text || has_files || has_in_flight {
-            let confirm = self.html.confirm_prompt(
-                "Replace your draft in New thread?",
-                text,
-                resolved,
-                prompt_source,
-                from_html,
-            );
-            self.tell(confirm);
-            return;
-        }
-        self.apply_prompt_from_html(text, resolved, prompt_source);
-    }
-
-    fn apply_prompt_from_html(
-        &mut self,
-        text: String,
-        project: Option<ProjectId>,
-        source: Option<PromptSource>,
-    ) {
-        *self.draft_generations.entry(Of::New).or_default() += 1;
-        self.board.replace_prompt(&text, source, project.is_none());
-        self.tell_each(writing::replaced(&self.board, &Of::New, &text));
-        match project {
-            Some(project) => self.starting.go_to(&self.board.index, project),
-            None => self.starting.choose_project(),
-        }
-        self.flush();
-        self.tell(json!({
-            "heard": "open_prompt_from_html",
-            "project": project,
-            "needs_project": project.is_none(),
-        }));
-    }
-
-    fn run_html_action(&mut self, request: RequestRef, clicks: Clicks<ClickInPanel>) {
-        let (thread, told) = (clicks.asked.thread, clicks.told());
-        self.does_then(clicks, move |ended| {
-            Done::HtmlActionEnded(request, thread, told, ended)
-        });
-        self.tell_panel();
-    }
-
-    fn page_of(&self, of: Option<&ShownId>) -> Option<&Conversation<ToApp>> {
-        let Some(thing) = of else {
-            return Some(&self.page);
-        };
-        let large = self.large.as_ref().filter(|large| large.is(thing));
-        large.map(|large| &large.page)
-    }
-
-    fn frame(&self, id: Option<u64>, of: Option<PageOf>, path: &str) {
-        let of = match &of {
-            None => None,
-            Some(PageOf::Thing(thing)) => Some(thing),
-            Some(PageOf::Html) => {
-                return self.reply(id, Ok(frame(self.html.server().frame(path))));
-            }
-        };
-        let Some(page) = self.page_of(of) else {
-            return self.reply(id, Err(ISNT_THERE.into()));
-        };
-        let ear = self.ear.clone();
-        page.serves().frame(path, move |found| {
-            ear(answer_to(id, found.map(frame)).to_string());
-        });
-    }
-
-    fn serves(&self, id: Option<u64>, of: Option<PageOf>, path: &str) {
-        let page = match &of {
-            None => self.page_of(None),
-            Some(PageOf::Thing(thing)) => self.page_of(Some(thing)),
-            Some(PageOf::Html) => None,
-        };
-        let Some(page) = page else {
-            return self.reply(id, Err(ISNT_THERE.into()));
-        };
-        let (ear, handed, runtime) = (
-            self.ear.clone(),
-            self.handed.to_read_once.clone(),
-            self.runtime.clone(),
-        );
-        page.serves().media(path, move |found| {
-            let _here = runtime.enter();
-            meh_telemetry::blocking(move || {
-                let served = match found {
-                    Ok((mime, bytes)) => match handed.over(&bytes) {
-                        Ok(picture) => Ok(json!({"mime": mime, "picture": picture})),
-                        Err(error) => Err(error.to_string()),
-                    },
-                    Err(not_shown) => Ok(json!({"status": not_shown.status()})),
-                };
-                ear(answer_to(id, served).to_string());
-            });
-        });
-    }
-
     fn jump(&mut self, typed: String) {
         self.looking.start(&typed);
         self.tell_found(&typed);
@@ -2627,172 +1542,6 @@ impl Actor {
         }
     }
 
-    fn page_said(&mut self, said: Value) {
-        let thread = self.page.thread();
-        let wants = self.page.heard(said, &mut self.board);
-        if let Some((thread, wants)) = thread.zip(wants) {
-            self.wants(thread, wants, None);
-        }
-    }
-
-    fn panels_page_said(&mut self, thing: ShownId, said: Value) {
-        let Some(large) = self.large.as_mut().filter(|large| large.is(&thing)) else {
-            return;
-        };
-        if let Some(wants) = large.page.heard(said, &mut self.board) {
-            let thread = large.its.thread;
-            self.wants(thread, wants, Some(thing));
-        }
-    }
-
-    fn opens_shown(&self, thread: ThreadId, said: &str) {
-        let Some(BlockRef { seq, index }) = BlockRef::read(said) else {
-            return;
-        };
-        let event = self.page.event_at(seq).or_else(|| {
-            self.large
-                .as_ref()
-                .and_then(|large| large.page.event_at(seq))
-        });
-        let at = At { seq, index };
-        let block = event.as_ref().and_then(|it| it.kind.content().get(index));
-        let row = block.map(|block| Row::thing(&Thing::shown(at, 0, block), str::to_owned));
-        self.tell(json!({
-            "heard": "open_panel",
-            "thread": thread,
-            "thing": ShownId::Block(at),
-            "title": row.as_ref().map(|row| &row.tab.name),
-            "about": row.as_ref().map(|row| &row.about),
-        }));
-    }
-
-    fn opens_gallery(
-        &mut self,
-        thread: ThreadId,
-        items: Vec<meh_client::said::GalleryItem>,
-        at: usize,
-    ) {
-        if items.is_empty() {
-            return;
-        }
-        if items.len() == 1 {
-            match items.into_iter().next().unwrap() {
-                meh_client::said::GalleryItem::Block { at } => {
-                    self.opens_shown(thread, &format!("{}/{}", at.seq, at.index));
-                }
-                meh_client::said::GalleryItem::File { path, mime, bytes } => {
-                    let mime = mime
-                        .or_else(|| meh_proto::cards::mime_of(&path).map(str::to_owned))
-                        .unwrap_or_else(|| "image/png".to_owned());
-                    self.file_meta
-                        .insert(path.clone(), (mime, bytes.unwrap_or(0)));
-                    self.tell(json!({
-                        "heard": "open_panel",
-                        "thread": thread,
-                        "thing": ShownId::File(path.clone()),
-                        "title": files::name_of(&path),
-                        "about": meh_proto::thing::Kind::Picture.word(),
-                    }));
-                }
-            }
-            return;
-        }
-        self.gallery_seq += 1;
-        let id = self.gallery_seq.to_string();
-        let title = format!("{} images", items.len());
-        self.galleries.insert(id.clone(), (items, at));
-        self.tell(json!({
-            "heard": "open_panel",
-            "thread": thread,
-            "thing": ShownId::Gallery(id),
-            "title": title,
-            "about": meh_proto::thing::Kind::Picture.word(),
-        }));
-    }
-
-    fn wants(&mut self, thread: ThreadId, wants: Wants, of: Option<ShownId>) {
-        match wants {
-            Wants::Unsent(changed) => self.unsent_changed(changed),
-            Wants::Answers { typed, .. } => {
-                self.tell_each(writing::taken(&self.board, &Of::Thread(thread), &typed))
-            }
-            Wants::Thread(thread) => self.go(thread),
-            Wants::ThreadThing {
-                thread,
-                at,
-                title,
-                kind,
-                ..
-            } => {
-                let at = At {
-                    seq: at.seq,
-                    index: at.index,
-                };
-                self.tell(json!({
-                    "heard": "open_panel",
-                    "thread": thread,
-                    "thing": ShownId::Block(at),
-                    "title": title,
-                    "about": kind.word(),
-                }));
-            }
-            Wants::Link(url) | Wants::LinkOutside(url) => {
-                self.open_link(&url);
-                self.sees(thread, &Key::Page(url));
-            }
-            Wants::Panel(Opens::Attachment, detail, _) => self.opens_shown(thread, &detail),
-            Wants::Panel(Opens::Changes, detail, _) => {
-                let asked = (!detail.is_empty()).then(|| json!({CHANGE: detail}));
-                self.opens_panel(thread, CHANGE, None, asked.as_ref());
-            }
-            Wants::Panel(Opens::File, detail, _) => {
-                if let Some(link) = &self.board.link {
-                    let path = detail;
-                    self.opens_file(link, Linked { thread, path });
-                }
-            }
-            Wants::Gallery { items, at, .. } => self.opens_gallery(thread, items, at),
-            Wants::Screen(ScreenRef { by, id }, _) => {
-                self.tell(json!({
-                    "heard": "open_panel",
-                    "thread": thread,
-                    "panel": "screen",
-                    "at": {"by": by, "id": id},
-                }));
-            }
-            Wants::Panel(..) => self.says_trouble(ON_YOUR_COMPUTER),
-            Wants::SignIn => {
-                let index = &self.board.index;
-                if let Some(listed) = index.threads.get(&thread) {
-                    let (profile, device) = (listed.summary.profile, listed.worker);
-                    self.asks_to_sign_in(profile, Some(device), index.lives_in(thread));
-                }
-            }
-            Wants::TurnOn => {
-                self.says_trouble("Turn it on on your computer, under Settings, then Extensions");
-            }
-            Wants::ChangeLimit => {
-                self.says_trouble("Change it on your computer, under Settings, then Devices");
-            }
-            Wants::Copy(text) => self.tell(json!({"heard": "copy", "text": text})),
-            Wants::CopyBlock(block) => self.copy_block(of, block),
-            Wants::SaveBlock(block) => self.save_block(of, block),
-            Wants::CopyFile(path) => self.copy_file(of, path),
-            Wants::SaveFile(path) => {
-                let started = self.saves(Linked { thread, path });
-                self.reply(None, started.map(|()| Value::Null));
-            }
-            Wants::Queues { goes } => self.tell(json!({"heard": "queues", "on": goes})),
-            Wants::Place(_) => self.you.scrolls(Instant::now()),
-            Wants::Pressed | Wants::Key { .. } => self.you.uses(),
-            Wants::Released(_)
-            | Wants::Closable
-            | Wants::System { .. }
-            | Wants::Entered
-            | Wants::ReviewPermission(_) => {}
-        }
-    }
-
     fn go(&mut self, thread: ThreadId) {
         self.you.chooses(Some(thread), now_ms());
         self.tell(json!({"heard": "go", "thread": thread}));
@@ -2800,395 +1549,6 @@ impl Actor {
 
     fn says_trouble(&self, words: &str) {
         self.tell(json!({"heard": "trouble", "text": words}));
-    }
-
-    fn copy_block(&self, of: Option<ShownId>, at: BlockRef) {
-        let page = self.page_of(of.as_ref());
-        let Some((block, asked)) = page.and_then(|page| page.copies_block(at)) else {
-            return;
-        };
-        let (ear, handed) = (self.ear.clone(), self.handed.to_read_once.clone());
-        self.runtime.spawn(async move {
-            let bytes = asked.await;
-            meh_telemetry::blocking(move || {
-                let said = bytes
-                    .map_err(|error| paired::words(&error))
-                    .and_then(|bytes| {
-                        copied(&block, bytes, &handed).map_err(|error| error.to_string())
-                    });
-                let trouble = |text| json!({"heard": "trouble", "text": text});
-                ear(said.unwrap_or_else(trouble).to_string());
-            });
-        });
-    }
-
-    fn copy_file(&self, of: Option<ShownId>, path: String) {
-        let page = self.page_of(of.as_ref());
-        let Some((block, asked)) = page.and_then(|page| page.copies_file(path)) else {
-            return;
-        };
-        let (ear, handed) = (self.ear.clone(), self.handed.to_read_once.clone());
-        self.runtime.spawn(async move {
-            let bytes = asked.await;
-            meh_telemetry::blocking(move || {
-                let said = bytes
-                    .map_err(|error| paired::words(&error))
-                    .and_then(|bytes| {
-                        copied(&block, bytes, &handed).map_err(|error| error.to_string())
-                    });
-                let trouble = |text| json!({"heard": "trouble", "text": text});
-                ear(said.unwrap_or_else(trouble).to_string());
-            });
-        });
-    }
-
-    fn save_block(&mut self, of: Option<ShownId>, at: BlockRef) {
-        let page = self.page_of(of.as_ref());
-        let Some((name, asked)) = page.and_then(|page| page.saves_block(at)) else {
-            return;
-        };
-        let (folder, done) = (self.savings.a_folder(), self.done.clone());
-        self.runtime.spawn(async move {
-            let kept = match asked.await {
-                Ok(bytes) => savings::keeps(folder, &name, &bytes).map_err(|it| it.to_string()),
-                Err(error) => Err(paired::words(&error)),
-            };
-            let kept = kept.map_err(|why| format!("Couldn't save {name}: {why}"));
-            let _ = done.send(Done::KeptBlock(kept));
-        });
-    }
-
-    fn opens_panel(&self, thread: ThreadId, what: &str, at: Option<&Value>, asked: Option<&Value>) {
-        match what_opens(&self.board.index, what) {
-            Some(panel) => self.tell(panel::opens(thread, panel, at, asked)),
-            None => {
-                let why = self.why_no_panels().map(|why| sentence(&why));
-                self.says_trouble(why.as_deref().unwrap_or(ON_YOUR_COMPUTER));
-            }
-        }
-    }
-
-    fn clicks(&mut self, id: Option<u64>, click: Click) {
-        let thread = click.thread;
-        if panel::is_clicking(&self.board, thread, &click.panel) {
-            return self.reply(id, Ok(Value::Null));
-        }
-        let clicks = match click.clicks() {
-            Ok(clicks) => clicks,
-            Err(why) => return self.reply(id, Err(why)),
-        };
-        self.does_then(clicks, move |ended| Done::Clicked(thread, ended));
-        self.tell_panel();
-        self.reply(id, Ok(Value::Null));
-    }
-
-    fn clicked(&mut self, thread: ThreadId, ended: Option<Ended<Clicked>>) {
-        self.dirty = true;
-        let clicked = match ended {
-            Some(Ok(clicked)) => clicked,
-            Some(Err(why)) => {
-                let Problem { what, why, .. } = *why.problem;
-                return self.says_trouble(&format!("{what}: {why}"));
-            }
-            None => return,
-        };
-        let Did::Done {
-            thread: started, ..
-        } = &clicked.did
-        else {
-            return;
-        };
-        if let Some(started) = started.filter(|_| self.page.thread() == Some(thread)) {
-            self.go(started);
-        }
-    }
-
-    fn opens_file(&self, link: &Link, linked: Linked) {
-        let (link, done) = (link.clone(), self.done.clone());
-        self.runtime.spawn(async move {
-            let (thread, name) = (linked.thread, files::name_in(&linked.path));
-            let opened = files::open(&link, linked).await;
-            let opened = opened.map_err(|error| format!("Couldn't open {name}: {error}"));
-            let _ = done.send(Done::Opened(thread, opened));
-        });
-    }
-
-    fn opened(&mut self, thread: ThreadId, opened: Opened) {
-        let at = match opened {
-            Opened::Saves { path } => {
-                let started = self.saves(Linked { thread, path });
-                return self.reply(None, started.map(|()| Value::Null));
-            }
-            Opened::View {
-                path,
-                mime,
-                kind: meh_proto::cards::Kind::Picture,
-                size,
-            } => {
-                if self.page.thread() == Some(thread) {
-                    self.page.look_at_file(path, mime, size);
-                }
-                return;
-            }
-            Opened::View {
-                path,
-                mime,
-                kind,
-                size,
-            } => {
-                if self.page.thread() == Some(thread) {
-                    self.file_meta.insert(path.clone(), (mime, size));
-                    self.tell(json!({
-                        "heard": "open_panel",
-                        "thread": thread,
-                        "thing": ShownId::File(path.clone()),
-                        "title": files::name_of(&path),
-                        "about": kind.thing().word(),
-                    }));
-                }
-                return;
-            }
-            Opened::Text {
-                path,
-                line: Some(line),
-            } => json!({FILE: path, "line": line}),
-            Opened::Text { path, line: None } => json!({FILE: path}),
-        };
-        if self.page.thread() == Some(thread) {
-            self.opens_panel(thread, FILE, Some(&at), None);
-        }
-    }
-
-    fn saves(&mut self, linked: Linked) -> Result<(), String> {
-        let link = self.board.link.as_ref().ok_or("This phone isn't paired")?;
-        let done = self.done.clone();
-        let tell = move |id, went| drop(done.send(Done::Went(id, went)));
-        self.savings.starts(&self.runtime, link, linked, tell)?;
-        self.tell(self.savings.said());
-        Ok(())
-    }
-
-    fn hand_over_saved(&mut self) {
-        if self.is_locked() || self.shut_out.is_shut_out() {
-            return;
-        }
-        for save in self.savings.hands_over() {
-            self.tell(save);
-        }
-    }
-
-    fn unsent_changed(&mut self, changed: Changed) {
-        match changed {
-            Changed::Stays => {}
-            Changed::NeverStarted(project) => {
-                self.page.close();
-                self.start_over(project);
-            }
-            Changed::GoesBack(unsent) => {
-                self.page.close();
-                self.takes_back(unsent);
-            }
-        }
-        self.flush();
-    }
-
-    fn does(&mut self, thread: ThreadId, does: Does) {
-        let told: ToThread = match does {
-            Does::Read => {
-                self.board.read(thread);
-                return;
-            }
-            Does::Unread => {
-                self.you.leaves_unread(thread);
-                MarkUnread { thread }.into()
-            }
-            Does::Archive => {
-                self.leave(thread);
-                ArchiveThread { thread }.into()
-            }
-            Does::Restore => RestoreThread { thread }.into(),
-            Does::Detach => DetachThread { thread, was: None }.into(),
-            Does::Stop => match self.page.stops(thread) {
-                Some(stops) => stops.into(),
-                None => return,
-            },
-            Does::Pin { pinned } => PinThread { thread, pinned }.into(),
-            Does::Choose { choice } => ChooseModel {
-                thread,
-                choice,
-                was: None,
-            }
-            .into(),
-            Does::Rename { title } => RenameThread {
-                thread,
-                title,
-                was: None,
-            }
-            .into(),
-        };
-        self.board.tell(told);
-    }
-
-    fn leave(&self, away: ThreadId) {
-        let open = self.page.thread();
-        let left = open.and_then(|open| sidebar::project_left(&self.board.index, open, away));
-        if let Some(project) = left {
-            self.tell(json!({"heard": "left", "project": project}));
-        }
-    }
-
-    fn start_over(&self, project: ProjectId) {
-        self.tell(json!({"heard": "start_over", "project": project}));
-    }
-
-    fn takes_back(&mut self, message: MessageId) {
-        if let Some(back) = self.board.takes_back(message) {
-            self.fills_in(back);
-        }
-    }
-
-    fn fills_in(&mut self, its: FilledIn) {
-        self.board.clear_prompt_source(&Of::New);
-        self.starting.again(its.project, its.start);
-        self.dirty = true;
-        self.tell(writing::back(&Of::New, &its.text));
-        self.tell(writing::attached(&self.board, &Of::New));
-        self.start_over(its.project);
-    }
-
-    fn can_write_to(&self, thread: ThreadId) -> Result<(), String> {
-        let listed = self.board.index.threads.get(&thread);
-        let waits_on_the_gateway = self.board.index.starting.contains_key(&thread);
-        match listed.is_some_and(is_starting) && !waits_on_the_gateway {
-            true => Err("This thread hasn't started yet. Give it a second".into()),
-            false => Ok(()),
-        }
-    }
-
-    fn send_note(&mut self, id: Option<u64>, thread: ThreadId, text: &str) {
-        let (text, glass) = (text.trim(), self.screens.glass());
-        let (which, things) = (glass.which().cloned(), glass.things());
-        drop(glass);
-        let has_all = !text.is_empty() && !things.is_empty();
-        let Some(which) = which.filter(|which| which.0 == thread && has_all) else {
-            return self.reply(id, Ok(Value::Null));
-        };
-        if let Err(why) = self.can_write_to(thread) {
-            return self.reply(id, Err(why));
-        }
-        self.board.types(&Of::note(thread), text);
-        let written = self.board.drafts().noted(thread, &things, text);
-        if self.page.write(&mut self.board, thread, written).is_none() {
-            return self.reply(id, Err("That thread isn't there any more".into()));
-        }
-        self.screens.glass().was_sent(&which);
-        self.tell(json!({"heard": "glass"}));
-        self.flush();
-        self.reply(id, Ok(Value::Null));
-    }
-
-    fn say(&mut self, id: Option<u64>, thread: ThreadId, text: &str, files: &[FileId]) {
-        let text = text.trim();
-        if text.is_empty() && files.is_empty() {
-            return self.reply(id, Ok(Value::Null));
-        }
-        if let Err(why) = self.can_write_to(thread) {
-            return self.reply(id, Err(why));
-        }
-        let listed = self.board.index.threads.get(&thread);
-        let asks = listed.is_some_and(|listed| listed.summary.question.is_some());
-        let of = Of::Thread(thread);
-        let is_command =
-            goal::is_command(text) || self.offers.names_a_command(&Whose::Thread { thread }, text);
-        if files.is_empty() && asks && !is_command {
-            let replied = self.page.reply(&self.board, text);
-            self.you.is_written_in(thread);
-            return self.reply(id, replied.map(|()| json!({"answered": true})));
-        }
-        self.you.is_written_in(thread);
-        let written = match self.board.drafts().written(&of, text, files) {
-            Ok(written) => written,
-            Err(why) => return self.reply(id, Err(why)),
-        };
-        if self.page.write(&mut self.board, thread, written).is_none() {
-            return self.reply(id, Err("That thread isn't there any more".into()));
-        }
-        self.tell_each(writing::taken(&self.board, &of, text));
-        self.flush();
-        self.reply(id, Ok(json!({"answered": false})));
-    }
-
-    fn start(&mut self, id: Option<u64>, project: ProjectId, text: &str, files: &[FileId]) {
-        if self.board.drafts().needs_project() {
-            return self.reply(id, Err("Choose a project first.".into()));
-        }
-        let text = text.trim();
-        if text.is_empty() && files.is_empty() {
-            return self.reply(id, Err("Say what it should do first".into()));
-        }
-        let index = &self.board.index;
-        let start = self.starting.in_project(index, project);
-        let Some((profile, choice)) = start.profile.zip(start.choice(index, project)) else {
-            let why = "No profile can start threads in this project. Add one under Profiles";
-            return self.reply(id, Err(why.into()));
-        };
-        let on = start.on.unwrap_or(Where::Anywhere);
-        let wanted = (project, Wanted::AS_PICKED);
-        let signs_in_on = compose::signs_in_on(index, wanted, profile, &choice.model, &on);
-        let signs_in_on = match signs_in_on {
-            Ok(signs_in_on) => signs_in_on,
-            Err(why) => return self.reply(id, Err(why)),
-        };
-        let habitat = signs_in_on.map(|device| index.state.habitat_on(project, device));
-        let written = self.board.drafts().written(&Of::New, text, files);
-        let Written { content, origin } = match written {
-            Ok(written) => written,
-            Err(why) => return self.reply(id, Err(why)),
-        };
-        let prompt_source = (!self.board.index.state.is_for_chats(project))
-            .then(|| self.board.drafts().prompt_source(&Of::New).cloned())
-            .flatten();
-        let start = StartThread {
-            id: ThreadId::made_at(now_ms()),
-            on,
-            project,
-            profile,
-            choice,
-            content,
-            parent: None,
-            sender: None,
-            title: None,
-            notes: Notes::new(),
-            message: None,
-            may_wait: false,
-            habitat: None,
-            prompt_source,
-        };
-        let thread = start.id;
-        self.starting = Starting::default();
-        let started = self.page.start(&mut self.board, start, origin);
-        if started.is_some() {
-            self.tell_each(writing::taken(&self.board, &Of::New, text));
-            self.flush();
-        }
-        self.reply(id, Ok(json!(thread)));
-        if signs_in_on.is_some() {
-            self.asks_to_sign_in(profile, signs_in_on, habitat);
-        }
-    }
-
-    fn pair(&mut self, id: Option<u64>, link: &str, code: &str, name: String) {
-        let (addresses, code) = match paired::invited(link, code) {
-            Ok(invited) => invited,
-            Err(why) => return self.reply(id, Err(why.into())),
-        };
-        self.pairing_attempt += 1;
-        let attempt = self.pairing_attempt;
-        let done = self.done.clone();
-        self.runtime.spawn(async move {
-            let paired = paired::pairs(addresses, code, name).await;
-            let _ = done.send(Done::Paired(attempt, paired, id));
-        });
     }
 }
 

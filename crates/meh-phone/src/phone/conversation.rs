@@ -1,0 +1,458 @@
+use super::{Actor, Done, ON_YOUR_COMPUTER};
+use crate::{
+    ask::Does, older_drafts, outside::FromOutside, panel::large::ShownId, starting::Starting,
+    writing,
+};
+use meh_client::{
+    answers::Answer,
+    board::{Changed, FilledIn, Problem},
+    compose,
+    conversation::Wants,
+    drafts::{self, Brings, Of, Written},
+    files::Linked,
+    now_ms,
+    outbox::is_starting,
+    said::Opens,
+    sidebar,
+    tabs::Key,
+    to_thread::ToThread,
+    views::CHANGE,
+};
+use meh_link::{
+    api::{
+        ScreenRef, StartThread, Whose,
+        threads::{
+            ArchiveThread, ChooseModel, DetachThread, MarkUnread, PinThread, RenameThread,
+            RestoreThread,
+        },
+    },
+    habitat::Wanted,
+    shared::Where,
+};
+use meh_proto::{
+    extension::Notes,
+    goal,
+    id::{FileId, MessageId, ProjectId, ThreadId},
+    thing::At,
+};
+use serde_json::{Value, json};
+use std::time::Instant;
+
+impl Actor {
+    pub(super) fn tell_drafts(&mut self) {
+        let said = self.writing.starts_over(&self.board);
+        self.tell(said);
+    }
+
+    pub(super) fn forgets_older_drafts(&self) {
+        if self.mock.is_some() {
+            return;
+        }
+        let _ = std::fs::remove_file(older_drafts::file(&self.home));
+    }
+
+    pub(super) fn attach(&mut self, id: Option<u64>, of: Of, name: String, brings: Brings) {
+        *self.arriving.entry(of.clone()).or_default() += 1;
+        let generation = self.draft_generations.get(&of).copied().unwrap_or(0);
+        let (keeper, done) = (self.board.drafts().keeper(), self.done.clone());
+        self.runtime.spawn(async move {
+            let keeps = meh_telemetry::blocking(move || keeper.keep(&name, brings, now_ms()));
+            let kept = keeps.await.unwrap_or_else(|error| Err(error.to_string()));
+            let _ = done.send(Done::Attached(id, of, generation, kept));
+        });
+    }
+
+    pub(super) fn attached(
+        &mut self,
+        id: Option<u64>,
+        of: Of,
+        generation: u64,
+        kept: Result<drafts::Arrived, String>,
+    ) {
+        self.arriving.retain(|its, left| {
+            *left -= usize::from(its == &of);
+            *left > 0
+        });
+        let current = self.draft_generations.get(&of).copied().unwrap_or(0);
+        if generation != current {
+            if let Ok(file) = kept {
+                file.discard();
+            }
+            self.reply(id, Ok(Value::Null));
+            return;
+        }
+        let kept = kept.map(|file| {
+            self.board.attaches(&of, file);
+            if !self.shut_out.is_shut_out() {
+                self.tell(writing::attached(&self.board, &of));
+            }
+            Value::Null
+        });
+        self.reply(id, kept);
+    }
+
+    fn put_back(&mut self, thread: ThreadId, words: &str) {
+        self.board.puts_back(&Of::Thread(thread), words);
+        self.tell(writing::back(&Of::Thread(thread), words));
+    }
+
+    pub(super) fn answered(&mut self, answer: &Answer) {
+        let thread = answer.thread;
+        self.tell(json!({"heard": "answered", "thread": thread}));
+        let id = self.outside.ended(answer.question);
+        self.reply(id, Ok(Value::Null));
+    }
+
+    pub(super) fn not_answered(&mut self, answer: &Answer, Problem { what, why, .. }: &Problem) {
+        if let Some(words) = &answer.typed {
+            self.tell(writing::back(&Of::Thread(answer.thread), words));
+        }
+        let id = self.outside.ended(answer.question);
+        self.reply(id, Err(format!("{what}: {why}")));
+    }
+
+    pub(super) fn answer_from_outside(&mut self, answer: FromOutside) {
+        if self.has_synced && self.news.is_some() {
+            return self.send_from_outside(&answer, false);
+        }
+        self.wakes();
+        self.put_back(answer.thread, &answer.text);
+        self.outside.waits(answer);
+    }
+
+    pub(super) fn send_answered_early(&mut self) {
+        for answer in self.outside.waited() {
+            let of = Of::Thread(answer.thread);
+            match self.board.drafts().typed(&of, &answer.text) {
+                None => self.reply(answer.id, Ok(Value::Null)),
+                Some(_) => self.send_from_outside(&answer, true),
+            }
+        }
+    }
+
+    fn send_from_outside(&mut self, answer: &FromOutside, is_in_the_composer: bool) {
+        let (thread, text) = (answer.thread, &answer.text);
+        let sent = self
+            .outside
+            .sends(&mut self.board, answer, is_in_the_composer);
+        match sent {
+            Ok(()) if is_in_the_composer => {
+                self.tell_each(writing::taken(&self.board, &Of::Thread(thread), text));
+            }
+            Ok(()) => {}
+            Err(why) => {
+                if !is_in_the_composer {
+                    self.put_back(thread, text);
+                }
+                self.reply(answer.id, Err(why.into()));
+            }
+        }
+    }
+
+    pub(super) fn page_said(&mut self, said: Value) {
+        let thread = self.page.thread();
+        let wants = self.page.heard(said, &mut self.board);
+        if let Some((thread, wants)) = thread.zip(wants) {
+            self.wants(thread, wants, None);
+        }
+    }
+
+    pub(super) fn panels_page_said(&mut self, thing: ShownId, said: Value) {
+        let Some(large) = self.large.as_mut().filter(|large| large.is(&thing)) else {
+            return;
+        };
+        if let Some(wants) = large.page.heard(said, &mut self.board) {
+            let thread = large.its.thread;
+            self.wants(thread, wants, Some(thing));
+        }
+    }
+
+    fn wants(&mut self, thread: ThreadId, wants: Wants, of: Option<ShownId>) {
+        match wants {
+            Wants::Unsent(changed) => self.unsent_changed(changed),
+            Wants::Answers { typed, .. } => {
+                self.tell_each(writing::taken(&self.board, &Of::Thread(thread), &typed))
+            }
+            Wants::Thread(thread) => self.go(thread),
+            Wants::ThreadThing {
+                thread,
+                at,
+                title,
+                kind,
+                ..
+            } => {
+                let at = At {
+                    seq: at.seq,
+                    index: at.index,
+                };
+                self.tell(json!({
+                    "heard": "open_panel",
+                    "thread": thread,
+                    "thing": ShownId::Block(at),
+                    "title": title,
+                    "about": kind.word(),
+                }));
+            }
+            Wants::Link(url) | Wants::LinkOutside(url) => {
+                self.open_link(&url);
+                self.sees(thread, &Key::Page(url));
+            }
+            Wants::Panel(Opens::Attachment, detail, _) => self.opens_shown(thread, &detail),
+            Wants::Panel(Opens::Changes, detail, _) => {
+                let asked = (!detail.is_empty()).then(|| json!({CHANGE: detail}));
+                self.opens_panel(thread, CHANGE, None, asked.as_ref());
+            }
+            Wants::Panel(Opens::File, detail, _) => {
+                if let Some(link) = &self.board.link {
+                    let path = detail;
+                    self.opens_file(link, Linked { thread, path });
+                }
+            }
+            Wants::Gallery { items, at, .. } => self.opens_gallery(thread, items, at),
+            Wants::Screen(ScreenRef { by, id }, _) => {
+                self.tell(json!({
+                    "heard": "open_panel",
+                    "thread": thread,
+                    "panel": "screen",
+                    "at": {"by": by, "id": id},
+                }));
+            }
+            Wants::Panel(..) => self.says_trouble(ON_YOUR_COMPUTER),
+            Wants::SignIn => {
+                let index = &self.board.index;
+                if let Some(listed) = index.threads.get(&thread) {
+                    let (profile, device) = (listed.summary.profile, listed.worker);
+                    self.asks_to_sign_in(profile, Some(device), index.lives_in(thread));
+                }
+            }
+            Wants::TurnOn => {
+                self.says_trouble("Turn it on on your computer, under Settings, then Extensions");
+            }
+            Wants::ChangeLimit => {
+                self.says_trouble("Change it on your computer, under Settings, then Devices");
+            }
+            Wants::Copy(text) => self.tell(json!({"heard": "copy", "text": text})),
+            Wants::CopyBlock(block) => self.copy_block(of, block),
+            Wants::SaveBlock(block) => self.save_block(of, block),
+            Wants::CopyFile(path) => self.copy_file(of, path),
+            Wants::SaveFile(path) => {
+                let started = self.saves(Linked { thread, path });
+                self.reply(None, started.map(|()| Value::Null));
+            }
+            Wants::Queues { goes } => self.tell(json!({"heard": "queues", "on": goes})),
+            Wants::Place(_) => self.you.scrolls(Instant::now()),
+            Wants::Pressed | Wants::Key { .. } => self.you.uses(),
+            Wants::Released(_)
+            | Wants::Closable
+            | Wants::System { .. }
+            | Wants::Entered
+            | Wants::ReviewPermission(_) => {}
+        }
+    }
+
+    fn unsent_changed(&mut self, changed: Changed) {
+        match changed {
+            Changed::Stays => {}
+            Changed::NeverStarted(project) => {
+                self.page.close();
+                self.start_over(project);
+            }
+            Changed::GoesBack(unsent) => {
+                self.page.close();
+                self.takes_back(unsent);
+            }
+        }
+        self.flush();
+    }
+
+    pub(super) fn does(&mut self, thread: ThreadId, does: Does) {
+        let told: ToThread = match does {
+            Does::Read => {
+                self.board.read(thread);
+                return;
+            }
+            Does::Unread => {
+                self.you.leaves_unread(thread);
+                MarkUnread { thread }.into()
+            }
+            Does::Archive => {
+                self.leave(thread);
+                ArchiveThread { thread }.into()
+            }
+            Does::Restore => RestoreThread { thread }.into(),
+            Does::Detach => DetachThread { thread, was: None }.into(),
+            Does::Stop => match self.page.stops(thread) {
+                Some(stops) => stops.into(),
+                None => return,
+            },
+            Does::Pin { pinned } => PinThread { thread, pinned }.into(),
+            Does::Choose { choice } => ChooseModel {
+                thread,
+                choice,
+                was: None,
+            }
+            .into(),
+            Does::Rename { title } => RenameThread {
+                thread,
+                title,
+                was: None,
+            }
+            .into(),
+        };
+        self.board.tell(told);
+    }
+
+    fn leave(&self, away: ThreadId) {
+        let open = self.page.thread();
+        let left = open.and_then(|open| sidebar::project_left(&self.board.index, open, away));
+        if let Some(project) = left {
+            self.tell(json!({"heard": "left", "project": project}));
+        }
+    }
+
+    fn start_over(&self, project: ProjectId) {
+        self.tell(json!({"heard": "start_over", "project": project}));
+    }
+
+    fn takes_back(&mut self, message: MessageId) {
+        if let Some(back) = self.board.takes_back(message) {
+            self.fills_in(back);
+        }
+    }
+
+    pub(super) fn fills_in(&mut self, its: FilledIn) {
+        self.board.clear_prompt_source(&Of::New);
+        self.starting.again(its.project, its.start);
+        self.dirty = true;
+        self.tell(writing::back(&Of::New, &its.text));
+        self.tell(writing::attached(&self.board, &Of::New));
+        self.start_over(its.project);
+    }
+
+    fn can_write_to(&self, thread: ThreadId) -> Result<(), String> {
+        let listed = self.board.index.threads.get(&thread);
+        let waits_on_the_gateway = self.board.index.starting.contains_key(&thread);
+        match listed.is_some_and(is_starting) && !waits_on_the_gateway {
+            true => Err("This thread hasn't started yet. Give it a second".into()),
+            false => Ok(()),
+        }
+    }
+
+    pub(super) fn send_note(&mut self, id: Option<u64>, thread: ThreadId, text: &str) {
+        let (text, glass) = (text.trim(), self.screens.glass());
+        let (which, things) = (glass.which().cloned(), glass.things());
+        drop(glass);
+        let has_all = !text.is_empty() && !things.is_empty();
+        let Some(which) = which.filter(|which| which.0 == thread && has_all) else {
+            return self.reply(id, Ok(Value::Null));
+        };
+        if let Err(why) = self.can_write_to(thread) {
+            return self.reply(id, Err(why));
+        }
+        self.board.types(&Of::note(thread), text);
+        let written = self.board.drafts().noted(thread, &things, text);
+        if self.page.write(&mut self.board, thread, written).is_none() {
+            return self.reply(id, Err("That thread isn't there any more".into()));
+        }
+        self.screens.glass().was_sent(&which);
+        self.tell(json!({"heard": "glass"}));
+        self.flush();
+        self.reply(id, Ok(Value::Null));
+    }
+
+    pub(super) fn say(&mut self, id: Option<u64>, thread: ThreadId, text: &str, files: &[FileId]) {
+        let text = text.trim();
+        if text.is_empty() && files.is_empty() {
+            return self.reply(id, Ok(Value::Null));
+        }
+        if let Err(why) = self.can_write_to(thread) {
+            return self.reply(id, Err(why));
+        }
+        let listed = self.board.index.threads.get(&thread);
+        let asks = listed.is_some_and(|listed| listed.summary.question.is_some());
+        let of = Of::Thread(thread);
+        let is_command =
+            goal::is_command(text) || self.offers.names_a_command(&Whose::Thread { thread }, text);
+        if files.is_empty() && asks && !is_command {
+            let replied = self.page.reply(&self.board, text);
+            self.you.is_written_in(thread);
+            return self.reply(id, replied.map(|()| json!({"answered": true})));
+        }
+        self.you.is_written_in(thread);
+        let written = match self.board.drafts().written(&of, text, files) {
+            Ok(written) => written,
+            Err(why) => return self.reply(id, Err(why)),
+        };
+        if self.page.write(&mut self.board, thread, written).is_none() {
+            return self.reply(id, Err("That thread isn't there any more".into()));
+        }
+        self.tell_each(writing::taken(&self.board, &of, text));
+        self.flush();
+        self.reply(id, Ok(json!({"answered": false})));
+    }
+
+    pub(super) fn start(
+        &mut self,
+        id: Option<u64>,
+        project: ProjectId,
+        text: &str,
+        files: &[FileId],
+    ) {
+        if self.board.drafts().needs_project() {
+            return self.reply(id, Err("Choose a project first.".into()));
+        }
+        let text = text.trim();
+        if text.is_empty() && files.is_empty() {
+            return self.reply(id, Err("Say what it should do first".into()));
+        }
+        let index = &self.board.index;
+        let start = self.starting.in_project(index, project);
+        let Some((profile, choice)) = start.profile.zip(start.choice(index, project)) else {
+            let why = "No profile can start threads in this project. Add one under Profiles";
+            return self.reply(id, Err(why.into()));
+        };
+        let on = start.on.unwrap_or(Where::Anywhere);
+        let wanted = (project, Wanted::AS_PICKED);
+        let signs_in_on = compose::signs_in_on(index, wanted, profile, &choice.model, &on);
+        let signs_in_on = match signs_in_on {
+            Ok(signs_in_on) => signs_in_on,
+            Err(why) => return self.reply(id, Err(why)),
+        };
+        let habitat = signs_in_on.map(|device| index.state.habitat_on(project, device));
+        let written = self.board.drafts().written(&Of::New, text, files);
+        let Written { content, origin } = match written {
+            Ok(written) => written,
+            Err(why) => return self.reply(id, Err(why)),
+        };
+        let prompt_source = (!self.board.index.state.is_for_chats(project))
+            .then(|| self.board.drafts().prompt_source(&Of::New).cloned())
+            .flatten();
+        let start = StartThread {
+            id: ThreadId::made_at(now_ms()),
+            on,
+            project,
+            profile,
+            choice,
+            content,
+            parent: None,
+            sender: None,
+            title: None,
+            notes: Notes::new(),
+            message: None,
+            may_wait: false,
+            habitat: None,
+            prompt_source,
+        };
+        let thread = start.id;
+        self.starting = Starting::default();
+        let started = self.page.start(&mut self.board, start, origin);
+        if started.is_some() {
+            self.tell_each(writing::taken(&self.board, &Of::New, text));
+            self.flush();
+        }
+        self.reply(id, Ok(json!(thread)));
+        if signs_in_on.is_some() {
+            self.asks_to_sign_in(profile, signs_in_on, habitat);
+        }
+    }
+}
