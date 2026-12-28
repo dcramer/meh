@@ -1,0 +1,56 @@
+id: scrollbar-beside-scroll-area
+language: rust
+severity: error
+message: >-
+  A scrollbar on the scrolling element itself moves and clips with its children. Put it on a non-scrolling relative
+  wrapper around the scroll area, or use ui::vertical_scroll.
+files:
+  - 'crates/meh-app/src/**'
+utils:
+  overflow-receiver:
+    kind: call_expression
+    has:
+      field: function
+      kind: field_expression
+      any:
+        - has:
+            field: field
+            regex: '^overflow_(x_|y_)?scroll$'
+        - has:
+            field: value
+            matches: overflow-receiver
+  scrollbar-receiver:
+    kind: call_expression
+    has:
+      field: function
+      kind: field_expression
+      any:
+        - has:
+            field: field
+            regex: '^(vertical_scrollbar|horizontal_scrollbar|scrollbar)$'
+        - has:
+            field: value
+            matches: scrollbar-receiver
+rule:
+  kind: call_expression
+  any:
+    - has:
+        field: function
+        kind: field_expression
+        all:
+          - has:
+              field: field
+              regex: '^(vertical_scrollbar|horizontal_scrollbar|scrollbar)$'
+          - has:
+              field: value
+              matches: overflow-receiver
+    - has:
+        field: function
+        kind: field_expression
+        all:
+          - has:
+              field: field
+              regex: '^overflow_(x_|y_)?scroll$'
+          - has:
+              field: value
+              matches: scrollbar-receiver

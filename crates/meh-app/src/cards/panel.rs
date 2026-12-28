@@ -28,10 +28,7 @@ use crate::{
     ui::{self, Hangs as _, Weight, sentence},
 };
 use gpui_kit::{
-    component::{
-        input::{InputEvent, InputState},
-        scroll::ScrollableElement as _,
-    },
+    component::input::{InputEvent, InputState},
     *,
 };
 use meh_client::{
@@ -1116,16 +1113,13 @@ impl PanelView {
                             );
                             view::render_view(&mut host, view, key, window, cx)
                         };
-                        div()
-                            .id("tool")
-                            .size_full()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.scroll)
-                            .vertical_scrollbar(&self.scroll)
-                            .px(px(AROUND))
-                            .pb(px(20.))
-                            .child(rendered)
-                            .into_any_element()
+                        ui::vertical_scroll(
+                            "tool",
+                            &self.scroll,
+                            div().px(px(AROUND)).pb(px(20.)).child(rendered),
+                        )
+                        .size_full()
+                        .into_any_element()
                     }
                 }
             }

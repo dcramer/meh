@@ -1,5 +1,4 @@
-use crate::shell::Shell;
-use gpui_kit::component::scroll::ScrollableElement as _;
+use crate::{shell::Shell, ui};
 use gpui_kit::*;
 
 const WIDEST: f32 = 748.;
@@ -17,28 +16,21 @@ pub fn page(
     content: Vec<AnyElement>,
     scroll: &ScrollHandle,
 ) -> AnyElement {
-    div()
-        .id(name.into())
+    let body = div().w_full().flex().flex_col().items_center().child(
+        div()
+            .flex_none()
+            .w_full()
+            .max_w(px(WIDEST))
+            .px(px(SIDES))
+            .pt(px(28.))
+            .pb(px(48.))
+            .flex()
+            .flex_col()
+            .gap(gap)
+            .children(content),
+    );
+    ui::vertical_scroll(name.into(), scroll, body)
         .size_full()
-        .overflow_y_scroll()
-        .track_scroll(scroll)
-        .vertical_scrollbar(scroll)
-        .flex()
-        .flex_col()
-        .items_center()
-        .child(
-            div()
-                .flex_none()
-                .w_full()
-                .max_w(px(WIDEST))
-                .px(px(SIDES))
-                .pt(px(28.))
-                .pb(px(48.))
-                .flex()
-                .flex_col()
-                .gap(gap)
-                .children(content),
-        )
         .into_any_element()
 }
 

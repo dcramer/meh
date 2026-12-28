@@ -8,7 +8,6 @@ use crate::{
     shell::{At, Shell},
     ui::{self, Hangs as _, Ring as _, mono, sentence},
 };
-use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
     extensions::Pages,
@@ -476,17 +475,12 @@ fn on_a_page(
         .pt(px(8.))
         .children(back)
         .child(
-            div().flex_1().min_h_0().child(
-                div()
-                    .id(SharedString::from(name))
-                    .size_full()
-                    .overflow_y_scroll()
-                    .track_scroll(scroll)
-                    .vertical_scrollbar(scroll)
-                    .px(px(AROUND))
-                    .pb(px(AROUND))
-                    .child(body),
-            ),
+            ui::vertical_scroll(
+                SharedString::from(name),
+                scroll,
+                div().px(px(AROUND)).pb(px(AROUND)).child(body),
+            )
+            .flex_1(),
         )
         .into_any_element()
 }

@@ -6,7 +6,6 @@ use crate::{
     shell::{At, Shell},
     ui::{self, Ring as _, mono},
 };
-use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
@@ -149,27 +148,23 @@ impl Shell {
                 .child(div().mx(px(-8.)).children(rows))
         });
         let facts = self.render_facts(up, window, cx);
-        div()
-            .id("details-body")
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.side.details_scroll)
-            .vertical_scrollbar(&self.side.details_scroll)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(14.))
-                    .px(px(12.))
-                    .pt(px(4.))
-                    .pb(px(12.))
-                    .children(waited)
-                    .children(turns)
-                    .children(billed.map(|billed| ui::quiet(billed, cx)))
-                    .children(below)
-                    .children(facts),
-            )
-            .into_any_element()
+        ui::vertical_scroll(
+            "details-body",
+            &self.side.details_scroll,
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(14.))
+                .px(px(12.))
+                .pt(px(4.))
+                .pb(px(12.))
+                .children(waited)
+                .children(turns)
+                .children(billed.map(|billed| ui::quiet(billed, cx)))
+                .children(below)
+                .children(facts),
+        )
+        .into_any_element()
     }
 
     fn render_waited(&self, waited: &Waited, cx: &mut Context<Self>) -> AnyElement {

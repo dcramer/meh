@@ -11,7 +11,6 @@ use crate::{
     },
     ui::{self, Ring as _},
 };
-use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{find::is_many, views::what_opens, words};
@@ -98,25 +97,21 @@ impl PanelView {
         let trouble = its.trouble.clone();
         let what_it_is = self.render_what_it_is(its, ctx, cx);
         let gates = self.render_gates(its, entity.clone(), ctx, cx);
-        let above = div()
-            .id("tool")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .vertical_scrollbar(&self.scroll)
-            .px(px(AROUND))
-            .pb(px(16.))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(16.))
-                    .child(what_it_is)
-                    .children(trouble.map(|trouble| ui::text(trouble, cx)))
-                    .child(gates)
-                    .children(comments),
-            );
+        let above = ui::vertical_scroll(
+            "tool",
+            &self.scroll,
+            div()
+                .px(px(AROUND))
+                .pb(px(16.))
+                .flex()
+                .flex_col()
+                .gap(px(16.))
+                .child(what_it_is)
+                .children(trouble.map(|trouble| ui::text(trouble, cx)))
+                .child(gates)
+                .children(comments),
+        )
+        .flex_1();
         let field = its.to_comment.as_ref().map(|action| {
             let typed = Typed::sent_from_inside(&format!("Comment on #{}", its.is.number), action);
             let field = {
@@ -203,23 +198,23 @@ impl PanelView {
             let input = ui::input(&field).cleanable().aria_label(FIND);
             names::field(FIND.to_owned(), input)
         });
-        div()
-            .id("tool")
-            .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .vertical_scrollbar(&self.scroll)
-            .px(px(AROUND - BESIDE_A_ROW))
-            .pb(px(20.))
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .children(field.map(|field| div().px(px(BESIDE_A_ROW)).child(field)))
-            .children(parts)
-            .when(found == 0, |list| {
-                list.child(ui::quiet("Nothing matches.", cx).px(px(BESIDE_A_ROW)))
-            })
-            .into_any_element()
+        ui::vertical_scroll(
+            "tool",
+            &self.scroll,
+            div()
+                .px(px(AROUND - BESIDE_A_ROW))
+                .pb(px(20.))
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .children(field.map(|field| div().px(px(BESIDE_A_ROW)).child(field)))
+                .children(parts)
+                .when(found == 0, |list| {
+                    list.child(ui::quiet("Nothing matches.", cx).px(px(BESIDE_A_ROW)))
+                }),
+        )
+        .size_full()
+        .into_any_element()
     }
 
     fn render_what_it_is(

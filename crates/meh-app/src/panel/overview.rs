@@ -11,7 +11,6 @@ use crate::{
     tab_drag::DragFrom,
     ui::{self, Ring as _},
 };
-use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
@@ -88,16 +87,7 @@ impl Shell {
             .size_full()
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .id("overview-body")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.side.overview_scroll)
-                    .vertical_scrollbar(&self.side.overview_scroll)
-                    .child(body),
-            )
+            .child(ui::vertical_scroll("overview-body", &self.side.overview_scroll, body).flex_1())
             .children(self.render_details(&up, window, cx))
             .into_any_element()
     }
