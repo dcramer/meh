@@ -1193,7 +1193,10 @@ impl Actor {
                     self.tell(said);
                 }
             }
-            Ask::Chose { thread } => self.you.chooses(thread, now_ms()),
+            Ask::Chose { thread } => {
+                self.you.chooses(thread, now_ms());
+                self.dirty = true;
+            }
             Ask::Leaving => {
                 self.board.finish_keeping();
                 let ear = self.ear.clone();
