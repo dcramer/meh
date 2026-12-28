@@ -1419,7 +1419,7 @@ pub mod tests {
         thread::Mark,
     };
 
-    fn created() -> EventKind {
+    pub fn created() -> EventKind {
         meh_testing::created_event("New thread", ProfileId::made_at(1))
     }
 

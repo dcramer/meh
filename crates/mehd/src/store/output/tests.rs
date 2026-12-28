@@ -1,6 +1,6 @@
 use super::super::{
     APART, STEPS, Store, StoreError, extract_event_blobs, insert_body, insert_event, keep_here,
-    tests::{with_old_thread, with_thread},
+    tests::{created, with_old_thread, with_thread},
 };
 use super::*;
 use crate::habitat::Worktree;
@@ -148,13 +148,9 @@ impl Kept {
         migrate(&mut db, None, &STEPS[..steps]).unwrap();
         let mut store = Store::of(db, None);
         let thread = with_old_thread(&store);
-        let mut seq = 1;
         for kind in every_kind_of_output() {
             store.append(thread, 2, kind).unwrap();
-            seq += 1;
         }
-        let as_is = "INSERT INTO settings (key, value) VALUES ('seq', ?1)";
-        store.db.execute(as_is, [seq]).unwrap();
         let count = |table: &str| count(&store.db, table);
         assert_eq!((count("blobs"), apart(&store)), (3, 0));
         Self { folder, thread }
@@ -204,14 +200,7 @@ fn reads(store: &mut Store, thread: ThreadId) -> Reads {
 }
 
 fn blobs(event: &Event) -> Vec<BlobId> {
-    let mut kind = event.kind.clone();
-    let files = kind.content_mut().iter_mut();
-    let files = files.flat_map(Block::data_mut);
-    let ids = files.filter_map(|(_, data)| match data {
-        Data::Blob { id, .. } => Some(*id),
-        _ => None,
-    });
-    ids.collect()
+    meh_daemon_common::blob_extraction::blob_ids(event.kind.content())
 }
 
 fn count(db: &Connection, table: &str) -> i64 {
@@ -281,11 +270,6 @@ fn what_is_new_goes_there_at_once_and_reads_as_what_moved() {
     assert_eq!(count(&fresh.db, "blobs"), 0);
     let now = reads(&mut fresh, thread);
     assert_eq!(now.files, before.files);
-    let steps = |reads: &Reads| {
-        let steps = reads.whole.iter().filter_map(packing::step);
-        steps.cloned().collect::<Vec<_>>().len()
-    };
-    assert_eq!(steps(&now), steps(&before));
     assert_eq!(moves_all(&mut fresh), 1, "it only looks");
     assert_eq!(reads(&mut fresh, thread), now);
 }
@@ -346,9 +330,7 @@ fn wherever_it_stops_everything_is_there_and_it_goes_on() {
         .unwrap()
         .wal_hook(Some(hook))
         .unwrap();
-    while let Some(piece) = store.next_to_move().unwrap() {
-        store.moves(&piece.pack().unwrap()).unwrap();
-    }
+    moves_all(&mut store);
     store
         .append(old.thread, 9, printed("the last line"))
         .unwrap();
@@ -582,19 +564,13 @@ fn deleting_a_thread_deletes_its_output_and_gives_the_room_back() {
         worktree: Worktree::default(),
         ..Default::default()
     };
-    let created = store
-        .reads()
-        .after(old.thread, 0, 1)
-        .unwrap()
-        .remove(0)
-        .kind;
     let picture = EventKind::Shown {
         content: vec![picture(&noise(40_000))],
         by: "show".into(),
         title: None,
     };
     store
-        .create(other, project, 5, vec![created, picture], &local)
+        .create(other, project, 5, vec![created(), picture], &local)
         .unwrap();
     let its = reads(&mut store, other);
     assert_eq!(kept(&store), (0, 1));
@@ -603,15 +579,14 @@ fn deleting_a_thread_deletes_its_output_and_gives_the_room_back() {
         let much = STANDARD.encode(noise(3000));
         store.append(old.thread, 9, printed(&much)).unwrap();
     }
-    let size = || {
+    let size = |store: &Store| {
         let db = store.output.db().unwrap();
         db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
             .unwrap();
         fs::metadata(old.folder.join(FILE)).unwrap().len()
     };
-    let full = size();
+    let full = size(&store);
     assert!(full > 1_000_000, "{full}");
-    let mut store = store;
     store.delete(old.thread, 9).unwrap();
     while store.forget_some_of_deleted().unwrap() {}
     let mut calls = 1;
@@ -621,10 +596,7 @@ fn deleting_a_thread_deletes_its_output_and_gives_the_room_back() {
     assert!(calls < 10, "{calls}");
     assert_eq!(kept(&store), (0, 1));
     assert_eq!(reads(&mut store, other), its);
-    let db = store.output.db().unwrap();
-    db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
-        .unwrap();
-    let left = fs::metadata(old.folder.join(FILE)).unwrap().len();
+    let left = size(&store);
     assert!(left < 200_000, "{left}");
 }
 

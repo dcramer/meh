@@ -133,12 +133,11 @@ fn a_new_kind_is_only_saved_after_a_step_so_going_back_restores_what_the_older_o
 
 #[test]
 fn the_kinds_of_each_sort_of_type_are_found() {
-    let kinds = |body| kinds_in(body);
-    assert_eq!(kinds(r#""a" | "b""#), ["a", "b"]);
+    assert_eq!(kinds_in(r#""a" | "b""#), ["a", "b"]);
     let tagged = r#"{ "kind": "one", of: "x" | "y", } | { "kind": "two" }"#;
-    assert_eq!(kinds(tagged), ["one", "two"]);
+    assert_eq!(kinds_in(tagged), ["one", "two"]);
     assert_eq!(
-        kinds(r#""host" | { "sandbox": Lodging }"#),
+        kinds_in(r#""host" | { "sandbox": Lodging }"#),
         ["host", "sandbox"]
     );
 }

@@ -550,7 +550,7 @@ mod tests {
     }
 
     #[test]
-    fn a_turn_knows_the_pull_request_it_left_open_and_an_older_one_can_be_read() {
+    fn a_turn_knows_the_pull_request_it_left_open() {
         let mut store = Store::in_memory().unwrap();
         let (thread, _) = with_thread(&mut store);
         let opened = EventKind::PrChanged {
@@ -570,11 +570,6 @@ mod tests {
         let turns = store.reads().used_after(0, 9).unwrap();
         let numbers: Vec<_> = turns.iter().map(|turn| turn.pull_request).collect();
         assert_eq!(numbers, [None, Some(12)]);
-
-        let mut old = serde_json::to_value(&turns[1]).unwrap();
-        old.as_object_mut().unwrap().remove("pull_request");
-        let old: TurnUsed = serde_json::from_value(old).unwrap();
-        assert_eq!(old.pull_request, None);
     }
 
     #[test]

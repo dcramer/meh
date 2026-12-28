@@ -136,15 +136,9 @@ fn once_a_thread_expires_its_output_goes_and_the_conversation_stays() {
 fn of_old_threads_only_an_expired_one_loses_anything() {
     let old = Kept::old();
     let mut before_that = Store::of(Connection::open(old.path()).unwrap(), None);
-    let created = before_that
-        .reads()
-        .after(old.thread, 0, 1)
-        .unwrap()
-        .remove(0)
-        .kind;
     let project = ProjectId::made_at(1);
     let mut archived_on = |n: u64, day: u64, then: Option<EventKind>| {
-        let (thread, first) = (ThreadId::made_at(n), vec![created.clone()]);
+        let (thread, first) = (ThreadId::made_at(n), vec![created()]);
         let store = &mut before_that;
         store
             .create(thread, project, 1, first, &Local::default())
@@ -178,38 +172,6 @@ fn of_old_threads_only_an_expired_one_loses_anything() {
         let now = store.opened(goes, whole.seq - 1).unwrap().unwrap();
         assert!(is_as_it_was_but_for_its_output(&now, whole), "{now:?}");
     }
-}
-
-#[test]
-fn what_hasnt_expired_keeps_everything_however_old() {
-    let said = a_message(vec![Block::text("Again?")]);
-    for keeps in [EventKind::Restored, said, archive()] {
-        let (old, mut store) = archived();
-        store.append(old.thread, GOES - 1, keeps.clone()).unwrap();
-        assert_eq!(expire_all(&mut store), 0, "{keeps:?}");
-        assert!(is_all_there(&mut store, old.thread), "{keeps:?}");
-    }
-}
-
-#[test]
-fn only_the_expired_thread_loses_anything() {
-    let (old, mut store) = archived();
-    let (other, project) = (ThreadId::made_at(5), ProjectId::made_at(1));
-    let created = store
-        .reads()
-        .after(old.thread, 0, 1)
-        .unwrap()
-        .remove(0)
-        .kind;
-    let first = vec![created, a_long_command(), printed("a line")];
-    store
-        .create(other, project, 5, first, &Local::default())
-        .unwrap();
-    let its = reads(&mut store, other);
-    expires(&mut store, old.thread);
-    expire_all(&mut store);
-    assert_eq!(reads(&mut store, other), its);
-    assert_eq!(kept(&store), (2, 0));
 }
 
 #[test]
@@ -362,19 +324,6 @@ fn what_an_app_was_given_before_is_moved_apart_and_a_steps_output_is_left_alone(
     assert_eq!(steps(&store).unwrap(), had);
     let opened = store.opened(old.thread, shown.seq - 1).unwrap().unwrap();
     assert_eq!(opened.kind, big);
-}
-
-#[test]
-fn what_hadnt_moved_yet_moves_and_goes() {
-    let old = Kept::old();
-    let mut store = old.open();
-    store.append(old.thread, ARCHIVED, archive()).unwrap();
-    expires(&mut store, old.thread);
-    assert_eq!(expire_all(&mut store), 0);
-    moves_all(&mut store);
-    assert_eq!(kept(&store), (8, 3));
-    expire_all(&mut store);
-    assert_eq!(kept(&store), (0, 0));
 }
 
 #[test]

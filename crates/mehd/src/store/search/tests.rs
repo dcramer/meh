@@ -40,13 +40,17 @@ impl Bench {
         event.seq
     }
 
-    fn found(&self, words: &str) -> Vec<(ThreadId, u64, String)> {
+    fn hits(&self, words: &str) -> Vec<Hit> {
         let search = SearchThreads {
             words: words.into(),
             project: None,
             file: None,
         };
-        let hits = self.store.reads().search(&search).unwrap().into_iter();
+        self.store.reads().search(&search).unwrap()
+    }
+
+    fn found(&self, words: &str) -> Vec<(ThreadId, u64, String)> {
+        let hits = self.hits(words).into_iter();
         hits.map(|hit| (hit.thread, hit.best.seq, hit.best.line))
             .collect()
     }
@@ -165,12 +169,7 @@ fn commands_files_questions_and_pull_requests_are_found_but_not_what_was_printed
         }),
     };
     bench.log(thread, by_a_thread);
-    let search = SearchThreads {
-        words: "migrations".into(),
-        project: None,
-        file: None,
-    };
-    let hits = bench.store.reads().search(&search).unwrap();
+    let hits = bench.hits("migrations");
     assert_eq!(hits[0].best.by, By::Thread);
     let pr = PullRequest {
         node: String::new(),
@@ -198,12 +197,7 @@ fn what_was_said_comes_before_what_was_done() {
         bench.log(talked, ran(command));
         bench.log(ran_it, ran(command));
     }
-    let search = SearchThreads {
-        words: "sqlx".into(),
-        project: None,
-        file: None,
-    };
-    let hits = bench.store.reads().search(&search).unwrap();
+    let hits = bench.hits("sqlx");
     let lines = |hit: &Hit| {
         let all = std::iter::once(&hit.best).chain(&hit.more);
         let all = all.map(|its| (its.by, its.line.clone()));
@@ -402,12 +396,7 @@ fn the_line_starts_near_the_word_and_says_where_it_is() {
     let mut bench = Bench::new();
     let thread = bench.thread(1);
     bench.log(thread, says(&format!("First\n\n  - {long}\nLast token")));
-    let search = SearchThreads {
-        words: "tok".into(),
-        project: None,
-        file: None,
-    };
-    let hit = bench.store.reads().search(&search).unwrap().remove(0).best;
+    let hit = bench.hits("tok").remove(0).best;
     assert!(hit.line.starts_with("…before "), "{}", hit.line);
     assert!(hit.line.ends_with('…'), "{}", hit.line);
     assert!(hit.line.chars().count() <= LONGEST_LINE + 2);
