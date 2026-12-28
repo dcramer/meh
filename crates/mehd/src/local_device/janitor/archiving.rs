@@ -1,7 +1,7 @@
 use crate::{local_device::LocalDevice, now_ms, worker::WorkerError};
 use meh_link::{
     answer::Failure,
-    api::{Threads, ancestors, family, root},
+    api::{Threads, ancestors, family},
     shared::Archiving,
 };
 use meh_proto::{
@@ -27,7 +27,8 @@ fn completed(summary: &Summary) -> Option<Archived> {
 }
 
 fn leaves_after(summary: &Summary, rules: &Archiving) -> Option<u64> {
-    let is_completed = may_leave(summary) && completed(summary).is_some();
+    let is_completed =
+        summary.parent.is_some() && may_leave(summary) && completed(summary).is_some();
     rules.completed_after_ms.filter(|_| is_completed)
 }
 
@@ -43,13 +44,6 @@ fn due(summary: &Summary, kept_ms: u64, rules: &Archiving, now_ms: u64) -> Optio
     let has_open = summary.open_pull_requests().next().is_some();
     let is_due = rules.unused_after_ms.is_some_and(|after| unused >= after);
     (is_due && !has_open && summary.unread.is_none()).then_some(Archived::Unused)
-}
-
-fn goes_by_itself(all: &Threads, thread: ThreadId) -> bool {
-    root(all, thread).is_some_and(|root| {
-        let is_root = all[&thread].summary.parent.is_none();
-        is_root || root.summary.pinned
-    })
 }
 
 fn stale(summary: &Summary, kept_ms: u64, now_ms: u64) -> bool {
@@ -74,13 +68,35 @@ fn has_family_to_stay_for(all: &Threads, thread: ThreadId) -> bool {
     below.iter().any(|id| keeps_its_family(&all[id].summary))
 }
 
+fn leaves_in(
+    all: &Threads,
+    thread: ThreadId,
+    summary: &Summary,
+    kept_ms: u64,
+    rules: &Archiving,
+    now_ms: u64,
+) -> Option<Archived> {
+    let known = all.get(&thread)?;
+    if has_family_to_stay_for(all, thread) {
+        return None;
+    }
+    let mut summary = summary.clone();
+    summary.parent = known.summary.parent;
+    due(&summary, kept_ms, rules, now_ms)
+}
+
+fn depth_in(all: &Threads, thread: ThreadId) -> usize {
+    let parent = |id| all.get(&id)?.summary.parent;
+    ancestors(thread, parent).count()
+}
+
 impl LocalDevice {
     pub async fn archive_finished(&self, times: impl Fn() -> Archiving) -> Result<(), WorkerError> {
         let (state, mut due_in) = (self.state(), BTreeMap::<_, Vec<_>>::new());
         for its in self.worker().look_up(|reads| reads.open_threads())? {
             let is_due = due(&its.summary, its.kept_ms, &times(), now_ms()).is_some();
             let is_shared = state.projects.contains_key(&its.project);
-            if is_due && is_shared && !self.stays_with_its_root(&its.summary) {
+            if is_due && is_shared {
                 due_in
                     .entry(its.project)
                     .or_default()
@@ -105,10 +121,11 @@ impl LocalDevice {
             else {
                 continue;
             };
+            leave.sort_by_key(|(thread, _)| depth_in(&all, *thread));
             for (thread, kept_ms) in leave {
-                if goes_by_itself(&all, thread)
-                    && !has_family_to_stay_for(&all, thread)
-                    && let Some(why) = self.why_it_leaves(thread, kept_ms, &times()).await?
+                if let Some(why) = self
+                    .why_it_leaves_in(&all, thread, kept_ms, &times())
+                    .await?
                 {
                     self.archive(thread, why).await?;
                 }
@@ -133,14 +150,21 @@ impl LocalDevice {
         Ok(why)
     }
 
-    fn stays_with_its_root(&self, summary: &Summary) -> bool {
-        let Some(first) = summary.parent else {
-            return false;
+    async fn why_it_leaves_in(
+        &self,
+        all: &Threads,
+        thread: ThreadId,
+        kept_ms: u64,
+        times: &Archiving,
+    ) -> Result<Option<Archived>, WorkerError> {
+        let Ok(summary) = self.worker().summary(thread) else {
+            return Ok(None);
         };
-        let parent = |id| self.worker().summary(id).ok()?.parent;
-        let top = ancestors(first, parent).last().unwrap_or(first);
-        let root = self.worker().summary(top);
-        root.is_ok_and(|root| root.parent.is_none() && !root.pinned)
+        let why = leaves_in(all, thread, &summary, kept_ms, times, now_ms());
+        if why.is_none() || self.has_a_busy_family(thread)? {
+            return Ok(None);
+        }
+        Ok(why)
     }
 
     fn has_a_busy_family(&self, thread: ThreadId) -> Result<bool, WorkerError> {
@@ -154,9 +178,13 @@ impl LocalDevice {
     }
 
     pub async fn archives_after(&self, thread: ThreadId) -> Result<Option<u64>, Failure> {
-        let summary = self.worker().summary(thread)?;
-        let after = leaves_after(&summary, &self.worker().advanced().archiving());
-        if after.is_none() || summary.archived.is_some() {
+        let mut summary = self.worker().summary(thread)?;
+        let rules = self.worker().advanced().archiving();
+        if summary.archived.is_some()
+            || !may_leave(&summary)
+            || completed(&summary).is_none()
+            || rules.completed_after_ms.is_none()
+        {
             return Ok(None);
         }
         let project = self.worker().project(thread)?;
@@ -164,8 +192,12 @@ impl LocalDevice {
             .project_threads_with_families(project)
             .await?
             .into_all()?;
-        let goes = goes_by_itself(&all, thread) && !has_family_to_stay_for(&all, thread);
-        Ok(after.filter(|_| goes))
+        let Some(known) = all.get(&thread) else {
+            return Ok(None);
+        };
+        summary.parent = known.summary.parent;
+        let goes = !has_family_to_stay_for(&all, thread);
+        Ok(leaves_after(&summary, &rules).filter(|_| goes))
     }
 
     pub(super) async fn find_stale(&self) -> Result<(), WorkerError> {
@@ -239,17 +271,23 @@ pub mod tests {
         summary
     }
 
+    fn subthread(pr: Option<PrState>) -> Summary {
+        let mut summary = thread(pr);
+        summary.parent = Some(ThreadId::made_at(1));
+        summary
+    }
+
     #[test]
-    fn a_completed_thread_leaves_after_an_hour_or_like_any_other() {
+    fn a_completed_subthread_leaves_after_an_hour_while_a_root_waits_for_the_idle_limit() {
         let rules = Archiving::default();
-        let at = |pr, now| due(&thread(pr), 0, &rules, now);
+        let at = |pr, now| due(&subthread(pr), 0, &rules, now);
         assert_eq!(at(Some(PrState::Merged), HOUR - 1), None);
         assert_eq!(at(Some(PrState::Merged), HOUR), Some(Archived::Merged));
         assert_eq!(at(Some(PrState::Closed), HOUR - 1), None);
         assert_eq!(at(Some(PrState::Closed), HOUR), Some(Archived::Closed));
         assert_eq!(at(Some(PrState::Open), 1000 * HOUR), None);
         let several = |states: &[PrState]| {
-            let mut its = thread(None);
+            let mut its = subthread(None);
             let all = states.iter().zip(1..).map(|(state, number)| PullRequest {
                 number,
                 ..thread(Some(*state)).pr.unwrap()
@@ -262,12 +300,20 @@ pub mod tests {
         assert_eq!(several(&[closed, merged]), Some(Archived::Merged));
         assert_eq!(several(&[open, merged]), None);
         let month = 30 * 24 * HOUR;
+        for state in [merged, closed] {
+            let mut root = thread(Some(state));
+            assert_eq!(due(&root, 0, &rules, HOUR), None);
+            assert_eq!(due(&root, 0, &rules, month - 1), None);
+            assert_eq!(due(&root, 0, &rules, month), Some(Archived::Unused));
+            root.unread = Some(1);
+            assert_eq!(due(&root, 0, &rules, month), None);
+        }
         let like_others = Archiving {
             completed_after_ms: None,
             ..rules
         };
         for state in [merged, closed] {
-            let mut its = thread(Some(state));
+            let mut its = subthread(Some(state));
             assert_eq!(due(&its, 0, &like_others, month - 1), None);
             let unused = Some(Archived::Unused);
             assert_eq!(due(&its, 0, &like_others, month), unused);
@@ -278,12 +324,24 @@ pub mod tests {
             completed_after_ms: None,
             unused_after_ms: None,
         };
-        assert_eq!(due(&thread(Some(merged)), 0, &never, 99 * month), None);
+        assert_eq!(due(&subthread(Some(merged)), 0, &never, 99 * month), None);
+        assert_eq!(
+            due(
+                &thread(Some(merged)),
+                0,
+                &Archiving {
+                    unused_after_ms: None,
+                    ..rules
+                },
+                99 * month
+            ),
+            None
+        );
         let later = Archiving {
             completed_after_ms: Some(2 * month),
             ..rules
         };
-        assert_eq!(due(&thread(Some(merged)), 0, &later, month), None);
+        assert_eq!(due(&subthread(Some(merged)), 0, &later, month), None);
     }
 
     #[test]
@@ -328,12 +386,15 @@ pub mod tests {
         let goes = |summary: &Summary| due(summary, 0, &Archiving::default(), long);
         for pr in [Some(PrState::Merged), Some(PrState::Closed), None] {
             for (at, change) in goes_on.iter().enumerate() {
-                let mut summary = thread(pr);
+                let mut summary = subthread(pr);
                 change(&mut summary);
                 assert_eq!(goes(&summary), None, "{pr:?}, {at}");
-                assert!(!stale(&summary, 0, long), "{pr:?}, {at}");
+                let mut root = thread(pr);
+                change(&mut root);
+                assert_eq!(goes(&root), None, "root {pr:?}, {at}");
+                assert!(!stale(&root, 0, long), "{pr:?}, {at}");
             }
-            let mut over = thread(pr);
+            let mut over = subthread(pr);
             over.pretend("failed", true);
             assert!(goes(&over).is_some(), "{pr:?}: it failed, and that's all");
         }
@@ -342,10 +403,12 @@ pub mod tests {
     #[test]
     fn it_says_when_a_thread_leaves_only_if_it_would() {
         let rules = Archiving::default();
-        let mut its = thread(Some(PrState::Merged));
+        assert_eq!(leaves_after(&thread(Some(PrState::Merged)), &rules), None);
+        assert_eq!(leaves_after(&thread(Some(PrState::Closed)), &rules), None);
+        let mut its = subthread(Some(PrState::Merged));
         assert_eq!(leaves_after(&its, &rules), Some(HOUR));
-        assert_eq!(leaves_after(&thread(Some(PrState::Open)), &rules), None);
-        assert_eq!(leaves_after(&thread(None), &rules), None);
+        assert_eq!(leaves_after(&subthread(Some(PrState::Open)), &rules), None);
+        assert_eq!(leaves_after(&subthread(None), &rules), None);
         its.waits = vec![a_wait()];
         assert_eq!(leaves_after(&its, &rules), None, "it still waits");
         its.waits = vec![];
@@ -388,15 +451,23 @@ pub mod tests {
     }
 
     #[test]
-    fn what_you_havent_read_stays_unless_its_work_landed_or_was_dropped() {
-        let unread = |pr| {
-            let mut unread = thread(pr);
-            unread.unread = Some(1);
-            due(&unread, 0, &Archiving::default(), 1000 * HOUR)
+    fn what_you_havent_read_stays_unless_a_subthreads_work_landed_or_was_dropped() {
+        let unread = |mut its: Summary| {
+            its.unread = Some(1);
+            due(&its, 0, &Archiving::default(), 1000 * HOUR)
         };
-        assert_eq!(unread(None), None, "its answer is all there is");
-        assert_eq!(unread(Some(PrState::Merged)), Some(Archived::Merged));
-        assert_eq!(unread(Some(PrState::Closed)), Some(Archived::Closed));
+        assert_eq!(unread(thread(None)), None, "its answer is all there is");
+        assert_eq!(unread(thread(Some(PrState::Merged))), None);
+        assert_eq!(unread(thread(Some(PrState::Closed))), None);
+        assert_eq!(unread(subthread(None)), None, "its answer is all there is");
+        assert_eq!(
+            unread(subthread(Some(PrState::Merged))),
+            Some(Archived::Merged)
+        );
+        assert_eq!(
+            unread(subthread(Some(PrState::Closed))),
+            Some(Archived::Closed)
+        );
     }
 
     #[test]
@@ -410,30 +481,6 @@ pub mod tests {
         let mut pinned = thread(None);
         pinned.pinned = true;
         assert!(!stale(&pinned, 0, week));
-    }
-
-    #[test]
-    fn a_subthread_goes_with_its_root_unless_that_is_pinned() {
-        let [root, child, grandchild] = [1, 2, 3].map(ThreadId::made_at);
-        let (worker, project) = (DeviceId::made_at(1), ProjectId::made_at(1));
-        let listed = |parent, pinned| {
-            let mut summary = thread(None);
-            (summary.parent, summary.pinned) = (parent, pinned);
-            Listed::new(worker, project, summary)
-        };
-        let by_themselves = |root_pinned, child_pinned| {
-            let all = Threads::from([
-                (root, listed(None, root_pinned)),
-                (child, listed(Some(root), child_pinned)),
-                (grandchild, listed(Some(child), false)),
-            ]);
-            [root, child, grandchild].map(|id| goes_by_itself(&all, id))
-        };
-        assert_eq!(by_themselves(false, false), [true, false, false]);
-        assert_eq!(by_themselves(true, false), [true, true, true]);
-        assert_eq!(by_themselves(false, true), [true, false, false]);
-        let unknown_root = Threads::from([(child, listed(Some(root), false))]);
-        assert!(!goes_by_itself(&unknown_root, child));
     }
 
     #[test]
@@ -466,6 +513,51 @@ pub mod tests {
     }
 
     #[test]
+    fn a_pending_detach_or_adopt_on_the_gateway_decides_whether_a_completed_pr_leaves() {
+        let [root, child, grandchild] = [1, 2, 3].map(ThreadId::made_at);
+        let (worker, project) = (DeviceId::made_at(1), ProjectId::made_at(1));
+        let listed = |parent| {
+            let mut summary = thread(Some(PrState::Merged));
+            summary.parent = parent;
+            Listed::new(worker, project, summary)
+        };
+        let rules = Archiving::default();
+
+        let detached = Threads::from([(root, listed(None)), (child, listed(None))]);
+        let stale_child = subthread(Some(PrState::Merged));
+        assert_eq!(
+            leaves_in(&detached, child, &stale_child, 0, &rules, HOUR),
+            None
+        );
+        assert_eq!(
+            leaves_in(&detached, child, &stale_child, 0, &rules, 30 * 24 * HOUR),
+            Some(Archived::Unused)
+        );
+
+        let adopted = Threads::from([(root, listed(None)), (child, listed(Some(root)))]);
+        let stale_root = thread(Some(PrState::Merged));
+        assert_eq!(
+            leaves_in(&adopted, child, &stale_root, 0, &rules, HOUR),
+            Some(Archived::Merged)
+        );
+
+        let missing = Threads::from([(root, listed(None))]);
+        assert_eq!(
+            leaves_in(&missing, child, &stale_child, 0, &rules, HOUR),
+            None
+        );
+
+        let deep = Threads::from([
+            (root, listed(None)),
+            (child, listed(Some(root))),
+            (grandchild, listed(Some(child))),
+        ]);
+        let mut order = [grandchild, child, root];
+        order.sort_by_key(|id| depth_in(&deep, *id));
+        assert_eq!(order, [root, child, grandchild]);
+    }
+
+    #[test]
     fn never_while_someone_might_still_want_it() {
         let busy: [fn(&mut Summary); 7] = [
             |s| s.pretend("running", true),
@@ -492,12 +584,14 @@ pub mod tests {
     }
 
     #[tokio::test]
-    async fn a_thread_whose_pull_request_opened_again_no_longer_leaves() {
+    async fn a_subthread_whose_pull_request_opened_again_no_longer_leaves() {
         use meh_proto::{known::Known, pr::PrDetail};
 
         let folder = meh_testing::Folder::new();
         let local_device = crate::test_worker::local_device(&folder);
-        let thread = crate::local_device::tests::with_a_thread(&local_device, &folder).await;
+        let root = crate::local_device::tests::with_a_thread(&local_device, &folder).await;
+        let thread =
+            crate::local_device::tests::with_a_subthread(&local_device, &folder, root).await;
         let at_once = Archiving {
             completed_after_ms: Some(0),
             unused_after_ms: Some(0),
@@ -523,23 +617,5 @@ pub mod tests {
                 .unwrap();
             assert_eq!(leaves, why);
         }
-    }
-
-    #[tokio::test]
-    async fn whether_a_subthread_can_go_is_known_here_if_its_root_is() {
-        let folder = meh_testing::Folder::new();
-        let local_device = crate::test_worker::local_device(&folder);
-        let root = crate::local_device::tests::with_a_thread(&local_device, &folder).await;
-        let below = |parent| {
-            let mut its = thread(Some(PrState::Merged));
-            its.parent = parent;
-            its
-        };
-        assert!(!local_device.stays_with_its_root(&below(None)));
-        assert!(local_device.stays_with_its_root(&below(Some(root))));
-        let elsewhere = ThreadId::made_at(99);
-        assert!(!local_device.stays_with_its_root(&below(Some(elsewhere))));
-        local_device.worker().pin(root, true).await.unwrap();
-        assert!(!local_device.stays_with_its_root(&below(Some(root))));
     }
 }

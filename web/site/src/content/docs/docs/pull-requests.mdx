@@ -13,8 +13,9 @@ Agents open pull requests as drafts by default unless they mark them ready, and 
 one. If a pull request is already open from the thread's branch, the agent's `pr_open` tool pushes new commits and returns that
 pull request. meh also detects pull requests opened another way from the thread's branch, or from another branch its agent pushed.
 
-Once every pull request on a thread is merged or closed, the [janitor](/docs/janitor/#when-a-thread-is-archived) archives the
-thread automatically unless it's pinned, restored, or has active subthreads. Pull requests aren't required: agents land work
+Once every pull request on a subthread is merged or closed, the [janitor](/docs/janitor/#when-a-thread-is-archived) archives the
+subthread automatically unless it's pinned, restored, or has active subthreads. Top-level threads stay open until archived by hand
+or by the regular idle schedule. Pull requests aren't required: agents land work
 however your project's instructions specify, opening a pull request only if nothing says otherwise. If your workflow pushes
 directly to `main`, agents can do that and wait for checks there.
 

@@ -442,12 +442,6 @@ pub fn read_with(index: &Index, thread: ThreadId) -> Vec<(ThreadId, u64)> {
         .collect()
 }
 
-pub fn root(all: &Threads, thread: ThreadId) -> Option<&Listed> {
-    let parent = |id| all.get(&id)?.summary.parent;
-    let top = ancestors(thread, parent).last().unwrap_or(thread);
-    all.get(&top).filter(|its| its.summary.parent.is_none())
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Listed {
     pub worker: DeviceId,

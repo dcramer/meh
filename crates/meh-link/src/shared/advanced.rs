@@ -247,10 +247,10 @@ impl Limit {
             Self::UnusedDays(None) => "turned off archiving unused threads".to_owned(),
             Self::CompletedHours(Some(hours)) => {
                 let after = count(hours.into(), "hour");
-                format!("let completed threads be archived after {after} without use")
+                format!("let completed subthreads be archived after {after} without use")
             }
             Self::CompletedHours(None) => {
-                "let completed threads be archived like other threads".to_owned()
+                "let completed subthreads be archived like other threads".to_owned()
             }
             Self::ArchivedDays(Some(days)) => {
                 let after = count(days.into(), "day");

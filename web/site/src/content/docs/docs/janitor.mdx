@@ -18,9 +18,9 @@ sidebar for up to 30 days.
 Archiving hides a thread from the sidebar while keeping its conversation searchable and restorable. The clock counts from the
 thread's last activity and depends on its pull requests.
 
-If a thread's pull requests are all merged or closed and none remain open, it is archived after **1 hour**, even if you haven't
-read it. A thread with an open or draft pull request is never archived automatically, and neither is an unread thread with no
-pull request. A read thread with no pull request is archived after **30 days** without use.
+If a subthread's pull requests are all merged or closed and none remain open, it is archived after **1 hour**, even if you haven't
+read it. A thread with an open or draft pull request is never archived automatically, and neither is any other unread thread.
+A read thread with no open pull request is archived after **30 days** without use.
 
 For any finished thread with changes and no pull request, meh shows a note after 7 days offering **Archive it** or **Keep it**.
 Choosing **Keep it** restarts the 30-day archive clock, though its worktree can still be removed unless you pin the thread.
@@ -61,8 +61,8 @@ the conversation itself after the chosen time, once every subthread in the threa
 **Pinned threads** are never archived automatically and keep their worktree, so Git-ignored files such as `.env` or a local
 database stay around.
 
-**Active or connected threads** are never archived automatically either: threads that are working, waiting, need your input, are
-open on a screen, or are connected to a busy, pinned, restored, or half-written thread. A restored thread is also protected
+**Active threads and their parents** are never archived automatically either: threads that are working, waiting, need your input,
+are open on a screen, or have a busy, pinned, restored, or half-written subthread. A restored thread is also protected
 until another turn starts or its pull request changes state.
 
 **Open worktrees with live or unsavable work** stay on disk while the thread is restored or open on a screen, while a background
@@ -88,7 +88,7 @@ script can't hold disk space forever. Editing the script makes meh try again wit
 
 ## Changing the times
 
-All of these settings are shared from the gateway: **Archive threads**, **Archive completed threads**, **Expire archived
+All of these settings are shared from the gateway: **Archive threads**, **Archive completed subthreads**, **Expire archived
 threads**, **Delete expired threads**, **Remove unused worktrees and sandboxes**, **Remove sooner**, and **Size limit for
 archived threads**. When archived threads pass that size limit, the least recently used ones expire early.
 

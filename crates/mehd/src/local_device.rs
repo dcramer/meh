@@ -359,7 +359,23 @@ mod tests {
         local_device: &LocalDevice,
         folder: &meh_testing::Folder,
     ) -> ThreadId {
-        let thread = ThreadId::made_at(1);
+        with_thread(local_device, folder, ThreadId::made_at(1), None).await
+    }
+
+    pub(super) async fn with_a_subthread(
+        local_device: &LocalDevice,
+        folder: &meh_testing::Folder,
+        parent: ThreadId,
+    ) -> ThreadId {
+        with_thread(local_device, folder, ThreadId::made_at(2), Some(parent)).await
+    }
+
+    async fn with_thread(
+        local_device: &LocalDevice,
+        folder: &meh_testing::Folder,
+        thread: ThreadId,
+        parent: Option<ThreadId>,
+    ) -> ThreadId {
         let new = crate::worker::NewThread {
             sandbox: None,
             id: thread,
@@ -375,7 +391,7 @@ mod tests {
             is_folder: false,
             root: local_device.0.home.0.clone(),
             from: "HEAD".into(),
-            parent: None,
+            parent,
             sender: None,
             message: None,
             content: vec![Block::text("Fix the race")],

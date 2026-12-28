@@ -199,7 +199,7 @@ pub fn sections(now: &Advanced) -> [Section; 4] {
                 Row::new(
                     [
                         "archives-completed",
-                        "Archive completed threads",
+                        "Archive completed subthreads",
                         match now.completed_hours {
                             Some(_) => "When the pull request is merged or closed, even if unread.",
                             None => "When the pull request is merged or closed.",

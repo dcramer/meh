@@ -397,12 +397,13 @@ pub fn where_a_trial_shows(view: &View, thread: ThreadId, manifest: &str) -> Of 
 pub fn now_of_mehs(view: &View, thread: ThreadId) -> Result<Now> {
     where_it_runs(view, thread)?;
     let index = view.index();
-    let its = index.threads[&thread].summary.pull_requests();
-    let cards = its.map(|pr| index.card_of(pr));
+    let summary = &index.threads[&thread].summary;
+    let cards = summary.pull_requests().map(|pr| index.card_of(pr));
     Ok(Now {
         given: mark_of(&(
             cards.collect::<Vec<_>>(),
             index.state.advanced.completed_hours,
+            summary.parent.is_some(),
         )),
         seq: Some(seq(view, thread)),
     })

@@ -1450,11 +1450,13 @@ async fn a_suggestion_becomes_a_thread_of_its_own_or_a_message_here() {
 async fn a_pinned_thread_stays_while_its_finished_subthreads_go() {
     let remote = remote().await;
     let (mut news, mut index) = remote.ready().await;
-    let pinned = remote.start("Backlog").await;
-    let below_pinned = remote.start_below(Some(pinned), "Fix the header").await;
+    let pinned_thread = remote.start("Backlog").await;
+    let below_pinned = remote
+        .start_below(Some(pinned_thread), "Fix the header")
+        .await;
     let unread = remote.start("Try pnpm").await;
     let below_unread = remote.start_below(Some(unread), "Read its docs").await;
-    let all = [pinned, below_pinned, unread, below_unread];
+    let all = [pinned_thread, below_pinned, unread, below_unread];
     let finished = |index: &Index| {
         all.iter().all(|id| {
             let listed = index.threads.get(id);
@@ -1462,9 +1464,35 @@ async fn a_pinned_thread_stays_while_its_finished_subthreads_go() {
         })
     };
     until(&mut news, &mut index, finished).await;
-    let (thread, upto) = (pinned, index.threads[&pinned].summary.seq);
-    let pin = async |pinned| remote.app.ask(PinThread { thread, pinned }).await.unwrap();
-    remote.app.ask(ReadThread { thread, upto }).await.unwrap();
+    let read = async |thread| {
+        let upto = remote.local_device.worker().summary(thread).unwrap().seq;
+        remote.app.ask(ReadThread { thread, upto }).await.unwrap();
+        let unread = async || remote.local_device.worker().summary(thread).unwrap().unread;
+        meh_testing::until(unread, Option::is_none).await;
+    };
+    let pin = async |pinned| {
+        remote
+            .app
+            .ask(PinThread {
+                thread: pinned_thread,
+                pinned,
+            })
+            .await
+            .unwrap()
+    };
+    read(pinned_thread).await;
+    meh_testing::until(
+        async || {
+            remote
+                .local_device
+                .worker()
+                .summary(below_pinned)
+                .unwrap()
+                .unread
+        },
+        Option::is_none,
+    )
+    .await;
     pin(true).await;
 
     let at_once = Archiving {
@@ -1472,12 +1500,21 @@ async fn a_pinned_thread_stays_while_its_finished_subthreads_go() {
         unused_after_ms: Some(0),
     };
     let archived = || all.map(|id| remote.local_device.worker().summary(id).unwrap().archived);
+    let unused = Some(Archived::Unused);
     remote
         .local_device
         .archive_finished(|| at_once)
         .await
         .unwrap();
-    assert_eq!(archived(), [None, Some(Archived::Unused), None, None]);
+    assert_eq!(archived(), [None, unused, None, None]);
+
+    read(below_unread).await;
+    remote
+        .local_device
+        .archive_finished(|| at_once)
+        .await
+        .unwrap();
+    assert_eq!(archived(), [None, unused, None, unused]);
 
     pin(false).await;
     remote
@@ -1485,8 +1522,84 @@ async fn a_pinned_thread_stays_while_its_finished_subthreads_go() {
         .archive_finished(|| at_once)
         .await
         .unwrap();
-    let unused = Some(Archived::Unused);
-    assert_eq!(archived(), [unused, unused, None, None]);
+    assert_eq!(archived(), [unused, unused, None, unused]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_subthreads_archive_when_their_pull_request_merges() {
+    let remote = remote().await;
+    let (mut news, mut index) = remote.ready().await;
+    let root = remote.start("Release 1.2").await;
+    let child = remote.start_below(Some(root), "Fix the footer").await;
+    let all = [root, child];
+    let finished = |index: &Index| {
+        all.iter().all(|id| {
+            let listed = index.threads.get(id);
+            listed.is_some_and(|it| it.summary.seq > 1 && !it.status.is_busy())
+        })
+    };
+    until(&mut news, &mut index, finished).await;
+
+    let merged = PrDetail {
+        state: PrState::Merged,
+        ..pull_request(CheckState::Passed)
+    };
+    for thread in all {
+        remote
+            .local_device
+            .take_pr(thread, &just_now(&merged))
+            .await
+            .unwrap();
+    }
+    let has_merged = |index: &Index| {
+        all.iter().all(|id| {
+            index.threads[id]
+                .summary
+                .pr
+                .as_ref()
+                .is_some_and(|pr| pr.state == PrState::Merged)
+        })
+    };
+    until(&mut news, &mut index, has_merged).await;
+
+    assert_eq!(
+        remote.local_device.archives_after(root).await.unwrap(),
+        None
+    );
+    assert_eq!(
+        remote.local_device.archives_after(child).await.unwrap(),
+        Some(60 * 60 * 1000)
+    );
+
+    let archived = || all.map(|id| remote.local_device.worker().summary(id).unwrap().archived);
+    let completed_only = Archiving {
+        completed_after_ms: Some(0),
+        unused_after_ms: None,
+    };
+    remote
+        .local_device
+        .archive_finished(|| completed_only)
+        .await
+        .unwrap();
+    assert_eq!(archived(), [None, Some(Archived::Merged)]);
+
+    let upto = remote.local_device.worker().summary(root).unwrap().seq;
+    remote
+        .app
+        .ask(ReadThread { thread: root, upto })
+        .await
+        .unwrap();
+    meh_testing::until(
+        async || remote.local_device.worker().summary(root).unwrap().unread,
+        Option::is_none,
+    )
+    .await;
+    let idle = Archiving {
+        completed_after_ms: Some(0),
+        unused_after_ms: Some(0),
+    };
+    remote.local_device.archive_finished(|| idle).await.unwrap();
+    assert_eq!(archived(), [Some(Archived::Unused), Some(Archived::Merged)]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
