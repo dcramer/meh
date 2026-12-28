@@ -5,24 +5,24 @@ use meh_proto::{
 use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct HadSeen {
+pub struct ClientCursor {
     pub upto: u64,
     pub messages: BTreeSet<MessageId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TooLate {
+pub enum StaleReason {
     Archived,
     MovedOn,
     Asked,
 }
 
-pub fn too_late<'a>(
+pub fn check_stale<'a>(
     since: impl IntoIterator<Item = &'a Event>,
     writer: DeviceId,
     saw: &BTreeSet<MessageId>,
     still_asks: impl Fn(&EventKind) -> bool,
-) -> Option<TooLate> {
+) -> Option<StaleReason> {
     let (mut archived, mut moved_on, mut asked) = (false, false, false);
     for event in since {
         match &event.kind {
@@ -35,9 +35,9 @@ pub fn too_late<'a>(
         }
     }
     let each = [
-        (archived, TooLate::Archived),
-        (moved_on, TooLate::MovedOn),
-        (asked, TooLate::Asked),
+        (archived, StaleReason::Archived),
+        (moved_on, StaleReason::MovedOn),
+        (asked, StaleReason::Asked),
     ];
     let mut why = each.into_iter().filter(|(is_so, _)| *is_so);
     why.next().map(|(_, why)| why)
@@ -86,15 +86,15 @@ mod tests {
         let late = |since: &[Event]| {
             let still_asks =
                 |kind: &EventKind| matches!(kind, EventKind::Asked { id, .. } if *id == question);
-            too_late(since, here, &BTreeSet::new(), still_asks)
+            check_stale(since, here, &BTreeSet::new(), still_asks)
         };
         assert_eq!(late(&[]), None);
         assert_eq!(late(&[said(None)]), None, "a thread wrote that");
         assert_eq!(late(&[said(Some(here))]), None);
-        assert_eq!(late(&[said(Some(elsewhere))]), Some(TooLate::MovedOn));
-        assert_eq!(late(&[asked(question)]), Some(TooLate::Asked));
+        assert_eq!(late(&[said(Some(elsewhere))]), Some(StaleReason::MovedOn));
+        assert_eq!(late(&[asked(question)]), Some(StaleReason::Asked));
         assert_eq!(late(&[asked(QuestionId::made_at(4))]), None, "answered");
-        assert_eq!(late(&[archived()]), Some(TooLate::Archived));
+        assert_eq!(late(&[archived()]), Some(StaleReason::Archived));
         assert_eq!(late(&[archived(), event(EventKind::Restored)]), None);
         let it = BTreeSet::from([MessageId::made_at(9)]);
         let since = [said(Some(elsewhere))];
@@ -102,13 +102,16 @@ mod tests {
             unreachable!()
         };
         let nothing = |_: &EventKind| false;
-        assert_eq!(too_late(&since, here, &it, nothing), Some(TooLate::MovedOn));
         assert_eq!(
-            too_late(&since, here, &[id].into(), nothing),
+            check_stale(&since, here, &it, nothing),
+            Some(StaleReason::MovedOn)
+        );
+        assert_eq!(
+            check_stale(&since, here, &[id].into(), nothing),
             None,
             "it saw that"
         );
         let all = [asked(question), said(Some(elsewhere)), archived()];
-        assert_eq!(late(&all), Some(TooLate::Archived));
+        assert_eq!(late(&all), Some(StaleReason::Archived));
     }
 }

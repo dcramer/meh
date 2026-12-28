@@ -1,10 +1,10 @@
-use crate::Item;
+use crate::QueuedItem;
 use meh_proto::{event::Archived, thread::WaitsForYou};
 use serde::{Deserialize, Serialize};
 
-mod words;
+mod messages;
 
-pub use words::{now_waits_for_you, waits_for_you};
+pub use messages::{now_waits_for_you, waits_for_you};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
@@ -82,7 +82,7 @@ impl Hold {
         self.next_turn_is_free = false;
     }
 
-    pub fn stop(&mut self, why: WaitsForYou, had_begun: bool, waiting: &[Item]) {
+    pub fn stop(&mut self, why: WaitsForYou, had_begun: bool, waiting: &[QueuedItem]) {
         let goes_after_it = had_begun && (self.waits_for_you.is_none() || self.is_stopping());
         self.set(why);
         let stop = self.stop.get_or_insert_default();
@@ -107,7 +107,7 @@ impl Hold {
         }
     }
 
-    pub fn is_over(&mut self, waiting: &[Item]) {
+    pub fn is_over(&mut self, waiting: &[QueuedItem]) {
         let Some(stop) = self.stop.take() else {
             return;
         };
@@ -115,7 +115,8 @@ impl Hold {
         if is_still_archived {
             return;
         }
-        let goes_next = |item: &Item| item.is_from_a_person() && !stop.stays.contains(&item.id);
+        let goes_next =
+            |item: &QueuedItem| item.is_from_a_person() && !stop.stays.contains(&item.id);
         if waiting.iter().any(goes_next) {
             self.waits_for_you = None;
         } else {
@@ -132,7 +133,7 @@ impl Hold {
         }
     }
 
-    pub fn is_restored(&mut self, waiting: &[Item]) {
+    pub fn is_restored(&mut self, waiting: &[QueuedItem]) {
         let is_for_that = self.waits_for_you == Some(WaitsForYou::Archived);
         if is_for_that && !waiting.iter().any(|item| item.starts) {
             self.waits_for_you = None;

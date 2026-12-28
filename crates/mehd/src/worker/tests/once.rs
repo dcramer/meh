@@ -169,9 +169,9 @@ async fn a_message_that_waited_is_refused_once_the_thread_went_on_without_it() {
     let (mut bench, thread) = idle().await;
     let seen = bench.worker.summary(thread).unwrap().seq;
     let waited = |id, seen| Said {
-        seen: Some(HadSeen {
+        seen: Some(ClientCursor {
             upto: seen,
-            ..HadSeen::default()
+            ..ClientCursor::default()
         }),
         ..message(id, "waited")
     };
@@ -191,7 +191,7 @@ async fn a_message_that_waited_is_refused_once_the_thread_went_on_without_it() {
         Err(WorkerError::Refuses(ThreadValidationError::TooLate(why))) => why,
         other => panic!("{other:?}"),
     };
-    assert_eq!(why(refused), TooLate::MovedOn);
+    assert_eq!(why(refused), StaleReason::MovedOn);
     let again = bench.worker.hear(thread, waited(1, seen)).await;
     again.expect("it had arrived");
 
@@ -199,7 +199,7 @@ async fn a_message_that_waited_is_refused_once_the_thread_went_on_without_it() {
     let archived = bench.worker.archive(thread, Archived::ByHand).await;
     archived.unwrap();
     let refused = bench.worker.hear(thread, waited(4, seen)).await;
-    assert_eq!(why(refused), TooLate::Archived);
+    assert_eq!(why(refused), StaleReason::Archived);
     assert_eq!(
         people_said(&bench, thread),
         ["one", "waited", "another"],

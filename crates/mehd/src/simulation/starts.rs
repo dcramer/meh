@@ -15,7 +15,7 @@ use meh_proto::{
     id::{DeviceId, MessageId, ThreadId, WaitId},
 };
 use meh_testing::soon;
-use meh_thread::{Fact, SeenPr};
+use meh_thread::{ExternalUpdate, PrSnapshot};
 use tokio::sync::broadcast::Receiver;
 
 async fn is_due_with(
@@ -109,7 +109,7 @@ async fn what_starts_a_turn_makes_it_due_with_the_same_event() {
     let mut updates = worker.updates();
 
     let pull_request = |pr| {
-        Fact::PullRequests(vec![SeenPr {
+        ExternalUpdate::PullRequests(vec![PrSnapshot {
             pr: Box::new(pr),
             outdated: None,
             at_ms: Some(1),

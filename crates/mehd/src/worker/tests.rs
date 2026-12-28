@@ -36,7 +36,7 @@ use meh_proto::{
 };
 use meh_testing::passes;
 use meh_thread::WAKE_QUIET_HINT;
-use meh_thread::{Other, PrNews, StaysOpen, TooLate};
+use meh_thread::{ArchiveBlocker, Other, PrNews, StaleReason};
 use std::{
     collections::BTreeMap, fs::Permissions, os::unix::fs::PermissionsExt as _, path::Path,
     process::Command as Process, sync::PoisonError, time::Duration,
@@ -2047,12 +2047,12 @@ fn other(title: &str, line: u64) -> Other {
     }
 }
 
-fn over(waits: &[Wait]) -> Fact {
+fn over(waits: &[Wait]) -> ExternalUpdate {
     let others = waits.iter().flat_map(|wait| match &wait.what {
         Awaited::Threads { threads } => threads.iter().map(|id| (*id, other(&wait.text, 1))),
         what => panic!("{what:?}"),
     });
-    Fact::Others {
+    ExternalUpdate::Others {
         waits: waits.iter().map(|wait| wait.id).collect(),
         are: others.collect(),
     }

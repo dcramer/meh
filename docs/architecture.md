@@ -172,8 +172,8 @@ like any other.
 
 | | Goes in |
 | --- | --- |
-| **What's decided** | Plain functions in `meh-thread`. `next` says what to do with what's waiting, `Hold` has a stop, what it lets go next and who ends a hold, `decides` says which waits are over and what's news of a pull request, and others go beside them. `ready` in the actor's `writing.rs` applies `Hold` to every change, so no caller does |
-| **What needs the inbox** | The thread's loop in `mehd/src/worker/actor`. Only there is it known what's waiting. `local_device` brings each `Fact`, such as a pull request, and decides nothing about a thread |
+| **What's decided** | Plain functions in `meh-thread`. `next_step::decide` says what to do with what's waiting, `Hold` has a stop, what it lets go next and who ends a hold, `reconcile` says which waits are over and what's news of a pull request, and others go beside them. `ready` in the actor's `writing.rs` applies `Hold` to every change, so no caller does |
+| **What needs the inbox** | The thread's loop in `mehd/src/worker/actor`. Only there is it known what's waiting. `local_device` brings each `ExternalUpdate`, such as a pull request, and decides nothing about a thread |
 | **What's saved** | `mehd/src/store`. What belongs together is one `Change`, so a crash can't leave half of it |
 | **An item's words** | `worker/actor/item_text.rs`. What's true of one agent is [in its folder](#whats-true-of-one-agent), also the name of a tool |
 
@@ -212,7 +212,7 @@ What meh deletes on a device without being asked, so nobody has to look after th
 | **Archiving what's finished** | `janitor/archiving.rs` |
 | **Worktrees** | `janitor/worktrees.rs`, whatever the reason. Their snapshots in `janitor/snapshots.rs` |
 | **What an extension made** | `mehd/src/local_device/extensions/tidying.rs` |
-| **When an archived thread expires, and an expired one is deleted** | Not a `Chore`: the gateway decides, `gateway/workflows/threads/expiring/by_itself.rs` with `meh-thread/src/letting_go.rs`. The worker refuses to expire one that was restored meanwhile. Deleting is the same as by hand |
+| **When an archived thread expires, and an expired one is deleted** | Not a `Chore`: the gateway decides, `gateway/workflows/threads/expiring/by_itself.rs` with `meh-thread/src/retention.rs`. The worker refuses to expire one that was restored meanwhile. Deleting is the same as by hand |
 | **An expired thread's output and attachments** | Not a `Chore`: `mehd/src/worker/output.rs`, which moves output between databases anyway |
 | **Which threads a chore is about** | `mehd/src/store/tidying.rs`, so no chore reads all of them every minute |
 | **How big it is, and what went** | `janitor/measuring.rs` and `janitor/cleanup_log.rs` |

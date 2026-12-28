@@ -6,22 +6,22 @@ const QUIET_MS: u64 = 3 * 60_000;
 const LONGEST_MS: u64 = 30 * 60_000;
 pub const MOST_TRIES: u32 = 3;
 
-pub fn was_set_back(at_ms: u64, last_ms: u64) -> bool {
+pub fn clock_stepped_back(at_ms: u64, last_ms: u64) -> bool {
     at_ms + QUIET_MS < last_ms
 }
 
-pub type Tries = BTreeMap<String, u32>;
+pub type RetryCounts = BTreeMap<String, u32>;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Problem {
+pub struct PrFailure {
     head: String,
     failed: BTreeMap<String, u32>,
     conflicts: bool,
     was_dropped: bool,
 }
 
-impl Problem {
+impl PrFailure {
     pub fn of(pr: &PrDetail) -> Self {
         let mut failed = BTreeMap::new();
         if pr.has_failed() {
@@ -76,7 +76,7 @@ impl Problem {
 struct Unsettled {
     since_ms: u64,
     changed_ms: u64,
-    left_to_you: Problem,
+    left_to_you: PrFailure,
 }
 
 impl Unsettled {
@@ -84,12 +84,12 @@ impl Unsettled {
         Self {
             since_ms: at_ms,
             changed_ms: at_ms,
-            left_to_you: Problem::default(),
+            left_to_you: PrFailure::default(),
         }
     }
 
     fn goes_on(self, has_changed: bool, at_ms: u64) -> Self {
-        if was_set_back(at_ms, self.changed_ms) {
+        if clock_stepped_back(at_ms, self.changed_ms) {
             return Self {
                 left_to_you: self.left_to_you,
                 ..Self::since(at_ms)
@@ -109,33 +109,33 @@ impl Unsettled {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Reported {
-    says: Problem,
-    told_before: Problem,
+    says: PrFailure,
+    told_before: PrFailure,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Fixing {
-    told: Problem,
-    person_told: Problem,
+pub struct FailureTracker {
+    told: PrFailure,
+    person_told: PrFailure,
     unheard: Option<Reported>,
     unsettled: Option<Unsettled>,
 }
 
-impl Fixing {
-    pub fn told(told: Problem) -> Self {
+impl FailureTracker {
+    pub fn told(told: PrFailure) -> Self {
         Self {
             told,
             ..Self::default()
         }
     }
 
-    pub(super) fn is_told_of(&mut self, now: &Problem) {
+    pub(super) fn is_told_of(&mut self, now: &PrFailure) {
         self.told.adds(now);
         self.unsettled = None;
     }
 
-    pub(super) fn reports(&mut self, now: &Problem) {
+    pub(super) fn reports(&mut self, now: &PrFailure) {
         self.unheard = Some(Reported {
             says: now.clone(),
             told_before: self.told.clone(),
@@ -147,15 +147,15 @@ impl Fixing {
         self.unheard = None;
     }
 
-    pub(super) fn has_told(&self, now: &Problem) -> bool {
+    pub(super) fn has_told(&self, now: &PrFailure) -> bool {
         now.is_in(&self.told)
     }
 
-    pub(super) fn has_told_the_person(&self, now: &Problem) -> bool {
+    pub(super) fn has_told_the_person(&self, now: &PrFailure) -> bool {
         now.is_in(&self.person_told)
     }
 
-    pub(super) fn person_is_told_of(&mut self, now: &Problem) {
+    pub(super) fn person_is_told_of(&mut self, now: &PrFailure) {
         self.person_told.adds(now);
     }
 
@@ -163,7 +163,7 @@ impl Fixing {
         self.unsettled.is_some()
     }
 
-    pub(super) fn has_more_to_fix(&self, now: &Problem) -> bool {
+    pub(super) fn has_more_to_fix(&self, now: &PrFailure) -> bool {
         let its = self.unsettled.as_ref();
         its.is_some_and(|its| !now.is_in(&its.left_to_you))
     }
@@ -172,7 +172,7 @@ impl Fixing {
         self.unsettled = None;
     }
 
-    pub(super) fn reports_whats_over(&self, now: &Problem) -> bool {
+    pub(super) fn reports_whats_over(&self, now: &PrFailure) -> bool {
         let its = self.unheard.as_ref();
         its.is_some_and(|its| !its.says.is_in(now))
     }
@@ -189,7 +189,7 @@ impl Fixing {
         &mut self,
         known: Option<&PrDetail>,
         pr: &PrDetail,
-        now: &Problem,
+        now: &PrFailure,
         (at_ms, fixes_itself): (Option<u64>, bool),
     ) -> bool {
         let Some(at_ms) = at_ms else {
@@ -205,7 +205,7 @@ impl Fixing {
             return true;
         }
         let before = self.unsettled.take().filter(|_| is_the_same_commit);
-        let was_there = known.is_some_and(|known| now.is_in(&Problem::of(known)));
+        let was_there = known.is_some_and(|known| now.is_in(&PrFailure::of(known)));
         let is_from_before = before.is_none() && was_there;
         let its = before.unwrap_or_else(|| Unsettled::since(at_ms));
         let mut its = its.goes_on(has_changed, at_ms);

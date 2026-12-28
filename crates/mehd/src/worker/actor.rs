@@ -50,8 +50,8 @@ use meh_proto::{
     thread::{Summary, WaitsForYou},
 };
 use meh_thread::{
-    Arrival, Fact, HadSeen, Interrupt, Question, State, What, arrives, can_stay_quiet,
-    is_quiet_turn, look_again_at,
+    ClientCursor, EnqueueOutcome, ExternalUpdate, Interrupt, ItemKind, Question, RunnerState,
+    arrives, can_stay_quiet, is_quiet_turn, look_again_at,
 };
 use process::{Next, Process};
 use session_probe::{SessionProbe, await_probe};
@@ -242,7 +242,7 @@ pub(super) struct Actor {
     read_ack_deadline_at: Option<Instant>,
     has_missed_news: bool,
     has_to_save_first: bool,
-    facts: VecDeque<Fact>,
+    facts: VecDeque<ExternalUpdate>,
     out_of_room: bool,
     is_quitting: bool,
     settling: Vec<oneshot::Sender<Result<()>>>,
@@ -855,7 +855,7 @@ impl Actor {
     fn is_in_time(
         &self,
         writer: Option<DeviceId>,
-        seen: Option<HadSeen>,
+        seen: Option<ClientCursor>,
         may_answer: bool,
     ) -> Result<()> {
         let Some((writer, seen)) = writer.zip(seen) else {
@@ -992,7 +992,8 @@ impl Actor {
             id,
             content,
             device,
-            queued: held || self.is_queued(What::Message { from_a_person }, resumes, &mut local),
+            queued: held
+                || self.is_queued(ItemKind::Message { from_a_person }, resumes, &mut local),
             from,
         };
         if let Some(keeps_what_runs) = self.goes_now.remove(&id)
@@ -1098,7 +1099,7 @@ impl Actor {
         }
         let waits_its_turn = !is_native && !runs_elsewhere;
         let queued =
-            waits_its_turn && self.is_queued(What::Answer { from_a_person }, false, &mut local);
+            waits_its_turn && self.is_queued(ItemKind::Answer { from_a_person }, false, &mut local);
         let id = items::answer(question);
         let answered = EventKind::Answered {
             id: question,
@@ -1180,7 +1181,7 @@ impl Actor {
         let mut local = self.next_local();
         local.hold.hears(true);
         local.is_free_again();
-        let what = What::Answer {
+        let what = ItemKind::Answer {
             from_a_person: true,
         };
         self.is_queued(what, false, &mut local);
@@ -1242,16 +1243,16 @@ impl Actor {
         }
     }
 
-    fn is_queued(&self, what: What, resumes: bool, local: &mut Local) -> bool {
+    fn is_queued(&self, what: ItemKind, resumes: bool, local: &mut Local) -> bool {
         let mut thread = self.thread_snapshot(&self.pending_inbox_items(), local, false);
         if resumes {
-            thread.state = State::Resting;
+            thread.state = RunnerState::Resting;
         }
         let arrival = arrives(thread, what);
-        if let Arrival::Waits(why) = arrival {
+        if let EnqueueOutcome::Waits(why) = arrival {
             local.hold.set(why);
         }
-        arrival != Arrival::Starts
+        arrival != EnqueueOutcome::Starts
     }
 
     pub(super) fn has_ended(&self) -> bool {

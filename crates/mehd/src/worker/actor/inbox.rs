@@ -13,7 +13,8 @@ use meh_proto::{
     id::WaitId,
 };
 use meh_thread::{
-    Decided, Fact, Known, Looked, News, Over, SeenPr, ToldOfPr, Unheard, begins, decides,
+    ExternalUpdate, Looked, News, Over, PrNotification, PrSnapshot, ReconcileResult, ThreadContext,
+    Unheard, begins, reconcile,
 };
 
 impl Actor {
@@ -34,7 +35,7 @@ impl Actor {
         }
     }
 
-    pub(super) fn keeps_in_mind(&mut self, fact: Fact) {
+    pub(super) fn keeps_in_mind(&mut self, fact: ExternalUpdate) {
         self.facts.retain(|older| !fact.replaces(older));
         self.facts.push_back(fact);
     }
@@ -67,7 +68,7 @@ impl Actor {
         &mut self,
         waits: &[Wait],
         begins: Vec<EventKind>,
-        fact: Option<&Fact>,
+        fact: Option<&ExternalUpdate>,
         tool_call: Option<SavedToolCall>,
     ) -> Result<()> {
         let (mut change, still_waiting) = self.whats_new()?;
@@ -77,7 +78,7 @@ impl Actor {
         if fact.is_some() || !waits.is_empty() {
             let tries = self.next_local().tries;
             let store = &self.shared.store;
-            let known = Known {
+            let known = ThreadContext {
                 thread: self.thread,
                 summary: &self.summary,
                 hold: &self.local.hold,
@@ -89,7 +90,7 @@ impl Actor {
                 unheard: still_waiting.iter().filter_map(Item::unheard).collect(),
                 now_ms: now_ms(),
             };
-            let decided = decides(known, fact);
+            let decided = reconcile(known, fact);
             asks_you.clone_from(&decided.asks_you);
             if decided.tries.is_some() || decided.approvals.is_some() {
                 let mut local = self.next_local();
@@ -180,7 +181,7 @@ impl Actor {
                     at_ms: 0,
                     waits: vec![],
                 });
-                seen.push(SeenPr {
+                seen.push(PrSnapshot {
                     pr: Box::new(its.known),
                     outdated,
                     at_ms: None,
@@ -188,7 +189,7 @@ impl Actor {
                 });
             }
         }
-        let fact = (!seen.is_empty()).then_some(Fact::PullRequests(seen));
+        let fact = (!seen.is_empty()).then_some(ExternalUpdate::PullRequests(seen));
         self.decide(&waits, events, fact.as_ref(), tool_call)
     }
 
@@ -250,7 +251,7 @@ fn may_pass(error: &WorkerError) -> bool {
     matches!(error, WorkerError::Store(error) if error.may_pass())
 }
 
-fn changes(decided: Decided) -> Change {
+fn changes(decided: ReconcileResult) -> Change {
     let mut change = Change {
         events: decided.events,
         pull_requests: decided.its,
@@ -264,16 +265,16 @@ fn changes(decided: Decided) -> Change {
         change.items.push(ItemChange::Withdraw(decided.withdraws));
     }
     let news = decided.news.into_iter();
-    change
-        .items
-        .extend(news.map(|ToldOfPr { news, shown_by }| ItemChange::Put {
+    change.items.extend(
+        news.map(|PrNotification { news, shown_by }| ItemChange::Put {
             item: NewItem {
                 id: Id::OfItsLine("pr"),
                 starts: news.is_a_try,
                 body: Body::PullRequest(news),
             },
             shown_by: Some(shown_by),
-        }));
+        }),
+    );
     for over in decided.over {
         change.and(ends(over));
     }

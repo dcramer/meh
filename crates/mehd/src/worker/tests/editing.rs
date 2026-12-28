@@ -73,7 +73,7 @@ async fn a_thread_with_a_message_being_edited_isnt_archived_by_another() {
     let is_it = |why| {
         matches!(
             why,
-            WorkerError::Refuses(ThreadValidationError::StaysOpen(StaysOpen::HasMore))
+            WorkerError::Refuses(ThreadValidationError::StaysOpen(ArchiveBlocker::HasMore))
         )
     };
     assert!(refused.is_err_and(is_it));

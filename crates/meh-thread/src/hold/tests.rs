@@ -1,6 +1,8 @@
 use super::Hold;
-use crate::{Account, Arrival, Item, State, Thread, Told, What, arrives};
-use Arrival::{Queues, Starts, Waits};
+use crate::{
+    Account, DeliveryState, EnqueueOutcome, ItemKind, QueuedItem, RunnerState, ThreadInput, arrives,
+};
+use EnqueueOutcome::{Queues, Starts, Waits};
 use WaitsForYou::{AThreadStoppedIt, CutOff, Failed, NoRoom, OutOfTurns, Unknown, YouStoppedIt};
 use meh_proto::{event::Archived, thread::WaitsForYou};
 
@@ -14,16 +16,16 @@ const REASONS: [WaitsForYou; 8] = [
     OutOfTurns,
     Unknown,
 ];
-const YOURS: What = What::Message {
+const YOURS: ItemKind = ItemKind::Message {
     from_a_person: true,
 };
-const A_THREADS: What = What::Message {
+const A_THREADS: ItemKind = ItemKind::Message {
     from_a_person: false,
 };
 
-fn item(id: &str, what: What) -> Item {
+fn item(id: &str, what: ItemKind) -> QueuedItem {
     let (id, starts) = (id.to_owned(), true);
-    Item { id, what, starts }
+    QueuedItem { id, what, starts }
 }
 
 fn held(why: Option<WaitsForYou>) -> Hold {
@@ -36,7 +38,7 @@ fn held(why: Option<WaitsForYou>) -> Hold {
 #[rustfmt::skip]
 fn what_goes_next_once_a_stopped_turn_is_over() {
     let (yours, more) = (|| item("yours", YOURS), || item("more", YOURS));
-    let (answer, threads) = (|| item("answer", What::Answer { from_a_person: true }), || item("a thread's", A_THREADS));
+    let (answer, threads) = (|| item("answer", ItemKind::Answer { from_a_person: true }), || item("a thread's", A_THREADS));
     let none = || vec![];
     for (case, before, had_begun, waited, came_back, waits, goes) in [
         ("nothing waits", None, true, none(), "", none(), false),
@@ -45,7 +47,7 @@ fn what_goes_next_once_a_stopped_turn_is_over() {
         ("your answer", None, true, none(), "", vec![answer()], true),
         ("what you took back", None, true, vec![yours()], "", none(), false),
         ("a thread's message", None, true, none(), "", vec![threads()], false),
-        ("a wait that ended", None, true, none(), "", vec![item("ended wait", What::News)], false),
+        ("a wait that ended", None, true, none(), "", vec![item("ended wait", ItemKind::News)], false),
         ("what the turn was for", None, true, none(), "yours", vec![yours()], false),
         ("and something after it", None, true, none(), "yours", vec![yours(), more()], true),
         ("what was held before", Some(Failed), true, vec![yours()], "", vec![yours()], false),
@@ -179,10 +181,10 @@ fn a_stop_an_older_mehd_saved_is_one() {
 #[test]
 #[rustfmt::skip]
 fn what_arrives_starts_a_turn_or_shows_as_queued() {
-    let rests = Thread {
-        state: State::Resting,
+    let rests = ThreadInput {
+        state: RunnerState::Resting,
         is_behind: false,
-        told: Told::Heard,
+        told: DeliveryState::Heard,
         waiting: vec![],
         waits_for_you: None,
         interrupts: false,
@@ -194,26 +196,26 @@ fn what_arrives_starts_a_turn_or_shows_as_queued() {
         is_agent_off: false,
         asks_a_person: false,
     };
-    let is_off = Thread { is_agent_off: true, ..rests.clone() };
-    let works = State::Working { takes_more: true };
+    let is_off = ThreadInput { is_agent_off: true, ..rests.clone() };
+    let works = RunnerState::Working { takes_more: true };
     for (case, thread, what, arrival) in [
         ("at rest", rests.clone(), YOURS, Starts),
-        ("your answer", rests.clone(), What::Answer { from_a_person: true }, Starts),
+        ("your answer", rests.clone(), ItemKind::Answer { from_a_person: true }, Starts),
         ("a thread's", rests.clone(), A_THREADS, Starts),
-        ("archived, so it comes back", Thread { state: State::Archived, ..rests.clone() }, YOURS, Starts),
-        ("news waits", Thread { waiting: vec![item("news", What::News)], ..rests.clone() }, YOURS, Starts),
-        ("behind another", Thread { waiting: vec![item("a thread's", A_THREADS)], ..rests.clone() }, YOURS, Queues),
-        ("held", Thread { waits_for_you: Some(YouStoppedIt), ..rests.clone() }, A_THREADS, Queues),
-        ("in line", Thread { state: State::InLine, ..rests.clone() }, YOURS, Queues),
-        ("it works", Thread { state: works, ..rests.clone() }, YOURS, Queues),
-        ("it stops", Thread { state: State::Stopping, ..rests.clone() }, YOURS, Queues),
-        ("its worktree comes back", Thread { state: State::Preparing, ..rests.clone() }, YOURS, Queues),
-        ("its agent starts", Thread { state: State::Starting { in_a_turn: false }, ..rests.clone() }, YOURS, Queues),
-        ("a limit", Thread { state: State::Paused, ..rests.clone() }, YOURS, Queues),
-        ("signed out", Thread { state: State::SignedOut, ..rests.clone() }, What::Answer { from_a_person: true }, Queues),
-        ("its session is asked", Thread { told: Told::Asked, ..rests }, YOURS, Queues),
+        ("archived, so it comes back", ThreadInput { state: RunnerState::Archived, ..rests.clone() }, YOURS, Starts),
+        ("news waits", ThreadInput { waiting: vec![item("news", ItemKind::News)], ..rests.clone() }, YOURS, Starts),
+        ("behind another", ThreadInput { waiting: vec![item("a thread's", A_THREADS)], ..rests.clone() }, YOURS, Queues),
+        ("held", ThreadInput { waits_for_you: Some(YouStoppedIt), ..rests.clone() }, A_THREADS, Queues),
+        ("in line", ThreadInput { state: RunnerState::InLine, ..rests.clone() }, YOURS, Queues),
+        ("it works", ThreadInput { state: works, ..rests.clone() }, YOURS, Queues),
+        ("it stops", ThreadInput { state: RunnerState::Stopping, ..rests.clone() }, YOURS, Queues),
+        ("its worktree comes back", ThreadInput { state: RunnerState::Preparing, ..rests.clone() }, YOURS, Queues),
+        ("its agent starts", ThreadInput { state: RunnerState::Starting { in_a_turn: false }, ..rests.clone() }, YOURS, Queues),
+        ("a limit", ThreadInput { state: RunnerState::Paused, ..rests.clone() }, YOURS, Queues),
+        ("signed out", ThreadInput { state: RunnerState::SignedOut, ..rests.clone() }, ItemKind::Answer { from_a_person: true }, Queues),
+        ("its session is asked", ThreadInput { told: DeliveryState::Asked, ..rests }, YOURS, Queues),
         ("its agent is off", is_off.clone(), A_THREADS, Waits(WaitsForYou::AgentOff)),
-        ("its agent is off in a turn", Thread { state: works, ..is_off }, A_THREADS, Queues),
+        ("its agent is off in a turn", ThreadInput { state: works, ..is_off }, A_THREADS, Queues),
     ] {
         assert_eq!(arrives(thread, what), arrival, "{case}");
     }

@@ -20,7 +20,7 @@ use meh_link::{
     shared::advanced::Expiry,
 };
 use meh_proto::id::{DeviceId, ThreadId};
-use meh_thread::{MayExpire, Rules, expired_long_ago, what_expires};
+use meh_thread::{RetentionCandidate, RetentionPolicy, is_purgeable, select_expired};
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::{Duration, Instant},
@@ -99,7 +99,7 @@ pub async fn count_expiring(gateway: Gateway, _: Caller, asked: CountExpiring) -
 
 #[derive(Default)]
 struct Due {
-    expire: Vec<(MayExpire, DeviceId)>,
+    expire: Vec<(RetentionCandidate, DeviceId)>,
     deleted: BTreeMap<ThreadId, DeviceId>,
 }
 
@@ -111,20 +111,20 @@ impl Due {
 }
 
 fn whats_due(view: &View, expiry: Expiry, now_ms: u64) -> Result<Due> {
-    let rules = Rules {
+    let rules = RetentionPolicy {
         stays_ms: expiry.stays_ms(),
         most_bytes: expiry.bytes,
     };
     let (mut over, mut on_each) = (BTreeMap::new(), BTreeMap::<DeviceId, Vec<_>>::new());
     for (thread, listed) in &view.index().threads {
         let (on, summary) = (listed.worker, &listed.summary);
-        if expired_long_ago(summary, expiry.expired_stays_ms(), now_ms) {
+        if is_purgeable(summary, expiry.expired_stays_ms(), now_ms) {
             over.insert(*thread, on);
         }
         on_each
             .entry(on)
             .or_default()
-            .extend(MayExpire::of(*thread, summary, 0));
+            .extend(RetentionCandidate::of(*thread, summary, 0));
     }
     let families = threads::each_with_all_below(view, over.keys().copied()).into_iter();
     let whole = families.filter(|(_, all)| all.iter().all(|(id, _)| over.contains_key(id)));
@@ -137,13 +137,13 @@ fn whats_due(view: &View, expiry: Expiry, now_ms: u64) -> Result<Due> {
                 its.bytes = sizes.get(&its.thread).map_or(0, Taken::record_bytes);
             }
         }
-        let goes = what_expires(archived, rules, now_ms).into_iter();
+        let goes = select_expired(archived, rules, now_ms).into_iter();
         expire.extend(goes.map(|its| (its, on)));
     }
     Ok(Due { expire, deleted })
 }
 
-async fn expires(gateway: &Gateway, its: MayExpire, on: DeviceId) -> Result<bool> {
+async fn expires(gateway: &Gateway, its: RetentionCandidate, on: DeviceId) -> Result<bool> {
     let (thread, archived_at_ms) = (its.thread, its.archived_at_ms);
     let what = order::Thread::new(thread, ThreadCommand::Expire { archived_at_ms });
     match gateway.reaches(None, on, what.into(), EXPIRES_WITHIN).await {

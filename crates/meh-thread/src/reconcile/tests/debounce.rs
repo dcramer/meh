@@ -6,7 +6,7 @@ struct Thread {
     summary: Summary,
     hold: Hold,
     its: Vec<ItsPullRequest>,
-    tries: Tries,
+    tries: RetryCounts,
     waiting: Vec<(Unheard, bool)>,
     is_on: bool,
 }
@@ -54,7 +54,7 @@ impl Thread {
             summary,
             hold: Hold::default(),
             its: vec![its(known)],
-            tries: Tries::new(),
+            tries: RetryCounts::new(),
             waiting: vec![],
             is_on,
         }
@@ -70,18 +70,18 @@ impl Thread {
             at_ms,
             waits: self.summary.waits.iter().map(|wait| wait.id).collect(),
         };
-        let seen = Seen {
+        let seen = PrSnapshot {
             pr: Box::new(pr.clone()),
             outdated: outdated.map(str::to_owned),
             at_ms: Some(at_ms),
             looked: Some(looked),
         };
-        self.decides(Some(&Fact::PullRequests(vec![seen])), at_ms)
+        self.reconcile(Some(&ExternalUpdate::PullRequests(vec![seen])), at_ms)
     }
 
-    fn decides(&mut self, fact: Option<&Fact>, now_ms: u64) -> Did {
-        let decided = decides(
-            Known {
+    fn reconcile(&mut self, fact: Option<&ExternalUpdate>, now_ms: u64) -> Did {
+        let decided = reconcile(
+            ThreadContext {
                 thread: thread(99),
                 summary: &self.summary,
                 hold: &self.hold,
@@ -405,7 +405,7 @@ fn a_wait_whose_time_is_up_says_what_failed_so_far() {
     its.waits_for_checks(2 * 60_000);
     let one = at("a1", &["lint"], &["test"]);
     its.sees(1, &one);
-    let did = its.decides(None, 2 * 60_000);
+    let did = its.reconcile(None, 2 * 60_000);
     let told = "Checks failed on #1: lint. Others still run.";
     assert_eq!(did.ends_a_wait, [told]);
     assert_eq!(its.sees(9, &one).starts(), 0, "it knows");
@@ -435,7 +435,7 @@ fn several_that_fail_are_each_told_and_one_found_broken_is_too() {
     let one = at("a1", &["lint"], &[]);
     let two = second(at("c1", &["test"], &[]));
     for minute in [1, 4] {
-        let looked = |pr: &PrDetail| Seen {
+        let looked = |pr: &PrDetail| PrSnapshot {
             at_ms: Some(minute * 60_000),
             ..saw(
                 pr.clone(),
@@ -445,8 +445,8 @@ fn several_that_fail_are_each_told_and_one_found_broken_is_too() {
                 }),
             )
         };
-        let both = Fact::PullRequests(vec![looked(&one), looked(&two)]);
-        let did = its.decides(Some(&both), minute * 60_000);
+        let both = ExternalUpdate::PullRequests(vec![looked(&one), looked(&two)]);
+        let did = its.reconcile(Some(&both), minute * 60_000);
         assert_eq!(did.starts(), if minute == 1 { 0 } else { 2 });
     }
     assert_eq!(its.tries.values().copied().collect::<Vec<_>>(), [1, 1]);
@@ -497,7 +497,7 @@ fn a_fix_that_hasnt_begun_only_goes_along_once_you_turn_it_off() {
         its.is_on = false;
         let did = match by_a_look {
             true => its.sees(5, &lint),
-            false => its.decides(Some(&Fact::AutoFixIsOff), 5 * 60_000),
+            false => its.reconcile(Some(&ExternalUpdate::AutoFixIsOff), 5 * 60_000),
         };
         assert_eq!((did.starts(), did.goes_along.len()), (0, 1));
         assert_eq!(its.tries.values().sum::<u32>(), 0);
@@ -562,11 +562,11 @@ fn a_look_from_the_panel_that_settles_it_tells_you_too() {
         }
         let lint = at("a1", &["lint"], &[]);
         its.sees(1, &lint);
-        let seen = Seen {
+        let seen = PrSnapshot {
             at_ms: Some(4 * 60_000),
             ..saw(lint.clone(), None)
         };
-        let did = its.decides(Some(&Fact::PullRequests(vec![seen])), 4 * 60_000);
+        let did = its.reconcile(Some(&ExternalUpdate::PullRequests(vec![seen])), 4 * 60_000);
         let told = did.asks_you.as_deref();
         assert_eq!(told, Some("Checks failed on #1: lint."), "{is_held}");
         assert_eq!(its.sees(9, &lint).asks_you, None);
@@ -591,12 +591,12 @@ fn a_failure_from_before_a_push_ends_no_wait_that_came_after_it() {
     let lint = at("a1", &["lint"], &["test"]);
     its.sees(1, &lint);
     its.waits_for_checks(2 * 60_000);
-    let seen = Seen {
+    let seen = PrSnapshot {
         outdated: Some("a1".into()),
         at_ms: None,
         ..saw(lint, None)
     };
-    its.decides(Some(&Fact::PullRequests(vec![seen])), 60_000);
-    let did = its.decides(None, 2 * 60_000);
+    its.reconcile(Some(&ExternalUpdate::PullRequests(vec![seen])), 60_000);
+    let did = its.reconcile(None, 2 * 60_000);
     assert!(did.ends_a_wait[0].starts_with("Still nothing"), "{did:?}");
 }

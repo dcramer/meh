@@ -203,7 +203,7 @@ async fn a_dismissed_question_starts_nothing_and_the_agent_hears_of_it_with_your
     assert_eq!(bench.fake.heard().len(), before, "no turn starts");
     let summary = bench.worker.summary(thread).unwrap();
     assert_eq!((summary.question, summary.unread), (None, None));
-    assert_eq!(meh_thread::stays_open(&summary), None, "it's over");
+    assert_eq!(meh_thread::archive_blocker(&summary), None, "it's over");
     let late = bench.person_answers(thread, question, "A").await;
     assert!(matches!(
         late,

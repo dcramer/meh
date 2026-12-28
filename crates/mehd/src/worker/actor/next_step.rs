@@ -3,7 +3,7 @@ use crate::store::{
     Change, Local, StoreError,
     inbox::{Item, may_be_in_a_session},
 };
-use meh_thread::{Account, Next, State, Thread, Told, next};
+use meh_thread::{Account, DeliveryState, NextStep, RunnerState, ThreadInput, decide};
 
 type PendingInbox = Result<Vec<Item>, StoreError>;
 
@@ -25,16 +25,16 @@ impl Actor {
             let its = all.into_iter().filter(|item| ids.contains(&item.id));
             its.collect::<Vec<_>>()
         };
-        match next(&thread) {
-            Next::Wait => {}
-            Next::Rest => self.release_slot().await,
-            Next::AskItsSession => self.probe_session(),
-            Next::AskToSignIn => {
+        match decide(&thread) {
+            NextStep::Wait => {}
+            NextStep::Rest => self.release_slot().await,
+            NextStep::AskItsSession => self.probe_session(),
+            NextStep::AskToSignIn => {
                 self.tried_sign_in = sign_in;
                 self.start_unheard();
             }
-            Next::LineUp => self.acquire_or_queue_slot(),
-            Next::Start {
+            NextStep::LineUp => self.acquire_or_queue_slot(),
+            NextStep::Start {
                 items,
                 counts,
                 for_its_goal,
@@ -43,13 +43,13 @@ impl Actor {
                 items.extend(self.starts_for_its_goal().filter(|_| for_its_goal));
                 self.start(items, counts).await;
             }
-            Next::Steer { items } => self.steer(these(items)).await,
-            Next::Interrupt => self.interrupts_its_turn().await,
-            Next::EndTurn => {
+            NextStep::Steer { items } => self.steer(these(items)).await,
+            NextStep::Interrupt => self.interrupts_its_turn().await,
+            NextStep::EndTurn => {
                 self.release_slot().await;
                 self.record(stopped());
             }
-            Next::Hold { why, items } => {
+            NextStep::Hold { why, items } => {
                 self.hold(why, &these(items));
                 self.drop_what_it_planned().await;
             }
@@ -57,7 +57,8 @@ impl Actor {
     }
 
     pub(super) fn is_next_step_idle(&self) -> bool {
-        next(&self.thread_snapshot(&self.pending_inbox_items(), &self.local, false)) == Next::Rest
+        decide(&self.thread_snapshot(&self.pending_inbox_items(), &self.local, false))
+            == NextStep::Rest
     }
 
     pub(super) fn pending_inbox_items(&self) -> PendingInbox {
@@ -70,11 +71,11 @@ impl Actor {
         Ok(waiting)
     }
 
-    pub(super) fn thread_inbox_items(&self) -> Vec<meh_thread::Item> {
+    pub(super) fn thread_inbox_items(&self) -> Vec<meh_thread::QueuedItem> {
         self.to_thread_items(&self.waiting_items())
     }
 
-    pub(super) fn to_thread_items(&self, items: &[Item]) -> Vec<meh_thread::Item> {
+    pub(super) fn to_thread_items(&self, items: &[Item]) -> Vec<meh_thread::QueuedItem> {
         let waits = &self.summary.waits;
         items.iter().map(|item| item.known(waits)).collect()
     }
@@ -84,9 +85,9 @@ impl Actor {
         waiting: &PendingInbox,
         local: &Local,
         between: bool,
-    ) -> Thread {
+    ) -> ThreadInput {
         let waits = waiting.as_deref().unwrap_or_default();
-        Thread {
+        ThreadInput {
             state: self.thread_state(between),
             is_behind: self.is_quitting
                 || self.unsaved.is_some()
@@ -109,63 +110,63 @@ impl Actor {
         }
     }
 
-    fn thread_state(&self, between: bool) -> State {
+    fn thread_state(&self, between: bool) -> RunnerState {
         let summary = &self.summary;
         if summary.archived.is_some() {
-            return State::Archived;
+            return RunnerState::Archived;
         }
         if summary.pause().is_some() {
-            return State::Paused;
+            return RunnerState::Paused;
         }
         if summary.sign_in.is_some() {
-            return State::SignedOut;
+            return RunnerState::SignedOut;
         }
         if self.unpacking.is_some() {
-            return State::Preparing;
+            return RunnerState::Preparing;
         }
         let in_a_turn = summary.as_stored().running;
         if self.process.is_starting() {
-            return State::Starting { in_a_turn };
+            return RunnerState::Starting { in_a_turn };
         }
         if !in_a_turn {
             let is_in_line = self.waiting.is_some();
             return if is_in_line {
-                State::InLine
+                RunnerState::InLine
             } else {
-                State::Resting
+                RunnerState::Resting
             };
         }
         if self.setup.is_some() {
-            return State::Preparing;
+            return RunnerState::Preparing;
         }
         let Some(can) = self.process.can().filter(|_| self.process.is_in_use()) else {
-            return State::Prepared;
+            return RunnerState::Prepared;
         };
         if self.local.hold.is_stopping() {
-            return State::Stopping;
+            return RunnerState::Stopping;
         }
         if self.gives_way_by.is_some() {
-            return State::Interrupting;
+            return RunnerState::Interrupting;
         }
         let takes_more = can.steer && (between || can.steers_at_once);
-        State::Working { takes_more }
+        RunnerState::Working { takes_more }
     }
 
-    fn delivery_status(&self) -> Told {
+    fn delivery_status(&self) -> DeliveryState {
         if !self.needs_session_probe() {
             return if self.first_unread_handover().is_some() {
-                Told::Unread
+                DeliveryState::Unread
             } else {
-                Told::Heard
+                DeliveryState::Heard
             };
         }
         if self.session_probe.is_some() {
-            return Told::Asked;
+            return DeliveryState::Asked;
         }
         let mut told = self.handed.iter().chain(&self.local.just_heard);
         let can_be_asked =
             self.local.session.is_some() && told.any(|handover| may_be_in_a_session(handover));
-        Told::InDoubt { can_be_asked }
+        DeliveryState::InDoubt { can_be_asked }
     }
 
     fn account_status(&self) -> Account {

@@ -12,7 +12,7 @@ use meh_proto::{
     id::MessageId,
     thread::WaitsForYou,
 };
-use meh_thread::{Coming, Interrupt, coming};
+use meh_thread::{Interrupt, PendingOutcome, coming};
 use std::time::Duration;
 use tokio::time::Instant;
 
@@ -123,7 +123,7 @@ impl Actor {
             is_free,
             false,
             asks_a_person,
-        ) == Coming::Starts
+        ) == PendingOutcome::Starts
     }
 
     fn has_something_to_go_on_with(&self, local: &Local) -> bool {

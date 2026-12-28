@@ -1,5 +1,5 @@
 use super::*;
-use StaysOpen::{HasOpenBelow, NeedsThePerson, Pinned, Restored, Waits, Works};
+use ArchiveBlocker::{HasOpenBelow, NeedsThePerson, Pinned, Restored, Waits, Works};
 
 fn parent() -> Sender {
     Sender {
@@ -26,7 +26,7 @@ impl Bench {
     }
 
     #[track_caller]
-    fn stays_open_as(&self, thread: ThreadId, refused: Result<()>, expected: StaysOpen) {
+    fn stays_open_as(&self, thread: ThreadId, refused: Result<()>, expected: ArchiveBlocker) {
         let is_it = |why: &WorkerError| matches!(why, WorkerError::Refuses(ThreadValidationError::StaysOpen(its)) if *its == expected);
         assert!(
             refused.as_ref().is_err_and(is_it),

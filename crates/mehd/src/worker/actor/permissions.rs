@@ -12,7 +12,7 @@ use meh_proto::{
     event::{EventKind, NotePermission},
     id::PermissionId,
 };
-use meh_thread::TooLate;
+use meh_thread::StaleReason;
 
 pub(super) const TOOLS_COME_LATER: &str = "You don't have it yet. You get it when meh starts you \
      again, which it does after this turn, once nothing of yours runs in the background or is \
@@ -64,7 +64,7 @@ impl Actor {
             tool_call,
         } = asked;
         if self.summary.archived.is_some() {
-            return Err(ThreadValidationError::TooLate(TooLate::Archived).into());
+            return Err(ThreadValidationError::TooLate(StaleReason::Archived).into());
         }
         let mut local = self.next_local();
         let mut change = Change {

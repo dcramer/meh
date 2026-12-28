@@ -1,4 +1,4 @@
-use crate::{Approval, Fact, PrNews, SeenPr, approval::needs_another};
+use crate::{Approval, ExternalUpdate, PrNews, PrSnapshot, approval::needs_another};
 use meh_proto::{
     event::{AutoTrack, Awaited, Checks, EventKind, Wait, WaitEnd},
     id::{QuestionId, ThreadId, WaitId},
@@ -299,11 +299,11 @@ pub(crate) fn over(
     waits: &[&Wait],
     mut unheard: Vec<Unheard>,
     approvals: &[Approval],
-    fact: Option<&Fact>,
+    fact: Option<&ExternalUpdate>,
     now_ms: u64,
 ) -> Vec<Over> {
     let others = |wait: &Wait| match fact {
-        Some(Fact::Others { waits, are }) if waits.contains(&wait.id) => Some(are),
+        Some(ExternalUpdate::Others { waits, are }) if waits.contains(&wait.id) => Some(are),
         _ => None,
     };
     let all = unheard.clone();
@@ -344,8 +344,8 @@ fn has_waited(since_ms: u64, looked_ms: u64) -> bool {
     looked_ms >= since_ms + NO_CHECKS_MS
 }
 
-fn has_been_built(wait: &Wait, approvals: &[Approval], fact: &Fact) -> Option<Over> {
-    let Fact::Built { at_ms, is } = fact else {
+fn has_been_built(wait: &Wait, approvals: &[Approval], fact: &ExternalUpdate) -> Option<Over> {
+    let ExternalUpdate::Built { at_ms, is } = fact else {
         return None;
     };
     if !wait.what.is_the_build(&is.of) {
@@ -361,8 +361,8 @@ fn has_been_built(wait: &Wait, approvals: &[Approval], fact: &Fact) -> Option<Ov
     Some(Over::happened(vec![wait.clone()], is.says(), &detail))
 }
 
-fn cant_be_seen(wait: &Wait, fact: &Fact) -> Option<Over> {
-    if *fact != Fact::GitHubIsOff || !wait.what.is_on_github() {
+fn cant_be_seen(wait: &Wait, fact: &ExternalUpdate) -> Option<Over> {
+    if *fact != ExternalUpdate::GitHubIsOff || !wait.what.is_on_github() {
         return None;
     }
     let what = &wait.text;
@@ -404,7 +404,7 @@ fn its_time_is_up(wait: &Wait, now_ms: u64) -> Option<Over> {
 pub(crate) fn over_for_its<'a>(
     waits: impl Iterator<Item = &'a Wait>,
     unheard: Vec<(Option<String>, Vec<PrNews>)>,
-    seen: &SeenPr,
+    seen: &PrSnapshot,
     is_settled: bool,
 ) -> Option<Over> {
     let (pr, is_current) = (&*seen.pr, seen.says_checks_are_current());

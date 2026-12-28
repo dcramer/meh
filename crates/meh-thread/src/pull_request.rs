@@ -1,4 +1,4 @@
-use crate::{Hold, facts::Seen};
+use crate::{Hold, reconcile::PrSnapshot};
 use meh_proto::{
     event::{Awaited, EventKind, PrState, PullRequest},
     id::WaitId,
@@ -8,15 +8,15 @@ use meh_proto::{
 };
 use serde::{Deserialize, Serialize};
 
-mod settling;
+mod debounce;
 
-pub use settling::{Fixing, MOST_TRIES, Problem, Tries, was_set_back};
+pub use debounce::{FailureTracker, MOST_TRIES, PrFailure, RetryCounts, clock_stepped_back};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ItsPullRequest {
     pub known: PrDetail,
     pub failure_told: Option<String>,
-    pub fixing: Fixing,
+    pub fixing: FailureTracker,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -141,7 +141,7 @@ pub(crate) struct Heard {
 }
 
 pub(crate) fn hears(
-    seen: &Seen,
+    seen: &PrSnapshot,
     its: Option<&ItsPullRequest>,
     unheard: Option<&UnheardReport>,
     fixes_itself: bool,
@@ -174,13 +174,13 @@ pub(crate) fn hears(
     };
     let mut fixing = match its {
         Some(its) => its.fixing.clone(),
-        None if was_there() => Fixing::told(Problem::of(pr)),
-        None => Fixing::default(),
+        None if was_there() => FailureTracker::told(PrFailure::of(pr)),
+        None => FailureTracker::default(),
     };
     let now = if is_current {
-        Problem::of(pr)
+        PrFailure::of(pr)
     } else {
-        Problem::default()
+        PrFailure::default()
     };
     if !is_current {
         fixing.is_outdated();
@@ -196,7 +196,7 @@ pub(crate) fn hears(
         takes_back |= fixing.takes_back();
     }
     if summary.archived.is_some() {
-        fixing.is_told_of(&Problem::of(pr));
+        fixing.is_told_of(&PrFailure::of(pr));
     }
     Heard {
         events: notes.into_iter().map(|note| changed(pr, note)).collect(),
@@ -230,7 +230,7 @@ pub(crate) struct Report {
 
 impl ItsPullRequest {
     pub(crate) fn reports(&mut self) -> Option<Report> {
-        let problem = Problem::of(&self.known);
+        let problem = PrFailure::of(&self.known);
         if self.fixing.has_told(&problem) {
             return None;
         }
@@ -242,25 +242,25 @@ impl ItsPullRequest {
     }
 
     pub fn is_told_of_it(&mut self) {
-        let problem = Problem::of(&self.known);
+        let problem = PrFailure::of(&self.known);
         if !self.fixing.has_told(&problem) {
             self.person_may_hear_of(&problem);
         }
         self.fixing.is_told_of(&problem);
     }
 
-    fn person_may_hear_of(&mut self, problem: &Problem) {
+    fn person_may_hear_of(&mut self, problem: &PrFailure) {
         if !self.fixing.has_told_the_person(problem) {
             self.failure_told = None;
         }
     }
 
     pub(crate) fn has_more_to_fix(&self) -> bool {
-        self.fixing.has_more_to_fix(&Problem::of(&self.known))
+        self.fixing.has_more_to_fix(&PrFailure::of(&self.known))
     }
 
     pub(crate) fn whats_untold(&self) -> Option<PrNews> {
-        let is_new = !self.fixing.has_told(&Problem::of(&self.known));
+        let is_new = !self.fixing.has_told(&PrFailure::of(&self.known));
         PrNews::of_whats_wrong(&self.known).filter(|_| is_new)
     }
 
@@ -271,7 +271,7 @@ impl ItsPullRequest {
 
     pub(crate) fn gives_up(&mut self, is_new: bool, summary: &Summary, hold: &Hold) -> bool {
         let known = &self.known;
-        let problem = Problem::of(known);
+        let problem = PrFailure::of(known);
         let is_told = self.failure_told.as_ref() == Some(&known.head);
         let gives_up = problem.is_any()
             && known.status().needs_a_fix()

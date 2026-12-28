@@ -17,7 +17,7 @@ use meh_proto::{
     extension::may_note,
     id::{DeviceId, ThreadId},
 };
-use meh_thread::HadSeen;
+use meh_thread::ClientCursor;
 
 impl LocalDevice {
     pub(super) async fn handle_thread_request(
@@ -148,7 +148,7 @@ impl LocalDevice {
                     content,
                     device,
                     from,
-                    seen: seen.map(|upto| HadSeen {
+                    seen: seen.map(|upto| ClientCursor {
                         upto,
                         messages: saw,
                     }),

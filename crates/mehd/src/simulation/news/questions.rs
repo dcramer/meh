@@ -93,7 +93,7 @@ async fn a_question_from_elsewhere_arrives_once_whichever_of_its_two_ways_is_fir
             needs_person: true,
             is: "It waits for the person.".into(),
         };
-        let ended = Fact::Others {
+        let ended = ExternalUpdate::Others {
             waits: vec![id],
             are: [(far, needs_you)].into(),
         };

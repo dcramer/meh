@@ -1,7 +1,7 @@
 use super::know;
 use crate::{migrate::migrate, store::STEPS};
 use meh_proto::{id::ThreadId, pr::PrDetail};
-use meh_thread::{Fixing, ItsPullRequest, Problem};
+use meh_thread::{FailureTracker, ItsPullRequest, PrFailure};
 use rusqlite::Connection;
 
 const WHOLE: usize = 15;
@@ -92,7 +92,7 @@ mod taken_over {
         id::ThreadId,
         pr::{Mergeable, PrDetail},
     };
-    use meh_thread::{Fixing, ItsPullRequest, Problem};
+    use meh_thread::{FailureTracker, ItsPullRequest, PrFailure};
 
     const URL: &str = "https://github.com/acme/api/pull/482";
 
@@ -149,7 +149,7 @@ mod taken_over {
         let known_of = |pr: PrDetail| ItsPullRequest {
             known: pr,
             failure_told: None,
-            fixing: Fixing::default(),
+            fixing: FailureTracker::default(),
         };
         let named = |number, url: &str| PrDetail {
             node: format!("N{number}"),
@@ -184,11 +184,11 @@ mod taken_over {
         migrate(&mut db, None, &STEPS).unwrap();
         let store = Store::of(db, None);
         let told = ItsPullRequest {
-            fixing: Fixing::told(Problem::of(&failing)),
+            fixing: FailureTracker::told(PrFailure::of(&failing)),
             known: failing,
             failure_told: Some("abc".into()),
         };
-        assert!(Problem::of(&told.known).is_any());
+        assert!(PrFailure::of(&told.known).is_any());
         let its = || store.pull_requests(id).unwrap();
         assert_eq!(its(), std::slice::from_ref(&told));
         let breaks = "UPDATE pull_requests SET fixing = 'not json'";
@@ -226,8 +226,8 @@ mod taken_over {
         let anew: String = db.query_row(fixing, [], |row| row.get(0)).unwrap();
         assert_eq!(anew, "fix");
         assert_eq!(
-            serde_json::from_str::<Fixing>("{}").unwrap(),
-            Fixing::default()
+            serde_json::from_str::<FailureTracker>("{}").unwrap(),
+            FailureTracker::default()
         );
         let all = "SELECT threads.id, summary ->> '$.due', group_concat(state, ' ')
                    FROM threads JOIN inbox ON thread = threads.id GROUP BY threads.id";
@@ -386,7 +386,7 @@ fn one_at_another_site_never_takes_the_place_of_one_with_the_same_name() {
         let mut known: PrDetail = serde_json::from_str(PR).unwrap();
         (known.node, known.url) = ("N1".into(), url.into());
         let its = ItsPullRequest {
-            fixing: Fixing::told(Problem::of(&known)),
+            fixing: FailureTracker::told(PrFailure::of(&known)),
             failure_told: None,
             known,
         };

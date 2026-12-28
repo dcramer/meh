@@ -1,5 +1,7 @@
 use super::*;
-use crate::{Fixing, News, Other, Problem, Seen as SeenThread, waits_for_its_pull_request};
+use crate::{
+    FailureTracker, News, Other, PrFailure, Seen as SeenThread, waits_for_its_pull_request,
+};
 use meh_proto::{
     event::{PrState, Usage, Wait, WaitEnd},
     id::{ProfileId, QuestionId, ThreadId, WaitId},
@@ -9,7 +11,7 @@ use meh_proto::{
 };
 use serde_json::{Value, json};
 
-mod settling;
+mod debounce;
 
 const BEGAN: u64 = 1_000;
 const SOON: u64 = 2_000;
@@ -112,7 +114,7 @@ fn wait(what: Awaited) -> Wait {
 
 fn its(known: PrDetail) -> ItsPullRequest {
     ItsPullRequest {
-        fixing: Fixing::told(Problem::of(&known)),
+        fixing: FailureTracker::told(PrFailure::of(&known)),
         known,
         failure_told: None,
     }
@@ -154,7 +156,7 @@ fn decided(
     known: &PrDetail,
     then: Then,
     now_ms: u64,
-) -> Decided {
+) -> ReconcileResult {
     let waits: Vec<_> = waits.iter().cloned().map(wait).collect();
     let is_outdated = matches!(then, Then::HearsOutdated(_) | Then::LookedOutdated);
     let has_looked = matches!(then, Then::Looked | Then::LookedOutdated);
@@ -164,7 +166,7 @@ fn decided(
         Then::Looked | Then::LookedOutdated => Some(Box::new(known.clone())),
     };
     let fact = pr.map(|pr| {
-        Fact::PullRequests(vec![Seen {
+        ExternalUpdate::PullRequests(vec![PrSnapshot {
             outdated: is_outdated.then(|| pr.head.clone()),
             pr,
             at_ms: Some(now_ms),
@@ -181,12 +183,12 @@ fn decided_with(
     waits: Vec<Wait>,
     unheard: &[Unheard],
     known: &PrDetail,
-    fact: Option<Fact>,
+    fact: Option<ExternalUpdate>,
     now_ms: u64,
-) -> Decided {
+) -> ReconcileResult {
     let mut summary = summary(json!({}));
     summary.pr = Some(known.short());
-    let known = Known {
+    let known = ThreadContext {
         thread: thread(99),
         summary: &summary,
         hold: &Hold::default(),
@@ -194,15 +196,15 @@ fn decided_with(
         its: vec![its(known.clone())],
         approvals: &[],
         fixes_itself: true,
-        tries: &Tries::new(),
+        tries: &RetryCounts::new(),
         unheard: unheard.to_vec(),
         now_ms,
     };
-    decides(known, fact.as_ref())
+    reconcile(known, fact.as_ref())
 }
 
-fn saw(pr: PrDetail, looked: Option<Looked>) -> Seen {
-    Seen {
+fn saw(pr: PrDetail, looked: Option<Looked>) -> PrSnapshot {
+    PrSnapshot {
         pr: Box::new(pr),
         outdated: None,
         at_ms: Some(SOON),
@@ -384,7 +386,7 @@ fn you_hear_what_the_agent_left() {
 #[test]
 fn what_was_known_is_no_news() {
     let decided = decided(&[], &[], &failed(), hears(failed()), SOON);
-    assert_eq!(decided, Decided::default());
+    assert_eq!(decided, ReconcileResult::default());
 }
 
 #[test]
@@ -398,12 +400,12 @@ fn a_second_pull_request_isnt_the_first_one_reopened() {
     assert_eq!(note, "Opened pull request #2.");
 }
 
-fn decided_of_two(waits: Vec<Wait>, seen: Vec<Seen>) -> Decided {
+fn decided_of_two(waits: Vec<Wait>, seen: Vec<PrSnapshot>) -> ReconcileResult {
     let (one, two) = (running(), second(running()));
     let mut summary = summary(json!({}));
     summary.has_pull_requests(vec![one.short(), two.short()]);
     summary.waits.clone_from(&waits);
-    let known = Known {
+    let known = ThreadContext {
         thread: thread(99),
         summary: &summary,
         hold: &Hold::default(),
@@ -411,11 +413,11 @@ fn decided_of_two(waits: Vec<Wait>, seen: Vec<Seen>) -> Decided {
         its: vec![its(one), its(two)],
         approvals: &[],
         fixes_itself: true,
-        tries: &Tries::new(),
+        tries: &RetryCounts::new(),
         unheard: vec![],
         now_ms: SOON,
     };
-    decides(known, Some(&Fact::PullRequests(seen)))
+    reconcile(known, Some(&ExternalUpdate::PullRequests(seen)))
 }
 
 #[test]
@@ -477,7 +479,7 @@ fn checks_still_fail_only_when_nothing_more_can_come() {
         let case = format!("{state}, {told:?}, {outdated:?}, {known:?}");
         let mut summary = summary(state);
         summary.pr = Some(known.short());
-        let its_thread = Known {
+        let its_thread = ThreadContext {
             thread: thread(99),
             summary: &summary,
             hold,
@@ -488,18 +490,18 @@ fn checks_still_fail_only_when_nothing_more_can_come() {
             }],
 approvals: &[],
             fixes_itself: true,
-            tries: &Tries::new(),
+            tries: &RetryCounts::new(),
             unheard: vec![],
             now_ms: SOON,
         };
         let looked = Looked { at_ms: SOON, waits: vec![] };
-        let fact = Fact::PullRequests(vec![Seen {
+        let fact = ExternalUpdate::PullRequests(vec![PrSnapshot {
             pr: Box::new(known),
             outdated: outdated.map(str::to_owned),
             at_ms: Some(SOON),
             looked: Some(looked),
         }]);
-        let decided = decides(its_thread, Some(&fact));
+        let decided = reconcile(its_thread, Some(&fact));
         assert_eq!(decided.asks_you.is_some(), tells, "{case}");
         let now_told = decided.its.into_iter().next().and_then(|its| its.failure_told);
         assert_eq!(now_told.as_deref(), tells.then_some("a1"), "{case}");
@@ -511,7 +513,7 @@ approvals: &[],
 fn a_wait_for_its_pull_request_ends_when_github_is_turned_off() {
     let all = [CHECKS, REVIEW, Awaited::Time];
     let waits = all.map(wait).to_vec();
-    let decided = decided_with(waits, &[], &running(), Some(Fact::GitHubIsOff), SOON);
+    let decided = decided_with(waits, &[], &running(), Some(ExternalUpdate::GitHubIsOff), SOON);
     let over: Vec<_> = decided.over.iter().map(|it| (it.end, &*it.note)).collect();
     let stopped = |what: &str| format!("GitHub was removed, so it stopped waiting for {what}.");
     let notes = [stopped("checks"), stopped("a review")];
@@ -597,10 +599,10 @@ fn told_of(
     what: Awaited,
     are: impl IntoIterator<Item = (ThreadId, Other)>,
     unheard: &[Unheard],
-) -> Decided {
+) -> ReconcileResult {
     let (are, wait) = (are.into_iter().collect(), wait(what));
     let waits = vec![wait.id];
-    let fact = Some(Fact::Others { waits, are });
+    let fact = Some(ExternalUpdate::Others { waits, are });
     decided_with(vec![wait], unheard, &running(), fact, SOON)
 }
 
@@ -674,7 +676,7 @@ fn a_thread_that_was_deleted_isnt_told_of_again() {
 fn what_was_seen_before_a_wait_began_doesnt_end_it() {
     let (one, is_over) = other(1, false, false);
     let what = Awaited::Threads { threads: vec![one] };
-    let fact = Fact::Others {
+    let fact = ExternalUpdate::Others {
         waits: vec![WaitId::made_at(BEGAN)],
         are: [(one, is_over)].into(),
     };
@@ -687,7 +689,7 @@ fn each_wait_for_a_thread_that_asked_ends() {
     let (one, asked) = other(1, false, false);
     let (two, goes_on) = other(2, true, false);
     let waits = [vec![one], vec![one, two]].map(|threads| wait(Awaited::Threads { threads }));
-    let fact = Fact::Others {
+    let fact = ExternalUpdate::Others {
         waits: waits.iter().map(|wait| wait.id).collect(),
         are: [(one, asked), (two, goes_on)].into(),
     };
@@ -708,7 +710,7 @@ fn an_early_look_that_arrives_late_doesnt_say_that_checks_never_come() {
             at_ms,
             waits: vec![waits[0].id],
         };
-        let fact = Fact::PullRequests(vec![saw(known.clone(), Some(looked))]);
+        let fact = ExternalUpdate::PullRequests(vec![saw(known.clone(), Some(looked))]);
         let decided = decided_with(waits, &[], &known, Some(fact), NO_CHECKS_COME + 1);
         assert_eq!(!decided.over.is_empty(), is_over, "looked at {at_ms}");
     }
@@ -721,9 +723,10 @@ fn a_newer_fact_takes_the_place_of_what_it_covers() {
         at_ms: SOON,
         waits: waits.to_vec(),
     };
-    let hears = |pr| Fact::PullRequests(vec![saw(pr, None)]);
-    let looks = |waits| Fact::PullRequests(vec![saw(running(), Some(looked(waits)))]);
-    let both = || Fact::PullRequests(vec![saw(running(), None), saw(second(running()), None)]);
+    let hears = |pr| ExternalUpdate::PullRequests(vec![saw(pr, None)]);
+    let looks = |waits| ExternalUpdate::PullRequests(vec![saw(running(), Some(looked(waits)))]);
+    let both =
+        || ExternalUpdate::PullRequests(vec![saw(running(), None), saw(second(running()), None)]);
     let built = |ended| {
         let of = Watched::of_url("https://github.com/acme/api/actions/runs/7").unwrap();
         let is = Built {
@@ -735,7 +738,7 @@ fn a_newer_fact_takes_the_place_of_what_it_covers() {
             attempt: 1,
         };
         let (at_ms, is) = (SOON, Box::new(is));
-        Fact::Built { at_ms, is }
+        ExternalUpdate::Built { at_ms, is }
     };
     let (failed, passed_since) = (Some(Ended::Failed), Some(Ended::Passed));
     for (newer, older, replaces) in [
@@ -772,7 +775,7 @@ fn a_wait_for_a_build_ends_with_how_it_went_and_no_other_does() {
             approval: None,
             attempt: 1,
         });
-        let fact = Fact::Built { at_ms: now_ms, is };
+        let fact = ExternalUpdate::Built { at_ms: now_ms, is };
         let decided = decided_with(waits, &[], &running(), Some(fact), now_ms);
         assert_eq!(decided.news, []);
         let over = decided.over.first().cloned();
@@ -889,7 +892,7 @@ fn automatic_wait_rules_cover_shrink_urgent_grandchild_person_answered_and_no_ti
         )
     };
     let check_with = |w: Wait, are: Vec<(ThreadId, Other)>| {
-        let fact = Fact::Others {
+        let fact = ExternalUpdate::Others {
             waits: vec![w.id],
             are: are.into_iter().collect(),
         };

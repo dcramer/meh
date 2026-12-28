@@ -389,7 +389,7 @@ async fn an_archived_thread_asks_for_nothing() {
     assert!(matches!(
         late,
         Err(WorkerError::Refuses(ThreadValidationError::TooLate(
-            TooLate::Archived
+            StaleReason::Archived
         )))
     ));
     assert_eq!(bench.times(thread, is_asked), 0);

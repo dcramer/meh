@@ -11,7 +11,7 @@ use meh_proto::{
     remote::github_repository,
     watched::{Built, Watched},
 };
-use meh_thread::Fact;
+use meh_thread::ExternalUpdate;
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Duration,
@@ -161,7 +161,7 @@ impl LocalDevice {
         for open in self.worker().look_up(|reads| reads.open_threads())? {
             if open.summary.waits.iter().any(|wait| wait.what == what) {
                 let is = is.clone();
-                let fact = Fact::Built { at_ms, is };
+                let fact = ExternalUpdate::Built { at_ms, is };
                 told = told.and(self.worker().know(open.id, fact).await);
             }
         }

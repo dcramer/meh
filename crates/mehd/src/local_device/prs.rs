@@ -20,7 +20,7 @@ use meh_proto::{
     pr::{NewPr, PrChange, PrDetail, PrId},
     thread::Summary,
 };
-use meh_thread::{Fact, Looked, SeenPr, is_known, was_set_back};
+use meh_thread::{ExternalUpdate, Looked, PrSnapshot, clock_stepped_back, is_known};
 use std::{
     collections::{BTreeMap, HashMap},
     path::Path,
@@ -271,7 +271,8 @@ impl LocalDevice {
         for News { pr, looked_for } in news {
             let known = its.iter().find(|its| its.known.is_the_same_as(&pr.is));
             let last = heard.entry(key(thread, &pr.is)).or_default();
-            let is_newer = pr.as_of_ms >= last.as_of_ms || was_set_back(pr.as_of_ms, last.as_of_ms);
+            let is_newer =
+                pr.as_of_ms >= last.as_of_ms || clock_stepped_back(pr.as_of_ms, last.as_of_ms);
             if is_newer {
                 last.as_of_ms = pr.as_of_ms;
             }
@@ -289,7 +290,7 @@ impl LocalDevice {
                 at_ms: pr.as_of_ms,
                 waits: waits.clone(),
             });
-            seen.push(SeenPr {
+            seen.push(PrSnapshot {
                 pr: Box::new(now.clone()),
                 outdated,
                 at_ms: Some(pr.as_of_ms),
@@ -303,7 +304,9 @@ impl LocalDevice {
         for key in &keys {
             heard.entry(key.clone()).or_default().may_be_unsaved = true;
         }
-        self.worker().know(thread, Fact::PullRequests(seen)).await?;
+        self.worker()
+            .know(thread, ExternalUpdate::PullRequests(seen))
+            .await?;
         for key in keys {
             heard.entry(key).or_default().may_be_unsaved = false;
         }

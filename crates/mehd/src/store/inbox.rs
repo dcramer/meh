@@ -14,7 +14,7 @@ use meh_proto::{
     id::{MessageId, PermissionId, ProjectId, QuestionId, SecretRequestId, ThreadId},
     thread::{Summary, WaitsForYou},
 };
-use meh_thread::{Coming, Hold, PrNews, Seen, What, coming};
+use meh_thread::{Hold, ItemKind, PendingOutcome, PrNews, Seen, coming};
 use rusqlite::{Connection, OptionalExtension as _, Row, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -242,9 +242,9 @@ fn whats_held(
         return Ok(None);
     }
     let coming = whats_coming(db, thread, summary)?;
-    summary.store_due(coming == Coming::Starts);
+    summary.store_due(coming == PendingOutcome::Starts);
     Ok(match coming {
-        Coming::Held(why) => Some(why),
+        PendingOutcome::Held(why) => Some(why),
         _ => None,
     })
 }
@@ -259,9 +259,9 @@ pub fn wont_go_on(summary: &Summary) -> bool {
     its.goes_on && !its.due && !waits
 }
 
-fn whats_coming(db: &Connection, thread: ThreadId, summary: &Summary) -> Result<Coming> {
+fn whats_coming(db: &Connection, thread: ThreadId, summary: &Summary) -> Result<PendingOutcome> {
     if is_put_off(summary) {
-        return Ok(Coming::Nothing);
+        return Ok(PendingOutcome::Nothing);
     }
     let mut query = db.prepare_cached(
         "SELECT id, place, body, starts, doubtful, event FROM inbox
@@ -273,12 +273,12 @@ fn whats_coming(db: &Connection, thread: ThreadId, summary: &Summary) -> Result<
         items.extend(item.ok());
     }
     if items.is_empty() && !meh_thread::goes_on_for_its_goal(summary, false) {
-        return Ok(Coming::Nothing);
+        return Ok(PendingOutcome::Nothing);
     }
     let local = read_local(db, thread)?;
     let for_its_goal = goes_on_for_its_goal(db, thread, summary, &local, &items)?;
     if items.is_empty() && !for_its_goal {
-        return Ok(Coming::Nothing);
+        return Ok(PendingOutcome::Nothing);
     }
     let asks_a_person = summary.asks_something() || local.holds_a_question();
     let hold = hold_after_the_stop(db, thread, local, &items)?;
@@ -297,9 +297,9 @@ fn goes_on_for_its_goal(
     thread: ThreadId,
     summary: &Summary,
     local: &Local,
-    waiting: &[meh_thread::Item],
+    waiting: &[meh_thread::QueuedItem],
 ) -> Result<bool> {
-    let was_just_changed = waiting.iter().any(meh_thread::Item::changes_its_goal);
+    let was_just_changed = waiting.iter().any(meh_thread::QueuedItem::changes_its_goal);
     let holds_a_question = local.unshown.is_some() || local.unshown_secret.is_some();
     let goes_on = meh_thread::goes_on_for_its_goal(summary, was_just_changed) && !holds_a_question;
     Ok(goes_on && !holds_any(db, thread)?)
@@ -333,7 +333,7 @@ fn hold_after_the_stop(
     db: &Connection,
     thread: ThreadId,
     local: Local,
-    items: &[meh_thread::Item],
+    items: &[meh_thread::QueuedItem],
 ) -> Result<Hold> {
     let Local {
         mut hold,
@@ -798,7 +798,7 @@ impl Store {
         thread: ThreadId,
         summary: &Summary,
         local: &Local,
-        waiting: &[meh_thread::Item],
+        waiting: &[meh_thread::QueuedItem],
     ) -> Result<bool> {
         goes_on_for_its_goal(&self.db, thread, summary, local, waiting)
     }
@@ -1066,57 +1066,57 @@ impl Item {
         })
     }
 
-    pub fn known(&self, waits: &[Wait]) -> meh_thread::Item {
-        meh_thread::Item {
+    pub fn known(&self, waits: &[Wait]) -> meh_thread::QueuedItem {
+        meh_thread::QueuedItem {
             id: self.id.clone(),
             what: self.what(waits),
             starts: self.starts,
         }
     }
 
-    pub fn what(&self, waits: &[Wait]) -> What {
+    pub fn what(&self, waits: &[Wait]) -> ItemKind {
         match &self.body {
-            Body::Message { from_a_person, .. } => What::Message {
+            Body::Message { from_a_person, .. } => ItemKind::Message {
                 from_a_person: *from_a_person,
             },
-            Body::Answer { from, .. } => What::Answer {
+            Body::Answer { from, .. } => ItemKind::Answer {
                 from_a_person: from.is_none(),
             },
-            Body::Secret { .. } => What::Answer {
+            Body::Secret { .. } => ItemKind::Answer {
                 from_a_person: true,
             },
-            Body::Note { answers, .. } if !answers.is_empty() => What::Answer {
+            Body::Note { answers, .. } if !answers.is_empty() => ItemKind::Answer {
                 from_a_person: true,
             },
-            Body::Over { finished, .. } => What::Subthread {
+            Body::Over { finished, .. } => ItemKind::Subthread {
                 is_shown: self.event.is_some(),
                 is_awaited: waits
                     .iter()
                     .any(|wait| !wait.is_automatic && wait.is_for(finished.thread)),
             },
-            Body::GoOn { .. } => What::GoOn,
-            Body::Goal { .. } => What::Goal,
-            Body::Lost { .. } => What::Lost,
-            Body::Past { .. } => What::Past,
+            Body::GoOn { .. } => ItemKind::GoOn,
+            Body::Goal { .. } => ItemKind::Goal,
+            Body::Lost { .. } => ItemKind::Lost,
+            Body::Past { .. } => ItemKind::Past,
             Body::WaitOver {
                 is_automatic: true, ..
-            } => What::AutoWait,
+            } => ItemKind::AutoWait,
             Body::WaitOver { .. }
             | Body::WaitCancelled { .. }
             | Body::PullRequest(_)
             | Body::Setup { .. }
             | Body::Emptied
             | Body::App { .. }
-            | Body::Note { .. } => What::News,
+            | Body::Note { .. } => ItemKind::News,
         }
     }
 
     pub fn is_message(&self) -> bool {
-        matches!(self.what(&[]), What::Message { .. })
+        matches!(self.what(&[]), ItemKind::Message { .. })
     }
 
     pub fn goes_on(&self) -> bool {
-        self.what(&[]) == What::GoOn
+        self.what(&[]) == ItemKind::GoOn
     }
 }
 

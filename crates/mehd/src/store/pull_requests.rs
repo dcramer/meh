@@ -1,6 +1,6 @@
 use super::{Result, Store};
 use meh_proto::{id::ThreadId, remote::are_at_one_site};
-use meh_thread::{Fixing, ItsPullRequest, Problem};
+use meh_thread::{FailureTracker, ItsPullRequest, PrFailure};
 use rusqlite::{Connection, params};
 
 pub const STEP: &str = include_str!("pull_requests.sql");
@@ -55,7 +55,7 @@ impl Row {
     fn read(self) -> Result<ItsPullRequest> {
         let known = serde_json::from_str(&self.known)?;
         let fixing = self.fixing.and_then(|its| serde_json::from_str(&its).ok());
-        let fixing = fixing.unwrap_or_else(|| Fixing::told(Problem::of(&known)));
+        let fixing = fixing.unwrap_or_else(|| FailureTracker::told(PrFailure::of(&known)));
         Ok(ItsPullRequest {
             known,
             failure_told: self.failure_told,

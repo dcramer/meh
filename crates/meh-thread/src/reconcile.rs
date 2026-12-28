@@ -1,5 +1,5 @@
 use crate::{
-    Approval, Hold, ItsPullRequest, MOST_TRIES, Over, PrNews, Tries,
+    Approval, Hold, ItsPullRequest, MOST_TRIES, Over, PrNews, RetryCounts,
     approval::now_told,
     pull_request::{Report, UnheardReport, hears, is_about, waits_for, what_is_left},
     waits::{Looked, Others, Unheard, over, over_for_its},
@@ -13,8 +13,8 @@ use meh_proto::{
 };
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum Fact {
-    PullRequests(Vec<Seen>),
+pub enum ExternalUpdate {
+    PullRequests(Vec<PrSnapshot>),
     Others { waits: Vec<WaitId>, are: Others },
     Built { at_ms: u64, is: Box<Built> },
     GitHubIsOff,
@@ -22,14 +22,14 @@ pub enum Fact {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Seen {
+pub struct PrSnapshot {
     pub pr: Box<PrDetail>,
     pub outdated: Option<String>,
     pub at_ms: Option<u64>,
     pub looked: Option<Looked>,
 }
 
-impl Seen {
+impl PrSnapshot {
     fn covers(&self, older: &Self) -> bool {
         let has_looked = match (&self.looked, &older.looked) {
             (_, None) => true,
@@ -44,7 +44,7 @@ impl Seen {
     }
 }
 
-impl Fact {
+impl ExternalUpdate {
     pub fn replaces(&self, older: &Self) -> bool {
         match (self, older) {
             (Self::PullRequests(newer), Self::PullRequests(older)) => older
@@ -61,7 +61,7 @@ impl Fact {
     }
 }
 
-pub struct Known<'a> {
+pub struct ThreadContext<'a> {
     pub thread: ThreadId,
     pub summary: &'a Summary,
     pub hold: &'a Hold,
@@ -69,31 +69,31 @@ pub struct Known<'a> {
     pub its: Vec<ItsPullRequest>,
     pub approvals: &'a [Approval],
     pub fixes_itself: bool,
-    pub tries: &'a Tries,
+    pub tries: &'a RetryCounts,
     pub unheard: Vec<Unheard>,
     pub now_ms: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Told {
+pub struct PrNotification {
     pub news: PrNews,
     pub shown_by: usize,
 }
 
 #[derive(Debug, Default, PartialEq)]
-pub struct Decided {
+pub struct ReconcileResult {
     pub events: Vec<EventKind>,
     pub its: Vec<ItsPullRequest>,
     pub over: Vec<Over>,
     pub approvals: Option<Vec<Approval>>,
-    pub news: Vec<Told>,
+    pub news: Vec<PrNotification>,
     pub withdraws: Vec<String>,
     pub only_go_along: Vec<String>,
-    pub tries: Option<Tries>,
+    pub tries: Option<RetryCounts>,
     pub asks_you: Option<String>,
 }
 
-impl Decided {
+impl ReconcileResult {
     fn asks(&mut self, because: String) {
         self.asks_you = Some(match self.asks_you.take() {
             Some(before) => format!("{before} {because}"),
@@ -101,7 +101,7 @@ impl Decided {
         });
     }
 
-    fn hears_of(&mut self, seen: &Seen, thread: &Known<'_>) {
+    fn hears_of(&mut self, seen: &PrSnapshot, thread: &ThreadContext<'_>) {
         let (pr, short) = (&*seen.pr, seen.pr.short());
         let its = thread.its.iter().find(|its| its.known.is_the_same_as(pr));
         let unheard = thread.unheard_report_of(&short);
@@ -150,7 +150,7 @@ impl Decided {
             self.events.extend(report.take().map(|report| report.event));
         }
         self.news
-            .extend(heard.news.map(|news| Told { news, shown_by }));
+            .extend(heard.news.map(|news| PrNotification { news, shown_by }));
         let is_new = report.is_some();
         let is_a_try = is_new
             && is_to_fix
@@ -161,7 +161,7 @@ impl Decided {
             let shown_by = self.events.len();
             self.events.push(event);
             let news = PrNews { is_a_try, ..news };
-            self.news.push(Told { news, shown_by });
+            self.news.push(PrNotification { news, shown_by });
         }
         let has_looked = seen.looked.is_some() && seen.says_checks_are_current();
         let is_left = is_new || (has_looked && thread.waits.is_empty());
@@ -180,7 +180,7 @@ impl Decided {
         }
     }
 
-    fn starts_no_fix(&mut self, thread: &Known<'_>) {
+    fn starts_no_fix(&mut self, thread: &ThreadContext<'_>) {
         for item in thread.unheard.iter().filter(|item| item.is_a_try()) {
             self.only_go_along.push(item.id.clone());
             let is_about = |its: &&ItsPullRequest| {
@@ -194,12 +194,12 @@ impl Decided {
         }
     }
 
-    fn tries_of(&self, thread: &Known<'_>, pr: &PrDetail) -> u32 {
+    fn tries_of(&self, thread: &ThreadContext<'_>, pr: &PrDetail) -> u32 {
         let tries = self.tries.as_ref().unwrap_or(thread.tries);
         tries.get(&*pr.lasting_name()).copied().unwrap_or_default()
     }
 
-    fn tries(&mut self, thread: &Known<'_>, pr: &PrDetail, now: fn(u32) -> u32) -> bool {
+    fn tries(&mut self, thread: &ThreadContext<'_>, pr: &PrDetail, now: fn(u32) -> u32) -> bool {
         let tries = self.tries.get_or_insert_with(|| thread.tries.clone());
         let its = tries.entry(pr.lasting_name().into_owned()).or_default();
         *its = now(*its);
@@ -208,10 +208,10 @@ impl Decided {
 
     fn ends_waits_for(
         &self,
-        seen: &Seen,
+        seen: &PrSnapshot,
         is_settled: bool,
         news: Vec<PrNews>,
-        thread: &Known<'_>,
+        thread: &ThreadContext<'_>,
     ) -> Option<Over> {
         let (summary, short) = (thread.summary, seen.pr.short());
         let is_over = |wait: &Wait| self.over.iter().any(|over| over.waits.contains(wait));
@@ -227,7 +227,7 @@ impl Decided {
         over_for_its(waits, unheard.collect(), seen, is_settled)
     }
 
-    fn says_what_failed_by_then(&mut self, thread: &Known<'_>) {
+    fn says_what_failed_by_then(&mut self, thread: &ThreadContext<'_>) {
         let waits = thread.waits.iter();
         let waits = waits.filter(|wait| {
             matches!(wait.what, Awaited::Checks { .. }) && thread.now_ms >= wait.until_ms
@@ -256,7 +256,7 @@ impl Decided {
     }
 }
 
-impl Known<'_> {
+impl ThreadContext<'_> {
     fn is_its(&self, news: &PrNews, pr: &PullRequest) -> bool {
         match &news.pr {
             Some(of) => is_about(of, pr, self.summary),
@@ -279,10 +279,10 @@ impl Known<'_> {
     }
 }
 
-pub fn decides(thread: Known<'_>, fact: Option<&Fact>) -> Decided {
-    let mut decided = Decided::default();
+pub fn reconcile(thread: ThreadContext<'_>, fact: Option<&ExternalUpdate>) -> ReconcileResult {
+    let mut decided = ReconcileResult::default();
     let seen = match fact {
-        Some(Fact::PullRequests(seen)) => seen.as_slice(),
+        Some(ExternalUpdate::PullRequests(seen)) => seen.as_slice(),
         _ => &[],
     };
     if !thread.fixes_itself {
@@ -296,7 +296,7 @@ pub fn decides(thread: Known<'_>, fact: Option<&Fact>) -> Decided {
         seen.any(|seen| seen.pr.is_the_same_as(&its.known))
     };
     for its in thread.its.iter().filter(|its| !was_seen(its)) {
-        let seen = Seen {
+        let seen = PrSnapshot {
             pr: Box::new(its.known.clone()),
             outdated: Some(its.known.head.clone()),
             at_ms: None,
@@ -317,7 +317,7 @@ pub fn decides(thread: Known<'_>, fact: Option<&Fact>) -> Decided {
         thread.now_ms,
     );
     decided.over.extend(rest);
-    if let Some(Fact::Built { is, .. }) = fact
+    if let Some(ExternalUpdate::Built { is, .. }) = fact
         && thread
             .waits
             .iter()

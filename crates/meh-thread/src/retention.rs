@@ -3,20 +3,20 @@ use meh_proto::{id::ThreadId, thread::Summary};
 const JUST_ARCHIVED_MS: u64 = 60 * 60 * 1000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Rules {
+pub struct RetentionPolicy {
     pub stays_ms: Option<u64>,
     pub most_bytes: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct MayExpire {
+pub struct RetentionCandidate {
     pub thread: ThreadId,
     pub archived_at_ms: u64,
     pub last_active_ms: u64,
     pub bytes: u64,
 }
 
-impl MayExpire {
+impl RetentionCandidate {
     #[must_use]
     pub fn of(thread: ThreadId, summary: &Summary, bytes: u64) -> Option<Self> {
         let archived_at_ms = summary.archived.and(summary.archived_at_ms)?;
@@ -34,21 +34,21 @@ impl MayExpire {
 }
 
 #[must_use]
-pub fn what_expires(
-    archived: impl IntoIterator<Item = MayExpire>,
-    rules: Rules,
+pub fn select_expired(
+    archived: impl IntoIterator<Item = RetentionCandidate>,
+    rules: RetentionPolicy,
     now_ms: u64,
-) -> Vec<MayExpire> {
+) -> Vec<RetentionCandidate> {
     let mut all: Vec<_> = archived.into_iter().collect();
     all.sort_by_key(|its| (its.last_active_ms, its.thread));
-    let is_over = |its: &MayExpire| {
+    let is_over = |its: &RetentionCandidate| {
         let stays_ms = rules.stays_ms;
         stays_ms.is_some_and(|ms| its.is_archived_for(ms, now_ms))
     };
     let (mut goes, stays): (Vec<_>, Vec<_>) = all.into_iter().partition(is_over);
     let mut left: u64 = stays.iter().map(|its| its.bytes).sum();
     let makes_room =
-        |its: &MayExpire| its.bytes > 0 && its.is_archived_for(JUST_ARCHIVED_MS, now_ms);
+        |its: &RetentionCandidate| its.bytes > 0 && its.is_archived_for(JUST_ARCHIVED_MS, now_ms);
     for its in stays.into_iter().filter(makes_room) {
         if rules.most_bytes.is_none_or(|most| left <= most) {
             break;
@@ -60,7 +60,7 @@ pub fn what_expires(
 }
 
 #[must_use]
-pub fn expired_long_ago(summary: &Summary, stays_ms: Option<u64>, now_ms: u64) -> bool {
+pub fn is_purgeable(summary: &Summary, stays_ms: Option<u64>, now_ms: u64) -> bool {
     let since = summary.expired_at_ms.zip(stays_ms);
     since.is_some_and(|(at_ms, stays_ms)| now_ms.saturating_sub(at_ms) >= stays_ms)
 }
@@ -74,7 +74,7 @@ mod tests {
     };
 
     const DAY: u64 = 24 * 60 * 60 * 1000;
-    const MONTH: Rules = Rules {
+    const MONTH: RetentionPolicy = RetentionPolicy {
         stays_ms: Some(30 * DAY),
         most_bytes: None,
     };
@@ -92,9 +92,9 @@ mod tests {
         (at_ms, EventKind::archived(why))
     }
 
-    fn expires(summary: &Summary, rules: Rules, now_ms: u64) -> bool {
-        let its = MayExpire::of(ThreadId::made_at(1), summary, 0);
-        !what_expires(its, rules, now_ms).is_empty()
+    fn expires(summary: &Summary, rules: RetentionPolicy, now_ms: u64) -> bool {
+        let its = RetentionCandidate::of(ThreadId::made_at(1), summary, 0);
+        !select_expired(its, rules, now_ms).is_empty()
     }
 
     #[test]
@@ -112,15 +112,20 @@ mod tests {
     fn an_expired_one_goes_once_its_time_is_over_and_never_by_default() {
         let expired = after([archived(DAY), (40 * DAY, EventKind::Expired)]);
         let month = Some(30 * DAY);
-        assert!(!expired_long_ago(&expired, month, 70 * DAY - 1));
-        assert!(expired_long_ago(&expired, month, 70 * DAY));
-        assert!(!expired_long_ago(&expired, None, 1000 * DAY));
+        assert!(!is_purgeable(&expired, month, 70 * DAY - 1));
+        assert!(is_purgeable(&expired, month, 70 * DAY));
+        assert!(!is_purgeable(&expired, None, 1000 * DAY));
         let only_archived = after([archived(DAY)]);
-        assert!(!expired_long_ago(&only_archived, month, 1000 * DAY));
+        assert!(!is_purgeable(&only_archived, month, 1000 * DAY));
     }
 
-    fn used_and_archived(thread: ThreadId, used_ms: u64, at_ms: u64, bytes: u64) -> MayExpire {
-        MayExpire {
+    fn used_and_archived(
+        thread: ThreadId,
+        used_ms: u64,
+        at_ms: u64,
+        bytes: u64,
+    ) -> RetentionCandidate {
+        RetentionCandidate {
             thread,
             archived_at_ms: at_ms,
             last_active_ms: used_ms,
@@ -138,11 +143,11 @@ mod tests {
             used_and_archived(newer, 2 * DAY, 3 * DAY, 10),
         ];
         let goes = |stays_ms, most_bytes, day| {
-            let rules = Rules {
+            let rules = RetentionPolicy {
                 stays_ms,
                 most_bytes: Some(most_bytes),
             };
-            let goes = what_expires(all, rules, day * DAY).into_iter();
+            let goes = select_expired(all, rules, day * DAY).into_iter();
             goes.map(|its| its.thread).collect::<Vec<_>>()
         };
         assert_eq!(goes(None, 30, 20), []);
@@ -167,11 +172,11 @@ mod tests {
             used_and_archived(new, 0, 9 * hour, 4),
         ];
         let goes = |most_bytes| {
-            let rules = Rules {
+            let rules = RetentionPolicy {
                 stays_ms: None,
                 most_bytes: Some(most_bytes),
             };
-            let goes = what_expires(all, rules, 9 * hour + 1).into_iter();
+            let goes = select_expired(all, rules, 9 * hour + 1).into_iter();
             goes.map(|its| its.thread).collect::<Vec<_>>()
         };
         assert_eq!(goes(8), []);

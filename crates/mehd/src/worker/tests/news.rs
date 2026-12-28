@@ -402,7 +402,7 @@ async fn news_that_comes_just_as_a_wait_ends_is_shown_too() {
          END",
     )
     .unwrap();
-    let ended = Fact::Others {
+    let ended = ExternalUpdate::Others {
         waits: vec![wait.id],
         are: [(far, other("Far", 6))].into(),
     };

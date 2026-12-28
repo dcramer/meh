@@ -17,7 +17,7 @@ use meh_proto::{
     thread::{Stored, WaitsForYou},
     words,
 };
-use meh_thread::{Hold, StaysOpen, now_waits_for_you, stays_open};
+use meh_thread::{ArchiveBlocker, Hold, archive_blocker, now_waits_for_you};
 
 impl Actor {
     pub(super) async fn stop(&mut self, why: WaitsForYou) -> Result<()> {
@@ -199,29 +199,29 @@ impl Actor {
         if self.summary.archived.is_some() {
             return Ok(());
         }
-        if let Some(why) = self.stays_open()? {
+        if let Some(why) = self.archive_blocker()? {
             return Err(ThreadValidationError::StaysOpen(why).into());
         }
         if !self.close_idle_agent().await {
-            return Err(ThreadValidationError::StaysOpen(StaysOpen::Works).into());
+            return Err(ThreadValidationError::StaysOpen(ArchiveBlocker::Works).into());
         }
-        if let Some(why) = self.stays_open()? {
+        if let Some(why) = self.archive_blocker()? {
             return Err(ThreadValidationError::StaysOpen(why).into());
         }
         self.archive(Archived::ByThread, Some(from)).await
     }
 
-    fn stays_open(&self) -> Result<Option<StaysOpen>> {
-        if let Some(why) = stays_open(&self.summary) {
+    fn archive_blocker(&self) -> Result<Option<ArchiveBlocker>> {
+        if let Some(why) = archive_blocker(&self.summary) {
             return Ok(Some(why));
         }
         let local = self.next_local();
         if self.is_running() || self.process.is_starting() || local.hold.is_stopping() {
-            return Ok(Some(StaysOpen::Works));
+            return Ok(Some(ArchiveBlocker::Works));
         }
         let is_held = local.hold.why().is_some_and(WaitsForYou::needs_a_person);
         if is_held || self.is_asking() {
-            return Ok(Some(StaysOpen::NeedsThePerson));
+            return Ok(Some(ArchiveBlocker::NeedsThePerson));
         }
         let waiting = self.pending_inbox_items()?;
         let thread = self.thread;
@@ -234,10 +234,13 @@ impl Actor {
         })?;
         let has_more = holds_any || waiting.iter().any(|item| item.starts);
         let whys = [
-            (is_reopened, StaysOpen::Restored),
-            (has_more, StaysOpen::HasMore),
-            (below.iter().any(|its| its.is_open), StaysOpen::HasOpenBelow),
-            (!self.is_next_step_idle(), StaysOpen::Works),
+            (is_reopened, ArchiveBlocker::Restored),
+            (has_more, ArchiveBlocker::HasMore),
+            (
+                below.iter().any(|its| its.is_open),
+                ArchiveBlocker::HasOpenBelow,
+            ),
+            (!self.is_next_step_idle(), ArchiveBlocker::Works),
         ];
         let mut whys = whys.into_iter().filter(|(is_so, _)| *is_so);
         Ok(whys.next().map(|(_, why)| why))

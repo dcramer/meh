@@ -13,7 +13,8 @@ use meh_proto::{
     id::QuestionId,
 };
 use meh_thread::{
-    Question, Thread, TooLate, What, Withdraws, hears_a_person_next, may_show_its_question,
+    ItemKind, Question, StaleReason, ThreadInput, Withdraws, hears_a_person_next,
+    may_show_its_question,
 };
 
 pub(super) enum Open {
@@ -67,7 +68,7 @@ fn asked(question: Option<Question>, secret: Option<SecretRequest>) -> Vec<Event
 
 fn has_a_persons_message(items: &[Item]) -> bool {
     let mut whats = items.iter().map(|item| item.what(&[]));
-    whats.any(What::is_a_persons_message)
+    whats.any(ItemKind::is_a_persons_message)
 }
 
 impl Actor {
@@ -82,7 +83,7 @@ impl Actor {
 
     pub(super) fn may_ask(&self) -> Result<()> {
         match self.summary.archived {
-            Some(_) => Err(ThreadValidationError::TooLate(TooLate::Archived).into()),
+            Some(_) => Err(ThreadValidationError::TooLate(StaleReason::Archived).into()),
             None if self.is_asking() => Err(WorkerError::AlreadyAsking),
             None => Ok(()),
         }
@@ -116,7 +117,7 @@ impl Actor {
         asked(question, secret)
     }
 
-    pub(super) fn shows_what_it_held_back(&mut self, thread: &Thread) -> bool {
+    pub(super) fn shows_what_it_held_back(&mut self, thread: &ThreadInput) -> bool {
         if self.is_running() || !may_show_its_question(thread) {
             return false;
         }

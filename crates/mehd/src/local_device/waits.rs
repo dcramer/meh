@@ -17,7 +17,7 @@ use meh_proto::{
     watched::Watched,
     words,
 };
-use meh_thread::{Fact, Other, Others};
+use meh_thread::{ExternalUpdate, Other, Others};
 use serde::Deserialize;
 use std::{collections::BTreeMap, time::Duration};
 use tokio::sync::broadcast::{Receiver, error::RecvError};
@@ -325,13 +325,15 @@ impl LocalDevice {
                 *is = format!("{is}. {}", work(self, thread, id, &listed).await);
             }
         }
-        let fact = Fact::Others { waits, are: known };
+        let fact = ExternalUpdate::Others { waits, are: known };
         self.worker().know(thread, fact).await
     }
 
     async fn start_no_fixes(&self) -> Result<(), WorkerError> {
         for thread in self.worker().look_up(|reads| reads.about_to_fix())? {
-            self.worker().know(thread, Fact::AutoFixIsOff).await?;
+            self.worker()
+                .know(thread, ExternalUpdate::AutoFixIsOff)
+                .await?;
         }
         Ok(())
     }
@@ -355,7 +357,10 @@ impl LocalDevice {
             looks_again |= log_error("couldn't tell a thread of others", told).is_none();
             let is_on_github = summary.waits.iter().any(|wait| wait.what.is_on_github());
             if github_is_off && is_on_github {
-                let told = self.worker().know(*thread, Fact::GitHubIsOff).await;
+                let told = self
+                    .worker()
+                    .know(*thread, ExternalUpdate::GitHubIsOff)
+                    .await;
                 looks_again |=
                     log_error("couldn't tell a thread that GitHub is off", told).is_none();
             }

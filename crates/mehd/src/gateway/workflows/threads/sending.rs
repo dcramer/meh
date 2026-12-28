@@ -249,7 +249,7 @@ async fn is_settled_already(
         its.map(|its| its.summary.clone())
     });
     let still_asks = |kind: &EventKind| summary.as_ref().is_some_and(|its| its.still_asks(kind));
-    match meh_thread::too_late(&since, writer.device(), &BTreeSet::new(), still_asks) {
+    match meh_thread::check_stale(&since, writer.device(), &BTreeSet::new(), still_asks) {
         Some(why) => Err(Failure::from(ThreadValidationError::TooLate(why)).into()),
         None => Ok(false),
     }

@@ -61,7 +61,7 @@ use meh_proto::{
     quota::Reading,
     thread::{Summary, WaitsForYou},
 };
-use meh_thread::{Fact, HadSeen, ItsPullRequest, MOST_WAITS, Others, would_end};
+use meh_thread::{ClientCursor, ExternalUpdate, ItsPullRequest, MOST_WAITS, Others, would_end};
 use slots::{Room, Slots};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -228,7 +228,7 @@ pub struct Said {
     pub content: Vec<Block>,
     pub device: Option<DeviceId>,
     pub from: Option<Sender>,
-    pub seen: Option<HadSeen>,
+    pub seen: Option<ClientCursor>,
 }
 
 impl Said {
@@ -263,7 +263,7 @@ enum Command {
         content: Vec<Block>,
         device: Option<DeviceId>,
         from: Option<Sender>,
-        seen: Option<HadSeen>,
+        seen: Option<ClientCursor>,
         traceparent: Option<String>,
     },
     Edit {
@@ -313,7 +313,7 @@ enum Command {
         events: Vec<EventKind>,
         item: NewItem,
     },
-    Know(Fact),
+    Know(ExternalUpdate),
     Wait {
         waits: Vec<Wait>,
         tool_call: Option<SavedToolCall>,
@@ -1586,7 +1586,7 @@ impl Worker {
         outdated(self.local(thread)?.repo, pr).await
     }
 
-    pub async fn know(&self, thread: ThreadId, fact: Fact) -> Result<()> {
+    pub async fn know(&self, thread: ThreadId, fact: ExternalUpdate) -> Result<()> {
         self.ask(thread, Command::Know(fact)).await
     }
 

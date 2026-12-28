@@ -25,7 +25,7 @@ use meh_proto::{
     event::Archived,
     id::{DeviceId, ThreadId},
 };
-use meh_thread::{StaysOpen, TooLate, stays_open};
+use meh_thread::{ArchiveBlocker, StaleReason, archive_blocker};
 use std::collections::BTreeSet;
 
 pub async fn archive_thread(
@@ -58,7 +58,7 @@ pub async fn archive_thread(
     Ok(put_away)
 }
 
-pub fn stays_open_at_the_gateway(view: &View, thread: ThreadId) -> Option<StaysOpen> {
+pub fn stays_open_at_the_gateway(view: &View, thread: ThreadId) -> Option<ArchiveBlocker> {
     let index = view.index();
     let summary = &index.threads.get(&thread)?.summary;
     if summary.archived.is_some() {
@@ -82,12 +82,12 @@ pub fn stays_open_at_the_gateway(view: &View, thread: ThreadId) -> Option<StaysO
         || index.permissions.values().any(|its| its.thread == thread);
     let is_reopened = threads::is_wanted(view, thread).is_some_and(|its| its.archived.is_none());
     let whys = [
-        (is_reopened, StaysOpen::Restored),
-        (has_more, StaysOpen::HasMore),
-        (has_open_below, StaysOpen::HasOpenBelow),
+        (is_reopened, ArchiveBlocker::Restored),
+        (has_more, ArchiveBlocker::HasMore),
+        (has_open_below, ArchiveBlocker::HasOpenBelow),
     ];
     let mut whys = whys.into_iter().filter(|(is_so, _)| *is_so);
-    stays_open(summary).or_else(|| whys.next().map(|(_, why)| why))
+    archive_blocker(summary).or_else(|| whys.next().map(|(_, why)| why))
 }
 
 fn takes_back_a_start(core: &mut Core, caller: &Caller, thread: ThreadId) -> Result<bool> {
@@ -225,7 +225,7 @@ pub fn comes_back_for(
     let is_wanted_so = wanted.is_some_and(|wanted| wanted.archived.is_some());
     match seen {
         Some(_) if is_wanted_so => {
-            Err(Failure::from(ThreadValidationError::TooLate(TooLate::Archived)).into())
+            Err(Failure::from(ThreadValidationError::TooLate(StaleReason::Archived)).into())
         }
         None if is_archived && (is_wanted_so || has_to_wait) => {
             wants(core, While::ItsTheGateway, vec![(thread, since_now(None))])

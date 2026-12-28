@@ -3,7 +3,7 @@ use meh_proto::{
     content::Block,
     goal::{self, Goal, GoalAction, GoalCommand},
 };
-use meh_thread::{StaysOpen, TooLate};
+use meh_thread::{ArchiveBlocker, StaleReason};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ThreadValidationError {
@@ -31,9 +31,9 @@ pub enum ThreadValidationError {
     #[error("that message never came")]
     NoMessage,
     #[error("{}", too_late_message(*.0))]
-    TooLate(TooLate),
+    TooLate(StaleReason),
     #[error("that thread can't be archived: {0}")]
-    StaysOpen(StaysOpen),
+    StaysOpen(ArchiveBlocker),
 }
 
 pub fn validate_goal(text: &str) -> Result<(), ThreadValidationError> {
@@ -81,11 +81,11 @@ pub fn parse_goal_action(
     }
 }
 
-fn too_late_message(reason: TooLate) -> &'static str {
+fn too_late_message(reason: StaleReason) -> &'static str {
     match reason {
-        TooLate::Archived => "this thread was archived after that was written",
-        TooLate::MovedOn => "someone else has written in this thread since",
-        TooLate::Asked => "this thread has asked something since",
+        StaleReason::Archived => "this thread was archived after that was written",
+        StaleReason::MovedOn => "someone else has written in this thread since",
+        StaleReason::Asked => "this thread has asked something since",
     }
 }
 
@@ -94,9 +94,9 @@ impl From<ThreadValidationError> for Failure {
         let kind = match why {
             ThreadValidationError::Expired => FailureKind::Expired,
             ThreadValidationError::NoMessage => FailureKind::NoMessage,
-            ThreadValidationError::TooLate(TooLate::Archived) => FailureKind::Archived,
-            ThreadValidationError::TooLate(TooLate::MovedOn) => FailureKind::MovedOn,
-            ThreadValidationError::TooLate(TooLate::Asked) => FailureKind::Asked,
+            ThreadValidationError::TooLate(StaleReason::Archived) => FailureKind::Archived,
+            ThreadValidationError::TooLate(StaleReason::MovedOn) => FailureKind::MovedOn,
+            ThreadValidationError::TooLate(StaleReason::Asked) => FailureKind::Asked,
             ThreadValidationError::NoQuestion
             | ThreadValidationError::EmptyMessage
             | ThreadValidationError::GoalTooLong

@@ -361,7 +361,7 @@ impl Actor {
     }
 
     fn gives_way(&self) -> bool {
-        let is_yours = |item: &meh_thread::Item| item.starts && item.what.is_from_a_person();
+        let is_yours = |item: &meh_thread::QueuedItem| item.starts && item.what.is_from_a_person();
         self.local.wakes > 0 && !self.thread_inbox_items().iter().any(is_yours)
     }
 

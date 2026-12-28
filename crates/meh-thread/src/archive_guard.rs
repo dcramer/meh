@@ -2,7 +2,7 @@ use meh_proto::thread::{Doing, Later, Summary, WaitsForYou};
 use std::fmt;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StaysOpen {
+pub enum ArchiveBlocker {
     Pinned,
     Restored,
     NeedsThePerson,
@@ -12,7 +12,7 @@ pub enum StaysOpen {
     HasOpenBelow,
 }
 
-impl fmt::Display for StaysOpen {
+impl fmt::Display for ArchiveBlocker {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Pinned => "the person pinned it",
@@ -27,26 +27,28 @@ impl fmt::Display for StaysOpen {
 }
 
 #[must_use]
-pub fn stays_open(summary: &Summary) -> Option<StaysOpen> {
+pub fn archive_blocker(summary: &Summary) -> Option<ArchiveBlocker> {
     let now = summary.now();
     if summary.pinned {
-        return Some(StaysOpen::Pinned);
+        return Some(ArchiveBlocker::Pinned);
     }
     if summary.restored {
-        return Some(StaysOpen::Restored);
+        return Some(ArchiveBlocker::Restored);
     }
     if now.needs.is_some() {
-        return Some(StaysOpen::NeedsThePerson);
+        return Some(ArchiveBlocker::NeedsThePerson);
     }
     match now.doing {
-        Doing::Working(_) | Doing::Starting => Some(StaysOpen::Works),
-        Doing::Later(Later::Paused(pause)) if !pause.goes_on => Some(StaysOpen::NeedsThePerson),
-        Doing::Later(_) => Some(StaysOpen::Waits),
+        Doing::Working(_) | Doing::Starting => Some(ArchiveBlocker::Works),
+        Doing::Later(Later::Paused(pause)) if !pause.goes_on => {
+            Some(ArchiveBlocker::NeedsThePerson)
+        }
+        Doing::Later(_) => Some(ArchiveBlocker::Waits),
         Doing::Over => {
             let is_held = summary
                 .waits_for_you
                 .is_some_and(WaitsForYou::needs_a_person);
-            (is_held || !summary.is_over()).then_some(StaysOpen::NeedsThePerson)
+            (is_held || !summary.is_over()).then_some(ArchiveBlocker::NeedsThePerson)
         }
         Doing::Archived => None,
     }
@@ -134,33 +136,39 @@ mod tests {
             (vec![], None),
             (vec![EventKind::TurnStarted, ended()], None),
             (vec![archived()], None),
-            (vec![EventKind::TurnStarted], Some(StaysOpen::Works)),
-            (vec![ended(), written], Some(StaysOpen::Works)),
-            (vec![ended(), background], Some(StaysOpen::Works)),
-            (vec![waits], Some(StaysOpen::Waits)),
-            (vec![wakes_up], Some(StaysOpen::Waits)),
-            (vec![paused(true)], Some(StaysOpen::Waits)),
-            (vec![paused(false)], Some(StaysOpen::NeedsThePerson)),
-            (vec![asked], Some(StaysOpen::NeedsThePerson)),
-            (vec![pinned], Some(StaysOpen::Pinned)),
+            (vec![EventKind::TurnStarted], Some(ArchiveBlocker::Works)),
+            (vec![ended(), written], Some(ArchiveBlocker::Works)),
+            (vec![ended(), background], Some(ArchiveBlocker::Works)),
+            (vec![waits], Some(ArchiveBlocker::Waits)),
+            (vec![wakes_up], Some(ArchiveBlocker::Waits)),
+            (vec![paused(true)], Some(ArchiveBlocker::Waits)),
+            (vec![paused(false)], Some(ArchiveBlocker::NeedsThePerson)),
+            (vec![asked], Some(ArchiveBlocker::NeedsThePerson)),
+            (vec![pinned], Some(ArchiveBlocker::Pinned)),
             (
                 vec![archived(), EventKind::Restored],
-                Some(StaysOpen::Restored),
+                Some(ArchiveBlocker::Restored),
             ),
         ];
         for (events, expected) in cases {
             let summary = after(events.clone());
-            assert_eq!(stays_open(&summary), expected, "{events:?}");
+            assert_eq!(archive_blocker(&summary), expected, "{events:?}");
         }
         for (why, expected) in [
-            (WaitsForYou::OutOfTurns, Some(StaysOpen::NeedsThePerson)),
-            (WaitsForYou::YouStoppedIt, Some(StaysOpen::NeedsThePerson)),
+            (
+                WaitsForYou::OutOfTurns,
+                Some(ArchiveBlocker::NeedsThePerson),
+            ),
+            (
+                WaitsForYou::YouStoppedIt,
+                Some(ArchiveBlocker::NeedsThePerson),
+            ),
             (WaitsForYou::AThreadStoppedIt, None),
             (WaitsForYou::Failed, None),
         ] {
             let mut summary = after(vec![EventKind::TurnStarted, ended()]);
             summary.waits_for_you = Some(why);
-            assert_eq!(stays_open(&summary), expected, "{why:?}");
+            assert_eq!(archive_blocker(&summary), expected, "{why:?}");
         }
     }
 }

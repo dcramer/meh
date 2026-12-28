@@ -43,8 +43,8 @@ use meh_proto::{
     thread::{ApplyError, Summary},
 };
 use meh_thread::{
-    Approval, Edits, GoalTurns, HadSeen, Hold, Interrupt, ItsPullRequest, Question, TooLate, Tries,
-    Withdraws,
+    Approval, ClientCursor, Edits, GoalTurns, Hold, Interrupt, ItsPullRequest, Question,
+    RetryCounts, StaleReason, Withdraws,
 };
 use output::{Output, Printed, Stays, expiry::ExpiryState, moving, that_stayed};
 pub use output::{STEPS as OUTPUT_STEPS, moving::MadeSmall};
@@ -333,8 +333,8 @@ pub struct Local {
     pub wakes: u32,
     #[serde(default, skip_serializing_if = "GoalTurns::is_plain")]
     pub goal_turns: GoalTurns,
-    #[serde(default, skip_serializing_if = "Tries::is_empty")]
-    pub tries: Tries,
+    #[serde(default, skip_serializing_if = "RetryCounts::is_empty")]
+    pub tries: RetryCounts,
     #[serde(default)]
     pub new_task_is_settled: bool,
     #[serde(default)]
@@ -653,10 +653,10 @@ impl Store {
     pub fn too_late(
         &self,
         thread: ThreadId,
-        seen: &HadSeen,
+        seen: &ClientCursor,
         writer: DeviceId,
         still_asks: impl Fn(&EventKind) -> bool,
-    ) -> Result<Option<TooLate>> {
+    ) -> Result<Option<StaleReason>> {
         let mut query = self.db.prepare_cached(
             "SELECT body FROM events WHERE thread = ?1 AND seq > ?2
              AND body ->> '$.kind' IN ('user_message', 'archived', 'restored', 'asked',
@@ -669,7 +669,7 @@ impl Store {
         let since: Vec<Event> = rows
             .map(|body| Ok(serde_json::from_str(&body?)?))
             .collect::<Result<_>>()?;
-        Ok(meh_thread::too_late(
+        Ok(meh_thread::check_stale(
             &since,
             writer,
             &seen.messages,

@@ -17,7 +17,7 @@ use meh_proto::{
     },
     id::{DeviceId, ThreadId, WaitId},
 };
-use meh_thread::{Fact, Other};
+use meh_thread::{ExternalUpdate, Other};
 use serde_json::json;
 
 struct Family {
@@ -92,7 +92,7 @@ fn wait_for(what: Awaited) -> Wait {
     }
 }
 
-pub(super) fn are_over(waits: &[WaitId], threads: &[(ThreadId, u64)]) -> Fact {
+pub(super) fn are_over(waits: &[WaitId], threads: &[(ThreadId, u64)]) -> ExternalUpdate {
     let over = threads.iter().map(|&(thread, line)| {
         let other = Other::There {
             title: "Far".into(),
@@ -109,7 +109,7 @@ pub(super) fn are_over(waits: &[WaitId], threads: &[(ThreadId, u64)]) -> Fact {
         };
         (thread, other)
     });
-    Fact::Others {
+    ExternalUpdate::Others {
         waits: waits.to_vec(),
         are: over.collect(),
     }

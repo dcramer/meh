@@ -1,11 +1,11 @@
 use meh_proto::thread::WaitsForYou;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Thread {
-    pub state: State,
+pub struct ThreadInput {
+    pub state: RunnerState,
     pub is_behind: bool,
-    pub told: Told,
-    pub waiting: Vec<Item>,
+    pub told: DeliveryState,
+    pub waiting: Vec<QueuedItem>,
     pub waits_for_you: Option<WaitsForYou>,
     pub interrupts: bool,
     pub next_turn_is_free: bool,
@@ -18,7 +18,7 @@ pub struct Thread {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum State {
+pub enum RunnerState {
     Resting,
     InLine,
     Preparing,
@@ -33,7 +33,7 @@ pub enum State {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Told {
+pub enum DeliveryState {
     Heard,
     Unread,
     InDoubt { can_be_asked: bool },
@@ -48,14 +48,14 @@ pub enum Account {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Item {
+pub struct QueuedItem {
     pub id: String,
-    pub what: What,
+    pub what: ItemKind,
     pub starts: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum What {
+pub enum ItemKind {
     Message { from_a_person: bool },
     Answer { from_a_person: bool },
     Subthread { is_shown: bool, is_awaited: bool },
@@ -68,7 +68,7 @@ pub enum What {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Next {
+pub enum NextStep {
     Rest,
     Wait,
     AskItsSession,
@@ -91,20 +91,20 @@ pub enum Next {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Coming {
+pub enum PendingOutcome {
     Nothing,
     Held(WaitsForYou),
     Starts,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Arrival {
+pub enum EnqueueOutcome {
     Starts,
     Queues,
     Waits(WaitsForYou),
 }
 
-impl What {
+impl ItemKind {
     #[must_use]
     pub fn is_a_persons_message(self) -> bool {
         let from_a_person = true;
@@ -118,23 +118,23 @@ impl What {
     }
 }
 
-impl Item {
+impl QueuedItem {
     #[must_use]
     pub fn changes_its_goal(&self) -> bool {
-        self.starts && self.what == What::Goal
+        self.starts && self.what == ItemKind::Goal
     }
 
     fn starts_by_itself(&self) -> bool {
-        self.starts && self.may_go() && self.what != What::Goal
+        self.starts && self.may_go() && self.what != ItemKind::Goal
     }
 
     fn may_go(&self) -> bool {
         match self.what {
-            What::Subthread {
+            ItemKind::Subthread {
                 is_shown,
                 is_awaited,
             } => is_shown && !is_awaited,
-            What::Past => false,
+            ItemKind::Past => false,
             _ => true,
         }
     }
@@ -144,78 +144,85 @@ impl Item {
     }
 
     fn goes_mid_turn(&self) -> bool {
-        self.starts || matches!(self.what, What::Subthread { .. } | What::Goal)
+        self.starts || matches!(self.what, ItemKind::Subthread { .. } | ItemKind::Goal)
     }
 }
 
-pub fn next(thread: &Thread) -> Next {
+pub fn decide(thread: &ThreadInput) -> NextStep {
     if thread.is_behind {
-        return Next::Wait;
+        return NextStep::Wait;
     }
     let is_put_off = matches!(
         thread.state,
-        State::Paused | State::SignedOut | State::Archived
+        RunnerState::Paused | RunnerState::SignedOut | RunnerState::Archived
     );
     match thread.told {
-        Told::InDoubt { can_be_asked } => {
+        DeliveryState::InDoubt { can_be_asked } => {
             return settle_the_doubt(thread, can_be_asked, is_put_off);
         }
-        Told::Unread if is_put_off => return Next::Rest,
-        Told::Unread if may_interrupt(thread) => return Next::Interrupt,
-        Told::Asked | Told::Unread => return Next::Wait,
-        Told::Heard => {}
+        DeliveryState::Unread if is_put_off => return NextStep::Rest,
+        DeliveryState::Unread if may_interrupt(thread) => return NextStep::Interrupt,
+        DeliveryState::Asked | DeliveryState::Unread => return NextStep::Wait,
+        DeliveryState::Heard => {}
     }
     match thread.state {
-        State::Paused | State::SignedOut | State::Archived => Next::Rest,
-        State::Preparing | State::Interrupting | State::Stopping => Next::Wait,
-        State::Starting { .. } => match start(thread) {
-            Next::Start { .. } | Next::LineUp => Next::Wait,
+        RunnerState::Paused | RunnerState::SignedOut | RunnerState::Archived => NextStep::Rest,
+        RunnerState::Preparing | RunnerState::Interrupting | RunnerState::Stopping => {
+            NextStep::Wait
+        }
+        RunnerState::Starting { .. } => match start(thread) {
+            NextStep::Start { .. } | NextStep::LineUp => NextStep::Wait,
             ends_the_start => ends_the_start,
         },
-        State::Working { takes_more } => go_mid_turn(thread, takes_more),
-        State::Prepared | State::Resting | State::InLine => start(thread),
+        RunnerState::Working { takes_more } => go_mid_turn(thread, takes_more),
+        RunnerState::Prepared | RunnerState::Resting | RunnerState::InLine => start(thread),
     }
 }
 
-pub fn arrives(mut thread: Thread, what: What) -> Arrival {
-    if thread.state == State::Archived {
-        thread.state = State::Resting;
+pub fn arrives(mut thread: ThreadInput, what: ItemKind) -> EnqueueOutcome {
+    if thread.state == RunnerState::Archived {
+        thread.state = RunnerState::Resting;
     }
-    let is_message = |item: &Item| matches!(item.what, What::Message { .. });
-    let is_first = thread.state == State::Resting && !thread.waiting.iter().any(is_message);
+    let is_message = |item: &QueuedItem| matches!(item.what, ItemKind::Message { .. });
+    let is_first = thread.state == RunnerState::Resting && !thread.waiting.iter().any(is_message);
     let (id, starts) = (String::new(), true);
-    thread.waiting.push(Item { id, what, starts });
-    match next(&thread) {
-        Next::Hold { why, .. } => Arrival::Waits(why),
-        Next::Start { .. } | Next::LineUp if is_first => Arrival::Starts,
-        _ => Arrival::Queues,
+    thread.waiting.push(QueuedItem { id, what, starts });
+    match decide(&thread) {
+        NextStep::Hold { why, .. } => EnqueueOutcome::Waits(why),
+        NextStep::Start { .. } | NextStep::LineUp if is_first => EnqueueOutcome::Starts,
+        _ => EnqueueOutcome::Queues,
     }
 }
 
 pub fn coming(
-    waiting: &[Item],
+    waiting: &[QueuedItem],
     waits_for_you: Option<WaitsForYou>,
     next_turn_is_free: bool,
     goes_on_for_its_goal: bool,
     asks_a_person: bool,
-) -> Coming {
-    let starts = waiting
-        .iter()
-        .filter(|item| item.starts_by_itself() && !(asks_a_person && item.what == What::AutoWait));
+) -> PendingOutcome {
+    let starts = waiting.iter().filter(|item| {
+        item.starts_by_itself() && !(asks_a_person && item.what == ItemKind::AutoWait)
+    });
     let whats: Vec<_> = starts.map(|item| item.what).collect();
-    let goes_on = next_turn_is_free && whats.contains(&What::GoOn);
+    let goes_on = next_turn_is_free && whats.contains(&ItemKind::GoOn);
     match waits_for_you {
-        _ if whats.is_empty() && !(goes_on_for_its_goal && !asks_a_person) => Coming::Nothing,
-        Some(why) if !goes_on => Coming::Held(why),
-        Some(_) | None => Coming::Starts,
+        _ if whats.is_empty() && !(goes_on_for_its_goal && !asks_a_person) => {
+            PendingOutcome::Nothing
+        }
+        Some(why) if !goes_on => PendingOutcome::Held(why),
+        Some(_) | None => PendingOutcome::Starts,
     }
 }
 
 #[must_use]
-pub fn hears_a_person_next(thread: &Thread) -> bool {
+pub fn hears_a_person_next(thread: &ThreadInput) -> bool {
     let is_put_off = matches!(
         thread.state,
-        State::Paused | State::SignedOut | State::Archived | State::Stopping
+        RunnerState::Paused
+            | RunnerState::SignedOut
+            | RunnerState::Archived
+            | RunnerState::Stopping
     );
     let is_held = is_put_off || thread.waits_for_you.is_some();
     let mut starts = thread.waiting.iter().filter(|item| item.starts);
@@ -223,46 +230,46 @@ pub fn hears_a_person_next(thread: &Thread) -> bool {
 }
 
 #[must_use]
-pub fn may_show_its_question(thread: &Thread) -> bool {
-    let is_told = thread.told == Told::Heard;
+pub fn may_show_its_question(thread: &ThreadInput) -> bool {
+    let is_told = thread.told == DeliveryState::Heard;
     is_told && !thread.is_behind && !hears_a_person_next(thread)
 }
 
-fn settle_the_doubt(thread: &Thread, can_be_asked: bool, is_put_off: bool) -> Next {
+fn settle_the_doubt(thread: &ThreadInput, can_be_asked: bool, is_put_off: bool) -> NextStep {
     match thread.account {
-        _ if thread.is_agent_off => Next::Rest,
-        _ if !can_be_asked => Next::AskItsSession,
-        Account::Ready => Next::AskItsSession,
-        Account::Unknown => Next::Wait,
-        Account::SignedOut if is_put_off || thread.waits_for_you.is_some() => Next::Rest,
-        Account::SignedOut => Next::AskToSignIn,
+        _ if thread.is_agent_off => NextStep::Rest,
+        _ if !can_be_asked => NextStep::AskItsSession,
+        Account::Ready => NextStep::AskItsSession,
+        Account::Unknown => NextStep::Wait,
+        Account::SignedOut if is_put_off || thread.waits_for_you.is_some() => NextStep::Rest,
+        Account::SignedOut => NextStep::AskToSignIn,
     }
 }
 
-fn may_interrupt(thread: &Thread) -> bool {
-    let works = matches!(thread.state, State::Working { .. });
+fn may_interrupt(thread: &ThreadInput) -> bool {
+    let works = matches!(thread.state, RunnerState::Working { .. });
     works && thread.interrupts && thread.waits_for_you.is_none() && !thread.is_agent_off
 }
 
-fn go_mid_turn(thread: &Thread, takes_more: bool) -> Next {
+fn go_mid_turn(thread: &ThreadInput, takes_more: bool) -> NextStep {
     let mut items = what_may_go(thread);
     if thread.asks_a_person {
-        items.retain(|item| item.what != What::AutoWait);
+        items.retain(|item| item.what != ItemKind::AutoWait);
     }
     if may_interrupt(thread) && items.iter().any(|item| item.starts) {
-        return Next::Interrupt;
+        return NextStep::Interrupt;
     }
     let goes = takes_more && thread.waits_for_you.is_none() && !thread.is_agent_off;
     if goes && items.iter().any(|item| item.goes_mid_turn()) {
-        return Next::Steer { items: ids(&items) };
+        return NextStep::Steer { items: ids(&items) };
     }
-    Next::Wait
+    NextStep::Wait
 }
 
-fn start(thread: &Thread) -> Next {
+fn start(thread: &ThreadInput) -> NextStep {
     let has_begun = matches!(
         thread.state,
-        State::Prepared | State::Starting { in_a_turn: true }
+        RunnerState::Prepared | RunnerState::Starting { in_a_turn: true }
     );
     let (waits_for_you, is_free) = (thread.waits_for_you, thread.next_turn_is_free);
     let for_its_goal = thread.goes_on_for_its_goal;
@@ -272,53 +279,57 @@ fn start(thread: &Thread) -> Next {
         is_free,
         for_its_goal,
         thread.asks_a_person,
-    ) != Coming::Starts
+    ) != PendingOutcome::Starts
     {
-        return if has_begun { Next::EndTurn } else { Next::Rest };
+        return if has_begun {
+            NextStep::EndTurn
+        } else {
+            NextStep::Rest
+        };
     }
     let mut items = what_may_go(thread);
     if thread.asks_a_person && !items.iter().any(|item| item.is_from_a_person()) {
-        items.retain(|item| item.what != What::AutoWait);
+        items.retain(|item| item.what != ItemKind::AutoWait);
     }
     if thread.is_agent_off && has_begun {
-        return Next::Wait;
+        return NextStep::Wait;
     }
     if thread.is_agent_off {
         let (why, items) = (WaitsForYou::AgentOff, ids(&items));
-        return Next::Hold { why, items };
+        return NextStep::Hold { why, items };
     }
     if waits_for_you.is_some() {
-        items.retain(|item| matches!(item.what, What::GoOn | What::Lost));
+        items.retain(|item| matches!(item.what, ItemKind::GoOn | ItemKind::Lost));
     }
-    let is_from_you = |item: &&Item| item.is_from_a_person() || item.changes_its_goal();
+    let is_from_you = |item: &&QueuedItem| item.is_from_a_person() || item.changes_its_goal();
     let is_asked = thread.next_turn_is_free || items.iter().any(is_from_you);
     let has_a_message = items
         .iter()
-        .any(|item| matches!(item.what, What::Message { .. }));
+        .any(|item| matches!(item.what, ItemKind::Message { .. }));
     let is_its_first = !thread.has_session && has_a_message;
     let counts = !is_asked && !is_its_first;
     if !has_begun {
-        if thread.account == Account::Unknown || thread.state == State::InLine {
-            return Next::Wait;
+        if thread.account == Account::Unknown || thread.state == RunnerState::InLine {
+            return NextStep::Wait;
         }
         if !thread.has_place {
-            return Next::LineUp;
+            return NextStep::LineUp;
         }
     }
     let for_its_goal = !items.iter().any(|item| item.starts);
     let items = ids(&items);
-    Next::Start {
+    NextStep::Start {
         items,
         counts,
         for_its_goal,
     }
 }
 
-fn what_may_go(thread: &Thread) -> Vec<&Item> {
+fn what_may_go(thread: &ThreadInput) -> Vec<&QueuedItem> {
     thread.waiting.iter().filter(|item| item.may_go()).collect()
 }
 
-fn ids(items: &[&Item]) -> Vec<String> {
+fn ids(items: &[&QueuedItem]) -> Vec<String> {
     items.iter().map(|item| item.id.clone()).collect()
 }
 
