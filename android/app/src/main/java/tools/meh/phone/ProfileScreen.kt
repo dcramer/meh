@@ -55,7 +55,9 @@ internal fun ProfilesScreen(gateway: Gateway, back: () -> Unit, open: (String) -
                     leading = { Icon(profile.str("icon"), 22.dp, look.code) },
                     trailing = {
                         if (profile.bool("needs_you")) StateMark("needs_you")
-                        else if (profile.bool("has_update")) Icon("arrow-up", 14.dp, look.quiet)
+                        else if (profile.bool("has_update")) {
+                            Icon("arrow-up", 14.dp, look.quiet, Modifier.semantics { contentDescription = "Update available" })
+                        }
                     }
                 ) { open(profile.str("id")) }
             }
