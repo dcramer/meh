@@ -181,7 +181,6 @@ pub const RENEWED: &str = "renewed";
 #[derive(Clone, Debug, PartialEq)]
 pub struct Letter {
     pub n: i64,
-    pub to: ThreadId,
     pub finished: Finished,
     pub tries: u32,
 }
@@ -354,7 +353,7 @@ fn hold_after_the_stop(
 
 pub fn handed(db: &Connection, thread: ThreadId) -> Result<Vec<String>> {
     let mut query = db.prepare_cached(
-        "SELECT DISTINCT coalesce(handover, '') FROM inbox
+        "SELECT DISTINCT handover FROM inbox
          WHERE thread = ?1 AND state IN ('waiting', 'handed') AND state = 'handed'",
     )?;
     let rows = query.query_map([thread.to_string()], |row| row.get(0))?;
@@ -603,10 +602,8 @@ pub fn change(db: &Connection, thread: ThreadId, change: &ItemChange, lines: &[u
             db.execute(
                 "UPDATE inbox SET state = 'waiting', handover = NULL,
                      doubtful = doubtful OR ?3
-                 WHERE thread = ?1 AND body IS NOT NULL AND (
-                     state = 'handed' AND coalesce(handover, '') = ?2
-                     OR state = 'heard' AND handover = ?2
-                 )",
+                 WHERE thread = ?1 AND body IS NOT NULL
+                 AND handover = ?2 AND state IN ('handed', 'heard')",
                 params![own, handover, is_doubtful],
             )?;
             withdraw_what_was_of_a_goal(db, &own)?;
@@ -680,10 +677,9 @@ impl Store {
     pub fn told_in(&self, thread: ThreadId, handover: &str) -> Result<Vec<Item>> {
         let mut query = self.db.prepare_cached(
             "SELECT id, place, body, starts, doubtful, event FROM inbox
-             WHERE thread = ?1 AND body IS NOT NULL AND (
-                 state = 'handed' AND coalesce(handover, '') = ?2
-                 OR state = 'heard' AND handover = ?2
-             ) ORDER BY heard_as IS NULL, heard_as, place",
+             WHERE thread = ?1 AND body IS NOT NULL
+             AND handover = ?2 AND state IN ('handed', 'heard')
+             ORDER BY heard_as IS NULL, heard_as, place",
         )?;
         let rows = query.query_map([&thread.to_string(), handover], raw)?;
         self.read_items(thread, rows.collect::<rusqlite::Result<_>>()?)
@@ -745,18 +741,6 @@ impl Store {
         rows.map(|line| Ok(line? as u64)).collect()
     }
 
-    pub fn message(&self, thread: ThreadId, id: MessageId) -> Result<Known> {
-        queue::known(&self.db, thread, id)
-    }
-
-    pub fn holds(&self, thread: ThreadId, id: MessageId) -> Result<bool> {
-        queue::is_held(&self.db, thread, id)
-    }
-
-    pub fn handover_of(&self, thread: ThreadId, id: MessageId) -> Result<Option<String>> {
-        queue::handover_of(&self.db, thread, id)
-    }
-
     pub fn has_item(&self, thread: ThreadId, id: &str) -> Result<bool> {
         let known = "SELECT EXISTS (SELECT 1 FROM inbox WHERE thread = ?1 AND id = ?2)";
         let mut query = self.db.prepare_cached(known)?;
@@ -788,7 +772,6 @@ impl Store {
         let body = self.db.query_row(pending, its, row).optional()?;
         Ok(body.map(|body| serde_json::from_str(&body)).transpose()?)
     }
-
     pub fn holds_any(&self, thread: ThreadId) -> Result<bool> {
         holds_any(&self.db, thread)
     }
@@ -933,10 +916,6 @@ impl Store {
         Ok(false)
     }
 
-    pub fn said(&self, thread: ThreadId, id: MessageId) -> Result<Option<Vec<Block>>> {
-        queue::said(&self.db, thread, id)
-    }
-
     pub fn was_told_anything(&self, thread: ThreadId) -> Result<bool> {
         let known = "SELECT EXISTS (
              SELECT 1 FROM inbox
@@ -1069,16 +1048,13 @@ impl Store {
             if has_one.contains(&to) {
                 continue;
             }
-            let (Ok(thread), Ok(Body::Over { finished, .. })) =
-                (to.parse(), serde_json::from_str(&body))
-            else {
+            let Ok(Body::Over { finished, .. }) = serde_json::from_str(&body) else {
                 letters.unreadable.push(n);
                 continue;
             };
             has_one.insert(to);
             let letter = Letter {
                 n,
-                to: thread,
                 finished: *finished,
                 tries,
             };

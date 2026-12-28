@@ -71,16 +71,16 @@ fn all_of<'a>(threads: impl IntoIterator<Item = &'a ThreadId>) -> Result<String>
     Ok(serde_json::to_string(&threads)?)
 }
 
-fn json<T: DeserializeOwned>(row: &Row, at: usize) -> Result<T> {
+pub(super) fn json<T: DeserializeOwned>(row: &Row, at: usize) -> Result<T> {
     Ok(serde_json::from_str(&row.get::<_, String>(at)?)?)
 }
 
-fn project(row: &Row, at: usize) -> Result<ProjectId> {
+pub(super) fn project(row: &Row, at: usize) -> Result<ProjectId> {
     let project: String = row.get(at)?;
     project.parse().map_err(|_| StoreError::NoThread)
 }
 
-fn id(row: &Row) -> Result<ThreadId> {
+pub(super) fn id(row: &Row) -> Result<ThreadId> {
     let id: String = row.get(0)?;
     id.parse().map_err(|_| StoreError::NoThread)
 }
@@ -93,7 +93,7 @@ pub fn has_expired(db: &Connection, thread: ThreadId) -> Result<bool> {
 }
 
 impl Reads<'_> {
-    fn each<T>(
+    pub(super) fn each<T>(
         &self,
         query: &str,
         its: impl Params,
@@ -156,9 +156,7 @@ impl Reads<'_> {
 
     pub fn repos_of_chats(&self) -> Result<Vec<PathBuf>> {
         let all = self.each(OF_CHATS, [], |row| json::<Local>(row, 1))?;
-        let chats = all
-            .into_iter()
-            .filter(|local| local.is_chat && !local.forgotten);
+        let chats = all.into_iter().filter(|local| local.is_chat);
         Ok(chats.map(|local| local.repo).collect())
     }
 

@@ -277,10 +277,10 @@ fn code_of(error: &Failure) -> Option<ErrorCode> {
     error.sqlite_error_code()
 }
 
-fn may_pass(error: &Failure) -> bool {
+pub fn may_pass(code: Option<ErrorCode>) -> bool {
     use ErrorCode::{CannotOpen, DatabaseBusy, DatabaseLocked, DiskFull, SystemIoFailure};
     matches!(
-        code_of(error),
+        code,
         Some(CannotOpen | DatabaseBusy | DatabaseLocked | DiskFull | SystemIoFailure)
     )
 }

@@ -60,6 +60,7 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
+use tidying::json;
 
 const ADVANCED: &str = "advanced";
 const DELETED: &str = "deleted";
@@ -99,20 +100,11 @@ impl From<rusqlite::Error> for StoreError {
 
 impl StoreError {
     pub fn may_pass(&self) -> bool {
-        let code = match self {
-            Self::Full => return true,
-            Self::Sqlite(error) => error.sqlite_error_code(),
-            _ => None,
-        };
-        matches!(
-            code,
-            Some(
-                ErrorCode::DatabaseBusy
-                    | ErrorCode::DatabaseLocked
-                    | ErrorCode::SystemIoFailure
-                    | ErrorCode::CannotOpen
-            )
-        )
+        match self {
+            Self::Full => true,
+            Self::Sqlite(error) => output::may_pass(error.sqlite_error_code()),
+            _ => false,
+        }
     }
 }
 
@@ -482,10 +474,8 @@ impl Store {
     }
 
     fn of(db: Connection, path: Option<&Path>) -> Self {
-        let is_on_disk = db.path().is_some_and(|path| !path.is_empty());
-        let on_disk = path.filter(|_| is_on_disk);
         Self {
-            output: on_disk.map_or_else(Output::in_memory, Output::beside),
+            output: path.map_or_else(Output::in_memory, Output::beside),
             db,
             home: None,
             is_settled: false,
@@ -666,18 +656,15 @@ impl Store {
         writer: DeviceId,
         still_asks: impl Fn(&EventKind) -> bool,
     ) -> Result<Option<StaleReason>> {
-        let mut query = self.db.prepare_cached(
+        let upto = i64::try_from(seen.upto).unwrap_or(i64::MAX);
+        let since: Vec<Event> = self.reads().each(
             "SELECT body FROM events WHERE thread = ?1 AND seq > ?2
              AND body ->> '$.kind' IN ('user_message', 'archived', 'restored', 'asked',
                                        'secret_asked')
              ORDER BY seq",
+            params![thread.to_string(), upto],
+            |row| json(row, 0),
         )?;
-        let upto = i64::try_from(seen.upto).unwrap_or(i64::MAX);
-        let row = |row: &rusqlite::Row<'_>| row.get::<_, String>(0);
-        let rows = query.query_map(params![thread.to_string(), upto], row)?;
-        let since: Vec<Event> = rows
-            .map(|body| Ok(serde_json::from_str(&body?)?))
-            .collect::<Result<_>>()?;
         Ok(meh_thread::check_stale(
             &since,
             writer,
@@ -802,14 +789,14 @@ impl Store {
     }
 
     pub fn suggestions(&self, thread: ThreadId) -> Result<Vec<(u64, Suggestion)>> {
-        let mut query = self.db.prepare_cached(
+        let events: Vec<Event> = self.reads().each(
             "SELECT body FROM events WHERE thread = ?1
              AND body ->> '$.kind' IN ('suggested', 'suggestion_over') ORDER BY seq",
+            [thread.to_string()],
+            |row| json(row, 0),
         )?;
-        let rows = query.query_map([thread.to_string()], |row| row.get::<_, String>(0))?;
         let mut open = vec![];
-        for row in rows {
-            let event: Event = serde_json::from_str(&row?)?;
+        for event in events {
             match event.kind {
                 EventKind::Suggested(suggestion) => open.push((event.seq, suggestion)),
                 EventKind::SuggestionOver { id, .. } => open.retain(|(_, its)| its.id != id),
@@ -820,7 +807,7 @@ impl Store {
     }
 
     pub fn unfinished_steps(&self, thread: ThreadId) -> Result<Vec<String>> {
-        let mut query = self.db.prepare_cached(
+        let events: Vec<Event> = self.reads().each(
             "SELECT body FROM events
              WHERE thread = ?1 AND body ->> '$.kind' = 'step'
              AND seq > coalesce((
@@ -828,11 +815,11 @@ impl Store {
                  WHERE thread = ?1 AND body ->> '$.kind' = 'turn_started'
              ), 0)
              ORDER BY seq",
+            [thread.to_string()],
+            |row| json(row, 0),
         )?;
-        let rows = query.query_map([thread.to_string()], |row| row.get::<_, String>(0))?;
         let mut running: Vec<event::Step> = vec![];
-        for body in rows {
-            let event: Event = serde_json::from_str(&body?)?;
+        for event in events {
             let EventKind::Step(step) = event.kind else {
                 continue;
             };
@@ -1124,36 +1111,12 @@ impl Store {
     }
 
     pub fn keep_only_tool_calls(&mut self, keep: &BTreeSet<(ThreadId, String)>) -> Result<()> {
-        if keep.is_empty() {
-            self.db.execute("DELETE FROM tool_calls", [])?;
-            return Ok(());
-        }
-        let tx = self.db.transaction()?;
-        let stale: Vec<(String, String)> = {
-            let mut query = tx.prepare("SELECT thread, id FROM tool_calls")?;
-            let rows = query.query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })?;
-            let mut stale = vec![];
-            for row in rows {
-                let (thread, id) = row?;
-                let is_pending = thread
-                    .parse::<ThreadId>()
-                    .ok()
-                    .is_some_and(|parsed| keep.contains(&(parsed, id.clone())));
-                if !is_pending {
-                    stale.push((thread, id));
-                }
-            }
-            stale
-        };
-        for (thread, id) in stale {
-            tx.execute(
-                "DELETE FROM tool_calls WHERE thread = ?1 AND id = ?2",
-                params![thread, id],
-            )?;
-        }
-        tx.commit()?;
+        self.db.execute(
+            "DELETE FROM tool_calls WHERE (thread, id) NOT IN (
+                 SELECT value ->> 0, value ->> 1 FROM json_each(?1)
+             )",
+            [serde_json::to_string(keep)?],
+        )?;
         Ok(())
     }
 }

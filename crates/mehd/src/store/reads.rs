@@ -1,5 +1,7 @@
 use super::{
-    QUERIES_KEPT_READY, Result, SavedOutcome, StoreError, WAITS, exists, read_local, search::Marks,
+    QUERIES_KEPT_READY, Result, SavedOutcome, StoreError, WAITS, exists, read_local,
+    search::Marks,
+    tidying::{id, json, project},
 };
 use crate::habitat::{LivesIn, Worktree, sandbox::Lodgers};
 use meh_daemon_common::blocking_mutex::BlockingMutex;
@@ -52,15 +54,12 @@ impl Reads<'_> {
         if !exists(self.db, thread)? {
             return Err(StoreError::NoThread);
         }
-        let mut query = self.db.prepare_cached(
+        let events = self.each(
             "SELECT body FROM events WHERE thread = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3",
-        )?;
-        let rows = query.query_map(
             params![thread.to_string(), after as i64, limit as i64],
-            |row| row.get::<_, String>(0),
+            |row| json(row, 0),
         )?;
-        let events = rows.map(|body| Ok(serde_json::from_str(&body?)?));
-        Ok(summarize_steps(events.collect::<Result<_>>()?))
+        Ok(summarize_steps(events))
     }
 
     pub fn turns_that_finished(&self, thread: ThreadId) -> Result<usize> {
@@ -101,23 +100,10 @@ impl Reads<'_> {
     }
 
     pub fn all(&self) -> Result<BTreeMap<ThreadId, (ProjectId, Summary)>> {
-        let mut query = self
-            .db
-            .prepare_cached("SELECT id, project, summary FROM threads")?;
-        let rows = query.query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-            ))
+        let all = self.each("SELECT id, project, summary FROM threads", [], |row| {
+            Ok((id(row)?, (project(row, 1)?, json(row, 2)?)))
         })?;
-        rows.map(|row| {
-            let (id, project, summary) = row?;
-            let id = id.parse().map_err(|_| StoreError::NoThread)?;
-            let project = project.parse().map_err(|_| StoreError::NoThread)?;
-            Ok((id, (project, serde_json::from_str(&summary)?)))
-        })
-        .collect()
+        Ok(all.into_iter().collect())
     }
 
     pub fn pending_outcomes(&self) -> Result<Vec<(ThreadId, SavedOutcome)>> {
@@ -144,23 +130,18 @@ impl Reads<'_> {
     }
 
     pub fn projects(&self) -> Result<BTreeSet<ProjectId>> {
-        let mut query = self
-            .db
-            .prepare_cached("SELECT DISTINCT project FROM threads")?;
-        let rows = query.query_map([], |row| row.get::<_, String>(0))?;
-        rows.map(|id| id?.parse().map_err(|_| StoreError::NoThread))
-            .collect()
+        let all = "SELECT DISTINCT project FROM threads";
+        let all = self.each(all, [], |row| project(row, 0))?;
+        Ok(all.into_iter().collect())
     }
 
     pub fn worktrees_of(&self, repo: &Path) -> Result<Vec<Worktree>> {
-        let mut query = self.db.prepare(
+        self.each(
             "SELECT local -> '$.worktree' FROM threads
              WHERE iif(json_valid(local), local ->> '$.repo' = ?1, 0)",
-        )?;
-        let rows = query.query_map([repo.to_string_lossy()], |row| row.get::<_, String>(0))?;
-        let rows = rows.collect::<rusqlite::Result<Vec<_>>>()?;
-        let trees = rows.iter().map(|tree| serde_json::from_str(tree));
-        Ok(trees.collect::<serde_json::Result<_>>()?)
+            [repo.to_string_lossy()],
+            |row| json(row, 0),
+        )
     }
 }
 

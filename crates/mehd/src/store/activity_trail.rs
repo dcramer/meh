@@ -3,7 +3,6 @@ use meh_proto::{event::Event, id::ThreadId, thread::ActivityLog};
 use rusqlite::{OptionalExtension, params};
 
 const INITIAL_TURN_WINDOW: i64 = 200;
-const EVENT_BATCH_SIZE: i64 = 200;
 
 impl Reads<'_> {
     pub fn advance_trail(&self, thread: ThreadId, trail: &mut ActivityLog) -> Result<()> {
@@ -12,7 +11,7 @@ impl Reads<'_> {
             return Err(StoreError::NoThread);
         }
         let id = thread.to_string();
-        let mut after = match trail.seq {
+        let after = match trail.seq {
             0 => {
                 let mut query = self.db.prepare_cached(
                     "SELECT last FROM turns WHERE thread = ?1
@@ -25,23 +24,17 @@ impl Reads<'_> {
             seq => seq.cast_signed(),
         };
         let mut query = self.db.prepare_cached(
-            "SELECT seq, body FROM events WHERE thread = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3",
+            "SELECT seq, body FROM events WHERE thread = ?1 AND seq > ?2 ORDER BY seq",
         )?;
-        loop {
-            let args = params![id, after, EVENT_BATCH_SIZE];
-            let rows = query.query_map(args, |row| Ok((row.get(0)?, row.get(1)?)))?;
-            let rows = rows.collect::<rusqlite::Result<Vec<(i64, String)>>>()?;
-            for (seq, body) in &rows {
-                after = *seq;
-                match serde_json::from_str::<Event>(body) {
-                    Ok(event) => trail.saw(&event),
-                    Err(_) => trail.seq = seq.cast_unsigned(),
-                }
-            }
-            if (rows.len() as i64) < EVENT_BATCH_SIZE {
-                return Ok(());
+        let mut rows = query.query(params![id, after])?;
+        while let Some(row) = rows.next()? {
+            let (seq, body): (i64, String) = (row.get(0)?, row.get(1)?);
+            match serde_json::from_str::<Event>(&body) {
+                Ok(event) => trail.saw(&event),
+                Err(_) => trail.seq = seq.cast_unsigned(),
             }
         }
+        Ok(())
     }
 }
 

@@ -442,7 +442,7 @@ fn copy_databases(from: &[PathBuf], to: &Path) {
 async fn carry_letters(from: LocalDevice, to: Vec<LocalDevice>) {
     loop {
         for (letter, _) in from.worker().letters().unwrap().next {
-            let has_it = |to: &&LocalDevice| to.worker().summary(letter.to).is_ok();
+            let has_it = |to: &&LocalDevice| to.worker().summary(letter.finished.parent).is_ok();
             if let Some(to) = to.iter().find(has_it) {
                 let sent = to.worker().put_news(letter.finished.clone(), None);
                 sent.unwrap();

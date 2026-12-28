@@ -3,7 +3,7 @@ mod did;
 pub use did::{COUNTED, count_what_each_did};
 
 use super::{Failure, Reads, Result, Store, StoreError};
-use crate::habitat::{Counted, MadeSince};
+use crate::habitat::MadeSince;
 use meh_link::api::usage::TurnUsed;
 use meh_proto::{
     event::{Event, EventKind, ModelChoice},
@@ -244,14 +244,6 @@ impl Store {
 }
 
 impl Reads<'_> {
-    pub fn commits_counted(&self, thread: ThreadId) -> Result<Counted> {
-        did::counted(self.db, thread)
-    }
-
-    pub fn commits_uncounted(&self, only: Option<ThreadId>, now_ms: u64) -> Result<Vec<TurnUsed>> {
-        did::uncounted(self.db, only, now_ms)
-    }
-
     pub fn ledger(&self) -> Result<String> {
         let id = self
             .db

@@ -150,9 +150,7 @@ impl Reads<'_> {
             "{SELECT_RECENT_PAGES_AND_DRAWINGS} AND threads.id = ?3 ORDER BY seq DESC, place DESC"
         );
         let limits: [&dyn ToSql; 3] = [&MAX_URL_LEN, &(NEWEST as i64), &thread.to_string()];
-        let mut query = self.db.prepare_cached(&sql)?;
-        let rows = query.query_map(&limits[..], read_row)?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        self.each(&sql, &limits[..], |row| Ok(read_row(row)?))
     }
 
     pub fn recent_pages_and_drawings_by_thread(&self) -> Result<BTreeMap<ThreadId, Vec<Artifact>>> {

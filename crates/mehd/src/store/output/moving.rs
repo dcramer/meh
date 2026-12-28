@@ -1,5 +1,5 @@
 use super::{
-    may_pass,
+    code_of, may_pass,
     packing::{Packed, Printed, pack},
     put_file, put_printed,
 };
@@ -390,7 +390,7 @@ impl Store {
             match forgotten {
                 Ok(true) => return Ok(true),
                 Ok(false) => {}
-                Err(error) if may_pass(&error) => return Err(StoreError::Output(error)),
+                Err(error) if may_pass(code_of(&error)) => return Err(StoreError::Output(error)),
                 Err(error) => {
                     meh_telemetry::report!(error, "left the output of a deleted thread");
                     fails.insert(thread);

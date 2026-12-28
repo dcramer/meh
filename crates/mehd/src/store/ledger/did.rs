@@ -1,4 +1,4 @@
-use super::super::{Failure, Result};
+use super::super::{Failure, Reads, Result};
 use crate::habitat::{Counted, MadeSince};
 use meh_link::api::usage::{Did, TurnUsed};
 use meh_proto::id::ThreadId;
@@ -121,40 +121,43 @@ pub fn count_what_each_did(tx: &Transaction) -> std::result::Result<(), Failure>
     Ok(())
 }
 
-pub fn counted(db: &Connection, thread: ThreadId) -> Result<Counted> {
-    let mut query =
-        db.prepare_cached("SELECT upto, since_ms FROM commits_counted WHERE thread = ?1")?;
-    let counted = query.query_row([thread.to_string()], |row| {
-        Ok(Counted {
-            upto: row.get(0)?,
-            since_ms: row.get::<_, i64>(1)?.cast_unsigned(),
-        })
-    });
-    Ok(counted.optional()?.unwrap_or_default())
-}
-
-pub fn uncounted(db: &Connection, only: Option<ThreadId>, now_ms: u64) -> Result<Vec<TurnUsed>> {
-    let mut query = db.prepare_cached(
-        "WITH newest AS (
-             SELECT number, turn, turn ->> '$.thread' AS thread FROM (
-                 SELECT number, iif(json_valid(turn), turn, '{}') AS turn FROM used
-                 ORDER BY number DESC LIMIT ?1))
-         SELECT turn FROM newest LEFT JOIN commits_counted AS counted
-             ON counted.thread = newest.thread
-         WHERE turn ->> '$.made' IS NULL AND (?2 IS NULL OR newest.thread = ?2)
-             AND turn ->> '$.ended_ms' > max(?3, coalesce(counted.since_ms, 0))
-         ORDER BY number",
-    )?;
-    let only = only.map(|thread| thread.to_string());
-    let since = now_ms.saturating_sub(MADE_UP_FOR_WITHIN_MS).cast_signed();
-    let turns = query.query_map(params![MOST_LOOKED_THROUGH, only, since], |row| {
-        row.get::<_, String>(0)
-    })?;
-    let mut found = vec![];
-    for turn in turns {
-        found.extend(serde_json::from_str::<TurnUsed>(&turn?).ok());
+impl Reads<'_> {
+    pub fn commits_counted(&self, thread: ThreadId) -> Result<Counted> {
+        let mut query = self
+            .db
+            .prepare_cached("SELECT upto, since_ms FROM commits_counted WHERE thread = ?1")?;
+        let counted = query.query_row([thread.to_string()], |row| {
+            Ok(Counted {
+                upto: row.get(0)?,
+                since_ms: row.get::<_, i64>(1)?.cast_unsigned(),
+            })
+        });
+        Ok(counted.optional()?.unwrap_or_default())
     }
-    Ok(found)
+
+    pub fn commits_uncounted(&self, only: Option<ThreadId>, now_ms: u64) -> Result<Vec<TurnUsed>> {
+        let mut query = self.db.prepare_cached(
+            "WITH newest AS (
+                 SELECT number, turn, turn ->> '$.thread' AS thread FROM (
+                     SELECT number, iif(json_valid(turn), turn, '{}') AS turn FROM used
+                     ORDER BY number DESC LIMIT ?1))
+             SELECT turn FROM newest LEFT JOIN commits_counted AS counted
+                 ON counted.thread = newest.thread
+             WHERE turn ->> '$.made' IS NULL AND (?2 IS NULL OR newest.thread = ?2)
+                 AND turn ->> '$.ended_ms' > max(?3, coalesce(counted.since_ms, 0))
+             ORDER BY number",
+        )?;
+        let only = only.map(|thread| thread.to_string());
+        let since = now_ms.saturating_sub(MADE_UP_FOR_WITHIN_MS).cast_signed();
+        let turns = query.query_map(params![MOST_LOOKED_THROUGH, only, since], |row| {
+            row.get::<_, String>(0)
+        })?;
+        let mut found = vec![];
+        for turn in turns {
+            found.extend(serde_json::from_str::<TurnUsed>(&turn?).ok());
+        }
+        Ok(found)
+    }
 }
 
 pub fn made(

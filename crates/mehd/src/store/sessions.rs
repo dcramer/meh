@@ -1,4 +1,4 @@
-use super::{Local, Reads, Result, Store, StoreError};
+use super::{Local, Reads, Result, Store, tidying::id};
 use crate::habitat::LivesIn;
 use meh_proto::id::{ProfileId, ThreadId};
 use rusqlite::{Connection, params};
@@ -55,15 +55,9 @@ pub fn note(db: &Connection, thread: ThreadId, local: &Local) -> Result<()> {
 
 impl Reads<'_> {
     pub fn sessions(&self) -> Result<Vec<(String, ThreadId)>> {
-        let theirs = "SELECT its.id, its.thread FROM sessions its
+        let theirs = "SELECT its.thread, its.id FROM sessions its
              JOIN threads ON threads.id = its.thread";
-        let mut query = self.db.prepare(theirs)?;
-        let rows = query.query_map([], |row| Ok((row.get(0)?, row.get::<_, String>(1)?)))?;
-        rows.map(|row| {
-            let (session, thread) = row?;
-            Ok((session, thread.parse().map_err(|_| StoreError::NoThread)?))
-        })
-        .collect()
+        self.each(theirs, [], |row| Ok((row.get(1)?, id(row)?)))
     }
 
     pub fn sessions_left(&self) -> Result<Vec<(ProfileId, Left)>> {

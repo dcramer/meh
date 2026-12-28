@@ -504,21 +504,20 @@ async fn a_letter_that_cant_be_read_doesnt_keep_the_next_from_being_sent() {
     let add = "INSERT INTO outbox (to_thread, id, body, tries, next_at_ms)
                VALUES (?1, ?2, ?3, 0, 0)";
     for (to, id, body) in [
-        ("nobody".into(), "1", body(1)),
-        (to.to_string(), "2", "broken".into()),
-        (to.to_string(), "3", body(3)),
-        (to.to_string(), "4", body(4)),
+        (to, "1", "broken".into()),
+        (to, "2", body(2)),
+        (to, "3", body(3)),
     ] {
-        db.execute(add, params![to, id, body]).unwrap();
+        db.execute(add, params![to.to_string(), id, body]).unwrap();
     }
     let letters = bench.worker.letters().unwrap();
-    assert_eq!(letters.unreadable, [1, 2]);
+    assert_eq!(letters.unreadable, [1]);
     let next: Vec<_> = letters
         .next
         .iter()
-        .map(|(its, _)| (its.n, its.to))
+        .map(|(its, _)| (its.n, its.finished.parent))
         .collect();
-    assert_eq!(next, [(3, to)]);
+    assert_eq!(next, [(2, to)]);
 }
 
 #[tokio::test]

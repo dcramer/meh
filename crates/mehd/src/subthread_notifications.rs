@@ -43,7 +43,7 @@ impl LocalDevice {
                 }
             }
             for (letter, at_ms) in letters.next {
-                if busy.contains(&letter.to) {
+                if busy.contains(&letter.finished.parent) {
                     continue;
                 }
                 let wait = Duration::from_millis(at_ms.saturating_sub(now_ms()));
@@ -51,10 +51,10 @@ impl LocalDevice {
                     next = Some(next.map_or(wait, |next| next.min(wait)));
                     continue;
                 }
-                busy.insert(letter.to);
+                busy.insert(letter.finished.parent);
                 let local_device = self.clone();
                 sending.spawn(async move {
-                    let to = letter.to;
+                    let to = letter.finished.parent;
                     local_device.send_subthread_notification(letter).await;
                     to
                 });
@@ -91,7 +91,7 @@ impl LocalDevice {
         let noted = match sent {
             Ok(()) => self.worker().letter_arrived(&letter),
             Err(error) if error.kind == RpcErrorKind::NoThread => {
-                tracing::info!("gen_ai.conversation.id" = %letter.to, "nobody is left to tell");
+                tracing::info!("gen_ai.conversation.id" = %letter.finished.parent, "nobody is left to tell");
                 self.worker().letter_arrived(&letter)
             }
             Err(error) => {

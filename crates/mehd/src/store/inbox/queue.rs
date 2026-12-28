@@ -1,4 +1,4 @@
-use super::{Body, Id, NewItem, Result, StoreError, put};
+use super::{Body, Id, NewItem, Result, Store, StoreError, put};
 use meh_proto::{
     content::Block,
     event::{Event, EventKind},
@@ -59,31 +59,43 @@ pub enum Known {
     Came,
 }
 
-pub fn known(db: &Connection, thread: ThreadId, id: MessageId) -> Result<Known> {
-    let its = [thread.to_string(), message(id)];
-    let state = "SELECT state = 'withdrawn' FROM inbox WHERE thread = ?1 AND id = ?2";
-    let is_taken_back = db.query_row(state, its, |row| row.get(0)).optional()?;
-    Ok(match is_taken_back {
-        None => Known::Never,
-        Some(true) => Known::TakenBack,
-        Some(false) => Known::Came,
-    })
-}
+impl Store {
+    pub fn message(&self, thread: ThreadId, id: MessageId) -> Result<Known> {
+        let its = [thread.to_string(), message(id)];
+        let state = "SELECT state = 'withdrawn' FROM inbox WHERE thread = ?1 AND id = ?2";
+        let is_taken_back = self.db.query_row(state, its, |row| row.get(0)).optional()?;
+        Ok(match is_taken_back {
+            None => Known::Never,
+            Some(true) => Known::TakenBack,
+            Some(false) => Known::Came,
+        })
+    }
 
-pub fn is_held(db: &Connection, thread: ThreadId, id: MessageId) -> Result<bool> {
-    let held = "SELECT EXISTS (
-         SELECT 1 FROM inbox WHERE thread = ?1 AND id = ?2 AND state = 'held'
-     )";
-    let its = [thread.to_string(), message(id)];
-    Ok(db.query_row(held, its, |row| row.get(0))?)
-}
+    pub fn holds(&self, thread: ThreadId, id: MessageId) -> Result<bool> {
+        let held = "SELECT EXISTS (
+             SELECT 1 FROM inbox WHERE thread = ?1 AND id = ?2 AND state = 'held'
+         )";
+        let its = [thread.to_string(), message(id)];
+        Ok(self.db.query_row(held, its, |row| row.get(0))?)
+    }
 
-pub fn handover_of(db: &Connection, thread: ThreadId, id: MessageId) -> Result<Option<String>> {
-    let handover = "SELECT handover FROM inbox
-         WHERE thread = ?1 AND id = ?2 AND state = 'handed'";
-    let its = [thread.to_string(), message(id)];
-    let handover = db.query_row(handover, its, |row| row.get(0)).optional()?;
-    Ok(handover.flatten())
+    pub fn handover_of(&self, thread: ThreadId, id: MessageId) -> Result<Option<String>> {
+        let handover = "SELECT handover FROM inbox
+             WHERE thread = ?1 AND id = ?2 AND state = 'handed'";
+        let its = [thread.to_string(), message(id)];
+        let handover = self.db.query_row(handover, its, |row| row.get(0));
+        Ok(handover.optional()?)
+    }
+
+    pub fn said(&self, thread: ThreadId, id: MessageId) -> Result<Option<Vec<Block>>> {
+        let said = "SELECT body ->> '$.content' FROM events
+             WHERE thread = ?1 AND body ->> '$.kind' IN ('user_message', 'message_edited')
+             AND body ->> '$.id' = ?2 ORDER BY seq DESC LIMIT 1";
+        let its = [thread.to_string(), id.to_string()];
+        let content = self.db.query_row(said, its, |row| row.get::<_, String>(0));
+        let content = content.optional()?;
+        Ok(content.map(|its| serde_json::from_str(&its)).transpose()?)
+    }
 }
 
 pub fn take_back(db: &Connection, thread: ThreadId, id: MessageId) -> Result<()> {
@@ -94,16 +106,6 @@ pub fn take_back(db: &Connection, thread: ThreadId, id: MessageId) -> Result<()>
         [thread.to_string(), message(id)],
     )?;
     Ok(())
-}
-
-pub fn said(db: &Connection, thread: ThreadId, id: MessageId) -> Result<Option<Vec<Block>>> {
-    let said = "SELECT body ->> '$.content' FROM events
-         WHERE thread = ?1 AND body ->> '$.kind' IN ('user_message', 'message_edited')
-         AND body ->> '$.id' = ?2 ORDER BY seq DESC LIMIT 1";
-    let its = [thread.to_string(), id.to_string()];
-    let content = db.query_row(said, its, |row| row.get::<_, String>(0));
-    let content = content.optional()?;
-    Ok(content.map(|its| serde_json::from_str(&its)).transpose()?)
 }
 
 fn place_of(db: &Connection, thread: ThreadId, id: MessageId) -> Result<i64> {

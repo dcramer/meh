@@ -660,8 +660,8 @@ async fn what_an_older_mehd_left_is_told_once() {
         ("0000000021YYYYYYYYYYYYYYYY", 0),
     ] {
         let (letter, _) = letters().remove(0);
-        assert_eq!((letters().len(), letter.to), (1, far_parent));
         let finished = &letter.finished;
+        assert_eq!((letters().len(), finished.parent), (1, far_parent));
         assert_eq!((finished.thread, finished.line), (old(thread), Some(line)));
         worker.letter_arrived(&letter).unwrap();
     }
