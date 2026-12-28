@@ -1,5 +1,6 @@
 use crate::rpc;
 use era::{Greeted, Speaks};
+use meh_link::names::{was_kept_from_cloud_metadata, was_kept_from_nearby};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::{
@@ -98,9 +99,28 @@ pub struct Refusal {
     pub printed: String,
     pub wants_a_new_greeting: bool,
     pub may_have_happened: bool,
+    pub was_kept_from_nearby: bool,
 }
 
 impl Refusal {
+    pub fn not_connected(host: &str, why: &(dyn std::error::Error + 'static)) -> Self {
+        let was_kept_from_nearby = was_kept_from_nearby(why);
+        let message = match was_kept_from_nearby {
+            true => {
+                format!("{host} leads to your gateway's local network now, so meh didn't connect")
+            }
+            false if was_kept_from_cloud_metadata(why) => format!(
+                "{host} leads to where a cloud keeps a machine's own keys, and meh never connects \
+                 there"
+            ),
+            false => format!("couldn't reach {host}"),
+        };
+        Self {
+            was_kept_from_nearby,
+            ..Self::because(Cause::Down, message)
+        }
+    }
+
     fn because(cause: Cause, message: String) -> Self {
         Self {
             cause,
@@ -153,6 +173,7 @@ impl From<String> for Refusal {
             printed: String::new(),
             wants_a_new_greeting: false,
             may_have_happened: false,
+            was_kept_from_nearby: false,
         }
     }
 }

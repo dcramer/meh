@@ -31,6 +31,19 @@ impl Prefix {
     }
 }
 
+pub fn translated_by_any_prefix(address: Ipv6Addr) -> impl Iterator<Item = Ipv4Addr> {
+    LENGTHS
+        .into_iter()
+        .map(move |length| inside(address, length))
+}
+
+pub fn usual() -> Prefix {
+    Prefix {
+        of: Ipv6Addr::new(0x64, 0xff9b, 0, 0, 0, 0, 0, 0).octets(),
+        length: 12,
+    }
+}
+
 fn inside(address: Ipv6Addr, length: usize) -> Ipv4Addr {
     let octets = address.octets().into_iter().enumerate().skip(length);
     let mut octets = octets.filter(|(at, _)| *at != ALWAYS_ZERO);

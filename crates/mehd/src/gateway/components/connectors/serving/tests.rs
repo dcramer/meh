@@ -47,6 +47,7 @@ struct Seen {
     ended: Vec<String>,
     renewals: usize,
     turns_away: bool,
+    cant_renew: bool,
     refuses: Option<&'static str>,
     forbids: bool,
 }
@@ -153,13 +154,17 @@ impl Service {
         (session, Json(answer)).into_response()
     }
 
-    fn renews(&self) -> Json<Value> {
+    fn renews(&self) -> Response {
         let mut seen = self.seen.lock().unwrap();
         seen.renewals += 1;
+        if seen.cant_renew {
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
         Json(
             json!({"access_token": "access-new", "refresh_token": "refresh-new",
             "expires_in": 3600}),
         )
+        .into_response()
     }
 
     fn called(&self) -> Vec<String> {
@@ -658,4 +663,15 @@ async fn devices_no_longer_say_how_a_service_does() {
     let page = page.await.unwrap();
     assert!(page.devices.is_empty());
     assert_eq!(page.tools.len(), 3);
+}
+
+#[tokio::test]
+async fn a_renewal_that_couldnt_be_made_says_why_and_not_to_sign_in_again() {
+    let office = Office::with(true).await;
+    office.service.seen.lock().unwrap().cant_renew = true;
+    office.holds_a_session(1, Some("refresh-old"));
+    let why = office.calls("find").await.unwrap_err();
+    assert_eq!(why.message, "couldn't reach 127.0.0.1. Try again");
+    assert_eq!(why.cause, Cause::Other);
+    assert!(office.service.called().is_empty());
 }

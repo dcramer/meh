@@ -126,16 +126,19 @@ pub(super) async fn ends_alone(
     ends: Ends,
 ) -> Result<Ended> {
     let _nobody_gets_one = services.ends_a_shared_one(session.shared_at()).await;
+    let mut session = session.clone();
     let would_end_another = gateway.with(|core| {
         let view = core.view();
+        let network = view.mine::<State>().network(whose, &session.server);
+        session.network = network.or(session.network);
         let mut others = view.secrets().sign_ins();
         others.any(|other| {
             let other = Session::read(other.reveal());
-            other.is_some_and(|other| other.could_end_with(session, now_ms()))
+            other.is_some_and(|other| other.could_end_with(&session, now_ms()))
         })
     });
     if would_end_another {
         return Ok(Ended::OnlyHere);
     }
-    Ok(services.revoke(whose, session, ends).await?)
+    Ok(services.revoke(whose, &session, ends).await?)
 }

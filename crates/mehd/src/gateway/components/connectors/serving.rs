@@ -3,6 +3,7 @@ pub mod tests;
 
 use super::{
     State,
+    connecting::{connect, with_what_to_do},
     state::{could_try, show_each},
     store, tools_described, trying, was_removed, whose_is,
 };
@@ -305,7 +306,10 @@ async fn finds_its_sign_in(gateway: &Gateway, id: ConnectorId) {
     let Some(was) = gateway.with(|core| server_of(&core.view().index().state)) else {
         return;
     };
-    let is = sign_ins::with_its_sign_in(gateway, was.clone()).await;
+    let (is, network) = sign_ins::with_its_sign_in(gateway, Some(id.into()), was.clone()).await;
+    if let McpServer::Http { url, .. } = &was {
+        sign_ins::has_learned_network(gateway, id.into(), url, network);
+    }
     if is == was {
         return;
     }
@@ -392,7 +396,11 @@ impl<'a> Reached<'a> {
         gateway.with(|core| {
             let view = core.view();
             let serving = finds(&view)?;
-            let secrets = secrets_of(&view, &serving)?;
+            let secrets = secrets_of(&view, &serving).map_err(|why| {
+                let renewing = serving.whose().filter(|_| serving.is_sign_in_error(&why));
+                let problem = renewing.and_then(|whose| sign_ins::why_not_renewed(&view, whose));
+                problem.map_or(why, Refusal::from)
+            })?;
             let services = &view.mine::<State>().services;
             let key = serving.key();
             let through = match serving.source {
@@ -470,7 +478,7 @@ impl<'a> Reached<'a> {
             return Err(NOT_THERE.into());
         };
         let hidden = Hidden::new(secrets.values(), token.as_ref());
-        let place = Place::Web(Address {
+        let address = Address {
             url: url.clone(),
             secrets: secrets.clone(),
             token,
@@ -478,9 +486,14 @@ impl<'a> Reached<'a> {
             settings: self.serving.settings(),
             room: Some(self.service.room.clone()),
             through: self.through.clone(),
-        });
+        };
         let era = self.known.spoke.as_ref().and_then(CachedEra::current);
-        let client = Client::connect(&place, hidden, era).await;
+        let client = match &self.serving.source {
+            ServerSource::Connector(id) => {
+                connect(&self.gateway, (*id).into(), address, hidden, era).await
+            }
+            _ => Client::connect(&Place::Web(address), hidden, era).await,
+        };
         let client = Arc::new(self.heard(client)?);
         let now = whose.and_then(|whose| {
             self.gateway
@@ -527,7 +540,10 @@ impl<'a> Reached<'a> {
         if let (Some(true), Some(id)) = (works, self.serving.whose()) {
             self.gateway.with(|core| could_try(&mut core.view(), id));
         }
-        answer
+        match self.serving.source {
+            ServerSource::Connector(_) => answer.map_err(with_what_to_do),
+            _ => answer,
+        }
     }
 
     async fn request(&self, method: &str, params: Value, elicitation: mcp::Elicitation) -> Answer {

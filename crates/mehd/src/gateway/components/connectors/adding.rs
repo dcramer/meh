@@ -11,7 +11,11 @@ use crate::{
     gateway::{
         Gateway, GatewayError, Keep, Result, Step, View,
         base::secrets::Given,
-        shared::{access::Caller, servers::with_key, sign_ins},
+        shared::{
+            access::Caller,
+            servers::with_key,
+            sign_ins::{self, Network},
+        },
     },
     now_ms,
     secrets::connector_secret,
@@ -31,6 +35,7 @@ struct New {
     server: McpServer,
     is_for: Option<For>,
     keys: Vec<NewSecret>,
+    network: Option<Network>,
 }
 
 pub async fn add_connector(gateway: Gateway, caller: Caller, asked: AddConnector) -> Result<Added> {
@@ -40,7 +45,7 @@ pub async fn add_connector(gateway: Gateway, caller: Caller, asked: AddConnector
     }
     let mut new = what_is_new(&gateway, &caller, &asked).await?;
     if asked.key.is_none() {
-        new.server = sign_ins::with_its_sign_in(&gateway, new.server).await;
+        (new.server, new.network) = sign_ins::with_its_sign_in(&gateway, None, new.server).await;
     }
     let caller = gateway.admits_again(&caller, &[Scope::Admin])?;
     gateway.with(|core| {
@@ -79,6 +84,7 @@ async fn what_is_new(gateway: &Gateway, caller: &Caller, asked: &AddConnector) -
                 server,
                 is_for: None,
                 keys: vec![],
+                network: None,
             })
         }
         AddFrom::Offer { offer, place } => {
@@ -88,6 +94,7 @@ async fn what_is_new(gateway: &Gateway, caller: &Caller, asked: &AddConnector) -
                     server,
                     is_for: None,
                     keys: vec![],
+                    network: None,
                 });
             }
             let taken = offers::take(gateway, caller, offer, asked.agreed).await?;
@@ -118,6 +125,7 @@ fn from_a_device(taken: Taken) -> New {
         server: found.server,
         is_for: found.offer.is_for,
         keys: keys.collect(),
+        network: None,
     }
 }
 
@@ -176,15 +184,24 @@ fn add(step: &mut Step, asked: &AddConnector, new: New) -> Result<Next> {
         ..new
     };
     let New {
-        name, server, keys, ..
+        name,
+        server,
+        keys,
+        network,
+        ..
     } = with_what_was_given(new, asked.key.as_ref())?;
     let next = next(&server, |name| keys.iter().any(|key| key.name == name));
+    let url = match &server {
+        McpServer::Http { url, .. } => url.clone(),
+        McpServer::Command { .. } => String::new(),
+    };
     step.set(&NewConnector {
         connector,
         name,
         server,
         used_in,
     })?;
+    sign_ins::decides_network(step, connector, &url, network)?;
     for key in keys {
         keys::keep(step, connector, key)?;
     }

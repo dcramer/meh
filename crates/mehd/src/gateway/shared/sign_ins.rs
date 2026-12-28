@@ -3,6 +3,7 @@ mod ending;
 mod hearing;
 mod kinds;
 mod moved;
+mod network;
 mod place;
 mod renewing;
 mod service;
@@ -39,7 +40,11 @@ use meh_link::{
     servers::AUTHORIZATION,
     shared::{self, McpServer, Whose},
 };
-use meh_proto::{extension::is_own, id::DeviceId};
+use meh_proto::{
+    extension::is_own,
+    id::{ConnectorId, DeviceId},
+};
+use network::{ConnectorClients, Decided, origin_of};
 use place::Place;
 use service::{Attempt, Ended, Services, Session};
 use std::{
@@ -52,6 +57,7 @@ use unsaved::Unsaved;
 pub use built_in::{App, BuiltIn, WithASecret};
 pub use hearing::{Listener, answered, heard, hears, is_heard, is_heard_by, turned_away};
 pub use moved::githubs_own_is_its_extensions;
+pub use network::{Access, ConnectorClient, Network};
 pub use renewing::{renew_now, until_renewed};
 pub use service::Error;
 pub use unsaved::keep_unsaved;
@@ -81,6 +87,7 @@ pub struct State {
     unsaved: unsaved::All,
     heard: BTreeMap<Whose, hearing::Known>,
     listener: Option<Listener>,
+    networks: BTreeMap<ConnectorId, Decided>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -116,8 +123,14 @@ impl State {
             services: Services::on(internet, built_in),
             signed_out: SIGNED_OUT.load(tx)?,
             still_open: still_open::load(tx)?,
+            networks: stored_values::load_all(tx, ValueKind::ConnectorNetwork)?,
             ..Self::default()
         })
+    }
+
+    fn network(&self, whose: Whose, url: &str) -> Option<Network> {
+        let its = self.networks.get(&whose.connector()?)?;
+        (its.origin == origin_of(url)).then_some(its.network)
     }
 
     fn sign_outs(&self, whose: Whose) -> u64 {
@@ -269,16 +282,35 @@ pub fn may_want_one(server: &McpServer) -> bool {
     is_bare && !server.is_on_the_device()
 }
 
-pub async fn with_its_sign_in(gateway: &Gateway, mut server: McpServer) -> McpServer {
+pub async fn with_its_sign_in(
+    gateway: &Gateway,
+    whose: Option<Whose>,
+    mut server: McpServer,
+) -> (McpServer, Option<Network>) {
     if !may_want_one(&server) {
-        return server;
+        return (server, None);
     }
-    let services = gateway.with(|core| core.view().mine::<State>().services.clone());
-    if let McpServer::Http { url, sign_in, .. } = &mut server {
-        let wants_one = timeout(FOUND_WITHIN, services.wants_one(url)).await;
-        *sign_in = wants_one.is_ok_and(|wants_one| wants_one.unwrap_or(false));
-    }
-    server
+    let McpServer::Http { url, sign_in, .. } = &mut server else {
+        return (server, None);
+    };
+    let (services, network) = gateway.with(|core| {
+        let view = core.view();
+        let mine = view.mine::<State>();
+        let network = whose.and_then(|whose| mine.network(whose, url));
+        (mine.services.clone(), network)
+    });
+    let wants = timeout(FOUND_WITHIN, services.wants_one(url, network)).await;
+    let wants = wants.ok().and_then(std::result::Result::ok);
+    let wants = wants.unwrap_or_default();
+    *sign_in = wants.a_sign_in;
+    (server, wants.network)
+}
+
+pub fn why_not_renewed(view: &View, whose: Whose) -> Option<String> {
+    let (_, session) = held(view.secrets(), whose)?;
+    let can_come_back = session.is_over() && can_come_back(view, whose);
+    let known = view.mine::<State>().heard.get(&whose);
+    known?.renewal_problem.clone().filter(|_| can_come_back)
 }
 
 pub fn token(settings: &shared::State, secrets: &Secrets, whose: Whose) -> Option<String> {
@@ -347,6 +379,12 @@ pub fn forget(step: &mut Step) -> Result<()> {
     let mine = step.mine::<State>();
     let settings = step.settings();
     let unread = step.unread();
+    let without_a_connector: Vec<_> = mine
+        .networks
+        .keys()
+        .filter(|id| !settings.connectors.contains_key(id) && !unread.contains(&Whose::from(**id)))
+        .copied()
+        .collect();
     let is_over = |whose: &Whose| !has_a_sign_in(settings, *whose) && !unread.contains(whose);
     let signed_out: Vec<_> = mine.signed_out().filter(is_over).collect();
     let is_gone = |whose: &&Whose| !is_there(settings, **whose) && !unread.contains(*whose);
@@ -357,7 +395,75 @@ pub fn forget(step: &mut Step) -> Result<()> {
     for whose in still_open {
         still_open::changes(step, whose, BTreeMap::clear)?;
     }
+    for id in without_a_connector {
+        sets_network(step, id, None)?;
+    }
     forget_those_for_another_place(step)
+}
+
+fn sets_network(step: &mut Step, id: ConnectorId, decided: Option<Decided>) -> Result<()> {
+    stored_values::set(
+        step.tx(),
+        ValueKind::ConnectorNetwork,
+        &id,
+        decided.as_ref(),
+    )?;
+    step.change(move |state: &mut State| match decided {
+        Some(decided) => drop(state.networks.insert(id, decided)),
+        None => drop(state.networks.remove(&id)),
+    });
+    Ok(())
+}
+
+pub fn decides_network(
+    step: &mut Step,
+    id: ConnectorId,
+    url: &str,
+    network: Option<Network>,
+) -> Result<()> {
+    let is_its = step.settings().connectors.get(&id).is_some_and(
+        |its| matches!(&its.server, McpServer::Http { url: its, .. } if origin_of(its) == origin_of(url)),
+    );
+    let is_decided = step.mine::<State>().network(id.into(), url).is_some();
+    let Some(network) = network.filter(|_| is_its && !is_decided) else {
+        return Ok(());
+    };
+    let decided = Decided {
+        origin: origin_of(url),
+        network,
+    };
+    sets_network(step, id, Some(decided))
+}
+
+pub fn has_learned_network(
+    gateway: &Gateway,
+    whose: Whose,
+    url: &str,
+    network: Option<Network>,
+) -> Option<Network> {
+    let id = whose.connector().filter(|_| network.is_some())?;
+    let saved = gateway.with(|core| {
+        let is_known = core.view().mine::<State>().network(whose, url).is_some();
+        match is_known {
+            true => Ok(()),
+            false => core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+                decides_network(step, id, url, network)
+            }),
+        }
+    });
+    if let Err(error) = saved {
+        meh_telemetry::report!(error, "couldn't save which network a connector is on");
+    }
+    gateway.with(|core| core.view().mine::<State>().network(whose, url))
+}
+
+pub fn connector_clients(
+    view: &View,
+    whose: Whose,
+    url: &str,
+) -> (ConnectorClients, Option<Network>) {
+    let mine = view.mine::<State>();
+    (mine.services.clients().clone(), mine.network(whose, url))
 }
 
 pub fn forget_device(step: &mut Step, gone: DeviceId) {
@@ -424,21 +530,27 @@ fn is_signed_out(step: &mut Step, whose: Whose, since_ms: Option<u64>) -> Result
 
 pub async fn start(gateway: Gateway, caller: Caller, asked: StartSignIn) -> Result<SignInStarted> {
     let whose = asked.connector;
-    let (place, installation, services, sign_outs, has_one) = gateway.with(|core| {
+    let (place, network, installation, services, sign_outs, has_one) = gateway.with(|core| {
         let view = core.view();
         let (mine, settings) = (view.mine::<State>(), &view.index().state);
         let place = Place::of(settings, whose)?;
         let (installation, sign_outs) = (installation(settings, whose), mine.sign_outs(whose));
         let has_one = held(view.secrets(), whose).is_some();
+        let network = match &place {
+            Place::Server(url) => mine.network(whose, url),
+            _ => None,
+        };
         Result::Ok((
             place,
+            network,
             installation,
             mine.services.clone(),
             sign_outs,
             has_one,
         ))
     })?;
-    let (url, attempt) = services.begin(place, asked.redirect).await?;
+    let (url, attempt) = services.begin(place, network, asked.redirect).await?;
+    has_learned_network(&gateway, whose, attempt.server(), attempt.network());
     let url = match has_one {
         true => service::asking_which_account(&url),
         false => url,
@@ -608,6 +720,9 @@ fn is_signed_in(step: &mut Step, whose: Whose, began: &Began, session: &Session)
         }
         Ok(())
     })?;
+    if let Some(id) = whose.connector() {
+        decides_network(step, id, &session.server, session.network)?;
+    }
     let id = SecretId::SignIn { whose };
     step.secrets()
         .set(&id, session.kept(), Some(Given::ByYou))?;

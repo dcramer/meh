@@ -15,8 +15,13 @@ impl Internet {
     ) -> Self {
         let look_up: LookUp = Arc::new(move |name| {
             let found = look_up(&name).into_iter().map(|at| at.parse().unwrap());
-            let found = found.collect();
-            Box::pin(async move { Ok(found) })
+            let found: Vec<_> = found.collect();
+            Box::pin(async move {
+                match found.is_empty() {
+                    true => Err(std::io::ErrorKind::NotFound.into()),
+                    false => Ok(found),
+                }
+            })
         });
         Self::with(builder, Leads::By(Names::of(look_up, |_| false, pretend)))
     }
@@ -155,4 +160,30 @@ async fn behind_a_proxy_nothing_goes_around_it() {
     assert_eq!(asked.await, "CONNECT localhost:443 HTTP/1.1\r\n");
     let ended = meh_testing::soon(again.wait()).await;
     assert!(ended.unwrap().success());
+}
+
+#[test]
+fn a_connector_behind_a_proxy_is_left_to_the_proxy() {
+    let leads = || Leads::By(Names::pretend(([127, 0, 0, 1], 443).into()));
+    let looks_up = |proxies: ConnectorProxies, at: &str| {
+        let internet = Internet {
+            connector_proxies: proxies,
+            ..Internet::with(tls::internet(), leads())
+        };
+        let names = internet.names_for_a_connector(&Url::parse(at).unwrap());
+        names.is_some()
+    };
+    let (http, https) = ("http://mcp.example/", "https://mcp.example/");
+    let none = ConnectorProxies::default();
+    assert!(looks_up(none, http) && looks_up(none, https));
+    let only_http = ConnectorProxies { http: true, ..none };
+    assert!(!looks_up(only_http, http) && looks_up(only_http, https));
+    let only_https = ConnectorProxies {
+        https: true,
+        ..none
+    };
+    assert!(looks_up(only_https, http) && !looks_up(only_https, https));
+    let behind = Internet::with(tls::internet(), Leads::Through("http://127.0.0.1:9".into()));
+    let at = Url::parse(http).unwrap();
+    assert!(behind.names_for_a_connector(&at).is_none());
 }

@@ -112,3 +112,106 @@ fn only_the_usual_port_of_a_public_address_will_do() {
     assert!(lets("8.8.8.8:443") && lets("[2606:4700::1]:443"));
     assert!(!lets("8.8.8.8:8443") && !lets("8.8.8.8:80") && !lets("10.0.0.5:443"));
 }
+
+#[tokio::test]
+async fn an_error_says_if_an_address_was_kept_from_nearby() {
+    let names = far_away(names(|name| match name {
+        "home.example" => vec!["192.168.1.1", "fd00::1"],
+        "both.example" => vec!["192.168.1.1", "8.8.8.8"],
+        "out.example" => vec!["8.8.8.8", "2606:4700::1"],
+        _ => vec![],
+    }));
+    let is_kept = async |name: &str| {
+        let found = names.resolve(name.parse().unwrap()).await;
+        found.err().map(|why| was_kept_from_nearby(&*why))
+    };
+    assert_eq!(is_kept("home.example").await, Some(true));
+    assert_eq!(is_kept("gone.example").await, Some(false));
+    assert_eq!(is_kept("both.example").await, None);
+    assert!(names.has_a_nearby_address("home.example").await);
+    assert!(names.has_a_nearby_address("both.example").await);
+    assert!(!names.has_a_nearby_address("out.example").await);
+    assert!(!names.has_a_nearby_address("gone.example").await);
+    for (address, is_fine) in [("8.8.8.8", true), ("10.0.0.5", false), ("::1", false)] {
+        let checked = names.check_address(address.parse().unwrap()).await;
+        assert_eq!(checked.is_ok(), is_fine, "{address}");
+    }
+    let led = led_to(&names.at_any_port(), "out.example").await;
+    assert_eq!(led, ["8.8.8.8:0", "[2606:4700::1]:0"]);
+}
+
+#[tokio::test]
+async fn not_knowing_what_an_address_really_is_isnt_the_same_as_nearby() {
+    let look_up: LookUp = Arc::new(|name| {
+        Box::pin(async move {
+            match name.as_str() {
+                "ipv4only.arpa" => Err(io::Error::other("no answer")),
+                "company.example" => Ok(vec!["fd7a:115c:a1e0::1".parse().unwrap()]),
+                _ => Ok(vec!["2606:4700::1".parse().unwrap()]),
+            }
+        })
+    });
+    let names = far_away(look_up);
+    let is_kept = async |name: &str| {
+        let found = names.resolve(name.parse().unwrap()).await;
+        found.err().map(|why| was_kept_from_nearby(&*why))
+    };
+    assert_eq!(is_kept("acme.dev").await, Some(false));
+    assert_eq!(is_kept("company.example").await, Some(true));
+    assert!(!names.has_a_nearby_address("acme.dev").await);
+}
+
+#[tokio::test]
+async fn a_clouds_metadata_is_left_wherever_a_name_leads() {
+    let names = far_away(names(|name| match name {
+        "ipv4only.arpa" => vec!["2a02:8070::192.0.0.170"],
+        "cloud.example" => vec!["169.254.169.254", "168.63.129.16", "fd00:ec2::254"],
+        _ => vec!["169.254.169.254", "10.0.0.5"],
+    }));
+    let others = AllButCloudMetadata::as_looked_up_by(&names);
+    let cloud = others.resolve("cloud.example".parse().unwrap()).await;
+    assert!(cloud.is_err_and(|why| was_kept_from_cloud_metadata(&*why)));
+    let company = others.resolve("company.example".parse().unwrap()).await;
+    let company: Vec<_> = company.unwrap().map(|at| at.to_string()).collect();
+    assert_eq!(company, ["10.0.0.5:0"]);
+    for (ip, is_left) in [
+        ("::ffff:169.254.169.254", true),
+        ("64:ff9b::169.254.169.254", true),
+        ("2a02:8070::169.254.169.254", true),
+        ("2a02:8070::10.0.0.5", false),
+        ("169.254.7.7", false),
+    ] {
+        let checked = others.check_address(ip.parse().unwrap()).await;
+        assert_eq!(checked.is_err(), is_left, "{ip}");
+    }
+}
+
+#[tokio::test]
+async fn an_address_beside_this_computer_is_nearby_even_if_nobody_can_say_what_is_translated() {
+    let look_up: LookUp = Arc::new(|name| {
+        Box::pin(async move {
+            match name.as_str() {
+                "ipv4only.arpa" => Err(io::Error::other("no answer")),
+                _ => Ok(vec!["2606:4700::1".parse().unwrap()]),
+            }
+        })
+    });
+    let names = Names::of(look_up, |_| true, None);
+    let found = names.resolve("home.example".parse().unwrap()).await;
+    assert!(found.is_err_and(|why| was_kept_from_nearby(&*why)));
+}
+
+#[tokio::test]
+async fn an_address_that_cant_be_a_clouds_metadata_needs_no_other_lookup() {
+    let look_up: LookUp = Arc::new(|name| {
+        Box::pin(async move {
+            match name.as_str() {
+                "ipv4only.arpa" => panic!("nothing depends on it"),
+                _ => Ok(vec!["fd12:3456::5".parse().unwrap()]),
+            }
+        })
+    });
+    let others = AllButCloudMetadata::as_looked_up_by(&far_away(look_up));
+    let found = others.resolve("company.example".parse().unwrap()).await;
+    assert_eq!(found.unwrap().count(), 1);
+}

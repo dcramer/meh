@@ -442,6 +442,11 @@ fn seed_stored_values(db: &Connection, its: &Those) {
             format!("connector/{connector}/KEY"),
             json!({"since_ms": 1, "from": "KEY", "on": device}),
         ),
+        (
+            ValueKind::ConnectorNetwork,
+            connector.to_string(),
+            json!({"origin": "https://mcp.acme.dev", "network": "internet"}),
+        ),
         (ValueKind::FlaggedThrough, device.to_string(), json!(5)),
         (
             ValueKind::FoundAgent,

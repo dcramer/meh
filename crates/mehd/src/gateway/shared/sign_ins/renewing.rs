@@ -133,11 +133,16 @@ pub(super) async fn renews(
     let (services, exchange) = gateway.with(|core| {
         let mut view = core.view();
         let mine = view.mine_mut::<State>();
+        let network = mine.network(whose, &session.server);
+        session.network = network.or(session.network);
         (mine.services.clone(), mine.exchanges.begins(whose))
     });
     let before = session.access().map(str::to_owned);
     let wanted_it = session.needs_renewing();
-    match services.renew(whose, &mut session).await {
+    let renewed = services.renew(whose, &mut session).await;
+    let problem = renewed.as_ref().err().filter(|error| error.passes());
+    hearing::renewal_ended(gateway, whose, problem.map(ToString::to_string));
+    match renewed {
         Ok(()) if session.access() == before.as_deref() => {
             hearing::didnt_help(gateway, whose, before.as_deref());
         }

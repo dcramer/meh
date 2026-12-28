@@ -98,6 +98,7 @@ impl Token {
     }
 }
 
+#[derive(Clone)]
 pub struct Address {
     pub url: String,
     pub secrets: BTreeMap<String, String>,
@@ -296,9 +297,9 @@ impl Web {
         let method = message["method"].as_str().unwrap_or_default();
         let (request, token) = self.message(headers, &message)?;
         let response = request.sends().await.map_err(|error| {
+            let host = self.url.host_str().unwrap_or("it");
             if error.is_connect() {
-                let host = self.url.host_str();
-                return down(format!("couldn't reach {}", host.unwrap_or("it"))).into();
+                return Refusal::not_connected(host, &error).into();
             }
             let error = error.without_url();
             let mut why: &dyn std::error::Error = &error;

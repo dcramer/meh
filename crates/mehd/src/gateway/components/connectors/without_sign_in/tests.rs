@@ -445,7 +445,7 @@ async fn concurrent_sign_in_wins_over_without_sign_in_probe() {
     let gateway = &shop.bench.gateway;
     let request = gateway.with(|core| build_probe(&core.view(), connector()));
     let request = request.unwrap();
-    let result = run_probe(&request)
+    let result = run_probe(gateway, connector(), &request)
         .await
         .map_err(|why| why.message)
         .unwrap();

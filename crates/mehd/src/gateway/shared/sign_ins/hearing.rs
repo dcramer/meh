@@ -19,6 +19,7 @@ pub(super) struct Known {
     is_turned_away: bool,
     didnt_help: bool,
     wasnt_renewed: Option<String>,
+    pub(super) renewal_problem: Option<String>,
 }
 
 fn is_within(since: Option<u64>, limit_ms: u64, now: u64) -> bool {
@@ -133,6 +134,16 @@ pub fn is_heard(view: &mut View, whose: Whose, said: &Heard) -> bool {
         renewing::renews_soon(view, whose);
     }
     then == Then::IsShown
+}
+
+pub(super) fn renewal_ended(gateway: &Gateway, whose: Whose, problem: Option<String>) {
+    gateway.with(|core| {
+        let mut view = core.view();
+        let heard = &mut view.mine_mut::<State>().heard;
+        if problem.is_some() || heard.contains_key(&whose) {
+            heard.entry(whose).or_default().renewal_problem = problem;
+        }
+    });
 }
 
 pub(super) fn didnt_help(gateway: &Gateway, whose: Whose, access: Option<&str>) {

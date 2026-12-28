@@ -41,6 +41,7 @@ kinds! {
     Changed "changed" Delete,
     Click "click" Delete,
     ConnectorKey "connector_key" Keep,
+    ConnectorNetwork "connector_network" Delete,
     ExtensionCatalog "extension_catalog" Delete,
     FlaggedThrough "flagged_through" Delete,
     FoundAgent "found_agent" Delete,

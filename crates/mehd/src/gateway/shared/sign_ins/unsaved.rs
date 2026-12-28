@@ -1,4 +1,6 @@
-use super::{State, are_shown, hearing, held, renewing, service::Session, still_open};
+use super::{
+    State, are_shown, decides_network, hearing, held, renewing, service::Session, still_open,
+};
 use crate::gateway::{
     Gateway, Keep, Result, Step, View, While,
     base::secrets::{Secret, SecretId},
@@ -38,6 +40,7 @@ fn keeps(step: &mut Step, whose: Whose, it: &Unsaved) -> Result<()> {
     let has_ended = has.as_ref().is_some_and(Session::has_ended);
     let access = |its: &Option<Session>| its.as_ref()?.access().map(str::to_owned);
     let has_another = access(&has).is_some() && access(&has) != access(&had);
+    let learned = has.as_ref().map(|its| (its.server.clone(), its.network));
     let same = had
         .zip(has)
         .and_then(|(had, has)| has.is_of_the_same_user(&had));
@@ -49,6 +52,9 @@ fn keeps(step: &mut Step, whose: Whose, it: &Unsaved) -> Result<()> {
             None => secrets.must_end(&id, is),
         },
         None => {}
+    }
+    if let (true, Some(id), Some((server, network))) = (is_yours, whose.connector(), learned) {
+        decides_network(step, id, &server, network)?;
     }
     if is_yours && has_another {
         hearing::is_renewed(step, whose);

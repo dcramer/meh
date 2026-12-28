@@ -3,6 +3,7 @@ mod tests;
 
 use super::{
     State,
+    connecting::connect,
     serving::{self, BYTES_AT_ONCE, EndsIfLeft, Known, now_known},
     skills, tools_described,
 };
@@ -11,7 +12,7 @@ use crate::{
         Gateway, Keep, Result, Step, View, While, base::secrets::SecretId, shared::sign_ins,
     },
     mcp::{
-        Address, Client, Hidden, Place, Refusal, Room,
+        Address, Client, Hidden, Refusal, Room,
         skills::{Found, GET, LookUps, are_served},
     },
     mcp_servers::{CachedEra, ConnectionStatus, ServerCapabilities, ServerConfig, ToolSummaries},
@@ -58,7 +59,7 @@ pub(super) async fn try_without_sign_in(gateway: &Gateway, id: ConnectorId) -> R
     let Some(request) = gateway.with(|core| build_probe(&core.view(), id)) else {
         return Ok(());
     };
-    match timeout(PROBE_TIMEOUT, run_probe(&request)).await {
+    match timeout(PROBE_TIMEOUT, run_probe(gateway, id, &request)).await {
         Ok(Ok(result)) => save_if_still_signed_out(gateway, id, request, result),
         Ok(Err(why)) => {
             tracing::debug!("{id} isn't open to anybody: {}", why.message);
@@ -87,12 +88,16 @@ fn build_probe(view: &View, id: ConnectorId) -> Option<ProbeRequest> {
     })
 }
 
-async fn run_probe(request: &ProbeRequest) -> std::result::Result<ProbeResult, Refusal> {
+async fn run_probe(
+    gateway: &Gateway,
+    id: ConnectorId,
+    request: &ProbeRequest,
+) -> std::result::Result<ProbeResult, Refusal> {
     let McpServer::Http { url, .. } = &request.config.server else {
         return Err("it isn't a server on the web".into());
     };
     let hidden = Hidden::new(request.secrets.values(), None);
-    let place = Place::Web(Address {
+    let address = Address {
         url: url.clone(),
         secrets: request.secrets.clone(),
         token: None,
@@ -100,8 +105,9 @@ async fn run_probe(request: &ProbeRequest) -> std::result::Result<ProbeResult, R
         settings: request.config.settings(),
         room: Some(Room::of(BYTES_AT_ONCE)),
         through: None,
-    });
-    let client = Arc::new(Client::connect(&place, hidden.clone(), None).await?);
+    };
+    let connected = connect(gateway, id.into(), address, hidden.clone(), None).await;
+    let client = Arc::new(connected?);
     let _ends = EndsIfLeft::without_an_account(client.clone());
     let capabilities = fetch_capabilities(&client, request).await?;
     Ok(ProbeResult {

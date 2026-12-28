@@ -455,6 +455,33 @@ async fn a_renewed_one_that_cant_be_saved_is_saved_later_and_never_asked_for_aga
 }
 
 #[tokio::test]
+async fn the_network_a_renewal_used_is_saved_with_what_it_brought() {
+    let office = Office::new().await;
+    let session = office.service.session(0, now_ms() + 60_000, true);
+    let mut session: Value = serde_json::from_str(&session).unwrap();
+    session["network"] = "internet".into();
+    office.holds(session.to_string());
+    let gateway = &office.bench.gateway;
+    let url = format!("{}/mcp", office.service.at);
+    let network = || {
+        gateway.with(|core| {
+            core.view()
+                .mine::<State>()
+                .network(connector().into(), &url)
+        })
+    };
+    let database = office.bench.refuse("INSERT ON secrets");
+    let works = office.works();
+    renew_now(gateway).await;
+    works.abort();
+    assert_eq!(network(), None);
+    allow(&database);
+    keep_unsaved(gateway).unwrap();
+    assert_eq!(office.lent().as_deref(), Some("access-1"));
+    assert_eq!(network(), Some(Network::Internet));
+}
+
+#[tokio::test]
 async fn a_new_one_that_can_be_neither_saved_nor_ended_is_ended_later() {
     let office = Office::new().await;
     let _works = office.works();

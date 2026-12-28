@@ -510,3 +510,43 @@ async fn a_key_for_github_is_saved_as_its_sent() {
         assert_eq!(held.as_deref(), Some("Bearer github_pat_1"));
     }
 }
+
+#[test]
+fn what_was_learned_about_its_network_is_kept_with_a_connector_thats_added() {
+    let office = Office::new();
+    let gateway = &office.bench.gateway;
+    let new = |network| New {
+        name: "Linear".to_owned(),
+        server: McpServer::Http {
+            url: LINEAR.to_owned(),
+            secrets: BTreeMap::new(),
+            sign_in: true,
+        },
+        is_for: None,
+        keys: vec![],
+        network,
+    };
+    let asked = AddConnector {
+        connector: connector(),
+        from: AddFrom::Typed {
+            words: LINEAR.to_owned(),
+        },
+        used_in: UsedIn::default(),
+        key: None,
+        agreed: false,
+    };
+    let network = Some(Network::Internet);
+    let caller = office.caller();
+    gateway
+        .with(|core| {
+            core.act(&caller, Keep::ForSure, |step| {
+                add(step, &asked, new(network))
+            })
+        })
+        .unwrap();
+    let kept = |gateway: &Gateway| {
+        gateway.with(|core| sign_ins::connector_clients(&core.view(), connector().into(), LINEAR).1)
+    };
+    assert_eq!(kept(gateway), network);
+    assert_eq!(kept(&office.bench.opened_again_online()), network);
+}

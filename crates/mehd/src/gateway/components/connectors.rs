@@ -1,4 +1,5 @@
 mod adding;
+mod connecting;
 pub mod icons;
 mod keys;
 mod known;

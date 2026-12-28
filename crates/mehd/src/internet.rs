@@ -20,6 +20,7 @@ use url::Url;
 
 const STAYS_CONNECTED: Duration = Duration::from_secs(30);
 const PROXIES: [&str; 4] = ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"];
+const HTTP_PROXIES: [&str; 4] = ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"];
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Unreached {
@@ -46,6 +47,23 @@ pub async fn at_most(most: usize, mut reply: Response) -> Option<Vec<u8>> {
 pub struct Internet {
     sender: Option<Sender>,
     names: Option<Names>,
+    connector_proxies: ConnectorProxies,
+}
+
+#[derive(Clone, Copy, Default)]
+struct ConnectorProxies {
+    http: bool,
+    https: bool,
+}
+
+impl ConnectorProxies {
+    fn here() -> Self {
+        let is_set = |name: &str| std::env::var_os(name).is_some_and(|proxy| !proxy.is_empty());
+        Self {
+            http: HTTP_PROXIES.into_iter().any(is_set),
+            https: PROXIES.into_iter().any(is_set),
+        }
+    }
 }
 
 impl fmt::Debug for Internet {
@@ -146,7 +164,10 @@ impl Internet {
                 Some(trusted) => tls::trusting_only(trusted),
                 None => tls::internet(),
             };
-            Self::with(how(builder), leads.clone())
+            Self {
+                connector_proxies: ConnectorProxies::here(),
+                ..Self::with(how(builder), leads.clone())
+            }
         })
     }
 
@@ -155,6 +176,7 @@ impl Internet {
         Self {
             sender: sender.ok(),
             names: None,
+            connector_proxies: ConnectorProxies::default(),
         }
     }
 
@@ -162,6 +184,7 @@ impl Internet {
         Self {
             sender: None,
             names: None,
+            connector_proxies: ConnectorProxies::default(),
         }
     }
 
@@ -185,6 +208,7 @@ impl Internet {
         Self {
             sender: sender.ok(),
             names,
+            connector_proxies: ConnectorProxies::default(),
         }
     }
 
@@ -199,6 +223,15 @@ impl Internet {
     pub async fn reaches(&self, name: &str, port: u16) -> Result<TcpStream, Unreached> {
         let names = self.names.as_ref().ok_or(Unreached::BehindAProxy)?;
         Ok(names.reaches(name, port).await?)
+    }
+
+    pub fn names_for_a_connector(&self, at: &Url) -> Option<Names> {
+        let is_behind_a_proxy = match at.scheme() {
+            "http" => self.connector_proxies.http,
+            _ => self.connector_proxies.https,
+        };
+        let names = self.names.clone().filter(|_| !is_behind_a_proxy);
+        names.map(Names::at_any_port)
     }
 
     pub fn looks_names_up_itself(&self) -> bool {
