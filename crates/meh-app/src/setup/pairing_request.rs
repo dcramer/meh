@@ -222,7 +222,6 @@ impl Shell {
             .font_weight(FontWeight::SEMIBOLD)
             .text_size(px(44.))
             .line_height(relative(1.2))
-            .text_color(look(cx).text)
             .child(let_in.code.reveal().to_owned());
         let elsewhere = (let_in.is_heard == Some(false)).then(|| {
             text("There, choose Settings, Devices, Add device, Computer.", cx).into_any_element()

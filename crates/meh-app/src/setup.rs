@@ -1330,19 +1330,11 @@ impl Shell {
         let Some(setup) = self.page_of_setup() else {
             return div().into_any_element();
         };
-        let says_it_itself = matches!(setup.step, Step::Project { .. });
-        let trouble = setup.trouble.clone().filter(|_| !says_it_itself);
         if let Some(face) = setup.face.clone() {
             return self.render_first_run(&face, window, cx);
         }
-        let content = match &setup.step {
-            Step::Project { .. } => {
-                let mut content = self.render_which_project("Add a project", cx);
-                content.push(self.foot(None, vec![], cx));
-                content
-            }
-            _ => vec![],
-        };
+        let mut content = self.render_which_project(setup, "Add a project", cx);
+        content.push(self.foot(None, vec![], cx));
         div()
             .id("setup")
             .flex_1()
@@ -1371,8 +1363,7 @@ impl Shell {
                     .flex()
                     .flex_col()
                     .gap(px(16.))
-                    .children(content)
-                    .children(trouble.map(|trouble| trouble_line(&trouble, cx))),
+                    .children(content),
             )
             .into_any_element()
     }
@@ -1393,17 +1384,17 @@ impl Shell {
             Step::Repository(for_what) => self.render_add_repository(*for_what, setup, cx),
             Step::Computer(_) => self.render_add_device(window, cx),
             Step::Joined { worker, agents } => self.render_joined(*worker, agents, cx),
-            Step::Bring(_) => self.render_bring(cx),
+            Step::Bring(bring) => self.render_bring(bring, cx),
             Step::Clones {
                 worker,
                 folders,
                 moves,
-            } => self.render_clones(*worker, &folders.now(), *moves, cx),
+            } => self.render_clones(setup, *worker, &folders.now(), *moves, cx),
             Step::Folder {
                 project,
                 worker,
                 moves,
-            } => self.render_folder(*project, *worker, *moves, cx),
+            } => self.render_folder(setup, *project, *worker, *moves, cx),
             Step::New(making) => self.render_new_project(making, cx),
             _ => self.render_add_profile(cx),
         };

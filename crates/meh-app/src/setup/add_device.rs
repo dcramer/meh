@@ -6,7 +6,7 @@ use crate::{
     setup::{Agents, Pick, Setup, Step, first_run::own_name, online},
     shell::{At, Shell},
     theme::look,
-    ui::{self, Hangs as _, Weight, busy, done, failed, field, sentence, text},
+    ui::{self, Hangs as _, Weight, busy, done, field, sentence, text},
     ui_inspector::{self, Named as _},
 };
 use gpui_kit::{component::scroll::ScrollableElement as _, prelude::FluentBuilder as _, *};
@@ -768,7 +768,7 @@ impl Shell {
         if let Some(asks) = self.render_switch(cx) {
             return asks;
         }
-        let Some((_, new)) = self.adds_a_device() else {
+        let Some((setup, new)) = self.adds_a_device() else {
             return (title, vec![]);
         };
         if self.hub.read(cx).reach() == Reachability::OnlyItself
@@ -777,17 +777,17 @@ impl Shell {
             return (title, self.render_only_itself(cx));
         }
         match &new.view {
-            View::Start => (title, self.render_start(cx)),
+            View::Start => (title, self.render_start(setup, cx)),
             View::Phone => ("Add a phone or iPad".into(), self.render_phone(new, cx)),
             View::Computer => (
                 "Open meh on it".into(),
-                self.render_new_code(new, window, cx),
+                self.render_new_code(setup, new, window, cx),
             ),
             View::Link => (
                 "Paste this into meh there".into(),
                 self.render_link(new, cx),
             ),
-            View::Server => (title, self.render_server(cx)),
+            View::Server => (title, self.render_server(setup, cx)),
             View::Command if self.hub.read(cx).is_shut_in() => {
                 let title = "Set up your new gateway".to_owned();
                 (title, self.render_gateway_command(new, cx))
@@ -862,18 +862,15 @@ impl Shell {
     }
 
     fn ways_in(&self, code: &NewCode, cx: &App) -> Vec<String> {
-        let hub = self.hub.read(cx);
-        let gateway = hub.link.as_ref().map(|link| link.paired().gateway);
-        let now = gateway.map_or(&[][..], |id| reachability::addresses(&hub.index, id));
-        match now {
-            [] => code.addresses.clone(),
-            now => now.to_vec(),
+        match self.own_addresses(cx) {
+            now if now.is_empty() => code.addresses.clone(),
+            now => now,
         }
     }
 
-    fn render_start(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn render_start(&self, setup: &Setup, cx: &mut Context<Self>) -> Vec<AnyElement> {
         if self.hub.read(cx).is_shut_in() {
-            return self.render_server(cx);
+            return self.render_server(setup, cx);
         }
         let choice = |icon: &'static str, words: &'static str, view: fn() -> View| {
             Row::new(words)
@@ -897,13 +894,11 @@ impl Shell {
 
     fn render_new_code(
         &self,
+        setup: &Setup,
         new: &NewDevice,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let Some(setup) = &self.setup else {
-            return vec![];
-        };
         let boxes = code_boxes::render(&setup.field, &look(cx), false, window, cx);
         let state = match new.typed {
             Some(_) => busy("Waiting for it to connect", cx),
@@ -920,10 +915,7 @@ impl Shell {
         content
     }
 
-    fn render_server(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let Some(setup) = &self.setup else {
-            return vec![];
-        };
+    fn render_server(&self, setup: &Setup, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let hub = self.hub.read(cx);
         let is_shut_in = hub.is_shut_in();
         let mut content = vec![];
@@ -983,7 +975,12 @@ impl Shell {
         (!self.has_failed()).then(|| busy("Getting a code", cx))
     }
 
-    fn render_no_code(&self, new: &NewDevice, cx: &mut Context<Self>) -> Option<Vec<AnyElement>> {
+    fn render_no_code(
+        &self,
+        new: &NewDevice,
+        expired: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Option<Vec<AnyElement>> {
         let Some(code) = &new.code else {
             return Some(self.render_getting_a_code(cx).into_iter().collect());
         };
@@ -991,14 +988,14 @@ impl Shell {
             let fresh = ui::button("fresh", "Get a new one", Weight::Plain, cx)
                 .on_click(cx.listener(|shell, _, window, cx| shell.fresh_code(window, cx)));
             let line = div().flex().items_center().gap(px(10.));
-            let line = line.child(text("That code expired.", cx)).child(fresh);
+            let line = line.child(text(expired, cx)).child(fresh);
             vec![line.into_any_element()]
         })
     }
 
     fn render_phone(&self, new: &NewDevice, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let back = self.view_button("by-name", "Back", || View::Start, cx);
-        if let Some(mut content) = self.render_no_code(new, cx) {
+        if let Some(mut content) = self.render_no_code(new, "That code expired.", cx) {
             content.push(self.foot(None, vec![back], cx));
             return content;
         }
@@ -1022,7 +1019,7 @@ impl Shell {
                 "Whoever opens meh on it can run things on your devices.",
                 cx,
             ),
-            waits_to_pair(cx),
+            waits_for_device("Waiting for it to pair", cx),
         ];
         content.extend(self.why_tailscale(cx));
         content.push(self.foot(Some(copy.into_any_element()), vec![back], cx));
@@ -1031,43 +1028,33 @@ impl Shell {
 
     fn render_link(&self, new: &NewDevice, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let back = self.view_button("by-name", "Back", || View::Computer, cx);
-        if let Some(mut content) = self.render_no_code(new, cx) {
+        if let Some(mut content) = self.render_no_code(new, "That code expired.", cx) {
             content.push(self.foot(None, vec![back], cx));
             return content;
         }
         let Some(code) = &new.code else { return vec![] };
         let link = client::invitation(&self.ways_in(code, cx), &code.code.0);
-        let mut content = vec![self.command_box(link, cx), waits_to_pair(cx)];
+        let mut content = vec![
+            self.command_box(link, cx),
+            waits_for_device("Waiting for it to pair", cx),
+        ];
         content.extend(self.why_tailscale(cx));
         content.push(self.foot(None, vec![back], cx));
         content
     }
 
     fn render_command(&self, new: &NewDevice, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let Some(code) = &new.code else {
-            return self.render_getting_a_code(cx).into_iter().collect();
-        };
-        if code.expires_ms <= meh_client::now_ms() {
-            let fresh = ui::button("fresh", "Get a new one", Weight::Plain, cx)
-                .on_click(cx.listener(|shell, _, window, cx| shell.fresh_code(window, cx)));
-            let line = div().flex().items_center().gap(px(10.));
-            let line = line.child(text("That command expired.", cx)).child(fresh);
-            return vec![line.into_any_element()];
+        if let Some(content) = self.render_no_code(new, "That command expired.", cx) {
+            return content;
         }
+        let Some(code) = &new.code else { return vec![] };
         let ways = self.ways_in(code, cx);
         let join = |installer: &Installer| installer.join_command(&ways, &code.code.0);
         let command = self.install_command(join, cx);
         if !self.has_an_installer() {
             return vec![command];
         }
-        let waits = div()
-            .flex()
-            .flex_wrap()
-            .justify_between()
-            .gap(px(8.))
-            .child(busy("Waiting for it to join", cx))
-            .child(ui::quiet("Works once, for 10 minutes", cx));
-        vec![command, waits.into_any_element()]
+        vec![command, waits_for_device("Waiting for it to join", cx)]
     }
 
     fn render_gateway_command(&self, new: &NewDevice, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -1432,13 +1419,13 @@ impl Shell {
 pub const LATE_WORDS: &str =
     "It joined, but it hasn't connected yet. To see why, run this there: meh status";
 
-fn waits_to_pair(cx: &App) -> AnyElement {
+fn waits_for_device(words: &'static str, cx: &App) -> AnyElement {
     div()
         .flex()
         .flex_wrap()
         .justify_between()
         .gap(px(8.))
-        .child(busy("Waiting for it to pair", cx))
+        .child(busy(words, cx))
         .child(ui::quiet("Works once, for 10 minutes", cx))
         .into_any_element()
 }
@@ -1458,17 +1445,13 @@ pub fn notice(title: impl Into<SharedString>, words: &str, cx: &App) -> AnyEleme
         .into_any_element()
 }
 
-pub fn steps(all: Vec<(String, bool)>, now: Option<&'static str>, cx: &App) -> AnyElement {
-    let past = all.into_iter().map(|(words, is_fine)| match is_fine {
-        true => done(words, cx),
-        false => failed(words, cx),
-    });
+pub fn steps(past: &[String], now: &'static str, cx: &App) -> AnyElement {
     div()
         .flex()
         .flex_col()
         .gap(px(8.))
-        .children(past)
-        .children(now.map(|now| busy(now, cx)))
+        .children(past.iter().map(|words| done(words.clone(), cx)))
+        .child(busy(now, cx))
         .into_any_element()
 }
 

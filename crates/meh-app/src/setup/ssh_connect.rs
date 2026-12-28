@@ -1,6 +1,6 @@
 use crate::{
     setup::{
-        Setup, Step, Whose,
+        Setup, Step,
         add_device::{Failed, LATE_WORDS, Next, View, steps},
         online,
     },
@@ -10,6 +10,7 @@ use crate::{
     ui_inspector,
 };
 use gpui_kit::{component::input::InputState, *};
+use meh_client::reachability::addresses;
 use meh_desktop::{
     daemon_builds::DaemonBuilds,
     setup::{self, Joining},
@@ -68,12 +69,10 @@ impl Shell {
         self.reach(typed, window, cx);
     }
 
-    fn own_addresses(&self, cx: &App) -> Vec<String> {
+    pub(super) fn own_addresses(&self, cx: &App) -> Vec<String> {
         let hub = self.hub.read(cx);
         let gateway = hub.link.as_ref().map(|link| link.paired().gateway);
-        let device = gateway.and_then(|gateway| hub.index.state.devices.get(&gateway));
-        let its = device.and_then(|device| device.gateway.as_ref());
-        its.map_or_else(Vec::new, |its| its.addresses.clone())
+        gateway.map_or_else(Vec::new, |id| addresses(&hub.index, id).to_vec())
     }
 
     fn ask_to_switch(
@@ -114,9 +113,7 @@ impl Shell {
         else {
             return;
         };
-        let mut setup = Setup::another_gateway(&self.hub, window, cx);
-        setup.step = Step::another(Whose::Either);
-        setup.start_typing("atlas", window, cx);
+        let setup = Setup::again(&self.hub, window, cx);
         let link = match &code {
             Some(code) => client::invitation(&addresses, code.reveal()),
             None => addresses[0].clone(),
@@ -419,8 +416,7 @@ impl Shell {
         let reaching = self.setup.as_ref()?.reaching.as_ref()?;
         let host = &reaching.host;
         let Some(question) = &reaching.asks else {
-            let past = reaching.past.iter().map(|words| (words.clone(), true));
-            let mut content = vec![steps(past.collect(), Some(reaching.words), cx)];
+            let mut content = vec![steps(&reaching.past, reaching.words, cx)];
             if self.is_late() {
                 content.push(text(LATE_WORDS, cx).into_any_element());
             }

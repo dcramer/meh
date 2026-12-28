@@ -1,8 +1,7 @@
 use crate::app_state::Status;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
-    #[default]
     Asking,
     LetIn,
     CutOff,

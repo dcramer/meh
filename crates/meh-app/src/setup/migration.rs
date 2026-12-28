@@ -50,12 +50,6 @@ enum Doing {
     Letting,
 }
 
-impl Bring {
-    fn name(&self) -> &str {
-        &self.there.gateway_name
-    }
-}
-
 impl Shell {
     pub fn is_connected(&self, cx: &App) -> bool {
         let hub = self.hub.read(cx);
@@ -343,15 +337,8 @@ impl Shell {
         }
     }
 
-    pub fn render_bring(&self, cx: &mut Context<Self>) -> (String, Vec<AnyElement>) {
-        let Some(Setup {
-            step: Step::Bring(bring),
-            ..
-        }) = &self.setup
-        else {
-            return (String::new(), vec![]);
-        };
-        let (new, old) = (bring.name(), self.hub.read(cx).gateway_name());
+    pub fn render_bring(&self, bring: &Bring, cx: &mut Context<Self>) -> (String, Vec<AnyElement>) {
+        let (new, old) = (&bring.there.gateway_name, self.hub.read(cx).gateway_name());
         let title = match (&bring.has, bring.asks) {
             (_, Asks::WhatItsFor) => format!("{new} is a gateway itself"),
             (_, Asks::AboutOld) => format!("Should {old} keep running threads?"),

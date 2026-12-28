@@ -117,6 +117,7 @@ impl Shell {
 
     pub fn render_clones(
         &self,
+        setup: &Setup,
         worker: DeviceId,
         folders: &Shows<CloneFolders>,
         moves: bool,
@@ -124,9 +125,6 @@ impl Shell {
     ) -> (String, Vec<AnyElement>) {
         let name = self.hub.read(cx).device_name(worker);
         let title = format!("Where should {name} clone repos?");
-        let Some(setup) = &self.setup else {
-            return (title, vec![]);
-        };
         let typed = setup.field.read(cx).value().trim().to_owned();
         let mut content = vec![field(FOLDER, &setup.field, cx)];
         let suggests = |at: usize, path: &str, detail: String, cx: &mut Context<Self>| {
@@ -322,6 +320,7 @@ impl Shell {
 
     pub fn render_folder(
         &self,
+        setup: &Setup,
         project: ProjectId,
         worker: DeviceId,
         moves: bool,
@@ -330,9 +329,6 @@ impl Shell {
         let hub = self.hub.read(cx);
         let its = meh_client::project_name(&hub.index, project);
         let title = format!("Where should {its} be on {}?", hub.device_name(worker));
-        let Some(setup) = &self.setup else {
-            return (title, vec![]);
-        };
         let there = hub.index.workers.get(&worker);
         let now = there.and_then(|info| info.projects.folders.get(&project));
         let typed = setup.field.read(cx).value().trim().to_owned();

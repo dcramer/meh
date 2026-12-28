@@ -7,7 +7,6 @@ use crate::{
     shell::Shell,
     theme::look,
     ui::{self, busy, field, text},
-    ui_inspector,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -99,9 +98,7 @@ impl Shell {
                     shell.setup_failed(why, cx);
                 }
                 Ok(seen) => {
-                    if let Some(setup) = &mut shell.setup {
-                        setup.waiting = false;
-                    }
+                    shell.setup_waits_no_more();
                     let name = seen.name.clone();
                     shell.ask_about_new(Some(worker), &name, Some(seen), window, cx);
                 }
@@ -272,7 +269,6 @@ impl Shell {
         };
         let row = answer("new-project", title, "Starts empty.", waiting, cx)
             .when(waiting, |row| row.opacity(0.5))
-            .children(ui_inspector::off(waiting))
             .child(super::first_run::chevron(cx))
             .on_click(cx.listener(move |shell, _, window, cx| {
                 if !waiting {

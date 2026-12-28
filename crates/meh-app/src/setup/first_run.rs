@@ -144,13 +144,13 @@ impl Shell {
         let content = match &setup.step {
             Step::Welcome => return self.render_welcome(face, window, cx),
             _ if setup.stage == Stage::CutOff => self.render_cut_off(cx),
-            Step::Meet => self.render_meet(cx),
+            Step::Meet => self.render_meet(setup, cx),
             Step::LetIn(let_in) => self.render_let_in(let_in, cx),
             Step::LikeSsh(place) => self.render_like_ssh(place, cx),
             Step::TooHere { .. } => self.render_too_here(cx),
-            Step::Another { .. } => self.render_another(cx),
-            Step::Bring(_) => {
-                let (title, mut content) = self.render_bring(cx);
+            Step::Another { .. } => self.render_another(setup, cx),
+            Step::Bring(bring) => {
+                let (title, mut content) = self.render_bring(bring, cx);
                 let trouble = setup.trouble.as_ref();
                 let trouble = trouble.map(|trouble| trouble_line(trouble, cx));
                 let at = content.len().saturating_sub(1);
@@ -159,12 +159,12 @@ impl Shell {
                 content
             }
             Step::Project { .. } => {
-                let mut content = self.render_which_project("Which project?", cx);
+                let mut content = self.render_which_project(setup, "Which project?", cx);
                 content.extend(self.why_tailscale(cx));
                 content
             }
             Step::Extensions { rows, text } => self.render_extensions_step(rows, text, cx),
-            _ => self.render_where_agents_run(cx),
+            _ => self.render_where_agents_run(setup, cx),
         };
         let size = window.viewport_size();
         let is_roomy = size.height >= ROOM_TO_SPARE;
@@ -250,10 +250,11 @@ impl Shell {
         ]
     }
 
-    pub fn render_where_agents_run(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let Some(setup) = &self.setup else {
-            return vec![];
-        };
+    pub fn render_where_agents_run(
+        &self,
+        setup: &Setup,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let mut rows = vec![];
         if !wsl::is_here() {
             rows.push(self.place(setup, Pick::Here, 0, cx));
@@ -429,12 +430,12 @@ impl Shell {
                     .role(Role::Alert)
                     .child(again)
             }
-            trouble if is_picked && setup.waiting => {
-                let doing = trouble.as_deref().unwrap_or(match has_a_gateway {
+            _ if is_picked && setup.waiting => {
+                let doing = match has_a_gateway {
                     true => "Has meh already. Connecting to it",
                     false => "Setting it up",
-                });
-                plain_row(id, title, doing.to_owned(), cx).child(ui::spinner(&look))
+                };
+                plain_row(id, title, doing, cx).child(ui::spinner(&look))
             }
             _ => answer(id, title, detail, setup.waiting, cx)
                 .when(setup.waiting, |row| row.opacity(0.5))
@@ -445,10 +446,7 @@ impl Shell {
         }
     }
 
-    fn render_another(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let Some(setup) = &self.setup else {
-            return vec![];
-        };
+    fn render_another(&self, setup: &Setup, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Step::Another {
             whose,
             code,
@@ -550,21 +548,17 @@ impl Shell {
             .text_color(look(cx).quiet)
             .when(waiting, |button| button.opacity(0.5))
             .children(ui_inspector::off(waiting))
-            .on_click(cx.listener(|shell, _, window, cx| {
+            .on_click(cx.listener(move |shell, _, window, cx| {
                 let Some(setup) = shell.setup.as_mut().filter(|setup| !setup.waiting) else {
                     return;
                 };
                 setup.trouble = None;
-                let mut like = "atlas";
-                if let Step::Another { by_hand, .. } = &mut setup.step {
-                    *by_hand = !*by_hand;
-                    if *by_hand {
-                        like = "https://…";
-                    }
+                if let Step::Another { by_hand: now, .. } = &mut setup.step {
+                    *now = !by_hand;
                 }
-                let by_hand = matches!(setup.step, Step::Another { by_hand: true, .. });
+                let like = if by_hand { "atlas" } else { "https://…" };
                 setup.start_typing(like, window, cx);
-                if by_hand {
+                if !by_hand {
                     shell.open_installer(false, cx);
                 }
                 cx.notify();
@@ -595,12 +589,10 @@ impl Shell {
 
     pub fn render_which_project(
         &self,
+        setup: &Setup,
         title: &'static str,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let Some(setup) = self.page_of_setup() else {
-            return vec![];
-        };
         let Step::Project {
             worker,
             listing,

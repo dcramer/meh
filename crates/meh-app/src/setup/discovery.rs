@@ -5,7 +5,6 @@ use crate::{
         standing_here,
     },
     shell::Shell,
-    theme::look,
     ui::{self, Hangs as _, Weight, busy, heading},
 };
 use gpui_kit::*;
@@ -197,10 +196,7 @@ impl Shell {
         div().flex().child(connect).into_any_element()
     }
 
-    pub fn render_meet(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let Some(setup) = &self.setup else {
-            return vec![];
-        };
+    pub fn render_meet(&self, setup: &Setup, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let nearby = setup.gateways_nearby();
         let asks = match &setup.looking {
             Some(looking) => looking.asks,
@@ -231,7 +227,7 @@ impl Shell {
                 self.nearby_rows(nearby, cx),
                 div().flex().child(fresh.hangs_left()).into_any_element(),
             ],
-            (Asks::IfThereIsOne, _) => return self.render_where_agents_run(cx),
+            (Asks::IfThereIsOne, _) => return self.render_where_agents_run(setup, cx),
         };
         content.extend(self.render_shares(setup, cx));
         content
@@ -273,9 +269,7 @@ impl Shell {
             .on_click(cx.listener(|shell, _, window, cx| shell.answer_too_here(false, window, cx)));
         let buttons = div().flex().items_center().gap(px(8.)).child(yes).child(no);
         vec![
-            heading(format!("Run agents on this {} too?", own_name()))
-                .text_color(look(cx).text)
-                .into_any_element(),
+            heading(format!("Run agents on this {} too?", own_name())).into_any_element(),
             buttons.into_any_element(),
         ]
     }

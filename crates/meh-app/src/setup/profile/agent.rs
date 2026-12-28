@@ -36,7 +36,7 @@ const TILE: Pixels = px(52.);
 #[derive(Clone, Copy)]
 pub(super) struct SetsUp {
     id: ExtensionId,
-    agent: Harness,
+    pub(super) agent: Harness,
     was_just_added: bool,
 }
 
@@ -45,12 +45,6 @@ pub(super) fn could_sign_in_on(index: &Index, id: DeviceId, agent: Harness) -> b
     device.is_some_and(|its| its.takes_threads())
         && index.device(id).is_online()
         && placement::runs_agent(index, id, agent)
-}
-
-impl SetsUp {
-    pub(super) fn agent(self) -> Harness {
-        self.agent
-    }
 }
 
 impl Adding {

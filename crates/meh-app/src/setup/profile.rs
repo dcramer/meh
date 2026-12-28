@@ -12,7 +12,6 @@ use crate::{
 };
 use agent::{SetsUp, could_sign_in_on};
 use gpui_kit::{component::input::InputState, *};
-use meh_client::actions::NotDone;
 use meh_client::{
     billing_options::{self, KeyFrom},
     client_state::ClientState,
@@ -56,7 +55,6 @@ pub struct Adding {
     harness: Harness,
     how: How,
     here: LiveQuery<GetAccounts>,
-    here_on: DeviceId,
     new: ProfileId,
     again: Option<ProfileId>,
     then: Vec<DeviceId>,
@@ -181,7 +179,6 @@ impl Adding {
             harness,
             how: How::Signing(BillingKind::Subscription),
             here: board.shows(GetAccounts { device: worker }),
-            here_on: worker,
             new: ProfileId::made_at(now_ms()),
             again: None,
             then: vec![],
@@ -371,8 +368,7 @@ impl Shell {
         }
         let profile = adding.profile();
         adding.goes_to(Stage::Handoff(Handoff::new(profile, harness)));
-        let field = cx.new(|cx| InputState::new(window, cx));
-        listen(&field, window, cx);
+        let field = new_field("", window, cx);
         let group = self.setup.as_mut().and_then(|setup| {
             (setup.field, setup.trouble) = (field, None);
             setup.group.clone()
@@ -389,7 +385,7 @@ impl Shell {
     ) {
         match ended {
             Ok(profile) => self.use_profile(profile, window, cx),
-            Err(why) => self.profile_failed(Stage::Kind, why, cx),
+            Err(why) => self.goes_back_to(Stage::Kind, Some(why), cx),
         }
     }
 
@@ -443,7 +439,7 @@ impl Shell {
                     shell.picks_models(*id, window, cx);
                 }
                 Some(Ok(id)) => shell.use_profile(*id, window, cx),
-                Some(Err(why)) => return shell.profile_wasnt_added(back, why, cx),
+                Some(Err(why)) => shell.goes_back_to(back, Some(why.words()), cx),
                 None => shell.goes_back_to(back, None, cx),
             }
             Ok(())
@@ -469,7 +465,7 @@ impl Shell {
                 None if is_waiting => shell.goes_back_to(Stage::Kind, None, cx),
                 None => {}
                 Some(Err(why)) if is_waiting && !why.may_have_arrived => {
-                    return shell.profile_wasnt_added(Stage::Kind, why, cx);
+                    shell.goes_back_to(Stage::Kind, Some(why.words()), cx);
                 }
                 Some(asked) => return asked.map(drop),
             }
@@ -528,15 +524,14 @@ impl Shell {
             let _ = shell.update_in(cx, |shell, window, cx| match back {
                 Ok(Some(back)) => shell.back_from_chatgpt(back, window, cx),
                 Ok(None) => shell.goes_back_to(Stage::Kind, None, cx),
-                Err(error) => shell.profile_failed(Stage::Kind, error, cx),
+                Err(error) => shell.goes_back_to(Stage::Kind, Some(error), cx),
             });
         });
         adding.goes_to(Stage::Browser {
             url: None,
             _waiting: waiting,
         });
-        let field = cx.new(|cx| InputState::new(window, cx).placeholder("http://127.0.0.1:…"));
-        listen(&field, window, cx);
+        let field = new_field("http://127.0.0.1:…", window, cx);
         if let Some(setup) = &mut self.setup {
             (setup.field, setup.trouble) = (field, None);
         }
@@ -567,27 +562,10 @@ impl Shell {
                         shell.say_chatgpt_pays(window, cx);
                     }
                 }
-                Some(Err(why)) => return shell.profile_wasnt_added(Stage::Kind, why, cx),
+                Some(Err(why)) => shell.goes_back_to(Stage::Kind, Some(why.words()), cx),
             }
             Ok(())
         });
-    }
-
-    fn profile_wasnt_added(
-        &mut self,
-        back: Stage,
-        why: NotDone,
-        cx: &mut Context<Self>,
-    ) -> Result<(), NotDone> {
-        if self.adding().is_none() {
-            return Err(why);
-        }
-        self.profile_failed(back, why.words(), cx);
-        Ok(())
-    }
-
-    fn profile_failed(&mut self, back: Stage, error: String, cx: &mut Context<Self>) {
-        self.goes_back_to(back, Some(error), cx);
     }
 
     pub(super) fn asks_which_again(&mut self, cx: &mut Context<Self>) {
@@ -924,7 +902,7 @@ impl Shell {
     ) -> Vec<Stateful<Div>> {
         let state = &self.hub.read(cx).index.state;
         let agents: Vec<_> = on.keys().copied().collect();
-        let device = self.hub.read(cx).device_name(adding.here_on);
+        let device = self.hub.read(cx).device_name(adding.here.of().device);
         let here = adding.here.now().here().cloned().unwrap_or_default();
         let here = here.iter().filter(|its| its.profiles.is_empty());
         let here = here.filter(|its| on.contains_key(&its.harness));
@@ -959,7 +937,7 @@ impl Shell {
 
     fn agents_that_run(&self, adding: &Adding, cx: &App) -> BTreeMap<Harness, DeviceId> {
         let index = &self.hub.read(cx).index;
-        let only = adding.sets_up.map(|its| its.agent());
+        let only = adding.sets_up.map(|its| its.agent);
         let is_there = |id: &DeviceId| match only {
             Some(agent) => could_sign_in_on(index, *id, agent),
             None => index.device(*id).is_online(),
