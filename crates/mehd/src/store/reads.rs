@@ -14,7 +14,7 @@ use meh_proto::{
 use rusqlite::{Connection, params};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 #[derive(Clone, Copy)]
@@ -90,6 +90,16 @@ impl Reads<'_> {
             }
         }
         Ok(turns)
+    }
+
+    pub fn sandboxed_worktrees(&self) -> Result<Vec<PathBuf>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT local ->> '$.worktree.path' FROM threads
+             WHERE iif(json_valid(local), json_type(local, '$.lives_in.sandbox') IS NOT NULL, 0)
+             AND json_type(local, '$.worktree.path') = 'text'",
+        )?;
+        let rows = query.query_map([], |row| row.get::<_, String>(0))?;
+        rows.map(|path| Ok(PathBuf::from(path?))).collect()
     }
 
     pub fn all(&self) -> Result<BTreeMap<ThreadId, (ProjectId, Summary)>> {

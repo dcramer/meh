@@ -654,7 +654,7 @@ async fn chat_given_files_and_home_links_to_own_worktree_open_while_meh_internal
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn threads_open_their_own_agent_artifact_files_without_exposing_other_meh_files() {
+async fn threads_open_referenced_artifact_files_without_exposing_meh_internals() {
     use meh_link::api::profiles::{AddProfile, ProfileSource};
     use meh_proto::{
         event::{FileChange, Step, StepKind, StepStatus},
@@ -720,36 +720,131 @@ async fn threads_open_their_own_agent_artifact_files_without_exposing_other_meh_
     let edited_only = own_brain.join("edited_only.md");
     let spilled_dir = own_brain.join(".system_generated/steps/1");
     let spilled_output = spilled_dir.join("output.txt");
+    let hidden_linked = spilled_dir.join("linked_hidden.txt");
     let shot = own_brain.join("mock_native_kit.png");
     let other_file = other_brain.join("other.md");
+    let unreferenced_other = other_brain.join("unreferenced.md");
+    let cloud_brain = remote
+        .local_device
+        .home()
+        .accounts()
+        .join("antigravity-cloud-demo/antigravity-cli/brain/e2634156");
+    fs::create_dir_all(&cloud_brain).unwrap();
+    let cloud_spec = cloud_brain.join("mobile-toasts-spec.md");
     let oauth_token = agy_cli.join("antigravity-oauth-token");
     let conv_db = conv_dir.join(format!("{session}.db"));
     let escape_db = own_brain.join("escape_db.md");
     let escape_token = own_brain.join("escape_token.md");
+    let escape_hidden = own_brain.join("escape_hidden.txt");
+
+    let skills_dir = remote.local_device.home().skills_laid_out().join("review");
+    fs::create_dir_all(&skills_dir).unwrap();
+    let skill_doc = skills_dir.join("SKILL.md");
+
+    let user_home = remote.local_device.home().0.parent().unwrap().join("user");
+    let checkout_skill_dir = user_home.join("repo/.agents/skills/mine");
+    fs::create_dir_all(&checkout_skill_dir).unwrap();
+    let checkout_skill = checkout_skill_dir.join("SKILL.md");
+    fs::write(&checkout_skill, "# Uncommitted skill\n").unwrap();
+    let uncommitted_dir = remote
+        .local_device
+        .home()
+        .skills_laid_out()
+        .join("uncommitted-1234567890abcdef/skills");
+    fs::create_dir_all(&uncommitted_dir).unwrap();
+    std::os::unix::fs::symlink(&checkout_skill_dir, uncommitted_dir.join("mine")).unwrap();
+    let uncommitted_skill_link = uncommitted_dir.join("mine/SKILL.md");
+    std::os::unix::fs::symlink(
+        remote.local_device.home().0.join("threads.db"),
+        uncommitted_dir.join("escape.db"),
+    )
+    .unwrap();
+    let uncommitted_escape_db = uncommitted_dir.join("escape.db");
+
+    let external_files_disk = user_home.join("external_files_disk");
+    let linked_files_dir = remote.local_device.home().0.join("files");
+    if linked_files_dir.exists() {
+        fs::remove_dir_all(&linked_files_dir).unwrap();
+    }
+    fs::create_dir_all(external_files_disk.join(thread.to_string())).unwrap();
+    std::os::unix::fs::symlink(&external_files_disk, &linked_files_dir).unwrap();
+    let attached_on_disk = linked_files_dir.join(thread.to_string()).join("given.txt");
+    fs::write(&attached_on_disk, "on external disk").unwrap();
+
+    let sibling_worktree = remote
+        .local_device
+        .home()
+        .worktrees()
+        .join("demo/other-branch");
+    fs::create_dir_all(sibling_worktree.join(".git")).unwrap();
+    let sibling_file = sibling_worktree.join("notes.md");
+    let sibling_git = sibling_worktree.join(".git/config");
+
+    let chat_repo = remote
+        .local_device
+        .home()
+        .chat_repositories()
+        .join("repo/HEAD");
+    fs::create_dir_all(chat_repo.parent().unwrap()).unwrap();
+
+    let local_creds_dir = user_home.join(".claude");
+    fs::create_dir_all(&local_creds_dir).unwrap();
+    let local_claude_creds = local_creds_dir.join(".credentials.json");
+    let local_codex_dir = user_home.join(".codex");
+    fs::create_dir_all(&local_codex_dir).unwrap();
+    let local_codex_auth = local_codex_dir.join("auth.json");
+
+    let home_note = user_home.join("home_report.md");
+    let tilde_note = "~/home_report.md";
 
     let png = a_photo(8, 8);
     fs::create_dir_all(&spilled_dir).unwrap();
     fs::write(&design, "# Design\n").unwrap();
     fs::write(&edited_only, "from step").unwrap();
     fs::write(&spilled_output, "spilled tool output").unwrap();
+    fs::write(&hidden_linked, "hidden artifact").unwrap();
     fs::write(&shot, &png).unwrap();
     fs::write(&other_file, "other session").unwrap();
+    fs::write(&unreferenced_other, "never mentioned").unwrap();
+    fs::write(&cloud_spec, "# Cloud spec\n").unwrap();
     fs::write(&oauth_token, "secret-token").unwrap();
     fs::write(&conv_db, "sqlite").unwrap();
+    fs::write(&skill_doc, "# Skill\n").unwrap();
+    fs::write(&sibling_file, "from sibling").unwrap();
+    fs::write(&sibling_git, "[core]").unwrap();
+    fs::write(&chat_repo, "ref: refs/heads/main").unwrap();
+    fs::write(&local_claude_creds, "{}").unwrap();
+    fs::write(&local_codex_auth, "{}").unwrap();
+    fs::write(&home_note, "in home").unwrap();
     std::os::unix::fs::symlink(remote.local_device.home().0.join("threads.db"), &escape_db)
         .unwrap();
     std::os::unix::fs::symlink(&oauth_token, &escape_token).unwrap();
+    std::os::unix::fs::symlink(&spilled_output, &escape_hidden).unwrap();
 
     let link_for = |p: &Path| format!("file://{}", p.display());
     let msg = format!(
-        "See [design]({}), [shot]({}), [other]({}), [tok]({}), [db]({}), [e1]({}), [e2]({}).",
+        "See [design]({}), [shot]({}), [other]({}), [cloud]({}), [hidden]({}), [tok]({}), \
+         [db]({}), [e1]({}), [e2]({}), [e3]({}), [skill]({}), [uskill]({}), [uescape]({}), \
+         [sib]({}), [sgit]({}), [crepo]({}), [lclaude]({}), [lcodex]({}), [home]({}).",
         link_for(&design),
         link_for(&shot),
         link_for(&other_file),
+        link_for(&cloud_spec),
+        link_for(&hidden_linked),
         link_for(&oauth_token),
         link_for(&conv_db),
         link_for(&escape_db),
         link_for(&escape_token),
+        link_for(&escape_hidden),
+        link_for(&skill_doc),
+        link_for(&uncommitted_skill_link),
+        link_for(&uncommitted_escape_db),
+        link_for(&sibling_file),
+        link_for(&sibling_git),
+        link_for(&chat_repo),
+        link_for(&local_claude_creds),
+        link_for(&local_codex_auth),
+        tilde_note,
     );
     worker
         .record(
@@ -865,14 +960,66 @@ async fn threads_open_their_own_agent_artifact_files_without_exposing_other_meh_
         read(&edited_only).await,
         Found::Answer(json!({"text": "from step"}))
     );
+    assert_eq!(
+        read(&other_file).await,
+        Found::Answer(json!({"text": "other session"}))
+    );
+    assert_eq!(
+        read(&cloud_spec).await,
+        Found::Answer(json!({"text": "# Cloud spec\n"}))
+    );
+    assert_eq!(
+        read(&skill_doc).await,
+        Found::Answer(json!({"text": "# Skill\n"}))
+    );
+    assert_eq!(
+        read(&uncommitted_skill_link).await,
+        Found::Answer(json!({"text": "# Uncommitted skill\n"}))
+    );
+    assert_eq!(
+        read(&sibling_file).await,
+        Found::Answer(json!({"text": "from sibling"}))
+    );
+    assert_eq!(
+        read(&home_note).await,
+        Found::Answer(json!({"text": "in home"}))
+    );
+
+    let attached_external = Block::ResourceLink {
+        uri: url::Url::from_file_path(&attached_on_disk)
+            .unwrap()
+            .to_string(),
+        name: "given.txt".into(),
+        mime: None,
+        bytes: None,
+    };
+    worker
+        .hear(
+            thread,
+            mehd::worker::Said::new(vec![attached_external, Block::text("Given.")], None),
+        )
+        .await
+        .unwrap();
+    settled(worker).await;
+    assert_eq!(
+        read(&attached_on_disk).await,
+        Found::Answer(json!({"text": "on external disk"}))
+    );
 
     for denied in [
         &spilled_output,
-        &other_file,
+        &hidden_linked,
+        &unreferenced_other,
         &oauth_token,
         &conv_db,
         &escape_db,
         &escape_token,
+        &escape_hidden,
+        &uncommitted_escape_db,
+        &sibling_git,
+        &chat_repo,
+        &local_claude_creds,
+        &local_codex_auth,
     ] {
         let found = find(denied).await;
         assert!(
@@ -882,6 +1029,24 @@ async fn threads_open_their_own_agent_artifact_files_without_exposing_other_meh_
         );
     }
     assert!(matches!(read(&spilled_output).await, Found::Failed(_)));
+
+    let attached_creds = Block::ResourceLink {
+        uri: url::Url::from_file_path(&local_claude_creds)
+            .unwrap()
+            .to_string(),
+        name: ".credentials.json".into(),
+        mime: None,
+        bytes: None,
+    };
+    worker
+        .hear(
+            thread,
+            mehd::worker::Said::new(vec![attached_creds, Block::text("Attached.")], None),
+        )
+        .await
+        .unwrap();
+    settled(worker).await;
+    assert!(matches!(read(&local_claude_creds).await, Found::Failed(_)));
 
     let claude_profile = ProfileId::made_at(3);
     remote
@@ -921,10 +1086,16 @@ async fn threads_open_their_own_agent_artifact_files_without_exposing_other_meh_
     settled(worker).await;
     let claude_dir = remote.local_device.home().accounts().join("claude");
     let plans_dir = claude_dir.join("plans");
+    let memory_dir = claude_dir.join("projects/my-repo/memory");
     fs::create_dir_all(&plans_dir).unwrap();
+    fs::create_dir_all(&memory_dir).unwrap();
     let plan = plans_dir.join("calm-plan.md");
+    let memory = memory_dir.join("MEMORY.md");
+    let transcript = claude_dir.join("projects/my-repo/session.jsonl");
     let creds = claude_dir.join(".credentials.json");
     fs::write(&plan, "# Plan\n").unwrap();
+    fs::write(&memory, "# Memory\n").unwrap();
+    fs::write(&transcript, "{}\n").unwrap();
     fs::write(&creds, "{}").unwrap();
     worker
         .record(
@@ -932,8 +1103,10 @@ async fn threads_open_their_own_agent_artifact_files_without_exposing_other_meh_
             EventKind::AgentMessage {
                 id: meh_proto::id::MessageId::made_at(2),
                 content: vec![Block::text(format!(
-                    "See [plan]({}) and [creds]({}).",
+                    "See [plan]({}), [mem]({}), [log]({}), and [creds]({}).",
                     link_for(&plan),
+                    link_for(&memory),
+                    link_for(&transcript),
                     link_for(&creds)
                 ))],
             },
@@ -954,18 +1127,38 @@ async fn threads_open_their_own_agent_artifact_files_without_exposing_other_meh_
             .found,
         Found::Answer(json!({"text": "# Plan\n"}))
     );
-    let denied_creds = remote
-        .local_device
-        .look_in_folder(
-            claude_thread,
-            Look::Find {
-                link: creds.display().to_string(),
-            },
-        )
-        .await
-        .unwrap()
-        .found;
-    assert!(matches!(denied_creds, Found::Failed(_)), "{denied_creds:?}");
+    assert_eq!(
+        remote
+            .local_device
+            .look_in_folder(
+                claude_thread,
+                Look::Read {
+                    path: memory.display().to_string(),
+                },
+            )
+            .await
+            .unwrap()
+            .found,
+        Found::Answer(json!({"text": "# Memory\n"}))
+    );
+    for denied in [&transcript, &creds] {
+        let found = remote
+            .local_device
+            .look_in_folder(
+                claude_thread,
+                Look::Find {
+                    link: denied.display().to_string(),
+                },
+            )
+            .await
+            .unwrap()
+            .found;
+        assert!(
+            matches!(found, Found::Failed(_)),
+            "expected denied for {}: {found:?}",
+            denied.display()
+        );
+    }
 
     fs::remove_dir_all(&plans_dir).unwrap();
     std::os::unix::fs::symlink(remote.local_device.home().0.clone(), &plans_dir).unwrap();
@@ -998,6 +1191,104 @@ async fn threads_open_their_own_agent_artifact_files_without_exposing_other_meh_
         matches!(denied_symlinked_dir, Found::Failed(_)),
         "{denied_symlinked_dir:?}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn folder_project_at_home_still_denies_meh_internals_and_ssh_keys_on_tilde_links() {
+    use meh_link::api::projects::StartProject;
+
+    let remote = remote().await;
+    remote.ready().await;
+    let fake_home = remote.net.dir.join("user").join("fake-home");
+    let subrepo = fake_home.join("subrepo");
+    fs::create_dir_all(&subrepo).unwrap();
+    git(&subrepo, "init -q");
+    let fake_home = fake_home.canonicalize().unwrap();
+    let project = remote
+        .app
+        .ask(StartProject {
+            project: ProjectId::made_at(9),
+            device: remote.worker,
+            name: "home".into(),
+            path: Some(fake_home.display().to_string()),
+            commit: None,
+        })
+        .await
+        .unwrap()
+        .project;
+    assert!(remote.net.gateway.index().state.projects[&project].is_folder);
+    super::adding::uses(&remote, project).await;
+    let thread = remote
+        .app
+        .ask(StartThread {
+            id: ThreadId::made_at(9),
+            project,
+            ..remote.new_thread("Home folder")
+        })
+        .await
+        .unwrap()
+        .thread;
+    settled(remote.local_device.worker()).await;
+
+    let home = mehd::home::Home(fake_home.join(".meh"));
+    let local_device = LocalDevice::new(
+        remote.local_device.own(),
+        home.clone(),
+        fake_home.clone(),
+        remote.local_device.worker().clone(),
+        remote.net.echoes.clone(),
+        remote.net.echoes.clone(),
+    )
+    .unwrap();
+    assert_eq!(folder_of(&local_device, thread), fake_home);
+
+    let key = home.0.join("gateway.key");
+    let ssh = fake_home.join(".ssh/id_rsa");
+    let notes = fake_home.join("notes.md");
+    fs::create_dir_all(ssh.parent().unwrap()).unwrap();
+    fs::write(&key, "secret-key").unwrap();
+    fs::write(&ssh, "ssh-key").unwrap();
+    fs::write(&notes, "normal home note").unwrap();
+    let tilde_key = "~/.meh/gateway.key";
+    let tilde_ssh = "~/.ssh/id_rsa";
+    let tilde_notes = "~/notes.md";
+    let msg = format!("See [key]({tilde_key}), [ssh]({tilde_ssh}), and [notes]({tilde_notes}).");
+    local_device
+        .worker()
+        .hear(
+            thread,
+            mehd::worker::Said::new(vec![Block::text(msg)], None),
+        )
+        .await
+        .unwrap();
+    settled(local_device.worker()).await;
+    for denied in [tilde_key, tilde_ssh] {
+        let found = local_device
+            .look_in_folder(
+                thread,
+                Look::Read {
+                    path: denied.to_owned(),
+                },
+            )
+            .await
+            .unwrap()
+            .found;
+        assert!(
+            matches!(found, Found::Failed(_)),
+            "expected denied for {denied}: {found:?}"
+        );
+    }
+    let allowed = local_device
+        .look_in_folder(
+            thread,
+            Look::Read {
+                path: tilde_notes.to_owned(),
+            },
+        )
+        .await
+        .unwrap()
+        .found;
+    assert_eq!(allowed, Found::Answer(json!({"text": "normal home note"})));
 }
 
 fn resident() -> u64 {

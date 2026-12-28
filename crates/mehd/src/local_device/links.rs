@@ -1,6 +1,5 @@
 use super::{
     LocalDevice,
-    accounts::Place as AccountPlace,
     folder_guard::{AllowedFolder, FolderGuard, PathAccess},
 };
 use crate::{
@@ -10,15 +9,18 @@ use crate::{
         in_wsl, is_external_spelling, is_procfs, read_file, sniff_mime, within, without_line,
     },
     harness::on_device,
-    secrets::account_name,
 };
 use meh_link::answer::{Failure, FailureKind};
 use meh_proto::{
     cards::mime_of,
     folder::{File, Look, Place},
     id::ThreadId,
+    profile::Harness,
 };
-use std::path::{Path, PathBuf};
+use std::{
+    ffi::OsStr,
+    path::{Component, Path, PathBuf},
+};
 use url::Url;
 
 const OUTSIDE: &str = "that's outside this thread's folder";
@@ -31,6 +33,21 @@ enum Is {
     InTheFolder,
     Given,
     Named,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Denied {
+    NotReferenced,
+    Secret,
+    HostPath,
+    Procfs,
+    OutsideMehHome,
+    OutsideWorktree,
+    HiddenArtifact,
+    SandboxedWorktree,
+    GitInternal,
+    MacOsGuarded,
+    NotRegularFile,
 }
 
 pub(super) struct Linked {
@@ -62,6 +79,11 @@ const DENIED_HOME_PATHS: &[&str] = &[
     ".kube/config",
 ];
 
+fn deny(thread: ThreadId, reason: Denied, failure: Failure) -> Failure {
+    tracing::info!(%thread, ?reason, "refused thread file link");
+    failure
+}
+
 fn is_under(path: &Path, root: &Path) -> bool {
     let real_root = root.canonicalize().ok();
     let real_path = path.canonicalize().ok();
@@ -86,43 +108,159 @@ fn is_under(path: &Path, root: &Path) -> bool {
             .is_some_and(|(p, r)| check(p, r))
 }
 
-fn is_within_real_folder(canonical: &Path, base: &Path, root: &Path) -> bool {
-    let Ok(rel) = root.strip_prefix(base) else {
+fn is_within_safe_root(canonical: &Path, home: &Path, root: &Path) -> bool {
+    let Ok(rel) = root.strip_prefix(home) else {
         return false;
     };
-    let Ok(real_base) = base.canonicalize() else {
+    let Ok(real_home) = home.canonicalize() else {
         return false;
     };
     let Ok(real_root) = root.canonicalize() else {
         return false;
     };
-    real_root == real_base.join(rel) && canonical.starts_with(&real_root)
+    if real_home.starts_with(&real_root) {
+        return false;
+    }
+    if real_root.starts_with(&real_home) && real_root != real_home.join(rel) {
+        return false;
+    }
+    canonical.starts_with(&real_root)
 }
 
-fn is_a_file(path: PathBuf) -> Result<ExportedFile, Failure> {
+fn has_git_component(path: &Path) -> bool {
+    path.components()
+        .any(|part| matches!(part, Component::Normal(name) if name == ".git"))
+}
+
+fn is_hidden_component(part: &OsStr) -> bool {
+    part.to_str().is_none_or(|name| name.starts_with('.'))
+}
+
+fn is_a_file(thread: ThreadId, path: PathBuf) -> Result<ExportedFile, Failure> {
     if is_procfs(&path) || path.canonicalize().is_ok_and(|real| is_procfs(&real)) {
-        return Err(why_not(ExportError::IsNoFile));
+        return Err(deny(thread, Denied::Procfs, why_not(ExportError::IsNoFile)));
     }
     match path.metadata() {
         Ok(is) if is.is_file() => Ok(ExportedFile::in_place(path)),
         Ok(is) if is.is_dir() => Err(why_not(ExportError::IsAFolder)),
-        Ok(_) => Err(why_not(ExportError::IsNoFile)),
+        Ok(_) => Err(deny(
+            thread,
+            Denied::NotRegularFile,
+            why_not(ExportError::IsNoFile),
+        )),
         Err(_) => Err(why_not(ExportError::IsMissing)),
     }
 }
 
-fn openable(user: &Path, path: &Path) -> Result<PathBuf, Failure> {
+fn openable(thread: ThreadId, user: &Path, path: &Path) -> Result<PathBuf, Failure> {
     if !cfg!(target_os = "macos") {
         return Ok(path.to_owned());
     }
     match FolderGuard::for_home(user).resolve(path, &AllowedFolder::NONE) {
         PathAccess::Allowed(path) => Ok(path),
-        PathAccess::Protected => Err(GUARDED.into()),
+        PathAccess::Protected => Err(deny(thread, Denied::MacOsGuarded, GUARDED.into())),
         PathAccess::Unresolved => Err(why_not(ExportError::IsMissing)),
     }
 }
 
+fn harness_account_subfolders() -> Vec<PathBuf> {
+    let probe = Path::new("accounts");
+    let mut subdirs = vec![];
+    for harness in Harness::IN_MEH {
+        let Some(own) = on_device(harness).folder_of_mehs_own(probe) else {
+            continue;
+        };
+        let Ok(rel) = own.strip_prefix(probe) else {
+            continue;
+        };
+        let mut parts = rel.components();
+        let _account = parts.next();
+        let sub: PathBuf = parts.collect();
+        if !sub.as_os_str().is_empty() && !subdirs.contains(&sub) {
+            subdirs.push(sub);
+        }
+    }
+    subdirs
+}
+
+fn matches_artifact_pattern(
+    accounts: &Path,
+    real_accounts: &Path,
+    parts: &[&OsStr],
+    prefix_len: usize,
+    pattern: &str,
+) -> Option<bool> {
+    let pat: Vec<&str> = pattern.split('/').collect();
+    let suffix = parts.get(prefix_len..)?;
+    if suffix.len() <= pat.len() {
+        return None;
+    }
+    for (seg, expected) in suffix.iter().zip(&pat) {
+        if *expected == "*" {
+            if is_hidden_component(seg) {
+                return None;
+            }
+        } else if *seg != OsStr::new(expected) {
+            return None;
+        }
+    }
+    let root_len = prefix_len + pat.len();
+    let mut rel_root = PathBuf::new();
+    for seg in &parts[..root_len] {
+        rel_root.push(seg);
+    }
+    let root = accounts.join(&rel_root);
+    let Ok(real_root) = root.canonicalize() else {
+        return None;
+    };
+    if real_root != real_accounts.join(&rel_root) {
+        return None;
+    }
+    let has_hidden = parts[root_len..].iter().any(|seg| is_hidden_component(seg));
+    Some(!has_hidden)
+}
+
 impl LocalDevice {
+    fn reference_candidates(&self, path: &str) -> Vec<String> {
+        let mut out = vec![];
+        let mut push = |candidate: String| {
+            if !candidate.is_empty() && !out.contains(&candidate) {
+                out.push(candidate);
+            }
+        };
+        push(path.to_owned());
+        let on_it = in_wsl(path).unwrap_or_else(|| path.to_owned());
+        push(on_it.clone());
+        let expanded = expand_home(Some(&self.0.user), &on_it);
+        push(expanded.to_string_lossy().into_owned());
+        if let Ok(rel) = expanded.strip_prefix(&self.0.user)
+            && !rel.as_os_str().is_empty()
+        {
+            push(format!("~/{}", rel.to_string_lossy().replace('\\', "/")));
+        }
+        let can_inspect = !cfg!(target_os = "macos")
+            || matches!(
+                FolderGuard::for_home(&self.0.user).resolve(&expanded, &AllowedFolder::NONE),
+                PathAccess::Allowed(_)
+            );
+        if can_inspect && let Ok(canonical) = expanded.canonicalize() {
+            push(canonical.to_string_lossy().into_owned());
+            if let Ok(real_user) = self.0.user.canonicalize()
+                && let Ok(rel) = canonical.strip_prefix(&real_user)
+                && !rel.as_os_str().is_empty()
+            {
+                push(format!("~/{}", rel.to_string_lossy().replace('\\', "/")));
+            }
+            if cfg!(target_os = "macos")
+                && let Ok(rest) = canonical.strip_prefix("/private")
+                && (rest.starts_with("tmp") || rest.starts_with("var"))
+            {
+                push(format!("/{}", rest.to_string_lossy()));
+            }
+        }
+        out
+    }
+
     pub(super) async fn linked(&self, thread: ThreadId, link: &str) -> Result<Linked, Failure> {
         let whole = std::iter::once((link, None));
         let ways = whole.chain(without_line(link).map(|(path, line)| (path, Some(line))));
@@ -157,7 +295,11 @@ impl LocalDevice {
             if !is_external_spelling(path) {
                 continue;
             }
-            let is_named = self.worker().names(thread, path).map_err(error_string)?;
+            let candidates = self.reference_candidates(path);
+            let is_named = self
+                .worker()
+                .names(thread, &candidates)
+                .map_err(error_string)?;
             if is_named && !Path::new(path).starts_with(&folder) {
                 let place = place(path, *line);
                 let is = Is::Named;
@@ -166,108 +308,178 @@ impl LocalDevice {
         }
         Err(match local.removed {
             true => Failure::new(FailureKind::Gone, "its folder is gone"),
-            false => OUTSIDE.into(),
+            false => deny(thread, Denied::NotReferenced, OUTSIDE.into()),
         })
     }
 
-    fn thread_artifact_folders(&self, thread: ThreadId) -> Vec<PathBuf> {
-        let Ok(summary) = self.worker().summary(thread) else {
-            return vec![];
+    fn is_in_sandboxed_worktree(&self, canonical: &Path) -> bool {
+        let Ok(worktrees) = self.worker().look_up(|reads| reads.sandboxed_worktrees()) else {
+            return true;
         };
-        let (harness, folder) = {
-            let held = self.0.held.lock().unwrap();
-            let state = held.settings.state();
-            let profile = state.profiles.get(&summary.profile);
-            let harness = profile
-                .map(|its| its.harness)
-                .or_else(|| self.0.catalog.harness(summary.profile));
-            let Some(harness) = harness else {
-                return vec![];
-            };
-            let accounts = held.described.accounts(harness);
-            let folder = profile
-                .and_then(|its| self.sign_in(state, &held.places, summary.profile, its))
-                .map(|sign_in| sign_in.folder(&*accounts))
-                .or_else(|| {
-                    profile
-                        .and_then(account_name)
-                        .map(|name| self.home().accounts().join(name))
-                })
-                .or_else(|| AccountPlace::usual(harness, &self.home().accounts()).folder);
-            (harness, folder)
-        };
-        let Some(folder) = folder else {
-            return vec![];
-        };
-        let mut sessions = self
-            .worker()
-            .look_up(|reads| reads.sessions_of(thread))
-            .unwrap_or_default();
-        if let Ok(local) = self.worker().local(thread)
-            && let Some(session) = local.session
-            && !sessions.contains(&session)
-        {
-            sessions.push(session);
+        worktrees.iter().any(|tree| is_under(canonical, tree))
+    }
+
+    fn check_artifact_path(&self, canonical: &Path) -> Option<Result<(), Denied>> {
+        let accounts = self.home().accounts();
+        let real_accounts = accounts.canonicalize().ok()?;
+        let rel = canonical.strip_prefix(&real_accounts).ok()?;
+        let parts: Vec<&OsStr> = rel
+            .components()
+            .map(|part| match part {
+                Component::Normal(name) => Some(name),
+                _ => None,
+            })
+            .collect::<Option<_>>()?;
+        let first = *parts.first()?;
+        if first == OsStr::new("sandboxes") || is_hidden_component(first) {
+            return None;
         }
-        let its = on_device(harness);
-        let mut folders = its.artifact_folders(&folder, None);
-        for session in &sessions {
-            for artifact in its.artifact_folders(&folder, Some(session)) {
-                if !folders.contains(&artifact) {
-                    folders.push(artifact);
+        let mut prefixes = vec![1_usize];
+        for sub in harness_account_subfolders() {
+            let sub_parts: Vec<&OsStr> = sub
+                .components()
+                .filter_map(|part| match part {
+                    Component::Normal(name) => Some(name),
+                    _ => None,
+                })
+                .collect();
+            let end = 1 + sub_parts.len();
+            if parts.len() > end && parts[1..end] == sub_parts[..] {
+                prefixes.push(end);
+            }
+        }
+        let mut saw_hidden = false;
+        for harness in Harness::IN_MEH {
+            for pattern in on_device(harness).artifact_folders() {
+                for &prefix_len in &prefixes {
+                    match matches_artifact_pattern(
+                        &accounts,
+                        &real_accounts,
+                        &parts,
+                        prefix_len,
+                        pattern,
+                    ) {
+                        Some(true) => return Some(Ok(())),
+                        Some(false) => saw_hidden = true,
+                        None => {}
+                    }
                 }
             }
         }
-        folders
+        saw_hidden.then_some(Err(Denied::HiddenArtifact))
     }
 
-    fn is_denied_named_path(&self, path: &Path, in_artifacts: bool) -> bool {
-        if is_procfs(path)
-            || self.holds_a_secret_at(path)
-            || (!in_artifacts && is_under(path, &self.home().0))
-        {
-            return true;
+    fn is_uncommitted_skill_link(&self, path: &Path) -> bool {
+        let skills = self.home().skills_laid_out();
+        let real_skills = skills.canonicalize().ok();
+        let rel = path.strip_prefix(&skills).ok().or_else(|| {
+            real_skills
+                .as_deref()
+                .and_then(|r| path.strip_prefix(r).ok())
+        });
+        rel.and_then(|rel| rel.components().next())
+            .and_then(|part| part.as_os_str().to_str())
+            .is_some_and(|first| first.starts_with("uncommitted-"))
+    }
+
+    fn check_meh_home_path(&self, thread: ThreadId, canonical: &Path) -> Result<(), Denied> {
+        let home = &self.home().0;
+        let files_of_thread = self.home().files().of(thread);
+        if is_within_safe_root(canonical, home, &files_of_thread) {
+            return Ok(());
         }
+        let skills = self.home().skills_laid_out();
+        if is_within_safe_root(canonical, home, &skills) {
+            let rel = canonical.strip_prefix(skills.canonicalize().unwrap_or(skills));
+            if rel.is_ok_and(|rel| !has_git_component(rel)) {
+                return Ok(());
+            }
+            return Err(Denied::GitInternal);
+        }
+        let worktrees = self.home().worktrees();
+        if is_within_safe_root(canonical, home, &worktrees) {
+            let rel = canonical.strip_prefix(worktrees.canonicalize().unwrap_or(worktrees));
+            if rel.is_err() || rel.is_ok_and(has_git_component) {
+                return Err(Denied::GitInternal);
+            }
+            if self.is_in_sandboxed_worktree(canonical) {
+                return Err(Denied::SandboxedWorktree);
+            }
+            return Ok(());
+        }
+        let chats = self.home().chats();
+        if is_within_safe_root(canonical, home, &chats) {
+            if is_under(canonical, &self.home().chat_repositories()) {
+                return Err(Denied::GitInternal);
+            }
+            let rel = canonical.strip_prefix(chats.canonicalize().unwrap_or(chats));
+            if rel.is_err() || rel.is_ok_and(has_git_component) {
+                return Err(Denied::GitInternal);
+            }
+            if self.is_in_sandboxed_worktree(canonical) {
+                return Err(Denied::SandboxedWorktree);
+            }
+            return Ok(());
+        }
+        if let Some(checked) = self.check_artifact_path(canonical) {
+            return checked;
+        }
+        Err(Denied::OutsideMehHome)
+    }
+
+    fn is_denied_host_path(&self, path: &Path) -> bool {
         let user = &self.0.user;
+        let harness_denied = Harness::IN_MEH
+            .into_iter()
+            .flat_map(|harness| on_device(harness).denied_home_paths().iter().copied());
         DENIED_HOME_PATHS
             .iter()
+            .copied()
+            .chain(harness_denied)
             .any(|denied| is_under(path, &user.join(denied)))
     }
 
-    fn file_at(
-        &self,
-        thread: ThreadId,
-        path: PathBuf,
-        is_named: bool,
-    ) -> Result<ExportedFile, Failure> {
+    fn file_at(&self, thread: ThreadId, path: PathBuf) -> Result<ExportedFile, Failure> {
         if self.holds_a_secret_at(&path) {
-            return Err(why_not(ExportError::IsASecret));
+            return Err(deny(
+                thread,
+                Denied::Secret,
+                why_not(ExportError::IsASecret),
+            ));
+        }
+        if is_procfs(&path) {
+            return Err(deny(thread, Denied::Procfs, OUTSIDE.into()));
+        }
+        if self.is_denied_host_path(&path) {
+            return Err(deny(thread, Denied::HostPath, OUTSIDE.into()));
         }
         let canonical = path
             .canonicalize()
             .map_err(|_| why_not(ExportError::IsMissing))?;
         if self.holds_a_secret_at(&canonical) {
-            return Err(why_not(ExportError::IsASecret));
+            return Err(deny(
+                thread,
+                Denied::Secret,
+                why_not(ExportError::IsASecret),
+            ));
         }
-        if is_named {
-            let accounts = self.home().accounts();
-            let in_artifacts = self
-                .thread_artifact_folders(thread)
-                .iter()
-                .any(|root| is_within_real_folder(&canonical, &accounts, root));
-            if self.is_denied_named_path(&canonical, in_artifacts)
-                || self.is_denied_named_path(&path, in_artifacts)
-            {
-                return Err(OUTSIDE.into());
-            }
-        } else if is_under(&canonical, &self.home().0)
-            && !is_under(&canonical, &self.home().files().of(thread))
-            && !is_under(&canonical, &self.home().worktrees())
-            && !is_under(&canonical, &self.home().chats())
+        if is_procfs(&canonical) {
+            return Err(deny(thread, Denied::Procfs, OUTSIDE.into()));
+        }
+        if self.is_denied_host_path(&canonical) {
+            return Err(deny(thread, Denied::HostPath, OUTSIDE.into()));
+        }
+        let in_meh_canonical = is_under(&canonical, &self.home().0);
+        let in_meh_written = is_under(&path, &self.home().0);
+        let allowed_uncommitted_skill = !in_meh_canonical
+            && self.is_uncommitted_skill_link(&path)
+            && !has_git_component(&canonical);
+        if (in_meh_canonical || (in_meh_written && !allowed_uncommitted_skill))
+            && let Err(reason) = self.check_meh_home_path(thread, &canonical)
         {
-            return Err(OUTSIDE.into());
+            return Err(deny(thread, reason, OUTSIDE.into()));
         }
-        is_a_file(canonical)
+        is_a_file(thread, canonical)
     }
 
     pub(super) fn holds_a_secret_at(&self, path: &Path) -> bool {
@@ -294,7 +506,17 @@ impl LocalDevice {
         let path = &linked.place.path;
         let on_it = in_wsl(path).unwrap_or_else(|| path.clone());
         if linked.is == Is::Given {
-            return self.file_at(thread, on_it.into(), false).map(Ok);
+            let user = self.0.user.clone();
+            let local_device = self.clone();
+            let given = PathBuf::from(on_it);
+            let opened = move || {
+                let resolved = openable(thread, &user, &given)?;
+                local_device.file_at(thread, resolved)
+            };
+            return meh_telemetry::blocking(opened)
+                .await
+                .map_err(error_string)?
+                .map(Ok);
         }
         let is_sandboxed = self.worker().is_sandboxed(thread).map_err(error_string)?;
         if linked.is == Is::Named && !is_sandboxed {
@@ -311,7 +533,7 @@ impl LocalDevice {
             };
             let local_device = self.clone();
             let opened = move || {
-                let resolved = openable(&user, &path)?;
+                let resolved = openable(thread, &user, &path)?;
                 let in_worktree = is_under(&resolved, &folder);
                 if in_worktree {
                     let root = folder.canonicalize().unwrap_or_else(|_| folder.clone());
@@ -321,11 +543,17 @@ impl LocalDevice {
                         .ok()
                         .and_then(|rel| rel.to_str());
                     match rel {
-                        Some(rel) => within(&folder, rel).map_err(|_| Failure::from(OUTSIDE))?,
-                        None => return Err(OUTSIDE.into()),
+                        Some(rel) => within(&folder, rel).map_err(|_| {
+                            let reason = match has_git_component(Path::new(rel)) {
+                                true => Denied::GitInternal,
+                                false => Denied::OutsideWorktree,
+                            };
+                            deny(thread, reason, Failure::from(OUTSIDE))
+                        })?,
+                        None => return Err(deny(thread, Denied::OutsideWorktree, OUTSIDE.into())),
                     };
                 }
-                local_device.file_at(thread, resolved, !in_worktree)
+                local_device.file_at(thread, resolved)
             };
             return meh_telemetry::blocking(opened)
                 .await

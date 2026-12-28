@@ -18,7 +18,7 @@ use reqwest::header::HeaderName;
 use session::{Antigravity, Made, Meh, Options, Session, SessionError};
 use std::{
     io,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     sync::Arc,
 };
 use translator::SIGN_IN_NEEDED;
@@ -60,17 +60,17 @@ impl OnDeviceTrait for OnDevice {
         Some(AdditionalAccountKind::CloudProject)
     }
 
-    fn artifact_folders(&self, folder: &Path, session: Option<&str>) -> Vec<PathBuf> {
-        let Some(session) = session.filter(|id| {
-            let mut parts = Path::new(id).components();
-            matches!(
-                (parts.next(), parts.next()),
-                (Some(Component::Normal(_)), None)
-            )
-        }) else {
-            return vec![];
-        };
-        vec![folder.join("antigravity-cli").join("brain").join(session)]
+    fn artifact_folders(&self) -> &'static [&'static str] {
+        &["antigravity-cli/brain"]
+    }
+
+    fn denied_home_paths(&self) -> &'static [&'static str] {
+        &[
+            ".gemini/antigravity-cli/antigravity-oauth-token",
+            ".gemini/antigravity-cli/jetski_state.pbtxt",
+            ".gemini/antigravity-cli/conversations",
+            ".gemini/oauth_creds.json",
+        ]
     }
 
     fn records(&self, search: &Search, folder: &Path, session: &str) -> Vec<PathBuf> {
@@ -374,22 +374,8 @@ mod tests {
     }
 
     #[test]
-    fn artifact_folders_scope_to_the_threads_own_brain_session() {
-        let folder = Path::new("/accounts/antigravity/.gemini");
-        assert_eq!(
-            OnDevice.artifact_folders(folder, Some(SESSION)),
-            [folder.join("antigravity-cli/brain").join(SESSION)]
-        );
-        for bad in [
-            None,
-            Some(""),
-            Some("."),
-            Some(".."),
-            Some("../other"),
-            Some("a/b"),
-        ] {
-            assert!(OnDevice.artifact_folders(folder, bad).is_empty(), "{bad:?}");
-        }
+    fn artifact_folders_declares_antigravity_brain() {
+        assert_eq!(OnDevice.artifact_folders(), ["antigravity-cli/brain"]);
     }
 
     #[test]

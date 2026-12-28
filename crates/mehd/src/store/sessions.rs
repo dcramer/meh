@@ -66,14 +66,6 @@ impl Reads<'_> {
         .collect()
     }
 
-    pub fn sessions_of(&self, thread: ThreadId) -> Result<Vec<String>> {
-        let mut query = self
-            .db
-            .prepare_cached("SELECT id FROM sessions WHERE thread = ?1 ORDER BY id")?;
-        let rows = query.query_map([thread.to_string()], |row| row.get(0))?;
-        rows.map(|row| Ok(row?)).collect()
-    }
-
     pub fn sessions_left(&self) -> Result<Vec<(ProfileId, Left)>> {
         let mut query = self.db.prepare_cached(LEFT)?;
         let rows = query.query_map([], |row| {
@@ -153,9 +145,6 @@ mod tests {
             store.commit(thread, 5, &change).unwrap();
         }
         assert_eq!(known(&store), ["one", "two"]);
-        assert_eq!(store.reads().sessions_of(thread).unwrap(), ["one", "two"]);
-        let other = with_thread(&mut store).0;
-        assert!(store.reads().sessions_of(other).unwrap().is_empty());
         assert_eq!(left(&store), []);
         store.delete(thread, 6).unwrap();
         assert_eq!(known(&store), [""; 0]);

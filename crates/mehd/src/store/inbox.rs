@@ -844,38 +844,80 @@ impl Store {
         Ok(false)
     }
 
-    pub fn names(&self, thread: ThreadId, path: &str) -> Result<bool> {
-        let mut query = self.db.prepare_cached(
-            "SELECT body FROM events WHERE thread = ?1
-             AND (
-                 body ->> '$.kind' IN ('agent_message', 'replied', 'asked', 'user_message')
-                 AND (body ->> '$.kind' != 'user_message' OR body ->> '$.from' IS NOT NULL)
-                 OR (body ->> '$.kind' = 'step' AND json_type(body, '$.files') = 'array')
-             )
-             ORDER BY seq DESC",
-        )?;
-        let bodies = query.query_map([thread.to_string()], |row| row.get::<_, String>(0))?;
-        for body in bodies {
-            let event: Event = serde_json::from_str(&body?)?;
+    pub fn names(&self, thread: ThreadId, paths: &[String]) -> Result<bool> {
+        if paths.is_empty() {
+            return Ok(false);
+        }
+        let names: Vec<Option<&str>> = paths
+            .iter()
+            .map(|path| path.rsplit(['/', '\\']).find(|part| !part.is_empty()))
+            .collect();
+        let common_name = names.first().and_then(|first| {
+            let name = (*first)?;
+            let is_simple = name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b" ._+-".contains(&b));
+            (is_simple && names.iter().all(|other| *other == Some(name))).then_some(name)
+        });
+        let matches = |body: &str| -> Result<bool> {
+            let event: Event = serde_json::from_str(body)?;
             let (content, question) = match &event.kind {
                 EventKind::AgentMessage { content, .. }
                 | EventKind::Replied { content, .. }
                 | EventKind::UserMessage { content, .. } => (&content[..], None),
                 EventKind::Asked { question, .. } => (&[][..], Some(question)),
                 EventKind::Step(step) => {
-                    if step.files.iter().any(|file| file.path == path) {
-                        return Ok(true);
-                    }
-                    continue;
+                    return Ok(step.files.iter().any(|file| {
+                        let wsl = crate::habitat::in_wsl(&file.path);
+                        paths.iter().any(|candidate| {
+                            file.path == *candidate || wsl.as_deref() == Some(candidate.as_str())
+                        })
+                    }));
                 }
-                _ => continue,
+                _ => return Ok(false),
             };
             let question = question.map(String::as_str);
-            if texts(content)
+            Ok(texts(content)
                 .chain(question)
-                .any(|text| names_path(text, path))
-            {
-                return Ok(true);
+                .any(|text| paths.iter().any(|candidate| names_path(text, candidate))))
+        };
+        match common_name {
+            Some(name) => {
+                let mut query = self.db.prepare_cached(
+                    "SELECT body FROM events WHERE thread = ?1
+                     AND (instr(body, ?2) > 0 OR instr(body, '%') > 0)
+                     AND (
+                         body ->> '$.kind' IN ('agent_message', 'replied', 'asked', 'user_message')
+                         AND (body ->> '$.kind' != 'user_message' OR body ->> '$.from' IS NOT NULL)
+                         OR (body ->> '$.kind' = 'step' AND json_type(body, '$.files') = 'array')
+                     )
+                     ORDER BY seq DESC",
+                )?;
+                let rows = query.query_map(params![thread.to_string(), name], |row| {
+                    row.get::<_, String>(0)
+                })?;
+                for body in rows {
+                    if matches(&body?)? {
+                        return Ok(true);
+                    }
+                }
+            }
+            None => {
+                let mut query = self.db.prepare_cached(
+                    "SELECT body FROM events WHERE thread = ?1
+                     AND (
+                         body ->> '$.kind' IN ('agent_message', 'replied', 'asked', 'user_message')
+                         AND (body ->> '$.kind' != 'user_message' OR body ->> '$.from' IS NOT NULL)
+                         OR (body ->> '$.kind' = 'step' AND json_type(body, '$.files') = 'array')
+                     )
+                     ORDER BY seq DESC",
+                )?;
+                let rows = query.query_map([thread.to_string()], |row| row.get::<_, String>(0))?;
+                for body in rows {
+                    if matches(&body?)? {
+                        return Ok(true);
+                    }
+                }
             }
         }
         Ok(false)
@@ -1225,6 +1267,7 @@ fn markdown_link_destinations(text: &str) -> Vec<String> {
                         .strip_prefix("file://localhost")
                         .or_else(|| decoded.strip_prefix("file://"))
                         .unwrap_or(&decoded);
+                    let normalized = strip_windows_file_slash(normalized);
                     out.push(normalized.to_owned());
                 }
                 i = close + 2;
@@ -1234,6 +1277,16 @@ fn markdown_link_destinations(text: &str) -> Vec<String> {
         i += 1;
     }
     out
+}
+
+fn strip_windows_file_slash(path: &str) -> &str {
+    let bytes = path.as_bytes();
+    let is_drive = bytes.len() >= 4
+        && bytes[0] == b'/'
+        && bytes[1].is_ascii_alphabetic()
+        && bytes[2] == b':'
+        && bytes[3] == b'/';
+    if is_drive { &path[1..] } else { path }
 }
 
 fn names_path(text: &str, path: &str) -> bool {
@@ -1337,8 +1390,42 @@ mod tests {
             mcp: None,
         });
         store.append(thread, 10, step).unwrap();
-        assert!(store.names(thread, edited).unwrap());
-        assert!(!store.names(thread, "/tmp/other.md").unwrap());
+        assert!(store.names(thread, &[edited.to_owned()]).unwrap());
+        assert!(!store.names(thread, &["/tmp/other.md".to_owned()]).unwrap());
+    }
+
+    #[test]
+    fn names_matches_percent_encoded_and_windows_drive_file_links() {
+        use super::super::tests::with_thread;
+        use meh_proto::id::MessageId;
+
+        let mut store = super::super::Store::in_memory().unwrap();
+        let (thread, _) = with_thread(&mut store);
+        let msg = EventKind::AgentMessage {
+            id: MessageId::made_at(1),
+            content: vec![Block::text(
+                "See [cpp](file:///tmp/c%2B%2B-notes.md), [plus](/tmp/A%2BB.md), \
+                 and [win](file:///C:/work/report.md).",
+            )],
+        };
+        store.append(thread, 11, msg).unwrap();
+        assert!(
+            store
+                .names(thread, &["/tmp/c++-notes.md".to_owned()])
+                .unwrap()
+        );
+        assert!(store.names(thread, &["/tmp/A+B.md".to_owned()]).unwrap());
+        assert!(
+            store
+                .names(
+                    thread,
+                    &[
+                        "C:/work/report.md".to_owned(),
+                        "/mnt/c/work/report.md".to_owned()
+                    ]
+                )
+                .unwrap()
+        );
     }
 
     #[test]

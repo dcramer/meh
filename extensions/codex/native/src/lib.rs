@@ -163,6 +163,10 @@ impl meh_harness::OnDevice for OnDevice {
         Some(AdditionalAccountKind::ChatGptPlan)
     }
 
+    fn denied_home_paths(&self) -> &'static [&'static str] {
+        &[".codex/auth.json", ".codex/config.toml"]
+    }
+
     fn records(&self, search: &Search, folder: &Path, session: &str) -> Vec<PathBuf> {
         let its = |path: &PathBuf| {
             let name = name(path);

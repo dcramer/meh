@@ -294,8 +294,12 @@ pub trait OnDevice: Send + Sync {
         vec![]
     }
 
-    fn artifact_folders(&self, _folder: &Path, _session: Option<&str>) -> Vec<PathBuf> {
-        vec![]
+    fn artifact_folders(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    fn denied_home_paths(&self) -> &'static [&'static str] {
+        &[]
     }
 
     fn records(&self, search: &Search, folder: &Path, session: &str) -> Vec<PathBuf>;

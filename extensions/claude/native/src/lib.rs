@@ -234,8 +234,16 @@ impl meh_harness::OnDevice for OnDevice {
         its.filter(|at| !search.inside(at).is_empty()).collect()
     }
 
-    fn artifact_folders(&self, folder: &Path, _session: Option<&str>) -> Vec<PathBuf> {
-        vec![folder.join("plans")]
+    fn artifact_folders(&self) -> &'static [&'static str] {
+        &["plans", "projects/*/memory"]
+    }
+
+    fn denied_home_paths(&self) -> &'static [&'static str] {
+        &[
+            ".claude/.credentials.json",
+            ".claude/settings.json",
+            ".claude/settings.local.json",
+        ]
     }
 
     fn records(&self, search: &Search, folder: &Path, session: &str) -> Vec<PathBuf> {
