@@ -31,7 +31,7 @@ const THREAD: &str = "gen_ai.conversation.id";
 static WAY: RwLock<Option<&'static str>> = RwLock::new(None);
 static SESSION: LazyLock<String> = LazyLock::new(|| Uuid::new_v4().simple().to_string());
 
-pub fn reaches_its_gateway_by(way: &'static str) {
+pub fn set_gateway_transport(way: &'static str) {
     if let Ok(mut held) = WAY.write() {
         *held = Some(way);
     }
@@ -169,7 +169,7 @@ pub(crate) fn only_what_happened(log: &mut Value) -> bool {
     let Some(items) = log["items"].as_array_mut() else {
         return false;
     };
-    items.retain(crate::happened::is_one);
+    items.retain(crate::events::is_one);
     !items.is_empty()
 }
 

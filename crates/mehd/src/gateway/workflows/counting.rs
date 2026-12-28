@@ -48,7 +48,7 @@ async fn counts(gateway: Gateway) -> Did {
         return Ok(Next::At(now_ms() + UNTIL_IT_HEARS_MS));
     }
     if let Some(install) = install {
-        let counted = meh_telemetry::count(install).await;
+        let counted = meh_telemetry::report_install(install).await;
         counted.map_err(Failure::from)?;
     }
     Ok(Next::Usual)

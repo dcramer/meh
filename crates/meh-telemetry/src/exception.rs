@@ -1,4 +1,4 @@
-use crate::{clean, kind::KIND};
+use crate::{error_kind::KIND, scrub};
 use sentry::protocol::{Context, Event, Exception, Frame, Mechanism, Stacktrace, Value};
 
 pub(crate) const FIELDS: &str = "Rust Tracing Fields";
@@ -18,7 +18,7 @@ pub fn found(mut event: Event<'static>) -> Event<'static> {
         return event;
     };
     let known = if stack.is_some() {
-        Some(clean::own_words(&why).into())
+        Some(scrub::own_words(&why).into())
     } else {
         known
     };

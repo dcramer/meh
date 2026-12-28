@@ -356,7 +356,7 @@ pub fn redact(text: &str) -> String {
             line
         }
     };
-    let text = meh_telemetry::without_keys(text);
+    let text = meh_telemetry::redact_keys(text);
     text.lines().map(line).collect::<Vec<_>>().join("\n")
 }
 

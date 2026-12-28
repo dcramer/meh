@@ -1,24 +1,24 @@
-mod clean;
-mod counting;
-mod developing;
+mod dev_sink;
+mod envelope_enrich;
+mod error_kind;
+mod events;
 mod exception;
-mod happened;
-mod kind;
+mod install_metric;
 mod outbox;
 mod receiver;
-mod shape;
-mod starting;
+mod scrub;
+mod stacktrace_gate;
 #[cfg(any(test, feature = "test"))]
 pub mod testing;
 mod trace;
 
-pub use clean::{set_names, without_keys};
-pub use counting::count;
-pub use happened::{Happened, happened};
-pub use kind::kind_of;
+pub use envelope_enrich::{LEFT, UNSEEN, is_untraced, set_gateway_transport};
+pub use error_kind::with_error_kind;
+pub use events::{TelemetryEvent, event};
+pub use install_metric::report_install;
 pub use outbox::{content, follow, follow_ours, is_on};
 pub use receiver::{Ours, Receiver, Setting, is_built_in};
-pub use shape::{LEFT, UNSEEN, is_untraced, reaches_its_gateway_by};
+pub use scrub::{redact_keys, set_redacted_names};
 pub use trace::{
     Past, answered, apart, asks_a_device, beside, blocking, conversation, exited, failed, here,
     process, resume, step, timed,
@@ -33,7 +33,7 @@ use sentry::{
     ClientOptions, SessionMode,
     integrations::tracing::{BreadcrumbLayer, ErrorLayer, LogLayer, SpanLayer},
 };
-use starting::Starting;
+use stacktrace_gate::StacktraceGate;
 use std::{io::IsTerminal, sync::Arc, time::Duration};
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::{
@@ -89,7 +89,7 @@ fn begin(
     let level = level.and_then(|level| level.parse().ok());
     let level = level.unwrap_or(LevelFilter::INFO);
     outbox::began();
-    set_names([]);
+    set_redacted_names([]);
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let home = std::env::var("MEH_HOME").ok();
     let home = home.filter(|_| cfg!(debug_assertions));
@@ -97,7 +97,7 @@ fn begin(
         let home = home.clone();
         move |log| Some(said_by(log, service, home.as_deref()))
     });
-    let starting = Starting::new(is_on);
+    let starting = StacktraceGate::new(is_on);
     let guard = sentry::init(starting.without_a_stack(options));
     starting.is_over();
     sentry::configure_scope(|scope| {
@@ -152,7 +152,9 @@ fn options(outbox: Arc<Outbox>) -> ClientOptions {
         .auto_session_tracking(true)
         .session_mode(SessionMode::Application)
         .shutdown_timeout(Duration::from_secs(2))
-        .traces_sampler(|context| f32::from(u8::from(is_on() && shape::should_sample(context))))
+        .traces_sampler(|context| {
+            f32::from(u8::from(is_on() && envelope_enrich::should_sample(context)))
+        })
         .before_send(|event| is_on().then(|| since_when(exception::found(event))))
         .before_breadcrumb(|crumb| content().then_some(crumb))
 }

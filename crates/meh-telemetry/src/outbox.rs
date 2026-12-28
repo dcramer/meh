@@ -1,4 +1,4 @@
-use crate::{Ours, Receiver, Setting, clean, developing::Developing, shape};
+use crate::{Ours, Receiver, Setting, dev_sink::DevSink, envelope_enrich, scrub};
 use sentry::{Envelope, Transport, types::Dsn};
 use serde_json::{Value, json};
 use std::{
@@ -17,7 +17,7 @@ pub(crate) const NOWHERE: &str = "https://meh@localhost/0";
 pub(crate) struct Outbox {
     to: RwLock<Option<To>>,
     setting: RwLock<Setting>,
-    developing: Developing,
+    developing: DevSink,
 }
 
 struct To {
@@ -147,26 +147,26 @@ pub(crate) fn repacked(
         let mut head: Value = serde_json::from_str(head).ok()?;
         let mut body: Value = serde_json::from_str(body).ok()?;
         let kind = head["type"].as_str()?.to_owned();
-        shape::complete(&kind, &mut body);
+        envelope_enrich::complete(&kind, &mut body);
         let is_told = reader == Reader::Developer
             || match kind.as_str() {
                 "transaction" => {
-                    shape::remove_untraced_spans(&mut body);
-                    !shape::is_retry_while_offline(&body)
+                    envelope_enrich::remove_untraced_spans(&mut body);
+                    !envelope_enrich::is_retry_while_offline(&body)
                 }
-                "log" => shape::only_what_happened(&mut body),
+                "log" => envelope_enrich::only_what_happened(&mut body),
                 _ => true,
             };
         if !is_told {
             continue;
         }
         let mut body = match reader {
-            Reader::Us => match clean::item(&kind, body) {
+            Reader::Us => match scrub::item(&kind, body) {
                 Some(body) => body,
                 None => continue,
             },
             Reader::Developer => {
-                clean::keys_out(&mut body);
+                scrub::keys_out(&mut body);
                 body
             }
         };
@@ -174,7 +174,7 @@ pub(crate) fn repacked(
             match kind.as_str() {
                 "event" | "transaction" => body["user"] = json!({ "id": install }),
                 "session" => body["did"] = json!(install),
-                "log" => shape::whose(&mut body, install),
+                "log" => envelope_enrich::whose(&mut body, install),
                 _ => {}
             }
         }
@@ -336,7 +336,7 @@ mod tests {
     fn what_happened_is_told_with_whose_run_and_thread_it_was_and_nothing_else() {
         let (thread, slow) = ("01MA3TW8BC297NJKRKYEXWXT25", Duration::from_millis(420));
         let told = crate::testing::happenings(|| {
-            let open = || crate::happened("open thread").took(slow);
+            let open = || crate::event("open thread").took(slow);
             open()
                 .in_thread(thread)
                 .with("meh.was_here", true)
@@ -346,7 +346,7 @@ mod tests {
                 .in_thread("secret plan")
                 .with("error.type", "cancelled")
                 .tell();
-            crate::happened("lose the gateway")
+            crate::event("lose the gateway")
                 .with("error.type", "timeout")
                 .tell();
         });

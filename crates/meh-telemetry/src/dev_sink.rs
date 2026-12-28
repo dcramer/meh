@@ -3,7 +3,7 @@ use sentry::Transport;
 use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
-pub(crate) struct Developing(Mutex<Option<Open>>);
+pub(crate) struct DevSink(Mutex<Option<Open>>);
 
 struct Open {
     address: String,
@@ -11,7 +11,7 @@ struct Open {
     transport: Arc<dyn Transport>,
 }
 
-impl Developing {
+impl DevSink {
     pub fn to(&self) -> Option<(Receiver, Arc<dyn Transport>)> {
         self.at(address())
     }
@@ -59,7 +59,7 @@ mod tests {
     #[test]
     fn it_follows_the_address_and_never_leaves_this_device() {
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-        let developing = Developing::default();
+        let developing = DevSink::default();
         let to = |address: &str| {
             let (receiver, _) = developing.at(Some(address.into()))?;
             Some(receiver.dsn().port())

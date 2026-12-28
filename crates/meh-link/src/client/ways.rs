@@ -91,7 +91,7 @@ impl Ways {
 
     fn say_how(&self, address: &str) {
         let on_a_vpn = self.on_a_vpn.lock().unwrap();
-        meh_telemetry::reaches_its_gateway_by(match address {
+        meh_telemetry::set_gateway_transport(match address {
             _ if is_itself(address) => "loopback",
             _ if on_a_vpn.iter().any(|known| known == address) => "vpn",
             _ => "network",

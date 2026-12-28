@@ -353,7 +353,7 @@ fn main() {
     app.on_reopen(|cx| shell::come_back(None, cx));
     app.run(|cx| {
         if let Err(error) = start(openings, zoom, launching, cx) {
-            let _kind = meh_telemetry::kind_of(error.root_cause());
+            let _kind = meh_telemetry::with_error_kind(error.root_cause());
             tracing::error!("exception.message" = format!("{error:#}"), "couldn't start");
             cx.quit();
         }

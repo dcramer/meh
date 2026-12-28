@@ -246,7 +246,7 @@ impl State {
     }
 
     pub fn apply_to_reports(&self) {
-        meh_telemetry::set_names(self.names_people_gave());
+        meh_telemetry::set_redacted_names(self.names_people_gave());
         self.diagnostics.apply(self.install);
     }
 

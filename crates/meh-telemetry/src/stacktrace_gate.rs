@@ -8,12 +8,12 @@ use std::sync::{
 };
 
 #[derive(Clone)]
-pub struct Starting {
+pub struct StacktraceGate {
     is_over: Arc<AtomicBool>,
     is_on: fn() -> bool,
 }
 
-impl Starting {
+impl StacktraceGate {
     pub fn new(is_on: fn() -> bool) -> Self {
         let is_over = Arc::default();
         Self { is_over, is_on }
@@ -30,7 +30,7 @@ impl Starting {
     }
 }
 
-impl Integration for Starting {
+impl Integration for StacktraceGate {
     fn name(&self) -> &'static str {
         "starting"
     }
@@ -56,7 +56,7 @@ mod tests {
     #[test]
     fn a_stack_is_only_made_once_it_has_started_and_if_somebody_gets_it() {
         for is_on in [|| true, || false] {
-            let starting = Starting::new(is_on);
+            let starting = StacktraceGate::new(is_on);
             let options = ClientOptions::new().attach_stacktrace(true);
             let client = Client::with_options(starting.without_a_stack(options));
             let has_a_stack = || {

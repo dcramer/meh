@@ -154,7 +154,7 @@ impl Asking {
         if let Some(error) = error {
             meh_telemetry::failed(&self.span, error);
         }
-        meh_telemetry::happened(self.what)
+        meh_telemetry::event(self.what)
             .took(self.began.elapsed())
             .in_thread(self.thread)
             .with("meh.queued", self.is_queued)

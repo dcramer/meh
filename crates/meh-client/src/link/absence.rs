@@ -50,7 +50,7 @@ impl Absence {
             return;
         };
         let away_ms = away.map(|away| away.as_secs_f64() * 1000.0);
-        meh_telemetry::happened("reach the gateway")
+        meh_telemetry::event("reach the gateway")
             .took(at.elapsed())
             .with("meh.away_ms", away_ms)
             .with("meh.bytes", bytes)
@@ -76,7 +76,7 @@ impl Absence {
 
     fn say(&mut self, why: String) {
         if self.was_here && self.said.is_none() {
-            meh_telemetry::happened("lose the gateway").tell();
+            meh_telemetry::event("lose the gateway").tell();
         }
         if self.said.as_ref() != Some(&why) {
             let _ = self.out.send(Told::Offline(why.clone()));

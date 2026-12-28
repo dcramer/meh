@@ -155,7 +155,7 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     only_one.is_ready();
     tracing::info!("ready");
     service::be_as_fast_as_apps_from_the_next_login(&own, &home);
-    meh_telemetry::happened("start mehd").tell();
+    meh_telemetry::event("start mehd").tell();
     let updates = update::can_replace(&own);
     enum Next {
         Stop,
@@ -183,7 +183,7 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         next => next,
     };
     tracing::info!("stopping");
-    meh_telemetry::happened(match &next {
+    meh_telemetry::event(match &next {
         Next::Update(_) => "update mehd",
         _ => "stop mehd",
     })

@@ -1,4 +1,4 @@
-use crate::shape::LEFT;
+use crate::envelope_enrich::LEFT;
 use sentry::{
     Hub,
     protocol::{Log, LogLevel, Map},
@@ -25,20 +25,20 @@ pub(crate) const EVENTS: [&str; 13] = [
 ];
 
 #[must_use]
-pub struct Happened {
+pub struct TelemetryEvent {
     name: &'static str,
     about: Map<String, Value>,
 }
 
-pub fn happened(name: &'static str) -> Happened {
+pub fn event(name: &'static str) -> TelemetryEvent {
     debug_assert!(EVENTS.contains(&name), "{name} isn't in EVENTS");
-    Happened {
+    TelemetryEvent {
         name,
         about: Map::new(),
     }
 }
 
-impl Happened {
+impl TelemetryEvent {
     pub fn with(mut self, name: &'static str, value: impl Into<Value>) -> Self {
         let value = value.into();
         if !value.is_null() && value != "" {

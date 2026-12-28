@@ -170,7 +170,7 @@ pub async fn stay_linked(
             last_error = error;
         }
         if linked {
-            meh_telemetry::happened("lose the gateway").tell();
+            meh_telemetry::event("lose the gateway").tell();
         }
         patience.rests().await;
     }
@@ -193,7 +193,7 @@ async fn link(
     patience.connected();
     local_device.was_refused(None);
     tracing::info!("linked to the gateway");
-    meh_telemetry::happened("reach the gateway").tell();
+    meh_telemetry::event("reach the gateway").tell();
     let (session, mut reports) = local_device.open(threads_at_once).await;
     let report = async {
         while let Some(reports) = batch(&mut reports).await {

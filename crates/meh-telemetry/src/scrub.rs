@@ -1,4 +1,4 @@
-use crate::kind::{KIND, kind};
+use crate::error_kind::{KIND, kind};
 use regex::{Captures, Regex};
 use serde_json::{Map, Value};
 use std::sync::{LazyLock, RwLock};
@@ -68,7 +68,7 @@ const IDS: [&str; 3] = ["gen_ai.conversation.id", "meh.thread", "session.id"];
 
 static NAMES: RwLock<Vec<String>> = RwLock::new(vec![]);
 
-pub fn set_names(names: impl IntoIterator<Item = String>) {
+pub fn set_redacted_names(names: impl IntoIterator<Item = String>) {
     let mut all: Vec<_> = names
         .into_iter()
         .chain(own_names())
@@ -165,7 +165,7 @@ pub(crate) fn own_words(said: &str) -> String {
     first.to_owned()
 }
 
-pub fn without_keys(text: &str) -> String {
+pub fn redact_keys(text: &str) -> String {
     let text = without_known_keys(text);
     LONG.replace_all(&text, |found: &Captures| {
         let text = &found[0];
@@ -195,7 +195,7 @@ pub fn without_known_keys(text: &str) -> String {
 
 pub fn text(text: &str) -> String {
     let first = text.trim().lines().next().unwrap_or_default();
-    let text = without_keys(first);
+    let text = redact_keys(first);
     let text = URL.replace_all(&text, |found: &Captures| {
         if &found[1] == "meh" {
             found[0].to_owned()
@@ -672,7 +672,7 @@ mod tests {
 
     #[test]
     fn what_went_wrong_is_said_without_saying_to_whom() {
-        set_names(["gpu-01", "api-server", "Work Claude"].map(str::to_owned));
+        set_redacted_names(["gpu-01", "api-server", "Work Claude"].map(str::to_owned));
         for (said, sent) in [
             ("couldn't save a thread", "couldn't save a thread"),
             (
@@ -811,14 +811,14 @@ mod tests {
             ),
             ("x aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1dE3 y", "x [key] y"),
         ] {
-            assert_eq!(without_keys(said), sent);
+            assert_eq!(redact_keys(said), sent);
         }
         let folder = "/tmp/meh-moving-0000000001W7QNK4DRSGXTH45R";
-        assert_eq!(without_keys(folder), "/tmp/[key]");
+        assert_eq!(redact_keys(folder), "/tmp/[key]");
         assert_eq!(without_known_keys(folder), folder);
         assert_eq!(without_known_keys("ghp_abcdefghij0123456789"), "[key]");
         let pem = "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----";
-        assert_eq!(without_keys(pem), "[key]");
+        assert_eq!(redact_keys(pem), "[key]");
     }
 
     #[test]
@@ -931,7 +931,7 @@ mod tests {
 
     #[test]
     fn which_program_and_release_it_was_is_told_even_when_a_project_has_that_name() {
-        set_names(["meh", "gpu-01", "api-server", "Work Claude"].map(str::to_owned));
+        set_redacted_names(["meh", "gpu-01", "api-server", "Work Claude"].map(str::to_owned));
         let ours = json!({
             "service.name": "meh-app",
             "sentry.release": "meh@0.1.0-dev.980+afa6892",

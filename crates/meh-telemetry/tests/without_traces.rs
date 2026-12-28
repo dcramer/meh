@@ -1,5 +1,5 @@
 use meh_telemetry::{
-    Setting, follow, happened, here, leaving, start_without_traces, testing::build_in,
+    Setting, event, follow, here, leaving, start_without_traces, testing::build_in,
 };
 use receiver::receiver;
 
@@ -22,7 +22,7 @@ fn it_sends_what_went_wrong_and_what_happened_but_no_trace() {
         meh_telemetry::failed(&asking, "timeout");
         meh_telemetry::report!(std::io::Error::other("no room"), "couldn't save");
     }
-    happened("lose the gateway").tell();
+    event("lose the gateway").tell();
     leaving();
     meh_telemetry::report!(std::io::Error::other("no room"), "comes last");
     let mut sent = String::new();

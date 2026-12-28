@@ -1,4 +1,4 @@
-use crate::clean::is_id;
+use crate::scrub::is_id;
 use regex::Regex;
 use std::{fmt::Debug, sync::LazyLock};
 
@@ -16,19 +16,21 @@ static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\w+").unwrap());
 macro_rules! report {
     ($error:expr, $($about:tt)+) => {{
         let error = &$error;
-        let _kind = $crate::kind_of(error);
+        let _kind = $crate::with_error_kind(error);
         ::tracing::error!("exception.message" = %error, $($about)+);
     }};
 }
 
 #[must_use]
-pub struct Kind(#[expect(dead_code, reason = "dropping it forgets the kind")] sentry::ScopeGuard);
+pub struct ErrorKindGuard(
+    #[expect(dead_code, reason = "dropping it forgets the kind")] sentry::ScopeGuard,
+);
 
-pub fn kind_of(error: &(impl Debug + ?Sized)) -> Kind {
+pub fn with_error_kind(error: &(impl Debug + ?Sized)) -> ErrorKindGuard {
     let kind = kind(&format!("{error:?}"));
     let scope = sentry::Hub::current().push_scope();
     sentry::configure_scope(|scope| scope.set_extra(KIND, kind.into()));
-    Kind(scope)
+    ErrorKindGuard(scope)
 }
 
 pub(crate) fn kind(debug: &str) -> String {

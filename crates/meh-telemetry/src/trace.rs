@@ -1,4 +1,4 @@
-use crate::shape::{LEFT, UNSEEN};
+use crate::envelope_enrich::{LEFT, UNSEEN};
 use sentry::{
     Hub, TransactionContext, metrics,
     protocol::{SpanStatus, Value},

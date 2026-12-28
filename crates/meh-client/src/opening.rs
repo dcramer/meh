@@ -1,5 +1,5 @@
 use meh_proto::id::ThreadId;
-use meh_telemetry::happened;
+use meh_telemetry::event;
 use std::time::{Duration, Instant};
 use tracing::{Span, field::Empty, info_span};
 
@@ -164,7 +164,7 @@ impl Opening {
         if !self.is_first {
             return;
         }
-        let happened = happened(self.opens)
+        let happened = event(self.opens)
             .took(self.began.elapsed())
             .with("meh.panel", self.panel.as_str())
             .with("meh.was_here", self.was_here)
