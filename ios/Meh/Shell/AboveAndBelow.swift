@@ -23,7 +23,7 @@ struct AboveAndBelow<Main: View, Panel: View>: View {
                     panel
                         .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
                 } else {
-                    Sidebar(place: trail.place, form: .drawer, isLooking: $isLooking, choose: go)
+                    Sidebar(place: trail.place, form: .below, isLooking: $isLooking, choose: go)
                 }
             }
             .padding(.bottom, room.bottom)

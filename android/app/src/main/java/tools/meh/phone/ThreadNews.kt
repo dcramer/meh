@@ -20,6 +20,11 @@ fun ThreadNews(gateway: Gateway, column: ReadingColumn) {
     gateway.savings.forEach { saving ->
         SavingBar(saving, column) { gateway.ask("stop_saving", "saving" to saving.getLong("id")) }
     }
+    TroubleNews(gateway, column)
+}
+
+@Composable
+fun TroubleNews(gateway: Gateway, column: ReadingColumn) {
     gateway.trouble?.let { TroubleBar(it, column) { gateway.trouble = null } }
 }
 

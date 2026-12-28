@@ -500,7 +500,10 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
                 if (nextShutOut != shutOut) {
                     shutOut = nextShutOut
                     if (nextShutOut != "blocked") pairingFromBlocked = false
-                    if (nextShutOut != null) notifications.clear()
+                    if (nextShutOut != null) {
+                        notifications.clear()
+                        trouble = null
+                    }
                 }
                 you = event.str("you")
                 name = event.str("gateway")
@@ -524,6 +527,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             "left_gateway" -> {
                 clearGatewayState()
                 ProjectIcons.clear()
+                trouble = null
                 preferences.edit { remove("lastProject") }
                 java.io.File(context.cacheDir, "copies").deleteRecursively()
                 gatewayEpoch++

@@ -124,6 +124,10 @@ fun Sidebar(gateway: Gateway, acts: Acts, trail: Trail, hide: (() -> Unit)? = nu
             ConnectionBox(gateway, device) { showsReachability = true }
             Spacer(Modifier.height(4.dp))
         }
+        if (hide == null && gateway.trouble != null) {
+            TroubleNews(gateway, ReadingColumn.narrow.run { copy(margin = bleed) })
+            Spacer(Modifier.height(4.dp))
+        }
         LazyColumn(
             Modifier.fillMaxWidth().weight(1f),
             state = listState,

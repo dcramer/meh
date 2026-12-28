@@ -32,6 +32,7 @@ struct Found: Identifiable, Equatable, Sendable {
 struct Sidebar: View {
     enum Form {
         case drawer
+        case below
         case column(hide: () -> Void)
         case beside
         case page
@@ -42,6 +43,7 @@ struct Sidebar: View {
     fileprivate static let markGap: CGFloat = 8
     fileprivate static let toWords: CGFloat = 33
     private static let markColumn = 15 - Size.row / 2
+    private static let besideRows = Column(margin: Column.narrow.bleed, bleed: Column.narrow.bleed)
 
     let place: Place
     let form: Form
@@ -56,6 +58,7 @@ struct Sidebar: View {
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
     @Environment(\.bottomLine) private var bottomLine
+    @Environment(\.isOutOfSight) private var isOutOfSight
     @Environment(\.textScale) private var scale
 
     private var whenThreadsShow: String {
@@ -74,8 +77,14 @@ struct Sidebar: View {
     }
     private var hasNewThread: Bool {
         switch form {
-        case .drawer, .column: true
+        case .drawer, .below, .column: true
         case .beside, .page: false
+        }
+    }
+    private var saysTrouble: Bool {
+        switch form {
+        case .drawer, .page: !isOutOfSight
+        case .below, .column, .beside: false
         }
     }
     private var hasTyped: Bool { !looking.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -107,6 +116,11 @@ struct Sidebar: View {
             head
             if gateway.hasConnectionBox {
                 ConnectionBox { showsReachability = true }
+                    .padding(.bottom, 4)
+            }
+            if saysTrouble {
+                TroubleNews()
+                    .environment(\.column, Self.besideRows)
                     .padding(.bottom, 4)
             }
             ScrollView {

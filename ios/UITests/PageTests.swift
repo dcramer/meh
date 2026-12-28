@@ -121,6 +121,27 @@ final class PageTests: PhoneTests {
         }
     }
 
+    func testTheThreadListSaysWhatFailedToo() {
+        let phone = Phone(paired: true, mock: "parts")
+        phone.openThread("Fix the session timeout banner")
+        phone.tap("Overview")
+        phone.tap("Every part")
+        let row = phone.named("Buttons")
+        for _ in 0..<12 where !(row.exists && row.isHittable) { phone.app.swipeUp(velocity: .slow) }
+        phone.see(row, "Buttons, in the list").tap()
+        phone.shown(phone.app.textFields["Name"].firstMatch, "the field").tap()
+        phone.app.typeText(String(repeating: "a", count: 81) + "\n")
+        let why = phone.named("Trouble")
+        phone.see(why, "why it's refused")
+        phone.closePanel()
+        phone.showSidebar()
+        phone.see(phone.named("Jump to anything"), "the thread list")
+        phone.shown(why, "why it's refused, on the thread list")
+        phone.shoot("trouble-on-the-list")
+        phone.tap("Hide")
+        phone.gone(why, "what was hidden")
+    }
+
     func testAFieldKeepsWhatsTooLongAndSaysWhy() {
         let phone = Phone(paired: true, mock: "parts")
         phone.openThread("Fix the session timeout banner")

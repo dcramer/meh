@@ -969,6 +969,7 @@ final class Gateway {
         case "left_gateway":
             leavesItsGateway()
             ProjectIcons.shared.clear()
+            (trouble, speech.trouble) = (nil, nil)
             UserDefaults.standard.removeObject(forKey: NewThreadScreen.lastProject)
             PushRegistration.shared.clearGatewayCache()
             Notifications.shared.clearAll()
@@ -1003,6 +1004,7 @@ final class Gateway {
             }
             if nextShutOut != nil {
                 Notifications.shared.clearAll()
+                (trouble, speech.trouble) = (nil, nil)
             }
         }
         you = said["you"] as? String

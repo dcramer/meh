@@ -18,6 +18,14 @@ struct ThreadNews: View {
         ForEach(gateway.savings) { saving in
             SavingBar(saving: saving) { gateway.tell(["ask": "stop_saving", "saving": saving.id]) }
         }
+        TroubleNews()
+    }
+}
+
+struct TroubleNews: View {
+    @Environment(Gateway.self) private var gateway
+
+    var body: some View {
         if let trouble = gateway.trouble ?? gateway.speech.trouble {
             TroubleBar(words: trouble) { (gateway.trouble, gateway.speech.trouble) = (nil, nil) }
         }
