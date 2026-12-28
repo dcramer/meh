@@ -102,6 +102,9 @@ struct Look: Equatable, Sendable {
     let ring: Color
     let text: Color
     let thread: Color
+    let toastFailed: Color
+    let toastQuiet: Color
+    let toastRaise: Color
     let underline: Color
     let yours: Color
 
@@ -180,6 +183,9 @@ struct Look: Equatable, Sendable {
         ring: Color(hex: 0x928f9a),
         text: Color(hex: 0xf9f8f9),
         thread: Color(hex: 0xe4e3e6),
+        toastFailed: Color(hex: 0xd70023),
+        toastQuiet: Color(hex: 0x514d5d),
+        toastRaise: Color(hex: 0xc5c4c5),
         underline: Color(hex: 0x4c465d),
         yours: Color(hex: 0xc9c7cd)
     )
@@ -232,6 +238,9 @@ struct Look: Equatable, Sendable {
         ring: Color(hex: 0x8e8e8e),
         text: Color(hex: 0xf1efeb),
         thread: Color(hex: 0xdddcd8),
+        toastFailed: Color(hex: 0xaf422b),
+        toastQuiet: Color(hex: 0x505152),
+        toastRaise: Color(hex: 0xc0beba),
         underline: Color(hex: 0x4b4c4f),
         yours: Color(hex: 0xc3c2c0)
     )
@@ -284,6 +293,9 @@ struct Look: Equatable, Sendable {
         ring: Color(hex: 0x82888f),
         text: Color(hex: 0xe6edf3),
         thread: Color(hex: 0xd2d9df),
+        toastFailed: Color(hex: 0xb43534),
+        toastQuiet: Color(hex: 0x43494f),
+        toastRaise: Color(hex: 0xb3bac0),
         underline: Color(hex: 0x3f444b),
         yours: Color(hex: 0xb8bec4)
     )
@@ -336,6 +348,9 @@ struct Look: Equatable, Sendable {
         ring: Color(hex: 0x9298a3),
         text: Color(hex: 0xccd4e1),
         thread: Color(hex: 0xbdc5d2),
+        toastFailed: Color(hex: 0xa61a33),
+        toastQuiet: Color(hex: 0x42474f),
+        toastRaise: Color(hex: 0xa6aebb),
         underline: Color(hex: 0x50555e),
         yours: Color(hex: 0xaab1bd)
     )
@@ -388,6 +403,9 @@ struct Look: Equatable, Sendable {
         ring: Color(hex: 0x9fa0a3),
         text: Color(hex: 0xf8f8f2),
         thread: Color(hex: 0xe5e6e1),
+        toastFailed: Color(hex: 0xd0212e),
+        toastQuiet: Color(hex: 0x585a62),
+        toastRaise: Color(hex: 0xc9c9c4),
         underline: Color(hex: 0x585b68),
         yours: Color(hex: 0xcdcdcb)
     )
@@ -440,6 +458,9 @@ struct Look: Equatable, Sendable {
         ring: Color(hex: 0x7f839d),
         text: Color(hex: 0xb6bee3),
         thread: Color(hex: 0xa8afd2),
+        toastFailed: Color(hex: 0x8e0d38),
+        toastQuiet: Color(hex: 0x353749),
+        toastRaise: Color(hex: 0x9098bb),
         underline: Color(hex: 0x41424f),
         yours: Color(hex: 0x959cbc)
     )
@@ -492,6 +513,9 @@ struct Look: Equatable, Sendable {
         ring: Color(hex: 0x858aa3),
         text: Color(hex: 0xcdd6f4),
         thread: Color(hex: 0xbdc5e2),
+        toastFailed: Color(hex: 0x933554),
+        toastQuiet: Color(hex: 0x44465a),
+        toastRaise: Color(hex: 0xa3acc9),
         underline: Color(hex: 0x494a5c),
         yours: Color(hex: 0xa8b0cb)
     )
@@ -544,6 +568,9 @@ struct Look: Equatable, Sendable {
         ring: Color(hex: 0x9e967f),
         text: Color(hex: 0xebdbb2),
         thread: Color(hex: 0xdacba6),
+        toastFailed: Color(hex: 0xba0005),
+        toastQuiet: Color(hex: 0x504c42),
+        toastRaise: Color(hex: 0xc2b38a),
         underline: Color(hex: 0x535353),
         yours: Color(hex: 0xc2b696)
     )
@@ -596,6 +623,9 @@ struct Look: Equatable, Sendable {
         ring: Color(hex: 0xa0a7b3),
         text: Color(hex: 0xe3eaf5),
         thread: Color(hex: 0xd3dae5),
+        toastFailed: Color(hex: 0xa14751),
+        toastQuiet: Color(hex: 0x4d5460),
+        toastRaise: Color(hex: 0xbac1cc),
         underline: Color(hex: 0x59606d),
         yours: Color(hex: 0xbec5d0)
     )
@@ -648,6 +678,9 @@ struct Look: Equatable, Sendable {
         ring: Color(hex: 0x888699),
         text: Color(hex: 0xe0def4),
         thread: Color(hex: 0xcecce1),
+        toastFailed: Color(hex: 0xa63058),
+        toastQuiet: Color(hex: 0x4c4a5a),
+        toastRaise: Color(hex: 0xb2b0c5),
         underline: Color(hex: 0x484655),
         yours: Color(hex: 0xb6b4c9)
     )
@@ -700,6 +733,9 @@ struct Look: Equatable, Sendable {
         ring: Color(hex: 0x7a959b),
         text: Color(hex: 0xb9cbcd),
         thread: Color(hex: 0xa9bdc0),
+        toastFailed: Color(hex: 0xa20000),
+        toastQuiet: Color(hex: 0x27434c),
+        toastRaise: Color(hex: 0x94a5a7),
         underline: Color(hex: 0x2c535f),
         yours: Color(hex: 0x96acb0)
     )
@@ -752,6 +788,9 @@ struct Look: Equatable, Sendable {
         ring: Color(hex: 0x7b7c7d),
         text: Color(hex: 0xbfbdb6),
         thread: Color(hex: 0xafaea8),
+        toastFailed: Color(hex: 0x900426),
+        toastQuiet: Color(hex: 0x33363b),
+        toastRaise: Color(hex: 0x98968f),
         underline: Color(hex: 0x373c45),
         yours: Color(hex: 0x9a9996)
     )
@@ -804,6 +843,9 @@ struct Look: Equatable, Sendable {
         ring: Color(hex: 0x6d6978),
         text: Color(hex: 0x181225),
         thread: Color(hex: 0x272134),
+        toastFailed: Color(hex: 0xfe4144),
+        toastQuiet: Color(hex: 0xb5b3bb),
+        toastRaise: Color(hex: 0x413b51),
         underline: Color(hex: 0xb4b4b6),
         yours: Color(hex: 0x433e4f)
     )
@@ -856,6 +898,9 @@ struct Look: Equatable, Sendable {
         ring: Color(hex: 0x6f7072),
         text: Color(hex: 0x1b1c1e),
         thread: Color(hex: 0x2a2b2d),
+        toastFailed: Color(hex: 0xe76249),
+        toastQuiet: Color(hex: 0xb6b7b7),
+        toastRaise: Color(hex: 0x434446),
         underline: Color(hex: 0xb9b7b3),
         yours: Color(hex: 0x464748)
     )
@@ -908,6 +953,9 @@ struct Look: Equatable, Sendable {
         ring: Color(hex: 0x6f7276),
         text: Color(hex: 0x1f2328),
         thread: Color(hex: 0x2e3237),
+        toastFailed: Color(hex: 0xff5958),
+        toastQuiet: Color(hex: 0xb8b9bb),
+        toastRaise: Color(hex: 0x464b51),
         underline: Color(hex: 0xb8babc),
         yours: Color(hex: 0x494d51)
     )
@@ -960,6 +1008,9 @@ struct Look: Equatable, Sendable {
         ring: Color(hex: 0x727379),
         text: Color(hex: 0x383a42),
         thread: Color(hex: 0x45474f),
+        toastFailed: Color(hex: 0xff9180),
+        toastQuiet: Color(hex: 0xcdcdd0),
+        toastRaise: Color(hex: 0x5c5e67),
         underline: Color(hex: 0xbfbfc0),
         yours: Color(hex: 0x5b5d64)
     )
@@ -1012,6 +1063,9 @@ struct Look: Equatable, Sendable {
         ring: Color(hex: 0x6d6f81),
         text: Color(hex: 0x3c3f58),
         thread: Color(hex: 0x494c64),
+        toastFailed: Color(hex: 0xff9da6),
+        toastQuiet: Color(hex: 0xd4d6de),
+        toastRaise: Color(hex: 0x5f637d),
         underline: Color(hex: 0xb9bbc1),
         yours: Color(hex: 0x55596e)
     )
@@ -1064,6 +1118,9 @@ struct Look: Equatable, Sendable {
         ring: Color(hex: 0x747086),
         text: Color(hex: 0x433e63),
         thread: Color(hex: 0x504b6e),
+        toastFailed: Color(hex: 0xfba3ba),
+        toastQuiet: Color(hex: 0xd7d6de),
+        toastRaise: Color(hex: 0x666189),
         underline: Color(hex: 0xc4beb8),
         yours: Color(hex: 0x5d5976)
     )
@@ -1116,6 +1173,9 @@ struct Look: Equatable, Sendable {
         ring: Color(hex: 0x736d5d),
         text: Color(hex: 0x3c3836),
         thread: Color(hex: 0x494540),
+        toastFailed: Color(hex: 0xff8e7b),
+        toastQuiet: Color(hex: 0xd1caac),
+        toastRaise: Color(hex: 0x605b59),
         underline: Color(hex: 0xc2b891),
         yours: Color(hex: 0x5e594f)
     )
@@ -1168,6 +1228,9 @@ struct Look: Equatable, Sendable {
         ring: Color(hex: 0x6b7572),
         text: Color(hex: 0x354a51),
         thread: Color(hex: 0x43565c),
+        toastFailed: Color(hex: 0xffad9e),
+        toastQuiet: Color(hex: 0xd9dfd6),
+        toastRaise: Color(hex: 0x576d75),
         underline: Color(hex: 0xc6c1ae),
         yours: Color(hex: 0x506062)
     )
@@ -1220,6 +1283,9 @@ struct Look: Equatable, Sendable {
         ring: Color(hex: 0x74787b),
         text: Color(hex: 0x43484d),
         thread: Color(hex: 0x50555a),
+        toastFailed: Color(hex: 0xffaeab),
+        toastQuiet: Color(hex: 0xdddfe0),
+        toastRaise: Color(hex: 0x666b70),
         underline: Color(hex: 0xc5c5c5),
         yours: Color(hex: 0x5e6266)
     )

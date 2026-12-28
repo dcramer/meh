@@ -52,6 +52,16 @@ fn colours(look: &Look) -> BTreeMap<String, String> {
     serde_json::from_value(colours).unwrap()
 }
 
+fn mobile_colours(look: &Look) -> BTreeMap<String, String> {
+    let mut all = colours(look);
+    let inverted = serde_json::to_value(look.other_way_round()).unwrap();
+    let inverted: BTreeMap<String, String> = serde_json::from_value(inverted).unwrap();
+    all.insert("toast_quiet".into(), inverted["quiet"].clone());
+    all.insert("toast_failed".into(), inverted["failed"].clone());
+    all.insert("toast_raise".into(), inverted["raise_3"].clone());
+    all
+}
+
 fn looks_for_swift() -> String {
     let lines = |line: &dyn Fn(Theme) -> String| Theme::ALL.map(line).concat();
     let cases = lines(&|theme| {
@@ -65,7 +75,7 @@ fn looks_for_swift() -> String {
             theme.name()
         )
     });
-    let fields: String = colours(&Look::of(Theme::System, true))
+    let fields: String = mobile_colours(&Look::of(Theme::System, true))
         .keys()
         .map(|name| format!("    let {}: Color\n", camel_case(name)))
         .collect();
@@ -75,7 +85,7 @@ fn looks_for_swift() -> String {
         .collect();
     let looks: String = every_look()
         .map(|(theme, look)| {
-            let colours: Vec<_> = colours(&look)
+            let colours: Vec<_> = mobile_colours(&look)
                 .iter()
                 .map(|(name, colour)| {
                     let hex = colour.trim_start_matches('#');
@@ -124,13 +134,13 @@ fn looks_for_kotlin() -> String {
             format!("    {name}(\"{slug}\", \"{}\")", theme.name())
         })
         .join(",\n");
-    let fields: String = colours(&Look::of(Theme::System, true))
+    let fields: String = mobile_colours(&Look::of(Theme::System, true))
         .keys()
         .map(|name| format!("    val {}: Color,\n", camel_case(name)))
         .collect();
     let looks: String = every_look()
         .map(|(theme, look)| {
-            let colours: String = colours(&look)
+            let colours: String = mobile_colours(&look)
                 .iter()
                 .map(|(name, colour)| {
                     let hex = colour.trim_start_matches('#');

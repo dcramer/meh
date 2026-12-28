@@ -612,10 +612,10 @@ impl Shell {
     }
 
     pub fn see_if_its_front(&mut self, window: &Window, cx: &mut Context<Self>) {
-        self.toasts.is_front = window.is_window_active();
+        self.toasts.set_front(window.is_window_active());
         let id = window.window_handle().window_id();
         let on_screen = self.thread_on_screen(cx);
-        let is_front = self.toasts.is_front;
+        let is_front = self.toasts.is_front();
         self.hub.update(cx, |hub, cx| {
             if is_front {
                 (hub.last_used, hub.on_screen) = (Some(id), on_screen);
@@ -950,7 +950,7 @@ impl Shell {
 
     fn is_used(&mut self, cx: &mut Context<Self>) {
         self.returning = None;
-        let is_front = self.toasts.is_front;
+        let is_front = self.toasts.is_front();
         self.hub.update(cx, |hub, cx| {
             hub.is_used(cx);
             if is_front {
@@ -1447,7 +1447,7 @@ impl Shell {
         }
         if matches!(wants, Wants::Pressed | Wants::Key { .. }) {
             self.is_used(cx);
-        } else if matches!(wants, Wants::Place(_)) && self.toasts.is_front {
+        } else if matches!(wants, Wants::Place(_)) && self.toasts.is_front() {
             self.hub.update(cx, |hub, cx| {
                 hub.you.is_scrolled(Instant::now());
                 hub.says_where_you_are(cx);

@@ -4,28 +4,16 @@ use crate::{
     names::Named as _,
     over::Then,
     shell::Shell,
-    ui::{self, Ring as _, Weight, sentence},
+    ui::{self, Ring as _, Weight},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+pub use meh_client::toasts::MOST;
+use meh_client::toasts::{Kind, Toast as ClientToast, Toasts as ClientToasts, Words};
 use std::time::Duration;
 
-pub const MOST: usize = 3;
 const LOOKS_EVERY: Duration = Duration::from_millis(200);
 const STAYS_COPIED: Duration = Duration::from_millis(1600);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
-    Failed,
-    Cant,
-    Done,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Words {
-    what: SharedString,
-    more: Option<SharedString>,
-}
 
 #[derive(Clone)]
 struct Offer {
@@ -33,107 +21,27 @@ struct Offer {
     does: Then,
 }
 
-struct Toast {
-    id: usize,
-    kind: Kind,
-    words: Words,
-    offers: Option<Offer>,
-    left: Duration,
-    leaving: bool,
-}
+type Toast = ClientToast<Offer>;
 
 #[derive(Default)]
 pub struct Toasts {
-    last: usize,
-    all: Vec<Toast>,
-    pub is_front: bool,
-    is_pointed_at: bool,
+    queue: ClientToasts<Offer>,
     counts: Option<Task<()>>,
     copied: Option<(SharedString, Task<()>)>,
 }
 
-#[cfg(all(test, target_os = "linux"))]
 impl Toasts {
+    pub fn is_front(&self) -> bool {
+        self.queue.is_front
+    }
+
+    pub fn set_front(&mut self, is_front: bool) {
+        self.queue.is_front = is_front;
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
     pub fn is_empty(&self) -> bool {
-        self.all.is_empty()
-    }
-}
-
-impl Words {
-    fn failed(what: &str, why: &str) -> Self {
-        Self {
-            what: what.trim_end_matches('.').to_owned().into(),
-            more: Some(sentence(why).into()),
-        }
-    }
-
-    fn of(all: &str) -> Self {
-        let (what, more) = match all.split_once(". ") {
-            Some((what, more)) => (what, Some(more.to_owned().into())),
-            None => (all.trim_end_matches('.'), None),
-        };
-        Self {
-            what: what.to_owned().into(),
-            more,
-        }
-    }
-
-    fn letters(&self) -> usize {
-        let more = self.more.as_ref().map_or(0, |more| more.chars().count());
-        self.what.chars().count() + more
-    }
-}
-
-impl Kind {
-    fn time_to_read(self, words: &Words) -> Duration {
-        let letters = Duration::from_millis(60) * words.letters() as u32;
-        let read = Duration::from_millis(1500) + letters;
-        match self {
-            Self::Cant | Self::Done => read.clamp(Duration::from_secs(3), Duration::from_secs(10)),
-            Self::Failed => (read * 2).clamp(Duration::from_secs(8), Duration::from_secs(20)),
-        }
-    }
-}
-
-impl Toasts {
-    fn add(&mut self, kind: Kind, words: Words, offers: Option<Offer>) {
-        self.all.retain(|toast| toast.words != words);
-        if self.all.len() == MOST {
-            let least = self.all.iter().position(|toast| toast.kind != Kind::Failed);
-            self.all.remove(least.unwrap_or(0));
-        }
-        self.last += 1;
-        self.all.push(Toast {
-            id: self.last,
-            kind,
-            left: kind.time_to_read(&words),
-            words,
-            offers,
-            leaving: false,
-        });
-    }
-
-    fn pass(&mut self, time: Duration, leaving: Duration) {
-        let is_seen = self.is_front && !self.is_pointed_at;
-        for toast in &mut self.all {
-            if toast.leaving || is_seen {
-                toast.left = toast.left.saturating_sub(time);
-            }
-        }
-        self.all
-            .retain(|toast| !(toast.leaving && toast.left.is_zero()));
-        for toast in &mut self.all {
-            if !toast.leaving && toast.left.is_zero() {
-                (toast.leaving, toast.left) = (true, leaving);
-            }
-        }
-    }
-
-    fn close(&mut self, id: usize, leaving: Duration) {
-        for toast in self.all.iter_mut().filter(|toast| toast.id == id) {
-            (toast.leaving, toast.left) = (true, leaving);
-        }
-        self.is_pointed_at = false;
+        self.queue.is_empty()
     }
 }
 
@@ -190,10 +98,7 @@ impl Shell {
         does: Then,
         cx: &mut Context<Self>,
     ) {
-        let words = Words {
-            what: what.into(),
-            more: more.map(Into::into),
-        };
+        let words = Words { what, more };
         let offers = Some(Offer {
             label: "Show",
             does,
@@ -208,7 +113,7 @@ impl Shell {
         offers: Option<Offer>,
         cx: &mut Context<Self>,
     ) {
-        self.toasts.add(kind, words, offers);
+        self.toasts.queue.add(kind, words, offers);
         cx.notify();
         if self.toasts.counts.is_some() {
             return;
@@ -218,19 +123,13 @@ impl Shell {
                 cx.background_executor().timer(LOOKS_EVERY).await;
                 let goes_on = shell.update(cx, |shell, cx| {
                     let leaving = motion::paced(motion::QUICK, cx);
-                    let is = |toasts: &Toasts| {
-                        let all = toasts.all.iter();
-                        all.map(|toast| toast.leaving).collect::<Vec<_>>()
-                    };
-                    let before = is(&shell.toasts);
-                    shell.toasts.pass(LOOKS_EVERY, leaving);
-                    if before != is(&shell.toasts) {
+                    if shell.toasts.queue.pass(LOOKS_EVERY, leaving) {
                         cx.notify();
                     }
-                    if shell.toasts.all.is_empty() {
+                    if shell.toasts.queue.is_empty() {
                         shell.toasts.counts = None;
                     }
-                    !shell.toasts.all.is_empty()
+                    !shell.toasts.queue.is_empty()
                 });
                 if !goes_on.unwrap_or(false) {
                     return;
@@ -241,10 +140,10 @@ impl Shell {
 
     pub fn render_toasts(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let at_the_door = self.render_the_door(window, cx);
-        if self.toasts.all.is_empty() && self.savings.is_empty() && at_the_door.is_empty() {
+        if self.toasts.queue.is_empty() && self.savings.is_empty() && at_the_door.is_empty() {
             return None;
         }
-        let toasts = self.toasts.all.iter();
+        let toasts = self.toasts.queue.all().iter();
         let all = div()
             .id("toasts")
             .flex()
@@ -255,7 +154,7 @@ impl Shell {
             .children(self.render_savings(cx))
             .children(toasts.map(|toast| self.render_toast(toast, cx)))
             .on_hover(cx.listener(|shell, is_over: &bool, _, _| {
-                shell.toasts.is_pointed_at = *is_over;
+                shell.toasts.queue.is_pointed_at = *is_over;
             }));
         let place = div().absolute().top(px(60.)).right(px(20.)).child(all);
         Some(deferred(place).with_priority(20).into_any_element())
@@ -267,7 +166,10 @@ impl Shell {
         let id = toast.id;
         let has_failed = toast.kind == Kind::Failed;
         let close = move |shell: &mut Self, cx: &mut Context<Self>| {
-            shell.toasts.close(id, motion::paced(motion::QUICK, cx));
+            shell
+                .toasts
+                .queue
+                .close(id, motion::paced(motion::QUICK, cx));
             cx.notify();
         };
         let leave = has_failed.then(|| {
@@ -297,10 +199,10 @@ impl Shell {
                     does(shell, window, cx);
                 }))
         });
-        let (icon, colour) = match toast.kind {
-            Kind::Failed => ("x", paper.failed),
-            Kind::Cant => ("minus", paper.quiet),
-            Kind::Done => ("check", look.ink),
+        let colour = match toast.kind {
+            Kind::Failed => paper.failed,
+            Kind::Cant => paper.quiet,
+            Kind::Done => look.ink,
         };
         let mark = div()
             .flex()
@@ -311,7 +213,11 @@ impl Shell {
             .mt(px(1.))
             .rounded_full()
             .bg(colour)
-            .child(ui::icon(icon).size(px(12.)).text_color(look.text));
+            .child(
+                ui::icon(toast.kind.icon())
+                    .size(px(12.))
+                    .text_color(look.text),
+            );
         let role = if has_failed {
             Role::Alert
         } else {
@@ -409,85 +315,5 @@ impl Shell {
                     .text_color(transparent_black())
                     .child(done)
             })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::prelude::v1::test;
-
-    const SECOND: Duration = Duration::from_secs(1);
-
-    fn toasts(all: &[(Kind, &'static str)]) -> Toasts {
-        let mut toasts = Toasts {
-            is_front: true,
-            ..Toasts::default()
-        };
-        for (kind, words) in all {
-            toasts.add(*kind, Words::of(words), None);
-        }
-        toasts
-    }
-
-    fn says(toasts: &Toasts) -> Vec<&str> {
-        toasts.all.iter().map(|toast| &*toast.words.what).collect()
-    }
-
-    #[test]
-    fn what_takes_longer_to_read_stays_longer_and_a_failure_longest() {
-        let long = Words::of("studio is offline. Your message is still here, so try again later.");
-        let short = Kind::Done.time_to_read(&Words::of("Copied the link"));
-        assert_eq!(short, 3 * SECOND);
-        assert!(Kind::Done.time_to_read(&long) > short);
-        assert!(Kind::Failed.time_to_read(&Words::of("No")) >= 8 * SECOND);
-        assert!(Kind::Failed.time_to_read(&long) > Kind::Done.time_to_read(&long));
-    }
-
-    #[test]
-    fn what_happened_stands_above_why() {
-        let words = Words::failed("Couldn't archive “a”", "can't reach atlas");
-        assert_eq!(&*words.what, "Couldn't archive “a”");
-        assert_eq!(words.more.as_deref(), Some("Can't reach atlas."));
-        let words = Words::of("studio is offline. Your message stays here.");
-        assert_eq!(&*words.what, "studio is offline");
-        assert_eq!(words.more.as_deref(), Some("Your message stays here."));
-        assert_eq!(Words::of("Copied the link").more, None);
-    }
-
-    #[test]
-    fn it_leaves_once_there_was_time_to_read_it() {
-        let mut toasts = toasts(&[(Kind::Done, "Copied the link")]);
-        toasts.pass(2 * SECOND, SECOND);
-        assert!(!toasts.all[0].leaving);
-        toasts.pass(SECOND, SECOND);
-        assert!(toasts.all[0].leaving);
-        toasts.pass(SECOND, SECOND);
-        assert!(toasts.all.is_empty());
-    }
-
-    #[test]
-    fn time_stands_still_while_nobody_sees_it_or_you_point_at_it() {
-        let mut toasts = toasts(&[(Kind::Failed, "Couldn't archive “a”.")]);
-        toasts.is_front = false;
-        toasts.pass(60 * SECOND, SECOND);
-        (toasts.is_front, toasts.is_pointed_at) = (true, true);
-        toasts.pass(60 * SECOND, SECOND);
-        assert!(!toasts.all[0].leaving);
-        let id = toasts.all[0].id;
-        toasts.close(id, SECOND);
-        toasts.pass(SECOND, SECOND);
-        assert!(toasts.all.is_empty());
-    }
-
-    #[test]
-    fn the_same_again_isnt_said_twice_and_failures_are_the_last_to_make_room() {
-        let mut toasts = toasts(&[(Kind::Failed, "a"), (Kind::Done, "b"), (Kind::Failed, "c")]);
-        toasts.add(Kind::Failed, Words::of("a"), None);
-        assert_eq!(says(&toasts), ["b", "c", "a"]);
-        toasts.add(Kind::Failed, Words::of("d"), None);
-        assert_eq!(says(&toasts), ["c", "a", "d"]);
-        toasts.add(Kind::Done, Words::of("e"), None);
-        assert_eq!(says(&toasts), ["a", "d", "e"]);
     }
 }

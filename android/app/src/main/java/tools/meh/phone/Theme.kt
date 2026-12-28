@@ -83,6 +83,9 @@ data class Look(
     val ring: Color,
     val text: Color,
     val thread: Color,
+    val toastFailed: Color,
+    val toastQuiet: Color,
+    val toastRaise: Color,
     val underline: Color,
     val yours: Color,
 ) {
@@ -160,6 +163,9 @@ data class Look(
             ring = Color(0xff928f9a),
             text = Color(0xfff9f8f9),
             thread = Color(0xffe4e3e6),
+            toastFailed = Color(0xffd70023),
+            toastQuiet = Color(0xff514d5d),
+            toastRaise = Color(0xffc5c4c5),
             underline = Color(0xff4c465d),
             yours = Color(0xffc9c7cd),
         )
@@ -212,6 +218,9 @@ data class Look(
             ring = Color(0xff8e8e8e),
             text = Color(0xfff1efeb),
             thread = Color(0xffdddcd8),
+            toastFailed = Color(0xffaf422b),
+            toastQuiet = Color(0xff505152),
+            toastRaise = Color(0xffc0beba),
             underline = Color(0xff4b4c4f),
             yours = Color(0xffc3c2c0),
         )
@@ -264,6 +273,9 @@ data class Look(
             ring = Color(0xff82888f),
             text = Color(0xffe6edf3),
             thread = Color(0xffd2d9df),
+            toastFailed = Color(0xffb43534),
+            toastQuiet = Color(0xff43494f),
+            toastRaise = Color(0xffb3bac0),
             underline = Color(0xff3f444b),
             yours = Color(0xffb8bec4),
         )
@@ -316,6 +328,9 @@ data class Look(
             ring = Color(0xff9298a3),
             text = Color(0xffccd4e1),
             thread = Color(0xffbdc5d2),
+            toastFailed = Color(0xffa61a33),
+            toastQuiet = Color(0xff42474f),
+            toastRaise = Color(0xffa6aebb),
             underline = Color(0xff50555e),
             yours = Color(0xffaab1bd),
         )
@@ -368,6 +383,9 @@ data class Look(
             ring = Color(0xff9fa0a3),
             text = Color(0xfff8f8f2),
             thread = Color(0xffe5e6e1),
+            toastFailed = Color(0xffd0212e),
+            toastQuiet = Color(0xff585a62),
+            toastRaise = Color(0xffc9c9c4),
             underline = Color(0xff585b68),
             yours = Color(0xffcdcdcb),
         )
@@ -420,6 +438,9 @@ data class Look(
             ring = Color(0xff7f839d),
             text = Color(0xffb6bee3),
             thread = Color(0xffa8afd2),
+            toastFailed = Color(0xff8e0d38),
+            toastQuiet = Color(0xff353749),
+            toastRaise = Color(0xff9098bb),
             underline = Color(0xff41424f),
             yours = Color(0xff959cbc),
         )
@@ -472,6 +493,9 @@ data class Look(
             ring = Color(0xff858aa3),
             text = Color(0xffcdd6f4),
             thread = Color(0xffbdc5e2),
+            toastFailed = Color(0xff933554),
+            toastQuiet = Color(0xff44465a),
+            toastRaise = Color(0xffa3acc9),
             underline = Color(0xff494a5c),
             yours = Color(0xffa8b0cb),
         )
@@ -524,6 +548,9 @@ data class Look(
             ring = Color(0xff9e967f),
             text = Color(0xffebdbb2),
             thread = Color(0xffdacba6),
+            toastFailed = Color(0xffba0005),
+            toastQuiet = Color(0xff504c42),
+            toastRaise = Color(0xffc2b38a),
             underline = Color(0xff535353),
             yours = Color(0xffc2b696),
         )
@@ -576,6 +603,9 @@ data class Look(
             ring = Color(0xffa0a7b3),
             text = Color(0xffe3eaf5),
             thread = Color(0xffd3dae5),
+            toastFailed = Color(0xffa14751),
+            toastQuiet = Color(0xff4d5460),
+            toastRaise = Color(0xffbac1cc),
             underline = Color(0xff59606d),
             yours = Color(0xffbec5d0),
         )
@@ -628,6 +658,9 @@ data class Look(
             ring = Color(0xff888699),
             text = Color(0xffe0def4),
             thread = Color(0xffcecce1),
+            toastFailed = Color(0xffa63058),
+            toastQuiet = Color(0xff4c4a5a),
+            toastRaise = Color(0xffb2b0c5),
             underline = Color(0xff484655),
             yours = Color(0xffb6b4c9),
         )
@@ -680,6 +713,9 @@ data class Look(
             ring = Color(0xff7a959b),
             text = Color(0xffb9cbcd),
             thread = Color(0xffa9bdc0),
+            toastFailed = Color(0xffa20000),
+            toastQuiet = Color(0xff27434c),
+            toastRaise = Color(0xff94a5a7),
             underline = Color(0xff2c535f),
             yours = Color(0xff96acb0),
         )
@@ -732,6 +768,9 @@ data class Look(
             ring = Color(0xff7b7c7d),
             text = Color(0xffbfbdb6),
             thread = Color(0xffafaea8),
+            toastFailed = Color(0xff900426),
+            toastQuiet = Color(0xff33363b),
+            toastRaise = Color(0xff98968f),
             underline = Color(0xff373c45),
             yours = Color(0xff9a9996),
         )
@@ -784,6 +823,9 @@ data class Look(
             ring = Color(0xff6d6978),
             text = Color(0xff181225),
             thread = Color(0xff272134),
+            toastFailed = Color(0xfffe4144),
+            toastQuiet = Color(0xffb5b3bb),
+            toastRaise = Color(0xff413b51),
             underline = Color(0xffb4b4b6),
             yours = Color(0xff433e4f),
         )
@@ -836,6 +878,9 @@ data class Look(
             ring = Color(0xff6f7072),
             text = Color(0xff1b1c1e),
             thread = Color(0xff2a2b2d),
+            toastFailed = Color(0xffe76249),
+            toastQuiet = Color(0xffb6b7b7),
+            toastRaise = Color(0xff434446),
             underline = Color(0xffb9b7b3),
             yours = Color(0xff464748),
         )
@@ -888,6 +933,9 @@ data class Look(
             ring = Color(0xff6f7276),
             text = Color(0xff1f2328),
             thread = Color(0xff2e3237),
+            toastFailed = Color(0xffff5958),
+            toastQuiet = Color(0xffb8b9bb),
+            toastRaise = Color(0xff464b51),
             underline = Color(0xffb8babc),
             yours = Color(0xff494d51),
         )
@@ -940,6 +988,9 @@ data class Look(
             ring = Color(0xff727379),
             text = Color(0xff383a42),
             thread = Color(0xff45474f),
+            toastFailed = Color(0xffff9180),
+            toastQuiet = Color(0xffcdcdd0),
+            toastRaise = Color(0xff5c5e67),
             underline = Color(0xffbfbfc0),
             yours = Color(0xff5b5d64),
         )
@@ -992,6 +1043,9 @@ data class Look(
             ring = Color(0xff6d6f81),
             text = Color(0xff3c3f58),
             thread = Color(0xff494c64),
+            toastFailed = Color(0xffff9da6),
+            toastQuiet = Color(0xffd4d6de),
+            toastRaise = Color(0xff5f637d),
             underline = Color(0xffb9bbc1),
             yours = Color(0xff55596e),
         )
@@ -1044,6 +1098,9 @@ data class Look(
             ring = Color(0xff747086),
             text = Color(0xff433e63),
             thread = Color(0xff504b6e),
+            toastFailed = Color(0xfffba3ba),
+            toastQuiet = Color(0xffd7d6de),
+            toastRaise = Color(0xff666189),
             underline = Color(0xffc4beb8),
             yours = Color(0xff5d5976),
         )
@@ -1096,6 +1153,9 @@ data class Look(
             ring = Color(0xff736d5d),
             text = Color(0xff3c3836),
             thread = Color(0xff494540),
+            toastFailed = Color(0xffff8e7b),
+            toastQuiet = Color(0xffd1caac),
+            toastRaise = Color(0xff605b59),
             underline = Color(0xffc2b891),
             yours = Color(0xff5e594f),
         )
@@ -1148,6 +1208,9 @@ data class Look(
             ring = Color(0xff6b7572),
             text = Color(0xff354a51),
             thread = Color(0xff43565c),
+            toastFailed = Color(0xffffad9e),
+            toastQuiet = Color(0xffd9dfd6),
+            toastRaise = Color(0xff576d75),
             underline = Color(0xffc6c1ae),
             yours = Color(0xff506062),
         )
@@ -1200,6 +1263,9 @@ data class Look(
             ring = Color(0xff74787b),
             text = Color(0xff43484d),
             thread = Color(0xff50555a),
+            toastFailed = Color(0xffffaeab),
+            toastQuiet = Color(0xffdddfe0),
+            toastRaise = Color(0xff666b70),
             underline = Color(0xffc5c5c5),
             yours = Color(0xff5e6266),
         )
