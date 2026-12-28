@@ -39,13 +39,8 @@ impl Shell {
     }
 
     pub fn render_words(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut words: Vec<_> = {
-            let words = &self.hub.read(cx).index.state.words;
-            words
-                .iter()
-                .map(|(it, of)| (it.clone(), of.clone()))
-                .collect()
-        };
+        let words = self.hub.read(cx).index.state.words.clone();
+        let mut words: Vec<_> = words.into_iter().collect();
         words.sort_by_key(|(word, _)| word.to_lowercase());
         let head = Head::new(NAME)
             .below(At::Words, &cx.weak_entity(), cx)

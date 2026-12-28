@@ -1,6 +1,6 @@
 use super::{
-    OpenRow, added_and_removed, has_new_key, line, name, note, open_in_tab_button, quietly, row,
-    section,
+    OpenRow, added_and_removed, arrow, has_new_key, line, name, note, open_in_tab_button, quietly,
+    row, section,
 };
 use crate::{
     overlays::then,
@@ -232,14 +232,7 @@ impl Shell {
             .items_center()
             .justify_center()
             .child(ui::mark(State::Working, false, &look, cx));
-        let arrow = task.is_some().then(|| {
-            let icon = if is_open {
-                "chevron-down"
-            } else {
-                "chevron-right"
-            };
-            ui::icon(icon).size(px(12.)).text_color(look.faint)
-        });
+        let arrow = task.is_some().then(|| arrow(is_open, &look));
         let title = div()
             .flex()
             .items_center()
@@ -361,15 +354,6 @@ impl Shell {
             .children(changed)
             .children(next);
         Some(card.into_any_element())
-    }
-
-    fn render_next(&self, next: Button, cx: &mut Context<Self>) -> AnyElement {
-        let weight = match next.primary {
-            true => Weight::Main,
-            false => Weight::Plain,
-        };
-        let label = next.label.clone();
-        self.render_does(PULL_REQUEST_PANEL, label, next, weight, cx)
     }
 
     fn drag_for_pull_request(
@@ -601,50 +585,43 @@ impl Shell {
             .into_any_element()
     }
 
-    fn render_does(
-        &self,
-        tool: &'static str,
-        name: impl Into<SharedString>,
-        button: Button,
-        weight: Weight,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_next(&self, button: Button, cx: &mut Context<Self>) -> AnyElement {
+        let weight = match button.primary {
+            true => Weight::Main,
+            false => Weight::Plain,
+        };
         let is_it = |doing: &Button| doing.does == button.does;
         let is_doing = self.side.does(is_it);
-        ui::button_named(
-            SharedString::from(format!("does-{tool}")),
-            name,
-            button.label.clone(),
-            weight,
-            cx,
-        )
-        .occlude()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .children(ui::working(is_doing, weight, cx))
-        .on_click(cx.listener(move |shell, _, window, cx| {
-            cx.stop_propagation();
-            let Some(question) = button.confirm.clone() else {
-                return match &button.does {
-                    Does::Link(url) => shell.open_link(url, window, cx),
-                    Does::Prompt(prompt) => {
-                        let text = meh_proto::ui::html_page::sanitize_prompt(&prompt.text);
-                        if !text.trim().is_empty() {
-                            shell.open_prompt_from_page(text, None, None, window, cx);
+        ui::button("does-next", button.label.clone(), weight, cx)
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .children(ui::working(is_doing, weight, cx))
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                cx.stop_propagation();
+                let Some(question) = button.confirm.clone() else {
+                    return match &button.does {
+                        Does::Link(url) => shell.open_link(url, window, cx),
+                        Does::Prompt(prompt) => {
+                            let text = meh_proto::ui::html_page::sanitize_prompt(&prompt.text);
+                            if !text.trim().is_empty() {
+                                shell.open_prompt_from_page(text, None, None, window, cx);
+                            }
                         }
-                    }
-                    Does::Destination(_) => {}
-                    Does::Action(_) => shell.tell_tool(tool, button.clone(), window, cx),
+                        Does::Destination(_) => {}
+                        Does::Action(_) => {
+                            shell.tell_tool(PULL_REQUEST_PANEL, button.clone(), window, cx)
+                        }
+                    };
                 };
-            };
-            let (label, button) = (button.label.clone(), button.clone());
-            let run = then(
-                move |shell: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                    shell.tell_tool(tool, button.clone(), window, cx);
-                },
-            );
-            shell.confirm(question, "", &label, run, window, cx);
-        }))
-        .into_any_element()
+                let (label, button) = (button.label.clone(), button.clone());
+                let run = then(
+                    move |shell: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                        shell.tell_tool(PULL_REQUEST_PANEL, button.clone(), window, cx);
+                    },
+                );
+                shell.confirm(question, "", &label, run, window, cx);
+            }))
+            .into_any_element()
     }
 }
 

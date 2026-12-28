@@ -23,9 +23,7 @@ impl Line {
     }
 
     pub fn is_at(&self, path: &str, line: u32) -> bool {
-        self.at
-            .as_ref()
-            .is_some_and(|at| *at == (path.to_owned(), line))
+        matches!(&self.at, Some((at, of)) if at == path && *of == line)
     }
 
     pub fn brings_into_view(&self, count: usize, panel: &ScrollHandle) -> Option<impl IntoElement> {

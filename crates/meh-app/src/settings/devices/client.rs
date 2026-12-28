@@ -2,7 +2,6 @@ use super::joined;
 use crate::{
     rows::{Head, Row, group, section},
     shell::Shell,
-    theme::{button_ground, look},
     ui,
 };
 use gpui_kit::*;
@@ -44,6 +43,7 @@ impl Shell {
         id: DeviceId,
         device: &Device,
         its: &DeviceState,
+        more: Stateful<Div>,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let suspended = self.suspended(id, cx);
@@ -54,12 +54,6 @@ impl Shell {
         let is_known = self.hub.read(cx).index.apps.contains_key(&id) && suspended.is_none();
         let seen = is_known.then(|| devices::seen(its, meh_client::now_ms()));
         let about = joined(&[kind.to_owned(), seen.unwrap_or_default()]);
-        let more = ui::more("device", &self.spots, &self.holes, cx)
-            .bg(button_ground(&look(cx)))
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                let at = shell.spots.menu("device");
-                shell.show_device_menu(id, at, window, cx)
-            }));
         let head = Head::new(device.name.clone())
             .below(self.at, &cx.weak_entity(), cx)
             .about(ui::quiet(about, cx))

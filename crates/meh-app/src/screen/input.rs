@@ -354,9 +354,6 @@ impl Screen {
         glides: bool,
         cx: &mut Context<Self>,
     ) {
-        if self.map.is_empty() {
-            return;
-        }
         let (at, map) = (at - self.map.origin, self.map.size);
         let lasts = match glides {
             true => motion::paced(STEPS_FOR, cx),

@@ -40,13 +40,8 @@ impl Seen {
     }
 
     pub(super) fn follow(&mut self, its: Option<Arc<ConnectorTools>>) {
-        let before = self.known.as_ref().map(|(its, _)| its);
-        let is_same = match (before, &its) {
-            (Some(before), Some(now)) => Arc::ptr_eq(before, now),
-            (None, None) => true,
-            _ => false,
-        };
-        if !is_same {
+        let before = self.known.as_ref().map(|(its, _)| Arc::as_ptr(its));
+        if before != its.as_ref().map(Arc::as_ptr) {
             self.opened = None;
             self.known = its.map(|its| {
                 let tools = Rc::new(Tools::from(&*its));

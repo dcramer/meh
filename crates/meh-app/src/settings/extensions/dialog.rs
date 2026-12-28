@@ -521,10 +521,7 @@ impl Shell {
             let select = self.select_where(id, its, "set-up-runs-on", cx);
             all.push(line("Runs on", select));
             let rows = self.rows_that_wait(its, IN_A_DIALOG, cx).into_iter();
-            all.extend(rows.map(|row| {
-                let row = row.flex_none().bg(transparent_black()).px(px(0.));
-                row.into_any_element()
-            }));
+            all.extend(rows.map(IntoElement::into_any_element));
         }
         let used_in = self.select_where_its_used("set-up-used-in", id.into(), cx);
         all.extend(used_in.map(|select| line("Used in", select)));

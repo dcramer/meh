@@ -3,7 +3,7 @@ use crate::{
     cards::{CardEvent, RenderCardCtx},
     panel::{
         AROUND,
-        overview::{self, BESIDE_A_ROW},
+        overview::{self, BESIDE_A_ROW, arrow, clickable},
         prompts::{self, Typed},
         view,
     },
@@ -49,23 +49,6 @@ fn row(id: impl Into<SharedString>) -> Stateful<Div> {
         .px(px(8.))
         .rounded(px(6.))
         .text_size(ui::CONTROL)
-}
-
-fn clickable(row: Stateful<Div>, name: String, look: &AppTheme) -> Stateful<Div> {
-    row.role(Role::Button)
-        .named(name)
-        .tab_index(0)
-        .cursor_pointer()
-        .hover(|style| style.bg(look.raise_2))
-        .ring(look.focus)
-}
-
-fn arrow(is_open: bool, look: &AppTheme) -> Svg {
-    let name = match is_open {
-        true => "chevron-down",
-        false => "chevron-right",
-    };
-    ui::icon(name).size(px(12.)).text_color(look.faint)
 }
 
 fn is_long(body: &str) -> bool {

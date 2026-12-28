@@ -14,10 +14,6 @@ use meh_link::{api::connectors::SignOut, shared::ToolOwner};
 const SCOPES_IN_SIGHT: usize = 12;
 const MORE: &str = "more-of-sign-in";
 
-fn together<E: IntoElement>(controls: impl IntoIterator<Item = E>) -> Div {
-    div().flex().items_center().gap(px(8.)).children(controls)
-}
-
 impl Shell {
     pub(in crate::settings) fn way_in_rows(
         &self,
@@ -61,7 +57,7 @@ impl Shell {
             row
         } else {
             let buttons = way.acts.iter().map(|act| self.way_in_button(it, act, cx));
-            row.control(together(buttons.collect::<Vec<_>>()))
+            row.control(div().flex().items_center().gap(px(8.)).children(buttons))
         };
         row.render(cx)
     }

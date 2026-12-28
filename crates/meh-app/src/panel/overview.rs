@@ -599,13 +599,23 @@ fn row(id: impl Into<ElementId>) -> Stateful<Div> {
         .line_height(px(20.))
 }
 
-pub(crate) fn line(id: impl Into<ElementId>, name: String, cx: &App) -> Stateful<Div> {
-    let look = look(cx);
-    row(id)
-        .role(Role::Button)
+pub(crate) fn clickable(row: Stateful<Div>, name: String, look: &AppTheme) -> Stateful<Div> {
+    row.role(Role::Button)
         .named(name)
         .tab_index(0)
         .cursor_pointer()
         .hover(|style| style.bg(look.raise_2))
         .ring(look.focus)
+}
+
+pub(crate) fn arrow(is_open: bool, look: &AppTheme) -> Svg {
+    let name = match is_open {
+        true => "chevron-down",
+        false => "chevron-right",
+    };
+    ui::icon(name).size(px(12.)).text_color(look.faint)
+}
+
+pub(crate) fn line(id: impl Into<ElementId>, name: String, cx: &App) -> Stateful<Div> {
+    clickable(row(id), name, &look(cx))
 }

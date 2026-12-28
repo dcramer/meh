@@ -471,8 +471,14 @@ impl Shell {
             return vec![];
         };
         let its = hub.index.device(id).into_owned();
+        let more = ui::more("device", &self.spots, &self.holes, cx)
+            .bg(button_ground(&look(cx)))
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                let at = shell.spots.menu("device");
+                shell.show_device_menu(id, at, window, cx)
+            }));
         if self.is_a_client(id, cx) {
-            return self.render_client(id, &device, &its, cx);
+            return self.render_client(id, &device, &its, more, cx);
         }
         let info = hub.index.workers.get(&id).cloned().unwrap_or_default();
         let (gateway, now) = (self.gateway(cx), meh_client::now_ms());
@@ -494,12 +500,6 @@ impl Shell {
             let cores = formatting::count(load.cores.into(), "core");
             about.push(format!("{cores} and {} of memory", load.memory_in_all()));
         }
-        let more = ui::more("device", &self.spots, &self.holes, cx)
-            .bg(button_ground(&look(cx)))
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                let at = shell.spots.menu("device");
-                shell.show_device_menu(id, at, window, cx)
-            }));
         let about = Some(joined(&about)).filter(|about| !about.is_empty());
         let hardware = (device.kind == DeviceKind::Computer).then(|| {
             let words = devices::hardware::in_a_line(&info);

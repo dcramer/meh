@@ -1,6 +1,7 @@
 use super::{
     charts, code,
     host::{ShellViewHost, ViewHost},
+    overview::{added_and_removed, clickable},
     project_pages::WIDEST_TEXT,
     prompts::{self, Typed},
     select,
@@ -9,8 +10,8 @@ use crate::{
     rows::{self, group, panel},
     shell::Shell,
     theme::{AppTheme, look},
-    ui::{self, Ring as _, Weight, mono},
-    ui_inspector::{self, Named as _},
+    ui::{self, Weight, mono},
+    ui_inspector,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{component::input::InputState, *};
@@ -597,18 +598,7 @@ fn render_view_row<H: ViewHost>(host: &H, row: &Row, key: String, cx: &App) -> A
                     .child(row.detail.clone()),
             )
         })
-        .when_some(row.counts, |head, (added, removed)| {
-            head.child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .gap(px(6.))
-                    .font_family(crate::theme::MONO)
-                    .text_size(px(12.))
-                    .child(div().text_color(look.added).child(format!("+{added}")))
-                    .child(div().text_color(look.removed).child(format!("−{removed}"))),
-            )
-        })
+        .children(row.counts.map(|counts| added_and_removed(counts, &look)))
         .children(trend)
         .children(says);
     let buttons = buttons_of_row(host, row, &key, cx);
@@ -634,15 +624,9 @@ fn render_view_row<H: ViewHost>(host: &H, row: &Row, key: String, cx: &App) -> A
         .children(body)
         .children(buttons);
     match to {
-        Some(to) => line
-            .role(Role::Button)
-            .named(name)
-            .tab_index(0)
+        Some(to) => clickable(line, name, &look)
             .mx(px(-8.))
             .px(px(7.))
-            .cursor_pointer()
-            .hover(|style| style.bg(look.raise_2))
-            .ring(look.focus)
             .on_click(follow(host, to))
             .into_any_element(),
         None => line.into_any_element(),

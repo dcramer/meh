@@ -101,9 +101,7 @@ impl Shell {
             At::ExtensionSettings(id) => Some(id),
             _ => None,
         };
-        let in_a_dialog = self
-            .page_of_the_dialog(cx)
-            .filter(|id| Some(*id) != extension);
+        let in_a_dialog = self.page_of_the_dialog(cx);
         let shows_offers = at.offers_connectors() || project.is_some();
         let offers = OffersFor(self.fields.connectors.adds_to.clone());
         let agent = self.lists_models_for();

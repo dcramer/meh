@@ -4,7 +4,7 @@ use crate::{
     theme::look,
     ui::{self, Weight},
 };
-use gpui_kit::*;
+use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
     picker::Choice,
     system::{System, device_icon},
@@ -33,16 +33,10 @@ fn mark(tone: Tone, cx: &App) -> Option<AnyElement> {
     }
 }
 
-fn said(
-    says: &StatusBadge,
-    id: impl Into<SharedString>,
-    holes: &ui::Holes,
-    cx: &App,
-) -> Stateful<Div> {
-    let id = id.into();
+fn said(says: &StatusBadge, id: SharedString, holes: &ui::Holes, cx: &App) -> Stateful<Div> {
     let words = says.words.clone();
     div()
-        .id(id.clone())
+        .id(id)
         .flex()
         .min_w_0()
         .max_w(LONGEST)
@@ -119,10 +113,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Vec<Stateful<Div>> {
         let rows = its.devices.iter().filter(|device| device.runs_there);
-        let rows = rows.map(|device| {
-            let row = self.where_row(device, device.button.as_ref(), IN_A_DIALOG, cx);
-            row.flex_none().bg(transparent_black()).px(px(0.))
-        });
+        let rows =
+            rows.map(|device| self.where_row(device, device.button.as_ref(), IN_A_DIALOG, cx));
         rows.collect()
     }
 
@@ -154,6 +146,9 @@ impl Shell {
             .h(height)
             .py(px(0.))
             .gap(px(14.))
+            .when(height == IN_A_DIALOG, |row| {
+                row.flex_none().bg(transparent_black()).px(px(0.))
+            })
             .child(whose)
             .children(says)
             .children(action.map(|action| {

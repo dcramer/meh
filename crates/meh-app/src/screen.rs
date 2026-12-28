@@ -73,8 +73,6 @@ enum Asks {
 pub struct Screen {
     live: LiveSessions,
     pub thread: ThreadId,
-    pub by: String,
-    pub id: String,
     its: OnScreen,
     holes: ui::Holes,
     shown: Option<Shown>,
@@ -101,7 +99,6 @@ pub struct Screen {
     following: Option<[Task<()>; 2]>,
     takes_video: bool,
     is_slow: bool,
-    address: String,
     pub address_field: Option<Entity<InputState>>,
     _slow: Task<()>,
 }
@@ -130,8 +127,6 @@ impl Screen {
         Self {
             live,
             thread,
-            by: its.by.clone(),
-            id: its.id.clone(),
             its,
             holes,
             shown: None,
@@ -158,7 +153,6 @@ impl Screen {
             following: None,
             takes_video: meh_video::is_here(),
             is_slow: false,
-            address: String::new(),
             address_field: None,
             _slow: cx.spawn(async move |screen, cx| {
                 cx.background_executor().timer(SAYS_IT_STARTS_AFTER).await;
@@ -192,17 +186,17 @@ impl Screen {
     }
 
     pub fn is_now(&mut self, its: &OnScreen, window: &mut Window, cx: &mut Context<Self>) {
-        self.its = its.clone();
+        let before = std::mem::replace(&mut self.its, its.clone()).address;
         self.viewer.now_shows(its);
         if !Mode::all_of(its).contains(&self.mode) {
             self.switches(Mode::Observe, window, cx);
         }
-        self.is_at(its.address.as_deref(), window, cx);
+        self.is_at(before.as_deref(), window, cx);
         cx.notify();
     }
 
-    fn is_at(&mut self, address: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(address) = address else {
+    fn is_at(&mut self, before: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(address) = self.its.address.clone() else {
             self.address_field = None;
             return;
         };
@@ -226,11 +220,8 @@ impl Screen {
             cx.subscribe_in(&field, window, goes).detach();
             field
         });
-        if is_new || self.address != address {
-            self.address = address.to_owned();
-            field.update(cx, |field, cx| {
-                field.set_value(address.to_owned(), window, cx);
-            });
+        if is_new || before != Some(address.as_str()) {
+            field.update(cx, |field, cx| field.set_value(address, window, cx));
         }
     }
 
@@ -268,8 +259,8 @@ impl Screen {
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut frames = self.live.screen(FollowScreen {
             thread: self.thread,
-            by: self.by.clone(),
-            id: self.id.clone(),
+            by: self.its.by.clone(),
+            id: self.its.id.clone(),
             takes_video: self.takes_video,
             takes_agent: true,
             watch: None,
@@ -398,7 +389,7 @@ impl Screen {
         let Some((in_turn, inputs)) = self.viewer.next_to_send() else {
             return;
         };
-        let (by, id) = (self.by.clone(), self.id.clone());
+        let (by, id) = (self.its.by.clone(), self.its.id.clone());
         let asks = match asks_what_is_at(&inputs) {
             Some(at) => Asks::There(at),
             None if asks_what_its_over(&inputs) => Asks::Over,

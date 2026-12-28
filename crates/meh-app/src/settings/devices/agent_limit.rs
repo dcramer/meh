@@ -5,6 +5,7 @@ use crate::{
     ui,
 };
 use gpui_kit::*;
+use meh_client::settings::advanced::among;
 use meh_link::{
     api::settings::Change,
     shared::Device,
@@ -19,13 +20,6 @@ fn automatic(cores: Option<u32>) -> String {
         Some(cores) => format!("Automatic ({})", usual_turns(cores)),
         None => "Automatic".to_owned(),
     }
-}
-
-fn choices(now: Option<u32>) -> Vec<u32> {
-    let mut choices: Vec<_> = CHOICES.into_iter().chain(now).collect();
-    choices.sort_unstable();
-    choices.dedup();
-    choices
 }
 
 impl Shell {
@@ -63,7 +57,7 @@ impl Shell {
             })
         };
         let mut lines = vec![line(automatic(self.cores_of(id, cx)), None)];
-        let numbers = choices(now).into_iter();
+        let numbers = among(&CHOICES, now).into_iter();
         lines.extend(numbers.map(|most| line(most.to_string(), Some(most))));
         let other = Line::new("Another number…", move |shell, window, cx| {
             shell.ask_for(
@@ -90,9 +84,9 @@ mod tests {
 
     #[test]
     fn a_number_of_your_own_is_listed_with_the_others() {
-        assert_eq!(choices(None), CHOICES);
-        assert_eq!(choices(Some(8)), CHOICES);
-        assert_eq!(choices(Some(6)), [1, 2, 4, 6, 8, 16, 32]);
+        assert_eq!(among(&CHOICES, None), CHOICES);
+        assert_eq!(among(&CHOICES, Some(8)), CHOICES);
+        assert_eq!(among(&CHOICES, Some(6)), [1, 2, 4, 6, 8, 16, 32]);
         assert_eq!(automatic(Some(64)), "Automatic (16)");
     }
 }

@@ -159,7 +159,7 @@ impl Sized {
     }
 }
 
-fn among<T: Ord + Copy>(usual: &[T], now: Option<T>) -> Vec<T> {
+pub fn among<T: Ord + Copy>(usual: &[T], now: Option<T>) -> Vec<T> {
     let mut all: Vec<_> = usual.iter().copied().chain(now).collect();
     all.sort_unstable();
     all.dedup();
