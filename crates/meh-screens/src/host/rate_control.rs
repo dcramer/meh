@@ -22,12 +22,12 @@ pub const STALLS_AFTER: Duration = Duration::from_secs(10);
 const SLOWEST: f64 = 16. * 1024.;
 
 #[derive(Clone, Copy)]
-pub struct Heavier {
+pub struct BitrateStep {
     each: Duration,
     by: f64,
 }
 
-impl Heavier {
+impl BitrateStep {
     pub const PICTURES: Self = Self {
         each: Duration::from_millis(500),
         by: 1.12,
@@ -79,12 +79,12 @@ impl Tries {
     }
 }
 
-pub struct Drawn {
+pub struct FrameAck {
     pub number: u64,
     pub ago: Duration,
 }
 
-pub struct Pace {
+pub struct RateControl {
     out: VecDeque<Out>,
     room: usize,
     was_full: bool,
@@ -99,14 +99,14 @@ pub struct Pace {
     late: f64,
     fits: Option<f64>,
     heavier: Tries,
-    steps: Heavier,
+    steps: BitrateStep,
     got_heavier: bool,
     sent: u64,
     drawn: u64,
     most_late: f64,
 }
 
-pub struct Went {
+pub struct StreamStats {
     pub sent: u64,
     pub drawn: u64,
     pub usual_ms: u64,
@@ -122,8 +122,8 @@ fn forget<T>(all: &mut VecDeque<T>, before: Option<Instant>, at: impl Fn(&T) -> 
     }
 }
 
-impl Pace {
-    pub fn new(now: Instant, steps: Heavier) -> Self {
+impl RateControl {
+    pub fn new(now: Instant, steps: BitrateStep) -> Self {
         Self {
             out: VecDeque::new(),
             room: 0,
@@ -193,7 +193,7 @@ impl Pace {
         Some(self.out.drain(..=at))
     }
 
-    pub fn drew(&mut self, drawn: &Drawn, now: Instant) -> bool {
+    pub fn drew(&mut self, drawn: &FrameAck, now: Instant) -> bool {
         let (mut newest, mut bytes) = (None, 0);
         for out in self.up_to(drawn.number).into_iter().flatten() {
             bytes += out.bytes;
@@ -313,10 +313,10 @@ impl Pace {
         self.fits
     }
 
-    pub fn went(&self) -> Went {
+    pub fn went(&self) -> StreamStats {
         let ms = |seconds: f64| (seconds * 1000.) as u64;
         let bytes = self.took.back().map_or(0, |last| last.bytes);
-        Went {
+        StreamStats {
             sent: self.sent,
             drawn: self.drawn,
             usual_ms: ms(self.usually(bytes)),

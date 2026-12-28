@@ -1,9 +1,9 @@
 use super::{
-    hands::Hands,
+    input_sequencer::InputSequencer,
     next,
-    pace::Heavier,
+    pointer_state::PointerState,
     program::{About, Does, Ours, ToProgram},
-    turns::Turns,
+    rate_control::BitrateStep,
     viewers::{Viewers, Viewing},
 };
 use bytes::Bytes as Raw;
@@ -88,8 +88,8 @@ pub struct Screen {
     of_pictures: Mutex<Watchers>,
     of_video: Mutex<Watchers>,
     looks: Mutex<Looks>,
-    hands: Mutex<Hands>,
-    turns: Turns,
+    hands: Mutex<PointerState>,
+    turns: InputSequencer,
     see_pictures: Arc<Viewers>,
     see_video: Arc<Viewers>,
 }
@@ -152,8 +152,8 @@ impl Screen {
                 told.is_ok()
             }
         };
-        let see_pictures = Viewers::new(Heavier::PICTURES, tells(false));
-        let see_video = Viewers::new(Heavier::VIDEO, tells(true));
+        let see_pictures = Viewers::new(BitrateStep::PICTURES, tells(false));
+        let see_video = Viewers::new(BitrateStep::VIDEO, tells(true));
         Self {
             id,
             gives_video: about.video.into(),
@@ -169,7 +169,7 @@ impl Screen {
             of_video: Mutex::default(),
             looks: Mutex::default(),
             hands: Mutex::default(),
-            turns: Turns::default(),
+            turns: InputSequencer::default(),
             see_pictures: Arc::new(see_pictures),
             see_video: Arc::new(see_video),
         }
@@ -592,7 +592,7 @@ impl Drop for Watching {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::host::{MOST_WAITING, pace::STALLS_AFTER};
+    use crate::host::{MOST_WAITING, rate_control::STALLS_AFTER};
     use meh_link::api::{Area, Held, MouseButton};
     use meh_proto::json_lines;
 

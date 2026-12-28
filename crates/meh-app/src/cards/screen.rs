@@ -12,7 +12,7 @@ use gpui_kit::*;
 use meh_client::drafts::Of;
 use meh_link::api::{Button, OnScreen};
 use meh_proto::id::ThreadId;
-use meh_screens::sight::is_below;
+use meh_screens::viewport::is_below;
 
 struct ScreenCardView {
     thread: ThreadId,

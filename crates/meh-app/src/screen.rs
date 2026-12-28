@@ -23,11 +23,11 @@ use meh_client::{live::Live, tabs::read_url};
 use meh_link::api::{AgentIsAt, Input, OnScreen, Said, screen::FollowScreen, threads::UseScreen};
 use meh_proto::id::ThreadId;
 use meh_screens::{
+    annotation::{AnnotatedElement, Annotation},
     mode::Mode,
-    note::{Note, Thing},
-    sight::{AgentsHand, GLIDES_FOR},
     view::{Keeps, Side},
     viewer::{Viewer, asks_what_is_at, asks_what_its_over},
+    viewport::{AgentCursor, GLIDES_FOR},
 };
 use sight::{Sight, sides};
 use std::{
@@ -80,20 +80,20 @@ pub struct Screen {
     holes: ui::Holes,
     shown: Option<Shown>,
     sight: Sight,
-    hand: AgentsHand,
+    hand: AgentCursor,
     agent: Option<AgentIsAt>,
     viewer: Viewer,
     mode: Mode,
     holds: Option<Holds>,
     map: Bounds<Pixels>,
-    over: Option<Thing>,
+    over: Option<AnnotatedElement>,
     rests_at: Option<Point<Pixels>>,
     moved: Instant,
     looked: Instant,
     touched: Point<Pixels>,
     takes_a_breath: Option<Task<()>>,
     asked: Vec<Asked>,
-    note: Option<Note>,
+    note: Option<Annotation>,
     unsaid: String,
     field: Option<Entity<InputState>>,
     is_shown: bool,
@@ -137,7 +137,7 @@ impl Screen {
             holes,
             shown: None,
             sight: Sight::default(),
-            hand: AgentsHand::default(),
+            hand: AgentCursor::default(),
             agent: None,
             viewer: Viewer::default(),
             mode: Mode::default(),
@@ -435,7 +435,7 @@ impl Screen {
             Asks::Over => {
                 let is_there = self.mode == Mode::Annotate && self.rests_at.is_some();
                 let over = said.filter(|_| is_there).map(Said::pointed);
-                let over = over.and_then(Thing::read);
+                let over = over.and_then(AnnotatedElement::read);
                 if self.over != over {
                     self.over = over;
                     cx.notify();

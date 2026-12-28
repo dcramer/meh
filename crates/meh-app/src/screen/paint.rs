@@ -6,9 +6,9 @@ use crate::{
 use gpui_kit::*;
 use meh_link::api::Area;
 use meh_screens::{
+    annotation::{Contour, DIMMED, rounded},
+    cursor::{FADED, RING, arrow, ripples},
     mode::Mode,
-    note::{Contour, DIMMED, rounded},
-    paint::{FADED, RING, arrow, ripples},
     view::Side,
 };
 use std::time::Instant;

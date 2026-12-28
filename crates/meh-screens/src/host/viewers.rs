@@ -1,4 +1,4 @@
-use super::pace::{Drawn, Heavier, Pace, STALLS_AFTER};
+use super::rate_control::{BitrateStep, FrameAck, RateControl, STALLS_AFTER};
 use meh_link::api::Drew;
 use std::{
     collections::HashMap,
@@ -19,12 +19,12 @@ pub struct Viewers {
     all: Mutex<HashMap<u64, Arc<Viewer>>>,
     unpaced: Mutex<usize>,
     told: Mutex<Option<u64>>,
-    steps: Heavier,
+    steps: BitrateStep,
     tells: Tells,
 }
 
 struct Viewer {
-    pace: Mutex<Pace>,
+    pace: Mutex<RateControl>,
     drew: Notify,
 }
 
@@ -35,7 +35,7 @@ pub struct Viewing {
 
 impl Viewers {
     pub fn new(
-        steps: Heavier,
+        steps: BitrateStep,
         tells: impl Fn(Option<u64>) -> bool + Send + Sync + 'static,
     ) -> Self {
         Self {
@@ -55,7 +55,7 @@ impl Viewers {
                     return None;
                 }
                 let viewer = Arc::new(Viewer {
-                    pace: Mutex::new(Pace::new(Instant::now(), self.steps)),
+                    pace: Mutex::new(RateControl::new(Instant::now(), self.steps)),
                     drew: Notify::new(),
                 });
                 all.insert(watch, viewer.clone());
@@ -78,7 +78,7 @@ impl Viewers {
         let Some(viewer) = viewer else {
             return false;
         };
-        let drawn = Drawn {
+        let drawn = FrameAck {
             number: drew.number,
             ago: Duration::from_millis(drew.ago_ms),
         };
@@ -122,7 +122,7 @@ impl Viewers {
 }
 
 impl Viewer {
-    fn pace(&self) -> MutexGuard<'_, Pace> {
+    fn pace(&self) -> MutexGuard<'_, RateControl> {
         self.pace.lock().unwrap()
     }
 }
@@ -229,7 +229,7 @@ mod tests {
             pause();
             let told: Arc<Mutex<Vec<_>>> = Arc::default();
             let hears = told.clone();
-            let viewers = Viewers::new(Heavier::PICTURES, move |fits| {
+            let viewers = Viewers::new(BitrateStep::PICTURES, move |fits| {
                 hears.lock().unwrap().push(fits);
                 true
             });

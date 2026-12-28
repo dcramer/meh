@@ -3,7 +3,7 @@ use meh_link::api::{Input, MouseIs};
 type Size = (u32, u32);
 
 #[derive(Default)]
-pub struct Hands {
+pub struct PointerState {
     showing: Option<Size>,
     pressed: Vec<Input>,
 }
@@ -23,7 +23,7 @@ fn button_of(input: &Input) -> Option<meh_link::api::MouseButton> {
     }
 }
 
-impl Hands {
+impl PointerState {
     pub fn now_shows(&mut self, size: Size) {
         self.showing = Some(size);
     }
@@ -105,8 +105,8 @@ mod tests {
         }
     }
 
-    fn showing(size: Size) -> Hands {
-        let mut hands = Hands::default();
+    fn showing(size: Size) -> PointerState {
+        let mut hands = PointerState::default();
         hands.now_shows(size);
         hands
     }

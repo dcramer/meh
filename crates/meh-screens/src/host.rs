@@ -1,8 +1,8 @@
-mod hands;
-mod pace;
+mod input_sequencer;
+mod pointer_state;
 mod program;
+mod rate_control;
 mod screen;
-mod turns;
 mod viewers;
 
 pub use screen::Sending;

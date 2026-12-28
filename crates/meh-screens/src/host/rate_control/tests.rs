@@ -43,7 +43,7 @@ enum Then {
 }
 
 enum Rule {
-    Found(Box<Pace>),
+    Found(Box<RateControl>),
     Fixed(usize, VecDeque<u64>),
 }
 
@@ -116,7 +116,7 @@ fn goes(way: &Way, mut rule: Rule, until: f64) -> (Went, Rule) {
                 let ago = ms(ago as f64 / 1000.);
                 match &mut rule {
                     Rule::Found(pace) => {
-                        assert!(pace.drew(&Drawn { number, ago }, start + ms(now)));
+                        assert!(pace.drew(&FrameAck { number, ago }, start + ms(now)));
                     }
                     Rule::Fixed(_, out) => out.retain(|it| *it > number),
                 }
@@ -137,8 +137,8 @@ fn goes(way: &Way, mut rule: Rule, until: f64) -> (Went, Rule) {
     (Went(went), rule)
 }
 
-fn finds(way: &Way, until: f64) -> (Went, Box<Pace>) {
-    let pace = Box::new(Pace::new(Instant::now(), Heavier::PICTURES));
+fn finds(way: &Way, until: f64) -> (Went, Box<RateControl>) {
+    let pace = Box::new(RateControl::new(Instant::now(), BitrateStep::PICTURES));
     match goes(way, Rule::Found(pace), until) {
         (went, Rule::Found(pace)) => (went, pace),
         (_, Rule::Fixed(..)) => unreachable!(),
@@ -245,12 +245,12 @@ fn what_fits_is_known_once_pictures_queue_and_not_before() {
 #[test]
 fn time_with_nothing_to_send_isnt_a_slow_connection() {
     let now = Instant::now();
-    let mut pace = Pace::new(now, Heavier::PICTURES);
+    let mut pace = RateControl::new(now, BitrateStep::PICTURES);
     let mut sent = 0;
     let mut goes = |from: f64, last_takes: f64| {
-        let draws = |pace: &mut Pace, number, at| {
+        let draws = |pace: &mut RateControl, number, at| {
             let ago = Duration::ZERO;
-            assert!(pace.drew(&Drawn { number, ago }, now + ms(at)));
+            assert!(pace.drew(&FrameAck { number, ago }, now + ms(at)));
         };
         for step in 0..20 {
             let at = from + f64::from(step) * 100.;
@@ -275,39 +275,42 @@ fn time_with_nothing_to_send_isnt_a_slow_connection() {
 #[test]
 fn only_what_is_out_can_be_drawn() {
     let now = Instant::now();
-    let mut pace = Pace::new(now, Heavier::PICTURES);
+    let mut pace = RateControl::new(now, BitrateStep::PICTURES);
     let ago = Duration::ZERO;
-    assert!(!pace.drew(&Drawn { number: 1, ago }, now));
+    assert!(!pace.drew(&FrameAck { number: 1, ago }, now));
     pace.sent(5, 1000, now);
     assert!(!pace.has_room(1000));
     for number in [4, 6, u64::MAX] {
-        assert!(!pace.drew(&Drawn { number, ago }, now), "{number}");
+        assert!(!pace.drew(&FrameAck { number, ago }, now), "{number}");
     }
     assert!(!pace.has_room(1000));
     pace.sent(8, 1000, now);
-    assert!(!pace.drew(&Drawn { number: 7, ago }, now), "it skipped 7");
+    assert!(
+        !pace.drew(&FrameAck { number: 7, ago }, now),
+        "it skipped 7"
+    );
     let long_ago = Duration::from_secs(100_000_000);
     assert!(pace.drew(
-        &Drawn {
+        &FrameAck {
             number: 5,
             ago: long_ago
         },
         now + ms(50.)
     ));
-    assert!(!pace.drew(&Drawn { number: 5, ago }, now));
-    assert!(pace.drew(&Drawn { number: 8, ago }, now + ms(60.)));
+    assert!(!pace.drew(&FrameAck { number: 5, ago }, now));
+    assert!(pace.drew(&FrameAck { number: 8, ago }, now + ms(60.)));
     assert!(pace.has_room(MOST_BYTES * 2), "one may always go");
 }
 
 #[test]
 fn a_large_picture_has_longer_until_its_given_up() {
     let now = Instant::now();
-    let mut pace = Pace::new(now, Heavier::PICTURES);
+    let mut pace = RateControl::new(now, BitrateStep::PICTURES);
     assert_eq!(pace.stalls_at(), None);
     pace.sent(1, 1000, now);
     let small = pace.stalls_at().unwrap() - now;
     assert!(small >= STALLS_AFTER && small < STALLS_AFTER * 2);
-    let mut pace = Pace::new(now, Heavier::PICTURES);
+    let mut pace = RateControl::new(now, BitrateStep::PICTURES);
     pace.sent(1, 7_000_000, now);
     assert!(pace.stalls_at().unwrap() - now > Duration::from_secs(60));
 }
@@ -317,7 +320,7 @@ fn films(mbit: impl Fn(f64) -> f64, one_way: f64, wants: f64, until: f64) -> Vec
     const WHOLE_KB: f64 = 40.;
     let mut whole = None;
     let start = Instant::now();
-    let mut pace = Pace::new(start, Heavier::VIDEO);
+    let mut pace = RateControl::new(start, BitrateStep::VIDEO);
     let (mut free, mut number, mut told_by) = (0_f64, 0, 0.);
     let mut comes: VecDeque<(f64, u64)> = VecDeque::new();
     let mut tells: Option<(f64, u64, f64)> = None;
@@ -329,7 +332,7 @@ fn films(mbit: impl Fn(f64) -> f64, one_way: f64, wants: f64, until: f64) -> Vec
                 tells = None;
                 told_by = at + one_way;
                 let ago = ms(ago);
-                assert!(pace.drew(&Drawn { number, ago }, start + ms(at)));
+                assert!(pace.drew(&FrameAck { number, ago }, start + ms(at)));
             }
             if tells.is_some() {
                 break;
@@ -377,10 +380,10 @@ fn usual(went: &[(f64, f64, f64)], from: f64, to: f64) -> (f64, f64) {
 #[test]
 fn a_burst_after_a_tiny_frame_isnt_late_before_its_time() {
     let start = Instant::now();
-    let mut pace = Pace::new(start, Heavier::VIDEO);
+    let mut pace = RateControl::new(start, BitrateStep::VIDEO);
     let ago = Duration::ZERO;
     pace.sent(1, 500, start);
-    assert!(pace.drew(&Drawn { number: 1, ago }, start + ms(50.)));
+    assert!(pace.drew(&FrameAck { number: 1, ago }, start + ms(50.)));
     pace.sent(2, 40_000, start + ms(1000.));
     let waits = |at| pace.waits_since(1, start + ms(at));
     assert!(waits(1010.) <= ms(10.));

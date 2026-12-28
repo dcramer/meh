@@ -2,14 +2,14 @@ use super::Which;
 use meh_link::api::{AgentIsAt, Area, Held, Input, MouseButton, MouseIs, OnScreen, Pointed};
 use meh_proto::id::ThreadId;
 use meh_screens::{
+    annotation::{AnnotatedElement, Annotation, Contour, DIMMED, rounded},
+    cursor::{FADED, RING, arrow, ripples},
     mode::Mode,
-    note::{Contour, DIMMED, Note, Thing, rounded},
-    paint::{FADED, RING, arrow, ripples},
-    sight::{
-        AgentsHand, GLIDES_FOR, STEPS_FOR, Sight, WHEEL_FOR_A_PINCH, button_for, can_follow,
+    view::{Keeps, Side, View, by_wheel},
+    viewport::{
+        AgentCursor, GLIDES_FOR, STEPS_FOR, Viewport, WHEEL_FOR_A_PINCH, button_for, can_follow,
         is_below, is_following, sees_it_all,
     },
-    view::{Keeps, Side, View, by_wheel},
 };
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
@@ -171,8 +171,8 @@ pub struct Glass {
     of: Option<ThreadId>,
     is_closed: bool,
     its: OnScreen,
-    sight: Sight,
-    hand: AgentsHand,
+    sight: Viewport,
+    hand: AgentCursor,
     agent: Option<AgentIsAt>,
     mode: Mode,
     pace: f32,
@@ -183,7 +183,7 @@ pub struct Glass {
     fling: Option<Fling>,
     stopped_a_fling: bool,
     asked: Vec<Side>,
-    note: Option<Note>,
+    note: Option<Annotation>,
     has_moved: bool,
     unsaid: String,
     is_held: watch::Sender<bool>,
@@ -197,8 +197,8 @@ impl Default for Glass {
             of: None,
             is_closed: false,
             its: OnScreen::default(),
-            sight: Sight::default(),
-            hand: AgentsHand::default(),
+            sight: Viewport::default(),
+            hand: AgentCursor::default(),
             agent: None,
             mode: Mode::default(),
             pace: 1.,
@@ -291,17 +291,17 @@ impl Glass {
             return;
         };
         self.asked.remove(asked);
-        let Some(thing) = pointed.and_then(Thing::read) else {
+        let Some(thing) = pointed.and_then(AnnotatedElement::read) else {
             return self.closes_the_note();
         };
         match &mut self.note {
             Some(note) => note.takes(thing),
             None => {
                 unsaid.clone_into(&mut self.unsaid);
-                self.note = Some(Note::new(thing, at));
+                self.note = Some(Annotation::new(thing, at));
             }
         }
-        let is_empty = |note: &Note| note.things.is_empty();
+        let is_empty = |note: &Annotation| note.things.is_empty();
         if self.note.as_ref().is_some_and(is_empty) {
             return self.closes_the_note();
         }
@@ -700,7 +700,7 @@ impl Glass {
         })
     }
 
-    fn draws_the_note(&self, note: &Note, view: View, now: Instant) -> Noted {
+    fn draws_the_note(&self, note: &Annotation, view: View, now: Instant) -> Noted {
         let (role, name) = note.says();
         let mut holes = note.holes(view);
         if !holes.is_empty() {
@@ -726,7 +726,7 @@ impl Glass {
     }
 }
 
-fn above_the_note(note: &Note, view: View, room: Side, on: impl Fn(Side) -> View) -> View {
+fn above_the_note(note: &Annotation, view: View, room: Side, on: impl Fn(Side) -> View) -> View {
     let its = note.around(View {
         x: 0.,
         y: 0.,

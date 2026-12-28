@@ -11,7 +11,7 @@ const DIMS_FOR: Duration = Duration::from_millis(160);
 pub type Contour = Vec<Side>;
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Thing {
+pub struct AnnotatedElement {
     pub said: String,
     pub role: String,
     pub name: String,
@@ -19,14 +19,14 @@ pub struct Thing {
     shape: Vec<Vec<f32>>,
 }
 
-pub struct Note {
-    pub things: Vec<Thing>,
+pub struct Annotation {
+    pub things: Vec<AnnotatedElement>,
     pub is_still: bool,
     pub at: Side,
     opened: Instant,
 }
 
-impl Thing {
+impl AnnotatedElement {
     pub fn read(Pointed { said, area, shape }: Pointed) -> Option<Self> {
         let line = said.lines().next().unwrap_or_default().trim();
         if line.is_empty() {
@@ -108,8 +108,8 @@ pub fn union(one: Area, other: Area) -> Area {
     }
 }
 
-impl Note {
-    pub fn new(thing: Thing, at: Side) -> Self {
+impl Annotation {
+    pub fn new(thing: AnnotatedElement, at: Side) -> Self {
         Self {
             things: vec![thing],
             is_still: true,
@@ -118,7 +118,7 @@ impl Note {
         }
     }
 
-    pub fn takes(&mut self, thing: Thing) {
+    pub fn takes(&mut self, thing: AnnotatedElement) {
         let there = self.things.iter().position(|it| it.said == thing.said);
         match there {
             Some(at) => drop(self.things.remove(at)),
@@ -127,7 +127,7 @@ impl Note {
     }
 
     pub fn holes(&self, view: View) -> Vec<Contour> {
-        let is_seen = |thing: &&Thing| !self.things.iter().any(|it| it.surrounds(thing));
+        let is_seen = |thing: &&AnnotatedElement| !self.things.iter().any(|it| it.surrounds(thing));
         let seen = self.things.iter().filter(is_seen);
         seen.flat_map(|thing| thing.contours(view)).collect()
     }
@@ -176,7 +176,7 @@ mod tests {
         zoom: 1.,
     };
 
-    fn thing(said: &str, x: f32, y: f32, side: f32) -> Thing {
+    fn thing(said: &str, x: f32, y: f32, side: f32) -> AnnotatedElement {
         let area = Area {
             x,
             y,
@@ -188,7 +188,7 @@ mod tests {
             area: Some(area),
             ..Pointed::default()
         };
-        Thing::read(pointed).unwrap()
+        AnnotatedElement::read(pointed).unwrap()
     }
 
     #[test]
@@ -201,12 +201,12 @@ mod tests {
         assert_eq!(read("button \"Buy\"\nIn the page"), both("button", "Buy"));
         assert_eq!(read("text \"a \"b\"\""), both("text", "a \"b\""));
         assert_eq!(read("Nose\nA cone"), both("", "Nose"));
-        assert_eq!(Thing::read(Pointed::default()), None);
+        assert_eq!(AnnotatedElement::read(Pointed::default()), None);
     }
 
     #[test]
     fn a_thing_inside_another_leaves_its_light_on() {
-        let mut note = Note::new(thing("card", 10., 10., 200.), (0., 0.));
+        let mut note = Annotation::new(thing("card", 10., 10., 200.), (0., 0.));
         assert!(note.lines(WHOLE).is_empty());
         note.takes(thing("button", 20., 20., 30.));
         note.takes(thing("link", 300., 300., 30.));
@@ -226,7 +226,7 @@ mod tests {
             said: "Nose".to_owned(),
             ..Pointed::default()
         };
-        let note = Note::new(Thing::read(pointed).unwrap(), (40., 60.));
+        let note = Annotation::new(AnnotatedElement::read(pointed).unwrap(), (40., 60.));
         let around = note.around(WHOLE);
         assert_eq!((around.x, around.y, around.width), (40., 60., 0.));
         assert!(note.holes(WHOLE).is_empty());

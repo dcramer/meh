@@ -7,7 +7,7 @@ use gpui_kit::{
 };
 use meh_link::api::{Area, Pointed};
 use meh_screens::{
-    note::{Note, Thing},
+    annotation::{AnnotatedElement, Annotation},
     view::Side,
 };
 
@@ -24,7 +24,7 @@ fn bounds(its: Area) -> Bounds<Pixels> {
     )
 }
 
-fn place(note: &Note, sight: &Sight) -> Bounds<Pixels> {
+fn place(note: &Annotation, sight: &Sight) -> Bounds<Pixels> {
     let room = sight.space().size;
     let around = bounds(note.around(sight.view().unwrap_or_default()));
     let width = NOTE.width.min(room.width - EDGE * 2.);
@@ -54,7 +54,7 @@ fn what_it_is(role: String, name: String) -> Div {
 
 impl Screen {
     pub(super) fn render_tag(&self, window: &Window, cx: &App) -> Option<Div> {
-        let is_chosen = |over: &&Thing| {
+        let is_chosen = |over: &&AnnotatedElement| {
             let note = self.note.as_ref();
             note.is_some_and(|note| note.things.contains(over))
         };
@@ -148,7 +148,7 @@ impl Screen {
             return;
         };
         let asked = self.asked.remove(asked);
-        let Some(thing) = pointed.and_then(Thing::read) else {
+        let Some(thing) = pointed.and_then(AnnotatedElement::read) else {
             if !asked.adds {
                 self.puts_note_away(window, cx);
             }
@@ -159,7 +159,7 @@ impl Screen {
             Some(note) => {
                 (note.things, note.at, note.is_still) = (vec![thing], asked.at, true);
             }
-            None => self.note = Some(Note::new(thing, asked.at)),
+            None => self.note = Some(Annotation::new(thing, asked.at)),
         }
         if self
             .note
@@ -235,7 +235,7 @@ mod tests {
     use super::*;
     use std::prelude::v1::test;
 
-    fn thing(said: &str, x: f32, y: f32, side: f32) -> Thing {
+    fn thing(said: &str, x: f32, y: f32, side: f32) -> AnnotatedElement {
         let area = Area {
             x,
             y,
@@ -247,7 +247,7 @@ mod tests {
             area: Some(area),
             ..Pointed::default()
         };
-        Thing::read(pointed).unwrap()
+        AnnotatedElement::read(pointed).unwrap()
     }
 
     fn sight() -> Sight {
@@ -261,11 +261,11 @@ mod tests {
     #[test]
     fn a_note_opens_under_it_or_above_and_always_inside() {
         let sight = sight();
-        let place = |x, y| place(&Note::new(thing("a", x, y, 30.), (0., 0.)), &sight);
+        let place = |x, y| place(&Annotation::new(thing("a", x, y, 30.), (0., 0.)), &sight);
         assert_eq!(place(20., 100.).origin, point(px(20.), px(140.)));
         assert_eq!(place(20., 560.).bottom(), px(550.));
         assert_eq!(place(390., 100.).right(), px(392.));
-        let all = super::place(&Note::new(thing("a", 0., 0., 600.), (0., 0.)), &sight);
+        let all = super::place(&Annotation::new(thing("a", 0., 0., 600.), (0., 0.)), &sight);
         assert_eq!(all.bottom(), px(592.));
     }
 }

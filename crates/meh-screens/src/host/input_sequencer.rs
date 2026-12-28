@@ -10,9 +10,9 @@ const MOST_VIEWERS: usize = 32;
 const EARLIER_COMES_WITHIN: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
-pub struct Turns(Mutex<VecDeque<(u64, Arc<watch::Sender<u64>>)>>);
+pub struct InputSequencer(Mutex<VecDeque<(u64, Arc<watch::Sender<u64>>)>>);
 
-impl Turns {
+impl InputSequencer {
     fn of(&self, InTurn { viewer, number }: InTurn) -> Arc<watch::Sender<u64>> {
         let mut all = self.0.lock().unwrap();
         let known = all.iter().position(|(its, _)| *its == viewer);
@@ -52,7 +52,7 @@ mod tests {
     }
 
     async fn all_in(order: &[u64]) -> Vec<u64> {
-        let turns = Arc::new(Turns::default());
+        let turns = Arc::new(InputSequencer::default());
         let done = Arc::new(Mutex::new(vec![]));
         let mut all = vec![];
         for number in order.iter().copied() {
@@ -82,7 +82,7 @@ mod tests {
 
     #[tokio::test]
     async fn what_never_comes_holds_nothing_up() {
-        let turns = Turns::default();
+        let turns = InputSequencer::default();
         assert_eq!(turns.once(turn(1), || "one").await, Some("one"));
         let third = turns.once(turn(3), || "three");
         assert_eq!(meh_testing::quickly(third).await, Some("three"));

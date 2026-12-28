@@ -1,11 +1,11 @@
+pub mod annotation;
+pub mod cursor;
 #[cfg(unix)]
 pub mod host;
 pub mod mode;
-pub mod note;
-pub mod paint;
-pub mod sight;
 pub mod view;
 pub mod viewer;
+pub mod viewport;
 
 pub fn mime_of(picture: &[u8]) -> Option<&'static str> {
     match picture {

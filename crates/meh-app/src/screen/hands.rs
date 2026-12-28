@@ -7,8 +7,8 @@ use gpui_kit::*;
 use meh_link::api::{Input, MouseIs};
 use meh_screens::{
     mode::Mode,
-    sight::{STEPS_FOR, WHEEL_FOR_A_PINCH},
     view::{Keeps, Side, by_wheel},
+    viewport::{STEPS_FOR, WHEEL_FOR_A_PINCH},
 };
 use std::time::{Duration, Instant};
 

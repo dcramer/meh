@@ -4,8 +4,8 @@ use gpui_kit::*;
 use meh_link::api::Input;
 use meh_screens::{
     mode::Mode,
-    sight::{GLIDES_FOR, button_for, can_follow, is_following, sees_it_all},
     view::Keeps,
+    viewport::{GLIDES_FOR, button_for, can_follow, is_following, sees_it_all},
 };
 
 pub const HIGH: Pixels = px(60.);

@@ -19,7 +19,7 @@ struct Glide {
 }
 
 #[derive(Default)]
-pub struct Sight {
+pub struct Viewport {
     pub its: Side,
     pub room: Side,
     pub keeps: Keeps,
@@ -35,7 +35,7 @@ pub fn eased(began: Instant, lasts: Duration, now: Instant) -> f32 {
     }
 }
 
-impl Sight {
+impl Viewport {
     pub fn fits(&self) -> Option<Fits> {
         let fits = Fits {
             its: self.its,
@@ -197,7 +197,7 @@ pub fn is_below(its: &OnScreen, button: &str) -> bool {
 }
 
 #[derive(Default)]
-pub struct AgentsHand {
+pub struct AgentCursor {
     from: Side,
     to: Option<Side>,
     clicks: u64,
@@ -205,7 +205,7 @@ pub struct AgentsHand {
     clicked: Option<Instant>,
 }
 
-impl AgentsHand {
+impl AgentCursor {
     pub fn at(&self) -> Option<Side> {
         self.to
     }
@@ -251,11 +251,11 @@ impl AgentsHand {
 mod tests {
     use super::*;
 
-    fn page_in_a_panel() -> Sight {
-        Sight {
+    fn page_in_a_panel() -> Viewport {
+        Viewport {
             room: (640., 900.),
             its: (1280., 800.),
-            ..Sight::default()
+            ..Viewport::default()
         }
     }
 
@@ -278,10 +278,10 @@ mod tests {
             ..OnScreen::default()
         };
         for its in [(411., 923.), (923., 411.), (800., 1280.)] {
-            let mut sight = Sight {
+            let mut sight = Viewport {
                 room: (433., 420.),
                 its,
-                ..Sight::default()
+                ..Viewport::default()
             };
             let whole = sight.fits().unwrap().whole();
             for mode in [Mode::Observe, Mode::Interact] {
@@ -364,7 +364,7 @@ mod tests {
 
     #[test]
     fn the_agents_hand_ripples_for_a_click_you_saw_and_not_for_old_ones() {
-        let (mut hand, now) = (AgentsHand::default(), Instant::now());
+        let (mut hand, now) = (AgentCursor::default(), Instant::now());
         hand.is_now((10., 10.), 7, now, 1.);
         assert_eq!(hand.shows(now, 1.), Some((10., 10.)));
         assert!(!hand.goes_on(now, 1.));

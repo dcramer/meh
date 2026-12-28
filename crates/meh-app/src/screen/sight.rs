@@ -1,15 +1,15 @@
 use gpui_kit::*;
-use meh_screens::{sight, view::Side};
+use meh_screens::{view::Side, viewport};
 use std::ops::{Deref, DerefMut};
 
 #[derive(Default)]
 pub struct Sight {
     pub from: Point<Pixels>,
-    sight: sight::Sight,
+    sight: viewport::Viewport,
 }
 
 impl Deref for Sight {
-    type Target = sight::Sight;
+    type Target = viewport::Viewport;
 
     fn deref(&self) -> &Self::Target {
         &self.sight
