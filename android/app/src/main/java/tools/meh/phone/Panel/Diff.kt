@@ -80,7 +80,7 @@ fun CodeLine(
     accent: Color? = null
 ) {
     val label = number.toString()
-    val width = maxOf(34.dp, (label.length * 6.6 + 8).dp)
+    val width = maxOf(34.dp, (label.length * 7).dp.grown + 8.dp)
     val style = Type.mono(12.5.sp)
     Row(
         Modifier.fillMaxWidth()
@@ -97,7 +97,7 @@ fun CodeLine(
             style = Type.mono(11.sp), maxLines = 1, color = accent ?: LocalLook.current.faint, textAlign = TextAlign.End
         )
         if (sign != null) {
-            Text(sign, Modifier.width(14.dp).padding(vertical = 2.dp).alignByBaseline(), style = style, color = accent ?: color)
+            Text(sign, Modifier.width(14.dp.grown).padding(vertical = 2.dp).alignByBaseline(), style = style, color = accent ?: color)
         }
         SelectionContainer(Modifier.weight(1f).padding(vertical = 2.dp).alignByBaseline()) {
             Text(text.ifEmpty { " " }, style = style, lineHeight = 20.sp, color = color)
