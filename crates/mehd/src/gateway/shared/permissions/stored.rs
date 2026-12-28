@@ -1,4 +1,7 @@
-use super::{AnyAction, Approval, GuardedAction, Moot, Outcome, Prompt, prompted::sentence};
+use super::{
+    AnyAction, Approval, GuardedAction, Moot, Outcome, Prompt, packages::forget_package,
+    prompted::sentence,
+};
 use crate::gateway::{
     Result, Step,
     base::db::{Stored, json, parse},
@@ -42,6 +45,11 @@ pub const TABLES: &str = "CREATE TABLE permissions (
      INSERT INTO subthreads SELECT id FROM threads
          WHERE iif(json_valid(listed), listed ->> '$.summary.parent', NULL) IS NOT NULL;";
 
+const MOST_FOR_A_THREAD: usize = 500;
+const MOST_UNANSWERED: usize = 5;
+const TOO_MANY: &str = "this thread asked for too much already";
+const NO_ANSWER_YET: &str = "you asked for several things, and they haven't answered yet. Don't ask for anything else until they answer or write to you: do something else or end your turn";
+const IS_BEING_DONE: &str = "they said yes to your last request, and it's still being done. Ask again once you hear how it went";
 const DO_IT_THERE: &str = "Review it in the desktop app.";
 const REPLACED: &str = "a newer request replaced it";
 const UNREADABLE: &str = "A request for your permission";
@@ -105,6 +113,7 @@ pub struct StoredRequest(Row);
 pub struct ApprovedRequest(StoredRequest);
 
 pub struct Asked {
+    pub id: PermissionId,
     pub thread: ThreadId,
     pub call: String,
     pub asked_ms: u64,
@@ -123,6 +132,7 @@ fn over(why: &str) -> PermissionOutcome {
 impl StoredRequest {
     pub fn new(asked: Asked, action: AnyAction, prompt: &Prompt) -> Self {
         let Asked {
+            id,
             thread,
             call,
             asked_ms,
@@ -132,9 +142,11 @@ impl StoredRequest {
             values,
             subject,
             scopes,
+            package: _,
+            is_same: _,
         } = action;
         let mut its = Self(Row {
-            id: PermissionId::made_at(asked_ms),
+            id,
             thread,
             call,
             action: name.to_owned(),
@@ -181,6 +193,10 @@ impl StoredRequest {
         &self.0.values
     }
 
+    pub fn asked_ms(&self) -> u64 {
+        self.0.asked_ms
+    }
+
     pub fn revision(&self) -> u32 {
         self.0.revision
     }
@@ -191,7 +207,7 @@ impl StoredRequest {
     }
 
     pub fn is_for(&self, action: &AnyAction) -> bool {
-        self.0.action == action.name && self.0.values == action.values
+        self.0.action == action.name && (action.is_same)(&action.values, &self.0.values)
     }
 
     pub fn state(&self) -> PermissionState {
@@ -440,6 +456,9 @@ impl StoredRequest {
                 ],
             )
             .map_err(crate::gateway::StoreError::from)?;
+        if self.outcome().is_some() {
+            forget_package(step.tx(), row.id)?;
+        }
         let listed = step.index().threads.get(&row.thread);
         let agent = listed.map(|its| super::prompted::agent_name(step.index(), its));
         let request = agent.filter(|_| self.is_listed());
@@ -591,6 +610,7 @@ pub fn open(db: &Connection) -> Stored<Vec<StoredRequest>> {
 }
 
 fn forget(db: &Connection, id: PermissionId) -> Stored<()> {
+    forget_package(db, id)?;
     let id = id.to_string();
     let calls = "DELETE FROM repeated_calls WHERE permission = ?1
          AND thread = (SELECT thread FROM permissions WHERE id = ?1)";
@@ -661,4 +681,22 @@ pub fn forget_messages(db: &Connection, thread: ThreadId) -> Stored<()> {
     let its = "DELETE FROM client_messages WHERE thread = ?1";
     db.execute(its, [thread.to_string()])?;
     Ok(())
+}
+
+pub fn why_cant_ask(all: &[StoredRequest], action: &AnyAction) -> Option<String> {
+    let is_approved = |its: &StoredRequest| its.state() == PermissionState::Approved;
+    let unanswered = all.iter().filter(|its| its.is_unanswered()).count();
+    if all.len() >= MOST_FOR_A_THREAD {
+        Some(TOO_MANY.to_owned())
+    } else if all.iter().any(is_approved) {
+        Some(IS_BEING_DONE.to_owned())
+    } else if unanswered >= MOST_UNANSWERED {
+        Some(NO_ANSWER_YET.to_owned())
+    } else {
+        let no = all.iter().find(|its| its.is_refusal_of(action))?;
+        let title = no.title();
+        Some(format!(
+            "they said no to this: {title}. You can't ask for it again until they write to you"
+        ))
+    }
 }

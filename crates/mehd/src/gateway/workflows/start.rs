@@ -9,7 +9,7 @@ use crate::{
             connectors, exports, extensions, github, members, notifications, programs, projects,
             skills, threads, todos, updates, usage, views,
         },
-        shared::{account, flags, sign_ins, streams},
+        shared::{account, flags, permissions::forget_packages_without_request, sign_ins, streams},
     },
     internet::Internet,
     now_ms,
@@ -62,6 +62,7 @@ pub fn settle(core: &mut Core) {
         extensions::put_in(step)?;
         extensions::forget_what_acts_while_off(step)?;
         sign_ins::forget(step)?;
+        forget_packages_without_request(step.tx())?;
         exports::forget(step)
     });
     if let Err(error) = settled {

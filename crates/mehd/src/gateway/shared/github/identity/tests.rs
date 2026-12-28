@@ -8,7 +8,7 @@ use meh_testing::{Committed, Folder};
 use std::time::Duration;
 
 const ITS: &str = "acme/tools";
-const ALL: &[CredentialSource] = CredentialSource::ALL;
+const ALL: SignInUse = SignInUse::Always;
 const FIRST: Committed<'static> = Committed::File("a", "1");
 const SECOND: Committed<'static> = Committed::File("a", "2");
 const GIVES: &str = "!f() { echo username=dana; echo password=its-secret; }; f";
@@ -60,9 +60,9 @@ impl Home {
     async fn looks_with(
         &self,
         known: &KnownRepository,
-        allowed: &[CredentialSource],
+        sign_in: SignInUse,
     ) -> Result<KnownRepository> {
-        self.github.look(ITS, known, allowed, false).await
+        self.github.look(ITS, known, sign_in, false).await
     }
 
     async fn first(&self) -> KnownRepository {
@@ -158,7 +158,7 @@ async fn the_sign_in_is_left_when_git_here_cant_read_it() {
         assert_eq!((known.github_id, known.source), (Some(7), Some(SignIn)));
         home.repository.commits(&[SECOND]);
         assert_eq!(home.looks(&known).await.unwrap().commit, home.commit());
-        let only_anonymous = home.looks_with(&known, &[Anonymous]).await;
+        let only_anonymous = home.looks_with(&known, SignInUse::Never).await;
         let why = only_anonymous.unwrap_err();
         assert!(matches!(why, LookError::Error(Error::NotFound(_))));
     }
@@ -213,11 +213,11 @@ async fn a_public_fork_isnt_the_private_one_its_from() {
         (None, Some(CredentialHelper))
     );
     home.repository.there().readable_with = None;
-    let anonymously = [Anonymous];
-    let same = home.looks_with(&known, &anonymously).await.unwrap();
+    let anonymously = SignInUse::Never;
+    let same = home.looks_with(&known, anonymously).await.unwrap();
     assert_eq!(same, known, "the same commit doesn't say whose it is");
     home.repository.pushes(&[SECOND]);
-    assert!(unproven(home.looks_with(&same, &anonymously).await));
+    assert!(unproven(home.looks_with(&same, anonymously).await));
     assert!(unproven(home.looks(&same).await));
 }
 

@@ -8,7 +8,7 @@ use crate::{
     place,
     seen::on_one_line,
     shared::{
-        ProjectIconOverride, State, Telemetry, UsedIn, Whose,
+        ProjectIconOverride, SignInUse, State, Telemetry, UsedIn, Whose,
         advanced::{Expiry, Limit},
         setting::{CantSet, Setting, has_room, named, put_in, there},
         used_in::group_named,
@@ -455,6 +455,7 @@ impl Setting for Change {
             }
             Self::AddSkills { repository, group } => {
                 if state.skills.contains_key(repository) {
+                    state.allows_sign_in(repository, SignInUse::Always);
                     return Ok(());
                 }
                 if repository_of(repository).as_ref() != Some(repository) {

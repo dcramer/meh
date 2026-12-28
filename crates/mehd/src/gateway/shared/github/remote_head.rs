@@ -1,6 +1,6 @@
-use super::{GitHub, clones::Remote, unreachable};
+use super::{GitHub, clones::Remote, identity::LookError, unreachable};
 use crate::{
-    gateway::shared::error::{Error, Result},
+    gateway::shared::error::Error,
     git_command::is_full_id,
     git_credentials::{Credential, CredentialSource, Denied, first_with_access},
     patience::answer_within,
@@ -27,6 +27,11 @@ pub struct RemoteHead {
     pub name: String,
     pub commit: String,
     pub source: CredentialSource,
+}
+
+enum Followed {
+    To(String, String),
+    StoppedAt(String),
 }
 
 enum Said {
@@ -127,15 +132,19 @@ impl GitHub {
         &self,
         name: &str,
         source: CredentialSource,
-        retries_now: bool,
-    ) -> Attempt<(String, String)> {
+        (follows_with_sign_in, retries_now): (bool, bool),
+    ) -> Attempt<Followed> {
+        let follows = follows_with_sign_in || source == CredentialSource::Anonymous;
         let mut name = name.to_owned();
         for _ in 0..=MOST_REDIRECTS {
             let credential = self.credential(source, &name, retries_now).await;
             let credential = credential.ok_or(Denied::NoAccess)?;
             match self.ls_remote(&name, credential.clone()).await? {
-                Said::Commit(commit) => return Ok((name, commit)),
+                Said::Commit(commit) => return Ok(Followed::To(name, commit)),
                 Said::Moved => name = self.moved_to(&name, credential).await?,
+            }
+            if !follows {
+                return Ok(Followed::StoppedAt(name));
             }
         }
         Err(failed(unreachable(())))
@@ -154,17 +163,19 @@ impl GitHub {
         name: &str,
         allowed: &[CredentialSource],
         remembered: Option<CredentialSource>,
-        retries_now: bool,
-    ) -> Result<RemoteHead> {
-        let attempt = |source| self.head_as(name, source, retries_now);
+        (follows_with_sign_in, retries_now): (bool, bool),
+    ) -> Result<RemoteHead, LookError> {
+        let how = (follows_with_sign_in, retries_now);
+        let attempt = |source| self.head_as(name, source, how);
         match first_with_access(allowed, remembered, attempt).await {
-            Ok((source, (name, commit))) => Ok(RemoteHead {
+            Ok((_, Followed::StoppedAt(to))) => Err(LookError::Moved(to)),
+            Ok((source, Followed::To(name, commit))) => Ok(RemoteHead {
                 name,
                 commit,
                 source,
             }),
-            Err(Denied::NoAccess) => Err(self.no_access(name)),
-            Err(Denied::Throttled(why) | Denied::Failed(why)) => Err(why),
+            Err(Denied::NoAccess) => Err(self.no_access(name).into()),
+            Err(Denied::Throttled(why) | Denied::Failed(why)) => Err(why.into()),
         }
     }
 }

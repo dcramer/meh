@@ -238,7 +238,10 @@ impl LocalDevice {
         let text = match made {
             Made::Already => ran,
             Made::New => {
-                format!("Made {folder}, which works already. Now change it:\n{HOW}\n\n{ran}")
+                format!(
+                    "Made {folder}, a new sample, not one that exists elsewhere. Now change \
+                     it:\n{HOW}\n\n{ran}"
+                )
             }
             Made::FromKept => format!(
                 "They have an extension called {name} already, so {folder} now has a copy of it. \

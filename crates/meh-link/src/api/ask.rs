@@ -131,6 +131,11 @@ requests! {
             #[serde(default)]
             with: serde_json::Value,
         } => PermissionAnswer;
+        ReadSettings {
+            thread: ThreadId,
+            #[serde(default)]
+            about: String,
+        } => String;
         Describe;
         Commits;
         Finished;

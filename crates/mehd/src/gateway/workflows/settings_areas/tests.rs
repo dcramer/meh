@@ -1,0 +1,75 @@
+use super::*;
+use crate::gateway::workflows::permissions::CHANGES;
+use meh_link::api::settings::Change;
+use std::collections::BTreeSet;
+
+#[derive(Debug, PartialEq)]
+enum Needs {
+    AYes,
+    ThePerson,
+    Nothing,
+}
+
+fn needs(change: &Change) -> Needs {
+    match change {
+        Change::Name { .. }
+        | Change::SetUpWorktrees { .. }
+        | Change::ProjectChoice { .. }
+        | Change::RemoveExtension { .. }
+        | Change::TurnExtension { .. }
+        | Change::RunExtensionOn { .. }
+        | Change::WantAgent { .. }
+        | Change::AddSkills { .. }
+        | Change::RemoveSkills { .. }
+        | Change::Word { .. }
+        | Change::HeardAs { .. }
+        | Change::AutomaticUpdates { .. }
+        | Change::ProjectIcon { .. }
+        | Change::UseInProject { on: false, .. } => Needs::AYes,
+        Change::Group { .. }
+        | Change::UseIn { .. }
+        | Change::UseInProject { on: true, .. }
+        | Change::DeviceTag { .. }
+        | Change::DeviceThreads { .. }
+        | Change::DeviceTurns { .. }
+        | Change::Telemetry { .. }
+        | Change::PushRelay { .. }
+        | Change::Advanced { .. }
+        | Change::Habitat { .. }
+        | Change::ProjectHabitat { .. }
+        | Change::DeviceHabitat { .. }
+        | Change::KeyAgent { .. }
+        | Change::KeyModels { .. } => Needs::ThePerson,
+        Change::FromAnOlderApp {} => Needs::Nothing,
+    }
+}
+
+#[test]
+fn what_gives_rights_is_never_a_change_for_agents() {
+    assert_eq!(needs(&Change::PushRelay { on: true }), Needs::ThePerson);
+    assert_eq!(needs(&Change::AutomaticUpdates { on: true }), Needs::AYes);
+    assert_eq!(needs(&Change::FromAnOlderApp {}), Needs::Nothing);
+}
+
+#[test]
+fn every_change_is_listed_in_one_area() {
+    let mut listed: Vec<_> = AREAS.iter().flat_map(|its| its.changes).copied().collect();
+    let all = CHANGES.iter().map(|its| its.name);
+    let mut all: Vec<_> = all.filter(|name| *name != "rename_device").collect();
+    listed.sort_unstable();
+    all.sort_unstable();
+    assert_eq!(listed, all);
+}
+
+#[test]
+fn somebody_sorted_every_request() {
+    let sorted = include_str!("sorted.txt").lines();
+    let sorted: Vec<_> = sorted.filter_map(|line| line.strip_prefix("  ")).collect();
+    let once: BTreeSet<_> = sorted.iter().copied().collect();
+    assert_eq!(once.len(), sorted.len(), "a request is in the list twice");
+    let all = include_str!("../requests.txt").lines();
+    let all: BTreeSet<_> = all
+        .filter_map(|line| line.split_whitespace().nth(3))
+        .collect();
+    assert_eq!(once, all, "sort it in sorted.txt: may an agent ask for it?");
+}

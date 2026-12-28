@@ -1,14 +1,15 @@
 use super::{
     asks_the_same_again,
-    changes::{action_called, change_called, is_unreadable},
+    changes::{ActionKind, action_called, change_called, is_unreadable},
     opened, refused,
 };
 use crate::{
     gateway::{
-        Core, Gateway, GatewayError, Result, View,
+        Core, Gateway, GatewayError, Keep, Result, View, While,
         components::permissions::is_subthread,
         shared::permissions::{
-            AnyAction, Asked, Leads, Look, Moot, StoredRequest, asker, by_call, of_thread, sentence,
+            AnyAction, Asked, AskedBy, Leads, Look, Moot, StoredRequest, asker, by_call,
+            forget_packages_without_request, has_room_for, keep_package, of_thread, sentence,
         },
     },
     now_ms,
@@ -18,14 +19,15 @@ use meh_link::api::{
     permissions::{PermissionAnswer, PermissionState},
     work::Kind,
 };
-use meh_proto::id::{ProjectId, ThreadId};
+use meh_proto::id::{PermissionId, ProjectId, ThreadId};
 
 const LONGEST_CALL: usize = 200;
 const NO_CALL: &str = "a request needs the ID of its tool call";
 const FROM_A_SUBTHREAD: &str = "a subthread can't ask for permission. Say in your result what's needed, and the thread above can ask";
 const IS_ARCHIVED: &str = "this thread is archived";
-const THEY_WERE_ASKED: &str = "They've been asked, and may answer much later. You'll hear how it went, so do something else or end your turn.";
+const THEY_WERE_ASKED: &str = "They've been asked, with a button in this thread, and may answer much later. Only that button counts, not a yes in a message. You'll hear how it went, so do something else or end your turn.";
 const NEEDS_A_NEWER_GATEWAY: &str = "An earlier request of yours is kept, but the gateway needs a newer meh to go on with it. Don't ask for anything else: do something else or end your turn.";
+const TOO_MUCH_IS_KEPT: &str = "too much waits for an answer in all threads together. Tell the person, and ask again once they answered some of it";
 const ITS_BEING_DONE: &str = "They said yes, and it's being done. You'll hear how it went.";
 
 fn answer(view: &mut View, request: &StoredRequest) -> PermissionAnswer {
@@ -98,7 +100,10 @@ pub async fn ask(gateway: &Gateway, asked: ask::Permission) -> Result<Permission
     };
     let change = change_called(&change).ok_or_else(|| refused("there's no change of that name"))?;
     let look = Look::new(gateway.clone());
-    match change.leads(look, project, with).await? {
+    match change
+        .leads(look, AskedBy { thread, project }, with)
+        .await?
+    {
         Leads::Answers(text) => Ok(answered(text)),
         Leads::Asks(action) => gateway.with(|core| asks(core, (thread, call), action)),
     }
@@ -127,6 +132,32 @@ fn asks(
         return Ok(answer(&mut core.view(), same));
     }
     let kind = action_called(action.name()).ok_or_else(|| refused("nothing does that"))?;
+    let id = PermissionId::made_at(now_ms());
+    if let Some(package) = action.package() {
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            if !has_room_for(step.tx(), thread, package)? {
+                return Err(refused(TOO_MUCH_IS_KEPT));
+            }
+            Ok(keep_package(step.tx(), id, package)?)
+        })?;
+    }
+    let answer = opens_with(core, kind, (id, thread, call), &action);
+    let is_open = answer.as_ref().is_ok_and(|its| its.permission.is_some());
+    if action.package().is_some() && !is_open {
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            Ok(forget_packages_without_request(step.tx())?)
+        })?;
+    }
+    answer
+}
+
+fn opens_with(
+    core: &mut Core,
+    kind: &ActionKind,
+    (id, thread, call): (PermissionId, ThreadId, String),
+    action: &AnyAction,
+) -> Result<PermissionAnswer> {
+    let view = core.view();
     let prompt = match (kind.prompt)(action.values(), &view)? {
         Ok(prompt) => prompt,
         Err(Moot::Done(outcome)) => {
@@ -138,11 +169,12 @@ fn asks(
         Err(Moot::Gone(why)) => return Err(refused(why)),
     };
     let asked = Asked {
+        id,
         thread,
         call,
         asked_ms: now_ms(),
     };
     let request = StoredRequest::new(asked, action.clone(), &prompt);
-    opened(core, &action, &request)?;
+    opened(core, action, &request)?;
     Ok(answer(&mut core.view(), &request))
 }

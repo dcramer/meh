@@ -2,7 +2,6 @@ use super::{super::validate_package_migrations, Entry};
 use crate::gateway::shared::{
     error::Error,
     github::{CloneError, Contents, EntryKind, RepositoryClone, TreeEntry},
-    repositories::Head,
 };
 use meh_extensions::Extension;
 use meh_proto::extension::{
@@ -19,6 +18,12 @@ const LARGEST_REPOSITORY: u64 = 32 * 1024 * 1024;
 const FOLDER: &str = "extensions/";
 const SKILL: &str = "SKILL.md";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunsSql {
+    InMemory,
+    Never,
+}
+
 pub enum Unreadable {
     ForNow(Error),
     AsLongAsItsThis(String),
@@ -32,6 +37,15 @@ impl From<CloneError> for Unreadable {
             }
             CloneError::NoSuchCommit => Self::ForNow(Error::NotFound(error.to_string())),
             CloneError::ForNow(error) => Self::ForNow(error),
+        }
+    }
+}
+
+impl From<Unreadable> for Error {
+    fn from(why: Unreadable) -> Self {
+        match why {
+            Unreadable::ForNow(error) => error,
+            Unreadable::AsLongAsItsThis(why) => Self::Refused(why),
         }
     }
 }
@@ -130,7 +144,12 @@ impl Folder {
         its.map(|(_, object)| object).collect()
     }
 
-    fn read(&self, repository: &str, contents: &Contents) -> (Entry, Option<Package>) {
+    fn read(
+        &self,
+        repository: &str,
+        contents: &Contents,
+        runs_sql: RunsSql,
+    ) -> (Entry, Option<Package>) {
         let has_migrations = self.has_database_api(contents);
         let invalid_migration = has_migrations.then(|| {
             self.objects.iter().find_map(|(path, object)| {
@@ -177,7 +196,9 @@ impl Folder {
                 return Err(too_big());
             }
             Extension::tried(&package)?;
-            validate_package_migrations(&package)?;
+            if runs_sql == RunsSql::InMemory {
+                validate_package_migrations(&package)?;
+            }
             Ok(package)
         });
         match usable {
@@ -193,10 +214,17 @@ impl Folder {
     }
 }
 
-fn read_all(repository: &str, folders: &[Folder], contents: &Contents) -> Reading {
+fn read_all(
+    repository: &str,
+    folders: &[Folder],
+    contents: &Contents,
+    runs_sql: RunsSql,
+) -> Reading {
     let mut reading = Reading::default();
     let mut names = BTreeMap::<String, usize>::new();
-    let read = folders.iter().map(|its| its.read(repository, contents));
+    let read = folders
+        .iter()
+        .map(|its| its.read(repository, contents, runs_sql));
     let read: Vec<_> = read.collect();
     for (entry, _) in read.iter().filter(|(entry, _)| !entry.name.is_empty()) {
         *names.entry(entry.name.clone()).or_default() += 1;
@@ -214,8 +242,12 @@ fn read_all(repository: &str, folders: &[Folder], contents: &Contents) -> Readin
     reading
 }
 
-pub async fn read(clone: &RepositoryClone, head: &Head) -> Result<Reading, Unreadable> {
-    let tree = clone.tree(&head.commit).await?;
+pub async fn read(
+    clone: &RepositoryClone,
+    (name, commit): (&str, &str),
+    runs_sql: RunsSql,
+) -> Result<Reading, Unreadable> {
+    let tree = clone.tree(commit).await?;
     let has_skills = has_skills(&tree);
     let mut folders = folders(&tree);
     if folders.len() > MOST_EXTENSIONS {
@@ -252,8 +284,8 @@ pub async fn read(clone: &RepositoryClone, head: &Head) -> Result<Reading, Unrea
             .await
             .map_err(together)?,
     );
-    let name = head.name.clone();
-    let reads = move || read_all(&name, &folders, &contents);
+    let name = name.to_owned();
+    let reads = move || read_all(&name, &folders, &contents, runs_sql);
     let read = meh_telemetry::blocking(reads).await;
     let read = read.map_err(|error| {
         let why = format!("the gateway couldn't read its extensions: {error}");
@@ -306,7 +338,7 @@ mod tests {
             ("s".to_owned(), vec![0xff, 0xfe]),
         ]
         .into();
-        let (entry, package) = folder.read("acme/tools", &contents);
+        let (entry, package) = folder.read("acme/tools", &contents, RunsSql::InMemory);
         assert!(package.is_none());
         assert!(
             entry
@@ -333,7 +365,7 @@ mod tests {
         ]
         .into();
         assert!(!folder.brought(&contents_18).contains(&&"s".to_owned()));
-        let (entry_18, package_18) = folder.read("acme/tools", &contents_18);
+        let (entry_18, package_18) = folder.read("acme/tools", &contents_18, RunsSql::InMemory);
         assert!(package_18.is_some(), "{entry_18:?}");
     }
 
@@ -403,7 +435,7 @@ mod tests {
         ]
         .into();
 
-        let reading = read_all("acme/tools", &folders, &contents);
+        let reading = read_all("acme/tools", &folders, &contents, RunsSql::InMemory);
         assert_eq!(reading.entries.len(), 2);
         let entry_19 = reading.entries.iter().find(|e| e.name == "v19").unwrap();
         let entry_18 = reading.entries.iter().find(|e| e.name == "v18").unwrap();

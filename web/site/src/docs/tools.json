@@ -623,8 +623,38 @@
       ]
     },
     {
+      "name": "settings_read",
+      "about": "Start here when they ask for an extension or a connector, also with a GitHub repository. Says what meh itself has and what you can change in it. Never clone or copy one yourself. Call it before settings_change.",
+      "arguments": [
+        {
+          "name": "about",
+          "kind": "string",
+          "required": true,
+          "about": "What you want to see or change, such as extensions"
+        }
+      ]
+    },
+    {
+      "name": "settings_change",
+      "about": "Change something in meh itself, such as installing an extension. The person has to allow it with a button in this thread: a yes in a message doesn't count. Once they've been asked, end your turn. You'll hear the answer.",
+      "arguments": [
+        {
+          "name": "change",
+          "kind": "string",
+          "required": true,
+          "about": "Its name, from settings_read"
+        },
+        {
+          "name": "with",
+          "kind": "object",
+          "required": true,
+          "about": "The values settings_read lists for it"
+        }
+      ]
+    },
+    {
       "name": "extension_try",
-      "about": "Put a panel you write beside this thread, for when they want one or an extension for meh. The first call makes a working one to change, and says how. Later ones say what it drew, or what's wrong.",
+      "about": "Write a new panel for meh, beside this thread. To install an extension that exists, use settings_read. The first call makes a sample to change, and says how. Later ones say what it drew, or what's wrong.",
       "arguments": [
         {
           "name": "folder",

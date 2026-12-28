@@ -106,6 +106,9 @@ pub async fn answers(agent: &AgentGateway, what: Ask) -> Answer {
         }
         Ask::ReadPanel(read) => answer(read, |its| agent.read_panel(its.thread, its.panel)).await,
         Ask::Permission(asked) => answer(asked, |its| agent.ask_permission(its)).await,
+        Ask::ReadSettings(read) => {
+            answer_now(read, |its| agent.read_settings(its.thread, &its.about))
+        }
         Ask::Describe(describe) => agent.describe_thread(describe).await,
         Ask::Commits(commits) => agent.commits_of(commits).await,
         Ask::Finished(finished) => pass_on_news(agent, finished).await,

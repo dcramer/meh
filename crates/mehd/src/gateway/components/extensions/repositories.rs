@@ -11,9 +11,11 @@ use crate::{
     gateway::{
         Gateway, GatewayError, Keep, Result, Step, View, While,
         base::work::{Asking, Did, Every, Failed, Job, Next, Then},
-        shared::repositories::{self as shared_repositories, Head, LastRead, Reader, all_listed},
+        shared::{
+            github::{KnownRepository, github_id},
+            repositories::{self as shared_repositories, Head, LastRead, Reader, all_listed},
+        },
     },
-    git_credentials::CredentialSource,
     now_ms,
 };
 use meh_link::{
@@ -25,10 +27,10 @@ use meh_link::{
     },
     icons::sum_of,
     release::Version,
-    shared::{self, setting::CantSet},
+    shared::{self, ExtensionRepository, SignInUse, setting::CantSet},
 };
-use meh_proto::extension::{GitSource, Kept, Package, ours_in, own_id};
-use reading::{Reading, Unreadable, read};
+use meh_proto::extension::{GitSource, Kept, Origin, Package, is_name, ours_in, own_id};
+use reading::{Reading, RunsSql, Unreadable, read};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -69,6 +71,8 @@ pub struct Catalog {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub refused: Option<RefusedCommit>,
     pub entries: Vec<Entry>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub installed_newer: BTreeMap<String, u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,13 +99,24 @@ impl Catalog {
         usable.all(|its| state.packages.contains_key(&its.mark))
     }
 
+    pub(super) fn is_outdated_by(&self, kept: &Kept, extension: &str, mark: &str) -> bool {
+        let is_newer = self.installed_newer.contains_key(extension);
+        is_newer && kept.origin() == Origin::Repository(self.id) && kept.mark != mark
+    }
+
+    fn keeps_newer_of(&mut self, before: &Self) {
+        let newer = before.installed_newer.iter();
+        let newer = newer.filter(|(_, asked_ms)| **asked_ms > self.looked_ms);
+        self.installed_newer = newer.map(|(id, at)| (id.clone(), *at)).collect();
+    }
+
     pub fn entry(&self, extension: &str) -> Option<&Entry> {
         self.entries
             .iter()
             .find(|its| !its.name.is_empty() && own_id(&its.name) == extension)
     }
 
-    fn source(&self, folder: &str) -> GitSource {
+    pub fn source(&self, folder: &str) -> GitSource {
         GitSource {
             id: self.id,
             repository: self.name.clone(),
@@ -133,6 +148,12 @@ pub fn offers(state: &State, settings: &shared::State) -> Vec<Offer> {
     let all = catalogs.flat_map(|(_, catalog)| {
         let usable = catalog.entries.iter().filter(|its| !its.mark.is_empty());
         usable.filter_map(|its| {
+            let id = own_id(&its.name);
+            let kept = settings.extensions.get(&id);
+            let kept = kept.filter(|_| settings.has_on(&id));
+            if kept.is_some_and(|kept| catalog.is_outdated_by(kept, &id, &its.mark)) {
+                return None;
+            }
             let loaded = state.packages.get(&its.mark)?;
             let source = catalog.source(&its.folder);
             Some(Offer::from_repository(&its.name, &its.mark, loaded, source))
@@ -247,15 +268,18 @@ pub(super) async fn look(gateway: Gateway, repository: String) -> Did {
         commit: known.last_commit().clone(),
         needed_sign_in: false,
     };
-    let (reader, allowed) = (Reader::Extensions, CredentialSource::ALL);
-    let head = shared_repositories::look(&gateway, &repository, reader, last_read, allowed).await?;
+    let reader = Reader::Extensions;
+    let head = shared_repositories::look(&gateway, &repository, reader, last_read).await?;
     let looked_ms = head.looked_ms;
     let (reading, refused) = match has_its_packages && known.is_newest(&head) {
         true => (None, known.refused.as_ref().map(|its| its.why.clone())),
         false => {
             let clone = github.clone_of(head.id, &head.name, head.source).await;
             let read = match clone.map_err(Unreadable::from) {
-                Ok(clone) => read(&clone, &head).await,
+                Ok(clone) => {
+                    let its = (&*head.name, &*head.commit);
+                    read(&clone, its, RunsSql::InMemory).await
+                }
                 Err(error) => Err(error),
             };
             match read {
@@ -299,6 +323,13 @@ fn has_looked(
             if !all_listed(step.settings()).contains(&repository.to_owned()) {
                 return Ok(());
             }
+            let now = step.mine::<State>().catalogs.get(repository);
+            if now.is_some_and(|now| now.id != catalog.id) {
+                return Ok(());
+            }
+            if let Some(now) = now {
+                catalog.keeps_newer_of(now);
+            }
             if let Some(reading) = reading {
                 for (mark, package) in &reading.packages {
                     super::keeping::put_package(step, mark, package)?;
@@ -323,11 +354,19 @@ fn add_its_skills(step: &mut Step, repository: &str) -> Result<()> {
     if !is_for_both || settings.skills.contains_key(repository) {
         return Ok(());
     }
+    let sign_in = settings.sign_in_use(repository);
     let adds = Change::AddSkills {
         repository: repository.to_owned(),
         group: None,
     };
-    match step.set(&adds) {
+    let added = step.set(&adds).and_then(|()| {
+        step.edit(|state| {
+            let its = state.skills.get_mut(repository);
+            its.into_iter().for_each(|its| its.sign_in = sign_in);
+            Ok(())
+        })
+    });
+    match added {
         Err(GatewayError::CantSet(why)) => {
             tracing::warn!("exception.message" = %why, "couldn't add a repository's skills");
             Ok(())
@@ -364,13 +403,130 @@ pub fn fit(step: &mut Step) -> Result<Catalogs> {
 }
 
 pub fn add_listed(step: &mut Step, asked: &AddRepository) -> Result<bool> {
-    step.set(asked)?;
     let repository = &asked.repository;
+    let is_listed = all_listed(step.settings()).contains(repository);
+    let before = step.settings().sign_in_use(repository);
+    step.set(asked)?;
+    let is_allowed_more = is_listed && before != step.settings().sign_in_use(repository);
     let is_accepted = shared_repositories::accept_unproven(step, repository)?;
     if is_accepted {
         step.log(format!("went on with the repository {repository}"));
     }
-    Ok(is_accepted)
+    Ok(is_accepted || is_allowed_more)
+}
+
+pub fn has_skills(state: &State, id: u64) -> bool {
+    let mut all = state.catalogs.values();
+    all.any(|its| its.id == id && its.had_skills)
+}
+
+pub struct ToList {
+    pub known: KnownRepository,
+    pub has_skills: bool,
+    pub entries: Vec<Entry>,
+    pub packages: BTreeMap<String, Package>,
+}
+
+impl ToList {
+    pub fn with_one(source: &GitSource, has_skills: bool, package: &Package) -> Result<Self> {
+        let kept = Kept::without_files(package);
+        let name = package.name().map_err(|why| refused(&why))?;
+        let entry = Entry {
+            folder: source.folder.clone(),
+            title: kept.name().unwrap_or_else(|| name.clone()),
+            icon: kept.icon().filter(|icon| is_name(icon)),
+            mark: package.mark(),
+            name,
+            ..Entry::default()
+        };
+        Ok(Self {
+            known: KnownRepository {
+                id: source.id,
+                github_id: github_id(source.id),
+                name: source.repository.clone(),
+                commit: source.commit.clone(),
+                ..KnownRepository::default()
+            },
+            has_skills,
+            entries: vec![entry],
+            packages: BTreeMap::new(),
+        })
+    }
+}
+
+fn lists(step: &mut Step, repository: &str, sign_in: SignInUse) -> Result<()> {
+    let settings = step.settings();
+    if !settings.extension_repositories.contains_key(repository) {
+        let has_skills = settings.skills.contains_key(repository);
+        let before = has_skills.then(|| settings.sign_in_use(repository));
+        step.set(&AddRepository {
+            repository: repository.to_owned(),
+        })?;
+        step.edit(|state| {
+            let its = ExtensionRepository {
+                sign_in: before.unwrap_or(sign_in),
+            };
+            let all = &mut state.extension_repositories;
+            all.insert(repository.to_owned(), its);
+            Ok(())
+        })?;
+    }
+    step.edit(|state| {
+        state.allows_sign_in(repository, sign_in);
+        Ok(())
+    })
+}
+
+pub fn list(step: &mut Step, repository: &str, sign_in: SignInUse, its: ToList) -> Result<()> {
+    let ToList {
+        known,
+        has_skills,
+        entries,
+        packages,
+    } = its;
+    lists(step, repository, sign_in)?;
+    let before = step.mine::<State>().catalogs.get(repository).cloned();
+    let before = before.as_deref();
+    let is_same = |its: &Catalog| {
+        shared_repositories::is_same(step, repository, &known).map(|is| is || its.id == known.id)
+    };
+    if !before.map_or(Ok(true), is_same)? || before.is_some_and(|its| its.commit == known.commit) {
+        return Ok(());
+    }
+    for (mark, package) in &packages {
+        super::keeping::put_package(step, mark, package)?;
+    }
+    if has_skills {
+        add_its_skills(step, repository)?;
+    }
+    shared_repositories::keep(step, repository, &known)?;
+    let mut catalog = Catalog {
+        id: before.map_or(known.id, |its| its.id),
+        name: known.name,
+        commit: known.commit,
+        had_skills: has_skills || before.is_some_and(|its| its.had_skills),
+        entries,
+        ..Catalog::default()
+    };
+    if let Some(before) = before {
+        catalog.keeps_newer_of(before);
+    }
+    put(step, repository, catalog)
+}
+
+pub fn is_installed(step: &mut Step, (id, extension): (u64, &str), asked_ms: u64) -> Result<()> {
+    let catalogs = step.mine::<State>().catalogs.iter();
+    let older = catalogs.filter(|(_, its)| its.id == id && its.looked_ms < asked_ms);
+    let older: Vec<_> = older
+        .map(|(listed, its)| (listed.clone(), Catalog::clone(its)))
+        .collect();
+    for (listed, mut catalog) in older {
+        catalog
+            .installed_newer
+            .insert(extension.to_owned(), asked_ms);
+        put(step, &listed, catalog)?;
+    }
+    Ok(())
 }
 
 pub fn package(step: &Step, offer: &Offer) -> Result<Package> {

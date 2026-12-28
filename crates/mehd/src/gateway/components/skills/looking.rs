@@ -11,7 +11,6 @@ use crate::{
         base::work::{Did, Every, Failed, Job, Next, Then},
         shared::repositories::{self, Head, Reader},
     },
-    git_credentials::CredentialSource,
     now_ms,
     packs::listed::Listed,
 };
@@ -175,8 +174,7 @@ async fn asks_github(gateway: &Gateway, repository: String) -> Did {
         let at = source.and_then(|its| its.at.as_ref());
         at.map(AtGitHub::last_read).unwrap_or_default()
     });
-    let (reader, allowed) = (Reader::Skills, CredentialSource::ALL);
-    let head = repositories::look(gateway, &repository, reader, last_read, allowed).await?;
+    let head = repositories::look(gateway, &repository, Reader::Skills, last_read).await?;
     let looked_ms = head.looked_ms;
     let signed_in = gateway.with(|core| core.view().index().github.clone());
     let mark = model::mark(head.id, head.needs_sign_in(), &signed_in);

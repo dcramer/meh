@@ -1,9 +1,11 @@
 mod clones;
 mod identity;
 mod remote_head;
+mod visits;
 
 pub use clones::{CloneError, Clones, Contents, EntryKind, RepositoryClone, TreeEntry};
-pub use identity::{KnownRepository, LookError, github_id};
+pub use identity::{KnownRepository, LookError, github_id, sources};
+pub use visits::{Visit, Visited};
 
 use crate::{
     gateway::shared::{
@@ -34,6 +36,7 @@ use std::{
     time::Duration,
 };
 use url::Url;
+use visits::Visits;
 
 const NAME: &str = "GitHub";
 const SIGNED_OUT: Error = Error::SignedOut(NAME);
@@ -119,6 +122,7 @@ struct Inner {
     renamed: Mutex<BTreeMap<String, Called>>,
     places: Places,
     clones: Clones,
+    visits: Visits,
     token: Mutex<Result<Hidden>>,
     points: Mutex<Option<Points>>,
     page_points: Mutex<Option<Points>>,
@@ -178,6 +182,7 @@ impl GitHub {
             renamed: Mutex::default(),
             http: http.expect("the client's settings are fixed"),
             places,
+            visits: Visits::new(clones.with_file_name("visited-repositories")),
             clones: Clones::new(clones),
             token: Mutex::new(Err(SIGNED_OUT)),
             points: Mutex::default(),
@@ -213,6 +218,10 @@ impl GitHub {
 
     pub fn clones(&self) -> &Clones {
         &self.0.clones
+    }
+
+    fn visits(&self) -> &Visits {
+        &self.0.visits
     }
 
     pub fn site(&self) -> &str {

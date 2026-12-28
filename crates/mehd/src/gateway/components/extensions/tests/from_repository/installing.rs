@@ -1,16 +1,26 @@
+use super::super::super::{finding, store, view_model::is_hidden};
 use super::{
     super::super::{
         installing::{CheckedPackage, InstallExtension},
-        repositories::offers,
+        repositories::{self, ToList, offers},
         requests::{approve_install, install_approved},
     },
     *,
 };
 use crate::gateway::shared::permissions::{
-    Applied, Approval, GuardedAction, Look, Moot, Outcome, Prompt, approve_by_hand,
+    Applied, Approval, AskedBy, GuardedAction, Leads, Look, Moot, Outcome, Prompt, approve_by_hand,
+    keep_package,
 };
-use crate::gateway::{GatewayError, shared::access::Moving};
-use meh_link::api::{extensions::AddFromRepository, members::RemoveDevice};
+use crate::gateway::{
+    GatewayError,
+    shared::{access::Moving, github::KnownRepository},
+};
+use meh_link::{
+    api::{extensions::AddFromRepository, members::RemoveDevice},
+    shared::{SignInUse, Skills, UsedIn},
+};
+use meh_proto::id::{PermissionId, ProjectId};
+use std::{collections::BTreeMap, sync::Arc};
 
 impl Home {
     fn wants(&self, name: &str) -> InstallExtension {
@@ -23,6 +33,8 @@ impl Home {
             extension: its.id,
             package: its.mark,
             source: its.source.unwrap(),
+            has_skills: false,
+            asked_in: None,
         }
     }
 
@@ -322,4 +334,317 @@ async fn one_thats_off_and_gone_from_its_repository_cant_be_asked_for() {
     home.pushes(Folder::new().program("toy", "2")).await;
     assert!(matches!(home.prompts(&old), Err(Moot::Gone(_))));
     assert!(home.prompts(&home.wants("toy")).is_ok());
+}
+
+#[tokio::test]
+async fn a_push_to_a_listed_repository_changes_nothing_about_what_was_shown() {
+    let home = Home::with(Folder::new().program("toy", "1")).await;
+    let action = home.wants("toy");
+    home.changes(|step| {
+        let package = store::package(step.tx(), &action.package)?.unwrap();
+        Ok(keep_package(step.tx(), PermissionId::made_at(1), &package)?)
+    });
+    let shown = home.prompts(&action).unwrap();
+    let more = json!({"say": true});
+    home.pushes(Folder::new().asking("toy", "2", &more)).await;
+    assert_ne!(home.wants("toy").package, action.package);
+    assert_eq!(home.prompts(&action).unwrap(), shown);
+    let approval = home.approves(&home.caller(), action.clone());
+    let checked = home.prepares(&approval).await.unwrap();
+    home.applies(approval, checked).unwrap();
+    let state = home.gateway().index().state.clone();
+    assert_eq!(state.extensions[&action.extension].mark, action.package);
+}
+
+#[tokio::test]
+async fn an_installed_one_is_found_under_its_repositorys_new_name() {
+    let home = Home::with(Folder::new().panel("toy", "1").panel("ball", "1")).await;
+    home.adds("TOY").await;
+    home.repository.is_renamed("Acme/better");
+    home.commits(&Folder::new().panel("toy", "1").panel("ball", "2"));
+    home.looks().await.unwrap();
+    let by = AskedBy {
+        thread: ThreadId::made_at(1),
+        project: ProjectId::made_at(1),
+    };
+    let listed = home
+        .gateway()
+        .with(|core| finding::listed_for_agents(&core.view(), by));
+    let its = listed.iter().filter(|its| its["name"] == "toy");
+    let its: Vec<_> = its.collect();
+    assert_eq!(its.len(), 1, "{its:?}");
+    assert_eq!(its[0]["from"], "Acme/better");
+    let look = Look::new(home.gateway().clone());
+    let with = json!({"extension": "toy", "repository": "acme/better"});
+    let with = serde_json::from_value(with).unwrap();
+    match finding::install(look, by, with).await.unwrap() {
+        Leads::Answers(said) => assert!(said.contains("nothing to install"), "{said}"),
+        Leads::Asks(action) => panic!("{action:?}"),
+    }
+}
+
+impl Home {
+    fn asker(&self, group: Option<&str>) -> AskedBy {
+        let project = ProjectId::made_at(1);
+        let its = Project {
+            group: group.map(str::to_owned),
+            ..Project::default()
+        };
+        self.changes(|step| {
+            step.edit(|state| {
+                state.projects.insert(project, its);
+                Ok(())
+            })
+        });
+        AskedBy {
+            thread: ThreadId::made_at(1),
+            project,
+        }
+    }
+
+    fn agents_see(&self, by: AskedBy) -> Vec<String> {
+        let core = &mut *self.gateway().core();
+        let all = finding::listed_for_agents(&core.view(), by);
+        let toys = all.iter().filter(|its| its["name"] == "toy");
+        let toys = toys.map(|its| format!("{} {}", its["from"], its["state"]));
+        toys.map(|its| its.replace('"', "")).collect()
+    }
+
+    async fn agent_asks(&self, by: AskedBy, with: serde_json::Value) -> Result<Leads> {
+        let look = Look::new(self.gateway().clone());
+        finding::install(look, by, serde_json::from_value(with).unwrap()).await
+    }
+}
+
+#[tokio::test]
+async fn a_repository_for_another_groups_skills_is_unknown_to_an_agent() {
+    let home = Home::new().await;
+    let adds = Change::AddSkills {
+        repository: ITS.to_owned(),
+        group: Some("Work".to_owned()),
+    };
+    home.gateway().set(adds).unwrap();
+    home.pushes(Folder::new().panel("toy", "1").skill("ship"))
+        .await;
+    home.gives_credentials();
+    let with = || json!({"extension": "toy", "repository": ITS});
+    let elsewhere = home.asker(Some("Home"));
+    assert!(home.agents_see(elsewhere).is_empty());
+    let why = home.agent_asks(elsewhere, json!({"extension": "toy"}));
+    let why = why.await.err().unwrap().to_string();
+    assert!(!why.contains("toy") && !why.contains("Acme/tools"), "{why}");
+    match home.agent_asks(elsewhere, with()).await.unwrap() {
+        Leads::Asks(action) => assert_eq!(action.name(), "repository_look"),
+        Leads::Answers(said) => panic!("{said}"),
+    }
+    let there = home.asker(Some("Work"));
+    assert_eq!(home.agents_see(there), ["Acme/tools offered"]);
+    match home.agent_asks(there, with()).await.unwrap() {
+        Leads::Asks(action) => assert_eq!(action.name(), "extension_install"),
+        Leads::Answers(said) => panic!("{said}"),
+    }
+}
+
+#[tokio::test]
+async fn projects_and_chats_without_a_group_dont_know_whats_on_in_another() {
+    let home = Home::with(Folder::new().panel("toy", "1")).await;
+    let has_tools = running(toy(&json!({}), "mine"), "node");
+    home.gateway().keeps(TOY, has_tools);
+    let of = |group: Option<&str>, is_for_chats: bool| Project {
+        group: group.map(str::to_owned),
+        is_for_chats,
+        ..Project::default()
+    };
+    let work = Some("Work");
+    let all = [
+        of(None, false),
+        of(None, false),
+        of(None, true),
+        of(work, false),
+        of(work, false),
+        of(work, true),
+        of(Some("Home"), false),
+    ];
+    let ids: Vec<_> = all.iter().map(|_| ProjectId::made_at(1)).collect();
+    let id = |at: usize| ids[at];
+    home.changes(|step| {
+        step.edit(|state| {
+            let all = all.iter().cloned().enumerate();
+            state.projects.extend(all.map(|(at, its)| (id(at), its)));
+            Ok(())
+        })
+    });
+    let knows = |turn: &dyn Fn(&mut UsedIn)| {
+        let mut used_in = UsedIn::default();
+        used_in.turn_every(false);
+        turn(&mut used_in);
+        home.changes(|step| {
+            step.edit(|state| {
+                state.extensions_used_in.insert(TOY.to_owned(), used_in);
+                Ok(())
+            })
+        });
+        let state = &home.gateway().index().state;
+        let known = (0..all.len()).filter(|at| !is_hidden(state, id(*at), "toy"));
+        known.collect::<Vec<_>>()
+    };
+    let in_project = |at: usize| knows(&|its| its.turn_project(id(at), &all[at], true));
+    assert_eq!(in_project(0), [0], "one without a group");
+    assert_eq!(in_project(3), [3, 4, 5], "one of a group");
+    assert_eq!(knows(&|its| its.turn_chats(true))[0], 2, "chats");
+    assert_eq!(knows(&|its| its.turn_group("Work", true)), [3, 4, 5]);
+    assert_eq!(knows(&|_| {}).len(), all.len(), "it's on nowhere");
+}
+
+#[tokio::test]
+async fn a_listed_name_that_a_thread_cant_see_changes_nothing_it_hears() {
+    let home = Home::with(Folder::new().panel("toy", "1")).await;
+    let by = home.asker(Some("Home"));
+    let mut action = home.wants("toy");
+    home.changes(|step| {
+        let package = store::package(step.tx(), &action.package)?.unwrap();
+        Ok(keep_package(step.tx(), PermissionId::made_at(1), &package)?)
+    });
+    action.asked_in = Some(by.project);
+    let new = home.prompts(&action).unwrap();
+    action.source.id = 999;
+    assert!(matches!(home.prompts(&action), Err(Moot::Gone(_))));
+    home.changes(|step| {
+        step.edit(|state| {
+            state.extension_repositories.clear();
+            let skills = Skills {
+                group: Some("Work".to_owned()),
+                ..Skills::default()
+            };
+            state.skills.insert(ITS.to_owned(), skills);
+            Ok(())
+        })
+    });
+    let hidden = home.prompts(&action).unwrap();
+    assert_eq!((&hidden.title, &hidden.doing), (&new.title, &new.doing));
+    let detail = hidden.question.source.unwrap().detail;
+    assert!(detail.contains("this may be another"), "{detail}");
+    home.changes(|step| {
+        step.change(|state: &mut State| state.catalogs.clear());
+        Ok(())
+    });
+    let unread = home.prompts(&action).unwrap();
+    let detail = unread.question.source.unwrap().detail;
+    assert!(detail.contains("this may be another"), "{detail}");
+    let approval = home.approves(&home.caller(), action.clone());
+    let checked = home.prepares(&approval).await.unwrap();
+    home.applies(approval, checked).unwrap();
+    let state = home.gateway().index().state.clone();
+    assert!(state.has_on(&action.extension));
+    assert!(state.extension_repositories.is_empty());
+}
+
+#[tokio::test]
+async fn a_hidden_one_newer_than_its_list_is_still_offered() {
+    let home = Home::with(Folder::new().panel("toy", "1")).await;
+    let source = home.wants("toy").source;
+    let has_tools = running(toy(&json!({}), "newer"), "node");
+    home.gateway().keeps(TOY, has_tools);
+    let by = home.asker(None);
+    home.changes(|step| {
+        repositories::is_installed(step, (source.id, TOY), u64::MAX)?;
+        step.edit(|state| {
+            let kept = state.extensions.get_mut(TOY).unwrap();
+            kept.source = Some(source.clone());
+            let mut used_in = UsedIn::default();
+            used_in.turn_every(false);
+            used_in.turn_group("Work", true);
+            state.extensions_used_in.insert(TOY.to_owned(), used_in);
+            Ok(())
+        })
+    });
+    assert_eq!(home.agents_see(by), ["Acme/tools offered"]);
+    let with = json!({"extension": "toy", "repository": ITS});
+    match home.agent_asks(by, with).await.unwrap() {
+        Leads::Asks(action) => assert_eq!(action.name(), "extension_install"),
+        Leads::Answers(said) => panic!("{said}"),
+    }
+}
+
+#[tokio::test]
+async fn one_thats_on_stays_so_for_an_agent_when_its_newer_version_cant_be_used() {
+    let home = Home::with(Folder::new().panel("toy", "1")).await;
+    home.adds("TOY").await;
+    let by = home.asker(None);
+    home.pushes(Folder::new().file("extensions/toy/plugin.json", "{"))
+        .await;
+    assert_eq!(home.agents_see(by), ["Acme/tools on"]);
+    match home.agent_asks(by, json!({"extension": "toy"})).await {
+        Ok(Leads::Answers(said)) => assert!(said.contains("is on"), "{said}"),
+        other => panic!("{:?}", other.map(|_| ())),
+    }
+}
+
+#[tokio::test]
+async fn an_agent_gets_the_one_with_that_name_before_one_with_that_title() {
+    let mut folder = Folder::new().panel("toy", "1").panel("ball", "1");
+    for (_, text) in &mut folder.0 {
+        *text = text.replace("BALL", "toy");
+    }
+    let home = Home::with(folder).await;
+    let asked = home.agent_asks(home.asker(None), json!({"extension": "toy"}));
+    match asked.await.unwrap() {
+        Leads::Asks(action) => assert_eq!(action.values()["extension"], TOY),
+        Leads::Answers(said) => panic!("{said}"),
+    }
+}
+
+#[tokio::test]
+async fn an_unproven_repository_is_never_taken_for_the_listed_one() {
+    let home = Home::with(Folder::new().panel("toy", "1")).await;
+    let action = home.wants("toy");
+    const LOCAL: u64 = 1 << 53;
+    home.changes(|step| {
+        step.change(|state: &mut State| {
+            let catalog = state.catalogs.get_mut(ITS).unwrap();
+            Arc::make_mut(catalog).id = LOCAL;
+        });
+        Ok(())
+    });
+    let named = |commit: &str| {
+        let mut its = action.clone();
+        its.source.commit = commit.to_owned();
+        its
+    };
+    let another = home.prompts(&named("another"));
+    assert!(matches!(another, Err(Moot::Gone(why)) if why.contains("another repository")));
+    let same = home.prompts(&named(&action.source.commit)).unwrap();
+    assert_eq!(same.question.title, "Add TOY?");
+}
+
+#[tokio::test]
+async fn what_was_found_with_a_yes_replaces_an_older_list_of_the_same_repository() {
+    let home = Home::with(Folder::new().panel("toy", "1")).await;
+    let before = home.gateway().with(|core| {
+        let view = core.view();
+        view.mine::<State>().catalogs[ITS].clone()
+    });
+    let lists = |id: u64| {
+        let known = KnownRepository {
+            id,
+            github_id: Some(id),
+            name: before.name.clone(),
+            commit: "newer".to_owned(),
+            ..KnownRepository::default()
+        };
+        let its = ToList {
+            known,
+            has_skills: false,
+            entries: vec![],
+            packages: BTreeMap::new(),
+        };
+        home.changes(|step| repositories::list(step, ITS, SignInUse::Never, its));
+        home.gateway().with(|core| {
+            let view = core.view();
+            let its = &view.mine::<State>().catalogs[ITS];
+            (its.id, its.commit.clone())
+        })
+    };
+    assert_eq!(lists(999), (before.id, before.commit.clone()));
+    assert_eq!(lists(before.id), (before.id, "newer".to_owned()));
 }

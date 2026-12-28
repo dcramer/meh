@@ -14,7 +14,7 @@ use meh_link::{
 };
 use meh_proto::{
     content::Block,
-    extension,
+    extension::{self, Package},
     id::{
         ClickId, ConnectorId, DeviceId, KeyId, MessageId, PermissionId, ProfileId, ProjectId,
         QuestionId, ThreadId,
@@ -321,6 +321,14 @@ fn threads(db: &Connection, its: &Those) {
         "id": id, "thread": its.thread, "call": "1", "is_open": 1, "request": request,
     });
     add(db, "permissions", row);
+    let package = Package::new("{}", its.named("asked"));
+    let kept = json!({"permission": id, "mark": package.mark(), "package": package});
+    add(db, "permission_packages", kept);
+    let look = json!({
+        "id": its.number, "thread": its.thread, "repository": "acme/tools", "at_ms": 1,
+        "counts_for_thread": 1,
+    });
+    add(db, "repository_looks", look);
     let message = json!({
         "number": its.number, "thread": its.thread, "id": held.id, "can_lift": 1,
     });

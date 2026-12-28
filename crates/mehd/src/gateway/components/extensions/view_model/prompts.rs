@@ -1,5 +1,8 @@
 use super::{
-    super::{installing::InstallExtension, keeping::CHANGED},
+    super::{
+        Loaded, full_package, installing::InstallExtension, keeping::CHANGED, offers::Offer,
+        repositories,
+    },
     ExtensionKind, ExtensionSummary, ExtensionViewModel, OfferEntry, button,
     permissions::RequestedPermissions,
 };
@@ -11,11 +14,12 @@ use meh_link::{
             AddExtension, AddFromRepository, ExtensionFrom, Yours,
             shown::{Adds, Another, Button, Does},
         },
-        permissions::{Asked, Question, Source},
+        permissions::{Asked, Line, Question, Source},
         threads::LetTrialRun,
         views::KeepTried,
     },
     build::hex,
+    seen::{lines, on_one_line},
     shared::State,
 };
 use meh_proto::{
@@ -176,6 +180,14 @@ impl ExtensionViewModel {
         })
     }
 
+    fn already_there(&self, entry: &OfferEntry) -> Option<Question> {
+        let asks = self.install_button(entry)?.asks?;
+        Some(Question {
+            text: HAVE_IT_ELSEWHERE.to_owned(),
+            ..asks
+        })
+    }
+
     pub(super) fn update_button(&self, entry: &OfferEntry) -> Button {
         if entry.is_from_meh() {
             return self.batch_update_button(&[entry]);
@@ -280,34 +292,117 @@ impl ExtensionViewModel {
     }
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "a request from an agent uses the rest")
-)]
+impl OfferEntry {
+    fn from_a_request(view: &View, wanted: &InstallExtension) -> Option<Self> {
+        let InstallExtension {
+            extension,
+            package: mark,
+            source,
+            ..
+        } = wanted;
+        let package = wanted.package_in_request(view)?;
+        let name = package.name().ok()?;
+        let loaded = Loaded::of(package.clone());
+        let offer = Offer::from_repository(&name, mark, &loaded, source.clone());
+        if offer.id != *extension {
+            return None;
+        }
+        let settings = &view.index().state;
+        let yours = repositories::yours(settings, &offer);
+        let had = settings.extensions.get(extension);
+        let had = had.and_then(|had| full_package(view, &had.mark));
+        let is_update = matches!(yours, Yours::Older { .. });
+        Some(Self {
+            files_changed: had
+                .filter(|_| is_update)
+                .and_then(|had| count_changed_files(&had, &package)),
+            ..Self::new(offer, yours)
+        })
+    }
+}
+
 pub fn install_prompt(view: &View, wanted: &InstallExtension) -> Option<(String, Question)> {
     let InstallExtension {
         extension,
         package,
         source,
+        ..
     } = wanted;
-    let index = view.index().all_shown_of_extension(extension);
-    let mut model = ExtensionViewModel::from_view(view, false, index);
+    let mut model = ExtensionViewModel::from_view(view, false, Some(extension));
     let matches_request = |entry: &OfferEntry| {
         let offer = &entry.offer;
         (&offer.id, &offer.mark, offer.repository()) == (extension, package, Some(source.id))
     };
-    let at = model.offered.iter().position(matches_request)?;
-    let mut entry = model.offered.swap_remove(at);
+    let mut entry = match OfferEntry::from_a_request(view, wanted) {
+        Some(entry) => entry,
+        None => {
+            let at = model.offered.iter().position(matches_request)?;
+            model.offered.swap_remove(at)
+        }
+    };
     entry.offer.source = Some(source.clone());
     entry.requested_permissions()?;
     let question = match entry.yours {
         Yours::Older { .. } => model.update_prompt(&entry),
         Yours::Nothing | Yours::Own => model.install_button(&entry)?.asks?,
-        Yours::Current | Yours::Unknown => return None,
+        Yours::Current => model.already_there(&entry)?,
+        Yours::Unknown => return None,
     };
-    Some((entry.summary.name, question))
+    Some((entry.summary.name, cleaned(question)))
 }
 
+pub fn offered_prompt(view: &View, extension: &str, mark: &str) -> Option<(String, Question)> {
+    let model = ExtensionViewModel::from_view(view, false, Some(extension));
+    let mut all = model.offered.iter();
+    let entry = all.find(|entry| {
+        entry.is_from_meh() && entry.offer.id == extension && entry.offer.mark == mark
+    })?;
+    entry.requested_permissions()?;
+    let settings = &model.index.state;
+    let question = match entry.yours {
+        Yours::Older { .. } => model.update_prompt(entry),
+        Yours::Nothing => model.install_button(entry)?.asks?,
+        Yours::Own => {
+            let replaced = settings.same_name_from_elsewhere(extension, Origin::Meh);
+            model
+                .install_button(entry)
+                .filter(|_| !replaced.is_empty())?
+                .asks?
+        }
+        Yours::Current => model.already_there(entry)?,
+        Yours::Unknown => return None,
+    };
+    Some((entry.summary.name.clone(), cleaned(question)))
+}
+
+fn cleaned(question: Question) -> Question {
+    let line = |line: Line| Line {
+        words: on_one_line(&line.words),
+        more: line.more.map(|more| on_one_line(&more)),
+        ..line
+    };
+    let asked = |asked: Asked| Asked {
+        name: on_one_line(&asked.name),
+        brings: asked.brings.into_iter().map(line).collect(),
+        may: asked.may.into_iter().map(line).collect(),
+        runs: asked.runs.map(|runs| lines(&runs)),
+    };
+    let source = |source: Source| Source {
+        repository: on_one_line(&source.repository),
+        detail: on_one_line(&source.detail),
+        words: on_one_line(&source.words),
+        ..source
+    };
+    Question {
+        title: on_one_line(&question.title),
+        text: on_one_line(&question.text),
+        extensions: question.extensions.into_iter().map(asked).collect(),
+        source: question.source.map(source),
+        ..question
+    }
+}
+
+const HAVE_IT_ELSEWHERE: &str = "You have it already, but it isn't used in the project this was asked in. Adding it doesn't change that. You can, under Settings > Extensions.";
 const GITHUB_URL: &str = "https://github.com";
 const SHORT_COMMIT_LEN: usize = 7;
 

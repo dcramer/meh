@@ -25,7 +25,20 @@ const IS_OVER_ALREADY: &str =
 
 type Unfinished = BTreeMap<(ThreadId, PermissionId), Instant>;
 
+fn in_plain_words(why: Failure) -> Failure {
+    match why.kind {
+        FailureKind::TooOld => Failure::new(FailureKind::TooOld, GATEWAY_IS_OLDER),
+        _ => why,
+    }
+}
+
 impl LocalDevice {
+    pub async fn read_settings(&self, thread: ThreadId, about: &str) -> Result<String, Failure> {
+        let about = about.to_owned();
+        let asked = ask::ReadSettings { thread, about };
+        self.ask_with_retry(asked).await.map_err(in_plain_words)
+    }
+
     pub async fn ask_permission(
         &self,
         thread: ThreadId,
@@ -39,13 +52,7 @@ impl LocalDevice {
             change,
             with,
         };
-        let answer = self.ask_with_retry(asked).await.map_err(|why| match why {
-            Failure {
-                kind: FailureKind::TooOld,
-                ..
-            } => Failure::new(FailureKind::TooOld, GATEWAY_IS_OLDER),
-            why => why,
-        })?;
+        let answer = self.ask_with_retry(asked).await.map_err(in_plain_words)?;
         let says = match (&answer.permission, &answer.outcome) {
             (Some(_), Some(_)) => IS_OVER_ALREADY.to_owned(),
             (None, Some(outcome)) => outcome.for_the_agent.clone(),

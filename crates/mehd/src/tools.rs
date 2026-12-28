@@ -168,6 +168,13 @@ impl GoalStatus {
 }
 
 #[derive(Deserialize)]
+struct SettingsChange {
+    change: String,
+    #[serde(default)]
+    with: Value,
+}
+
+#[derive(Deserialize)]
 struct SecretWanted {
     name: String,
     why: String,
@@ -730,6 +737,20 @@ impl Tools {
                     .await
                     .map_err(error_string)?;
                 Ok(reply)
+            }
+            "settings_read" => {
+                let about = arguments["about"].as_str().unwrap_or_default();
+                Ok(local_device.read_settings(thread, about).await?)
+            }
+            "settings_change" => {
+                let SettingsChange { change, with } = read(arguments)?;
+                if replayed && call_id.is_none() {
+                    return Err(Problem::from(REPLAYED_MAY_HAVE_HAPPENED));
+                }
+                let call =
+                    call_id.map_or_else(|| MessageId::made_at(now_ms()).to_string(), str::to_owned);
+                let asked = local_device.ask_permission(thread, &call, change, with);
+                Ok(asked.await?)
             }
             "panel_list" => Ok(reading::list(local_device, thread).await),
             "skill_load" => {

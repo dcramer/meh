@@ -1,10 +1,12 @@
 use super::carrying_out::{CarriedOut, carry_out};
 use crate::gateway::{
     Gateway, GatewayError, Result, View,
+    components::extensions::{InstallExtension, InstallOffered, LookForRepository, install},
     shared::{
         access::Caller,
         permissions::{
-            Approved, GuardedAction, Leads, Look, Moot, Prompt, StoredRequest, approve, question,
+            Approved, AskedBy, GuardedAction, Leads, Look, Moot, Prompt, StoredRequest, approve,
+            question,
         },
     },
 };
@@ -13,7 +15,7 @@ use meh_link::{
     api::permissions::{ApprovePermission, PermissionQuestion, PermissionState},
     seen,
 };
-use meh_proto::id::{PermissionId, ProjectId};
+use meh_proto::id::PermissionId;
 use serde::{
     Deserialize, Deserializer,
     de::{DeserializeOwned, Error, MapAccess, SeqAccess, Visitor},
@@ -25,7 +27,7 @@ const LONGEST: usize = 16 * 1024;
 const UNSEEN: &str = "a value has characters that can't be seen";
 
 pub type Running<T> = Pin<Box<dyn Future<Output = T> + Send>>;
-type Finds = Box<dyn Fn(Look, ProjectId, Value) -> Running<Result<Leads>> + Send + Sync>;
+type Finds = Box<dyn Fn(Look, AskedBy, Value) -> Running<Result<Leads>> + Send + Sync>;
 
 pub struct ActionKind {
     pub name: &'static str,
@@ -39,11 +41,9 @@ pub struct ActionKind {
 
 pub struct Change {
     pub name: &'static str,
-    #[cfg_attr(not(test), expect(dead_code, reason = "no change is in the table yet"))]
     pub about: &'static str,
-    #[cfg_attr(not(test), expect(dead_code, reason = "no change is in the table yet"))]
     pub values: &'static [(&'static str, &'static str)],
-    kind: ActionKind,
+    kinds: Vec<ActionKind>,
     finds: Finds,
 }
 
@@ -68,20 +68,19 @@ impl ActionKind {
 }
 
 impl Change {
-    #[cfg_attr(not(test), expect(dead_code, reason = "no change is in the table yet"))]
     pub fn new<A, W, F>(
         (name, about): (&'static str, &'static str),
         values: &'static [(&'static str, &'static str)],
-        finds: impl Fn(Look, ProjectId, W) -> F + Send + Sync + 'static,
+        finds: impl Fn(Look, AskedBy, W) -> F + Send + Sync + 'static,
     ) -> Self
     where
         A: GuardedAction,
         W: DeserializeOwned,
         F: Future<Output = Result<Leads>> + Send + 'static,
     {
-        let finds = move |look, project, with| -> Running<Result<Leads>> {
+        let finds = move |look, by, with| -> Running<Result<Leads>> {
             match serde_json::from_value::<W>(with) {
-                Ok(with) => Box::pin(finds(look, project, with)),
+                Ok(with) => Box::pin(finds(look, by, with)),
                 Err(error) => Box::pin(async move { Err(unreadable(&error)) }),
             }
         };
@@ -89,15 +88,20 @@ impl Change {
             name,
             about,
             values,
-            kind: ActionKind::of::<A>(),
+            kinds: vec![ActionKind::of::<A>()],
             finds: Box::new(finds),
         }
     }
 
-    pub async fn leads(&self, look: Look, project: ProjectId, with: Value) -> Result<Leads> {
-        let leads = (self.finds)(look, project, read_strictly(with)?).await?;
+    pub fn or<A: GuardedAction>(mut self) -> Self {
+        self.kinds.push(ActionKind::of::<A>());
+        self
+    }
+
+    pub async fn leads(&self, look: Look, by: AskedBy, with: Value) -> Result<Leads> {
+        let leads = (self.finds)(look, by, read_strictly(with)?).await?;
         if let Leads::Asks(action) = &leads
-            && action.name() != self.kind.name
+            && !self.kinds.iter().any(|kind| kind.name == action.name())
         {
             return Err(Failure::from("that change leads to something else").into());
         }
@@ -106,10 +110,24 @@ impl Change {
 }
 
 fn all() -> Vec<Change> {
+    let ours = vec![
+        Change::new::<InstallExtension, _, _>(
+            ("extension_install", "Install, replace or update one"),
+            &[
+                ("extension", "Its name, if you know it"),
+                (
+                    "repository",
+                    "Where it's from, such as acme/tools, if it isn't listed here",
+                ),
+            ],
+            install,
+        )
+        .or::<InstallOffered>()
+        .or::<LookForRepository>(),
+    ];
     #[cfg(test)]
-    return super::tests::changes();
-    #[cfg(not(test))]
-    vec![]
+    let ours = ours.into_iter().chain(super::tests::changes()).collect();
+    ours
 }
 
 pub static CHANGES: LazyLock<Vec<Change>> = LazyLock::new(all);
@@ -119,8 +137,8 @@ pub fn change_called(name: &str) -> Option<&'static Change> {
 }
 
 pub fn action_called(name: &str) -> Option<&'static ActionKind> {
-    let its = CHANGES.iter().find(|its| its.kind.name == name);
-    its.map(|its| &its.kind)
+    let mut kinds = CHANGES.iter().flat_map(|its| &its.kinds);
+    kinds.find(|kind| kind.name == name)
 }
 
 pub fn handler_of(request: &StoredRequest) -> Option<&'static ActionKind> {

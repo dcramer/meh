@@ -1,4 +1,5 @@
 mod agent;
+mod agents_view;
 mod devices;
 mod experimental_badges;
 mod page;
@@ -6,9 +7,10 @@ mod permissions;
 mod prompts;
 mod repositories;
 
+pub(super) use agents_view::{has_it_there, is_hidden, state_for_agents, whats_missing};
 pub(super) use permissions::RequestedPermissions;
 pub use prompts::{ApprovalOutcome, trial_prompts};
-pub(super) use prompts::{approval_digest, install_prompt};
+pub(super) use prompts::{approval_digest, install_prompt, offered_prompt};
 
 use super::{
     State, full_package,
@@ -31,6 +33,7 @@ use meh_link::{
         work::Work,
     },
     release::Version,
+    seen::on_one_line,
     shared::SkillsFrom,
 };
 use meh_proto::{
@@ -176,8 +179,7 @@ pub(super) fn display_name(id: &str, kept: &Kept) -> String {
 }
 
 fn truncate_single_line(text: &str, max_len: usize) -> String {
-    let words: Vec<_> = text.split_whitespace().collect();
-    shortened(&words.join(" "), max_len)
+    shortened(&on_one_line(text), max_len)
 }
 
 fn status_text(tone: Tone, text: impl Into<String>) -> Says {
@@ -252,15 +254,19 @@ pub(super) struct ExtensionViewModel {
 impl ExtensionViewModel {
     pub(super) fn for_all(view: &View, caller: &Caller) -> Self {
         let can_manage = view.may(caller, Scope::Admin);
-        Self::from_view(view, can_manage, view.index().all_shown_of_extensions())
+        Self::from_view(view, can_manage, None)
     }
 
     pub(super) fn for_one(view: &View, caller: &Caller, id: &str) -> Self {
         let can_manage = view.may(caller, Scope::Admin);
-        Self::from_view(view, can_manage, view.index().all_shown_of_extension(id))
+        Self::from_view(view, can_manage, Some(id))
     }
 
-    fn from_view(view: &View, can_manage: bool, index: Index) -> Self {
+    fn from_view(view: &View, can_manage: bool, only: Option<&str>) -> Self {
+        let index = match only {
+            Some(id) => view.index().all_shown_of_extension(id),
+            None => view.index().all_shown_of_extensions(),
+        };
         let state = view.mine::<State>();
         let settings = &view.index().state;
         let mut offers = offers::now(state, &index.state, Version::own());
@@ -285,7 +291,8 @@ impl ExtensionViewModel {
             ..Self::with_offers(index, offers, recommended(), can_manage)
         };
         for entry in &mut model.offered {
-            if !entry.is_from_meh()
+            if only.is_none_or(|id| id == entry.offer.id)
+                && !entry.is_from_meh()
                 && matches!(entry.yours, Yours::Older { .. })
                 && let Some(installed) = settings.extensions.get(&entry.offer.id)
                 && let Some(old) = full_package(view, &installed.mark)

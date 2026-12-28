@@ -32,7 +32,7 @@ T3 Code signs people in as meh does, but also adds to Claude Code's prompt and r
 A maker keeps the start of each request ready: the tools, then the prompt, then the conversation. A change to one throws
 away all after it, which is slower and uses up a plan faster. So a thread starts with exactly what the program sends
 without meh, but for [skills](#skills) and meh's own eager MCP tools, and that never changes on the way. Only a person's choice starts it over: another
-model, or a yes to a program they're trying.
+model, or a yes to a program they're trying or to an extension with tools for the project.
 
 **Every agent has to look tools up when it needs them,** by itself, since one connector can have 80. An agent that can't
 isn't added. The exceptions, which get every definition, are GPT-5.5 on a ChatGPT plan and Codex with a provider's key. meh's

@@ -1,13 +1,11 @@
 mod databases;
 mod drawings;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "a request from an agent uses the rest")
-)]
+mod finding;
 mod installing;
 mod keeping;
 mod offers;
 mod repositories;
+mod repository_look;
 mod requests;
 mod shipped;
 mod store;
@@ -23,9 +21,14 @@ pub use databases::{
 #[cfg(test)]
 pub use databases::{DbKey, PoolError};
 pub use drawings::sums as drawings;
+pub use finding::{install, listed_for_agents};
+pub use installing::{InstallExtension, InstallOffered};
 #[cfg(test)]
 pub use keeping::put_files;
 pub use keeping::{fit, is_yours, keep_tried};
+pub use repository_look::LookForRepository;
+#[cfg(test)]
+pub use requests::add_repository;
 pub use requests::{files_for_device, routes};
 #[cfg(test)]
 pub use requests::{get_offers, get_package};

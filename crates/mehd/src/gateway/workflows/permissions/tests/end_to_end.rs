@@ -3,8 +3,10 @@ use crate::{
     gateway_client::GatewayClient,
     home::Home,
     local_device::LocalDevice,
+    runner::{CallContext, HostCall as _},
     simulation::FakeAgentRuntime,
     store::Store,
+    tools::Tools,
     worker::{NewThread, Worker as ThreadWorker},
 };
 use meh_link::api::Ask;
@@ -235,4 +237,44 @@ async fn a_yes_reaches_the_agent_once_however_the_link_breaks() {
         assert!(!link.is_finished());
         link.abort();
     }
+}
+
+#[tokio::test]
+async fn the_tools_for_settings_ask_once_for_each_call() {
+    let both = Both::new().await;
+    let _link = both.links(LinkBreaks::Never).await;
+    let (tools, thread) = (Tools::new(), both.office.thread);
+    tools.connect(both.device.clone());
+    let calls = async |call: Option<&str>, replayed: bool, name: &str, arguments: Value| {
+        let context = CallContext {
+            call_id: call.map(str::to_owned),
+            run_id: None,
+            after_seq: 0,
+            replayed,
+            after_attach: false,
+        };
+        let answer = soon(tools.call(thread, context, name.to_owned(), arguments)).await;
+        let text = answer["content"][0]["text"].as_str().unwrap().to_owned();
+        (answer["isError"] == true, text)
+    };
+    let about = json!({"about": "extensions"});
+    let (failed, read) = calls(None, false, "settings_read", about).await;
+    assert!(!failed && read.contains("extension_install"), "{read}");
+    let (failed, all) = calls(None, false, "settings_read", json!({"about": "keys"})).await;
+    assert!(!failed && all.contains("extension_install"), "{all}");
+    let rename = json!({
+        "change": "rename_device", "with": {"device": "gpu-2", "name": NEW_NAME},
+    });
+    let first = calls(Some("call-1"), false, "settings_change", rename.clone()).await;
+    assert!(
+        !first.0 && first.1.contains("They've been asked"),
+        "{first:?}"
+    );
+    let again = calls(Some("call-1"), true, "settings_change", rename.clone()).await;
+    assert_eq!(again, first);
+    let (failed, why) = calls(None, true, "settings_change", rename.clone()).await;
+    assert!(failed && why.contains("may have happened"), "{why}");
+    assert_eq!(both.office.gateway.index().permissions.len(), 1);
+    let (failed, _) = calls(None, false, "settings_change", rename).await;
+    assert!(!failed, "an agent without call IDs can ask too");
 }

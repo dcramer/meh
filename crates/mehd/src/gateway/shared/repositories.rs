@@ -1,4 +1,7 @@
-use super::github::{KnownRepository, LookError, github_id};
+use super::{
+    error::Error,
+    github::{KnownRepository, LookError, github_id, sources},
+};
 use crate::{
     gateway::{
         Gateway, GatewayError, Keep, Result, Step, View, While,
@@ -13,7 +16,7 @@ use crate::{
 };
 use meh_link::{
     api::work::{Key, Kind},
-    shared,
+    shared::{self, SignInUse},
 };
 use rusqlite::{Connection, OptionalExtension as _};
 use std::{
@@ -72,7 +75,7 @@ impl Head {
 struct Look {
     said: std::result::Result<KnownRepository, LookError>,
     began_ms: u64,
-    allowed: Vec<CredentialSource>,
+    sign_in: SignInUse,
     read_by: Vec<Reader>,
 }
 
@@ -80,12 +83,12 @@ impl Look {
     fn serves(
         &self,
         reader: Reader,
-        allowed: &[CredentialSource],
+        sign_in: SignInUse,
         asked_ms: Option<u64>,
         now_ms: u64,
     ) -> bool {
         !self.read_by.contains(&reader)
-            && self.allowed == allowed
+            && self.sign_in == sign_in
             && match asked_ms {
                 Some(asked_ms) => self.began_ms >= asked_ms,
                 None => now_ms.saturating_sub(self.began_ms) < SHARED_FOR_MS,
@@ -156,7 +159,12 @@ pub fn known_ids(view: &View) -> Result<BTreeSet<u64>> {
     Ok(known.into_iter().flatten().map(|its| its.id).collect())
 }
 
-fn keep(step: &Step, listed: &str, known: &KnownRepository) -> Result<()> {
+pub fn is_same(step: &Step, listed: &str, now: &KnownRepository) -> Result<bool> {
+    let before = stored(step.tx(), listed)?.and_then(|its| its.github_id);
+    Ok(before.is_some() && before == now.github_id)
+}
+
+pub fn keep(step: &Step, listed: &str, known: &KnownRepository) -> Result<()> {
     if all_listed(step.settings()).contains(&listed.to_owned()) {
         stored_values::set(step.tx(), ValueKind::Repository, &listed, Some(known))?;
     }
@@ -176,9 +184,21 @@ pub fn fit(step: &Step) -> Result<()> {
     Ok(())
 }
 
-pub fn source_of(view: &View, listed: &str) -> Result<Option<CredentialSource>> {
+pub fn source_of(view: &View, listed: &str, name: &str) -> Result<Option<CredentialSource>> {
     let known = view.read(|db| stored(db, listed))?;
-    Ok(known.and_then(|known| known.source))
+    let source = known.and_then(|known| known.source);
+    Ok(source.map(|source| allowed_source(view, (listed, name), source)))
+}
+
+pub fn allowed_source(
+    view: &View,
+    (listed, name): (&str, &str),
+    source: CredentialSource,
+) -> CredentialSource {
+    let sign_in = view.index().state.sign_in_use(listed);
+    let mut allowed = sources(sign_in, listed, name).iter();
+    let its = allowed.find(|its| **its == source);
+    its.copied().unwrap_or(CredentialSource::Anonymous)
 }
 
 pub fn accept_unproven(step: &Step, listed: &str) -> Result<bool> {
@@ -208,8 +228,16 @@ pub fn github_changed(view: &View) {
     view.github().looks().forget_all();
 }
 
-fn failed(error: LookError, looked_ms: u64) -> Failed {
+fn failed(error: LookError, (listed, sign_in): (&str, SignInUse), looked_ms: u64) -> Failed {
     let why = match error {
+        LookError::Error(Error::NotFound(_)) if sign_in != SignInUse::Always => format!(
+            "{listed} can't be read any more with what you allowed for it. To use your sign-in \
+             for it, add it again under Settings > Extensions"
+        ),
+        LookError::Moved(to) => format!(
+            "{listed} leads to {to} now, and you allowed your sign-in only for {listed}. If \
+             that's right, add {listed} again under Settings > Extensions"
+        ),
         LookError::Error(error) => return error.into(),
         LookError::AnotherRepository(name) => format!("another repository is called {name} now"),
         LookError::Unproven { name, .. } => format!(
@@ -247,7 +275,7 @@ async fn look_now(
     gateway: &Gateway,
     listed: &str,
     last_read: &LastRead,
-    (allowed, is_asked): (&[CredentialSource], bool),
+    (sign_in, is_asked): (SignInUse, bool),
 ) -> Result<std::result::Result<KnownRepository, LookError>> {
     let (github, before) = gateway.with(|core| {
         let view = core.view();
@@ -258,7 +286,7 @@ async fn look_now(
         .clone()
         .unwrap_or_else(|| as_last_read(last_read.clone()));
     known.github_id = known.github_id.or_else(|| github_id(last_read.id));
-    let said = github.look(listed, &known, allowed, is_asked).await;
+    let said = github.look(listed, &known, sign_in, is_asked).await;
     let now = match &said {
         Ok(now) => Some(now.clone()),
         Err(LookError::Unproven { commit, .. }) => Some(KnownRepository {
@@ -285,17 +313,17 @@ pub async fn look(
     listed: &str,
     reader: Reader,
     last_read: LastRead,
-    allowed: &[CredentialSource],
 ) -> std::result::Result<Head, Failed> {
-    let (last, asked_ms) = gateway.with(|core| {
+    let (last, asked_ms, sign_in) = gateway.with(|core| {
         let mut view = core.view();
         let asked_ms = view.work(|work| work.asked_ms(&reader.key(listed)));
-        (view.github().looks().of(listed), asked_ms)
+        let sign_in = view.index().state.sign_in_use(listed);
+        (view.github().looks().of(listed), asked_ms, sign_in)
     });
     let mut last = last.lock().await;
     let shared = last
         .as_mut()
-        .filter(|look| look.serves(reader, allowed, asked_ms, now_ms()));
+        .filter(|look| look.serves(reader, sign_in, asked_ms, now_ms()));
     let (said, looked_ms) = match shared {
         Some(look) => {
             look.read_by.push(reader);
@@ -303,29 +331,34 @@ pub async fn look(
         }
         None => {
             let began_ms = now_ms();
-            let how = (allowed, asked_ms.is_some());
+            let how = (sign_in, asked_ms.is_some());
             let said = look_now(gateway, listed, &last_read, how).await?;
             *last = Some(Look {
                 said: said.clone(),
                 began_ms,
-                allowed: allowed.to_vec(),
+                sign_in,
                 read_by: vec![reader],
             });
             (said, began_ms)
         }
     };
-    let known = said.map_err(|error| failed(error, looked_ms))?;
+    let known = said.map_err(|error| failed(error, (listed, sign_in), looked_ms))?;
     let before = github_id(last_read.id);
     if before.is_some() && known.github_id.is_some_and(|now| Some(now) != before) {
         let another = LookError::AnotherRepository(known.name);
-        return Err(failed(another, looked_ms));
+        return Err(failed(another, (listed, sign_in), looked_ms));
     }
+    let source = known.source.unwrap_or(CredentialSource::Anonymous);
+    let source = gateway.with(|core| {
+        let its = (listed, known.name.as_str());
+        allowed_source(&core.view(), its, source)
+    });
     Ok(Head {
         id: match last_read.id {
             0 => known.id,
             id => id,
         },
-        source: known.source.unwrap_or(CredentialSource::Anonymous),
+        source,
         name: known.name,
         commit: known.commit,
         looked_ms,

@@ -138,6 +138,20 @@ conversation, inspect open [panels](/docs/desktop/#the-panel), or build and prev
 
 <Tool name="extension_try" />
 
+## Settings
+
+An agent can see which extensions you have, find the one you ask for and offer to install it. It never changes anything by
+itself: you see what the extension does and may reach, in the desktop app, and nothing happens until you allow it. If a repository
+can't be seen without a sign-in, meh asks before it looks with yours.
+
+### `settings_read`
+
+<Tool name="settings_read" />
+
+### `settings_change`
+
+<Tool name="settings_change" />
+
 ## Pull requests
 
 Agents use these tools to push commits and track [pull requests](/docs/pull-requests/) through your gateway's GitHub sign-in.

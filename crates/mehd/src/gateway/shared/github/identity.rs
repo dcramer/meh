@@ -11,11 +11,13 @@ use crate::{
     gateway::shared::error::{self, Error},
     git_credentials::CredentialSource::{self, Anonymous, CredentialHelper, SignIn},
 };
+use meh_link::shared::SignInUse;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 const FIRST_LOCAL_ID: u64 = 1 << 52;
 const MOST_NAMES: usize = 3;
+const ANONYMOUSLY: &[CredentialSource] = &[Anonymous];
 const JSON: &str = "application/vnd.github+json";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,6 +40,7 @@ type Result<T> = std::result::Result<T, LookError>;
 pub enum LookError {
     Error(Error),
     AnotherRepository(String),
+    Moved(String),
     Unproven { name: String, commit: String },
 }
 
@@ -70,6 +73,18 @@ enum Proof {
 impl KnownRepository {
     fn may_have_become_public(&self) -> bool {
         self.github_id.is_none() && self.source.is_some_and(|source| source != Anonymous)
+    }
+}
+
+pub fn sources(sign_in: SignInUse, listed: &str, name: &str) -> &'static [CredentialSource] {
+    let may_sign_in = match sign_in {
+        SignInUse::Never => false,
+        SignInUse::ForThisName => name.eq_ignore_ascii_case(listed),
+        SignInUse::Always => true,
+    };
+    match may_sign_in {
+        true => CredentialSource::ALL,
+        false => ANONYMOUSLY,
     }
 }
 
@@ -193,11 +208,11 @@ impl GitHub {
                 if head.source == CredentialHelper =>
             {
                 let is_gone = matches!(why, Error::NotFound(_));
-                let anonymous = self.remote_head(&head.name, &[Anonymous], None, false);
+                let anonymous = self.remote_head(&head.name, ANONYMOUSLY, None, (false, false));
                 let became_public = match anonymous.await {
                     Ok(_) => true,
-                    Err(Error::NotFound(_)) => false,
-                    Err(why) => return Err(why.into()),
+                    Err(LookError::Error(Error::NotFound(_))) => false,
+                    Err(why) => return Err(why),
                 };
                 match !became_public && self.descends(known, &head).await? {
                     true => Ok(Proof::Same(head.proves(known, None))),
@@ -218,18 +233,19 @@ impl GitHub {
         &self,
         listed: &str,
         known: &KnownRepository,
-        allowed: &[CredentialSource],
+        sign_in: SignInUse,
         retries_now: bool,
     ) -> Result<KnownRepository> {
-        let may_sign_in = allowed.contains(&SignIn);
+        let how = (sign_in == SignInUse::Always, retries_now);
         let mut name = match known.name.is_empty() {
             true => listed.to_owned(),
             false => known.name.clone(),
         };
         for _ in 0..MOST_NAMES {
             let head = self
-                .remote_head(&name, allowed, known.source, retries_now)
+                .remote_head(&name, sources(sign_in, listed, &name), known.source, how)
                 .await?;
+            let may_sign_in = sources(sign_in, listed, &head.name).contains(&SignIn);
             if known.commit.is_empty() && known.github_id.is_none() {
                 return Ok(self.identify(head, may_sign_in).await);
             }

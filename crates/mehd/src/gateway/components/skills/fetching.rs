@@ -287,8 +287,7 @@ async fn fetch(
 }
 
 async fn is_still_there(gateway: &Gateway, repository: &str, at: &AtGitHub) -> bool {
-    let (reader, allowed) = (Reader::Skills, CredentialSource::ALL);
-    let head = repositories::look(gateway, repository, reader, at.last_read(), allowed).await;
+    let head = repositories::look(gateway, repository, Reader::Skills, at.last_read()).await;
     head.is_ok_and(|head| head.name.eq_ignore_ascii_case(&at.name))
 }
 
@@ -300,23 +299,22 @@ async fn from_its_commit(
     let is = &its.is;
     let commit = is.commit.as_deref();
     let commit = commit.ok_or_else(|| Unhad::IsAnother(NOT_IN_IT.into()))?;
-    let (github, root, at, source) = gateway.with(|core| {
+    let (github, root, at) = gateway.with(|core| {
         let view = core.view();
         let state = view.mine::<State>();
         let at = state.sources.get(from).and_then(|its| its.at.clone());
-        let source = repositories::source_of(&view, repository).ok().flatten();
-        (
-            view.github().clone(),
-            state.copies.root().to_owned(),
-            at,
-            source,
-        )
+        let at = at.map(|at| {
+            let its = (repository, at.name.as_str());
+            let known = repositories::source_of(&view, repository, &at.name);
+            let source = known.ok().flatten().unwrap_or_else(|| match at.is_private {
+                true => repositories::allowed_source(&view, its, CredentialSource::SignIn),
+                false => CredentialSource::Anonymous,
+            });
+            (at, source)
+        });
+        (view.github().clone(), state.copies.root().to_owned(), at)
     });
-    let at = at.ok_or_else(|| Unhad::IsAnother(NOT_IN_IT.into()))?;
-    let source = source.unwrap_or(match at.is_private {
-        true => CredentialSource::SignIn,
-        false => CredentialSource::Anonymous,
-    });
+    let (at, source) = at.ok_or_else(|| Unhad::IsAnother(NOT_IN_IT.into()))?;
     let from_there = (at.id, &*at.name, source);
     let opened = match from_github::fetch(&github, from_there, repository, commit).await {
         Ok(opened) => opened,

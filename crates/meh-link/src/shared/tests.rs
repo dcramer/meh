@@ -1,6 +1,6 @@
 use super::*;
-use crate::keys::DeviceKey;
-use serde_json::json;
+use crate::{api::extensions::AddRepository, keys::DeviceKey, shared::setting::Setting as _};
+use serde_json::{Value, json};
 
 fn computer(name: &str) -> Device {
     let key = DeviceKey::generate().public();
@@ -178,4 +178,25 @@ fn repositories_that_look_alike_have_their_skills_under_different_names() {
     ];
     let sources = sources.map(|(repository, source)| (repository, source.to_owned()));
     assert_eq!(state.skill_sources(), sources.into());
+}
+
+#[test]
+fn a_repository_listed_before_goes_on_with_any_sign_in() {
+    const ITS: &str = "acme/tools";
+    let listed = |its: &str| -> State {
+        let mut state = json!(State::default());
+        state["extension_repositories"] = json!({ITS: serde_json::from_str::<Value>(its).unwrap()});
+        serde_json::from_value(state).unwrap()
+    };
+    let before = listed("{}");
+    assert_eq!(before.sign_in_use(ITS), SignInUse::Always);
+    assert_eq!(json!(before)["extension_repositories"][ITS], json!({}));
+    let mut state = listed(r#"{"sign_in": "never"}"#);
+    assert_eq!(state.sign_in_use(ITS), SignInUse::Never);
+    assert_eq!(state.sign_in_use("acme/other"), SignInUse::Never);
+    let adds = AddRepository {
+        repository: ITS.to_owned(),
+    };
+    adds.apply(&mut state, 1).unwrap();
+    assert_eq!(state.sign_in_use(ITS), SignInUse::Always);
 }

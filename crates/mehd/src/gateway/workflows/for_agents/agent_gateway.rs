@@ -8,7 +8,7 @@ use crate::{
         },
         shared::api::{LINKS_AGAIN_WITHIN, comes_back, where_it_runs},
         workflows::{
-            notifications, permissions, reports,
+            notifications, permissions, reports, settings_areas,
             threads::{
                 GIVES_UP_AFTER, Sent, adopt_thread, passes, searches, send_or_queue, starts,
                 stays_open_at_the_gateway, waits_for_a_check,
@@ -216,6 +216,11 @@ impl AgentGateway {
 
     pub async fn ask_permission(&self, asked: ask::Permission) -> Result<PermissionAnswer> {
         permissions::ask(&self.gateway, asked).await
+    }
+
+    pub fn read_settings(&self, thread: ThreadId, about: &str) -> Result<String> {
+        let Self { gateway, .. } = self;
+        gateway.with(|core| settings_areas::read(&core.view(), thread, about))
     }
 
     pub async fn read_panel(&self, thread: ThreadId, panel: String) -> Result<String> {

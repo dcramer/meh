@@ -2,7 +2,7 @@ use super::shown::Another;
 use crate::{
     api::endpoint::endpoint,
     shared::{
-        ExtensionRepository, State,
+        ExtensionRepository, SignInUse, State,
         setting::{CantSet, Setting, has_room},
     },
 };
@@ -20,6 +20,7 @@ endpoint!(AddRepository: POST "/v2/extensions/repositories" (), Admin => ());
 impl Setting for AddRepository {
     fn apply(&self, state: &mut State, _: u64) -> Result<(), CantSet> {
         if state.extension_repositories.contains_key(&self.repository) {
+            state.allows_sign_in(&self.repository, SignInUse::Always);
             return Ok(());
         }
         if repository_of(&self.repository).as_ref() != Some(&self.repository) {

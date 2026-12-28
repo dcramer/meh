@@ -1,13 +1,21 @@
+mod packages;
 mod prompted;
+mod repositories;
 mod stored;
 #[cfg(test)]
 mod tests;
 
+pub use packages::{
+    PACKAGES, forget_packages_without_request, has_room_for, keep_package, package_of_a_request,
+};
 pub use prompted::{asker, sentence};
+pub use repositories::{
+    AskedBy, LOOKS, NamesRepository, asked_by, asked_ms, has_looked, may_look_again,
+};
 pub use stored::{
     ApprovedRequest, Asked, StoredRequest, TABLES, add_call, add_message, by_call, can_lift,
     forget_messages, has_asked, has_lifted, is_subthread, of_thread, one, open, refuse_messages,
-    set_subthread,
+    set_subthread, why_cant_ask,
 };
 
 use super::access::Caller;
@@ -20,7 +28,10 @@ use meh_link::{
     },
     shared::{State, setting::CantSet},
 };
-use meh_proto::id::{DeviceId, PermissionId};
+use meh_proto::{
+    extension::Package,
+    id::{DeviceId, PermissionId},
+};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
@@ -32,6 +43,10 @@ pub trait GuardedAction: Serialize + DeserializeOwned + Send + Sync + 'static {
     type Prepared: Send;
 
     fn subject(&self) -> String;
+
+    fn is_same(&self, other: &Self) -> bool {
+        serde_json::json!(self) == serde_json::json!(other)
+    }
 
     fn prompt(&self, view: &View) -> std::result::Result<Prompt, Moot>;
 
@@ -72,12 +87,14 @@ pub enum Applied {
     Changed,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct AnyAction {
     name: &'static str,
     values: Value,
     subject: String,
     scopes: &'static [Scope],
+    package: Option<Box<Package>>,
+    is_same: fn(&Value, &Value) -> bool,
 }
 
 impl AnyAction {
@@ -87,7 +104,22 @@ impl AnyAction {
             values: serde_json::json!(action),
             subject: action.subject(),
             scopes: A::SCOPES,
+            package: None,
+            is_same: |one, other| {
+                let read = |its: &Value| serde_json::from_value::<A>(its.clone()).ok();
+                let both = read(one).zip(read(other));
+                both.is_some_and(|(one, other)| one.is_same(&other))
+            },
         }
+    }
+
+    pub fn with_package(self, package: Package) -> Self {
+        let package = Some(Box::new(package));
+        Self { package, ..self }
+    }
+
+    pub fn package(&self) -> Option<&Package> {
+        self.package.as_deref()
     }
 
     pub fn name(&self) -> &'static str {

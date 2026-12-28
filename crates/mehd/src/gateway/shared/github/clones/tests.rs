@@ -1,5 +1,9 @@
 use super::*;
-use crate::gateway::{bench::remote_repository::RemoteRepository, shared::github::Places};
+use crate::gateway::{
+    bench::remote_repository::RemoteRepository,
+    shared::github::{Places, Visit, Visited},
+};
+use meh_link::shared::SignInUse;
 use meh_testing::{Committed, Folder};
 
 struct Home {
@@ -237,4 +241,74 @@ fn the_token_is_only_sent_to_github_and_never_in_an_argument() {
     let has = |name: &str, is: &str| settings.contains(&(name.to_owned(), is.to_owned()));
     assert!(has("protocol.allow", "never") && has("protocol.https.allow", "always"));
     assert!(has("http.followRedirects", "false"));
+}
+
+fn visited(home: &Home) -> usize {
+    let all = fs::read_dir(home.folder.join("visited-repositories"));
+    all.map_or(0, Iterator::count)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_visit_nobody_waits_for_leaves_no_files_once_its_last_read_ends() {
+    let home = Home::new().await;
+    home.commits(&FILES);
+    let (is_reading, reads) = tokio::sync::oneshot::channel();
+    let (ends, is_over) = std::sync::mpsc::channel::<()>();
+    let (kept, was_there) = std::sync::mpsc::channel();
+    let turn = home.github.waits_for_turn(SignInUse::Never).await.unwrap();
+    let visit = home
+        .github
+        .visit(turn, "acme/tools", async |Visited { known, clone }| {
+            clone.tree(&known.commit).await.unwrap();
+            let work = clone.blocking(move |folder| {
+                is_reading.send(()).unwrap();
+                is_over.recv().unwrap();
+                kept.send(fs::write(folder.join("late"), "").is_ok())
+                    .unwrap();
+                Ok(())
+            });
+            work.await.unwrap();
+            Ok(())
+        });
+    tokio::select! {
+        _ = visit => panic!("it's still reading"),
+        begun = reads => begun.unwrap(),
+    }
+    assert_eq!(visited(&home), 1, "it's still read");
+    let next = async {
+        let turn = home.github.waits_for_turn(SignInUse::Never).await?;
+        let visit = home.github.visit(turn, "acme/tools", async |_| Ok(()));
+        visit.await
+    };
+    let (next, ()) = tokio::join!(next, async { ends.send(()).unwrap() });
+    assert_eq!(next.unwrap(), Visit::Read(()));
+    assert!(
+        was_there.recv().unwrap(),
+        "the next one waits for its files"
+    );
+    let left = async || visited(&home);
+    meh_testing::until(left, |left| *left == 0).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_visit_they_said_yes_to_doesnt_wait_for_one_without_a_yes() {
+    let home = Home::new().await;
+    home.commits(&FILES);
+    let github = &home.github;
+    let turn = github.waits_for_turn(SignInUse::Never);
+    let turn = turn.await.unwrap();
+    let visit = github.visit(turn, "acme/tools", async |its| {
+        let Visited { known, clone } = its;
+        clone.tree(&known.commit).await.unwrap();
+        let turn = github.waits_for_turn(SignInUse::Always).await.unwrap();
+        let approved = github.visit(turn, "acme/tools", async |its| {
+            let tree = its.clone.tree(&its.known.commit).await;
+            Ok(tree.unwrap().len())
+        });
+        assert_eq!(approved.await.unwrap(), Visit::Read(FILES.len()));
+        assert_eq!(visited(&home), 1, "only the first's files are left");
+        Ok(())
+    });
+    assert_eq!(visit.await.unwrap(), Visit::Read(()));
+    assert_eq!(visited(&home), 0);
 }

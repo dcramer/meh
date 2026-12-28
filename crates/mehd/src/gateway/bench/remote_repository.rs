@@ -9,7 +9,7 @@ use axum::{
 use meh_testing::{Committed, Folder, GitQuery, GitServer};
 use serde_json::json;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex, MutexGuard},
 };
 use tokio::net::TcpListener;
@@ -26,6 +26,7 @@ pub struct There {
     pub is_gone: bool,
     pub api_limit_ends_s: Option<u64>,
     pub old_names: BTreeMap<String, Option<u64>>,
+    pub signed_paths: BTreeSet<String>,
     taker_commit: Option<String>,
 }
 
@@ -48,6 +49,7 @@ impl RemoteRepository {
             is_gone: false,
             api_limit_ends_s: None,
             old_names: BTreeMap::new(),
+            signed_paths: BTreeSet::new(),
             taker_commit: None,
         };
         let its = Self(Arc::new(Mutex::new(there)), Arc::new(Folder::new()));
@@ -92,6 +94,12 @@ impl RemoteRepository {
         self.there().refused = vec![refused, format!("Bearer {password}")];
     }
 
+    pub fn was_signed_for(&self, name: &str) -> bool {
+        let there = self.there();
+        let mut all = there.signed_paths.iter();
+        all.any(|path| path.to_lowercase().contains(name))
+    }
+
     pub fn requests(&self) -> (u32, u32) {
         let mut there = self.there();
         let both = (there.api_requests, there.refs_requests);
@@ -122,6 +130,7 @@ impl RemoteRepository {
     pub fn is_renamed(&self, to: &str) {
         let mut there = self.there();
         let folder = |name: &str| self.1.join(format!("{name}.git"));
+        std::fs::create_dir_all(folder(to).parent().unwrap()).unwrap();
         std::fs::rename(folder(&there.name), folder(to)).unwrap();
         let old = std::mem::replace(&mut there.name, to.to_owned());
         there.old_names.insert(old, None);
@@ -208,6 +217,9 @@ async fn answers(
         return nothing();
     }
     let sent = headers.get("authorization");
+    if sent.is_some() {
+        its.signed_paths.insert(uri.path().to_owned());
+    }
     if sent.is_some_and(|sent| its.refused.iter().any(|refused| sent == refused)) {
         return StatusCode::UNAUTHORIZED.into_response();
     }

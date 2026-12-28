@@ -1,6 +1,7 @@
 mod carrying_out;
 mod delivering;
 mod end_to_end;
+mod extension_install;
 mod stories;
 
 use super::{
@@ -14,7 +15,8 @@ use crate::gateway::{
     shared::{
         access::Caller,
         permissions::{
-            AnyAction, Approval, GuardedAction, Leads, Look, Moot, Outcome, Prompt, by_call,
+            AnyAction, Approval, AskedBy, GuardedAction, Leads, Look, Moot, Outcome, Prompt,
+            by_call,
         },
     },
     workflows::for_agents::{AgentGateway, answers},
@@ -135,7 +137,7 @@ struct Named {
 }
 
 pub fn changes() -> Vec<Change> {
-    let finds = |look: Look, _: ProjectId, with: Named| async move {
+    let finds = |look: Look, _: AskedBy, with: Named| async move {
         let device = look.settings(|state| {
             let mut all = state.devices.iter();
             let its = all.find(|(_, its)| its.name == with.device);
@@ -176,7 +178,10 @@ fn its() -> Summary {
 
 impl Office {
     fn new() -> Self {
-        let bench = Bench::new();
+        Self::with_bench(Bench::new())
+    }
+
+    fn with_bench(bench: Bench) -> Self {
         let gateway = bench.gateway.clone();
         let office = Self {
             worker: Worker::joins(&gateway, 2),
@@ -241,11 +246,21 @@ impl Office {
         call: &str,
         with: Value,
     ) -> std::result::Result<PermissionAnswer, String> {
+        self.asks_for("rename_device", thread, call, with).await
+    }
+
+    async fn asks_for(
+        &self,
+        change: &str,
+        thread: ThreadId,
+        call: &str,
+        with: Value,
+    ) -> std::result::Result<PermissionAnswer, String> {
         let agent = AgentGateway::new(self.gateway.clone(), self.worker.id);
         let asked = ask::Permission {
             thread,
             call: call.to_owned(),
-            change: "rename_device".to_owned(),
+            change: change.to_owned(),
             with,
         };
         let answer = soon(answers(&agent, asked.into())).await;

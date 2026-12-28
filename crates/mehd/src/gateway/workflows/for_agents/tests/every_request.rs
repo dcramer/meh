@@ -356,7 +356,12 @@ fn next(last: Option<&Ask>, project: ProjectId, by: DeviceId) -> Vec<Ask> {
             with: json!({"device": "atlas", "name": "Den"}),
         }
         .into(),
-        Some(Ask::Permission(_)) => order::Describe {
+        Some(Ask::Permission(_)) => ask::ReadSettings {
+            thread: parent(),
+            about: "extensions".into(),
+        }
+        .into(),
+        Some(Ask::ReadSettings(_)) => order::Describe {
             thread: child(),
             limit: 1000,
             at: None,

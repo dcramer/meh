@@ -636,6 +636,8 @@ impl Profile {
 #[serde(default)]
 pub struct Skills {
     pub group: Option<String>,
+    #[serde(skip_serializing_if = "SignInUse::is_the_usual")]
+    pub sign_in: SignInUse,
     #[serde(rename = "picked", skip_deserializing)]
     pub for_older_devices: NothingPicked,
 }
@@ -683,9 +685,49 @@ pub struct PromptProjects {
     pub sources: BTreeMap<String, ProjectId>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignInUse {
+    Never,
+    ForThisName,
+    #[default]
+    Always,
+}
+
+impl SignInUse {
+    fn is_the_usual(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct ExtensionRepository {}
+pub struct ExtensionRepository {
+    #[serde(skip_serializing_if = "SignInUse::is_the_usual")]
+    pub sign_in: SignInUse,
+}
+
+impl State {
+    pub fn sign_in_use(&self, repository: &str) -> SignInUse {
+        let extensions = self.extension_repositories.get(repository);
+        let skills = self.skills.get(repository);
+        let both = [
+            extensions.map(|its| its.sign_in),
+            skills.map(|its| its.sign_in),
+        ];
+        let most = both.into_iter().flatten().max();
+        most.unwrap_or(SignInUse::Never)
+    }
+
+    pub fn allows_sign_in(&mut self, repository: &str, sign_in: SignInUse) {
+        if let Some(its) = self.extension_repositories.get_mut(repository) {
+            its.sign_in = its.sign_in.max(sign_in);
+        }
+        if let Some(its) = self.skills.get_mut(repository) {
+            its.sign_in = its.sign_in.max(sign_in);
+        }
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct State {

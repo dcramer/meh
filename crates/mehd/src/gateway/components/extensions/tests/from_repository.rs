@@ -35,7 +35,7 @@ use meh_link::api::{
     },
     permissions::Question,
 };
-use meh_link::shared::SkillsFrom;
+use meh_link::shared::{Project, SkillsFrom};
 use meh_proto::{
     extension::{Origin, SERVERS},
     id::{DeviceId, ThreadId},
@@ -738,7 +738,7 @@ async fn what_an_older_gateway_read_is_still_known_by_its_id() {
     assert_eq!(home.mark(TOY), mark);
     assert_eq!(home.repositories().await[0].name, "Acme/better");
 
-    let known = || repositories::source_of(&home.gateway().core().view(), ITS).unwrap();
+    let known = || repositories::source_of(&home.gateway().core().view(), ITS, ITS).unwrap();
     assert!(known().is_some());
     home.removes_the_repository().await.1.unwrap();
     assert_eq!(known(), None);

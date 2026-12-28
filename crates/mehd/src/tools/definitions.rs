@@ -10,6 +10,7 @@ pub enum Kind {
     Steps,
     Number,
     Flag,
+    Object,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -79,6 +80,7 @@ impl Argument {
             Kind::List | Kind::Numbers | Kind::Steps => "array",
             Kind::Number => "integer",
             Kind::Flag => "boolean",
+            Kind::Object => "object",
         };
         let mut schema = json!({"type": kind, "description": self.about});
         match self.kind {
@@ -177,7 +179,9 @@ never poll or sleep.\n\n\
 Whenever you'll edit files or run more than one command, send `plan_update` with your first tool \
 call. If the person asks for something unrelated to this thread, call `thread_offer` first and \
 nothing else. Also if it belongs in another project: find that with `project_list`, not by looking \
-for its files on this computer.";
+for its files on this computer. When they ask for an extension or a connector, they usually mean \
+one of meh's, not code or a file in the project: start with `settings_read`. So does anything else \
+in meh itself.";
 
 pub const CHAT_INSTRUCTIONS: &str = "You're working in meh, in a chat: a thread that belongs to no \
 project. It has a folder of its own, which starts empty. Nobody is watching live, so carry on by \
@@ -191,7 +195,9 @@ do. `wait` is for unrelated threads or some time: call it and end your turn, and
 sleep.\n\n\
 Whenever you'll edit files or run more than one command, send `plan_update` with your first tool \
 call. In a chat the person can change the subject, so just go along with it. `thread_offer` is \
-only for work that belongs in one of their projects, which `project_list` has.";
+only for work that belongs in one of their projects, which `project_list` has. When they ask \
+for an extension or a connector, they usually mean one of meh's, not code or a file: start with \
+`settings_read`. So does anything else in meh itself.";
 
 const LONGEST_ABOUT: usize = 219;
 
@@ -670,10 +676,38 @@ pub const TOOLS: &[Tool] = &[
         loading: ToolLoading::Default,
     },
     Tool {
+        name: "settings_read",
+        about: "Start here when they ask for an extension or a connector, also with a GitHub \
+                repository. Says what meh itself has and what you can change in it. Never clone \
+                or copy one yourself. Call it before settings_change.",
+        arguments: &[
+            text("about", "What you want to see or change, such as extensions").required(),
+        ],
+        before: &[],
+        loading: ToolLoading::Default,
+    },
+    Tool {
+        name: "settings_change",
+        about: "Change something in meh itself, such as installing an extension. The person has \
+                to allow it with a button in this thread: a yes in a message doesn't count. Once \
+                they've been asked, end your turn. You'll hear the answer.",
+        arguments: &[
+            text("change", "Its name, from settings_read").required(),
+            argument(
+                "with",
+                Kind::Object,
+                "The values settings_read lists for it",
+            )
+            .required(),
+        ],
+        before: &[],
+        loading: ToolLoading::Default,
+    },
+    Tool {
         name: "extension_try",
-        about: "Put a panel you write beside this thread, for when they want one or an extension \
-                for meh. The first call makes a working one to change, and says how. Later ones say \
-                what it drew, or what's wrong.",
+        about: "Write a new panel for meh, beside this thread. To install an extension that \
+                exists, use settings_read. The first call makes a sample to change, and says how. \
+                Later ones say what it drew, or what's wrong.",
         arguments: &[text(
             "folder",
             "Where it is or will be in this worktree, such as coverage. Its name comes from this: \
@@ -813,6 +847,7 @@ mod tests {
                 ),
                 Kind::Number => ("integer", None, None),
                 Kind::Flag => ("boolean", None, None),
+                Kind::Object => ("object", None, None),
             };
             let mut item = json!({
                 "name": arg.name,

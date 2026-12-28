@@ -973,11 +973,11 @@ impl Office {
         self.worker.is_asked(is_message).await
     }
 
-    async fn writes(&mut self, words: &str) {
+    pub(super) async fn writes(&mut self, words: &str) {
         self.sends(MessageId::made_at(1), words).await;
     }
 
-    async fn sends(&mut self, id: MessageId, words: &str) {
+    pub(super) async fn sends(&mut self, id: MessageId, words: &str) {
         let sent = tokio::spawn(self.message(id, words));
         self.takes_message().await;
         soon(sent).await.unwrap().unwrap();

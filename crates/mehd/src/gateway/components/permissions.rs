@@ -14,14 +14,9 @@ use meh_proto::{
     thread::Summary,
 };
 
-const MOST_FOR_A_THREAD: usize = 500;
-const MOST_UNANSWERED: usize = 5;
 const PUT_AWAY: &str = "the thread was archived first";
 const IS_GONE: &str = "the thread is gone";
 const A_SUBTHREAD: &str = "it became a subthread, and those can't ask";
-const TOO_MANY: &str = "this thread asked for too much already";
-const NO_ANSWER_YET: &str = "you asked for several things, and they haven't answered yet. Don't ask for anything else until they answer or write to you: do something else or end your turn";
-const IS_BEING_DONE: &str = "they said yes to your last request, and it's still being done. Ask again once you hear how it went";
 
 fn refused(why: impl Into<String>) -> GatewayError {
     Failure::from(why.into()).into()
@@ -52,23 +47,8 @@ fn waiting_in(step: &Step, thread: ThreadId) -> Result<Option<StoredRequest>> {
 
 pub fn opens(step: &mut Step, action: &AnyAction, new: &StoredRequest) -> Result<()> {
     let all = permissions::of_thread(step.tx(), new.thread())?;
-    if all.len() >= MOST_FOR_A_THREAD {
-        return Err(refused(TOO_MANY));
-    }
-    if all
-        .iter()
-        .any(|its| its.state() == PermissionState::Approved)
-    {
-        return Err(refused(IS_BEING_DONE));
-    }
-    if let Some(no) = all.iter().find(|its| its.is_refusal_of(action)) {
-        return Err(refused(format!(
-            "they said no to this: {}. You can't ask for it again until they write to you",
-            no.title()
-        )));
-    }
-    if all.iter().filter(|its| its.is_unanswered()).count() >= MOST_UNANSWERED {
-        return Err(refused(NO_ANSWER_YET));
+    if let Some(why) = permissions::why_cant_ask(&all, action) {
+        return Err(refused(why));
     }
     for mut its in all {
         if its.state() == PermissionState::Waiting {
@@ -101,8 +81,8 @@ pub fn is_refused(step: &mut Step, thread: ThreadId) -> Result<()> {
 
 pub fn has_to_mark(view: &View, thread: ThreadId, message: MessageId) -> Result<bool> {
     view.read(|db| {
-        Ok(permissions::has_asked(db, thread)?
-            && permissions::can_lift(db, thread, message)?.is_none())
+        let may_wait = permissions::has_asked(db, thread)? || permissions::has_looked(db, thread)?;
+        Ok(may_wait && permissions::can_lift(db, thread, message)?.is_none())
     })
 }
 
@@ -114,6 +94,7 @@ pub fn message_is_accepted(step: &mut Step, thread: ThreadId, message: MessageId
     if permissions::can_lift(step.tx(), thread, message)? != Some(true) {
         return Ok(());
     }
+    permissions::may_look_again(step, thread)?;
     changes_each(step, thread, StoredRequest::may_be_asked_again)?;
     Ok(permissions::has_lifted(step.tx(), thread, message)?)
 }

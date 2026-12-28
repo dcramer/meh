@@ -6,6 +6,9 @@ mod delivering;
 mod tests;
 
 pub use asking::ask;
+#[cfg(test)]
+pub use changes::CHANGES;
+pub use changes::change_called;
 pub use delivering::delivers_there;
 
 pub use crate::gateway::components::permissions::message_is_accepted;

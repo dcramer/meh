@@ -68,6 +68,7 @@ fn rename() -> Rename {
 fn asked(view: &View) -> StoredRequest {
     let prompt = rename().prompt(view).unwrap();
     let asked = Asked {
+        id: PermissionId::made_at(1),
         thread: ThreadId::made_at(1),
         call: "1".to_owned(),
         asked_ms: 1,

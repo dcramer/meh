@@ -42,7 +42,7 @@ enum Unread {
 
 const EVERY: [What; 5] = [Device, Project, Profile, Connector, Thread];
 
-const IF_UNREAD: [(&str, Unread); 31] = [
+const IF_UNREAD: [(&str, Unread); 33] = [
     ("apps", Unread::Stays),
     ("audit", Unread::Stays),
     ("client_messages", Unread::Stays),
@@ -61,10 +61,12 @@ const IF_UNREAD: [(&str, Unread); 31] = [
     ("notifications", Unread::Stays),
     ("packages", Unread::Stays),
     ("page_seen", Unread::Stays),
+    ("permission_packages", Unread::Stays),
     ("permissions", Unread::Stays),
     ("quotas", Unread::Stays),
     ("readings", Unread::Stays),
     ("repeated_calls", Unread::Stays),
+    ("repository_looks", Unread::Stays),
     ("secrets", Unread::Stays),
     ("services", Unread::Stays),
     ("settings", Unread::Stays),
@@ -89,7 +91,7 @@ const MADE_ANEW: [ValueKind; 3] = [
     ValueKind::SkillSource,
 ];
 
-const STILL_NAMED: [(What, &str, &str); 22] = [
+const STILL_NAMED: [(What, &str, &str); 23] = [
     (Device, "audit", "the log says who did what"),
     (Device, "gone", "its ID never comes back"),
     (Device, "kept: connector_key", "where a key came from"),
@@ -119,6 +121,7 @@ const STILL_NAMED: [(What, &str, &str); 22] = [
     (Thread, "audit", "the log says who did what"),
     (Thread, "deletions", "its device still has to delete it"),
     (Thread, "kept: placed", "starting it again is refused"),
+    (Thread, "repository_looks", "a look counts for an hour"),
     (Thread, "used", "what was used stays counted"),
 ];
 

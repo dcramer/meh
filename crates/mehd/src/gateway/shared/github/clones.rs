@@ -74,6 +74,20 @@ pub struct RepositoryClone {
     folder: PathBuf,
     remote: Remote,
     locked: Arc<OwnedMutexGuard<()>>,
+    removed: Option<Arc<RemovedOnDrop>>,
+}
+
+pub(super) struct RemovedOnDrop {
+    pub folder: PathBuf,
+    pub _its_turn: Option<OwnedMutexGuard<()>>,
+}
+
+impl Drop for RemovedOnDrop {
+    fn drop(&mut self) {
+        if let Err(error) = remove(&self.folder) {
+            tracing::warn!("exception.message" = %error, "couldn't remove a repository's files");
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -269,7 +283,7 @@ fn discard(folder: &Path) -> io::Result<()> {
     }
 }
 
-fn remove(folder: &Path) -> io::Result<()> {
+pub(super) fn remove(folder: &Path) -> io::Result<()> {
     match fs::remove_dir_all(folder) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         removed => removed,
@@ -307,14 +321,22 @@ fn prepare(folder: &Path) -> io::Result<()> {
 }
 
 impl RepositoryClone {
+    pub(super) fn removed_with(self, folder: Arc<RemovedOnDrop>) -> Self {
+        Self {
+            removed: Some(folder),
+            ..self
+        }
+    }
+
     async fn blocking<T: Send + 'static>(
         &self,
         work: impl FnOnce(&Path) -> io::Result<T> + Send + 'static,
     ) -> Result<T> {
         let (folder, locked) = (self.folder.clone(), self.locked.clone());
+        let removed = self.removed.clone();
         let work = move || {
             let done = work(&folder);
-            drop(locked);
+            drop((locked, removed));
             done
         };
         blocking(work).await
@@ -482,17 +504,19 @@ impl Clones {
             folder: folder.clone(),
             remote,
             locked: Arc::new(Arc::<Lock<()>>::default().lock_owned().await),
+            removed: None,
         };
         let descends = clone.descends(older, newer).await;
         blocking(move || remove(&folder)).await?;
         descends
     }
 
-    async fn open(&self, remote: Remote, id: u64) -> Result<RepositoryClone> {
+    pub(super) async fn open(&self, remote: Remote, id: u64) -> Result<RepositoryClone> {
         let clone = RepositoryClone {
             folder: self.folder_of(id),
             remote,
             locked: Arc::new(self.lock_of(id).lock_owned().await),
+            removed: None,
         };
         let uses = clone.blocking(|folder| {
             let now = FileTimes::new().set_modified(SystemTime::now());
