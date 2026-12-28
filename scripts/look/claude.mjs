@@ -152,6 +152,10 @@ async function turn(run, words, handover) {
     if (it) return await works_on(it, { tool, step, say, end, message, wait, folder: folders.get(run) });
     const [, skill] = /"text":"\/([\w:-]+)/.exec(words) ?? [];
     if (skills(folders.get(run), packs.get(run)).some(({ name }) => name === skill)) await step('Skill', { skill }, `Launching skill: ${skill}`, 300);
+    if (/They said (yes|no)|That request is over/.test(words)) {
+      await say(`I heard: ${/They said[^"]*|That request is over[^"]*/.exec(words)[0]}`);
+      return end();
+    }
     if (/answered your question/.test(words)) {
       await say('On it.');
       await todo('completed', 'in_progress', 'pending');
@@ -551,6 +555,16 @@ async function turn(run, words, handover) {
     }
     if (what === 'wants') {
       for (const skill of words.split(/\bwants\b/i)[1].match(/[\w:./-]+/g) ?? []) await say(`${JSON.stringify(await tool('skill_load', { skill }))}\n\n`);
+      return end();
+    }
+    if (what === 'install') {
+      const [, extension, repository] = words.match(/\binstall\b(?: (?!from\b)([\w-]+))?(?: from ([\w./-]+))?/i) ?? [];
+      const told = async (name, args) => {
+        const { content, isError } = await tool(name, args);
+        return `${isError ? 'It said this is wrong' : 'It said'}:\n\n\`\`\`\n${content.map(({ text }) => text).join('\n')}\n\`\`\`\n\n`;
+      };
+      if (!extension && !repository) await say(await told('settings_read', { about: 'extensions' }));
+      else await say(await told('settings_change', { change: 'extension_install', with: { extension, repository } }));
       return end();
     }
     if (what === 'escape') {
