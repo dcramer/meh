@@ -407,6 +407,10 @@ impl State {
         settled
     }
 
+    fn is_mid_sentence_with_waiting_steer(&self) -> bool {
+        self.has_waiting_steer() && self.read_point.is_mid_sentence()
+    }
+
     fn release_waiting_steers(&mut self) -> Vec<Output> {
         let mut settled: Vec<_> = self.deferred_steers.drain(..).map(heard).collect();
         for asked in &mut self.asked {
@@ -680,13 +684,18 @@ impl Pump {
                 Incoming::Notification { method, params } => {
                     if method == "session/update" && params["sessionId"] == self.session.as_str() {
                         let update = &params["update"];
-                        let (heard, asked_ms) = {
+                        let (heard, asked_ms, may_continue) = {
                             let mut state = self.state.lock().unwrap();
                             state.sees(update);
                             let is_asked = !state.asked.is_empty();
                             let heard = state.observe(update);
-                            (heard, is_asked.then_some(state.asked_ms))
+                            let may_continue = update["sessionUpdate"] == "usage_update"
+                                && state.is_mid_sentence_with_waiting_steer();
+                            (heard, is_asked.then_some(state.asked_ms), may_continue)
                         };
+                        if may_continue && heard.is_empty() {
+                            continue;
+                        }
                         if !heard.is_empty() {
                             let mut outputs = self.translator.finish_message();
                             outputs.extend(heard);
@@ -746,7 +755,7 @@ impl Pump {
             return;
         };
         let asked = state.asked.remove(at);
-        let mut outputs = self.translator.finish_message();
+        let mut outputs = vec![];
         let is_busy = !asked.is_first
             && !asked.is_heard
             && matches!(result, Err(RpcError::Refused(INTERNAL, ..)));
@@ -759,7 +768,8 @@ impl Pump {
         }
         let was_cancelled = matches!(&result, Ok(reply) if reply["stopReason"] == "cancelled");
         let ended_cleanly = result.is_ok() && !state.was_stopped && !was_cancelled;
-        if asked.is_first && result.is_ok() && !was_cancelled {
+        let answers_a_steer = state.asked.iter().any(|asked| asked.is_heard);
+        if asked.is_first && result.is_ok() && !was_cancelled && !answers_a_steer {
             state.read_point.prompt_ended();
         }
         let mut settled = if asked.is_first && !ended_cleanly {
@@ -782,6 +792,14 @@ impl Pump {
                 }
                 Ok(_) => settled.push(heard(asked.handover)),
             }
+        }
+        let may_continue =
+            state.read_point.is_generating() || state.is_mid_sentence_with_waiting_steer();
+        let is_heard = settled
+            .iter()
+            .any(|output| matches!(output, Output::Heard { .. }));
+        if state.asked.is_empty() || is_heard || !may_continue {
+            outputs.splice(0..0, self.translator.finish_message());
         }
         if !state.has_waiting_steer() {
             state.read_point.cleared();
@@ -1548,6 +1566,155 @@ mod tests {
             }
         }
         assert!(dropped);
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum MidStream {
+        Steer,
+        Usage,
+        FirstReply(&'static str),
+        SteerReply,
+        SteerRefused,
+    }
+
+    async fn transcript_with(mid_stream: &[MidStream], halves: [&str; 2]) -> Vec<String> {
+        let (session, mut outputs, mut agy) = started().await;
+        let (ask, any) = (says("How do I update it?"), choice("", None));
+        session.send(HANDOVER, &ask, &any).await.unwrap();
+        let first = agy.hears("session/prompt").await;
+        agy.writes(halves[0]).await;
+        assert_eq!(hears_next(&mut outputs).await, heard(HANDOVER.to_owned()));
+        while text_of_live(outputs.recv().await) != halves[0] {}
+        let usage = json!({"sessionUpdate": "usage_update", "used": 10, "size": 100});
+        let mut steer = None;
+        for happens in mid_stream {
+            match happens {
+                MidStream::Steer => {
+                    session.steer(LATER, &says("And on Windows?")).unwrap();
+                    steer = Some(agy.hears("session/prompt").await);
+                }
+                MidStream::Usage => {
+                    agy.update(usage.clone()).await;
+                    let is_generating =
+                        async || session.state.lock().unwrap().read_point.is_generating();
+                    meh_testing::until(is_generating, |generating| !generating).await;
+                }
+                MidStream::FirstReply(reason) => {
+                    agy.answer(&first, json!({"stopReason": reason})).await;
+                }
+                MidStream::SteerReply => {
+                    let asked = steer.as_ref().unwrap();
+                    agy.answer(asked, json!({"stopReason": "end_turn"})).await;
+                }
+                MidStream::SteerRefused => {
+                    agy.refuse(steer.as_ref().unwrap(), INTERNAL, "busy").await;
+                }
+            }
+        }
+        agy.writes(halves[1]).await;
+        agy.update(usage).await;
+        agy.update(json!({"sessionUpdate": "agent_thought_chunk",
+            "content": {"type": "text", "text": "Now Windows."}}))
+            .await;
+        agy.writes("Same on Windows.").await;
+        for asked in [Some(first), steer].into_iter().flatten() {
+            agy.answer(&asked, json!({"stopReason": "end_turn"})).await;
+        }
+        let mut transcript = vec![];
+        loop {
+            match meh_testing::soon(outputs.recv()).await.unwrap() {
+                Output::Event(EventKind::TurnFinished { .. }) => return transcript,
+                Output::Event(said @ EventKind::AgentMessage { .. }) => {
+                    transcript.push(text(&said).to_owned());
+                }
+                Output::Heard { handover, .. } => transcript.push(format!("<{handover}>")),
+                _ => {}
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_steer_never_splits_the_sentence_being_written() {
+        use MidStream::{FirstReply, Steer, SteerRefused, SteerReply, Usage};
+        let halves = [
+            "If a CLI has no built-in updater (e.g",
+            ". an npm package): update it yourself.",
+        ];
+        let whole = halves.concat();
+        for mid_stream in [
+            &[Steer][..],
+            &[Steer, FirstReply("cancelled")],
+            &[Steer, SteerReply],
+            &[Steer, Usage],
+            &[Steer, Usage, FirstReply("cancelled")],
+            &[Steer, FirstReply("cancelled"), Usage],
+            &[Steer, Usage, SteerReply],
+            &[Steer, FirstReply("end_turn")],
+            &[Steer, Usage, FirstReply("end_turn")],
+        ] {
+            assert_eq!(
+                transcript_with(mid_stream, halves).await,
+                [whole.as_str(), "<second>", "Same on Windows."],
+                "{mid_stream:?}"
+            );
+        }
+        assert_eq!(
+            transcript_with(&[Steer, SteerRefused], halves).await,
+            [whole.as_str(), "Same on Windows."]
+        );
+        assert_eq!(
+            transcript_with(&[Usage, Steer, FirstReply("cancelled")], halves).await,
+            [halves[0], halves[1], "<second>", "Same on Windows."]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_steer_lands_between_two_steps_that_only_write() {
+        use MidStream::{FirstReply, Steer, Usage};
+        for halves in [
+            ["Updated both.", "On Windows too."],
+            ["- npm\n- a system package", "On Windows too."],
+            ["- npm\n- a system package", "\n\nOn Windows too."],
+        ] {
+            for mid_stream in [
+                &[Steer, FirstReply("cancelled"), Usage][..],
+                &[Steer, Usage],
+                &[Usage, Steer],
+                &[Steer, FirstReply("end_turn")],
+            ] {
+                assert_eq!(
+                    transcript_with(mid_stream, halves).await,
+                    [halves[0], "<second>", "On Windows too.", "Same on Windows."],
+                    "{mid_stream:?}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_late_reply_to_the_first_prompt_doesnt_split_the_answer_to_a_steer() {
+        for reason in ["cancelled", "end_turn"] {
+            let (session, mut outputs, mut agy) = started().await;
+            let (ask, any) = (says("How do I update it?"), choice("", None));
+            session.send(HANDOVER, &ask, &any).await.unwrap();
+            let first = agy.hears("session/prompt").await;
+            agy.writes("With npm.").await;
+            assert_eq!(hears_next(&mut outputs).await, heard(HANDOVER.to_owned()));
+            session.steer(LATER, &says("And on Windows?")).unwrap();
+            let second = agy.hears("session/prompt").await;
+            agy.update(json!({"sessionUpdate": "usage_update", "used": 10, "size": 100}))
+                .await;
+            agy.writes("On Windows.").await;
+            assert_eq!(hears_next(&mut outputs).await, heard(LATER.to_owned()));
+            agy.answer(&first, json!({"stopReason": reason})).await;
+            agy.writes(" Same as here.").await;
+            agy.answer(&second, json!({"stopReason": "end_turn"})).await;
+            assert_eq!(
+                text(&next(&mut outputs).await),
+                "On Windows. Same as here.",
+                "{reason}"
+            );
+        }
     }
 
     #[tokio::test]

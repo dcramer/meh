@@ -18,6 +18,7 @@ pub struct SteerReadPoint {
     calls: HashSet<String>,
     seen: HashSet<String>,
     prior_step_calls: HashSet<String>,
+    last_char: Option<char>,
     point: Point,
 }
 
@@ -29,6 +30,7 @@ impl SteerReadPoint {
         self.calls.clear();
         self.seen.clear();
         self.prior_step_calls.clear();
+        self.last_char = None;
         self.point = Point::None;
     }
 
@@ -48,6 +50,14 @@ impl SteerReadPoint {
 
     pub fn is_reached(&self) -> bool {
         matches!(self.point, Point::None | Point::Reached)
+    }
+
+    pub fn is_generating(&self) -> bool {
+        self.generating
+    }
+
+    pub fn is_mid_sentence(&self) -> bool {
+        self.last_char.is_some_and(is_inside_sentence)
     }
 
     pub fn steer_sent(&mut self, first: bool) {
@@ -83,8 +93,22 @@ impl SteerReadPoint {
             "tool_call" | "tool_call_update" => self.observe_call(update, kind == "tool_call"),
             "agent_message_chunk" | "agent_thought_chunk" => {
                 let text = update["content"]["text"].as_str();
+                let last_char = self.last_char;
+                if kind == "agent_thought_chunk" {
+                    self.last_char = None;
+                } else if let Some(last) = text.and_then(|text| text.chars().last()) {
+                    self.last_char = Some(last);
+                }
                 if text.is_some_and(|text| text.trim().is_empty()) {
                     return false;
+                }
+                let first_char = text.and_then(|text| text.chars().next());
+                if kind == "agent_message_chunk"
+                    && self.point == Point::Anchored
+                    && continues_sentence(last_char, first_char)
+                {
+                    self.point = Point::Held;
+                    self.missed_calls = true;
                 }
                 let released = self.output_seen(true);
                 self.generating = true;
@@ -99,6 +123,7 @@ impl SteerReadPoint {
         let Some(id) = update["toolCallId"].as_str() else {
             return false;
         };
+        self.last_char = None;
         self.output |= starts || self.calls.contains(id);
         let unseen = !self.seen.contains(id);
         let done = matches!(update["status"].as_str(), Some("completed" | "failed"));
@@ -134,6 +159,23 @@ impl SteerReadPoint {
         self.point = Point::Reached;
         true
     }
+}
+
+fn is_inside_sentence(last: char) -> bool {
+    last.is_alphanumeric() || " \t,;([{/-".contains(last)
+}
+
+fn continues_sentence(last: Option<char>, first: Option<char>) -> bool {
+    let (Some(last), Some(first)) = (last, first) else {
+        return false;
+    };
+    if !is_inside_sentence(last) || matches!(first, '\n' | '\r') {
+        return false;
+    }
+    !last.is_alphanumeric()
+        || " \t.,;:!?)]}/-'\"".contains(first)
+        || (first.is_alphabetic() && !first.is_uppercase())
+        || (first.is_numeric() && last.is_numeric())
 }
 
 #[cfg(test)]
@@ -203,5 +245,38 @@ mod tests {
         assert!(!point.observe(&call_update("c1", "completed")));
         assert!(point.observe(&thought("Reading the follow-up.")));
         assert!(point.is_reached());
+    }
+
+    #[test]
+    fn a_boundary_inside_a_sentence_only_counts_once_the_sentence_is_over() {
+        for (before, after, continues) in [
+            ("a built-in updater (e.g", ". an npm package)", true),
+            ("a built-in", " updater", true),
+            ("a built-in ", "Updater", true),
+            ("an upd", "ater", true),
+            ("version 1", "2", true),
+            ("更新", "する", true),
+            ("Updated both.", "On Windows too.", false),
+            ("- a system package", "On Windows too.", false),
+            ("- a system package", "\n\non Windows too.", false),
+            ("- a system package\n", "on Windows too.", false),
+        ] {
+            let mut point = SteerReadPoint::default();
+            point.prompt_started();
+            assert!(!point.observe(&message(before)));
+            point.steer_sent(true);
+            assert!(!point.observe(&usage()));
+            assert_eq!(
+                point.observe(&message(after)),
+                !continues,
+                "{before:?} {after:?}"
+            );
+            if continues {
+                assert!(!point.observe(&usage()));
+                assert!(!point.observe(&call("c1", "in_progress")));
+                assert!(!point.observe(&call_update("c1", "completed")));
+                assert!(point.observe(&thought("Reading the follow-up.")));
+            }
+        }
     }
 }
