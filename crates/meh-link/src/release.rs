@@ -18,7 +18,8 @@ use url::Url;
 
 pub use crate::set::Keys;
 pub use meh_version::{
-    BuildNumber, Channel, VERSION, Version, cant_run_here, name, name_and_commit, title_and_build,
+    BuildNumber, Channel, VERSION, Version, name, name_and_commit, title_and_build,
+    unsupported_os_message,
 };
 
 const RELEASES: &str = "https://meh.tools/releases";

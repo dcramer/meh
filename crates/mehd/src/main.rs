@@ -1,4 +1,4 @@
-use meh_link::release::{Version, cant_run_here};
+use meh_link::release::{Version, unsupported_os_message};
 use mehd::{
     cli::{self, Begin, Run},
     config::{self, Config},
@@ -24,7 +24,7 @@ use tokio::signal::unix::{SignalKind, signal};
 const BEFORE_STARTING_AGAIN: Duration = Duration::from_secs(2);
 
 fn main() -> ExitCode {
-    if let Some(why) = cant_run_here() {
+    if let Some(why) = unsupported_os_message() {
         eprintln!("{why}");
         return ExitCode::FAILURE;
     }

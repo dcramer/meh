@@ -1,10 +1,10 @@
 mod build_number;
 mod channel;
-mod oldest;
+mod min_os;
 
 pub use build_number::BuildNumber;
 pub use channel::Channel;
-pub use oldest::cant_run_here;
+pub use min_os::unsupported_os_message;
 
 use std::{fmt, str::FromStr};
 

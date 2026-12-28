@@ -314,7 +314,7 @@ fn let_another_come_to_the_front() {
 }
 
 fn main() {
-    if let Some(why) = meh_link::release::cant_run_here() {
+    if let Some(why) = meh_link::release::unsupported_os_message() {
         eprintln!("{why}");
         std::process::exit(1);
     }

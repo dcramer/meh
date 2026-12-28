@@ -2,7 +2,7 @@ const OLDEST_MACOS: &str = "14";
 #[cfg(any(test, target_os = "macos"))]
 const ITS_DARWIN: u32 = 23;
 
-pub fn cant_run_here() -> Option<String> {
+pub fn unsupported_os_message() -> Option<String> {
     #[cfg(target_os = "macos")]
     let is_too_old = darwin().is_some_and(|darwin| darwin < ITS_DARWIN);
     #[cfg(not(target_os = "macos"))]
@@ -50,7 +50,7 @@ mod tests {
         for fine in ["23.0.0", "24.6.0", "27.3.0", "", "x"] {
             assert!(!is_too_old(fine), "{fine}");
         }
-        assert_eq!(cant_run_here(), None);
+        assert_eq!(unsupported_os_message(), None);
     }
 
     #[test]
