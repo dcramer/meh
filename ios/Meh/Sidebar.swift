@@ -493,7 +493,7 @@ private struct PageRow: View {
     var body: some View {
         let ground = isOpen ? look.pick : look.rail
         Button(action: action) {
-            HStack(spacing: Sidebar.markGap) {
+            HStack(spacing: 10) {
                 Icon(name: page.icon, size: Size.markColumn)
                     .foregroundStyle(isOpen ? look.text : look.quiet)
                     .frame(width: Size.markColumn, height: Size.markColumn)
@@ -507,6 +507,7 @@ private struct PageRow: View {
                                 .allowsHitTesting(false)
                         }
                     }
+                    .frame(width: Size.projectTile, height: Size.projectTile)
                 Text(page.name)
                     .font(.threadTitle)
                     .foregroundStyle(isOpen ? look.text : look.thread)
@@ -574,9 +575,9 @@ private struct ConnectionBox: View {
                 HStack(spacing: 0) {
                     Icon(name: iconName, size: Size.markColumn)
                         .foregroundStyle(iconColor)
-                        .frame(width: Size.markColumn)
+                        .frame(width: Size.projectTile)
                         .padding(.leading, Sidebar.toIcon)
-                        .padding(.trailing, Sidebar.markGap)
+                        .padding(.trailing, 10)
                     Text(words)
                         .font(.reading)
                         .foregroundStyle(look.text)

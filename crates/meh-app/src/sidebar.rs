@@ -254,14 +254,22 @@ impl Shell {
             .tab_index(0)
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(px(9.))
             .h(LINE)
             .px(AROUND_WORDS)
             .rounded(px(6.))
             .cursor_pointer()
             .lit(self.shows_trouble.then_some(look.pick), look.hover)
             .ring(look.focus)
-            .child(ui::icon(status.icon).text_color(icon_color))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .flex_none()
+                    .size(ICON_TILE)
+                    .child(ui::icon(status.icon).text_color(icon_color)),
+            )
             .child(
                 div()
                     .flex_1()
@@ -858,22 +866,30 @@ fn line_with_unread(
         .tab_index(0)
         .flex()
         .items_center()
-        .gap(px(8.))
+        .gap(px(9.))
         .h(LINE)
-        .px(px(7.))
+        .px(AROUND_WORDS)
         .rounded(px(6.))
         .cursor_pointer()
         .text_color(if on { look.text } else { look.quiet })
         .lit(on.then_some(look.pick), look.hover)
         .ring(look.focus)
-        .child(ui::icon_with_dot(
-            icon,
-            px(16.),
-            look.quiet,
-            unread,
-            (ground, hover),
-            &look,
-        ))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .flex_none()
+                .size(ICON_TILE)
+                .child(ui::icon_with_dot(
+                    icon,
+                    px(16.),
+                    look.quiet,
+                    unread,
+                    (ground, hover),
+                    &look,
+                )),
+        )
         .child(div().min_w_0().truncate().child(title))
         .when(!right.is_empty(), |line| {
             line.child(

@@ -314,19 +314,21 @@ private fun PageRow(page: JSONObject, active: Boolean, action: () -> Unit) {
             .press(action = action)
             .padding(horizontal = Edge.icon),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Edge.markGap)
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Box(Modifier.size(Size.markColumn), contentAlignment = Alignment.Center) {
-            Icon(page.str("icon"), Size.markColumn, if (active) look.text else look.quiet)
-            if (unread.isNotEmpty()) {
-                Box(
-                    Modifier.align(Alignment.TopEnd)
-                        .offset(x = 2.dp, y = (-2).dp)
-                        .size(9.dp)
-                        .background(ground, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(Modifier.size(6.dp).background(dotColor, CircleShape))
+        Box(Modifier.size(Size.projectTile), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(Size.markColumn), contentAlignment = Alignment.Center) {
+                Icon(page.str("icon"), Size.markColumn, if (active) look.text else look.quiet)
+                if (unread.isNotEmpty()) {
+                    Box(
+                        Modifier.align(Alignment.TopEnd)
+                            .offset(x = 2.dp, y = (-2).dp)
+                            .size(9.dp)
+                            .background(ground, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(Modifier.size(6.dp).background(dotColor, CircleShape))
+                    }
                 }
             }
         }
@@ -614,7 +616,7 @@ private fun ConnectionBox(gateway: Gateway, device: String, action: () -> Unit) 
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
-                Modifier.padding(start = Edge.icon, end = Edge.markGap).width(Size.markColumn),
+                Modifier.padding(start = Edge.icon, end = 10.dp).width(Size.projectTile),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(iconName, Size.markColumn, iconColor)
