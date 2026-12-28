@@ -152,8 +152,8 @@ async function turn(run, words, handover) {
     if (it) return await works_on(it, { tool, step, say, end, message, wait, folder: folders.get(run) });
     const [, skill] = /"text":"\/([\w:-]+)/.exec(words) ?? [];
     if (skills(folders.get(run), packs.get(run)).some(({ name }) => name === skill)) await step('Skill', { skill }, `Launching skill: ${skill}`, 300);
-    if (/They said (yes|no)|That request is over/.test(words)) {
-      await say(`I heard: ${/They said[^"]*|That request is over[^"]*/.exec(words)[0]}`);
+    if (/They said (yes|no)|They (signed in to|added a key for)|That request is over/.test(words)) {
+      await say(`I heard: ${/They (?:said|signed in|added a key)[^"]*|That request is over[^"]*/.exec(words)[0]}`);
       return end();
     }
     if (/answered your question/.test(words)) {
@@ -556,14 +556,22 @@ async function turn(run, words, handover) {
       for (const skill of words.split(/\bwants\b/i)[1].match(/[\w:./-]+/g) ?? []) await say(`${JSON.stringify(await tool('skill_load', { skill }))}\n\n`);
       return end();
     }
-    if (what === 'install') {
-      const [, extension, repository] = words.match(/\binstall\b(?: (?!from\b)([\w-]+))?(?: from ([\w./-]+))?/i) ?? [];
+    if (what === 'install' || what === 'connects') {
       const told = async (name, args) => {
         const { content, isError } = await tool(name, args);
         return `${isError ? 'It said this is wrong' : 'It said'}:\n\n\`\`\`\n${content.map(({ text }) => text).join('\n')}\n\`\`\`\n\n`;
       };
-      if (!extension && !repository) await say(await told('settings_read', { about: 'extensions' }));
-      else await say(await told('settings_change', { change: 'extension_install', with: { extension, repository } }));
+      const asks = async (about, change, values) => {
+        if (Object.values(values).every((value) => !value)) return await say(await told('settings_read', { about }));
+        await say(await told('settings_change', { change, with: values }));
+      };
+      if (what === 'install') {
+        const [, extension, repository] = words.match(/\binstall\b(?: (?!from\b)([\w-]+))?(?: from ([\w./-]+))?/i) ?? [];
+        await asks('extensions', 'extension_install', { extension, repository });
+      } else {
+        const [, address, name] = words.match(/\bconnects\b(?: (\w+:\/\/[^\s"\\]+)| ([\w-]+))?/i) ?? [];
+        await asks('connectors', 'connector_add', { address, name });
+      }
       return end();
     }
     if (what === 'escape') {
