@@ -397,7 +397,7 @@ impl Summary {
                 self.step = None;
                 if let TurnEnd::Failed { error } = end {
                     self.said = gist::line(error);
-                } else if !self.asks_something() && !nothing_for_you {
+                } else if !self.asks_something() {
                     self.said = None;
                 }
                 let says_something = *end != TurnEnd::Interrupted && !self.asks_something();
@@ -1750,5 +1750,24 @@ mod tests {
                 assert_eq!(log.0.goes_on_by_itself(), goes_on, "{what}, event {at}");
             }
         }
+    }
+
+    #[test]
+    fn a_quiet_turn_clears_summary_said_and_stays_read() {
+        let mut log = Log::new();
+        log.push(EventKind::TurnStarted);
+        log.push(EventKind::AgentMessage {
+            id: MessageId::made_at(1),
+            content: vec![Block::text("Still waiting on CI.")],
+        });
+        assert_eq!(log.0.said.as_deref(), Some("Still waiting on CI."));
+        log.push(EventKind::TurnFinished {
+            end: TurnEnd::Finished,
+            usage: Default::default(),
+            nothing_for_you: true,
+            goes_on: false,
+        });
+        assert_eq!(log.0.said, None);
+        assert_eq!(log.0.unread, None);
     }
 }
