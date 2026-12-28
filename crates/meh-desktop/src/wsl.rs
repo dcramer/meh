@@ -34,7 +34,7 @@ pub struct Awake {
 
 const SCRIPT: &str = concat!(include_str!("path.sh"), include_str!("wsl.sh"));
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct System {
     pub name: String,
     pub standing: Option<DeviceRole>,

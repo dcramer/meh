@@ -76,17 +76,17 @@ impl Place {
         }
     }
 
-    fn package(&self) -> Option<String> {
+    fn package(&self) -> Result<String> {
         let chip = if cfg!(target_arch = "aarch64") {
             "arm64"
         } else {
             "x64"
         };
         match self {
-            Self::LinuxFolder(_) => Some(format!("meh-linux-{chip}.tar.gz")),
-            Self::MacBundle(_) => Some(format!("meh-mac-{chip}.dmg")),
-            Self::WindowsInstall => Some(format!("meh-windows-{chip}.exe")),
-            Self::ByHand(_) => None,
+            Self::LinuxFolder(_) => Ok(format!("meh-linux-{chip}.tar.gz")),
+            Self::MacBundle(_) => Ok(format!("meh-mac-{chip}.dmg")),
+            Self::WindowsInstall => Ok(format!("meh-windows-{chip}.exe")),
+            Self::ByHand(why) => Err(UpdateError::ByHand(why)),
         }
     }
 }
@@ -98,7 +98,7 @@ fn is_writable(folder: &Path) -> bool {
     written
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Updater {
     program: PathBuf,
     place: Place,
@@ -165,9 +165,7 @@ impl Updater {
             true => self.keys,
             false => self.keys.release_only(),
         };
-        let Some(package) = self.place.package() else {
-            return Err(UpdateError::ByHand(self.by_hand().unwrap_or(NOT_WRITABLE)));
-        };
+        let package = self.place.package()?;
         let folder = self.downloads.join(version.to_string());
         let write = |error| UpdateError::Write {
             at: folder.display().to_string(),
@@ -213,7 +211,6 @@ fn newest(
 
 #[derive(Debug)]
 pub struct Prepared {
-    pub version: Version,
     swap: Swap,
 }
 
@@ -260,7 +257,7 @@ impl Place {
             Self::WindowsInstall => Swap::Setup(download.to_owned()),
             Self::ByHand(why) => return Err(UpdateError::ByHand(why)),
         };
-        Ok(Prepared { version, swap })
+        Ok(Prepared { swap })
     }
 }
 

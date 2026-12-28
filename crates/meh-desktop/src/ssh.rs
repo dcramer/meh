@@ -38,7 +38,6 @@ const SCRIPT: &str = concat!(include_str!("path.sh"), include_str!("ssh.sh"));
 const ASKS: &str = "MEH_SSH_ASKS";
 const LAST_WORDS: Duration = Duration::from_secs(3);
 
-#[derive(Clone)]
 pub enum Goal {
     Join {
         to: Joining,
@@ -51,13 +50,13 @@ pub enum Goal {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub enum Doing {
     Sending(String),
     SettingUp { was_sent: bool },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum Kind {
     Secret,
     YesOrNo,
@@ -152,12 +151,7 @@ impl SshError {
     pub fn is_about_getting_in(&self) -> bool {
         matches!(
             self,
-            Self::NoSsh
-                | Self::Run(_)
-                | Self::Refused(_)
-                | Self::NotLetIn(_)
-                | Self::Ended
-                | Self::Windows
+            Self::NoSsh | Self::Run(_) | Self::Refused(_) | Self::NotLetIn(_) | Self::Ended
         )
     }
 }
@@ -363,7 +357,6 @@ impl There {
     }
 }
 
-#[derive(PartialEq)]
 struct Order<'a> {
     brings: Option<&'a BundledBuild>,
     what: &'static str,

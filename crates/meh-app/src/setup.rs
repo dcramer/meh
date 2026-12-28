@@ -1249,7 +1249,7 @@ impl Shell {
         setup.trouble = None;
         let (path, remote) = match offer {
             Offer::Listed(ProjectOffer { path, remote, .. }) => (path, remote),
-            Offer::Clone { remote, .. } => (None, Some(remote)),
+            Offer::Clone { remote } => (None, Some(remote)),
             Offer::Folder { path, .. } => (Some(path), None),
         };
         let from = match (path, remote, worker) {

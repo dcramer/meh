@@ -51,12 +51,7 @@ fn read(path: &Path, version: &str) -> Option<BundledBuild> {
     let build = Build {
         file: path.file_name()?.to_str()?.to_owned(),
         version: version.to_owned(),
-        number: None,
-        sum: sum_of(path).ok()?,
-        size: path.metadata().ok()?.len(),
-        proof: None,
-        channel: None,
-        goes: false,
+        ..Build::default()
     };
     let path = path.to_owned();
     Some(BundledBuild { path, build })

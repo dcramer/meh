@@ -139,10 +139,6 @@ impl Folder {
             Err(error) => return Err(error),
         };
         prefs.choose_the_theme_of_before();
-        if prefs.device.is_none() {
-            prefs.device = Some(DeviceId::made_at(meh_client::now_ms()));
-            self.save(&prefs)?;
-        }
         Ok(prefs)
     }
 
@@ -174,12 +170,11 @@ mod tests {
     #[test]
     fn an_app_is_the_same_device_after_a_restart() {
         let folder = folder();
-        let first = folder.load().unwrap();
-        let mut prefs = first.clone();
+        let mut prefs = folder.load().unwrap();
+        prefs.device = Some(DeviceId::made_at(1));
         prefs.theme = Some(Theme::Dracula);
         folder.save(&prefs).unwrap();
         assert_eq!(folder.load().unwrap(), prefs);
-        assert_eq!(prefs.device, first.device);
         assert_eq!(
             folder.key().unwrap().public(),
             folder.key().unwrap().public()

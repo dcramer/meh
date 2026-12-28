@@ -55,11 +55,11 @@ run() {
   [ ! -x "$mehd" ] || [ -e "$meh" ] || ln -s "${mehd##*/}" "$meh"
 
   case $what in
+    up | switch | join) [ -x "$mehd" ] || { echo "this app came without a mehd for WSL" >&2; exit 1; } ;;
+  esac
+
+  case $what in
     up | switch)
-      if [ ! -x "$mehd" ]; then
-        echo "this app came without a mehd for WSL" >&2
-        exit 1
-      fi
       leave=''
       [ "$what" = up ] || leave=--leave
       "$meh" setup code --json 2> /dev/null || "$meh" setup gateway --code "$more" --json $leave
@@ -68,10 +68,6 @@ run() {
     join)
       gateway=${more%%,*} more=${more#*,}
       code=${more%%,*} more=${more#*,}
-      if [ ! -x "$mehd" ]; then
-        echo "this app came without a mehd for WSL" >&2
-        exit 1
-      fi
       leave=''
       [ "$(own_gateway)" != "$gateway" ] || leave=--leave
       status=1

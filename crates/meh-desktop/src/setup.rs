@@ -364,22 +364,19 @@ pub fn uses_chatgpt(state: &State) -> bool {
     state.profiles.values().any(|it| is_chatgpt(&it.account))
 }
 
-pub fn read_repository(typed: &str) -> Option<(String, String)> {
+pub fn read_repository(typed: &str) -> Option<String> {
     let typed = typed.trim().trim_end_matches('/');
     let page = typed.strip_prefix("https://").unwrap_or(typed);
     let page = page.strip_prefix("www.").unwrap_or(page);
     if let Some(page) = page.strip_prefix("github.com/") {
         let mut parts = page.split(['/', '?', '#']).filter(|part| !part.is_empty());
         let (owner, name) = (parts.next()?, parts.next()?.trim_end_matches(".git"));
-        let remote = format!("https://github.com/{owner}/{name}.git");
-        return Some((name.to_owned(), remote));
+        return Some(format!("https://github.com/{owner}/{name}.git"));
     }
     let bare = typed.trim_end_matches(".git");
-    let name = bare
-        .rsplit(['/', ':'])
-        .next()
-        .filter(|name| !name.is_empty())?
-        .to_owned();
+    if bare.ends_with(['/', ':']) {
+        return None;
+    }
     let is_plain = |text: &str| {
         text.chars()
             .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
@@ -393,7 +390,7 @@ pub fn read_repository(typed: &str) -> Option<(String, String)> {
         }
         format!("https://github.com/{bare}.git")
     };
-    Some((name, remote))
+    Some(remote)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -531,7 +528,7 @@ fn listed(
 #[derive(Clone, Debug, PartialEq)]
 pub enum Offer {
     Listed(ProjectOffer),
-    Clone { name: String, remote: String },
+    Clone { remote: String },
     Folder { name: String, path: String },
 }
 
@@ -539,7 +536,7 @@ impl Offer {
     fn remote(&self) -> Option<&str> {
         match self {
             Self::Listed(offer) => offer.remote.as_deref(),
-            Self::Clone { remote, .. } => Some(remote),
+            Self::Clone { remote } => Some(remote),
             Self::Folder { .. } => None,
         }
     }
@@ -565,8 +562,8 @@ pub fn offers(listed: &[ProjectOffer], typed: &str) -> Vec<Offer> {
     let is_wanted = |offer: &Offer| match offer {
         Offer::Listed(it) if is_path => is_at(it),
         _ => {
-            let both = wanted.as_ref().zip(offer.remote());
-            both.is_some_and(|((_, wanted), remote)| same_remote(wanted, remote))
+            let both = wanted.as_deref().zip(offer.remote());
+            both.is_some_and(|(wanted, remote)| same_remote(wanted, remote))
         }
     };
     let part = match is_path {
@@ -593,15 +590,10 @@ pub fn offers(listed: &[ProjectOffer], typed: &str) -> Vec<Offer> {
         let (name, path) = (name.to_owned(), path.to_owned());
         offers.insert(0, Offer::Folder { name, path });
     }
-    if let Some((name, remote)) = wanted {
-        offers.push(Offer::Clone { name, remote });
+    if let Some(remote) = wanted {
+        offers.push(Offer::Clone { remote });
     }
     offers
-}
-
-pub fn name_of(owner_and_name: &str) -> String {
-    let name = owner_and_name.rsplit('/').next();
-    name.unwrap_or(owner_and_name).to_owned()
 }
 
 pub fn owner_and_name(remote: &str) -> String {
@@ -727,7 +719,6 @@ case $* in *far*) echo '{"error":{"exit":"unreachable","text":"it is far"}}' >&2
 
     fn clone_of(owner: &str, name: &str) -> Offer {
         Offer::Clone {
-            name: name.into(),
             remote: format!("https://github.com/{owner}/{name}.git"),
         }
     }
@@ -887,10 +878,7 @@ case $* in *far*) echo '{"error":{"exit":"unreachable","text":"it is far"}}' >&2
 
     #[test]
     fn repositories_can_be_typed_the_way_people_write_them() {
-        let api = Some((
-            "api".to_owned(),
-            "https://github.com/acme/api.git".to_owned(),
-        ));
+        let api = Some("https://github.com/acme/api.git".to_owned());
         for typed in [
             "acme/api",
             "github.com/acme/api",
@@ -902,10 +890,9 @@ case $* in *far*) echo '{"error":{"exit":"unreachable","text":"it is far"}}' >&2
             assert_eq!(read_repository(typed), api, "{typed}");
         }
         let ssh = "git@github.com:acme/api.git";
-        assert_eq!(read_repository(ssh), Some(("api".into(), ssh.into())));
+        assert_eq!(read_repository(ssh), Some(ssh.into()));
         let elsewhere = "https://git.acme.dev/tools/api.git";
-        let read = Some(("api".into(), elsewhere.into()));
-        assert_eq!(read_repository(elsewhere), read);
+        assert_eq!(read_repository(elsewhere), Some(elsewhere.into()));
         for typed in ["", "api", "a b/c", "/api", "https://github.com/acme"] {
             assert_eq!(read_repository(typed), None, "{typed}");
         }

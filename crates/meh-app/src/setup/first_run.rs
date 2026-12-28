@@ -813,10 +813,10 @@ fn described(offer: &Offer) -> (String, String) {
             Some(shown) => (it.name.clone(), setup::folder_of(shown).to_owned()),
             None => {
                 let from = format!("{} on GitHub", it.name);
-                (setup::name_of(&it.name), from)
+                (shared::repository_name(&it.name).to_owned(), from)
             }
         },
-        Offer::Clone { remote, .. } => {
+        Offer::Clone { remote } => {
             let from = if remote.contains("github.com") {
                 "From GitHub, when its first thread starts"
             } else {
