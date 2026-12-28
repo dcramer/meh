@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
     gateway::{
+        base::secrets::SecretId,
         bench::remote_repository::RemoteRepository,
         components::extensions::add_repository,
         shared::repositories::look_again,
@@ -18,7 +19,7 @@ use meh_link::{
         threads::DeleteThread,
         work::{Doing, Key, Kind},
     },
-    shared::{SignInUse, UsedIn},
+    shared::{SignInUse, SignedIn, UsedIn, Whose},
 };
 use meh_proto::{extension::API, id::MessageId};
 use meh_testing::Committed;
@@ -919,6 +920,51 @@ async fn tools_that_work_without_the_missing_sign_in_reach_the_agent() {
     let (heard, renews_agent) = shop.installs_toy().await;
     assert!(heard.contains("needs a sign-in first"), "{heard}");
     assert!(renews_agent);
+    assert!(heard.contains("Once it is set up, meh starts you again"));
+    let awaits = || {
+        let gateway = &shop.office.gateway;
+        let all = gateway.with(|core| {
+            core.view()
+                .read(crate::gateway::shared::permissions::awaited)
+        });
+        all.unwrap()
+    };
+    assert_eq!(
+        awaits(),
+        [(shop.office.thread, Whose::Extension(TOY.parse().unwrap()))]
+    );
+    let state = shop.office.gateway.index().state;
+    let session = json!({
+        "server": "https://acme.dev/a", "who": null, "made_for": state.extensions[TOY].account(),
+        "client": {"id": "1", "secret": null, "sends_secret_in_body": false,
+            "token_endpoint": "https://acme.dev/t", "revocation_endpoint": null},
+        "tokens": {"access": "hush", "refresh": null, "ends_ms": null},
+    });
+    let toy = TOY.parse().unwrap();
+    let saved = shop.office.gateway.with(|core| {
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            let whose = Whose::Extension(toy);
+            let id = SecretId::SignIn { whose };
+            step.secrets().set(&id, session.to_string(), None)?;
+            step.edit(|state| {
+                let signed_in = SignedIn {
+                    installation: state.installation(TOY),
+                    since_ms: 10,
+                    is_over: false,
+                };
+                state.accounts.insert(toy, signed_in);
+                Ok(())
+            })
+        })
+    });
+    saved.unwrap();
+    meh_testing::until(async || awaits(), Vec::is_empty).await;
+    let all = shop.office.gateway.index().permissions;
+    let notes: Vec<_> = all.into_values().map(|its| its.says).collect();
+    assert!(
+        notes.contains(&"You signed in to toy".to_owned()),
+        "{notes:?}"
+    );
 }
 
 #[tokio::test]

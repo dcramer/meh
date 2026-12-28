@@ -329,6 +329,8 @@ fn threads(db: &Connection, its: &Those) {
         "counts_for_thread": 1,
     });
     add(db, "repository_looks", look);
+    let awaited = json!({"thread": its.thread, "whose": its.connector});
+    add(db, "awaited_sign_ins", awaited);
     let message = json!({
         "number": its.number, "thread": its.thread, "id": held.id, "can_lift": 1,
     });

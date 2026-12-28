@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
     gateway::{
+        base::secrets::SecretId,
         bench::on_the_internet,
         components::connectors,
         shared::sign_ins::{self, Access},
@@ -13,7 +14,7 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use meh_link::shared::{Connector, For, McpServer, Project, UsedIn};
+use meh_link::shared::{Connector, For, McpServer, Project, UsedIn, Whose};
 use meh_proto::id::ConnectorId;
 use std::sync::{Arc, Mutex};
 
@@ -133,6 +134,37 @@ impl Shop {
         let looked = self.office.question(id).unwrap();
         assert_eq!(self.office.yes_to(id, &looked).unwrap(), None);
         self.hears(id).await
+    }
+
+    fn signs_in(&self, whose: Whose) {
+        let session = json!({
+            "server": LINEAR, "who": null, "signed_in_ms": 1,
+            "client": {"id": "meh", "secret": null, "sends_secret_in_body": false,
+                "token_endpoint": "https://linear.app/token", "revocation_endpoint": null},
+            "tokens": {"access": "hush", "refresh": null, "ends_ms": null},
+        });
+        let saved = self.office.gateway.with(|core| {
+            core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+                let id = SecretId::SignIn { whose };
+                Ok(step.secrets().set(&id, session.to_string(), None)?)
+            })
+        });
+        saved.unwrap();
+    }
+
+    fn only_connector(&self) -> Whose {
+        let state = self.office.gateway.index().state;
+        let mut all = state.connectors.into_keys().map(Whose::from);
+        all.next().unwrap()
+    }
+
+    fn awaited(&self) -> usize {
+        let gateway = &self.office.gateway;
+        let all = gateway.with(|core| {
+            core.view()
+                .read(crate::gateway::shared::permissions::awaited)
+        });
+        all.unwrap().len()
     }
 
     fn connectors(&self) -> Vec<Connector> {
@@ -336,7 +368,7 @@ async fn whats_the_persons_is_refused_and_said_where() {
 
 #[tokio::test]
 async fn one_that_looks_like_another_goes_by_its_whole_address() {
-    let mut shop = Shop::new().await;
+    let shop = Shop::new().await;
     shop.has_one(
         5,
         "Acme  Tracker",
@@ -347,7 +379,8 @@ async fn one_that_looks_like_another_goes_by_its_whole_address() {
         ("1", "linear.evil.dev", true),
         ("2", "app.1inear.evil.dev", true),
         ("3", "linear-cloud.evil.dev", true),
-        ("4", "mcp.acme-tracker.dev", false),
+        ("4", "acme-tracker-eu.evil.dev", false),
+        ("5", "getlin3arhq.evil.dev", true),
     ] {
         let address = format!("https://{host}/mcp");
         let id = shop.asked(call, json!({"address": address})).await;
@@ -366,6 +399,7 @@ async fn one_that_looks_like_another_goes_by_its_whole_address() {
             question.text
         );
     }
+    let mut shop = Shop::new().await;
     let first = shop
         .asked("6", json!({"address": "https://linear.evil.dev/mcp"}))
         .await;
@@ -435,16 +469,9 @@ async fn asking_twice_is_one_question_and_what_changed_meanwhile_counts() {
     let id = shop.asked("1", with()).await;
     assert_eq!(shop.asked("2", with()).await, id);
     let looked = shop.office.question(id).unwrap();
-    let project = shop.project;
-    shop.edits(|state| {
-        let its = state.projects.get_mut(&project).unwrap();
-        its.group = Some("Work".to_owned());
-    });
-    assert!(
-        shop.office.yes_to(id, &looked).unwrap().is_some(),
-        "it's in a group now"
-    );
+    assert!(looked.question.text.contains("lists it as acme"));
     shop.has_one(5, "acme", "https://other.example/mcp", UsedIn::default());
+    assert!(shop.office.yes_to(id, &looked).unwrap().is_some());
     let looked = shop.office.question(id).unwrap();
     assert!(
         !looked.question.text.contains("lists it as"),
@@ -527,4 +554,121 @@ async fn an_agent_finds_connectors_by_what_the_person_calls_them() {
     for about in ["theme", "extensions or connectors"] {
         assert_eq!(shop.reads(about)["areas"].as_array().unwrap().len(), 2);
     }
+}
+
+#[tokio::test]
+async fn an_agent_starts_again_once_the_person_signed_in() {
+    let mut shop = Shop::new().await;
+    let first = shop.asked("1", json!({"name": "Linear"})).await;
+    let (heard, renews) = shop.says_yes_and_hears(first).await;
+    assert!(
+        heard.contains("Once it is set up, meh starts you again"),
+        "{heard}"
+    );
+    assert!(!renews);
+    assert_eq!(shop.awaited(), 1);
+    let linear = shop.only_connector();
+    shop.office.gateway = shop.office.bench.opened_again_online();
+    shop.office.comes_back();
+    shop.office.works();
+    shop.signs_in(linear);
+    let (order, over) = shop.office.hears_outcome().await;
+    assert_ne!(over.permission, first);
+    assert!(over.outcome.renews_agent);
+    assert_eq!(over.outcome.note, "You signed in to Linear");
+    let heard = &over.outcome.for_the_agent;
+    assert!(heard.starts_with("They signed in to Linear"), "{heard}");
+    shop.office.has_noted(order, true);
+    shop.office.until(over.permission, None).await;
+    assert_eq!(shop.awaited(), 0);
+    shop.signs_in(linear);
+    let again = shop.asks("2", json!({"name": "Linear"})).await.unwrap();
+    assert!(
+        again.for_the_agent.contains("and it's on."),
+        "{}",
+        again.for_the_agent
+    );
+    assert_eq!(shop.awaited(), 0, "only once");
+}
+
+#[tokio::test]
+async fn only_those_who_asked_hear_of_a_sign_in_and_only_while_its_there() {
+    let shop = Shop::new().await;
+    let server = McpServer::Http {
+        url: LINEAR.to_owned(),
+        secrets: BTreeMap::new(),
+        sign_in: true,
+    };
+    let linear = ConnectorId::made_at(5);
+    let has_linear = |shop: &Shop, used_in: UsedIn| {
+        let (name, server) = ("Linear".to_owned(), server.clone());
+        shop.edits(|state| {
+            let its = Connector {
+                name,
+                server,
+                used_in,
+            };
+            state.connectors.insert(linear, its);
+        });
+    };
+    has_linear(&shop, UsedIn::default());
+    let answer = shop.asks("1", json!({"name": "Linear"})).await.unwrap();
+    assert_eq!(answer.permission, None);
+    assert!(answer.for_the_agent.contains("meh starts you again"));
+    assert_eq!(
+        shop.awaited(),
+        1,
+        "it asked for one that lacks only a sign-in"
+    );
+    has_linear(&shop, For::Project(ProjectId::made_at(2)).into());
+    shop.signs_in(linear.into());
+    meh_testing::comes_to_rest().await;
+    assert_eq!(shop.awaited(), 1, "it's off here");
+    assert!(shop.office.gateway.index().permissions.is_empty());
+    shop.edits(|state| drop(state.connectors.remove(&linear)));
+    let left = meh_testing::until(async || shop.awaited(), |left| *left == 0).await;
+    assert_eq!(left, 0);
+    assert!(shop.office.gateway.index().permissions.is_empty());
+}
+
+#[tokio::test]
+async fn an_archived_thread_waits_for_no_sign_in() {
+    let shop = Shop::new().await;
+    let id = shop.asked("1", json!({"name": "Linear"})).await;
+    let looked = shop.office.question(id).unwrap();
+    shop.office.yes_to(id, &looked).unwrap();
+    meh_testing::until(async || shop.awaited(), |its| *its == 1).await;
+    let mut away = its();
+    (away.seq, away.archived) = (9, Some(meh_proto::event::Archived::ByHand));
+    shop.office.lists(shop.office.thread, away);
+    assert_eq!(shop.awaited(), 0);
+}
+
+#[tokio::test]
+async fn one_that_is_only_for_chats_or_hidden_by_another_can_still_be_asked_for() {
+    let shop = Shop::new().await;
+    let mut chats = UsedIn::default();
+    chats.turn_every(false);
+    chats.turn_chats(true);
+    shop.has_one(5, "Linear", LINEAR, chats);
+    assert!(!shop.listed().to_string().contains("off here"));
+    shop.asked("1", json!({"name": "Linear"})).await;
+    shop.has_one(6, "Acme", ACME, UsedIn::default());
+    let mine = For::Project(shop.project).into();
+    shop.has_one(7, "acme", "https://mine.example/mcp", mine);
+    let id = shop.asked("2", json!({"address": ACME})).await;
+    let question = shop.office.question(id).unwrap().question;
+    assert_eq!(question.title, "Add mcp.acme.dev?");
+}
+
+#[tokio::test]
+async fn asking_for_one_thats_on_already_still_brings_its_tools() {
+    let shop = Shop::new().await;
+    let open = "https://open.acme.dev/mcp";
+    shop.has_one(5, "Acme", open, UsedIn::default());
+    let answer = shop.asks("1", json!({"address": open})).await.unwrap();
+    assert_eq!(answer.permission, None);
+    assert!(answer.outcome.unwrap().renews_agent);
+    let says = answer.for_the_agent;
+    assert!(says.contains("after this turn"), "{says}");
 }

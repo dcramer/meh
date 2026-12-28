@@ -6,16 +6,16 @@ use super::{
     repositories::{self, Catalog, ISNT_THERE, ToList},
     store,
     view_model::{
-        ApprovalOutcome, approval_digest, display_name, has_it_there, install_prompt, is_hidden,
-        offered_prompt, whats_missing,
+        ApprovalOutcome, NEEDS_SIGN_IN, approval_digest, display_name, has_it_there,
+        install_prompt, is_hidden, offered_prompt, whats_missing,
     },
 };
 use crate::gateway::{
     Result, Step, View,
     shared::github::github_id,
     shared::permissions::{
-        Approval, AskedBy, GuardedAction, Look, Moot, Outcome, Prompt, asked_by, asked_ms,
-        package_of_a_request,
+        Approval, AskedBy, GuardedAction, HEARS_OF_IT, Look, Moot, Outcome, Prompt, asked_by,
+        asked_ms, package_of_a_request,
     },
 };
 use meh_link::{
@@ -24,7 +24,7 @@ use meh_link::{
         extensions::{AddExtension, AddFromRepository, ExtensionFrom},
         permissions::Question,
     },
-    shared::{self, ExtensionRepository, SignInUse},
+    shared::{self, ExtensionRepository, SignInUse, Whose},
 };
 use meh_proto::{
     extension::{GitSource, Kept, Origin, Package, name_of},
@@ -88,6 +88,7 @@ fn have_it(settings: &shared::State, extension: &str) -> Moot {
     Moot::Done(Outcome {
         says: HAVE_IT.to_owned(),
         renews_agent: kept.is_some_and(Kept::brings_tools),
+        awaits: None,
     })
 }
 
@@ -127,12 +128,37 @@ fn is_on(step: &Step, extension: &str, name: &str, by: Option<AskedBy>) -> Outco
     let missing = whats_missing(step.index(), step.settings(), extension, by);
     let has_it = by.is_none_or(|by| has_it_there(step.index(), step.settings(), by, extension));
     let renews_agent = has_it && kept.is_some_and(Kept::brings_tools);
+    let whose = extension.parse().ok().map(Whose::Extension);
+    let awaits = whose.filter(|_| renews_agent && missing == Some(NEEDS_SIGN_IN));
     Outcome {
         says: match missing {
+            Some(missing) if awaits.is_some() => {
+                format!("{name} is on, but {missing}. {HEARS_OF_IT}")
+            }
             Some(missing) => format!("{name} is on, but {missing}"),
             None => format!("{name} is on"),
         },
         renews_agent,
+        awaits,
+    }
+}
+
+pub fn is_there(view: &View, by: AskedBy, extension: &str, says: String) -> Outcome {
+    let index = view.index();
+    let settings = &index.state;
+    let kept = settings.extensions.get(extension);
+    let renews_agent =
+        has_it_there(index, settings, by, extension) && kept.is_some_and(Kept::brings_tools);
+    let missing = whats_missing(index, settings, extension, Some(by));
+    let whose = extension.parse().ok().map(Whose::Extension);
+    let awaits = whose.filter(|_| renews_agent && missing == Some(NEEDS_SIGN_IN));
+    Outcome {
+        says: match awaits {
+            Some(_) => format!("{says} {HEARS_OF_IT}"),
+            None => says,
+        },
+        renews_agent,
+        awaits,
     }
 }
 

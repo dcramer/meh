@@ -42,9 +42,10 @@ enum Unread {
 
 const EVERY: [What; 5] = [Device, Project, Profile, Connector, Thread];
 
-const IF_UNREAD: [(&str, Unread); 33] = [
+const IF_UNREAD: [(&str, Unread); 34] = [
     ("apps", Unread::Stays),
     ("audit", Unread::Stays),
+    ("awaited_sign_ins", Unread::Stays),
     ("client_messages", Unread::Stays),
     ("connector_tools", Unread::Stays),
     ("deletions", Unread::Stays),

@@ -145,6 +145,7 @@ pub fn threads_changed(step: &mut Step, turned: &[Turned]) -> Result<Vec<StoredR
             .as_ref()
             .is_some_and(|its| its.summary.archived.is_some());
         if now.summary.archived.is_some() && !was_archived {
+            permissions::forget_all_awaited(step.tx(), *thread)?;
             for its in permissions::of_thread(step.tx(), *thread)? {
                 changed.extend(is_settled(step, its.id())?);
             }
@@ -177,6 +178,7 @@ pub fn thread_is_gone(step: &mut Step, thread: ThreadId) -> Result<()> {
             its.goes(step)?;
         }
     }
+    permissions::forget_all_awaited(step.tx(), thread)?;
     Ok(permissions::forget_messages(step.tx(), thread)?)
 }
 

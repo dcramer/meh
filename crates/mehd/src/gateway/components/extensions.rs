@@ -35,7 +35,7 @@ pub use requests::{get_offers, get_package};
 pub use shipped::{App, Apps, comes_with_meh};
 pub use store::packages_of_their_own;
 pub use updating::{forget_what_acts_while_off, put_in};
-pub use view_model::{ApprovalOutcome, trial_prompts};
+pub use view_model::{ApprovalOutcome, has_it_there, trial_prompts};
 
 use crate::gateway::{
     Result, View,

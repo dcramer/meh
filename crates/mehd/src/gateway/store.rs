@@ -43,7 +43,7 @@ use std::{cell::Cell, collections::BTreeMap, path::Path};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-pub const STEPS: [Step; 58] = [
+pub const STEPS: [Step; 59] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -164,6 +164,7 @@ pub const STEPS: [Step; 58] = [
     Step::Sql(permissions::TABLES),
     Step::Sql(permissions::PACKAGES),
     Step::Sql(permissions::LOOKS),
+    Step::Sql(permissions::AWAITED),
 ];
 
 fn name_this_install(tx: &rusqlite::Transaction) -> std::result::Result<(), migrate::Failure> {

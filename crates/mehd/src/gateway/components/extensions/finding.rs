@@ -1,6 +1,6 @@
 use super::{
     State,
-    installing::{InstallExtension, InstallOffered},
+    installing::{InstallExtension, InstallOffered, is_there},
     offers::{self, Offer},
     repositories::{self, Catalog, Entry, ISNT_THERE, ToList, trouble},
     repository_look::{LookForRepository, read_for_agents},
@@ -331,9 +331,8 @@ fn leads_to(view: &View, by: AskedBy, its: Candidate) -> Result<Leads> {
             let mut ids = ids.filter(|id| view.index().state.has_on(id) && name_of(id) == name);
             let id = ids.next().map_or(name.as_str(), String::as_str);
             let state = state_for_agents(view.index(), by, id);
-            return Ok(Leads::Answers(format!(
-                "There's nothing to install: {name} from {from} is {state}."
-            )));
+            let says = format!("There's nothing to install: {name} from {from} is {state}.");
+            return Ok(Leads::IsDone(is_there(view, by, id, says)));
         }
         Is::Offered(offer) => AnyAction::new(&InstallOffered {
             extension: offer.id,

@@ -55,6 +55,7 @@ impl GuardedAction for Rename {
         Ok(Outcome {
             says: ready,
             renews_agent: false,
+            awaits: None,
         })
     }
 }
@@ -157,6 +158,7 @@ async fn whats_approved_is_done_in_the_name_of_who_said_yes() {
     let done = Outcome {
         says: "laptop says Desk".to_owned(),
         renews_agent: false,
+        awaits: None,
     };
     assert_eq!(outcome.unwrap(), Applied::Done(done));
     assert_eq!(gateway.index().state.devices[&laptop].name, "Desk");

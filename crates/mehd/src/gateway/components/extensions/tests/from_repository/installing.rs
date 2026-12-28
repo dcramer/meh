@@ -88,6 +88,7 @@ async fn it_asks_with_the_words_of_settings() {
     let have_it = Moot::Done(Outcome {
         says: "you have it already".to_owned(),
         renews_agent: true,
+        awaits: None,
     });
     assert_eq!(home.prompts(&action), Err(have_it.clone()));
 
@@ -378,8 +379,8 @@ async fn an_installed_one_is_found_under_its_repositorys_new_name() {
     let with = json!({"extension": "toy", "repository": "acme/better"});
     let with = serde_json::from_value(with).unwrap();
     match finding::install(look, by, with).await.unwrap() {
-        Leads::Answers(said) => assert!(said.contains("nothing to install"), "{said}"),
-        Leads::Asks(action) => panic!("{action:?}"),
+        Leads::IsDone(its) => assert!(its.says.contains("nothing to install"), "{its:?}"),
+        _ => panic!("it's there already"),
     }
 }
 
@@ -435,13 +436,13 @@ async fn a_repository_for_another_groups_skills_is_unknown_to_an_agent() {
     assert!(!why.contains("toy") && !why.contains("Acme/tools"), "{why}");
     match home.agent_asks(elsewhere, with()).await.unwrap() {
         Leads::Asks(action) => assert_eq!(action.name(), "repository_look"),
-        Leads::Answers(said) => panic!("{said}"),
+        _ => panic!("it has to ask"),
     }
     let there = home.asker(Some("Work"));
     assert_eq!(home.agents_see(there), ["Acme/tools offered"]);
     match home.agent_asks(there, with()).await.unwrap() {
         Leads::Asks(action) => assert_eq!(action.name(), "extension_install"),
-        Leads::Answers(said) => panic!("{said}"),
+        _ => panic!("it has to ask"),
     }
 }
 
@@ -562,7 +563,7 @@ async fn a_hidden_one_newer_than_its_list_is_still_offered() {
     let with = json!({"extension": "toy", "repository": ITS});
     match home.agent_asks(by, with).await.unwrap() {
         Leads::Asks(action) => assert_eq!(action.name(), "extension_install"),
-        Leads::Answers(said) => panic!("{said}"),
+        _ => panic!("it has to ask"),
     }
 }
 
@@ -575,7 +576,7 @@ async fn one_thats_on_stays_so_for_an_agent_when_its_newer_version_cant_be_used(
         .await;
     assert_eq!(home.agents_see(by), ["Acme/tools on"]);
     match home.agent_asks(by, json!({"extension": "toy"})).await {
-        Ok(Leads::Answers(said)) => assert!(said.contains("is on"), "{said}"),
+        Ok(Leads::IsDone(its)) => assert!(its.says.contains("is on"), "{its:?}"),
         other => panic!("{:?}", other.map(|_| ())),
     }
 }
@@ -590,7 +591,7 @@ async fn an_agent_gets_the_one_with_that_name_before_one_with_that_title() {
     let asked = home.agent_asks(home.asker(None), json!({"extension": "toy"}));
     match asked.await.unwrap() {
         Leads::Asks(action) => assert_eq!(action.values()["extension"], TOY),
-        Leads::Answers(said) => panic!("{said}"),
+        _ => panic!("it has to ask"),
     }
 }
 

@@ -2,12 +2,14 @@ use super::{
     State,
     known::{self, ALL, Popular, site_of},
     public_address,
-    servers::{as_listed, free_name, imitated_by, is_same, looks_like, read, the_real_one},
+    servers::{
+        as_listed, free_name, has_name_in_it, imitated_by, is_same, looks_like, read, the_real_one,
+    },
 };
 use crate::gateway::{
     GatewayError, Result, Step, View,
     shared::{
-        permissions::{AnyAction, AskedBy, Leads, Look, Moot, Outcome, Prompt},
+        permissions::{AnyAction, AskedBy, HEARS_OF_IT, Leads, Look, Moot, Outcome, Prompt},
         sign_ins::{self, Network, ServerAccess},
     },
 };
@@ -221,8 +223,8 @@ impl<'a> Requested<'a> {
     fn same(&self, access: ProjectAccess) -> Option<(&'a ConnectorId, &'a Connector)> {
         let server = bare(self.address, false);
         let mut all = self.settings.connectors.iter();
-        all.find(|(_, its)| {
-            its.used_in.access_of(self.id, self.project) == access && is_same(&its.server, &server)
+        all.find(|(id, its)| {
+            self.settings.connector_access(**id, self.id) == access && is_same(&its.server, &server)
         })
     }
 
@@ -239,15 +241,17 @@ impl<'a> Requested<'a> {
         let offered = ALL.iter().filter(|it| Some(*it) != self.known);
         let offered = offered.map(|it| it.name.to_owned());
         let taken: Vec<_> = connectors.chain(extensions).chain(offered).collect();
+        let is_unknown = self.known.is_none();
         let is_like_another = |name: &str| {
             let mut taken = taken.iter();
             taken.any(|its| {
                 looks_like(name, its)
                     || looks_like(its, name)
                     || plain_name(its).eq_ignore_ascii_case(&plain_name(name))
+                    || is_unknown && has_name_in_it(&self.host, its)
             })
         };
-        let imitates = self.known.is_none() && imitated_by(&self.host).is_some();
+        let imitates = is_unknown && imitated_by(&self.host).is_some();
         if !imitates && !is_like_another(&first) {
             return first;
         }
@@ -336,7 +340,7 @@ fn extension_names<'a>(
         used_in.is_none_or(|its| its.access_of(id, project) != ProjectAccess::Elsewhere)
     };
     let all = settings.extensions.iter();
-    let all = all.filter(move |(extension, _)| is_visible(extension));
+    let all = all.filter(move |(id, _)| settings.has_on(id) && is_visible(id));
     all.flat_map(|(extension, kept)| {
         let service = kept.service.as_ref().map(|its| its.name.clone());
         let program = kept.program.as_ref().map(|its| its.name.clone());
@@ -359,20 +363,29 @@ fn host_of(url: &Url) -> String {
 
 fn whats_missing(state: &ConnectorState) -> Option<&'static str> {
     match state.way_in {
-        WayIn::NotSignedIn | WayIn::SignedOut | WayIn::Expired { .. } => Some(NEEDS_SIGN_IN),
         WayIn::WantsKey { .. } => Some(NEEDS_KEY),
         WayIn::TurnedAway => Some(WAS_REFUSED),
+        _ if state.wants_sign_in(false).is_some() => Some(NEEDS_SIGN_IN),
         _ if !state.trouble.is_empty() => Some(DOESNT_WORK),
         _ => None,
     }
 }
 
-fn state_for_agents(index: &Index, id: ConnectorId) -> (String, bool) {
-    let missing = index.connectors.get(&id).and_then(whats_missing);
+fn missing_of(index: &Index, id: ConnectorId) -> Option<&'static str> {
+    index.connectors.get(&id).and_then(whats_missing)
+}
+
+fn state_for_agents(missing: Option<&str>) -> String {
     match missing {
-        Some(missing) => (format!("on, but {missing}"), false),
-        None => ("on".to_owned(), true),
+        Some(missing) => format!("on, but {missing}"),
+        None => "on".to_owned(),
     }
+}
+
+fn awaits(id: ConnectorId, missing: Option<&str>) -> Option<Whose> {
+    let is_for_them = [NEEDS_SIGN_IN, NEEDS_KEY, WAS_REFUSED];
+    let missing = missing.filter(|its| is_for_them.contains(its));
+    missing.map(|_| Whose::Connector(id))
 }
 
 pub(super) fn prompt(
@@ -383,11 +396,15 @@ pub(super) fn prompt(
     let index = view.index();
     let its = Requested::of(&index.state, address, project).map_err(Moot::Gone)?;
     if let Some((id, connector)) = its.same(ProjectAccess::On) {
-        let (state, renews_agent) = state_for_agents(index, *id);
+        let missing = missing_of(index, *id);
+        let awaits = awaits(*id, missing);
+        let state = state_for_agents(missing);
+        let then = awaits.map_or_else(String::new, |_| format!(". {HEARS_OF_IT}"));
         let name = on_one_line(&connector.name);
         return Err(Moot::Done(Outcome {
-            says: format!("the connector {name} is there already, and it's {state}"),
-            renews_agent,
+            says: format!("the connector {name} is there already, and it's {state}{then}"),
+            renews_agent: missing.is_none(),
+            awaits,
         }));
     }
     if its.same(ProjectAccess::Off).is_some() {
@@ -404,7 +421,7 @@ pub(super) fn prompt(
         done: format!("You added {title} for {}", its.goes_to()),
         declined: format!("You didn't add {title}"),
         question: its.question(title, &name),
-        basis: json!((&name, &its.project.group, its.project.is_for_chats)).to_string(),
+        basis: json!((&name, its.used_in())).to_string(),
     })
 }
 
@@ -433,30 +450,31 @@ pub(super) fn save(
         ServerAccess::Refused => Some(WAS_REFUSED),
         ServerAccess::NoAnswer => Some(DOESNT_ANSWER),
     };
+    let awaits = awaits(connector, missing);
+    let then = match awaits {
+        Some(_) => HEARS_OF_IT,
+        None => GETS_IT_LATER,
+    };
     Ok(Outcome {
         says: match missing {
             None => format!("the connector {name} is on for {goes_to}"),
             Some(missing) => {
-                format!(
-                    "the connector {name} was added for {goes_to}, but {missing}. {GETS_IT_LATER}"
-                )
+                format!("the connector {name} was added for {goes_to}, but {missing}. {then}")
             }
         },
         renews_agent: missing.is_none(),
+        awaits,
     })
 }
 
 pub fn listed_for_agents(view: &View, by: AskedBy) -> Vec<Value> {
     let index = view.index();
-    let Some(project) = index.state.projects.get(&by.project) else {
-        return vec![];
-    };
     let mut there = vec![];
     let mut servers = vec![];
     for (id, its) in &index.state.connectors {
-        let state = match its.used_in.access_of(by.project, project) {
+        let state = match index.state.connector_access(*id, by.project) {
             ProjectAccess::Elsewhere => continue,
-            ProjectAccess::On => state_for_agents(index, *id).0,
+            ProjectAccess::On => state_for_agents(missing_of(index, *id)),
             ProjectAccess::Off => {
                 "off here. Only the person can turn it on, under Settings > Connectors".to_owned()
             }

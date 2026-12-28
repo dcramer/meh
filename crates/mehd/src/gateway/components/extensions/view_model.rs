@@ -7,7 +7,8 @@ mod permissions;
 mod prompts;
 mod repositories;
 
-pub(super) use agents_view::{has_it_there, is_hidden, state_for_agents, whats_missing};
+pub use agents_view::has_it_there;
+pub(super) use agents_view::{NEEDS_SIGN_IN, is_hidden, state_for_agents, whats_missing};
 pub(super) use permissions::RequestedPermissions;
 pub use prompts::{ApprovalOutcome, trial_prompts};
 pub(super) use prompts::{approval_digest, install_prompt, offered_prompt};

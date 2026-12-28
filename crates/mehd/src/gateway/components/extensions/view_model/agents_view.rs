@@ -10,7 +10,7 @@ use meh_proto::{
     id::{ProjectId, ThreadId},
 };
 
-const NEEDS_SIGN_IN: &str = "it needs a sign-in first, under Settings > Extensions";
+pub const NEEDS_SIGN_IN: &str = "it needs a sign-in first, under Settings > Extensions";
 const NOT_USED_HERE: &str = "it isn't used in this project. That's under Settings > Extensions";
 const OFF_ON_ITS_DEVICE: &str =
     "it's off for this thread's device. That's under Settings > Extensions";

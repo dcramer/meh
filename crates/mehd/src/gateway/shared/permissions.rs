@@ -1,3 +1,4 @@
+mod awaited;
 mod packages;
 mod prompted;
 mod repositories;
@@ -6,6 +7,10 @@ mod stored;
 #[cfg(test)]
 mod tests;
 
+pub use awaited::{
+    AWAITED, HEARS_OF_IT, await_sign_in, awaited, forget_all_awaited, forget_awaited,
+    forget_awaited_of_removed,
+};
 pub use packages::{
     PACKAGES, forget_packages_without_request, has_room_for, keep_package, package_of_a_request,
 };
@@ -28,7 +33,7 @@ use meh_link::{
         Scope,
         permissions::{ApprovePermission, PermissionQuestion, PermissionState, Question},
     },
-    shared::{State, setting::CantSet},
+    shared::{State, Whose, setting::CantSet},
 };
 use meh_proto::{
     extension::Package,
@@ -87,6 +92,7 @@ pub enum Moot {
 pub struct Outcome {
     pub says: String,
     pub renews_agent: bool,
+    pub awaits: Option<Whose>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -148,6 +154,7 @@ pub enum Approved {
 
 pub enum Leads {
     Asks(AnyAction),
+    IsDone(Outcome),
     Answers(String),
 }
 

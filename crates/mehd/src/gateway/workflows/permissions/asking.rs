@@ -8,18 +8,22 @@ use crate::{
         Core, Gateway, GatewayError, Keep, Result, View, While,
         components::permissions::is_subthread,
         shared::permissions::{
-            AnyAction, Asked, AskedBy, Leads, Look, Moot, StoredRequest, asker, by_call,
-            forget_packages_without_request, has_room_for, keep_package, of_thread, sentence,
+            AnyAction, Asked, AskedBy, Leads, Look, Moot, Outcome, StoredRequest, asker,
+            await_sign_in, by_call, forget_packages_without_request, has_room_for, keep_package,
+            of_thread, sentence,
         },
     },
     now_ms,
 };
 use meh_link::api::{
     ask,
-    permissions::{PermissionAnswer, PermissionState},
+    permissions::{PermissionAnswer, PermissionOutcome, PermissionState},
     work::Kind,
 };
-use meh_proto::id::{PermissionId, ProjectId, ThreadId};
+use meh_proto::{
+    event::PermissionEnd,
+    id::{PermissionId, ProjectId, ThreadId},
+};
 
 const LONGEST_CALL: usize = 200;
 const NO_CALL: &str = "a request needs the ID of its tool call";
@@ -28,6 +32,7 @@ const IS_ARCHIVED: &str = "this thread is archived";
 const THEY_WERE_ASKED: &str = "They've been asked, with a button in this thread, and may answer much later. Only that button counts, not a yes in a message. You'll hear how it went, so do something else or end your turn.";
 const NEEDS_A_NEWER_GATEWAY: &str = "An earlier request of yours is kept, but the gateway needs a newer meh to go on with it. Don't ask for anything else: do something else or end your turn.";
 const TOO_MUCH_IS_KEPT: &str = "too much waits for an answer in all threads together. Tell the person, and ask again once they answered some of it";
+const TOOLS_COME_AFTER_THIS_TURN: &str = "If you don't have its tools, meh starts you again with them after this turn, before the next message.";
 const ITS_BEING_DONE: &str = "They said yes, and it's being done. You'll hear how it went.";
 
 fn answer(view: &mut View, request: &StoredRequest) -> PermissionAnswer {
@@ -57,6 +62,33 @@ fn answered(for_the_agent: String) -> PermissionAnswer {
         for_the_agent,
         ..PermissionAnswer::default()
     }
+}
+
+fn is_done_already(
+    core: &mut Core,
+    thread: ThreadId,
+    outcome: Outcome,
+) -> Result<PermissionAnswer> {
+    if let Some(whose) = outcome.awaits {
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            Ok(await_sign_in(step.tx(), thread, whose)?)
+        })?;
+    }
+    let says = sentence(&outcome.says);
+    if !outcome.renews_agent {
+        return Ok(answered(says));
+    }
+    let for_the_agent = format!("{says} {TOOLS_COME_AFTER_THIS_TURN}");
+    Ok(PermissionAnswer {
+        for_the_agent: for_the_agent.clone(),
+        outcome: Some(PermissionOutcome {
+            end: PermissionEnd::Done,
+            note: String::new(),
+            for_the_agent,
+            renews_agent: true,
+        }),
+        ..PermissionAnswer::default()
+    })
 }
 
 fn known(view: &mut View, thread: ThreadId, call: &str) -> Result<Option<PermissionAnswer>> {
@@ -105,6 +137,10 @@ pub async fn ask(gateway: &Gateway, asked: ask::Permission) -> Result<Permission
         .await?
     {
         Leads::Answers(text) => Ok(answered(text)),
+        Leads::IsDone(outcome) => gateway.with(|core| {
+            may_ask(&core.view(), thread)?;
+            is_done_already(core, thread, outcome)
+        }),
         Leads::Asks(action) => gateway.with(|core| asks(core, (thread, call), action)),
     }
 }
@@ -161,10 +197,8 @@ fn opens_with(
     let prompt = match (kind.prompt)(action.values(), &view)? {
         Ok(prompt) => prompt,
         Err(Moot::Done(outcome)) => {
-            return Ok(answered(format!(
-                "There's nothing to ask. {}",
-                sentence(&outcome.says)
-            )));
+            let says = format!("there's nothing to ask. {}", sentence(&outcome.says));
+            return is_done_already(core, thread, Outcome { says, ..outcome });
         }
         Err(Moot::Gone(why)) => return Err(refused(why)),
     };

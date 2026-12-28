@@ -2,6 +2,7 @@ mod asking;
 mod carrying_out;
 mod changes;
 mod delivering;
+mod signed_in;
 #[cfg(test)]
 mod tests;
 
@@ -41,9 +42,10 @@ use meh_link::{
             PermissionQuestion, PermissionState,
         },
     },
-    shared::setting::CantSet,
+    shared::{Whose, setting::CantSet},
 };
 use meh_proto::id::{DeviceId, MessageId, PermissionId, ThreadId};
+use signed_in::follow_sign_ins;
 
 const NEWER: &str = "This needs a newer meh on your gateway";
 const CHANGED: &str = "This changed since you looked at it";
@@ -89,8 +91,16 @@ fn save(step: &mut Step, request: &StoredRequest) -> Result<()> {
 }
 
 fn saves(core: &mut Core, request: &StoredRequest) -> Result<()> {
+    saves_and_awaits(core, request, None)
+}
+
+fn saves_and_awaits(core: &mut Core, request: &StoredRequest, its: Option<Whose>) -> Result<()> {
     core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-        save(step, request)
+        save(step, request)?;
+        if let Some(whose) = its {
+            permissions::await_sign_in(step.tx(), request.thread(), whose)?;
+        }
+        Ok(())
     })?;
     if request.outcome().is_some() {
         delivers(&mut core.view(), request);
@@ -100,7 +110,11 @@ fn saves(core: &mut Core, request: &StoredRequest) -> Result<()> {
 
 fn is_moot(core: &mut Core, mut request: StoredRequest, moot: &Moot) -> Result<()> {
     request.is_moot(moot);
-    saves(core, &request)
+    let awaits = match moot {
+        Moot::Done(outcome) => outcome.awaits,
+        Moot::Gone(_) => None,
+    };
+    saves_and_awaits(core, &request, awaits)
 }
 
 fn waits_again(core: &mut Core, mut request: StoredRequest, why: &str) -> Result<()> {
@@ -296,6 +310,7 @@ pub fn show(view: &mut View) {
 }
 
 pub fn follow(view: &mut View) {
+    follow_sign_ins(view);
     let all = view.index().permissions.iter();
     let open: Vec<_> = all.map(|(id, its)| (*id, its.state)).collect();
     if open

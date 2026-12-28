@@ -88,6 +88,7 @@ impl GuardedAction for RenameDevice {
             return Err(Moot::Done(Outcome {
                 says: format!("it's called {} already", self.name),
                 renews_agent: self.renews_agent(),
+                awaits: None,
             }));
         }
         Ok(Prompt {
@@ -126,7 +127,11 @@ impl GuardedAction for RenameDevice {
             state.devices.get_mut(&device).unwrap().name = name;
             Ok(())
         })?;
-        Ok(Outcome { says, renews_agent })
+        Ok(Outcome {
+            says,
+            renews_agent,
+            awaits: None,
+        })
     }
 }
 

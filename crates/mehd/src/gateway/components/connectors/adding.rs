@@ -231,5 +231,6 @@ fn is_there(name: &str) -> Outcome {
     Outcome {
         says: format!("{name} is there"),
         renews_agent: false,
+        awaits: None,
     }
 }

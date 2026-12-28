@@ -1,6 +1,6 @@
 use super::{
-    AnyAction, Approval, GuardedAction, Moot, Outcome, Prompt, packages::forget_package,
-    prompted::sentence,
+    AnyAction, Approval, GuardedAction, Moot, Outcome, Prompt, awaited::await_sign_in,
+    packages::forget_package, prompted::sentence,
 };
 use crate::gateway::{
     Result, Step,
@@ -167,6 +167,40 @@ impl StoredRequest {
         });
         its.is_now(prompt);
         its
+    }
+
+    pub fn signed_in(asked: Asked, what: &str) -> Self {
+        let note = format!("You {what}");
+        let outcome = PermissionOutcome {
+            end: PermissionEnd::Done,
+            for_the_agent: format!("They {what}, which you asked for."),
+            note: note.clone(),
+            renews_agent: true,
+        };
+        Self(Row {
+            id: asked.id,
+            thread: asked.thread,
+            call: asked.call,
+            action: String::new(),
+            values: Value::Null,
+            subject: String::new(),
+            scopes: BTreeSet::new(),
+            format: 0,
+            title: note.clone(),
+            doing: String::new(),
+            done: note,
+            declined: String::new(),
+            asked_ms: asked.asked_ms,
+            trouble: None,
+            revision: 0,
+            is_unanswered: false,
+            is_replaced: false,
+            progress: Progress::Ended {
+                outcome,
+                delivery: Delivery::Pending,
+                is_refused: false,
+            },
+        })
     }
 
     pub fn id(&self) -> PermissionId {
@@ -502,6 +536,9 @@ pub(super) fn is_done(step: &mut Step, id: PermissionId, outcome: &Outcome) -> R
     if let Some(mut request) = one(step.tx(), id)? {
         request.is_done(outcome);
         request.save(step)?;
+        if let Some(whose) = outcome.awaits {
+            await_sign_in(step.tx(), request.thread(), whose)?;
+        }
     }
     Ok(())
 }

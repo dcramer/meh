@@ -61,6 +61,7 @@ impl GuardedAction for LookForRepository {
             return Err(Moot::Done(Outcome {
                 says: format!("their repositories have {repository} already"),
                 renews_agent: false,
+                awaits: None,
             }));
         }
         Ok(Prompt {
@@ -97,6 +98,7 @@ impl GuardedAction for LookForRepository {
             return Ok(Outcome {
                 says: ISNT_SEEN.to_owned(),
                 renews_agent: false,
+                awaits: None,
             });
         };
         let names = |is_usable: bool| {
@@ -120,6 +122,7 @@ impl GuardedAction for LookForRepository {
         Ok(Outcome {
             says: format!("now {repository} is in their repositories. {has}"),
             renews_agent: false,
+            awaits: None,
         })
     }
 }
