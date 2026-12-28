@@ -74,7 +74,7 @@ mod tests {
 
     #[test]
     fn a_shell_starts_without_what_a_person_set_up_for_themselves() {
-        let home = meh_testing::Folder::new();
+        let home = meh_testing::TestDir::new();
         for file in STARTUP_FILES {
             fs::write(home.join(file), "export THEIRS=leaks\nhelper() { :; }\n").unwrap();
         }

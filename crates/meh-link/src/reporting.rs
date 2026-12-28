@@ -51,7 +51,7 @@ mod tests {
 
     #[test]
     fn a_device_knows_its_install_before_it_finds_the_gateway() {
-        let home = meh_testing::Folder::new();
+        let home = meh_testing::TestDir::new();
         std::fs::write(file(&home), r#"{"share":true,"dsn":null,"full":false}"#).unwrap();
         let before = load(&home);
         assert!(before.setting.is_on() && before.install.is_none());

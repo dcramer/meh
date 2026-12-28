@@ -363,7 +363,7 @@ mod tests {
     fn a_turn_that_isnt_saved_isnt_counted() {
         let mut store = Store::in_memory().unwrap();
         let (thread, _) = with_thread(&mut store);
-        let twice_created = meh_testing::created("", ProfileId::made_at(1));
+        let twice_created = meh_testing::created_event("", ProfileId::made_at(1));
         let change = Change {
             events: vec![EventKind::TurnStarted, finished(5), twice_created],
             ..Change::default()

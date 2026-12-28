@@ -44,7 +44,7 @@ mod tests {
 
     #[test]
     fn persists_proxy_keys_with_owner_only_permissions_and_regenerates_corrupt_file() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let file = folder.join("keys.json");
         let keys = ProxyKeys::load_or_create(&file).unwrap();
         assert_eq!(ProxyKeys::load_or_create(&file).unwrap(), keys);

@@ -275,7 +275,7 @@ mod tests {
 
     #[tokio::test]
     async fn it_can_only_name_files_of_the_session_it_was_asked_about() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let (kept, home) = (folder.join("kept"), folder.join("home"));
         for path in [kept.join("sessions"), home.join(format!("notes-{ONE}"))] {
             std::fs::create_dir_all(path).unwrap();

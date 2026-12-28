@@ -1,6 +1,6 @@
 use super::*;
-use meh_testing::alike;
 use meh_testing::media::{cube, glb};
+use meh_testing::proptest_config;
 use proptest::{
     collection::{btree_map, vec},
     prelude::*,
@@ -153,7 +153,7 @@ fn an_answer() -> impl Strategy<Value = Value> {
 }
 
 proptest! {
-    #![proptest_config(alike(2048))]
+    #![proptest_config(proptest_config(2048))]
 
     #[test]
     fn whatever_a_program_says_a_card_is_safe_to_keep(

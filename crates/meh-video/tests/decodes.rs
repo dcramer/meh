@@ -1,5 +1,5 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
-use meh_testing::{Need, needs};
+use meh_testing::{Requirement, require};
 use meh_video::{Decoder, Pixels};
 
 const LEANS: usize = 24;
@@ -14,7 +14,7 @@ fn color_at(pixels: &Pixels, x: u32, y: u32) -> [u8; 3] {
 
 #[test]
 fn each_frame_comes_at_once_in_its_colors_also_after_it_turned() {
-    needs(Need::VideoDecoder {
+    require(Requirement::VideoDecoder {
         is_here: meh_video::is_here(),
     });
     let frames: Vec<String> = serde_json::from_str(include_str!("turned.json")).unwrap();

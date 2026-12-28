@@ -68,13 +68,13 @@ mod tests {
         id::{ProfileId, QuestionId, WaitId},
         thread::WaitsForYou,
     };
-    use meh_testing::Pretend as _;
+    use meh_testing::PatchSummary as _;
 
     const HOUR: u64 = 60 * 60 * 1000;
     const DAY: u64 = 24 * HOUR;
 
     fn finished_at(last_active_ms: u64) -> Summary {
-        meh_testing::summary("t", ProfileId::made_at(1), last_active_ms)
+        meh_testing::thread_summary("t", ProfileId::made_at(1), last_active_ms)
     }
 
     fn archived_at(at_ms: u64) -> Summary {
@@ -144,8 +144,8 @@ mod tests {
             auto_track: Default::default(),
         };
         let not_done: [fn(&mut Summary); 4] = [
-            |s| s.pretend("running", true),
-            |s| s.pretend("due", true),
+            |s| s.patch("running", true),
+            |s| s.patch("due", true),
             |s| s.question = Some(QuestionId::made_at(1)),
             |s| s.waits_for_you = Some(WaitsForYou::OutOfTurns),
         ];

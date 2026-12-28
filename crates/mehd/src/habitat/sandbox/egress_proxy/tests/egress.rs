@@ -1,6 +1,6 @@
 use super::*;
 use axum::http::HeaderMap;
-use meh_testing::{Folder, passes};
+use meh_testing::{TestDir, passes};
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
 async fn a_site() -> SocketAddr {
@@ -235,7 +235,7 @@ async fn requires_matching_proxy_authorization_secret() {
 
 #[tokio::test]
 async fn a_socket_says_whose_it_is_so_it_needs_no_secret() {
-    let folder = Folder::new();
+    let folder = TestDir::new();
     let at = folder.join("door");
     let listener = ProxyListener::Unix(UnixListener::bind(&at).unwrap());
     let internet = leads_to(a_site().await);

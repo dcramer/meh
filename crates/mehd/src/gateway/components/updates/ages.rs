@@ -162,13 +162,13 @@ mod tests {
     const DAY: u64 = 24 * 60 * 60 * 1000;
 
     struct Bench {
-        _folder: meh_testing::Folder,
+        _folder: meh_testing::TestDir,
         store: Store,
     }
 
     impl Bench {
         fn new() -> Self {
-            let folder = meh_testing::Folder::new();
+            let folder = meh_testing::TestDir::new();
             let store = Store::open(&folder.join("gateway.db")).unwrap();
             Self {
                 _folder: folder,

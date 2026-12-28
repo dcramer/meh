@@ -164,7 +164,7 @@ struct Story {
     dice: StdRng,
     words: usize,
     heard_when_held: usize,
-    _folder: meh_testing::Folder,
+    _folder: meh_testing::TestDir,
 }
 
 type Checked = std::result::Result<(), String>;
@@ -288,7 +288,7 @@ impl Told {
 impl Story {
     fn new(seed: u64, fault: Option<(Fault, usize, usize)>) -> Self {
         let thread = ThreadId::made_at(1);
-        let holds_all = meh_testing::Folder::new();
+        let holds_all = meh_testing::TestDir::new();
         let dir = holds_all.to_path_buf();
         let database = dir.join("threads.db");
         let (kind, first, length) = match fault {

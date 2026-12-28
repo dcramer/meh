@@ -21,7 +21,7 @@ const BEFORE: usize = 29;
 const SINCE_MS: i64 = 1_790_000_000_000;
 
 struct Office {
-    folder: meh_testing::Folder,
+    folder: meh_testing::TestDir,
     key: DeviceKey,
 }
 
@@ -36,7 +36,7 @@ fn session(change: impl FnOnce(&mut Value)) -> String {
 impl Office {
     fn with(github: Option<&str>) -> Self {
         let its = Self {
-            folder: meh_testing::Folder::new(),
+            folder: meh_testing::TestDir::new(),
             key: DeviceKey::generate(),
         };
         let mut db = open(&its.database(), "FULL").unwrap();

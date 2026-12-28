@@ -310,7 +310,7 @@ mod tests {
 
     #[test]
     fn cleanup_files_removes_both_short_and_legacy_screen_sockets() {
-        let dir = meh_testing::Folder::new();
+        let dir = meh_testing::TestDir::new();
         let own = [
             "r-deadbeef.sock",
             "r-deadbeef.pid",

@@ -2,12 +2,12 @@ use super::*;
 use std::os::unix::fs::PermissionsExt as _;
 
 struct Home {
-    folder: meh_testing::Folder,
+    folder: meh_testing::TestDir,
 }
 
 impl Home {
     fn new() -> Self {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         Self { folder }
     }
 

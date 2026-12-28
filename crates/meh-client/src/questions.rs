@@ -56,7 +56,7 @@ pub fn commits_after_deleting(index: &Index, thread: ThreadId) -> &'static str {
 mod tests {
     use super::*;
     use crate::sidebar::tests::Bench;
-    use meh_testing::Pretend as _;
+    use meh_testing::PatchSummary as _;
 
     #[test]
     fn archiving_asks_only_before_it_stops_something() {
@@ -64,7 +64,7 @@ mod tests {
         let race = bench.thread("Fix the race", |_| {});
         assert_eq!(before_archiving(&bench.index, race), None);
         let listed = bench.index.threads.get_mut(&race).unwrap();
-        listed.changes(|s| s.pretend("running", true));
+        listed.changes(|s| s.patch("running", true));
         let asks = Question {
             title: "Archive “Fix the race”?".into(),
             text: "It's running.".into(),
@@ -82,7 +82,7 @@ mod tests {
         bench.thread("Write it down", |s| s.parent = Some(top));
         assert_eq!(before_archiving_each(&bench.index), BTreeMap::new());
         let listed = bench.index.threads.get_mut(&runs).unwrap();
-        listed.changes(|s| s.pretend("running", true));
+        listed.changes(|s| s.patch("running", true));
         let asks = before_archiving_each(&bench.index);
         let each = bench.index.threads.keys();
         let each = each.filter_map(|id| Some((*id, before_archiving(&bench.index, *id)?)));

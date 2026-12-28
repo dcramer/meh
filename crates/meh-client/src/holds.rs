@@ -56,7 +56,7 @@ mod tests {
         shared::{Device, Profile},
     };
     use meh_proto::profile::{Account, Harness};
-    use meh_testing::Pretend as _;
+    use meh_testing::PatchSummary as _;
 
     fn device() -> Device {
         let key = DeviceKey::generate().public();
@@ -67,7 +67,7 @@ mod tests {
     fn a_held_thread_names_its_device() {
         let mut bench = Bench::new();
         bench.index.state.devices.insert(bench.worker, device());
-        let thread = bench.thread("First", |summary| summary.pretend("due", true));
+        let thread = bench.thread("First", |summary| summary.patch("due", true));
         let index = &mut bench.index;
         assert_eq!(of(index, thread), None);
         let mut shown = |held| {

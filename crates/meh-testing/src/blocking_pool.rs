@@ -2,9 +2,9 @@ use crate::soon;
 use std::sync::{Mutex, mpsc};
 use tokio::{runtime::Builder, task::spawn_blocking};
 
-pub struct Disk(Mutex<Option<mpsc::Sender<()>>>);
+pub struct BlockingPool(Mutex<Option<mpsc::Sender<()>>>);
 
-impl Disk {
+impl BlockingPool {
     #[expect(
         clippy::disallowed_methods,
         reason = "it takes the only thread there is, and nobody reads its trace"
@@ -21,9 +21,9 @@ impl Disk {
 }
 
 #[track_caller]
-pub fn on_a_disk_that_stalls(test: impl AsyncFnOnce(&Disk)) {
+pub fn with_stalled_blocking_pool(test: impl AsyncFnOnce(&BlockingPool)) {
     let mut runtime = Builder::new_current_thread();
     let runtime = runtime.enable_all().max_blocking_threads(1).build();
-    let (runtime, disk) = (runtime.unwrap(), Disk(Mutex::new(None)));
+    let (runtime, disk) = (runtime.unwrap(), BlockingPool(Mutex::new(None)));
     runtime.block_on(soon(test(&disk)));
 }

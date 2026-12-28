@@ -541,7 +541,7 @@ mod tests {
 
     #[test]
     fn the_first_try_makes_one_and_later_ones_leave_it_alone() {
-        let tree = meh_testing::Folder::new();
+        let tree = meh_testing::TestDir::new();
         let at = |file: &str| fs::read_to_string(tree.join("ui/test-coverage").join(file));
         let make = || make(&tree, "ui/test-coverage", "test-coverage", None);
         assert_eq!(make(), Ok(Made::New));
@@ -564,7 +564,7 @@ mod tests {
         let kept = Package::new("{}", "kept");
         for file in ["tsconfig.json", TEST, SCHEMA] {
             for kept in [None, Some(&kept)] {
-                let tree = meh_testing::Folder::new();
+                let tree = meh_testing::TestDir::new();
                 let its = tree.join("web").join(file);
                 fs::create_dir_all(its.parent().unwrap()).unwrap();
                 fs::write(&its, "theirs").unwrap();
@@ -584,7 +584,7 @@ mod tests {
 
     #[test]
     fn one_they_kept_is_what_a_new_try_of_it_starts_from() {
-        let tree = meh_testing::Folder::new();
+        let tree = meh_testing::TestDir::new();
         let kept = Package {
             files: [("tsconfig.json".to_owned(), "its own".into())].into(),
             ..Package::new("{}", "kept")
@@ -615,7 +615,7 @@ mod tests {
 
     #[test]
     fn nothing_is_made_outside_the_thread_s_folder() {
-        let tree = meh_testing::Folder::new();
+        let tree = meh_testing::TestDir::new();
         for folder in ["../coverage", "/tmp/coverage", ".git/coverage"] {
             let why = make(&tree, folder, "coverage", None).unwrap_err();
             assert!(why.starts_with("that's outside"), "{folder}: {why}");

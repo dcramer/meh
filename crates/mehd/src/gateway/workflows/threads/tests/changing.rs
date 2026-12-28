@@ -21,7 +21,7 @@ use meh_proto::{
     hlc::Stamp,
     id::{MessageId, QuestionId, WaitId},
 };
-use meh_testing::Pretend as _;
+use meh_testing::PatchSummary as _;
 
 fn model(model: &str) -> ModelChoice {
     ModelChoice {
@@ -700,7 +700,7 @@ async fn a_device_is_checked_again_once_the_agent_that_sets_it_up_stops() {
                 &home.far
             }
         };
-        summary.pretend("running", runs);
+        summary.patch("running", runs);
         let report = Report::Thread {
             thread,
             project: home.start.project,

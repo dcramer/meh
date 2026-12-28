@@ -424,7 +424,7 @@ struct Simulation {
     devices: Vec<LocalDevice>,
     checkpoints: Arc<Mutex<Vec<Checkpoint>>>,
     running: JoinSet<()>,
-    _whole: Option<meh_testing::Folder>,
+    _whole: Option<meh_testing::TestDir>,
 }
 
 fn copy_databases(from: &[PathBuf], to: &Path) {
@@ -459,7 +459,7 @@ impl Simulation {
     }
 
     fn not_started(devices: usize) -> Self {
-        let whole = meh_testing::Folder::that_stays_if_it_fails();
+        let whole = meh_testing::TestDir::that_stays_if_it_fails();
         whole.repository("repo");
         let dir = whole.to_path_buf();
         let folder = dir.join("live");

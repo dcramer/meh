@@ -634,8 +634,8 @@ mod tests {
         }
     }
 
-    fn home() -> meh_testing::Within<Home> {
-        meh_testing::Folder::new().holds(Home)
+    fn home() -> meh_testing::Scoped<Home> {
+        meh_testing::TestDir::new().holds(Home)
     }
 
     fn save(home: &Home, role: impl FnOnce(DeviceId) -> Role) -> Config {
@@ -734,7 +734,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_device_that_cant_keep_what_it_was_given_stays_a_worker() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local_device = crate::test_worker::local_device(&folder);
         let home = local_device.home();
         let config = save(home, |device| Role::Worker {

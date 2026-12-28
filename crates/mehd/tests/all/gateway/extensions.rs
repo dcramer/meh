@@ -1100,7 +1100,7 @@ async fn what_an_extension_couldnt_clean_up_is_tried_again() {
     remote.serves(thread, true).await;
     let show = json!({"picture": "one", "title": "a"});
     let data = PathBuf::from(remote.calls(thread, "show", show).await.unwrap());
-    let made = meh_testing::Folder::new();
+    let made = meh_testing::TestDir::new();
     std::fs::write(data.join("clean-up"), made.display().to_string()).unwrap();
     let cleaned = data.ancestors().nth(3).unwrap().join("cleaned");
     let times = || std::fs::read_to_string(&cleaned).unwrap().lines().count();

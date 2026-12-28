@@ -202,10 +202,10 @@ fn glob_dir(folder: &Path, pattern: &str) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::read_hosts;
-    use meh_testing::Folder;
+    use meh_testing::TestDir;
 
     fn hosts_in(files: &[(&str, &str)]) -> Vec<String> {
-        let home = Folder::new();
+        let home = TestDir::new();
         for (file, content) in files {
             home.write(file, content);
         }

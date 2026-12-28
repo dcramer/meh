@@ -28,7 +28,7 @@ use tokio::{
 pub struct Commanding {
     pub remote: Remote,
     pub thread: ThreadId,
-    pub folder: meh_testing::Folder,
+    pub folder: meh_testing::TestDir,
     name: &'static str,
     never_says: &'static str,
     agent_socket: Arc<AgentSocket>,
@@ -48,7 +48,7 @@ impl Commanding {
         never_says: &'static str,
     ) -> Self {
         let thread = remote.start("One").await;
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let agent_socket = AgentSocket::new(&folder.join("run"), env!("CARGO_BIN_EXE_mehd").into());
         let local_device = remote.local_device.clone();
         let agent: AgentHandler = Arc::new(move |thread, method, params| {
@@ -113,7 +113,7 @@ impl Commanding {
     }
 
     pub async fn says(&self, args: &[&str], own: &[(&str, &str)]) -> Output {
-        meh_testing::answer_of(&mut self.command(args, own)).await
+        meh_testing::run_command(&mut self.command(args, own)).await
     }
 
     pub async fn asks_to_run(&self) -> Result<Run, String> {

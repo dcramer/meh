@@ -12,7 +12,7 @@ const WHOLE: usize = 14;
 
 fn add(store: &mut Store, n: u64, port: Option<u16>) -> (ThreadId, Option<u16>) {
     let thread = ThreadId::made_at(n);
-    let created = meh_testing::created("One", ProfileId::made_at(1));
+    let created = meh_testing::created_event("One", ProfileId::made_at(1));
     let local = Local {
         worktree: Worktree::default(),
         port,

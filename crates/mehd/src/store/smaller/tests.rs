@@ -36,7 +36,7 @@ fn read<T: serde::de::DeserializeOwned>(text: &str) -> T {
 }
 
 struct Old {
-    folder: meh_testing::Folder,
+    folder: meh_testing::TestDir,
     events: Rows,
     said: Rows,
     outlines: Rows,
@@ -44,7 +44,7 @@ struct Old {
 
 impl Old {
     fn new() -> Self {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let db = Connection::open(folder.join("threads.db")).unwrap();
         db.pragma_update(None, "journal_mode", "WAL").unwrap();
         db.execute_batch(BEFORE).unwrap();

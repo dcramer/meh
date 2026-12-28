@@ -123,7 +123,7 @@ fn minutes(window: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_testing::pretend;
+    use meh_testing::write_stub_script;
     use serde_json::json;
 
     const NOW: u64 = 1_797_300_000_000;
@@ -181,13 +181,13 @@ mod tests {
 
     #[tokio::test]
     async fn its_own_command_is_asked_and_its_reason_is_passed_on() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let program = folder.join("agy");
         let says = format!(
             "[ \"$HOME $*\" = '/accounts/one usage --json' ] && cat <<'END'\n{}\nEND",
             said()
         );
-        pretend(&folder, "agy", &says);
+        write_stub_script(&folder, "agy", &says);
         let ask = || {
             super::ask(
                 &program,
@@ -196,7 +196,7 @@ mod tests {
             )
         };
         assert_eq!(ask().await.unwrap().len(), 4);
-        pretend(&folder, "agy", "echo 'Error: Please sign in.' >&2; exit 1");
+        write_stub_script(&folder, "agy", "echo 'Error: Please sign in.' >&2; exit 1");
         assert_eq!(
             ask().await.unwrap_err(),
             "Antigravity didn't say its limits: Error: Please sign in."

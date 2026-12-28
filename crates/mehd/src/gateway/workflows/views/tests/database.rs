@@ -238,7 +238,7 @@ export default extension<AccountPage>({
 
 #[tokio::test(flavor = "multi_thread")]
 async fn stale_revision_cannot_downgrade_upgraded_db_and_revocation_cannot_resurrect_file() {
-    let folder = meh_testing::Folder::new();
+    let folder = meh_testing::TestDir::new();
     let pool = DbPool::new(folder.as_path());
     let ext: ExtensionId = "own:race-ext".parse().unwrap();
     let key = DbKey::account(ext, "inst".to_owned(), "gen".to_owned());
@@ -506,7 +506,7 @@ async fn post_commit_cleanup_removes_orphans_only_after_commit() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn unread_settings_track_revisions_without_pruning_and_failed_recreate_resets_slot() {
-    let folder = meh_testing::Folder::new();
+    let folder = meh_testing::TestDir::new();
     let pool = DbPool::new(folder.as_path());
     let ext: ExtensionId = "own:unread-ext".parse().unwrap();
     let key = DbKey::account(ext, "inst".to_owned(), "gen".to_owned());

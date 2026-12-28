@@ -15,7 +15,7 @@ use meh_proto::{
     id::{ProfileId, ThreadId},
     profile::{Account, Harness},
 };
-use meh_testing::{Need, needs};
+use meh_testing::{Requirement, require};
 use mehd::{
     adapter::{Reply, Work},
     habitat::SandboxInstance,
@@ -56,7 +56,7 @@ impl HostCall for Nobody {
 }
 
 struct Sandboxed {
-    folder: Arc<meh_testing::Folder>,
+    folder: Arc<meh_testing::TestDir>,
     thread: ThreadId,
     layout: SandboxLayout,
     work: PathBuf,
@@ -214,7 +214,7 @@ impl Sandboxed {
     }
 
     fn with(internet: Internet) -> Self {
-        let folder = Arc::new(meh_testing::Folder::new());
+        let folder = Arc::new(meh_testing::TestDir::new());
         let thread = ThreadId::made_at(1);
         let layout = SandboxLayout::for_thread(&folder.join("rooms"), thread);
         layout.create_dirs().unwrap();
@@ -354,7 +354,7 @@ async fn all_end(pids: &[u32]) {
 }
 
 pub async fn needs_a_sandbox() {
-    needs(Need::Sandboxes);
+    require(Requirement::Sandboxes);
     let person = PathBuf::from(std::env::var("HOME").unwrap());
     platform_backend(person).check_available().await.unwrap();
 }
@@ -606,7 +606,7 @@ async fn updated_mehd_reuses_existing_sandbox_runner_until_idle() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn cargo_finds_the_persons_toolchains() {
-    needs(Need::CargoFromRustup);
+    require(Requirement::CargoFromRustup);
     needs_a_sandbox().await;
     let its = Sandboxed::new();
     let home = std::env::var("HOME").unwrap();

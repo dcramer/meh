@@ -373,7 +373,7 @@ mod tests {
 
     #[test]
     fn a_sandbox_gets_a_copy_of_what_it_couldnt_see() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let files = Files::new(folder.join("files"));
         make(&files.0).unwrap();
         let thread = ThreadId::made_at(1);
@@ -401,7 +401,7 @@ mod tests {
 
     #[test]
     fn what_no_agent_takes_is_saved_and_given_as_a_path() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let files = Files::new(folder.join("my files"));
         let thread = ThreadId::made_at(1);
         let attached = |name: &str, data| Block::Resource {
@@ -446,7 +446,7 @@ mod tests {
 
     #[test]
     fn what_didnt_come_whole_leaves_nothing() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let files = Files::new(folder.join("files"));
         let (thread, parcel) = (ThreadId::made_at(1), ParcelId::made_at(1));
         let there = files.of_parcel(thread, parcel);
@@ -467,7 +467,7 @@ mod tests {
 
     #[test]
     fn folders_that_contain_secrets_count_as_secrets() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let files = Files::new(folder.join("files"));
         let thread = ThreadId::made_at(1);
         make(&files.secrets(thread)).unwrap();

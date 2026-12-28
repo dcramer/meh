@@ -193,7 +193,7 @@ mod tests {
 
     #[tokio::test]
     async fn looking_everywhere_also_clears_what_an_archived_thread_pushed() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local_device = crate::test_worker::local_device(&folder);
         let thread = crate::local_device::tests::with_a_thread(&local_device, &folder).await;
         local_device
@@ -210,7 +210,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_branch_is_told_again_once_its_pull_request_is_over_but_never_another_threads() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local_device = crate::test_worker::local_device(&folder);
         let thread = crate::local_device::tests::with_a_thread(&local_device, &folder).await;
         let other = crate::local_device::tests::with_a_thread(&local_device, &folder).await;
@@ -252,7 +252,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_thread_that_waits_for_a_run_again_isnt_told_of_the_same_approval() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local_device = crate::test_worker::local_device(&folder);
         let thread = crate::local_device::tests::with_a_thread(&local_device, &folder).await;
         let worker = local_device.worker();
@@ -317,7 +317,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_wait_for_checks_without_a_pull_request_is_for_the_last_push() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local_device = crate::test_worker::local_device(&folder);
         let thread = crate::local_device::tests::with_a_thread(&local_device, &folder).await;
         let worker = local_device.worker();

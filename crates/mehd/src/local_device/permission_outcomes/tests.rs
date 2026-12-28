@@ -31,14 +31,14 @@ fn outcome(renews_agent: bool) -> PermissionOutcome {
 }
 
 struct Bench {
-    folder: meh_testing::Folder,
+    folder: meh_testing::TestDir,
     local_device: LocalDevice,
     thread: ThreadId,
 }
 
 impl Bench {
     async fn new() -> Self {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local_device = test_worker::local_device(&folder);
         let thread = with_a_thread(&local_device, &folder).await;
         Self {

@@ -51,7 +51,7 @@ fn device(index: &mut Index, at: u64, system: &str) -> DeviceId {
 }
 
 fn thread(index: &mut Index, profile: ProfileId, device: DeviceId) -> ThreadId {
-    let summary = meh_testing::summary("Fix it", profile, 1);
+    let summary = meh_testing::thread_summary("Fix it", profile, 1);
     let id = ThreadId::made_at(1);
     let listed = Listed::new(device, ProjectId::made_at(1), summary);
     index.threads.insert(id, listed);

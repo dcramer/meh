@@ -1048,7 +1048,7 @@ async fn stop_and_disconnect_are_not_blocked_by_pending_steering_and_cleanup_run
 
 #[tokio::test]
 async fn spawn_command_terminates_child_process_group_on_host_disconnect() {
-    let dir = meh_testing::Folder::new();
+    let dir = meh_testing::TestDir::new();
     let pid_file = dir.join("child.pid");
 
     struct ChildAdapter {

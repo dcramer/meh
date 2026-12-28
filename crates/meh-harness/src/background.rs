@@ -158,7 +158,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_command_that_writes_to_a_log_shows_the_log() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let log = folder.join("test.log");
         let logs = CommandLogs::new("make > test.log 2>&1; tail test.log", &folder, NOW);
         let mut reader = LogReader::default();
@@ -181,7 +181,7 @@ mod tests {
 
     #[tokio::test]
     async fn two_logs_written_at_once_dont_take_turns() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let [one, two] = ["one", "two"].map(|name| folder.join(name));
         let logs = CommandLogs::new("make > one & lint > two & wait", &folder, NOW);
         let mut reader = LogReader::default();
@@ -199,7 +199,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_pipe_is_never_opened() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let pipe = folder.join("pipe");
         let made = std::process::Command::new("mkfifo").arg(&pipe).status();
         assert!(made.unwrap().success());

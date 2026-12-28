@@ -59,13 +59,13 @@ fn name_today(name: &str) -> &str {
 }
 
 struct House {
-    _folder: meh_testing::Folder,
+    _folder: meh_testing::TestDir,
     home: Home,
 }
 
 impl House {
     fn empty() -> Self {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let home = Home(folder.to_path_buf());
         Self {
             _folder: folder,

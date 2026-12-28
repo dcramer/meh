@@ -138,7 +138,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_folder_is_there_whole_or_as_it_was() {
-        let all = meh_testing::Folder::new();
+        let all = meh_testing::TestDir::new();
         let its = all.join("acme-1.0.0");
         let names = || {
             let entries = fs::read_dir(&all).unwrap();
@@ -183,7 +183,7 @@ mod tests {
 
     #[test]
     fn a_folder_that_went_with_its_command_meanwhile_is_no_error() {
-        let all = meh_testing::Folder::new();
+        let all = meh_testing::TestDir::new();
         let in_use = InUse::default();
         let its = all.join("run");
         fs::create_dir(&its).unwrap();
@@ -196,7 +196,7 @@ mod tests {
 
     #[test]
     fn a_file_beside_the_folders_stays() {
-        let all = meh_testing::Folder::new();
+        let all = meh_testing::TestDir::new();
         let files = ["notes", ".partial-notes"].map(|name| all.join(name));
         for file in &files {
             fs::write(file, "").unwrap();
@@ -209,7 +209,7 @@ mod tests {
 
     #[test]
     fn whoever_got_hold_of_a_folder_still_has_it_while_others_go() {
-        let all = meh_testing::Folder::new();
+        let all = meh_testing::TestDir::new();
         let in_use = InUse::default();
         for _ in 0..100 {
             let its = all.join("acme-1.0.0");

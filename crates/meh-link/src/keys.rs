@@ -236,7 +236,7 @@ mod tests {
 
     #[test]
     fn a_replaced_file_is_private_whatever_was_there_before() {
-        let dir = meh_testing::Folder::new();
+        let dir = meh_testing::TestDir::new();
         let path = dir.join("app.json");
         fs::write(&path, b"old").unwrap();
         fs::write(path.with_extension("new"), b"left by a crash").unwrap();
@@ -253,7 +253,7 @@ mod tests {
 
     #[test]
     fn the_key_is_kept_and_private() {
-        let dir = meh_testing::Folder::new();
+        let dir = meh_testing::TestDir::new();
         let path = dir.join("device.key");
         let first = DeviceKey::load_or_create(&path).unwrap().public();
         assert_eq!(DeviceKey::load_or_create(&path).unwrap().public(), first);
@@ -275,7 +275,7 @@ mod tests {
     #[test]
     fn whoever_asks_at_the_same_time_gets_the_same_key() {
         for _ in 0..20 {
-            let dir = meh_testing::Folder::new();
+            let dir = meh_testing::TestDir::new();
             let path = dir.join("device.key");
             let keys = at_once(|| DeviceKey::load_or_create(&path).unwrap().public());
             let kept = DeviceKey::load_or_create(&path).unwrap().public();
@@ -286,7 +286,7 @@ mod tests {
     #[test]
     fn a_key_is_whole_while_another_replaces_it() {
         for _ in 0..20 {
-            let dir = meh_testing::Folder::new();
+            let dir = meh_testing::TestDir::new();
             let path = dir.join("device.key");
             at_once(|| {
                 let made = DeviceKey::load_or_create(&path);
@@ -299,7 +299,7 @@ mod tests {
 
     #[test]
     fn a_first_start_that_was_stopped_halfway_doesnt_stop_the_next() {
-        let dir = meh_testing::Folder::new();
+        let dir = meh_testing::TestDir::new();
         let path = dir.join("device.key");
         fs::write(path.with_extension("lock"), b"").unwrap();
         fs::write(path.with_extension("new"), b"half").unwrap();

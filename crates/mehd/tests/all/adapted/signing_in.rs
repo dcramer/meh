@@ -86,7 +86,7 @@ fn extension_with(one_a_device: bool) -> Package {
 }
 
 struct Device {
-    folder: meh_testing::Folder,
+    folder: meh_testing::TestDir,
     installer: Arc<Installer>,
     agents: Arc<Agents>,
     local_device: LocalDevice,
@@ -104,7 +104,7 @@ impl Drop for Device {
 
 impl Device {
     async fn new() -> Self {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         folder.repository("repo");
         folder.write("agents/with-acme-1.2.0/program", "acme/acme");
         let program = folder.write("agents/with-acme-1.2.0/acme/acme", ITS_PROGRAM);

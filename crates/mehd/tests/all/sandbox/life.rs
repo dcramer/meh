@@ -49,7 +49,7 @@ fn git(at: &Path, args: &[&str]) -> String {
 }
 
 struct Life {
-    _folder: meh_testing::Folder,
+    _folder: meh_testing::TestDir,
     repo: PathBuf,
     multi_runtime: Arc<MultiRuntime>,
     sandbox: Sandbox,
@@ -59,7 +59,7 @@ const ON_GITHUB: &str = "https://github.com/acme/api.git";
 const NOBODY_ANSWERS: &str = "http://127.0.0.1:1";
 
 fn a_life() -> Life {
-    let folder = meh_testing::Folder::new();
+    let folder = meh_testing::TestDir::new();
     let (home, repo) = (Home(folder.to_path_buf()), folder.join("repo"));
     fs::create_dir_all(&repo).unwrap();
     git(&repo, &["init", "--quiet", "-b", "main"]);
@@ -122,7 +122,7 @@ fn a_life() -> Life {
 
 impl Life {
     async fn lists_skills(&self) -> Vec<String> {
-        let materialized = meh_testing::Folder::new();
+        let materialized = meh_testing::TestDir::new();
         let habitat: &dyn Habitat = &self.sandbox;
         let its = habitat.for_agents().await.unwrap();
         its.put_in(&materialized.join("its")).unwrap();
@@ -192,7 +192,7 @@ async fn a_sandboxed_thread_works_closes_idle_and_restores() {
         );
     }
     fs::remove_file(its.at().join("planted")).unwrap();
-    meh_testing::pretend(&its.at().join("some"), "tool", "echo runs");
+    meh_testing::write_stub_script(&its.at().join("some"), "tool", "echo runs");
     let app = habitat
         .export_file("some".to_owned(), ExportLimits::APP)
         .await;

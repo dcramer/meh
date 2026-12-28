@@ -1174,7 +1174,7 @@ mod tests {
         id::{DeviceId, ProjectId},
         outline::Skipped,
     };
-    use meh_testing::Pretend as _;
+    use meh_testing::PatchSummary as _;
 
     fn note(seq: u64) -> Event {
         let text = seq.to_string();
@@ -1256,7 +1256,7 @@ mod tests {
         for &(id, seq, running) in all {
             let mut summary = summary("Fix the login page");
             (summary.seq, summary.last_active_ms) = (seq, id);
-            summary.pretend("running", running);
+            summary.patch("running", running);
             let listed = Listed::new(worker, ProjectId::made_at(1), summary);
             index.threads.insert(thread(id), listed);
         }
@@ -1466,7 +1466,7 @@ mod tests {
 
     #[test]
     fn a_turn_thats_running_is_there_after_a_crash() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local = LocalStore::open(&folder);
         let (none, saves) = Copies::on(&local).open(thread(1));
         assert_eq!(none, None);
@@ -1996,7 +1996,7 @@ mod tests {
         let fresh_widgets: Items<Widgets> = copies.local().items();
         assert!(fresh_widgets.get(&thread(1)).is_none());
 
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let disk = LocalStore::open(&folder);
         let disk_copies = Copies::on(&disk);
         let saves = disk_copies.saves(thread(9));

@@ -668,11 +668,11 @@ pub(crate) mod tests {
         profile::Harness,
         thread::Summary,
     };
-    use meh_testing::Pretend as _;
+    use meh_testing::PatchSummary as _;
     use serde_json::json;
 
     pub fn summary(title: &str) -> Summary {
-        meh_testing::summary(title, ProfileId::made_at(1), 0)
+        meh_testing::thread_summary(title, ProfileId::made_at(1), 0)
     }
 
     pub struct Bench {
@@ -836,7 +836,7 @@ pub(crate) mod tests {
         let top = bench.thread("Fix race", |s| s.pr = Some(pr(482)));
         let child = bench.thread("Write test", |s| {
             s.parent = Some(top);
-            s.pretend("running", true);
+            s.patch("running", true);
         });
         bench.thread("Find callers", |s| s.parent = Some(top));
         for open in [None, Some(top), Some(child)] {
@@ -904,14 +904,14 @@ pub(crate) mod tests {
         bench.thread("Over", asks);
         bench.thread("Works on", |s| {
             asks(s);
-            s.pretend("running", true);
+            s.patch("running", true);
         });
         bench.thread("Held up", |s| {
             asks(s);
-            s.pretend("running", true);
-            s.pretend("blocked", true);
+            s.patch("running", true);
+            s.patch("blocked", true);
         });
-        bench.thread("About to start", |s| s.pretend("due", true));
+        bench.thread("About to start", |s| s.patch("due", true));
         let showing = Showing {
             other_expanded: true,
             ..Showing::default()
@@ -944,7 +944,7 @@ pub(crate) mod tests {
         };
         assert_eq!(marks(|_| {}), Some(Marks::Unread));
         assert_eq!(marks(|s| s.unread = Some(1)), Some(Marks::Read));
-        assert_eq!(marks(|s| s.pretend("running", true)), None);
+        assert_eq!(marks(|s| s.patch("running", true)), None);
         assert_eq!(marks(|s| s.archived = Some(Archived::ByHand)), None);
     }
 
@@ -953,12 +953,12 @@ pub(crate) mod tests {
         let mut bench = Bench::new();
         let top = bench.thread("Top", |_| {});
         assert_eq!(archiving_stops(&bench.index, top), None);
-        let starting = bench.thread("About to start", |s| s.pretend("due", true));
+        let starting = bench.thread("About to start", |s| s.patch("due", true));
         let asks = archiving_stops(&bench.index, starting);
         assert_eq!(asks.unwrap(), "It's about to start.");
         bench.thread("Below it", |s| {
             s.parent = Some(starting);
-            s.pretend("running", true);
+            s.patch("running", true);
         });
         let asks = archiving_stops(&bench.index, starting).unwrap();
         assert_eq!(asks, "It's about to start, and 1 subthread is running.");
@@ -966,9 +966,9 @@ pub(crate) mod tests {
         let child = bench.thread("Child", |s| s.parent = Some(top));
         bench.thread("Grandchild", |s| {
             s.parent = Some(child);
-            s.pretend("running", true);
+            s.patch("running", true);
         });
-        bench.thread("Another", |s| s.pretend("running", true));
+        bench.thread("Another", |s| s.patch("running", true));
         let stops = |bench: &Bench| archiving_stops(&bench.index, top).unwrap();
         assert_eq!(stops(&bench), "1 subthread is running.");
 
@@ -995,7 +995,7 @@ pub(crate) mod tests {
             .threads
             .get_mut(&child)
             .unwrap()
-            .changes(|s| s.pretend("running", true));
+            .changes(|s| s.patch("running", true));
         assert_eq!(stops(&bench), "It's running, and so are 2 subthreads.");
     }
 
@@ -1005,7 +1005,7 @@ pub(crate) mod tests {
         let top = bench.thread("Top", |_| {});
         let child = bench.thread("Child", |s| {
             s.parent = Some(top);
-            s.pretend("running", true);
+            s.patch("running", true);
         });
         let below = bench.thread("Grandchild", |s| {
             s.parent = Some(child);
@@ -1031,7 +1031,7 @@ pub(crate) mod tests {
         let middle = bench.thread("Middle", |_| {});
         bench.thread("Under middle", |s| {
             s.parent = Some(middle);
-            s.pretend("running", true);
+            s.patch("running", true);
         });
         let first = bench.thread("First", |_| {});
         let pinned = bench.thread("Pinned", |s| s.pinned = true);
@@ -1061,7 +1061,7 @@ pub(crate) mod tests {
         let top = bench.thread("Top", |s| s.last_active_ms = now - 5 * 60_000);
         let child = bench.thread("Child", |s| {
             s.parent = Some(top);
-            s.pretend("running", true);
+            s.patch("running", true);
         });
         let below = bench.thread("Grandchild", |s| {
             s.parent = Some(child);
@@ -1074,7 +1074,7 @@ pub(crate) mod tests {
         });
         let failed_child = bench.thread("Failed child", |s| {
             s.parent = Some(top);
-            s.pretend("failed", true);
+            s.patch("failed", true);
             s.unread = Some(1);
         });
 
@@ -1119,7 +1119,7 @@ pub(crate) mod tests {
             .threads
             .get_mut(&child)
             .unwrap()
-            .changes(|s| s.pretend("running", false));
+            .changes(|s| s.patch("running", false));
         let row = row_of(&bench, &Showing::default());
         assert_eq!(
             row.state,
@@ -1147,7 +1147,7 @@ pub(crate) mod tests {
             .threads
             .get_mut(&child)
             .unwrap()
-            .changes(|s| s.pretend("running", true));
+            .changes(|s| s.patch("running", true));
         let row = row_of(&bench, &Showing::default());
         assert_eq!(
             row.state,
@@ -1164,7 +1164,7 @@ pub(crate) mod tests {
         bench.thread("Child", |s| (s.parent, s.unread) = (Some(top), Some(1)));
         bench.thread("Failed", |s| {
             s.parent = Some(top);
-            s.pretend("failed", true);
+            s.patch("failed", true);
             s.unread = Some(1);
         });
         let rows = sections(&bench.index, &Showing::default(), 0)
@@ -1204,7 +1204,7 @@ pub(crate) mod tests {
         });
         let working = bench.thread("Working", |s| {
             s.last_active_ms = now - 60_000;
-            s.pretend("running", true);
+            s.patch("running", true);
         });
         let fresh = bench.thread("Fresh", |s| {
             s.last_active_ms = now - 60_000;
@@ -1212,7 +1212,7 @@ pub(crate) mod tests {
         let pinned_working = bench.thread("Pinned working", |s| {
             s.pinned = true;
             s.last_active_ms = now - 60_000;
-            s.pretend("running", true);
+            s.patch("running", true);
         });
         let _ = (working, fresh, pinned_working);
 
@@ -1283,7 +1283,7 @@ pub(crate) mod tests {
         });
         let failed = bench.thread("Old failed", |s| {
             s.last_active_ms = now - 5 * day;
-            s.pretend("failed", true);
+            s.patch("failed", true);
             s.unread = Some(1);
         });
         let asks = bench.thread("Old asks", |s| {
@@ -1467,12 +1467,12 @@ pub(crate) mod tests {
         let mut bench = Bench::new();
         bench.thread("Hunt", |s| {
             s.pinned = true;
-            s.pretend("failed", true);
+            s.patch("failed", true);
         });
         bench.thread("Notes", |s| (s.pinned, s.pr) = (true, Some(pr(7))));
         bench.thread("Build", |s| {
             s.pinned = true;
-            s.pretend("running", true);
+            s.patch("running", true);
         });
         bench.thread("Other", |_| {});
         assert_eq!(
@@ -1520,7 +1520,7 @@ pub(crate) mod tests {
         let restored = bench.thread("Restored", |s| s.parent = Some(top));
         bench.thread("Its own", |s| {
             s.parent = Some(restored);
-            s.pretend("running", true);
+            s.patch("running", true);
         });
         let unsent = bench.thread("Not sent", archived(Some(middle)));
         let mut showing = Showing {
@@ -1548,7 +1548,7 @@ pub(crate) mod tests {
     #[test]
     fn running_on_a_lost_computer_says_so() {
         let mut bench = Bench::new();
-        bench.thread("Working", |s| s.pretend("running", true));
+        bench.thread("Working", |s| s.patch("running", true));
         bench.device_is(|info| info.online = false);
         assert_eq!(
             lines(&sections(&bench.index, &Showing::default(), 0)),
@@ -1577,7 +1577,7 @@ pub(crate) mod tests {
             }];
         });
         bench.thread("Talking", |s| {
-            s.pretend("running", true);
+            s.patch("running", true);
         });
         bench.thread("Answered", |s| s.unread = Some(2));
         bench.thread("Red", |s| {
@@ -1585,12 +1585,12 @@ pub(crate) mod tests {
             s.pr = Some(PullRequest { checks, ..pr(91) });
             s.unread = Some(2);
         });
-        bench.thread("Seen", |s| s.pretend("failed", true));
+        bench.thread("Seen", |s| s.patch("failed", true));
         let elsewhere = bench.thread("Elsewhere", ask(5));
         bench.index.threads.get_mut(&elsewhere).unwrap().project = other;
         bench.thread("Quiet", |_| {});
         bench.thread("Gone", |s| {
-            s.pretend("failed", true);
+            s.patch("failed", true);
             s.archived = Some(Archived::ByHand);
         });
         assert_eq!(
@@ -1629,7 +1629,7 @@ pub(crate) mod tests {
         };
         let left = shown(|_| {});
         assert_eq!(left, (State::Working, false, String::new()));
-        let beside = shown(|s| s.pretend("running", true));
+        let beside = shown(|s| s.patch("running", true));
         assert_eq!(beside, (State::Working, true, String::new()));
         let asks = shown(|s| s.question = Some(QuestionId::made_at(1)));
         assert_eq!(asks, (State::NeedsYou, false, String::new()));
@@ -1685,7 +1685,7 @@ pub(crate) mod tests {
         };
         assert_eq!(shown(&|_| {}), (Some(239), "5m".to_owned()));
         assert_eq!(
-            shown(&|s| s.pretend("running", true)),
+            shown(&|s| s.patch("running", true)),
             (Some(239), String::new())
         );
         assert_eq!(
@@ -1701,9 +1701,9 @@ pub(crate) mod tests {
             (Some(239), "5m".to_owned())
         );
         let tries_again = |s: &mut Summary| {
-            s.pretend("paused_until_ms", 9);
-            s.pretend("auto_resume", true);
-            s.pretend("cut_off", CutOff::Meh);
+            s.patch("paused_until_ms", 9);
+            s.patch("auto_resume", true);
+            s.patch("cut_off", CutOff::Meh);
         };
         assert_eq!(shown(&tries_again), (Some(239), "5m".to_owned()));
         assert_eq!(shown(&waits(Awaited::Time)), (Some(239), words::clock(9)));
@@ -1753,13 +1753,13 @@ pub(crate) mod tests {
         let turn = bench.thread("Turn", |_| {});
         bench.thread("Newer", |_| {});
         let changes: [fn(&mut Summary); 5] = [
-            |s| s.pretend("running", true),
+            |s| s.patch("running", true),
             |s| s.question = Some(QuestionId::made_at(1)),
             |s| {
-                s.pretend("running", false);
+                s.patch("running", false);
                 (s.question, s.unread) = (None, Some(1));
             },
-            |s| s.pretend("failed", true),
+            |s| s.patch("failed", true),
             |s| s.unread = None,
         ];
         for change in changes {
@@ -1778,13 +1778,13 @@ pub(crate) mod tests {
         let turn = bench.thread("Turn", |s| s.pinned = true);
         bench.thread("Newer", |s| s.pinned = true);
         let changes: [fn(&mut Summary); 5] = [
-            |s| s.pretend("running", true),
+            |s| s.patch("running", true),
             |s| s.question = Some(QuestionId::made_at(1)),
             |s| {
-                s.pretend("running", false);
+                s.patch("running", false);
                 (s.question, s.unread) = (None, Some(1));
             },
-            |s| s.pretend("failed", true),
+            |s| s.patch("failed", true),
             |s| s.unread = None,
         ];
         for change in changes {
@@ -1800,7 +1800,7 @@ pub(crate) mod tests {
     fn a_thread_keeps_its_place_while_what_you_allowed_is_done() {
         let mut bench = Bench::new();
         let asks = bench.thread("Asks", |_| {});
-        bench.thread("Works", |s| s.pretend("running", true));
+        bench.thread("Works", |s| s.patch("running", true));
         let permission = PermissionId::made_at(1);
         let mut shown = |state: PermissionState| {
             let request = PermissionRequest {
@@ -1859,7 +1859,7 @@ pub(crate) mod tests {
         let mut bench = Bench::new();
         let mut shown = |online, is_restarting| {
             let thread = bench.thread("t", |s| {
-                s.pretend("due", true);
+                s.patch("due", true);
                 s.background = vec![BackgroundTask {
                     id: "b".into(),
                     subject: "./dev test".into(),
@@ -1893,7 +1893,7 @@ pub(crate) mod tests {
         let top = bench.thread("Top", |_| {});
         bench.thread("Child", |s| {
             s.parent = Some(top);
-            s.pretend("due", true);
+            s.patch("due", true);
         });
         let showing = Showing {
             other_expanded: true,

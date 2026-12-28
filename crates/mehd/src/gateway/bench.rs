@@ -68,7 +68,7 @@ use std::{
 use tokio::sync::{broadcast::Receiver, mpsc};
 
 pub(super) struct Bench {
-    _folder: meh_testing::Folder,
+    _folder: meh_testing::TestDir,
     pub(super) gateway: Gateway,
     github: Places,
     apps: Apps,
@@ -227,7 +227,7 @@ impl Bench {
     }
 
     fn in_a(world: Elsewhere) -> Self {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let own = DeviceId::made_at(1);
         let (github, openai) = (world.github.clone(), world.openai.clone());
         let apps = world.apps.clone();
@@ -259,13 +259,13 @@ impl Bench {
     }
 
     pub(super) fn all_on_disk(&self) -> Vec<u8> {
-        let copy = meh_testing::Folder::new();
+        let copy = meh_testing::TestDir::new();
         self.copies_to(&copy);
         std::fs::read(copy.join("gateway.db")).unwrap()
     }
 
     fn what_a_restart_finds(&self) -> Kept {
-        let copy = meh_testing::Folder::new();
+        let copy = meh_testing::TestDir::new();
         self.copies_to(&copy);
         Kept::by(&self.opened_in(&copy))
     }
@@ -759,5 +759,5 @@ pub(super) fn with_a_thread(bench: &Bench) -> (DeviceId, u64, ThreadId) {
 }
 
 pub(super) fn summary(profile: ProfileId) -> Summary {
-    meh_testing::summary("Fix it", profile, 0)
+    meh_testing::thread_summary("Fix it", profile, 0)
 }

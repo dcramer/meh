@@ -702,14 +702,14 @@ async fn a_failed_one_says_why_and_goes_again_when_asked() {
 }
 
 struct Restarts {
-    dir: meh_testing::Folder,
+    dir: meh_testing::TestDir,
     own: DeviceId,
     key: DeviceKey,
 }
 
 impl Restarts {
     fn new() -> Self {
-        let dir = meh_testing::Folder::new();
+        let dir = meh_testing::TestDir::new();
         let (own, key) = (DeviceId::made_at(1), DeviceKey::generate());
         Self { dir, own, key }
     }
@@ -993,7 +993,7 @@ async fn looking_for_updates_works_while_there_are_no_nightlies() {
         .unwrap()
         .insert("/notice".into(), notice);
     assert!(its.is_none());
-    let folder = meh_testing::Folder::new();
+    let folder = meh_testing::TestDir::new();
     let release = keys(&us).release;
     let keys = Keys {
         release,

@@ -413,7 +413,7 @@ mod tests {
     use base64::{Engine, engine::general_purpose::STANDARD};
     use meh_extensions::{Checked, checks};
     use meh_proto::{extension::PageSource, ui::html_page::NO_USER_ACTIVATION};
-    use meh_testing::{Need, needs};
+    use meh_testing::{Requirement, require};
 
     const ID: &str = "00000000020000000000000002";
 
@@ -453,7 +453,7 @@ mod tests {
 
     async fn shoot_with(page: &SampledPage, render: &RenderPage) -> Outcome {
         let program = installed().await;
-        needs(Need::Chrome(program.as_deref()));
+        require(Requirement::Chrome(program.as_deref()));
         take_shots(&program.unwrap(), page, render).await.unwrap()
     }
 

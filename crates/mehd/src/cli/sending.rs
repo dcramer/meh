@@ -425,7 +425,7 @@ mod tests {
     fn a_part_is_read_from_the_file_where_its_needed() {
         let run = tokio::runtime::Runtime::new().unwrap();
         run.block_on(async {
-            let folder = meh_testing::Folder::new();
+            let folder = meh_testing::TestDir::new();
             let path = folder.join("part");
             let bytes: Vec<u8> = (0..PART + 9).map(|at| (at % 251) as u8).collect();
             std::fs::write(&path, &bytes).unwrap();

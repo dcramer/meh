@@ -148,7 +148,7 @@ struct Line {
 }
 
 pub struct Atlas {
-    pub dir: meh_testing::Folder,
+    pub dir: meh_testing::TestDir,
     time: Timeline,
     gateway: Gateway,
     line: watch::Sender<Line>,
@@ -219,7 +219,7 @@ async fn stand_between(gateway: String, line: watch::Receiver<Line>) -> String {
 
 impl Atlas {
     pub fn new() -> Self {
-        let dir = meh_testing::Folder::new();
+        let dir = meh_testing::TestDir::new();
         std::fs::create_dir_all(dir.join("gateway")).unwrap();
         let time = Timeline::default();
         let (line, seen) = watch::channel(Line {

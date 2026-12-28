@@ -119,7 +119,7 @@ mod tests {
 
     #[test]
     fn shut_out_persists_across_restart_and_clears_on_none() {
-        let dir = meh_testing::Folder::new();
+        let dir = meh_testing::TestDir::new();
         let mut store = ShutOutStore::open(dir.as_path());
         assert_eq!(store.get(), None);
         assert!(!file(dir.as_path()).exists());
@@ -147,7 +147,7 @@ mod tests {
 
     #[test]
     fn malformed_access_file_fails_closed() {
-        let dir = meh_testing::Folder::new();
+        let dir = meh_testing::TestDir::new();
         fs::write(file(dir.as_path()), b"{not valid json").unwrap();
         let store = ShutOutStore::open(dir.as_path());
         assert_eq!(store.get(), Some(ShutOut::Blocked));
@@ -155,7 +155,7 @@ mod tests {
 
     #[test]
     fn failed_persist_retries_same_state() {
-        let dir = meh_testing::Folder::new();
+        let dir = meh_testing::TestDir::new();
         let mut store = ShutOutStore::open(dir.as_path());
         let blocker = file(dir.as_path());
         fs::create_dir(&blocker).unwrap();

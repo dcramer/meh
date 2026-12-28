@@ -25,7 +25,7 @@ const WRITTEN: u64 = 1_000_000;
 const MINUTE: u64 = 60 * 1000;
 
 struct Trial {
-    home: meh_testing::Folder,
+    home: meh_testing::TestDir,
     outbox: Outbox,
     bench: Bench,
 }
@@ -46,7 +46,7 @@ fn said(text: &str) -> Vec<Block> {
 
 impl Trial {
     fn new() -> Self {
-        let home = meh_testing::Folder::new();
+        let home = meh_testing::TestDir::new();
         Self {
             outbox: Outbox::open(folder(&home)),
             home,

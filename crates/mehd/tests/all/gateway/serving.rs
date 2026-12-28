@@ -495,7 +495,7 @@ async fn the_program_of_a_removed_connector_ends_in_threads_that_go_on() {
         bench.ask(used, "tools/call", call(name)).await.unwrap();
     }
     let local_device = &bench.remote.local_device;
-    let folder = meh_testing::Folder::new();
+    let folder = meh_testing::TestDir::new();
     let slot = |thread, id, name| format!("c:{thread}:{id}:{name}");
     for (id, name) in [(bench.notes, "Notes"), (kept, "Kept")] {
         let spec = LocalServerSpec {

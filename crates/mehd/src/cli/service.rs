@@ -152,7 +152,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn one_that_runs_already_and_doesnt_answer_is_why_another_cant_start() {
-        let home = meh_testing::Folder::new().holds(Home);
+        let home = meh_testing::TestDir::new().holds(Home);
         let claimed = home.claim().await.unwrap();
         claimed.is_ready();
         let problem = wait_for(&home).await.unwrap_err();
@@ -167,7 +167,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn one_that_starts_slowly_is_waited_for_and_can_still_say_why_it_ended() {
-        let home = meh_testing::Folder::new().holds(Home);
+        let home = meh_testing::TestDir::new().holds(Home);
         let claimed = home.claim().await.unwrap();
         let slowly = async {
             tokio::time::sleep(ANSWERS_WITHIN * 3).await;
@@ -185,7 +185,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn one_that_never_gets_ready_isnt_waited_for_forever() {
-        let home = meh_testing::Folder::new().holds(Home);
+        let home = meh_testing::TestDir::new().holds(Home);
         let claimed = home.claim().await.unwrap();
         let began = Instant::now();
         let problem = wait_for(&home).await.unwrap_err();
@@ -198,7 +198,7 @@ mod tests {
 
     #[tokio::test]
     async fn setting_up_waits_until_mehd_listens() {
-        let dir = meh_testing::Folder::new();
+        let dir = meh_testing::TestDir::new();
         let agent_socket = agent_socket::AgentSocket::new(&dir.join("run"), "/opt/meh/meh".into());
         let asked = Arc::new(AtomicUsize::new(0));
         let owner: agent_socket::OwnerHandler = Arc::new(move |_, _| {

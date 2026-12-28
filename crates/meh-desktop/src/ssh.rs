@@ -663,7 +663,7 @@ mod tests {
         format!("{n:026}").parse().unwrap()
     }
 
-    struct Place(meh_testing::Folder);
+    struct Place(meh_testing::TestDir);
 
     const PRETEND_SSH: &str = r#"#!/bin/sh
 here=$(dirname "$0")
@@ -702,7 +702,7 @@ esac
 
     impl Place {
         fn new() -> Self {
-            let place = Self(meh_testing::Folder::new());
+            let place = Self(meh_testing::TestDir::new());
             std::fs::create_dir_all(place.0.join("there/.meh")).unwrap();
             place.program("ssh", PRETEND_SSH);
             place

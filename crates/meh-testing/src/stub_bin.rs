@@ -5,7 +5,7 @@ use std::{
 };
 
 #[expect(clippy::disallowed_methods, reason = "soon is its limit")]
-pub async fn answer_of(command: &mut tokio::process::Command) -> std::process::Output {
+pub async fn run_command(command: &mut tokio::process::Command) -> std::process::Output {
     let answers = command.kill_on_drop(true).output();
     crate::soon(answers).await.unwrap()
 }
@@ -35,7 +35,7 @@ fn node_shebang() -> String {
 }
 
 #[track_caller]
-pub fn lasting_program(folder: &Path) -> PathBuf {
+pub fn sleep_script(folder: &Path) -> PathBuf {
     let shows_its_environment = folder.join("sleep");
     let script = format!(
         "{}\nconst seconds = Number(process.argv[2]);\nsetTimeout(() => {{}}, (Number.isFinite(seconds) ? seconds : 600) * 1000);\n",
@@ -55,7 +55,7 @@ pub fn lasting_program(folder: &Path) -> PathBuf {
 }
 
 #[cfg(unix)]
-pub fn pretend(folder: &Path, name: &str, says: &str) {
+pub fn write_stub_script(folder: &Path, name: &str, says: &str) {
     std::fs::create_dir_all(folder).unwrap();
     let file = folder.join(name);
     let beside = folder.join(format!("{name}.new"));
@@ -67,13 +67,13 @@ pub fn pretend(folder: &Path, name: &str, says: &str) {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use crate::Folder;
+    use crate::TestDir;
     use std::process::Command;
 
     #[test]
     fn runs_and_waits_until_stopped() {
-        let folder = Folder::new();
-        let program = lasting_program(&folder);
+        let folder = TestDir::new();
+        let program = sleep_script(&folder);
         assert!(Command::new(&program).arg("0").status().unwrap().success());
         let mut child = Command::new(&program).arg("60").spawn().unwrap();
         assert!(child.try_wait().unwrap().is_none());

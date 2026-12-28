@@ -306,11 +306,11 @@ mod tests {
         }
     }
 
-    struct Place(meh_testing::Folder);
+    struct Place(meh_testing::TestDir);
 
     impl Place {
         fn new() -> Self {
-            let place = Self(meh_testing::Folder::new());
+            let place = Self(meh_testing::TestDir::new());
             std::fs::create_dir_all(place.0.join("there/.meh")).unwrap();
             place
         }
@@ -369,7 +369,7 @@ mod tests {
             let mut there = tokio::process::Command::new("sh");
             there.args(["-c", &command]);
             there.env("HOME", self.0.join("there"));
-            meh_testing::answer_of(there.env_remove("MEH_HOME")).await
+            meh_testing::run_command(there.env_remove("MEH_HOME")).await
         }
 
         fn read(&self, at: &str) -> String {

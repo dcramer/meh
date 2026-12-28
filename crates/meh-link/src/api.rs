@@ -1604,7 +1604,7 @@ mod tests {
                 text: "last seen 1m ago".into(),
             }],
         };
-        let summary = meh_testing::summary("t", ProfileId::made_at(1), 1);
+        let summary = meh_testing::thread_summary("t", ProfileId::made_at(1), 1);
         let turns = ThreadNews::Turns {
             page: Box::new(TurnPage {
                 summary,

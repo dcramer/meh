@@ -227,7 +227,7 @@ mod tests {
 
     #[test]
     fn a_repository_without_a_commit_starts_nowhere_and_gets_none() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         git(&folder, ["init", "--quiet"]).unwrap();
         assert_eq!(would_start_at(&folder), None);
         let none = ForAgents::default();
@@ -284,7 +284,7 @@ mod tests {
         commit(&own, ".agents/note.md");
         let ran = repo.dir.join("ran");
         let (hooks, name) = (own.join(".git/hooks"), "post-index-change");
-        meh_testing::pretend(&hooks, name, &format!("touch '{}'", ran.display()));
+        meh_testing::write_stub_script(&hooks, name, &format!("touch '{}'", ran.display()));
         let program = hooks.join(name);
         git(
             &own,

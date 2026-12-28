@@ -336,7 +336,7 @@ mod tests {
 
     #[test]
     fn stale_query_id_does_not_resolve_new_query() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let asks = || {
             let local_device = test_worker::local_device(&folder);
             let (reply, answer) = oneshot::channel();

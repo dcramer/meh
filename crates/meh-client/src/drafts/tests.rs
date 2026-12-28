@@ -1,5 +1,5 @@
 use super::*;
-use meh_testing::Folder;
+use meh_testing::TestDir;
 
 const NOW: u64 = 1_797_300_000_000;
 const DAY: u64 = 24 * 60 * 60 * 1000;
@@ -8,15 +8,15 @@ fn nothing_older() -> Result<Vec<(Of, String)>, String> {
     Ok(vec![])
 }
 
-fn open(home: &Folder) -> Drafts {
+fn open(home: &TestDir) -> Drafts {
     open_after(home, None)
 }
 
-fn open_after(home: &Folder, sent: Option<&Origin>) -> Drafts {
+fn open_after(home: &TestDir, sent: Option<&Origin>) -> Drafts {
     Drafts::open(&folder(home), nothing_older, sent, NOW).unwrap()
 }
 
-fn on_disk(home: &Folder) -> usize {
+fn on_disk(home: &TestDir) -> usize {
     let files = |at: PathBuf| {
         let all = fs::read_dir(at).unwrap().flatten();
         all.filter(|it| it.path().is_file()).count()
@@ -41,7 +41,7 @@ fn names(drafts: &Drafts, of: &Of) -> Vec<String> {
     all.map(|file| file.name.clone()).collect()
 }
 
-fn its_file(home: &Folder) -> PathBuf {
+fn its_file(home: &TestDir) -> PathBuf {
     let all = fs::read_dir(folder(home)).unwrap().flatten();
     let mut all = all.map(|it| it.path()).filter(|path| path.is_file());
     let file = all.next().expect("a box has a file");
@@ -56,7 +56,7 @@ fn crashes(drafts: Drafts) {
 
 #[test]
 fn words_and_files_are_there_after_a_crash() {
-    let home = Folder::new();
+    let home = TestDir::new();
     let mut drafts = open(&home);
     let comment = Of::Field {
         thread: ThreadId::made_at(1),
@@ -78,7 +78,7 @@ fn words_and_files_are_there_after_a_crash() {
 
 #[test]
 fn whats_emptied_leaves_nothing_behind() {
-    let home = Folder::new();
+    let home = TestDir::new();
     let mut drafts = open(&home);
     let of = a_thread();
     drafts.types(&of, "Never mind", NOW);
@@ -100,7 +100,7 @@ fn sends(drafts: &mut Drafts, of: &Of, text: &str, files: &[FileId], is_kept: bo
 
 #[test]
 fn whats_sent_goes_and_whats_beside_it_stays() {
-    let home = Folder::new();
+    let home = TestDir::new();
     let mut drafts = open(&home);
     let of = a_thread();
     drafts.types(&of, "Go on\n\nAnd then?", NOW);
@@ -120,7 +120,7 @@ fn whats_sent_goes_and_whats_beside_it_stays() {
 
 #[test]
 fn after_a_crash_whats_in_the_outbox_isnt_offered_and_the_rest_is() {
-    let home = Folder::new();
+    let home = TestDir::new();
     let mut drafts = open(&home);
     let of = a_thread();
     drafts.types(&of, "Fix", NOW);
@@ -146,7 +146,7 @@ fn after_a_crash_whats_in_the_outbox_isnt_offered_and_the_rest_is() {
 
 #[test]
 fn it_stays_on_disk_until_the_outbox_has_it_there() {
-    let home = Folder::new();
+    let home = TestDir::new();
     let mut drafts = open(&home);
     let of = a_thread();
     drafts.types(&of, "First\n\nSecond", NOW);
@@ -183,7 +183,7 @@ fn only_words_that_are_in_it_are_taken() {
 
 #[test]
 fn whats_typed_again_right_after_it_was_emptied_is_kept() {
-    let home = Folder::new();
+    let home = TestDir::new();
     let mut drafts = open(&home);
     for text in ["Hello", " ", " world", "", "again"] {
         drafts.types(&Of::New, text, NOW);
@@ -195,7 +195,7 @@ fn whats_typed_again_right_after_it_was_emptied_is_kept() {
 
 #[test]
 fn what_comes_back_goes_above_whats_typed() {
-    let home = Folder::new();
+    let home = TestDir::new();
     let mut drafts = open(&home);
     drafts.types(&Of::New, "Second", NOW);
     attach(&mut drafts, &Of::New, "two.txt", b"2");
@@ -214,7 +214,7 @@ fn what_comes_back_goes_above_whats_typed() {
 
 #[test]
 fn an_older_apps_words_move_in_once() {
-    let home = Folder::new();
+    let home = TestDir::new();
     let of = a_thread();
     let older = || {
         Ok(vec![
@@ -238,7 +238,7 @@ fn an_older_apps_words_move_in_once() {
 
 #[test]
 fn an_older_app_that_cant_hand_over_is_asked_again() {
-    let home = Folder::new();
+    let home = TestDir::new();
     let at = folder(&home);
     let refuses = || Err("No space left".to_owned());
     let failed = Drafts::open(&at, refuses, None, NOW).err();
@@ -250,7 +250,7 @@ fn an_older_app_that_cant_hand_over_is_asked_again() {
 
 #[test]
 fn it_says_once_that_it_cant_save_and_tries_again() {
-    let home = Folder::new();
+    let home = TestDir::new();
     let mut drafts = open(&home);
     let at = folder(&home);
     fs::remove_dir_all(&at).unwrap();
@@ -284,7 +284,7 @@ fn a_draft_goes_with_its_thread_and_never_for_its_age_alone() {
 
 #[test]
 fn a_file_the_phone_brings_is_moved_and_a_half_one_isnt_offered() {
-    let home = Folder::new();
+    let home = TestDir::new();
     let mut drafts = open(&home);
     let brought = home.join("picked.mov");
     fs::write(&brought, b"film").unwrap();
@@ -301,7 +301,7 @@ fn a_file_the_phone_brings_is_moved_and_a_half_one_isnt_offered() {
 
 #[test]
 fn a_mock_deletes_the_file_it_was_brought_once_its_gone() {
-    let home = Folder::new();
+    let home = TestDir::new();
     let brought = home.join("picked.txt");
     fs::write(&brought, b"1").unwrap();
     let mut drafts = Drafts::memory();
@@ -317,7 +317,7 @@ fn a_mock_deletes_the_file_it_was_brought_once_its_gone() {
 
 #[test]
 fn a_folder_that_took_the_place_of_a_file_is_never_deleted() {
-    let home = Folder::new();
+    let home = TestDir::new();
     let brought = home.join("picked");
     fs::write(&brought, b"1").unwrap();
     let brings = Brings::File(brought.clone());
@@ -332,7 +332,7 @@ fn a_folder_that_took_the_place_of_a_file_is_never_deleted() {
 #[test]
 fn a_crash_halfway_through_sending_doubles_nothing() {
     for is_kept in [true, false] {
-        let home = Folder::new();
+        let home = TestDir::new();
         let mut drafts = open(&home);
         let of = a_thread();
         drafts.types(&of, "First\n\nSecond", NOW);
@@ -356,7 +356,7 @@ fn a_crash_halfway_through_sending_doubles_nothing() {
 
 #[test]
 fn a_message_never_goes_without_a_file_it_should_have() {
-    let home = Folder::new();
+    let home = TestDir::new();
     let mut drafts = open(&home);
     let of = a_thread();
     let gone = attach(&mut drafts, &of, "one.txt", b"1");
@@ -372,7 +372,7 @@ fn a_message_never_goes_without_a_file_it_should_have() {
 
 #[test]
 fn whats_left_of_a_draft_joins_the_rest_even_if_it_ends_alike() {
-    let home = Folder::new();
+    let home = TestDir::new();
     let mut drafts = open(&home);
     let of = a_thread();
     drafts.types(&of, "Done\n\none", NOW);
@@ -384,7 +384,7 @@ fn whats_left_of_a_draft_joins_the_rest_even_if_it_ends_alike() {
 
 #[test]
 fn a_file_that_arrives_after_everything_was_forgotten_goes_too() {
-    let home = Folder::new();
+    let home = TestDir::new();
     let mut drafts = open(&home);
     let brings = Brings::Bytes(b"private".to_vec());
     let late = drafts.keeper().keep("late.txt", brings, NOW).unwrap();
@@ -399,7 +399,7 @@ fn a_file_that_arrives_after_everything_was_forgotten_goes_too() {
 
 #[test]
 fn while_nothing_can_be_saved_nothing_is_taken_back_and_unpairing_deletes_it_all() {
-    let home = Folder::new();
+    let home = TestDir::new();
     let at = folder(&home);
     fs::create_dir_all(&at).unwrap();
     fs::write(at.join("old.json"), b"private").unwrap();
@@ -418,7 +418,7 @@ fn while_nothing_can_be_saved_nothing_is_taken_back_and_unpairing_deletes_it_all
 
 #[test]
 fn unpairing_deletes_what_cant_be_read_too() {
-    let home = Folder::new();
+    let home = TestDir::new();
     drop(open(&home));
     fs::write(folder(&home).join("new.json"), b"from a newer app").unwrap();
     fs::write(folder(&home).join("files/left.txt"), b"private").unwrap();
@@ -432,7 +432,7 @@ fn unpairing_deletes_what_cant_be_read_too() {
 #[test]
 fn a_draft_the_disk_doesnt_give_is_never_written_over() {
     use std::os::unix::fs::PermissionsExt as _;
-    let home = Folder::new();
+    let home = TestDir::new();
     let mut drafts = open(&home);
     drafts.types(&Of::New, "Kept", NOW);
     attach(&mut drafts, &Of::New, "one.txt", b"1");
@@ -459,7 +459,7 @@ fn a_draft_the_disk_doesnt_give_is_never_written_over() {
 
 #[test]
 fn what_comes_back_unsent_is_there_once() {
-    let home = Folder::new();
+    let home = TestDir::new();
     let mut drafts = open(&home);
     let of = a_thread();
     drafts.types(&of, "First\n\nSecond", NOW);
@@ -478,7 +478,7 @@ fn what_comes_back_unsent_is_there_once() {
 
 #[test]
 fn whats_left_after_sending_is_saved_once_the_disk_can() {
-    let home = Folder::new();
+    let home = TestDir::new();
     let mut drafts = open(&home);
     let of = a_thread();
     drafts.types(&of, "First\n\nSecond", NOW);
@@ -534,7 +534,7 @@ fn a_note_on_a_screen_takes_its_words_and_brings_what_it_is_about() {
 
 #[test]
 fn a_draft_from_before_that_was_marked_as_a_goal_says_so_in_its_text() {
-    let home = Folder::new();
+    let home = TestDir::new();
     let mut drafts = open(&home);
     let of = a_thread();
     drafts.types(&of, "Yes\n\nAll tests pass", NOW);
@@ -561,7 +561,7 @@ fn a_draft_from_before_that_was_marked_as_a_goal_says_so_in_its_text() {
 
 #[test]
 fn prompt_source_and_needs_project_live_on_shared_new_draft_and_discard_removes_file() {
-    let home = Folder::new();
+    let home = TestDir::new();
     let mut drafts = open(&home);
     let source = meh_link::shared::PromptSource {
         extension: "sentry".parse().unwrap(),

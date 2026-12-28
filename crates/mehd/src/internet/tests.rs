@@ -42,7 +42,7 @@ fn the_real_one_keeps_away_from_home_and_checks_certificates_itself() {
     const ALONE: &str = "MEH_TEST_HAS_NO_ROOTS";
     let own = "internet::tests::the_real_one_keeps_away_from_home_and_checks_certificates_itself";
     if std::env::var_os(ALONE).is_none() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let none = folder.write("none.pem", "");
         let mut again = std::process::Command::new(std::env::current_exe().unwrap());
         again.args(["--exact", own]).env(ALONE, "yes");

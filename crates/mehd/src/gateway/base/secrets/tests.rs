@@ -4,13 +4,13 @@ use super::{
 };
 
 struct Kept {
-    _folder: meh_testing::Folder,
+    _folder: meh_testing::TestDir,
     db: Connection,
 }
 
 impl Kept {
     fn new() -> Self {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let db = open(&folder.join("gateway.db"), "FULL").unwrap();
         db.execute_batch(TABLES).unwrap();
         db.execute_batch(ENDING).unwrap();

@@ -21,7 +21,7 @@ use meh_link::{
     keys::DeviceKey,
 };
 use meh_proto::id::DeviceId;
-use meh_testing::{Folder, blocks_until};
+use meh_testing::{TestDir, blocks_until};
 use serde_json::json;
 use std::{
     path::PathBuf,
@@ -40,7 +40,7 @@ fn first_pairing_reaches_project_and_removal_never_auto_pairs() {
     if std::env::var_os(IS_ON_ITS_SCREEN).is_some() {
         return Zoom::default().application().run(on_the_screen);
     }
-    let home = Folder::new();
+    let home = TestDir::new();
     let app_home = home.join("app");
     let mehd_home = home.join("mehd");
     std::fs::create_dir_all(&app_home).unwrap();

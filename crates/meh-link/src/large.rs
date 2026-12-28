@@ -101,7 +101,7 @@ async fn read_part(part: PathBuf, most: u64) -> io::Result<(digest::Context, u64
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_testing::{Folder, Within, on_a_disk_that_stalls};
+    use meh_testing::{Scoped, TestDir, with_stalled_blocking_pool};
     use std::sync::{Arc, Mutex};
     use tokio::{
         io::{AsyncReadExt as _, AsyncWriteExt as _},
@@ -168,8 +168,8 @@ mod tests {
         }
     }
 
-    fn place() -> Within<PathBuf> {
-        Folder::new().holds(|folder| folder.join("large"))
+    fn place() -> Scoped<PathBuf> {
+        TestDir::new().holds(|folder| folder.join("large"))
     }
 
     async fn goes_on_after_hel(site: &Site, to: &Path) {
@@ -184,7 +184,7 @@ mod tests {
 
     #[test]
     fn a_download_that_broke_off_goes_on_where_it_was() {
-        on_a_disk_that_stalls(async |disk| {
+        with_stalled_blocking_pool(async |disk| {
             let (site, to) = (site(true, 3, Then::Closes).await, place());
             let stalls_first = |has| {
                 if has == 0 {
@@ -204,7 +204,7 @@ mod tests {
 
     #[test]
     fn a_download_thats_given_up_goes_on_where_it_was() {
-        on_a_disk_that_stalls(async |disk| {
+        with_stalled_blocking_pool(async |disk| {
             let (site, to) = (site(true, 3, Then::Stalls).await, place());
             let (hello, has_some) = (site.hello(), Notify::new());
             let fetches = hello.fetch(&to, |has| match has {

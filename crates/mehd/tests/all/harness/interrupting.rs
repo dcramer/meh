@@ -4,7 +4,7 @@ use meh_proto::{
     id::ThreadId,
     profile::Harness,
 };
-use meh_testing::{Folder, soon_or_say, until};
+use meh_testing::{TestDir, soon_or_say, until};
 use mehd::worker::{Update, Worker};
 use serde_json::json;
 use tokio::sync::broadcast::Receiver;
@@ -47,7 +47,7 @@ async fn goes_on_with_the_message(harness: Harness, press: Press) {
     let bench = Bench::pretend(harness, false).await;
     let (_agents, worker) = bench.start();
     let mut updates = worker.updates();
-    let folder = Folder::new();
+    let folder = TestDir::new();
     let has_run_a_while = folder.join("has-run-a-while");
     let command = match press {
         Press::Nothing => "sleep 2".to_owned(),

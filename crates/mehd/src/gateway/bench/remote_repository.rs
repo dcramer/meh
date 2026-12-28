@@ -6,7 +6,7 @@ use axum::{
     http::{HeaderMap, HeaderName, Method, StatusCode, Uri},
     response::{IntoResponse, Response},
 };
-use meh_testing::{Committed, Folder, GitQuery, GitServer};
+use meh_testing::{Committed, GitQuery, GitServer, TestDir};
 use serde_json::json;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -33,7 +33,7 @@ pub struct There {
 const TAKER: &str = "taker";
 
 #[derive(Clone)]
-pub struct RemoteRepository(Arc<Mutex<There>>, Arc<Folder>);
+pub struct RemoteRepository(Arc<Mutex<There>>, Arc<TestDir>);
 
 impl RemoteRepository {
     pub async fn starts(id: u64, name: &str) -> (Self, String) {
@@ -52,7 +52,7 @@ impl RemoteRepository {
             signed_paths: BTreeSet::new(),
             taker_commit: None,
         };
-        let its = Self(Arc::new(Mutex::new(there)), Arc::new(Folder::new()));
+        let its = Self(Arc::new(Mutex::new(there)), Arc::new(TestDir::new()));
         let router = Router::new().fallback(answers).with_state(its.clone());
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let at = format!("http://{}", listener.local_addr().unwrap());

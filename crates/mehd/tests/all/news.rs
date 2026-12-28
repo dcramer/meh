@@ -103,7 +103,7 @@ fn heard_of(worker: &Worker, parent: ThreadId) -> Vec<ThreadId> {
 
 #[tokio::test]
 async fn a_slow_thread_hears_of_every_subthread_however_much_others_say() {
-    let dir = meh_testing::Folder::new();
+    let dir = meh_testing::TestDir::new();
     let repo = dir.repository("repo");
     let office = std::sync::Arc::new(Office::default());
     let store = Store::open(&dir.join("threads.db")).unwrap();

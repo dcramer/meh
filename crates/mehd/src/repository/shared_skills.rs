@@ -105,7 +105,7 @@ mod tests {
 
     #[test]
     fn an_agent_gets_the_shared_skills_it_lacks_always_at_the_same_place() {
-        let dir = meh_testing::Folder::new();
+        let dir = meh_testing::TestDir::new();
         let (home, tree) = (Home(dir.join("meh")), dir.join("tree"));
         let shared = tree.join(BY_ITSELF);
         let link = || link_shared(&home, &tree, ITS_OWN).unwrap();
@@ -133,7 +133,7 @@ mod tests {
 
     #[test]
     fn threads_that_start_in_one_folder_at_once_all_get_whats_there() {
-        let dir = meh_testing::Folder::new();
+        let dir = meh_testing::TestDir::new();
         let (home, tree) = (Home(dir.join("meh")), dir.join("tree"));
         let skills: Vec<_> = (0..20).map(|n| format!("skill-{n}")).collect();
         std::thread::scope(|all| {

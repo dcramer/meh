@@ -80,7 +80,7 @@ mod tests {
     };
 
     fn after(kinds: impl IntoIterator<Item = (u64, EventKind)>) -> Summary {
-        let mut summary = meh_testing::summary("t", ProfileId::made_at(1), 0);
+        let mut summary = meh_testing::thread_summary("t", ProfileId::made_at(1), 0);
         for (seq, (at_ms, kind)) in (2..).zip(kinds) {
             summary.apply(&Event { seq, at_ms, kind }).unwrap();
         }

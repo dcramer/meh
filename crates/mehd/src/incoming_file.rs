@@ -154,7 +154,7 @@ mod tests {
 
     #[test]
     fn only_all_of_it_in_order_is_kept() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         std::fs::write(folder.join("whole"), "a new mehd").unwrap();
         let sum = sum_of(&folder.join("whole")).unwrap();
 

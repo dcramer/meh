@@ -240,7 +240,7 @@ mod tests {
 
     #[test]
     fn only_the_one_you_use_stays_on_disk() {
-        let app = meh_testing::Folder::new();
+        let app = meh_testing::TestDir::new();
         let models = Models::new(&app);
         models.remove_unused(None).unwrap();
         let paths = Listener::ON_A_COMPUTER.map(|listener| models.path(listener));
@@ -288,7 +288,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_model_of_many_files_gets_the_ones_it_misses_and_checks_each() {
-        let app = meh_testing::Folder::new();
+        let app = meh_testing::TestDir::new();
         let models = Models::new(&app);
         let (from, asked) = a_site().await;
         let file = |path, sum| File {
@@ -314,7 +314,7 @@ mod tests {
 
     #[test]
     fn half_a_model_of_many_files_goes_and_a_whole_one_stays() {
-        let app = meh_testing::Folder::new();
+        let app = meh_testing::TestDir::new();
         let models = Models::new(&app);
         let neural = Listener::NemotronNeural;
         let put = |without: usize| {

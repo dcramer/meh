@@ -248,7 +248,7 @@ mod tests {
 
     #[test]
     fn a_sign_in_for_sandboxes_is_only_kept_for_its_own_account() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local_device = test_worker::local_device(&folder);
         let id = ProfileId::made_at(1);
         let profile = with_claude(&local_device, id);
@@ -274,7 +274,7 @@ mod tests {
 
     #[test]
     fn what_a_sandbox_left_in_its_place_leads_a_new_sign_in_nowhere() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local_device = test_worker::local_device(&folder);
         let id = ProfileId::made_at(1);
         let profile = with_claude(&local_device, id);
@@ -300,7 +300,7 @@ mod tests {
 
     #[test]
     fn a_removed_profile_leaves_no_sign_in_behind() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local_device = test_worker::local_device(&folder);
         let id = ProfileId::made_at(1);
         let profile = with_claude(&local_device, id);
@@ -320,7 +320,7 @@ mod tests {
 
     #[test]
     fn a_profile_from_a_later_meh_keeps_its_sign_in() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local_device = test_worker::local_device(&folder);
         let id = ProfileId::made_at(1);
         let profile = with_claude(&local_device, id);
@@ -339,7 +339,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_device_says_why_it_cant_run_sandboxes() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local_device = test_worker::local_device(&folder);
         assert_eq!(
             local_device.info().habitats.sandboxes,

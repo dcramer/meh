@@ -233,8 +233,8 @@ mod tests {
         write(path, text).unwrap();
     }
 
-    fn a_repository() -> meh_testing::Folder {
-        let folder = meh_testing::Folder::new();
+    fn a_repository() -> meh_testing::TestDir {
+        let folder = meh_testing::TestDir::new();
         let text = "# Api\n\n## Commands\n```sh\n## not one\n```\n### More\n## Ask first ##\n";
         put(&folder, "AGENTS.md", text);
         put(&folder, "CLAUDE.md", "@AGENTS.md\n");
@@ -304,7 +304,7 @@ mod tests {
     #[test]
     fn whats_listed_can_be_read_and_nothing_else() {
         let folder = a_repository();
-        let secret = meh_testing::Folder::new();
+        let secret = meh_testing::TestDir::new();
         put(&secret, "key", "secret");
         put(&folder, "key", "secret");
         let ship = ".agents/skills/ship";

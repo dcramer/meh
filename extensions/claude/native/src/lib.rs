@@ -627,7 +627,7 @@ mod tests {
 
     #[test]
     fn someone_signs_in_over_the_connection_they_set_up() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let set = |name: &str| ((name.to_owned()), format!("its {name}"));
         let theirs: BTreeMap<_, _> = ["https_proxy", "NODE_EXTRA_CA_CERTS"].map(set).into();
         let mut env = theirs.clone();

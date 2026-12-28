@@ -556,8 +556,8 @@ mod tests {
 
     #[tokio::test]
     async fn its_program_is_in_use_for_as_long_as_its_asked() {
-        let folder = meh_testing::Folder::new();
-        meh_testing::pretend(&folder, "codex", "exec sleep 60");
+        let folder = meh_testing::TestDir::new();
+        meh_testing::write_stub_script(&folder, "codex", "exec sleep 60");
         let shop = OneProgram::at(folder.join("codex"));
         let spare = spare(&shop, &SignInSpec::default(), true).await.unwrap();
         assert!(shop.is_in_use());

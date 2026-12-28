@@ -22,7 +22,7 @@ impl Bench {
             listed: Listed::new(
                 DeviceId::made_at(1),
                 ProjectId::made_at(1),
-                meh_testing::summary("Fix it", ProfileId::made_at(1), 0),
+                meh_testing::thread_summary("Fix it", ProfileId::made_at(1), 0),
             ),
             row: None,
             read: vec![],

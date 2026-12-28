@@ -76,11 +76,11 @@ fn blob(id: u64) -> String {
     format!("{id:026}")
 }
 
-struct Place(meh_testing::Folder);
+struct Place(meh_testing::TestDir);
 
 impl Place {
     fn new() -> Self {
-        Self(meh_testing::Folder::new())
+        Self(meh_testing::TestDir::new())
     }
 
     fn open(&self) -> LocalStore {

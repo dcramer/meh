@@ -741,7 +741,7 @@ fn overview_and_all_subthreads_list_direct_children_and_search() {
             .threads
             .get_mut(&work)
             .unwrap()
-            .changes(|s| s.pretend("running", true));
+            .changes(|s| s.patch("running", true));
     });
     its.lists(json!({}));
     its.has_things(&[]);

@@ -82,7 +82,7 @@ mod tests {
 
     #[tokio::test]
     async fn reconnects_to_proxy_socket_after_mehd_restarts() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let proxy_socket = folder.join("door.sock");
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let at = listener.local_addr().unwrap();

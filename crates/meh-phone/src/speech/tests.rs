@@ -62,7 +62,7 @@ struct Trial {
     speech: Speech,
     told: UnboundedReceiver<String>,
     seen: Seen,
-    home: meh_testing::Folder,
+    home: meh_testing::TestDir,
     models: Models,
 }
 
@@ -72,7 +72,7 @@ const USUAL: Limits = Limits {
 };
 
 fn trial(has_model: bool, limits: Limits) -> Trial {
-    let home = meh_testing::Folder::new();
+    let home = meh_testing::TestDir::new();
     if has_model {
         put_the_model_in(&home);
     }
@@ -91,7 +91,7 @@ fn pretend(models: &Models, listener: Listener) {
     }
 }
 
-fn trial_in(home: meh_testing::Folder, limits: Limits) -> Trial {
+fn trial_in(home: meh_testing::TestDir, limits: Limits) -> Trial {
     let seen = Seen::default();
     let (tells, told) = unbounded_channel();
     let sees = seen.clone();
@@ -451,7 +451,7 @@ fn nemotron(line: &str) -> String {
     format!("Nemotron | {line}")
 }
 
-async fn trial_with_the_neural_one(home: meh_testing::Folder) -> Trial {
+async fn trial_with_the_neural_one(home: meh_testing::TestDir) -> Trial {
     pretend(&Models::new(&home), Listener::NemotronNeural);
     let mut it = trial_in(home, USUAL);
     it.next_choice().await;
@@ -468,7 +468,7 @@ async fn nemotron_is_the_neural_one_on_a_phone_that_can_run_it() {
 
 #[tokio::test]
 async fn the_neural_one_is_only_used_once_its_loaded_and_says_why_it_isnt() {
-    let mut it = trial_with_the_neural_one(meh_testing::Folder::new()).await;
+    let mut it = trial_with_the_neural_one(meh_testing::TestDir::new()).await;
     it.choice_after(&json!({"does": "apple", "state": "here"}))
         .await;
     let nothing_yet = it.choice_after(&neural_is("on")).await;
@@ -497,7 +497,7 @@ async fn the_neural_one_is_only_used_once_its_loaded_and_says_why_it_isnt() {
 
 #[tokio::test]
 async fn a_neural_one_that_took_the_app_down_isnt_loaded_again_by_itself() {
-    let mut it = trial_with_the_neural_one(meh_testing::Folder::new()).await;
+    let mut it = trial_with_the_neural_one(meh_testing::TestDir::new()).await;
     it.choice_after(&neural_is("on")).await;
     let picks = json!({"does": "pick", "engine": "nemotron"});
     it.choice_after(&picks).await;
@@ -574,7 +574,7 @@ async fn another_nemotron_you_left_for_apples_goes_and_nothing_is_downloaded() {
 
 #[tokio::test]
 async fn whoever_picked_the_neural_one_while_there_were_two_keeps_it() {
-    let home = meh_testing::Folder::new();
+    let home = meh_testing::TestDir::new();
     let kept = json!({"uses": "nemotron_neural", "wants": null, "loads_neural": false});
     std::fs::write(Choice::file(&home), kept.to_string()).unwrap();
     let mut it = trial_with_the_neural_one(home).await;

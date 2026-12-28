@@ -209,7 +209,7 @@ mod tests {
         extension::{Kept, Package},
         id::ThreadId,
     };
-    use meh_testing::Pretend as _;
+    use meh_testing::PatchSummary as _;
     use serde_json::json;
 
     const GB: u64 = 1_000_000_000;
@@ -341,7 +341,7 @@ mod tests {
     #[test]
     fn one_whose_device_went_isnt_said_to_run() {
         let mut bench = Bench::new();
-        let runs = bench.thread("Port the parser", |it| it.pretend("running", true));
+        let runs = bench.thread("Port the parser", |it| it.patch("running", true));
         let mut listed = bench.index.threads[&runs].clone();
         assert_eq!(how_it_is(&listed, NOW), "running");
         listed = listed.with(Default::default(), true);

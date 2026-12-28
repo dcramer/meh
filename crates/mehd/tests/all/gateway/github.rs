@@ -40,7 +40,7 @@ use tokio::{net::TcpListener, sync::watch};
 struct GitHub {
     at: String,
     site: SocketAddr,
-    repositories: Arc<meh_testing::Folder>,
+    repositories: Arc<meh_testing::TestDir>,
     how: Arc<Mutex<How>>,
     holds_back_from: Arc<watch::Sender<Option<u32>>>,
 }
@@ -86,7 +86,7 @@ impl GitHub {
         let github = Self {
             at: format!("http://{}", listener.local_addr().unwrap()),
             site: site.address,
-            repositories: Arc::new(meh_testing::Folder::new()),
+            repositories: Arc::new(meh_testing::TestDir::new()),
             how: Arc::default(),
             holds_back_from: Arc::default(),
         };

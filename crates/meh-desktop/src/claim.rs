@@ -113,8 +113,8 @@ async fn answer(mut door: Door, asks: &mpsc::UnboundedSender<Opening>) {
 mod tests {
     use super::*;
 
-    fn folder() -> meh_testing::Within<Folder> {
-        meh_testing::Folder::new().holds(Folder)
+    fn folder() -> meh_testing::Scoped<Folder> {
+        meh_testing::TestDir::new().holds(Folder)
     }
 
     fn first(folder: &Folder) -> Openings {

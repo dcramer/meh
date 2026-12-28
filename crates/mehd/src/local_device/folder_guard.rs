@@ -201,8 +201,8 @@ mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
 
-    fn home() -> (meh_testing::Folder, FolderGuard) {
-        let home = meh_testing::Folder::new();
+    fn home() -> (meh_testing::TestDir, FolderGuard) {
+        let home = meh_testing::TestDir::new();
         for folder in ["code/api", "Documents/api", "Library/Containers/other"] {
             std::fs::create_dir_all(home.join(folder)).unwrap();
         }

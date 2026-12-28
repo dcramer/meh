@@ -424,7 +424,7 @@ async fn theirs_runs_only_while_mehs_has_no_sign_in() {
 
 #[test]
 fn git_outside_a_run_signs_in_with_the_devices_own() {
-    let folder = meh_testing::Folder::new();
+    let folder = meh_testing::TestDir::new();
     let [ours, theirs] = ["ours", "theirs"].map(|name| folder.join(name));
     let mehd = Path::new(env!("CARGO_BIN_EXE_mehd"));
     shim::sync_shims(&ours, mehd, &[GH.to_owned()].into()).unwrap();
@@ -506,7 +506,7 @@ async fn somebodys_own_git_settings_never_bypass_the_command_proxy() {
         .env("GIT_TERMINAL_PROMPT", "0")
         .envs(&run.environment)
         .current_dir(&*runs.folder);
-        let said = meh_testing::answer_of(&mut asks).await;
+        let said = meh_testing::run_command(&mut asks).await;
         let went = std::mem::take(&mut *went.lock().unwrap());
         let error = String::from_utf8(said.stderr).unwrap();
         (said.status.success(), went, runs.asked(), error)

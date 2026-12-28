@@ -169,8 +169,8 @@ pub fn latest(home: &Home, most: u64) -> String {
 mod tests {
     use super::*;
 
-    fn home() -> meh_testing::Within<Home> {
-        meh_testing::Folder::new().holds(Home)
+    fn home() -> meh_testing::Scoped<Home> {
+        meh_testing::TestDir::new().holds(Home)
     }
 
     fn add(home: &Home, text: &str) {

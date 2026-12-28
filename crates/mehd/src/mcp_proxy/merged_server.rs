@@ -826,7 +826,7 @@ mod tests {
 
     #[tokio::test]
     async fn unsupported_merged_methods_return_before_initializing_servers() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local_device = crate::test_worker::local_device(&folder);
         let thread = ThreadId::made_at(1);
         for method in ["server/discover", "subscriptions/listen"] {

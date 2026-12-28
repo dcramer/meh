@@ -8,7 +8,7 @@ use gtk::{
     gdk::{SELECTION_CLIPBOARD, SELECTION_PRIMARY},
     gdk_pixbuf::{Colorspace, Pixbuf},
 };
-use meh_testing::{Folder, blocks_until, pretend};
+use meh_testing::{TestDir, blocks_until, write_stub_script};
 use raw_window_handle::{RawWindowHandle, XcbWindowHandle};
 use std::{
     fs::{self, OpenOptions},
@@ -49,11 +49,11 @@ fn a_page_fits_in_with_gpui_and_the_desktop() {
     if let Some(tells) = std::env::var_os(TELLS) {
         return on_the_screen(tells.into());
     }
-    let folder = Folder::new();
+    let folder = TestDir::new();
     let tells = folder.write("told", "");
     let opener = "echo \"opened ${OPEN_RS_TARGET:-$1} on $WAYLAND_DISPLAY, GDK_BACKEND=$GDK_BACKEND\" >> \"$MEH_TEST_TELLS\"";
     for name in ["xdg-open", "powershell.exe"] {
-        pretend(&folder.join("bin"), name, opener);
+        write_stub_script(&folder.join("bin"), name, opener);
     }
     let (_screen, display) = screen_at_192_dpi();
     let path = std::env::var("PATH").unwrap();

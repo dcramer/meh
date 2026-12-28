@@ -293,7 +293,7 @@ mod tests {
     const NEVER_KEPT: &str = "0";
 
     struct Before {
-        home: meh_testing::Folder,
+        home: meh_testing::TestDir,
         db: Connection,
     }
 
@@ -303,7 +303,7 @@ mod tests {
             let tables = "CREATE TABLE settings (kind TEXT, id TEXT, json TEXT);
                 CREATE TABLE kept (kind TEXT, id TEXT, held TEXT, PRIMARY KEY (kind, id));";
             db.execute_batch(tables).unwrap();
-            let home = meh_testing::Folder::new();
+            let home = meh_testing::TestDir::new();
             Self { home, db }
         }
 

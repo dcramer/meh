@@ -122,7 +122,7 @@ fn every_kind_of_output() -> Vec<EventKind> {
 }
 
 struct Kept {
-    folder: meh_testing::Folder,
+    folder: meh_testing::TestDir,
     thread: ThreadId,
 }
 
@@ -140,7 +140,7 @@ impl Kept {
     }
 
     fn after(steps: usize) -> Self {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let mut db = Connection::open(folder.join(THREADS)).unwrap();
         db.pragma_update(None, "journal_mode", "WAL").unwrap();
         db.pragma_update(None, "foreign_keys", true).unwrap();

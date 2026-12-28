@@ -8,7 +8,7 @@ use meh_proto::{
 const DOCS: &str = "https://acme.dev/docs";
 
 fn listed() -> Listed {
-    let summary = meh_testing::summary("Fix it", ProfileId::made_at(1), 0);
+    let summary = meh_testing::thread_summary("Fix it", ProfileId::made_at(1), 0);
     Listed::new(DeviceId::made_at(1), ProjectId::made_at(1), summary)
 }
 

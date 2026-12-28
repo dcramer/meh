@@ -183,7 +183,7 @@ fn echo() -> Reply<'static, StartResult> {
 }
 
 struct TestServices {
-    _dir: meh_testing::Folder,
+    _dir: meh_testing::TestDir,
     services: Arc<LocalServices>,
     tx: broadcast::Sender<(String, u64, Bytes)>,
     works_rx: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<(String, Works)>>>,
@@ -203,7 +203,7 @@ struct Echoes {
 impl Echoes {
     fn services(&self) -> &TestServices {
         self.services.get_or_init(|| {
-            let dir = meh_testing::Folder::new();
+            let dir = meh_testing::TestDir::new();
             let (tx, _) = broadcast::channel(1024);
             let (works_tx, works_rx) = mpsc::unbounded_channel();
             let (used_tx, used_rx) = mpsc::unbounded_channel();
@@ -518,7 +518,7 @@ impl Runtime for Stocked {
 
 #[tokio::test]
 async fn a_computer_has_only_the_agents_you_use() {
-    let dir = meh_testing::Folder::new();
+    let dir = meh_testing::TestDir::new();
     let launcher = Arc::new(Stocked::default());
     let open = || {
         let store = Store::open(&dir.join("threads.db")).unwrap();
@@ -621,7 +621,7 @@ fn github_at(at: &str) -> Places {
 }
 
 struct Net {
-    dir: meh_testing::Folder,
+    dir: meh_testing::TestDir,
     gateway: Gateway,
     address: String,
     echoes: Arc<Echoes>,
@@ -657,7 +657,7 @@ impl Net {
     }
 
     async fn among(elsewhere: Elsewhere) -> Self {
-        let dir = meh_testing::Folder::new();
+        let dir = meh_testing::TestDir::new();
         std::fs::create_dir_all(dir.join("atlas")).unwrap();
         let (own, key) = (DeviceId::made_at(1), DeviceKey::generate());
         let gateway = Gateway::open_with(&dir.join("atlas"), own, key, "atlas", elsewhere).unwrap();
@@ -1880,7 +1880,7 @@ async fn info_shows_the_memory_its_device_last_measured() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn stopping_a_threads_server_leaves_the_rest_it_runs() {
-    meh_testing::needs(meh_testing::Need::Program("python3"));
+    meh_testing::require(meh_testing::Requirement::Program("python3"));
     let remote = remote().await;
     remote.ready().await;
     let thread = remote.start("hello").await;

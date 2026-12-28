@@ -19,7 +19,7 @@ use meh_proto::{
     thread::Mark,
     ui::View,
 };
-use meh_testing::{Need, needs};
+use meh_testing::{Requirement, require};
 use mehd::tools::html::chrome;
 use serde_json::json;
 
@@ -546,7 +546,7 @@ async fn an_agent_suggests_a_few_things_and_may_take_them_back() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agent_checks_its_page_alone() {
-    needs(Need::Chrome(chrome::installed().await.as_deref()));
+    require(Requirement::Chrome(chrome::installed().await.as_deref()));
     let place = Place::with_a_gateway().await.with_a_project().await;
     let race = place.start_a_thread("Fix the race", "Race").await;
     place.until_in_a_turn(race).await;

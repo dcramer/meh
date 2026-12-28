@@ -657,7 +657,7 @@ mod tests {
 
     #[test]
     fn a_gateway_from_before_devices_said_how_busy_they_are_keeps_its_devices() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let path = folder.join("gateway.db");
         let (worker, info) = (DeviceId::made_at(1), WorkerInfo::default());
         let mut old = open(&path, "FULL").unwrap();
@@ -786,7 +786,7 @@ mod tests {
 
     #[test]
     fn a_gateway_from_before_models_and_tools_were_kept_goes_on_with_what_it_had() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let path = folder.join("gateway.db");
         let mut old = open(&path, "FULL").unwrap();
         migrate(&mut old, None, &STEPS[..10]).unwrap();
@@ -806,7 +806,7 @@ mod tests {
 
     #[test]
     fn threads_an_older_gateway_still_had_to_delete_are_still_to_be_deleted() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let path = folder.join("gateway.db");
         let mut old = open(&path, "FULL").unwrap();
         migrate(&mut old, None, &STEPS[..15]).unwrap();
@@ -858,7 +858,7 @@ mod tests {
 
     #[test]
     fn a_gateway_that_wrote_down_calls_forgets_them_and_nothing_else() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let path = folder.join("gateway.db");
         let mut old = open(&path, "FULL").unwrap();
         migrate(&mut old, None, &STEPS[..41]).unwrap();
@@ -885,7 +885,7 @@ mod tests {
 
     #[test]
     fn what_services_can_do_moves_to_a_table_of_its_own() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let path = folder.join("gateway.db");
         let mut old = open(&path, "FULL").unwrap();
         migrate(&mut old, None, &STEPS[..25]).unwrap();
@@ -924,7 +924,7 @@ mod tests {
 
     #[test]
     fn what_an_older_gateway_left_behind_of_what_was_removed_goes() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let path = folder.join("gateway.db");
         let mut old = open(&path, "FULL").unwrap();
         migrate(&mut old, None, &STEPS[..25]).unwrap();
@@ -977,7 +977,7 @@ mod tests {
 
     #[test]
     fn extensions_from_before_their_files_were_kept_apart_are_all_still_there() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let path = folder.join("gateway.db");
         let mut old = open(&path, "FULL").unwrap();
         migrate(&mut old, None, &STEPS[..17]).unwrap();
@@ -1052,7 +1052,7 @@ mod tests {
 
     #[test]
     fn what_was_kept_for_a_question_nobody_is_asked_goes() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let path = folder.join("gateway.db");
         let mut old = open(&path, "FULL").unwrap();
         migrate(&mut old, None, &STEPS[..22]).unwrap();
@@ -1078,7 +1078,7 @@ mod tests {
 
     #[test]
     fn notifications_of_threads_with_nothing_in_them_go() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let path = folder.join("gateway.db");
         let mut old = open(&path, "FULL").unwrap();
         migrate(&mut old, None, &STEPS[..18]).unwrap();
@@ -1131,7 +1131,7 @@ mod tests {
 
     #[test]
     fn an_older_gateway_keeps_its_data_and_learns_new_things() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let path = folder.join("gateway.db");
         let mut old = open(&path, "FULL").unwrap();
         migrate(&mut old, None, &STEPS[..1]).unwrap();
@@ -1182,7 +1182,7 @@ mod tests {
 
     #[test]
     fn typing_for_a_while_is_one_line_in_the_audit_log() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let (store, device) = (
             Store::open(&folder.join("gateway.db")).unwrap(),
             DeviceId::made_at(1),
@@ -1216,8 +1216,8 @@ mod tests {
         bytes.into_iter().any(is_in)
     }
 
-    fn with_a_secret() -> (meh_testing::Within<std::path::PathBuf>, Store) {
-        let path = meh_testing::Folder::new().holds(|it| it.join("gateway.db"));
+    fn with_a_secret() -> (meh_testing::Scoped<std::path::PathBuf>, Store) {
+        let path = meh_testing::TestDir::new().holds(|it| it.join("gateway.db"));
         let store = Store::open(&path).unwrap();
         let add = "INSERT INTO secrets (name, value) VALUES ('github', 'hush-4f2a')";
         store.durable.0.execute(add, []).unwrap();
@@ -1256,7 +1256,7 @@ mod tests {
         let (path, store) = with_a_secret();
         let folder = path.parent().unwrap();
         let before = folder.read_dir().unwrap().count();
-        let other = meh_testing::Folder::new();
+        let other = meh_testing::TestDir::new();
         let place = other.join("gateway.db");
         store.copy(&place).unwrap();
         assert_eq!(other.read_dir().unwrap().count(), 1);
@@ -1275,7 +1275,7 @@ mod tests {
 
     #[test]
     fn one_thats_only_looked_into_stays_as_it_is() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let path = folder.join("gateway.db");
         let db = Connection::open(&path).unwrap();
         db.execute_batch(from_changes::tests::OLD).unwrap();

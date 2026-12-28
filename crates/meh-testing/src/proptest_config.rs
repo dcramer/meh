@@ -3,7 +3,7 @@ use proptest::test_runner::{Config, RngSeed};
 const USUAL: u64 = 515;
 const MORE_WITH_ANOTHER_SEED: u32 = 8;
 
-pub fn alike(cases: u32) -> Config {
+pub fn proptest_config(cases: u32) -> Config {
     let usual = Config::default();
     let asked = std::env::var_os("PROPTEST_CASES").map(|_| usual.cases);
     let (seed, many) = match usual.rng_seed {

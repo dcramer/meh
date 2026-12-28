@@ -418,7 +418,7 @@ mod tests {
         event::{Awaited, Wait},
         id::{DeviceId, PermissionId, QuestionId, WaitId},
     };
-    use meh_testing::Pretend as _;
+    use meh_testing::PatchSummary as _;
     use serde_json::json;
 
     #[test]
@@ -446,11 +446,11 @@ mod tests {
         let parent = bench.thread("Release", |_| {});
         let child = bench.thread("Build", |s| {
             s.parent = Some(parent);
-            s.pretend("running", true);
+            s.patch("running", true);
         });
         let nested = bench.thread("Test", |s| {
             s.parent = Some(child);
-            s.pretend("running", true);
+            s.patch("running", true);
         });
         let index = &bench.index;
         let unsent = BTreeSet::new();
@@ -477,7 +477,7 @@ mod tests {
         let parent = bench.thread("Release", |_| {});
         let here = bench.thread("Linux", |summary| {
             summary.parent = Some(parent);
-            summary.pretend("running", true);
+            summary.patch("running", true);
             summary.said = Some("Looking.".into());
         });
         let there = bench.thread("macOS", |summary| {
@@ -543,7 +543,7 @@ mod tests {
         for i in 0..5 {
             let id = bench.thread(&format!("Work {i}"), |s| {
                 s.parent = Some(parent);
-                s.pretend("running", true);
+                s.patch("running", true);
                 s.last_active_ms = now - (i + 1) * 60_000;
             });
             working_ids.push(id);
@@ -568,7 +568,7 @@ mod tests {
         let parent = bench.thread("Top", |_| {});
         let child = bench.thread("Cart API", |s| {
             s.parent = Some(parent);
-            s.pretend("running", true);
+            s.patch("running", true);
             s.last_active_ms = now - 2 * 60_000;
         });
         bench.thread("Price rounding", |s| {
@@ -602,7 +602,7 @@ mod tests {
         });
         let runs = bench.thread("Parse units", |s| {
             s.parent = Some(parent);
-            s.pretend("running", true);
+            s.patch("running", true);
             s.last_active_ms = now - 12 * 60_000;
         });
         let waits = bench.thread("Wait for checks", |s| {
@@ -620,7 +620,7 @@ mod tests {
         });
         let failed = bench.thread("Build on Windows", |s| {
             s.parent = Some(parent);
-            s.pretend("failed", true);
+            s.patch("failed", true);
             s.last_active_ms = now - 9 * 60_000;
         });
         let unread = bench.thread("Review parser", |s| {
@@ -706,7 +706,7 @@ mod tests {
         let parent = bench.thread("Parent", |_| {});
         let running = bench.thread("Running", |s| {
             s.parent = Some(parent);
-            s.pretend("running", true);
+            s.patch("running", true);
             s.last_active_ms = now - 60_000;
         });
         let waiting = bench.thread("Waiting", |s| {
@@ -757,7 +757,7 @@ mod tests {
         for i in 0..36u64 {
             bench.thread(&format!("Work {i}"), |s| {
                 s.parent = Some(parent);
-                s.pretend("running", true);
+                s.patch("running", true);
                 s.last_active_ms = now - (i + 2) * 60_000;
             });
         }

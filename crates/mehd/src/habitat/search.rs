@@ -76,8 +76,8 @@ mod tests {
     use super::*;
     use crate::git::git;
 
-    fn holds(files: &[&str]) -> meh_testing::Folder {
-        let folder = meh_testing::Folder::new();
+    fn holds(files: &[&str]) -> meh_testing::TestDir {
+        let folder = meh_testing::TestDir::new();
         for file in files {
             let path = folder.join(file);
             fs::create_dir_all(path.parent().unwrap()).unwrap();

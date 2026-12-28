@@ -4,18 +4,18 @@ use crate::gateway::{
     shared::github::{Places, Visit, Visited},
 };
 use meh_link::shared::SignInUse;
-use meh_testing::{Committed, Folder};
+use meh_testing::{Committed, TestDir};
 
 struct Home {
     repository: RemoteRepository,
     github: GitHub,
-    folder: Folder,
+    folder: TestDir,
 }
 
 impl Home {
     async fn new() -> Self {
         let (repository, at) = RemoteRepository::starts(7, "acme/tools").await;
-        let folder = Folder::new();
+        let folder = TestDir::new();
         let site = at.clone();
         let github = GitHub::new(Places { site, api: at }, folder.join("clones"));
         Self {

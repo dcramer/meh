@@ -231,7 +231,7 @@ mod tests {
 
     #[test]
     fn it_starts_locked_and_a_choice_it_cant_read_counts_as_on() {
-        let home = meh_testing::Folder::new();
+        let home = meh_testing::TestDir::new();
         assert_eq!(Lock::load(file(&home)).choice, Choice::Unasked);
         let mut lock = Lock::load(file(&home));
         lock.choose(true).expect("it's kept");

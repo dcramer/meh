@@ -3,7 +3,7 @@ use crate::{
     habitat::worktree::{OnUnsaved, WorktreeStatus, inspect, last_worked_in_ms, restore},
     repository::fixture::{Repo, commit, give_identity},
 };
-use meh_testing::Folder;
+use meh_testing::TestDir;
 use std::fs;
 
 pub(crate) struct Project {
@@ -348,11 +348,11 @@ fn a_link_to_the_worktree_itself_doesnt_make_git_go_round_forever() {
     let thread = project.with_submodules("Goes round");
     fs::remove_dir_all(thread.at("libs/sub")).unwrap();
     std::os::unix::fs::symlink("..", thread.at("libs/sub")).unwrap();
-    let asked = Folder::new();
+    let asked = TestDir::new();
     let hook = asked.join("hook");
     let times = asked.join("times");
     let script = format!("echo once >> {}\nexit 1", times.display());
-    meh_testing::pretend(&asked, "hook", &script);
+    meh_testing::write_stub_script(&asked, "hook", &script);
     let monitor = format!("config core.fsmonitor {}", hook.display());
     run(&thread.tree.path, &monitor);
 

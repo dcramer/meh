@@ -8,12 +8,12 @@ use std::{
 };
 
 pub struct Repo {
-    pub dir: meh_testing::Folder,
+    pub dir: meh_testing::TestDir,
 }
 
 impl Repo {
     pub fn new() -> Self {
-        let dir = meh_testing::Folder::new();
+        let dir = meh_testing::TestDir::new();
         fs::create_dir_all(dir.join("repo")).unwrap();
         fs::create_dir_all(dir.join("trees")).unwrap();
         let repo = Self { dir };

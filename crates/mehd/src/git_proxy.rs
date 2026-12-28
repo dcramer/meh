@@ -186,7 +186,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_hook_gets_to_its_repository_and_nothing_else_of_the_gateway() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let (own, key) = (DeviceId::made_at(1), DeviceKey::generate());
         let gateway = Gateway::open(&folder, own, key, "atlas").unwrap();
         let here = ["127.0.0.1:0".parse().unwrap()];

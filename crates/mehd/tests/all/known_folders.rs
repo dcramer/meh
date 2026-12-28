@@ -12,7 +12,7 @@ use meh_link::{
     client::Client,
 };
 use meh_proto::id::{DeviceId, ProjectId};
-use meh_testing::Folder;
+use meh_testing::TestDir;
 use std::{
     fs::{File, FileTimes},
     os::unix::fs::symlink,
@@ -95,10 +95,10 @@ struct Mac {
 
 impl Mac {
     async fn whose_reads_show() -> Self {
-        Self::within(Folder::where_reads_show()).await
+        Self::within(TestDir::where_reads_show()).await
     }
 
-    async fn within(folder: Folder) -> Self {
+    async fn within(folder: TestDir) -> Self {
         let place = Place::within(folder);
         let home = place.folder.join("home");
         for folder in GUARDED {
@@ -246,7 +246,7 @@ async fn a_missing_project_is_found_in_the_folder_for_clones() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_guarded_folder_is_used_once_its_typed() {
-    let mac = Mac::within(Folder::new()).await;
+    let mac = Mac::within(TestDir::new()).await;
     let web = mac.add("web", 1).await;
     let added = mac.client.ask(AddProject {
         project: ProjectId::made_at(2),

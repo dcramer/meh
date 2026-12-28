@@ -57,7 +57,7 @@ mod tests {
 
     #[test]
     fn an_agent_that_changes_one_changes_the_one_in_the_checkout() {
-        let dir = meh_testing::Folder::new();
+        let dir = meh_testing::TestDir::new();
         let mine = dir.join("api/.agents/skills/mine");
         create_dir_all(&mine).unwrap();
         write(mine.join("SKILL.md"), "Mine.").unwrap();

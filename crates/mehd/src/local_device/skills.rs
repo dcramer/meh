@@ -380,7 +380,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_folder_is_laid_out_once_and_goes_when_its_long_unused() {
-        let home = meh_testing::Folder::new().holds(Home);
+        let home = meh_testing::TestDir::new().holds(Home);
         let skills = Skills::new(&home, Known::default());
         let lays = async |_: &Path| Err("nothing lays it out".to_owned());
         assert!(skills.materialized("its", lays).await.is_err());

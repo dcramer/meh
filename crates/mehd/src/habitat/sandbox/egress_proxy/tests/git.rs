@@ -5,7 +5,7 @@ use axum::{
     http::{HeaderName, StatusCode},
     response::{IntoResponse, Redirect},
 };
-use meh_testing::{Folder, GitQuery, GitServer};
+use meh_testing::{GitQuery, GitServer, TestDir};
 use std::{
     path::{Path, PathBuf},
     process::Output,
@@ -17,7 +17,7 @@ use std::{
 use tokio::process::Command;
 
 pub struct GitHub {
-    folder: Folder,
+    folder: TestDir,
     heard: Mutex<Vec<(String, HeaderMap)>>,
     is_signed_out: AtomicBool,
 }
@@ -30,7 +30,7 @@ fn runs(folder: &Path, args: &[&str]) -> String {
 
 impl GitHub {
     fn has_a_repository() -> Self {
-        let folder = Folder::new();
+        let folder = TestDir::new();
         let made = folder.repository("made");
         runs(&made, &["branch", "-M", "main"]);
         runs(&made, &["branch", "other"]);
@@ -93,7 +93,7 @@ async fn serves(root: &Path, request: GitRequest) -> Response {
 
 struct Inside {
     opened: RunningProxy,
-    home: Folder,
+    home: TestDir,
 }
 
 impl Inside {
@@ -110,7 +110,7 @@ impl Inside {
         let opened = start_proxy(cfg, internet, host).await;
         let its = Self {
             opened,
-            home: Folder::new(),
+            home: TestDir::new(),
         };
         let from = "git@github.com:acme/api.git";
         its.succeeds(&["clone", "--quiet", from, "api"]).await;
@@ -145,7 +145,7 @@ impl Inside {
             .envs(["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"].map(|it| (it, "Dana")))
             .envs(["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"].map(|it| (it, "dana@acme.dev")))
             .envs(self.opened.environment());
-        meh_testing::answer_of(&mut git).await
+        meh_testing::run_command(&mut git).await
     }
 
     async fn succeeds(&self, args: &[&str]) {

@@ -14,7 +14,7 @@ use meh_proto::{
     extension::SINCE_AGENTS,
     id::{SecretRequestId, SuggestionId},
 };
-use meh_testing::Pretend as _;
+use meh_testing::PatchSummary as _;
 
 const OFF: &str = "Codex was removed";
 
@@ -37,7 +37,7 @@ impl Home {
 
     fn is_working(&self) {
         let mut summary = self.its();
-        summary.pretend("running", true);
+        summary.patch("running", true);
         self.has(&self.near, &[(self.start.id, summary)]);
     }
 }
@@ -123,8 +123,8 @@ async fn a_device_from_before_agents_doesnt_go_on_once_a_limit_is_over() {
     };
     home.near.comes_back_as(&home.gateway, older);
     let mut summary = home.its();
-    summary.pretend("paused_until_ms", 9);
-    summary.pretend("auto_resume", true);
+    summary.patch("paused_until_ms", 9);
+    summary.patch("auto_resume", true);
     home.has(&home.near, &[(home.start.id, summary)]);
     home.turns(false);
     let wont = ThreadCommand::DontResume { until_ms: None };

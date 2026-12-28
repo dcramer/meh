@@ -363,7 +363,7 @@ mod tests {
             (of_a_connector(), "sentry:debug-issue", "sentry:debug-issue"),
             (of_a_repository(), "acme-skills:ship", "acme/skills:ship"),
         ] {
-            let folder = meh_testing::Folder::new();
+            let folder = meh_testing::TestDir::new();
             put_stand_ins(&[&its], &its.label, &sum_of(b"it"), &folder).unwrap();
             let listed = in_packs(&[folder.join("")]);
             assert_eq!(listed[0].name, called);

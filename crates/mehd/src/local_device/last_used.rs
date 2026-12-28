@@ -77,7 +77,7 @@ mod tests {
 
     #[test]
     fn only_a_folder_that_nobody_holds_or_used_lately_can_go() {
-        let all = meh_testing::Folder::new();
+        let all = meh_testing::TestDir::new();
         let [one, another] = ["one", "another"].map(|name| all.join(name));
         let held = hold(&one).unwrap();
         hold(&another).unwrap();
@@ -95,7 +95,7 @@ mod tests {
 
     #[test]
     fn who_waited_for_a_folder_that_went_holds_the_one_thats_there_now() {
-        let all = meh_testing::Folder::new();
+        let all = meh_testing::TestDir::new();
         let one = all.join("one");
         let goes = hold(&one).unwrap();
         std::thread::scope(|threads| {

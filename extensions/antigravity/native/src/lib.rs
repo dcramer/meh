@@ -326,8 +326,8 @@ mod tests {
 
     #[tokio::test]
     async fn its_program_is_in_use_for_as_long_as_its_asked() {
-        let folder = meh_testing::Folder::new();
-        meh_testing::pretend(&folder, "antigravity", "exec sleep 60");
+        let folder = meh_testing::TestDir::new();
+        meh_testing::write_stub_script(&folder, "antigravity", "exec sleep 60");
         let shop = OneProgram::at(folder.join("antigravity"));
         let sign_in = SignInSpec {
             home: Some(folder.join("account")),
@@ -341,7 +341,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_session_nobody_asked_for_is_gone_even_when_the_answer_never_came() {
-        let settings = meh_testing::Folder::new();
+        let settings = meh_testing::TestDir::new();
         let kept = settings.join("antigravity-cli/conversations");
         std::fs::create_dir_all(&kept).unwrap();
         let file = kept.join(format!("{SESSION}.db"));
@@ -381,7 +381,7 @@ mod tests {
     #[test]
     fn sign_of_a_sign_in_notices_token_or_state_file() {
         use meh_harness::Accounts as _;
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let cli = folder.join("antigravity-cli");
         std::fs::create_dir_all(&cli).unwrap();
         assert!(!Accounts.sign_of_a_sign_in(Some(folder.as_path())).is_kept);

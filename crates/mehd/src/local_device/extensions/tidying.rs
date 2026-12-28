@@ -237,7 +237,7 @@ mod tests {
 
     #[test]
     fn what_an_extension_says_it_made_counts_apart_from_what_it_keeps() {
-        let all = meh_testing::Folder::new();
+        let all = meh_testing::TestDir::new();
         let (thread, data) = (ThreadId::made_at(1), all.join("data"));
         let its = data.join(thread.to_string()).join("phone.7");
         fs::create_dir_all(&its).unwrap();
@@ -256,7 +256,7 @@ mod tests {
 
     #[test]
     fn what_nobody_uses_any_more_goes() {
-        let all = meh_testing::Folder::new();
+        let all = meh_testing::TestDir::new();
         for path in ["toy/new", "toy/old", "gone/new"] {
             fs::create_dir_all(all.join(path)).unwrap();
         }

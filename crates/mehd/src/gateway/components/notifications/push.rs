@@ -760,7 +760,7 @@ mod tests {
     fn a_permission_request_offers_no_answers_of_a_question_thats_open_too() {
         let mut index = Index::default();
         let (thread, permission) = (ThreadId::made_at(1), PermissionId::made_at(1));
-        let mut summary = meh_testing::summary("Fix it", ProfileId::made_at(1), 0);
+        let mut summary = meh_testing::thread_summary("Fix it", ProfileId::made_at(1), 0);
         summary.question = Some(QuestionId::made_at(1));
         summary.choices = vec!["Yes".to_owned(), "No".to_owned()];
         let listed = Listed::new(DeviceId::made_at(1), ProjectId::made_at(1), summary);

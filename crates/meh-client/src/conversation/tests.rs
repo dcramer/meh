@@ -22,7 +22,7 @@ use meh_proto::{
     pr::{PrCard, PrId},
     thread::Summary,
 };
-use meh_testing::Pretend as _;
+use meh_testing::PatchSummary as _;
 use serde_json::json;
 use std::{
     path::{Path, PathBuf},
@@ -674,7 +674,7 @@ async fn a_new_thread_goes_on_once_its_worker_has_it_or_is_gone() {
 
 #[tokio::test]
 async fn a_turn_that_runs_is_still_here_when_the_app_starts_again_without_a_gateway() {
-    let folder = meh_testing::Folder::new();
+    let folder = meh_testing::TestDir::new();
     let mut threads = Threads::new();
     let thread = threads.thread("a", |_| {});
     let mut bench = bench(threads);
@@ -682,7 +682,7 @@ async fn a_turn_that_runs_is_still_here_when_the_app_starts_again_without_a_gate
     bench.page.copies = Copies::on(&local);
     bench.ready();
     bench.lists(thread, |summary| {
-        summary.pretend("running", true);
+        summary.patch("running", true);
         summary.seq = 5;
     });
     bench.shows(thread, vec![skips(4, 5)]);
@@ -1053,7 +1053,7 @@ async fn a_thread_that_was_here_is_shown_before_the_gateway_answers() {
 #[tokio::test]
 async fn the_page_hears_from_the_gateway_that_a_running_threads_device_is_offline() {
     let mut threads = Threads::new();
-    let thread = threads.thread("a", |summary| summary.pretend("running", true));
+    let thread = threads.thread("a", |summary| summary.patch("running", true));
     let mut bench = bench(threads);
     bench.ready();
     bench.shows(thread, vec![skips(1, 1)]);
@@ -1073,7 +1073,7 @@ async fn the_page_hears_from_the_gateway_that_a_running_threads_device_is_offlin
 #[tokio::test]
 async fn a_thread_stands_still_and_says_why_until_the_gateway_is_back() {
     let mut threads = Threads::new();
-    let thread = threads.thread("a", |summary| summary.pretend("running", true));
+    let thread = threads.thread("a", |summary| summary.patch("running", true));
     let mut bench = bench(threads);
     bench.ready();
     bench.shows(thread, vec![skips(1, 1)]);
@@ -1422,7 +1422,7 @@ async fn a_key_you_type_is_only_in_its_request_and_the_page_hears_how_it_went() 
     let mut threads = Threads::new();
     let thread = threads.thread("a", |_| {});
     let mut bench = bench(threads);
-    let folder = meh_testing::Folder::new();
+    let folder = meh_testing::TestDir::new();
     let index = std::mem::take(&mut bench.board.index);
     let link = bench.board.link.clone();
     let (mut board, _happened) = Board::new(Stores::open(&folder).unwrap());

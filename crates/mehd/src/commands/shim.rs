@@ -74,7 +74,7 @@ mod tests {
 
     #[test]
     fn there_is_one_for_each_command_and_none_for_what_is_gone() {
-        let root = meh_testing::Folder::new();
+        let root = meh_testing::TestDir::new();
         let folder = root.join("bin");
         sync_shims(&folder, Path::new("mehd"), &name_set(&[])).unwrap();
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
@@ -95,7 +95,7 @@ mod tests {
 
     #[test]
     fn a_shim_comes_first_also_after_a_startup_file_put_another_there() {
-        let root = meh_testing::Folder::new();
+        let root = meh_testing::TestDir::new();
         let folder = root.join("a b/bin");
         sync_shims(&folder, Path::new("mehd"), &name_set(&["gh"])).unwrap();
         let path = prepend_to_path(&folder, "/usr/bin:/bin");
@@ -112,7 +112,7 @@ mod tests {
 
     #[test]
     fn a_shim_is_never_taken_for_somebodys_own() {
-        let root = meh_testing::Folder::new();
+        let root = meh_testing::TestDir::new();
         let folders = ["bin", "another/bin", "own"].map(|name| root.join(name));
         let [ours, another, own] = &folders;
         for folder in [ours, another] {

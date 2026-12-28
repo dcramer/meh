@@ -298,7 +298,7 @@ mod tests {
         const ALONE: &str = "MEH_TEST_HAS_ITS_OWN_ROOTS";
         let own = "tls::tests::the_system_is_never_left_to_check_a_certificate";
         if std::env::var_os(ALONE).is_none() {
-            let folder = meh_testing::Folder::new();
+            let folder = meh_testing::TestDir::new();
             let mut again = std::process::Command::new(std::env::current_exe().unwrap());
             again.args(["--exact", own]).env(ALONE, "yes");
             let ended = again
@@ -356,7 +356,7 @@ mod tests {
 
     #[test]
     fn whoever_asks_at_the_same_time_gets_the_same_certificate() {
-        let dir = meh_testing::Folder::new();
+        let dir = meh_testing::TestDir::new();
         let made = crate::keys::at_once(|| GatewayCertificate::load_or_create(&dir).unwrap());
         let kept = GatewayCertificate::load_or_create(&dir).unwrap();
         assert!(kept.server_config().is_ok());
@@ -368,7 +368,7 @@ mod tests {
 
     #[test]
     fn the_certificate_is_kept_and_never_half_replaced() {
-        let dir = meh_testing::Folder::new();
+        let dir = meh_testing::TestDir::new();
         let first = GatewayCertificate::load_or_create(&dir)
             .unwrap()
             .fingerprint();

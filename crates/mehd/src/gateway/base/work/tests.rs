@@ -715,7 +715,7 @@ fn happens() -> impl Strategy<Value = Happens> {
 }
 
 proptest! {
-    #![proptest_config(meh_testing::alike(256))]
+    #![proptest_config(meh_testing::proptest_config(256))]
 
     #[test]
     fn nothing_makes_a_failing_one_run_by_itself_more_often(

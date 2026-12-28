@@ -354,7 +354,7 @@ mod tests {
 
     #[test]
     fn materialized_skill_is_repaired_and_mismatches_are_reported() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let all = [
             ("SKILL.md", REFUNDS, false),
             ("more/run.sh", "#!/bin/sh", true),
@@ -506,7 +506,7 @@ mod tests {
 
     #[test]
     fn oversized_changed_file_omits_line_diff() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let sum = "a".repeat(64);
         let file = |content: &'static str| SkillFile {
             path: "SKILL.md",
@@ -535,7 +535,7 @@ mod tests {
 
     #[test]
     fn archive_cache_reuses_valid_entries_and_prunes_by_size_and_allowlist() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let place = folder.join("copies");
         let cache = SkillArchiveCache::open(place.clone()).unwrap();
         let copy = |sheet: &str| {

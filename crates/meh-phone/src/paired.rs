@@ -132,7 +132,7 @@ mod tests {
 
     #[test]
     fn what_an_older_app_kept_is_asked_for_again_if_it_cant_be_read() {
-        let home = meh_testing::Folder::new();
+        let home = meh_testing::TestDir::new();
         let file = older_drafts::file(&home);
         std::fs::create_dir(&file).expect("it can't be read");
         let mut stores = stores_in(&home).expect("the rest opens");

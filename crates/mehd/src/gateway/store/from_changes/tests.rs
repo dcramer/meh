@@ -16,7 +16,7 @@ pub const OLD: &str = include_str!("old.sql");
 const KINDS: usize = 32;
 
 struct Old {
-    _folder: meh_testing::Folder,
+    _folder: meh_testing::TestDir,
     path: PathBuf,
 }
 
@@ -40,7 +40,7 @@ impl Old {
     }
 
     fn at(sql: &str) -> Self {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let path = folder.join("gateway.db");
         let db = Connection::open(&path).unwrap();
         db.execute_batch(sql).unwrap();

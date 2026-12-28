@@ -8,7 +8,7 @@ use meh_proto::{
     goal::Goal,
     id::{DeviceId, MessageId, ProfileId, ProjectId},
 };
-use meh_testing::summary;
+use meh_testing::thread_summary;
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -183,7 +183,7 @@ fn a_goal_that_gets_stuck_or_goes_asks_again() {
         of: Whose::Thread { thread: id },
         wait: false,
     };
-    let summary = summary("Fix the race", ProfileId::made_at(1), 1);
+    let summary = thread_summary("Fix the race", ProfileId::made_at(1), 1);
     let listed = Listed::new(DeviceId::made_at(1), ProjectId::made_at(1), summary);
     index.threads.insert(id, listed);
     let mut goal: Goal = serde_json::from_value(json!({

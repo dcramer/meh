@@ -167,8 +167,8 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn folder() -> meh_testing::Within<Folder> {
-        meh_testing::Folder::new().holds(Folder)
+    fn folder() -> meh_testing::Scoped<Folder> {
+        meh_testing::TestDir::new().holds(Folder)
     }
 
     #[test]

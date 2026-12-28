@@ -394,7 +394,7 @@ mod tests {
 
     #[test]
     fn a_worker_says_why_it_isnt_connected_and_what_to_do() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let config = Config::load(&Home(folder.clone())).unwrap();
         let line = |status: Value| {
             let why = why_not_connected(&status, &config);

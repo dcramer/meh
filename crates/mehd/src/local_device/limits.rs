@@ -94,7 +94,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn turns_that_end_together_ask_once_and_the_next_waits_its_turn() {
         let [asked, works_it_out] = [1, 2].map(ProfileId::made_at);
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local_device =
             test_worker::local_device_with_catalog(&folder, Arc::new(SaysWhenAsked(asked)));
         let mut reports = local_device.0.reporting.listen();

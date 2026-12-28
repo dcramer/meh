@@ -203,7 +203,7 @@ mod tests {
         git(&tree.path, ["switch", "--quiet", "--detach"]).unwrap();
         assert_eq!(commit_and_branch(&tree), Some((head.clone(), None)));
 
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let empty = Worktree::at(folder.to_path_buf());
         assert_eq!(commit_and_branch(&empty), None);
         git(&empty.path, ["init", "--quiet"]).unwrap();

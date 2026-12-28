@@ -223,7 +223,7 @@ mod tests {
 
     #[tokio::test]
     async fn whoever_goes_on_waits_for_a_write_that_was_left() {
-        let home = meh_testing::Folder::new();
+        let home = meh_testing::TestDir::new();
         let mut part = Part::beside(&home.join("picture")).await.unwrap();
         part.takes(b"what it had".into()).await.unwrap();
         let a_write_that_was_left = part.one_at_a_time.clone().lock_owned().await;

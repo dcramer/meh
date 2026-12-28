@@ -645,7 +645,7 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn this_computer_joins_at_the_first_address_that_answers() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let mehd = folder.join("mehd");
         let does = r#"#!/bin/sh
 echo "$*" >> "${0%/*}/asked"
@@ -916,7 +916,7 @@ case $* in *far*) echo '{"error":{"exit":"unreachable","text":"it is far"}}' >&2
 
     #[test]
     fn an_app_finds_what_it_carries_beside_it_or_in_a_macs_resources() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let contents = folder.join("meh.app/Contents");
         for part in ["MacOS", "Resources"] {
             std::fs::create_dir_all(contents.join(part)).unwrap();

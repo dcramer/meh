@@ -38,13 +38,13 @@ struct Both {
     device: LocalDevice,
     breaks_now: Arc<Notify>,
     _running: JoinSet<()>,
-    _folder: meh_testing::Folder,
+    _folder: meh_testing::TestDir,
 }
 
 impl Both {
     async fn new() -> Self {
         let office = Office::that_works();
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let repo = folder.repository("repo");
         let runtime = FakeAgentRuntime::led();
         let agents = Arc::new(runtime.clone());

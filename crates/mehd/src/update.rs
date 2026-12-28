@@ -740,7 +740,7 @@ mod tests {
             let result = libc::pthread_sigmask(libc::SIG_UNBLOCK, set, std::ptr::null_mut());
             assert_eq!(result, 0);
         }
-        let home = meh_testing::Folder::new();
+        let home = meh_testing::TestDir::new();
         let (reader, mut writer) = io::pipe().unwrap();
         drop(reader);
         let error = restart(&home.join("missing"));
@@ -856,8 +856,8 @@ mod tests {
         }
     }
 
-    fn new_home() -> meh_testing::Within<Home> {
-        meh_testing::Folder::new().holds(Home)
+    fn new_home() -> meh_testing::Scoped<Home> {
+        meh_testing::TestDir::new().holds(Home)
     }
 
     #[tokio::test]
@@ -1016,7 +1016,7 @@ mod tests {
 
     #[test]
     fn a_program_is_replaced_whole() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let (new, own) = (folder.join("mehd-9.9.9"), folder.join("mehd"));
         std::fs::write(&new, "new").unwrap();
         std::fs::write(&own, "old").unwrap();
@@ -1045,7 +1045,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_new_version_has_to_reach_its_gateway_and_keep_running() {
-        let home = meh_testing::Folder::new().holds(Home);
+        let home = meh_testing::TestDir::new().holds(Home);
         let own = home.0.join("mehd");
         std::fs::write(&own, "old").unwrap();
         rollback::begin_trial(&home, &own, Version::own(), "its sum").unwrap();
@@ -1079,7 +1079,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_new_version_on_trial_can_go_on_reporting_to_its_gateway() {
-        let home = meh_testing::Folder::new().holds(Home);
+        let home = meh_testing::TestDir::new().holds(Home);
         let own = home.0.join("mehd");
         std::fs::write(&own, "old").unwrap();
         rollback::begin_trial(&home, &own, Version::own(), "its sum").unwrap();

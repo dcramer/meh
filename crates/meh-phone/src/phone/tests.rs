@@ -22,7 +22,7 @@ use meh_proto::{
     thread::{Summary, WaitsForYou},
 };
 use meh_telemetry::Uuid;
-use meh_testing::Pretend as _;
+use meh_testing::PatchSummary as _;
 use std::{
     path::Path,
     sync::mpsc::{Receiver, channel},
@@ -31,14 +31,14 @@ use std::{
 struct Trial {
     phone: Phone,
     heard: Receiver<String>,
-    home: meh_testing::Folder,
+    home: meh_testing::TestDir,
 }
 
 fn trial() -> Trial {
-    trial_in(meh_testing::Folder::new())
+    trial_in(meh_testing::TestDir::new())
 }
 
-fn trial_in(home: meh_testing::Folder) -> Trial {
+fn trial_in(home: meh_testing::TestDir) -> Trial {
     let (ear, heard) = channel();
     let ear = std::sync::Mutex::new(ear);
     let phone = Phone::start(
@@ -92,7 +92,7 @@ fn a_new_phone_is_unpaired() {
 
 #[test]
 fn what_an_older_app_kept_of_whats_new_goes() {
-    let home = meh_testing::Folder::new();
+    let home = meh_testing::TestDir::new();
     let older = home.join("arrived.json");
     std::fs::write(&older, "{}").expect("it's written");
     let _trial = trial_in(home);
@@ -158,14 +158,14 @@ struct Bench {
     came: UnboundedReceiver<Came>,
     heard: Receiver<String>,
     token: String,
-    home: meh_testing::Folder,
+    home: meh_testing::TestDir,
     _runtime: tokio::runtime::Runtime,
 }
 
 const NOBODY_LISTENS: &str = "https://127.0.0.1:9/";
 
 fn just_paired() -> Bench {
-    let home = meh_testing::Folder::new();
+    let home = meh_testing::TestDir::new();
     let runtime = tokio::runtime::Runtime::new().expect("a runtime");
     let (ear, heard) = channel();
     let ear = std::sync::Mutex::new(ear);
@@ -1656,7 +1656,7 @@ fn subthreads_stay_out_of_the_sidebar_and_mark_the_parent() {
         listed.project = project;
         listed.changes(|its| {
             its.parent = Some(top);
-            its.pretend("running", true);
+            its.patch("running", true);
         });
         let shared = meh_link::shared::Project::default();
         index.state.projects.insert(project, shared);
@@ -1692,7 +1692,7 @@ fn working_rings_stop_moving_when_disconnected() {
             .threads
             .get_mut(&thread)
             .unwrap()
-            .changes(|its| its.pretend("running", true));
+            .changes(|its| its.patch("running", true));
     });
     let view = viewed(&mut bench);
     assert_eq!(view["sections"][0]["rows"][0]["working"], true);

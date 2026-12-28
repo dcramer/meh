@@ -75,7 +75,7 @@ struct How {
 struct Repository {
     how: Arc<Mutex<How>>,
     slow: Arc<watch::Sender<bool>>,
-    folder: Arc<meh_testing::Folder>,
+    folder: Arc<meh_testing::TestDir>,
 }
 
 impl Repository {
@@ -85,7 +85,7 @@ impl Repository {
         let repository = Self {
             how: Arc::default(),
             slow: Arc::default(),
-            folder: Arc::new(meh_testing::Folder::new()),
+            folder: Arc::new(meh_testing::TestDir::new()),
         };
         repository.push(FIRST);
         repository.commits("acme/small", SMALL);

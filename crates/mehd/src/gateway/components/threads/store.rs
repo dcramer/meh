@@ -314,7 +314,7 @@ mod tests {
 
     #[test]
     fn a_thread_thats_listed_again_keeps_its_exports() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let store = Store::open(&folder.join("gateway.db")).unwrap();
         let tx = store.begin(Keep::Soon).unwrap();
         tx.pragma_update(None, "recursive_triggers", true).unwrap();

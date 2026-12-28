@@ -434,13 +434,13 @@ impl IsolationBackend for Bubblewrap {
 mod tests {
     use super::*;
     use crate::processes::is_there_under;
-    use meh_testing::{Need, needs};
+    use meh_testing::{Requirement, require};
     use std::task::{Context, Waker};
 
     #[tokio::test]
     async fn one_nobody_waits_for_anymore_still_ends() {
-        needs(Need::Sandboxes);
-        let folder = meh_testing::Folder::new();
+        require(Requirement::Sandboxes);
+        let folder = meh_testing::TestDir::new();
         let backend = Bubblewrap {
             home: folder.join("home"),
         };

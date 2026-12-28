@@ -167,7 +167,7 @@ mod tests {
 
     #[tokio::test]
     async fn all_of_it_arrives_only_yours_and_nothing_stays_behind() {
-        let home = meh_testing::Folder::new();
+        let home = meh_testing::TestDir::new();
         let bytes: Vec<u8> = (0..CHUNK * 3 + 7).map(|at| at as u8).collect();
         let size = Some(bytes.len() as u64);
         let sent = holding(&home, &bytes).into_body(SendProgress::new(), pending());
@@ -182,7 +182,7 @@ mod tests {
 
     #[tokio::test]
     async fn whats_cut_off_short_or_too_big_for_the_disk_isnt_kept() {
-        let home = meh_testing::Folder::new();
+        let home = meh_testing::TestDir::new();
         let sent = holding(&home, b"half of it").into_body(SendProgress::new(), async {});
         let cut_off = DatabaseCopy::receive(&home, None, sent.await.unwrap()).await;
         assert!(cut_off.is_err());

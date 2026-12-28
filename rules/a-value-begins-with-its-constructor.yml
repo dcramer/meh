@@ -4,10 +4,10 @@ severity: error
 message: >-
   A value written out field by field has to be changed in every test when it gets a new field. Use Device::new from
   meh-link, name only what differs, and end with ..Device::new(name, kind, key). For a thread's first event use
-  meh_testing::created, and for its summary meh_testing::summary. Set what differs on what they return.
+  meh_testing::created_event, and for its summary meh_testing::thread_summary. Set what differs on what they return.
 ignores:
   - 'crates/meh-proto/**'
-  - 'crates/meh-testing/src/pretend.rs'
+  - 'crates/meh-testing/src/fixtures.rs'
 rule:
   kind: struct_expression
   any:

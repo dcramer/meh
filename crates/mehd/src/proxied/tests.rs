@@ -34,7 +34,7 @@ enum How {
 }
 
 proptest! {
-    #![proptest_config(meh_testing::alike(256))]
+    #![proptest_config(meh_testing::proptest_config(256))]
 
     #[test]
     fn a_request_leads_to_the_one_host_that_all_of_it_names(

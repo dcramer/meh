@@ -240,7 +240,7 @@ pub mod tests {
         event::{Awaited, Checks, PrStatus, PullRequest, Wait},
         id::{DeviceId, ProfileId, ProjectId, WaitId},
     };
-    use meh_testing::Pretend as _;
+    use meh_testing::PatchSummary as _;
 
     pub const HOUR: u64 = 60 * 60 * 1000;
 
@@ -257,7 +257,7 @@ pub mod tests {
     }
 
     pub fn thread(pr: Option<PrState>) -> Summary {
-        let mut summary = meh_testing::summary("t", ProfileId::made_at(1), 0);
+        let mut summary = meh_testing::thread_summary("t", ProfileId::made_at(1), 0);
         summary.pr = pr.map(|state| PullRequest {
             node: String::new(),
             title: String::new(),
@@ -365,14 +365,14 @@ pub mod tests {
     fn a_finished_pull_request_isnt_the_end_of_a_thread_that_goes_on() {
         let goes_on: [fn(&mut Summary); 5] = [
             |s| s.waits = vec![a_wait()],
-            |s| s.pretend("due", true),
+            |s| s.patch("due", true),
             |s| {
-                s.pretend("failed", true);
+                s.patch("failed", true);
                 s.waits = vec![a_wait()];
             },
             |s| {
-                s.pretend("failed", true);
-                s.pretend("due", true);
+                s.patch("failed", true);
+                s.patch("due", true);
             },
             |s| {
                 s.wake_ups = vec![meh_proto::event::WakeUp {
@@ -395,7 +395,7 @@ pub mod tests {
                 assert!(!stale(&root, 0, long), "{pr:?}, {at}");
             }
             let mut over = subthread(pr);
-            over.pretend("failed", true);
+            over.patch("failed", true);
             assert!(goes(&over).is_some(), "{pr:?}: it failed, and that's all");
         }
     }
@@ -419,7 +419,7 @@ pub mod tests {
     #[test]
     fn a_family_stays_while_one_of_it_runs_or_goes_on() {
         let wakes_up = |s: &mut Summary| {
-            s.pretend("failed", true);
+            s.patch("failed", true);
             s.wake_ups = vec![meh_proto::event::WakeUp {
                 id: "c".into(),
                 text: "Look at the release".into(),
@@ -428,16 +428,16 @@ pub mod tests {
         };
         let stays: [fn(&mut Summary); 6] = [
             wakes_up,
-            |s| s.pretend("running", true),
+            |s| s.patch("running", true),
             |s| {
-                s.pretend("running", true);
-                s.pretend("blocked", true);
+                s.patch("running", true);
+                s.patch("blocked", true);
             },
-            |s| s.pretend("due", true),
+            |s| s.patch("due", true),
             |s| s.waits = vec![a_wait()],
             |s| {
-                s.pretend("paused_until_ms", 1);
-                s.pretend("auto_resume", true);
+                s.patch("paused_until_ms", 1);
+                s.patch("auto_resume", true);
             },
         ];
         for (at, change) in stays.iter().enumerate() {
@@ -502,7 +502,7 @@ pub mod tests {
             [root, child, grandchild].map(|id| has_family_to_stay_for(&all, id))
         };
         assert_eq!(below(|_| {}), [false; 3]);
-        assert_eq!(below(|s| s.pretend("due", true)), [true, true, false]);
+        assert_eq!(below(|s| s.patch("due", true)), [true, true, false]);
         assert_eq!(below(|s| s.waits = vec![a_wait()]), [true, true, false]);
         assert_eq!(below(|s| s.pinned = true), [true, true, false]);
         assert_eq!(below(|s| s.restored = true), [true, true, false]);
@@ -560,7 +560,7 @@ pub mod tests {
     #[test]
     fn never_while_someone_might_still_want_it() {
         let busy: [fn(&mut Summary); 7] = [
-            |s| s.pretend("running", true),
+            |s| s.patch("running", true),
             |s| {
                 s.background = vec![meh_proto::event::BackgroundTask {
                     id: "b1".into(),
@@ -571,7 +571,7 @@ pub mod tests {
                 }];
             },
             |s| s.question = Some(meh_proto::id::QuestionId::made_at(1)),
-            |s| s.pretend("paused_until_ms", 1),
+            |s| s.patch("paused_until_ms", 1),
             |s| s.waits = vec![a_wait()],
             |s| s.pinned = true,
             |s| s.restored = true,
@@ -587,7 +587,7 @@ pub mod tests {
     async fn a_subthread_whose_pull_request_opened_again_no_longer_leaves() {
         use meh_proto::{known::Known, pr::PrDetail};
 
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local_device = crate::test_worker::local_device(&folder);
         let root = crate::local_device::tests::with_a_thread(&local_device, &folder).await;
         let thread =

@@ -963,7 +963,7 @@ mod tests {
 
     #[test]
     fn migrations_support_ddl_alter_rebuild_and_cascade_foreign_keys() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let path = folder.join("ext.db");
         let mut db = ExtensionDb::open_file(&path, &[STEP_1]).unwrap();
         assert_eq!(db.version().unwrap(), 1);
@@ -1037,7 +1037,7 @@ mod tests {
 
     #[test]
     fn failed_migration_rolls_back_atomically() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let path = folder.join("ext.db");
         let mut db = ExtensionDb::open_file(&path, &[STEP_1]).unwrap();
         let bad = MigrationStep {
@@ -1121,7 +1121,7 @@ mod tests {
 
     #[test]
     fn cache_recreates_on_edited_step_downgrade_or_corruption_but_not_on_transient_errors() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let path = folder.join("ext.db");
         let mut db = ExtensionDb::open_file(&path, &[STEP_1, STEP_2]).unwrap();
         let mut budget = RenderBudget::default();
@@ -1506,7 +1506,7 @@ mod tests {
 
     #[test]
     fn cancelled_cold_open_and_failed_recreate_never_strand_memory_db() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let cancelled_path = folder.join("never-created.db");
         let cancel = Arc::new(Cancellation::new());
         cancel.cancel();

@@ -128,7 +128,7 @@ fn one_that_cant_be_read_never_counts_as_gone() {
 
 #[test]
 fn a_thread_you_said_to_keep_stays_kept_until_its_deleted() {
-    let folder = meh_testing::Folder::new();
+    let folder = meh_testing::TestDir::new();
     let path = folder.join("threads.db");
     let old = rusqlite::Connection::open(&path).unwrap();
     old.execute_batch(FROM_BEFORE).unwrap();
@@ -151,7 +151,7 @@ fn a_thread_you_said_to_keep_stays_kept_until_its_deleted() {
 
 #[test]
 fn a_database_from_before_finds_subthreads_and_whose_a_pull_request_is() {
-    let folder = meh_testing::Folder::new();
+    let folder = meh_testing::TestDir::new();
     let path = folder.join("threads.db");
     let old = made_by_an_older_mehd(&path, 32);
     let [top, child, archived, grandchild] = [1, 2, 3, 4].map(ThreadId::made_at);

@@ -1,23 +1,19 @@
-mod alike;
-mod disk;
-mod folder;
+mod blocking_pool;
+mod fixtures;
 mod git_server;
 pub mod media;
-mod needs;
-mod pretend;
-mod programs;
+mod proptest_config;
+mod requirements;
 mod signer;
+mod stub_bin;
+mod temp_dir;
 mod timeline;
 
-pub use alike::alike;
-pub use disk::{Disk, on_a_disk_that_stalls};
-pub use folder::{Folder, Within};
+pub use blocking_pool::{BlockingPool, with_stalled_blocking_pool};
+pub use fixtures::{PatchSummary, created_event, thread_summary};
 pub use git_server::{Committed, GitQuery, GitReply, GitServer};
-pub use needs::{Need, needs};
-pub use pretend::{Pretend, created, summary};
-#[cfg(unix)]
-pub use programs::pretend;
-pub use programs::{answer_of, lasting_program};
+pub use proptest_config::proptest_config;
+pub use requirements::{Requirement, require};
 pub use signer::Signer;
 use std::{
     fmt::Debug,
@@ -25,6 +21,10 @@ use std::{
     sync::mpsc::{Receiver, RecvTimeoutError},
     time::Duration,
 };
+#[cfg(unix)]
+pub use stub_bin::write_stub_script;
+pub use stub_bin::{run_command, sleep_script};
+pub use temp_dir::{Scoped, TestDir};
 pub use timeline::{Timeline, comes_to_rest, lives_through, quickly};
 use tokio::time::{Instant, advance, pause, resume, sleep, timeout};
 
@@ -207,7 +207,7 @@ mod tests {
 
     #[test]
     fn what_goes_to_disk_in_the_background_waits_while_it_stalls() {
-        on_a_disk_that_stalls(async |disk| {
+        with_stalled_blocking_pool(async |disk| {
             let here = std::env::current_dir().unwrap();
             disk.stalls();
             let looks = tokio::spawn(tokio::fs::metadata(here));

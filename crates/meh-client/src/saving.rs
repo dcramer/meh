@@ -125,7 +125,7 @@ mod tests {
 
     #[test]
     fn a_name_thats_taken_gets_a_number() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         assert_eq!(free(&folder, "a.zip"), folder.join("a.zip"));
         for taken in ["a.zip", "a (1).zip", "mehd", ".env"] {
             std::fs::write(folder.join(taken), "").unwrap();

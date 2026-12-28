@@ -5,7 +5,7 @@ use meh_link::api::{
     threads::{RemoveMessage, SendMessage},
 };
 use meh_proto::content::texts;
-use meh_testing::alike;
+use meh_testing::proptest_config;
 use proptest::{
     collection::vec,
     prelude::*,
@@ -342,7 +342,7 @@ impl Story {
 }
 
 proptest! {
-    #![proptest_config(alike(400))]
+    #![proptest_config(proptest_config(400))]
 
     #[test]
     fn no_story_loses_repeats_or_reorders_what_you_write(steps in vec(step(), 1..60)) {

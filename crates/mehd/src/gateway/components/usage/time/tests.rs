@@ -40,7 +40,7 @@ fn threads(all: &[(ThreadId, Option<ThreadId>, Said)]) -> Threads {
             at_ms: at * S,
             kind,
         };
-        let mut summary = meh_testing::summary("It", ProfileId::made_at(1), 0);
+        let mut summary = meh_testing::thread_summary("It", ProfileId::made_at(1), 0);
         summary.parent = *parent;
         for (seq, (at, kind)) in (2..).zip(events.iter().cloned()) {
             summary.apply(&event(seq, at, kind)).unwrap();

@@ -493,7 +493,7 @@ mod tests {
 
     #[test]
     fn a_mehd_that_hangs_is_stopped_too() {
-        let home = meh_testing::Folder::new();
+        let home = meh_testing::TestDir::new();
         fs::create_dir_all(home.join("run")).unwrap();
         let hears_nothing = "trap '' TERM; echo ready; exec sleep 600";
         let mut hung = Command::new("sh");
@@ -531,7 +531,7 @@ mod tests {
 
     #[test]
     fn launchd_runs_mehd_as_fast_as_apps_also_where_it_was_set_up_before() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let file = folder.join("tools.meh.mehd.plist");
         let (program, home) = (Path::new("/opt/a&b/mehd"), Home("/home/sam/.meh".into()));
         let new = plist(program, &home);

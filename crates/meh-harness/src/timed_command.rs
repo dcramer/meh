@@ -125,7 +125,7 @@ mod tests {
     }
 
     async fn once_it_says_its_pid(script: &str) -> (Child, Pid) {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let says = folder.join("pid");
         let running = begun(sh(script).env("SAYS", &says)).unwrap();
         let pid = async || std::fs::read_to_string(&says).ok()?.trim().parse().ok();

@@ -1,6 +1,6 @@
 use super::{delivering::Queue, *};
 use meh_link::api::NotSent;
-use meh_testing::{alike, comes_to_rest};
+use meh_testing::{comes_to_rest, proptest_config};
 use proptest::{
     collection::vec,
     prelude::*,
@@ -377,7 +377,7 @@ impl Story {
 }
 
 proptest! {
-    #![proptest_config(alike(8))]
+    #![proptest_config(proptest_config(8))]
 
     #[test]
     fn no_story_loses_repeats_or_reorders_what_waits_for_a_device(steps in vec(step(), 1..30)) {

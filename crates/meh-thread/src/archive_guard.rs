@@ -70,7 +70,7 @@ mod tests {
             at_ms: seq,
             kind,
         };
-        let mut summary = meh_testing::summary("Child", ProfileId::made_at(1), 1);
+        let mut summary = meh_testing::thread_summary("Child", ProfileId::made_at(1), 1);
         for event in (2..).zip(events).map(event) {
             summary.apply(&event).unwrap();
         }

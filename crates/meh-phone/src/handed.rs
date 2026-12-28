@@ -97,7 +97,7 @@ mod tests {
 
     #[test]
     fn only_the_newest_files_stay_and_none_after_a_restart() {
-        let home = meh_testing::Folder::new();
+        let home = meh_testing::TestDir::new();
         let handed = AllHanded::new(&home);
         let open = handed.to_a_panel.over(b"open").unwrap();
         let once = &handed.to_read_once;
@@ -113,7 +113,7 @@ mod tests {
 
     #[test]
     fn none_stay_once_its_gateway_is_left() {
-        let home = meh_testing::Folder::new();
+        let home = meh_testing::TestDir::new();
         let mut handed = AllHanded::new(&home);
         let before = [&handed.to_read_once, &handed.to_a_panel].map(Handed::clone);
         let paths = before.each_ref().map(|its| its.over(b"a picture").unwrap());

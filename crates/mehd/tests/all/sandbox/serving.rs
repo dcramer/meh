@@ -44,7 +44,7 @@ impl Landlord for Serves {
 #[tokio::test(flavor = "multi_thread")]
 async fn its_dev_server_answers_outside_only_while_it_runs() {
     needs_a_sandbox().await;
-    let folder = meh_testing::Folder::new();
+    let folder = meh_testing::TestDir::new();
     let held = crate::Port::reserve();
     let port = held.number;
     let thread = ThreadId::made_at(1);

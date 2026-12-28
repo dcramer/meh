@@ -47,7 +47,7 @@ const STALE: &str = "hush-of-maximus";
 const NOWHERE: [PathBuf; 0] = [];
 
 struct Computer {
-    home: meh_testing::Folder,
+    home: meh_testing::TestDir,
     port: crate::Port,
     running: Option<Child>,
     waits_for_start: Option<u32>,
@@ -56,7 +56,7 @@ struct Computer {
 
 impl Computer {
     fn new(name: &str) -> Self {
-        let home = meh_testing::Folder::new();
+        let home = meh_testing::TestDir::new();
         let mut config = Config::load(&Home(home.clone())).unwrap();
         config.name = name.into();
         config.save(&Home(home.clone())).unwrap();

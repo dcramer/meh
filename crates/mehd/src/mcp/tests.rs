@@ -14,13 +14,13 @@ const PRETEND: &str = include_str!("../../tests/data/mcp.sh");
 const META: &str = "io.modelcontextprotocol";
 
 struct Program {
-    folder: meh_testing::Folder,
+    folder: meh_testing::TestDir,
     place: Place,
 }
 
 impl Program {
     fn that(speaks: &str) -> Self {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let heard = folder.join("heard").display().to_string();
         let place = Place::Program(Start {
             name: "pretend".into(),

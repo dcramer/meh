@@ -4,7 +4,7 @@ use crate::{
     git_credentials,
 };
 use meh_link::api::Hidden;
-use meh_testing::{Committed, Folder};
+use meh_testing::{Committed, TestDir};
 use std::time::Duration;
 
 const ITS: &str = "acme/tools";
@@ -20,14 +20,14 @@ const TOKEN: (&str, &str) = ("x-access-token", "gho-1");
 struct Home {
     repository: RemoteRepository,
     github: GitHub,
-    folder: Folder,
+    folder: TestDir,
 }
 
 impl Home {
     async fn new() -> Self {
         let (repository, at) = RemoteRepository::starts(7, "Acme/tools").await;
         repository.commits(&[FIRST]);
-        let folder = Folder::new();
+        let folder = TestDir::new();
         let site = at.clone();
         let github = GitHub::new(Places { site, api: at }, folder.join("clones"));
         Self {

@@ -314,7 +314,7 @@ mod tests {
             [state().into(), Lend::nothing().into()],
         ];
         for orders in both {
-            let folder = meh_testing::Folder::new();
+            let folder = meh_testing::TestDir::new();
             let local_device = test_worker::local_device(&folder);
             let (session, _reports) = local_device.open(None).await;
             for (id, what) in (1..).zip(orders) {

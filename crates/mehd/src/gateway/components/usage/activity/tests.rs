@@ -11,7 +11,7 @@ use meh_proto::{
     tally::Tally,
     thread::Rest,
 };
-use meh_testing::Folder;
+use meh_testing::TestDir;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fmt::Debug,
@@ -72,7 +72,7 @@ fn turn(number: u64, thread: u64, ended_ms: u64, usage: impl Into<Tally>) -> Tur
     }
 }
 
-fn book(folder: &Folder) -> Book {
+fn book(folder: &TestDir) -> Book {
     let path = folder.join("gateway.db");
     drop(Store::open(&path).unwrap());
     Book::open(&path).unwrap()
@@ -91,7 +91,7 @@ fn look(book: &Book, asked: &GetActivity) -> Activity {
 
 #[test]
 fn a_turn_of_two_models_counts_its_work_once_and_each_models_tokens() {
-    let folder = Folder::new();
+    let folder = TestDir::new();
     let book = book(&folder);
     let by_model = [("big".to_owned(), used(30)), ("small".to_owned(), used(5))];
     let two = Tally {
@@ -128,7 +128,7 @@ fn a_turn_of_two_models_counts_its_work_once_and_each_models_tokens() {
 
 #[test]
 fn an_older_copy_of_a_turn_doesnt_take_away_what_is_known_of_it() {
-    let folder = Folder::new();
+    let folder = TestDir::new();
     let book = book(&folder);
     let made = Made {
         commits: 2,
@@ -155,7 +155,7 @@ fn an_older_copy_of_a_turn_doesnt_take_away_what_is_known_of_it() {
 
 #[test]
 fn whether_a_turn_was_blocked_is_known_only_of_those_that_said_so() {
-    let folder = Folder::new();
+    let folder = TestDir::new();
     let book = book(&folder);
     let said = |number, was_blocked| TurnUsed {
         did: Some(Did {
@@ -185,7 +185,7 @@ fn whether_a_turn_was_blocked_is_known_only_of_those_that_said_so() {
 
 #[test]
 fn another_turn_in_the_place_of_one_doesnt_get_what_that_one_did() {
-    let folder = Folder::new();
+    let folder = TestDir::new();
     let book = book(&folder);
     let other = TurnUsed {
         did: None,
@@ -199,7 +199,7 @@ fn another_turn_in_the_place_of_one_doesnt_get_what_that_one_did() {
 
 #[test]
 fn what_was_never_counted_isnt_counted_as_nothing() {
-    let folder = Folder::new();
+    let folder = TestDir::new();
     let book = book(&folder);
     let old = TurnUsed {
         did: None,
@@ -214,7 +214,7 @@ fn what_was_never_counted_isnt_counted_as_nothing() {
 
 #[test]
 fn a_family_counts_under_the_thread_on_top_and_a_circle_ends() {
-    let folder = Folder::new();
+    let folder = TestDir::new();
     let book = book(&folder);
     let below = |number, thread, parent| TurnUsed {
         parent: Some(id(parent)),
@@ -236,7 +236,7 @@ fn a_family_counts_under_the_thread_on_top_and_a_circle_ends() {
 
 #[test]
 fn a_threads_work_counts_under_whoever_is_above_it_now() {
-    let folder = Folder::new();
+    let folder = TestDir::new();
     let book = book(&folder);
     let below = |number, thread, parent| TurnUsed {
         parent: Some(id(parent)),
@@ -272,7 +272,7 @@ fn a_threads_work_counts_under_whoever_is_above_it_now() {
 
 #[test]
 fn a_clock_that_was_wrong_cant_add_years_of_work() {
-    let folder = Folder::new();
+    let folder = TestDir::new();
     let book = book(&folder);
     let odd = TurnUsed {
         began_ms: 0,
@@ -284,7 +284,7 @@ fn a_clock_that_was_wrong_cant_add_years_of_work() {
 
 #[test]
 fn profiles_with_one_key_are_one() {
-    let folder = Folder::new();
+    let folder = TestDir::new();
     let book = book(&folder);
     let with = |number, profile| TurnUsed {
         profile: id(profile),
@@ -311,7 +311,7 @@ fn profiles_with_one_key_are_one() {
 
 #[test]
 fn until_and_focus_scope_totals_without_changing_periods() {
-    let folder = Folder::new();
+    let folder = TestDir::new();
     let book = book(&folder);
     let priced = Usage {
         output: 40,

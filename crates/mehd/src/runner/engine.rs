@@ -2127,14 +2127,14 @@ mod tests {
     }
 
     struct Bench {
-        _folder: meh_testing::Folder,
+        _folder: meh_testing::TestDir,
         engine: Arc<Engine>,
         thread: ThreadId,
     }
 
     impl Bench {
         fn new() -> Self {
-            let folder = meh_testing::Folder::new();
+            let folder = meh_testing::TestDir::new();
             let agent_socket = AgentSocket::new(&folder, "mehd".into());
             let engine = Engine::new(
                 "r".into(),

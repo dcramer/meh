@@ -13,18 +13,18 @@ const ONE_COMMIT: &str = "git init -q -b main && git add -f . \
      commit -q --allow-empty -m first";
 
 #[derive(Debug)]
-pub struct Folder {
+pub struct TestDir {
     at: PathBuf,
     stays_if_it_fails: bool,
 }
 
 #[derive(Debug)]
-pub struct Within<T> {
+pub struct Scoped<T> {
     is: T,
-    _folder: Folder,
+    _folder: TestDir,
 }
 
-impl Folder {
+impl TestDir {
     #[expect(clippy::new_without_default, reason = "it makes a folder")]
     pub fn new() -> Self {
         Self::inside(&std::env::temp_dir())
@@ -65,8 +65,8 @@ impl Folder {
         folder
     }
 
-    pub fn holds<T>(self, make: impl FnOnce(PathBuf) -> T) -> Within<T> {
-        Within {
+    pub fn holds<T>(self, make: impl FnOnce(PathBuf) -> T) -> Scoped<T> {
+        Scoped {
             is: make(self.at.clone()),
             _folder: self,
         }
@@ -97,7 +97,7 @@ fn remove_also_what_is_locked(folder: &Path) {
     }
 }
 
-impl Drop for Folder {
+impl Drop for TestDir {
     fn drop(&mut self) {
         let is_wanted = self.stays_if_it_fails && std::thread::panicking();
         if !is_wanted && std::env::var_os("KEEP").is_none() {
@@ -106,7 +106,7 @@ impl Drop for Folder {
     }
 }
 
-impl Deref for Folder {
+impl Deref for TestDir {
     type Target = PathBuf;
 
     fn deref(&self) -> &PathBuf {
@@ -114,25 +114,25 @@ impl Deref for Folder {
     }
 }
 
-impl AsRef<Path> for Folder {
+impl AsRef<Path> for TestDir {
     fn as_ref(&self) -> &Path {
         &self.at
     }
 }
 
-impl AsRef<OsStr> for Folder {
+impl AsRef<OsStr> for TestDir {
     fn as_ref(&self) -> &OsStr {
         self.at.as_ref()
     }
 }
 
-impl<T: AsRef<Path>> AsRef<Path> for Within<T> {
+impl<T: AsRef<Path>> AsRef<Path> for Scoped<T> {
     fn as_ref(&self) -> &Path {
         self.is.as_ref()
     }
 }
 
-impl<T> Deref for Within<T> {
+impl<T> Deref for Scoped<T> {
     type Target = T;
 
     fn deref(&self) -> &T {
@@ -140,7 +140,7 @@ impl<T> Deref for Within<T> {
     }
 }
 
-impl<T> DerefMut for Within<T> {
+impl<T> DerefMut for Scoped<T> {
     fn deref_mut(&mut self) -> &mut T {
         &mut self.is
     }
@@ -153,7 +153,7 @@ mod tests {
 
     #[test]
     fn a_folder_is_there_until_nothing_needs_it() {
-        let (one, other) = (Folder::new(), Folder::new());
+        let (one, other) = (TestDir::new(), TestDir::new());
         assert_ne!(*one, *other);
         let note = one.write("deep/note", "hi");
         assert_eq!(fs::read_to_string(&note).unwrap(), "hi");
@@ -165,7 +165,7 @@ mod tests {
 
     #[test]
     fn it_goes_also_when_something_in_it_is_locked() {
-        let folder = Folder::new();
+        let folder = TestDir::new();
         let note = folder.write("locked/note", "hi");
         let nobody = fs::Permissions::from_mode(0o000);
         fs::set_permissions(note.parent().unwrap(), nobody).unwrap();
@@ -176,7 +176,7 @@ mod tests {
 
     #[test]
     fn a_repository_has_one_commit_with_what_was_there() {
-        let folder = Folder::new();
+        let folder = TestDir::new();
         folder.write("repo/note", "hi");
         let repository = folder.repository("repo");
         let mut git = Command::new("git");

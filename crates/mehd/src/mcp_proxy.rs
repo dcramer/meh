@@ -1497,7 +1497,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_connector_thats_removed_as_it_starts_doesnt_start() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local_device = test_worker::local_device(&folder);
         let config = ServerConfig {
             name: "notes".into(),

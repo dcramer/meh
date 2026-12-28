@@ -212,7 +212,7 @@ mod tests {
     use crate::gateway::{Keep, store::Store};
 
     struct Bench {
-        folder: meh_testing::Folder,
+        folder: meh_testing::TestDir,
         store: Store,
         receipts: Receipts,
         device: DeviceId,
@@ -227,7 +227,7 @@ mod tests {
 
     impl Bench {
         fn new() -> Self {
-            let folder = meh_testing::Folder::new();
+            let folder = meh_testing::TestDir::new();
             let store = Store::open(&folder.join("gateway.db")).unwrap();
             Self {
                 receipts: opened(&store),

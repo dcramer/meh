@@ -388,7 +388,7 @@ async fn mehd_adapted_session_runs_full_turn_and_resume_through_acp_bridge() {
 
 #[tokio::test]
 async fn mehd_adapted_probe_interoperates_with_acp_bridge() {
-    let kept = meh_testing::Folder::new();
+    let kept = meh_testing::TestDir::new();
     let session_dir = kept.join("session-state").join(SESSION);
     std::fs::create_dir_all(&session_dir).unwrap();
 

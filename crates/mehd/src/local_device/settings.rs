@@ -255,7 +255,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_removed_profile_stops_its_threads_but_not_one_the_gateway_hasnt_heard_of() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local_device = test_worker::local_device(&folder);
         let thread = with_a_thread(&local_device, &folder).await;
         let its = local_device.worker().summary(thread).unwrap().profile;

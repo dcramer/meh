@@ -784,7 +784,7 @@ impl Worker {
 }
 
 struct Bench {
-    dir: meh_testing::Folder,
+    dir: meh_testing::TestDir,
     fake: Fake,
     worker: Worker,
     updates: broadcast::Receiver<Update>,
@@ -813,7 +813,7 @@ impl Bench {
     }
 
     fn new() -> Self {
-        let dir = meh_testing::Folder::new();
+        let dir = meh_testing::TestDir::new();
         dir.repository("repo");
         std::fs::create_dir(dir.join("trees")).unwrap();
         let fake = Fake::default();

@@ -559,7 +559,7 @@ mod tests {
         let program = "import time; held = memoryview(bytearray(60_000_000))\n\
                        for at in range(0, 60_000_000, 4096): held[at] = 1\n\
                        time.sleep(60)";
-        meh_testing::needs(meh_testing::Need::Program("python3"));
+        meh_testing::require(meh_testing::Requirement::Program("python3"));
         let mut command = Command::new("python3");
         command.args(["-c", program]);
         let mut greedy = command.envs(environment(thread, None)).spawn().unwrap();
@@ -672,7 +672,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn under_one_is_all_it_started_and_none_that_ended() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let ended = folder.join("ended");
         let script = format!(
             "(until grep -q sleep /proc/$$/comm; do sleep 0.01; done) & echo $! > '{}'; \
@@ -752,7 +752,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn what_lost_its_mark_belongs_to_what_started_it() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let started = folder.join("started");
         let (ours, other) = (ThreadId::made_at(1), ThreadId::made_at(1));
         let path = started.display();
@@ -778,7 +778,7 @@ mod tests {
     #[tokio::test]
     async fn asks_what_starts_meanwhile_to_stop_too() {
         let thread = ThreadId::made_at(1);
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let ready = folder.join("ready");
         let late = "trap 'trap - TERM; sleep 600 & exit' TERM";
         let script = format!("sleep 600 & {late}; : > '{}'; wait", ready.display());
@@ -793,7 +793,7 @@ mod tests {
 
     #[tokio::test]
     async fn stops_an_agent_with_what_it_runs_and_not_what_it_left_running() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let [agent, left, ready] = ["agent", "left", "ready"].map(|name| folder.join(name));
         std::os::unix::fs::symlink("/bin/sh", &agent).unwrap();
         let script = "(sleep 60 & echo $! > left); sleep 60 & touch ready; wait";
@@ -827,7 +827,7 @@ mod tests {
 
     #[tokio::test]
     async fn stops_a_threads_agent_and_not_what_started_it() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let agent = folder.join("agent");
         std::os::unix::fs::symlink("/bin/sleep", &agent).unwrap();
         let script = format!("{} 60 & exec sleep 60", agent.display());
@@ -856,8 +856,8 @@ mod tests {
 
     #[tokio::test]
     async fn stops_a_server_with_what_watches_it_and_no_other() {
-        meh_testing::needs(meh_testing::Need::Program("python3"));
-        let folder = meh_testing::Folder::new();
+        meh_testing::require(meh_testing::Requirement::Program("python3"));
+        let folder = meh_testing::TestDir::new();
         let [program, one, other] = ["server.py", "one", "other"].map(|name| folder.join(name));
         std::fs::write(&program, SERVER).unwrap();
         let serve = |port: &Path| format!("python3 '{}' '{}'", program.display(), port.display());
@@ -885,8 +885,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_server_in_its_agents_group_stops_without_the_agent() {
-        meh_testing::needs(meh_testing::Need::Program("python3"));
-        let folder = meh_testing::Folder::new();
+        meh_testing::require(meh_testing::Requirement::Program("python3"));
+        let folder = meh_testing::TestDir::new();
         let [program, port] = ["server.py", "port"].map(|name| folder.join(name));
         std::fs::write(&program, SERVER).unwrap();
         let (program, says) = (program.display(), port.display());
@@ -937,7 +937,7 @@ mod tests {
 
     #[tokio::test]
     async fn insists_on_what_only_its_parent_led_to_once_that_has_gone() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let left = folder.join("left");
         let script = format!(
             "env -u {MARK} sh -c 'trap \"\" TERM; echo $$ > \"{}\"; while :; do sleep 0.1; done' & wait",

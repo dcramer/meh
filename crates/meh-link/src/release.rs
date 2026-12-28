@@ -242,7 +242,7 @@ async fn download_with(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_testing::{Signer, on_a_disk_that_stalls, until};
+    use meh_testing::{Signer, until, with_stalled_blocking_pool};
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -304,7 +304,7 @@ mod tests {
                 socket.write_all(reply).await.unwrap();
             }
         });
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let to = folder.join("download");
         let right = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
         download(&url, right, &to).await.unwrap();
@@ -361,10 +361,10 @@ mod tests {
 
     #[test]
     fn a_download_that_broke_off_has_nothing_left_to_write() {
-        on_a_disk_that_stalls(async |disk| {
+        with_stalled_blocking_pool(async |disk| {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let url = format!("http://{}/file", listener.local_addr().unwrap());
-            let folder = meh_testing::Folder::new();
+            let folder = meh_testing::TestDir::new();
             let to = folder.join("download");
             let breaks_off = async {
                 let (mut socket, _) = listener.accept().await.unwrap();

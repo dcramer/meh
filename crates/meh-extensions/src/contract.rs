@@ -2,7 +2,7 @@ use super::{
     tests::{project, thread},
     *,
 };
-use meh_testing::alike;
+use meh_testing::proptest_config;
 use proptest::{
     collection::{btree_map, vec},
     prelude::*,
@@ -201,7 +201,7 @@ fn whatever_it_returns_a_client_can_show_or_is_told_why_not() {
     );
     let nothing = |_: Ask| async { Err("there's nothing here".to_owned()) };
     let shown = RefCell::new(0);
-    proptest!(alike(1024), |(at in prop_oneof![3 => a_view(), 1 => anything()])| {
+    proptest!(proptest_config(1024), |(at in prop_oneof![3 => a_view(), 1 => anything()])| {
         let drawn = now(it.panel(&thread(), at, nothing));
         *shown.borrow_mut() += u32::from(drawn.is_ok());
         let files = drawn.iter().flat_map(|its| its.view.files());
@@ -288,7 +288,7 @@ fn whatever_it_asks_for_only_what_it_may_gets_through() {
     ];
     let through = RefCell::new(BTreeSet::new());
     let made = RefCell::new(BTreeMap::new());
-    proptest!(alike(1024), |(
+    proptest!(proptest_config(1024), |(
         has in vec(any::<bool>(), SCOPES.len()),
         does in select(METHODS.to_vec()),
         about in vec(anything(), 0..3),
@@ -360,7 +360,7 @@ fn ours_answer_whatever_they_are_told_and_work_afterwards() {
         .filter(|it| it.is.page_of_its_account().is_some());
     let account_pages: Vec<_> = account_pages.collect();
     assert!(!account_pages.is_empty());
-    proptest!(alike(96), |(at in anything(), says in vec(prop::result::maybe_err(anything(), Just(())), 1..6))| {
+    proptest!(proptest_config(96), |(at in anything(), says in vec(prop::result::maybe_err(anything(), Just(())), 1..6))| {
         let next = RefCell::new(says.into_iter().map(|its| its.map_err(|()| "no luck".to_owned())).cycle());
         let host = |ask: Ask| {
             let said = next.borrow_mut().next().unwrap();

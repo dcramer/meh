@@ -198,11 +198,11 @@ mod tests {
     use crate::repository::start_point;
     use std::fs;
 
-    struct Folder(meh_testing::Folder);
+    struct Folder(meh_testing::TestDir);
 
     impl Folder {
         fn new() -> Self {
-            Self(meh_testing::Folder::new())
+            Self(meh_testing::TestDir::new())
         }
 
         fn has(&self, files: &[(&str, &str)]) {

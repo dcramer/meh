@@ -39,8 +39,8 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn one_thats_still_being_written_is_asked_once_it_is() {
-        let folder = meh_testing::Folder::new();
-        meh_testing::pretend(&folder, "codex", "echo codex-cli 0.178.0");
+        let folder = meh_testing::TestDir::new();
+        meh_testing::write_stub_script(&folder, "codex", "echo codex-cli 0.178.0");
         let program = folder.join("codex");
         let writing = std::fs::OpenOptions::new().append(true).open(&program);
         let refused = std::process::Command::new(&program).output().unwrap_err();

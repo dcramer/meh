@@ -455,7 +455,7 @@ fn encoded(text: &str) -> String {
 mod tests {
     use super::*;
     use base64::{Engine, engine::general_purpose::STANDARD};
-    use meh_testing::{Need, needs};
+    use meh_testing::{Requirement, require};
 
     #[test]
     fn it_looks_for_the_browsers_the_extension_lists() {
@@ -485,7 +485,7 @@ mod tests {
             is_dark: true,
         };
         let program = installed().await;
-        needs(Need::Chrome(program.as_deref()));
+        require(Requirement::Chrome(program.as_deref()));
         page.draw_with(&program.unwrap(), DRAWS_WITHIN)
             .await
             .unwrap()
@@ -551,9 +551,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_browser_that_stops_says_why() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let program = folder.join("chrome");
-        meh_testing::pretend(&folder, "chrome", "echo 'no room to draw' >&2");
+        meh_testing::write_stub_script(&folder, "chrome", "echo 'no room to draw' >&2");
         let page = Page {
             html: "<p>Hi".to_owned(),
             width: 700,
@@ -572,13 +572,13 @@ mod tests {
 
     #[tokio::test]
     async fn a_run_that_is_cancelled_ends_chrome_before_its_folder_goes() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let said = folder.join("said");
         let script = format!(
             "trap '' TERM\necho $$ \"$@\" > '{0}.new' && mv '{0}.new' '{0}'\nwhile :; do sleep 0.1; done",
             said.display()
         );
-        meh_testing::pretend(&folder, "chrome", &script);
+        meh_testing::write_stub_script(&folder, "chrome", &script);
         let program = folder.join("chrome");
         let run = tokio::spawn(async move {
             let page = Page {
@@ -603,7 +603,7 @@ mod tests {
 
     #[test]
     fn what_chrome_keeps_beside_its_profile_goes_with_it() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let beside = folder.join("com.google.Chrome.LoNfM5");
         std::fs::create_dir(&beside).unwrap();
         let profile = Profile(TempDir::new_in(&folder).unwrap());

@@ -391,11 +391,11 @@ fn trade_places(_: &Path, _: &Path) -> io::Result<()> {
 mod tests {
     use super::*;
 
-    struct Scratch(meh_testing::Folder);
+    struct Scratch(meh_testing::TestDir);
 
     impl Scratch {
         fn new() -> Self {
-            Self(meh_testing::Folder::new())
+            Self(meh_testing::TestDir::new())
         }
 
         fn program(&self, at: &str, says: &str) {

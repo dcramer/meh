@@ -1,11 +1,11 @@
 use super::*;
 use std::{os::unix::fs::PermissionsExt, path::Path};
 
-struct Folder(meh_testing::Folder);
+struct Folder(meh_testing::TestDir);
 
 impl Folder {
     fn new() -> Self {
-        Self(meh_testing::Folder::new())
+        Self(meh_testing::TestDir::new())
     }
 
     fn says(&self, path: &str, problem: Option<&str>) {
@@ -24,7 +24,7 @@ impl Folder {
 
     fn runs(&self, script: &str) {
         let text = format!("echo >> '{}/asked'\n{script}", self.0.display());
-        meh_testing::pretend(&self.0, "mehd", &text);
+        meh_testing::write_stub_script(&self.0, "mehd", &text);
     }
 
     fn program(&self) -> PathBuf {

@@ -176,8 +176,8 @@ mod tests {
         repository::fixture::{Repo, commit},
     };
 
-    fn folder() -> meh_testing::Folder {
-        let folder = meh_testing::Folder::new();
+    fn folder() -> meh_testing::TestDir {
+        let folder = meh_testing::TestDir::new();
         std::fs::create_dir_all(folder.join(".codex")).unwrap();
         let api = folder.join("api");
         std::fs::create_dir_all(&api).unwrap();

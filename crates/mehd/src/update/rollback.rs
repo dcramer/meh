@@ -677,8 +677,8 @@ pub mod tests {
         backup_folder(&Home(home.to_owned()), &Version::own().to_string()).join(name)
     }
 
-    fn home() -> meh_testing::Within<Home> {
-        meh_testing::Folder::new().holds(Home)
+    fn home() -> meh_testing::Scoped<Home> {
+        meh_testing::TestDir::new().holds(Home)
     }
 
     fn says(db: &Path) -> String {

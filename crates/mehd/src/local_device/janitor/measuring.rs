@@ -253,7 +253,7 @@ mod tests {
 
     #[test]
     fn each_folder_counts_once_for_what_made_it() {
-        let all = meh_testing::Folder::new();
+        let all = meh_testing::TestDir::new();
         let (thread, other) = (ThreadId::made_at(1), ThreadId::made_at(2));
         let phone = || "phone".to_owned();
         let folders = [
@@ -320,7 +320,7 @@ mod tests {
 
     #[test]
     fn agents_sessions_count_for_their_thread_wherever_an_agent_keeps_them() {
-        let (all, theirs) = (meh_testing::Folder::new(), meh_testing::Folder::new());
+        let (all, theirs) = (meh_testing::TestDir::new(), meh_testing::TestDir::new());
         let [one, two] = [1, 2].map(ThreadId::made_at);
         let earlier = "0b0e2f4e-6a51-4c55-9b0f-3d4b6f1f2a10";
         let last = "7c1d9a52-1f3e-4f0a-8a55-90c7f5d2b311";
@@ -356,7 +356,7 @@ mod tests {
         }
         let sessions = [(earlier, one), (last, one), (other, two), ("short", two)];
         let sessions = sessions.map(|(session, thread)| (session.to_owned(), thread));
-        let links = meh_testing::Folder::new();
+        let links = meh_testing::TestDir::new();
         let link = |to: &Path, at: &str| std::os::unix::fs::symlink(to, links.join(at)).unwrap();
         link(&all.join("accounts/claude"), "claude");
         link(all.parent().unwrap(), "above");

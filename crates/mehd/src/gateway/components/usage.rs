@@ -468,17 +468,17 @@ mod tests {
         tally::Tally,
         thread::Rest,
     };
-    use meh_testing::Folder;
+    use meh_testing::TestDir;
 
     struct Bench {
-        _folder: Folder,
+        _folder: TestDir,
         book: Book,
         its: (ThreadId, ProjectId, ProfileId),
     }
 
     impl Bench {
         fn new() -> Self {
-            let folder = Folder::new();
+            let folder = TestDir::new();
             let path = folder.join("gateway.db");
             drop(Store::open(&path).unwrap());
             let book = Book::open(&path).unwrap();

@@ -382,8 +382,8 @@ echo "Joined atlas""#;
     }
 
     #[cfg(unix)]
-    fn new_home() -> meh_testing::Folder {
-        meh_testing::Folder::new()
+    fn new_home() -> meh_testing::TestDir {
+        meh_testing::TestDir::new()
     }
 
     #[cfg(unix)]

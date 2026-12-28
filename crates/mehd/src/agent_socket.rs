@@ -250,7 +250,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_key_speaks_for_its_own_thread_only() {
-        let dir = meh_testing::Folder::new();
+        let dir = meh_testing::TestDir::new();
         let socket_server = AgentSocket::new(&dir, "/opt/meh/meh".into());
         let agent: AgentHandler = Arc::new(|thread, method, params| {
             Box::pin(async move {
@@ -310,7 +310,7 @@ mod tests {
 
     #[tokio::test]
     async fn check_socket_path_and_bind_unix_agree_at_the_limit() {
-        let dir = meh_testing::Folder::new();
+        let dir = meh_testing::TestDir::new();
         let base = dir.display().to_string();
         let mut max_len = base.len() + 2;
         while SocketAddr::from_pathname(dir.join("a".repeat(max_len - base.len() - 1))).is_ok() {

@@ -74,7 +74,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_receipt_is_kept_for_its_own_key_and_one_holds_it_at_a_time() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let path = folder.join("device.key");
         let (key, new) = (DeviceKey::generate(), DeviceKey::generate());
         let receipts = Receipts::beside(&path, key.public()).await;

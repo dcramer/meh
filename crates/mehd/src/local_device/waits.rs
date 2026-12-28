@@ -459,7 +459,7 @@ mod tests {
         let _ = updates.send(Update::Event {
             thread: ThreadId::made_at(1),
             project: ProjectId::made_at(1),
-            summary: Box::new(meh_testing::summary("one", ProfileId::made_at(1), 1)),
+            summary: Box::new(meh_testing::thread_summary("one", ProfileId::made_at(1), 1)),
             event: Event {
                 seq: 1,
                 at_ms: 1,

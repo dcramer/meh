@@ -105,7 +105,7 @@ impl Said {
 }
 
 pub struct Place {
-    pub folder: meh_testing::Folder,
+    pub folder: meh_testing::TestDir,
     pub port: crate::Port,
     pub running: Option<Child>,
     pub person: Option<Client>,
@@ -120,10 +120,10 @@ pub async fn once_its_up(client: &Client) -> Index {
 
 impl Place {
     pub fn new() -> Self {
-        Self::within(meh_testing::Folder::new())
+        Self::within(meh_testing::TestDir::new())
     }
 
-    pub fn within(folder: meh_testing::Folder) -> Self {
+    pub fn within(folder: meh_testing::TestDir) -> Self {
         let place = Self {
             folder,
             port: crate::Port::reserve(),

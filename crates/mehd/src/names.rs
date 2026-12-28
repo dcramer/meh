@@ -156,7 +156,7 @@ pub mod tests {
             listed: Listed::new(
                 DeviceId::made_at(1),
                 ProjectId::made_at(1),
-                meh_testing::summary(title, ProfileId::made_at(1), ms),
+                meh_testing::thread_summary(title, ProfileId::made_at(1), ms),
             ),
         }
     }

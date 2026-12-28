@@ -161,7 +161,7 @@ async fn the_key_stays_here_however_its_written() {
         start_proxy(Around::default()).await,
         MockServer::listen(OK_RESPONSE).await,
     );
-    let folder = meh_testing::Folder::new();
+    let folder = meh_testing::TestDir::new();
     let around = Around {
         https: Some(format!("http://127.0.0.1:{}", upstream.port)),
         ..Around::default()
@@ -205,7 +205,7 @@ async fn the_key_stays_here_however_its_written() {
 
 #[tokio::test]
 async fn a_host_with_a_name_before_it_goes_nowhere() {
-    let folder = meh_testing::Folder::new();
+    let folder = meh_testing::TestDir::new();
     let upstream = MockServer::listen(OK_RESPONSE).await;
     let around = Around {
         https: Some(format!("http://127.0.0.1:{}", upstream.port)),
@@ -331,7 +331,7 @@ fn socket_request(host: &str, authorization: Option<&str>) -> String {
 
 #[tokio::test]
 async fn over_the_socket_its_own_hosts_need_the_key_too() {
-    let folder = meh_testing::Folder::new();
+    let folder = meh_testing::TestDir::new();
     let socket = folder.join("door");
     let proxy = start_proxy_at(Some(&socket), Around::default()).await;
     let send = |host: &'static str, key: Option<String>| {
@@ -360,7 +360,7 @@ async fn over_the_socket_its_own_hosts_need_the_key_too() {
 
 #[tokio::test]
 async fn over_the_socket_other_hosts_are_asked_encrypted_and_by_way_of_somebodys_own_proxy() {
-    let folder = meh_testing::Folder::new();
+    let folder = meh_testing::TestDir::new();
     let (http, socks) = (
         MockServer::listen(OK_RESPONSE).await,
         MockServer::listen(OK_RESPONSE).await,
@@ -391,7 +391,7 @@ async fn over_the_socket_other_hosts_are_asked_encrypted_and_by_way_of_somebodys
 
 #[tokio::test]
 async fn a_folder_thats_too_deep_for_a_socket_says_so() {
-    let folder = meh_testing::Folder::new();
+    let folder = meh_testing::TestDir::new();
     let deep = folder.join("a".repeat(120));
     let why = start(test_config(Around::default()), Some(&deep), ())
         .await
@@ -437,7 +437,7 @@ fn every_link_to_its_own_hosts_leads_back_here() {
 
 #[tokio::test]
 async fn a_request_that_names_two_hosts_goes_nowhere() {
-    let folder = meh_testing::Folder::new();
+    let folder = meh_testing::TestDir::new();
     let (proxy, upstream) = (
         start_proxy_at(Some(&folder.join("door")), Around::default()).await,
         MockServer::listen(OK_RESPONSE).await,

@@ -1,4 +1,4 @@
-use meh_testing::{Need, needs};
+use meh_testing::{Requirement, require};
 use std::{
     fmt::Display,
     fs,
@@ -8,17 +8,17 @@ use std::{
 pub const WHAT_LOOK_SAYS: &str = "Look at it with both eyes";
 
 pub fn with_a_home(test: impl FnOnce(&Path)) {
-    needs(Need::LimitsOnPorts);
-    let home = meh_testing::Folder::new();
+    require(Requirement::LimitsOnPorts);
+    let home = meh_testing::TestDir::new();
     unsafe { std::env::set_var("HOME", &*home) };
     test(&home);
 }
 
-pub struct Site(meh_testing::Folder);
+pub struct Site(meh_testing::TestDir);
 
 impl Site {
     pub fn new() -> Self {
-        let at = meh_testing::Folder::new();
+        let at = meh_testing::TestDir::new();
         for folder in ["repo", "account", "trees"] {
             fs::create_dir_all(at.join(folder)).unwrap();
         }

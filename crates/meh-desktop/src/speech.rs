@@ -131,14 +131,14 @@ async fn run(
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use meh_testing::{Folder, Within};
+    use meh_testing::{Scoped, TestDir};
 
     async fn next(heard: &mut UnboundedReceiver<Heard>) -> Heard {
         meh_testing::soon(heard.recv()).await.unwrap()
     }
 
-    fn pretend(text: &str) -> Within<PathBuf> {
-        let program = Folder::new().holds(|folder| folder.join("meh-speech"));
+    fn pretend(text: &str) -> Scoped<PathBuf> {
+        let program = TestDir::new().holds(|folder| folder.join("meh-speech"));
         crate::pretend::program(&program, text);
         program
     }

@@ -82,7 +82,7 @@ mod tests {
 
     #[test]
     fn only_old_ones_are_swept_and_nothing_else() {
-        let place = meh_testing::Folder::new();
+        let place = meh_testing::TestDir::new();
         let folder = place.join("taken");
         remove_stale(&folder, Duration::ZERO).unwrap();
         let left = TempDir::new_in(&folder).unwrap();

@@ -16,7 +16,11 @@ impl Checkout {
             began.display(),
             goes_on.display()
         );
-        meh_testing::pretend(&bench.dir.join("repo/.git/hooks"), "post-checkout", &script);
+        meh_testing::write_stub_script(
+            &bench.dir.join("repo/.git/hooks"),
+            "post-checkout",
+            &script,
+        );
         Self { goes_on, began }
     }
 

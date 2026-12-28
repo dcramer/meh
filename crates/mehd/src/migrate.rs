@@ -200,11 +200,11 @@ mod tests {
     const FAIL: Step = Step::Code("fail", |_| Err("out of luck".into()));
     const COMMIT: Step = Step::Sql("COMMIT");
 
-    struct Folder(meh_testing::Folder);
+    struct Folder(meh_testing::TestDir);
 
     impl Folder {
         fn new() -> Self {
-            Self(meh_testing::Folder::new())
+            Self(meh_testing::TestDir::new())
         }
 
         fn db(&self) -> PathBuf {

@@ -217,7 +217,7 @@ mod tests {
 
     #[tokio::test]
     async fn saved_tools_are_described_once_their_keys_are_here_and_nothing_starts() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local_device = test_worker::local_device(&folder);
         let (id, started) = (ConnectorId::made_at(1), folder.join("started"));
         let connector = Connector {

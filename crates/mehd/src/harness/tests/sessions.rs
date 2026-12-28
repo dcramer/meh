@@ -31,7 +31,7 @@ fn left(folder: &Path) -> Vec<String> {
 
 #[test]
 fn only_that_sessions_files_go() {
-    let folder = meh_testing::Folder::new();
+    let folder = meh_testing::TestDir::new();
     for id in [OWN, OTHER] {
         for path in [
             format!("projects/-home-dana-api/{id}.jsonl"),
@@ -58,7 +58,7 @@ fn only_that_sessions_files_go() {
 
 #[test]
 fn a_session_comes_along_once_and_no_others() {
-    let root = meh_testing::Folder::new();
+    let root = meh_testing::TestDir::new();
     let (theirs, ours) = (root.join("theirs"), root.join("ours"));
     for (harness, paths) in [
         (
@@ -105,7 +105,7 @@ fn a_session_comes_along_once_and_no_others() {
 
 #[test]
 fn a_session_that_only_came_along_in_part_comes_whole_the_next_time() {
-    let root = meh_testing::Folder::new();
+    let root = meh_testing::TestDir::new();
     let (theirs, ours) = (root.join("theirs"), root.join("ours"));
     let paths = [
         format!("projects/-home-dana-api/{OWN}.jsonl"),
@@ -120,7 +120,7 @@ fn a_session_that_only_came_along_in_part_comes_whole_the_next_time() {
 
 #[test]
 fn a_folder_that_only_came_along_in_part_gets_the_rest() {
-    let root = meh_testing::Folder::new();
+    let root = meh_testing::TestDir::new();
     let (theirs, ours) = (root.join("theirs"), root.join("ours"));
     let paths = ["one.md", "two.md"].map(|file| format!("antigravity-cli/brain/{OWN}/{file}"));
     write(&theirs, &paths[0]);
@@ -136,7 +136,7 @@ fn a_folder_that_only_came_along_in_part_gets_the_rest() {
 #[test]
 fn a_session_thats_here_goes_on_whatever_is_wrong_in_the_persons_folder() {
     use std::os::unix::fs::PermissionsExt;
-    let root = meh_testing::Folder::new();
+    let root = meh_testing::TestDir::new();
     let (theirs, ours) = (root.join("theirs"), root.join("ours"));
     write(&theirs, "projects/-home-dana-other/one.jsonl");
     let other = theirs.join("projects/-home-dana-other");
@@ -162,7 +162,7 @@ fn a_session_thats_here_goes_on_whatever_is_wrong_in_the_persons_folder() {
 
 #[test]
 fn a_copy_that_stopped_halfway_never_counts() {
-    let root = meh_testing::Folder::new();
+    let root = meh_testing::TestDir::new();
     for path in ["from/one", "from/two", "to/.brain.coming/one"] {
         write(&root, path);
     }
@@ -175,7 +175,7 @@ fn a_copy_that_stopped_halfway_never_counts() {
 
 #[test]
 fn a_session_that_came_along_only_goes_from_mehs_own_folder() {
-    let root = meh_testing::Folder::new();
+    let root = meh_testing::TestDir::new();
     let (theirs, ours) = (root.join("theirs"), root.join("ours"));
     let path = format!("projects/-home-dana-api/{OWN}.jsonl");
     write(&theirs, &path);
@@ -191,7 +191,7 @@ fn a_session_that_came_along_only_goes_from_mehs_own_folder() {
 #[test]
 fn one_that_cant_be_brought_isnt_gone() {
     use std::os::unix::fs::PermissionsExt;
-    let root = meh_testing::Folder::new();
+    let root = meh_testing::TestDir::new();
     let (theirs, ours) = (root.join("theirs"), root.join("ours"));
     write(&theirs, &format!("antigravity-cli/conversations/{OWN}.db"));
     let folder = theirs.join("antigravity-cli/conversations");
@@ -210,7 +210,7 @@ fn one_that_cant_be_brought_isnt_gone() {
 #[test]
 fn a_record_that_cant_be_read_isnt_gone() {
     use std::os::unix::fs::PermissionsExt;
-    let root = meh_testing::Folder::new();
+    let root = meh_testing::TestDir::new();
     for (harness, folder, file) in [
         (
             Harness::ClaudeCode,

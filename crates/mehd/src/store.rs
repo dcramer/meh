@@ -1455,7 +1455,7 @@ pub mod tests {
     };
 
     fn created() -> EventKind {
-        meh_testing::created("New thread", ProfileId::made_at(1))
+        meh_testing::created_event("New thread", ProfileId::made_at(1))
     }
 
     pub fn with_thread(store: &mut Store) -> (ThreadId, ProjectId) {
@@ -1504,7 +1504,7 @@ pub mod tests {
 
     #[test]
     fn a_mehd_that_wrote_down_calls_forgets_them_and_keeps_what_connectors_can_do() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let path = folder.join("threads.db");
         for (at, (before, after)) in [
             (
@@ -1537,7 +1537,7 @@ pub mod tests {
 
     #[test]
     fn a_thread_from_before_sandboxes_lives_on_the_host_and_an_older_mehd_stays_out() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let path = folder.join("threads.db");
         let mut store = Store::of(made_by_an_older_mehd(&path, 23), None);
         let (thread, _) = with_thread(&mut store);
@@ -1569,7 +1569,7 @@ pub mod tests {
 
     #[test]
     fn what_an_agent_just_heard_before_an_update_is_still_in_doubt_after_it() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         for (at, (before, after)) in [(r#""h-1""#, vec!["h-1".to_owned()]), ("null", vec![])]
             .into_iter()
             .enumerate()
@@ -1593,7 +1593,7 @@ pub mod tests {
 
     #[test]
     fn a_thread_in_a_folder_keeps_an_older_mehd_out() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let path = folder.join("threads.db");
         let mut store = Store::of(made_by_an_older_mehd(&path, 29), None);
         let (thread, _) = with_thread(&mut store);
@@ -1658,7 +1658,7 @@ pub mod tests {
 
     #[test]
     fn a_reader_sees_each_change_and_can_make_none() {
-        let dir = meh_testing::Folder::new();
+        let dir = meh_testing::TestDir::new();
         let mut store = Store::open(&dir.join("threads.db")).unwrap();
         let reader = store.reader().unwrap().unwrap();
         let (thread, _) = with_thread(&mut store);
@@ -1671,7 +1671,7 @@ pub mod tests {
 
     #[test]
     fn numbering_and_state_continue_after_a_restart() {
-        let dir = meh_testing::Folder::new();
+        let dir = meh_testing::TestDir::new();
         let path = dir.join("threads.db");
         let mut store = Store::open(&path).unwrap();
         let (thread, _) = with_thread(&mut store);
@@ -1690,7 +1690,7 @@ pub mod tests {
 
     #[test]
     fn two_connections_never_share_a_number() {
-        let dir = meh_testing::Folder::new();
+        let dir = meh_testing::TestDir::new();
         let path = dir.join("threads.db");
         let mut first = Store::open(&path).unwrap();
         let mut second = Store::open(&path).unwrap();
@@ -1885,7 +1885,7 @@ pub mod tests {
 
     #[test]
     fn old_threads_get_lighter_too() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let path = folder.join("threads.db");
         let mut db = Connection::open(&path).unwrap();
         migrate(&mut db, None, &STEPS[..1]).unwrap();

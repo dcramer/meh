@@ -516,7 +516,7 @@ fn told() -> Vec<Vec<Event>> {
     let question = id(1);
     let turns = [
         vec![
-            meh_testing::created("Fix the login page", id(1)),
+            meh_testing::created_event("Fix the login page", id(1)),
             asks(1, "Fix the login page"),
             EventKind::TurnStarted,
             says(2, "Looking at it."),

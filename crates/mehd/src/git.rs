@@ -47,7 +47,7 @@ mod tests {
 
     #[test]
     fn git_that_hangs_is_stopped_with_what_it_started() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let hangs = ["-c", "alias.hangs=!sleep 600; :", "hangs"];
         let limit = Duration::from_millis(50);
         assert!(git_within(limit, &folder, hangs).is_err());

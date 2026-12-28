@@ -163,7 +163,7 @@ mod tests {
 
     #[tokio::test]
     async fn it_says_what_a_thread_shows_and_has_on_screen_also_first_thing_after_a_restart() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let runtime = Arc::new(StubRuntime::default());
         let local_device =
             test_worker::local_device_with_runtime(&folder, runtime.clone(), runtime.clone());

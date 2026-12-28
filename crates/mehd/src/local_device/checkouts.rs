@@ -296,7 +296,7 @@ mod tests {
     }
 
     struct Shop {
-        _folder: meh_testing::Folder,
+        _folder: meh_testing::TestDir,
         local_device: LocalDevice,
         thread: ThreadId,
         place: PathBuf,
@@ -304,7 +304,7 @@ mod tests {
 
     impl Shop {
         async fn opens() -> Self {
-            let folder = meh_testing::Folder::new();
+            let folder = meh_testing::TestDir::new();
             let local_device =
                 test_worker::local_device_with_catalog(&folder, Arc::new(NeverReady));
             let thread = with_a_thread(&local_device, &folder).await;

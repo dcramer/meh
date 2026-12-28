@@ -399,7 +399,7 @@ mod tests {
             .into(),
             ..Package::new("{}", "")
         };
-        let all = meh_testing::Folder::new();
+        let all = meh_testing::TestDir::new();
         let root = all.join("toy/0f");
         unpack(&package, &root).unwrap();
         unpack(&package, &root).unwrap();
@@ -420,7 +420,7 @@ mod tests {
     fn what_npx_fetches_for_it_goes_when_it_goes() {
         let server = json!({"command": "npx", "args": ["-y", "toy@1.2.3"]});
         let servers = json!({"mcpServers": {"toy": server}}).to_string();
-        let all = meh_testing::Folder::new();
+        let all = meh_testing::TestDir::new();
         let [root, data, cache, node] =
             ["root", "data", "cache", "node/bin/node"].map(|name| all.join(name));
         fs::create_dir(&root).unwrap();
@@ -450,7 +450,7 @@ mod tests {
             .into(),
             ..Package::new("{}", "")
         };
-        let all = meh_testing::Folder::new();
+        let all = meh_testing::TestDir::new();
         for mark in 0..50 {
             let root = all.join(format!("toy/{mark}"));
             let together = std::sync::Barrier::new(8);

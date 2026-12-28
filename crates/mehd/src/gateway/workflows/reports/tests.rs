@@ -17,7 +17,7 @@ use meh_proto::{
     profile::{Account, Harness},
     thread::{Does, State},
 };
-use meh_testing::Pretend as _;
+use meh_testing::PatchSummary as _;
 
 fn codex(of: &str) -> Profile {
     Profile {
@@ -96,7 +96,7 @@ impl Held {
 
     fn runs(&self) {
         let mut summary = summary(ProfileId::made_at(1));
-        summary.pretend("running", true);
+        summary.patch("running", true);
         self.says(&Report::Thread {
             thread: self.thread,
             project: self.project,

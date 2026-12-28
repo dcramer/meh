@@ -477,7 +477,7 @@ fn subthreads_ring_only_when_directly_blocked_and_held_writes_stay_quiet() {
     let gateway = &home.bench.gateway;
     let (worker, link) = home.worker;
     let child = ThreadId::made_at(20);
-    let mut summary = meh_testing::summary("Child", ProfileId::made_at(1), now_ms());
+    let mut summary = meh_testing::thread_summary("Child", ProfileId::made_at(1), now_ms());
     summary.parent = Some(home.thread);
     let report = |summary: &Summary| {
         gateway

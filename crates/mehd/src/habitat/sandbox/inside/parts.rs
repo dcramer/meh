@@ -118,8 +118,8 @@ mod tests {
     use super::*;
     use std::os::unix::{fs::symlink, net::UnixListener};
 
-    fn an_app() -> meh_testing::Folder {
-        let folder = meh_testing::Folder::new();
+    fn an_app() -> meh_testing::TestDir {
+        let folder = meh_testing::TestDir::new();
         fs::create_dir_all(folder.join("build/Toy.app/Frameworks")).unwrap();
         fs::write(folder.join("build/Toy.app/Toy"), "runs").unwrap();
         fs::write(folder.join("build/Toy.app/Frameworks/Kit"), "helps").unwrap();
@@ -162,7 +162,7 @@ mod tests {
 
     #[test]
     fn a_file_is_read_in_parts_only_while_its_the_one_that_was_listed() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let file = folder.join("big");
         let bytes: Vec<u8> = (0..PART + 3).map(|at| (at % 251) as u8).collect();
         fs::write(&file, &bytes).unwrap();

@@ -232,7 +232,7 @@ mod tests {
 
     #[test]
     fn a_projects_skills_are_those_in_it_and_the_first_of_a_name() {
-        let dir = meh_testing::Folder::new();
+        let dir = meh_testing::TestDir::new();
         let project = dir.join("project");
         let has = |at: &Path, sheet: &str| {
             std::fs::create_dir_all(at).unwrap();
@@ -291,7 +291,7 @@ mod tests {
 
     #[test]
     fn a_folder_meh_laid_out_says_which_skills_it_has() {
-        let pack = meh_testing::Folder::new();
+        let pack = meh_testing::TestDir::new();
         for skill in ["test", "ship"] {
             let folder = pack.join("skills").join(skill);
             std::fs::create_dir_all(&folder).unwrap();

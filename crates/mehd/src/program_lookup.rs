@@ -97,10 +97,10 @@ mod tests {
 
     #[tokio::test]
     async fn whats_there_has_to_be_new_enough_and_brings_its_own_folder() {
-        let all = meh_testing::Folder::new();
+        let all = meh_testing::TestDir::new();
         let [bin, own] = ["bin", "toy-5.2.6"].map(|name| all.join(name));
-        meh_testing::pretend(&own, "toy", "echo 'Toy 5.2.6 LTS'");
-        meh_testing::pretend(&bin, "wheel-of-a-toy", "echo");
+        meh_testing::write_stub_script(&own, "toy", "echo 'Toy 5.2.6 LTS'");
+        meh_testing::write_stub_script(&bin, "wheel-of-a-toy", "echo");
         symlink(own.join("toy"), bin.join("toy")).unwrap();
         let path = bin.display().to_string();
         let lacking = async |version: &str| {

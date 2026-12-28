@@ -623,7 +623,7 @@ mod tests {
         runner::{CallContext, HostCall, ProgramMatch, RunningScript, StartResult, StartScript},
     };
     use meh_proto::{event::ModelChoice, tally::Tally};
-    use meh_testing::pretend;
+    use meh_testing::write_stub_script;
     use serde_json::Value;
     use std::io::Write;
 
@@ -727,7 +727,7 @@ mod tests {
 
     #[tokio::test]
     async fn prepare_stops_old_processes_before_bringing_session_records() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let old_dir = folder.join("old");
         let new_dir = folder.join("new");
         let work_dir = folder.join("work");
@@ -741,7 +741,7 @@ mod tests {
         unsafe { std::env::set_var("CODEX_HOME", &old_dir) };
 
         let binary_dir = folder.join("codex-99.0.0").join(where_codex_is());
-        pretend(&binary_dir, "codex", "exit 0");
+        write_stub_script(&binary_dir, "codex", "exit 0");
         let installer = Arc::new(Installer::new(folder.to_path_buf(), folder.join("node")));
         let expected_match = installer.program_match(Harness::Codex);
         let programs = Programs {
@@ -788,7 +788,7 @@ mod tests {
 
     #[tokio::test]
     async fn failed_prepare_does_not_stop_processes_and_failed_stop_does_not_bring_records() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let old_dir = folder.join("old");
         let new_dir = folder.join("new");
         let work_dir = folder.join("work");
@@ -802,7 +802,7 @@ mod tests {
         unsafe { std::env::set_var("CODEX_HOME", &old_dir) };
 
         let binary_dir = folder.join("codex-99.0.0").join(where_codex_is());
-        pretend(&binary_dir, "codex", "exit 0");
+        write_stub_script(&binary_dir, "codex", "exit 0");
         let installer = Arc::new(Installer::new(folder.to_path_buf(), folder.join("node")));
         let programs = Programs {
             openai: String::new(),
@@ -864,7 +864,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_thread_that_cant_start_says_whether_its_agent_is_missing_or_too_old() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let installer = Installer::new(folder.to_path_buf(), folder.join("node"));
         installer.asks(Box::new(|_| {
             Box::pin(async { Err("couldn't reach 127.0.0.1".to_owned()) })
@@ -879,7 +879,7 @@ mod tests {
             "couldn't install Codex: couldn't reach 127.0.0.1"
         );
         let old = folder.join("codex-0.149.0").join(where_codex_is());
-        pretend(&old, "codex", "exit 1");
+        write_stub_script(&old, "codex", "exit 1");
         assert_eq!(
             why().await,
             "couldn't update Codex: couldn't reach 127.0.0.1"

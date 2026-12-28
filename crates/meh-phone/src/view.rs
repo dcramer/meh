@@ -480,7 +480,7 @@ mod tests {
         id::{ProjectId, ThreadId},
         profile::Harness,
     };
-    use meh_testing::Pretend as _;
+    use meh_testing::PatchSummary as _;
     use std::collections::BTreeMap;
 
     fn board(index: &Index) -> Board {
@@ -674,8 +674,8 @@ mod tests {
             let (mut index, id) = (Index::default(), ThreadId::made_at(1));
             let mut listed = thread(ProjectId::made_at(1), "Fix it", None, false);
             listed.changes(|summary| {
-                summary.pretend("paused_until_ms", 9);
-                summary.pretend("auto_resume", true);
+                summary.patch("paused_until_ms", 9);
+                summary.patch("auto_resume", true);
                 change(summary);
             });
             index.threads.insert(id, listed);
@@ -698,13 +698,10 @@ mod tests {
         };
         let waits = format!("Reply. It'll go out at {}", meh_client::words::clock(9));
         assert_eq!(goes_out(|_| {}), json!(waits));
-        assert_eq!(
-            goes_out(|s| s.pretend("auto_resume", false)),
-            json!("Reply")
-        );
-        assert_eq!(goes_out(|s| s.pretend("tries_again", true)), json!("Reply"));
+        assert_eq!(goes_out(|s| s.patch("auto_resume", false)), json!("Reply"));
+        assert_eq!(goes_out(|s| s.patch("tries_again", true)), json!("Reply"));
         let cut_off = |s: &mut meh_proto::thread::Summary| {
-            s.pretend("cut_off", meh_proto::event::CutOff::Meh);
+            s.patch("cut_off", meh_proto::event::CutOff::Meh);
         };
         assert_eq!(goes_out(cut_off), json!("Reply"));
     }

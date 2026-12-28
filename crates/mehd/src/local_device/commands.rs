@@ -573,7 +573,7 @@ mod tests {
         let signed_in = json!({"since_ms": 1});
         let signed_in: SignedIn = serde_json::from_value(signed_in).unwrap();
         let device = DeviceId::made_at(1);
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let named = |names: &[&str]| names.iter().map(|&name| name.to_owned()).collect();
         let is = |state: &State, ours: &[&str], theirs: &[&str]| {
             let whose = Whose::among(state, device, folder.to_str().unwrap());
@@ -602,7 +602,7 @@ mod tests {
         state.extensions_used_in.extend([turned_on("own:git")]);
         is(&state, &["acme", "git"], &[]);
         for name in ["acme", "git"] {
-            meh_testing::pretend(&folder, name, "");
+            meh_testing::write_stub_script(&folder, name, "");
         }
         is(&state, &[], &["acme", "git"]);
         for id in ["acme", "own:git"] {
@@ -617,7 +617,7 @@ mod tests {
 
     #[tokio::test]
     async fn it_is_fetched_once_and_only_whats_right_is_kept() {
-        let (all, (url, asked)) = (meh_testing::Folder::new(), listens().await);
+        let (all, (url, asked)) = (meh_testing::TestDir::new(), listens().await);
         let commands = Commands::default();
         let (root, runs) = (all.join("acme"), all.join("runs"));
         let ready = async |its: &Brought| commands.ready("acme", its, &root, &runs).await;
@@ -656,7 +656,7 @@ mod tests {
 
     #[tokio::test]
     async fn one_from_npm_is_there_as_a_whole_or_not_at_all() {
-        let (all, shop) = (meh_testing::Folder::new(), Shop::opens().await);
+        let (all, shop) = (meh_testing::TestDir::new(), Shop::opens().await);
         let (fetched, runs) = (all.join("fetched"), all.join("runs"));
         let root = fetched.join("acme");
         let comes_with = |installer: Option<Installer>| {
@@ -671,7 +671,7 @@ mod tests {
         };
         let says = async |its: &Runs| {
             let mut asks = tokio::process::Command::new(&its.program);
-            String::from_utf8(meh_testing::answer_of(&mut asks).await.stdout).unwrap()
+            String::from_utf8(meh_testing::run_command(&mut asks).await.stdout).unwrap()
         };
         let left = || fs::read_dir(&root).map_or(0, Iterator::count);
 
@@ -722,7 +722,7 @@ mod tests {
 
     #[tokio::test]
     async fn one_that_never_arrives_holds_up_no_other() {
-        let (all, (url, _)) = (meh_testing::Folder::new(), listens().await);
+        let (all, (url, _)) = (meh_testing::TestDir::new(), listens().await);
         let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let never = format!("http://{}/slow", silent.local_addr().unwrap());
         let commands = Commands::default();
@@ -755,7 +755,7 @@ mod tests {
         let packed = packed.into_inner().unwrap().finish().unwrap();
         let sum = sum_of(&packed);
         let (url, _) = listens_with("acme.tar.gz", packed).await;
-        let (all, commands) = (meh_testing::Folder::new(), Commands::default());
+        let (all, commands) = (meh_testing::TestDir::new(), Commands::default());
         let from_its = |file| Some(From::Address(at(&url, sum.clone(), file)));
         let mut from = brought(&url, sum.clone());
         let (root, runs) = (all.join("acme"), all.join("runs"));
@@ -787,7 +787,7 @@ mod tests {
 
     #[tokio::test]
     async fn each_run_has_an_empty_folder_that_goes_with_it() {
-        let (all, (url, _)) = (meh_testing::Folder::new(), listens().await);
+        let (all, (url, _)) = (meh_testing::TestDir::new(), listens().await);
         let commands = Commands::default();
         let right = brought(&url, sum());
         let (fetched, runs) = (all.join("fetched"), all.join("runs"));
@@ -822,7 +822,7 @@ mod tests {
 
     #[tokio::test]
     async fn what_was_replaced_or_isnt_used_goes_and_what_runs_stays() {
-        let (all, its_runs) = (meh_testing::Folder::new(), meh_testing::Folder::new());
+        let (all, its_runs) = (meh_testing::TestDir::new(), meh_testing::TestDir::new());
         let commands = Commands::default();
         let roots = ["new", "old", "unused", "runs"].map(|name| all.join("acme.1").join(name));
         for root in &roots {

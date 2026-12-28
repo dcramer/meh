@@ -146,7 +146,7 @@ impl Room {
     pub fn plants_programs(&self, leaves: &str) -> PathBuf {
         let (program, ran) = (self.git.join("planted"), self.git.join(leaves));
         let script = format!("touch '{}'\ncat", ran.display());
-        meh_testing::pretend(&self.git, "planted", &script);
+        meh_testing::write_stub_script(&self.git, "planted", &script);
         let program = program.to_str().unwrap();
         for name in [
             "core.fsmonitor",

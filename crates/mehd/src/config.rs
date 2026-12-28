@@ -324,7 +324,7 @@ mod tests {
 
     #[test]
     fn changes_at_the_same_time_all_stay() {
-        let dir = meh_testing::Folder::new();
+        let dir = meh_testing::TestDir::new();
         let home = Home(dir.clone());
         let config = Config::load(&home).unwrap();
         std::thread::scope(|scope| {
@@ -338,7 +338,7 @@ mod tests {
 
     #[test]
     fn a_new_address_to_listen_at_changes_nothing_about_a_move() {
-        let dir = meh_testing::Folder::new();
+        let dir = meh_testing::TestDir::new();
         let home = Home(dir.clone());
         let mut config = Config::load(&home).unwrap();
         let paired = Box::new(Paired {
@@ -378,7 +378,7 @@ mod tests {
 
     #[test]
     fn a_gateway_has_its_port_before_anything_else_starts() {
-        let dir = meh_testing::Folder::new();
+        let dir = meh_testing::TestDir::new();
         let home = Home(dir.clone());
         let mut config = Config::load(&home).unwrap();
         config.hold_its_port().unwrap();
@@ -402,7 +402,7 @@ mod tests {
 
     #[test]
     fn one_gateway_at_a_time() {
-        let dir = meh_testing::Folder::new();
+        let dir = meh_testing::TestDir::new();
         let home = Home(dir.clone());
         let mut config = Config::load(&home).unwrap();
         config.become_gateway(&home, None).unwrap();

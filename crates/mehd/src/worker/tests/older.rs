@@ -2,13 +2,13 @@ use super::*;
 use meh_proto::event::PermissionEnd;
 
 struct Kept {
-    folder: meh_testing::Folder,
+    folder: meh_testing::TestDir,
     thread: ThreadId,
 }
 
 fn old_rows(summary: &str, local: &str, log: &[&str], inbox: &str) -> Kept {
     let t = ThreadId::made_at(now_ms());
-    let folder = meh_testing::Folder::new();
+    let folder = meh_testing::TestDir::new();
     let path = folder.join("threads.db");
     let db = crate::store::tests::made_by_an_older_mehd(&path, 11);
     db.execute(
@@ -41,7 +41,7 @@ const SAID: &str = r#"{"seq":SEQ,"at_ms":1,"kind":"user_message","id":"000000000
 const BEGAN: &str = r#"{"seq":SEQ,"at_ms":1,"kind":"turn_started"}"#;
 const QUIT: &str = r#"{"seq":SEQ,"at_ms":1,"kind":"paused","window":"","until_ms":5,"auto_resume":true,"cut_off":"meh"}"#;
 
-async fn opened(kept: Kept) -> (Fake, meh_testing::Within<Worker>) {
+async fn opened(kept: Kept) -> (Fake, meh_testing::Scoped<Worker>) {
     let fake = Fake::default();
     let worker = kept.folder.holds(|folder| {
         let store = Store::open(&folder.join("threads.db")).unwrap();
@@ -120,7 +120,7 @@ async fn what_you_were_stopping_as_an_older_mehd_was_killed_stays_stopped() {
 
 const SAID_AFTER: &str = r#"{"seq":SEQ,"at_ms":1,"kind":"user_message","id":"00000000030000000000000000","content":[{"type":"text","text":"INSTEAD"}],"device":"00000000030000000000000000","queued":true}"#;
 
-async fn opened_while_stopping(local: &str, log: &[&str]) -> (Fake, meh_testing::Within<Worker>) {
+async fn opened_while_stopping(local: &str, log: &[&str]) -> (Fake, meh_testing::Scoped<Worker>) {
     let kept = old_rows(
         &SUMMARY
             .replace(r#""running":false"#, r#""running":true"#)

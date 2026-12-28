@@ -153,11 +153,11 @@ mod tests {
     const NOW: u64 = 1_797_300_000_000;
     const MINUTE: u64 = 60_000;
 
-    struct Home(meh_testing::Folder, DeviceId);
+    struct Home(meh_testing::TestDir, DeviceId);
 
     impl Home {
         fn new() -> Self {
-            let home = meh_testing::Folder::new();
+            let home = meh_testing::TestDir::new();
             Self(home, DeviceId::made_at(1))
         }
 

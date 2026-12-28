@@ -33,7 +33,7 @@ impl History {
 
     pub(super) fn kept_in(thread: ThreadId, database: PathBuf, prepare: Prepare) -> Self {
         let mut store = Store::open(&database).unwrap();
-        let created = meh_testing::created("t", ProfileId::made_at(1));
+        let created = meh_testing::created_event("t", ProfileId::made_at(1));
         let local = Local { ..Local::default() };
         let project = ProjectId::made_at(1);
         store

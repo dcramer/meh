@@ -797,7 +797,7 @@ async fn a_turn_and_its_background_task_survive_a_mehd_update_without_pausing() 
     std::fs::write(place.folder.join("agents/claude.mjs"), SCRIPTED_CLAUDE_MJS).unwrap();
 
     let bg_dest = place.claudes_folder().join("bg-program");
-    std::os::unix::fs::symlink(meh_testing::lasting_program(&place.folder), &bg_dest).unwrap();
+    std::os::unix::fs::symlink(meh_testing::sleep_script(&place.folder), &bg_dest).unwrap();
 
     place.start();
     let is_up = |said: &Said| said.out.contains("Listening");
@@ -953,7 +953,7 @@ async fn a_turn_and_its_background_task_survive_a_mehd_update_without_pausing() 
 
 #[tokio::test(flavor = "multi_thread")]
 async fn local_mcp_server_and_terminal_survive_mehd_detach_and_reattach() {
-    let folder = meh_testing::Folder::new();
+    let folder = meh_testing::TestDir::new();
     let home = Home(folder.join("home"));
     std::fs::create_dir_all(&home.0).unwrap();
     let repo = folder.join("work");
@@ -1133,7 +1133,7 @@ async fn local_mcp_server_and_terminal_survive_mehd_detach_and_reattach() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn message_tool_call_native_question_and_setup_script_during_swap_happen_once() {
-    let folder = meh_testing::Folder::new();
+    let folder = meh_testing::TestDir::new();
     let home = Home(folder.join("home"));
     std::fs::create_dir_all(&home.0).unwrap();
     let repo = folder.repository("repo");
@@ -1323,7 +1323,7 @@ async fn message_tool_call_native_question_and_setup_script_during_swap_happen_o
 
 #[tokio::test(flavor = "multi_thread")]
 async fn going_back_mid_turn_keeps_pre_trial_turns_without_db_step_and_cuts_off_with_one() {
-    let folder = meh_testing::Folder::new();
+    let folder = meh_testing::TestDir::new();
     let home = Home(folder.join("home"));
     std::fs::create_dir_all(home.0.join("run")).unwrap();
     let repo = folder.repository("repo");
@@ -1557,7 +1557,7 @@ async fn going_back_mid_turn_keeps_pre_trial_turns_without_db_step_and_cuts_off_
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_new_mehd_works_with_an_older_release_runner_and_drains_it() {
-    let folder = meh_testing::Folder::new();
+    let folder = meh_testing::TestDir::new();
     let home = Home(folder.join("home"));
     std::fs::create_dir_all(home.0.join("run")).unwrap();
     let repo = folder.repository("repo");
@@ -1569,7 +1569,7 @@ async fn a_new_mehd_works_with_an_older_release_runner_and_drains_it() {
     let t_old = ThreadId::made_at(crate::place::now_ms());
     {
         let mut store = Store::open(&home.0.join("threads.db")).unwrap();
-        let created = meh_testing::created("Old thread", catalog.claude_profile);
+        let created = meh_testing::created_event("Old thread", catalog.claude_profile);
         let now = crate::place::now_ms();
         let mut local = mehd::store::Local {
             repo: repo.clone(),
@@ -1802,7 +1802,7 @@ async fn a_new_mehd_works_with_an_older_release_runner_and_drains_it() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_turn_limit_holds_across_a_mehd_restart() {
-    let folder = meh_testing::Folder::new();
+    let folder = meh_testing::TestDir::new();
     let home = Home(folder.join("home"));
     std::fs::create_dir_all(&home.0).unwrap();
     let repo = folder.repository("repo");
@@ -1948,7 +1948,7 @@ async fn the_turn_limit_holds_across_a_mehd_restart() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn cleanup_script_survives_mehd_detach_and_removes_worktree() {
-    let folder = meh_testing::Folder::new();
+    let folder = meh_testing::TestDir::new();
     let home = Home(folder.join("home"));
     std::fs::create_dir_all(&home.0).unwrap();
     let repo = folder.repository("repo");
@@ -2048,7 +2048,7 @@ async fn cleanup_script_survives_mehd_detach_and_removes_worktree() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn tool_calls_are_deleted_on_delivery_and_dropped_if_not_pending_at_attach() {
-    let folder = meh_testing::Folder::new();
+    let folder = meh_testing::TestDir::new();
     let home = Home(folder.join("home"));
     std::fs::create_dir_all(home.0.join("run")).unwrap();
     let repo = folder.repository("repo");
@@ -2074,7 +2074,7 @@ async fn tool_calls_are_deleted_on_delivery_and_dropped_if_not_pending_at_attach
                 thread,
                 ProjectId::made_at(1),
                 now,
-                vec![meh_testing::created("Calls", catalog.claude_profile)],
+                vec![meh_testing::created_event("Calls", catalog.claude_profile)],
                 &local,
             )
             .unwrap();
@@ -2208,7 +2208,7 @@ async fn replayed_connector_and_unsafe_tool_calls_never_run_twice() {
         tools::Tools,
     };
 
-    let folder = meh_testing::Folder::new();
+    let folder = meh_testing::TestDir::new();
     let home = Home(folder.join("home"));
     let run_dir = home.0.join("run");
     std::fs::create_dir_all(&run_dir).unwrap();
@@ -2626,7 +2626,7 @@ createInterface({{ input: process.stdin }}).on('line', (line) => {{
 
 #[tokio::test(flavor = "multi_thread")]
 async fn attach_ends_orphaned_session_for_deleted_thread_and_drains_old_runner() {
-    let folder = meh_testing::Folder::new();
+    let folder = meh_testing::TestDir::new();
     let home = Home(folder.join("home"));
     std::fs::create_dir_all(home.0.join("run")).unwrap();
     let catalog = Arc::new(TestCatalog::new(&folder.join("agents")));
@@ -2696,7 +2696,7 @@ async fn attach_ends_orphaned_session_for_deleted_thread_and_drains_old_runner()
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_long_meh_home_fails_a_turn_with_too_long_a_path_and_max_length_works() {
-    let folder = meh_testing::Folder::new();
+    let folder = meh_testing::TestDir::new();
     let repo = folder.repository("repo");
     let trees = folder.join("trees");
     std::fs::create_dir_all(&trees).unwrap();
@@ -2835,7 +2835,7 @@ async fn a_long_meh_home_fails_a_turn_with_too_long_a_path_and_max_length_works(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn attach_still_finds_a_runner_with_a_16_hex_id() {
-    let folder = meh_testing::Folder::new();
+    let folder = meh_testing::TestDir::new();
     let home = Home(folder.join("home"));
     std::fs::create_dir_all(home.0.join("run")).unwrap();
     let legacy_id = "0123456789abcdef";
@@ -2891,7 +2891,7 @@ fn read_pid(file: &Path) -> u32 {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn what_a_thread_left_running_outlives_the_old_runner_and_ends_with_the_thread() {
-    let folder = meh_testing::Folder::new();
+    let folder = meh_testing::TestDir::new();
     let home = Home(folder.join("home"));
     std::fs::create_dir_all(&home.0).unwrap();
     let repo = folder.repository("repo");
@@ -2899,7 +2899,7 @@ async fn what_a_thread_left_running_outlives_the_old_runner_and_ends_with_the_th
     std::fs::create_dir_all(&trees).unwrap();
     let catalog = Arc::new(TestCatalog::new(&folder.join("agents")));
     let state_dir = catalog.state_dir.clone();
-    let server = meh_testing::lasting_program(&folder);
+    let server = meh_testing::sleep_script(&folder);
     std::os::unix::fs::symlink(server, state_dir.join("bg-program")).unwrap();
     let mut guard = RunnersGuard(vec![]);
     let inst1 = Instance::start(&home, catalog.clone(), Limits::default(), false).await;
@@ -2945,7 +2945,7 @@ async fn what_a_thread_left_running_outlives_the_old_runner_and_ends_with_the_th
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agent_that_was_starting_when_mehd_left_doesnt_keep_the_old_runner() {
-    let folder = meh_testing::Folder::new();
+    let folder = meh_testing::TestDir::new();
     let home = Home(folder.join("home"));
     std::fs::create_dir_all(&home.0).unwrap();
     let repo = folder.repository("repo");
@@ -3003,7 +3003,7 @@ async fn a_mehd_that_starts_again_leaves_alone_what_a_sleeping_thread_left_runni
     place.stop();
     place.stop_runners();
 
-    let mut left = Command::new(meh_testing::lasting_program(&place.folder))
+    let mut left = Command::new(meh_testing::sleep_script(&place.folder))
         .arg("600")
         .env("MEH_THREAD", thread.to_string())
         .spawn()
@@ -3018,7 +3018,7 @@ async fn a_mehd_that_starts_again_leaves_alone_what_a_sleeping_thread_left_runni
 
 #[tokio::test(flavor = "multi_thread")]
 async fn who_watches_a_screen_slowly_skips_ahead_and_holds_nobody_up() {
-    let folder = meh_testing::Folder::new();
+    let folder = meh_testing::TestDir::new();
     let home = Home(folder.join("home"));
     std::fs::create_dir_all(&home.0).unwrap();
     let runners = Runners::new(

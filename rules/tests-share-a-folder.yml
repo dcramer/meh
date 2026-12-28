@@ -2,8 +2,8 @@ id: tests-share-a-folder
 language: rust
 severity: error
 message: >-
-  A test's own folder is a meh_testing::Folder. It has a name nobody else uses, and it's removed also when the test
-  fails. For something made of a folder, such as a Home, use Folder::new().holds(Home), and for a repository
+  A test's own folder is a meh_testing::TestDir. It has a name nobody else uses, and it's removed also when the test
+  fails. For something made of a folder, such as a Home, use TestDir::new().holds(Home), and for a repository
   folder.repository("repo"). What mehd itself needs for a moment goes in a TempDir.
 rule:
   any:

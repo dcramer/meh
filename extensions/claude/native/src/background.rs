@@ -48,11 +48,11 @@ impl Watching {
 mod tests {
     use super::*;
 
-    struct Folder(meh_testing::Folder);
+    struct Folder(meh_testing::TestDir);
 
     impl Folder {
         fn new() -> Self {
-            Self(meh_testing::Folder::new())
+            Self(meh_testing::TestDir::new())
         }
     }
 

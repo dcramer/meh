@@ -618,7 +618,7 @@ async fn an_older_gateway_is_named_when_a_setting_changes_and_can_still_be_updat
     quickly(async {
         let gateway = Gateway::open(false).await;
         let link = gateway.link(&[&gateway.address]);
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let (mut board, mut happened) = Board::new(Stores::open(&folder).unwrap());
         board.connects(link.clone());
         let mut index = Index::default();
@@ -708,7 +708,7 @@ fn all_in(folder: &Path) -> Vec<String> {
 #[tokio::test]
 async fn a_file_thats_cut_off_goes_on_where_it_stopped() {
     quickly(async {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let (gateway, linked) = sends(400_000).await;
         let link = gateway.link(&[&gateway.address]);
         let to = folder.join("mine.bin");
@@ -739,7 +739,7 @@ async fn a_file_thats_cut_off_goes_on_where_it_stopped() {
 #[tokio::test]
 async fn a_file_that_changed_meanwhile_is_never_two_halves() {
     quickly(async {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let (gateway, linked) = sends(600_000).await;
         let link = gateway.link(&[&gateway.address]);
         let anew = vec![7; 1_000_000];
@@ -754,7 +754,7 @@ async fn a_file_that_changed_meanwhile_is_never_two_halves() {
 #[tokio::test]
 async fn a_file_that_cant_come_or_isnt_wanted_leaves_nothing() {
     quickly(async {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let (gateway, linked) = sends(400_000).await;
         let link = gateway.link(&[&gateway.address]);
         let to = || To::Folder(folder.to_path_buf());

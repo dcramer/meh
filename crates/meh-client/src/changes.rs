@@ -686,7 +686,7 @@ mod tests {
     };
     use meh_link::{concern::Concern, keys::DeviceKey, pairing::DeviceKind, shared::Device};
     use meh_proto::{event::ModelChoice, thread::State};
-    use meh_testing::Pretend as _;
+    use meh_testing::PatchSummary as _;
 
     const NOW: u64 = 5;
 
@@ -937,7 +937,7 @@ mod tests {
     #[test]
     fn it_shows_at_once_and_other_news_doesnt_undo_it() {
         let mut bench = Bench::new();
-        let thread = bench.thread("a", |summary| summary.pretend("running", true));
+        let thread = bench.thread("a", |summary| summary.patch("running", true));
         let mut app = App::new(bench);
         let seq = app.sees(thread).seq;
         app.tell(ArchiveThread { thread }).unwrap();

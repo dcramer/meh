@@ -290,7 +290,7 @@ mod tests {
 
     #[test]
     fn nothing_outside_the_folder_can_be_seen() {
-        let dir = meh_testing::Folder::new();
+        let dir = meh_testing::TestDir::new();
         fs::create_dir_all(dir.join("tree/.git")).unwrap();
         fs::create_dir_all(dir.join("away")).unwrap();
         for file in ["secret", "away/secret", "tree/.git/config"] {
@@ -353,7 +353,7 @@ mod tests {
 
     #[test]
     fn a_link_finds_its_file_and_line_however_it_is_written() {
-        let dir = meh_testing::Folder::new();
+        let dir = meh_testing::TestDir::new();
         fs::create_dir_all(dir.join("tree/src")).unwrap();
         for file in ["tree/src/a.rs", "tree/odd:41"] {
             fs::write(dir.join(file), "").unwrap();
@@ -422,7 +422,7 @@ mod tests {
 
     #[test]
     fn a_folder_lists_what_it_holds_and_a_file_has_nothing_to_list() {
-        let dir = meh_testing::Folder::new();
+        let dir = meh_testing::TestDir::new();
         fs::create_dir_all(dir.join("src/.git")).unwrap();
         fs::write(dir.join("a.bin"), [0xff, 0xfe]).unwrap();
         let tree = Worktree {
@@ -448,7 +448,7 @@ mod tests {
 
     #[test]
     fn sniff_mime_uses_magic_bytes_before_file_endings() {
-        let dir = meh_testing::Folder::new();
+        let dir = meh_testing::TestDir::new();
         let glb = dir.join("model.bin");
         fs::write(&glb, b"glTF\x02\x00\x00\x00").unwrap();
         assert_eq!(sniff_mime(&glb).as_deref(), Some(MODEL));

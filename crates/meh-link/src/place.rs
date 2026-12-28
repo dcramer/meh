@@ -1083,7 +1083,7 @@ mod tests {
     };
     use meh_proto::extension::{API, Fix, Kept, Package};
     use meh_proto::{event::ModelChoice, id::ThreadId, profile::Model, thread::Summary};
-    use meh_testing::Pretend as _;
+    use meh_testing::PatchSummary as _;
     use serde_json::json;
 
     struct Bench {
@@ -1182,12 +1182,12 @@ mod tests {
         }
 
         fn running(&mut self, worker: DeviceId, profile: ProfileId) {
-            self.thread(worker, profile, |summary| summary.pretend("running", true));
+            self.thread(worker, profile, |summary| summary.patch("running", true));
         }
 
         fn thread(&mut self, worker: DeviceId, profile: ProfileId, change: fn(&mut Summary)) {
             self.next += 1;
-            let mut summary = meh_testing::summary("t", profile, 1);
+            let mut summary = meh_testing::thread_summary("t", profile, 1);
             change(&mut summary);
             let listed = Listed::new(worker, self.project, summary);
             self.index
@@ -1666,7 +1666,7 @@ mod tests {
         let mut bench = Bench::new();
         let (a, b) = (bench.computer("a", &[]), bench.computer("b", &[]));
         let codex = bench.profile("Codex", None, &[a, b]);
-        bench.thread(a, codex, |summary| summary.pretend("due", true));
+        bench.thread(a, codex, |summary| summary.patch("due", true));
         assert_eq!(bench.pick(codex, "anywhere"), Ok(b));
         bench.running(b, codex);
         bench.running(b, codex);

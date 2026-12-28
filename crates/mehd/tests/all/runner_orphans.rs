@@ -54,7 +54,7 @@ fn script(folder: &Path, thread: u64, script: String) -> StartScript {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn orphans_are_collected_while_what_the_runner_started_says_how_it_ended() {
-    let folder = meh_testing::Folder::new();
+    let folder = meh_testing::TestDir::new();
     let home = Home(folder.join("home"));
     std::fs::create_dir_all(&home.0).unwrap();
     let program = env!("CARGO_BIN_EXE_mehd").into();
@@ -95,7 +95,7 @@ fn runner_and_collector(home: &Home) -> [u32; 2] {
 }
 
 async fn end_a_runner(crashes: bool) {
-    let folder = meh_testing::Folder::new();
+    let folder = meh_testing::TestDir::new();
     let home = Home(folder.join("home"));
     std::fs::create_dir_all(&home.0).unwrap();
     let program = env!("CARGO_BIN_EXE_mehd").into();
@@ -123,7 +123,7 @@ async fn end_a_runner(crashes: bool) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_old_runner_that_goes_leaves_only_what_a_thread_can_be_found_by() {
-    let folder = meh_testing::Folder::new();
+    let folder = meh_testing::TestDir::new();
     let home = Home(folder.join("home"));
     std::fs::create_dir_all(&home.0).unwrap();
     let program = std::path::PathBuf::from(env!("CARGO_BIN_EXE_mehd"));

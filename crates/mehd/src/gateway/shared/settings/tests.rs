@@ -20,14 +20,14 @@ use meh_proto::{
 use serde_json::json;
 
 struct Kept {
-    _folder: meh_testing::Folder,
+    _folder: meh_testing::TestDir,
     db: Connection,
     settings: Settings,
 }
 
 impl Kept {
     fn new() -> Self {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let db = open(&folder.join("gateway.db"), "FULL").unwrap();
         db.execute_batch(TABLES).unwrap();
         let settings = Settings::load(&db, Uuid::nil()).unwrap();

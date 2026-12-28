@@ -834,7 +834,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_agent_that_cant_leave_your_setup_out_runs_in_a_folder_of_mehs_own() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let catalog = Arc::new(Folders::default());
         let local_device = test_worker::local_device_with_catalog(&folder, catalog.clone());
         local_device.look_for_accounts().await;
@@ -872,7 +872,7 @@ mod tests {
 
     #[test]
     fn what_threads_remember_comes_along_once_someone_signed_in() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local_device = test_worker::local_device(&folder);
         let theirs = folder.join("theirs");
         let inside = |repositories: PathBuf| {
@@ -921,7 +921,7 @@ mod tests {
 
     #[test]
     fn a_sign_in_kept_in_mehs_folder_means_its_agent_is_used() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local_device = test_worker::local_device(&folder);
         assert!(!local_device.used_agents().contains(&Harness::Codex));
         let kept = local_device.0.home.accounts().join("codex/auth.json");
@@ -931,7 +931,7 @@ mod tests {
 
     #[test]
     fn a_profile_without_its_organization_gets_the_one_found_here() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local_device = test_worker::local_device(&folder);
         let id = ProfileId::made_at(1);
         let account = |organization| Account::Subscription {
@@ -974,7 +974,7 @@ mod tests {
 
     #[test]
     fn what_a_later_meh_saved_here_doesnt_stop_an_older_one_and_stays() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local_device = test_worker::local_device(&folder);
         let worker = local_device.worker().clone();
         let place = json!({"harness": "from_later", "folder": "/accounts/later", "account": null, "models": []});
@@ -1007,7 +1007,7 @@ mod tests {
 
     #[test]
     fn each_profile_gets_its_own_key_also_from_an_older_gateway() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local_device = test_worker::local_device(&folder);
         let harness = Harness::Codex;
         let with = |key: &str| Profile {
@@ -1045,7 +1045,7 @@ mod tests {
 
     #[test]
     fn a_shared_key_goes_with_where_it_may_be_sent_and_the_models_that_are_on() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local_device = test_worker::local_device(&folder);
         let place = |at: &str| json!({"url": format!("https://acme.dev/{at}")});
         let its = json!({"api": 11, "name": "Acme", "icon": "box", "provider": {
@@ -1099,7 +1099,7 @@ mod tests {
 
     #[test]
     fn an_added_agent_is_only_got_once_someone_uses_it_and_goes_with_its_last_profile() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local_device = test_worker::local_device(&folder);
         let pi = Harness::added("pi").unwrap();
         let kept = |id: &str, manifest: &str| {
@@ -1141,7 +1141,7 @@ mod tests {
 
     #[test]
     fn an_agent_someone_asked_for_is_there_until_its_let_go_also_after_a_restart() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local_device = test_worker::local_device(&folder);
         let pi = Harness::added("pi").unwrap();
         let mut state = State::default();
@@ -1189,7 +1189,7 @@ mod tests {
 
     #[test]
     fn trying_again_what_was_asked_for_chooses_nothing_on_the_device() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local_device = test_worker::local_device(&folder);
         let pi = Harness::added("pi").unwrap();
         let mut state = State::default();

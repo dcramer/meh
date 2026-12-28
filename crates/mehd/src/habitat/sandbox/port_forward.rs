@@ -102,7 +102,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn only_what_listens_inside_answers_also_after_mehd_restarts() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let socket_path = folder.join("in.sock");
         let inside = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let port = inside.local_addr().unwrap().port();

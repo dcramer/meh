@@ -4,11 +4,11 @@ use std::{fs, os::unix::fs::PermissionsExt};
 const GIVEN: &str = "/usr/bin:/bin";
 const SAYS_ITS_PATH: &str = "#!/bin/sh\nprintf '%s[%s]%s\\n' \"$2\" \"$PATH\" \"$2\"\n";
 
-struct Person(meh_testing::Within<PathBuf>);
+struct Person(meh_testing::Scoped<PathBuf>);
 
 impl Person {
     fn new() -> Self {
-        let person = Self(meh_testing::Folder::new().holds(|folder| folder.join("a home")));
+        let person = Self(meh_testing::TestDir::new().holds(|folder| folder.join("a home")));
         person.writes("me hd", SAYS_ITS_PATH);
         person
     }
@@ -199,7 +199,7 @@ fn what_a_startup_file_leaves_running_neither_delays_the_answer_nor_stays() {
 #[cfg(target_os = "linux")]
 #[test]
 fn what_left_its_group_is_stopped_too() {
-    meh_testing::needs(meh_testing::Need::Program("setsid"));
+    meh_testing::require(meh_testing::Requirement::Program("setsid"));
     let setsid = installed("setsid").unwrap();
     let person = Person::new();
     let setsid = setsid.display();

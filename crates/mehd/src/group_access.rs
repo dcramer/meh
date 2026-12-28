@@ -175,9 +175,9 @@ mod tests {
 
     #[test]
     fn what_starts_through_a_group_gets_its_words_and_what_sg_drops() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let pretends = "unset TMPDIR\necho \"$1\"\nexec /bin/sh -c \"$3\"";
-        meh_testing::pretend(&folder, SG_BIN, pretends);
+        meh_testing::write_stub_script(&folder, SG_BIN, pretends);
         let launcher = GroupLauncher {
             group: "render".to_owned(),
             primary_group: "sam".to_owned(),
@@ -196,7 +196,7 @@ mod tests {
 
     #[tokio::test]
     async fn what_opens_anyway_needs_no_group() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let path = folder.join("open");
         fs::write(&path, "").unwrap();
         let given = Environment::new();

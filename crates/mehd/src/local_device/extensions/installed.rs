@@ -586,7 +586,7 @@ pub(in crate::local_device) mod tests {
 
     #[tokio::test]
     async fn what_failed_before_it_was_turned_off_says_nothing_of_a_new_try() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let device = crate::test_worker::local_device(&folder);
         let is_on = state_with_an_unchecked_extension();
         let wanted = LocalDevice::wanted(&is_on).pop_first().unwrap();

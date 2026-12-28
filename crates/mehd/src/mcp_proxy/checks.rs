@@ -193,7 +193,7 @@ mod tests {
     const TOO_LONG: &str = "it took too long";
 
     struct Bench {
-        folder: meh_testing::Folder,
+        folder: meh_testing::TestDir,
         local_device: LocalDevice,
         checks: Arc<Checks>,
         setup: ServerSetup,
@@ -205,7 +205,7 @@ mod tests {
         }
 
         fn with_a_server_that(speaks: &str, wraps: impl FnOnce(&mut Vec<String>)) -> Self {
-            let folder = meh_testing::Folder::new();
+            let folder = meh_testing::TestDir::new();
             let local_device = test_worker::local_device(&folder);
             let heard = folder.join("heard").display().to_string();
             let mut args = ["-c", PRETEND, "sh", speaks, &heard]

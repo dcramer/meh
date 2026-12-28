@@ -303,7 +303,7 @@ mod tests {
 
     #[test]
     fn it_begins_again_when_its_damaged_or_from_another_version() {
-        let home = meh_testing::Folder::new();
+        let home = meh_testing::TestDir::new();
         let threads = home.join("threads.db");
         let has = |mark: &str| Previews::beside(&threads).of_mark(mark).is_some();
         Previews::beside(&threads).keeps("a", &smaller(9));

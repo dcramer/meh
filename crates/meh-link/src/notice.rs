@@ -168,8 +168,8 @@ mod tests {
     use super::*;
     use meh_testing::Signer;
 
-    fn notices(keys: String) -> meh_testing::Within<Notices> {
-        meh_testing::Folder::new()
+    fn notices(keys: String) -> meh_testing::Scoped<Notices> {
+        meh_testing::TestDir::new()
             .holds(|folder| Notices::of_releases(Keys::of_releases(keys.leak()), &folder))
     }
 

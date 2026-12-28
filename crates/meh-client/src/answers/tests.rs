@@ -5,11 +5,11 @@ use serde_json::json;
 
 const NOW: u64 = 1_797_300_000_000;
 
-struct Home(meh_testing::Folder);
+struct Home(meh_testing::TestDir);
 
 impl Home {
     fn new() -> Self {
-        Self(meh_testing::Folder::new())
+        Self(meh_testing::TestDir::new())
     }
 
     fn open(&self) -> Answers {

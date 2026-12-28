@@ -1975,7 +1975,7 @@ mod tests {
 
     #[test]
     fn server_discover_no_method_probe_is_not_recorded_as_a_failed_span() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local_device = crate::test_worker::local_device(&folder);
         let tools = Arc::new(Tools::default());
         tools.connect(local_device);
@@ -2067,7 +2067,7 @@ mod tests {
             .enable_all()
             .build()
             .unwrap();
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local_device = crate::test_worker::local_device(&folder);
         local_device.worker().hold_turns();
         let project = ProjectId::made_at(1);
@@ -2193,7 +2193,7 @@ mod tests {
 
     #[tokio::test]
     async fn thread_send_and_thread_read_resolve_titles_and_case_insensitive_full_ids() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local_device = crate::test_worker::local_device(&folder);
         local_device.worker().hold_turns();
         let project = ProjectId::made_at(1);

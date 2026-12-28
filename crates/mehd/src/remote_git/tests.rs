@@ -14,7 +14,7 @@ use axum::{
     http::{HeaderMap, HeaderName, Method, StatusCode, Uri},
     response::{IntoResponse, Response},
 };
-use meh_testing::{Folder, GitQuery, GitServer};
+use meh_testing::{GitQuery, GitServer, TestDir};
 use std::{
     fs,
     os::unix::fs::PermissionsExt as _,
@@ -106,7 +106,7 @@ async fn answers(
 }
 
 struct Remote {
-    folder: Folder,
+    folder: TestDir,
     github: Arc<Door>,
     gateway: Arc<Door>,
     proxy: GitProxy,
@@ -114,7 +114,7 @@ struct Remote {
 
 impl Remote {
     async fn new() -> Self {
-        let folder = Folder::new();
+        let folder = TestDir::new();
         let there = folder.join("there");
         GitServer::of(&there).commit("acme/api", &[]);
         let github = Door::opens(&there, DANA).await;
@@ -360,7 +360,7 @@ fn a_missing_sign_in_reads_the_same_whatever_git_calls_it() {
 
 #[test]
 fn who_has_no_sign_in_hears_where_to_get_one() {
-    let folder = Folder::new();
+    let folder = TestDir::new();
     let missing = || {
         said_by_git(GitError::Git(
             "fatal: unable to get password from user".into(),
@@ -408,7 +408,7 @@ fn has_settings(folder: &Path, everywhere: &str, at_work: &str) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_clone_is_probed_with_the_settings_of_the_folder_it_goes_to() {
-    let folder = Folder::new();
+    let folder = TestDir::new();
     has_settings(
         &folder,
         &format!("[credential]\nhelper = \"{GIVES}\""),
@@ -447,7 +447,7 @@ async fn a_clone_is_probed_with_the_settings_of_the_folder_it_goes_to() {
 
 #[test]
 fn a_clone_over_ssh_keeps_the_key_of_the_folder_it_goes_to() {
-    let folder = Folder::new();
+    let folder = TestDir::new();
     GitServer::of(folder.join("there")).commit("acme/api", &[]);
     let ssh = folder.join("ssh");
     let script = format!(

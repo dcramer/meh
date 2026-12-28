@@ -364,14 +364,14 @@ mod tests {
 
     pub(super) async fn with_a_thread(
         local_device: &LocalDevice,
-        folder: &meh_testing::Folder,
+        folder: &meh_testing::TestDir,
     ) -> ThreadId {
         with_thread(local_device, folder, ThreadId::made_at(1), None).await
     }
 
     pub(super) async fn with_a_subthread(
         local_device: &LocalDevice,
-        folder: &meh_testing::Folder,
+        folder: &meh_testing::TestDir,
         parent: ThreadId,
     ) -> ThreadId {
         with_thread(local_device, folder, ThreadId::made_at(2), Some(parent)).await
@@ -379,7 +379,7 @@ mod tests {
 
     async fn with_thread(
         local_device: &LocalDevice,
-        folder: &meh_testing::Folder,
+        folder: &meh_testing::TestDir,
         thread: ThreadId,
         parent: Option<ThreadId>,
     ) -> ThreadId {

@@ -71,7 +71,7 @@ mod tests {
 
     #[test]
     fn who_asks_during_a_fetch_shares_the_next_one_and_never_gets_an_older_one() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let fetches = AtomicUsize::new(0);
         let fetch = || {
             fetches.fetch_add(1, Ordering::SeqCst);
@@ -99,7 +99,7 @@ mod tests {
 
     #[test]
     fn a_fetch_isnt_shared_with_who_gets_in_another_way() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let key = folder.canonicalize().unwrap();
         let waiting = || LAST.lock().unwrap().get(&key).map_or(0, Arc::strong_count);
         let ways = [ProxyUse::Always, ProxyUse::IfTheComputersGitCant];

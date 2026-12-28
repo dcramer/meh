@@ -26,7 +26,7 @@ use meh_proto::{
     profile::{Account, Harness},
     quota::Reading,
 };
-use meh_testing::Within;
+use meh_testing::Scoped;
 use mehd::{
     adapter::{Asks, Known, Reply, Work},
     habitat::{
@@ -269,7 +269,7 @@ fn chats(asked: &Value, answer: &Answer) -> String {
     format!("{}{end}data: [DONE]\n\n", chunk(delta, Value::Null))
 }
 
-async fn serves(folder: &meh_testing::Folder, service: Arc<Service>) -> (PathBuf, SocketAddr) {
+async fn serves(folder: &meh_testing::TestDir, service: Arc<Service>) -> (PathBuf, SocketAddr) {
     let answers = |api: Api| {
         let service = service.clone();
         post(
@@ -384,7 +384,7 @@ fn in_a_sandbox(folder: &Path, agent: &Agent, internet: SocketAddr) -> Arc<Sandb
 
 struct Place<'a> {
     agent: &'a Agent,
-    folder: meh_testing::Folder,
+    folder: meh_testing::TestDir,
     thread: ThreadId,
     internet: SocketAddr,
     service: Arc<Service>,
@@ -406,7 +406,7 @@ impl<'a> Place<'a> {
     }
 
     async fn made(agent: &'a Agent, has_a_sandbox: bool) -> Self {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         std::fs::create_dir_all(folder.join("work")).unwrap();
         for name in ["AGENTS.md", "CLAUDE.md"] {
             folder.write(name, NOT_ITS_OWN);
@@ -898,8 +898,8 @@ fn small() -> Agent {
     }
 }
 
-fn pi() -> Within<Agent> {
-    let shipped = meh_testing::Folder::new();
+fn pi() -> Scoped<Agent> {
+    let shipped = meh_testing::TestDir::new();
     for (name, text) in meh_bundle::package("pi").files {
         std::fs::write(shipped.join(name), &*text).unwrap();
     }

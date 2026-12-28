@@ -676,7 +676,7 @@ mod tests {
 
     #[tokio::test]
     async fn who_signed_in_is_only_said_of_a_sign_in_that_ended_well() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local_device = test_worker::local_device(&folder);
         let id = ProfileId::made_at(1);
         has(&local_device, id);
@@ -705,7 +705,7 @@ mod tests {
 
     #[tokio::test]
     async fn who_was_there_before_isnt_taken_for_who_signed_in() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local_device = test_worker::local_device(&folder);
         let own = folder.join("claude-1");
         let mut place = Place::new(CLAUDE, Some(own.clone()));
@@ -723,7 +723,7 @@ mod tests {
 
     #[tokio::test]
     async fn one_thats_still_opening_hasnt_ended() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local_device = test_worker::local_device(&folder);
         let own = folder.join("claude-1");
         let place = Place::new(CLAUDE, Some(own.clone()));
@@ -746,7 +746,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_restart_keeps_the_sign_ins_that_were_open() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local_device = test_worker::local_device(&folder);
         let id = ProfileId::made_at(1);
         let ids = |local_device: &LocalDevice| -> Vec<u64> {
@@ -778,7 +778,7 @@ mod tests {
 
     #[tokio::test]
     async fn one_for_sandboxes_waits_until_a_restarted_device_knows_its_profiles() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local_device = test_worker::local_device(&folder);
         let id = ProfileId::made_at(1);
         let own = folder.join("signs-in");
@@ -803,7 +803,7 @@ mod tests {
 
     #[tokio::test]
     async fn one_thats_given_up_while_its_checked_isnt_kept() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local_device = test_worker::local_device(&folder);
         let id = ProfileId::made_at(1);
         has(&local_device, id);
@@ -824,7 +824,7 @@ mod tests {
 
     #[test]
     fn a_sign_in_isnt_answered_with_another_way_to_pay_that_was_there() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local_device = test_worker::local_device(&folder);
         let id = ProfileId::made_at(1);
         let is_wanted = |account: Account| {
@@ -849,7 +849,7 @@ mod tests {
 
     #[test]
     fn an_empty_folder_is_used_again_and_nobody_elses() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local_device = test_worker::local_device(&folder);
         let accounts = local_device.0.home.accounts();
         let at = |name: &str| Place::new(CLAUDE, Some(accounts.join(name)));

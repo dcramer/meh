@@ -9,7 +9,7 @@ use crate::{
 use futures_channel::oneshot;
 use gpui_kit::{base::Root, *};
 use meh_client::mock::{Pacing, Scenario};
-use meh_testing::{Folder, blocks_until};
+use meh_testing::{TestDir, blocks_until};
 use std::{
     process::ExitStatus,
     time::{Duration, Instant},
@@ -34,7 +34,7 @@ pub fn runs_in_a_window(
             .detach();
         });
     }
-    let home = Folder::new();
+    let home = TestDir::new();
     let (_screen, display) = screen();
     let its = runs_on(&display, name)
         .env(IS_ON_ITS_SCREEN, "")

@@ -280,7 +280,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_list_an_older_meh_saved_is_kept_to_what_a_plan_takes() {
-        let home = meh_testing::Folder::new();
+        let home = meh_testing::TestDir::new();
         let file = models_file(&home, "0.180.0");
         let saved = json!({"models": [{"slug": "a", "multi_agent_version": "v2"}]});
         let prepared = async || {

@@ -1,7 +1,7 @@
 use super::*;
 use crate::{local_device::LocalDevice, test_worker};
 use meh_link::api::Report;
-use meh_testing::{Folder, until};
+use meh_testing::{TestDir, until};
 use serde_json::{Value, json};
 use std::os::unix::fs::{PermissionsExt as _, symlink};
 
@@ -12,11 +12,11 @@ const PCI_IDS: &str = "# a comment\n1002  AMD/ATI\n\t744c  Navi 31 [Radeon RX 79
 const NVIDIA: [&str; 3] = ["0x030000", "10de", "2208"];
 const LISTS_ONE: &str = "echo '00000000:01:00.0, NVIDIA GeForce RTX 3080 Ti, 12288'";
 
-struct Computer(Folder);
+struct Computer(TestDir);
 
 impl Computer {
     fn new() -> Self {
-        let its = Self(Folder::new());
+        let its = Self(TestDir::new());
         its.has(
             "etc/os-release",
             "NAME=\"Ubuntu\"\nPRETTY_NAME=\"Ubuntu 24.04.4 LTS\"\n",
@@ -440,7 +440,7 @@ async fn in_wsl_its_windows_own_tool_or_else_the_one_on_path() {
     assert!(!after.threads_can_run_cuda_or_rocm(), "Windows' own counts");
 }
 
-fn on(its: &Computer, folder: &Folder) -> LocalDevice {
+fn on(its: &Computer, folder: &TestDir) -> LocalDevice {
     let local_device = test_worker::local_device(folder);
     *local_device.0.hardware.0.lock().unwrap() = its.finder();
     local_device
@@ -452,7 +452,7 @@ fn has_gpu(local_device: &LocalDevice) -> bool {
 
 #[tokio::test]
 async fn a_device_says_hello_with_what_it_has_by_then() {
-    let (its, folder) = (Computer::new(), Folder::new());
+    let (its, folder) = (Computer::new(), TestDir::new());
     its.has_a_card("0000:01:00.0", NVIDIA, Some("nvidia"));
     its.has("dev/nvidiactl", "");
     its.has_a_program("usr/bin/nvidia-smi", LISTS_ONE);
@@ -476,7 +476,7 @@ async fn a_device_says_hello_with_what_it_has_by_then() {
 
 #[tokio::test(start_paused = true)]
 async fn a_tool_that_hangs_holds_up_one_hello_and_is_given_up_on() {
-    let (its, folder) = (Computer::new(), Folder::new());
+    let (its, folder) = (Computer::new(), TestDir::new());
     its.has_a_card("0000:01:00.0", NVIDIA, Some("nvidia"));
     its.has_a_program("usr/bin/nvidia-smi", "exec sleep 600");
     let local_device = on(&its, &folder);

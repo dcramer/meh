@@ -2650,7 +2650,7 @@ mod tests {
 
     #[tokio::test]
     async fn attach_shuts_down_newer_runners_and_drains_empty_older_runners() {
-        let dir = meh_testing::Folder::new();
+        let dir = meh_testing::TestDir::new();
         let home = Home(dir.to_path_buf());
         let run_dir = home.0.join("run");
 
@@ -2708,7 +2708,7 @@ mod tests {
 
     #[tokio::test]
     async fn unattached_runner_exits_after_detached_timeout_and_cleans_up_sockets() {
-        let dir = meh_testing::Folder::new();
+        let dir = meh_testing::TestDir::new();
         let home = Home(dir.to_path_buf());
         let run_dir = home.0.join("run");
 
@@ -2803,7 +2803,7 @@ mod tests {
             Arc::new(|_, _| Box::pin(async { Value::Null })),
             Arc::new(|_| {}),
         );
-        let home = Home(meh_testing::Folder::new().to_path_buf());
+        let home = Home(meh_testing::TestDir::new().to_path_buf());
         let runners = Runners::new(home, PathBuf::from("mehd"), Arc::new(NoHost));
         let runner = Arc::new(ConnectedRunner {
             id: "one".to_owned(),
@@ -2829,7 +2829,7 @@ mod tests {
 
     fn goes_before_its_answer_is_read(answer: RunnerReply) -> Arc<Runners> {
         let (ours, its) = tokio::net::UnixStream::pair().unwrap();
-        let home = Home(meh_testing::Folder::new().to_path_buf());
+        let home = Home(meh_testing::TestDir::new().to_path_buf());
         let runners = Runners::new(home, PathBuf::from("mehd"), Arc::new(NoHost));
         let answer = serde_json::to_value(answer).unwrap();
         let known = Arc::downgrade(&runners);
@@ -2921,7 +2921,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_agent_nobody_follows_goes_on_with_its_next_step() {
-        let dir = meh_testing::Folder::new();
+        let dir = meh_testing::TestDir::new();
         let mut runner = too_busy();
         let (home, host) = (Home(dir.to_path_buf()), Arc::new(NoHost));
         let runners =
@@ -2953,7 +2953,7 @@ mod tests {
 
     #[tokio::test]
     async fn attach_with_threads_restored_ends_sessions_and_drains_runner() {
-        let dir = meh_testing::Folder::new();
+        let dir = meh_testing::TestDir::new();
         let home = Home(dir.to_path_buf());
         let run_dir = home.0.join("run");
 
@@ -2992,7 +2992,7 @@ mod tests {
         use super::super::wire::SessionInventory;
         use tokio::net::UnixListener;
 
-        let dir = meh_testing::Folder::new();
+        let dir = meh_testing::TestDir::new();
         let home = Home(dir.to_path_buf());
         let run_dir = home.0.join("run");
         fs::create_dir_all(&run_dir).unwrap();
@@ -3123,7 +3123,7 @@ mod tests {
 
         assert!(ATTACH_TIMEOUT >= Duration::from_secs(30));
 
-        let dir = meh_testing::Folder::new();
+        let dir = meh_testing::TestDir::new();
         let home = Home(dir.to_path_buf());
         let run_dir = home.0.join("run");
         fs::create_dir_all(&run_dir).unwrap();
@@ -3207,7 +3207,7 @@ mod tests {
     async fn attach_ends_a_hung_runner_but_not_one_in_this_process() {
         use tokio::net::UnixListener;
 
-        let dir = meh_testing::Folder::new();
+        let dir = meh_testing::TestDir::new();
         let home = Home(dir.to_path_buf());
         let run_dir = home.0.join("run");
         fs::create_dir_all(&run_dir).unwrap();

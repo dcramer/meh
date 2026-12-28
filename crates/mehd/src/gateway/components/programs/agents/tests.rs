@@ -36,14 +36,14 @@ fn looks_at(gateway: &Gateway, of: Harness) -> Followed {
 }
 
 struct Bench {
-    _folder: meh_testing::Folder,
+    _folder: meh_testing::TestDir,
     gateway: Gateway,
     npm: Arc<Npm>,
 }
 
 impl Bench {
     async fn new() -> Self {
-        let (folder, npm) = (meh_testing::Folder::new(), Npm::start().await);
+        let (folder, npm) = (meh_testing::TestDir::new(), Npm::start().await);
         Self {
             gateway: Self::opens(&folder, &npm),
             _folder: folder,
@@ -51,7 +51,7 @@ impl Bench {
         }
     }
 
-    fn opens(folder: &meh_testing::Folder, npm: &Npm) -> Gateway {
+    fn opens(folder: &meh_testing::TestDir, npm: &Npm) -> Gateway {
         let gateway = Gateway::open_with(
             folder,
             DeviceId::made_at(1),

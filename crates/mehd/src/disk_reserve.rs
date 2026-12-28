@@ -92,7 +92,7 @@ mod tests {
 
     #[test]
     fn what_doesnt_fit_is_known_before_its_written() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         check_room(&folder, 0).unwrap();
         let error = check_room(&folder, u64::MAX).unwrap_err();
         assert_eq!(describe_write_error(&error), "the disk is full");
@@ -101,7 +101,7 @@ mod tests {
 
     #[test]
     fn it_can_be_given_up_once_and_kept_again() {
-        let dir = meh_testing::Folder::new();
+        let dir = meh_testing::TestDir::new();
         let reserve = DiskReserve::beside(&dir.join("threads.db"));
         assert!(!reserve.release(), "there's none yet");
         reserve.keep().unwrap();

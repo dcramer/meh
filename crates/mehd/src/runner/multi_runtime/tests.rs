@@ -129,7 +129,7 @@ impl Runner {
 }
 
 struct Setting {
-    _folder: meh_testing::Folder,
+    _folder: meh_testing::TestDir,
     its: ThreadId,
     other: ThreadId,
     lost: ThreadId,
@@ -205,7 +205,7 @@ fn running(id: &str, servers: Vec<ServerInventory>, screens: Vec<ScreenInventory
 
 impl Setting {
     async fn new() -> Self {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let [its, other, lost] = [1, 2, 3].map(ThreadId::made_at);
         let sockets = folder.join("room");
         let servers = vec![

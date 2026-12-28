@@ -187,14 +187,14 @@ mod tests {
 
     #[test]
     fn only_the_one_that_was_named_comes_out() {
-        let all = meh_testing::Folder::new();
+        let all = meh_testing::TestDir::new();
         let (tar, zip) = (all.join("a.tar.gz"), all.join("a.zip"));
         in_a_tar(&tar);
         in_a_zip(&zip);
         let kinds: [fn(Option<&str>) -> Packed; 2] =
             [|file| Packed::TarGz(file), |file| Packed::Zip(file)];
         for (kind, archive) in kinds.into_iter().zip([&tar, &zip]) {
-            let out = meh_testing::Folder::new();
+            let out = meh_testing::TestDir::new();
             let to = out.join("acme");
             for file in [Some(PROGRAM), None] {
                 takes_out(kind(file), "acme", archive, &to).unwrap();
@@ -222,7 +222,7 @@ mod tests {
 
     #[test]
     fn what_isnt_a_program_never_goes_in_its_place() {
-        let all = meh_testing::Folder::new();
+        let all = meh_testing::TestDir::new();
         let (zip, to) = (all.join("a.zip"), all.join("acme"));
         let mut zipped = ZipWriter::new(File::create(&zip).unwrap());
         for (path, mode, text) in [("bin/acme", 0o644, "no"), ("bin/acmf", 0o755, "it")] {
@@ -245,7 +245,7 @@ mod tests {
 
     #[test]
     fn two_programs_of_that_name_are_refused_and_leave_nothing() {
-        let all = meh_testing::Folder::new();
+        let all = meh_testing::TestDir::new();
         let [tar, zip, to] = ["a.tgz", "a.zip", "acme"].map(|name| all.join(name));
         let mut packed = tar::Builder::new(GzEncoder::new(vec![], Compression::fast()));
         let mut zipped = ZipWriter::new(File::create(&zip).unwrap());
@@ -270,7 +270,7 @@ mod tests {
     #[test]
     fn what_grows_too_big_is_given_up_and_leaves_nothing() {
         const MIB: usize = 1024 * 1024;
-        let all = meh_testing::Folder::new();
+        let all = meh_testing::TestDir::new();
         let [tar, zip, gz, to] = ["a.tgz", "a.zip", "a.gz", "acme"].map(|name| all.join(name));
         let mut packed = tar::Builder::new(GzEncoder::new(vec![], Compression::fast()));
         for (path, size) in [("before", MIB), ("acme", 2 * MIB)] {

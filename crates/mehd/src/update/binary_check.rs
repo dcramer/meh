@@ -106,11 +106,11 @@ pub async fn check_version(program: &Path, wanted: Version) -> Result<(), Broken
 mod tests {
     use super::*;
     use crate::update::UpdateError;
-    use meh_testing::{Folder, Within};
+    use meh_testing::{Scoped, TestDir};
     use std::path::PathBuf;
 
-    fn program(holds: impl AsRef<[u8]>) -> Within<PathBuf> {
-        Folder::new().holds(|folder| {
+    fn program(holds: impl AsRef<[u8]>) -> Scoped<PathBuf> {
+        TestDir::new().holds(|folder| {
             let program = folder.join("mehd");
             std::fs::write(&program, holds).unwrap();
             program

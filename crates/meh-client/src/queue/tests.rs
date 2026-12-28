@@ -157,7 +157,7 @@ fn what_only_makes_sense_now_doesnt_wait_for_the_gateway() {
 
 #[test]
 fn what_waits_is_there_after_a_quit_and_what_only_made_sense_then_isnt() {
-    let home = meh_testing::Folder::new();
+    let home = meh_testing::TestDir::new();
     let mut queue = Queue::open(file(&home));
     let read = ReadThread {
         thread: thread(2),
@@ -181,7 +181,7 @@ fn what_waits_is_there_after_a_quit_and_what_only_made_sense_then_isnt() {
 
 #[test]
 fn panels_opened_offline_are_told_in_order_later_also_after_a_quit() {
-    let home = meh_testing::Folder::new();
+    let home = meh_testing::TestDir::new();
     let mut queue = Queue::open(file(&home));
     queue.add(waiting(opens("files")));
     queue.add(waiting(opens("terminal")));
@@ -197,7 +197,7 @@ fn panels_opened_offline_are_told_in_order_later_also_after_a_quit() {
 
 #[test]
 fn one_that_cant_be_read_loses_no_others() {
-    let home = meh_testing::Folder::new();
+    let home = meh_testing::TestDir::new();
     let mut queue = Queue::open(file(&home));
     queue.add(waiting(pin(1)));
     queue.add(waiting(pin(2)));

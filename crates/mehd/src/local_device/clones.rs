@@ -139,11 +139,11 @@ mod tests {
     use super::*;
     use crate::git;
 
-    struct Folder(meh_testing::Folder);
+    struct Folder(meh_testing::TestDir);
 
     impl Folder {
         fn new() -> Self {
-            Self(meh_testing::Folder::new())
+            Self(meh_testing::TestDir::new())
         }
 
         fn repository(&self, name: &str, remote: &str) -> PathBuf {

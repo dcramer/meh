@@ -760,7 +760,7 @@ mod tests {
         profile::Account,
         quota::Reading,
     };
-    use meh_testing::Pretend as _;
+    use meh_testing::PatchSummary as _;
     use serde_json::json;
     use std::collections::BTreeSet;
 
@@ -1125,7 +1125,7 @@ mod tests {
         assert_eq!(start.profile, Some(codex));
         let (on, off) = (codex, work);
         assert!(turning_on(&bench.index, on).is_none() && turning_on(&bench.index, off).is_some());
-        let its = bench.thread("Fix it", |summary| summary.pretend("running", true));
+        let its = bench.thread("Fix it", |summary| summary.patch("running", true));
         bench.index.threads.get_mut(&its).unwrap().summary.profile = work;
         let agents: Vec<_> = bench.index.state.agents_on().collect();
         assert_eq!(agents, [Harness::Codex, Harness::Antigravity]);

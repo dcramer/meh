@@ -350,7 +350,7 @@ mod tests {
     };
 
     proptest! {
-        #![proptest_config(meh_testing::alike(256))]
+        #![proptest_config(meh_testing::proptest_config(256))]
 
         #[test]
         fn however_its_cut_no_secret_gets_through_and_its_length_stays(

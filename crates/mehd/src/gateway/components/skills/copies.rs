@@ -235,7 +235,7 @@ mod tests {
 
     #[test]
     fn whats_kept_is_there_after_a_restart_and_only_whats_wanted_stays() {
-        let home = meh_testing::Folder::new();
+        let home = meh_testing::TestDir::new();
         let mut copies = Copies::load(&home).unwrap();
         let its = approved(&mut copies, "acme/skills", "one");
         let danas = newest(&mut copies, "dana");
@@ -259,7 +259,7 @@ mod tests {
 
     #[test]
     fn a_copy_that_was_changed_isnt_given() {
-        let home = meh_testing::Folder::new();
+        let home = meh_testing::TestDir::new();
         let mut copies = Copies::load(&home).unwrap();
         let place = approved(&mut copies, "acme/skills", "one");
         let other = approved(&mut copies, "acme/skills", "two");

@@ -19,21 +19,21 @@ use meh_proto::{
     id::{DeviceId, ProfileId, ProjectId, QuestionId, ThreadId, WaitId},
     thread::{Needs, Summary, WaitsForYou},
 };
-use meh_testing::Pretend as _;
+use meh_testing::PatchSummary as _;
 
 type Change = fn(&mut Summary);
 
 const UNREAD: Change = |it| it.unread = Some(1);
-const FAILED: Change = |it| it.pretend("failed", true);
-const RUNS: Change = |it| it.pretend("running", true);
-const DUE: Change = |it| it.pretend("due", true);
+const FAILED: Change = |it| it.patch("failed", true);
+const RUNS: Change = |it| it.patch("running", true);
+const DUE: Change = |it| it.patch("due", true);
 const ASKS: Change = |it| it.question = Some(QuestionId::made_at(1));
 const SIGNED_OUT: Change = |it| it.sign_in = Some("Sign in".into());
-const STAYS_PAUSED: Change = |it| it.pretend("paused_until_ms", 1);
+const STAYS_PAUSED: Change = |it| it.patch("paused_until_ms", 1);
 const CUT_OFF: Change = |it| {
     STAYS_PAUSED(it);
-    it.pretend("auto_resume", true);
-    it.pretend("cut_off", CutOff::Meh);
+    it.patch("auto_resume", true);
+    it.patch("cut_off", CutOff::Meh);
 };
 const WAITS: Change = |it| {
     it.waits = vec![Wait {
@@ -77,7 +77,7 @@ fn has_pr(it: &mut Summary, state: PrState, checks: Checks) {
 }
 
 fn thread(parent: Option<ThreadId>) -> Summary {
-    let mut summary = meh_testing::summary("t", ProfileId::made_at(1), 0);
+    let mut summary = meh_testing::thread_summary("t", ProfileId::made_at(1), 0);
     summary.parent = parent;
     summary
 }

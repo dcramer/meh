@@ -169,7 +169,7 @@ struct Office {
 }
 
 struct Copy {
-    folder: meh_testing::Folder,
+    folder: meh_testing::TestDir,
     key: DeviceKey,
 }
 
@@ -245,7 +245,7 @@ impl Database {
 
 impl Office {
     fn with(numbers: &[u64]) -> Self {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let those: Vec<_> = numbers.iter().map(|it| Those::numbered(*it)).collect();
         let path = folder.join("gateway.db");
         fill(&path, &those);
@@ -257,7 +257,7 @@ impl Office {
     }
 
     fn copied(&self) -> Copy {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         fs::write(folder.join("gateway.db"), &self.full).unwrap();
         put_builds(&folder, &self.those);
         Copy {

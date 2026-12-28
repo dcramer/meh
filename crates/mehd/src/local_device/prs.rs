@@ -323,7 +323,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_archived_thread_isnt_told_again_what_it_knows_of_its_pull_request() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local_device = crate::test_worker::local_device(&folder);
         let thread = crate::local_device::tests::with_a_thread(&local_device, &folder).await;
         let looked = |as_of_ms, is| Known {
@@ -355,7 +355,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_look_that_comes_late_is_left_out_but_not_what_comes_once_a_clock_was_set_back() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local_device = crate::test_worker::local_device(&folder);
         let thread = crate::local_device::tests::with_a_thread(&local_device, &folder).await;
         let minute = 60_000;
@@ -380,7 +380,7 @@ mod tests {
 
     #[tokio::test]
     async fn newer_news_of_several_never_leaves_older_news_of_one_behind_it() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local_device = crate::test_worker::local_device(&folder);
         let thread = crate::local_device::tests::with_a_thread(&local_device, &folder).await;
         let of = |number, as_of_ms, state| Known {
@@ -420,7 +420,7 @@ mod tests {
 
     #[tokio::test]
     async fn what_a_thread_couldnt_save_doesnt_come_back_over_what_is_newer() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let local_device = crate::test_worker::local_device(&folder);
         let thread = crate::local_device::tests::with_a_thread(&local_device, &folder).await;
         let looked = |as_of_ms, state| Known {

@@ -34,7 +34,7 @@ mod tests {
     use meh_proto::id::ProfileId;
 
     fn summary() -> Summary {
-        meh_testing::summary("Fix race", ProfileId::made_at(1), 0)
+        meh_testing::thread_summary("Fix race", ProfileId::made_at(1), 0)
     }
 
     #[test]

@@ -16,7 +16,7 @@ const FIELDS: [&str; 8] = [
     "due",
 ];
 
-pub fn created(title: &str, profile: ProfileId) -> EventKind {
+pub fn created_event(title: &str, profile: ProfileId) -> EventKind {
     EventKind::Created {
         title: title.into(),
         profile,
@@ -29,8 +29,8 @@ pub fn created(title: &str, profile: ProfileId) -> EventKind {
     }
 }
 
-pub fn summary(title: &str, profile: ProfileId, at_ms: u64) -> Summary {
-    let kind = created(title, profile);
+pub fn thread_summary(title: &str, profile: ProfileId, at_ms: u64) -> Summary {
+    let kind = created_event(title, profile);
     Summary::start(&Event {
         seq: 1,
         at_ms,
@@ -39,13 +39,13 @@ pub fn summary(title: &str, profile: ProfileId, at_ms: u64) -> Summary {
     .expect("a thread that has begun")
 }
 
-pub trait Pretend {
-    fn pretend(&mut self, field: &str, value: impl Serialize);
+pub trait PatchSummary {
+    fn patch(&mut self, field: &str, value: impl Serialize);
 }
 
-impl Pretend for Summary {
+impl PatchSummary for Summary {
     #[track_caller]
-    fn pretend(&mut self, field: &str, value: impl Serialize) {
+    fn patch(&mut self, field: &str, value: impl Serialize) {
         assert!(FIELDS.contains(&field), "{field} isn't one of {FIELDS:?}");
         let mut summary = serde_json::to_value(&*self).expect("a summary as JSON");
         summary[field] = serde_json::to_value(value).expect("a value as JSON");

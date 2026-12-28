@@ -1239,7 +1239,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_skill_is_called_what_its_own_file_says() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let has = |of: &str, skill: &str, sheet: &str| {
             let pack = folder.join(of);
             for root in [IN_A_PLUGIN, BY_ITSELF] {
@@ -2815,7 +2815,7 @@ mod tests {
 
     #[test]
     fn mehs_hooks_do_nothing_outside_a_thread_and_leave_no_trace() {
-        let settings = meh_testing::Folder::new();
+        let settings = meh_testing::TestDir::new();
         install_hooks(&settings).unwrap();
         let hooks = std::fs::read_to_string(settings.join(PLUGIN).join("hooks.json")).unwrap();
         let hooks: Value = serde_json::from_str(&hooks).unwrap();

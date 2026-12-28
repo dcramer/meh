@@ -986,7 +986,7 @@ pub(crate) mod tests {
     use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
     use base64::{Engine, engine::general_purpose::STANDARD};
     use flate2::{Compression, write::GzEncoder};
-    use meh_testing::{Signer, pretend};
+    use meh_testing::{Signer, write_stub_script};
     use serde_json::json;
 
     const GOOGLES: &str = "1.5.99";
@@ -1057,11 +1057,11 @@ pub(crate) mod tests {
         }
 
         fn archive(&self, version: &str) -> Vec<u8> {
-            let folder = meh_testing::Folder::new();
+            let folder = meh_testing::TestDir::new();
             let version = version.split('-').next().unwrap();
             let says = self.says.lock().unwrap().map(|says| says.to_string());
             let says = says.unwrap_or_else(|| version.to_owned());
-            pretend(
+            write_stub_script(
                 &folder.join("package").join(where_codex_is()),
                 "codex",
                 &format!("echo codex-cli {says}"),
@@ -1171,8 +1171,8 @@ pub(crate) mod tests {
     }
 
     fn antigravity(version: &str) -> Vec<u8> {
-        let folder = meh_testing::Folder::new();
-        pretend(&folder, "antigravity", &format!("echo {version}"));
+        let folder = meh_testing::TestDir::new();
+        write_stub_script(&folder, "antigravity", &format!("echo {version}"));
         packed(&folder)
     }
 
@@ -1185,7 +1185,7 @@ pub(crate) mod tests {
     }
 
     struct Bench {
-        _home: meh_testing::Folder,
+        _home: meh_testing::TestDir,
         npm: Arc<Npm>,
         most: Arc<std::sync::Mutex<BTreeMap<Harness, Version>>>,
         installer: Installer,
@@ -1195,7 +1195,7 @@ pub(crate) mod tests {
 
     impl Bench {
         async fn new() -> Self {
-            let (home, npm) = (meh_testing::Folder::new(), Npm::start().await);
+            let (home, npm) = (meh_testing::TestDir::new(), Npm::start().await);
             let all = home.join("agents");
             std::fs::create_dir_all(&all).unwrap();
             let mut installer = Installer::new(all, home.join("node"));
@@ -1293,7 +1293,7 @@ pub(crate) mod tests {
         }
 
         fn archive(name: &str, version: &str) -> Vec<u8> {
-            let folder = meh_testing::Folder::new();
+            let folder = meh_testing::TestDir::new();
             let package = folder.join("package");
             std::fs::create_dir_all(&package).unwrap();
             let is_acme = name == ACME;
@@ -1374,7 +1374,7 @@ pub(crate) mod tests {
     }
 
     struct Acme {
-        home: meh_testing::Folder,
+        home: meh_testing::TestDir,
         shop: Arc<Shop>,
         gets: Arc<std::sync::Mutex<Version>>,
         installer: Installer,
@@ -1395,7 +1395,7 @@ pub(crate) mod tests {
 
     impl Acme {
         async fn new() -> Self {
-            let (home, shop) = (meh_testing::Folder::new(), Shop::opens().await);
+            let (home, shop) = (meh_testing::TestDir::new(), Shop::opens().await);
             let gets = Arc::new(std::sync::Mutex::new(Version::new(1, 2, 0)));
             let installer = Self::installer(&home, &shop, &gets);
             Self {
@@ -1439,7 +1439,7 @@ pub(crate) mod tests {
             let program = self.installer.need(Self::of()).await;
             let program = program.map_err(|error| error.to_string())?;
             let mut asks = tokio::process::Command::new(&program.path);
-            let said = meh_testing::answer_of(&mut asks).await;
+            let said = meh_testing::run_command(&mut asks).await;
             Ok(String::from_utf8(said.stdout).unwrap())
         }
     }
@@ -1556,7 +1556,7 @@ pub(crate) mod tests {
         async fn pi_comes_with_all_it_needs() {
             let said = meh_proto::extension::ours_in(meh_bundle::manifest("pi"));
             let said = said.unwrap().agent.unwrap().program.unwrap();
-            let (home, of) = (meh_testing::Folder::new(), Harness::added("pi").unwrap());
+            let (home, of) = (meh_testing::TestDir::new(), Harness::added("pi").unwrap());
             let installer = Installer::new(home.join("agents"), node_with_npm());
             std::fs::create_dir_all(home.join("agents")).unwrap();
             let its = said.clone();
@@ -1870,12 +1870,12 @@ pub(crate) mod tests {
     }
 
     fn with_claude(folder: &Path, version: &str) {
-        pretend(
+        write_stub_script(
             &folder.join(format!("claude-{version}")),
             "claude",
             "exit 1",
         );
-        pretend(&folder.join(sidecar::name()), "claude.mjs", "exit 1");
+        write_stub_script(&folder.join(sidecar::name()), "claude.mjs", "exit 1");
     }
 
     #[tokio::test]
@@ -1896,7 +1896,7 @@ pub(crate) mod tests {
             .all
             .join("codex-0.149.0")
             .join(where_codex_is());
-        pretend(&old, "codex", "echo codex-cli 0.149.0");
+        write_stub_script(&old, "codex", "echo codex-cli 0.149.0");
         assert!(bench.installer.ready(CODEX).is_none());
         assert_eq!(bench.need().await.version, Some(NEW));
         bench.installer.keep_only(&[CODEX].into(), false, &[]).await;
@@ -1911,7 +1911,7 @@ pub(crate) mod tests {
             .all
             .join("codex-0.149.0")
             .join(where_codex_is());
-        pretend(&old, "codex", "echo codex-cli 0.149.0");
+        write_stub_script(&old, "codex", "echo codex-cli 0.149.0");
         *bench.npm.newest.lock().unwrap() = Version::new(0, 149, 5);
         let refused = bench.installer.need(CODEX).await.unwrap_err();
         let why = "the newest one there is, 0.149.5, is too old";
@@ -1933,7 +1933,7 @@ pub(crate) mod tests {
         let bench = Bench::new().await;
         let all = bench.installer.all.clone();
         for name in ["codex-0.149.0", "next-codex-0.149.5", "next-codex-0.200.0"] {
-            pretend(&all.join(name).join(where_codex_is()), "codex", "exit 1");
+            write_stub_script(&all.join(name).join(where_codex_is()), "codex", "exit 1");
         }
         *bench.npm.is_away.lock().unwrap() = true;
         bench
@@ -1955,10 +1955,10 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn a_folder_of_your_own_says_what_it_lacks() {
-        let folder = meh_testing::Folder::new();
+        let folder = meh_testing::TestDir::new();
         let codex = folder.join("node_modules/@openai/codex");
         let has = |version: &str| {
-            pretend(&codex.join(where_codex_is()), "codex", "exit 1");
+            write_stub_script(&codex.join(where_codex_is()), "codex", "exit 1");
             let about = json!({ "version": version }).to_string();
             std::fs::write(codex.join("package.json"), about).unwrap();
         };
