@@ -263,6 +263,20 @@ fn a_thread_you_see_is_read_once_and_one_behind_the_sidebar_isnt() {
 }
 
 #[test]
+fn an_open_thread_you_mark_as_unread_is_read_once_you_choose_it_beside_the_list() {
+    let mut bench = bench();
+    let thread = showing(&mut bench, &json!([]));
+    bench.actor.standing = Standing::Online;
+    bench.ask(json!({"ask": "in_front"}));
+    bench.ask(json!({"ask": "tell", "thread": thread, "command": {"do": "unread"}}));
+    bench.flush();
+    assert!(bench.is_unread(thread));
+    bench.ask(json!({"ask": "chose", "thread": thread}));
+    bench.flush();
+    assert!(!bench.is_unread(thread));
+}
+
+#[test]
 fn an_open_thread_you_mark_as_unread_stays_so_until_you_come_back_to_it() {
     let mut bench = bench();
     let thread = showing(&mut bench, &json!([]));

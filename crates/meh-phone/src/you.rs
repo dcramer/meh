@@ -106,6 +106,9 @@ impl You {
     pub fn chooses(&mut self, thread: Option<ThreadId>, now_ms: u64) {
         (self.chose_ms, self.returning, self.brings) = (Some(now_ms), None, None);
         if let Some(thread) = thread {
+            if self.left_unread == Some(thread) {
+                self.left_unread = None;
+            }
             self.here.chooses(thread);
         }
     }
