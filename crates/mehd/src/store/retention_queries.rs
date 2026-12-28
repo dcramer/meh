@@ -1,8 +1,9 @@
 use super::{Local, Reads, Result, Store, StoreError};
 use crate::habitat::{LivesIn, Worktree};
+use meh_daemon_common::target_columns;
 use meh_proto::{
     id::{ProjectId, ThreadId},
-    thread::Summary,
+    thread::{Summary, ThreadTarget},
 };
 use rusqlite::{Connection, Params, Row, params};
 use serde::de::DeserializeOwned;
@@ -19,7 +20,7 @@ const OPEN: &str = "SELECT id FROM threads WHERE archived_at_ms IS NULL";
 const OPEN_WITHOUT_A_FOLDER: &str =
     "SELECT id FROM threads WHERE archived_at_ms IS NULL AND removed IS 1";
 const OPEN_THREADS: &str =
-    "SELECT id, project, summary, kept_ms FROM threads WHERE archived_at_ms IS NULL";
+    "SELECT id, project, space, summary, kept_ms FROM threads WHERE archived_at_ms IS NULL";
 const JUST_BELOW: &str = "SELECT id, archived_at_ms IS NULL FROM threads
      WHERE parent IN (SELECT value FROM json_each(?1)) ORDER BY id";
 const WITH_PR: &str = "SELECT id, summary FROM threads WHERE pr_number = ?1
@@ -34,7 +35,7 @@ const ABOUT_TO_FIX: &str = "SELECT DISTINCT thread FROM inbox
 const BRANCHES: &str = "SELECT id, coalesce(local ->> '$.worktree.branch', '') FROM threads";
 const OF_CHATS: &str =
     "SELECT id, local FROM threads WHERE is_chat IS NOT 0 AND forgotten IS NOT 1";
-const WITH_A_FOLDER: &str = "SELECT id, project, summary, local
+const WITH_A_FOLDER: &str = "SELECT id, project, space, summary, local
      FROM threads INDEXED BY threads_with_a_folder WHERE removed IS NOT 1 ORDER BY id";
 const HAVE_EXPIRED: &str =
     "SELECT id FROM threads INDEXED BY threads_expired WHERE expired_at_ms IS NOT NULL";
@@ -49,7 +50,7 @@ const OF_THESE: &str = "SELECT id, summary, local FROM threads
 
 pub struct OpenThread {
     pub id: ThreadId,
-    pub project: ProjectId,
+    pub target: ThreadTarget,
     pub summary: Summary,
     pub kept_ms: u64,
 }
@@ -78,6 +79,10 @@ pub(super) fn json<T: DeserializeOwned>(row: &Row, at: usize) -> Result<T> {
 pub(super) fn project(row: &Row, at: usize) -> Result<ProjectId> {
     let project: String = row.get(at)?;
     project.parse().map_err(|_| StoreError::NoThread)
+}
+
+pub(super) fn target(row: &Row, at: usize) -> Result<ThreadTarget> {
+    target_columns::read(row, at)?.ok_or(StoreError::NoThread)
 }
 
 pub(super) fn id(row: &Row) -> Result<ThreadId> {
@@ -123,9 +128,9 @@ impl Reads<'_> {
         self.each(OPEN_THREADS, [], |row| {
             Ok(OpenThread {
                 id: id(row)?,
-                project: project(row, 1)?,
-                summary: json(row, 2)?,
-                kept_ms: row.get::<_, i64>(3)?.cast_unsigned(),
+                target: target(row, 1)?,
+                summary: json(row, 3)?,
+                kept_ms: row.get::<_, i64>(4)?.cast_unsigned(),
             })
         })
     }
@@ -160,9 +165,9 @@ impl Reads<'_> {
         Ok(chats.map(|local| local.repo).collect())
     }
 
-    pub fn with_a_folder(&self) -> Result<Vec<(ThreadId, ProjectId, Summary, Local)>> {
+    pub fn with_a_folder(&self) -> Result<Vec<(ThreadId, ThreadTarget, Summary, Local)>> {
         self.each(WITH_A_FOLDER, [], |row| {
-            Ok((id(row)?, project(row, 1)?, json(row, 2)?, json(row, 3)?))
+            Ok((id(row)?, target(row, 1)?, json(row, 3)?, json(row, 4)?))
         })
     }
 

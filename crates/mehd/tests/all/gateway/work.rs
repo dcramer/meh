@@ -50,7 +50,7 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
     let threads = async || {
         local_device
             .ask(worker_rpc::Threads {
-                project,
+                target: project.into(),
                 only: None,
                 in_its_group: false,
                 with_families: false,

@@ -107,7 +107,7 @@ impl Home {
         }
         let report = Report::Thread {
             thread: ThreadId::made_at(number),
-            project: ProjectId::made_at(1),
+            target: ProjectId::made_at(1).into(),
             summary: Box::new(waits),
         };
         self.atlas.reports(&self.bench.gateway, report);

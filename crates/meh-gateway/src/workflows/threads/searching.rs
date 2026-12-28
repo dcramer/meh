@@ -24,7 +24,7 @@ pub fn searches(gateway: &Gateway, by: &Asker, search: &SearchThreads) -> mpsc::
     let devices: BTreeSet<_> = gateway.with(|core| {
         let view = core.view();
         let threads = view.index().threads.values();
-        let wanted = threads.filter(|its| search.project.is_none_or(|only| only == its.project));
+        let wanted = threads.filter(|its| search.project.is_none_or(|only| its.target.is_in(only)));
         wanted.map(|listed| listed.worker).collect()
     });
     let left = out.clone();

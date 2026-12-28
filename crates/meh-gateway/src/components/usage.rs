@@ -6,7 +6,7 @@ use crate::{
     Result, Step, StoreError,
     base::db::{self, Stored as Kept},
 };
-use meh_daemon_common::blocking_mutex::BlockingMutex;
+use meh_daemon_common::{blocking_mutex::BlockingMutex, target_columns};
 use meh_link::api::{
     Families,
     usage::{TurnUsed, Used},
@@ -15,7 +15,7 @@ use meh_proto::{
     event::Usage,
     id::{DeviceId, ProfileId, ThreadId},
     quota::Reading,
-    thread::ActiveTurn,
+    thread::{ActiveTurn, ThreadTarget},
 };
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params, types::ValueRef};
 use std::{
@@ -101,6 +101,52 @@ pub const EACH_TURN_ONCE: &str = "CREATE TABLE each_used (
 pub const RESTS: &str = "ALTER TABLE used ADD COLUMN by_itself INTEGER NOT NULL DEFAULT 0;
      ALTER TABLE used ADD COLUMN rests TEXT NOT NULL DEFAULT '[]';
      UPDATE used_from SET had = 0;";
+
+pub const TARGETS: &str = "CREATE TABLE used_with_targets (
+         ended_ms INTEGER NOT NULL,
+         thread TEXT NOT NULL,
+         seq INTEGER NOT NULL,
+         model TEXT NOT NULL,
+         chose TEXT NOT NULL,
+         effort TEXT,
+         parent TEXT,
+         source INTEGER NOT NULL REFERENCES used_from (id),
+         project TEXT,
+         space TEXT,
+         profile TEXT NOT NULL,
+         began_ms INTEGER NOT NULL,
+         ended TEXT NOT NULL,
+         input INTEGER NOT NULL,
+         output INTEGER NOT NULL,
+         cache_read INTEGER NOT NULL,
+         cache_write INTEGER NOT NULL,
+         cost_micros INTEGER,
+         by_itself INTEGER NOT NULL DEFAULT 0,
+         rests TEXT NOT NULL DEFAULT '[]',
+         work_ms INTEGER,
+         pull_request INTEGER,
+         messages INTEGER,
+         steps INTEGER,
+         failed INTEGER,
+         compacted INTEGER,
+         asked INTEGER,
+         commits INTEGER,
+         added INTEGER,
+         removed INTEGER,
+         was_blocked INTEGER,
+         CHECK ((project IS NULL) != (space IS NULL)),
+         PRIMARY KEY (ended_ms, thread, seq, model)
+     ) STRICT, WITHOUT ROWID;
+     INSERT INTO used_with_targets
+         SELECT ended_ms, thread, seq, model, chose, effort, parent, source, project, NULL,
+             profile, began_ms, ended, input, output, cache_read, cache_write, cost_micros,
+             by_itself, rests, work_ms, pull_request, messages, steps, failed, compacted, asked,
+             commits, added, removed, was_blocked
+         FROM used;
+     DROP TABLE used;
+     ALTER TABLE used_with_targets RENAME TO used;
+     CREATE INDEX used_by_turn ON used (thread, seq);
+     CREATE INDEX used_by_parent ON used (parent) WHERE parent IS NOT NULL;";
 
 pub type Parents = HashMap<ThreadId, Option<ThreadId>>;
 
@@ -192,9 +238,9 @@ impl Book {
         self.reads.with(|db| {
             let mut query = db.prepare_cached(
                 "SELECT sum(input), sum(output), sum(cache_read), sum(cache_write),
-                     sum(cost_micros), thread, project, profile
+                     sum(cost_micros), thread, profile, project, space
                  FROM used WHERE ended_ms >= ?1 AND ended_ms < ?2
-                 GROUP BY thread, project, profile",
+                 GROUP BY thread, project, space, profile",
             )?;
             let ends = starts.iter().skip(1).map(|start| capped(*start));
             let ends = ends.chain([i64::MAX]);
@@ -206,8 +252,8 @@ impl Book {
                         Ok(Used {
                             since_ms: *start,
                             thread: id(row, 5)?,
-                            project: id(row, 6)?,
-                            profile: id(row, 7)?,
+                            target: target(row, 7)?,
+                            profile: id(row, 6)?,
                             usage: usage(row)?,
                         })
                     };
@@ -389,11 +435,12 @@ fn replace(db: &Connection, source: i64, turn: &TurnUsed) -> rusqlite::Result<()
         .execute(params![thread, capped(turn.seq)])?;
     let mut insert = db.prepare_cached(
         "INSERT INTO used (ended_ms, thread, seq, model, chose, effort, parent, source, project,
-             profile, began_ms, ended, input, output, cache_read, cache_write, cost_micros,
+             space, profile, began_ms, ended, input, output, cache_read, cache_write, cost_micros,
              by_itself, rests)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-             ?18, ?19)",
+             ?18, ?19, ?20)",
     )?;
+    let [project, space] = target_columns::write(turn.target);
     for (model, usage) in turn.by_model() {
         insert.execute(params![
             capped(turn.ended_ms),
@@ -404,7 +451,8 @@ fn replace(db: &Connection, source: i64, turn: &TurnUsed) -> rusqlite::Result<()
             turn.choice.effort,
             turn.parent.map(|parent| parent.to_string()),
             source,
-            turn.project.to_string(),
+            project,
+            space,
             turn.profile.to_string(),
             capped(turn.began_ms),
             turn.end.to_string(),
@@ -442,6 +490,11 @@ fn id<T: FromStr>(row: &Row, at: usize) -> Kept<T> {
     db::id(&row.get::<_, String>(at)?)
 }
 
+fn target(row: &Row, at: usize) -> Kept<ThreadTarget> {
+    let its = target_columns::read(row, at)?;
+    its.ok_or_else(|| StoreError::Unreadable("a turn without a project or a space".into()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -449,7 +502,7 @@ mod tests {
     use meh_link::api::usage::Ended;
     use meh_proto::{
         event::ModelChoice,
-        id::{ProjectId, ThreadId},
+        id::{ProjectId, SpaceId, ThreadId},
         thread::TurnPause,
         usage_totals::UsageTotals,
     };
@@ -485,7 +538,7 @@ mod tests {
                 thread: self.its.0,
                 parent: None,
                 seq: number * 10,
-                project: self.its.1,
+                target: self.its.1.into(),
                 profile: self.its.2,
                 choice: ModelChoice {
                     model: "opus".into(),
@@ -503,6 +556,14 @@ mod tests {
             }
         }
 
+        fn in_a_space(&self, number: u64, space: SpaceId) -> TurnUsed {
+            TurnUsed {
+                thread: ThreadId::made_at(9),
+                target: space.into(),
+                ..self.turn(number, number, output(7))
+            }
+        }
+
         fn outputs(&self, starts: &[u64]) -> Vec<(u64, u64)> {
             let used = self.book.used(starts).unwrap().into_iter();
             used.map(|it| (it.since_ms, it.usage.output)).collect()
@@ -514,6 +575,17 @@ mod tests {
             output,
             ..Usage::default()
         }
+    }
+
+    #[test]
+    fn a_turn_in_a_space_counts_for_it() {
+        let bench = Bench::new();
+        let space = SpaceId::made_at(1);
+        let turns = [bench.turn(1, 10, output(5)), bench.in_a_space(2, space)];
+        bench.book.take(DeviceId::made_at(1), "a", &turns).unwrap();
+        let used = bench.book.used(&[0]).unwrap().into_iter();
+        let used: Vec<_> = used.map(|it| (it.target, it.usage.output)).collect();
+        assert_eq!(used, [(bench.its.1.into(), 5), (space.into(), 7)]);
     }
 
     #[test]

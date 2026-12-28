@@ -3649,7 +3649,7 @@ async fn threads_come_to_a_new_gateway_with_their_project() {
     let project = &index.state.projects[&remote.project];
     assert_eq!(project.name, "The API");
     assert_eq!(project.remote.as_deref(), Some(API));
-    assert_eq!(index.threads[&thread].project, remote.project);
+    assert_eq!(index.threads[&thread].target, remote.project.into());
 
     change(&app, [Asks::RemoveProject(remote.project)]).await;
     link.abort();
@@ -3688,7 +3688,7 @@ async fn threads_join_the_project_a_new_gateway_has_for_the_same_repository() {
     let moved = |index: &Index| {
         let its = index.threads.get(&thread);
         let info = index.workers.values().find(|info| info.online);
-        its.is_some_and(|its| its.project == theirs)
+        its.is_some_and(|its| its.target.is_in(theirs))
             && info.is_some_and(|info| info.projects.has.contains(&theirs))
     };
     until(&mut news, &mut index, moved).await;

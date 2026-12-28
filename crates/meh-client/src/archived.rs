@@ -42,7 +42,7 @@ pub fn says_none(which: PutAwayAs) -> &'static str {
 }
 
 pub fn about(index: &Index, its: &ArchivedThread, now_ms: u64) -> String {
-    let project = project_name(index, its.project);
+    let project = project_name(index, its.target);
     match its.expired_at_ms {
         Some(at_ms) => format!("{project}, expired {}", ago(at_ms, now_ms)),
         None => format!("{project}, archived {}", ago(its.archived_at_ms, now_ms)),
@@ -255,9 +255,8 @@ impl Managed {
     }
 
     fn any_is_in(&self, index: &Index, is: impl Fn(&Project) -> bool) -> bool {
-        let projects = &index.state.projects;
         let mut picked = self.picked.values();
-        picked.any(|its| projects.get(&its.project).is_some_and(&is))
+        picked.any(|its| index.state.project_of(its.target).is_some_and(&is))
     }
 
     fn frees(&self) -> Option<String> {

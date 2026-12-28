@@ -23,7 +23,7 @@ pub fn title_fits(state: &State, words: &str, listed: &Listed) -> Option<SearchM
     if !typed.trim().is_empty() && !each.any(names_it) {
         return None;
     }
-    let project = state.projects.get(&listed.project);
+    let project = state.project_of(listed.target);
     let project = project.map_or("", |project| &project.name);
     Some(SearchMatch {
         score: score(words, &summary.title, &format!("{project} {is}"))?,
@@ -33,7 +33,7 @@ pub fn title_fits(state: &State, words: &str, listed: &Listed) -> Option<SearchM
 
 pub fn titles(index: &Index, asked: &SearchTitles) -> Vec<ThreadId> {
     let all = index.threads.iter();
-    let all = all.filter(|(_, its)| asked.project.is_none_or(|only| only == its.project));
+    let all = all.filter(|(_, its)| asked.project.is_none_or(|only| its.target.is_in(only)));
     let fits = all.filter_map(|(id, its)| {
         let fits = title_fits(&index.state, &asked.words, its)?;
         Some((Reverse(fits), *id))

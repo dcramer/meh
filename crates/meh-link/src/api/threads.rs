@@ -20,7 +20,7 @@ use meh_proto::{
         ThreadId, WaitId,
     },
     pr::PrDetail,
-    thread::{ActivityLog, Summary},
+    thread::{ActivityLog, Summary, ThreadTarget},
     ui::{Shown, Tab},
     widget::Widget,
 };
@@ -994,7 +994,8 @@ pub struct ListArchived {
 pub struct ArchivedThread {
     pub thread: ThreadId,
     pub title: String,
-    pub project: ProjectId,
+    #[serde(flatten)]
+    pub target: ThreadTarget,
     pub archived_at_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expired_at_ms: Option<u64>,

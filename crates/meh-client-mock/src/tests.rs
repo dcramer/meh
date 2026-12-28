@@ -427,7 +427,7 @@ async fn sample_html_pages_are_about_threads_that_open() {
         panic!("no index");
     };
     let (thread, listed) = index.threads.iter().next().unwrap();
-    let (thread, project) = (*thread, listed.project);
+    let (thread, project) = (*thread, listed.target.project().unwrap());
     let panel = |panel: &str, page_hash| LookAtPanel {
         thread,
         panel: panel.to_owned(),

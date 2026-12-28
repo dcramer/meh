@@ -40,6 +40,7 @@ use meh_link::{
         threads::{SearchThreads, Version},
         usage::TurnUsed,
     },
+    placement::NOT_IN_A_PROJECT,
     search::Hit,
     shared::{Setup, limits::SystemLimits},
     system_load::usual_turns,
@@ -60,7 +61,7 @@ use meh_proto::{
     },
     pr::PrDetail,
     quota::Reading,
-    thread::{Summary, WaitsForYou},
+    thread::{Summary, ThreadTarget, WaitsForYou},
 };
 use meh_thread::{ClientCursor, ExternalUpdate, ItsPullRequest, MOST_WAITS, Others, would_end};
 use slots::{Room, Slots};
@@ -125,6 +126,8 @@ pub enum WorkerError {
     GoalIsPaused,
     #[error("this thread is already waiting for {MOST_WAITS} things")]
     TooManyWaits,
+    #[error("{NOT_IN_A_PROJECT}")]
+    NotInAProject,
     #[error("{0}")]
     Io(#[from] std::io::Error),
 }
@@ -160,13 +163,13 @@ const AGENTS_OFF: &str = "agents_off";
 pub enum Update {
     Event {
         thread: ThreadId,
-        project: ProjectId,
+        target: ThreadTarget,
         event: Event,
         summary: Box<Summary>,
     },
     Summary {
         thread: ThreadId,
-        project: ProjectId,
+        target: ThreadTarget,
         summary: Box<Summary>,
     },
     Live {
@@ -198,7 +201,7 @@ pub enum Update {
 pub struct NewThread {
     pub id: ThreadId,
     pub title: Option<String>,
-    pub project: ProjectId,
+    pub target: ThreadTarget,
     pub profile: ProfileId,
     pub choice: ModelChoice,
     pub repo: PathBuf,
@@ -1056,7 +1059,7 @@ impl Worker {
         Ok(summary.ok_or(StoreError::NoThread)?)
     }
 
-    pub fn all(&self) -> Result<BTreeMap<ThreadId, (ProjectId, Summary)>> {
+    pub fn all(&self) -> Result<BTreeMap<ThreadId, (ThreadTarget, Summary)>> {
         Ok(self.shared.look_up(|reads| reads.all())?)
     }
 
@@ -1099,8 +1102,13 @@ impl Worker {
         Ok(self.shared.look_up(|reads| reads.worktrees_of(repo))?)
     }
 
+    pub fn target(&self, thread: ThreadId) -> Result<ThreadTarget> {
+        Ok(self.shared.store.with(|store| store.target(thread))?)
+    }
+
     pub fn project(&self, thread: ThreadId) -> Result<ProjectId> {
-        Ok(self.shared.store.with(|store| store.project(thread))?)
+        self.target(thread)?
+            .as_project_or(WorkerError::NotInAProject)
     }
 
     pub fn is_chat(&self, thread: ThreadId) -> bool {
@@ -1336,14 +1344,14 @@ impl Worker {
         };
         let first = [kind].into_iter().chain(noted(new.notes));
         let first = first.chain(new.not_fetched.map(didnt_fetch)).chain([said]);
-        let (project, first) = (new.project, first.collect());
-        let written = store.with(|store| store.create(thread, project, now_ms(), first, &local))?;
+        let (target, first) = (new.target, first.collect());
+        let written = store.with(|store| store.create(thread, target, now_ms(), first, &local))?;
         for event in written.events {
             self.shared.media.were_saved(thread, &event.kind);
             let summary = Box::new(written.summary.clone());
             let _ = self.shared.updates.send(Update::Event {
                 thread,
-                project,
+                target,
                 event,
                 summary,
             });

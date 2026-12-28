@@ -27,6 +27,7 @@ pub mod profiles;
 pub mod project_guide;
 pub mod projects;
 pub mod provider_keys;
+mod reported_threads;
 pub mod scope;
 pub mod screen;
 pub mod settings;
@@ -98,7 +99,7 @@ use meh_proto::{
     profile::{Account, Harness, Model},
     quota::Reading,
     skills::Skill,
-    thread::{ActivityLog, OnItsDevice, Status, Summary, WaitsForYou},
+    thread::{ActivityLog, OnItsDevice, Status, Summary, ThreadTarget, WaitsForYou},
     ui::{PageKey, PageUnread},
 };
 use serde::{Deserialize, Serialize};
@@ -391,20 +392,21 @@ pub fn family(all: &Threads, thread: ThreadId) -> Vec<ThreadId> {
 }
 
 pub fn with_families(
-    all: &BTreeMap<ThreadId, (ProjectId, Option<ThreadId>)>,
-    project: ProjectId,
+    all: &BTreeMap<ThreadId, (ThreadTarget, Option<ThreadId>)>,
+    target: impl Into<ThreadTarget>,
 ) -> BTreeSet<ThreadId> {
+    let target = target.into();
     let parent = |id| all.get(&id)?.1.filter(|parent| all.contains_key(parent));
     let root = |id| ancestors(id, parent).last().unwrap_or(id);
-    let of_project = all.iter().filter(|(_, (its, _))| *its == project);
-    let roots: BTreeSet<_> = of_project.map(|(id, _)| root(*id)).collect();
+    let of_target = all.iter().filter(|(_, (its, _))| *its == target);
+    let roots: BTreeSet<_> = of_target.map(|(id, _)| root(*id)).collect();
     let all = all.keys().copied();
     all.filter(|id| roots.contains(&root(*id))).collect()
 }
 
 pub fn threads_in(index: &Index, project: ProjectId) -> Vec<ThreadId> {
     let all = index.threads.iter();
-    let open = all.filter(|(_, its)| its.project == project && its.summary.archived.is_none());
+    let open = all.filter(|(_, its)| its.target.is_in(project) && its.summary.archived.is_none());
     let open: BTreeSet<_> = open.map(|(id, _)| *id).collect();
     let parent = |id| {
         let its = index.threads[&id].summary.parent;
@@ -445,7 +447,8 @@ pub fn read_with(index: &Index, thread: ThreadId) -> Vec<(ThreadId, u64)> {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Listed {
     pub worker: DeviceId,
-    pub project: ProjectId,
+    #[serde(flatten)]
+    pub target: ThreadTarget,
     pub summary: Summary,
     #[serde(default, skip_serializing_if = "There::is_plain")]
     pub there: There,
@@ -460,10 +463,10 @@ pub struct Listed {
 }
 
 impl Listed {
-    pub fn new(worker: DeviceId, project: ProjectId, summary: Summary) -> Self {
+    pub fn new(worker: DeviceId, target: impl Into<ThreadTarget>, summary: Summary) -> Self {
         Self {
             worker,
-            project,
+            target: target.into(),
             summary: summary.truncate(),
             there: There::default(),
             status: Status::default(),
@@ -1306,7 +1309,8 @@ pub struct SeenFolder {
 pub enum Report {
     Hello {
         info: WorkerInfo,
-        threads: BTreeMap<ThreadId, (ProjectId, Summary)>,
+        #[serde(with = "reported_threads")]
+        threads: BTreeMap<ThreadId, (ThreadTarget, Summary)>,
         #[serde(default)]
         projects: BTreeMap<ProjectId, KnownProject>,
         #[serde(default)]
@@ -1317,7 +1321,8 @@ pub enum Report {
         parts: usize,
     },
     Threads {
-        threads: BTreeMap<ThreadId, (ProjectId, Summary)>,
+        #[serde(with = "reported_threads")]
+        threads: BTreeMap<ThreadId, (ThreadTarget, Summary)>,
         #[serde(default)]
         there: BTreeMap<ThreadId, There>,
     },
@@ -1334,7 +1339,8 @@ pub enum Report {
     },
     Thread {
         thread: ThreadId,
-        project: ProjectId,
+        #[serde(flatten)]
+        target: ThreadTarget,
         summary: Box<Summary>,
     },
     There {
@@ -1455,7 +1461,7 @@ mod tests {
 
     #[test]
     fn a_family_is_whole_however_many_projects_it_spans() {
-        let [web, api] = [1, 2].map(ProjectId::made_at);
+        let [web, api] = [1, 2].map(|at| ThreadTarget::Project(ProjectId::made_at(at)));
         let [top, below, lowest, other] = [1, 2, 3, 4].map(ThreadId::made_at);
         let all = [
             (top, (web, None)),

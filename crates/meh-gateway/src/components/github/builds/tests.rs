@@ -69,7 +69,7 @@ impl Watching {
         summary.waits = all.iter().map(wait).collect();
         let report = Report::Thread {
             thread: ThreadId::made_at(1),
-            project: ProjectId::made_at(1),
+            target: ProjectId::made_at(1).into(),
             summary: Box::new(summary),
         };
         self.worker.reports(&self.bench.gateway, report);

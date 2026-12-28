@@ -1,11 +1,11 @@
 use meh_link::api::{Report, There};
 use meh_proto::{
-    id::{ProjectId, ThreadId},
-    thread::Summary,
+    id::ThreadId,
+    thread::{Summary, ThreadTarget},
 };
 use std::collections::BTreeMap;
 
-type Threads = BTreeMap<ThreadId, (ProjectId, Summary)>;
+type Threads = BTreeMap<ThreadId, (ThreadTarget, Summary)>;
 
 pub struct Last {
     pub threads: Threads,
@@ -31,7 +31,7 @@ pub fn of(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_proto::id::ProfileId;
+    use meh_proto::id::{ProfileId, ProjectId};
 
     fn summary() -> Summary {
         meh_testing::thread_summary("Fix race", ProfileId::made_at(1), 0)
@@ -39,7 +39,7 @@ mod tests {
 
     #[test]
     fn every_thread_comes_once_and_with_its_folder() {
-        let its = (ProjectId::made_at(1), summary());
+        let its = (ThreadTarget::Project(ProjectId::made_at(1)), summary());
         let all: Threads = (1..=5)
             .map(|at| (ThreadId::made_at(at), its.clone()))
             .collect();

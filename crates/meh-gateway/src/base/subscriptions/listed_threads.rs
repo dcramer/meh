@@ -1,5 +1,8 @@
 use meh_link::api::{Index, Listed, Threads, ancestors, descendants};
-use meh_proto::id::{ProfileId, ProjectId, ThreadId};
+use meh_proto::{
+    id::{ProfileId, ThreadId},
+    thread::ThreadTarget,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 const ARCHIVED_RETENTION_MS: u64 = 30 * 24 * 60 * 60 * 1000;
@@ -17,13 +20,13 @@ fn archived_entry(thread: ThreadId, listed: &Listed) -> Option<ArchivedEntry> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ThreadGroup {
     parent: Option<ThreadId>,
-    root_key: Option<(ProjectId, ProfileId)>,
+    root_key: Option<(ThreadTarget, ProfileId)>,
 }
 
 impl ThreadGroup {
     fn from_listed(listed: &Listed) -> Self {
         let parent = listed.summary.parent;
-        let key = (listed.project, listed.summary.profile);
+        let key = (listed.target, listed.summary.profile);
         Self {
             parent,
             root_key: parent.is_none().then_some(key),
@@ -36,7 +39,7 @@ pub struct ListedThreads {
     max_archived: usize,
     listed: BTreeSet<ThreadId>,
     children: BTreeMap<ThreadId, BTreeSet<ThreadId>>,
-    roots_by_key: BTreeMap<(ProjectId, ProfileId), BTreeSet<ThreadId>>,
+    roots_by_key: BTreeMap<(ThreadTarget, ProfileId), BTreeSet<ThreadId>>,
     archived: BTreeSet<ArchivedEntry>,
     oldest_retained: Option<ArchivedEntry>,
     warned_too_many: bool,
@@ -212,7 +215,7 @@ impl ListedThreads {
         key.is_some_and(|key| self.newest_root(key) == Some(thread))
     }
 
-    fn newest_root(&self, key: (ProjectId, ProfileId)) -> Option<ThreadId> {
+    fn newest_root(&self, key: (ThreadTarget, ProfileId)) -> Option<ThreadId> {
         self.roots_by_key.get(&key)?.last().copied()
     }
 

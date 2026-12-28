@@ -59,7 +59,7 @@ impl Apart {
     async fn starts(&self, on: &LocalDevice, title: &str, parent: Option<ThreadId>) -> ThreadId {
         let new = NewThread {
             title: Some(title.into()),
-            project: self.project,
+            target: self.project.into(),
             parent,
             ..crate::new_thread(&self.net.dir, title)
         };

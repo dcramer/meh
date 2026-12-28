@@ -14,9 +14,9 @@ fn yours(index: &Index) -> impl Iterator<Item = &Listed> {
 }
 
 fn in_project(index: &Index, project: ProjectId) -> impl Iterator<Item = &Listed> {
-    let its = yours(index).filter(move |listed| listed.project == project);
+    let its = yours(index).filter(move |listed| listed.target.is_in(project));
     let is_chat = index.state.is_for_chats(project);
-    let chats = yours(index).filter(move |its| is_chat && index.state.is_for_chats(its.project));
+    let chats = yours(index).filter(move |its| is_chat && index.state.is_for_chats(its.target));
     let any = yours(index).filter(move |_| is_chat);
     its.chain(chats).chain(any)
 }
@@ -34,7 +34,7 @@ pub fn profile(index: &Index, project: ProjectId) -> Option<ProfileId> {
 
 fn profile_for_chats(index: &Index) -> Option<ProfileId> {
     let state = &index.state;
-    let chats = yours(index).filter(|listed| state.is_for_chats(listed.project));
+    let chats = yours(index).filter(|listed| state.is_for_chats(listed.target));
     let mut profiles = chats.chain(yours(index)).map(|its| its.summary.profile);
     profiles.find(|id| state.chats_of(*id).is_some() && state.is_on(*id))
 }
@@ -72,7 +72,7 @@ pub fn each<T: PartialEq>(index: &Index, of: impl Fn(&Listed) -> T) -> Vec<T> {
 
 pub fn choice(index: &Index, project: ProjectId, profile: ProfileId) -> Option<ModelChoice> {
     let with_it = || yours(index).filter(|listed| listed.summary.profile == profile);
-    let here = with_it().find(|listed| listed.project == project);
+    let here = with_it().find(|listed| listed.target.is_in(project));
     let last = here.or_else(|| with_it().next())?;
     Some(last.summary.choice.clone())
 }
@@ -163,7 +163,10 @@ mod tests {
         assert_eq!(of(choice(&bench.index, web, b)).as_deref(), Some("big"));
         let used = each(&bench.index, |its| its.summary.profile);
         assert_eq!(used, [a, b], "each once, the last one first");
-        assert_eq!(each(&bench.index, |its| its.project), [web, api]);
+        assert_eq!(
+            each(&bench.index, |its| its.target),
+            [web, api].map(Into::into)
+        );
 
         let its = bench.index.state.profiles.get_mut(&b).unwrap();
         its.group = Some("Work".into());

@@ -382,7 +382,10 @@ fn opening_a_prompt_guards_existing_text_attachment_and_in_flight_attachments_wi
  {
     let mut page = TestPage::open(&rendered("all"));
     let thread = page.its.thread;
-    let project = page.its.bench.actor.board.index.threads[&thread].project;
+    let project = page.its.bench.actor.board.index.threads[&thread]
+        .target
+        .project()
+        .unwrap();
     let set_before = page.its.bench.actor.writing.set();
 
     page.its
@@ -542,7 +545,10 @@ fn opening_a_prompt_guards_existing_text_attachment_and_in_flight_attachments_wi
 #[test]
 fn an_account_prompt_keeps_needs_project_across_recompose_and_carries_captured_source_on_start() {
     let mut page = open_account_page("sentry", &rendered("all"));
-    let project = page.its.bench.actor.board.index.threads[&page.its.thread].project;
+    let project = page.its.bench.actor.board.index.threads[&page.its.thread]
+        .target
+        .project()
+        .unwrap();
     let chats = ProjectId::made_at(99);
     let device = DeviceId::made_at(1);
     let profile = ProfileId::made_at(1);
@@ -723,7 +729,10 @@ fn an_account_prompt_keeps_needs_project_across_recompose_and_carries_captured_s
 fn native_prompt_button_opens_new_thread_and_respects_lock() {
     let mut page = TestPage::open(&rendered("all"));
     let thread = page.its.thread;
-    let project = page.its.bench.actor.board.index.threads[&thread].project;
+    let project = page.its.bench.actor.board.index.threads[&thread]
+        .target
+        .project()
+        .unwrap();
     page.its.heard.clear();
 
     page.its.ask(json!({

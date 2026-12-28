@@ -575,7 +575,7 @@ impl Simulation {
             id: ThreadId::made_at(now_ms()),
             title: Some(title.to_owned()),
             setup: self.setup.clone(),
-            project: self.project,
+            target: self.project.into(),
             profile: ProfileId::made_at(1),
             choice: ModelChoice {
                 model: "m".into(),

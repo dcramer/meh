@@ -95,15 +95,15 @@ impl LocalDevice {
         let (state, mut due_in) = (self.state(), BTreeMap::<_, Vec<_>>::new());
         for its in self.worker().look_up(|reads| reads.open_threads())? {
             let is_due = due(&its.summary, its.kept_ms, &times(), now_ms()).is_some();
-            let is_shared = state.projects.contains_key(&its.project);
+            let is_shared = state.project_of(its.target).is_some();
             if is_due && is_shared {
                 due_in
-                    .entry(its.project)
+                    .entry(its.target)
                     .or_default()
                     .push((its.id, its.kept_ms));
             }
         }
-        for (project, due) in due_in {
+        for (target, due) in due_in {
             let mut leave = vec![];
             for (thread, kept_ms) in due {
                 let why = self.why_it_leaves(thread, kept_ms, &times()).await?;
@@ -114,11 +114,7 @@ impl LocalDevice {
             if leave.is_empty() {
                 continue;
             }
-            let Ok(all) = self
-                .project_threads_with_families(project)
-                .await?
-                .into_all()
-            else {
+            let Ok(all) = self.project_threads_with_families(target).await?.into_all() else {
                 continue;
             };
             leave.sort_by_key(|(thread, _)| depth_in(&all, *thread));
@@ -187,9 +183,9 @@ impl LocalDevice {
         {
             return Ok(None);
         }
-        let project = self.worker().project(thread)?;
+        let target = self.worker().target(thread)?;
         let all = self
-            .project_threads_with_families(project)
+            .project_threads_with_families(target)
             .await?
             .into_all()?;
         let Some(known) = all.get(&thread) else {

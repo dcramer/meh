@@ -340,9 +340,7 @@ impl Shell {
             let resolved = project
                 .filter(|project| state.projects.contains_key(project))
                 .or_else(|| match self.at {
-                    At::Thread(thread) => {
-                        hub.index.threads.get(&thread).map(|listed| listed.project)
-                    }
+                    At::Thread(thread) => hub.index.threads.get(&thread)?.target.project(),
                     _ => None,
                 })
                 .or_else(|| {

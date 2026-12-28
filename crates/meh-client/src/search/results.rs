@@ -161,7 +161,7 @@ fn threads_named(index: &Index, looking: &Looking, read: &Typed, now: u64) -> Ve
         return vec![];
     }
     let all = looking.knows(index).all();
-    let all = all.filter(|(_, its)| read.project.is_none_or(|only| only == its.project));
+    let all = all.filter(|(_, its)| read.project.is_none_or(|only| its.target.is_in(only)));
     let matches = all.filter_map(|(id, listed)| {
         let SearchMatch { score, recent } = title_fits(&index.state, &read.words, listed)?;
         Some(Match {
@@ -191,7 +191,7 @@ pub(super) fn found_thread(
             within: looking
                 .knows(index)
                 .parent(id)
-                .map_or_else(|| project_name(index, listed.project), |(_, title)| title),
+                .map_or_else(|| project_name(index, listed.target), |(_, title)| title),
             age: formatting::age(summary.last_active_ms, now),
             is_archived,
             mark: listed.status.state(),
@@ -241,14 +241,17 @@ fn of_an_account(page: &PageOfAccount) -> Found {
 fn pages_named(index: &Index, read: &Typed, pages: &Pages) -> Vec<Match> {
     let mut last_active = BTreeMap::<_, u64>::new();
     for listed in index.threads.values().filter(|_| !pages.all.is_empty()) {
-        let its = last_active.entry(listed.project).or_default();
+        let its = last_active.entry(listed.target).or_default();
         *its = (*its).max(listed.summary.last_active_ms);
     }
     let of_each = index.state.real_projects().flat_map(|(&project, shared)| {
         let is_here = pages.here == Some(project);
         let recent = (
             is_here,
-            last_active.get(&project).copied().unwrap_or_default(),
+            last_active
+                .get(&project.into())
+                .copied()
+                .unwrap_or_default(),
         );
         pages.all.iter().filter_map(move |page| {
             let found = of_a_project(index, project, page);

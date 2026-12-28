@@ -34,14 +34,14 @@ fn sign_in_of(view: &View, thread: ThreadId, whose: ToolOwner) -> SignIn {
     let Some(listed) = listed.filter(|its| its.summary.archived.is_none()) else {
         return SignIn::Gone;
     };
+    let Some(project) = listed.target.project() else {
+        return SignIn::Gone;
+    };
     let Ok(name) = sign_ins::name(settings, whose) else {
         return SignIn::Gone;
     };
     let name = on_one_line(&name);
-    let by = AskedBy {
-        thread,
-        project: listed.project,
-    };
+    let by = AskedBy { thread, project };
     let (is_there, state) = match whose {
         ToolOwner::Connector(id) => {
             let access = settings.connector_access(id, by.project);

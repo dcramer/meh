@@ -243,7 +243,7 @@ mod tests {
         kept::Used {
             since_ms: NOW,
             thread: ThreadId::made_at(1),
-            project: ProjectId::made_at(1),
+            target: ProjectId::made_at(1).into(),
             profile,
             usage: event::Usage {
                 input: tokens,

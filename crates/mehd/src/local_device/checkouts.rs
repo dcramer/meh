@@ -8,8 +8,9 @@ use crate::{
 use meh_link::api::usage::{Made, TurnUsed};
 use meh_proto::{
     event::{CheckedOut, Event, EventKind},
-    id::{ProjectId, ThreadId},
+    id::ThreadId,
     remote::web_address,
+    thread::ThreadTarget,
 };
 use std::{
     collections::{HashMap, VecDeque},
@@ -27,7 +28,7 @@ const EVENTS_MEANWHILE: usize = 200;
 #[derive(Clone, Copy, Debug)]
 struct Asked {
     thread: ThreadId,
-    project: ProjectId,
+    target: ThreadTarget,
     at: u64,
     since: Instant,
 }
@@ -109,13 +110,13 @@ impl LocalDevice {
             match update {
                 Ok(Update::Event {
                     thread,
-                    project,
+                    target,
                     event,
                     ..
                 }) if begins_or_ends(&event) => {
                     let asked = Asked {
                         thread,
-                        project,
+                        target,
                         at: event.seq,
                         since: Instant::now(),
                     };
@@ -139,7 +140,7 @@ impl LocalDevice {
         for turn in uncounted.unwrap_or_default() {
             counts.asks(Asked {
                 thread: turn.thread,
-                project: turn.project,
+                target: turn.target,
                 at: turn.seq,
                 since: Instant::now(),
             });
@@ -211,7 +212,7 @@ impl LocalDevice {
             return;
         }
         let state = self.state();
-        let project = state.projects.get(&asked.project);
+        let project = state.project_of(asked.target);
         let remote = project.and_then(|project| project.remote.as_deref());
         let repository = remote.and_then(web_address);
         let habitat = self.worker().habitat_of(thread, &local);
@@ -272,7 +273,7 @@ mod tests {
     use meh_link::shared::{Export, ExportTo, Project};
     use meh_proto::{
         event::{Step, TurnEnd, Usage},
-        id::ProfileId,
+        id::{ProfileId, ProjectId},
         profile::Harness,
     };
     use std::{
@@ -373,7 +374,7 @@ mod tests {
         fn asks(&self, at: u64) -> Asked {
             Asked {
                 thread: self.thread,
-                project: self.project(),
+                target: self.project().into(),
                 at,
                 since: Instant::now(),
             }
@@ -509,7 +510,7 @@ mod tests {
         let project = ProjectId::made_at(1);
         let asked = |thread: usize, at| Asked {
             thread: threads[thread],
-            project,
+            target: project.into(),
             at,
             since: Instant::now(),
         };

@@ -274,7 +274,7 @@ impl Office {
     fn lists(&self, thread: ThreadId, summary: Summary) {
         let report = Report::Thread {
             thread,
-            project: self.project,
+            target: self.project.into(),
             summary: Box::new(summary),
         };
         self.worker.reports(&self.gateway, report);

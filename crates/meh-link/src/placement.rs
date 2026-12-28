@@ -18,6 +18,7 @@ use meh_proto::{
     extension::{Works, is_from_an_extension, name_of, ready_tag, tags_which},
     id::{ConnectorId, DeviceId, KeyId, ProfileId, ProjectId},
     profile::{Account, Harness},
+    thread::ThreadTarget,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -25,6 +26,8 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
 };
+
+pub const NOT_IN_A_PROJECT: &str = "that thread isn't in a project";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlacementErrorKind {
@@ -968,21 +971,30 @@ pub fn computers(index: &Index, project: ProjectId) -> Vec<Computer> {
     all
 }
 
-pub fn shares_a_group(state: &State, own: ProjectId, other: ProjectId) -> bool {
-    let both = state.projects.get(&own).zip(state.projects.get(&other));
+pub fn shares_a_group(
+    state: &State,
+    own: impl Into<ThreadTarget>,
+    other: impl Into<ThreadTarget>,
+) -> bool {
+    let both = state.project_of(own).zip(state.project_of(other));
     both.is_some_and(|(own, other)| own.group == other.group)
 }
 
-pub fn may_reach(state: &State, own: ProjectId, other: ProjectId) -> bool {
+pub fn may_reach(state: &State, own: ThreadTarget, other: ThreadTarget) -> bool {
     own == other || shares_a_group(state, own, other)
 }
 
-pub fn is_beside(state: &State, own: ProjectId, other: ProjectId) -> bool {
-    let is_for_chats = |its: &Project| its.is_for_chats;
-    shares_a_group(state, own, other) && !state.projects.get(&other).is_some_and(is_for_chats)
+pub fn is_beside(
+    state: &State,
+    own: impl Into<ThreadTarget>,
+    other: impl Into<ThreadTarget>,
+) -> bool {
+    let other = other.into();
+    shares_a_group(state, own, other) && !state.is_for_chats(other)
 }
 
-pub fn all_beside(state: &State, own: ProjectId) -> Vec<ProjectBeside> {
+pub fn all_beside(state: &State, own: impl Into<ThreadTarget>) -> Vec<ProjectBeside> {
+    let own = own.into();
     let its = state.real_projects();
     let its = its.filter(|(id, _)| is_beside(state, own, **id));
     let beside = its.map(|(id, project)| ProjectBeside {
@@ -993,10 +1005,15 @@ pub fn all_beside(state: &State, own: ProjectId) -> Vec<ProjectBeside> {
     beside.collect()
 }
 
-pub fn projects_beside(index: &Index, device: DeviceId, own: ProjectId) -> Vec<ProjectBeside> {
+pub fn projects_beside(
+    index: &Index,
+    device: DeviceId,
+    own: impl Into<ThreadTarget>,
+) -> Vec<ProjectBeside> {
+    let own = own.into();
     let runs_here = |id| runs(index, device, id).is_ok() && can_start(index, device, id).is_ok();
     let mut beside = all_beside(&index.state, own);
-    beside.retain(|its| its.id == own || runs_here(its.id));
+    beside.retain(|its| own.is_in(its.id) || runs_here(its.id));
     beside
 }
 

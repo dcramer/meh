@@ -429,7 +429,7 @@ fn a_revision_is_another_once_anything_that_nodes_is_different() {
         |its| its.status.is_away = true,
         |its| its.summary.seq += 1,
         |its| its.summary.archived = Some(Archived::ByHand),
-        |its| its.project = ProjectId::made_at(9),
+        |its| its.target = ProjectId::made_at(9).into(),
         |its| {
             its.summary
                 .waits

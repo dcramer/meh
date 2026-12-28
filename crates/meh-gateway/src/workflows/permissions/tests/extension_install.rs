@@ -4,10 +4,9 @@ use crate::{
     components::extensions::{add_repository, get_extensions},
     shared::{
         github::{Visit, Visited},
-        permissions::PACKAGES,
+        permissions::{KEPT_FILES, PACKAGES},
         repositories::look_again,
     },
-    store::STEPS,
     test_harness::remote_repository::RemoteRepository,
     workflows::{
         permissions::{message_arrives, message_is_delivered, repository_look::read_both},
@@ -340,7 +339,8 @@ impl Shop {
     }
 
     fn has_its_project(&self) {
-        let project = self.office.gateway.index().threads[&self.office.thread].project;
+        let project = self.office.gateway.index().threads[&self.office.thread].target;
+        let project = project.project().unwrap();
         self.office.edits(|state| {
             state.projects.insert(project, Default::default());
         });
@@ -925,7 +925,8 @@ async fn two_from_one_repository_belong_to_it_also_when_githubs_api_is_out() {
 #[tokio::test]
 async fn an_extension_its_device_cant_run_is_on_but_not_there() {
     let shop = Shop::toy().await;
-    let project = shop.office.gateway.index().threads[&shop.office.thread].project;
+    let project = shop.office.gateway.index().threads[&shop.office.thread].target;
+    let project = project.project().unwrap();
     shop.office
         .edits(|state| drop(state.projects.insert(project, Default::default())));
     let id = shop.asked("1", json!({"extension": "ios-simulator"})).await;
@@ -1184,8 +1185,7 @@ async fn one_that_waited_before_files_had_a_table_is_installed_after_it() {
          INSERT INTO permission_packages (permission, mark, package)
              SELECT permission, mark, CAST(content AS TEXT) FROM permission_files;
          DROP TABLE permission_files;
-         PRAGMA user_version = {};",
-        STEPS.len() - 1
+         {KEPT_FILES}"
     );
     shop.office.gateway.with(|core| {
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {

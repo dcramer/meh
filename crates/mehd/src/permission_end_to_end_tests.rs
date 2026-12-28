@@ -65,7 +65,7 @@ impl Both {
             sandbox: None,
             id: office.thread,
             title: Some("Name it".into()),
-            project: ProjectId::made_at(1),
+            target: ProjectId::made_at(1).into(),
             profile: ProfileId::made_at(1),
             choice: ModelChoice {
                 model: "m".into(),

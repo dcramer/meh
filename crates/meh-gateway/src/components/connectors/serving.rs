@@ -36,7 +36,7 @@ use meh_link::{
         mcp::AskConnector,
         tools::ConnectorTools,
     },
-    placement,
+    placement::{self, NOT_IN_A_PROJECT},
     scoped_http::ScopedHttpClient,
     shared::{McpServer, State as Settings, ToolOwner},
 };
@@ -827,7 +827,8 @@ pub fn runs_there(
     let index = view.index();
     let listed = index.threads.get(&thread);
     let listed = listed.filter(|listed| listed.worker == worker);
-    let project = listed.ok_or("this device doesn't run that thread")?.project;
+    let target = listed.ok_or("this device doesn't run that thread")?.target;
+    let project = target.as_project_or(NOT_IN_A_PROJECT)?;
     placement::runs(index, worker, project)?;
     Ok(project)
 }

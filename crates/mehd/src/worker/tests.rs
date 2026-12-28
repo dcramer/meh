@@ -881,7 +881,7 @@ impl Bench {
             id: ThreadId::made_at(now_ms()),
             title: None,
             setup: self.setup.clone(),
-            project: self.project,
+            target: self.project.into(),
             profile: self.profile,
             choice: ModelChoice {
                 model: "m".into(),
@@ -1327,7 +1327,7 @@ async fn a_thread_that_never_got_its_message_gets_it_when_started_again() {
     };
     let mut store = Store::open(&bench.dir.join("threads.db")).unwrap();
     store
-        .create(thread, new.project, 1, vec![created], &local)
+        .create(thread, new.target, 1, vec![created], &local)
         .unwrap();
     drop(store);
     bench.restart();
@@ -4108,7 +4108,7 @@ async fn a_project_has_only_its_last_failed_setup_until_one_works() {
     let project = ProjectId::made_at(1);
     let start = async |bench: &mut Bench, text: &str| {
         let new = NewThread {
-            project,
+            target: project.into(),
             ..bench.new_thread(text)
         };
         let thread = bench.worker.create(new).await.unwrap();

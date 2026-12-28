@@ -61,7 +61,7 @@ impl Both {
         let summary = Box::new(summary);
         let report = Report::Thread {
             thread,
-            project,
+            target: project.into(),
             summary,
         };
         on.reports(&self.home.gateway, report);
@@ -237,9 +237,9 @@ async fn neither_reaches_the_other_once_a_project_is_in_another_group() {
 async fn a_device_hears_of_families_across_projects_if_it_asks() {
     let its = Both::new();
     let child = its.has_a_child();
-    let known = async |project, with_families| {
+    let known = async |project: ProjectId, with_families| {
         let asked = worker_rpc::Threads {
-            project,
+            target: project.into(),
             only: None,
             in_its_group: false,
             with_families,

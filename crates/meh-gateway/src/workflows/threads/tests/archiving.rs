@@ -72,7 +72,7 @@ impl Home {
         let (project, summary) = (self.start.project, Box::new(summary));
         let report = Report::Thread {
             thread,
-            project,
+            target: project.into(),
             summary,
         };
         on.reports(&self.gateway, report);
@@ -316,7 +316,7 @@ async fn a_subthread_that_was_only_starting_is_deleted_too() {
     let gone = home.near.is_asked(deletes(child())).await;
     let started = Report::Thread {
         thread: child(),
-        project: home.start.project,
+        target: home.start.project.into(),
         summary: Box::new(home.below()),
     };
     home.deleted(&home.near, gone, child(), vec![started]);

@@ -40,6 +40,7 @@ use meh_proto::{
     extension::ExtensionMetadata,
     goal,
     id::{DeviceId, FileId, ProfileId, ProjectId, QuestionId, ThreadId},
+    thread::ThreadTarget,
 };
 use std::{
     collections::BTreeMap,
@@ -319,7 +320,10 @@ impl Shell {
         of.map_or(&[], |of| self.hub.read(cx).drafts().attached(&of))
     }
 
-    fn remember_project(&self, project: ProjectId, cx: &mut Context<Self>) {
+    fn remember_project(&self, target: ThreadTarget, cx: &mut Context<Self>) {
+        let Some(project) = target.project() else {
+            return;
+        };
         self.hub.update(cx, |hub, cx| {
             hub.remember(cx, |prefs| prefs.last_project = Some(project));
         });
@@ -337,7 +341,7 @@ impl Shell {
         self.at = At::New(Some(project));
         self.composer.added = None;
         self.start_with(|its| *its = start, window, cx);
-        self.remember_project(project, cx);
+        self.remember_project(project.into(), cx);
         self.side_opened(window, cx);
         self.tell_pages_whats_around(cx);
         self.focus_main(window, cx);
@@ -518,7 +522,7 @@ impl Shell {
         let is_goal = goal::is_command(&text) || self.names_a_command(&text);
         let asks = listed.summary.question.is_some();
         let is_answer = asks && !is_goal && self.attached(cx).is_empty();
-        let project = listed.project;
+        let target = listed.target;
         if is_answer {
             let replied = self.page.update(cx, |page, cx| {
                 page.with_board(cx, |conversation, board| conversation.reply(board, &text))
@@ -526,7 +530,7 @@ impl Shell {
             if let Err(why) = replied {
                 return self.cant(why, cx);
             }
-            return self.remember_project(project, cx);
+            return self.remember_project(target, cx);
         }
         if !self.can_write_to(thread, window, cx) {
             return;
@@ -536,7 +540,7 @@ impl Shell {
             Err(why) => return self.cant(sentence(&why), cx),
         };
         self.say_to(thread, written, cx);
-        self.remember_project(project, cx);
+        self.remember_project(target, cx);
         self.composer.focus(window, cx);
         self.follow_draft(window, cx);
     }

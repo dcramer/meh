@@ -105,11 +105,8 @@ impl Office {
     fn on(bench: Bench) -> Self {
         let gateway = &bench.gateway;
         let worker = Worker::joins(gateway, 2);
-        let TurnUsed {
-            thread,
-            project: shop,
-            ..
-        } = a_turn();
+        let TurnUsed { thread, target, .. } = a_turn();
+        let shop = target.project().unwrap();
         gateway.set(project(shop, "shop")).unwrap();
         let its = [(thread, (shop, summary(ProfileId::made_at(1))))];
         worker.reports(gateway, hello(WorkerInfo::default(), its));

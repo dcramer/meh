@@ -220,7 +220,7 @@ fn a_test(
             thread: ThreadId::made_at(now_ms),
             parent: None,
             seq: 4,
-            project: ProjectId::made_at(now_ms),
+            target: ProjectId::made_at(now_ms).into(),
             profile: ProfileId::made_at(now_ms),
             choice: ModelChoice {
                 model: "test".into(),

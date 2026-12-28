@@ -135,7 +135,7 @@ pub fn lines(
         if what == ResourcePressure::Disk && listed.summary.has_expired() {
             return None;
         }
-        let project = project_name(index, listed.project);
+        let project = project_name(index, listed.target);
         let about = match what {
             ResourcePressure::Disk => {
                 let how = Some(disk::how_it_is(listed, now_ms));

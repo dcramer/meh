@@ -20,6 +20,7 @@ use meh_proto::{
     extension::Tried,
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
     pr::{NewPr, PrChange, PrDetail, PrId},
+    thread::ThreadTarget,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -55,15 +56,23 @@ pub struct ProjectBeside {
 requests! {
     #[serde(tag = "ask", rename_all = "snake_case")]
     pub enum WorkerRequest {
-        Computers { project: ProjectId } => Vec<KnownComputer>;
+        Computers {
+            #[serde(flatten)]
+            target: ThreadTarget,
+        } => Vec<KnownComputer>;
         Profiles {
-            project: ProjectId,
+            #[serde(flatten)]
+            target: ThreadTarget,
             #[serde(default)]
             only: Option<ProfileId>,
         } => PreserveUnknown<Vec<UsableProfile>>;
-        Projects { project: ProjectId } => Vec<ProjectBeside>;
+        Projects {
+            #[serde(flatten)]
+            target: ThreadTarget,
+        } => Vec<ProjectBeside>;
         Threads {
-            project: ProjectId,
+            #[serde(flatten)]
+            target: ThreadTarget,
             #[serde(default, skip_serializing_if = "Option::is_none")]
             only: Option<BTreeSet<ThreadId>>,
             #[serde(default, skip_serializing_if = "std::ops::Not::not")]

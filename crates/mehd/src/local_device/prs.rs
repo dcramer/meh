@@ -90,8 +90,8 @@ impl LocalDevice {
     }
 
     pub fn repository_of(&self, thread: ThreadId) -> Option<String> {
-        let project = self.worker().project(thread).ok()?;
-        self.state().projects.get(&project)?.on_github()
+        let target = self.worker().target(thread).ok()?;
+        self.state().project_of(target)?.on_github()
     }
 
     pub fn uses_github(&self) -> Result<(), RpcError> {

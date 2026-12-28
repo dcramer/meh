@@ -720,14 +720,14 @@ fn overview_and_all_subthreads_list_direct_children_and_search() {
     let work = its.bench.thread(None);
     let done = its.bench.thread(None);
     its.bench.actor.board.index.beneath(|index| {
-        let project = index.threads[&parent].project;
+        let project = index.threads[&parent].target.project().unwrap();
         for (id, title) in [
             (ask, "Check offsets"),
             (work, "Parse units"),
             (done, "Old review"),
         ] {
             let listed = index.threads.get_mut(&id).unwrap();
-            listed.project = project;
+            listed.target = project.into();
             listed.changes(|s| {
                 s.parent = Some(parent);
                 s.title = title.to_owned();

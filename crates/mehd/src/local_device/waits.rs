@@ -188,10 +188,10 @@ impl LocalDevice {
         if ids.contains(&thread) {
             return Err("a thread can't wait for itself".into());
         }
-        let project = self.worker().project(thread).map_err(error_string)?;
+        let target = self.worker().target(thread).map_err(error_string)?;
         let mut titles = vec![];
         for id in &ids {
-            titles.push(find_raw(self, thread, project, *id).await?.summary.title);
+            titles.push(find_raw(self, thread, target, *id).await?.summary.title);
         }
         Ok((Awaited::Threads { threads: ids }, quoted(&titles)))
     }
@@ -287,7 +287,7 @@ impl LocalDevice {
         if waits.is_empty() {
             return Ok(());
         }
-        let project = self.worker().project(thread)?;
+        let target = self.worker().target(thread)?;
         let (mut known, mut far, mut near) = (Others::new(), vec![], vec![]);
         for (id, listed) in awaited {
             let Some(listed) = listed else {
@@ -302,7 +302,7 @@ impl LocalDevice {
             let mut is = format!("{id} \"{}\": {}{asks}", its.title, state(&listed));
             let has_work = listed.status.is_over();
             let is_near = listed.worker == self.own();
-            if has_work && is_near && listed.project != project {
+            if has_work && is_near && listed.target != target {
                 is = format!("{is}. {}", in_another(self, &listed));
             }
             let only_the_person = is_near
@@ -461,7 +461,7 @@ mod tests {
         let (updates, mut heard) = tokio::sync::broadcast::channel(4);
         let _ = updates.send(Update::Event {
             thread: ThreadId::made_at(1),
-            project: ProjectId::made_at(1),
+            target: ProjectId::made_at(1).into(),
             summary: Box::new(meh_testing::thread_summary("one", ProfileId::made_at(1), 1)),
             event: Event {
                 seq: 1,

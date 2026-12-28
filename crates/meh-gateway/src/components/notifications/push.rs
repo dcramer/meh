@@ -539,7 +539,7 @@ mod tests {
                     link,
                     vec![Report::Thread {
                         thread,
-                        project: ProjectId::made_at(1),
+                        target: ProjectId::made_at(1).into(),
                         summary: Box::new(summary),
                     }],
                 )

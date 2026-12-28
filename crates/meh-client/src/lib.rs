@@ -108,6 +108,7 @@ use meh_link::{
 use meh_proto::{
     extension::ExtensionId,
     id::{ProjectId, THREAD_LINK, ThreadId},
+    thread::ThreadTarget,
     ui::EXTENSION_PAGE,
 };
 use std::{
@@ -124,7 +125,7 @@ pub fn now_ms() -> u64 {
 pub fn path(index: &Index, thread: ThreadId) -> Option<(String, String)> {
     let listed = index.threads.get(&thread)?;
     Some((
-        project_name(index, listed.project),
+        project_name(index, listed.target),
         listed.summary.title.clone(),
     ))
 }
@@ -168,8 +169,9 @@ pub fn parent(index: &Index, thread: ThreadId) -> Option<(ThreadId, String)> {
 pub fn project_elsewhere(index: &Index, thread: ThreadId) -> Option<ProjectId> {
     let its = index.threads.get(&thread)?;
     let parent = index.threads.get(&its.summary.parent?)?;
-    let is_known = index.state.projects.contains_key(&its.project);
-    (is_known && its.project != parent.project).then_some(its.project)
+    let project = its.target.project()?;
+    let is_known = index.state.projects.contains_key(&project);
+    (is_known && its.target != parent.target).then_some(project)
 }
 
 pub fn title_and_where(index: &Index, thread: ThreadId) -> Option<String> {
@@ -178,26 +180,25 @@ pub fn title_and_where(index: &Index, thread: ThreadId) -> Option<String> {
     Some(format!("{title} ({within})"))
 }
 
-pub fn project_icon(index: &Index, project: ProjectId) -> &'static str {
-    match index.state.is_for_chats(project) {
+pub fn project_icon(index: &Index, target: impl Into<ThreadTarget>) -> &'static str {
+    match index.state.is_for_chats(target) {
         true => "message-circle",
         false => "folder",
     }
 }
 
 pub fn icon_within(index: &Index, thread: ThreadId) -> &'static str {
-    let project = index.threads.get(&thread).map(|listed| listed.project);
+    let target = index.threads.get(&thread).map(|listed| listed.target);
     match index.lives_in(thread) {
         Some(HabitatKind::Sandbox) => "box",
-        _ => project.map_or("folder", |project| project_icon(index, project)),
+        _ => target.map_or("folder", |target| project_icon(index, target)),
     }
 }
 
-pub fn project_name(index: &Index, project: ProjectId) -> String {
+pub fn project_name(index: &Index, target: impl Into<ThreadTarget>) -> String {
     index
         .state
-        .projects
-        .get(&project)
+        .project_of(target)
         .map_or_else(String::new, |p| p.name.clone())
 }
 

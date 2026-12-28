@@ -88,9 +88,9 @@ pub fn take(gateway: &Gateway, core: &mut Core, worker: DeviceId, report: Report
         Report::Load { load } => core.view().show(News::Load { worker, load }),
         Report::Thread {
             thread,
-            project,
+            target,
             summary,
-        } => says(core, thread, Listed::new(worker, project, *summary))?,
+        } => says(core, thread, Listed::new(worker, target, *summary))?,
         Report::There { thread, there } => folders_are(core, worker, vec![(thread, there)])?,
         Report::ThreadGone { thread } => is_gone(core, worker, thread)?,
         Report::Trail { thread, trail } => left_a_trail(core, worker, thread, &trail)?,

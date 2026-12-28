@@ -236,7 +236,7 @@ async fn it_hears_of_one_in_another_project_as_long_as_that_is_in_its_group() {
     has(&its, None).unwrap();
     let report = Report::Thread {
         thread: thread(CHILD),
-        project: web,
+        target: web.into(),
         summary: Box::new(its.child(true, 5)),
     };
     its.home.far.reports(&its.home.gateway, report);

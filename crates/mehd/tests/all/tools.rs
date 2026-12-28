@@ -289,14 +289,14 @@ async fn a_suggested_subthread_starts_below_its_parent_and_keeps_limits() {
     place.person().ask(start_same).await.unwrap();
     until_heard(&place, "Add a race test", 1).await;
     let threads = place.index().await.threads;
-    let race_project = threads[&race].project;
+    let race_target = threads[&race].target;
     let child = threads
         .iter()
         .find(|(_, its)| its.summary.title == "Add race test")
         .unwrap();
     assert_eq!(
-        (child.1.project, child.1.summary.parent),
-        (race_project, Some(race))
+        (child.1.target, child.1.summary.parent),
+        (race_target, Some(race))
     );
     let child_id = *child.0;
     let child_events = place
@@ -344,7 +344,10 @@ async fn a_suggested_subthread_starts_below_its_parent_and_keeps_limits() {
         .iter()
         .find(|(_, its)| its.summary.title == "Update storefront client")
         .unwrap();
-    assert_eq!((cross.1.project, cross.1.summary.parent), (web, Some(race)));
+    assert_eq!(
+        (cross.1.target, cross.1.summary.parent),
+        (web.into(), Some(race))
+    );
     let too_deep = json!({
         "title": "Great grandchild",
         "why": "Too nested.",
@@ -543,7 +546,11 @@ async fn a_task_for_another_project_starts_there_when_the_person_says_so() {
     for title in ["Fix the header", "Fix the footer"] {
         let its = threads.values().find(|its| its.summary.title == title);
         let its = its.unwrap();
-        assert_eq!((its.project, its.summary.parent), (web, None), "{title}");
+        assert_eq!(
+            (its.target, its.summary.parent),
+            (web.into(), None),
+            "{title}"
+        );
     }
     let names_it = |kind: &EventKind| match kind {
         EventKind::ThreadSplitOff { project, .. } => {

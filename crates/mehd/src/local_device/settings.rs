@@ -229,12 +229,12 @@ impl LocalDevice {
         if projects.is_empty() {
             return Ok(());
         }
-        for (thread, (project, summary)) in self.0.worker.all()? {
-            if projects.contains(&project) {
+        for (thread, (target, summary)) in self.0.worker.all()? {
+            if target.project().is_some_and(|its| projects.contains(&its)) {
                 let summary = Box::new(summary);
                 self.report(Report::Thread {
                     thread,
-                    project,
+                    target,
                     summary,
                 });
             }

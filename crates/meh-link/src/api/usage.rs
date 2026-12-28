@@ -1,9 +1,9 @@
 use super::endpoint::endpoint;
 use meh_proto::{
     event::{ModelChoice, TurnEnd, Usage},
-    id::{DeviceId, ProfileId, ProjectId, ThreadId},
+    id::{DeviceId, ProfileId, ThreadId},
     quota::Reading,
-    thread::TurnPause,
+    thread::{ThreadTarget, TurnPause},
     usage_totals::UsageTotals,
 };
 use serde::{Deserialize, Serialize};
@@ -18,7 +18,8 @@ pub struct TurnUsed {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<ThreadId>,
     pub seq: u64,
-    pub project: ProjectId,
+    #[serde(flatten)]
+    pub target: ThreadTarget,
     pub profile: ProfileId,
     pub choice: ModelChoice,
     pub began_ms: u64,
@@ -104,7 +105,8 @@ pub struct UsageKept {
 pub struct Used {
     pub since_ms: u64,
     pub thread: ThreadId,
-    pub project: ProjectId,
+    #[serde(flatten)]
+    pub target: ThreadTarget,
     pub profile: ProfileId,
     pub usage: Usage,
 }

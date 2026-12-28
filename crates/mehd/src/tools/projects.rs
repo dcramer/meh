@@ -5,10 +5,7 @@ use meh_link::{
     api::worker_rpc::{self, ProjectBeside},
     placement,
 };
-use meh_proto::{
-    event::OtherProject,
-    id::{ProjectId, ThreadId},
-};
+use meh_proto::{event::OtherProject, id::ThreadId, thread::ThreadTarget};
 use serde::Serialize;
 use std::ops::Not;
 
@@ -33,24 +30,24 @@ struct ProjectList<'a> {
 fn own_that_reaches_others(
     local_device: &LocalDevice,
     thread: ThreadId,
-) -> cli_error::Result<ProjectId> {
+) -> cli_error::Result<ThreadTarget> {
     let worker = local_device.worker();
     if worker.is_sandboxed(thread).map_err(error_string)? {
         let why = "a thread in a sandbox can't reach other projects";
         return Err(CliError::refused(why).hint("the same without a project"));
     }
-    Ok(worker.project(thread).map_err(error_string)?)
+    Ok(worker.target(thread).map_err(error_string)?)
 }
 
 async fn known(
     local_device: &LocalDevice,
     thread: ThreadId,
-) -> cli_error::Result<(ProjectId, Vec<ProjectBeside>)> {
+) -> cli_error::Result<(ThreadTarget, Vec<ProjectBeside>)> {
     let own = own_that_reaches_others(local_device, thread)?;
     Ok((
         own,
         local_device
-            .ask(worker_rpc::Projects { project: own })
+            .ask(worker_rpc::Projects { target: own })
             .await?,
     ))
 }
@@ -63,38 +60,39 @@ pub fn looks_in(
     local_device: &LocalDevice,
     thread: ThreadId,
     wanted: Option<&str>,
-) -> cli_error::Result<ProjectId> {
+) -> cli_error::Result<ThreadTarget> {
     let Some(wanted) = named(wanted) else {
-        return Ok(local_device
-            .worker()
-            .project(thread)
-            .map_err(error_string)?);
+        return Ok(local_device.worker().target(thread).map_err(error_string)?);
     };
     let own = own_that_reaches_others(local_device, thread)?;
-    Ok(called(&placement::all_beside(&local_device.state(), own), wanted)?.id)
+    Ok(
+        called(&placement::all_beside(&local_device.state(), own), wanted)?
+            .id
+            .into(),
+    )
 }
 
-pub fn name(local_device: &LocalDevice, project: ProjectId) -> String {
-    match local_device.state().projects.get(&project) {
+pub fn name(local_device: &LocalDevice, target: impl Into<ThreadTarget>) -> String {
+    match local_device.state().project_of(target) {
         Some(its) if its.is_for_chats => "the person's chats".to_owned(),
         Some(its) => format!("the project {}", its.name),
         None => "another project".to_owned(),
     }
 }
 
-pub fn short_name(local_device: &LocalDevice, project: ProjectId) -> String {
-    match local_device.state().projects.get(&project) {
+pub fn short_name(local_device: &LocalDevice, target: impl Into<ThreadTarget>) -> String {
+    match local_device.state().project_of(target) {
         Some(its) if its.is_for_chats => "chats".to_owned(),
         Some(its) => its.name.clone(),
         None => "another project".to_owned(),
     }
 }
 
-fn row(its: &ProjectBeside, own: ProjectId, on_this_device: Option<bool>) -> ProjectRow<'_> {
+fn row(its: &ProjectBeside, own: ThreadTarget, on_this_device: Option<bool>) -> ProjectRow<'_> {
     ProjectRow {
         name: &its.name,
         repository: its.repository.as_deref(),
-        current: its.id == own,
+        current: own.is_in(its.id),
         on_this_device,
         note: (on_this_device == Some(false))
             .then_some("not on this device; start there with thread_start and on"),
@@ -125,7 +123,7 @@ pub async fn other(
     };
     let (own, all) = known(local_device, thread).await?;
     let its = called(&all, wanted)?;
-    Ok((its.id != own).then(|| OtherProject {
+    Ok((!own.is_in(its.id)).then(|| OtherProject {
         id: its.id,
         name: its.name.clone(),
     }))
@@ -160,6 +158,7 @@ fn called<'a>(all: &'a [ProjectBeside], wanted: &str) -> cli_error::Result<&'a P
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_proto::id::ProjectId;
     use serde_json::json;
 
     fn project(at: u64, name: &str, repository: Option<&str>) -> ProjectBeside {
@@ -188,11 +187,11 @@ mod tests {
         let none = found("ap").unwrap_err();
         assert_eq!(none.text, "no project here is called ap");
         assert_eq!(
-            json!(row(&all[0], all[0].id, None)),
+            json!(row(&all[0], all[0].id.into(), None)),
             json!({"name": "api", "repository": "acme/api-server", "current": true})
         );
         assert_eq!(
-            json!(row(&all[2], all[0].id, Some(false))),
+            json!(row(&all[2], all[0].id.into(), Some(false))),
             json!({
                 "name": "Web",
                 "on_this_device": false,

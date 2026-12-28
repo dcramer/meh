@@ -157,7 +157,7 @@ fn ready(view: &View, used: &TurnUsed) -> Option<Ready> {
     let state = &index.state;
     let profile = state.profiles.get(&used.profile);
     let harness = profile.map(|profile| profile.harness);
-    let project = state.projects.get(&used.project);
+    let project = state.project_of(used.target);
     Some(Ready {
         worker,
         device: state.device_name(worker),
@@ -170,7 +170,7 @@ fn ready(view: &View, used: &TurnUsed) -> Option<Ready> {
             user_id: user_id(view),
             user_name: user_name(view),
         },
-        is_a_chat: state.is_for_chats(used.project),
+        is_a_chat: state.is_for_chats(used.target),
         sender: Sender::now(view)?,
     })
 }

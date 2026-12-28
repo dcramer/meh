@@ -1919,7 +1919,7 @@ fn sample_usage(
         used.push(Used {
             since_ms,
             thread,
-            project,
+            target: project.into(),
             profile,
             usage: Usage {
                 input: 12_000 * factor,

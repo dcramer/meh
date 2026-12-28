@@ -204,7 +204,7 @@ impl Desk {
         let thread = ThreadId::made_at(1);
         let listed = Report::Thread {
             thread,
-            project: its,
+            target: its.into(),
             summary: Box::new(summary(profile)),
         };
         gateway.report(id, link, vec![listed]).unwrap();
@@ -374,7 +374,7 @@ impl Desk {
         }
         let report = Report::Thread {
             thread: self.thread,
-            project: listed.project,
+            target: listed.target.project().unwrap().into(),
             summary: Box::new(summary),
         };
         let (id, link) = self.worker;
@@ -876,9 +876,12 @@ async fn older_clients_without_prompt_support_can_deserialize_api_19_views() {
     "#;
     let desk = Desk::with(Package::new(manifest.to_string(), code));
     let extension = TOY.to_owned();
-    let project = desk
-        .gateway
-        .with(|core| core.view().index().threads[&desk.thread].project);
+    let project = desk.gateway.with(|core| {
+        core.view().index().threads[&desk.thread]
+            .target
+            .project()
+            .unwrap()
+    });
 
     let old_panel = meh_testing::soon(look_at_panel(
         desk.gateway.clone(),

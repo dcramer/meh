@@ -65,7 +65,10 @@ fn all_sought(index: &Index) -> All {
     let mut all = All::new();
     let threads = index.threads.iter();
     for (thread, listed) in threads.filter(|(_, it)| it.summary.archived.is_none()) {
-        let Some(repository) = repository_in(&index.state, listed.worker, listed.project) else {
+        let project = listed.target.project();
+        let repository =
+            project.and_then(|project| repository_in(&index.state, listed.worker, project));
+        let Some(repository) = repository else {
             continue;
         };
         let there = &listed.there;

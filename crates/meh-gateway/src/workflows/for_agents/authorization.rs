@@ -3,7 +3,10 @@ use meh_link::{
     api::{Index, StartThread, ThreadCommand, WorkerRequest, ancestors, worker_rpc},
     placement,
 };
-use meh_proto::id::{DeviceId, ProjectId, ThreadId};
+use meh_proto::{
+    id::{DeviceId, ThreadId},
+    thread::ThreadTarget,
+};
 
 const NOT_FOR_IT: &str = "this device isn't for that project";
 const NOT_ITS_OWN: &str = "a device can only speak for its own threads";
@@ -30,8 +33,8 @@ struct Rights<'a> {
 }
 
 impl Rights<'_> {
-    fn is_for(&self, project: ProjectId) -> bool {
-        is_for(&self.index.state, self.device, project)
+    fn is_for(&self, target: ThreadTarget) -> bool {
+        is_for(&self.index.state, self.device, target)
     }
 
     fn runs(&self, thread: ThreadId) -> bool {
@@ -52,18 +55,16 @@ impl Rights<'_> {
     fn are_in_reach(&self, one: ThreadId, other: ThreadId) -> bool {
         let index = self.index;
         let both = index.threads.get(&one).zip(index.threads.get(&other));
-        both.is_none_or(|(one, other)| {
-            placement::may_reach(&index.state, one.project, other.project)
-        })
+        both.is_none_or(|(one, other)| placement::may_reach(&index.state, one.target, other.target))
     }
 
-    fn may_have(&self, project: ProjectId) -> Result<()> {
-        only_if(self.is_for(project), NOT_FOR_IT)
+    fn may_have(&self, target: impl Into<ThreadTarget>) -> Result<()> {
+        only_if(self.is_for(target.into()), NOT_FOR_IT)
     }
 
     fn may_reach(&self, thread: ThreadId) -> Result<()> {
         match self.index.threads.get(&thread) {
-            Some(listed) if !self.is_for(listed.project) => Err(GatewayError::NoThread),
+            Some(listed) if !self.is_for(listed.target) => Err(GatewayError::NoThread),
             _ => Ok(()),
         }
     }
@@ -79,8 +80,8 @@ impl Rights<'_> {
         let parent = parent.and_then(|parent| self.index.threads.get(&parent));
         let state = &self.index.state;
         let is_beside = parent.is_none_or(|parent| {
-            let is_beside = || placement::is_beside(state, parent.project, start.project);
-            parent.project == start.project || !parent.summary.is_sandboxed && is_beside()
+            let is_beside = || placement::is_beside(state, parent.target, start.project);
+            parent.target.is_in(start.project) || !parent.summary.is_sandboxed && is_beside()
         });
         let sender = start.sender.as_ref();
         let speaks_for_it = sender.is_none_or(|sender| Some(sender.thread) == start.parent);
@@ -128,10 +129,10 @@ impl Rights<'_> {
 
     fn may_ask(&self, what: &WorkerRequest) -> Result<()> {
         match what {
-            WorkerRequest::Computers(its) => self.may_have(its.project),
-            WorkerRequest::Profiles(its) => self.may_have(its.project),
-            WorkerRequest::Projects(its) => self.may_have(its.project),
-            WorkerRequest::Threads(its) => self.may_have(its.project),
+            WorkerRequest::Computers(its) => self.may_have(its.target),
+            WorkerRequest::Profiles(its) => self.may_have(its.target),
+            WorkerRequest::Projects(its) => self.may_have(its.target),
+            WorkerRequest::Threads(its) => self.may_have(its.target),
             WorkerRequest::Search(its) => match its.search.project {
                 Some(project) => self.may_have(project),
                 None => only_if(false, NOT_FOR_IT),
@@ -152,7 +153,7 @@ impl Rights<'_> {
                 only_if(!is_known || self.runs(news.thread), NOT_ITS_OWN)?;
                 let both = news.from_project.zip(index.threads.get(&news.parent));
                 let said_where = both.is_none_or(|(from, parent)| {
-                    placement::may_reach(&index.state, from, parent.project)
+                    placement::may_reach(&index.state, from.into(), parent.target)
                 });
                 let its = index.threads.get(&news.thread);
                 let is_below = its.is_none_or(|its| its.summary.parent == Some(news.parent));

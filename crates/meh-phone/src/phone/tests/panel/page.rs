@@ -816,7 +816,10 @@ fn named_pages_appear_in_search_with_named_key_and_open_distinct_views() {
 fn native_panel_prompt_confirmation_survives_sync_html_and_handles_cancel_and_approve() {
     let mut its = shown();
     let thread = its.thread;
-    let project = its.bench.actor.board.index.threads[&thread].project;
+    let project = its.bench.actor.board.index.threads[&thread]
+        .target
+        .project()
+        .unwrap();
     its.says.will_say_to(
         LOOK,
         Ok(json!({

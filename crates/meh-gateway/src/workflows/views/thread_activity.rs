@@ -10,7 +10,8 @@ use meh_proto::{
     event::{self, Awaited, PlanStatus, StepKind},
     id::ThreadId,
     thread::{
-        ActivityLog, Does, Needs, Span, State, StepEntry, SubagentEntry, Summary, Went, WorkSegment,
+        ActivityLog, Does, Needs, Span, State, StepEntry, SubagentEntry, Summary, ThreadTarget,
+        Went, WorkSegment,
     },
 };
 use serde::Serialize;
@@ -410,7 +411,7 @@ pub fn revision<'a>(
     for &thread in &included {
         (thread, newest(thread)).hash(&mut all);
         let Some(Listed {
-            summary, project, ..
+            summary, target, ..
         }) = index.threads.get(&thread)
         else {
             continue;
@@ -419,9 +420,12 @@ pub fn revision<'a>(
             summary.seq,
             summary.last_active_ms,
             summary.archived.is_some(),
-            project,
         )
             .hash(&mut all);
+        match target {
+            ThreadTarget::Project(id) => id.hash(&mut all),
+            ThreadTarget::Space(id) => ("space", id).hash(&mut all),
+        }
         let node = ThreadNode {
             thread,
             parent: None,

@@ -22,7 +22,7 @@ impl Home {
         let thread = self.start.id;
         let hello = Report::Hello {
             info: self.gateway.index().workers[&on.id].clone(),
-            threads: [(thread, (self.start.project, self.its()))].into(),
+            threads: [(thread, (self.start.project.into(), self.its()))].into(),
             projects: Default::default(),
             profiles: Default::default(),
             there: there.map(|there| (thread, there)).into_iter().collect(),

@@ -124,7 +124,7 @@ pub fn used(index: &Index, kept: &UsageKept, id: ProfileId, now: u64) -> Used {
         *day += tokens;
         all += tokens;
         counted.push(its);
-        let project = || project_name(index, its.project);
+        let project = || project_name(index, its.target);
         let thread = by_thread.entry(its.thread);
         thread.or_insert_with(|| (0, project())).0 += tokens;
     }
@@ -280,7 +280,7 @@ mod tests {
         usage::Used {
             since_ms: formatting::start_of_day(at_ms),
             thread,
-            project: bench.project,
+            target: bench.project.into(),
             profile,
             usage: Usage {
                 input,

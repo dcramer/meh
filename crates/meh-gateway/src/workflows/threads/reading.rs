@@ -114,7 +114,7 @@ fn enabled_widget_tools(gateway: &Gateway, thread: ThreadId) -> BTreeMap<String,
         let state = &view.index().state;
         let mut tools = BTreeMap::new();
         for extension_id in state.extensions.keys() {
-            if !state.has_on(extension_id) || !state.uses(listed.project, extension_id) {
+            if !state.has_on(extension_id) || !state.uses(listed.target, extension_id) {
                 continue;
             }
             let Some(package) = extensions::package(&view, extension_id) else {
@@ -263,7 +263,7 @@ async fn render_step_widgets(
                 }
                 StepMcpSource::Server { .. } | StepMcpSource::Unknown => return None,
             };
-            if !state.has_on(extension_id) || !state.uses(listed.project, extension_id) {
+            if !state.has_on(extension_id) || !state.uses(listed.target, extension_id) {
                 return None;
             }
             let mark = state.extensions.get(extension_id)?.mark.clone();

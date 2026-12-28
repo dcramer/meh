@@ -85,7 +85,7 @@ impl Home {
                 gateway,
                 Report::Thread {
                     thread: id,
-                    project,
+                    target: project.into(),
                     summary,
                 },
             );

@@ -11,6 +11,7 @@ use meh_proto::{
     event::ModelChoice,
     id::{ProfileId, ProjectId, ThreadId},
     profile::Model,
+    thread::ThreadTarget,
 };
 use serde::Serialize;
 use std::ops::Not;
@@ -50,22 +51,22 @@ struct ModelRow<'a> {
 
 async fn usable(
     local_device: &LocalDevice,
-    project: ProjectId,
+    target: ThreadTarget,
     only: Option<ProfileId>,
 ) -> cli_error::Result<Vec<UsableProfile>> {
     let answer = local_device
-        .ask(worker_rpc::Profiles { project, only })
+        .ask(worker_rpc::Profiles { target, only })
         .await?;
     Ok(answer.into_known())
 }
 
-pub async fn list(local_device: &LocalDevice, thread: ThreadId, project: ProjectId) -> Answer {
+pub async fn list(local_device: &LocalDevice, thread: ThreadId, target: ThreadTarget) -> Answer {
     let own = local_device
         .worker()
         .summary(thread)
         .map_err(error_string)?
         .profile;
-    let all = usable(local_device, project, None).await?;
+    let all = usable(local_device, target, None).await?;
     let now = now_ms();
     let profiles: Vec<_> = all.iter().map(|its| described(its, own, now)).collect();
     serde_json::to_string(&ProfileList { profiles })
@@ -79,7 +80,9 @@ pub async fn usual_choice(
     profile: ProfileId,
     effort: Option<String>,
 ) -> cli_error::Result<ModelChoice> {
-    let found = usable(local_device, project, Some(profile)).await?.pop();
+    let found = usable(local_device, project.into(), Some(profile))
+        .await?
+        .pop();
     let found = found.ok_or_else(|| {
         CliError::from("that profile isn't signed in on any device that can run this project")
             .hint("profile_list, to see the ones that are")

@@ -3,9 +3,10 @@ use crate::{cli_error::CliError, local_device::LocalDevice, names, now_ms};
 use meh_daemon_common::formatting::{error_string, relative_time};
 use meh_link::{
     api::{threads::SearchThreads, worker_rpc},
+    placement::NOT_IN_A_PROJECT,
     search::By,
 };
-use meh_proto::id::{ProjectId, ThreadId};
+use meh_proto::{id::ThreadId, thread::ThreadTarget};
 use serde::Serialize;
 use std::ops::Not;
 
@@ -38,7 +39,7 @@ struct SearchReply<'a> {
 pub async fn search(
     local_device: &LocalDevice,
     own: ThreadId,
-    project: ProjectId,
+    target: ThreadTarget,
     words: String,
     file: Option<String>,
     limit: Option<usize>,
@@ -50,11 +51,11 @@ pub async fn search(
     let limit = limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     let search = SearchThreads {
         words,
-        project: Some(project),
+        project: Some(target.as_project_or(NOT_IN_A_PROJECT)?),
         file,
     };
     let found = local_device.ask(worker_rpc::Search { search }).await?;
-    let all = everyone(local_device, own, project).await?.all;
+    let all = everyone(local_device, own, target).await?.all;
     let mut hits_per_device = std::collections::BTreeMap::<meh_proto::id::DeviceId, usize>::new();
     for hit in &found.hits {
         if let Some(thread) = all.iter().find(|thread| thread.id == hit.thread) {
@@ -84,8 +85,8 @@ pub async fn search(
         .collect();
     let truncated = matches.len() > limit || device_capped;
     matches.truncate(limit);
-    let is_own = local_device.worker().project(own).map_err(error_string)? == project;
-    let other_project = (!is_own).then(|| projects::short_name(local_device, project));
+    let is_own = local_device.worker().target(own).map_err(error_string)? == target;
+    let other_project = (!is_own).then(|| projects::short_name(local_device, target));
     let devices = local_device.state().devices;
     let unsearched_devices: Vec<String> = found
         .no_answer

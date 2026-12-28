@@ -194,6 +194,8 @@ impl Database {
 
     fn breaks(&self, column: &Column, row: &Row, odd: Odd) {
         self.0.pragma_update(None, "foreign_keys", false).unwrap();
+        let unchecked = "ignore_check_constraints";
+        self.0.pragma_update(None, unchecked, true).unwrap();
         let columns = self.columns().into_iter();
         let key = columns.filter(|it| it.table == column.table && it.is_in_the_key);
         let which = key.map(|it| format!("CAST(\"{0}\" AS TEXT) = '{1}'", it.name, row[&it.name]));

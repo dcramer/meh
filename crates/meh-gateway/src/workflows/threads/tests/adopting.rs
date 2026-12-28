@@ -61,7 +61,7 @@ impl Adopting {
         let summary = Box::new(summary);
         let report = Report::Thread {
             thread,
-            project,
+            target: project.into(),
             summary,
         };
         on.reports(&self.home.gateway, report);

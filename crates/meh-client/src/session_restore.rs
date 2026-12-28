@@ -44,8 +44,9 @@ fn place(index: &Index, own: DeviceId, left: Left, open: Option<ThreadId>) -> Op
         Some(last) => summary.archived_at_ms.is_none_or(|at| at < last.at_ms),
         None => left.was_over,
     };
-    let is_there = index.state.projects.contains_key(&listed.project);
-    (!was_over && is_there).then_some(Place::New(listed.project))
+    let project = listed.target.project()?;
+    let is_there = index.state.projects.contains_key(&project);
+    (!was_over && is_there).then_some(Place::New(project))
 }
 
 pub struct SessionRestore {
@@ -143,7 +144,7 @@ mod tests {
             assert_eq!(goes(&bench, LEFT), None, "it's open");
             let listed = bench.index.threads.get_mut(&open).unwrap();
             listed.summary.archived = Some(why);
-            let new = Place::New(listed.project);
+            let new = Place::New(listed.target.project().unwrap());
             assert_eq!(goes(&bench, LEFT), Some(new), "{why:?}");
             let was_over = Left {
                 was_over: true,
@@ -166,7 +167,7 @@ mod tests {
         let here = bench.thread("Fix the login", over(30));
         let open = bench.thread("Add a filter", |_| {});
         let [merged, read] = [10, 25].map(|at| bench.thread("Write the docs", over(at)));
-        let new = Place::New(bench.index.threads[&merged].project);
+        let new = Place::New(bench.index.threads[&merged].target.project().unwrap());
         let mut goes = |last, from| {
             bench.index.last_here = Some(LastHere {
                 thread: last,

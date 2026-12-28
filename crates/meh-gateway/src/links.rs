@@ -20,8 +20,8 @@ use meh_link::{
 };
 use meh_proto::{
     event::Offer,
-    id::{DeviceId, ProjectId, ThreadId},
-    thread::Summary,
+    id::{DeviceId, ThreadId},
+    thread::{Summary, ThreadTarget},
 };
 use meh_telemetry::asks_a_device;
 use serde_json::Value;
@@ -76,7 +76,7 @@ pub(super) struct Link {
 
 #[derive(Default)]
 struct Aside {
-    threads: BTreeMap<ThreadId, (ProjectId, Summary)>,
+    threads: BTreeMap<ThreadId, (ThreadTarget, Summary)>,
     there: BTreeMap<ThreadId, There>,
     parts: usize,
 }
@@ -278,9 +278,8 @@ fn starts_one_in_the_wrong_place(
         _ => false,
     };
     let its = index.threads.get(thread).filter(|_| splits_off)?;
-    let kind = index
-        .split_off_from(*thread)
-        .on(&index.state, its.project, on);
+    let project = its.target.project()?;
+    let kind = index.split_off_from(*thread).on(&index.state, project, on);
     let its = index.workers.get(&on);
     let says_nothing = its.is_none_or(|its| its.habitats.sandboxes.is_none());
     let why = habitat::suits_device(index, kind, on).err();

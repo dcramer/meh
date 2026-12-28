@@ -89,6 +89,7 @@ macro_rules! ids {
 ids! {
     DeviceId,
     ProjectId,
+    SpaceId,
     ProfileId,
     KeyId,
     ConnectorId,

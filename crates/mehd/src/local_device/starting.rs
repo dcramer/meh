@@ -182,7 +182,7 @@ impl LocalDevice {
             sandbox,
             id: start.id,
             title: start.title,
-            project: start.project,
+            target: start.project.into(),
             profile: start.profile,
             choice: start.choice,
             repo,

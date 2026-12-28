@@ -11,8 +11,8 @@ use meh_link::{
     storage_usage::{CleanupReason, ThreadStorage},
 };
 use meh_proto::{
-    id::{ProjectId, ThreadId},
-    thread::Summary,
+    id::ThreadId,
+    thread::{Summary, ThreadTarget},
 };
 use meh_thread::{Goes, when_it_goes};
 use std::{io, path::Path, time::Instant};
@@ -26,7 +26,7 @@ pub struct Attempt {
 
 struct Folder {
     thread: ThreadId,
-    project: ProjectId,
+    target: ThreadTarget,
     summary: Summary,
     bytes: u64,
 }
@@ -174,9 +174,9 @@ impl LocalDevice {
         let folders = there
             .into_iter()
             .filter(|(_, _, _, local)| local.lives_in != LivesIn::Folder)
-            .map(|(thread, project, summary, _)| Folder {
+            .map(|(thread, target, summary, _)| Folder {
                 thread,
-                project,
+                target,
                 summary,
                 bytes: size(thread),
             });
@@ -202,7 +202,7 @@ impl LocalDevice {
     async fn remove_worktree(&self, folder: Folder) -> Result<Cleanup, WorkerError> {
         let (worker, thread) = (self.worker(), folder.thread);
         let state = self.state();
-        let project = state.projects.get(&folder.project);
+        let project = state.project_of(folder.target);
         let script = project.and_then(|project| project.setup.cleanup.clone());
         let on_unsaved = match folder.is_archived() {
             true => OnUnsaved::SaveSome,
@@ -290,7 +290,7 @@ fn is_dir_or_missing(path: &Path) -> io::Result<bool> {
 mod tests {
     use super::*;
     use crate::local_device::janitor::archiving::tests::thread;
-    use meh_proto::event::Archived;
+    use meh_proto::{event::Archived, id::ProjectId};
 
     #[test]
     fn archived_ones_go_first_and_then_the_least_recently_used() {
@@ -300,7 +300,7 @@ mod tests {
             summary.last_active_ms = last_active_ms;
             Folder {
                 thread: ThreadId::made_at(1),
-                project: ProjectId::made_at(1),
+                target: ProjectId::made_at(1).into(),
                 summary,
                 bytes: 1,
             }

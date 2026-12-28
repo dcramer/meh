@@ -7,7 +7,7 @@ use meh_proto::id::ThreadId;
 
 impl Thread {
     pub fn from_listed(id: ThreadId, listed: &Listed, state: &State) -> Self {
-        let project = state.projects.get(&listed.project);
+        let project = state.project_of(listed.target);
         let repository = project.and_then(|project| project.on_github());
         Self {
             id,

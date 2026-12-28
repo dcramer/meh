@@ -18,7 +18,7 @@ use crate::{
 use meh_extensions::Say;
 use meh_link::{
     api::{Scope, StartThread, Starting, ThreadCommand, settings::Change},
-    placement,
+    placement::{self, NOT_IN_A_PROJECT},
     rpc::RpcError,
     shared::Where,
 };
@@ -62,7 +62,8 @@ fn starts_like(
     let index = view.index();
     let listed = &index.threads[&thread];
     let on = Where::Computer { id: listed.worker };
-    let (project, profile) = (listed.project, listed.summary.profile);
+    let project = listed.target.as_project_or(NOT_IN_A_PROJECT);
+    let (project, profile) = (project.map_err(refused)?, listed.summary.profile);
     let choice = listed.summary.choice.clone();
     let wanted = index.split_off_from(thread);
     let habitat = wanted.on(&index.state, project, listed.worker);
@@ -134,8 +135,9 @@ fn wants(view: &View, caller: &Caller, (thread, by): (ThreadId, &str), say: Say)
             if !view.may(caller, Scope::Admin) {
                 return Err(refused("choose that for the project in the desktop app"));
             }
+            let project = its.target.as_project_or(NOT_IN_A_PROJECT);
             Does::Chooses(Change::ProjectChoice {
-                project: its.project,
+                project: project.map_err(refused)?,
                 by: by.to_owned(),
                 choice: Some(choice).filter(|choice| *choice != Value::Null),
             })

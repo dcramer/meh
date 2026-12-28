@@ -45,7 +45,7 @@ struct Goes {
 
 pub fn is_below_another_project(index: &Index, start: &StartThread) -> bool {
     let above = start.parent.and_then(|parent| index.threads.get(&parent));
-    above.is_some_and(|above| above.project != start.project)
+    above.is_some_and(|above| !above.target.is_in(start.project))
 }
 
 fn placing(view: &View, start: &StartThread) -> Result<PlacementRequest> {
@@ -218,7 +218,7 @@ pub async fn start_thread(
     gateway.with(|core| {
         let view = core.view();
         let above = start.parent.map(|parent| view.index().threads.get(&parent));
-        if above.is_some_and(|above| above.is_none_or(|above| above.project != start.project)) {
+        if above.is_some_and(|above| above.is_none_or(|above| !above.target.is_in(start.project))) {
             return Err(RpcError::from(NOT_BELOW).into());
         }
         core.act(&caller, Keep::Soon, |step| {

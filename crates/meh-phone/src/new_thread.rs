@@ -189,10 +189,11 @@ impl Starting {
         let used = |its: ProjectId| Pick::Project {
             project: chats.filter(|_| state.is_for_chats(its)).unwrap_or(its),
         };
+        let last_used = recent_defaults::each(index, |its| its.target.project().map(used));
         let many = Many {
             title: "Projects",
             count: rows.len(),
-            last_used: recent_defaults::each(index, |its| used(its.project)),
+            last_used: last_used.into_iter().flatten().collect(),
         };
         let (mark, says) = match project {
             Some(project) => (mark_of(project), compose::starts_in(index, project)),

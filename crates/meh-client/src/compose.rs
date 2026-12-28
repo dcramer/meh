@@ -102,6 +102,7 @@ impl Start {
 
     pub fn after(index: &Index, thread: ThreadId) -> Option<(ProjectId, Self)> {
         let listed = index.threads.get(&thread)?;
+        let project = listed.target.project()?;
         let its = Self {
             on: Some(Where::Computer { id: listed.worker }),
             profile: Some(listed.summary.profile),
@@ -111,7 +112,7 @@ impl Start {
                 profile: true,
             },
         };
-        Some((listed.project, its.for_project(index, listed.project, None)))
+        Some((project, its.for_project(index, project, None)))
     }
 
     pub fn again(unsent: &Unsent) -> Option<Self> {
@@ -344,7 +345,9 @@ pub struct ProjectChoice {
 pub fn projects(index: &Index) -> Vec<ProjectChoice> {
     let mut last: BTreeMap<ProjectId, ThreadId> = BTreeMap::new();
     for (&thread, listed) in &index.threads {
-        last.insert(listed.project, thread);
+        if let Some(project) = listed.target.project() {
+            last.insert(project, thread);
+        }
     }
     let mut projects: Vec<_> = index
         .state
@@ -1185,7 +1188,7 @@ mod tests {
     fn started(bench: &mut Bench, project: ProjectId, profile: ProfileId, worker: DeviceId) {
         let thread = bench.thread("Before", |_| {});
         let listed = bench.index.threads.get_mut(&thread).unwrap();
-        (listed.project, listed.worker) = (project, worker);
+        (listed.target, listed.worker) = (project.into(), worker);
         listed.summary.profile = profile;
     }
 

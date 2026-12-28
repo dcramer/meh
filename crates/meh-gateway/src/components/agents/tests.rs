@@ -357,7 +357,7 @@ fn a_reading_stays_when_what_came_with_it_couldnt_be_saved() {
     let database = office.bench.refuse("INSERT ON threads");
     let thread = Report::Thread {
         thread: ThreadId::made_at(1),
-        project: ProjectId::made_at(1),
+        target: ProjectId::made_at(1).into(),
         summary: Box::new(summary(profile)),
     };
     let quota = Report::Quota {

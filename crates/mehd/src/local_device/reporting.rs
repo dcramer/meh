@@ -353,7 +353,7 @@ impl LocalDevice {
         match update {
             Update::Event {
                 thread,
-                project,
+                target,
                 event,
                 summary,
             } => {
@@ -363,7 +363,7 @@ impl LocalDevice {
                 }
                 let mut reports = vec![Report::Thread {
                     thread,
-                    project,
+                    target,
                     summary,
                 }];
                 let has_trail = ends_a_turn(&event.kind).then(|| self.0.worker.trail(thread));
@@ -376,11 +376,11 @@ impl LocalDevice {
             }
             Update::Summary {
                 thread,
-                project,
+                target,
                 summary,
             } => vec![Report::Thread {
                 thread,
-                project,
+                target,
                 summary,
             }],
             Update::Live { thread, live } if watching(thread) => {

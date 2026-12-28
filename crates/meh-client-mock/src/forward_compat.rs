@@ -137,7 +137,7 @@ fn index_with_everything() -> Index {
     let profile = listed.summary.profile.to_string();
     let key = KeyId::made_at(1).to_string();
     let summary = a_summary_with_everything(&serde_json::to_value(&listed.summary).unwrap());
-    let project = listed.project.to_string();
+    let project = listed.target.project().unwrap().to_string();
     let [message, other] = [1, 2].map(MessageId::made_at);
     let (question, starting) = (summary["question"].clone(), ThreadId::made_at(5));
     let state = json!({

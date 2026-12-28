@@ -69,7 +69,10 @@ impl Desk {
     }
 
     fn project(&self) -> ProjectId {
-        self.gateway.index().threads[&self.thread].project
+        self.gateway.index().threads[&self.thread]
+            .target
+            .project()
+            .unwrap()
     }
 
     fn has_another(&self, at: u64, project: ProjectId, parent: Option<ThreadId>) -> ThreadId {
@@ -79,7 +82,7 @@ impl Desk {
         summary.parent = parent;
         let listed = Report::Thread {
             thread,
-            project,
+            target: project.into(),
             summary: Box::new(summary),
         };
         let (id, link) = self.worker;

@@ -1,6 +1,6 @@
 use super::{
     QUERIES_KEPT_READY, Result, SavedOutcome, StoreError, WAITS, exists, read_local,
-    retention_queries::{id, json, project},
+    retention_queries::{id, json, project, target},
     search::Marks,
 };
 use crate::habitat::{LivesIn, Worktree, sandbox::Lodgers};
@@ -9,7 +9,7 @@ use meh_proto::{
     event::{Event, EventKind, Usage},
     id::{ProjectId, ThreadId},
     step_summary::summarize_steps,
-    thread::Summary,
+    thread::{Summary, ThreadTarget},
 };
 use rusqlite::{Connection, params};
 use std::{
@@ -99,9 +99,10 @@ impl Reads<'_> {
         rows.map(|path| Ok(PathBuf::from(path?))).collect()
     }
 
-    pub fn all(&self) -> Result<BTreeMap<ThreadId, (ProjectId, Summary)>> {
-        let all = self.each("SELECT id, project, summary FROM threads", [], |row| {
-            Ok((id(row)?, (project(row, 1)?, json(row, 2)?)))
+    pub fn all(&self) -> Result<BTreeMap<ThreadId, (ThreadTarget, Summary)>> {
+        let all = "SELECT id, project, space, summary FROM threads";
+        let all = self.each(all, [], |row| {
+            Ok((id(row)?, (target(row, 1)?, json(row, 3)?)))
         })?;
         Ok(all.into_iter().collect())
     }
@@ -130,7 +131,7 @@ impl Reads<'_> {
     }
 
     pub fn projects(&self) -> Result<BTreeSet<ProjectId>> {
-        let all = "SELECT DISTINCT project FROM threads";
+        let all = "SELECT DISTINCT project FROM threads WHERE project IS NOT NULL";
         let all = self.each(all, [], |row| project(row, 0))?;
         Ok(all.into_iter().collect())
     }

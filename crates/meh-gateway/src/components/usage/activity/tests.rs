@@ -8,6 +8,7 @@ use meh_link::api::{
 };
 use meh_proto::{
     event::{ModelChoice, Usage},
+    id::{ProjectId, SpaceId},
     thread::TurnPause,
     usage_totals::UsageTotals,
 };
@@ -50,7 +51,7 @@ fn turn(number: u64, thread: u64, ended_ms: u64, usage: impl Into<UsageTotals>) 
         thread: id(thread),
         parent: None,
         seq: number,
-        project: id(1),
+        target: id::<ProjectId>(1).into(),
         profile: id(1),
         choice: ModelChoice {
             model: "chosen".into(),
@@ -347,4 +348,21 @@ fn until_and_focus_scope_totals_without_changing_periods() {
     assert_eq!(found.all.tokens, 20);
     assert_eq!(found.details.turns, 1);
     assert_eq!(found.details.priced_tokens, 0);
+}
+
+#[test]
+fn a_turn_in_a_space_is_in_the_total_but_in_no_project() {
+    let folder = TestDir::new();
+    let book = book(&folder);
+    let in_a_space = TurnUsed {
+        target: SpaceId::made_at(1).into(),
+        ..turn(2, 2, HOUR, used(7))
+    };
+    let turns = [turn(1, 1, HOUR, used(5)), in_a_space];
+    book.take(id(1), "a", &turns).unwrap();
+    let found = look(&book, &asks(&[0]));
+    assert_eq!((found.all.tokens, found.all.threads), (12, 2));
+    let projects = found.projects.iter();
+    let projects: Vec<_> = projects.map(|its| its.amounts.tokens).collect();
+    assert_eq!((projects, found.part_counts.projects), (vec![5], 1));
 }

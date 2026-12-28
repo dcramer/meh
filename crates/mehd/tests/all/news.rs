@@ -121,7 +121,7 @@ async fn a_slow_thread_hears_of_every_subthread_however_much_others_say() {
     let project = ProjectId::made_at(1);
     let start = |id: ThreadId, parent| NewThread {
         id,
-        project,
+        target: project.into(),
         title: Some("Work".into()),
         parent,
         ..crate::new_thread(&dir, "go")

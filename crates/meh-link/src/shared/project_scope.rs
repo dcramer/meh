@@ -10,7 +10,10 @@ use crate::{
     placement::{self, may_run},
     servers::as_agents_know,
 };
-use meh_proto::id::{ConnectorId, DeviceId, ProjectId};
+use meh_proto::{
+    id::{ConnectorId, DeviceId, ProjectId},
+    thread::ThreadTarget,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -728,7 +731,10 @@ impl State {
         }
     }
 
-    pub fn uses(&self, project: ProjectId, extension: &str) -> bool {
+    pub fn uses(&self, target: impl Into<ThreadTarget>, extension: &str) -> bool {
+        let Some(project) = target.into().project() else {
+            return false;
+        };
         let its = self.projects.get(&project);
         its.is_some_and(|its| self.extension_used_in(extension).includes(project, its))
     }

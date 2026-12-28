@@ -225,7 +225,7 @@ fn turn(project: ProjectId) -> TurnUsed {
         thread: child(),
         parent: Some(parent()),
         seq: 1,
-        project,
+        target: project.into(),
         profile: profile(),
         choice: ModelChoice {
             model: "m".into(),
@@ -245,14 +245,24 @@ fn turn(project: ProjectId) -> TurnUsed {
 
 fn next(last: Option<&WorkerRequest>, project: ProjectId, by: DeviceId) -> Vec<WorkerRequest> {
     let one = match last {
-        None => worker_rpc::Computers { project }.into(),
+        None => worker_rpc::Computers {
+            target: project.into(),
+        }
+        .into(),
         Some(WorkerRequest::Computers(_)) => {
             let only = None;
-            worker_rpc::Profiles { project, only }.into()
+            worker_rpc::Profiles {
+                target: project.into(),
+                only,
+            }
+            .into()
         }
-        Some(WorkerRequest::Profiles(_)) => worker_rpc::Projects { project }.into(),
+        Some(WorkerRequest::Profiles(_)) => worker_rpc::Projects {
+            target: project.into(),
+        }
+        .into(),
         Some(WorkerRequest::Projects(_)) => worker_rpc::Threads {
-            project,
+            target: project.into(),
             only: None,
             in_its_group: true,
             with_families: true,

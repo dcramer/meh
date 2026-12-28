@@ -13,7 +13,7 @@ use meh_link::{
 use meh_proto::{
     extension::ExtensionId,
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
-    thread::{Does, State, Status, Went},
+    thread::{Does, State, Status, ThreadTarget, Went},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -99,7 +99,7 @@ impl Hidden {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
     pub thread: ThreadId,
-    pub project_id: ProjectId,
+    pub target: ThreadTarget,
     pub project_name: String,
     pub project_icon: ProjectIcon,
     pub title: String,
@@ -360,17 +360,16 @@ fn row(
             .then(|| formatting::age(summary.last_active_ms, now))
     };
     let detail = more_urgent_than_its_pr(&listed.status).or_else(age);
-    let project_icon = icons
-        .get(&listed.project)
-        .cloned()
-        .unwrap_or(ProjectIcon::Chat);
+    let project = listed.target.project();
+    let project_icon = project.and_then(|project| icons.get(&project)).cloned();
+    let project_icon = project_icon.unwrap_or(ProjectIcon::Chat);
     let asks = (state == State::NeedsYou)
         .then(|| subthreads::asks(index, thread, listed))
         .flatten();
     Row {
         thread,
-        project_id: listed.project,
-        project_name: project_name(index, listed.project),
+        target: listed.target,
+        project_name: project_name(index, listed.target),
         project_icon,
         title: summary.title.clone(),
         state,
@@ -528,7 +527,7 @@ pub fn is_archived(index: &Index, thread: ThreadId) -> bool {
 pub fn project_left(index: &Index, open: ThreadId, away: ThreadId) -> Option<ProjectId> {
     let goes_too = open == away || family(&index.threads, away).contains(&open);
     let listed = index.threads.get(&open).filter(|_| goes_too)?;
-    Some(listed.project)
+    listed.target.project()
 }
 
 pub fn archiving_stops(index: &Index, thread: ThreadId) -> Option<String> {
@@ -725,7 +724,7 @@ pub(crate) mod tests {
 
         pub fn chat(&mut self, chats: ProjectId, title: &str) -> ThreadId {
             let id = self.thread(title, |_| {});
-            self.index.threads.get_mut(&id).unwrap().project = chats;
+            self.index.threads.get_mut(&id).unwrap().target = chats.into();
             id
         }
 
@@ -1163,7 +1162,7 @@ pub(crate) mod tests {
         let quiet = bench.another_project("quiet");
         bench.thread("Fix race", |_| {});
         let old = bench.thread("Old", |s| s.archived = Some(Archived::Merged));
-        bench.index.threads.get_mut(&old).unwrap().project = quiet;
+        bench.index.threads.get_mut(&old).unwrap().target = quiet.into();
         let mut showing = Showing::default();
         assert_eq!(
             lines(&sections(&bench.index, &showing, 0)),
@@ -1570,7 +1569,7 @@ pub(crate) mod tests {
         });
         bench.thread("Seen", |s| s.patch("failed", true));
         let elsewhere = bench.thread("Elsewhere", ask(5));
-        bench.index.threads.get_mut(&elsewhere).unwrap().project = other;
+        bench.index.threads.get_mut(&elsewhere).unwrap().target = other.into();
         bench.thread("Quiet", |_| {});
         bench.thread("Gone", |s| {
             s.patch("failed", true);

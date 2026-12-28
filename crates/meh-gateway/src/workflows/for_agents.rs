@@ -27,6 +27,7 @@ use meh_link::{
 use meh_proto::{
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
     profile::Model,
+    thread::ThreadTarget,
 };
 use std::{collections::BTreeMap, time::Duration};
 
@@ -70,13 +71,16 @@ pub async fn answers(agent: &AgentGateway, what: WorkerRequest) -> RpcResult {
     agent.read(|index| may_ask(index, device, &what))?;
     match what {
         WorkerRequest::Computers(computers) => answer_now(computers, |its| {
-            fine(agent.read(|index| known_computers(index, its.project)))
+            fine(agent.read(|index| match its.target {
+                ThreadTarget::Project(project) => known_computers(index, project),
+                ThreadTarget::Space(_) => vec![],
+            }))
         }),
         WorkerRequest::Profiles(profiles) => answer_now(profiles, |its| {
             fine(agent.read(|index| usable_profiles(index, device, &its).into()))
         }),
         WorkerRequest::Projects(projects) => answer_now(projects, |its| {
-            fine(agent.read(|index| placement::projects_beside(index, device, its.project)))
+            fine(agent.read(|index| placement::projects_beside(index, device, its.target)))
         }),
         WorkerRequest::Threads(threads) => answer_now(threads, |its| {
             fine(agent.read(|index| known_threads(index, device, &its)))
@@ -188,7 +192,10 @@ fn usable_profiles(
     asker: DeviceId,
     asked: &worker_rpc::Profiles,
 ) -> Vec<UsableProfile> {
-    let worker_rpc::Profiles { project, only } = *asked;
+    let worker_rpc::Profiles { target, only } = *asked;
+    let Some(project) = target.project() else {
+        return vec![];
+    };
     let all = placement::profiles(index, project).into_iter();
     let all = all.filter(|(id, _)| only.is_none_or(|only| only == *id));
     let usable = |(id, devices): (ProfileId, Vec<DeviceId>)| {
@@ -247,17 +254,17 @@ fn known_threads(
     let is_asked = |id| asked.only.as_ref().is_none_or(|only| only.contains(id));
     let related = asked.with_families.then(|| {
         let all = index.threads.iter();
-        let all = all.map(|(id, its)| (*id, (its.project, its.summary.parent)));
-        with_families(&all.collect(), asked.project)
+        let all = all.map(|(id, its)| (*id, (its.target, its.summary.parent)));
+        with_families(&all.collect(), asked.target)
     });
     let is_related = |id| related.as_ref().is_some_and(|its| its.contains(id));
     let its = index.threads.iter();
-    let is_in_reach = |id, its: ProjectId| {
-        its == asked.project
-            || asked.in_its_group && placement::shares_a_group(&index.state, asked.project, its)
+    let is_in_reach = |id, its: ThreadTarget| {
+        its == asked.target
+            || asked.in_its_group && placement::shares_a_group(&index.state, asked.target, its)
             || is_related(id) && is_for(&index.state, asker, its)
     };
-    let its = its.filter(|(id, listed)| is_in_reach(id, listed.project) && is_asked(id));
+    let its = its.filter(|(id, listed)| is_in_reach(id, listed.target) && is_asked(id));
     let known = |(id, listed): (&ThreadId, &Listed)| {
         let worker = index.workers.get(&listed.worker);
         let known = KnownThread {

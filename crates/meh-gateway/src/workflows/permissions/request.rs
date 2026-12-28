@@ -12,10 +12,13 @@ use crate::{
         by_call, forget_files_without_request, keep_files, of_thread, sentence,
     },
 };
-use meh_link::api::{
-    background_jobs::JobKind,
-    permissions::{PermissionAnswer, PermissionOutcome, PermissionState},
-    worker_rpc,
+use meh_link::{
+    api::{
+        background_jobs::JobKind,
+        permissions::{PermissionAnswer, PermissionOutcome, PermissionState},
+        worker_rpc,
+    },
+    placement::NOT_IN_A_PROJECT,
 };
 use meh_proto::{
     event::PermissionEnd,
@@ -106,7 +109,8 @@ fn may_ask(view: &View, thread: ThreadId) -> Result<ProjectId> {
     if is_subthread(view, thread)? {
         return Err(refused(FROM_A_SUBTHREAD));
     }
-    Ok(listed.project)
+    let project = listed.target.as_project_or(NOT_IN_A_PROJECT);
+    project.map_err(refused)
 }
 
 pub async fn ask(gateway: &Gateway, asked: worker_rpc::Permission) -> Result<PermissionAnswer> {

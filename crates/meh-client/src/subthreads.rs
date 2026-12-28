@@ -489,7 +489,7 @@ mod tests {
         let other = bench.thread("Another", |_| {});
         let web = bench.another_project("web");
         let its = bench.index.threads.get_mut(&there).unwrap();
-        (its.worker, its.project) = (mac, web);
+        (its.worker, its.target) = (mac, web.into());
 
         let now = of(&bench.index, parent);
         assert_eq!(now.len(), 4);

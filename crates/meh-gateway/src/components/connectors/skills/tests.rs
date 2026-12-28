@@ -41,7 +41,7 @@ fn at(url: &str) -> McpServer {
 }
 
 fn can_be_cloned(gateway: &Gateway, thread: ThreadId) {
-    let its = gateway.index().threads[&thread].project;
+    let its = gateway.index().threads[&thread].target.project().unwrap();
     gateway.set(project(its, "api")).unwrap();
     let remote = Some("github.com/acme/api".into());
     gateway.set(Adds::Remote { id: its, remote }).unwrap();

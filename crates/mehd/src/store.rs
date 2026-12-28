@@ -29,6 +29,7 @@ use meh_daemon_common::{
     home::Home,
     media::Previews,
     migrate::{Failure, MigrateError, Step, code, migrate},
+    target_columns,
 };
 use meh_link::{
     api::Asks,
@@ -41,7 +42,7 @@ use meh_proto::{
         Usage,
     },
     id::{BlobId, DeviceId, PermissionId, ProjectId, ThreadId},
-    thread::{ApplyError, Summary},
+    thread::{ApplyError, Summary, ThreadTarget},
     usage_totals::UsageTotals,
 };
 use meh_thread::{
@@ -113,7 +114,7 @@ type Result<T> = std::result::Result<T, StoreError>;
 const WAITS: Duration = Duration::from_secs(5);
 const QUERIES_KEPT_READY: usize = 128;
 
-pub const STEPS: [Step; 55] = [
+pub const STEPS: [Step; 56] = [
     Step::Sql(
         "CREATE TABLE threads (
              id TEXT PRIMARY KEY,
@@ -226,6 +227,7 @@ pub const STEPS: [Step; 55] = [
         "ThingKind: table",
         "ThingKind: text",
     ]),
+    Step::Sql(include_str!("store/thread_targets.sql")),
 ];
 
 const LISTS_ALL_IT_JUST_HEARD: &str = "
@@ -574,7 +576,7 @@ impl Store {
     pub fn create(
         &mut self,
         thread: ThreadId,
-        project: ProjectId,
+        target: impl Into<ThreadTarget>,
         at_ms: u64,
         first: Vec<EventKind>,
         local: &Local,
@@ -595,11 +597,13 @@ impl Store {
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let local = ports::with_its_port(&tx, thread, local)?;
+        let [project, space] = target_columns::write(target.into());
         tx.execute(
-            "INSERT INTO threads (id, project, summary, local) VALUES (?1, ?2, ?3, ?4)",
+            "INSERT INTO threads (id, project, space, summary, local) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![
                 thread.to_string(),
-                project.to_string(),
+                project,
+                space,
                 serde_json::to_string(&summary)?,
                 serde_json::to_string(&local)?
             ],
@@ -859,16 +863,8 @@ impl Store {
         Ok(())
     }
 
-    pub fn project(&self, thread: ThreadId) -> Result<ProjectId> {
-        let id = thread.to_string();
-        let row = |row: &rusqlite::Row<'_>| row.get::<_, String>(0);
-        let project = self
-            .db
-            .query_row("SELECT project FROM threads WHERE id = ?1", [id], row)
-            .optional()?;
-        project
-            .and_then(|id| id.parse().ok())
-            .ok_or(StoreError::NoThread)
+    pub fn target(&self, thread: ThreadId) -> Result<ThreadTarget> {
+        read_target(&self.db, thread)
     }
 
     pub fn setting<T: DeserializeOwned + Default>(&self, key: &str) -> Result<T> {
@@ -1342,6 +1338,13 @@ fn exists(db: &Connection, thread: ThreadId) -> Result<bool> {
     Ok(query.query_row([thread.to_string()], |row| row.get(0))?)
 }
 
+fn read_target(db: &Connection, thread: ThreadId) -> Result<ThreadTarget> {
+    let mut query = db.prepare_cached("SELECT project, space FROM threads WHERE id = ?1")?;
+    let read = |row: &rusqlite::Row<'_>| target_columns::read(row, 0);
+    let target = query.query_row([thread.to_string()], read).optional()?;
+    target.flatten().ok_or(StoreError::NoThread)
+}
+
 fn read_summary(db: &Connection, thread: ThreadId) -> Result<Option<Summary>> {
     let body: Option<String> = db
         .prepare_cached("SELECT summary FROM threads WHERE id = ?1")?
@@ -1413,9 +1416,10 @@ pub mod tests {
     use super::*;
     use crate::habitat::{SandboxInstance, sandbox::layout::SandboxLayout};
     use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use meh_daemon_common::target_columns::table_checks::{takes_exactly_one, without_space};
     use meh_proto::{
         content::Looks,
-        id::{MessageId, ProfileId, QuestionId},
+        id::{MessageId, ProfileId, QuestionId, SpaceId},
         thread::Mark,
     };
 
@@ -1423,7 +1427,17 @@ pub mod tests {
         meh_testing::created_event("New thread", ProfileId::made_at(1))
     }
 
+    fn lets_an_old_database_know_of_spaces(db: &Connection) {
+        let knows = "SELECT count(*) FROM pragma_table_xinfo('threads') WHERE name = 'space'";
+        let knows: bool = db.query_row(knows, [], |row| row.get(0)).unwrap();
+        if !knows {
+            let add = "ALTER TABLE threads ADD COLUMN space TEXT";
+            db.execute(add, []).unwrap();
+        }
+    }
+
     pub fn with_thread(store: &mut Store) -> (ThreadId, ProjectId) {
+        lets_an_old_database_know_of_spaces(&store.db);
         let (thread, project) = (ThreadId::made_at(1), ProjectId::made_at(1));
         let mut worktree = Worktree::at("/w".into());
         (worktree.branch, worktree.base) = ("meh/x".into(), "0".into());
@@ -1440,6 +1454,12 @@ pub mod tests {
         (thread, project)
     }
 
+    pub fn made_in(store: &mut Store, thread: ThreadId, target: ThreadTarget) {
+        store
+            .create(thread, target, 1, vec![created()], &Local::default())
+            .unwrap();
+    }
+
     pub fn made_by_an_older_mehd(path: &Path, version: usize) -> Connection {
         let mut db = Connection::open(path).unwrap();
         db.pragma_update(None, "journal_mode", "WAL").unwrap();
@@ -1448,6 +1468,7 @@ pub mod tests {
     }
 
     pub fn with_old_thread(store: &Store) -> ThreadId {
+        lets_an_old_database_know_of_spaces(&store.db);
         let thread = ThreadId::made_at(1);
         let created = Event {
             seq: 1,
@@ -1554,6 +1575,60 @@ pub mod tests {
         assert_eq!(store.db.execute(forgets, []).unwrap(), 1);
         let store = Store::prepare(store.db, None).unwrap();
         assert!(store.local(thread).unwrap().just_heard.is_empty());
+    }
+
+    #[test]
+    fn threads_from_before_spaces_stay_as_they_were_and_one_can_be_in_a_space() {
+        let folder = meh_testing::TestDir::new();
+        let path = folder.join("threads.db");
+        let old = made_by_an_older_mehd(&path, 55);
+        let (first, project) = (ThreadId::made_at(1), ProjectId::made_at(1));
+        let first_event = Event {
+            seq: 1,
+            at_ms: 1,
+            kind: created(),
+        };
+        let summary = serde_json::to_string(&Summary::start(&first_event).unwrap()).unwrap();
+        let put = "INSERT INTO threads (id, project, summary, local) VALUES (?1, ?2, ?3, '{}')";
+        let its = [first.to_string(), project.to_string(), summary];
+        old.execute(put, its).unwrap();
+        insert_event(&old, first, &first_event).unwrap();
+        let put = "INSERT INTO threads (id, project, summary, local, owes_news, kept_ms)
+             VALUES (?1, 'p', ?2, ?3, 1, 7)";
+        let summary = format!(
+            r#"{{"parent": "{first}", "archived_at_ms": 5, "expired_at_ms": 6,
+                "pr": {{"number": 7}}, "earlier_prs": [{{"number": 3}}]}}"#
+        );
+        let local = r#"{"is_chat": true, "removed": true, "forgotten": true, "port": 20001,
+            "lives_in": {"folder": {}}}"#;
+        for (at, summary, local) in [(2, summary.as_str(), local), (3, "not json", "{")] {
+            let id = ThreadId::made_at(at).to_string();
+            old.execute(put, [&id, summary, local]).unwrap();
+        }
+        let before = without_space(&old, "threads");
+        let events = without_space(&old, "events");
+        drop(old);
+
+        let mut db = Connection::open(&path).unwrap();
+        migrate(&mut db, None, &STEPS[..56]).unwrap();
+        assert_eq!(without_space(&db, "threads"), before);
+        assert_eq!(without_space(&db, "events"), events);
+        takes_exactly_one(&db, "threads");
+        db.execute("DELETE FROM threads WHERE project = 'p'", [])
+            .unwrap();
+        drop(db);
+
+        let mut store = Store::open(&path).unwrap();
+        let (its, space) = (ThreadId::made_at(4), SpaceId::made_at(1));
+        store
+            .create(its, space, 1, vec![created()], &Local::default())
+            .unwrap();
+        assert_eq!(store.target(first).unwrap(), project.into());
+        assert_eq!(store.target(its).unwrap(), space.into());
+        let all = store.reads().all().unwrap().into_iter();
+        let all: Vec<_> = all.map(|(id, (target, _))| (id, target)).collect();
+        assert_eq!(all, [(first, project.into()), (its, space.into())]);
+        assert!(store.reads().projects().unwrap().into_iter().eq([project]));
     }
 
     #[test]

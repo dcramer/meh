@@ -281,11 +281,11 @@ impl Actor {
 
     fn show_summary(&self) {
         let (thread, summary) = (self.thread, Box::new(self.summary.clone()));
-        match self.shared.store.with(|store| store.project(thread)) {
-            Ok(project) => {
+        match self.shared.store.with(|store| store.target(thread)) {
+            Ok(target) => {
                 let _ = self.shared.updates.send(Update::Summary {
                     thread,
-                    project,
+                    target,
                     summary,
                 });
             }
@@ -346,11 +346,11 @@ impl Actor {
         self.traced.saw(&event.kind);
         self.shared.trace(self.thread, self.traced.here());
         let (thread, summary) = (self.thread, Box::new(self.summary.clone()));
-        match self.shared.store.with(|store| store.project(thread)) {
-            Ok(project) => {
+        match self.shared.store.with(|store| store.target(thread)) {
+            Ok(target) => {
                 let _ = self.shared.updates.send(Update::Event {
                     thread,
-                    project,
+                    target,
                     event,
                     summary,
                 });

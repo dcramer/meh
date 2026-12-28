@@ -226,7 +226,7 @@ async fn a_thread_deleted_while_the_old_one_was_off_stays_deleted() {
     let summary = || Box::new(summary(ProfileId::made_at(1)));
     let says = Report::Thread {
         thread: OURS[1],
-        project: *API,
+        target: (*API).into(),
         summary: summary(),
     };
     home.new.reports(&gateway, says.clone());

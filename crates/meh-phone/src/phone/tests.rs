@@ -540,7 +540,7 @@ fn an_expired_thread_continues_in_a_new_one_that_names_it() {
     let project = bench.can_start();
     let old = bench.thread(None);
     bench.actor.board.index.beneath(|index| {
-        index.threads.get_mut(&old).expect("it").project = project;
+        index.threads.get_mut(&old).expect("it").target = project.into();
     });
     bench.ask(json!({"ask": "continue", "thread": old}));
     let typed = bench.typed("new").expect("a prompt");
@@ -1553,7 +1553,10 @@ fn viewed(bench: &mut Bench) -> Value {
 fn an_archived_thread_goes_at_once_and_stays_when_the_gateway_is_away() {
     let mut bench = bench();
     let thread = showing(&mut bench, &json!([]));
-    let project = bench.actor.board.index.threads[&thread].project;
+    let project = bench.actor.board.index.threads[&thread]
+        .target
+        .project()
+        .unwrap();
     let is_archived = |bench: &Bench| sidebar::is_archived(&bench.actor.board.index, thread);
     bench.ask(json!({"ask": "tell", "thread": thread, "command": {"do": "archive"}}));
     assert!(is_archived(&bench));
@@ -1617,9 +1620,9 @@ fn subthreads_stay_out_of_the_sidebar_and_mark_the_parent() {
     let top = bench.thread(None);
     let child = bench.thread(None);
     bench.actor.board.index.beneath(|index| {
-        let project = index.threads[&top].project;
+        let project = index.threads[&top].target.project().unwrap();
         let listed = index.threads.get_mut(&child).expect("it's there");
-        listed.project = project;
+        listed.target = project.into();
         listed.changes(|its| {
             its.parent = Some(top);
             its.patch("running", true);
@@ -1644,7 +1647,7 @@ fn working_rings_stop_moving_when_disconnected() {
     let mut bench = bench();
     let thread = bench.thread(None);
     bench.actor.board.index.beneath(|index| {
-        let project = index.threads[&thread].project;
+        let project = index.threads[&thread].target.project().unwrap();
         index
             .state
             .projects

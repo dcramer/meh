@@ -324,7 +324,7 @@ impl Given {
 pub fn threads_of(index: &Index, of: Of) -> Vec<ThreadId> {
     match of {
         Of::Thread(thread) => {
-            let its = |id: &ThreadId| index.threads.get(id).map(|its| its.project);
+            let its = |id: &ThreadId| index.threads.get(id).map(|its| its.target);
             let mut below = threads_below(&index.threads, thread);
             below.retain(|id| its(id) == its(&thread));
             below
@@ -387,7 +387,7 @@ fn seq(view: &View, thread: ThreadId) -> u64 {
 }
 
 pub fn where_a_trial_shows(view: &View, thread: ThreadId, manifest: &str) -> Of {
-    let project = index_of(view, thread).map(|its| its.project);
+    let project = index_of(view, thread).and_then(|its| its.target.project());
     match project.zip(first_project_page(manifest)) {
         Some((project, page)) => Of::Project(project, page),
         None => Of::Thread(thread),

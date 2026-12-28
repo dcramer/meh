@@ -43,7 +43,7 @@ use std::{cell::Cell, collections::BTreeMap, path::Path};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-pub const STEPS: [Step; 60] = [
+pub const STEPS: [Step; 61] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -166,6 +166,7 @@ pub const STEPS: [Step; 60] = [
     Step::Sql(permissions::LOOKS),
     Step::Sql(permissions::AWAITED),
     Step::Sql(permissions::KEPT_FILES),
+    Step::Sql(usage::TARGETS),
 ];
 
 fn name_this_install(tx: &rusqlite::Transaction) -> std::result::Result<(), migrate::Failure> {
@@ -352,7 +353,11 @@ mod tests {
         base::{db::json, stored_values::ValueKind},
         shared::{self, github::KnownRepository},
     };
-    use meh_daemon_common::{git_credentials::CredentialSource, migrate::MigrateError};
+    use meh_daemon_common::{
+        git_credentials::CredentialSource,
+        migrate::MigrateError,
+        target_columns::table_checks::{takes_exactly_one, without_space},
+    };
     use meh_link::{
         api::{NotSent, WorkerInfo},
         release::Version,
@@ -721,6 +726,31 @@ mod tests {
         let its: (i64, Option<bool>, i64, i64) =
             db.query_row(its, [], |row| row.try_into()).unwrap();
         assert_eq!(its, (0, None, 3, 2));
+    }
+
+    #[test]
+    fn what_was_used_before_spaces_stays_as_it_was() {
+        let mut db = Connection::open_in_memory().unwrap();
+        migrate(&mut db, None, &STEPS[..60]).unwrap();
+        let its = r#"INSERT INTO used_from VALUES (1, 'worker', 'ledger', 7);
+             INSERT INTO used (ended_ms, thread, seq, model, chose, effort, parent, source, project,
+                 profile, began_ms, ended, input, output, cache_read, cache_write, cost_micros,
+                 by_itself, rests, work_ms, pull_request, messages, steps, failed, compacted, asked,
+                 commits, added, removed, was_blocked)
+             VALUES
+                 (9, 't', 5, 'big', 'chose', 'high', 'above', 1, 'p', 'x', 2, 'finished', 3, 4, 5,
+                     6, 7, 1, '[{"from_ms": 1}]', 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 1),
+                 (9, 't', 5, 'small', 'chose', NULL, NULL, 1, 'p', 'x', 2, 'failed', 3, 4, 5, 6,
+                     NULL, 0, '[]', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+                     NULL);"#;
+        db.execute_batch(its).unwrap();
+        let before = without_space(&db, "used");
+        migrate(&mut db, None, &STEPS[..61]).unwrap();
+        assert_eq!(without_space(&db, "used"), before);
+        takes_exactly_one(&db, "used");
+        let had = "SELECT had FROM used_from";
+        let had: i64 = db.query_row(had, [], |row| row.get(0)).unwrap();
+        assert_eq!(had, 7);
     }
 
     #[test]

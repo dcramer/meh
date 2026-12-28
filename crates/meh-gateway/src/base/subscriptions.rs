@@ -127,7 +127,7 @@ impl Subscriptions {
 
     fn apply_thread_update(&mut self, thread: ThreadId, listed: Option<Box<Listed>>) {
         let previous = self.index.threads.get(&thread);
-        let placement = |listed: &Listed| (listed.worker, listed.project);
+        let placement = |listed: &Listed| (listed.worker, listed.target);
         let moved = previous.map(placement) != listed.as_deref().map(placement);
         let affected = self
             .listed

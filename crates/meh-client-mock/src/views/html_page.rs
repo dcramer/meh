@@ -69,13 +69,16 @@ impl PageLocation {
         let (own, project) = match self {
             Self::Thread(thread) => (
                 Some(thread),
-                index.threads.get(&thread).map(|its| its.project),
+                index
+                    .threads
+                    .get(&thread)
+                    .and_then(|its| its.target.project()),
             ),
             Self::Project(project) => (None, Some(project)),
             Self::Account => (None, None),
         };
         let all = index.threads.iter();
-        let those = all.filter(|(_, its)| Some(its.project) == project);
+        let those = all.filter(|(_, its)| project.is_some_and(|project| its.target.is_in(project)));
         let others = those.map(|(id, _)| *id).filter(|id| Some(*id) != own);
         own.into_iter().chain(others).collect()
     }

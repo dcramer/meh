@@ -39,7 +39,7 @@ pub async fn list_threads(gateway: Gateway, _: Caller, asked: ListThreads) -> Re
         let view = core.view();
         let all = view.index().threads.range((after, Unbounded));
         let wanted = all.filter(|(_, listed)| {
-            let is_in_it = asked.project.is_none_or(|only| only == listed.project);
+            let is_in_it = asked.project.is_none_or(|only| listed.target.is_in(only));
             is_in_it && listed.summary.archived.is_some() == asked.archived
         });
         let item = |(thread, listed): (&ThreadId, &_)| ListedThread {

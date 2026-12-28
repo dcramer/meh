@@ -2,6 +2,7 @@ mod activity_log;
 mod persisted;
 mod state;
 mod status;
+mod target;
 mod truncate;
 mod turn_timing;
 
@@ -11,6 +12,7 @@ pub use activity_log::{
 pub use persisted::PersistedFlags;
 pub use state::{ActiveWork, Activity, IdleReason, Pause, PauseReason, ThreadState, UserAction};
 pub use status::{AsksPermission, Does, Needs, OnItsDevice, State, Status, Went};
+pub use target::ThreadTarget;
 pub use turn_timing::{ActiveTurn, TurnPause, TurnTiming};
 
 use crate::{

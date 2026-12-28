@@ -55,7 +55,10 @@ impl ProxyHarness {
         let mark = mark(&package);
         acme.keeps(package);
         let (worker, link, thread) = with_a_thread(&bench);
-        let project_id = bench.gateway.index().threads[&thread].project;
+        let project_id = bench.gateway.index().threads[&thread]
+            .target
+            .project()
+            .unwrap();
         bench.gateway.set(project(project_id, "api")).unwrap();
         acme.signs_in().await;
         let target = CommandProxyRequest {
@@ -261,7 +264,10 @@ async fn rejects_when_extension_assignment_project_sign_in_or_version_changes() 
     let harness = ProxyHarness::start().await;
     harness.acme.says(THINGS, 200, None, "all");
     let gateway = &harness.bench.gateway;
-    let project = gateway.index().threads[&harness.target.thread].project;
+    let project = gateway.index().threads[&harness.target.thread]
+        .target
+        .project()
+        .unwrap();
     let turns = |on| {
         let whose = harness.acme.id.into();
         let change = Change::UseInProject { whose, project, on };

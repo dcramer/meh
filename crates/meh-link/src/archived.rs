@@ -21,7 +21,7 @@ pub fn archived(
 ) -> ArchivedThreads {
     let is_asked_for = |its: &Listed| {
         let has_expired = its.summary.has_expired();
-        let project = index.state.projects.get(&its.project);
+        let project = index.state.project_of(its.target);
         let project = project.map_or("", |project| &project.name);
         its.worker == asked.device
             && has_expired == (asked.which == PutAwayAs::Expired)
@@ -34,7 +34,7 @@ pub fn archived(
         is_asked_for(its).then(|| ArchivedThread {
             thread: *thread,
             title: its.summary.title.clone(),
-            project: its.project,
+            target: its.target,
             archived_at_ms,
             expired_at_ms,
             bytes: taken.map(ThreadStorage::all_bytes),

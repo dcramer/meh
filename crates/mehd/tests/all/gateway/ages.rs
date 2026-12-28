@@ -115,7 +115,7 @@ async fn a_thread_on_an_outdated_device_takes_no_messages() {
         (thread, index.threads[&thread].clone())
     };
     let old = Old::new().await;
-    let its = (listed.project, listed.summary);
+    let its = (listed.target, listed.summary);
     old.device.threads.lock().unwrap().insert(thread, its);
     old.device.is_on(How::Refuses);
     let due = now_ms() + 15 * DAY;

@@ -20,7 +20,7 @@ pub(in super::super) fn used(end: Ended, by_model: &[(&str, Usage)]) -> TurnUsed
         thread: *THREAD,
         parent: None,
         seq: 0,
-        project: *SHOP,
+        target: (*SHOP).into(),
         profile: ProfileId::made_at(1),
         choice: ModelChoice {
             model: "big".into(),

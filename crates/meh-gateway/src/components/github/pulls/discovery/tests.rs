@@ -83,7 +83,7 @@ impl Desk {
 
     fn is_there(&self, summary: &Summary, there: BTreeMap<ThreadId, There>) {
         let its = there.keys();
-        let its = its.map(|id| (*id, (self.project, summary.clone())));
+        let its = its.map(|id| (*id, (self.project.into(), summary.clone())));
         let hello = Report::Hello {
             info: Self::info(),
             threads: its.collect(),

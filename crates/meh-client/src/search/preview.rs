@@ -43,7 +43,7 @@ pub fn preview(index: &Index, place: Place, looking: &Looking, now: u64) -> Prev
         Place::Thread(id) => of_thread(index, id, looking, now),
         Place::Project(id) | Place::Extension(id, ..) => Preview {
             near_is: "Latest threads",
-            near: latest(index, |its| its.project == id, now),
+            near: latest(index, |its| its.target.is_in(id), now),
             ..Preview::default()
         },
         Place::ProjectSettings(id) => {
@@ -132,7 +132,7 @@ fn of_thread(index: &Index, id: ThreadId, looking: &Looking, now: u64) -> Previe
     let archived = summary.archived.and(summary.archived_at_ms);
     let facts = [
         named.parent(id).map(|(_, title)| ("Parent", title)),
-        Some(("Project", project_name(index, listed.project))),
+        Some(("Project", project_name(index, listed.target))),
         device.map(|its| ("Device", its.name.clone())),
         Some(("Started", capital(&when(id.created_ms(), now)))),
         Some(("Last active", capital(&ago(summary.last_active_ms, now)))),

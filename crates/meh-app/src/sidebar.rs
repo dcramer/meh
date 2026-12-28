@@ -754,9 +754,8 @@ impl Shell {
             lines.push(away.by_key('a'));
         }
         let below = meh_link::api::family(&hub.index.threads, thread).len() as u64;
-        let project = listed.project;
-        let is_chat = hub.index.state.is_for_chats(project);
-        if !is_chat {
+        let is_chat = hub.index.state.is_for_chats(listed.target);
+        if let Some(project) = listed.target.project().filter(|_| !is_chat) {
             let proj_name = project_name(&hub.index, project);
             lines.push(Line::default());
             lines.push(Line::new(

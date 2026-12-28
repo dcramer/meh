@@ -14,7 +14,7 @@ use meh_link::{
     shared::{Device, State, shares},
     trust_alert::how_to_settle,
 };
-use meh_proto::id::{DeviceId, ProjectId};
+use meh_proto::{id::DeviceId, thread::ThreadTarget};
 use std::{
     collections::{BTreeSet, HashMap},
     time::{Duration, Instant},
@@ -524,8 +524,9 @@ pub fn is_in(settings: &State, device: DeviceId) -> bool {
     its.is_some_and(|its| its.suspended.is_none())
 }
 
-pub fn is_for(settings: &State, device: DeviceId, project: ProjectId) -> bool {
-    let Some(device) = settings.devices.get(&device) else {
+pub fn is_for(settings: &State, device: DeviceId, target: impl Into<ThreadTarget>) -> bool {
+    let project = target.into().project();
+    let Some((device, project)) = settings.devices.get(&device).zip(project) else {
         return false;
     };
     match settings.projects.get(&project) {

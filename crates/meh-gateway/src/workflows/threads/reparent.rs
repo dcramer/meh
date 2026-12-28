@@ -84,7 +84,7 @@ fn may_adopt(
     else {
         return Err(CantAdopt::NotBeside);
     };
-    let is_in_its_project = own.project == its.project;
+    let is_in_its_project = own.target == its.target;
     let is_in_its_sandbox =
         its.summary.is_sandboxed && is_in_its_project && own.worker == its.worker;
     let above = levels_above(view, coordinator);
@@ -99,9 +99,9 @@ fn may_adopt(
             has_a_parent.is_some_and(|parent| index.threads.contains_key(&parent)),
             CantAdopt::HasAParent,
         ),
-        (index.state.is_for_chats(its.project), CantAdopt::IsAChat),
+        (index.state.is_for_chats(its.target), CantAdopt::IsAChat),
         (
-            !is_in_its_project && !placement::is_beside(&index.state, own.project, its.project),
+            !is_in_its_project && !placement::is_beside(&index.state, own.target, its.target),
             CantAdopt::NotBeside,
         ),
         (

@@ -243,7 +243,7 @@ fn a_thread_the_gateway_keeps_until_it_can_start_isnt_asked_for_and_leaves_with_
     listed.summary.seq = 0;
     let start = serde_json::json!({
         "start": {
-            "id": thread, "on": {"on": "anywhere"}, "project": listed.project,
+            "id": thread, "on": {"on": "anywhere"}, "project": listed.target.project(),
             "profile": listed.summary.profile, "choice": listed.summary.choice, "content": [],
         },
         "at_ms": 1,

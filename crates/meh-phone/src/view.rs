@@ -281,7 +281,7 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
     let here = showing
         .open
         .and_then(|id| index.threads.get(&id))
-        .map(|its| its.project)
+        .and_then(|its| its.target.project())
         .or(page_project);
     let all_pages = Pages::of(index, here);
     let in_sidebar = InSidebar::new(index, &all_pages, last_project);
@@ -321,7 +321,7 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
                         "says": row.says,
                         "aloud": thread_aloud(&row),
                         "project": row.project_name,
-                        "project_id": row.project_id,
+                        "project_id": row.target.project(),
                         "project_icon": project_icon,
                         "asks": row.asks,
                         "active_subthreads": row.active_subthreads,
@@ -363,10 +363,10 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
                 id.to_string(),
                 json!({
                     "title": summary.title,
-                    "project": listed.project,
-                    "project_name": project_name(index, listed.project),
+                    "project": listed.target.project().map(|id| id.to_string()).unwrap_or_default(),
+                    "project_name": project_name(index, listed.target),
                     "project_icon": meh_client::icon_within(index, *id),
-                    "project_tile": project_icons.get(&listed.project).map(project_icon_json),
+                    "project_tile": listed.target.project().and_then(|id| project_icons.get(&id)).map(project_icon_json),
                     "worker": listed.worker,
                     "worker_name": compose::name(index, listed.worker),
                     "worker_icon": icon(index, listed.worker),

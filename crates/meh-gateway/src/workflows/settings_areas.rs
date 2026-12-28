@@ -2,8 +2,9 @@ use super::permissions::change_called;
 use crate::{
     GatewayError, Result, View,
     components::{connectors, extensions, skills},
-    shared::permissions::AskedBy,
+    shared::{account::refused, permissions::AskedBy},
 };
+use meh_link::placement::NOT_IN_A_PROJECT;
 use meh_proto::id::ThreadId;
 use serde_json::{Map, Value, json};
 
@@ -77,7 +78,8 @@ fn overview() -> Value {
 
 pub fn read(view: &View, thread: ThreadId, about: &str) -> Result<String> {
     let listed = view.index().threads.get(&thread);
-    let project = listed.ok_or(GatewayError::NoThread)?.project;
+    let target = listed.ok_or(GatewayError::NoThread)?.target;
+    let project = target.as_project_or(NOT_IN_A_PROJECT).map_err(refused)?;
     let named: Vec<_> = AREAS.iter().filter(|its| its.is_named_in(about)).collect();
     let has_name = || AREAS.iter().find(|its| (its.has_name)(about));
     let area = match named[..] {

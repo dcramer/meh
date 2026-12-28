@@ -209,7 +209,7 @@ mod tests {
         let project = ProjectId::made_at(1);
         let threads = claimed.iter().map(|(id, _)| {
             let thread = ThreadId::made_at(1);
-            (thread, (project, summary(*id)))
+            (thread, (project.into(), summary(*id)))
         });
         let mut info = WorkerInfo::default();
         info.agents.keys_lent.insert(claimed[0].0);

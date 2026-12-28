@@ -376,6 +376,6 @@ fn busy(listed: &Listed) -> Listed {
             is_running: true,
             ..Status::default()
         },
-        ..Listed::new(listed.worker, listed.project, summary)
+        ..Listed::new(listed.worker, listed.target, summary)
     }
 }

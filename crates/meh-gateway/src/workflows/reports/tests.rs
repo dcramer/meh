@@ -99,7 +99,7 @@ impl Held {
         summary.patch("running", true);
         self.says(&Report::Thread {
             thread: self.thread,
-            project: self.project,
+            target: self.project.into(),
             summary: Box::new(summary),
         })
         .unwrap();

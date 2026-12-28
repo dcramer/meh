@@ -360,8 +360,8 @@ async fn an_agent_starts_threads_in_another_project_of_its_group() {
         assert_eq!(started["project"], "web", "{started}");
         let all = local_device.worker().all().unwrap();
         let its = all.iter().find(|(_, (_, its))| its.title == title);
-        let (&child, (project, its)) = its.unwrap();
-        assert_eq!((*project, its.parent), (web, Some(parent)));
+        let (&child, (target, its)) = its.unwrap();
+        assert_eq!((*target, its.parent), (web.into(), Some(parent)));
         let runs_in = local_device.worker().habitat(child).unwrap().runs_in();
         assert!(runs_in.join("only-in-web").exists(), "web's own branch");
         let first = local_device.worker().after(child, 0, 1000).unwrap();

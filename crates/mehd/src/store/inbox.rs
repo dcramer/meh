@@ -8,12 +8,13 @@ use super::{
     Local, Result, SavedOutcome, Store, StoreError, read_local, read_summary, retention_queries,
     subthread_summary,
 };
+use meh_daemon_common::target_columns;
 use meh_link::api::Finished;
 use meh_proto::{
     content::{Block, texts},
     event::{CutOff, Event, EventKind, Offer, Sender, Wait},
-    id::{MessageId, PermissionId, ProjectId, QuestionId, SecretRequestId, ThreadId},
-    thread::{Summary, WaitsForYou},
+    id::{MessageId, PermissionId, QuestionId, SecretRequestId, ThreadId},
+    thread::{Summary, ThreadTarget, WaitsForYou},
 };
 use meh_thread::{Hold, ItemKind, PendingOutcome, PrNews, Seen, coming};
 use rusqlite::{Connection, OptionalExtension as _, Row, TransactionBehavior, params};
@@ -414,14 +415,14 @@ pub fn tell_of_deleting(db: &Connection, thread: ThreadId) -> Result<Option<Told
 }
 
 fn tell(db: &Connection, parent: ThreadId, finished: Finished) -> Result<Option<Told>> {
-    let from_project = other_project(db, finished.thread, parent)?;
-    let own = match from_project {
+    let elsewhere = elsewhere(db, finished.thread, parent)?;
+    let own = match elsewhere {
         Some(_) => None,
         None => read_summary(db, parent)?,
     };
     let Some(own) = own else {
         let finished = Finished {
-            from_project,
+            from_project: elsewhere.and_then(|from| from.project()),
             ..finished
         };
         send(db, finished)?;
@@ -432,13 +433,15 @@ fn tell(db: &Connection, parent: ThreadId, finished: Finished) -> Result<Option<
     Ok(Some(Told::Here { parent, is_for_you }))
 }
 
-fn other_project(db: &Connection, thread: ThreadId, parent: ThreadId) -> Result<Option<ProjectId>> {
-    let its = "SELECT child.project FROM threads child LEFT JOIN threads parent ON parent.id = ?2
-         WHERE child.id = ?1 AND child.project IS NOT parent.project";
+fn elsewhere(db: &Connection, thread: ThreadId, parent: ThreadId) -> Result<Option<ThreadTarget>> {
+    let its = "SELECT child.project, child.space
+         FROM threads child LEFT JOIN threads parent ON parent.id = ?2
+         WHERE child.id = ?1
+             AND (child.project, child.space) IS NOT (parent.project, parent.space)";
     let both = [thread.to_string(), parent.to_string()];
-    let its = db.prepare_cached(its)?.query_row(both, |row| row.get(0));
-    let its: Option<String> = its.optional()?;
-    Ok(its.and_then(|its| its.parse().ok()))
+    let read = |row: &Row| target_columns::read(row, 0);
+    let its = db.prepare_cached(its)?.query_row(both, read);
+    Ok(its.optional()?.flatten())
 }
 
 fn send(db: &Connection, finished: Finished) -> Result<()> {
@@ -1383,6 +1386,35 @@ mod tests {
             assert!(!names_path(text, "~/.local/share/report.md"), "{text}");
         }
         assert!(!names_path("read passwd", "passwd"));
+    }
+
+    #[test]
+    fn only_a_parent_in_the_same_project_or_space_is_told_here() {
+        use super::super::tests::made_in;
+        use meh_proto::id::{ProjectId, SpaceId};
+
+        let [project, other] = [1, 2].map(|at| ThreadTarget::Project(ProjectId::made_at(at)));
+        let [space, away] = [1, 2].map(|at| ThreadTarget::Space(SpaceId::made_at(at)));
+        for (own, above, is_here) in [
+            (project, project, true),
+            (project, other, false),
+            (project, space, false),
+            (space, space, true),
+            (space, away, false),
+            (space, project, false),
+        ] {
+            let mut store = super::super::Store::in_memory().unwrap();
+            let [child, parent] = [1, 2].map(ThreadId::made_at);
+            made_in(&mut store, child, own);
+            made_in(&mut store, parent, above);
+            let summary = store.summary(child).unwrap().unwrap();
+            let finished = subthread_summary::of_deleted(child, parent, &summary);
+            let told = tell(&store.db, parent, finished).unwrap();
+            let was_here = matches!(told, Some(Told::Here { .. }));
+            assert_eq!(was_here, is_here, "{own:?} below {above:?}");
+            let from = elsewhere(&store.db, child, parent).unwrap();
+            assert_eq!(from, (!is_here).then_some(own));
+        }
     }
 
     #[test]

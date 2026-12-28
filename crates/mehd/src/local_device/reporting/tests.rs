@@ -69,14 +69,14 @@ async fn what_a_thread_was_in_a_pause_never_comes_after_what_it_is() {
     let folder = meh_testing::TestDir::new();
     let local_device = test_worker::local_device(&folder);
     let thread = with_a_thread(&local_device, &folder).await;
-    let (project, was) = local_device.0.worker.all().unwrap()[&thread].clone();
+    let (target, was) = local_device.0.worker.all().unwrap()[&thread].clone();
     let (session, mut reports) = local_device.open(None).await;
     let is_hello = |report: &Report| matches!(report, Report::Hello { .. });
     while !is_hello(&reports.recv().await.unwrap()) {}
     for _ in 0..3000 {
         local_device.report(Report::Thread {
             thread,
-            project,
+            target,
             summary: Box::new(was.clone()),
         });
     }

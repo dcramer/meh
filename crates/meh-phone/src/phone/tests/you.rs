@@ -197,7 +197,10 @@ fn a_phone_opens_a_new_thread_once_the_one_it_had_was_archived() {
         .actor
         .told(Told::News(News::LastHere { last_here: None }));
     was_away(&mut bench, 31);
-    let project = bench.actor.board.index.threads[&own].project;
+    let project = bench.actor.board.index.threads[&own]
+        .target
+        .project()
+        .unwrap();
     let index = &mut bench.actor.board.index;
     index.beneath(|index| {
         let shared = meh_link::shared::Project::default();

@@ -46,7 +46,7 @@ fn all_of_others(
     hears: impl Fn(DeviceId) -> bool,
 ) -> Vec<(DeviceId, gateway_rpc::Others)> {
     let are_all_known = has_heard_from_all(index);
-    let reaches = |own, other| own == other || placement::shares_a_group(&index.state, own, other);
+    let reaches = |own, other| placement::may_reach(&index.state, own, other);
     let mut all = vec![];
     for (thread, listed) in &index.threads {
         let mut waits = vec![];
@@ -58,11 +58,11 @@ fn all_of_others(
             }
         }
         let on = listed.worker;
-        if waits.is_empty() || !hears(on) || !is_for(&index.state, on, listed.project) {
+        if waits.is_empty() || !hears(on) || !is_for(&index.state, on, listed.target) {
             continue;
         }
         let is = |id: ThreadId| match index.threads.get(&id) {
-            Some(its) if !reaches(listed.project, its.project) => Some(None),
+            Some(its) if !reaches(listed.target, its.target) => Some(None),
             Some(its) => (its.worker != on).then(|| Some(its.clone())),
             None => (are_all_known && !index.starting.contains_key(&id)).then_some(None),
         };

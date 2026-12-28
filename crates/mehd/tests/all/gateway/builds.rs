@@ -23,7 +23,7 @@ use meh_link::{
     rpc::RpcResult,
     trust_alert::TrustAlert,
 };
-use meh_proto::thread::Summary;
+use meh_proto::thread::{Summary, ThreadTarget};
 use meh_testing::Signer;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -151,7 +151,7 @@ fn is_ready(version: &str) -> Updating {
     }
 }
 
-type Threads = BTreeMap<ThreadId, (ProjectId, Summary)>;
+type Threads = BTreeMap<ThreadId, (ThreadTarget, Summary)>;
 
 pub(super) struct Fake {
     gateway: Gateway,

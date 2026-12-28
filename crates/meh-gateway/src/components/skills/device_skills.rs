@@ -6,7 +6,7 @@ use crate::{
     Gateway, GatewayError, Keep, Result, View, While,
     base::work::Failed,
     now_ms,
-    shared::{access::Caller, commands::list_commands},
+    shared::{access::Caller, account::refused, commands::list_commands},
 };
 use meh_daemon_common::mcp_servers::skill_sources::{SkillSourceEntry, list_skill_sources};
 use meh_link::{
@@ -17,7 +17,7 @@ use meh_link::{
         skill_sources::SkillIsNow,
         worker_commands,
     },
-    placement,
+    placement::{self, NOT_IN_A_PROJECT},
     rpc::read,
     shared::Where,
 };
@@ -174,8 +174,9 @@ fn resolve_query(index: &Index, scope: &Whose) -> Result<ResolvedQuery> {
     let (by, runs_on, is_worker_certain) = match scope {
         Whose::Thread { thread } => {
             let listed = index.threads.get(thread).ok_or(GatewayError::NoThread)?;
+            let project = listed.target.as_project_or(NOT_IN_A_PROJECT);
             let by = By {
-                project: listed.project,
+                project: project.map_err(refused)?,
                 profile: listed.summary.profile,
             };
             (by, Some((listed.worker, Some(*thread))), true)

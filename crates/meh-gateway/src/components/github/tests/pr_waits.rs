@@ -58,7 +58,7 @@ impl Waiting {
     fn is(&self, summary: Summary) {
         let report = Report::Thread {
             thread: self.thread,
-            project: ProjectId::made_at(1),
+            target: ProjectId::made_at(1).into(),
             summary: Box::new(summary),
         };
         self.worker.reports(&self.bench.gateway, report);

@@ -210,7 +210,7 @@ impl Shell {
         let index = &self.hub.read(cx).index;
         let threads = &index.threads;
         let here = match self.at {
-            At::Thread(thread) => threads.get(&thread).map(|its| its.project),
+            At::Thread(thread) => threads.get(&thread).and_then(|its| its.target.project()),
             At::New(project) => project,
             At::Extension(project, ..) | At::Project(project) => Some(project),
             _ => None,

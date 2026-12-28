@@ -43,10 +43,8 @@ pub fn asked_by<A>(step: &Step, approval: &Approval<A>) -> Result<Option<AskedBy
         return Ok(None);
     };
     let listed = step.index().threads.get(&thread);
-    Ok(listed.map(|its| AskedBy {
-        thread,
-        project: its.project,
-    }))
+    let project = listed.and_then(|its| its.target.project());
+    Ok(project.map(|project| AskedBy { thread, project }))
 }
 
 pub fn asked_ms<A>(step: &Step, approval: &Approval<A>) -> Result<Option<u64>> {

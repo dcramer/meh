@@ -31,8 +31,8 @@ async fn what_was_used_counts_once_even_if_nobody_saw_it_and_its_thread_is_gone(
     let kept = until_used(&remote.app, 1).await;
     let used = &kept.used[0];
     assert_eq!(
-        (used.thread, used.project, used.profile),
-        (thread, remote.project, remote.profile)
+        (used.thread, used.target, used.profile),
+        (thread, remote.project.into(), remote.profile)
     );
     assert!(kept.devices.contains(&remote.worker));
 

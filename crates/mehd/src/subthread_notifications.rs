@@ -8,10 +8,7 @@ use meh_link::{
     api::{Finished, Listed, gateway_rpc},
     rpc::{RpcError, RpcErrorKind},
 };
-use meh_proto::{
-    event::SubthreadEnd,
-    id::{ProjectId, ThreadId},
-};
+use meh_proto::{event::SubthreadEnd, id::ThreadId, thread::ThreadTarget};
 use std::{collections::BTreeSet, time::Duration};
 use tokio::task::JoinSet;
 
@@ -108,11 +105,11 @@ impl LocalDevice {
 
     async fn should_mark_unread(&self, finished: &Finished) -> bool {
         let thread = finished.thread;
-        let (Ok(project), Ok(own)) = (self.worker().project(thread), self.worker().summary(thread))
+        let (Ok(target), Ok(own)) = (self.worker().target(thread), self.worker().summary(thread))
         else {
             return false;
         };
-        let parent = self.find_thread(project, finished.parent).await;
+        let parent = self.find_thread(target, finished.parent).await;
         let parent = parent.ok().flatten();
         !own.goes_on_by_itself()
             && parent.is_some_and(|parent| subthread_summary::is_for_you(finished, &parent.summary))
@@ -120,26 +117,26 @@ impl LocalDevice {
 
     async fn find_thread(
         &self,
-        project: ProjectId,
+        target: ThreadTarget,
         thread: ThreadId,
     ) -> Result<Option<Listed>, RpcError> {
         if let Ok(summary) = self.worker().summary(thread) {
-            let its = self.worker().project(thread)?;
+            let its = self.worker().target(thread)?;
             return Ok(Some(self.list_thread(thread, its, summary)));
         }
-        let known = self.lookup_thread_in_group(project, thread).await?;
+        let known = self.lookup_thread_in_group(target, thread).await?;
         Ok(known.map(|known| known.listed))
     }
 
     pub async fn receive_subthread_notification(&self, finished: Finished) -> Result<(), RpcError> {
         let worker = self.worker();
-        let project = worker.project(finished.parent)?;
+        let target = worker.target(finished.parent)?;
         if worker.summary(finished.parent)?.has_expired() || worker.has_news(&finished)? {
             return Ok(());
         }
-        let listed = self.find_thread(project, finished.thread).await?;
+        let listed = self.find_thread(target, finished.thread).await?;
         let work = match &listed {
-            Some(listed) if listed.project != project => Some(in_another(self, listed)),
+            Some(listed) if listed.target != target => Some(in_another(self, listed)),
             Some(listed) => Some(
                 match self
                     .fetch_remote_commits(finished.parent, finished.thread, listed)

@@ -2,13 +2,13 @@ mod turn_metrics;
 
 pub use turn_metrics::{COUNTED, count_what_each_did};
 
-use super::{Failure, Reads, Result, Store, StoreError};
+use super::{Failure, Reads, Result, Store, read_target};
 use crate::habitat::MadeSince;
 use meh_link::api::usage::TurnUsed;
 use meh_proto::{
     event::{Event, EventKind, ModelChoice},
-    id::{ProfileId, ProjectId, ThreadId},
-    thread::{ActiveTurn, Summary, TurnTiming},
+    id::{ProfileId, ThreadId},
+    thread::{ActiveTurn, Summary, ThreadTarget, TurnTiming},
 };
 use meh_telemetry::Uuid;
 use rusqlite::{Connection, Transaction, params};
@@ -51,14 +51,10 @@ pub fn note(
     says_when_blocked: bool,
 ) -> Result<()> {
     let id = thread.to_string();
-    let project: String =
-        db.query_row("SELECT project FROM threads WHERE id = ?1", [&id], |row| {
-            row.get(0)
-        })?;
     let its = Its {
         thread,
         parent: summary.parent,
-        project: project.parse().map_err(|_| StoreError::NoThread)?,
+        target: read_target(db, thread)?,
         profile: summary.profile,
     };
     let Some(turn) = its.turn(&summary.choice, under_way, event) else {
@@ -77,7 +73,7 @@ pub fn note(
 struct Its {
     thread: ThreadId,
     parent: Option<ThreadId>,
-    project: ProjectId,
+    target: ThreadTarget,
     profile: ProfileId,
 }
 
@@ -101,7 +97,7 @@ impl Its {
             thread: self.thread,
             parent: self.parent,
             seq: event.seq,
-            project: self.project,
+            target: self.target,
             profile: self.profile,
             choice: choice.clone(),
             began_ms: under_way.began_ms,
@@ -150,7 +146,7 @@ fn turns_from_before(tx: &Transaction) -> Result<Vec<TurnUsed>> {
             let its = Its {
                 thread,
                 parent,
-                project,
+                target: ThreadTarget::Project(project),
                 profile,
             };
             so_far = Some((its, choice, None));
@@ -280,7 +276,7 @@ mod tests {
     use meh_link::api::usage::Ended;
     use meh_proto::{
         event::{TurnEnd, Usage},
-        id::{DeviceId, MessageId, QuestionId},
+        id::{DeviceId, MessageId, ProjectId, QuestionId},
         thread::TurnPause,
     };
 
@@ -341,7 +337,7 @@ mod tests {
         assert_eq!(in_brief(&turns), EXPECTED);
         let numbers: Vec<_> = turns.iter().map(|turn| turn.number).collect();
         assert_eq!(numbers, [1, 2]);
-        assert_eq!((turns[0].thread, turns[0].project), (thread, project));
+        assert_eq!((turns[0].thread, turns[0].target), (thread, project.into()));
         assert_eq!((turns[0].seq, turns[0].end), (4, Ended::Finished));
 
         store.delete(thread, 40).unwrap();
@@ -403,7 +399,7 @@ mod tests {
             thread,
             parent: None,
             seq: 3,
-            project: ProjectId::made_at(1),
+            target: ProjectId::made_at(1).into(),
             profile: ProfileId::made_at(1),
             choice: ModelChoice {
                 model: "opus".into(),

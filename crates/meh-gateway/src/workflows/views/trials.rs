@@ -304,7 +304,7 @@ async fn runs_all(
     let project = gateway.with(|core| {
         let view = core.view();
         where_it_runs(&view, its.thread)?;
-        Result::Ok(view.index().threads[&its.thread].project)
+        Result::Ok(view.index().threads[&its.thread].target.project())
     })?;
     let runs = |of: Of| {
         let given = gateway.with(|core| its.given(&core.view(), Ok(package.clone()), Some(of)));
@@ -331,9 +331,10 @@ async fn runs_all(
         }
     };
     let mut goes_on = panel.is_ok() || until == Until::TheEnd;
-    let page = match it.is.page_of_a_project().filter(|_| goes_on) {
+    let page = it.is.page_of_a_project().filter(|_| goes_on);
+    let page = match page.and(project) {
         None => None,
-        Some(_) => {
+        Some(project) => {
             let of = Of::Project(project, None);
             let said = runs(of)?.draws(of, None, false).await?.said;
             goes_on = said.is_ok() || until == Until::TheEnd;
@@ -342,9 +343,9 @@ async fn runs_all(
     };
     let mut pages = BTreeMap::new();
     for (id, declared) in &it.is.pages {
-        if declared.of != PageOf::Project || !goes_on {
+        let Some(project) = project.filter(|_| declared.of == PageOf::Project && goes_on) else {
             continue;
-        }
+        };
         let of = Of::Project(project, Some(*id));
         let said = runs(of)?.draws(of, None, false).await?.said;
         goes_on = said.is_ok() || until == Until::TheEnd;

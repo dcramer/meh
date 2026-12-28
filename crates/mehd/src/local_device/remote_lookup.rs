@@ -14,8 +14,8 @@ use meh_link::{
     rpc::{RpcError, RpcErrorKind, RpcRequest, RpcResult, read},
 };
 use meh_proto::{
-    id::{ProjectId, ThreadId},
-    thread::Summary,
+    id::ThreadId,
+    thread::{Summary, ThreadTarget},
 };
 use std::{
     collections::{BTreeMap, HashMap},
@@ -68,9 +68,9 @@ fn with_uncertain_delivery_note(why: &RpcError) -> RpcError {
 
 type KnownThreads = BTreeMap<ThreadId, KnownThread>;
 
-fn threads_query(project: ProjectId, with_families: bool) -> worker_rpc::Threads {
+fn threads_query(target: ThreadTarget, with_families: bool) -> worker_rpc::Threads {
     worker_rpc::Threads {
-        project,
+        target,
         only: None,
         in_its_group: false,
         with_families,
@@ -110,36 +110,36 @@ impl LocalDevice {
     pub async fn known_to_deduplicate_delivery(
         &self,
         thread: ThreadId,
-        project: ProjectId,
+        target: impl Into<ThreadTarget>,
     ) -> bool {
-        let known = self.lookup_thread_in_project(project, thread).await;
+        let known = self.lookup_thread_in_project(target, thread).await;
         known.is_ok_and(|its| its.is_some_and(|its| its.hears_once))
     }
 
     pub async fn lookup_thread_in_project(
         &self,
-        project: ProjectId,
+        target: impl Into<ThreadTarget>,
         thread: ThreadId,
     ) -> Result<Option<KnownThread>, RpcError> {
-        self.lookup_thread(project, thread, false).await
+        self.lookup_thread(target.into(), thread, false).await
     }
 
     pub async fn lookup_thread_in_group(
         &self,
-        project: ProjectId,
+        target: impl Into<ThreadTarget>,
         thread: ThreadId,
     ) -> Result<Option<KnownThread>, RpcError> {
-        self.lookup_thread(project, thread, true).await
+        self.lookup_thread(target.into(), thread, true).await
     }
 
     async fn lookup_thread(
         &self,
-        project: ProjectId,
+        target: ThreadTarget,
         thread: ThreadId,
         in_its_group: bool,
     ) -> Result<Option<KnownThread>, RpcError> {
         let asked = worker_rpc::Threads {
-            project,
+            target,
             only: Some([thread].into()),
             in_its_group,
             with_families: false,
@@ -224,17 +224,22 @@ impl LocalDevice {
         answer
     }
 
-    pub async fn project_threads(&self, project: ProjectId) -> Result<ProjectThreads, WorkerError> {
-        let known = self.ask(threads_query(project, false)).await;
-        let local = self.local_project_threads(project)?;
+    pub async fn project_threads(
+        &self,
+        target: impl Into<ThreadTarget>,
+    ) -> Result<ProjectThreads, WorkerError> {
+        let target = target.into();
+        let known = self.ask(threads_query(target, false)).await;
+        let local = self.local_project_threads(target)?;
         Ok(self.merge_project_threads(local, known))
     }
 
     pub async fn project_threads_with_families(
         &self,
-        project: ProjectId,
+        target: impl Into<ThreadTarget>,
     ) -> Result<ProjectThreads, WorkerError> {
-        let known = self.ask(threads_query(project, true)).await;
+        let target = target.into();
+        let known = self.ask(threads_query(target, true)).await;
         let mut local = self.worker().all()?;
         for (id, its) in known.iter().flatten() {
             if let Some((_, summary)) = local.get_mut(id) {
@@ -246,9 +251,9 @@ impl LocalDevice {
         let mut all: BTreeMap<_, _> = own.collect();
         for (id, its) in known.iter().flatten() {
             let its = &its.listed;
-            all.entry(*id).or_insert((its.project, its.summary.parent));
+            all.entry(*id).or_insert((its.target, its.summary.parent));
         }
-        let related = with_families(&all, project);
+        let related = with_families(&all, target);
         local.retain(|id, _| related.contains(id));
         Ok(self.merge_project_threads(self.list_threads(local), known))
     }
@@ -265,25 +270,29 @@ impl LocalDevice {
         ProjectThreads { local, remote }
     }
 
-    pub fn local_project_threads(&self, project: ProjectId) -> Result<Threads, WorkerError> {
+    pub fn local_project_threads(
+        &self,
+        target: impl Into<ThreadTarget>,
+    ) -> Result<Threads, WorkerError> {
+        let target = target.into();
         let mut local = self.worker().all()?;
-        local.retain(|_, (its, _)| *its == project);
+        local.retain(|_, (its, _)| *its == target);
         Ok(self.list_threads(local))
     }
 
-    fn list_threads(&self, all: BTreeMap<ThreadId, (ProjectId, Summary)>) -> Threads {
+    fn list_threads(&self, all: BTreeMap<ThreadId, (ThreadTarget, Summary)>) -> Threads {
         let all = all.into_iter();
-        all.map(|(id, (project, summary))| (id, self.list_thread(id, project, summary)))
+        all.map(|(id, (target, summary))| (id, self.list_thread(id, target, summary)))
             .collect()
     }
 
-    pub fn list_thread(&self, thread: ThreadId, project: ProjectId, summary: Summary) -> Listed {
+    pub fn list_thread(&self, thread: ThreadId, target: ThreadTarget, summary: Summary) -> Listed {
         let line = self.worker().room().borrow().waits_for_room();
         let there = There {
             held: line.and_then(|line| line.holds(thread)),
             ..self.folder_of(thread)
         };
-        Listed::new(self.own(), project, summary).with(there, false)
+        Listed::new(self.own(), target, summary).with(there, false)
     }
 
     pub fn device_name(&self, listed: &Listed) -> String {

@@ -163,7 +163,7 @@ impl Actor {
             .or_else(|| {
                 thread
                     .and_then(|thread| self.board.index.threads.get(&thread))
-                    .map(|listed| listed.project)
+                    .and_then(|listed| listed.target.project())
             })
             .or_else(|| {
                 prompt_source

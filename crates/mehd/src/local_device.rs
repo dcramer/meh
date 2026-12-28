@@ -405,7 +405,7 @@ mod tests {
             sandbox: None,
             id: thread,
             title: Some("Fix race".into()),
-            project: ProjectId::made_at(1),
+            target: ProjectId::made_at(1).into(),
             profile: ProfileId::made_at(1),
             choice: ModelChoice {
                 model: "m".into(),

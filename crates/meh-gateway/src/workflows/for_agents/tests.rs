@@ -2,7 +2,13 @@ mod every_request;
 
 use super::*;
 use crate::test_harness::summary;
-use meh_link::{api::agents::ModelsOf, shared::Project};
+use meh_link::{
+    api::agents::ModelsOf,
+    keys::DeviceKey,
+    pairing::{DeviceKind, Introduction},
+    shared::Project,
+};
+use meh_proto::id::SpaceId;
 
 #[test]
 fn an_agents_default_is_a_model_that_its_own_device_has() {
@@ -47,10 +53,10 @@ fn a_device_gets_only_the_threads_it_asks_for() {
         );
         index.threads.insert(thread, its);
     }
-    let known = |project, only: Option<&[ThreadId]>| {
+    let known = |project: ProjectId, only: Option<&[ThreadId]>| {
         let only = only.map(|only| only.iter().copied().collect());
         let asked = worker_rpc::Threads {
-            project,
+            target: project.into(),
             only,
             in_its_group: false,
             with_families: false,
@@ -83,9 +89,9 @@ fn a_thread_of_another_project_is_only_known_in_exactly_the_same_group() {
         let its = Listed::new(DeviceId::made_at(1), project, its);
         index.threads.insert(thread, its);
     }
-    let known = |project, in_its_group| {
+    let known = |project: ProjectId, in_its_group| {
         let asked = worker_rpc::Threads {
-            project,
+            target: project.into(),
             only: None,
             in_its_group,
             with_families: false,
@@ -97,4 +103,39 @@ fn a_thread_of_another_project_is_only_known_in_exactly_the_same_group() {
     assert_eq!(known(api, false), [first]);
     assert_eq!(known(work, true), [third]);
     assert_eq!(known(ProjectId::made_at(9), true), []);
+}
+
+#[test]
+fn a_thread_in_a_space_is_out_of_reach_for_every_device_until_spaces_say_who_has_them() {
+    let mut index = Index::default();
+    let device = DeviceId::made_at(1);
+    index.state.add_device(Introduction {
+        id: device,
+        key: DeviceKey::generate().public(),
+        name: "tower".into(),
+        kind: DeviceKind::Computer,
+    });
+    let own = ProjectId::made_at(1);
+    index.state.projects.insert(own, Project::default());
+    let (project, space) = (own.into(), SpaceId::made_at(1).into());
+    let [listed, hidden] = [1, 2].map(ThreadId::made_at);
+    for (thread, target) in [(listed, project), (hidden, space)] {
+        let its = Listed::new(device, target, summary(ProfileId::made_at(1)));
+        index.threads.insert(thread, its);
+    }
+    let asks = |target: ThreadTarget| {
+        let asked = worker_rpc::Threads {
+            target,
+            only: None,
+            in_its_group: true,
+            with_families: false,
+        };
+        let known = known_threads(&index, device, &asked).into_keys();
+        let is_allowed = may_ask(&index, device, &WorkerRequest::Threads(asked.clone())).is_ok();
+        (is_allowed, known.collect::<Vec<_>>())
+    };
+    assert_eq!(asks(project), (true, vec![listed]));
+    assert!(!asks(space).0);
+    assert!(may_get(&index, device, listed).is_ok());
+    assert!(may_get(&index, device, hidden).is_err());
 }

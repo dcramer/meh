@@ -16,8 +16,8 @@ use meh_link::api::{
     Index, Listed, There, ThreadNews, extensions::has_stopped, gateway_rpc, worker_commands,
 };
 use meh_proto::{
-    id::{DeviceId, ProjectId, ThreadId},
-    thread::{ActivityLog, Summary},
+    id::{DeviceId, ThreadId},
+    thread::{ActivityLog, Summary, ThreadTarget},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -277,7 +277,10 @@ impl WentWrong {
     }
 }
 
-fn went_on_since(index: &Index, has: &BTreeMap<ThreadId, (ProjectId, Summary)>) -> Vec<ThreadId> {
+fn went_on_since(
+    index: &Index,
+    has: &BTreeMap<ThreadId, (ThreadTarget, Summary)>,
+) -> Vec<ThreadId> {
     let went_on = has.iter().filter(|(thread, (_, summary))| {
         let known = index.threads.get(thread);
         known.is_some_and(|known| known.summary.seq < summary.seq)
@@ -288,7 +291,7 @@ fn went_on_since(index: &Index, has: &BTreeMap<ThreadId, (ProjectId, Summary)>) 
 pub fn says_hello(
     core: &mut Core,
     worker: DeviceId,
-    has: BTreeMap<ThreadId, (ProjectId, Summary)>,
+    has: BTreeMap<ThreadId, (ThreadTarget, Summary)>,
     there: BTreeMap<ThreadId, There>,
 ) -> Result<Vec<ThreadId>> {
     let mut went_wrong = WentWrong::default();

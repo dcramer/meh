@@ -6,7 +6,7 @@ use meh_link::api::{
     usage::{Did, Made, TurnUsed},
 };
 use meh_proto::id::{DeviceId, ProfileId, ThreadId};
-use rusqlite::{Connection, OptionalExtension, Row, ToSql, params};
+use rusqlite::{Connection, OptionalExtension, Row, ToSql, params, types::ValueRef};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fmt::Display,
@@ -345,7 +345,8 @@ fn parts(
             continue;
         };
         let its = amounts(row, 5)?;
-        if let Some(id) = known(&mut projects, db::text(row, 1)?) {
+        let is_in_a_project = !matches!(row.get_ref(1)?, ValueRef::Null);
+        if is_in_a_project && let Some(id) = known(&mut projects, db::text(row, 1)?) {
             by_project.add(id, thread, &its);
         }
         if let Some(id) = known(&mut profiles, db::text(row, 2)?) {

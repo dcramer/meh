@@ -678,7 +678,7 @@ fn new_thread(
         sandbox: None,
         id: ThreadId::made_at(crate::place::now_ms()),
         title: Some("Test".into()),
-        project: ProjectId::made_at(1),
+        target: ProjectId::made_at(1).into(),
         profile,
         choice: ModelChoice {
             model: "default".into(),
@@ -2161,7 +2161,7 @@ createInterface({{ input: process.stdin }}).on('line', (line) => {{
         "connector test",
         Setup::default(),
     );
-    thread_spec.project = project_id;
+    thread_spec.target = project_id.into();
     let t = worker.create(thread_spec).await.unwrap();
     wait_events(&worker, t, |events| {
         events

@@ -679,9 +679,12 @@ pub(super) fn hello(
     info: WorkerInfo,
     threads: impl Into<BTreeMap<ThreadId, (ProjectId, Summary)>>,
 ) -> Report {
+    let threads = threads.into().into_iter();
     Report::Hello {
         info,
-        threads: threads.into(),
+        threads: threads
+            .map(|(id, (project, its))| (id, (project.into(), its)))
+            .collect(),
         projects: BTreeMap::new(),
         profiles: Default::default(),
         there: BTreeMap::new(),

@@ -219,7 +219,7 @@ impl Office {
             let summary = summary(ProfileId::made_at(1)).into();
             let report = Report::Thread {
                 thread,
-                project,
+                target: project.into(),
                 summary,
             };
             workers[0].reports(gateway, report);

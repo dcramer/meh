@@ -61,7 +61,7 @@ impl Home {
     fn says(&self, thread: ThreadId, summary: Summary) -> Result<()> {
         let says = Report::Thread {
             thread,
-            project: ProjectId::made_at(1),
+            target: ProjectId::made_at(1).into(),
             summary: Box::new(summary),
         };
         let (worker, link) = self.worker;

@@ -1,3 +1,5 @@
+mod thread_targets;
+
 use super::{
     ConnectorUse, GatewayEnvelope, GatewayRequest, Index, News, Report, ThreadRequest,
     WorkerCommand, WorkerRequest,

@@ -2,7 +2,7 @@ use super::{super::follow, delivering::Queue, *};
 
 fn part(home: &Home, threads: &[(ThreadId, Summary)]) -> Report {
     let its = threads.iter().cloned();
-    let its = its.map(|(id, its)| (id, (home.start.project, its)));
+    let its = its.map(|(id, its)| (id, (home.start.project.into(), its)));
     Report::Threads {
         threads: its.collect(),
         there: Default::default(),
@@ -12,7 +12,7 @@ fn part(home: &Home, threads: &[(ThreadId, Summary)]) -> Report {
 fn last(home: &Home, threads: &[(ThreadId, Summary)], came: usize) -> Report {
     let index = home.gateway.index();
     let its = threads.iter().cloned();
-    let its = its.map(|(id, its)| (id, (home.start.project, its)));
+    let its = its.map(|(id, its)| (id, (home.start.project.into(), its)));
     Report::Hello {
         info: index.workers[&home.near.id].clone(),
         threads: its.collect(),

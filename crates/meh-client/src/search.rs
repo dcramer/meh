@@ -84,7 +84,7 @@ impl Typed {
         self.project.is_none_or(|only| match place {
             Place::Thread(thread) => {
                 let listed = index.threads.get(&thread);
-                listed.is_some_and(|listed| listed.project == only)
+                listed.is_some_and(|listed| listed.target.is_in(only))
             }
             Place::Project(project)
             | Place::ProjectSettings(project)

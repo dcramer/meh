@@ -2,7 +2,7 @@ use super::super::Subscriptions;
 use super::*;
 use crate::{base::subscriptions::ClientUpdate, now_ms, test_harness::summary};
 use meh_link::api::{News, Notification, notifications::Happened};
-use meh_proto::{event::Archived, thread::Summary};
+use meh_proto::{event::Archived, id::ProjectId, thread::Summary};
 use rand::{RngExt as _, SeedableRng as _, rngs::StdRng};
 use std::{fmt::Debug, str::FromStr};
 use tokio::sync::broadcast::Receiver;
@@ -23,7 +23,7 @@ fn listed(change: impl FnOnce(&mut Summary)) -> Box<Listed> {
 fn listed_in(project: u64, profile: u64, change: impl FnOnce(&mut Summary)) -> Box<Listed> {
     let mut entry = summary(id(profile));
     change(&mut entry);
-    let (worker, project) = (id(1), id(project));
+    let (worker, project) = (id(1), id::<ProjectId>(project));
     Box::new(Listed::new(worker, project, entry))
 }
 

@@ -6,7 +6,7 @@ use meh_link::{
     release::name_and_commit,
     system_load::{ResourcePressure, SystemLoad},
 };
-use meh_proto::{extension::tags_which, id::ProjectId};
+use meh_proto::{extension::tags_which, thread::ThreadTarget};
 use serde::Serialize;
 use serde_json::Number;
 use std::{
@@ -121,8 +121,8 @@ impl<'a> Device<'a> {
     }
 }
 
-pub async fn list(local_device: &LocalDevice, project: ProjectId, tag: Option<&str>) -> Answer {
-    let mut all = known_computers(local_device, project).await?;
+pub async fn list(local_device: &LocalDevice, target: ThreadTarget, tag: Option<&str>) -> Answer {
+    let mut all = known_computers(local_device, target).await?;
     let tag = tag.map(str::to_lowercase);
     let extension = tag.as_deref().and_then(tags_which);
     let has = |computer: &KnownComputer, tag: &String| computer.its.tags.contains(tag);

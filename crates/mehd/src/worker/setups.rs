@@ -11,7 +11,9 @@ type All = BTreeMap<ProjectId, FailedSetup>;
 impl Shared {
     pub(super) fn setup_ended(&self, thread: ThreadId, script: &str, failed_at: Option<u64>) {
         let changed = self.store.with(|store| {
-            let project = store.project(thread)?;
+            let Some(project) = store.target(thread)?.project() else {
+                return Ok(false);
+            };
             let mut all: All = store.setting(FAILED)?;
             let is_its = all.get(&project).is_some_and(|its| its.script == script);
             if let Some(seq) = failed_at {

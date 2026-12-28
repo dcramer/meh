@@ -35,6 +35,7 @@ use meh_proto::{
     profile::{Account, Harness},
     remote::{github_repository, without_a_user},
     skills::pack_name,
+    thread::ThreadTarget,
     ui::html_page::is_valid_prompt_source,
 };
 use meh_telemetry::Uuid;
@@ -140,14 +141,16 @@ impl State {
         chats.map(|(id, _)| *id)
     }
 
-    pub fn is_for_chats(&self, project: ProjectId) -> bool {
-        self.projects
-            .get(&project)
-            .is_some_and(|it| it.is_for_chats)
+    pub fn project_of(&self, target: impl Into<ThreadTarget>) -> Option<&Project> {
+        self.projects.get(&target.into().project()?)
     }
 
-    pub fn is_folder(&self, project: ProjectId) -> bool {
-        self.projects.get(&project).is_some_and(|it| it.is_folder)
+    pub fn is_for_chats(&self, target: impl Into<ThreadTarget>) -> bool {
+        self.project_of(target).is_some_and(|it| it.is_for_chats)
+    }
+
+    pub fn is_folder(&self, target: impl Into<ThreadTarget>) -> bool {
+        self.project_of(target).is_some_and(|it| it.is_folder)
     }
 
     pub fn chats_of(&self, profile: ProfileId) -> Option<ProjectId> {
