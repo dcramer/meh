@@ -1,12 +1,12 @@
 use super::{
     Covered, Glb, Material, Primitive,
-    numbers::Numbers,
+    accessor::AccessorReader,
+    math::{Mat4, Vec3, cross, dot, normalize, sub},
     pose::{Pose, When},
-    space::{Matrix, Point, cross, dot, less, one_long},
 };
 use crate::{
     CantMake,
-    picture::{opened, shrinks::Small},
+    images::{decode, resize::RgbaBuffer},
 };
 use meh_proto::content::Size;
 use serde::Deserialize;
@@ -27,7 +27,7 @@ const AROUND_IT: f32 = 0.52;
 const FROM_ABOVE: f32 = 0.5;
 const FROM_THE_SUN: f32 = 0.48;
 const SHEEN: f32 = 0.04;
-const OVER_THE_SHOULDER: Point = [0.5, 1., 1.];
+const OVER_THE_SHOULDER: Vec3 = [0.5, 1., 1.];
 const SEEN_AT_LEAST: f32 = 0.5;
 const CAMERA: &str = include_str!("../../../../web/conversation/src/model/camera.json");
 
@@ -35,15 +35,15 @@ const CAMERA: &str = include_str!("../../../../web/conversation/src/model/camera
 #[serde(rename_all = "camelCase")]
 struct Camera {
     sees_degrees: f32,
-    from: Point,
+    from: Vec3,
     room_around: f32,
 }
 
 struct Eye {
-    at: Point,
-    right: Point,
-    up: Point,
-    back: Point,
+    at: Vec3,
+    right: Vec3,
+    up: Vec3,
+    back: Vec3,
     zoom: f32,
     nearest: f32,
 }
@@ -58,15 +58,15 @@ struct Seen {
 impl Eye {
     fn sees_all(bounds: Bounds) -> Result<Self, CantMake> {
         let camera: Camera = serde_json::from_str(CAMERA).expect("a test reads it too");
-        let across = less(bounds.most, bounds.least);
+        let across = sub(bounds.most, bounds.least);
         let radius = dot(across, across).sqrt() / 2.;
         if !radius.is_finite() || radius <= 0. {
             return Err(CantMake::Model("it has no size"));
         }
         let half = (camera.sees_degrees / 2.).to_radians();
         let away = radius * camera.room_around / half.sin();
-        let back = one_long(camera.from);
-        let right = one_long(cross([0., 1., 0.], back));
+        let back = normalize(camera.from);
+        let right = normalize(cross([0., 1., 0.], back));
         let middle = |i: usize| bounds.least[i] + across[i] / 2.;
         Ok(Self {
             at: std::array::from_fn(|i| middle(i) + back[i] * away),
@@ -78,8 +78,8 @@ impl Eye {
         })
     }
 
-    fn sees(&self, point: Point) -> Seen {
-        let from = less(point, self.at);
+    fn sees(&self, point: Vec3) -> Seen {
+        let from = sub(point, self.at);
         let away = -dot(from, self.back);
         let middle = DRAWN as f32 / 2.;
         Seen {
@@ -89,16 +89,16 @@ impl Eye {
         }
     }
 
-    fn sun(&self) -> Point {
-        let [right, up, back] = one_long(OVER_THE_SHOULDER);
+    fn sun(&self) -> Vec3 {
+        let [right, up, back] = normalize(OVER_THE_SHOULDER);
         std::array::from_fn(|i| self.right[i] * right + self.up[i] * up + self.back[i] * back)
     }
 }
 
 #[derive(Clone, Copy)]
 struct Bounds {
-    least: Point,
-    most: Point,
+    least: Vec3,
+    most: Vec3,
 }
 
 impl Bounds {
@@ -107,14 +107,14 @@ impl Bounds {
         most: [f32::NEG_INFINITY; 3],
     };
 
-    fn holds(&mut self, point: Point) {
+    fn holds(&mut self, point: Vec3) {
         for (i, side) in point.into_iter().enumerate() {
             self.least[i] = self.least[i].min(side);
             self.most[i] = self.most[i].max(side);
         }
     }
 
-    fn holds_all(&mut self, other: Self, place: &Matrix) {
+    fn holds_all(&mut self, other: Self, place: &Mat4) {
         for corner in 0..8 {
             let side = |i: usize| match corner >> i & 1 {
                 0 => other.least[i],
@@ -140,8 +140,8 @@ fn takes(left: &mut u64, many: u64) -> Result<(), CantMake> {
 
 struct Part<'a> {
     its: &'a Primitive,
-    place: Matrix,
-    joints: Option<Vec<Matrix>>,
+    place: Mat4,
+    joints: Option<Vec<Mat4>>,
     weights: &'a [f32],
 }
 
@@ -175,19 +175,19 @@ fn parts<'a>(glb: &'a Glb, pose: &'a Pose, left: &mut Left) -> Result<Vec<Part<'
 }
 
 struct Corners<'a> {
-    positions: Numbers<'a>,
-    normals: Option<Numbers<'a>>,
-    colours: Option<Numbers<'a>>,
-    bends: Option<(&'a [Matrix], Numbers<'a>, Numbers<'a>)>,
-    shapes: Vec<(Numbers<'a>, f32)>,
-    reach: Point,
-    place: Matrix,
+    positions: AccessorReader<'a>,
+    normals: Option<AccessorReader<'a>>,
+    colours: Option<AccessorReader<'a>>,
+    bends: Option<(&'a [Mat4], AccessorReader<'a>, AccessorReader<'a>)>,
+    shapes: Vec<(AccessorReader<'a>, f32)>,
+    reach: Vec3,
+    place: Mat4,
 }
 
 impl<'a> Corners<'a> {
     fn of(glb: &Glb<'a>, part: &'a Part) -> Option<Self> {
         let named = &part.its.attributes;
-        let numbers = |at: Option<usize>| Numbers::of(glb, at?);
+        let numbers = |at: Option<usize>| AccessorReader::of(glb, at?);
         let bends = match &part.joints {
             Some(joints) => {
                 let its = |at| numbers(at).filter(|its| its.has(4));
@@ -219,10 +219,10 @@ impl<'a> Corners<'a> {
         })
     }
 
-    fn position(&self, at: usize) -> Point {
+    fn position(&self, at: usize) -> Vec3 {
         let mut its = self.positions.at(at);
         for (shape, weight) in &self.shapes {
-            let more: Point = shape.at(at);
+            let more: Vec3 = shape.at(at);
             its.iter_mut()
                 .zip(more)
                 .for_each(|(its, more)| *its += more * weight);
@@ -234,12 +234,12 @@ impl<'a> Corners<'a> {
         self.positions.count as u64 * (1 + self.shapes.len() as u64)
     }
 
-    fn place(&self, at: usize) -> Matrix {
+    fn place(&self, at: usize) -> Mat4 {
         let Some((joints, which, weights)) = &self.bends else {
             return self.place;
         };
         let (which, weights) = (which.at::<4>(at), weights.at::<4>(at));
-        let mut all = Matrix::NONE;
+        let mut all = Mat4::NONE;
         for (joint, weight) in which.into_iter().zip(weights) {
             if let Some(joint) = joints.get(joint as usize).filter(|_| weight != 0.) {
                 all.adds(*joint, weight);
@@ -267,8 +267,8 @@ impl<'a> Corners<'a> {
 }
 
 struct Cover<'a> {
-    picture: &'a Small,
-    places: Numbers<'a>,
+    picture: &'a RgbaBuffer,
+    places: AccessorReader<'a>,
     turn: [f32; 6],
 }
 
@@ -277,7 +277,7 @@ impl<'a> Cover<'a> {
         glb: &Glb<'a>,
         covered: Option<&Covered>,
         part: &Primitive,
-        pictures: &'a HashMap<usize, Small>,
+        pictures: &'a HashMap<usize, RgbaBuffer>,
     ) -> Option<Self> {
         let covered = covered?;
         let picture = pictures.get(&source(glb, covered)?)?;
@@ -303,12 +303,12 @@ impl<'a> Cover<'a> {
         });
         Some(Self {
             picture,
-            places: Numbers::of(glb, places?).filter(|its| its.has(2))?,
+            places: AccessorReader::of(glb, places?).filter(|its| its.has(2))?,
             turn,
         })
     }
 
-    fn colour(&self, corners: [usize; 3], shares: Point) -> [f32; 4] {
+    fn colour(&self, corners: [usize; 3], shares: Vec3) -> [f32; 4] {
         let places = corners.map(|at| self.places.at::<2>(at));
         let mixed = |i: usize| (0..3).map(|k| places[k][i] * shares[k]).sum::<f32>();
         let (x, y) = (mixed(0), mixed(1));
@@ -344,7 +344,7 @@ fn source(glb: &Glb, covered: &Covered) -> Option<usize> {
     webp.map(|its| its.source).or(texture.source)
 }
 
-fn pictures(glb: &Glb) -> HashMap<usize, Small> {
+fn pictures(glb: &Glb) -> HashMap<usize, RgbaBuffer> {
     let covers = |material: &'_ Material| {
         let surface = material.pbr_metallic_roughness.base_color_texture.as_ref();
         let both = [surface, material.emissive_texture.as_ref()];
@@ -357,7 +357,7 @@ fn pictures(glb: &Glb) -> HashMap<usize, Small> {
         let view = glb.model.images.get(at).and_then(|its| its.buffer_view);
         let bytes = view.and_then(|view| glb.view(view));
         let bytes = bytes.filter(|bytes| Size::of_image(bytes).is_some());
-        if let Some(Ok(opened)) = bytes.map(|bytes| opened::open(bytes, fits)) {
+        if let Some(Ok(opened)) = bytes.map(|bytes| decode::decode(bytes, fits)) {
             all.insert(at, opened.small);
         }
     }
@@ -389,7 +389,7 @@ impl Canvas {
         &mut self,
         seen: [Seen; 3],
         dots: &mut u64,
-        colour: impl Fn(Point) -> Option<[f32; 3]>,
+        colour: impl Fn(Vec3) -> Option<[f32; 3]>,
     ) -> Result<(), CantMake> {
         let [a, b, c] = seen;
         let twice = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
@@ -433,7 +433,7 @@ impl Canvas {
         Ok(())
     }
 
-    fn done(self) -> Small {
+    fn done(self) -> RgbaBuffer {
         let mut rgba = Vec::with_capacity(ACROSS * ACROSS * 4);
         for y in 0..ACROSS {
             for x in 0..ACROSS {
@@ -454,7 +454,7 @@ impl Canvas {
             }
         }
         let side = ACROSS as u32;
-        Small {
+        RgbaBuffer {
             size: Size {
                 width: side,
                 height: side,
@@ -464,7 +464,7 @@ impl Canvas {
     }
 }
 
-fn as_the_viewer_tones(colour: Point) -> Point {
+fn as_the_viewer_tones(colour: Vec3) -> Vec3 {
     const COMPRESSES_FROM: f32 = 0.76;
     const FADES: f32 = 0.15;
     let least = colour.into_iter().fold(f32::INFINITY, f32::min);
@@ -490,7 +490,7 @@ fn draw(
     glb: &Glb,
     part: &Part,
     eye: &Eye,
-    pictures: &HashMap<usize, Small>,
+    pictures: &HashMap<usize, RgbaBuffer>,
     canvas: &mut Canvas,
     left: &mut Left,
 ) -> Result<(), CantMake> {
@@ -507,12 +507,12 @@ fn draw(
             let place = corners.place(at);
             let point = place.point(corners.position(at));
             let normal = corners.normals.as_ref();
-            let normal = normal.map(|its| one_long(place.way(its.at(at))));
+            let normal = normal.map(|its| normalize(place.way(its.at(at))));
             (eye.sees(point), point, normal)
         })
         .collect();
     let order = match part.its.indices {
-        Some(at) => Some(Numbers::of(glb, at).ok_or_else(broken)?),
+        Some(at) => Some(AccessorReader::of(glb, at).ok_or_else(broken)?),
         None => None,
     };
     let many = order.as_ref().map_or(count, |its| its.count);
@@ -550,13 +550,13 @@ fn draw(
         if seen.iter().any(|its| its.away < eye.nearest) {
             continue;
         }
-        let flat = one_long(cross(less(b.1, a.1), less(c.1, a.1)));
-        let is_front = (dot(flat, less(eye.at, a.1)) > 0.) != is_mirrored;
+        let flat = normalize(cross(sub(b.1, a.1), sub(c.1, a.1)));
+        let is_front = (dot(flat, sub(eye.at, a.1)) > 0.) != is_mirrored;
         if !is_front && !material.double_sided {
             continue;
         }
         let towards = if is_front { 1. } else { -1. };
-        let colour = |shares: Point| {
+        let colour = |shares: Vec3| {
             let mut colour = base;
             if let Some(numbers) = &corners.colours {
                 let all = its.map(|at| numbers.at::<4>(at));
@@ -574,7 +574,7 @@ fn draw(
             let smooth = [a, b, c].map(|its| its.2.unwrap_or(flat));
             let normal =
                 std::array::from_fn(|i| (0..3).map(|k| smooth[k][i] * shares[k]).sum::<f32>());
-            let normal = one_long(normal).map(|side| side * towards);
+            let normal = normalize(normal).map(|side| side * towards);
             let light = AROUND_IT
                 + FROM_ABOVE * (normal[1] + 1.) / 2.
                 + FROM_THE_SUN * dot(normal, sun).max(0.);
@@ -590,7 +590,7 @@ fn draw(
     Ok(())
 }
 
-pub fn still(bytes: &[u8]) -> Result<Small, CantMake> {
+pub fn render_preview(bytes: &[u8]) -> Result<RgbaBuffer, CantMake> {
     let glb = Glb::checked(bytes).map_err(|_| CantMake::Model("it can't be shown"))?;
     let mut left = Left {
         joints: MOST_JOINTS,
@@ -639,7 +639,7 @@ mod tests {
         built
     }
 
-    fn dot_at(small: &Small, x: usize, y: usize) -> [u8; 4] {
+    fn dot_at(small: &RgbaBuffer, x: usize, y: usize) -> [u8; 4] {
         small.rgba[(y * ACROSS + x) * 4..][..4].try_into().unwrap()
     }
 
@@ -647,7 +647,7 @@ mod tests {
         r > 120 && g < 90 && b < 90 && a == 255
     }
 
-    fn middle_of(small: &Small) -> Option<(usize, usize)> {
+    fn middle_of(small: &RgbaBuffer) -> Option<(usize, usize)> {
         let (mut many, mut across, mut down) = (0, 0, 0);
         for at in (0..ACROSS * ACROSS).filter(|at| small.rgba[at * 4 + 3] > 0) {
             (many, across, down) = (many + 1, across + at % ACROSS, down + at / ACROSS);
@@ -657,7 +657,7 @@ mod tests {
 
     #[test]
     fn a_model_is_in_the_middle_with_nothing_around_it() {
-        let small = still(&square().done()).unwrap();
+        let small = render_preview(&square().done()).unwrap();
         assert_eq!(small.size.width, 640);
         assert!(is_red(dot_at(&small, 320, 320)));
         assert_eq!(dot_at(&small, 5, 5)[3], 0);
@@ -676,7 +676,7 @@ mod tests {
         about["textures"] = json!([{"source": 0}]);
         about["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"] = json!({"index": 0});
         about["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_0"] = json!(places);
-        let small = still(&built.done()).unwrap();
+        let small = render_preview(&built.done()).unwrap();
         let [left, right] = [240, 400].map(|x| dot_at(&small, x, 320));
         assert!(left[0] > left[2], "{left:?}");
         assert!(right[2] > right[0], "{right:?}");
@@ -689,8 +689,12 @@ mod tests {
         let mut both = square();
         both.about["nodes"][0]["rotation"] = json!([0., 1., 0., 0.]);
         both.about["materials"][0]["doubleSided"] = json!(true);
-        assert_eq!(middle_of(&still(&built.done()).unwrap()), None);
-        assert!(is_red(dot_at(&still(&both.done()).unwrap(), 320, 320)));
+        assert_eq!(middle_of(&render_preview(&built.done()).unwrap()), None);
+        assert!(is_red(dot_at(
+            &render_preview(&both.done()).unwrap(),
+            320,
+            320
+        )));
     }
 
     #[test]
@@ -702,7 +706,7 @@ mod tests {
             "channels": [{"sampler": 0, "target": {"node": 0, "path": "translation"}}],
             "samplers": [{"input": times, "output": ways}],
         }]);
-        let (_, y) = middle_of(&still(&built.done()).unwrap()).unwrap();
+        let (_, y) = middle_of(&render_preview(&built.done()).unwrap()).unwrap();
         assert!(y < 280, "{y}");
     }
 
@@ -720,15 +724,15 @@ mod tests {
                 "channels": [{"sampler": 0, "target": {"node": 0, "path": "weights"}}],
                 "samplers": [{"input": times, "output": ways}],
             }]);
-            still(&built.done()).unwrap()
+            render_preview(&built.done()).unwrap()
         };
         let (flat, raised) = (shaped(0.), shaped(1.));
         let (_, y) = middle_of(&flat).unwrap();
         assert!(y.abs_diff(320) < 20, "{y}");
         let (_, y) = middle_of(&raised).unwrap();
         assert!(y < 280, "{y}");
-        let covers = |small: &Small| small.rgba.chunks(4).filter(|dot| dot[3] > 0).count();
-        assert!(covers(&flat) < covers(&still(&square().done()).unwrap()));
+        let covers = |small: &RgbaBuffer| small.rgba.chunks(4).filter(|dot| dot[3] > 0).count();
+        assert!(covers(&flat) < covers(&render_preview(&square().done()).unwrap()));
     }
 
     #[test]
@@ -748,8 +752,8 @@ mod tests {
         named["JOINTS_0"] = json!(joints);
         named["WEIGHTS_0"] = json!(weights);
         assert_eq!(
-            still(&built.done()).unwrap().rgba,
-            still(&square().done()).unwrap().rgba,
+            render_preview(&built.done()).unwrap().rgba,
+            render_preview(&square().done()).unwrap().rgba,
             "it's as large as the room it gets"
         );
     }
@@ -759,7 +763,7 @@ mod tests {
         let with = |changes: fn(&mut Builds)| {
             let mut built = square();
             changes(&mut built);
-            still(&built.done())
+            render_preview(&built.done())
         };
         assert!(with(|its| its.about["accessors"][0]["count"] = json!(900)).is_err());
         assert!(with(|its| its.about["accessors"][0]["byteOffset"] = json!(u64::MAX)).is_err());
@@ -782,7 +786,7 @@ mod tests {
         let mut built = square();
         let part = built.about["meshes"][0]["primitives"][0].clone();
         built.about["meshes"][0]["primitives"] = json!(vec![part; 2_000]);
-        let why = still(&built.done()).unwrap_err().to_string();
+        let why = render_preview(&built.done()).unwrap_err().to_string();
         assert!(why.contains("too long"), "{why}");
     }
 }

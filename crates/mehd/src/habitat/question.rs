@@ -3,7 +3,7 @@ use super::{
     worktree::{self, Worktree},
 };
 use crate::{formatting::error_string, git::GitError, worker::WorkerError};
-use meh_cards::{is_one, picture_type};
+use meh_cards::{detect_image_mime, is_one};
 use meh_proto::{
     cards::mime_of,
     content::MODEL,
@@ -174,7 +174,7 @@ pub fn sniff_mime(path: &Path) -> Option<String> {
         .and_then(|mut file| file.read(&mut head))
         .unwrap_or(0);
     let head = &head[..read];
-    if let Some(mime) = picture_type(head) {
+    if let Some(mime) = detect_image_mime(head) {
         return Some(mime.to_owned());
     }
     if is_one(head) {

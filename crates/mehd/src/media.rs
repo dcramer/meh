@@ -4,7 +4,7 @@ mod line;
 use crate::blob_extraction::{decode_inline, exceeds_inline_limit};
 pub use kept::{Kept, Previews};
 use line::{For, Line};
-use meh_cards::{Preview, lighter, make};
+use meh_cards::{Preview, compress_textures, make};
 use meh_link::{
     answer::{Failure, FailureKind},
     api::threads::Version,
@@ -224,7 +224,9 @@ impl Media {
         let made = meh_telemetry::blocking(move || {
             let _until_its_made = turn;
             let its = read()?;
-            let light = its.as_ref().and_then(|(mime, bytes)| lighter(mime, bytes));
+            let light = its
+                .as_ref()
+                .and_then(|(mime, bytes)| compress_textures(mime, bytes));
             Ok(match (its, light) {
                 (Some((mime, _)), Some(bytes)) => Found::Here(Its {
                     mime,

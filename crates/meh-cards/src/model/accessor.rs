@@ -49,7 +49,7 @@ impl Is {
     }
 }
 
-pub struct Numbers<'a> {
+pub struct AccessorReader<'a> {
     bytes: &'a [u8],
     is: Is,
     each: usize,
@@ -69,7 +69,7 @@ fn each(kind: &str) -> Option<usize> {
     })
 }
 
-impl<'a> Numbers<'a> {
+impl<'a> AccessorReader<'a> {
     pub fn of(glb: &Glb<'a>, accessor: usize) -> Option<Self> {
         let Accessor {
             buffer_view,

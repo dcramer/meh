@@ -18,15 +18,15 @@ fn words(mime: &str, text: &str) -> Value {
     json!({"contents": [{"uri": "a://b", "mimeType": mime, "text": text}]})
 }
 
-fn said(card: Value) -> Option<Result<Said, String>> {
-    Said::in_result(&json!({"_meta": {CARD: card}}))
+fn said(card: Value) -> Option<Result<CardMeta, String>> {
+    CardMeta::in_result(&json!({"_meta": {CARD: card}}))
 }
 
 #[test]
 fn a_card_has_a_name_and_addresses() {
-    assert_eq!(Said::in_result(&json!({"content": []})), None);
+    assert_eq!(CardMeta::in_result(&json!({"content": []})), None);
     let read = said(json!({"name": " board ", "file": "a://b", "later": 1}));
-    let expected = Said {
+    let expected = CardMeta {
         name: "board".into(),
         file: Some("a://b".into()),
         preview: None,

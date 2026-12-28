@@ -1,15 +1,15 @@
-pub mod opened;
-pub mod shrinks;
+pub mod decode;
+pub mod resize;
 
 use super::{CantMake, Made, Preview};
 use base64::{Engine as _, engine::general_purpose::STANDARD_NO_PAD};
+use decode::DecodedImage;
 use image::{
     ExtendedColorType, ImageEncoder, ImageFormat,
     codecs::{jpeg::JpegEncoder, png::PngEncoder},
 };
 use meh_proto::{cards::plain, content::Size};
-use opened::Opened;
-use shrinks::Small;
+use resize::RgbaBuffer;
 
 const ACROSS: u32 = 640;
 const SHORT_SIDE: u32 = 240;
@@ -30,7 +30,7 @@ const SHOWN: [ImageFormat; 4] = [
     ImageFormat::Gif,
 ];
 
-pub fn picture_type(bytes: &[u8]) -> Option<&'static str> {
+pub fn detect_image_mime(bytes: &[u8]) -> Option<&'static str> {
     let format = image::guess_format(bytes).ok()?;
     SHOWN.contains(&format).then(|| format.to_mime_type())
 }
@@ -45,7 +45,7 @@ pub fn make(mime: &str, bytes: &[u8]) -> Result<Made, CantMake> {
             false => Err(CantMake::Unknown),
         };
     }
-    let Opened { small, profile } = opened::open(bytes, fits)?;
+    let DecodedImage { small, profile } = decode::decode(bytes, fits)?;
     let is_its_own = bytes.len() <= OWN_BYTES
         && Size::of_image(bytes).is_some_and(|size| size.width.max(size.height) <= OWN_ACROSS);
     if is_its_own {
@@ -57,7 +57,7 @@ pub fn make(mime: &str, bytes: &[u8]) -> Result<Made, CantMake> {
     made_of(small, profile.as_deref())
 }
 
-pub fn made_of(small: Small, profile: Option<&[u8]>) -> Result<Made, CantMake> {
+pub fn made_of(small: RgbaBuffer, profile: Option<&[u8]>) -> Result<Made, CantMake> {
     Ok(Made {
         blur: Some(blur_of(&small)),
         preview: written(small, profile)?,
@@ -80,7 +80,7 @@ fn scaled(size: Size, by: f64) -> Size {
     }
 }
 
-fn blur_of(small: &Small) -> String {
+fn blur_of(small: &RgbaBuffer) -> String {
     let longest = small.size.width.max(small.size.height);
     let by = (f64::from(BLUR_ACROSS) / f64::from(longest)).min(1.);
     let tiny = small.shrunk(scaled(small.size, by));
@@ -88,7 +88,7 @@ fn blur_of(small: &Small) -> String {
     STANDARD_NO_PAD.encode(thumbhash::rgba_to_thumb_hash(width, height, &tiny.rgba))
 }
 
-fn written(mut small: Small, profile: Option<&[u8]>) -> Result<Preview, CantMake> {
+fn written(mut small: RgbaBuffer, profile: Option<&[u8]>) -> Result<Preview, CantMake> {
     loop {
         let (mime, bytes) = match small.is_see_through() {
             true => ("image/png", as_png(&small, profile)?),
@@ -104,7 +104,7 @@ fn written(mut small: Small, profile: Option<&[u8]>) -> Result<Preview, CantMake
     }
 }
 
-fn as_png(small: &Small, profile: Option<&[u8]>) -> Result<Vec<u8>, CantMake> {
+fn as_png(small: &RgbaBuffer, profile: Option<&[u8]>) -> Result<Vec<u8>, CantMake> {
     let mut bytes = vec![];
     let encoder = PngEncoder::new(&mut bytes);
     write(
@@ -117,7 +117,7 @@ fn as_png(small: &Small, profile: Option<&[u8]>) -> Result<Vec<u8>, CantMake> {
     Ok(bytes)
 }
 
-fn as_jpeg(small: &Small, profile: Option<&[u8]>) -> Result<Vec<u8>, CantMake> {
+fn as_jpeg(small: &RgbaBuffer, profile: Option<&[u8]>) -> Result<Vec<u8>, CantMake> {
     let mut bytes = vec![];
     for quality in QUALITIES {
         bytes = jpeg(small, quality, profile)?;
@@ -128,7 +128,7 @@ fn as_jpeg(small: &Small, profile: Option<&[u8]>) -> Result<Vec<u8>, CantMake> {
     Ok(bytes)
 }
 
-pub fn jpeg(small: &Small, quality: u8, profile: Option<&[u8]>) -> Result<Vec<u8>, CantMake> {
+pub fn jpeg(small: &RgbaBuffer, quality: u8, profile: Option<&[u8]>) -> Result<Vec<u8>, CantMake> {
     let (pixels, _) = small.rgba.as_chunks::<4>();
     let rgb: Vec<u8> = pixels
         .iter()
@@ -142,7 +142,7 @@ pub fn jpeg(small: &Small, quality: u8, profile: Option<&[u8]>) -> Result<Vec<u8
 
 fn write(
     mut encoder: impl ImageEncoder,
-    small: &Small,
+    small: &RgbaBuffer,
     pixels: &[u8],
     colour: ExtendedColorType,
     profile: Option<&[u8]>,

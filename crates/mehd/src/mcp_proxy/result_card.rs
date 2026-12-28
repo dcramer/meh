@@ -1,6 +1,6 @@
 use super::{Page, Server, ServerTarget, app_resource_uri};
 use crate::local_device::LocalDevice;
-use meh_cards::said::{self, CARD, Said};
+use meh_cards::card_meta::{self, CARD, CardMeta};
 use meh_link::seen;
 use meh_proto::{
     cards::Kind,
@@ -17,7 +17,7 @@ const NO_RENDERABLE_CONTENT: &str = "it has no file, and its tool names no page"
 
 pub struct ResultDisplay {
     page: Option<String>,
-    card: Option<Result<Said, String>>,
+    card: Option<Result<CardMeta, String>>,
 }
 
 pub enum DisplayError {
@@ -41,7 +41,7 @@ struct LoadedCard {
 impl ResultDisplay {
     pub fn from_result(tool: &Value, result: &Value) -> Option<Self> {
         let page = app_resource_uri(tool).map(str::to_owned);
-        let card = Said::in_result(result);
+        let card = CardMeta::in_result(result);
         (page.is_some() || card.is_some()).then_some(Self { page, card })
     }
 }
@@ -163,7 +163,7 @@ impl ResultDisplayLoader<'_> {
 
     async fn load_card(
         &self,
-        said: Said,
+        said: CardMeta,
         has_page: bool,
         deadline: Instant,
     ) -> Result<LoadedCard, String> {
@@ -173,8 +173,8 @@ impl ResultDisplayLoader<'_> {
         let file = match said.file {
             Some(uri) => {
                 let parser = |answer: &Value| match has_page {
-                    true => said::file_for_a_page(answer),
-                    false => said::file(&uri, answer),
+                    true => card_meta::file_for_a_page(answer),
+                    false => card_meta::file(&uri, answer),
                 };
                 let file = self.fetch_resource("file", &uri, deadline, parser).await?;
                 Some(Drawn { uri, file })
@@ -185,14 +185,14 @@ impl ResultDisplayLoader<'_> {
         let needs_preview = has_page || file.as_ref().is_some_and(is_model);
         let preview = match said.preview.filter(|_| needs_preview) {
             Some(uri) => Some(
-                self.fetch_resource("preview", &uri, deadline, said::preview)
+                self.fetch_resource("preview", &uri, deadline, card_meta::preview)
                     .await?,
             ),
             None => None,
         };
         let original = match said.original {
             Some(Ok(uri)) => Some(
-                self.fetch_resource("original", &uri, deadline, said::original)
+                self.fetch_resource("original", &uri, deadline, card_meta::original)
                     .await,
             ),
             Some(Err(why)) => Some(Err(why)),

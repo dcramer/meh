@@ -1,4 +1,4 @@
-use super::shrinks::{Colours, Shrinks, Small};
+use super::resize::{PixelFormat, RgbaBuffer, RowResizer};
 use crate::CantMake;
 use image::{
     ColorType, DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, metadata::Orientation,
@@ -15,12 +15,12 @@ const MOST_MEMORY: u64 = 150 * MB;
 const LARGEST_PROFILE: usize = 32 * 1024;
 const COEFFICIENTS: u64 = 2;
 
-pub struct Opened {
-    pub small: Small,
+pub struct DecodedImage {
+    pub small: RgbaBuffer,
     pub profile: Option<Vec<u8>>,
 }
 
-pub fn open(bytes: &[u8], fits: impl Fn(Size) -> Size) -> Result<Opened, CantMake> {
+pub fn decode(bytes: &[u8], fits: impl Fn(Size) -> Size) -> Result<DecodedImage, CantMake> {
     let format = image::guess_format(bytes).map_err(|_| CantMake::Unknown)?;
     if format == ImageFormat::Png
         && let Some(opened) = by_rows(bytes, &fits)?
@@ -30,7 +30,7 @@ pub fn open(bytes: &[u8], fits: impl Fn(Size) -> Size) -> Result<Opened, CantMak
     whole(bytes, format, fits)
 }
 
-fn by_rows(bytes: &[u8], fits: impl Fn(Size) -> Size) -> Result<Option<Opened>, CantMake> {
+fn by_rows(bytes: &[u8], fits: impl Fn(Size) -> Size) -> Result<Option<DecodedImage>, CantMake> {
     let limits = png::Limits {
         bytes: MOST_MEMORY as usize,
     };
@@ -49,11 +49,11 @@ fn by_rows(bytes: &[u8], fits: impl Fn(Size) -> Size) -> Result<Option<Opened>, 
     has_few_pixels(size)?;
     let profile = info.icc_profile.as_deref().and_then(kept);
     let (colour, _) = reader.output_color_type();
-    let mut shrinks = Shrinks::new(size, fits(size), Colours::of(colour.samples()));
+    let mut shrinks = RowResizer::new(size, fits(size), PixelFormat::of(colour.samples()));
     while let Some(row) = reader.next_row()? {
         shrinks.row(row.data());
     }
-    Ok(Some(Opened {
+    Ok(Some(DecodedImage {
         small: shrinks.done(),
         profile,
     }))
@@ -63,7 +63,7 @@ fn whole(
     bytes: &[u8],
     format: ImageFormat,
     fits: impl Fn(Size) -> Size,
-) -> Result<Opened, CantMake> {
+) -> Result<DecodedImage, CantMake> {
     let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
     let mut limits = Limits::default();
     limits.max_alloc = Some(MOST_MEMORY);
@@ -92,12 +92,12 @@ fn whole(
         _ => image.into_rgb8().into(),
     };
     let channels = usize::from(image.color().channel_count());
-    let mut shrinks = Shrinks::new(size, fits(size), Colours::of(channels));
+    let mut shrinks = RowResizer::new(size, fits(size), PixelFormat::of(channels));
     image
         .as_bytes()
         .chunks_exact(width as usize * channels)
         .for_each(|row| shrinks.row(row));
-    Ok(Opened {
+    Ok(DecodedImage {
         small: shrinks.done().turned(turned),
         profile,
     })

@@ -1,5 +1,5 @@
 use super::{CHUNK_HEADER, Glb, HEADER, VERSION, chunk};
-use crate::picture::{self, opened};
+use crate::images::{self, decode};
 use meh_proto::content::Size;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,11 +16,11 @@ fn as_jpeg(png: &[u8]) -> Option<Vec<u8>> {
     if !png.starts_with(PNG) || pixels > MOST_PIXELS {
         return None;
     }
-    let small = opened::open(png, |size| size).ok()?.small;
+    let small = decode::decode(png, |size| size).ok()?.small;
     if small.is_see_through() {
         return None;
     }
-    let bytes = picture::jpeg(&small, QUALITY, None).ok()?;
+    let bytes = images::jpeg(&small, QUALITY, None).ok()?;
     (bytes.len() < png.len()).then_some(bytes)
 }
 
@@ -28,7 +28,7 @@ fn padded(bytes: &mut Vec<u8>, with: u8) {
     bytes.resize(bytes.len().next_multiple_of(4), with);
 }
 
-pub fn lighter(bytes: &[u8]) -> Option<Vec<u8>> {
+pub fn compress_textures(bytes: &[u8]) -> Option<Vec<u8>> {
     let glb = Glb::checked(bytes).ok()?;
     let words = &bytes[chunk(bytes, HEADER, *b"JSON")?];
     if words.len() > MOST_WORDS {
@@ -107,10 +107,10 @@ mod tests {
     fn its_textures_get_lighter_and_the_rest_stays() {
         let opaque = noise(300, 200).to_rgb8().into();
         let whole = with(&opaque);
-        let light = lighter(&whole).unwrap();
+        let light = compress_textures(&whole).unwrap();
         assert!(light.len() < whole.len() * 9 / 10);
         assert_eq!(
-            lighter(&whole).as_ref(),
+            compress_textures(&whole).as_ref(),
             Some(&light),
             "it goes on after a break"
         );
@@ -126,9 +126,13 @@ mod tests {
 
     #[test]
     fn one_with_nothing_to_save_has_no_lighter_copy() {
-        assert_eq!(lighter(&with(&noise(300, 200))), None, "it's see-through");
-        assert_eq!(lighter(&with(&picture(8, 8))), None);
-        assert_eq!(lighter(b"glTF"), None);
+        assert_eq!(
+            compress_textures(&with(&noise(300, 200))),
+            None,
+            "it's see-through"
+        );
+        assert_eq!(compress_textures(&with(&picture(8, 8))), None);
+        assert_eq!(compress_textures(b"glTF"), None);
     }
 
     #[test]
@@ -139,9 +143,12 @@ mod tests {
         let mut about: Value = serde_json::from_slice(&whole[words]).unwrap();
         for buffers in [json!([]), json!([7])] {
             about["buffers"] = buffers;
-            assert_eq!(lighter(&glb(&about, &whole[binary.clone()])), None);
+            assert_eq!(
+                compress_textures(&glb(&about, &whole[binary.clone()])),
+                None
+            );
         }
         about.as_object_mut().unwrap().remove("buffers");
-        assert_eq!(lighter(&glb(&about, &whole[binary])), None);
+        assert_eq!(compress_textures(&glb(&about, &whole[binary])), None);
     }
 }

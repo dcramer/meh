@@ -1,10 +1,10 @@
+pub mod card_meta;
+mod images;
 mod model;
-mod picture;
-pub mod said;
 
+pub use images::detect_image_mime;
 use meh_proto::cards::Kind;
 pub use model::{check, is_one};
-pub use picture::picture_type;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Made {
@@ -38,15 +38,15 @@ pub enum CantMake {
 
 pub fn make(mime: &str, bytes: &[u8]) -> Result<Made, CantMake> {
     match Kind::of_type(mime) {
-        Kind::Picture => picture::make(mime, bytes),
-        Kind::Model => picture::made_of(model::still(bytes)?, None),
+        Kind::Picture => images::make(mime, bytes),
+        Kind::Model => images::made_of(model::render_preview(bytes)?, None),
         _ => Err(CantMake::Unknown),
     }
 }
 
-pub fn lighter(mime: &str, bytes: &[u8]) -> Option<Vec<u8>> {
+pub fn compress_textures(mime: &str, bytes: &[u8]) -> Option<Vec<u8>> {
     match Kind::of_type(mime) {
-        Kind::Model => model::lighter(bytes),
+        Kind::Model => model::compress_textures(bytes),
         _ => None,
     }
 }

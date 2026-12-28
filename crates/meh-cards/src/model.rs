@@ -1,15 +1,15 @@
-mod lighter;
-mod numbers;
+mod accessor;
+mod compress_textures;
+mod math;
 mod pose;
-mod space;
-mod still;
+mod render;
 
 use meh_proto::content::Size;
 use serde::Deserialize;
 use std::ops::Range;
 
-pub use lighter::lighter;
-pub use still::still;
+pub use compress_textures::compress_textures;
+pub use render::render_preview;
 
 const MOST_TRIANGLES: u64 = 2_000_000;
 const MOST_TEXTURE_PIXELS: u64 = 64 * 1024 * 1024;

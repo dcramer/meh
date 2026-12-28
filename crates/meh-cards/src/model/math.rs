@@ -1,15 +1,15 @@
-pub type Point = [f32; 3];
-pub type Turn = [f32; 4];
+pub type Vec3 = [f32; 3];
+pub type Quat = [f32; 4];
 
-pub fn dot(a: Point, b: Point) -> f32 {
+pub fn dot(a: Vec3, b: Vec3) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-pub fn less(a: Point, b: Point) -> Point {
+pub fn sub(a: Vec3, b: Vec3) -> Vec3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
-pub fn cross(a: Point, b: Point) -> Point {
+pub fn cross(a: Vec3, b: Vec3) -> Vec3 {
     [
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],
@@ -17,7 +17,7 @@ pub fn cross(a: Point, b: Point) -> Point {
     ]
 }
 
-pub fn one_long(a: Point) -> Point {
+pub fn normalize(a: Vec3) -> Vec3 {
     let long = dot(a, a).sqrt();
     match long > 0. {
         true => a.map(|side| side / long),
@@ -26,15 +26,15 @@ pub fn one_long(a: Point) -> Point {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Matrix(pub [f32; 16]);
+pub struct Mat4(pub [f32; 16]);
 
-impl Matrix {
+impl Mat4 {
     pub const NONE: Self = Self([0.; 16]);
     pub const STILL: Self = Self([
         1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
     ]);
 
-    pub fn placed(to: Point, [x, y, z, w]: Turn, size: Point) -> Self {
+    pub fn placed(to: Vec3, [x, y, z, w]: Quat, size: Vec3) -> Self {
         let [wide, tall, deep] = size;
         Self([
             (1. - 2. * (y * y + z * z)) * wide,
@@ -72,12 +72,12 @@ impl Matrix {
         }
     }
 
-    pub fn point(&self, at: Point) -> Point {
+    pub fn point(&self, at: Vec3) -> Vec3 {
         let way = self.way(at);
         std::array::from_fn(|row| way[row] + self.0[12 + row])
     }
 
-    pub fn way(&self, [x, y, z]: Point) -> Point {
+    pub fn way(&self, [x, y, z]: Vec3) -> Vec3 {
         let m = &self.0;
         std::array::from_fn(|row| m[row] * x + m[4 + row] * y + m[8 + row] * z)
     }

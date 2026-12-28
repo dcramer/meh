@@ -1,4 +1,4 @@
-use crate::{check, picture_type};
+use crate::{check, detect_image_mime};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use meh_proto::{
     cards::Kind,
@@ -15,7 +15,7 @@ const LONGEST_ADDRESS: usize = 2 * 1024;
 const LONGEST_TYPE: usize = 200;
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Said {
+pub struct CardMeta {
     pub name: String,
     pub file: Option<String>,
     pub preview: Option<String>,
@@ -34,7 +34,7 @@ fn is_plain(text: &str, longest: usize) -> bool {
     !text.trim().is_empty() && text.chars().count() <= longest && text.chars().all(can_be_seen)
 }
 
-impl Said {
+impl CardMeta {
     pub fn in_result(result: &Value) -> Option<Result<Self, String>> {
         result["_meta"].get(CARD).map(Self::read)
     }
@@ -105,7 +105,7 @@ impl Got {
     }
 
     fn picture(self) -> Result<File, String> {
-        let mime = picture_type(&self.bytes).ok_or("isn't a PNG, JPEG, WebP or GIF")?;
+        let mime = detect_image_mime(&self.bytes).ok_or("isn't a PNG, JPEG, WebP or GIF")?;
         Ok(File {
             mime: mime.to_owned(),
             data: Data::Base64(STANDARD.encode(&self.bytes)),

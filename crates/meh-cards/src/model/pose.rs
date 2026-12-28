@@ -1,7 +1,7 @@
 use super::{
     Glb, Node,
-    numbers::Numbers,
-    space::{Matrix, Point, Turn},
+    accessor::AccessorReader,
+    math::{Mat4, Quat, Vec3},
 };
 use std::collections::BTreeMap;
 
@@ -9,9 +9,9 @@ const CUBIC: &str = "CUBICSPLINE";
 
 #[derive(Clone, Copy)]
 struct Placed {
-    to: Point,
-    turn: Turn,
-    size: Point,
+    to: Vec3,
+    turn: Quat,
+    size: Vec3,
 }
 
 impl Placed {
@@ -31,7 +31,7 @@ pub enum When {
 }
 
 pub struct Pose {
-    places: Vec<Option<Matrix>>,
+    places: Vec<Option<Mat4>>,
     weights: BTreeMap<usize, Vec<f32>>,
 }
 
@@ -45,17 +45,17 @@ impl Pose {
         let own = |at: usize| {
             let node = &model.nodes[at];
             match (node.matrix, moved.placed.get(&at)) {
-                (Some(matrix), None) => Matrix(matrix),
-                (_, Some(placed)) => Matrix::placed(placed.to, placed.turn, placed.size),
+                (Some(matrix), None) => Mat4(matrix),
+                (_, Some(placed)) => Mat4::placed(placed.to, placed.turn, placed.size),
                 (None, None) => {
                     let placed = Placed::of(node);
-                    Matrix::placed(placed.to, placed.turn, placed.size)
+                    Mat4::placed(placed.to, placed.turn, placed.size)
                 }
             }
         };
         let mut places = vec![None; model.nodes.len()];
         let roots = &model.scenes.get(model.scene)?.nodes;
-        let mut next: Vec<_> = roots.iter().map(|root| (*root, Matrix::STILL)).collect();
+        let mut next: Vec<_> = roots.iter().map(|root| (*root, Mat4::STILL)).collect();
         while let Some((at, around)) = next.pop() {
             let Some(place @ None) = places.get_mut(at) else {
                 continue;
@@ -78,21 +78,21 @@ impl Pose {
         its.or_else(of_mesh).map_or(&[], Vec::as_slice)
     }
 
-    pub fn shown(&self) -> impl Iterator<Item = (usize, Matrix)> {
+    pub fn shown(&self) -> impl Iterator<Item = (usize, Mat4)> {
         let places = self.places.iter().enumerate();
         places.filter_map(|(at, place)| Some((at, (*place)?)))
     }
 
-    pub fn joints(&self, glb: &Glb, skin: usize) -> Option<Vec<Matrix>> {
+    pub fn joints(&self, glb: &Glb, skin: usize) -> Option<Vec<Mat4>> {
         let skin = glb.model.skins.get(skin)?;
         let back = match skin.inverse_bind_matrices {
-            Some(at) => Some(Numbers::of(glb, at).filter(|its| its.has(16))?),
+            Some(at) => Some(AccessorReader::of(glb, at).filter(|its| its.has(16))?),
             None => None,
         };
         let joint = |(i, node): (usize, &usize)| {
-            let place = (*self.places.get(*node)?).unwrap_or(Matrix::STILL);
+            let place = (*self.places.get(*node)?).unwrap_or(Mat4::STILL);
             Some(match &back {
-                Some(back) if i < back.count => place.of(Matrix(back.at(i))),
+                Some(back) if i < back.count => place.of(Mat4(back.at(i))),
                 Some(_) => return None,
                 None => place,
             })
@@ -122,7 +122,7 @@ fn begun(glb: &Glb) -> Begun {
             let Some(sampler) = animation.samplers.get(channel.sampler) else {
                 continue;
             };
-            let Some(numbers) = Numbers::of(glb, sampler.output) else {
+            let Some(numbers) = AccessorReader::of(glb, sampler.output) else {
                 continue;
             };
             let first = usize::from(sampler.interpolation == CUBIC);
@@ -158,7 +158,7 @@ fn mixes<const N: usize>(its: &mut [f32; N], more: [f32; N], part: f32) {
     }
 }
 
-fn turns(its: &mut Turn, more: Turn, part: f32) {
+fn turns(its: &mut Quat, more: Quat, part: f32) {
     let along: f32 = its.iter().zip(more).map(|(a, b)| a * b).sum();
     let way = if along < 0. { -1. } else { 1. };
     mixes(its, more.map(|side| side * way), part);

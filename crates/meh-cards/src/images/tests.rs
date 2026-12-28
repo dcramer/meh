@@ -62,7 +62,7 @@ fn every_kind_of_png_is_read_row_by_row() {
     ];
     for kind in kinds {
         let bytes = file(&kind, ImageFormat::Png);
-        let (rows, held) = (opened::open(&bytes, fits).unwrap(), kind.to_rgba8());
+        let (rows, held) = (decode::decode(&bytes, fits).unwrap(), kind.to_rgba8());
         let small = rows.small;
         assert_eq!((small.size.width, small.size.height), (640, 427));
         let (theirs, ours) = (

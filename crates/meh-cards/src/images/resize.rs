@@ -2,12 +2,12 @@ use image::{RgbaImage, metadata::Orientation};
 use meh_proto::content::Size;
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Small {
+pub struct RgbaBuffer {
     pub size: Size,
     pub rgba: Vec<u8>,
 }
 
-impl Small {
+impl RgbaBuffer {
     pub fn is_see_through(&self) -> bool {
         self.rgba
             .iter()
@@ -17,7 +17,7 @@ impl Small {
     }
 
     pub fn shrunk(&self, to: Size) -> Self {
-        let mut shrinks = Shrinks::new(self.size, to, Colours::Rgba);
+        let mut shrinks = RowResizer::new(self.size, to, PixelFormat::Rgba);
         self.rgba
             .chunks_exact(self.size.width as usize * 4)
             .for_each(|row| shrinks.row(row));
@@ -42,14 +42,14 @@ impl Small {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Colours {
+pub enum PixelFormat {
     Grey,
     GreyAlpha,
     Rgb,
     Rgba,
 }
 
-impl Colours {
+impl PixelFormat {
     pub fn of(channels: usize) -> Self {
         match channels {
             1 => Self::Grey,
@@ -75,9 +75,9 @@ struct Span {
     last: f32,
 }
 
-pub struct Shrinks {
+pub struct RowResizer {
     to: Size,
-    colours: Colours,
+    colours: PixelFormat,
     spans: Vec<Span>,
     rows_each: f64,
     seen: f64,
@@ -88,8 +88,8 @@ pub struct Shrinks {
     rgba: Vec<u8>,
 }
 
-impl Shrinks {
-    pub fn new(from: Size, to: Size, colours: Colours) -> Self {
+impl RowResizer {
+    pub fn new(from: Size, to: Size, colours: PixelFormat) -> Self {
         let each = f64::from(from.width) / f64::from(to.width);
         let span = |x: u32| {
             let (left, right) = (f64::from(x) * each, f64::from(x + 1) * each);
@@ -123,9 +123,9 @@ impl Shrinks {
 
     pub fn row(&mut self, row: &[u8]) {
         match self.colours {
-            Colours::Grey => across::<1>(row, &self.spans, &mut self.across),
-            Colours::Rgb => across::<3>(row, &self.spans, &mut self.across),
-            Colours::GreyAlpha => {
+            PixelFormat::Grey => across::<1>(row, &self.spans, &mut self.across),
+            PixelFormat::Rgb => across::<3>(row, &self.spans, &mut self.across),
+            PixelFormat::GreyAlpha => {
                 let (pixels, _) = row.as_chunks::<2>();
                 self.line.clear();
                 let faded = pixels.iter().flat_map(|[grey, alpha]| {
@@ -135,7 +135,7 @@ impl Shrinks {
                 self.line.extend(faded);
                 across::<4>(&self.line, &self.spans, &mut self.across);
             }
-            Colours::Rgba => {
+            PixelFormat::Rgba => {
                 let (pixels, _) = row.as_chunks::<4>();
                 self.line.clear();
                 let faded = pixels
@@ -170,21 +170,21 @@ impl Shrinks {
         let weight = self.weight;
         let whole = |sum: f32| (sum / weight).round().clamp(0., 255.) as u8;
         match self.colours {
-            Colours::Grey => {
+            PixelFormat::Grey => {
                 let pixels = self.sums.iter().flat_map(|grey| {
                     let grey = whole(*grey);
                     [grey, grey, grey, 255]
                 });
                 self.rgba.extend(pixels);
             }
-            Colours::Rgb => {
+            PixelFormat::Rgb => {
                 let (pixels, _) = self.sums.as_chunks::<3>();
                 let pixels = pixels
                     .iter()
                     .flat_map(|[r, g, b]| [whole(*r), whole(*g), whole(*b), 255]);
                 self.rgba.extend(pixels);
             }
-            Colours::GreyAlpha | Colours::Rgba => {
+            PixelFormat::GreyAlpha | PixelFormat::Rgba => {
                 let (pixels, _) = self.sums.as_chunks::<4>();
                 let pixels = pixels.iter().flat_map(|[r, g, b, a]| {
                     let alpha = a / weight;
@@ -205,9 +205,9 @@ impl Shrinks {
         self.rgba.len() >= self.to.width as usize * self.to.height as usize * 4
     }
 
-    pub fn done(mut self) -> Small {
+    pub fn done(mut self) -> RgbaBuffer {
         self.ends_a_row();
-        Small {
+        RgbaBuffer {
             size: self.to,
             rgba: self.rgba,
         }

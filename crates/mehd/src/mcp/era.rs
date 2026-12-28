@@ -3,7 +3,7 @@ use super::{
     hidden::Hidden, mirrored, skills::SKILLS,
 };
 use crate::rpc;
-use meh_cards::said::{CARD, LARGEST_FILE};
+use meh_cards::card_meta::{CARD, LARGEST_FILE};
 use reqwest::header::{HeaderMap, HeaderValue};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};

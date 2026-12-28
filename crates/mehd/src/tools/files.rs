@@ -3,7 +3,7 @@ use crate::{
     problem::{self, Problem},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use meh_cards::{check, is_one, picture_type, said::LARGEST_FILE};
+use meh_cards::{card_meta::LARGEST_FILE, check, detect_image_mime, is_one};
 use meh_proto::{
     cards::{Kind, mime_of},
     content::{Block, Data, Looks, MODEL},
@@ -197,7 +197,7 @@ fn shown_uri(rel: &str) -> String {
 }
 
 fn block_of(FileContents { name, bytes }: FileContents) -> problem::Result<Block> {
-    if let Some(mime) = picture_type(&bytes) {
+    if let Some(mime) = detect_image_mime(&bytes) {
         return Ok(Block::Image {
             mime: mime.to_owned(),
             data: Data::Base64(STANDARD.encode(bytes)),
