@@ -1,4 +1,4 @@
-use super::{CantDecode, Pixels, Result, parts::Parts};
+use super::{CantDecode, Pixels, Result, h264_nal::NalUnits};
 use objc2_core_foundation::{CFDictionary, CFNumber, CFRetained, CFString};
 use objc2_core_media::{
     CMBlockBuffer, CMFormatDescription, CMSampleBuffer, CMTime,
@@ -206,11 +206,11 @@ impl Decoder {
     }
 
     pub fn decode(&mut self, frame: &[u8]) -> Result<Option<Pixels>> {
-        let Parts {
+        let NalUnits {
             sequence,
             picture,
             slices,
-        } = Parts::of(frame);
+        } = NalUnits::of(frame);
         if let (Some(sequence), Some(picture)) = (sequence, picture) {
             let is_same = |its: &Session| its.sequence == sequence && its.picture == picture;
             if !self.0.as_ref().is_some_and(is_same) {

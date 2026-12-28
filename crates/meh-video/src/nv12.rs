@@ -1,20 +1,20 @@
 use super::Pixels;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Colors {
+pub struct ColorSpace {
     pub is_full: bool,
     pub is_601: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Planes {
+pub struct Nv12Frame {
     pub stride: usize,
     pub rows: usize,
     pub left: usize,
     pub top: usize,
     pub width: usize,
     pub height: usize,
-    pub colors: Colors,
+    pub colors: ColorSpace,
 }
 
 const ONE: i32 = 1 << 16;
@@ -23,7 +23,7 @@ fn times(by: f64) -> i32 {
     (by * f64::from(ONE)).round() as i32
 }
 
-impl Planes {
+impl Nv12Frame {
     pub fn pixels(&self, planes: &[u8]) -> Option<Pixels> {
         let Self {
             stride,
@@ -32,7 +32,7 @@ impl Planes {
             top,
             width,
             height,
-            colors: Colors { is_full, is_601 },
+            colors: ColorSpace { is_full, is_601 },
         } = *self;
         let (right, bottom) = (left + width, top + height);
         let fits = width > 0 && right.next_multiple_of(2) <= stride && bottom <= rows;
@@ -80,8 +80,8 @@ impl Planes {
 mod tests {
     use super::*;
 
-    fn one(light: u8, u: u8, v: u8, colors: Colors) -> [u8; 3] {
-        let planes = Planes {
+    fn one(light: u8, u: u8, v: u8, colors: ColorSpace) -> [u8; 3] {
+        let planes = Nv12Frame {
             stride: 4,
             rows: 2,
             left: 0,
@@ -101,7 +101,7 @@ mod tests {
 
     #[test]
     fn colors_come_out_as_they_went_in() {
-        let usual = Colors {
+        let usual = ColorSpace {
             is_full: false,
             is_601: false,
         };
@@ -112,12 +112,12 @@ mod tests {
         is(one(16, 128, 128, usual), [0, 0, 0]);
         is(one(235, 128, 128, usual), [255, 255, 255]);
         is(one(63, 102, 240, usual), [255, 0, 0]);
-        let older = Colors {
+        let older = ColorSpace {
             is_601: true,
             ..usual
         };
         is(one(81, 90, 240, older), [255, 0, 0]);
-        let full = Colors {
+        let full = ColorSpace {
             is_full: true,
             ..usual
         };
@@ -127,14 +127,14 @@ mod tests {
 
     #[test]
     fn only_what_is_meant_to_be_seen_is_taken() {
-        let planes = Planes {
+        let planes = Nv12Frame {
             stride: 6,
             rows: 4,
             left: 2,
             top: 2,
             width: 2,
             height: 2,
-            colors: Colors {
+            colors: ColorSpace {
                 is_full: true,
                 is_601: false,
             },
@@ -152,7 +152,7 @@ mod tests {
 
     #[test]
     fn whatever_size_it_says_it_reads_only_what_is_there() {
-        let usual = Colors {
+        let usual = ColorSpace {
             is_full: false,
             is_601: false,
         };
@@ -160,7 +160,7 @@ mod tests {
         for (stride, rows) in each(5).flat_map(|stride| each(5).map(move |rows| (stride, rows))) {
             let all = vec![128; stride * (rows + rows.div_ceil(2))];
             for at in 0..3 * 3 * 7 * 7 {
-                let planes = Planes {
+                let planes = Nv12Frame {
                     stride,
                     rows,
                     left: at % 3,

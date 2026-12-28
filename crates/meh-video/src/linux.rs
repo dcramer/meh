@@ -1,6 +1,6 @@
 use super::{
     CantDecode, Pixels, Result,
-    colors::{Colors, Planes},
+    nv12::{ColorSpace, Nv12Frame},
 };
 use libloading::{Library, Symbol};
 use std::{
@@ -211,14 +211,14 @@ impl Decoder {
                 *tint = [*blue, *red];
             }
         }
-        let planes_are = Planes {
+        let planes_are = Nv12Frame {
             stride,
             rows,
             left: 0,
             top: 0,
             width,
             height,
-            colors: Colors {
+            colors: ColorSpace {
                 is_full: frame.format == PLANAR_AND_FULL || self.setting(c"color_range") == FULL,
                 is_601: COLORS_OF_601.contains(&self.setting(c"colorspace")),
             },

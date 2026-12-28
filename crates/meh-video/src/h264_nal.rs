@@ -5,7 +5,7 @@ const SEQUENCE: u8 = 7;
 const PICTURE: u8 = 8;
 
 #[derive(Debug, Default, PartialEq, Eq)]
-pub struct Parts {
+pub struct NalUnits {
     pub sequence: Option<Vec<u8>>,
     pub picture: Option<Vec<u8>>,
     pub slices: Vec<u8>,
@@ -26,7 +26,7 @@ fn split(stream: &[u8]) -> Vec<&[u8]> {
     parts.filter(|part| !part.is_empty()).collect()
 }
 
-impl Parts {
+impl NalUnits {
     pub fn of(stream: &[u8]) -> Self {
         let mut parts = Self::default();
         for part in split(stream) {
@@ -58,11 +58,11 @@ mod tests {
             &[0, 0, 1, 0x65, 0, 0, 3, 1],
             &[0, 0, 0, 1, 0x65, 9],
         ];
-        let parts = Parts::of(&stream.concat());
+        let parts = NalUnits::of(&stream.concat());
         assert_eq!(parts.sequence, Some(vec![0x67, 1, 2]));
         assert_eq!(parts.picture, Some(vec![0x68, 3]));
         let slices = [&[0, 0, 0, 5, 0x65, 0, 0, 3, 1][..], &[0, 0, 0, 2, 0x65, 9]];
         assert_eq!(parts.slices, slices.concat());
-        assert_eq!(Parts::of(&[]), Parts::default());
+        assert_eq!(NalUnits::of(&[]), NalUnits::default());
     }
 }

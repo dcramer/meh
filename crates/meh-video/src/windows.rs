@@ -1,6 +1,6 @@
 use super::{
     CantDecode, Pixels, Result,
-    colors::{Colors, Planes},
+    nv12::{ColorSpace, Nv12Frame},
 };
 use std::{mem::ManuallyDrop, sync::mpsc, thread};
 use windows::{
@@ -93,12 +93,12 @@ impl Drop for Library {
 
 struct OnThread {
     decodes: IMFTransform,
-    planes: Option<Planes>,
+    planes: Option<Nv12Frame>,
     at: i64,
     _library: Library,
 }
 
-fn planes(kind: &IMFMediaType) -> Result<Planes> {
+fn planes(kind: &IMFMediaType) -> Result<Nv12Frame> {
     let size = unsafe { kind.GetUINT64(&MF_MT_FRAME_SIZE) }?;
     let (wide, rows) = ((size >> 32) as usize, (size & u64::from(u32::MAX)) as usize);
     let number = |key| unsafe { kind.GetUINT32(key) }.ok();
@@ -114,14 +114,14 @@ fn planes(kind: &IMFMediaType) -> Result<Planes> {
     });
     let (left, top, width, height) = area.unwrap_or((0, 0, wide, rows));
     let is = |key, value: i32| number(key).is_some_and(|its| its.cast_signed() == value);
-    Ok(Planes {
+    Ok(Nv12Frame {
         stride: stride.map_or(wide, |its| its.cast_signed().unsigned_abs() as usize),
         rows,
         left,
         top,
         width,
         height,
-        colors: Colors {
+        colors: ColorSpace {
             is_full: is(&MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_0_255.0),
             is_601: is(&MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT601.0),
         },

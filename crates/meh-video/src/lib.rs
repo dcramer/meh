@@ -8,10 +8,10 @@ mod system;
 #[path = "linux.rs"]
 mod system;
 
-#[cfg(any(windows, target_os = "linux", test))]
-mod colors;
 #[cfg(any(target_vendor = "apple", test))]
-mod parts;
+mod h264_nal;
+#[cfg(any(windows, target_os = "linux", test))]
+mod nv12;
 
 pub use system::{Decoder, is_here};
 
