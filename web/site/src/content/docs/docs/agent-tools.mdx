@@ -80,21 +80,10 @@ watches and wakes the agent once the condition is met. Every wait has a deadline
 <Tool name="goal_update" />
 
 <a id="a-new-task" />
-
-When you ask an agent in a project thread for unrelated work, it calls `thread_offer` first and ends its turn instead of mixing
-changes together. You pick **New thread** to start fresh with the same profile and model, or **Do it here** to keep going. Only if
-you pick **Do it here** does the agent mark its plan as `new_task`. In a [chat](/docs/new-thread/#without-a-project), agents only
-offer this for work that belongs in one of your projects.
-
-### `thread_offer`
-
-<Tool name="thread_offer" />
-
 <a id="work-it-noticed" />
 
-When an agent spots a bug or follow-up outside its current task, `thread_suggest` posts a card without marking the thread as
-waiting on you: **Start thread**, **Do it here**, and **Dismiss** in the same project, or **Start in &lt;project&gt;** and
-**Dismiss** for another project.
+When an agent spots a follow-up or a bug outside its current task, `thread_suggest` posts a card without marking the thread as
+waiting on you: **Start subthread** or **Start thread**, **Do it here**, and **Dismiss** (or **Start subthread in &lt;project&gt;** / **Start in &lt;project&gt;** for another project). When you ask an agent in a project thread for unrelated work, it calls `thread_suggest` with `ask: true` first and ends its turn instead of mixing changes together. You pick **New thread** (or **New subthread**) to start fresh with the same profile and model, or **Do it here** to keep going. Only if you pick **Do it here** does the agent mark its plan as `new_task`. In a [chat](/docs/new-thread/#without-a-project), `ask: true` is only for work that belongs in one of your projects.
 
 ### `thread_suggest`
 

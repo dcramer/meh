@@ -152,6 +152,7 @@ impl LocalDevice {
                         upto,
                         messages: saw,
                     }),
+                    settles_new_task: false,
                 };
                 worker.hear(thread, said).await?;
                 if device.is_none() {

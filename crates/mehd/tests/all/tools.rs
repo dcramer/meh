@@ -7,7 +7,7 @@ use meh_link::{
         SuggestionAct,
         settings::{Change, Grouped},
         terminals::TypeInTerminal,
-        threads::{ActOnSuggestion, UsePanel},
+        threads::{ActOnSuggestion, SendMessage, UsePanel},
     },
     pairing::Bytes,
 };
@@ -15,7 +15,7 @@ use meh_proto::{
     content::{Block, Data, Looks},
     event::{Event, EventKind, SubthreadEnd},
     extension::Package,
-    id::ProjectId,
+    id::{MessageId, ProjectId},
     thread::Mark,
     ui::View,
 };
@@ -155,7 +155,7 @@ async fn a_new_task_gets_its_own_thread_when_the_person_says_so() {
     let step = |status: &str| json!([{"content": "Fix the footer", "status": status}]);
     let plan = json!({"items": step("in_progress"), "scope": "new_task"});
     let refused = place.use_tool(&own, "plan_update", plan);
-    assert!(refused.contains("thread_offer"), "{refused}");
+    assert!(refused.contains("thread_suggest"), "{refused}");
     let plan = json!({"items": step("in_progress"), "scope": "first_task"});
     let planned = place.use_tool(&own, "plan_update", plan);
     assert_eq!(planned, "Step 1 of 1 is in progress.");
@@ -185,6 +185,241 @@ async fn a_new_task_gets_its_own_thread_when_the_person_says_so() {
     let events = place.until_event(race, is_split_off).await;
     let its = events.iter().filter(|event| is_split_off(&event.kind));
     assert_eq!(its.count(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_suggested_subthread_starts_below_its_parent_and_keeps_limits() {
+    let place = Place::with_a_gateway().await.with_a_project().await;
+    let race = place.start_a_thread("Fix the race", "Race").await;
+    place.until_in_a_turn(race).await;
+    let own = place.key_of_the_last_thread();
+    let web = ProjectId::made_at(u64::from(u32::MAX));
+    let added = Asks::Cloned {
+        id: web,
+        name: "web".into(),
+        remote: "https://git.invalid/acme/web.git".into(),
+    };
+    change(place.person(), [added]).await;
+    let device = *place.index().await.workers.keys().next().unwrap();
+    let repo = place.folder.repository("home/web");
+    checks_out(place.person(), device, web, &repo).await;
+
+    let same_project = json!({
+        "title": "Add race test",
+        "why": "Keep it covered.",
+        "prompt": "Add a race test",
+        "subthread": true,
+    });
+    assert!(
+        place
+            .use_tool(&own, "thread_suggest", same_project)
+            .starts_with("Suggested.")
+    );
+    let conflicting = json!({
+        "title": "Add race test",
+        "why": "Keep it covered.",
+        "prompt": "Add a race test",
+        "subthread": false,
+    });
+    assert!(
+        place
+            .use_tool(&own, "thread_suggest", conflicting)
+            .contains("another kind of thread")
+    );
+    let cross_project = json!({
+        "title": "Update storefront client",
+        "why": "Match the new API.",
+        "prompt": "Update storefront client",
+        "project": "web",
+        "subthread": true,
+    });
+    assert!(
+        place
+            .use_tool(&own, "thread_suggest", cross_project)
+            .starts_with("Suggested.")
+    );
+    let do_here = json!({
+        "title": "Tidy error wording",
+        "why": "Slightly unclear.",
+        "prompt": "Tidy the error wording",
+        "subthread": true,
+    });
+    assert!(
+        place
+            .use_tool(&own, "thread_suggest", do_here)
+            .starts_with("Suggested.")
+    );
+
+    let is_third = |kind: &EventKind| matches!(kind, EventKind::Suggested(its) if its.title == "Tidy error wording");
+    let events = place.until_event(race, is_third).await;
+    let id_of = |title: &str| {
+        events
+            .iter()
+            .find_map(|event| match &event.kind {
+                EventKind::Suggested(its) if its.title == title => Some(its.id),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let start_same = ActOnSuggestion {
+        thread: race,
+        suggestion: id_of("Add race test"),
+        act: SuggestionAct::Start,
+    };
+    place.person().ask(start_same).await.unwrap();
+    until_heard(&place, "Add a race test", 1).await;
+    let threads = place.index().await.threads;
+    let race_project = threads[&race].project;
+    let child = threads
+        .iter()
+        .find(|(_, its)| its.summary.title == "Add race test")
+        .unwrap();
+    assert_eq!(
+        (child.1.project, child.1.summary.parent),
+        (race_project, Some(race))
+    );
+    let child_id = *child.0;
+    let child_events = place
+        .until_event(child_id, |kind| {
+            matches!(kind, EventKind::UserMessage { .. })
+        })
+        .await;
+    assert!(child_events.iter().any(|event| matches!(
+        event.kind,
+        EventKind::UserMessage {
+            device: Some(_),
+            ..
+        }
+    )));
+    place.until_in_a_turn(child_id).await;
+    let child_key = place.key_of_the_last_thread();
+    let grandchild = place.use_tool(
+        &child_key,
+        "thread_start",
+        json!({"title": "Grandchild", "prompt": "Check it"}),
+    );
+    assert!(grandchild.starts_with("Started "), "{grandchild}");
+    until_heard(&place, "Check it", 1).await;
+    let grandchild_id = *place
+        .index()
+        .await
+        .threads
+        .iter()
+        .find(|(_, its)| its.summary.title == "Grandchild")
+        .unwrap()
+        .0;
+    place.until_in_a_turn(grandchild_id).await;
+    let grandchild_key = place.key_of_the_last_thread();
+
+    let start_cross = ActOnSuggestion {
+        thread: race,
+        suggestion: id_of("Update storefront client"),
+        act: SuggestionAct::Start,
+    };
+    place.person().ask(start_cross).await.unwrap();
+    until_heard(&place, "Update storefront client", 1).await;
+    let threads = place.index().await.threads;
+    let cross = threads
+        .iter()
+        .find(|(_, its)| its.summary.title == "Update storefront client")
+        .unwrap();
+    assert_eq!((cross.1.project, cross.1.summary.parent), (web, Some(race)));
+    let too_deep = json!({
+        "title": "Great grandchild",
+        "why": "Too nested.",
+        "prompt": "Should fail",
+        "subthread": true,
+    });
+    assert!(
+        place
+            .use_tool(&grandchild_key, "thread_suggest", too_deep)
+            .starts_with("Suggested.")
+    );
+    let events = place
+        .until_event(
+            grandchild_id,
+            |kind| matches!(kind, EventKind::Suggested(its) if its.title == "Great grandchild"),
+        )
+        .await;
+    let deep_id = events
+        .into_iter()
+        .find_map(|event| match event.kind {
+            EventKind::Suggested(its) if its.title == "Great grandchild" => Some(its.id),
+            _ => None,
+        })
+        .unwrap();
+    let refused = place
+        .person()
+        .ask(ActOnSuggestion {
+            thread: grandchild_id,
+            suggestion: deep_id,
+            act: SuggestionAct::Start,
+        })
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("nested too deep"), "{refused}");
+    let db = rusqlite::Connection::open(place.folder.join("home/.meh/threads.db")).unwrap();
+    let local: String = db
+        .query_row(
+            "SELECT local FROM threads WHERE id = ?1",
+            [grandchild_id.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(!local.contains(&deep_id.to_string()), "{local}");
+
+    place.ends_its_turn(race, &own).await;
+    let here = ActOnSuggestion {
+        thread: race,
+        suggestion: id_of("Tidy error wording"),
+        act: SuggestionAct::Here,
+    };
+    place.person().ask(here).await.unwrap();
+    place.until_in_a_turn(race).await;
+    let settled_plan = json!({
+        "items": [{"content": "Tidy wording", "status": "in_progress"}],
+        "scope": "new_task",
+    });
+    assert_eq!(
+        place.use_tool(&own, "plan_update", settled_plan),
+        "Step 1 of 1 is in progress."
+    );
+
+    place.ends_its_turn(race, &own).await;
+    place
+        .person()
+        .ask(SendMessage {
+            thread: race,
+            id: MessageId::made_at(1),
+            content: vec![Block::text("Also split off docs as a subthread")],
+            seen: None,
+        })
+        .await
+        .unwrap();
+    place.until_in_a_turn(race).await;
+    let sub_offer = json!({
+        "title": "Write docs",
+        "prompt": "Write the docs",
+        "subthread": true,
+        "ask": true,
+    });
+    assert!(
+        place
+            .use_tool(&own, "thread_suggest", sub_offer)
+            .starts_with("Asked.")
+    );
+    place.ends_its_turn(race, &own).await;
+    let (question, choices, _) = place.until_it_asks(race).await;
+    assert_eq!(choices[0], "New subthread");
+    place.answer(race, question, "New subthread").await;
+    until_heard(&place, "Write the docs", 1).await;
+    let threads = place.index().await.threads;
+    let docs = threads
+        .values()
+        .find(|its| its.summary.title == "Write docs")
+        .unwrap();
+    assert_eq!(docs.summary.parent, Some(race));
 }
 
 #[tokio::test(flavor = "multi_thread")]

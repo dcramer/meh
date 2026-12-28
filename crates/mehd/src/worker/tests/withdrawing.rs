@@ -181,6 +181,7 @@ async fn an_offer_that_came_too_early_is_made_again_with_its_own_tool() {
         title: "Fix the footer".into(),
         prompt: "Fix it".into(),
         project: None,
+        subthread: false,
     };
     bench.worker.offer_tool(thread, offer, None).await.unwrap();
     bench.finish().await;
@@ -192,5 +193,8 @@ async fn an_offer_that_came_too_early_is_made_again_with_its_own_tool() {
         heard.contains("Your offer to start \"Fix the footer\""),
         "{heard}"
     );
-    assert!(heard.contains("call thread_offer again"), "{heard}");
+    assert!(
+        heard.contains("call thread_suggest with ask: true again"),
+        "{heard}"
+    );
 }

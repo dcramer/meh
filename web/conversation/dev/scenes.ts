@@ -352,12 +352,12 @@ export function scenes(now: number): Record<string, Scene> {
   const half = Math.ceil(now / (30 * MINUTE)) * 30 * MINUTE;
 
   const project = { id: "01JPROJECTWEB0000000000000", name: "storefront" };
-  const noticed = (id: string, title: string, why: string): EventKind => ({ kind: "suggested", id, title, why, prompt: `${title}.` });
+  const noticed = (id: string, title: string, why: string, subthread = false): EventKind => ({ kind: "suggested", id, title, why, prompt: `${title}.`, ...(subthread && { subthread }) });
   const fixed: Line[] = [
     [9, { kind: "user_message", id: "m1", device: DESK, content: text("Fix the refresh race.") }],
     [9, { kind: "turn_started" }],
     [8, noticed("g1", "Delete the unused legacy_auth module", "Nothing has imported `legacy_auth` since March. The thread would delete it and its tests.")],
-    [7, noticed("g2", "Fix the flaky logout test", "`test_logout` failed once in five runs, because it waits on the clock. The thread would make it wait for the event.")],
+    [7, noticed("g2", "Fix the flaky logout test", "`test_logout` failed once in five runs, because it waits on the clock. The thread would make it wait for the event.", true)],
     [6, { ...noticed("g3", "Stop refreshing on each page", "The API does it now. The thread would take it out."), project } as EventKind],
     [5, { kind: "agent_message", id: "m2", content: text("Refresh happens once now, however many requests are waiting. I added a test with 32 at once.") }],
     [5, { kind: "turn_finished", outcome: "finished", usage }],

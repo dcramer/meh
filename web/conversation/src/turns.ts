@@ -391,17 +391,18 @@ export class Turns {
       }
       case "suggested": {
         const turn = this.#working();
-        const { id, title, why, prompt, project } = event;
+        const { id, title, why, prompt, project, subthread } = event;
         turn.suggestions ??= this.#push(turn, { key, is: "suggestions", all: [] }, at).item;
-        turn.suggestions.all.push({ id, title, why, prompt, ...(project && { project }), started: null });
+        turn.suggestions.all.push({ id, title, why, prompt, ...(project && { project }), ...(subthread && { subthread }), started: null });
         this.#suggestions.set(id, { turn, item: turn.suggestions });
         this.#touch(turn, turn.suggestions);
         break;
       }
       case "suggestion_over":
-        this.#endSuggestion(event.id, event.end === "started" ? event.thread : null);
+        this.#endSuggestion(event.id, event.end === "started" ? event.thread : null, at);
         break;
       case "thread_split_off":
+        if (event.subthread) this.#began.set(event.thread, { title: event.title, at });
         this.#say({ key, is: "contact", did: "started", thread: event.thread, title: event.title, message: "", files: [], ...(event.project && { project: event.project.name }) }, at);
         break;
       case "subthread_started": {
@@ -580,11 +581,13 @@ export class Turns {
     this.#touch(turn, last);
   }
 
-  #endSuggestion(id: Id, started: Id | null) {
+  #endSuggestion(id: Id, started: Id | null, at: number) {
     const shown = this.#suggestions.get(id);
     if (!shown) return;
     this.#suggestions.delete(id);
     const { turn, item } = shown;
+    const one = item.all.find((entry) => entry.id === id);
+    if (started && one?.subthread) this.#began.set(started, { title: one.title, at });
     item.all = item.all.flatMap((one) => (one.id !== id ? [one] : started ? [{ ...one, started }] : []));
     if (!item.all.length) {
       turn.items.splice(turn.items.indexOf(item), 1);

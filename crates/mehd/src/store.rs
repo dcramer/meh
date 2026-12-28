@@ -54,7 +54,7 @@ use rusqlite::{
 };
 use serde::de::DeserializeOwned;
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -283,6 +283,13 @@ impl Renewal {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct PlannedStart {
+    pub thread: ThreadId,
+    pub person: DeviceId,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Local {
@@ -343,6 +350,8 @@ pub struct Local {
     pub approvals_told: Vec<Approval>,
     #[serde(default, skip_serializing_if = "Renewal::is_none")]
     pub renewal: Renewal,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub started_suggestions: BTreeMap<String, PlannedStart>,
     #[serde(default)]
     pub starts_over: bool,
     #[serde(default)]

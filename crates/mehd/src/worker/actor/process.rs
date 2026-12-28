@@ -86,7 +86,7 @@ pub(super) struct Fresh {
 
 pub(super) enum Next {
     Started(Start),
-    Said(Option<SessionOutput>),
+    Said(Option<Box<SessionOutput>>),
 }
 
 async fn start_one(
@@ -338,7 +338,7 @@ impl Process {
                 self.state = State::Gone;
                 Next::Started(start)
             }
-            State::Runs(runs) => Next::Said(runs.outputs.recv().await),
+            State::Runs(runs) => Next::Said(runs.outputs.recv().await.map(Box::new)),
         }
     }
 

@@ -1621,6 +1621,7 @@ async fn a_thread_an_older_mehd_held_for_its_turns_waits_until_a_person_writes()
         content: content.clone(),
         device: None,
         from: Some(from.clone()),
+        settles_new_task: false,
         traceparent: None,
     };
     bench.worker.ask(thread, send()).await.unwrap();
@@ -4492,6 +4493,7 @@ async fn offered(bench: &mut Bench) -> (ThreadId, QuestionId) {
         title: "Fix the footer".into(),
         prompt: "Fix it".into(),
         project: None,
+        subthread: false,
     };
     bench.worker.offer_tool(thread, offer, None).await.unwrap();
     let asked = bench.finish().await;
@@ -4531,6 +4533,7 @@ async fn a_new_session_leaves_alone_what_went_to_its_own_thread() {
         thread: other,
         title,
         project: None,
+        subthread: false,
     };
     bench.records(thread, split_off).await;
     let past = bench.is_told_so_far(thread, "And the door.").await;
@@ -4630,6 +4633,7 @@ async fn a_suggestion_ends_once_and_is_counted_by_turn() {
             why: "It's broken".into(),
             prompt: "Fix it".into(),
             project: None,
+            subthread: false,
         };
         bench.worker.suggest_tool(thread, suggestion, None)
     };
@@ -4651,6 +4655,68 @@ async fn a_suggestion_ends_once_and_is_counted_by_turn() {
     assert_eq!(left.len(), 1);
     assert_eq!(left[0].title, "Fix the header");
     assert_eq!(bench.worker.suggested_in_this_turn(thread).unwrap(), 0);
+}
+
+#[tokio::test]
+async fn a_planned_start_reuses_its_id_until_settled_and_mismatched_offer_answers_run_here() {
+    let mut bench = Bench::new();
+    let (thread, question) = offered(&mut bench).await;
+    let person = DeviceId::made_at(1);
+    let first = bench
+        .worker
+        .planned_start(thread, question, person)
+        .await
+        .unwrap();
+    let again = bench
+        .worker
+        .planned_start(thread, question, person)
+        .await
+        .unwrap();
+    assert_eq!(first, again);
+    assert_eq!(bench.worker.planned_person(thread, first), Some(person));
+
+    bench.restart();
+    assert_eq!(bench.worker.planned_person(thread, first), Some(person));
+    assert_eq!(
+        bench
+            .worker
+            .planned_start(thread, question, person)
+            .await
+            .unwrap(),
+        first
+    );
+
+    bench
+        .worker
+        .clear_planned_start(thread, question)
+        .await
+        .unwrap();
+    assert_eq!(bench.worker.planned_person(thread, first), None);
+    let fresh = bench
+        .worker
+        .planned_start(thread, question, person)
+        .await
+        .unwrap();
+    assert_ne!(fresh, first);
+
+    let answered = bench
+        .worker
+        .answer(thread, question, Offer::NEW_SUBTHREAD.into(), person, None);
+    answered.await.unwrap();
+    bench.started().await;
+    let heard = bench.fake.heard().pop().unwrap();
+    assert!(
+        heard.contains("wrote this instead: New subthread"),
+        "{heard}"
+    );
+    assert!(
+        bench
+            .worker
+            .local(thread)
+            .unwrap()
+            .started_suggestions
+            .is_empty()
+    );
 }
 
 #[tokio::test]

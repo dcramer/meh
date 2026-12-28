@@ -42,6 +42,15 @@ const fn renamed(name: &'static str) -> Before {
     Before { name, now: Ok }
 }
 
+fn offer_as_suggest(mut arguments: Value) -> Result<Value, &'static str> {
+    let Some(all) = arguments.as_object_mut() else {
+        return Ok(arguments);
+    };
+    all.entry("ask").or_insert(Value::Bool(true));
+    all.entry("subthread").or_insert(Value::Bool(false));
+    Ok(arguments)
+}
+
 fn only_html(mut arguments: Value) -> Result<Value, &'static str> {
     if arguments["kind"] != "html" {
         return Err(
@@ -162,7 +171,7 @@ const FOR_PROJECT: Argument = text(
 const OTHER_PROJECT: Argument = text(
     "project",
     "The project it belongs in, by name or repository, if that isn't yours. Check project_list \
-     first. It starts from that project's default branch",
+     first. A thread in another project starts from its default branch",
 );
 
 pub const INSTRUCTIONS: &str = "You're working in meh, in a git worktree made for this thread. \
@@ -177,11 +186,11 @@ fail, or ask something you can answer; end your turn when you have nothing left 
 for checks, GitHub runs, a review, unrelated threads or some time: call it and end your turn, and \
 never poll or sleep.\n\n\
 Whenever you'll edit files or run more than one command, send `plan_update` with your first tool \
-call. If the person asks for something unrelated to this thread, call `thread_offer` first and \
-nothing else. Also if it belongs in another project: find that with `project_list`, not by looking \
-for its files on this computer. When they ask for an extension or a connector, they usually mean \
-one of meh's, not code or a file in the project: start with `settings_read`. So does anything else \
-in meh itself.";
+call. If the person asks for something unrelated to this thread, call `thread_suggest` with \
+`ask: true` first and nothing else. Also if it belongs in another project: find that with \
+`project_list`, not by looking for its files on this computer. When they ask for an extension or a \
+connector, they usually mean one of meh's, not code or a file in the project: start with \
+`settings_read`. So does anything else in meh itself.";
 
 pub const CHAT_INSTRUCTIONS: &str = "You're working in meh, in a chat: a thread that belongs to no \
 project. It has a folder of its own, which starts empty. Nobody is watching live, so carry on by \
@@ -194,10 +203,10 @@ they finish, fail, or ask something you can answer; end your turn when you have 
 do. `wait` is for unrelated threads or some time: call it and end your turn, and never poll or \
 sleep.\n\n\
 Whenever you'll edit files or run more than one command, send `plan_update` with your first tool \
-call. In a chat the person can change the subject, so just go along with it. `thread_offer` is \
-only for work that belongs in one of their projects, which `project_list` has. When they ask \
-for an extension or a connector, they usually mean one of meh's, not code or a file: start with \
-`settings_read`. So does anything else in meh itself.";
+call. In a chat the person can change the subject, so just go along with it. `thread_suggest` with \
+`ask: true` is only for work that belongs in one of their projects, which `project_list` has. When \
+they ask for an extension or a connector, they usually mean one of meh's, not code or a file: \
+start with `settings_read`. So does anything else in meh itself.";
 
 const LONGEST_ABOUT: usize = 219;
 
@@ -227,9 +236,9 @@ pub const TOOLS: &[Tool] = &[
                 Kind::OneOf(&["first_task", "continuation", "new_task"]),
                 "Always with items: what this request is to the thread. first_task: nothing is \
                  finished here yet. new_task: unrelated work, which builds on nothing done, found \
-                 or decided here. Call thread_offer before you plan it. continuation: everything \
-                 else, such as the next iteration, acting on what you found, or what a few tool \
-                 calls settle. Also when you're unsure",
+                 or decided here. Call thread_suggest with ask: true before you plan it. \
+                 continuation: everything else, such as the next iteration, acting on what you \
+                 found, or what a few tool calls settle. Also when you're unsure",
             ),
             argument(
                 "advance",
@@ -244,45 +253,44 @@ pub const TOOLS: &[Tool] = &[
         loading: ToolLoading::Eager,
     },
     Tool {
-        name: "thread_offer",
-        about: "Ask if a task gets its own thread. Call it before anything else when a request is \
-                a new_task or belongs in another project, or they ask you to split one off. \
-                Returns at once: then end your turn.",
-        arguments: &[
-            text("title", "The task in a few words, starting with a verb").required(),
-            text(
-                "prompt",
-                "The task as they'd send it to a new thread: what they asked, the files or area \
-                 if you know them, and what done looks like. It can't see this conversation",
-            )
-            .required(),
-            OTHER_PROJECT,
-        ],
-        before: &[],
-        loading: ToolLoading::Eager,
-    },
-    Tool {
         name: "thread_suggest",
-        about: "Suggest work you noticed outside this task, such as a bug in passing or a \
-                follow-up. They can start it from a card, and you carry on. Not for small or \
-                doubtful things, or what they asked for.",
+        about: "Suggest another thread, as a subthread of this one or top-level. They can start \
+                it from a card while you carry on, or set ask to let them pick before doing an \
+                unrelated request.",
         arguments: &[
             text("title", "The work in a few words, starting with a verb").required(),
             text(
-                "why",
-                "One or two plain sentences: what you noticed, and what the thread would do",
+                "prompt",
+                "Everything the new thread needs to know, with the files and what done looks \
+                 like. It can't see this conversation",
+            )
+            .required(),
+            argument(
+                "subthread",
+                Kind::Flag,
+                "true for a subthread below this one (follow-ups and related work), false for an \
+                 independent top-level thread (unrelated tasks)",
             )
             .required(),
             text(
-                "prompt",
-                "Everything a new thread needs to know, with the files and what done looks like. \
-                 It can't see this conversation",
-            )
-            .required(),
+                "why",
+                "One or two plain sentences: what you noticed, and what the thread would do. \
+                 Required unless ask is true",
+            ),
+            argument(
+                "ask",
+                Kind::Flag,
+                "Set true only before anything else when the person just asked for a new_task or \
+                 work in another project, or asked to split one off. Returns at once: then end \
+                 your turn",
+            ),
             OTHER_PROJECT,
         ],
-        before: &[],
-        loading: ToolLoading::Default,
+        before: &[Before {
+            name: "thread_offer",
+            now: offer_as_suggest,
+        }],
+        loading: ToolLoading::Eager,
     },
     Tool {
         name: "thread_unsuggest",
@@ -896,6 +904,16 @@ mod tests {
         }
         let asks = json!({"question": "Which?"});
         assert_eq!(as_now("ask_user", asks.clone()), Ok(("user_ask", asks)));
+        assert_eq!(
+            as_now(
+                "thread_offer",
+                json!({"title": "Fix it", "prompt": "Fix it now"})
+            ),
+            Ok((
+                "thread_suggest",
+                json!({"title": "Fix it", "prompt": "Fix it now", "ask": true, "subthread": false})
+            ))
+        );
         assert_eq!(as_now("wait", json!({})), Ok(("wait", json!({}))));
     }
 
@@ -980,7 +998,7 @@ mod tests {
             .collect();
         let expected: BTreeSet<_> = [
             "plan_update",
-            "thread_offer",
+            "thread_suggest",
             "wait",
             "user_ask",
             "user_reply",

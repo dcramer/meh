@@ -311,16 +311,42 @@ impl Actor {
             }
             EventKind::Suggested(suggestion) => {
                 let place = in_its_project(suggestion.project.as_ref());
-                let did = format!("You suggested a thread{place}");
+                let kind = match suggestion.subthread {
+                    true => "a subthread",
+                    false => "a thread",
+                };
+                let did = format!("You suggested {kind}{place}");
                 record.done(seq, did, &suggestion.title);
+            }
+            EventKind::SuggestionOver {
+                end:
+                    meh_proto::event::SuggestionEnd::Started {
+                        thread, subthread, ..
+                    },
+                ..
+            } => {
+                let kind = match subthread {
+                    true => "subthread",
+                    false => "thread",
+                };
+                record.done(
+                    seq,
+                    format!("The person started that suggested {kind}"),
+                    &thread.to_string(),
+                );
             }
             EventKind::ThreadSplitOff {
                 thread,
                 title,
                 project,
+                subthread,
             } => {
                 let place = in_its_project(project.as_ref());
-                let who = format!("That task runs in its own thread{place}, not here ({thread})");
+                let kind = match subthread {
+                    true => "a subthread",
+                    false => "its own thread",
+                };
+                let who = format!("That task runs in {kind}{place}, not here ({thread})");
                 record.done(seq, who, &title);
             }
             EventKind::SubthreadStarted { thread, title, .. } => {

@@ -47,6 +47,10 @@ impl LocalDevice {
             true => Base::DefaultBranch,
             false => Base::Parent(asked.from),
         };
+        let device = device.or_else(|| {
+            let parent = asked.start.parent?;
+            self.0.worker.planned_person(parent, asked.start.id)
+        });
         self.start_from(*asked.start, base, asked.parcel, device)
             .await
     }

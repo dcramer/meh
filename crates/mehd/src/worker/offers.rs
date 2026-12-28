@@ -1,9 +1,10 @@
 use super::{Command, Result, Shared, Worker};
-use crate::store::SavedToolCall;
+use crate::store::{PlannedStart, SavedToolCall};
 use meh_proto::{
     event::{Event, EventKind, Offer, Suggestion, SuggestionEnd},
-    id::{QuestionId, SuggestionId, ThreadId},
+    id::{DeviceId, QuestionId, SuggestionId, ThreadId},
 };
+use tokio::sync::oneshot;
 
 pub const MOST_SUGGESTIONS: usize = 3;
 
@@ -17,9 +18,15 @@ pub fn answered(offer: &Offer, answer: &str) -> String {
         None => String::new(),
     };
     match answer {
-        Offer::NEW_THREAD => format!(
-            "The person chose a new thread for \"{title}\". It runs there now, so don't do it here."
-        ),
+        answer if answer == offer.new_choice() => {
+            let kind = match offer.subthread {
+                true => "a new subthread",
+                false => "a new thread",
+            };
+            format!(
+                "The person chose {kind} for \"{title}\". It runs there now, so don't do it here."
+            )
+        }
         Offer::HERE => format!(
             "The person chose to do \"{title}\" here. Do it now, in this thread: plan_update with \
              the scope new_task, together with your first tool call, and then the work.{whose}"
@@ -59,13 +66,21 @@ impl Worker {
         offer: Offer,
         tool_call: Option<SavedToolCall>,
     ) -> Result<()> {
-        let place = match &offer.project {
-            Some(project) => &project.name,
-            None => "its own thread",
+        let question = match (offer.subthread, &offer.project) {
+            (true, Some(project)) => {
+                format!(
+                    "Start “{}” as a subthread in {}?",
+                    offer.title, project.name
+                )
+            }
+            (true, None) => format!("Start “{}” as a subthread?", offer.title),
+            (false, Some(project)) => format!("Start “{}” in {}?", offer.title, project.name),
+            (false, None) => format!("Start “{}” in its own thread?", offer.title),
         };
+        let choices = vec![offer.new_choice().to_owned(), Offer::HERE.to_owned()];
         let ask = Command::Ask {
-            question: format!("Start “{}” in {place}?", offer.title),
-            choices: vec![Offer::NEW_THREAD.to_owned(), Offer::HERE.to_owned()],
+            question,
+            choices,
             pick: None,
             offer: Some(offer),
             tool_call,
@@ -119,6 +134,48 @@ impl Worker {
             .await
     }
 
+    pub fn existing_planned_start(
+        &self,
+        thread: ThreadId,
+        key: impl ToString,
+    ) -> Result<Option<PlannedStart>> {
+        Ok(self
+            .local(thread)?
+            .started_suggestions
+            .get(&key.to_string())
+            .copied())
+    }
+
+    pub fn planned_person(&self, parent: ThreadId, child: ThreadId) -> Option<DeviceId> {
+        let local = self.local(parent).ok()?;
+        local
+            .started_suggestions
+            .values()
+            .find(|planned| planned.thread == child)
+            .map(|planned| planned.person)
+    }
+
+    pub async fn planned_start(
+        &self,
+        thread: ThreadId,
+        key: impl ToString,
+        person: DeviceId,
+    ) -> Result<ThreadId> {
+        let (done, reply) = oneshot::channel();
+        let command = Command::PlanStart {
+            key: key.to_string(),
+            person,
+            done,
+        };
+        self.ask(thread, command).await?;
+        reply.await.map_err(|_| super::WorkerError::Gone)
+    }
+
+    pub async fn clear_planned_start(&self, thread: ThreadId, key: impl ToString) -> Result<()> {
+        self.ask(thread, Command::ClearPlannedStart(key.to_string()))
+            .await
+    }
+
     pub async fn end_suggestion(
         &self,
         thread: ThreadId,
@@ -154,6 +211,7 @@ mod tests {
                 id: ProjectId::made_at(1),
                 name: "web".into(),
             }),
+            subthread: false,
         };
         for answer in [Offer::HERE, "Go on"] {
             assert!(answered(&offer, answer).contains("work in the project web"));
@@ -166,10 +224,20 @@ mod tests {
             title: "Fix the footer".into(),
             prompt: "Fix it".into(),
             project: None,
+            subthread: false,
         };
         let said = answered(&offer, "Make it blue too");
         assert!(said.contains("wrote this instead: Make it blue too"));
         assert!(answered(&offer, Offer::HERE).contains("Do it now"));
         assert!(answered(&offer, Offer::NEW_THREAD).contains("don't do it here"));
+        assert!(
+            answered(&offer, Offer::NEW_SUBTHREAD).contains("wrote this instead: New subthread")
+        );
+        let sub = Offer {
+            subthread: true,
+            ..offer
+        };
+        assert!(answered(&sub, Offer::NEW_SUBTHREAD).contains("new subthread"));
+        assert!(answered(&sub, Offer::NEW_THREAD).contains("wrote this instead: New thread"));
     }
 }

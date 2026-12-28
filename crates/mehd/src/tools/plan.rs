@@ -51,18 +51,15 @@ pub struct Update {
 }
 
 #[derive(Deserialize)]
-pub struct NewTask {
+pub struct Suggested {
     title: String,
     prompt: String,
+    why: Option<String>,
     project: Option<String>,
-}
-
-#[derive(Deserialize)]
-pub struct Noticed {
-    title: String,
-    why: String,
-    prompt: String,
-    project: Option<String>,
+    #[serde(default)]
+    subthread: bool,
+    #[serde(default)]
+    ask: bool,
 }
 
 #[derive(Deserialize)]
@@ -159,7 +156,8 @@ pub async fn update(
             {
                 let why = "a new task starts with a question, not a plan: the person decides \
                            if it gets a thread of its own";
-                return Err(Problem::refused(why).hint("thread_offer, and then end your turn"));
+                return Err(Problem::refused(why)
+                    .hint("thread_suggest with ask: true, and then end your turn"));
             }
             if update.scope.is_none() {
                 hint = " Send scope with the next whole plan.";
@@ -182,7 +180,7 @@ fn not_asked(why: &str, project: Option<&OtherProject>) -> String {
     match project {
         Some(OtherProject { name, .. }) => format!(
             "{why} It belongs in {name}, so don't do it here: call thread_suggest with the same \
-             project."
+             project and ask: false."
         ),
         None => format!(
             "{why} Do the task here: plan_update with the scope new_task, and then the work."
@@ -190,18 +188,13 @@ fn not_asked(why: &str, project: Option<&OtherProject>) -> String {
     }
 }
 
-pub async fn offer(
+async fn ask_before_starting(
     local_device: &LocalDevice,
     thread: ThreadId,
-    task: NewTask,
+    offer: Offer,
     call_id: Option<&str>,
 ) -> Answer {
     let worker = local_device.worker();
-    let offer = Offer {
-        title: filled(&task.title, "title")?,
-        prompt: filled(&task.prompt, "prompt")?,
-        project: projects::other(local_device, thread, task.project.as_deref()).await?,
-    };
     if worker.is_chat(thread) && offer.project.is_none() {
         return Err(Problem::refused("a chat can be about anything. Do it here"));
     }
@@ -226,14 +219,23 @@ pub async fn offer(
 pub async fn suggest(
     local_device: &LocalDevice,
     thread: ThreadId,
-    noticed: Noticed,
+    noticed: Suggested,
     call_id: Option<&str>,
 ) -> Answer {
-    let worker = local_device.worker();
     let title = filled(&noticed.title, "title")?;
-    let why = filled(&noticed.why, "why")?;
     let prompt = filled(&noticed.prompt, "prompt")?;
     let project = projects::other(local_device, thread, noticed.project.as_deref()).await?;
+    if noticed.ask {
+        let offer = Offer {
+            title,
+            prompt,
+            project,
+            subthread: noticed.subthread,
+        };
+        return ask_before_starting(local_device, thread, offer, call_id).await;
+    }
+    let worker = local_device.worker();
+    let why = filled(noticed.why.as_deref().unwrap_or_default(), "why")?;
     let open = worker.suggestions(thread).map_err(error_string)?;
     let same = open
         .iter()
@@ -243,6 +245,11 @@ pub async fn suggest(
         if place(&same.project) != place(&project) {
             let why = "you suggested something with that title for another project";
             return Err(Problem::refused(why).hint("a title that says which project it's for"));
+        }
+        if same.subthread != noticed.subthread {
+            let why = "you suggested something with that title as another kind of thread";
+            return Err(Problem::refused(why)
+                .hint("a distinct title, or thread_unsuggest the old one first"));
         }
         return Ok("You suggested that already, and it's still there. Carry on.".to_owned());
     }
@@ -263,6 +270,7 @@ pub async fn suggest(
         why,
         prompt,
         project,
+        subthread: noticed.subthread,
     };
     let suggested = worker
         .suggest_tool(thread, suggestion, saved_call(call_id, &reply))
@@ -331,7 +339,7 @@ mod tests {
         };
         let said = not_asked("Not asked.", Some(&web));
         assert!(
-            said.contains("don't do it here: call thread_suggest"),
+            said.contains("don't do it here: call thread_suggest") && said.contains("ask: false"),
             "{said}"
         );
     }

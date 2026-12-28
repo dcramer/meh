@@ -35,7 +35,7 @@ use meh_proto::{
     content::Block,
     event::{
         Archived, Awaited, Checks, Event, EventKind, ModelChoice, PrState, PrStatus, Sender, Step,
-        StepKind, StepStatus, Suggestion, TurnEnd, Usage, Wait,
+        StepKind, StepStatus, Suggestion, SuggestionEnd, TurnEnd, Usage, Wait,
     },
     extension::Works,
     id::{ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, SuggestionId, ThreadId, WaitId},
@@ -1411,6 +1411,7 @@ async fn a_suggestion_becomes_a_thread_of_its_own_or_a_message_here() {
             why: "It's broken.".into(),
             prompt,
             project: None,
+            subthread: false,
         };
         let suggested = worker.suggest_tool(thread, suggestion, None);
         suggested.await.unwrap();
@@ -1433,7 +1434,14 @@ async fn a_suggestion_becomes_a_thread_of_its_own_or_a_message_here() {
         act(0, SuggestionAct::Here).await.is_err(),
         "it was started already"
     );
-    let id: ThreadId = ids[0].to_string().parse().unwrap();
+    let ended = worker.how_it_ended(thread, ids[0]).unwrap();
+    let Some(EventKind::SuggestionOver {
+        end: SuggestionEnd::Started { thread: id, .. },
+        ..
+    }) = ended
+    else {
+        panic!("expected started suggestion: {ended:?}");
+    };
     let own = worker.summary(id).unwrap();
     assert_eq!((own.title.as_str(), own.parent), ("Fix the footer", None));
     assert!(told(&remote.local_device, id).contains("Fix the footer on phones"));

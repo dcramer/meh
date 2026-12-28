@@ -139,6 +139,7 @@ struct Inner {
     commands: commands::Commands,
     offered_transfers: Mutex<file_transfers::OfferedTransfers>,
     receiving: Mutex<KeyedLock<(ThreadId, ParcelId)>>,
+    starting_below: Mutex<KeyedLock<ThreadId>>,
 }
 
 struct Held {
@@ -262,6 +263,7 @@ impl LocalDevice {
             commands: commands::Commands::default(),
             offered_transfers: Mutex::default(),
             receiving: Mutex::default(),
+            starting_below: Mutex::default(),
         };
         let local_device = Self(Arc::new(inner));
         let weak = Arc::downgrade(&local_device.0);
@@ -282,6 +284,11 @@ impl LocalDevice {
 
     pub fn own(&self) -> DeviceId {
         self.0.own
+    }
+
+    pub(crate) async fn lock_below(&self, parent: ThreadId) -> tokio::sync::OwnedMutexGuard<()> {
+        let its_turn = self.0.starting_below.lock().unwrap().get(parent);
+        its_turn.lock_owned().await
     }
 
     pub fn home(&self) -> &Home {

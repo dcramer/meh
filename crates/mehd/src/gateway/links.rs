@@ -264,7 +264,7 @@ fn starts_one_in_the_wrong_place(index: &Index, on: DeviceId, what: &What) -> Op
         return None;
     };
     let splits_off = match command {
-        ThreadCommand::Answer { answer, .. } => answer == Offer::NEW_THREAD,
+        ThreadCommand::Answer { answer, .. } => Offer::starts_new(answer),
         ThreadCommand::Suggestion { act, .. } => *act == SuggestionAct::Start,
         _ => false,
     };

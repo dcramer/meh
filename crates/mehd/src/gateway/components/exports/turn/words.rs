@@ -145,7 +145,12 @@ pub(super) fn meh_tool(kind: &EventKind) -> Option<(&str, Value, Option<ThreadId
         }
         EventKind::Waiting(wait) => ("wait", json!({"for": wait.what, "text": wait.text}), None),
         EventKind::Suggested(its) => {
-            let mut said = json!({"title": its.title, "why": its.why, "prompt": its.prompt});
+            let mut said = json!({
+                "title": its.title,
+                "why": its.why,
+                "prompt": its.prompt,
+                "subthread": its.subthread,
+            });
             if let Some(project) = &its.project {
                 said["project"] = json!(project.name);
             }

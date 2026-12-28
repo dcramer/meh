@@ -896,7 +896,14 @@ impl Store {
 
     pub fn has_started_subthreads(&self, thread: ThreadId) -> Result<bool> {
         let has = "SELECT EXISTS (
-             SELECT 1 FROM events WHERE thread = ?1 AND body ->> '$.kind' = 'subthread_started'
+             SELECT 1 FROM events WHERE thread = ?1 AND (
+                 body ->> '$.kind' = 'subthread_started'
+                 OR (body ->> '$.kind' = 'suggestion_over'
+                     AND body ->> '$.end' = 'started'
+                     AND json_extract(body, '$.subthread') = 1)
+                 OR (body ->> '$.kind' = 'thread_split_off'
+                     AND json_extract(body, '$.subthread') = 1)
+             )
          )";
         Ok(self
             .db
@@ -1332,5 +1339,74 @@ mod tests {
         store.append(thread, 10, step).unwrap();
         assert!(store.names(thread, edited).unwrap());
         assert!(!store.names(thread, "/tmp/other.md").unwrap());
+    }
+
+    #[test]
+    fn has_started_subthreads_counts_suggested_and_split_off_subthreads() {
+        use super::super::tests::with_thread;
+        use meh_proto::{
+            event::SuggestionEnd,
+            id::{SuggestionId, ThreadId},
+        };
+
+        let mut store = super::super::Store::in_memory().unwrap();
+        let (thread, _) = with_thread(&mut store);
+        assert!(!store.has_started_subthreads(thread).unwrap());
+        store
+            .append(
+                thread,
+                10,
+                EventKind::SuggestionOver {
+                    id: SuggestionId::made_at(1),
+                    end: SuggestionEnd::Started {
+                        thread: ThreadId::made_at(2),
+                        subthread: false,
+                    },
+                },
+            )
+            .unwrap();
+        store
+            .append(
+                thread,
+                11,
+                EventKind::ThreadSplitOff {
+                    thread: ThreadId::made_at(3),
+                    title: "Top".into(),
+                    project: None,
+                    subthread: false,
+                },
+            )
+            .unwrap();
+        assert!(!store.has_started_subthreads(thread).unwrap());
+        store
+            .append(
+                thread,
+                12,
+                EventKind::SuggestionOver {
+                    id: SuggestionId::made_at(4),
+                    end: SuggestionEnd::Started {
+                        thread: ThreadId::made_at(5),
+                        subthread: true,
+                    },
+                },
+            )
+            .unwrap();
+        assert!(store.has_started_subthreads(thread).unwrap());
+
+        let mut store = super::super::Store::in_memory().unwrap();
+        let (thread, _) = with_thread(&mut store);
+        store
+            .append(
+                thread,
+                10,
+                EventKind::ThreadSplitOff {
+                    thread: ThreadId::made_at(6),
+                    title: "Sub".into(),
+                    project: None,
+                    subthread: true,
+                },
+            )
+            .unwrap();
+        assert!(store.has_started_subthreads(thread).unwrap());
     }
 }

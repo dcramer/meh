@@ -157,8 +157,8 @@ export type EventKind =
   | { "kind": "secret_declined", id: Id, name: string, device: Id }
   | { "kind": "secret_withdrawn", id: Id, name: string }
   | { "kind": "suggested" } & Suggestion
-  | { "kind": "suggestion_over", id: Id } & ({ "end": "started", thread: Id } | { "end": "here" } | { "end": "dismissed" } | { "end": "withdrawn" } | { "end": "unknown" })
-  | { "kind": "thread_split_off", thread: Id, title: string, project?: OtherProject }
+  | { "kind": "suggestion_over", id: Id } & ({ "end": "started", thread: Id, subthread?: boolean } | { "end": "here" } | { "end": "dismissed" } | { "end": "withdrawn" } | { "end": "unknown" })
+  | { "kind": "thread_split_off", thread: Id, title: string, project?: OtherProject, subthread?: boolean }
   | { "kind": "subthread_started", thread: Id, title: string, files?: Array<Block> }
   | { "kind": "subthread_adopted", thread: Id, title: string }
   | { "kind": "parent_changed", parent?: Sender }
@@ -271,7 +271,7 @@ export type Names = {
 
 export type NotePermission = { id: Id, end?: PermissionEnd };
 
-export type Offer = { title: string, prompt: string, project?: OtherProject };
+export type Offer = { title: string, prompt: string, project?: OtherProject, subthread?: boolean };
 
 export type OpenTarget =
   | { "kind": "at", at: unknown, replace?: boolean }
@@ -465,7 +465,7 @@ export type SubthreadNow = {
 
 export type SubthreadState = "needs_you" | "failed" | "unread" | "working" | "later" | "quiet";
 
-export type Suggestion = { id: Id, title: string, why: string, prompt: string, project?: OtherProject };
+export type Suggestion = { id: Id, title: string, why: string, prompt: string, project?: OtherProject, subthread?: boolean };
 
 export type SuggestionAct = "start" | "here" | "dismiss";
 

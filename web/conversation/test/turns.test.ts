@@ -174,6 +174,20 @@ test("a started suggestion links to its thread, and one that's settled goes", ()
   assert.deepEqual(is(shown(none)), ["message", "said"]);
 });
 
+test("a suggested subthread keeps its flag and records its start time when started", () => {
+  const sub: EventKind = { kind: "suggested", id: "x", title: "Title x", why: "Why x", prompt: "Prompt x", subthread: true };
+  const turns = reduced([
+    { seq: 1, at_ms: 1_000, ...you("a") },
+    { seq: 2, at_ms: 1_000, ...started },
+    { seq: 3, at_ms: 2_000, ...sub },
+    { seq: 4, at_ms: 3_000, ...finished },
+    { seq: 5, at_ms: 50_000, kind: "suggestion_over", id: "x", end: "started", thread: "t", subthread: true },
+    { seq: 6, at_ms: 65_000, kind: "subthread_finished", thread: "t", title: "Title x", summary: "Done.", end: "finished" },
+  ]);
+  assert.equal(only(turns.all[0]!.items, "suggestions").all[0]!.subthread, true);
+  assert.equal(only(turns.last!.items, "subthreads").results[0]!.tookMs, 15_000);
+});
+
 test("the work before a question folds, and what the agent said about it stays above it", () => {
   const before: EventKind[] = [you("a"), started, said("l", "Looking."), step("1", "read", "a"), said("m", "It subtracts."), asked];
   const turn = turnsOf(...before).last!;

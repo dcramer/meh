@@ -641,7 +641,6 @@ impl Tools {
                 Ok(reply.to_owned())
             }
             "plan_update" => plan::update(local_device, thread, read(arguments)?, call_id).await,
-            "thread_offer" => plan::offer(local_device, thread, read(arguments)?, call_id).await,
             "thread_suggest" => {
                 plan::suggest(local_device, thread, read(arguments)?, call_id).await
             }
@@ -1481,7 +1480,7 @@ async fn nowhere(
     })
 }
 
-fn going_below(all: &Threads, parent: ThreadId) -> usize {
+pub(crate) fn going_below(all: &Threads, parent: ThreadId) -> usize {
     all.values()
         .filter(|child| child.summary.parent == Some(parent))
         .filter(|child| child.status.is_busy())
@@ -1501,14 +1500,17 @@ async fn waits_for_a_sign_in(
     its.any(|computer| computer.its.to_sign_in.iter().any(|name| name == profile))
 }
 
-async fn can_start_there(local_device: &LocalDevice, project: ProjectId) -> problem::Result<()> {
+pub(crate) async fn can_start_there(
+    local_device: &LocalDevice,
+    project: ProjectId,
+) -> problem::Result<()> {
     let all = known_computers(local_device, project).await?;
     if all.is_empty() || all.iter().any(|computer| computer.starts_in_others) {
         return Ok(());
     }
     let why = "a thread can't start one in another project yet. Update meh on the gateway first, \
                then on the devices";
-    Err(Problem::refused(why).hint("thread_offer, so that the person starts it"))
+    Err(Problem::refused(why).hint("thread_suggest with ask: true, so that the person starts it"))
 }
 
 async fn start(
@@ -1532,6 +1534,7 @@ async fn start(
     let new_id = call_id
         .and_then(|id| id.parse().ok())
         .unwrap_or_else(new_thread);
+    let _below = local_device.lock_below(parent).await;
     let all = local_device
         .project_threads_with_families(its_own)
         .await

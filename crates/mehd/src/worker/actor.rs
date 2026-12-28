@@ -29,7 +29,7 @@ use crate::{
         SessionOutput,
     },
     store::{
-        Change, Local, SavedRun, Store, StoreError,
+        Change, Local, PlannedStart, SavedRun, Store, StoreError,
         inbox::{self as items, Body, GoesOn, Id, ItemChange, Kept, Known, NewItem},
     },
     thread_validation::{ThreadValidationError, parse_goal_action, validate_message},
@@ -41,8 +41,7 @@ use meh_link::api::{Hidden, ThreadCommand};
 use meh_proto::{
     content::{Block, reworded, words},
     event::{
-        Archived, CutOff, Event, EventKind, Offer, SETUP_STEP, SecretRequest, Sender, StepStatus,
-        TurnEnd,
+        Archived, CutOff, Event, EventKind, SETUP_STEP, SecretRequest, Sender, StepStatus, TurnEnd,
     },
     gist,
     id::{DeviceId, EditId, MessageId, QuestionId, SecretRequestId, ThreadId},
@@ -462,7 +461,7 @@ impl Actor {
                     Next::Started(start) => self.has_started(start),
                     Next::Said(output) => {
                         self.idle_close_at = None;
-                        self.output(output).await;
+                        self.output(output.map(|output| *output)).await;
                     }
                 },
                 () = is_left, if may_leave_then => {}
@@ -590,6 +589,7 @@ impl Actor {
                 device,
                 from,
                 seen,
+                settles_new_task,
                 traceparent,
             } => {
                 if let Some(action) = parse_goal_action(&content, device.is_some())? {
@@ -598,7 +598,7 @@ impl Actor {
                 }
                 validate_message(&content, device.is_some())?;
                 self.is_in_time(device, seen, true)?;
-                self.hear(id, content, device, from, traceparent)?;
+                self.hear(id, content, device, from, settles_new_task, traceparent)?;
             }
             Command::Edit {
                 message,
@@ -771,14 +771,44 @@ impl Actor {
                     ..Change::default()
                 })?;
             }
+            Command::PlanStart { key, person, done } => {
+                let mut local = self.next_local();
+                let id = match local.started_suggestions.get(&key).copied() {
+                    Some(planned) => planned.thread,
+                    None => {
+                        let id = crate::new_thread();
+                        local
+                            .started_suggestions
+                            .insert(key, PlannedStart { thread: id, person });
+                        self.commit(Change {
+                            local: Some(local),
+                            ..Change::default()
+                        })?;
+                        id
+                    }
+                };
+                let _ = done.send(id);
+            }
+            Command::ClearPlannedStart(key) => {
+                let mut local = self.next_local();
+                if local.started_suggestions.remove(&key).is_some() {
+                    self.commit(Change {
+                        local: Some(local),
+                        ..Change::default()
+                    })?;
+                }
+            }
             Command::EndSuggestion { id, end, tool_call } => {
                 let store = &self.shared.store;
                 let open = store.with(|store| store.suggestions(self.thread))?;
                 if !open.iter().any(|(_, suggestion)| suggestion.id == id) {
                     return Err(WorkerError::NoSuggestion);
                 }
+                let mut local = self.next_local();
+                let had_planned = local.started_suggestions.remove(&id.to_string()).is_some();
                 self.commit(Change {
                     events: vec![EventKind::SuggestionOver { id, end }],
+                    local: had_planned.then_some(local),
                     tool_calls: tool_call.into_iter().collect(),
                     ..Change::default()
                 })?;
@@ -905,7 +935,7 @@ impl Actor {
         let is_held = store.with(|store| store.holds(self.thread, id))?;
         let mut local = self.next_local();
         local.edits.send(id, edit);
-        let resumes = is_held && self.hears_a_person(&mut local);
+        let resumes = is_held && self.hears_a_person(&mut local, false);
         let restored = self.summary.archived.filter(|_| is_held);
         let restored = restored.map(|_| EventKind::Restored);
         let resumed = resumes.then_some(EventKind::Resumed);
@@ -947,9 +977,9 @@ impl Actor {
         })
     }
 
-    fn hears_a_person(&self, local: &mut Local) -> bool {
+    fn hears_a_person(&self, local: &mut Local, settles_new_task: bool) -> bool {
         local.is_free_again();
-        local.new_task_is_settled = false;
+        local.new_task_is_settled = settles_new_task;
         local.hold.hears(true);
         self.summary.sign_in.is_some() || self.summary.goes_on_when_told()
     }
@@ -977,6 +1007,7 @@ impl Actor {
         content: Vec<Block>,
         device: Option<DeviceId>,
         from: Option<Sender>,
+        settles_new_task: bool,
         traceparent: Option<String>,
     ) -> Result<()> {
         let id = id.unwrap_or_else(|| MessageId::made_at(now_ms()));
@@ -984,7 +1015,7 @@ impl Actor {
         let needs_sign_in = self.summary.sign_in.is_some();
         let mut local = self.next_local();
         let held = local.edits.pause(id);
-        let resumes = !held && from_a_person && self.hears_a_person(&mut local);
+        let resumes = !held && from_a_person && self.hears_a_person(&mut local, settles_new_task);
         if !from_a_person {
             local.hold.hears(false);
         }
@@ -1085,8 +1116,11 @@ impl Actor {
             };
             return self.answer_form(event, Some(&answer));
         }
-        let runs_elsewhere = offer.is_some() && answer == Offer::NEW_THREAD;
+        let runs_elsewhere = offer
+            .as_ref()
+            .is_some_and(|offer| answer == offer.new_choice());
         let mut local = self.next_local();
+        local.started_suggestions.remove(&question.to_string());
         if !runs_elsewhere {
             local.hold.hears(from_a_person);
         }

@@ -320,6 +320,11 @@ impl Actor {
         }
         let text = format_dismissed(&asked, offer.as_ref());
         let id = format!("dismissed:{question}");
+        let mut local = self.next_local();
+        let had_planned = local
+            .started_suggestions
+            .remove(&question.to_string())
+            .is_some();
         let change = Change {
             events: vec![EventKind::QuestionWithdrawn {
                 id: question,
@@ -337,6 +342,7 @@ impl Actor {
                 },
                 shown_by: Some(0),
             }],
+            local: had_planned.then_some(local),
             ..Change::default()
         };
         match self.holds_its_turn(question) {

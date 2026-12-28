@@ -368,16 +368,16 @@ async function turn(run, words, handover) {
       return end();
     }
     if (what === 'offer') {
-      await tool('thread_offer', { title: 'Fix the footer on phones', prompt: 'A quick look at the footer' });
+      await tool('thread_suggest', { title: 'Fix the footer on phones', prompt: 'A quick look at the footer', subthread: false, ask: true });
       return end();
     }
     if (what === 'suggest') {
       const items = ['Read the code', 'Run the tests'].map((content, at) => ({ content, status: at ? 'pending' : 'in_progress' }));
       await tool('plan_update', { items, scope: 'first_task' });
-      await tool('thread_suggest', { title: 'Delete the unused legacy module', why: 'Nothing has imported `legacy` since March. The thread would delete it and its tests.', prompt: 'A quick look at legacy' });
+      await tool('thread_suggest', { title: 'Delete the unused legacy module', why: 'Nothing has imported `legacy` since March. The thread would delete it and its tests.', prompt: 'A quick look at legacy', subthread: false });
       await step('Read', { file_path: 'calc.py' }, 'def add(a, b):\n    return a - b\n', 300);
       await tool('plan_update', { advance: true });
-      await tool('thread_suggest', { title: 'Update the docs', why: 'They still say `add` subtracts.', prompt: 'A quick look at the docs' });
+      await tool('thread_suggest', { title: 'Update the docs', why: 'They still say `add` subtracts.', prompt: 'A quick look at the docs', subthread: true });
       await step('Bash', { command: 'python3 -m unittest' }, 'OK', 300);
       await say('`add` works, and its tests pass.');
       return end();

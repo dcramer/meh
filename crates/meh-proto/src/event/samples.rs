@@ -382,6 +382,7 @@ pub fn every_kind() -> Vec<EventKind> {
                 title: text(),
                 prompt: text(),
                 project: Some(project()),
+                subthread: true,
             }),
         },
         EventKind::QuestionWithdrawn {
@@ -417,10 +418,14 @@ pub fn every_kind() -> Vec<EventKind> {
             why: text(),
             prompt: text(),
             project: Some(project()),
+            subthread: true,
         }),
         EventKind::SuggestionOver {
             id: suggestion,
-            end: SuggestionEnd::Started { thread },
+            end: SuggestionEnd::Started {
+                thread,
+                subthread: true,
+            },
         },
         EventKind::SuggestionOver {
             id: suggestion,
@@ -430,6 +435,7 @@ pub fn every_kind() -> Vec<EventKind> {
             thread,
             title: text(),
             project: Some(project()),
+            subthread: true,
         },
         EventKind::Answered {
             id: question,

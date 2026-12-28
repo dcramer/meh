@@ -72,7 +72,10 @@ class Row {
   }
 
   get #starts(): string {
-    return this.#one.project ? `Start in ${this.#one.project.name}` : "Start thread";
+    if (this.#one.project) {
+      return this.#one.subthread ? `Start subthread in ${this.#one.project.name}` : `Start in ${this.#one.project.name}`;
+    }
+    return this.#one.subthread ? "Start subthread" : "Start thread";
   }
 
   start() {
@@ -83,7 +86,8 @@ class Row {
     if (!this.isOpen) return;
     this.isOpen = false;
     this.el.className = "started";
-    this.el.replaceChildren(icon("told"), el("span", {}, "Started ", drawThread({ thread, title: this.#one.title }, this.#send), this.#one.project ? ` in ${this.#one.project.name}` : ""));
+    const prefix = this.#one.subthread ? "Started subthread " : "Started ";
+    this.el.replaceChildren(icon("told"), el("span", {}, prefix, drawThread({ thread, title: this.#one.title }, this.#send), this.#one.project ? ` in ${this.#one.project.name}` : ""));
   }
 
   #act(act: "start" | "here" | "dismiss") {

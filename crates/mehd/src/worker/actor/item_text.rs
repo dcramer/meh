@@ -156,11 +156,17 @@ pub(super) fn format_withdrawn(its: &Unanswered) -> String {
         ),
         Open::Question {
             offer: Some(offer), ..
-        } => format!(
-            "Your offer to start \"{}\" in its own thread is withdrawn. {why}. If it's still a \
-             task of its own, call thread_offer again.",
-            offer.title
-        ),
+        } => {
+            let place = match offer.subthread {
+                true => "as a subthread",
+                false => "in its own thread",
+            };
+            format!(
+                "Your offer to start \"{}\" {place} is withdrawn. {why}. If it's still a \
+                 separate task, call thread_suggest with ask: true again.",
+                offer.title
+            )
+        }
         Open::Question { text, .. } => format!(
             "Your question \"{text}\" is withdrawn. {why}. If you still need an answer, ask again."
         ),
@@ -169,10 +175,18 @@ pub(super) fn format_withdrawn(its: &Unanswered) -> String {
 
 pub(super) fn format_dismissed(asked: &str, offer: Option<&Offer>) -> String {
     match offer {
-        Some(Offer { title, .. }) => format!(
-            "The person dismissed your offer to start \"{title}\" in its own thread. That's \
-             neither a yes nor a no. Don't start on it or offer it again, unless they bring it up."
-        ),
+        Some(Offer {
+            title, subthread, ..
+        }) => {
+            let place = match subthread {
+                true => "as a subthread",
+                false => "in its own thread",
+            };
+            format!(
+                "The person dismissed your offer to start \"{title}\" {place}. That's neither a \
+                 yes nor a no. Don't start on it or offer it again, unless they bring it up."
+            )
+        }
         None => format!(
             "The person dismissed your question \"{asked}\" without answering it. That's no yes to \
              any choice. Don't ask it again, unless you can't go on without an answer."

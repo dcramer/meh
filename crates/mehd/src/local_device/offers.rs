@@ -2,11 +2,12 @@ use super::LocalDevice;
 use crate::{
     formatting::error_string,
     thread_validation::ThreadValidationError,
+    tools,
     worker::{Said, WorkerError},
 };
 use meh_link::{
     answer::Failure,
-    api::{StartThread, SuggestionAct},
+    api::{StartThread, SuggestionAct, ancestors, ask, threads::MOST_LEVELS_BELOW},
     habitat::{HabitatKind, Wanted},
     place,
     shared::Where,
@@ -27,18 +28,21 @@ impl LocalDevice {
         answer: String,
         device: Option<DeviceId>,
     ) -> Result<(), Failure> {
+        let _guard = self.lock_below(thread).await;
         let worker = self.worker();
         let person = device.unwrap_or(self.own());
         let offer = worker.open_offer(thread, question)?;
-        let offer = offer.filter(|_| answer == Offer::NEW_THREAD);
+        let offer = offer.filter(|offer| answer == offer.new_choice());
         let splits_off = match offer {
             Some(offer) => {
-                let id = the_same(question)?;
-                self.split_off(thread, id, offer.clone(), person).await?;
+                let id = self
+                    .start_suggested(thread, question.to_string(), offer.clone(), person)
+                    .await?;
                 Some(EventKind::ThreadSplitOff {
                     thread: id,
                     title: offer.title,
                     project: offer.project,
+                    subthread: offer.subthread,
                 })
             }
             None => None,
@@ -54,6 +58,7 @@ impl LocalDevice {
         act: SuggestionAct,
         device: Option<DeviceId>,
     ) -> Result<(), String> {
+        let _guard = self.lock_below(thread).await;
         let worker = self.worker();
         let person = device.unwrap_or(self.own());
         if worker.summary(thread).map_err(error_string)?.has_expired() {
@@ -72,20 +77,27 @@ impl LocalDevice {
             let content = vec![Block::text(to_do_here(&suggestion))];
             let said = Said {
                 id: Some(the_same(id)?),
+                settles_new_task: true,
                 ..Said::new(content, Some(person))
             };
             worker.hear(thread, said).await.map_err(error_string)?;
         }
         let end = match act {
             SuggestionAct::Start => {
-                let new = the_same(id)?;
+                let subthread = suggestion.subthread;
                 let task = Offer {
                     title: suggestion.title,
                     prompt: suggestion.prompt,
                     project: suggestion.project,
+                    subthread,
                 };
-                self.split_off(thread, new, task, person).await?;
-                SuggestionEnd::Started { thread: new }
+                let new = self
+                    .start_suggested(thread, id.to_string(), task, person)
+                    .await?;
+                SuggestionEnd::Started {
+                    thread: new,
+                    subthread,
+                }
             }
             SuggestionAct::Here => SuggestionEnd::Here,
             SuggestionAct::Dismiss => SuggestionEnd::Dismissed,
@@ -96,18 +108,19 @@ impl LocalDevice {
             .map_err(error_string)
     }
 
-    async fn split_off(
+    async fn start_suggested(
         &self,
         thread: ThreadId,
-        id: ThreadId,
+        key: String,
         task: Offer,
         person: DeviceId,
-    ) -> Result<(), String> {
-        let own = self.worker().summary(thread).map_err(error_string)?;
-        let its_own = self.worker().project(thread).map_err(error_string)?;
-        let project = match task.project {
+    ) -> Result<ThreadId, String> {
+        let worker = self.worker();
+        let own = worker.summary(thread).map_err(error_string)?;
+        let its_own = worker.project(thread).map_err(error_string)?;
+        let project = match &task.project {
             Some(other) if !place::is_beside(&self.state(), its_own, other.id) => {
-                let name = other.name;
+                let name = &other.name;
                 return Err(format!(
                     "{name} was removed, or isn't in this project's group anymore"
                 ));
@@ -115,11 +128,20 @@ impl LocalDevice {
             Some(other) => other.id,
             None => its_own,
         };
-        let least = match self.worker().is_sandboxed(thread).map_err(error_string)? {
+        if task.subthread {
+            return self
+                .start_suggested_subthread(thread, key, project, task, person)
+                .await;
+        }
+        let least = match worker.is_sandboxed(thread).map_err(error_string)? {
             true => HabitatKind::Sandbox,
             false => HabitatKind::Worktree,
         };
         let habitat = Wanted::AtLeast(least).on(&self.state(), project, self.own());
+        let id = worker
+            .planned_start(thread, &key, person)
+            .await
+            .map_err(error_string)?;
         let new = StartThread {
             id,
             on: Where::Computer { id: self.own() },
@@ -137,7 +159,97 @@ impl LocalDevice {
             prompt_source: None,
         };
         let started = self.start(new, None, None, Some(person)).await;
-        started.map(drop).map_err(error_string)
+        match started {
+            Ok(_) => Ok(id),
+            Err(error) => {
+                if !worker.has_begun(id).unwrap_or(true) {
+                    let _ = worker.clear_planned_start(thread, &key).await;
+                }
+                Err(error_string(error))
+            }
+        }
+    }
+
+    async fn start_suggested_subthread(
+        &self,
+        thread: ThreadId,
+        key: String,
+        project: meh_proto::id::ProjectId,
+        task: Offer,
+        person: DeviceId,
+    ) -> Result<ThreadId, String> {
+        let worker = self.worker();
+        let own = worker.summary(thread).map_err(error_string)?;
+        let its_own = worker.project(thread).map_err(error_string)?;
+        if own.archived.is_some() {
+            return Err("restore this thread before starting a subthread".to_owned());
+        }
+        let is_in_another = project != its_own;
+        if is_in_another && worker.is_sandboxed(thread).map_err(error_string)? {
+            return Err(
+                "a thread in a sandbox can't start subthreads in another project".to_owned(),
+            );
+        }
+        if is_in_another {
+            tools::can_start_there(self, project)
+                .await
+                .map_err(|problem| problem.to_string())?;
+        }
+        let all = self
+            .project_threads_with_families(its_own)
+            .await
+            .map_err(error_string)?
+            .into_known();
+        let existing = worker
+            .existing_planned_start(thread, &key)
+            .map_err(error_string)?;
+        let already_exists = existing.is_some_and(|planned| {
+            all.contains_key(&planned.thread) || worker.has_begun(planned.thread).unwrap_or(false)
+        });
+        let most = worker.advanced().subthreads as usize;
+        if !already_exists && tools::going_below(&all, thread) >= most {
+            return Err(format!(
+                "this thread already has {most} subthreads running, the most there can be"
+            ));
+        }
+        if ancestors(thread, |parent| all.get(&parent)?.summary.parent).count() >= MOST_LEVELS_BELOW
+        {
+            return Err("this thread is nested too deep to start more subthreads".to_owned());
+        }
+        if worker.is_chat(thread) && !is_in_another {
+            let habitat = worker.habitat(thread).map_err(error_string)?;
+            habitat
+                .commit_all("What a subthread starts from")
+                .await
+                .map_err(error_string)?;
+        }
+        let id = worker
+            .planned_start(thread, &key, person)
+            .await
+            .map_err(error_string)?;
+        let new = StartThread {
+            id,
+            on: Where::Computer { id: self.own() },
+            project,
+            profile: own.profile,
+            choice: own.choice,
+            content: vec![Block::text(task.prompt)],
+            parent: Some(thread),
+            sender: None,
+            title: Some(task.title),
+            notes: Notes::new(),
+            message: None,
+            may_wait: false,
+            habitat: None,
+            prompt_source: None,
+        };
+        let ask = ask::Start {
+            start: Box::new(new),
+            from: None,
+            parcel: None,
+        };
+        self.ask_with_retry(ask).await.map_err(error_string)?;
+        Ok(id)
     }
 }
 
@@ -179,6 +291,7 @@ mod tests {
             why: "It's broken.".into(),
             prompt: "Fix it".into(),
             project: None,
+            subthread: false,
         };
         assert_eq!(to_do_here(&suggestion), "Fix the footer\n\nFix it");
         suggestion.project = Some(OtherProject {

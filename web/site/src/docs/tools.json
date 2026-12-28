@@ -15,7 +15,7 @@
           "name": "scope",
           "kind": "enum",
           "required": false,
-          "about": "Always with items: what this request is to the thread. first_task: nothing is finished here yet. new_task: unrelated work, which builds on nothing done, found or decided here. Call thread_offer before you plan it. continuation: everything else, such as the next iteration, acting on what you found, or what a few tool calls settle. Also when you're unsure",
+          "about": "Always with items: what this request is to the thread. first_task: nothing is finished here yet. new_task: unrelated work, which builds on nothing done, found or decided here. Call thread_suggest with ask: true before you plan it. continuation: everything else, such as the next iteration, acting on what you found, or what a few tool calls settle. Also when you're unsure",
           "values": [
             "first_task",
             "continuation",
@@ -43,32 +43,8 @@
       ]
     },
     {
-      "name": "thread_offer",
-      "about": "Ask if a task gets its own thread. Call it before anything else when a request is a new_task or belongs in another project, or they ask you to split one off. Returns at once: then end your turn.",
-      "arguments": [
-        {
-          "name": "title",
-          "kind": "string",
-          "required": true,
-          "about": "The task in a few words, starting with a verb"
-        },
-        {
-          "name": "prompt",
-          "kind": "string",
-          "required": true,
-          "about": "The task as they'd send it to a new thread: what they asked, the files or area if you know them, and what done looks like. It can't see this conversation"
-        },
-        {
-          "name": "project",
-          "kind": "string",
-          "required": false,
-          "about": "The project it belongs in, by name or repository, if that isn't yours. Check project_list first. It starts from that project's default branch"
-        }
-      ]
-    },
-    {
       "name": "thread_suggest",
-      "about": "Suggest work you noticed outside this task, such as a bug in passing or a follow-up. They can start it from a card, and you carry on. Not for small or doubtful things, or what they asked for.",
+      "about": "Suggest another thread, as a subthread of this one or top-level. They can start it from a card while you carry on, or set ask to let them pick before doing an unrelated request.",
       "arguments": [
         {
           "name": "title",
@@ -77,22 +53,34 @@
           "about": "The work in a few words, starting with a verb"
         },
         {
-          "name": "why",
-          "kind": "string",
-          "required": true,
-          "about": "One or two plain sentences: what you noticed, and what the thread would do"
-        },
-        {
           "name": "prompt",
           "kind": "string",
           "required": true,
-          "about": "Everything a new thread needs to know, with the files and what done looks like. It can't see this conversation"
+          "about": "Everything the new thread needs to know, with the files and what done looks like. It can't see this conversation"
+        },
+        {
+          "name": "subthread",
+          "kind": "boolean",
+          "required": true,
+          "about": "true for a subthread below this one (follow-ups and related work), false for an independent top-level thread (unrelated tasks)"
+        },
+        {
+          "name": "why",
+          "kind": "string",
+          "required": false,
+          "about": "One or two plain sentences: what you noticed, and what the thread would do. Required unless ask is true"
+        },
+        {
+          "name": "ask",
+          "kind": "boolean",
+          "required": false,
+          "about": "Set true only before anything else when the person just asked for a new_task or work in another project, or asked to split one off. Returns at once: then end your turn"
         },
         {
           "name": "project",
           "kind": "string",
           "required": false,
-          "about": "The project it belongs in, by name or repository, if that isn't yours. Check project_list first. It starts from that project's default branch"
+          "about": "The project it belongs in, by name or repository, if that isn't yours. Check project_list first. A thread in another project starts from its default branch"
         }
       ]
     },

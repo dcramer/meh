@@ -340,6 +340,8 @@ pub struct Offer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "typescript", ts(optional))]
     pub project: Option<OtherProject>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub subthread: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -426,7 +428,19 @@ impl EventKind {
 
 impl Offer {
     pub const NEW_THREAD: &str = "New thread";
+    pub const NEW_SUBTHREAD: &str = "New subthread";
     pub const HERE: &str = "Do it here";
+
+    pub fn starts_new(answer: &str) -> bool {
+        matches!(answer, Self::NEW_THREAD | Self::NEW_SUBTHREAD)
+    }
+
+    pub fn new_choice(&self) -> &'static str {
+        match self.subthread {
+            true => Self::NEW_SUBTHREAD,
+            false => Self::NEW_THREAD,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -439,6 +453,8 @@ pub struct Suggestion {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "typescript", ts(optional))]
     pub project: Option<OtherProject>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub subthread: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -447,6 +463,8 @@ pub struct Suggestion {
 pub enum SuggestionEnd {
     Started {
         thread: ThreadId,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        subthread: bool,
     },
     Here,
     Dismissed,
@@ -1005,6 +1023,8 @@ pub enum EventKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "typescript", ts(optional))]
         project: Option<OtherProject>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        subthread: bool,
     },
     SubthreadStarted {
         thread: ThreadId,

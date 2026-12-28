@@ -229,6 +229,7 @@ pub struct Said {
     pub device: Option<DeviceId>,
     pub from: Option<Sender>,
     pub seen: Option<ClientCursor>,
+    pub settles_new_task: bool,
 }
 
 impl Said {
@@ -239,6 +240,7 @@ impl Said {
             device,
             from: None,
             seen: None,
+            settles_new_task: false,
         }
     }
 }
@@ -264,6 +266,7 @@ enum Command {
         device: Option<DeviceId>,
         from: Option<Sender>,
         seen: Option<ClientCursor>,
+        settles_new_task: bool,
         traceparent: Option<String>,
     },
     Edit {
@@ -353,6 +356,12 @@ enum Command {
     StayQuiet {
         tool_call: Option<SavedToolCall>,
     },
+    PlanStart {
+        key: String,
+        person: DeviceId,
+        done: oneshot::Sender<ThreadId>,
+    },
+    ClearPlannedStart(String),
     EndSuggestion {
         id: SuggestionId,
         end: SuggestionEnd,
@@ -1267,6 +1276,7 @@ impl Worker {
                     device: new.device,
                     from: new.sender,
                     seen: None,
+                    settles_new_task: false,
                     traceparent: meh_telemetry::here(),
                 };
                 self.ask(thread, first).await?;
@@ -1388,6 +1398,7 @@ impl Worker {
             device,
             from,
             seen,
+            settles_new_task,
         } = said;
         self.shared.media.describe(&mut content).await;
         let command = Command::Send {
@@ -1396,6 +1407,7 @@ impl Worker {
             device,
             from: from.filter(|_| device.is_none()),
             seen,
+            settles_new_task,
             traceparent: meh_telemetry::here(),
         };
         self.ask(thread, command).await
