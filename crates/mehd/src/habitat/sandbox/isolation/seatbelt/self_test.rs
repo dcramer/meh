@@ -57,7 +57,7 @@ impl Seatbelt {
             guard, environment, ..
         } = &prepared;
         let probe_bin = spec.layout.shared_dir().join("tries");
-        write_atomic(&probe_bin, meh_mac_room::TRIES_TO_GET_OUT, 0o755).map_err(err_string)?;
+        write_atomic(&probe_bin, meh_mac_room::SANDBOX_PROBE, 0o755).map_err(err_string)?;
         let job = format!("{}.job", guard.name);
         let mut command = Command::new(SANDBOX_EXEC_BIN);
         command

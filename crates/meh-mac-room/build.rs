@@ -29,7 +29,7 @@ const CHIPS: [Chip; 2] = [
 ];
 
 fn main() {
-    let sources = ["ports_from_the_block", "tries_to_get_out"];
+    let sources = ["port_interpose", "sandbox_probe"];
     for name in sources {
         println!("cargo:rerun-if-changed=src/{name}.c");
     }
