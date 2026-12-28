@@ -165,6 +165,26 @@ async fn discovery_tries_next_worker_on_none_and_does_not_overwrite_newer_choice
     assert!(found.icon.is_some());
     assert!(!found.superseded);
 
+    let discover_invalid = tokio::spawn(discover_project_icon(
+        office.gateway().clone(),
+        office.caller(),
+        DiscoverProjectIcon {
+            project,
+            expected: office.projects()[&project].icon.clone(),
+        },
+    ));
+    let invalid_first = office.worker.is_asked(is_find).await;
+    office.worker.answers(
+        office.gateway(),
+        invalid_first,
+        &Some(Bytes(b"not-a-png".to_vec())),
+    );
+    let valid_second = second.is_asked(is_find).await;
+    second.answers(office.gateway(), valid_second, &Some(png.clone()));
+    let recovered = discover_invalid.await.unwrap().unwrap();
+    assert!(recovered.icon.is_some());
+    assert!(!recovered.superseded);
+
     office
         .bench
         .gateway

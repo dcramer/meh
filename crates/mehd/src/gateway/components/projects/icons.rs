@@ -68,14 +68,21 @@ pub(super) async fn discover_project_icon(
     devices.push(last);
     let mut saw_none = false;
     let mut last_error = None;
-    let mut raw = None;
+    let mut found = None;
     for device in devices {
         let command = FindProjectIcon { project }.into();
         let what = order::Worker { command }.into();
         match asks::<FindProjectIcon>(&gateway, &caller, device, None, what).await {
             Ok(Some(bytes)) => {
-                raw = Some(bytes);
-                break;
+                let drawn = meh_telemetry::blocking(move || draw_png_only(&bytes.0))
+                    .await
+                    .ok()
+                    .flatten();
+                if let Some(drawn) = drawn {
+                    found = Some(drawn);
+                    break;
+                }
+                saw_none = true;
             }
             Ok(None) => {
                 saw_none = true;
@@ -85,7 +92,7 @@ pub(super) async fn discover_project_icon(
             }
         }
     }
-    let Some(bytes) = raw else {
+    let Some(found) = found else {
         if saw_none {
             return Ok(DiscoveredProjectIcon::default());
         }
@@ -93,13 +100,6 @@ pub(super) async fn discover_project_icon(
             Some(error) => Err(error),
             None => Ok(DiscoveredProjectIcon::default()),
         };
-    };
-    let found = meh_telemetry::blocking(move || draw_png_only(&bytes.0))
-        .await
-        .ok()
-        .flatten();
-    let Some(found) = found else {
-        return Ok(DiscoveredProjectIcon::default());
     };
     let caller = gateway.admits_again(&caller, &[Scope::Admin])?;
     let drawn = found.drawn;

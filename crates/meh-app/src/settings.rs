@@ -51,10 +51,17 @@ use std::{
     rc::Rc,
 };
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProjectIconBusy {
+    Uploading,
+    Finding,
+}
+
 #[derive(Default)]
 pub struct ProjectIconWork {
-    pub busy: Option<&'static str>,
+    pub busy: Option<ProjectIconBusy>,
     pub message: Option<String>,
+    pub generation: u64,
 }
 
 #[derive(Default)]

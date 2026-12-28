@@ -1,16 +1,18 @@
 use crate::{
     emblem,
     groups::Grouped,
-    look::{button_ground, look},
-    names::Named as _,
-    rows::{Head, Row, failed, group, needs_you, section, section_of},
+    look::{button_ground, button_pointed_at, look},
+    names::{self, Named as _},
+    rows::{Head, Row, failed, group, needs_you, panel, section, section_of},
     settings::{
+        ProjectIconBusy,
         connectors::{ADD_CONNECTOR, fit::name_and_host},
         habitat::HabitatOf,
     },
     shell::{At, Shell},
     ui::{self, Ring as _, Weight, mono},
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     connectors::differing_in,
@@ -111,6 +113,7 @@ impl Shell {
             emblem::project_tile(&current_icon, px(26.), px(6.), px(13.), px(11.), hub, cx);
         let work = self.fields.project_icons.get(&id);
         let busy = work.and_then(|it| it.busy);
+        let is_busy = busy.is_some();
         let message = work.and_then(|it| it.message.clone());
         let swatches = (0..PROJECT_TINT_COUNT).map(|index| {
             let (s_bg, _) = look.project_tint(index);
@@ -120,15 +123,26 @@ impl Shell {
                 .id(("icon-tint", index as usize))
                 .role(Role::Button)
                 .named(format!("Icon colour {}", index + 1))
-                .tab_index(0)
+                .when(!is_busy, |it| it.tab_index(0).cursor_pointer())
+                .when(is_busy, |it| it.opacity(0.5))
+                .flex_none()
                 .size(px(20.))
                 .rounded_full()
                 .bg(s_bg)
-                .cursor_pointer()
+                .children(names::off(is_busy))
                 .ring(look.focus)
                 .border_2()
                 .border_color(if selected { look.text } else { s_bg })
                 .on_click(cx.listener(move |shell, _, _, cx| {
+                    if shell
+                        .fields
+                        .project_icons
+                        .get(&id)
+                        .and_then(|it| it.busy)
+                        .is_some()
+                    {
+                        return;
+                    }
                     shell.fields.project_icons.remove(&id);
                     let mut next = current.clone().unwrap_or_default();
                     next.tint = Some(index);
@@ -148,97 +162,194 @@ impl Shell {
             .as_ref()
             .and_then(|it| it.label.clone())
             .unwrap_or_else(|| label.clone());
-        let letters = ui::button("icon-letters", "Letters…", Weight::Plain, cx).on_click(
-            cx.listener(move |shell, _, window, cx| {
-                let current = current_for_letters.clone();
-                let default_label = default_label.clone();
-                shell.ask_for(
-                    "Project icon letters (1–2 characters)",
-                    &letters_value,
-                    "Save",
-                    move |shell, typed, _, cx| {
-                        shell.fields.project_icons.remove(&id);
-                        let trimmed = typed.trim();
-                        let mut next = current.clone().unwrap_or_default();
-                        next.image = None;
-                        let had_custom_label = current
-                            .as_ref()
-                            .and_then(|it| it.label.as_deref())
-                            .is_some();
-                        let unchanged_default = !had_custom_label
-                            && trimmed
-                                .chars()
-                                .flat_map(char::to_uppercase)
-                                .eq(default_label.chars());
-                        next.label =
-                            (!trimmed.is_empty() && !unchanged_default).then(|| trimmed.to_owned());
-                        let icon = (!next.is_empty()).then_some(next);
-                        shell.change(Change::ProjectIcon { project: id, icon }, cx);
+        let letters_width = steady_button_width(&["Letters…"], &[], window);
+        let letters = steady_action_button(
+            "icon-letters",
+            "Letters…",
+            "Letters…",
+            None,
+            is_busy,
+            letters_width,
+            cx,
+        )
+        .on_click(cx.listener(move |shell, _, window, cx| {
+            if shell
+                .fields
+                .project_icons
+                .get(&id)
+                .and_then(|it| it.busy)
+                .is_some()
+            {
+                return;
+            }
+            let current = current_for_letters.clone();
+            let default_label = default_label.clone();
+            shell.ask_for(
+                "Project icon letters (1–2 characters)",
+                &letters_value,
+                "Save",
+                move |shell, typed, _, cx| {
+                    shell.fields.project_icons.remove(&id);
+                    let trimmed = typed.trim();
+                    let mut next = current.clone().unwrap_or_default();
+                    next.image = None;
+                    let had_custom_label = current
+                        .as_ref()
+                        .and_then(|it| it.label.as_deref())
+                        .is_some();
+                    let unchanged_default = !had_custom_label
+                        && trimmed
+                            .chars()
+                            .flat_map(char::to_uppercase)
+                            .eq(default_label.chars());
+                    next.label =
+                        (!trimmed.is_empty() && !unchanged_default).then(|| trimmed.to_owned());
+                    let icon = (!next.is_empty()).then_some(next);
+                    shell.change(Change::ProjectIcon { project: id, icon }, cx);
+                },
+                window,
+                cx,
+            );
+        }));
+        let image_width = steady_button_width(&["Image…", "Replace…"], &["Saving…"], window);
+        let find_width = steady_button_width(&["Find in repo"], &["Looking…"], window);
+        let reset_width = steady_button_width(&["Reset"], &[], window);
+        let image_label = if has_image { "Replace…" } else { "Image…" };
+        let image_uploading = busy == Some(ProjectIconBusy::Uploading);
+        let image_btn = steady_action_button(
+            "icon-image",
+            image_label,
+            image_label,
+            image_uploading.then_some("Saving…"),
+            is_busy,
+            image_width,
+            cx,
+        )
+        .on_click(cx.listener(move |shell, _, window, cx| {
+            shell.choose_project_icon_image(id, window, cx);
+        }));
+        let expected_for_find = current_override.clone();
+        let finding = busy == Some(ProjectIconBusy::Finding);
+        let find_btn = steady_action_button(
+            "icon-find",
+            "Find in repo",
+            "Find in repo",
+            finding.then_some("Looking…"),
+            is_busy,
+            find_width,
+            cx,
+        )
+        .on_click(cx.listener(move |shell, _, _, cx| {
+            shell.discover_project_icon(id, expected_for_find.clone(), cx);
+        }));
+        let reset = if current_override.is_some() {
+            steady_action_button(
+                "icon-reset",
+                "Reset",
+                "Reset",
+                None,
+                is_busy,
+                reset_width,
+                cx,
+            )
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                if shell
+                    .fields
+                    .project_icons
+                    .get(&id)
+                    .and_then(|it| it.busy)
+                    .is_some()
+                {
+                    return;
+                }
+                shell.fields.project_icons.remove(&id);
+                shell.change(
+                    Change::ProjectIcon {
+                        project: id,
+                        icon: None,
                     },
-                    window,
                     cx,
                 );
-            }),
-        );
-        let image_label = if has_image { "Replace…" } else { "Image…" };
-        let image_btn = ui::button("icon-image", image_label, Weight::Plain, cx).on_click(
-            cx.listener(move |shell, _, window, cx| {
-                shell.choose_project_icon_image(id, window, cx);
-            }),
-        );
-        let expected_for_find = current_override.clone();
-        let find_btn = ui::button("icon-find", "Find in repo", Weight::Plain, cx).on_click(
-            cx.listener(move |shell, _, _, cx| {
-                shell.discover_project_icon(id, expected_for_find.clone(), cx);
-            }),
-        );
-        let reset = current_override.is_some().then(|| {
-            ui::button("icon-reset", "Reset", Weight::Plain, cx).on_click(cx.listener(
-                move |shell, _, _, cx| {
-                    shell.fields.project_icons.remove(&id);
-                    shell.change(
-                        Change::ProjectIcon {
-                            project: id,
-                            icon: None,
-                        },
-                        cx,
-                    );
-                },
-            ))
-        });
-        let separator = div().w(px(1.)).h(px(16.)).bg(look.line);
-        let controls = if let Some(words) = busy {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .child(ui::spinner(&look))
-                .child(div().text_size(px(12.)).text_color(look.quiet).child(words))
+            }))
+            .into_any_element()
         } else {
             div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .child(div().flex().items_center().gap(px(5.)).children(swatches))
-                .child(letters)
-                .child(separator)
-                .child(image_btn)
-                .child(find_btn)
-                .children(reset)
+                .flex_none()
+                .w(reset_width)
+                .h(px(28.))
+                .into_any_element()
         };
+        let separator = div().flex_none().w(px(1.)).h(px(16.)).bg(look.line);
+        let controls = div()
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(5.))
+                    .children(swatches),
+            )
+            .child(letters)
+            .child(separator)
+            .child(image_btn)
+            .child(find_btn)
+            .child(reset);
         let detail = match message {
             Some(words) => words,
-            None if has_image => {
-                "Using an image icon. Pick a colour or Reset to switch back to letters.".to_owned()
-            }
+            None if has_image => "Pick a colour or Reset to use letters.".to_owned(),
             None => "Shown wherever this project appears.".to_owned(),
         };
-        let _ = window;
-        let row = Row::new("Icon")
-            .lead(preview)
-            .detail(detail)
-            .control(controls);
-        section("Appearance", [row.render(cx)])
+        let header = div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .size(px(26.))
+                    .items_center()
+                    .justify_center()
+                    .child(preview),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.))
+                    .child(
+                        div()
+                            .text_size(ui::CONTROL)
+                            .font_weight(FontWeight::MEDIUM)
+                            .child("Icon"),
+                    )
+                    .child(
+                        ui::quiet(detail.clone(), cx)
+                            .id("icon-detail")
+                            .h(px(20.))
+                            .line_height(px(20.))
+                            .min_w_0()
+                            .truncate()
+                            .tooltip(ui::tip(detail, &self.holes)),
+                    ),
+            );
+        let row = panel(cx)
+            .id("Icon")
+            .flex_col()
+            .flex_nowrap()
+            .items_start()
+            .gap(px(10.))
+            .child(header)
+            .child(controls);
+        section("Appearance", [row])
     }
 
     fn choose_project_icon_image(
@@ -247,6 +358,15 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self
+            .fields
+            .project_icons
+            .get(&project)
+            .and_then(|it| it.busy)
+            .is_some()
+        {
+            return;
+        }
         let Some(link) = self.hub.read(cx).link.clone() else {
             return;
         };
@@ -264,12 +384,21 @@ impl Shell {
             let Some(path) = paths.pop() else {
                 return;
             };
-            let _ = shell.update(cx, |shell, cx| {
+            let started = shell.update(cx, |shell, cx| {
                 let entry = shell.fields.project_icons.entry(project).or_default();
-                entry.busy = Some("Uploading…");
+                if entry.busy.is_some() {
+                    return None;
+                }
+                entry.generation = entry.generation.wrapping_add(1);
+                entry.busy = Some(ProjectIconBusy::Uploading);
                 entry.message = None;
+                let generation = entry.generation;
                 cx.notify();
+                Some(generation)
             });
+            let Ok(Some(generation)) = started else {
+                return;
+            };
             let read = cx
                 .background_spawn(async move {
                     let file = std::fs::File::open(&path)
@@ -296,7 +425,12 @@ impl Shell {
                 Err(why) => Some(why),
             };
             let _ = shell.update(cx, |shell, cx| {
-                let entry = shell.fields.project_icons.entry(project).or_default();
+                let Some(entry) = shell.fields.project_icons.get_mut(&project) else {
+                    return;
+                };
+                if entry.generation != generation {
+                    return;
+                }
                 entry.busy = None;
                 entry.message = outcome;
                 cx.notify();
@@ -311,12 +445,23 @@ impl Shell {
         expected: Option<ProjectIconOverride>,
         cx: &mut Context<Self>,
     ) {
+        if self
+            .fields
+            .project_icons
+            .get(&project)
+            .and_then(|it| it.busy)
+            .is_some()
+        {
+            return;
+        }
         let Some(link) = self.hub.read(cx).link.clone() else {
             return;
         };
         let entry = self.fields.project_icons.entry(project).or_default();
-        entry.busy = Some("Looking…");
+        entry.generation = entry.generation.wrapping_add(1);
+        entry.busy = Some(ProjectIconBusy::Finding);
         entry.message = None;
+        let generation = entry.generation;
         cx.notify();
         cx.spawn(async move |shell, cx| {
             let outcome = match link.tell(DiscoverProjectIcon { project, expected }).await {
@@ -325,7 +470,12 @@ impl Shell {
                 Err(why) => Some(why.to_string()),
             };
             let _ = shell.update(cx, |shell, cx| {
-                let entry = shell.fields.project_icons.entry(project).or_default();
+                let Some(entry) = shell.fields.project_icons.get_mut(&project) else {
+                    return;
+                };
+                if entry.generation != generation {
+                    return;
+                }
                 entry.busy = None;
                 entry.message = outcome;
                 cx.notify();
@@ -646,6 +796,68 @@ impl Shell {
                 .render(cx)
         }));
         section("Environment", rows)
+    }
+}
+
+fn steady_button_width(labels: &[&str], spinner_labels: &[&str], window: &Window) -> Pixels {
+    let border = 2.;
+    let spinner_extra = 13. + 6.;
+    let plain = labels
+        .iter()
+        .map(|label| ui::button_width(label, window) + border);
+    let busy = spinner_labels
+        .iter()
+        .map(|label| ui::button_width(label, window) + spinner_extra + border);
+    px(plain.chain(busy).fold(0.0_f32, f32::max).ceil())
+}
+
+fn steady_action_button(
+    id: &'static str,
+    name: &'static str,
+    label: &'static str,
+    busy_label: Option<&'static str>,
+    any_busy: bool,
+    width: Pixels,
+    cx: &App,
+) -> Stateful<Div> {
+    let look = look(cx);
+    let (ground, pointed_at) = (button_ground(&look), button_pointed_at(&look));
+    let dimmed = any_busy && busy_label.is_none();
+    let base = div()
+        .id(id)
+        .role(Role::Button)
+        .named(busy_label.unwrap_or(name))
+        .when(!any_busy, |it| it.tab_index(0))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .gap(px(6.))
+        .w(width)
+        .h(px(28.))
+        .px(px(11.))
+        .rounded(px(6.))
+        .text_size(ui::CONTROL)
+        .ring(look.focus)
+        .bg(ground)
+        .text_color(if busy_label.is_some() {
+            look.quiet
+        } else {
+            look.text
+        })
+        .when(!any_busy, |it| {
+            it.cursor_pointer()
+                .hover(move |style| style.bg(pointed_at))
+                .active(|style| style.opacity(0.7))
+        })
+        .when(any_busy, |it| it.cursor_default())
+        .when(dimmed, |it| it.opacity(0.5))
+        .children(names::off(any_busy));
+    match busy_label {
+        Some(words) => base
+            .child(ui::spinner(&look))
+            .child(div().min_w_0().truncate().child(words)),
+        None => base.child(div().min_w_0().truncate().child(label)),
     }
 }
 
