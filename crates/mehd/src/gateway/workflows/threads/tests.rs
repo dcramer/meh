@@ -1074,6 +1074,72 @@ async fn a_thread_marked_unread_isnt_read_again_by_what_you_read_before() {
 }
 
 #[tokio::test]
+async fn read_time_survives_offline_workers_restarts_and_takeovers() {
+    let mut home = Home::new();
+    let thread = home.start.id;
+    home.lists_as(Some(5));
+    assert_eq!(home.listed().read_at_ms, None);
+
+    home.reads(3).unwrap();
+    assert_eq!(home.unread(), Some(5));
+    assert_eq!(
+        home.listed().read_at_ms,
+        None,
+        "stale upto leaves it unread"
+    );
+
+    home.gateway.unlink(home.near.id, home.near.link);
+    home.reads(5).unwrap();
+    let first_read = home.listed().read_at_ms.expect("gateway stamped read time");
+    assert_eq!(home.unread(), None);
+
+    home.reads(5).unwrap();
+    assert_eq!(
+        home.listed().read_at_ms,
+        Some(first_read),
+        "duplicate read leaves read time alone"
+    );
+
+    home.restarts();
+    assert_eq!(home.listed().read_at_ms, Some(first_read));
+
+    home.near.comes_back(&home.gateway);
+    home.lists_as(None);
+    assert_eq!(
+        home.listed().read_at_ms,
+        Some(first_read),
+        "worker acknowledgement keeps gateway read time"
+    );
+
+    home.gateway.unlink(home.near.id, home.near.link);
+    mark_unread(home.gateway.clone(), home.someone(), MarkUnread { thread })
+        .await
+        .unwrap();
+    assert!(home.unread().is_some());
+    home.reads(u64::MAX).unwrap();
+    let second_read = home.listed().read_at_ms.unwrap();
+    assert!(second_read >= first_read);
+    home.near.comes_back(&home.gateway);
+    home.lists_as(None);
+    assert_eq!(
+        home.listed().read_at_ms,
+        Some(second_read),
+        "offline unread-then-read survives reconnect"
+    );
+
+    let mut copy = home.listed().summary;
+    copy.seq += 1;
+    home.has(&home.far, &[(thread, copy)]);
+    home.has(&home.near, &[]);
+    assert_eq!(home.listed().worker, home.far.id);
+    assert_eq!(
+        home.listed().read_at_ms,
+        Some(second_read),
+        "copy taking over keeps gateway read time"
+    );
+}
+
+#[tokio::test]
 async fn a_thread_comes_with_what_its_device_has_of_it() {
     let home = Home::new();
     home.lists();

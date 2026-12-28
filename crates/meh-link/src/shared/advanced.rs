@@ -12,6 +12,7 @@ const DAY_MS: u64 = 24 * HOUR_MS;
 const TEMPORARY: RangeInclusive<u64> = GB..=100_000 * GB;
 const ARCHIVED: RangeInclusive<u64> = 100 * MB..=100_000 * GB;
 const FINISHED_DAYS: RangeInclusive<u32> = 1..=365;
+const HIDE_READ_HOURS: RangeInclusive<u32> = 1..=8760;
 const COMPLETED_HOURS: RangeInclusive<u32> = 1..=8760;
 const UNUSED_DAYS: RangeInclusive<u32> = 1..=3650;
 const ARCHIVED_DAYS: RangeInclusive<u32> = 1..=3650;
@@ -35,6 +36,7 @@ pub struct Advanced {
     pub finished_days: Option<u32>,
     #[serde(rename = "worktrees", deserialize_with = "in_an_app::or_usual")]
     pub temporary: TemporaryLimit,
+    pub hide_read_hours: Option<u32>,
     pub unused_days: Option<u32>,
     pub completed_hours: Option<u32>,
     pub archived_days: Option<u32>,
@@ -59,6 +61,7 @@ pub enum Limit {
     FinishedDays(Option<u32>),
     #[serde(rename = "worktrees")]
     Temporary(TemporaryLimit),
+    HideReadHours(Option<u32>),
     UnusedDays(Option<u32>),
     CompletedHours(Option<u32>),
     ArchivedDays(Option<u32>),
@@ -93,6 +96,7 @@ impl Advanced {
     pub const USUAL: Self = Self {
         finished_days: Some(1),
         temporary: TemporaryLimit::Automatic,
+        hide_read_hours: Some(24),
         unused_days: Some(30),
         completed_hours: Some(1),
         archived_days: Some(30),
@@ -106,6 +110,10 @@ impl Advanced {
 
     pub fn finished_stays_ms(&self) -> Option<u64> {
         self.finished_days.map(|days| u64::from(days) * DAY_MS)
+    }
+
+    pub fn hide_read_after_ms(&self) -> Option<u64> {
+        self.hide_read_hours.map(|hours| u64::from(hours) * HOUR_MS)
     }
 
     pub fn archiving(&self) -> Archiving {
@@ -150,6 +158,12 @@ impl Advanced {
                     within(&TEMPORARY, bytes, size)?;
                 }
                 self.temporary = most;
+            }
+            Limit::HideReadHours(hours) => {
+                if let Some(hours) = &hours {
+                    within(&HIDE_READ_HOURS, hours, number)?;
+                }
+                self.hide_read_hours = hours;
             }
             Limit::UnusedDays(days) => {
                 if let Some(days) = &days {
@@ -221,6 +235,11 @@ impl Limit {
             Self::Temporary(TemporaryLimit::Unlimited) => {
                 "let no worktrees and sandboxes be removed sooner".to_owned()
             }
+            Self::HideReadHours(Some(hours)) => {
+                let after = count(hours.into(), "hour");
+                format!("let read threads move to Other threads after {after}")
+            }
+            Self::HideReadHours(None) => "turned off hiding read threads by age".to_owned(),
             Self::UnusedDays(Some(days)) => {
                 let after = count(days.into(), "day");
                 format!("let threads be archived after {after} without use")
@@ -269,11 +288,15 @@ mod tests {
     fn what_one_doesnt_say_is_as_it_was() {
         let read = |json| serde_json::from_value::<Advanced>(json).unwrap();
         assert_eq!(read(json!({})), Advanced::default());
-        let forever = read(json!({ "archived_days": null }));
+        assert_eq!(read(json!({})).hide_read_after_ms(), Some(24 * HOUR_MS));
+        let forever = read(json!({ "archived_days": null, "hide_read_hours": null }));
         assert_eq!(forever.expiry().stays_ms(), None);
-        let some = read(json!({ "worktrees": { "bytes": 5 }, "archived_days": 7 }));
+        assert_eq!(forever.hide_read_after_ms(), None);
+        let some =
+            read(json!({ "worktrees": { "bytes": 5 }, "archived_days": 7, "hide_read_hours": 72 }));
         assert_eq!(some.temporary, TemporaryLimit::Bytes(5));
         assert_eq!(some.expiry().stays_ms(), Some(7 * DAY_MS));
+        assert_eq!(some.hide_read_after_ms(), Some(72 * HOUR_MS));
         let limited = read(json!({ "turns_alone": 32, "subthreads": 4 }));
         assert_eq!(limited.subthreads, 4);
         let turns = json!(limited)["turns_alone"].clone();
@@ -298,6 +321,8 @@ mod tests {
         let nothing = [
             Limit::FinishedDays(Some(0)),
             Limit::Temporary(TemporaryLimit::Bytes(0)),
+            Limit::HideReadHours(Some(0)),
+            Limit::HideReadHours(Some(8761)),
             Limit::UnusedDays(Some(0)),
             Limit::CompletedHours(Some(0)),
             Limit::ArchivedDays(Some(0)),
@@ -313,8 +338,10 @@ mod tests {
         assert_eq!(advanced, Advanced::default());
         let tiny = advanced.set(Limit::AppCacheBytes(MB)).unwrap_err();
         assert_eq!(tiny, "1 MB is too small. It can be 100 MB to 20 GB.");
+        advanced.set(Limit::HideReadHours(None)).unwrap();
         advanced.set(Limit::ArchivedDays(None)).unwrap();
         let wanted = Advanced {
+            hide_read_hours: None,
             archived_days: None,
             ..Advanced::default()
         };

@@ -20,8 +20,6 @@ use std::{
     iter::once,
 };
 
-pub const OLDER_AFTER_MS: u64 = 7 * 24 * 60 * 60 * 1000;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Group {
     Pinned,
@@ -156,6 +154,7 @@ pub fn sections(index: &Index, showing: &Showing, now: u64) -> Vec<Section> {
     let families = families(index, showing);
     let icons = project_icon::all(&index.state.projects);
     let selected = showing.open.and_then(|id| top_of(index, showing, id));
+    let hide_after_ms = index.state.advanced.hide_read_after_ms();
     let mut pinned = vec![];
     let mut for_you = vec![];
     let mut recent = vec![];
@@ -174,13 +173,10 @@ pub fn sections(index: &Index, showing: &Showing, now: u64) -> Vec<Section> {
             continue;
         }
         let is_working_like = matches!(row.state, State::Working | State::Later);
-        let is_older = now > 0
-            && listed.summary.last_active_ms > 0
-            && now.saturating_sub(listed.summary.last_active_ms) > OLDER_AFTER_MS;
         let in_other = if is_working_like {
             !showing.show_working
         } else {
-            is_older
+            is_family_older(index, showing, top, below, now, hide_after_ms)
         };
         if in_other {
             other.push(row);
@@ -207,6 +203,37 @@ pub fn sections(index: &Index, showing: &Showing, now: u64) -> Vec<Section> {
         });
     }
     sections
+}
+
+fn is_family_older(
+    index: &Index,
+    showing: &Showing,
+    top: ThreadId,
+    below: &[ThreadId],
+    now: u64,
+    hide_after_ms: Option<u64>,
+) -> bool {
+    let Some(after) = hide_after_ms.filter(|_| now > 0) else {
+        return false;
+    };
+    let mut since = 0u64;
+    for id in once(top).chain(below.iter().copied()) {
+        let Some(listed) = index.threads.get(&id) else {
+            continue;
+        };
+        if showing.is_put_away(id, listed) {
+            continue;
+        }
+        if listed.summary.pinned || (id != top && showing.state(id, listed).is_for_you()) {
+            return false;
+        }
+        let member_since = listed
+            .summary
+            .last_active_ms
+            .max(listed.read_at_ms.unwrap_or(0));
+        since = since.max(member_since);
+    }
+    since > 0 && now.saturating_sub(since) >= after
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1191,9 +1218,10 @@ pub(crate) mod tests {
     #[test]
     fn other_threads_holds_working_by_default_and_older_idle_threads() {
         let mut bench = Bench::new();
-        let now = 20 * 24 * 60 * 60 * 1000;
+        let day = 24 * 60 * 60 * 1000;
+        let now = 20 * day;
         let older = bench.thread("Older", |s| {
-            s.last_active_ms = now - OLDER_AFTER_MS - 60_000;
+            s.last_active_ms = now - day - 60_000;
         });
         let working = bench.thread("Working", |s| {
             s.last_active_ms = now - 60_000;
@@ -1264,7 +1292,7 @@ pub(crate) mod tests {
             other_expanded: true,
             ..Showing::default()
         };
-        let older_age = words::age(now - OLDER_AFTER_MS - 60_000, now);
+        let older_age = words::age(now - day - 60_000, now);
         assert_eq!(
             lines(&sections(&bench.index, &expanded, now)),
             [
@@ -1277,6 +1305,181 @@ pub(crate) mod tests {
                 &format!("  Older {older_age}"),
             ]
         );
+    }
+
+    #[test]
+    fn read_aging_counts_from_when_read_and_respects_advanced_limit() {
+        let hour = 60 * 60 * 1000;
+        let day = 24 * hour;
+        let now = 20 * day;
+        let mut bench = Bench::new();
+
+        let unread = bench.thread("Old unread", |s| {
+            s.last_active_ms = now - 5 * day;
+            s.unread = Some(1);
+        });
+        let failed = bench.thread("Old failed", |s| {
+            s.last_active_ms = now - 5 * day;
+            s.pretend("failed", true);
+            s.unread = Some(1);
+        });
+        let asks = bench.thread("Old asks", |s| {
+            s.last_active_ms = now - 5 * day;
+            s.question = Some(QuestionId::made_at(1));
+        });
+        let pinned = bench.thread("Old pinned", |s| {
+            s.pinned = true;
+            s.last_active_ms = now - 5 * day;
+        });
+        let read_recently = bench.thread("Read recently", |s| {
+            s.last_active_ms = now - 3 * day;
+        });
+        bench
+            .index
+            .threads
+            .get_mut(&read_recently)
+            .unwrap()
+            .read_at_ms = Some(now - 23 * hour);
+
+        let read_exact = bench.thread("Read 24h ago", |s| {
+            s.last_active_ms = now - 3 * day;
+        });
+        bench.index.threads.get_mut(&read_exact).unwrap().read_at_ms = Some(now - day);
+
+        let restored = bench.thread("Restored", |s| {
+            s.last_active_ms = now - 2 * hour;
+        });
+        bench.index.threads.get_mut(&restored).unwrap().read_at_ms = Some(now - 5 * day);
+
+        let _ = (unread, failed, asks, pinned);
+        let showing = Showing {
+            other_expanded: true,
+            ..Showing::default()
+        };
+        assert_eq!(
+            lines(&sections(&bench.index, &showing, now)),
+            [
+                "pinned",
+                "  Old pinned 5d",
+                "for_you",
+                "  Old asks 5d",
+                "  Old failed 5d",
+                "  Old unread 5d",
+                "recent",
+                "  Restored 2h",
+                "  Read recently 3d",
+                "other",
+                "  Read 24h ago 3d",
+            ]
+        );
+
+        bench.index.state.advanced.hide_read_hours = Some(12);
+        assert_eq!(
+            lines(&sections(&bench.index, &showing, now)),
+            [
+                "pinned",
+                "  Old pinned 5d",
+                "for_you",
+                "  Old asks 5d",
+                "  Old failed 5d",
+                "  Old unread 5d",
+                "recent",
+                "  Restored 2h",
+                "other",
+                "  Read 24h ago 3d",
+                "  Read recently 3d",
+            ]
+        );
+
+        bench.index.state.advanced.hide_read_hours = None;
+        assert_eq!(
+            lines(&sections(&bench.index, &showing, now)),
+            [
+                "pinned",
+                "  Old pinned 5d",
+                "for_you",
+                "  Old asks 5d",
+                "  Old failed 5d",
+                "  Old unread 5d",
+                "recent",
+                "  Restored 2h",
+                "  Read 24h ago 3d",
+                "  Read recently 3d",
+            ]
+        );
+    }
+
+    #[test]
+    fn family_stays_in_recent_for_unread_or_recently_read_subthread() {
+        let hour = 60 * 60 * 1000;
+        let day = 24 * hour;
+        let now = 20 * day;
+        let mut bench = Bench::new();
+
+        let unread_parent = bench.thread("Has unread child", |s| {
+            s.last_active_ms = now - 3 * day;
+        });
+        bench.thread("Unread child", |s| {
+            s.parent = Some(unread_parent);
+            s.last_active_ms = now - 3 * day;
+            s.unread = Some(1);
+        });
+
+        let fresh_child_parent = bench.thread("Has freshly read child", |s| {
+            s.last_active_ms = now - 3 * day;
+        });
+        let fresh_child = bench.thread("Fresh child", |s| {
+            s.parent = Some(fresh_child_parent);
+            s.last_active_ms = now - 3 * day;
+        });
+        bench
+            .index
+            .threads
+            .get_mut(&fresh_child)
+            .unwrap()
+            .read_at_ms = Some(now - 2 * hour);
+
+        let pinned_child_parent = bench.thread("Has pinned child", |s| {
+            s.last_active_ms = now - 3 * day;
+        });
+        bench.thread("Pinned child", |s| {
+            s.parent = Some(pinned_child_parent);
+            s.last_active_ms = now - 3 * day;
+            s.pinned = true;
+        });
+
+        let archived_child_parent = bench.thread("Has archived child", |s| {
+            s.last_active_ms = now - 3 * day;
+        });
+        let archived_child = bench.thread("Archived child", |s| {
+            s.parent = Some(archived_child_parent);
+            s.last_active_ms = now - hour;
+            s.archived = Some(Archived::ByHand);
+        });
+        let _ = archived_child;
+
+        let showing = Showing {
+            other_expanded: true,
+            ..Showing::default()
+        };
+        let shown = sections(&bench.index, &showing, now);
+        assert_eq!(
+            lines(&shown),
+            [
+                "recent",
+                "  Has pinned child 3d",
+                "  Has freshly read child 3d",
+                "  Has unread child 3d",
+                "other",
+                "  Has archived child 3d",
+            ]
+        );
+        let unread_row = shown[0]
+            .rows
+            .iter()
+            .find(|row| row.thread == unread_parent)
+            .unwrap();
+        assert_eq!(unread_row.state, State::Quiet);
     }
 
     #[test]

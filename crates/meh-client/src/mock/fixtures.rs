@@ -165,7 +165,8 @@ impl ThreadLog {
 
     pub fn listed_after(&self, before: Listed) -> Listed {
         let mut listed = Listed::new(self.worker, self.project, self.summary.clone());
-        (listed.there, listed.whats_new) = (before.there, before.whats_new);
+        (listed.there, listed.whats_new, listed.read_at_ms) =
+            (before.there, before.whats_new, before.read_at_ms);
         listed.with(self.there(), false)
     }
 

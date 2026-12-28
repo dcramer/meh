@@ -459,6 +459,8 @@ pub struct Listed {
     pub status: Status,
     #[serde(default)]
     pub whats_new: Option<WhatsNew>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_at_ms: Option<u64>,
     #[serde(skip)]
     pub permission: Option<permissions::OpenPermission>,
 }
@@ -472,6 +474,7 @@ impl Listed {
             there: There::default(),
             status: Status::default(),
             whats_new: Some(WhatsNew::default()),
+            read_at_ms: None,
             permission: None,
         }
         .with(There::default(), false)

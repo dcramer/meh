@@ -1118,8 +1118,18 @@ impl Mock {
             ReadThread::NAME | MarkUnread::NAME => {
                 let unread = name == MarkUnread::NAME;
                 let because = None;
-                self.append_event(thread, EventKind::Unread { unread, because });
+                let was_unread = !unread
+                    && self
+                        .lock()
+                        .index
+                        .threads
+                        .get(&thread)
+                        .is_some_and(|listed| listed.summary.unread.is_some());
+                let event = self.append_event(thread, EventKind::Unread { unread, because });
                 if !unread {
+                    if was_unread && let Some(event) = event {
+                        self.changes_listed(thread, |listed| listed.read_at_ms = Some(event.at_ms));
+                    }
                     self.isnt_unread(thread);
                 }
                 reply(&())

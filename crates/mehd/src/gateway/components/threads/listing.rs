@@ -38,18 +38,21 @@ pub struct Said {
 fn said(index: &Index, listing: &Listing, thread: ThreadId, listed: Listed) -> Said {
     let info = index.workers.get(&listed.worker);
     let known = index.threads.get(&thread);
-    let (seq, whats_new) = (
+    let (seq, whats_new, read_at_ms) = (
         listed.summary.seq,
         known.and_then(|its| its.whats_new.clone()),
+        known.and_then(|its| its.read_at_ms),
     );
     let listed = match known {
         Some(known) if known.worker == listed.worker => Listed {
             there: known.there.clone(),
             whats_new,
+            read_at_ms,
             ..listed
         },
         Some(_) => Listed {
             whats_new,
+            read_at_ms,
             ..listed
         }
         .is_taken_over(seq),
@@ -217,6 +220,7 @@ pub fn is_read(step: &mut Step, thread: ThreadId, upto: u64) -> Result<()> {
     let listed = step.index().threads.get(&thread);
     let mut listed = listed.ok_or(GatewayError::NoThread)?.clone();
     isnt_unread(&mut listed);
+    listed.read_at_ms = Some(step.now_ms());
     set(step.tx(), ValueKind::ReadUpto, &thread, Some(&upto))?;
     step.change(move |state: &mut State| {
         state.listing.read.insert(thread, upto);

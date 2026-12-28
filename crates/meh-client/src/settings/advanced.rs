@@ -7,6 +7,7 @@ use meh_link::{
 };
 
 const FINISHED_DAYS: [u32; 3] = [1, 3, 7];
+const HIDE_READ_HOURS: [u32; 4] = [12, 24, 3 * 24, 7 * 24];
 const UNUSED_DAYS: [u32; 3] = [7, 30, 90];
 const COMPLETED_HOURS: [u32; 3] = [1, 24, 7 * 24];
 const ARCHIVED_DAYS: [u32; 4] = [7, 30, 90, 365];
@@ -83,6 +84,13 @@ fn said(limit: Limit) -> String {
         days => words::count(u64::from(days), "day"),
     };
     match limit {
+        Limit::HideReadHours(Some(hours)) => {
+            let after = match hours {
+                hours if hours > 24 && hours % 24 == 0 => days(hours / 24),
+                hours => words::count(u64::from(hours), "hour"),
+            };
+            format!("After {after}")
+        }
         Limit::UnusedDays(Some(most)) | Limit::FinishedDays(Some(most)) => {
             format!("After {} idle", days(most))
         }
@@ -101,7 +109,8 @@ fn said(limit: Limit) -> String {
         Limit::Temporary(TemporaryLimit::Bytes(bytes)) => {
             format!("Over {} on a device", size(bytes))
         }
-        Limit::UnusedDays(None)
+        Limit::HideReadHours(None)
+        | Limit::UnusedDays(None)
         | Limit::ArchivedDays(None)
         | Limit::ExpiredDays(None)
         | Limit::Temporary(TemporaryLimit::Unlimited) => "Never".to_owned(),
@@ -169,6 +178,15 @@ pub fn sections(now: &Advanced) -> [Section; 4] {
         Section {
             name: "Old threads",
             rows: vec![
+                Row::new(
+                    [
+                        "hide-read",
+                        "Hide read threads",
+                        "Move to Other threads after reading. Except pinned, unread, or needing you.",
+                    ],
+                    Limit::HideReadHours(now.hide_read_hours),
+                    times(&HIDE_READ_HOURS, now.hide_read_hours, Limit::HideReadHours),
+                ),
                 Row::new(
                     [
                         "archives",
@@ -397,6 +415,7 @@ mod tests {
             .map(|it| it.now)
             .collect();
         let wanted = [
+            "After 24 hours",
             "After 30 days idle",
             "After 1 hour idle",
             "30 days after archiving",
@@ -414,11 +433,21 @@ mod tests {
     #[test]
     fn whats_set_now_is_among_the_choices_in_its_place() {
         let own = Advanced {
+            hide_read_hours: Some(48),
             archived_days: Some(1),
             archived_bytes: Some(7 * GB),
             subthreads: 9,
             ..Advanced::USUAL
         };
+        let hide_read = [
+            "After 12 hours",
+            "After 24 hours",
+            "After 2 days",
+            "After 3 days",
+            "After 7 days",
+            "Never",
+        ];
+        assert_eq!(choices(&own, "hide-read"), hide_read);
         let days = [
             "1 day after archiving",
             "7 days after archiving",

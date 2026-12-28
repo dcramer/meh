@@ -386,7 +386,11 @@ impl Real {
         let below = below.filter(|(id, _)| *id != thread);
         let mut changed = false;
         for (id, upto) in below.chain([(thread, upto)]).collect::<Vec<_>>() {
-            changed |= self.happens(index, id, at_ms, |listed| read(&listed.summary, upto));
+            let was_read = self.happens(index, id, at_ms, |listed| read(&listed.summary, upto));
+            if was_read && let Some(listed) = index.threads.get_mut(&id) {
+                listed.read_at_ms = Some(at_ms);
+            }
+            changed |= was_read;
             changed |= self.put_away_news(index, id);
         }
         changed
@@ -1041,8 +1045,22 @@ mod tests {
         let mut app = App::new(bench);
         app.tell(MarkUnread { thread }).unwrap();
         let upto = app.sees(thread).unread.unwrap();
-        app.tell(ReadThread { thread, upto }).unwrap();
+        let number = app.tell(ReadThread { thread, upto }).unwrap();
         assert_eq!(app.sees(thread).unread, None);
+        assert_eq!(app.shown.threads[&thread].read_at_ms, Some(NOW));
+        app.shown.forget(number);
+        assert_eq!(app.shown.threads[&thread].read_at_ms, None);
+        app.tell(ReadThread { thread, upto }).unwrap();
+        assert_eq!(app.shown.threads[&thread].read_at_ms, Some(NOW));
+        app.shown.add(
+            Change::Thread(ToThread::ReadThread(ReadThread { thread, upto })),
+            NOW + 100,
+        );
+        assert_eq!(
+            app.shown.threads[&thread].read_at_ms,
+            Some(NOW),
+            "re-reading an already-read thread leaves its read time alone"
+        );
         app.hears(thread, |summary| summary.unread = Some(upto + 3));
         assert_eq!(app.sees(thread).unread, Some(upto + 3), "that's newer");
     }
