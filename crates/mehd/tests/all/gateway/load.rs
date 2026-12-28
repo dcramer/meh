@@ -133,6 +133,14 @@ async fn a_phone_can_ask_how_busy_a_device_was_and_another_device_cant() {
     assert!(refused.is_err(), "{refused:?}");
 }
 
+async fn limit_worktrees(remote: &Remote, wanted: TemporaryLimit) {
+    let limit = Limit::Temporary(wanted);
+    let from = None;
+    change(&remote.app, [Asks::Set(Change::Advanced { limit, from })]).await;
+    let is_known = async || remote.local_device.worker().advanced().temporary;
+    meh_testing::until(is_known, |now| *now == wanted).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn worktrees_over_the_limit_you_set_go_least_recently_used_first() {
     let remote = remote().await;
@@ -168,23 +176,13 @@ async fn worktrees_over_the_limit_you_set_go_least_recently_used_first() {
         let is_removed = |thread: &ThreadId| worker.local(*thread).unwrap().removed;
         threads.iter().map(is_removed).collect::<Vec<_>>()
     };
-    let limit = async |limit| {
-        let limit = Limit::Temporary(limit);
-        let from = None;
-        change(&remote.app, [Asks::Set(Change::Advanced { limit, from })]).await;
-        let is_known = async || worker.advanced().temporary;
-        let Limit::Temporary(wanted) = limit else {
-            unreachable!()
-        };
-        meh_testing::until(is_known, |now| *now == wanted).await;
-    };
-    limit(TemporaryLimit::Unlimited).await;
+    limit_worktrees(&remote, TemporaryLimit::Unlimited).await;
     assert_eq!(removed().await, [false; 3]);
-    limit(TemporaryLimit::Bytes(6 * GB)).await;
+    limit_worktrees(&remote, TemporaryLimit::Bytes(6 * GB)).await;
     assert_eq!(removed().await, [false; 3], "they fit");
-    limit(TemporaryLimit::Bytes(5 * GB)).await;
+    limit_worktrees(&remote, TemporaryLimit::Bytes(5 * GB)).await;
     assert_eq!(removed().await, [true, false, false], "one is enough");
-    limit(TemporaryLimit::Bytes(GB)).await;
+    limit_worktrees(&remote, TemporaryLimit::Bytes(GB)).await;
     assert_eq!(removed().await, [true; 3]);
     let archived = threads.iter().map(|it| worker.summary(*it).unwrap());
     assert!(archived.into_iter().all(|it| it.archived.is_none()));
@@ -202,6 +200,7 @@ async fn a_finished_threads_worktree_goes_after_a_day_unless_someone_works_in_it
     };
     until(&mut news, &mut index, finished).await;
     settled(worker).await;
+    limit_worktrees(&remote, TemporaryLimit::Unlimited).await;
     local_device.set_load(nearly_out_of_memory());
     local_device.has_measured_folders([(thread, Taken::by_a_worktree(GIB))].into(), Own::default());
     local_device.has_measured(now_ms(), &nearly_out_of_memory(), Uses::default());
