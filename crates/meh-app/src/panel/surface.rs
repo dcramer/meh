@@ -387,7 +387,7 @@ impl Shell {
 
     pub(super) fn waits_in_view(&self, _cx: &App) -> bool {
         match self.at {
-            At::Extension(..) => false,
+            At::Extension(..) => self.in_projects.waits(),
             at if at.draws_in_an_account() => self.fields.its_view.waits(),
             _ => false,
         }
@@ -395,13 +395,18 @@ impl Shell {
 
     pub(super) fn picked_in_view(&self, key: &str) -> Option<Option<&Value>> {
         match self.at {
+            At::Extension(..) => self.in_projects.picked_in(key),
             at if at.draws_in_an_account() => self.fields.its_view.picked_in(key),
             _ => None,
         }
     }
 
     pub(super) fn is_slow_in_view(&self) -> bool {
-        self.at.draws_in_an_account() && self.fields.its_view.is_slow()
+        match self.at {
+            At::Extension(..) => self.in_projects.is_slow(),
+            at if at.draws_in_an_account() => self.fields.its_view.is_slow(),
+            _ => false,
+        }
     }
 
     pub(super) fn inputs_in_view(&mut self) -> &mut InputsInView {

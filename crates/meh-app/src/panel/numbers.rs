@@ -184,6 +184,17 @@ pub fn shares(shares: &[Share], ground: Rgba, cx: &App) -> AnyElement {
     card(ground).children(bars).into_any_element()
 }
 
+fn stat_colours(stat: &Stat, look: &Look) -> (Rgba, Rgba) {
+    let tone = stat.tone.filter(|tone| *tone != Tone::Unknown);
+    let value = if stat.detail.is_empty() {
+        tone.map_or(look.text, |tone| tone_colour(tone, look))
+    } else {
+        look.text
+    };
+    let detail = tone.map_or(look.quiet, |tone| tone_colour(tone, look));
+    (value, detail)
+}
+
 pub fn stats(stats: &[Stat], ground: Rgba, cx: &App) -> AnyElement {
     let look = look(cx);
     let min_width = if stats.len() == 4 {
@@ -192,9 +203,7 @@ pub fn stats(stats: &[Stat], ground: Rgba, cx: &App) -> AnyElement {
         STAT_MIN_WIDTH
     };
     let cells = stats.iter().map(|stat| {
-        let detail_colour = stat
-            .tone
-            .map_or(look.quiet, |tone| tone_colour(tone, &look));
+        let (value_colour, detail_colour) = stat_colours(stat, &look);
         div()
             .flex_1()
             .min_w(px(min_width))
@@ -218,7 +227,7 @@ pub fn stats(stats: &[Stat], ground: Rgba, cx: &App) -> AnyElement {
                     .text_size(px(20.))
                     .line_height(relative(1.2))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(look.text)
+                    .text_color(value_colour)
                     .font_features(ui::even_digits())
                     .truncate()
                     .child(stat.value.clone()),
@@ -691,5 +700,43 @@ mod tests {
         assert_eq!(all[0].map(|it| it.x), Some(22.5));
         assert!(on_the_line(&[]).is_empty());
         assert_eq!(alone(&all), [all[0].unwrap()], "a line needs two");
+    }
+
+    #[test]
+    fn stat_tone_applies_to_value_when_detail_is_empty() {
+        let look = Look::from(meh_client::look::Look::of(
+            meh_client::look::Theme::default(),
+            true,
+        ));
+        let stat = |detail: &str, tone: Option<Tone>| Stat {
+            label: "Status".into(),
+            value: "Active".into(),
+            detail: detail.into(),
+            tone,
+        };
+        assert_eq!(
+            stat_colours(&stat("", Some(Tone::Good)), &look),
+            (look.added, look.added)
+        );
+        assert_eq!(
+            stat_colours(&stat("", Some(Tone::Warn)), &look),
+            (look.needs_you, look.needs_you)
+        );
+        assert_eq!(
+            stat_colours(&stat("", Some(Tone::Bad)), &look),
+            (look.failed, look.failed)
+        );
+        assert_eq!(
+            stat_colours(&stat("", Some(Tone::Unknown)), &look),
+            (look.text, look.quiet)
+        );
+        assert_eq!(
+            stat_colours(&stat("", None), &look),
+            (look.text, look.quiet)
+        );
+        assert_eq!(
+            stat_colours(&stat("+18%", Some(Tone::Bad)), &look),
+            (look.text, look.failed)
+        );
     }
 }

@@ -438,7 +438,6 @@ impl Shell {
             At::Thread(thread) if show_content => Some(thread),
             _ => None,
         };
-        let extension_page = show_content.then(|| self.page_tab(cx)).flatten();
         let non_thread = show_content.then(|| self.non_thread_tab(cx)).flatten();
         let index = &hub.index;
         let unread = || {
@@ -521,28 +520,6 @@ impl Shell {
         } else {
             vec![]
         };
-        let why_old = extension_page
-            .as_ref()
-            .and_then(|_| self.why_page_is_old())
-            .map(|why| {
-                ui::why_old(why, &self.holes, cx)
-                    .pl(px(4.))
-                    .mb(px(CONTROL_BOTTOM))
-            });
-        let picks: Vec<AnyElement> = match extension_page {
-            Some(_) => self
-                .render_picks_on_top(self.at, cx)
-                .into_iter()
-                .map(|el| {
-                    div()
-                        .flex_none()
-                        .mb(px(CONTROL_BOTTOM))
-                        .child(el)
-                        .into_any_element()
-                })
-                .collect(),
-            None => vec![],
-        };
         let back_to_threads = self.at.page().filter(|_| hidden).map(|_| {
             ui::button("threads-again", "Back to threads", Weight::Quiet, cx)
                 .mb(px(CONTROL_BOTTOM))
@@ -603,8 +580,6 @@ impl Shell {
             )
             .children(back_to_threads)
             .children(tabs)
-            .children(why_old)
-            .children(picks)
             .child(div().flex_1().min_w(min_drag))
             .children(waits)
             .children(trouble)

@@ -79,7 +79,7 @@ impl Shell {
                         })
                     }
                 });
-                let at = shell.spots.menu(id.clone());
+                let at = shell.spots.menu_from_the_left(id.clone());
                 shell.show_menu_of("", at, lines.collect(), window, cx);
             }))
     }
@@ -95,6 +95,11 @@ impl Shell {
     ) {
         if self.at.draws_in_an_account() {
             self.shows_as_picked(key, value, cx);
+        } else if matches!(self.at, crate::shell::At::Extension(..))
+            && let Then::Opens(at) = then
+        {
+            self.look_in_page_picked(at.unwrap_or_default(), key, value, window, cx);
+            return;
         }
         match then {
             Then::Does(action) => self.acts(action, None, clicked, window, cx),

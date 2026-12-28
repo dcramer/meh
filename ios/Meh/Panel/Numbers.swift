@@ -345,6 +345,20 @@ struct PanelStats: View {
         return Array(repeating: GridItem(.flexible(), spacing: 1, alignment: .topLeading), count: count)
     }
 
+    private func knownTone(_ tone: PanelTone?) -> PanelTone? {
+        guard let tone, tone != .unknown else { return nil }
+        return tone
+    }
+
+    private func valueColour(_ stat: PanelStat) -> Color {
+        guard stat.detail.isEmpty, let tone = knownTone(stat.tone) else { return look.text }
+        return panelToneColour(tone, look)
+    }
+
+    private func detailColour(_ stat: PanelStat) -> Color {
+        knownTone(stat.tone).map { panelToneColour($0, look) } ?? look.quiet
+    }
+
     var body: some View {
         LazyVGrid(columns: columns, spacing: 1) {
             ForEach(Array(stats.enumerated()), id: \.offset) { _, stat in
@@ -355,12 +369,12 @@ struct PanelStats: View {
                         .lineLimit(1)
                     Text(stat.value)
                         .font(.sans(20, .semibold).monospacedDigit())
-                        .foregroundStyle(look.text)
+                        .foregroundStyle(valueColour(stat))
                         .lineLimit(1)
                     if !stat.detail.isEmpty {
                         Text(stat.detail)
                             .font(.note.monospacedDigit())
-                            .foregroundStyle(stat.tone.map { panelToneColour($0, look) } ?? look.quiet)
+                            .foregroundStyle(detailColour(stat))
                             .lineLimit(1)
                     }
                 }

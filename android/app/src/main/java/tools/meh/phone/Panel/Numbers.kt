@@ -299,6 +299,9 @@ fun PanelStats(node: JSONObject) {
                 for (stat in row) {
                     val tone = stat.str("tone")
                     val detail = stat.str("detail")
+                    val hasTone = tone == "good" || tone == "warn" || tone == "bad"
+                    val valueColor = if (detail.isEmpty() && hasTone) panelToneColor(tone, look) else look.text
+                    val detailColor = if (hasTone) panelToneColor(tone, look) else look.quiet
                     Column(
                         Modifier.weight(1f).fillMaxHeight().background(look.panel).padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(3.dp)
@@ -307,7 +310,7 @@ fun PanelStats(node: JSONObject) {
                         Text(
                             stat.str("value"),
                             style = Type.figures.copy(fontSize = 20.sp, fontWeight = FontWeight.SemiBold),
-                            color = look.text,
+                            color = valueColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -315,7 +318,7 @@ fun PanelStats(node: JSONObject) {
                             Text(
                                 detail,
                                 style = Type.figures.copy(fontSize = Size.note),
-                                color = if (tone.isEmpty()) look.quiet else panelToneColor(tone, look),
+                                color = detailColor,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )

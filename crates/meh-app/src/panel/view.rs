@@ -1,5 +1,7 @@
 use super::{
-    code, numbers, pick,
+    code,
+    in_project::WIDEST_TEXT,
+    numbers, pick,
     surface::{ShellViewHost, ViewHost},
     typed::{self, Typed},
 };
@@ -45,13 +47,22 @@ pub(crate) fn render_view<H: ViewHost>(
                 .children(children)
                 .into_any_element()
         }
-        View::Heading { text } => ui::label(text.clone(), cx).pt(px(6.)).into_any_element(),
+        View::Heading { text } => ui::label(text.clone(), cx)
+            .pt(px(8.))
+            .mb(px(-6.))
+            .into_any_element(),
         View::Text { text } => div()
+            .w_full()
+            .max_w(WIDEST_TEXT)
             .text_size(ui::CONTROL)
             .line_height(relative(1.5))
             .child(text.clone())
             .into_any_element(),
-        View::Markdown { text } => markdown_with(text, &key, host.on_open_link_url(), cx),
+        View::Markdown { text } => div()
+            .w_full()
+            .max_w(WIDEST_TEXT)
+            .child(markdown_with(text, &key, host.on_open_link_url(), cx))
+            .into_any_element(),
         View::Quiet { text } => ui::quiet(text.clone(), cx)
             .line_height(relative(1.5))
             .into_any_element(),
@@ -80,45 +91,7 @@ pub(crate) fn render_view<H: ViewHost>(
             }))
             .into_any_element(),
         View::Rows { rows, find } => {
-            let field = find
-                .as_ref()
-                .map(|find| find_field(host, &key, find, window, cx));
-            let words = field
-                .as_ref()
-                .map(|field| field.read(cx).value())
-                .unwrap_or_default();
-            let found = rows.iter().enumerate();
-            let found = found.filter(|(_, row)| has_words(row, &words));
-            let keyed = found.map(|(at, row)| (row, format!("{key}.{at}")));
-            let is_told = |row: &Row| !row.trend.is_empty() || !row.says.is_empty();
-            let found: Vec<_> = match rows.iter().any(is_told) {
-                true => {
-                    let hub = host.hub();
-                    let index = &hub.read(cx).index;
-                    let opens = rows.iter().any(|row| leads_to(index, row).to.is_some());
-                    let rows: Vec<_> = keyed
-                        .map(|(row, key)| render_told_row(host, row, &key, opens, cx))
-                        .collect();
-                    (!rows.is_empty())
-                        .then(|| group(rows))
-                        .into_iter()
-                        .collect()
-                }
-                false => keyed
-                    .map(|(row, key)| render_view_row(host, row, key, cx))
-                    .collect(),
-            };
-            let none = found.is_empty() && !words.is_empty();
-            div()
-                .flex()
-                .flex_col()
-                .children(field.zip(find.clone()).map(|(field, name)| {
-                    let input = ui::input(&field).cleanable().aria_label(name.clone());
-                    div().pb(px(8.)).child(names::field(name, input))
-                }))
-                .children(found)
-                .when(none, |rows| rows.child(ui::quiet("Nothing matches.", cx)))
-                .into_any_element()
+            render_rows_section(host, None, rows, find.as_deref(), key, window, cx)
         }
         View::Diff { path, text } => {
             if let Some(diff) = host.render_panel_diff(path, text, &key, cx) {
@@ -281,6 +254,7 @@ pub(crate) fn render_view_button<H: ViewHost>(
         weight,
         cx,
     )
+    .min_w_0()
     .max_w_full()
     .children(names::room(button.label.clone().into()))
     .when(waits, |button| button.opacity(0.6))
@@ -312,6 +286,90 @@ fn render_as_a_row<H: ViewHost>(
     })
 }
 
+pub(crate) fn is_card_row(row: &Row) -> bool {
+    !row.trend.is_empty()
+        || !row.says.is_empty()
+        || !row.buttons.is_empty()
+        || row.tone.is_some_and(|tone| tone != Tone::Unknown)
+}
+
+pub(crate) fn uses_card_rows(rows: &[Row]) -> bool {
+    rows.iter().any(is_card_row) && !rows.iter().any(|row| row.indent > 0)
+}
+
+fn render_rows_section<H: ViewHost>(
+    host: &mut H,
+    heading: Option<&str>,
+    rows: &[Row],
+    find: Option<&str>,
+    key: String,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let field = find.map(|placeholder| find_field(host, &key, placeholder, window, cx));
+    let words = field
+        .as_ref()
+        .map(|field| field.read(cx).value())
+        .unwrap_or_default();
+    let found = rows.iter().enumerate();
+    let found = found.filter(|(_, row)| has_words(row, &words));
+    let keyed = found.map(|(at, row)| (row, format!("{key}.{at}")));
+    let found: Vec<_> = match uses_card_rows(rows) {
+        true => {
+            let hub = host.hub();
+            let index = &hub.read(cx).index;
+            let opens = rows.iter().any(|row| leads_to(index, row).to.is_some());
+            let rows: Vec<_> = keyed
+                .map(|(row, key)| render_told_row(host, row, &key, opens, cx))
+                .collect();
+            (!rows.is_empty())
+                .then(|| group(rows))
+                .into_iter()
+                .collect()
+        }
+        false => keyed
+            .map(|(row, key)| render_view_row(host, row, key, cx))
+            .collect(),
+    };
+    let none = found.is_empty() && !words.is_empty();
+    let header = match (heading, field, find) {
+        (Some(title), Some(field), Some(placeholder)) => {
+            let name = placeholder.to_owned();
+            let input = ui::input(&field).cleanable().aria_label(name.clone());
+            let search = div()
+                .w(px(230.))
+                .max_w_full()
+                .flex_none()
+                .child(names::field(name, input));
+            Some(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.))
+                    .pb(px(8.))
+                    .child(ui::label(title.to_owned(), cx))
+                    .child(search),
+            )
+        }
+        (None, Some(field), Some(placeholder)) => {
+            let name = placeholder.to_owned();
+            let input = ui::input(&field).cleanable().aria_label(name.clone());
+            Some(div().pb(px(8.)).child(names::field(name, input)))
+        }
+        _ => None,
+    };
+    div()
+        .flex()
+        .flex_col()
+        .when(heading.is_some(), |section| section.pt(px(8.)))
+        .children(header)
+        .children(found)
+        .when(none, |rows| rows.child(ui::quiet("Nothing matches.", cx)))
+        .into_any_element()
+}
+
 fn render_each<H: ViewHost>(
     host: &mut H,
     children: &[View],
@@ -321,16 +379,42 @@ fn render_each<H: ViewHost>(
 ) -> Vec<AnyElement> {
     let mut parts = vec![];
     let mut rows = vec![];
-    for (at, child) in children.iter().enumerate() {
-        let key = format!("{key}.{at}");
-        if let Some(row) = render_as_a_row(host, child, &key, window, cx) {
+    let mut at = 0;
+    while at < children.len() {
+        let child = &children[at];
+        if let View::Heading { text } = child
+            && let Some(View::Rows {
+                rows: list_rows,
+                find: Some(placeholder),
+            }) = children.get(at + 1)
+        {
+            if !rows.is_empty() {
+                parts.push(group(std::mem::take(&mut rows)));
+            }
+            let rows_key = format!("{key}.{}", at + 1);
+            parts.push(render_rows_section(
+                host,
+                Some(text),
+                list_rows,
+                Some(placeholder),
+                rows_key,
+                window,
+                cx,
+            ));
+            at += 2;
+            continue;
+        }
+        let child_key = format!("{key}.{at}");
+        if let Some(row) = render_as_a_row(host, child, &child_key, window, cx) {
             rows.push(row);
+            at += 1;
             continue;
         }
         if !rows.is_empty() {
             parts.push(group(std::mem::take(&mut rows)));
         }
-        parts.push(render_view(host, child, key, window, cx));
+        parts.push(render_view(host, child, child_key, window, cx));
+        at += 1;
     }
     parts.extend((!rows.is_empty()).then(|| group(rows)));
     parts
@@ -350,6 +434,27 @@ fn follow<H: ViewHost>(host: &H, to: To) -> rows::Open {
 fn tone_dot(tone: Option<Tone>, look: &Look) -> Option<Div> {
     let tone = tone.filter(|tone| *tone != Tone::Unknown)?;
     Some(ui::dot(numbers::tone_colour(tone, look)).size(px(6.)))
+}
+
+trait MarksRow {
+    fn is_marked(&self, open: Option<&serde_json::Value>) -> bool;
+    fn brings_marked_into_view(&self) -> Option<AnyElement>;
+}
+
+impl<H: ViewHost> MarksRow for H {
+    fn is_marked(&self, open: Option<&serde_json::Value>) -> bool {
+        ViewHost::is_marked(self, open)
+    }
+
+    fn brings_marked_into_view(&self) -> Option<AnyElement> {
+        ViewHost::brings_marked_into_view(self)
+    }
+}
+
+fn marked_row_decoration(host: &impl MarksRow, row: &Row) -> (bool, Option<AnyElement>) {
+    let is_marked = host.is_marked(row.open.as_ref());
+    let into_view = is_marked.then(|| host.brings_marked_into_view()).flatten();
+    (is_marked, into_view)
 }
 
 fn render_told_row<H: ViewHost>(
@@ -372,15 +477,28 @@ fn render_told_row<H: ViewHost>(
                 .flex()
                 .flex_wrap()
                 .items_center()
+                .min_w_0()
+                .max_w_full()
                 .gap(px(6.))
                 .children(row.buttons.iter().enumerate().map(|(at, button)| {
                     render_view_button(host, button, format!("{key}.b{at}"), cx)
                 }))
         });
     let holes = host.holes();
+    let counts = row.counts.map(|(added, removed)| {
+        div()
+            .flex()
+            .flex_none()
+            .gap(px(6.))
+            .font_family(crate::look::MONO)
+            .text_size(px(12.))
+            .child(div().text_color(look.added).child(format!("+{added}")))
+            .child(div().text_color(look.removed).child(format!("−{removed}")))
+    });
     let trend = (!row.trend.is_empty()).then(|| numbers::trend(&row.trend, key, &holes, cx));
     let says = (!row.says.is_empty()).then(|| numbers::number(row.says.clone()).flex_none());
     let mut its = rows::Row::new(title)
+        .title_mono(row.mono)
         .detail(row.detail.clone())
         .below(
             row.body
@@ -388,6 +506,7 @@ fn render_told_row<H: ViewHost>(
                 .map(|body| ui::quiet(body, cx).into_any_element()),
         )
         .show_some(state)
+        .show_some(counts)
         .show_some(trend)
         .show_some(says)
         .a_thing()
@@ -400,6 +519,7 @@ fn render_told_row<H: ViewHost>(
         (None, Some(dot)) => its.lead(dot),
         (None, None) => its,
     };
+    let (is_marked, into_view) = marked_row_decoration(host, row);
     match to {
         Some(to) => {
             let open = follow(host, to);
@@ -408,7 +528,10 @@ fn render_told_row<H: ViewHost>(
         None => its,
     }
     .render(cx)
+    .relative()
     .when(host.on_panel_ground(), |row| row.bg(look.ink))
+    .when(is_marked, |row| row.bg(look.raise_2))
+    .children(into_view)
 }
 
 fn buttons_of_row<H: ViewHost>(host: &H, row: &Row, key: &str, cx: &App) -> Option<Div> {
@@ -446,6 +569,9 @@ fn render_view_row<H: ViewHost>(host: &H, row: &Row, key: String, cx: &App) -> A
     };
     let title = title.children(names::room(name.clone().into()));
     let is_a_place = row.mono && !row.detail.is_empty();
+    let holes = host.holes();
+    let trend = (!row.trend.is_empty()).then(|| numbers::trend(&row.trend, &key, &holes, cx));
+    let says = (!row.says.is_empty()).then(|| numbers::number(row.says.clone()).flex_none());
     let head = div()
         .flex()
         .items_center()
@@ -480,7 +606,9 @@ fn render_view_row<H: ViewHost>(host: &H, row: &Row, key: String, cx: &App) -> A
                     .child(div().text_color(look.added).child(format!("+{added}")))
                     .child(div().text_color(look.removed).child(format!("−{removed}"))),
             )
-        });
+        })
+        .children(trend)
+        .children(says);
     let buttons = buttons_of_row(host, row, &key, cx);
     let body = row.body.clone().map(|body| {
         div()
@@ -622,4 +750,102 @@ pub(crate) fn markdown_with(
     let id = SharedString::from(format!("text-{key}"));
     let under_code = Some(look(cx).raise_2);
     ui::markdown(id, text.to_owned(), |_| ui::CONTROL, under_code, cx, follow)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meh_proto::ui::Point;
+    use std::prelude::v1::test;
+
+    #[test]
+    fn card_rows_include_says_trend_buttons_and_known_tone() {
+        let plain = Row {
+            title: "Plain".into(),
+            detail: "Detail".into(),
+            ..Row::default()
+        };
+        assert!(!is_card_row(&plain));
+        assert!(!is_card_row(&Row {
+            tone: Some(Tone::Unknown),
+            ..plain.clone()
+        }));
+        assert!(is_card_row(&Row {
+            says: "12".into(),
+            ..plain.clone()
+        }));
+        assert!(is_card_row(&Row {
+            trend: vec![Point {
+                value: Some(1.),
+                says: "1".into(),
+            }],
+            ..plain.clone()
+        }));
+        assert!(is_card_row(&Row {
+            buttons: vec![Button::link("Open", "https://example.com")],
+            ..plain.clone()
+        }));
+        assert!(is_card_row(&Row {
+            tone: Some(Tone::Good),
+            ..plain.clone()
+        }));
+
+        let actionable = Row {
+            buttons: vec![Button::link("Open", "https://example.com")],
+            ..plain.clone()
+        };
+        let indented = Row {
+            indent: 1,
+            ..plain.clone()
+        };
+        assert!(uses_card_rows(&[plain.clone(), actionable.clone()]));
+        assert!(
+            !uses_card_rows(&[actionable, indented]),
+            "indented rows stay on render_view_row"
+        );
+    }
+
+    #[test]
+    fn marked_row_decoration_checks_open_target_and_scroll_marker() {
+        struct MarkHost {
+            marked: Option<serde_json::Value>,
+            brought: std::cell::Cell<usize>,
+        }
+
+        impl MarksRow for MarkHost {
+            fn is_marked(&self, open: Option<&serde_json::Value>) -> bool {
+                open.is_some() && open == self.marked.as_ref()
+            }
+
+            fn brings_marked_into_view(&self) -> Option<AnyElement> {
+                self.brought.set(self.brought.get() + 1);
+                Some(div().into_any_element())
+            }
+        }
+
+        let target = serde_json::json!({"id": "CALC-4"});
+        let host = MarkHost {
+            marked: Some(target.clone()),
+            brought: std::cell::Cell::new(0),
+        };
+        let other = Row {
+            title: "Other".into(),
+            open: Some(serde_json::json!({"id": "PERF-9"})),
+            ..Row::default()
+        };
+        let (is_marked, into_view) = marked_row_decoration(&host, &other);
+        assert!(!is_marked);
+        assert!(into_view.is_none());
+        assert_eq!(host.brought.get(), 0);
+
+        let matched = Row {
+            title: "CALC-4".into(),
+            open: Some(target),
+            ..Row::default()
+        };
+        let (is_marked, into_view) = marked_row_decoration(&host, &matched);
+        assert!(is_marked);
+        assert!(into_view.is_some());
+        assert_eq!(host.brought.get(), 1);
+    }
 }

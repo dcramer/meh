@@ -1757,9 +1757,6 @@ impl Shell {
             At::Thread(thread) => self
                 .render_place(thread, cx)
                 .map(IntoElement::into_any_element),
-            At::Extension(..) | At::PageOfAccount(..) => self
-                .render_whose_page(self.at, cx)
-                .map(IntoElement::into_any_element),
             _ => None,
         }?;
         Some(
@@ -2176,7 +2173,8 @@ impl Shell {
         let web_below_top_corners = pane_info.is_none()
             && note.is_none()
             && ((!on_tab && self.is_page_shown(cx))
-                || matches!(self.at, At::Extension(..) | At::PageOfAccount(..)));
+                || (matches!(self.at, At::Extension(..) | At::PageOfAccount(..))
+                    && self.html.read(cx).is_visible(cx)));
         div()
             .flex_1()
             .min_w_0()

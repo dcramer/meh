@@ -166,6 +166,7 @@ pub struct ItsView {
 
 pub(super) struct Rendered {
     pub view: Option<View>,
+    pub picks_view: Option<View>,
     pub row: Option<Stateful<Div>>,
     pub says: Option<String>,
     pub up: Option<Value>,
@@ -359,6 +360,13 @@ impl ItsView {
         if let Some(before) = self.before_a_new_one.take() {
             self.looking = before;
         }
+    }
+
+    fn page_views(&self, is_page: bool) -> (Option<View>, Option<View>) {
+        let is_instead = is_page && self.failed_elsewhere();
+        let picks_view = self.view().cloned();
+        let view = picks_view.as_ref().filter(|_| !is_instead).cloned();
+        (view, picks_view)
     }
 
     fn failed_elsewhere(&self) -> bool {
@@ -719,8 +727,9 @@ impl Shell {
         if let Some(look) = &its.look {
             drop(look.now());
         }
-        let is_instead = matches!(of.part, Part::Page(_)) && its.failed_elsewhere();
-        let view = its.view().filter(|_| !is_instead).cloned();
+        let is_page = matches!(of.part, Part::Page(_));
+        let is_instead = is_page && its.failed_elsewhere();
+        let (view, picks_view) = its.page_views(is_page);
         let is_cut_off = self.hub.read(cx).board.cut_off_since_ms().is_some();
         let trouble = its.trouble.clone();
         let (says, trouble) = match trouble {
@@ -731,7 +740,7 @@ impl Shell {
         };
         let row = match trouble {
             Some(trouble) => Some(self.couldnt_draw(trouble, view.is_none(), cx)),
-            None if view.is_none() && says.is_none() => {
+            None if view.is_none() && says.is_none() && of.part == Part::Settings => {
                 let row = Row::new("Loading").lead(ui::spinner(&look(cx)));
                 Some(row.render(cx))
             }
@@ -745,6 +754,7 @@ impl Shell {
             .unwrap_or_default();
         Some(Rendered {
             view,
+            picks_view,
             row,
             says,
             up,
@@ -1070,6 +1080,9 @@ mod tests {
         }));
         assert_eq!(is_picked(&its), months);
         assert!(its.failed_elsewhere());
+        let (body_view, picks_view) = its.page_views(true);
+        assert!(body_view.is_none());
+        assert_eq!(picks_view, Some(text("30 days")));
         assert_eq!(its.why_old(), None, "what's shown isn't what failed");
         assert!(!its.waits(), "something else can be picked");
 

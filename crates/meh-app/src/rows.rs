@@ -42,6 +42,7 @@ pub struct Row {
     is_refused: bool,
     is_code: bool,
     is_loud: bool,
+    title_mono: bool,
     stays_on_one_line: bool,
     is_brief: bool,
     is_low: bool,
@@ -71,6 +72,11 @@ impl Row {
 
     pub fn loud(mut self, is_loud: bool) -> Self {
         self.is_loud = is_loud;
+        self
+    }
+
+    pub fn title_mono(mut self, title_mono: bool) -> Self {
+        self.title_mono = title_mono;
         self
     }
 
@@ -126,6 +132,7 @@ impl Row {
             div()
                 .flex()
                 .flex_none()
+                .min_w_0()
                 .max_w_full()
                 .on_mouse_down(MouseButton::Left, keep)
                 .child(control),
@@ -219,12 +226,23 @@ impl Row {
             FontWeight::MEDIUM
         };
         let name = div()
-            .text_size(ui::CONTROL)
+            .text_size(if self.title_mono {
+                px(13.)
+            } else {
+                ui::CONTROL
+            })
+            .when(self.title_mono, |name| name.font_family(crate::look::MONO))
             .font_weight(weight)
             .flex()
             .items_center()
             .gap(px(6.))
-            .child(div().min_w_0().child(self.name.clone()))
+            .child(
+                div()
+                    .relative()
+                    .min_w_0()
+                    .child(self.name.clone())
+                    .children(names::room(self.name.clone())),
+            )
             .children(self.beside);
         let words = div()
             .flex_grow(1.)
@@ -268,6 +286,7 @@ impl Row {
             let together = div()
                 .ml_auto()
                 .flex()
+                .min_w_0()
                 .max_w_full()
                 .flex_wrap()
                 .items_center()

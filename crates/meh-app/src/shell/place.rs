@@ -161,7 +161,7 @@ impl Shell {
         Some(line)
     }
 
-    pub(super) fn render_whose_page(&self, at: At, cx: &mut Context<Self>) -> Option<Div> {
+    pub(crate) fn render_whose_page(&self, at: At, cx: &mut Context<Self>) -> Option<Div> {
         let look = look(cx);
         let line = div()
             .flex()
@@ -194,7 +194,7 @@ impl Shell {
         let whose = self.lead(whose, cx).role(Role::Button).on_click(
             cx.listener(|shell, _, window, cx| shell.open_picker(Kind::Projects, window, cx)),
         );
-        Some(line.mx(px(-AROUND - 1.)).child(whose))
+        Some(line.child(whose))
     }
 
     fn lead(&self, part: Stateful<Div>, cx: &App) -> Stateful<Div> {
