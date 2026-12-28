@@ -7,7 +7,10 @@ use meh_proto::event::Usage;
 
 fn since(starts: &[u64]) -> GetUsage {
     let since = Periods::starting(starts.to_vec()).unwrap();
-    GetUsage { since }
+    GetUsage {
+        since,
+        knows_spaces: true,
+    }
 }
 
 async fn kept(app: &Client, starts: &[u64]) -> UsageKept {

@@ -16,7 +16,7 @@ use crate::{
 use meh_proto::{
     compat_serde::those_known,
     extension::{Works, is_from_an_extension, name_of, ready_tag, tags_which},
-    id::{ConnectorId, DeviceId, KeyId, ProfileId, ProjectId},
+    id::{ConnectorId, DeviceId, KeyId, ProfileId, ProjectId, SpaceId},
     profile::{Account, Harness},
     thread::ThreadTarget,
 };
@@ -28,6 +28,7 @@ use std::{
 };
 
 pub const NOT_IN_A_PROJECT: &str = "that thread isn't in a project";
+pub const SAY_WHICH_PROJECT: &str = "a space has no code of its own, so say which project";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlacementErrorKind {
@@ -244,11 +245,15 @@ pub(crate) fn tags(index: &Index, id: DeviceId) -> BTreeSet<String> {
 }
 
 pub fn may_run(device: &Device, project: &Project) -> Result<(), String> {
+    may_run_in(device, &project.group)
+}
+
+fn may_run_in(device: &Device, its_group: &Option<String>) -> Result<(), String> {
     match &device.group {
         _ if device.suspended.is_some() => Err(format!("{} is blocked", device.name)),
         _ if device.no_threads => Err(format!("{} doesn't run threads", device.name)),
         _ if device.is_outdated() => Err(device.has_to_update()),
-        Some(group) if !shares(&project.group, &device.group) => {
+        Some(group) if !shares(its_group, &device.group) => {
             Err(format!("{} is only for {group} projects", device.name))
         }
         _ => Ok(()),
@@ -260,6 +265,12 @@ pub fn runs(index: &Index, id: DeviceId, project: ProjectId) -> Result<(), Strin
     let device = state.devices.get(&id).ok_or("That device was removed")?;
     let project = state.projects.get(&project);
     may_run(device, project.ok_or("That project was removed")?)
+}
+
+pub fn runs_space(index: &Index, id: DeviceId, space: SpaceId) -> Result<(), String> {
+    let device = index.state.devices.get(&id);
+    let its = index.spaces.get(&space).ok_or("That space was deleted")?;
+    may_run_in(device.ok_or("That device was removed")?, &its.group)
 }
 
 pub fn could_use(state: &State, id: DeviceId, profile: ProfileId) -> bool {
@@ -339,8 +350,19 @@ pub fn connectors_of(index: &Index, id: DeviceId) -> BTreeSet<ConnectorId> {
             && runs(index, id, **project).is_ok()
             && can_have(index, id, **project).is_ok()
     });
-    its.flat_map(|(_, its)| its.connectors.iter().copied())
-        .collect()
+    let its = its.flat_map(|(_, its)| its.connectors.iter().copied());
+    let spaces = spaces_on(index, id);
+    let theirs = spaces.flat_map(|space| index.state.connectors_for(space.into()));
+    its.chain(theirs).collect()
+}
+
+fn spaces_on(index: &Index, id: DeviceId) -> impl Iterator<Item = SpaceId> {
+    let all = index.spaces.iter();
+    let may_have_them = move |group| could_use_one_in(&index.state, id, group);
+    all.filter(move |(_, its)| {
+        its.owner_device_id == id && !its.unavailable && may_have_them(&its.group)
+    })
+    .map(|(space, _)| *space)
 }
 
 pub fn looked_at_its_tools(
@@ -639,6 +661,47 @@ pub fn takes_model(
             Err(lacks_model(index, profile, model, device))
         }
     }
+}
+
+pub fn can_start_space(
+    index: &Index,
+    space: SpaceId,
+    profile: ProfileId,
+    model: &str,
+) -> Result<(), PlacementError> {
+    let state = &index.state;
+    let its = index
+        .spaces
+        .get(&space)
+        .ok_or_else(|| "That space was deleted".to_owned())?;
+    let on = its.owner_device_id;
+    let shared = state.profile(profile).map_err(str::to_owned)?;
+    if let Some(why) = why_off(index, Some(on), profile) {
+        return Err(why.into());
+    }
+    if let Some(group) = &shared.group
+        && !shares(&its.group, &shared.group)
+    {
+        return Err(format!("{} is only for {group} projects", shared.name).into());
+    }
+    runs_space(index, on, space)?;
+    let device = state.device_name(on);
+    if !could_use_one_in(state, on, &its.group) {
+        return Err(format!("{device} is for another group").into());
+    }
+    if !index
+        .workers
+        .get(&on)
+        .is_some_and(WorkerInfo::takes_messages)
+    {
+        let words = format!("{device} is offline");
+        let why = PlacementErrorKind::Offline;
+        return Err(PlacementError { why, words });
+    }
+    if !habitat::is_signed_in_on(index, HabitatKind::Worktree, on, profile) {
+        return Err(format!("{} isn't signed in on {device}", shared.name).into());
+    }
+    takes_model(index, on, profile, model)
 }
 
 pub fn needs_a_model(index: &Index, profile: ProfileId) -> Option<KeyId> {
@@ -976,8 +1039,8 @@ pub fn shares_a_group(
     own: impl Into<ThreadTarget>,
     other: impl Into<ThreadTarget>,
 ) -> bool {
-    let both = state.project_of(own).zip(state.project_of(other));
-    both.is_some_and(|(own, other)| own.group == other.group)
+    let both = state.group_of(own).zip(state.group_of(other));
+    both.is_some_and(|(own, other)| own == other)
 }
 
 pub fn may_reach(state: &State, own: ThreadTarget, other: ThreadTarget) -> bool {
@@ -990,7 +1053,8 @@ pub fn is_beside(
     other: impl Into<ThreadTarget>,
 ) -> bool {
     let other = other.into();
-    shares_a_group(state, own, other) && !state.is_for_chats(other)
+    let is_project = other.project().is_some() && !state.is_for_chats(other);
+    is_project && shares_a_group(state, own, other)
 }
 
 pub fn all_beside(state: &State, own: impl Into<ThreadTarget>) -> Vec<ProjectBeside> {
@@ -1011,9 +1075,16 @@ pub fn projects_beside(
     own: impl Into<ThreadTarget>,
 ) -> Vec<ProjectBeside> {
     let own = own.into();
-    let runs_here = |id| runs(index, device, id).is_ok() && can_start(index, device, id).is_ok();
+    let runs_on = |on, id| runs(index, on, id).is_ok() && can_start(index, on, id).is_ok();
+    let runs_anywhere = |id| {
+        let mut online = index.workers.iter().filter(|(_, info)| info.online);
+        online.any(|(on, _)| runs_on(*on, id))
+    };
     let mut beside = all_beside(&index.state, own);
-    beside.retain(|its| own.is_in(its.id) || runs_here(its.id));
+    beside.retain(|its| match own {
+        ThreadTarget::Project(own) => own == its.id || runs_on(device, its.id),
+        ThreadTarget::Space(_) => runs_anywhere(its.id),
+    });
     beside
 }
 
@@ -1051,7 +1122,9 @@ pub fn groups(state: &State) -> BTreeSet<String> {
     let projects = state.real_projects().map(|(_, it)| &it.group);
     let profiles = state.profiles.values().map(|it| &it.group);
     let devices = state.devices.values().map(|it| &it.group);
-    let all = projects.chain(profiles).chain(devices).flatten();
+    let spaces = state.spaces.values().map(|it| &it.group);
+    let all = projects.chain(spaces).chain(profiles).chain(devices);
+    let all = all.flatten();
     let connectors = state.connectors.values();
     let connectors = connectors.flat_map(|it| it.used_in.groups());
     all.chain(connectors).cloned().collect()
@@ -1097,8 +1170,9 @@ mod tests {
     use super::*;
     use crate::{
         api::{
-            AgentFailure, Listed, OwnSignIn,
+            AgentFailure, Listed, OwnSignIn, SpaceSummary,
             agents::{ModelsOf, Offered},
+            spaces,
         },
         keys::DeviceKey,
         shared::{LegacyScope, McpServer, Profile, ProjectScope},
@@ -2120,5 +2194,87 @@ mod tests {
         bench.info(here).projects.has.insert(elsewhere);
         let all = is(&[("api", "acme/api"), web, ("notes", "")]);
         assert_eq!(names(&bench, own), all);
+    }
+
+    fn with_a_space(bench: &mut Bench, group: Option<&str>, owner: DeviceId) -> SpaceId {
+        let space = SpaceId::made_at(1);
+        let its = SpaceSummary {
+            thread_id: ThreadId::made_at(1),
+            owner_device_id: owner,
+            name: "Launch".into(),
+            group: group.map(str::to_owned),
+            icon: None,
+            linked_projects: BTreeSet::new(),
+            inputs_rev: 1,
+            has_begun: false,
+            unavailable: false,
+            deleting: false,
+        };
+        bench.index.spaces.insert(space, its);
+        bench.index.state.spaces = spaces::refs(&bench.index.spaces);
+        space
+    }
+
+    #[test]
+    fn a_space_reaches_the_projects_of_its_group_wherever_they_run() {
+        let mut bench = Bench::new();
+        let [here, there] = ["here", "there"].map(|name| bench.computer(name, &[]));
+        let notes = ProjectId::made_at(1002);
+        let shared = Project {
+            name: "notes".into(),
+            ..Project::default()
+        };
+        bench.index.state.projects.insert(notes, shared.clone());
+        let work = Project {
+            group: Some("Work".into()),
+            ..shared
+        };
+        let others = ProjectId::made_at(1003);
+        bench.index.state.projects.insert(others, work);
+        let space = with_a_space(&mut bench, None, here);
+        let names = |bench: &Bench| {
+            let all = projects_beside(&bench.index, here, space).into_iter();
+            all.map(|its| its.name).collect::<Vec<_>>()
+        };
+        assert_eq!(names(&bench), ["api"]);
+        bench.info(there).projects.has.insert(notes);
+        bench.info(there).projects.has.insert(others);
+        assert_eq!(names(&bench), ["api", "notes"]);
+        bench.info(there).online = false;
+        assert_eq!(names(&bench), ["api"]);
+        let state = &bench.index.state;
+        assert!(may_reach(state, space.into(), notes.into()));
+        assert!(!may_reach(state, space.into(), others.into()));
+        assert!(!is_beside(state, notes, space), "it's no project");
+    }
+
+    #[test]
+    fn a_space_starts_with_a_profile_of_its_group_on_its_own_device() {
+        let mut bench = Bench::new();
+        let [here, there] = ["here", "there"].map(|name| bench.computer(name, &[]));
+        let own = bench.profile("Work", Some("Work"), &[here]);
+        let other = bench.profile("Play", Some("Play"), &[here]);
+        let elsewhere = bench.profile("Elsewhere", Some("Work"), &[there]);
+        let space = with_a_space(&mut bench, Some("Work"), here);
+        let can = |bench: &Bench, profile| {
+            let can = can_start_space(&bench.index, space, profile, "m");
+            can.map_err(|why| why.words)
+        };
+        assert_eq!(can(&bench, own), Ok(()));
+        assert_eq!(
+            can(&bench, other).unwrap_err(),
+            "Play is only for Play projects"
+        );
+        let refused = can(&bench, elsewhere).unwrap_err();
+        assert_eq!(refused, "Elsewhere isn't signed in on here");
+        assert!(groups(&bench.index.state).contains("Work"));
+        bench.info(here).online = false;
+        assert_eq!(can(&bench, own).unwrap_err(), "here is offline");
+        assert_eq!(runs_space(&bench.index, here, space), Ok(()));
+        let device = bench.index.state.devices.get_mut(&here).unwrap();
+        device.no_threads = true;
+        let refused = "here doesn't run threads".to_owned();
+        assert_eq!(can(&bench, own), Err(refused.clone()));
+        assert_eq!(runs_space(&bench.index, here, space), Err(refused));
     }
 }

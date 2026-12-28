@@ -25,7 +25,7 @@ use meh_daemon_common::{
     },
     mcp_servers::{
         CachedEra, ConnectionStatus, ServerCapabilities, ServerConfig, ServerSecrets, ServerSource,
-        ToolSummaries, servers_for_project, services_in_project,
+        ToolSummaries, servers_for, services_for,
     },
     packs::copy::Copy,
 };
@@ -36,11 +36,14 @@ use meh_link::{
         mcp::AskConnector,
         tools::ConnectorTools,
     },
-    placement::{self, NOT_IN_A_PROJECT},
+    placement,
     scoped_http::ScopedHttpClient,
     shared::{McpServer, State as Settings, ToolOwner},
 };
-use meh_proto::id::{ConnectorId, DeviceId, ProjectId, ThreadId};
+use meh_proto::{
+    id::{ConnectorId, DeviceId, ThreadId},
+    thread::ThreadTarget,
+};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -364,15 +367,15 @@ pub(super) fn now_known(step: &mut Step, serving: &ServerConfig, now: Known) -> 
     Ok(())
 }
 
-fn serving_in(settings: &Settings, project: ProjectId) -> Vec<ServerConfig> {
-    let mut all = servers_for_project(settings, project, vec![], None);
+fn serving_in(settings: &Settings, target: ThreadTarget) -> Vec<ServerConfig> {
+    let mut all = servers_for(settings, target, vec![], None);
     all.retain(ServerConfig::runs_through_gateway);
     all
 }
 
-fn all_in(settings: &Settings, project: ProjectId) -> impl Iterator<Item = ServerConfig> {
-    let all = serving_in(settings, project).into_iter();
-    all.chain(services_in_project(settings, project))
+fn all_in(settings: &Settings, target: ThreadTarget) -> impl Iterator<Item = ServerConfig> {
+    let all = serving_in(settings, target).into_iter();
+    all.chain(services_for(settings, target))
 }
 
 type Finds<'a> = &'a (dyn Fn(&View) -> std::result::Result<ServerConfig, String> + Send + Sync);
@@ -822,15 +825,17 @@ pub fn runs_there(
     view: &View,
     worker: DeviceId,
     thread: ThreadId,
-) -> std::result::Result<ProjectId, String> {
+) -> std::result::Result<ThreadTarget, String> {
     view.still_works().map_err(|error| error.to_string())?;
     let index = view.index();
     let listed = index.threads.get(&thread);
     let listed = listed.filter(|listed| listed.worker == worker);
     let target = listed.ok_or("this device doesn't run that thread")?.target;
-    let project = target.as_project_or(NOT_IN_A_PROJECT)?;
-    placement::runs(index, worker, project)?;
-    Ok(project)
+    match target {
+        ThreadTarget::Project(project) => placement::runs(index, worker, project)?,
+        ThreadTarget::Space(space) => placement::runs_space(index, worker, space)?,
+    }
+    Ok(target)
 }
 
 fn finds(
@@ -838,8 +843,8 @@ fn finds(
     worker: DeviceId,
     asked: &AskConnector,
 ) -> std::result::Result<ServerConfig, String> {
-    let project = runs_there(view, worker, asked.thread)?;
-    let mut all = all_in(&view.index().state, project);
+    let target = runs_there(view, worker, asked.thread)?;
+    let mut all = all_in(&view.index().state, target);
     let found = all.find(|serving| serving.leads() == asked.connector);
     found.ok_or_else(|| NOT_THERE.to_owned())
 }

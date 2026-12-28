@@ -1,0 +1,439 @@
+use super::{LocalDevice, TRY_AGAIN};
+use crate::{
+    habitat::LivesIn,
+    log_error, now_ms, search_path,
+    space_folder::{self, SpaceFolder, SpaceFolderError},
+    worker::{NewThread, PreparedSpace, Said, WorkerError},
+};
+use meh_daemon_common::formatting::error_string;
+use meh_daemon_common::space_instructions::render_agents_md;
+use meh_link::{
+    api::{
+        spaces::{SpaceFiles, SpaceInputs, SpaceMemory, StartSpace},
+        worker_rpc,
+    },
+    pairing::Bytes,
+    rpc::{RpcError, RpcErrorKind},
+    shared::shares,
+};
+use meh_proto::{
+    event::EventKind,
+    id::{DeviceId, ProjectId, SpaceId, ThreadId},
+    thread::ThreadTarget,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+    sync::Mutex,
+};
+use tokio::sync::watch;
+
+const KNOWN: &str = "spaces";
+const NOT_KNOWN: &str = "this device hasn't heard of this space yet. Try again once it's connected";
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct KnownSpace {
+    inputs: SpaceInputs,
+    project_names: BTreeMap<ProjectId, String>,
+    memory_hash: Option<String>,
+}
+
+type KnownSpaces = BTreeMap<SpaceId, KnownSpace>;
+
+pub(super) struct SpacesHere {
+    known: Mutex<KnownSpaces>,
+    memory_changed: watch::Sender<()>,
+}
+
+impl SpacesHere {
+    pub(super) fn load(worker: &crate::worker::Worker) -> Result<Self, WorkerError> {
+        Ok(Self {
+            known: Mutex::new(worker.setting(KNOWN)?),
+            memory_changed: watch::Sender::default(),
+        })
+    }
+
+    pub(super) fn is_broken(&self) -> bool {
+        self.known.is_poisoned()
+    }
+}
+
+impl LocalDevice {
+    fn space_folder(&self, space: SpaceId) -> SpaceFolder {
+        SpaceFolder::new(&self.home().spaces(), space)
+    }
+
+    async fn in_space_folder<T: Send + 'static>(
+        &self,
+        space: SpaceId,
+        work: impl FnOnce(&SpaceFolder) -> Result<T, SpaceFolderError> + Send + 'static,
+    ) -> Result<T, RpcError> {
+        let folder = self.space_folder(space);
+        let done = meh_telemetry::blocking(move || work(&folder)).await;
+        done.map_err(error_string)?.map_err(RpcError::from)
+    }
+
+    fn change_known_spaces<T>(
+        &self,
+        change: impl FnOnce(&mut KnownSpaces) -> T,
+    ) -> Result<T, WorkerError> {
+        let mut known = self.0.spaces.known.lock().unwrap();
+        let mut next = known.clone();
+        let changed = change(&mut next);
+        if next != *known {
+            self.worker().set_setting(KNOWN, &next)?;
+            *known = next;
+        }
+        Ok(changed)
+    }
+
+    fn known_project_names(&self, linked: &BTreeSet<ProjectId>) -> BTreeMap<ProjectId, String> {
+        let held = self.0.held.lock().unwrap();
+        let projects = &held.settings.state().projects;
+        let names = linked
+            .iter()
+            .filter_map(|id| Some((*id, projects.get(id)?.name.clone())));
+        names.collect()
+    }
+
+    fn cache_space_inputs(
+        &self,
+        all: impl IntoIterator<Item = (SpaceId, SpaceInputs)>,
+        only_newer: bool,
+    ) -> Result<(), WorkerError> {
+        let all: Vec<_> = all
+            .into_iter()
+            .map(|(space, inputs)| {
+                let names = self.known_project_names(&inputs.linked_projects);
+                (space, inputs, names)
+            })
+            .collect();
+        self.change_known_spaces(|known| {
+            for (space, inputs, names) in all {
+                let its = known.entry(space).or_default();
+                if !only_newer || inputs.inputs_rev >= its.inputs.inputs_rev {
+                    its.inputs = inputs;
+                    its.project_names.extend(names);
+                }
+            }
+        })
+    }
+
+    pub(super) async fn use_space_inputs(
+        &self,
+        all: BTreeMap<SpaceId, SpaceInputs>,
+    ) -> Result<(), WorkerError> {
+        let names: Vec<_> = all
+            .iter()
+            .map(|(space, inputs)| (*space, inputs.name.clone()))
+            .collect();
+        self.cache_space_inputs(all, false)?;
+        for (space, name) in names {
+            for thread in self.threads_of_space(space)? {
+                if self.worker().summary(thread)?.title != name {
+                    self.worker().rename(thread, name.clone()).await?;
+                }
+            }
+        }
+        self.0.spaces.memory_changed.send_replace(());
+        Ok(())
+    }
+
+    fn threads_of_space(&self, space: SpaceId) -> Result<Vec<ThreadId>, WorkerError> {
+        let all = self.worker().all()?.into_iter();
+        let its = all.filter(|(_, (target, _))| *target == ThreadTarget::Space(space));
+        Ok(its.map(|(thread, _)| thread).collect())
+    }
+
+    pub(super) fn report_space_folders(&self) {
+        let found = space_folder::existing(&self.home().spaces());
+        if let Some(folders) = log_error("couldn't list the folders of spaces", found) {
+            self.set_info(|info| info.spaces.folders = folders);
+        }
+    }
+
+    pub(super) fn prepare_space(&self, space: SpaceId) -> Result<PreparedSpace, String> {
+        let folder = self.space_folder(space);
+        let linked = {
+            let known = self.0.spaces.known.lock().unwrap();
+            known
+                .get(&space)
+                .ok_or(NOT_KNOWN)?
+                .inputs
+                .linked_projects
+                .clone()
+        };
+        let names = self.known_project_names(&linked);
+        let memory = folder.snapshot(now_ms()).ok();
+        let synced = (|| {
+            let known = self.change_known_spaces(|known| {
+                let its = known.entry(space).or_default();
+                its.project_names.extend(names);
+                let linked = &its.inputs.linked_projects;
+                its.project_names.retain(|id, _| linked.contains(id));
+                if let Some(memory) = memory {
+                    its.memory_hash.get_or_insert(memory.content_hash);
+                }
+                its.clone()
+            });
+            let its = known.map_err(std::io::Error::other)?;
+            let text = render_agents_md(&its.inputs, &its.project_names);
+            Ok((its.inputs.inputs_rev, folder.sync_instructions(&text)?))
+        })();
+        if matches!(synced, Err(SpaceFolderError::Missing)) {
+            self.report_space_folders();
+        }
+        let (inputs_rev, instructions) = synced.map_err(error_string)?;
+        Ok(PreparedSpace {
+            inputs_rev,
+            are_overridden: instructions.are_overridden,
+        })
+    }
+
+    pub(super) async fn create_space_folder(
+        &self,
+        space: SpaceId,
+        inputs: SpaceInputs,
+    ) -> Result<(), RpcError> {
+        self.in_space_folder(space, SpaceFolder::create).await?;
+        self.cache_space_inputs([(space, inputs)], true)?;
+        let local_device = self.clone();
+        let prepared = meh_telemetry::blocking(move || local_device.prepare_space(space)).await;
+        prepared.map_err(error_string)??;
+        self.report_space_folders();
+        Ok(())
+    }
+
+    pub(super) async fn delete_space_folder(&self, space: SpaceId) -> Result<(), RpcError> {
+        for thread in self.threads_of_space(space)? {
+            match self.worker().delete(thread).await {
+                Err(_) if self.worker().summary(thread).is_err() => {}
+                deleted => deleted?,
+            }
+            self.0.mcp_proxy.forget_thread(self, thread);
+        }
+        self.in_space_folder(space, SpaceFolder::delete).await?;
+        self.change_known_spaces(|known| known.remove(&space))?;
+        self.report_space_folders();
+        self.measures_soon();
+        Ok(())
+    }
+
+    pub(super) async fn start_space(
+        &self,
+        asked: StartSpace,
+        device: Option<DeviceId>,
+    ) -> Result<ThreadId, RpcError> {
+        let StartSpace {
+            space,
+            thread,
+            message,
+            profile,
+            choice,
+            content,
+            inputs,
+        } = asked;
+        let worker = self.worker();
+        let only = worker.only_start(thread).await;
+        let title = inputs.name.clone();
+        self.cache_space_inputs([(space, inputs)], true)?;
+        if worker.has_begun(thread)? {
+            if !worker.knows(thread, Some(message))? {
+                let said = Said {
+                    id: Some(message),
+                    ..Said::new(content, device)
+                };
+                worker.hear(thread, said).await?;
+            }
+            return Ok(thread);
+        }
+        let state = self.state();
+        let its_profile = state.profile(profile)?;
+        if let Some(space) = state.spaces.get(&space)
+            && let Some(group) = &its_profile.group
+            && !shares(&space.group, &its_profile.group)
+        {
+            return Err(format!("{} is only for {group}", its_profile.name).into());
+        }
+        if let Some(harness) = self.catalog().harness(profile)
+            && self.catalog().agents().is_some()
+        {
+            self.use_agent(harness, true);
+        }
+        search_path::to_start(thread).await;
+        let folder = self.space_folder(space).path().to_owned();
+        let new = NewThread {
+            id: thread,
+            title: Some(title),
+            target: ThreadTarget::Space(space),
+            profile,
+            choice,
+            repo: folder,
+            is_chat: false,
+            opens: Some(LivesIn::Space),
+            root: PathBuf::new(),
+            from: String::new(),
+            sandbox: None,
+            parent: None,
+            sender: None,
+            message: Some(message),
+            content,
+            device,
+            setup: Default::default(),
+            notes: Default::default(),
+            not_fetched: None,
+        };
+        let started = worker.create_alone(new, &only).await;
+        if started.is_err() {
+            self.report_space_folders();
+        }
+        Ok(started?)
+    }
+
+    pub(super) async fn read_space_memory(&self, space: SpaceId) -> Result<SpaceMemory, RpcError> {
+        self.in_space_folder(space, SpaceFolder::memory).await
+    }
+
+    pub(super) async fn write_space_memory(
+        &self,
+        space: SpaceId,
+        text: String,
+        expected_hash: String,
+    ) -> Result<SpaceMemory, RpcError> {
+        self.note_changed_memory(space).await?;
+        let local_device = self.clone();
+        let written = self.in_space_folder(space, move |folder| {
+            let mut known = local_device.0.spaces.known.lock().unwrap();
+            for thread in local_device
+                .threads_of_space(space)
+                .map_err(std::io::Error::other)?
+            {
+                let summary = local_device.worker().summary(thread);
+                if summary.is_ok_and(|summary| summary.now().is_running()) {
+                    return Err(SpaceFolderError::Running);
+                }
+            }
+            let written = folder.write_memory(&text, &expected_hash)?;
+            let snapshot = folder.snapshot(now_ms())?;
+            if let Some(its) = known.get_mut(&space) {
+                its.memory_hash = Some(snapshot.content_hash);
+            }
+            let saved = local_device.worker().set_setting(KNOWN, &*known);
+            saved.map_err(std::io::Error::other)?;
+            Ok(written)
+        });
+        let written = written.await?;
+        self.0.spaces.memory_changed.send_replace(());
+        Ok(written)
+    }
+
+    pub(super) async fn read_space_files(
+        &self,
+        space: SpaceId,
+        path: String,
+    ) -> Result<SpaceFiles, RpcError> {
+        self.in_space_folder(space, move |folder| folder.read_files(&path))
+            .await
+    }
+
+    pub(super) async fn write_space_file(
+        &self,
+        space: SpaceId,
+        path: String,
+        bytes: Bytes,
+    ) -> Result<(), RpcError> {
+        self.in_space_folder(space, move |folder| folder.write_file(&path, &bytes.0))
+            .await
+    }
+
+    pub(super) async fn remove_space_file(
+        &self,
+        space: SpaceId,
+        path: String,
+    ) -> Result<(), RpcError> {
+        self.in_space_folder(space, move |folder| folder.remove_file(&path))
+            .await
+    }
+
+    pub(super) async fn note_changed_memory(&self, space: SpaceId) -> Result<(), RpcError> {
+        let snapshot = self.in_space_folder(space, |folder| folder.snapshot(now_ms()));
+        let content_hash = snapshot.await?.content_hash;
+        let had = self.change_known_spaces(|known| {
+            let its = known.get_mut(&space)?;
+            its.memory_hash.replace(content_hash.clone())
+        })?;
+        if had.is_none_or(|had| had == content_hash) {
+            return Ok(());
+        }
+        self.0.spaces.memory_changed.send_replace(());
+        for thread in self.threads_of_space(space)? {
+            let content_hash = content_hash.clone();
+            let changed = EventKind::MemoryChanged { content_hash };
+            self.worker().record(thread, changed).await?;
+        }
+        Ok(())
+    }
+
+    pub(super) async fn note_changed_memories(&self) {
+        for space in self.known_spaces_here() {
+            let noted = self.note_changed_memory(space).await;
+            log_error("couldn't look at the memory of a space", noted);
+        }
+    }
+
+    fn known_spaces_here(&self) -> Vec<SpaceId> {
+        let known = self.0.spaces.known.lock().unwrap();
+        let known = known.keys().copied().collect::<Vec<_>>().into_iter();
+        known
+            .filter(|space| self.space_folder(*space).exists())
+            .collect()
+    }
+
+    pub(super) async fn hand_over_space_memories(&self) {
+        let mut changed = self.0.spaces.memory_changed.subscribe();
+        let mut has = BTreeMap::new();
+        loop {
+            changed.mark_unchanged();
+            match self.hand_over_changed_memories(&mut has).await {
+                Ok(()) if changed.changed().await.is_err() => return,
+                Ok(()) => {}
+                Err(error) => {
+                    tracing::warn!("exception.message" = %error, "couldn't hand over the memory of a space");
+                    let _ = tokio::time::timeout(TRY_AGAIN, changed.changed()).await;
+                }
+            }
+        }
+    }
+
+    async fn hand_over_changed_memories(
+        &self,
+        has: &mut BTreeMap<SpaceId, String>,
+    ) -> Result<(), RpcError> {
+        let mut failed = Ok(());
+        for space in self.known_spaces_here() {
+            let snapshot = self.in_space_folder(space, |folder| folder.snapshot(now_ms()));
+            let snapshot = match snapshot.await {
+                Ok(snapshot) => snapshot,
+                Err(error) => {
+                    tracing::warn!("exception.message" = %error, "couldn't read the memory of a space");
+                    continue;
+                }
+            };
+            let hash = snapshot.content_hash.clone();
+            if has.get(&space) == Some(&hash) {
+                continue;
+            }
+            match self.ask(worker_rpc::SpaceMemory { space, snapshot }).await {
+                Ok(()) => drop(has.insert(space, hash)),
+                Err(error) if error.kind == RpcErrorKind::Gone => {}
+                Err(error) => failed = Err(error),
+            }
+        }
+        failed
+    }
+}
+
+#[cfg(test)]
+mod tests;

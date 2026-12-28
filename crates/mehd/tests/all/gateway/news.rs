@@ -210,6 +210,7 @@ async fn an_older_device_sends_news_without_a_line_and_isnt_asked_to_keep_it() {
         line: None,
         question: None,
         from_project: None,
+        from_space: None,
         shown: None,
     };
     let send = |parent| {

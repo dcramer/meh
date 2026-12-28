@@ -184,6 +184,7 @@ export type EventKind =
   | { "kind": "noted", by: string, note?: unknown }
   | { "kind": "restored" }
   | { "kind": "expired" }
+  | { "kind": "memory_changed", content_hash: string }
   | { "kind": "skipped" } & Skipped
   | { "kind": "unknown" };
 

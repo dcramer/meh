@@ -1050,6 +1050,7 @@ fn exports_wait_while_blocked_and_push_registration_clears_on_gateway_switch() {
         pass: "old-pass".into(),
         key: meh_link::push::PushKeyPair::generate().public(),
         sandbox: false,
+        knows_spaces: false,
     };
     bench
         .actor

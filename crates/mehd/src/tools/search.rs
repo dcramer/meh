@@ -53,6 +53,7 @@ pub async fn search(
         words,
         project: Some(target.as_project_or(NOT_IN_A_PROJECT)?),
         file,
+        knows_spaces: true,
     };
     let found = local_device.ask(worker_rpc::Search { search }).await?;
     let all = everyone(local_device, own, target).await?.all;

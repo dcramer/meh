@@ -6,7 +6,7 @@ use crate::{
     Gateway, GatewayError, Keep, Result, View, While,
     base::work::Failed,
     now_ms,
-    shared::{access::Caller, account::refused, commands::list_commands},
+    shared::{access::Caller, commands::list_commands},
 };
 use meh_daemon_common::mcp_servers::skill_sources::{SkillSourceEntry, list_skill_sources};
 use meh_link::{
@@ -17,13 +17,14 @@ use meh_link::{
         skill_sources::SkillIsNow,
         worker_commands,
     },
-    placement::{self, NOT_IN_A_PROJECT},
+    placement,
     rpc::read,
     shared::Where,
 };
 use meh_proto::{
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
     skills::Skill,
+    thread::ThreadTarget,
 };
 use std::{collections::BTreeMap, time::Duration};
 
@@ -111,9 +112,9 @@ struct SourceSkills {
     disabled: Vec<OffSkill>,
 }
 
-fn skills_from_sources(index: &Index, project: ProjectId) -> SourceSkills {
+fn skills_from_sources(index: &Index, target: ThreadTarget) -> SourceSkills {
     let mut found = SourceSkills::default();
-    let sources = list_skill_sources(index, project).into_iter();
+    let sources = list_skill_sources(index, target).into_iter();
     for SkillSourceEntry { label, source, .. } in sources.filter(|entry| !entry.is_signed_out) {
         let skills = source.into_iter().flat_map(|source| &source.skills);
         for skill in skills {
@@ -141,7 +142,8 @@ fn skills_from_sources(index: &Index, project: ProjectId) -> SourceSkills {
 }
 
 struct ResolvedQuery {
-    target: By,
+    target: Option<By>,
+    commands_for: (Option<DeviceId>, Option<ThreadId>),
     from_sources: SourceSkills,
     runs_on: Option<QueryKey>,
     query_target: Option<QueryKey>,
@@ -174,9 +176,18 @@ fn resolve_query(index: &Index, scope: &Whose) -> Result<ResolvedQuery> {
     let (by, runs_on, is_worker_certain) = match scope {
         Whose::Thread { thread } => {
             let listed = index.threads.get(thread).ok_or(GatewayError::NoThread)?;
-            let project = listed.target.as_project_or(NOT_IN_A_PROJECT);
+            let Some(project) = listed.target.project() else {
+                return Ok(ResolvedQuery {
+                    target: None,
+                    commands_for: (Some(listed.worker), Some(*thread)),
+                    from_sources: skills_from_sources(index, listed.target),
+                    runs_on: None,
+                    query_target: None,
+                    is_worker_certain: true,
+                });
+            };
             let by = By {
-                project: project.map_err(refused)?,
+                project,
                 profile: listed.summary.profile,
             };
             (by, Some((listed.worker, Some(*thread))), true)
@@ -207,8 +218,12 @@ fn resolve_query(index: &Index, scope: &Whose) -> Result<ResolvedQuery> {
     });
     let query_target = pick_query_target(index, by, runs_on);
     Ok(ResolvedQuery {
-        target: by,
-        from_sources: skills_from_sources(index, by.project),
+        target: Some(by),
+        commands_for: (
+            runs_on.map(|key| key.worker),
+            runs_on.and_then(|key| key.thread),
+        ),
+        from_sources: skills_from_sources(index, by.project.into()),
         runs_on,
         query_target,
         is_worker_certain,
@@ -237,15 +252,13 @@ fn build_response(view: &mut View, resolved: &ResolvedQuery) -> SkillsThere {
         };
         let runs_on = resolved.runs_on.filter(|key| !lacks_clone(key));
         let runs_on = runs_on.map(|key| key.worker);
-        state
-            .brought
-            .with(resolved.target, runs_on, enabled.clone())
+        match resolved.target {
+            Some(by) => state.brought.with(by, runs_on, enabled.clone()),
+            None => enabled.clone(),
+        }
     });
     let job_key = resolved.query_target.map(|key| key.job_key());
-    let (worker, thread) = (
-        resolved.runs_on.map(|key| key.worker),
-        resolved.runs_on.and_then(|key| key.thread),
-    );
+    let (worker, thread) = resolved.commands_for;
     SkillsThere {
         commands: list_commands(view.index(), worker, thread),
         off: resolved.from_sources.disabled.clone(),
@@ -427,16 +440,16 @@ mod tests {
             waits_since_ms: 0,
             lacks_its_account: false,
         }];
-        let found = skills_from_sources(&index, project);
+        let found = skills_from_sources(&index, project.into());
         assert_eq!(found.enabled, skill("acme-skills:ship"));
         let off: Vec<_> = found.disabled.iter().map(|item| &*item.name).collect();
         assert_eq!(off, ["acme-skills:test"]);
         index.skill_sources[0].lacks_its_account = true;
         assert_eq!(
-            skills_from_sources(&index, project),
+            skills_from_sources(&index, project.into()),
             SourceSkills::default()
         );
-        let elsewhere = skills_from_sources(&index, ProjectId::made_at(2));
+        let elsewhere = skills_from_sources(&index, ProjectId::made_at(2).into());
         assert_eq!(elsewhere, SourceSkills::default());
     }
 

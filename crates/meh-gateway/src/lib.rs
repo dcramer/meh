@@ -225,6 +225,8 @@ impl Gateway {
         let store = Store::open(&dir.join("gateway.db"))?;
         let book = components::usage::Book::open(&dir.join("gateway.db"))?;
         let (mut settings, secrets) = (store.settings()?, store.secrets()?);
+        let spaces = store.read(components::spaces::all)?;
+        settings.set_spaces(&meh_link::api::spaces::refs(&spaces));
         let this = Device::new(name.to_owned(), DeviceKind::Computer, key.public());
         let is_known = settings.knows_this_device(own, || this.clone());
         let certificate = GatewayCertificate::load_or_create(dir)?;
@@ -252,6 +254,7 @@ impl Gateway {
             held_messages: store.read(components::threads::held_messages)?,
             held_answers: store.read(components::threads::held_answers)?,
             starting: store.read(components::threads::kept_starting)?,
+            spaces,
             workers: known.workers,
             quotas: store.quotas()?,
             apps: known.apps,

@@ -73,7 +73,7 @@ impl Both {
             },
             repo,
             is_chat: false,
-            is_folder: false,
+            opens: None,
             root: folder.join("trees"),
             from: "HEAD".into(),
             parent: None,

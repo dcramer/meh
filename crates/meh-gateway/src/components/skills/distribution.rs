@@ -9,7 +9,7 @@ use meh_link::{
     placement,
     shared::{SkillOrigin, State as Settings, ToolOwner, shares},
 };
-use meh_proto::id::{DeviceId, ProjectId};
+use meh_proto::{id::DeviceId, thread::ThreadTarget};
 use std::collections::BTreeSet;
 
 const SKILL_NOT_ASSIGNED: &str = "this device doesn't use that skill any more";
@@ -17,23 +17,23 @@ const SKILL_UNAVAILABLE: &str = "the gateway couldn't get that skill from where 
 
 pub(super) fn project_uses_source(
     settings: &Settings,
-    project: ProjectId,
+    target: impl Into<ThreadTarget>,
     from: &SkillOrigin,
 ) -> bool {
+    let target = target.into();
     match from {
         SkillOrigin::Repository(repository) => {
             let repo_skills = settings.skills.get(repository);
-            let project = settings.projects.get(&project);
+            let group = settings.group_of(target);
             repo_skills
-                .zip(project)
-                .is_some_and(|(repo_skills, project)| shares(&project.group, &repo_skills.group))
+                .zip(group)
+                .is_some_and(|(repo_skills, group)| shares(group, &repo_skills.group))
         }
         SkillOrigin::Connector(ToolOwner::Connector(id)) => {
-            let project = settings.projects.get(&project);
-            project.is_some_and(|project| project.connectors.contains(id))
+            settings.connectors_for(target).contains(id)
         }
         SkillOrigin::Connector(ToolOwner::Extension(id)) => {
-            settings.has_on(id.as_str()) && settings.uses(project, id.as_str())
+            settings.has_on(id.as_str()) && settings.uses(target, id.as_str())
         }
     }
 }
@@ -48,12 +48,16 @@ fn sources_for_device<'a>(
     let projects = projects.filter(|project| {
         is_for(settings, worker, *project) && placement::runs(index, worker, *project).is_ok()
     });
-    let projects: Vec<_> = projects.collect();
+    let spaces = index.spaces.iter();
+    let spaces = spaces.filter(|(_, its)| its.owner_device_id == worker && !its.unavailable);
+    let spaces = spaces.filter(|(space, _)| placement::runs_space(index, worker, **space).is_ok());
+    let spaces = spaces.map(|(space, _)| ThreadTarget::Space(*space));
+    let targets: Vec<_> = projects.map(ThreadTarget::from).chain(spaces).collect();
     let sources = view.mine::<State>().sources.iter();
     let sources = sources.map(|(from, source)| (from, &**source));
     sources.filter(move |(from, source)| {
-        let mut projects = projects.iter();
-        projects.any(|project| project_uses_source(settings, *project, from))
+        let mut targets = targets.iter();
+        targets.any(|target| project_uses_source(settings, *target, from))
             && is_as_it_says(view, from, source)
     })
 }

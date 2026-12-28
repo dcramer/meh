@@ -236,6 +236,8 @@ pub struct ListThreads {
     pub limit: Option<usize>,
     #[serde(default)]
     pub after: Option<ThreadId>,
+    #[serde(default)]
+    pub knows_spaces: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -263,6 +265,8 @@ pub struct ThreadsFound {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GetThread {
     pub thread: ThreadId,
+    #[serde(default)]
+    pub knows_spaces: bool,
 }
 
 endpoint!(GetThread: GET "/v2/threads/{thread}" (thread), Read => ThreadsFound);
@@ -438,6 +442,8 @@ pub struct SearchThreads {
     pub project: Option<ProjectId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub knows_spaces: bool,
 }
 
 endpoint!(SearchThreads: GET "/v2/search" (), Read => Live<Results>);
@@ -450,6 +456,8 @@ pub struct SearchTitles {
     pub project: Option<ProjectId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<usize>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub knows_spaces: bool,
 }
 
 endpoint!(SearchTitles: GET "/v2/search/titles" (), Read => ThreadsFound);
@@ -988,6 +996,8 @@ pub struct ListArchived {
     pub first: First,
     #[serde(default)]
     pub words: String,
+    #[serde(default)]
+    pub knows_spaces: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

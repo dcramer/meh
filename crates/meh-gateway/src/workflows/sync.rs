@@ -2,7 +2,8 @@ use super::{cleanup, credential_leases, install_telemetry, permissions, threads 
 use crate::{
     Components, View,
     components::{
-        agents, connectors, exports, extensions, github, programs, projects, skills, updates,
+        agents, connectors, exports, extensions, github, programs, projects, skills, spaces,
+        updates,
     },
     shared::{access::is_in, devices::was_before, repositories, sign_ins},
 };
@@ -57,6 +58,7 @@ pub fn settings(view: &mut View) {
     its_threads::refuses_what_waits(view);
     view.devices_mut().have_changed();
     skills::follow(view);
+    spaces::follow(view);
     extensions::follow(view);
     cleanup::follow_repositories(view);
     super::views::plan_glances(view);
@@ -93,6 +95,8 @@ pub fn follow(view: &mut View) {
         projects: _,
         sign_ins: _,
         skills: _,
+        spaces: _,
+        space_clients: _,
         streams: _,
         threads: _,
         updates: _,

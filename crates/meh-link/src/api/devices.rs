@@ -11,6 +11,7 @@ use super::{
     endpoint::{Live, endpoint},
     extensions::ExtensionsThere,
     projects::ProjectsThere,
+    spaces::SpacesThere,
     threads::{Held, ThreadsThere},
     updates::UpdateThere,
 };
@@ -43,6 +44,8 @@ pub struct GetIndex {
     pub asks_for_facts: bool,
     #[serde(default = "before_clients_said")]
     pub knows_extensions: u32,
+    #[serde(default)]
+    pub knows_spaces: bool,
 }
 
 impl GetIndex {
@@ -50,6 +53,7 @@ impl GetIndex {
         asks_for_views: true,
         asks_for_facts: true,
         knows_extensions: API,
+        knows_spaces: true,
     };
 }
 
@@ -63,6 +67,8 @@ pub struct FollowNews {
     pub asks_for_facts: bool,
     #[serde(default = "before_clients_said")]
     pub knows_extensions: u32,
+    #[serde(default)]
+    pub knows_spaces: bool,
 }
 
 impl FollowNews {
@@ -70,6 +76,7 @@ impl FollowNews {
         asks_for_views: true,
         asks_for_facts: true,
         knows_extensions: API,
+        knows_spaces: true,
     };
 }
 
@@ -80,6 +87,8 @@ endpoint!(FollowNews: GET "/v2/news" (), Read => Live<News> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GetLoad {
     pub device: DeviceId,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub knows_spaces: bool,
 }
 
 endpoint!(GetLoad: GET "/v2/devices/{device}/load" (device), Read => LoadReport);
@@ -145,6 +154,8 @@ pub struct WorkerInfo {
     pub update: UpdateThere,
     #[serde(flatten)]
     pub habitats: HabitatsThere,
+    #[serde(flatten)]
+    pub spaces: SpacesThere,
 }
 
 impl WorkerInfo {
@@ -169,6 +180,7 @@ impl WorkerInfo {
         self.projects.folders.clone_from(&projects.folders);
         let inside = &before.habitats.signed_in_for_sandboxes;
         self.habitats.signed_in_for_sandboxes.clone_from(inside);
+        self.spaces.folders.clone_from(&before.spaces.folders);
     }
 
     pub fn takes_messages(&self) -> bool {

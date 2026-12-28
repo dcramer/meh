@@ -97,6 +97,7 @@ fn search(reads: Reads<'_>, words: &str) -> Vec<Hit> {
         words: words.into(),
         project: None,
         file: None,
+        knows_spaces: true,
     };
     reads.search(&search).unwrap()
 }

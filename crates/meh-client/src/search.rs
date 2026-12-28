@@ -54,6 +54,7 @@ impl Typed {
             words: self.words.clone(),
             project: self.project,
             file: self.file.clone(),
+            knows_spaces: true,
         })
     }
 
@@ -67,6 +68,7 @@ impl Typed {
             words: self.words.clone(),
             project: self.project,
             limit: Some(self.most_threads()),
+            knows_spaces: true,
         })
     }
 
@@ -375,6 +377,7 @@ pub(crate) mod tests {
             words: "refresh token".into(),
             project: Some(api),
             file: Some("src/due.rs".into()),
+            knows_spaces: true,
         };
         assert_eq!(search, Some(expected));
         assert_eq!(read("in:api-").project, Some(bench.project));

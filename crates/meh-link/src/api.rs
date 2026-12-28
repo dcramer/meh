@@ -34,6 +34,7 @@ pub mod settings;
 pub mod sign_ins;
 pub mod skill_sources;
 pub mod skills;
+pub mod spaces;
 pub mod terminals;
 pub mod thread_activity;
 pub mod thread_rpc;
@@ -63,6 +64,7 @@ pub use screen::{
     MouseButton, MouseIs, OnScreen, Open, Picture, Pointed, Said, ScreenRef, Shows, Takes,
 };
 pub use skill_sources::OffSkill;
+pub use spaces::{SpaceSummary, Spaces, SpacesThere};
 pub use thread_rpc::{ThreadCommand, ThreadRequest};
 pub use threads::{
     AlsoPushed, HeardPr, HeldAnswer, HeldMessage, Left, Line, MOST_ALSO_PUSHED, NotSent, Pushed,
@@ -93,7 +95,8 @@ use meh_proto::{
     },
     extension::ExtensionMetadata,
     id::{
-        ConnectorId, DeviceId, MessageId, PermissionId, ProfileId, ProjectId, QuestionId, ThreadId,
+        ConnectorId, DeviceId, MessageId, PermissionId, ProfileId, ProjectId, QuestionId, SpaceId,
+        ThreadId,
     },
     pr::{PrCard, PrId},
     profile::{Account, Harness, Model},
@@ -129,6 +132,12 @@ pub struct Moved {
 pub struct Index {
     pub state: State,
     pub threads: Threads,
+    #[serde(
+        default,
+        deserialize_with = "known",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub spaces: Spaces,
     pub workers: BTreeMap<DeviceId, WorkerInfo>,
     pub quotas: BTreeMap<ProfileId, Vec<Reading>>,
     #[serde(default)]
@@ -614,6 +623,13 @@ impl Index {
                 self.threads.insert(thread, *listed);
                 self.has_permission_of(thread);
             }
+            News::Space { space, summary } => {
+                match summary {
+                    Some(summary) => drop(self.spaces.insert(space, *summary)),
+                    None => drop(self.spaces.remove(&space)),
+                }
+                self.state.spaces = spaces::refs(&self.spaces);
+            }
             News::ThreadGone { thread } => {
                 self.threads.remove(&thread);
                 self.held_messages.remove(&thread);
@@ -767,6 +783,10 @@ pub enum News {
     },
     ThreadGone {
         thread: ThreadId,
+    },
+    Space {
+        space: SpaceId,
+        summary: Option<Box<SpaceSummary>>,
     },
     HeldMessages {
         thread: ThreadId,
@@ -1266,6 +1286,8 @@ pub struct Finished {
     pub question: Option<Box<Asks>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_project: Option<ProjectId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_space: Option<SpaceId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shown: Option<Box<meh_proto::event::Delivered>>,
 }

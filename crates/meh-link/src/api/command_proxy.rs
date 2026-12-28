@@ -1,7 +1,8 @@
 use crate::shared::State;
 use meh_proto::{
     extension::{Commands, ExtensionId, ours_in},
-    id::{ProjectId, ThreadId},
+    id::ThreadId,
+    thread::ThreadTarget,
 };
 use serde::{Deserialize, Serialize};
 
@@ -38,7 +39,7 @@ pub fn is_off_there(command: &str) -> String {
 
 pub fn opened_for(
     state: &State,
-    project: ProjectId,
+    target: impl Into<ThreadTarget>,
     id: ExtensionId,
     command: &str,
 ) -> Result<String, String> {
@@ -46,7 +47,7 @@ pub fn opened_for(
     let kept = kept.ok_or_else(|| format!("{command} was removed from meh"))?;
     ours_in(&kept.manifest)?;
     let name = state.extension_name(id.as_str());
-    if state.has_on(id.as_str()) && !state.uses(project, id.as_str()) {
+    if state.has_on(id.as_str()) && !state.uses(target, id.as_str()) {
         return Err(is_off_there(command));
     }
     match state.drawn_for(id) {

@@ -5,6 +5,7 @@ use meh_proto::{
     content::texts,
     event::{Event, EventKind},
     id::ThreadId,
+    thread::ThreadTarget,
 };
 use std::collections::HashMap;
 use tokio::{
@@ -21,6 +22,7 @@ impl LocalDevice {
         self.knows_every_branch();
         self.knows_whats_newest();
         self.knows_every_screen();
+        self.note_changed_memories().await;
         let mut titles: HashMap<ThreadId, JoinHandle<()>> = HashMap::new();
         loop {
             let update = tokio::select! {
@@ -48,11 +50,15 @@ impl LocalDevice {
                 }
                 Ok(Update::Event {
                     thread,
+                    target,
                     event,
                     summary,
-                    ..
                 }) if ends_a_turn(&event.kind) => {
                     self.0.limits_due.add([summary.profile]);
+                    if let ThreadTarget::Space(space) = target {
+                        let noted = self.note_changed_memory(space).await;
+                        log_error("couldn't look at the memory of a space", noted);
+                    }
                     if matches!(event.kind, EventKind::TurnFinished { .. })
                         && let Ok(habitat) = self.worker().habitat(thread)
                     {
@@ -77,6 +83,7 @@ impl LocalDevice {
                     self.knows_every_branch();
                     self.knows_whats_newest();
                     self.knows_failed_setups();
+                    self.note_changed_memories().await;
                 }
                 Ok(_) => {}
                 Err(RecvError::Closed) => return,

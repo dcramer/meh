@@ -31,6 +31,8 @@ enum CantAdopt {
     IsAbove,
     #[error("a chat can't be adopted")]
     IsAChat,
+    #[error("a space can't be adopted")]
+    IsASpace,
     #[error("a thread can only adopt others in its project, or in one of the same group")]
     NotBeside,
     #[error("a thread in a sandbox can only adopt others in a sandbox of its project and device")]
@@ -74,6 +76,15 @@ pub async fn detach_thread(gateway: Gateway, caller: Caller, asked: DetachThread
     })
 }
 
+pub fn detaches(core: &mut Core, by: DeviceId, thread: ThreadId) -> Result<()> {
+    let view = core.view();
+    let can = where_it_runs(&view, thread).is_ok_and(|device| sets_parents(&view, device));
+    match can {
+        true => sets_parent(core, by, thread, None),
+        false => Ok(()),
+    }
+}
+
 fn may_adopt(
     view: &View,
     coordinator: ThreadId,
@@ -100,6 +111,7 @@ fn may_adopt(
             CantAdopt::HasAParent,
         ),
         (index.state.is_for_chats(its.target), CantAdopt::IsAChat),
+        (its.target.space().is_some(), CantAdopt::IsASpace),
         (
             !is_in_its_project && !placement::is_beside(&index.state, own.target, its.target),
             CantAdopt::NotBeside,

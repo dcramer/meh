@@ -944,7 +944,13 @@ impl ClientState {
             return;
         };
         for thread in self.beside.asks(&self.index) {
-            let (asked, happens) = (link.ask(GetThread { thread }), self.happens.clone());
+            let (asked, happens) = (
+                link.ask(GetThread {
+                    thread,
+                    knows_spaces: true,
+                }),
+                self.happens.clone(),
+            );
             link.spawn(async move {
                 let came = What::Came(thread, asked.await);
                 let _ = happens.send(Happened(came));
@@ -1749,7 +1755,10 @@ pub(crate) mod tests {
         its_back(&mut board);
         board.is_cut_off();
         let device = DeviceId::made_at(1);
-        let shown = board.shows(GetLoad { device });
+        let shown = board.shows(GetLoad {
+            device,
+            knows_spaces: true,
+        });
         shown.now();
         while let Ok(happened) = happened.try_recv() {
             board.happened(happened);

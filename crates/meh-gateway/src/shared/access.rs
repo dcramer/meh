@@ -525,12 +525,12 @@ pub fn is_in(settings: &State, device: DeviceId) -> bool {
 }
 
 pub fn is_for(settings: &State, device: DeviceId, target: impl Into<ThreadTarget>) -> bool {
-    let project = target.into().project();
-    let Some((device, project)) = settings.devices.get(&device).zip(project) else {
+    let target = target.into();
+    let Some(device) = settings.devices.get(&device) else {
         return false;
     };
-    match settings.projects.get(&project) {
-        Some(project) => shares(&project.group, &device.group),
-        None => device.group.is_none(),
+    match settings.group_of(target) {
+        Some(group) => shares(group, &device.group),
+        None => target.project().is_some() && device.group.is_none(),
     }
 }

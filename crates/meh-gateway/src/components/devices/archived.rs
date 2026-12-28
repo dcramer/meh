@@ -17,6 +17,10 @@ pub async fn list_archived(
             PutAwayAs::Archived => sizes_on(&view, asked.device)?,
             PutAwayAs::Expired => BTreeMap::new(),
         };
-        Ok(archived(view.index(), &sizes, &asked))
+        let mut all = archived(view.index(), &sizes, &asked);
+        let knows_spaces = asked.knows_spaces;
+        let threads = &mut all.threads;
+        threads.retain(|its| its.target.is_shown_if(knows_spaces));
+        Ok(all)
     })
 }

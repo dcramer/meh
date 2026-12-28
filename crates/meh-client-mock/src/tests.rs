@@ -240,7 +240,13 @@ async fn mock_serves_search_usage_load_notifications_blobs_and_settings() {
     assert!(!usage.used.is_empty());
 
     let gateway = link.paired().gateway;
-    let load = link.ask(GetLoad { device: gateway }).await.unwrap();
+    let load = link
+        .ask(GetLoad {
+            device: gateway,
+            knows_spaces: true,
+        })
+        .await
+        .unwrap();
     assert!(!load.moments.is_empty());
 
     let notifications = link.ask(ListNotifications::default()).await.unwrap();
@@ -250,6 +256,7 @@ async fn mock_serves_search_usage_load_notifications_blobs_and_settings() {
         words: "invoice".into(),
         project: None,
         file: None,
+        knows_spaces: true,
     });
     let mut hits = 0usize;
     while let Some(result) = soon(search.news.recv()).await {

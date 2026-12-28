@@ -5,7 +5,7 @@ use super::{
 use crate::{
     Core, GatewayError, Keep, Result, While,
     components::{
-        agents, github,
+        agents, github, spaces,
         threads::{self, Due, Left, Said},
     },
     log_error, now_ms,
@@ -106,7 +106,15 @@ fn deletes_them_too(core: &mut Core, worker: DeviceId, all: &[ThreadId]) -> Resu
 }
 
 fn lists(core: &mut Core, all: Vec<(ThreadId, Listed)>) -> Result<()> {
-    let said = all.into_iter().filter_map(|(thread, listed)| {
+    let index = core.view().index().spaces.clone();
+    let all = all.into_iter().filter(|(thread, listed)| {
+        let space = listed.target.space();
+        space.is_none_or(|space| {
+            let known = index.get(&space);
+            known.is_some_and(|its| its.is_its_thread(*thread, listed.worker))
+        })
+    });
+    let said = all.filter_map(|(thread, listed)| {
         threads::is_as_said(&mut core.view(), thread, &listed);
         threads::whats_new(&core.view(), thread, listed)
     });
@@ -152,6 +160,7 @@ fn lists_together(core: &mut Core, all: &[Said]) -> Result<()> {
     core.save(While::ItMoves, Keep::Soon, |step| {
         all.iter()
             .try_for_each(|said| threads::is_listed(step, said))?;
+        spaces::mark_begun(step, &all.iter().map(|said| said.thread).collect())?;
         threads_changed(step, &turned)
     })?;
     have_changed(core, &turned);

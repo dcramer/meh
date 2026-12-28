@@ -114,7 +114,7 @@ type Result<T> = std::result::Result<T, StoreError>;
 const WAITS: Duration = Duration::from_secs(5);
 const QUERIES_KEPT_READY: usize = 128;
 
-pub const STEPS: [Step; 56] = [
+pub const STEPS: [Step; 57] = [
     Step::Sql(
         "CREATE TABLE threads (
              id TEXT PRIMARY KEY,
@@ -228,6 +228,7 @@ pub const STEPS: [Step; 56] = [
         "ThingKind: text",
     ]),
     Step::Sql(include_str!("store/thread_targets.sql")),
+    Step::Saves(&["LivesIn: space"]),
 ];
 
 const LISTS_ALL_IT_JUST_HEARD: &str = "
@@ -370,6 +371,22 @@ pub struct Local {
     pub unshown_secret: Option<SecretRequest>,
     #[serde(default)]
     pub run: Option<SavedRun>,
+    #[serde(default, skip_serializing_if = "ToldOfSpace::is_nothing")]
+    pub told_of_space: ToldOfSpace,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(default)]
+pub struct ToldOfSpace {
+    pub inputs_rev: u64,
+    pub are_overridden: bool,
+}
+
+impl ToldOfSpace {
+    fn is_nothing(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 impl Local {

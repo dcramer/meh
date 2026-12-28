@@ -25,8 +25,9 @@ use meh_link::{
     shared::{SkillOrigin, State, ToolOwner},
 };
 use meh_proto::{
-    id::{ProjectId, ThreadId},
+    id::{ProjectId, SpaceId, ThreadId},
     skills::{Skill, pack_name},
+    thread::ThreadTarget,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -56,29 +57,35 @@ pub struct Skills {
 pub struct Known {
     given: Vec<GivenSkill>,
     for_projects: BTreeMap<ProjectId, Vec<String>>,
+    for_spaces: BTreeMap<SpaceId, Vec<String>>,
     sources: BTreeMap<String, String>,
 }
 
 impl Known {
     fn follow(&mut self, state: &State) {
-        let its = |project| {
-            let its = state.skills_for(project);
+        let its = |target: ThreadTarget| -> Vec<_> {
+            let its = state.skills_for(target);
             its.map(str::to_owned).collect()
         };
         let all = state
             .projects
             .keys()
-            .map(|project| (*project, its(*project)));
-        self.for_projects = all
-            .filter(|(_, its): &(_, Vec<_>)| !its.is_empty())
-            .collect();
+            .map(|project| (*project, its((*project).into())));
+        self.for_projects = all.filter(|(_, its)| !its.is_empty()).collect();
+        let spaces = state.spaces.keys();
+        let spaces = spaces.map(|space| (*space, its(ThreadTarget::Space(*space))));
+        self.for_spaces = spaces.filter(|(_, its)| !its.is_empty()).collect();
         let sources = state.skill_sources().into_iter();
         let sources = sources.map(|(repository, source)| (repository.to_owned(), source));
         self.sources = sources.collect();
     }
 
-    fn of(&self, project: ProjectId) -> Vec<Offered> {
-        let repositories = self.for_projects.get(&project).into_iter().flatten();
+    fn of(&self, target: ThreadTarget) -> Vec<Offered> {
+        let repositories = match target {
+            ThreadTarget::Project(project) => self.for_projects.get(&project),
+            ThreadTarget::Space(space) => self.for_spaces.get(&space),
+        };
+        let repositories = repositories.into_iter().flatten();
         let skills = repositories.flat_map(|repository| {
             let label = self.sources.get(repository).cloned();
             let label = label.unwrap_or_else(|| pack_name(repository));
@@ -190,18 +197,18 @@ impl LocalDevice {
     }
 
     pub async fn skills(&self, thread: ThreadId) -> Vec<PathBuf> {
-        match self.0.worker.project(thread) {
-            Ok(project) => {
-                self.begins_with_whats_on(thread, project);
-                self.packs(project).await
+        match self.0.worker.target(thread) {
+            Ok(target) => {
+                self.begins_with_whats_on(thread, target);
+                self.packs(target).await
             }
             Err(_) => vec![],
         }
     }
 
-    async fn packs(&self, project: ProjectId) -> Vec<PathBuf> {
+    async fn packs(&self, target: ThreadTarget) -> Vec<PathBuf> {
         let mut ready = vec![];
-        for folder in self.skill_stand_ins(project).await {
+        for folder in self.skill_stand_ins(target).await {
             match folder {
                 Ok(folder) => ready.push(folder),
                 Err(error) => tracing::warn!(
@@ -209,6 +216,9 @@ impl LocalDevice {
                 ),
             }
         }
+        let Some(project) = target.project() else {
+            return ready;
+        };
         match self.uncommitted(project).await {
             Ok((_, folder)) => ready.extend(folder),
             Err(error) => tracing::warn!(
@@ -358,7 +368,7 @@ mod tests {
         known.follow(&state);
         let saved = serde_json::to_string(&known).unwrap();
         let after_a_restart: Known = serde_json::from_str(&saved).unwrap();
-        let all = after_a_restart.of(project).into_iter();
+        let all = after_a_restart.of(project.into()).into_iter();
         let sources: Vec<_> = all.map(|its| its.label).collect();
         assert_eq!(sources, ["acme-a-b", "acme-a-b-2"]);
     }

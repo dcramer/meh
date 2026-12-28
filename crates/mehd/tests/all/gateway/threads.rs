@@ -93,6 +93,7 @@ async fn threads_are_listed_a_page_at_a_time() {
             archived,
             after,
             limit,
+            knows_spaces: true,
         };
         let page = remote.app.ask(asked).await.unwrap();
         let its = page.items.into_iter().map(|it| it.thread);

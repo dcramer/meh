@@ -73,9 +73,11 @@ pub fn looks_in(
 }
 
 pub fn name(local_device: &LocalDevice, target: impl Into<ThreadTarget>) -> String {
-    match local_device.state().project_of(target) {
-        Some(its) if its.is_for_chats => "the person's chats".to_owned(),
-        Some(its) => format!("the project {}", its.name),
+    let (state, target) = (local_device.state(), target.into());
+    match state.target_name(target) {
+        Some(_) if state.is_for_chats(target) => "the person's chats".to_owned(),
+        Some(name) if target.space().is_some() => format!("the space {name}"),
+        Some(name) => format!("the project {name}"),
         None => "another project".to_owned(),
     }
 }
@@ -88,14 +90,21 @@ pub fn short_name(local_device: &LocalDevice, target: impl Into<ThreadTarget>) -
     }
 }
 
-fn row(its: &ProjectBeside, own: ThreadTarget, on_this_device: Option<bool>) -> ProjectRow<'_> {
+fn row(its: &ProjectBeside, own: ThreadTarget, is_available: bool) -> ProjectRow<'_> {
+    let (on_this_device, note) = match own {
+        _ if is_available => (None, None),
+        ThreadTarget::Project(_) => (
+            Some(false),
+            Some("not on this device; start there with thread_start and on"),
+        ),
+        ThreadTarget::Space(_) => (None, Some("no device that's online can run it")),
+    };
     ProjectRow {
         name: &its.name,
         repository: its.repository.as_deref(),
         current: own.is_in(its.id),
         on_this_device,
-        note: (on_this_device == Some(false))
-            .then_some("not on this device; start there with thread_start and on"),
+        note,
     }
 }
 
@@ -105,8 +114,8 @@ pub async fn list(local_device: &LocalDevice, thread: ThreadId) -> Answer {
     all.retain(|its| here.iter().all(|here| here.id != its.id));
     let projects: Vec<_> = here
         .iter()
-        .map(|its| row(its, own, None))
-        .chain(all.iter().map(|its| row(its, own, Some(false))))
+        .map(|its| row(its, own, true))
+        .chain(all.iter().map(|its| row(its, own, false)))
         .collect();
     serde_json::to_string(&ProjectList { projects })
         .map_err(error_string)
@@ -187,11 +196,11 @@ mod tests {
         let none = found("ap").unwrap_err();
         assert_eq!(none.text, "no project here is called ap");
         assert_eq!(
-            json!(row(&all[0], all[0].id.into(), None)),
+            json!(row(&all[0], all[0].id.into(), true)),
             json!({"name": "api", "repository": "acme/api-server", "current": true})
         );
         assert_eq!(
-            json!(row(&all[2], all[0].id.into(), Some(false))),
+            json!(row(&all[2], all[0].id.into(), false)),
             json!({
                 "name": "Web",
                 "on_this_device": false,

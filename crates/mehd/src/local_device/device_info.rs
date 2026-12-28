@@ -1,11 +1,12 @@
 use super::{Held, LocalDevice, tags};
-use crate::service;
+use crate::{service, space_folder};
 use meh_daemon_common::{home::Home, host_environment, machine_id};
 use meh_link::{
     api::{
         ProjectsThere, Report, ThreadsThere, UpdateThere, WorkerInfo,
         agents::AgentsThere,
         extensions::{ExtensionThere, ExtensionsThere},
+        spaces::SpacesThere,
     },
     habitat::{HabitatsThere, Sandboxes},
     hardware::Hardware,
@@ -65,6 +66,10 @@ impl DeviceInfo {
                 pauses_goals: true,
                 tells_of_each: true,
                 ..ThreadsThere::default()
+            },
+            spaces: SpacesThere {
+                is_supported: true,
+                folders: space_folder::existing(&home.spaces()).unwrap_or_default(),
             },
             ..WorkerInfo::default()
         })

@@ -22,6 +22,7 @@ use tokio::{sync::Semaphore, task::JoinSet};
 
 const AT_ONCE: usize = 8;
 const EXPIRES_WITHIN: Duration = Duration::from_secs(20);
+const IS_A_SPACE: &str = "a space doesn't expire";
 pub const TOO_MANY: &str = "that's too many threads at once";
 pub const MOVED: &str = "it runs on another device now";
 pub const ARCHIVED_AGAIN: &str = "it was restored or archived again";
@@ -93,7 +94,11 @@ fn is_archived_there(
     if isnt_expired(view, thread).is_err() {
         return Ok(false);
     }
-    let summary = view.index().threads.get(&thread).map(|its| &its.summary);
+    let listed = view.index().threads.get(&thread);
+    if listed.is_some_and(|its| its.target.space().is_some()) {
+        return Err(RpcError::from(IS_A_SPACE).into());
+    }
+    let summary = listed.map(|its| &its.summary);
     match summary.and_then(|its| its.archived.and(its.archived_at_ms)) {
         Some(at_ms) if at_ms == archived_at_ms => Ok(true),
         _ => Err(RpcError::from(ARCHIVED_AGAIN).into()),

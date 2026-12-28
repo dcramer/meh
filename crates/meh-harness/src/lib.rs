@@ -264,6 +264,9 @@ pub trait OnDevice: Send + Sync {
     fn instructions_in_a_project(&self) -> Option<&'static str> {
         None
     }
+    fn reads_shared_instructions(&self) -> bool {
+        true
+    }
     fn clean_settings(&self) -> io::Result<()> {
         Ok(())
     }

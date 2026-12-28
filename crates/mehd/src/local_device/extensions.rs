@@ -243,7 +243,7 @@ impl LocalDevice {
                 room.extension_cache_dir(&folder),
                 None,
             ),
-            LivesIn::Host | LivesIn::Folder | LivesIn::Sandbox(_) => {
+            LivesIn::Host | LivesIn::Folder | LivesIn::Space | LivesIn::Sandbox(_) => {
                 let data = all.join(DATA).join(thread.to_string()).join(&folder);
                 (data, all.join(CACHE).join(folder), opens)
             }

@@ -13,7 +13,7 @@ use crate::{
 use meh_daemon_common::thread_validation::ThreadValidationError;
 use meh_link::{
     api::{
-        PutAway, ThreadCommand,
+        PutAway, ThreadCommand, Threads,
         background_jobs::JobKind,
         family,
         threads::{ArchiveThread, RestoreThread},
@@ -109,9 +109,17 @@ fn since_now(archived: Option<Archived>) -> Wanted {
     Wanted { archived, at_ms }
 }
 
+fn is_a_space(threads: &Threads, thread: ThreadId) -> bool {
+    let listed = threads.get(&thread);
+    listed.is_some_and(|listed| listed.target.space().is_some())
+}
+
 fn reopened_below(core: &mut Core, thread: ThreadId, on: DeviceId) -> Vec<ThreadId> {
     let view = core.view();
     let threads = &view.index().threads;
+    if is_a_space(threads, thread) {
+        return vec![];
+    }
     let is_reopened = |id| threads::is_wanted(&view, id).is_some_and(|its| its.archived.is_none());
     let mut its = family(threads, thread);
     its.retain(|id| *id != thread && threads[id].worker == on && is_reopened(*id));
@@ -193,7 +201,8 @@ pub fn archives_along(core: &mut Core, among: &BTreeSet<ThreadId>) {
             archived: Some(Archived::WithParent),
             at_ms: parent.summary.archived_at_ms?,
         };
-        let is_alone = parent.summary.archived == Some(Archived::ByThread);
+        let is_alone =
+            parent.summary.archived == Some(Archived::ByThread) || parent.target.space().is_some();
         let does_it_itself = parent.worker == child.worker && view.is_linked(child.worker);
         (!is_alone && !does_it_itself && wanted.is_due(&child.summary)).then_some((*id, wanted))
     });
@@ -238,7 +247,7 @@ fn is_below_an_archived_one(core: &mut Core, thread: ThreadId) -> bool {
     let threads = &view.index().threads;
     let above = threads.get(&thread).and_then(|its| its.summary.parent);
     let above = above.and_then(|above| threads.get(&above));
-    above.is_some_and(|above| above.summary.archived.is_some())
+    above.is_some_and(|above| above.summary.archived.is_some() && above.target.space().is_none())
 }
 
 async fn restores(

@@ -523,6 +523,7 @@ impl Summary {
             | EventKind::Unread { .. }
             | EventKind::Archived { .. }
             | EventKind::Expired
+            | EventKind::MemoryChanged { .. }
             | EventKind::ParentChanged { .. }
             | EventKind::Trying { .. }
             | EventKind::Noted { .. } => true,

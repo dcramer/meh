@@ -187,7 +187,7 @@ impl LocalDevice {
             choice: start.choice,
             repo,
             is_chat,
-            is_folder,
+            opens: is_folder.then_some(LivesIn::Folder),
             root,
             from,
             parent: start.parent,

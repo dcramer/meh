@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     git::GitError,
-    habitat::{Habitat, LivesIn, OnUnsaved, Restored},
+    habitat::{Habitat, OnUnsaved, Restored},
     now_ms,
     runner::{AttachedScript, ScriptId, ScriptKind, StartScript},
     search_path,
@@ -161,7 +161,7 @@ impl Actor {
         cleanup: Option<&str>,
         on_unsaved: OnUnsaved,
     ) -> Result<Option<Cleanup>> {
-        if self.local.lives_in == LivesIn::Folder {
+        if self.local.lives_in.is_plain_folder() {
             return Ok(Some(Cleanup::Kept));
         }
         let is_coming_back = self.unpacking.is_some();

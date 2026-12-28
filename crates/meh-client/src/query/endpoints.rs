@@ -52,7 +52,7 @@ const USED_AT_MOST_EVERY_MS: u64 = 3_000;
 
 macro_rules! known {
     ($($request:ident: |$it:ident, $index:ident| $version:expr
-        $(, with $thread:expr)? $(, at most every $ms:expr)? $(, kept: $is_kept:expr)?;)*) => {
+        $(, kept as |$kept:ident| $kept_as:expr)? $(, with $thread:expr)? $(, at most every $ms:expr)? $(, kept: $is_kept:expr)?;)*) => {
         $(
             impl Reads for $request {}
 
@@ -64,7 +64,12 @@ macro_rules! known {
                 $(const IS_KEPT: bool = $is_kept;)?
 
                 fn key(&self) -> String {
-                    serde_json::to_string(self).unwrap_or_default()
+                    let kept_as = self.clone();
+                    $(let kept_as = {
+                        let $kept = &kept_as;
+                        $kept_as
+                    };)?
+                    serde_json::to_string(&kept_as).unwrap_or_default()
                 }
 
                 fn version(&self, $index: &Index) -> Version {
@@ -137,7 +142,8 @@ known! {
     };
     GetKeysCredit: |it, index| Version::newest_of(ends_of(&index.state, it.key));
     GetKeysModels: |it, index| Version::newest_of(what_models_depend_on(&index.state, it.key));
-    GetLoad: |_it, _index| Version::newest();
+    GetLoad: |_it, _index| Version::newest(),
+        kept as |it| GetLoad { knows_spaces: false, ..*it };
     ListArchived: |it, index| {
         let there = index.threads.iter().filter(|(_, its)| its.worker == it.device);
         let archived = there.filter_map(|(id, its)| {
@@ -164,7 +170,7 @@ known! {
         let concerns = concerns.filter(|(_, all)| !all.is_empty()).collect::<Vec<_>>();
         let updated_ms = is_first.then_some(index.notifications.updated_ms);
         Version::newest_of((updated_ms, concerns))
-    };
+    }, kept as |it| ListNotifications { knows_spaces: false, ..it.clone() };
 }
 
 macro_rules! reads {
@@ -203,3 +209,24 @@ reads!(
     ReadTurn,
     SearchTitles,
 );
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meh_proto::id::DeviceId;
+
+    #[test]
+    fn a_kept_answer_is_found_by_an_app_that_knows_spaces() {
+        let device = DeviceId::made_at(1);
+        let load = GetLoad {
+            device,
+            knows_spaces: true,
+        };
+        let page = ListNotifications {
+            knows_spaces: true,
+            ..ListNotifications::default()
+        };
+        assert_eq!(load.key(), format!(r#"{{"device":"{device}"}}"#));
+        assert!(!page.key().contains("knows_spaces"), "{}", page.key());
+    }
+}

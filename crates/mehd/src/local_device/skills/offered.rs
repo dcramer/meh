@@ -20,9 +20,10 @@ use meh_link::{
 };
 use meh_proto::{
     content::{Block, texts},
-    id::{ProjectId, ThreadId},
+    id::ThreadId,
     profile::Harness,
     skills::{Skill, Sought, Which, called, named, pack_name},
+    thread::ThreadTarget,
 };
 use serde_json::json;
 use std::{
@@ -171,8 +172,11 @@ fn offered_as(all: Vec<Offered>, connectors: &BTreeSet<String>, name: &str) -> O
 }
 
 impl LocalDevice {
-    fn plugins(&self, project: ProjectId) -> BTreeSet<String> {
-        let checkout = self.0.held.lock().unwrap().checkouts.of(project).cloned();
+    fn plugins(&self, target: ThreadTarget) -> BTreeSet<String> {
+        let checkout = target.project().and_then(|project| {
+            let held = self.0.held.lock().unwrap();
+            held.checkouts.of(project).cloned()
+        });
         let in_the_project = Harness::IN_MEH.into_iter().filter_map(|of| {
             let folder = on_device(of).folder_in_a_project()?;
             Some(on_device(of).plugins_in(&checkout.as_ref()?.join(folder)))
@@ -181,14 +185,14 @@ impl LocalDevice {
         all.chain([UNCOMMITTED.to_owned()]).collect()
     }
 
-    fn every_skill_offered(&self, project: ProjectId) -> Vec<Offered> {
+    fn every_skill_offered(&self, target: ThreadTarget) -> Vec<Offered> {
         let known = self.0.skills.known.lock().unwrap().clone();
-        let mut all = known.of(project);
+        let mut all = known.of(target);
         let is_a_connectors = |its: &GivenSkill| matches!(its.from, SkillOrigin::Connector(_));
         if !known.given.iter().any(is_a_connectors) {
             return all;
         }
-        for LabelledServer { label, serving } in self.connectors_labelled(project) {
+        for LabelledServer { label, serving } in self.connectors_labelled(target) {
             let Some(whose) = serving.whose().filter(|_| !self.lacks_something(&serving)) else {
                 continue;
             };
@@ -202,22 +206,25 @@ impl LocalDevice {
         all
     }
 
-    fn connectors_labelled(&self, project: ProjectId) -> Vec<LabelledServer> {
-        label_servers(&self.state(), project, &self.plugins(project))
+    fn connectors_labelled(&self, target: ThreadTarget) -> Vec<LabelledServer> {
+        label_servers(&self.state(), target, &self.plugins(target))
     }
 
-    pub fn skills_offered(&self, project: ProjectId) -> Vec<Offered> {
-        first_of_each_name(self.every_skill_offered(project))
+    pub fn skills_offered(&self, target: impl Into<ThreadTarget>) -> Vec<Offered> {
+        first_of_each_name(self.every_skill_offered(target.into()))
     }
 
-    pub fn skill_offered_as(&self, project: ProjectId, name: &str) -> Option<Offered> {
-        let connectors = self.connectors_labelled(project);
+    pub fn skill_offered_as(&self, target: ThreadTarget, name: &str) -> Option<Offered> {
+        let connectors = self.connectors_labelled(target);
         let labels = connectors.into_iter().map(|its| its.label).collect();
-        offered_as(self.every_skill_offered(project), &labels, name)
+        offered_as(self.every_skill_offered(target), &labels, name)
     }
 
-    pub(super) async fn skill_stand_ins(&self, project: ProjectId) -> Vec<Result<PathBuf, String>> {
-        let all = self.skills_offered(project);
+    pub(super) async fn skill_stand_ins(
+        &self,
+        target: ThreadTarget,
+    ) -> Vec<Result<PathBuf, String>> {
+        let all = self.skills_offered(target);
         let mut by_label: BTreeMap<String, Vec<&Offered>> = BTreeMap::new();
         for its in &all {
             by_label.entry(its.label.clone()).or_default().push(its);
@@ -233,9 +240,9 @@ impl LocalDevice {
         ready
     }
 
-    pub(super) fn begins_with_whats_on(&self, thread: ThreadId, project: ProjectId) {
+    pub(super) fn begins_with_whats_on(&self, thread: ThreadId, target: ThreadTarget) {
         let on = self
-            .skills_offered(project)
+            .skills_offered(target)
             .iter()
             .map(|its| (its.called(), its.asked_for_as()))
             .collect();
@@ -250,9 +257,9 @@ impl LocalDevice {
         }
         let began_with = self.0.skills.began_with.lock().unwrap();
         let began_with = began_with.get(&thread).cloned()?;
-        let project = self.0.worker.project(thread).ok()?;
+        let target = self.0.worker.target(thread).ok()?;
         let lines = names.into_iter().filter_map(|name| {
-            let its = self.skill_offered_as(project, name)?;
+            let its = self.skill_offered_as(target, name)?;
             let knows_the_name = name == its.called() || name == its.is.name;
             if knows_the_name && began_with.contains(&(its.called(), its.asked_for_as())) {
                 return None;

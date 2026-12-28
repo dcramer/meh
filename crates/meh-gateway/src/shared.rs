@@ -18,6 +18,7 @@ pub mod settings;
 pub mod sign_ins;
 pub mod signing_in;
 pub mod skills_found;
+pub mod space_clients;
 pub mod stream_guard;
 pub mod streams;
 pub mod threads;

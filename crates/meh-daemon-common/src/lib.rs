@@ -32,6 +32,7 @@ pub mod private;
 pub mod random_token;
 pub mod secrets;
 pub mod service_request;
+pub mod space_instructions;
 pub mod stored_secrets;
 pub mod target_columns;
 pub mod temp_dir;

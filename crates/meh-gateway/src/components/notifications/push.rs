@@ -109,12 +109,18 @@ fn safe_collapse(raw: &str) -> String {
         .collect()
 }
 
-pub fn build_push_alert(index: &Index, news: &News) -> Option<(Vec<ThreadId>, String, PushAlert)> {
-    let badge = index
-        .notifications
-        .unread
-        .values()
-        .filter(|item| item.what.needs_you())
+pub fn build_push_alert(
+    index: &Index,
+    news: &News,
+    knows_spaces: bool,
+) -> Option<(Vec<ThreadId>, String, PushAlert)> {
+    let is_shown = |thread| {
+        let listed = index.threads.get(thread);
+        listed.is_none_or(|its| its.target.is_shown_if(knows_spaces))
+    };
+    let unread = index.notifications.unread.iter();
+    let badge = unread
+        .filter(|(thread, item)| item.what.needs_you() && is_shown(*thread))
         .count() as u32;
     match news {
         News::Alert {
@@ -193,7 +199,10 @@ pub fn enqueue(view: &mut View, device: DeviceId, news: &News) {
     if view.index().state.no_push_relay {
         return;
     }
-    let Some((threads, collapse_id, alert)) = build_push_alert(view.index(), news) else {
+    let registration = view.mine::<State>().push.get(&device);
+    let knows_spaces = registration.is_some_and(|its| its.knows_spaces);
+    let Some((threads, collapse_id, alert)) = build_push_alert(view.index(), news, knows_spaces)
+    else {
         return;
     };
     let outdated = clear_key(device, &collapse_id);
@@ -508,6 +517,7 @@ mod tests {
                         pass: "signed.pass".into(),
                         key: phone_keys.public(),
                         sandbox: true,
+                        knows_spaces: false,
                     }),
                 },
             )
@@ -747,7 +757,7 @@ mod tests {
             text: words.to_owned(),
             threads: vec![],
         };
-        let alert = |index: &Index| build_push_alert(index, &news).unwrap().2;
+        let alert = |index: &Index| build_push_alert(index, &news, true).unwrap().2;
         assert_eq!(alert(&index).choices, ["Yes", "No"]);
         for (state, choices) in [
             (PermissionState::Waiting, 0),
@@ -777,7 +787,7 @@ mod tests {
         let to = SignInTo::Connector {
             connector: id.into(),
         };
-        let (.., alert) = build_push_alert(&index, &News::SignInAlert { to }).unwrap();
+        let (.., alert) = build_push_alert(&index, &News::SignInAlert { to }, true).unwrap();
         assert_eq!(alert.title.as_deref(), Some("Sign in to GitHub"));
     }
 }

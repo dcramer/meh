@@ -375,11 +375,11 @@ impl LocalDevice {
         }
         package.can_be_yours()?;
         let agreed = Agreed::to(package)?;
-        let project = self.worker().project(thread).map_err(error_string)?;
+        let target = self.worker().target(thread).map_err(error_string)?;
         let serving = agreed.serving.clone();
-        if !mcp_servers::servers_for_project(
+        if !mcp_servers::servers_for(
             &state,
-            project,
+            target,
             self.extensions(&state),
             Some(serving.clone()),
         )

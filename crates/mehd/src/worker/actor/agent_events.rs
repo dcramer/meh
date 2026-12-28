@@ -67,6 +67,7 @@ pub(super) fn is_allowed_agent_event(kind: &EventKind) -> bool {
         | EventKind::Noted { .. }
         | EventKind::Restored
         | EventKind::Expired
+        | EventKind::MemoryChanged { .. }
         | EventKind::CheckedOut(_)
         | EventKind::Skipped(_) => false,
     }

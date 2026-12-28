@@ -243,6 +243,13 @@ fn index_with_everything() -> Index {
         "thread": ThreadId::made_at(1), "state": "waiting", "scopes": ["admin"], "format": 1,
         "title": "X", "says": "X", "trouble": "X", "where_to_answer": "X", "asked_ms": 1,
     }});
+    let space = meh_proto::id::SpaceId::made_at(1).to_string();
+    all["spaces"] = json!({&space: {
+        "thread_id": ThreadId::made_at(6), "owner_device_id": worker, "name": "X", "group": "X",
+        "icon": {"glyph": "house", "label": "X"}, "linked_projects": [project], "inputs_rev": 1,
+        "has_begun": true, "unavailable": true, "deleting": true,
+    }});
+    all["state"]["spaces"] = json!({&space: {"name": "X", "group": "X"}});
     all["last_here"] = json!({"thread": ThreadId::made_at(1), "device": meh_proto::id::DeviceId::made_at(1), "at_ms": 1});
     all["slow_move"] =
         json!({"to": meh_proto::id::DeviceId::made_at(1), "name": "X", "since_ms": 1});
@@ -254,6 +261,7 @@ fn index_with_everything() -> Index {
         Index {
             state,
             threads,
+            spaces,
             workers,
             quotas,
             sign_ins,
@@ -301,6 +309,7 @@ fn index_with_everything() -> Index {
         State {
             devices,
             projects,
+            spaces,
             profiles,
             keys,
             connectors,

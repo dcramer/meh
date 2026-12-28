@@ -116,9 +116,13 @@ impl Shell {
             Some(shown) => shown.turns_to(asked.clone()),
             none => *none = Some(board.shows(asked.clone())),
         }
-        shown
-            .loads
-            .are(board, device.map(|device| GetLoad { device }));
+        shown.loads.are(
+            board,
+            device.map(|device| GetLoad {
+                device,
+                knows_spaces: true,
+            }),
+        );
         let guide = project.map(|project| GetProjectGuide { project });
         shown.guides.are(board, guide);
         let models = keys.iter().map(|key| GetKeysModels { key: *key, agent });
@@ -177,7 +181,10 @@ impl Shell {
     }
 
     pub(super) fn load_of(&self, device: DeviceId) -> Shows<LoadReport> {
-        self.fields.shown.loads.now(&GetLoad { device })
+        self.fields.shown.loads.now(&GetLoad {
+            device,
+            knows_spaces: true,
+        })
     }
 
     pub(super) fn archived_shown(&self) -> Shows<ArchivedThreads> {

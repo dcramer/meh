@@ -9,7 +9,7 @@ use super::{
     },
     components::{
         agents, connectors, exports, extensions, github, members, notifications, programs,
-        projects, skills, threads, todos, updates, usage, views,
+        projects, skills, spaces, threads, todos, updates, usage, views,
     },
     links::Links,
     shared::{
@@ -21,7 +21,7 @@ use super::{
         github::GitHub,
         permissions::{self, Applied, Approval, GuardedAction},
         settings::{self, Id, StagedSettings},
-        sign_ins, streams,
+        sign_ins, space_clients, streams,
     },
     store::Store,
     workflows::{reconcile, sync, threads::starts_what_waits},
@@ -83,6 +83,8 @@ components! {
     projects: projects::State,
     sign_ins: sign_ins::State,
     skills: skills::State,
+    spaces: spaces::State,
+    space_clients: space_clients::State,
     streams: streams::State,
     threads: threads::State,
     updates: updates::State,
@@ -667,13 +669,20 @@ impl Core {
         let has_skills = news
             .iter()
             .any(|news| matches!(news, News::SkillSources { .. }));
+        let are_spaces = news.iter().any(|news| matches!(news, News::Space { .. }));
         self.index.publish_all(news);
         if are_requests {
             skills::requests_changed(&mut self.view());
         }
+        let are_new_spaces = are_spaces && self.settings.set_spaces(&self.index.state.spaces);
         if are_new_settings {
             self.show_settings();
+        }
+        if are_new_settings || are_new_spaces {
             sync::settings(&mut self.view());
+        }
+        if are_spaces && !are_new_settings && !are_new_spaces {
+            spaces::follow(&mut self.view());
         }
         if is_followed {
             sync::follow(&mut self.view());

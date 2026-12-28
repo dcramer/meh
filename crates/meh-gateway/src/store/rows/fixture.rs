@@ -15,7 +15,7 @@ use meh_proto::{
     extension::{self, Package},
     id::{
         ClickId, ConnectorId, DeviceId, KeyId, MessageId, PermissionId, ProfileId, ProjectId,
-        QuestionId, ThreadId,
+        QuestionId, SpaceId, ThreadId,
     },
     profile::{Account, Harness},
 };
@@ -35,6 +35,7 @@ pub struct Those {
     pub key: KeyId,
     pub connector: ConnectorId,
     pub thread: ThreadId,
+    space: SpaceId,
 }
 
 impl Those {
@@ -48,6 +49,7 @@ impl Those {
             key: KeyId::made_at(number * 10 + 6),
             connector: ConnectorId::made_at(number * 10 + 3),
             thread: ThreadId::made_at(number * 10 + 4),
+            space: SpaceId::made_at(number * 10 + 7),
         }
     }
 
@@ -98,6 +100,7 @@ pub fn fill(path: &Path, those: &[Those]) {
         threads(&db, its);
         usage(&db, its);
         devices(&db, its);
+        spaces(&db, its);
         seed_stored_values(&db, its);
     }
     let own = Version::own().to_string();
@@ -386,6 +389,29 @@ fn usage(db: &Connection, its: &Those) {
     );
 }
 
+fn spaces(db: &Connection, its: &Those) {
+    let deleted = SpaceId::made_at(its.number + 50);
+    for (space, thread) in [(its.space, 60), (deleted, 70)] {
+        let of_space = json!({
+            "id": space, "thread_id": ThreadId::made_at(its.number + thread),
+            "group": null, "owner_device_id": its.device, "name": its.named("Launch"),
+            "icon": "{}", "linked_projects": json!([its.project]).to_string(),
+            "inputs_rev": 1, "has_begun": true, "unavailable": false,
+        });
+        add(db, "spaces", of_space);
+    }
+    let space = its.space;
+    let brief = json!({"space_id": space, "content_hash": "h", "text": "Ship it"});
+    add(db, "space_briefs", brief);
+    let snapshot = json!({
+        "space_id": space, "content_hash": "h", "owner_device_id": its.device,
+        "observed_at_ms": 1, "oversized": false, "text": "Fridays",
+    });
+    add(db, "space_memory_snapshots", snapshot);
+    let deletion = json!({"space_id": deleted, "owner_device_id": its.device});
+    add(db, "space_deletions", deletion);
+}
+
 fn devices(db: &Connection, its: &Those) {
     let info = json!(meh_link::api::WorkerInfo::default());
     add(db, "workers", json!({"id": its.device, "info": info}));
@@ -543,6 +569,11 @@ fn seed_stored_values(db: &Connection, its: &Those) {
             ValueKind::StillOpen,
             connector.to_string(),
             json!({"1": null}),
+        ),
+        (
+            ValueKind::SpaceIcon,
+            its.space.to_string(),
+            json!({"png": "aGk=", "icon": {"sum": "a", "fades_on_dark": false, "fades_on_light": false}}),
         ),
         (ValueKind::StillOpenAccount, is_on(its), json!({"1": null})),
         (

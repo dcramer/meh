@@ -28,7 +28,7 @@ use crate::{
     traced,
     worker::Said,
 };
-use definitions::{CHAT_INSTRUCTIONS, INSTRUCTIONS, as_now, definitions_for};
+use definitions::{CHAT_INSTRUCTIONS, INSTRUCTIONS, SPACE_INSTRUCTIONS, as_now, definitions_for};
 use meh_daemon_common::{
     formatting::{self, error_string},
     mcp::Refusal,
@@ -39,7 +39,7 @@ use meh_link::{
         threads::MOST_LEVELS_BELOW,
         worker_rpc::{self, KnownComputer},
     },
-    placement::{self, NOT_IN_A_PROJECT},
+    placement::{self, NOT_IN_A_PROJECT, SAY_WHICH_PROJECT},
     rpc::{RpcError, RpcErrorKind},
     shared::Where,
 };
@@ -394,6 +394,13 @@ impl Tools {
             }
             _ => worker.target(thread).map_err(error_string)?,
         };
+        let needs_a_project = matches!(
+            name,
+            "thread_start" | "thread_search" | "profile_list" | "device_list"
+        );
+        if needs_a_project && target.space().is_some() {
+            return Err(CliError::refused(SAY_WHICH_PROJECT).hint("project_list, to see them"));
+        }
         name_threads(local_device, thread, target, &mut arguments).await?;
         match name {
             "thread_start" => {
@@ -973,7 +980,11 @@ impl Tools {
             "pr_open" if worker.is_chat(thread) => Err(CliError::refused(
                 "a chat has no repository to open a pull request in",
             )),
-            "pr_open" if worker.is_folder(thread) => Err(CliError::refused(
+            "pr_open" if worker.is_space(thread) => Err(CliError::refused(
+                "a space has no repository to open a pull request in",
+            )
+            .hint("thread_start with the project the work belongs in")),
+            "pr_open" if worker.is_plain_folder(thread) => Err(CliError::refused(
                 "this project is a folder, not a repository, so it has no pull request of its own",
             )),
             "pr_open" => {
@@ -1260,12 +1271,11 @@ impl SessionSetup for Arc<Tools> {
     }
 
     fn instructions(&self, thread: ThreadId) -> &'static str {
-        let is_chat = self
-            .local_device()
-            .is_ok_and(|local_device| local_device.worker().is_chat(thread));
-        match is_chat {
-            true => CHAT_INSTRUCTIONS,
-            false => INSTRUCTIONS,
+        let worker = self.local_device().map(LocalDevice::worker);
+        match worker {
+            Ok(worker) if worker.is_space(thread) => SPACE_INSTRUCTIONS,
+            Ok(worker) if worker.is_chat(thread) => CHAT_INSTRUCTIONS,
+            _ => INSTRUCTIONS,
         }
     }
 
@@ -1743,12 +1753,16 @@ async fn start(
 ) -> Answer {
     let worker = local_device.worker();
     let own = worker.summary(parent).map_err(error_string)?;
-    let its_own = worker.project(parent).map_err(error_string)?;
+    let its_own = worker.target(parent).map_err(error_string)?;
     let state = local_device.state();
-    if !state.projects.contains_key(&its_own) {
-        return Err("this project was removed".into());
+    if state.group_of(its_own).is_none() {
+        return Err(match its_own {
+            ThreadTarget::Project(_) => "this project was removed",
+            ThreadTarget::Space(_) => "this space was removed",
+        }
+        .into());
     }
-    let is_in_another = project != its_own;
+    let is_in_another = !its_own.is_in(project);
     if is_in_another {
         can_start_there(local_device, project).await?;
     }
@@ -1798,15 +1812,16 @@ async fn start(
     let here = Where::Computer {
         id: local_device.own(),
     };
-    let on = start
-        .on
-        .as_deref()
-        .map_or_else(|| here.clone(), |on| placement::named(&state, on));
+    let on = start.on.as_deref().map(|on| placement::named(&state, on));
+    let on = on.unwrap_or_else(|| match its_own {
+        ThreadTarget::Project(_) => here.clone(),
+        ThreadTarget::Space(_) => Where::Anywhere,
+    });
     if on != here && worker.is_sandboxed(parent).map_err(error_string)? {
         let why = "a thread in a sandbox only starts others on its own device";
         return Err(CliError::refused(why).hint("the same without on"));
     }
-    if on != here && !is_in_another && worker.is_folder(parent) {
+    if on != here && !is_in_another && worker.is_plain_folder(parent) {
         let why = "a thread in a folder project only starts others on its own device";
         return Err(CliError::refused(why).hint("the same without on"));
     }
@@ -1860,7 +1875,7 @@ async fn start(
             return Err(nowhere(local_device, project, &on, wanted, why).await);
         }
     };
-    let all = everyone(local_device, parent, its_own.into())
+    let all = everyone(local_device, parent, its_own)
         .await
         .unwrap_or_default()
         .all;
@@ -2635,7 +2650,7 @@ mod tests {
             },
             repo: repo.to_path_buf(),
             is_chat: false,
-            is_folder: true,
+            opens: Some(crate::habitat::LivesIn::Folder),
             root: repo.to_path_buf(),
             from: String::new(),
             sandbox: None,

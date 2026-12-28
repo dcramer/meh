@@ -78,6 +78,7 @@ impl Managed {
                 which: PutAwayAs::default(),
                 first: First::default(),
                 words: String::new(),
+                knows_spaces: true,
             },
             picked: BTreeMap::new(),
         }

@@ -388,6 +388,7 @@ impl History {
             flags: true,
             only_security: self.is_security,
             latest: !self.is_security,
+            knows_spaces: true,
         }
     }
 

@@ -5,7 +5,7 @@ use crate::{
     shared::settings::{self, Settings},
 };
 use meh_daemon_common::{
-    mcp_servers::{server_names::assign_name, servers_for_project},
+    mcp_servers::{server_names::assign_name, servers_for},
     secrets::connector_secret,
 };
 use meh_link::shared::{McpServer, Project, State};
@@ -90,7 +90,7 @@ impl Old {
 }
 
 fn served(state: &State, project: ProjectId) -> Served {
-    let all = servers_for_project(state, project, vec![], None).into_iter();
+    let all = servers_for(state, project, vec![], None).into_iter();
     let all = all.map(|its| (as_agents_know(&its.name), url(&its.server)));
     all.collect()
 }

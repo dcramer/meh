@@ -36,6 +36,7 @@ pub mod search_path;
 pub mod service;
 #[cfg(test)]
 mod simulation;
+mod space_folder;
 mod steps;
 pub mod store;
 mod subthread_notifications;

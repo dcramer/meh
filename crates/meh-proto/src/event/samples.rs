@@ -539,6 +539,9 @@ pub fn every_kind() -> Vec<EventKind> {
         },
         EventKind::Restored,
         EventKind::Expired,
+        EventKind::MemoryChanged {
+            content_hash: text(),
+        },
         EventKind::Trying {
             folder: Some(text()),
             agreed: Some(text()),
@@ -642,8 +645,9 @@ pub fn every_kind() -> Vec<EventKind> {
             EventKind::GoalOver { .. } => 58,
             EventKind::SubthreadAdopted { .. } => 59,
             EventKind::ParentChanged { .. } => 60,
+            EventKind::MemoryChanged { .. } => 61,
         });
     }
-    assert_eq!(seen.len(), 61, "a kind is missing from the list");
+    assert_eq!(seen.len(), 62, "a kind is missing from the list");
     kinds
 }

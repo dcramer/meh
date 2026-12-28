@@ -1,6 +1,9 @@
 use super::super::{AgentGateway, answers};
 use crate::{
-    components::github::{self, tests::Desk},
+    components::{
+        github::{self, tests::Desk},
+        spaces::tests::{keep_space, owned_by},
+    },
     now_ms,
     test_harness::{Adds, hello},
 };
@@ -10,6 +13,7 @@ use meh_link::{
         Finished, GatewayEnvelope, GatewayRequest, Report, StartThread, SuggestionAct,
         ThreadCommand, ThreadRequest, WorkerInfo, WorkerRequest, gateway_rpc,
         mismatches::{Mismatch, NumberedMismatch, Was},
+        spaces::SpaceMemorySnapshot,
         thread_rpc,
         threads::{SearchThreads, UsePanel},
         usage::{Ended, TurnUsed},
@@ -25,7 +29,7 @@ use meh_proto::{
     folder::{Found, Look, Seen},
     id::{
         ConnectorId, DeviceId, EditId, MessageId, ProfileId, ProjectId, QuestionId,
-        SecretRequestId, SuggestionId, ThreadId, WaitId,
+        SecretRequestId, SpaceId, SuggestionId, ThreadId, WaitId,
     },
     pr::{NewPr, PULL_REQUEST_PANEL, PrChange, PrId},
     profile::{Account, Harness},
@@ -50,6 +54,11 @@ fn child() -> ThreadId {
 
 fn alone() -> ThreadId {
     static ID: LazyLock<ThreadId> = LazyLock::new(|| ThreadId::made_at(3));
+    *ID
+}
+
+fn space() -> SpaceId {
+    static ID: LazyLock<SpaceId> = LazyLock::new(|| SpaceId::made_at(1));
     *ID
 }
 
@@ -287,6 +296,7 @@ fn next(last: Option<&WorkerRequest>, project: ProjectId, by: DeviceId) -> Vec<W
                 words: "race".into(),
                 project: Some(project),
                 file: None,
+                knows_spaces: true,
             },
         }
         .into(),
@@ -389,11 +399,23 @@ fn next(last: Option<&WorkerRequest>, project: ProjectId, by: DeviceId) -> Vec<W
                 line: Some(5),
                 question: None,
                 from_project: None,
+                from_space: None,
                 shown: None,
             },
         }
         .into(),
-        Some(WorkerRequest::Finished(_)) => return vec![],
+        Some(WorkerRequest::Finished(_)) => worker_rpc::SpaceInputs { space: space() }.into(),
+        Some(WorkerRequest::SpaceInputs(_)) => worker_rpc::SpaceMemory {
+            space: space(),
+            snapshot: SpaceMemorySnapshot {
+                text: "Ship on Fridays".into(),
+                content_hash: "abc".into(),
+                oversized: false,
+                observed_at_ms: now_ms(),
+            },
+        }
+        .into(),
+        Some(WorkerRequest::SpaceMemory(_)) => return vec![],
     };
     vec![one]
 }
@@ -506,6 +528,7 @@ async fn changes_no_setting_or_key(is_the_gateway: bool) {
     };
     let exports = |state: &mut State| state.export = Some(export);
     desk.bench.edits(exports).unwrap();
+    keep_space(&gateway, space(), &owned_by(by));
     let mut info = WorkerInfo {
         online: true,
         ..WorkerInfo::default()

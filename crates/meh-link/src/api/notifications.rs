@@ -126,6 +126,8 @@ pub struct ListNotifications {
     pub only_security: bool,
     #[serde(default)]
     pub latest: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub knows_spaces: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -209,6 +211,8 @@ pub struct PushRegistration {
     pub key: PushPublicKey,
     #[serde(default)]
     pub sandbox: bool,
+    #[serde(default)]
+    pub knows_spaces: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

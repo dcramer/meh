@@ -4,7 +4,7 @@ use crate::{
     components::{
         agents, connectors, exports, github,
         members::{self, pairing},
-        notifications, programs, projects, skills, threads, updates, views,
+        notifications, programs, projects, skills, spaces, threads, updates, views,
     },
     log_error, now_ms,
     shared::{
@@ -62,6 +62,8 @@ pub fn connected(view: &mut View, worker: DeviceId) {
         projects: _,
         sign_ins: _,
         skills: _,
+        spaces: _,
+        space_clients: _,
         streams: _,
         threads: _,
         updates: _,
@@ -72,6 +74,7 @@ pub fn connected(view: &mut View, worker: DeviceId) {
     agents::connected(view, worker);
     exports::there_is_more(view);
     skills::connected(view, worker);
+    spaces::connected(view, worker);
     updates::connected(view, worker);
     programs::tell(view, worker);
     credential_leases::lend(view);
@@ -135,6 +138,8 @@ pub fn disconnected(core: &mut Core, worker: DeviceId) {
         projects: _,
         sign_ins: _,
         skills: _,
+        spaces: _,
+        space_clients: _,
         streams: _,
         threads: _,
         updates: _,
@@ -145,6 +150,7 @@ pub fn disconnected(core: &mut Core, worker: DeviceId) {
     connectors::show_each(&mut view);
     skills::follow(&mut view);
     projects::follow_icons(&mut view);
+    spaces::disconnected(&mut view, worker);
     threads::disconnected(&mut view, worker);
     updates::changed(&mut view);
 }

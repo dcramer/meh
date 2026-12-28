@@ -25,6 +25,10 @@ impl Notifications {
     }
 
     pub fn registers(&mut self, board: &ClientState, push: Option<PushRegistration>) {
+        let push = push.map(|push| PushRegistration {
+            knows_spaces: true,
+            ..push
+        });
         if self.push.as_ref() != Some(&push) {
             self.push = Some(push);
             self.send_push_registration(board);

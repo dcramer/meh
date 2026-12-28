@@ -185,6 +185,7 @@ impl LocalDevice {
 
     pub async fn open(&self, threads_at_once: Option<usize>) -> (Session, mpsc::Receiver<Report>) {
         self.looks_at_its_hardware().await;
+        self.report_space_folders();
         self.0
             .held
             .lock()
@@ -227,6 +228,7 @@ impl LocalDevice {
                     handing_over.hand_over_usage(),
                     handing_over.hand_over_mismatches(),
                     handing_over.hand_over_load(),
+                    handing_over.hand_over_space_memories(),
                 )
             };
             tokio::select! {

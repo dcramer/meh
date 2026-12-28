@@ -4,12 +4,13 @@ use meh_link::{
     placement,
 };
 use meh_proto::{
-    id::{DeviceId, ThreadId},
+    id::{DeviceId, SpaceId, ThreadId},
     thread::ThreadTarget,
 };
 
 const NOT_FOR_IT: &str = "this device isn't for that project";
 const NOT_ITS_OWN: &str = "a device can only speak for its own threads";
+const NOT_ITS_SPACE: &str = "that space is on another device";
 const NOT_BESIDE: &str =
     "a thread can only start others in its project, or outside a sandbox in one of the same group";
 const NOT_BELOW: &str = "an agent can only do that to threads below its own";
@@ -127,6 +128,14 @@ impl Rights<'_> {
         }
     }
 
+    fn may_have_space(&self, space: SpaceId) -> Result<()> {
+        let its = self.index.spaces.get(&space);
+        only_if(
+            its.is_some_and(|its| its.owner_device_id == self.device),
+            NOT_ITS_SPACE,
+        )
+    }
+
     fn may_ask(&self, what: &WorkerRequest) -> Result<()> {
         match what {
             WorkerRequest::Computers(its) => self.may_have(its.target),
@@ -151,9 +160,11 @@ impl Rights<'_> {
                 let index = self.index;
                 let is_known = index.threads.contains_key(&news.thread);
                 only_if(!is_known || self.runs(news.thread), NOT_ITS_OWN)?;
-                let both = news.from_project.zip(index.threads.get(&news.parent));
+                let from = news.from_project.map(ThreadTarget::Project);
+                let from = from.or(news.from_space.map(ThreadTarget::Space));
+                let both = from.zip(index.threads.get(&news.parent));
                 let said_where = both.is_none_or(|(from, parent)| {
-                    placement::may_reach(&index.state, from.into(), parent.target)
+                    placement::may_reach(&index.state, from, parent.target)
                 });
                 let its = index.threads.get(&news.thread);
                 let is_below = its.is_none_or(|its| its.summary.parent == Some(news.parent));
@@ -162,6 +173,8 @@ impl Rights<'_> {
                 }
                 self.may_reach(news.parent)
             }
+            WorkerRequest::SpaceInputs(its) => self.may_have_space(its.space),
+            WorkerRequest::SpaceMemory(its) => self.may_have_space(its.space),
             WorkerRequest::Pr(_)
             | WorkerRequest::OpenPr(_)
             | WorkerRequest::ChangePr(_)

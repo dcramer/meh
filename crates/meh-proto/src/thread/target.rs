@@ -42,6 +42,10 @@ impl ThreadTarget {
         }
     }
 
+    pub fn is_shown_if(&self, knows_spaces: bool) -> bool {
+        knows_spaces || self.space().is_none()
+    }
+
     pub fn as_project_or<E>(&self, error: E) -> Result<ProjectId, E> {
         self.project().ok_or(error)
     }

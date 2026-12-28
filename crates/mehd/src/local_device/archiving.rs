@@ -16,6 +16,9 @@ impl LocalDevice {
     pub async fn archive(&self, thread: ThreadId, why: Archived) -> Result<(), WorkerError> {
         self.0.worker.archive(thread, why).await?;
         self.0.mcp_proxy.forget_thread(self, thread);
+        if self.0.worker.is_space(thread) {
+            return Ok(());
+        }
         let (mut above, mut seen) = (vec![thread], BTreeSet::from([thread]));
         while !above.is_empty() {
             let below = self.0.worker.look_up(|reads| reads.just_below(&above))?;

@@ -51,9 +51,9 @@ fn authorize_request(
         url,
         ..
     } = target;
-    let project = runs_there(view, worker, *thread)?;
+    let runs_for = runs_there(view, worker, *thread)?;
     let settings = &view.index().state;
-    let current = opened_for(settings, project, *id, command)?;
+    let current = opened_for(settings, runs_for, *id, command)?;
     if !placement::is_chosen(view.index(), id.as_str(), worker) {
         return Err(format!("{command} isn't for this device in meh"));
     }

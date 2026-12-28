@@ -1,7 +1,7 @@
 use super::RetryBackoff;
 use crate::{
     git::GitError,
-    habitat::{self, LivesIn},
+    habitat,
     local_device::LocalDevice,
     log_error, system_load,
     worker::{Cleanup, OnUnsaved, WorkerError},
@@ -173,7 +173,7 @@ impl LocalDevice {
         let there = self.worker().look_up(|reads| reads.with_a_folder())?;
         let folders = there
             .into_iter()
-            .filter(|(_, _, _, local)| local.lives_in != LivesIn::Folder)
+            .filter(|(_, _, _, local)| !local.lives_in.is_plain_folder())
             .map(|(thread, target, summary, _)| Folder {
                 thread,
                 target,

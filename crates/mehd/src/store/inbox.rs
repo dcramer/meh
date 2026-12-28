@@ -423,6 +423,7 @@ fn tell(db: &Connection, parent: ThreadId, finished: Finished) -> Result<Option<
     let Some(own) = own else {
         let finished = Finished {
             from_project: elsewhere.and_then(|from| from.project()),
+            from_space: elsewhere.and_then(|from| from.space()),
             ..finished
         };
         send(db, finished)?;

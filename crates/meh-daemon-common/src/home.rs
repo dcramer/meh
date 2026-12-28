@@ -66,6 +66,9 @@ impl Home {
     pub fn chats(&self) -> PathBuf {
         self.0.join("chats")
     }
+    pub fn spaces(&self) -> PathBuf {
+        self.0.join("spaces")
+    }
     pub fn chat_repositories(&self) -> PathBuf {
         self.chats().join(".repositories")
     }

@@ -40,6 +40,7 @@ pub enum JobKind {
     PermissionOutcomes,
     Push,
     Trails,
+    SpaceDeletions,
     #[strum(serialize = "")]
     Unknown,
 }

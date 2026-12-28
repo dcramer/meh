@@ -308,6 +308,7 @@ async fn only_the_one_that_coordinates_a_thread_now_hears_from_it() {
             line: Some(5),
             question: None,
             from_project: None,
+            from_space: None,
             shown: None,
         };
         for_agents::answers(&far_agents, gateway_rpc::Finished { finished }.into())

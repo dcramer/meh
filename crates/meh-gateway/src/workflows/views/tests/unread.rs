@@ -425,6 +425,7 @@ async fn older_and_newer_clients_exchange_index_without_breaking() {
             asks_for_views: true,
             asks_for_facts: false,
             knows_extensions: 18,
+            knows_spaces: true,
         },
     )
     .await
@@ -440,6 +441,7 @@ async fn older_and_newer_clients_exchange_index_without_breaking() {
             asks_for_views: true,
             asks_for_facts: false,
             knows_extensions: API,
+            knows_spaces: true,
         },
     )
     .await

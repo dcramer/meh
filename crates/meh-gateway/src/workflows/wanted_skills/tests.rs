@@ -3,7 +3,7 @@ use meh_link::{
     api::skill_sources::{SkillSource, SourceSkill},
     shared::{Connector, McpServer, Project, ProjectScope, Skills},
 };
-use meh_proto::id::{ConnectorId, ThreadId};
+use meh_proto::id::{ConnectorId, ProjectId, ThreadId};
 use std::collections::BTreeMap;
 
 const REFUNDS: &str = "skill://acme/billing/refunds/SKILL.md";

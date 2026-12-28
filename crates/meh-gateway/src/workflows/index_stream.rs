@@ -1,3 +1,4 @@
+mod hidden_spaces;
 #[cfg(test)]
 mod tests;
 
@@ -8,8 +9,10 @@ use crate::{
     shared::{
         access::Caller,
         api::{Goes, Listener, Routes, Software},
+        space_clients,
     },
 };
+use hidden_spaces::HiddenSpaces;
 use meh_link::{
     api::{
         DerivedStates, Index, News, Scope,
@@ -36,22 +39,37 @@ pub fn routes() -> Routes {
 struct OpenApp {
     gateway: Gateway,
     app: DeviceId,
+    knows_spaces: bool,
 }
 
 impl OpenApp {
-    fn new(gateway: &Gateway, app: DeviceId, software: Software) -> Option<Self> {
-        let is_an_app = gateway.with(|core| devices::app_opened(core, app, software));
+    fn new(
+        gateway: &Gateway,
+        app: DeviceId,
+        software: Software,
+        knows_spaces: bool,
+    ) -> Option<Self> {
+        let is_an_app = gateway.with(|core| {
+            let is_an_app = devices::app_opened(core, app, software);
+            if is_an_app {
+                space_clients::stream_opened(&mut core.view(), app, knows_spaces);
+            }
+            is_an_app
+        });
         is_an_app.then(|| Self {
             gateway: gateway.clone(),
             app,
+            knows_spaces,
         })
     }
 }
 
 impl Drop for OpenApp {
     fn drop(&mut self) {
-        self.gateway
-            .with(|core| devices::app_closed(core, self.app));
+        self.gateway.with(|core| {
+            space_clients::stream_closed(&mut core.view(), self.app, self.knows_spaces);
+            devices::app_closed(core, self.app);
+        });
     }
 }
 
@@ -63,7 +81,11 @@ pub async fn get_index(gateway: Gateway, caller: Caller, asked: GetIndex) -> Res
             asks_for_views: asked.asks_for_views,
             asks_for_facts: asked.asks_for_facts,
             knows_extensions: asked.knows_extensions,
+            knows_spaces: asked.knows_spaces,
         };
+        if !asked.knows_spaces {
+            HiddenSpaces::default().remove_from(&mut index);
+        }
         as_known(&view, &mut index.state, asked);
         filter_views(&mut index.views, asked.knows_extensions);
         if asked.knows_extensions < SINCE_PAGES {
@@ -83,6 +105,8 @@ fn index_for(view: &mut View, caller: &Caller) -> Index {
 fn only_its_own(index: &Index, worker: DeviceId) -> Index {
     let threads = index.threads.iter();
     let threads = threads.filter(|(_, listed)| listed.worker == worker);
+    let spaces = index.spaces.iter();
+    let spaces = spaces.filter(|(_, its)| its.owner_device_id == worker);
     let info = index.workers.get_key_value(&worker);
     let updates = index.updates.as_ref().map(|all| {
         let its = all.get_key_value(&worker).into_iter();
@@ -91,6 +115,7 @@ fn only_its_own(index: &Index, worker: DeviceId) -> Index {
     Index {
         state: index.state.clone(),
         threads: threads.map(|(id, its)| (*id, its.clone())).collect(),
+        spaces: spaces.map(|(id, its)| (*id, its.clone())).collect(),
         workers: info
             .map(|(id, info)| (*id, info.clone()))
             .into_iter()
@@ -112,7 +137,8 @@ pub async fn follow_news(
     listener: Listener<News>,
 ) -> Result<Goes> {
     let client = caller.device();
-    let open = OpenApp::new(&gateway, client, listener.software.clone());
+    let software = listener.software.clone();
+    let open = OpenApp::new(&gateway, client, software, asked.knows_spaces);
     Ok(Box::pin(async move {
         let _open = open;
         loop {
@@ -169,7 +195,11 @@ async fn tells(
     asked: FollowNews,
     listener: &Listener<News>,
 ) -> bool {
-    let (index, mut news) = gateway.with(|core| core.view().follow());
+    let (mut index, mut news) = gateway.with(|core| core.view().follow());
+    let mut hidden = (!asked.knows_spaces).then(HiddenSpaces::default);
+    if let Some(hidden) = &mut hidden {
+        hidden.remove_from(&mut index);
+    }
     let index = Box::new(index);
     let all = as_asked(gateway, News::All { index }, asked);
     if !listener.hears(&all).await {
@@ -181,7 +211,13 @@ async fn tells(
             Ok((to, _)) if to.is_some_and(|to| to != client) => {}
             Ok((_, News::PagesUnread { .. })) if asked.knows_extensions < SINCE_PAGES => {}
             Ok((_, news)) => {
-                if !listener.hears(&as_asked(gateway, news, asked)).await {
+                let shown = match &mut hidden {
+                    Some(hidden) => hidden.shown(news),
+                    None => Some(news),
+                };
+                if let Some(news) = shown
+                    && !listener.hears(&as_asked(gateway, news, asked)).await
+                {
                     return false;
                 }
             }

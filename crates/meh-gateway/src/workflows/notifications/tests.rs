@@ -1,24 +1,35 @@
 use super::*;
 use crate::{
-    components::{members::request_join, notifications::say_what_rings},
+    components::{
+        members::request_join,
+        notifications::say_what_rings,
+        spaces::tests::{keep_space, owned_by},
+    },
     now_ms,
-    shared::{devices::raise, flags::Raised},
-    test_harness::{Bench, Laptop, allow_writes, at_once, code, joins, pairs, with_a_thread},
+    shared::{devices::raise, flags::Raised, space_clients},
+    test_harness::{
+        Bench, Laptop, allow_writes, at_once, code, joins, pairs, summary, with_a_thread,
+    },
 };
 use meh_link::api::{
-    AgentVersion, News, Report, Scope,
+    AgentVersion, News, Report, Scope, SpaceSummary,
     flags::{Evidence, Flag, Icon},
     members::Knock,
-    notifications::{ListNotifications, Notification, NotificationPage, SayWhatRings, Updated},
+    notifications::{
+        ListNotifications, Notification, NotificationPage, PushRegistration, RegisterPush,
+        SayWhatRings, Updated,
+    },
+    settings::Change,
 };
 use meh_link::{
     keys::DeviceKey,
     pairing::{DeviceKind, Introduction},
+    push::PushKeyPair,
     trust_alert::TrustAlert,
 };
 use meh_proto::{
     event::{Event, EventKind, TurnEnd, Usage},
-    id::{DeviceId, ProjectId, QuestionId, ThreadId},
+    id::{DeviceId, ProfileId, ProjectId, QuestionId, SpaceId, ThreadId},
     profile::Harness,
     thread::Summary,
 };
@@ -408,36 +419,25 @@ fn what_a_device_says_it_updated_is_a_read_notification() {
     assert_eq!(has("0.151.0").len(), 1, "it's logged once");
 }
 
+fn registers_push(gateway: &Gateway, phone: DeviceId, knows_spaces: bool) {
+    let caller = gateway.lets_in(phone, &[Scope::Read]).unwrap();
+    let push = PushRegistration {
+        token: "a".repeat(64),
+        pass: "pass.mac".into(),
+        key: PushKeyPair::generate().public(),
+        sandbox: false,
+        knows_spaces,
+    };
+    let asked = RegisterPush { push: Some(push) };
+    at_once(notifications::register_push(gateway.clone(), caller, asked)).unwrap();
+}
+
 #[test]
 fn an_offline_phone_with_a_push_pass_is_picked_unless_the_relay_is_off() {
-    use crate::components::notifications::register_push;
-    use meh_link::{
-        api::{
-            notifications::{PushRegistration, RegisterPush},
-            settings::Change,
-        },
-        push::PushKeyPair,
-    };
-
     let home = Home::new();
     let gateway = &home.bench.gateway;
     let phone = home.opens_another(DeviceKind::Phone);
-    let caller = gateway.lets_in(phone, &[Scope::Read]).unwrap();
-    let keys = PushKeyPair::generate();
-    let registration = PushRegistration {
-        token: "a".repeat(64),
-        pass: "pass.mac".into(),
-        key: keys.public(),
-        sandbox: false,
-    };
-    at_once(register_push(
-        gateway.clone(),
-        caller,
-        RegisterPush {
-            push: Some(registration),
-        },
-    ))
-    .unwrap();
+    registers_push(gateway, phone, false);
 
     gateway.core().view().devices_mut().closes(home.laptop.id);
     gateway.core().view().devices_mut().closes(phone);
@@ -618,6 +618,7 @@ fn a_device_in_doubt_sees_that_something_was_changed_but_never_the_evidence() {
     let page = || {
         let asked = ListNotifications {
             flags: true,
+            knows_spaces: true,
             ..ListNotifications::default()
         };
         let page = list_notifications(gateway.clone(), home.caller(), asked);
@@ -654,4 +655,74 @@ fn a_device_in_doubt_sees_that_something_was_changed_but_never_the_evidence() {
     assert_eq!(in_doubt.flags, [without]);
     assert!(in_doubt.copied_keys.is_empty());
     assert_eq!(reads(&trusted.flags[0].id), 1, "nor can it hide it");
+}
+
+#[test]
+fn a_space_rings_in_an_app_that_shows_it() {
+    let home = Home::new();
+    let gateway = &home.bench.gateway;
+    let phone = home.opens_another(DeviceKind::Phone);
+    let (space, (worker, link)) = (SpaceId::made_at(1), home.worker);
+    let its = SpaceSummary {
+        thread_id: ThreadId::made_at(9),
+        ..owned_by(worker)
+    };
+    let thread = its.thread_id;
+    keep_space(gateway, space, &its);
+    let opens = |app, knows: bool| {
+        gateway.with(|core| space_clients::stream_opened(&mut core.view(), app, knows));
+    };
+    let closes = |app, knows: bool| {
+        gateway.with(|core| space_clients::stream_closed(&mut core.view(), app, knows));
+    };
+    let mut seq = 0;
+    let mut rings_in = || {
+        let mut summary = summary(ProfileId::made_at(1));
+        seq += 1;
+        (summary.seq, summary.question) = (seq, None);
+        let mut asked = summary.clone();
+        let report = |summary: Summary| {
+            let report = Report::Thread {
+                thread,
+                target: space.into(),
+                summary: Box::new(summary),
+            };
+            gateway.report(worker, link, vec![report]).unwrap();
+        };
+        report(summary);
+        seq += 1;
+        let event = Event {
+            seq,
+            at_ms: now_ms(),
+            kind: EventKind::Asked {
+                id: QuestionId::made_at(seq),
+                question: "Which?".into(),
+                choices: vec![],
+                pick: None,
+                blocks: false,
+                offer: None,
+            },
+        };
+        asked.apply(&event).unwrap();
+        let alerts = collect_alerts(&home, || report(asked)).into_iter();
+        alerts.map(|(who, _)| who).collect::<Vec<_>>()
+    };
+    opens(home.laptop.id, true);
+    opens(phone, false);
+    assert_eq!(rings_in(), [home.laptop.id], "a phone goes first otherwise");
+    opens(phone, true);
+    assert_eq!(rings_in(), [home.laptop.id], "one of its streams is older");
+    closes(phone, false);
+    assert_eq!(rings_in(), [phone]);
+    assert_eq!(count_alerts(&home, || home.asks()), 1);
+
+    gateway.core().view().devices_mut().closes(phone);
+    registers_push(gateway, phone, false);
+    assert_eq!(
+        rings_in(),
+        [home.laptop.id],
+        "an older phone isn't pushed to"
+    );
+    registers_push(gateway, phone, true);
+    assert!(rings_in().is_empty(), "it's pushed to the phone");
 }

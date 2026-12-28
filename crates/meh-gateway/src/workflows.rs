@@ -22,6 +22,7 @@ pub mod scheduler;
 pub mod setting_up;
 mod settings_areas;
 mod signing_in;
+pub mod spaces;
 pub mod start;
 pub mod threads;
 mod views;

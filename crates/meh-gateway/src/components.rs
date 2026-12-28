@@ -10,6 +10,7 @@ pub mod permissions;
 pub mod programs;
 pub mod projects;
 pub mod skills;
+pub mod spaces;
 pub mod threads;
 pub mod todos;
 pub mod updates;

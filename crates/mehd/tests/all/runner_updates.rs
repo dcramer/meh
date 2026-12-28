@@ -686,7 +686,7 @@ fn new_thread(
         },
         repo: repo.to_owned(),
         is_chat: false,
-        is_folder: false,
+        opens: None,
         root: trees.to_owned(),
         from: "HEAD".into(),
         parent: None,

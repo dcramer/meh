@@ -50,6 +50,7 @@ impl Two {
             words: words.into(),
             project: None,
             file: None,
+            knows_spaces: true,
         };
         let mut answers = self.remote.app.follow(search).await.unwrap();
         let mut searched = Searched::default();

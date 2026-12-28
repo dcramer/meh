@@ -37,6 +37,7 @@ pub(super) struct DeliveryBatch {
     returned_ids: Vec<String>,
     omitted_events: Vec<EventKind>,
     as_messages: bool,
+    space_note: Option<&'static str>,
 }
 
 impl DeliveryBatch {
@@ -52,6 +53,7 @@ impl DeliveryBatch {
             returned_ids: vec![],
             omitted_events: vec![],
             as_messages,
+            space_note: None,
         }
     }
 
@@ -178,6 +180,9 @@ impl Actor {
                     return self.look_soon(false);
                 }
             }
+        }
+        if let Err(error) = self.prepare_space().await {
+            return self.fail_turn_start(&error);
         }
         let batch = DeliveryBatch::new(items, false);
         if self.process.is_gone() {
@@ -313,6 +318,7 @@ impl Actor {
                 return self.fail_turn_start(&error.to_string());
             }
         };
+        batch.space_note = self.tell_of_space(&mut local, is_new);
         let handover = new_uuid();
         local.wakes += u32::from(is_counted);
         if !self.record_turn_handover(&mut local, &batch, so_far.is_some(), &handover) {
@@ -478,6 +484,7 @@ impl Actor {
 
     fn build_turn_content(&self, batch: &DeliveryBatch) -> Result<Vec<Block>> {
         let mut notes = self.format_items(&batch.notes, batch);
+        notes.extend(batch.space_note.map(str::to_owned));
         if !batch.as_messages {
             let notes = join_notes(notes).as_deref().map(note);
             let news = join_notes(self.format_items(&batch.primary, batch)).unwrap_or_default();

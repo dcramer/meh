@@ -18,13 +18,15 @@ use meh_daemon_common::secrets::{
 use meh_link::{
     habitat::HabitatKind,
     release::Channel,
-    shared::{Device, Diagnostics, ExportTo, Project, State, ToolOwner, limits::SystemLimits},
+    shared::{
+        Device, Diagnostics, ExportTo, Project, SpaceRef, State, ToolOwner, limits::SystemLimits,
+    },
 };
 use meh_proto::{
     compat_serde,
     extension::{ExtensionId, InstalledExtension},
     hlc::Stamp,
-    id::{ConnectorId, DeviceId, KeyId, ProfileId, ProjectId},
+    id::{ConnectorId, DeviceId, KeyId, ProfileId, ProjectId, SpaceId},
     profile,
 };
 use meh_telemetry::Uuid;
@@ -373,6 +375,14 @@ impl Settings {
         &self.state
     }
 
+    pub fn set_spaces(&mut self, spaces: &BTreeMap<SpaceId, SpaceRef>) -> bool {
+        let differs = self.state.spaces != *spaces;
+        if differs {
+            self.state.spaces.clone_from(spaces);
+        }
+        differs
+    }
+
     pub fn is_gone(&self, id: impl Into<Id>) -> bool {
         self.gone.contains(&id.into())
     }
@@ -620,6 +630,7 @@ fn rows(state: &State) -> BTreeMap<(&'static str, String), String> {
         off_only_here: _is_only_told_to_workers,
         extension_facts: _are_worked_out,
         install: _has_a_table_of_its_own,
+        spaces: _are_kept_by_their_component,
     } = state;
     let only = |kind, json| ((kind, THE_ONLY_ONE.to_owned()), json);
     let its = Updates {

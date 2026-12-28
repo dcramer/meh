@@ -205,6 +205,7 @@ async fn neither_reaches_the_other_once_a_project_is_in_another_group() {
             line: Some(5),
             question: None,
             from_project,
+            from_space: None,
             shown: None,
         };
         WorkerRequest::from(gateway_rpc::Finished { finished })

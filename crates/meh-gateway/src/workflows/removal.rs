@@ -2,8 +2,8 @@ use super::threads as its_threads;
 use crate::{
     Components, Result, Step,
     components::{
-        agents, connectors, devices::metrics, github, notifications, projects, skills, threads,
-        todos, updates, usage, views,
+        agents, connectors, devices::metrics, github, notifications, projects, skills, spaces,
+        threads, todos, updates, usage, views,
     },
     shared::{
         devices::{self, others_on_its_computer},
@@ -27,6 +27,8 @@ pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> 
         projects: _,
         sign_ins: _,
         skills: _,
+        spaces: _,
+        space_clients: _,
         streams: _,
         threads: _,
         updates: _,
@@ -38,6 +40,7 @@ pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> 
     github::forget_devices(step, devices);
     skills::forget_devices(step, devices)?;
     projects::forget_devices(step, devices)?;
+    spaces::forget_devices(step, devices)?;
     usage::forget(step, profiles)?;
     todos::forget(step, devices, profiles)?;
     threads::forget_writers(step, devices)?;
@@ -70,6 +73,8 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
         projects: _,
         sign_ins: _,
         skills: _,
+        spaces: _,
+        space_clients: _,
         streams: _,
         threads: _,
         updates: _,
@@ -82,6 +87,7 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
     notifications::forget_device(step, old)?;
     skills::forget_devices(step, &[old])?;
     projects::replace_device(step, old, new)?;
+    spaces::replace_device(step, old, new)?;
     threads::replace_device(step, old, new)?;
     views::replace_device(step, old, new)?;
     metrics::forget(step, old)?;

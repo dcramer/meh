@@ -14,7 +14,8 @@ use super::{
         secrets::{self, Secrets},
     },
     components::{
-        agents, connectors, devices, exports, extensions, members, skills, threads, usage, views,
+        agents, connectors, devices, exports, extensions, members, skills, spaces, threads, usage,
+        views,
     },
     shared::{
         permissions, repositories,
@@ -43,7 +44,7 @@ use std::{cell::Cell, collections::BTreeMap, path::Path};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-pub const STEPS: [Step; 61] = [
+pub const STEPS: [Step; 62] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -167,6 +168,7 @@ pub const STEPS: [Step; 61] = [
     Step::Sql(permissions::AWAITED),
     Step::Sql(permissions::KEPT_FILES),
     Step::Sql(usage::TARGETS),
+    Step::Sql(spaces::TABLES),
 ];
 
 fn name_this_install(tx: &rusqlite::Transaction) -> std::result::Result<(), migrate::Failure> {
@@ -1340,5 +1342,50 @@ mod tests {
             )
             .unwrap();
         assert_eq!(seen, "inv-7");
+    }
+
+    #[test]
+    fn a_gateway_from_before_spaces_keeps_all_it_has_and_can_have_them() {
+        use crate::components::spaces;
+        use meh_proto::id::{DeviceId, ProfileId, ProjectId, SpaceId, ThreadId};
+
+        const BEFORE: usize = 60;
+        let folder = meh_testing::TestDir::new();
+        let path = folder.join("gateway.db");
+        let (project, thread) = (ProjectId::made_at(1), ThreadId::made_at(1));
+        let listed = Listed::new(
+            DeviceId::made_at(2),
+            project,
+            crate::test_harness::summary(ProfileId::made_at(1)),
+        );
+        let mut old = Connection::open(&path).unwrap();
+        migrate(&mut old, None, &STEPS[..BEFORE]).unwrap();
+        let its = meh_link::shared::Project {
+            name: "api".into(),
+            ..meh_link::shared::Project::default()
+        };
+        old.execute(
+            "INSERT INTO settings (kind, id, json) VALUES ('project', ?1, ?2)",
+            [project.to_string(), json(&its)],
+        )
+        .unwrap();
+        old.execute(
+            "INSERT INTO threads (id, listed) VALUES (?1, ?2)",
+            [thread.to_string(), json(&listed)],
+        )
+        .unwrap();
+        drop(old);
+
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.settings().unwrap().state().projects[&project], its);
+        assert_eq!(store.threads().unwrap()[&thread], listed);
+        drop(store);
+        let db = Connection::open(&path).unwrap();
+        assert!(spaces::all(&db).unwrap().is_empty());
+        let space = SpaceId::made_at(1);
+        assert_eq!(spaces::brief(&db, space).unwrap(), "");
+        assert_eq!(spaces::latest_snapshot(&db, space).unwrap(), None);
+        let deletions = spaces::deletions_on(&db, DeviceId::made_at(2));
+        assert!(deletions.unwrap().is_empty());
     }
 }

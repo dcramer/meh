@@ -90,6 +90,7 @@ fn finds(store: &Store, words: &str) -> bool {
         words: words.into(),
         project: None,
         file: None,
+        knows_spaces: true,
     };
     !store.reads().search(&search).unwrap().is_empty()
 }

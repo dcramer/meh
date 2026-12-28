@@ -23,13 +23,12 @@ impl LocalDevice {
     }
 
     pub fn servers(&self, thread: ThreadId) -> Vec<ServerConfig> {
-        let Ok(project) = self.0.worker.project(thread) else {
+        let Ok(target) = self.0.worker.target(thread) else {
             return vec![];
         };
         let state = self.state();
         let extensions = self.extensions(&state);
-        let mut all =
-            mcp_servers::servers_for_project(&state, project, extensions, self.tried(thread));
+        let mut all = mcp_servers::servers_for(&state, target, extensions, self.tried(thread));
         if self.0.worker.is_sandboxed(thread).unwrap_or(true) {
             all.retain(ServerConfig::hides_secrets_from_thread);
         }

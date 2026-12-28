@@ -137,7 +137,11 @@ pub fn forget(step: &Step, device: DeviceId) -> Result<()> {
 }
 
 pub fn replace(step: &Step, old: DeviceId, new: DeviceId) -> Result<()> {
-    forget(step, old)?;
+    let replaced: BTreeMap<DeviceId, DeviceId> = load_all(step.tx(), ValueKind::Replaced)?;
+    for (before, _) in replaced.iter().filter(|(_, by)| **by == old) {
+        set(step.tx(), ValueKind::Replaced, before, Some(&new))?;
+    }
+    store::forget(step.tx(), old)?;
     Ok(set(step.tx(), ValueKind::Replaced, &old, Some(&new))?)
 }
 

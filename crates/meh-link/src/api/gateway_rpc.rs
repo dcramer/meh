@@ -2,6 +2,7 @@ use super::{
     ConnectorUse, FoundAccount, Lent, StartThread, ThreadRequest, WorkerCommand,
     file_transfer::FileBundle,
     files::{About, Had, Wanted},
+    spaces::{SpaceInputs, StartSpace},
 };
 use crate::{
     rpc::{RpcResult, requests, sent},
@@ -15,7 +16,7 @@ use meh_proto::{
     compact_events,
     event::Event,
     extension::OfferedModel,
-    id::{ConnectorId, DeviceId, ProjectId, ThreadId, WaitId},
+    id::{ConnectorId, DeviceId, ProjectId, SpaceId, ThreadId, WaitId},
     pr::PrDetail,
     profile::Account,
     thread,
@@ -192,6 +193,8 @@ requests! {
         Commits { thread: ThreadId } => super::Commits;
         Finished { finished: super::Finished } => ();
         ArchiveWithParent { thread: ThreadId } => ();
+        Spaces { spaces: BTreeMap<SpaceId, SpaceInputs> } => ();
+        StartSpace => ThreadId;
     }
 }
 

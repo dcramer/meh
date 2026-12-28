@@ -31,7 +31,7 @@ use meh_proto::{
     compat_serde::{PreserveUnknown, lenient_de},
     extension::{ExtensionId, ExtensionMetadata, InstalledExtension},
     hlc::Stamp,
-    id::{ConnectorId, DeviceId, KeyId, ProfileId, ProjectId},
+    id::{ConnectorId, DeviceId, KeyId, ProfileId, ProjectId, SpaceId},
     profile::{Account, Harness},
     remote::{github_repository, without_a_user},
     skills::pack_name,
@@ -69,11 +69,11 @@ impl State {
         self.devices.insert(id, Device::new(name, kind, key));
     }
 
-    pub fn skills_for(&self, project: ProjectId) -> impl Iterator<Item = &str> {
-        let project = self.projects.get(&project);
-        let all = project.into_iter().flat_map(|project| {
+    pub fn skills_for(&self, target: impl Into<ThreadTarget>) -> impl Iterator<Item = &str> {
+        let group = self.group_of(target);
+        let all = group.into_iter().flat_map(|group| {
             let its = self.skills.iter();
-            its.filter(|(_, skills)| shares(&project.group, &skills.group))
+            its.filter(|(_, skills)| shares(group, &skills.group))
         });
         all.map(|(repository, _)| repository.as_str())
     }
@@ -143,6 +143,20 @@ impl State {
 
     pub fn project_of(&self, target: impl Into<ThreadTarget>) -> Option<&Project> {
         self.projects.get(&target.into().project()?)
+    }
+
+    pub fn group_of(&self, target: impl Into<ThreadTarget>) -> Option<&Option<String>> {
+        match target.into() {
+            ThreadTarget::Project(id) => self.projects.get(&id).map(|it| &it.group),
+            ThreadTarget::Space(id) => self.spaces.get(&id).map(|it| &it.group),
+        }
+    }
+
+    pub fn target_name(&self, target: impl Into<ThreadTarget>) -> Option<&str> {
+        match target.into() {
+            ThreadTarget::Project(id) => self.projects.get(&id).map(|it| it.name.as_str()),
+            ThreadTarget::Space(id) => self.spaces.get(&id).map(|it| it.name.as_str()),
+        }
     }
 
     pub fn is_for_chats(&self, target: impl Into<ThreadTarget>) -> bool {
@@ -734,10 +748,23 @@ impl State {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpaceRef {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct State {
     pub devices: BTreeMap<DeviceId, Device>,
     pub projects: BTreeMap<ProjectId, Project>,
+    #[serde(
+        default,
+        deserialize_with = "lenient_de::known",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub spaces: BTreeMap<SpaceId, SpaceRef>,
     pub profiles: PreserveUnknown<BTreeMap<ProfileId, Profile>>,
     #[serde(
         default,

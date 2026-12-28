@@ -72,7 +72,10 @@ impl Panel for PullRequest {
 
     fn tab(&self, context: &Context<'_>, tab: Tab) -> Option<Tab> {
         if context.local_device.worker().is_chat(context.thread)
-            || context.local_device.worker().is_folder(context.thread)
+            || context
+                .local_device
+                .worker()
+                .is_plain_folder(context.thread)
             || context.local_device.uses_github().is_err()
         {
             return None;

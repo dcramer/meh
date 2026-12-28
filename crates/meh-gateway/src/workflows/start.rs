@@ -5,10 +5,12 @@ use crate::{
     components::{
         agents::{self, OpenAi},
         connectors, exports, extensions, github, members, notifications, programs, projects,
-        skills, threads, todos, updates, usage, views,
+        skills, spaces, threads, todos, updates, usage, views,
     },
     now_ms,
-    shared::{account, flags, permissions::forget_files_without_request, sign_ins, streams},
+    shared::{
+        account, flags, permissions::forget_files_without_request, sign_ins, space_clients, streams,
+    },
 };
 use meh_daemon_common::{agent_releases::ReleaseSources, internet::Internet};
 use meh_link::keys::DeviceKey;
@@ -44,6 +46,8 @@ pub fn load(tx: &Tx, usage: usage::Book, home: &Path, from: From) -> Result<Comp
         projects: projects::load(tx)?,
         sign_ins: sign_ins::State::load(tx, internet, apps.with_a_secret())?,
         skills: skills::load(tx, home, connectors_skills::PROVIDER)?,
+        spaces: spaces::load(tx)?,
+        space_clients: space_clients::State::default(),
         streams: streams::State::default(),
         threads: threads::load(tx)?,
         updates: updates::load(tx, home)?,
@@ -85,6 +89,8 @@ pub fn show(view: &mut View) {
         projects: _,
         sign_ins: _,
         skills: _,
+        spaces: _,
+        space_clients: _,
         streams: _,
         threads: _,
         updates: _,

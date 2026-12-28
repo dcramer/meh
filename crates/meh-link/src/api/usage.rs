@@ -190,6 +190,8 @@ impl From<Periods> for String {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GetUsage {
     pub since: Periods,
+    #[serde(default)]
+    pub knows_spaces: bool,
 }
 
 endpoint!(GetUsage: GET "/v2/usage" (), Read => UsageKept);

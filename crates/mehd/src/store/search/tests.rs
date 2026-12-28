@@ -45,6 +45,7 @@ impl Bench {
             words: words.into(),
             project: None,
             file: None,
+            knows_spaces: true,
         };
         self.store.reads().search(&search).unwrap()
     }
@@ -258,6 +259,7 @@ fn a_file_narrows_it_to_the_threads_that_changed_it() {
             words: words.into(),
             project: None,
             file: Some(file.into()),
+            knows_spaces: true,
         };
         bench.store.reads().search(&search).unwrap()
     };
@@ -362,6 +364,7 @@ fn an_agent_finds_only_its_own_project() {
         words: "sqlx".into(),
         project: Some(project),
         file: None,
+        knows_spaces: true,
     };
     let found = bench.store.reads().search(&search).unwrap();
     assert_eq!(found.len(), 1);

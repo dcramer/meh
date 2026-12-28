@@ -18,7 +18,7 @@ use meh_proto::{
     cached::Cached,
     compat_serde::PreserveUnknown,
     extension::Tried,
-    id::{DeviceId, ProfileId, ProjectId, ThreadId},
+    id::{DeviceId, ProfileId, ProjectId, SpaceId, ThreadId},
     pr::{NewPr, PrChange, PrDetail, PrId},
     thread::ThreadTarget,
 };
@@ -145,6 +145,11 @@ requests! {
             #[serde(default)]
             about: String,
         } => String;
+        SpaceInputs { space: SpaceId } => super::spaces::SpaceInputs;
+        SpaceMemory {
+            space: SpaceId,
+            snapshot: super::spaces::SpaceMemorySnapshot,
+        } => ();
         Describe;
         Commits;
         Finished;

@@ -24,7 +24,14 @@ impl DeviceLoad {
         let shown = self.shown.as_ref();
         match shown.filter(|its| Some(its.of().device) == device) {
             Some(shown) => shown.is_old(),
-            None => self.shown = device.map(|device| board.shows(GetLoad { device })),
+            None => {
+                self.shown = device.map(|device| {
+                    board.shows(GetLoad {
+                        device,
+                        knows_spaces: true,
+                    })
+                })
+            }
         }
     }
 

@@ -17,7 +17,7 @@ use crate::{
         devices::metrics,
         extensions, github, programs,
         projects::{self, Reported},
-        skills, threads, todos, updates,
+        skills, spaces, threads, todos, updates,
         usage::Book,
     },
     log_error, now_ms,
@@ -206,6 +206,7 @@ fn take_in(
     agents::learns_organizations(step, worker, &info)?;
     agents::heard(step, worker, &info)?;
     threads::device_is(step, worker, &info)?;
+    spaces::heard(step, worker, &info)?;
     devices::worker_is(step, worker, info)
 }
 
@@ -214,6 +215,7 @@ fn is_followed(view: &mut View, worker: DeviceId) {
     agents::has_said_what_it_has(view, worker);
     connectors::show_each(view);
     skills::follow(view);
+    spaces::follow(view);
     programs::follow(view);
     projects::follow_icons(view);
     updates::changed(view);

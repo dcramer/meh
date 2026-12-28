@@ -412,6 +412,8 @@ impl Bench {
             projects,
             sign_ins,
             skills,
+            spaces: _,
+            space_clients: _,
             streams: _,
             threads,
             updates,

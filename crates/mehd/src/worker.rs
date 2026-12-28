@@ -57,7 +57,7 @@ use meh_proto::{
     goal::GoalEnd,
     id::{
         BlobId, DeviceId, EditId, MessageId, PermissionId, ProfileId, ProjectId, QuestionId,
-        SecretRequestId, SuggestionId, ThreadId, WaitId,
+        SecretRequestId, SpaceId, SuggestionId, ThreadId, WaitId,
     },
     pr::PrDetail,
     quota::Reading,
@@ -206,7 +206,7 @@ pub struct NewThread {
     pub choice: ModelChoice,
     pub repo: PathBuf,
     pub is_chat: bool,
-    pub is_folder: bool,
+    pub opens: Option<LivesIn>,
     pub root: PathBuf,
     pub from: String,
     pub sandbox: Option<NewSandbox>,
@@ -447,6 +447,15 @@ pub type ResourceOriginResolver = Arc<
     dyn Fn(ThreadId, &str, &str, &str) -> Option<meh_proto::content::ResourceOrigin> + Send + Sync,
 >;
 
+pub type SpacePreparer =
+    Arc<dyn Fn(SpaceId) -> std::result::Result<PreparedSpace, String> + Send + Sync>;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PreparedSpace {
+    pub inputs_rev: u64,
+    pub are_overridden: bool,
+}
+
 struct Shared {
     store: BlockingMutex<Store>,
     reader: Option<BlockingMutex<Reader>>,
@@ -477,6 +486,7 @@ struct Shared {
     files: OnceLock<Files>,
     mcp_resolver: OnceLock<McpResolver>,
     resource_origin_resolver: OnceLock<ResourceOriginResolver>,
+    space_preparer: OnceLock<SpacePreparer>,
     repos_stay: RwLock<()>,
     trails: trails::Trails,
     media: Arc<Media>,
@@ -522,7 +532,7 @@ impl Shared {
     fn habitat(self: &Arc<Self>, thread: ThreadId, local: &Local) -> Arc<dyn Habitat> {
         match &local.lives_in {
             LivesIn::Host => Arc::new(Host::new(thread, self.clone(), local)),
-            LivesIn::Folder => Arc::new(Folder::new(local)),
+            LivesIn::Folder | LivesIn::Space => Arc::new(Folder::new(local)),
             LivesIn::Sandbox(instance) => Arc::new(Sandbox {
                 thread,
                 repos: self.clone(),
@@ -758,6 +768,7 @@ impl Worker {
             files: OnceLock::new(),
             mcp_resolver: OnceLock::new(),
             resource_origin_resolver: OnceLock::new(),
+            space_preparer: OnceLock::new(),
             repos_stay: RwLock::default(),
         });
         let worker = Self {
@@ -832,6 +843,10 @@ impl Worker {
 
     pub fn resolve_resource_origin_with(&self, resolver: ResourceOriginResolver) {
         let _ = self.shared.resource_origin_resolver.set(resolver);
+    }
+
+    pub fn prepare_spaces_with(&self, preparer: SpacePreparer) {
+        let _ = self.shared.space_preparer.set(preparer);
     }
 
     pub fn set_name(&self, name: String) {
@@ -1115,9 +1130,14 @@ impl Worker {
         self.local(thread).is_ok_and(|local| local.is_chat)
     }
 
-    pub fn is_folder(&self, thread: ThreadId) -> bool {
+    pub fn is_plain_folder(&self, thread: ThreadId) -> bool {
         self.local(thread)
-            .is_ok_and(|local| local.lives_in == LivesIn::Folder)
+            .is_ok_and(|local| local.lives_in.is_plain_folder())
+    }
+
+    pub fn is_space(&self, thread: ThreadId) -> bool {
+        self.local(thread)
+            .is_ok_and(|local| local.lives_in == LivesIn::Space)
     }
 
     pub async fn brings_commits(&self, of: ThreadId, to: ThreadId) -> Result<()> {
@@ -1292,10 +1312,10 @@ impl Worker {
         let titled = new.title.as_deref().and_then(excerpt::given).is_some();
         let title = excerpt::title(new.title.as_deref(), &new.content);
         let is_chat = new.is_chat;
-        let (tree, lives_in, gets_files) = if new.is_folder {
+        let (tree, lives_in, gets_files) = if let Some(lives_in) = new.opens {
             let repo = new.repo.clone();
             let open = move || habitat::open_folder(&repo);
-            let (tree, lives_in) = meh_telemetry::blocking(open).await??;
+            let tree = meh_telemetry::blocking(open).await??;
             (tree, lives_in, false)
         } else {
             let its = NewTree {

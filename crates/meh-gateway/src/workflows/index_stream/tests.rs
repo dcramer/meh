@@ -1,20 +1,28 @@
 use super::*;
 use crate::{
-    components::extensions::{get_offers, get_package},
+    components::{
+        extensions::{get_offers, get_package},
+        spaces::tests::owned_by,
+    },
     shared::api::{Software, listens},
-    test_harness::{Bench, Laptop, Worker, with_a_thread},
+    test_harness::{Bench, Laptop, Worker, summary, with_a_thread},
 };
 use axum::http::HeaderMap;
 use futures_core::Stream as _;
 use meh_link::{
     api::{
+        Listed, SpaceSummary, Why,
         devices::BEFORE_CLIENTS_SAID,
         extensions::{GetExtensionPackage, GetOfferedExtensions},
         settings::Change,
+        spaces,
     },
     system_load::SystemLoad,
 };
-use meh_proto::extension::{Ours, Package};
+use meh_proto::{
+    extension::{Ours, Package},
+    id::{ProfileId, ProjectId, SpaceId, ThreadId},
+};
 use std::pin::Pin;
 use tokio::sync::watch;
 
@@ -28,7 +36,7 @@ fn an_app_with_two_connections_is_online_until_both_are_gone() {
             number: None,
             system: "linux".into(),
         };
-        OpenApp::new(gateway, app, software).unwrap()
+        OpenApp::new(gateway, app, software, true).unwrap()
     };
     let is_online = || gateway.index().apps[&app].online;
     let (first, again) = (opens(), opens());
@@ -46,7 +54,7 @@ fn only_a_client_thats_there_counts_as_open() {
     let gateway = &bench.gateway;
     let worker = Worker::joins(gateway, 2);
     for other in [worker.id, gateway.id(), DeviceId::made_at(8)] {
-        assert!(OpenApp::new(gateway, other, Software::default()).is_none());
+        assert!(OpenApp::new(gateway, other, Software::default(), true).is_none());
     }
     assert!(gateway.index().apps.is_empty());
 }
@@ -267,6 +275,7 @@ async fn an_older_app_gets_only_default_pages_in_views_while_api_19_gets_all() {
                 asks_for_views: true,
                 asks_for_facts,
                 knows_extensions: 18,
+                knows_spaces: false,
             },
         )
         .await
@@ -295,6 +304,7 @@ async fn an_older_app_gets_only_default_pages_in_views_while_api_19_gets_all() {
                 asks_for_views: true,
                 asks_for_facts,
                 knows_extensions: 18,
+                knows_spaces: false,
             },
         );
         let News::State {
@@ -333,4 +343,71 @@ async fn an_older_app_gets_only_default_pages_in_views_while_api_19_gets_all() {
     );
     let froms: std::collections::BTreeSet<_> = new_multi.iter().map(|p| &p.from).collect();
     assert_eq!(froms.len(), 3, "each page has a distinct Place.from");
+}
+
+#[test]
+fn an_older_app_hears_of_nothing_in_a_space() {
+    let [thread, child] = [1, 2].map(ThreadId::made_at);
+    let (space, worker) = (SpaceId::made_at(1), DeviceId::made_at(2));
+    let summary = || summary(ProfileId::made_at(1));
+    let in_space = Listed::new(worker, space, summary());
+    let mut below = summary();
+    below.parent = Some(thread);
+    let below = Listed::new(worker, ProjectId::made_at(1), below);
+    let its = SpaceSummary {
+        thread_id: thread,
+        ..owned_by(worker)
+    };
+    let mut hidden = HiddenSpaces::default();
+    let mut index = Index::default();
+    index.spaces.insert(space, its.clone());
+    index.state.spaces = spaces::refs(&index.spaces);
+    index.threads.insert(child, below.clone());
+    let all = News::All {
+        index: Box::new(index),
+    };
+    let Some(News::All { index }) = hidden.shown(all) else {
+        panic!("it hears the rest");
+    };
+    assert!(index.spaces.is_empty() && index.state.spaces.is_empty());
+    assert!(index.threads.contains_key(&child));
+
+    let listed = |thread, listed: &Listed| News::Thread {
+        thread,
+        listed: Box::new(listed.clone()),
+    };
+    let alert = |thread| News::Alert {
+        thread,
+        why: Why::NeedsYou,
+        text: "Which?".into(),
+        threads: vec![],
+    };
+    let kept = News::LeftTheList {
+        threads: vec![child],
+    };
+    let left = News::LeftTheList {
+        threads: vec![thread, child],
+    };
+    assert_eq!(hidden.shown(left), Some(kept));
+    for news in [
+        News::Space {
+            space,
+            summary: Some(Box::new(its)),
+        },
+        listed(thread, &in_space),
+        News::ThreadGone { thread },
+        News::LeftTheList {
+            threads: vec![thread],
+        },
+        alert(thread),
+    ] {
+        assert_eq!(hidden.shown(news), None);
+    }
+    for news in [
+        listed(child, &below),
+        News::ThreadGone { thread: child },
+        alert(child),
+    ] {
+        assert_eq!(hidden.shown(news.clone()), Some(news));
+    }
 }

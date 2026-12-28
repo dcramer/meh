@@ -70,6 +70,7 @@ kinds! {
     SignedOutAccount "signed_out_account" Delete,
     SkillSource "skill source" Delete,
     SkillsBrought "skills brought" Delete,
+    SpaceIcon "space_icon" Keep,
     Starting "starting" Delete,
     StillOpen "still_open_connector" Delete,
     StillOpenAccount "still_open_account" Delete,

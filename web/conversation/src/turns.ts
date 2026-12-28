@@ -63,7 +63,8 @@ type Fresh = Item extends infer I ? (I extends Item ? Omit<I, "at" | "rev" | "wo
 
 const SAYS_NOTHING_OF_THE_TURN: ReadonlySet<Event["kind"]> = new Set([
   "message_edited", "message_removed", "message_held", "message_moved", "background",
-  "renamed", "pinned", "unread", "trying", "noted", "wake_ups", "responded", "checked_out", "blocked", "unknown",
+  "renamed", "pinned", "unread", "trying", "noted", "wake_ups", "responded", "checked_out", "blocked", "memory_changed",
+  "unknown",
 ]);
 
 const PERMISSION_MARKS: Partial<Record<PermissionEnd, "done" | "close">> = { done: "done", declined: "close" };
@@ -578,6 +579,7 @@ export class Turns {
       case "responded":
       case "checked_out":
       case "blocked":
+      case "memory_changed":
       case "goal_set":
       case "goal_resumed":
       case "goal_stuck":

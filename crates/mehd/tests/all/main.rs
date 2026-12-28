@@ -56,7 +56,7 @@ fn new_thread(folder: &Path, text: &str) -> NewThread {
         sandbox: None,
         message: None,
         is_chat: false,
-        is_folder: false,
+        opens: None,
         id: ThreadId::made_at(1),
         title: None,
         setup: Default::default(),

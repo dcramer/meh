@@ -179,7 +179,14 @@ async fn a_device_lists_many_sizes_but_its_load_only_the_biggest() {
     let device = home.near.id;
     let says = |core: &mut Core| has_measured(core, device, &measured);
     home.gateway.with(says).unwrap();
-    let load = get_load(home.gateway.clone(), home.someone(), GetLoad { device });
+    let load = get_load(
+        home.gateway.clone(),
+        home.someone(),
+        GetLoad {
+            device,
+            knows_spaces: true,
+        },
+    );
     let load = load.await.unwrap().threads;
     assert_eq!(load.len(), 20);
     assert!(load.iter().all(|its| ids[10..].contains(&its.thread)));
@@ -188,6 +195,7 @@ async fn a_device_lists_many_sizes_but_its_load_only_the_biggest() {
         which: PutAwayAs::Archived,
         first: First::Biggest,
         words: String::new(),
+        knows_spaces: true,
     };
     let all = list_archived(home.gateway.clone(), home.someone(), asked);
     let all = all.await.unwrap().threads;
@@ -561,6 +569,7 @@ async fn a_deleted_thread_isnt_found_by_its_words() {
         words: "race".into(),
         project: None,
         file: None,
+        knows_spaces: true,
     };
     let mut answers = searches(&home.gateway, &home.someone().into(), &search);
     let order = home

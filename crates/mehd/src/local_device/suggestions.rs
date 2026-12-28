@@ -7,7 +7,7 @@ use meh_daemon_common::{formatting::error_string, thread_validation::ThreadValid
 use meh_link::{
     api::{StartThread, SuggestionAct, ancestors, threads::MOST_LEVELS_BELOW, worker_rpc},
     habitat::{HabitatKind, Wanted},
-    placement,
+    placement::{self, SAY_WHICH_PROJECT},
     rpc::RpcError,
     shared::Where,
 };
@@ -116,7 +116,7 @@ impl LocalDevice {
     ) -> Result<ThreadId, String> {
         let worker = self.worker();
         let own = worker.summary(thread).map_err(error_string)?;
-        let its_own = worker.project(thread).map_err(error_string)?;
+        let its_own = worker.target(thread).map_err(error_string)?;
         let project = match &task.project {
             Some(other) if !placement::is_beside(&self.state(), its_own, other.id) => {
                 let name = &other.name;
@@ -125,7 +125,7 @@ impl LocalDevice {
                 ));
             }
             Some(other) => other.id,
-            None => its_own,
+            None => its_own.as_project_or(SAY_WHICH_PROJECT)?,
         };
         if task.subthread {
             return self

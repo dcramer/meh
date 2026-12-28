@@ -49,6 +49,7 @@ async fn flagged(remote: &Remote, on: DeviceId, title: &str) -> Vec<FlagEntry> {
         remote.net.gateway.tick(now_ms());
         let asked = ListNotifications {
             flags: true,
+            knows_spaces: true,
             ..ListNotifications::default()
         };
         remote.app.ask(asked).await.unwrap().flags

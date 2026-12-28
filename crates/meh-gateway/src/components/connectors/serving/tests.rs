@@ -18,7 +18,7 @@ use meh_link::api::{
     settings::{Change, Grouped},
 };
 use meh_link::shared::{LegacyScope, ProjectScope};
-use meh_proto::id::{ConnectorId, ProfileId};
+use meh_proto::id::{ConnectorId, ProfileId, ProjectId};
 use std::{
     pin::Pin,
     task::{Context, Poll},

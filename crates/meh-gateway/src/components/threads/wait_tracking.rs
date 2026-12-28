@@ -58,11 +58,16 @@ fn all_of_others(
             }
         }
         let on = listed.worker;
+        let knows_spaces = index
+            .workers
+            .get(&on)
+            .is_some_and(|info| info.spaces.is_supported);
+        let can_read = |its: &Listed| knows_spaces || its.target.space().is_none();
         if waits.is_empty() || !hears(on) || !is_for(&index.state, on, listed.target) {
             continue;
         }
         let is = |id: ThreadId| match index.threads.get(&id) {
-            Some(its) if !reaches(listed.target, its.target) => Some(None),
+            Some(its) if !reaches(listed.target, its.target) || !can_read(its) => Some(None),
             Some(its) => (its.worker != on).then(|| Some(its.clone())),
             None => (are_all_known && !index.starting.contains_key(&id)).then_some(None),
         };

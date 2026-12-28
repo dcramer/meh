@@ -64,7 +64,10 @@ Yours alone
   ChangeConnector
   ClearNotifications
   CloseTerminal
+  CreateSpace
   DeclinePermission
+  DeleteSpace
+  DeleteSpaceFile
   EndAgentSignIn
   EndDestination
   ExpectGateway
@@ -83,6 +86,9 @@ Yours alone
   GetProjectOffers
   GetReport
   GetRepositories
+  GetSpaceBrief
+  GetSpaceFiles
+  GetSpaceMemory
   GetUnstarted
   GiveBuildPart
   GiveSecret
@@ -94,6 +100,9 @@ Yours alone
   MoveOut
   OfferBuilds
   PutOff
+  PutSpaceBrief
+  PutSpaceFile
+  PutSpaceMemory
   ReadNotifications
   ReadRequestedSkill
   ReadRequestedSkillFile
@@ -111,6 +120,7 @@ Yours alone
   SetConnectorKey
   SetExport
   SetSource
+  SetSpaceIcon
   SettleQuestion
   SignInToAgent
   SignOut
@@ -126,6 +136,7 @@ Yours alone
   TurnScope
   TypeCode
   TypeInTerminal
+  UpdateSpace
   UseChannel
 
 A thread's own
@@ -186,6 +197,7 @@ A thread's own
   SearchTitles
   SendMessage
   SendPaused
+  SendToSpace
   StartThread
   StopTask
   StopThread

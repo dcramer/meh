@@ -57,7 +57,8 @@ pub async fn get_activity(gateway: Gateway, _: Caller, asked: GetActivity) -> Re
 
 pub async fn get_usage(gateway: Gateway, _: Caller, asked: GetUsage) -> Result<UsageKept> {
     let book = gateway.with(|core| book(&core.view()));
-    let used = book.used(asked.since.starts())?;
+    let mut used = book.used(asked.since.starts())?;
+    used.retain(|used| used.target.is_shown_if(asked.knows_spaces));
     let threads: BTreeSet<_> = used.iter().map(|used| used.thread).collect();
     let titles = gateway.with(|core| {
         let view = core.view();

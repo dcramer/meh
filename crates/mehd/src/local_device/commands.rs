@@ -402,11 +402,11 @@ impl LocalDevice {
         asked: AskToRun,
     ) -> Result<Option<Run>, String> {
         let AskToRun { name, around } = asked;
-        let project = self.0.worker.project(thread).map_err(error_string)?;
+        let target = self.0.worker.target(thread).map_err(error_string)?;
         let is_off = |state: &State| {
             let brought = all_brought(state).remove(&name);
             let its = brought.map(|its| its.extension);
-            its.is_some_and(|id| state.has_on(id.as_str()) && !state.uses(project, id.as_str()))
+            its.is_some_and(|id| state.has_on(id.as_str()) && !state.uses(target, id.as_str()))
         };
         if is_off(&self.state()) {
             return Ok(None);
@@ -415,7 +415,7 @@ impl LocalDevice {
             let state = self.state();
             let brought = all_brought(&state).remove(&name);
             let brought = brought.ok_or_else(|| format!("{name} was removed from meh"))?;
-            let opened_for = opened_for(&state, project, brought.extension, &name)?;
+            let opened_for = opened_for(&state, target, brought.extension, &name)?;
             Ok::<_, String>((state, brought, opened_for))
         };
         let (state, brought, opened_for) = looks()?;

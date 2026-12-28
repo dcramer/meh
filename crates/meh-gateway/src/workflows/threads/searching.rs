@@ -21,6 +21,7 @@ const WAITING: usize = 16;
 
 pub fn searches(gateway: &Gateway, by: &Asker, search: &SearchThreads) -> mpsc::Receiver<Results> {
     let (out, answers) = mpsc::channel(WAITING);
+    let knows_spaces = search.knows_spaces;
     let devices: BTreeSet<_> = gateway.with(|core| {
         let view = core.view();
         let threads = view.index().threads.values();
@@ -38,8 +39,15 @@ pub fn searches(gateway: &Gateway, by: &Asker, search: &SearchThreads) -> mpsc::
                         let view = core.view();
                         let threads = &view.index().threads;
                         let is_its = |its: &Listed| its.worker == worker;
-                        hits.retain(|hit| threads.get(&hit.thread).is_some_and(is_its));
-                        with_those_above(threads, hits.iter().map(|hit| hit.thread))
+                        let is_shown = |its: &Listed| its.target.is_shown_if(knows_spaces);
+                        hits.retain(|hit| {
+                            let its = threads.get(&hit.thread);
+                            its.is_some_and(|its| is_its(its) && is_shown(its))
+                        });
+                        let hits = hits.iter().map(|hit| hit.thread);
+                        let mut shown = with_those_above(threads, hits);
+                        shown.retain(|_, its| is_shown(its));
+                        shown
                     });
                     Results::Hits {
                         worker,

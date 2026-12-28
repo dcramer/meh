@@ -305,6 +305,11 @@ impl ProjectScope {
         its.unwrap_or(self.has_by_default_in_groups(self.projects))
     }
 
+    fn names_projects_in(&self, group: Option<&String>) -> bool {
+        let its = group.and_then(|group| self.groups.get(group));
+        its.is_some_and(|its| its.projects.is_some())
+    }
+
     fn has_by_default_in_groups(&self, outside: bool) -> bool {
         outside && !self.groups_stay_off
     }
@@ -647,15 +652,20 @@ fn those_of(
     id: ProjectId,
     project: &Project,
 ) -> BTreeSet<ConnectorId> {
+    let its = all.iter();
+    let its = its.filter(|(_, it)| it.used_in.includes(id, project));
+    narrowest(its.map(|(connector, it)| (*connector, it, it.used_in.how_narrow(id, project))))
+}
+
+fn narrowest<'a>(
+    all: impl Iterator<Item = (ConnectorId, &'a Connector, (bool, bool))>,
+) -> BTreeSet<ConnectorId> {
     let mut narrowest: BTreeMap<String, ((bool, bool), ConnectorId)> = BTreeMap::new();
-    let its = all
-        .iter()
-        .filter(|(_, it)| it.used_in.includes(id, project));
-    for (connector, it) in its {
-        let (name, how_narrow) = (as_agents_know(&it.name), it.used_in.how_narrow(id, project));
+    for (connector, it, how_narrow) in all {
+        let name = as_agents_know(&it.name);
         let known = narrowest.get(&name);
         if known.is_none_or(|(known, _)| how_narrow > *known) {
-            narrowest.insert(name, (how_narrow, *connector));
+            narrowest.insert(name, (how_narrow, connector));
         }
     }
     narrowest.into_values().map(|(_, id)| id).collect()
@@ -732,11 +742,36 @@ impl State {
     }
 
     pub fn uses(&self, target: impl Into<ThreadTarget>, extension: &str) -> bool {
-        let Some(project) = target.into().project() else {
-            return false;
+        self.includes_target(self.extension_used_in(extension), target.into())
+    }
+
+    pub fn includes_target(&self, used_in: &ProjectScope, target: ThreadTarget) -> bool {
+        match target {
+            ThreadTarget::Project(id) => {
+                let its = self.projects.get(&id);
+                its.is_some_and(|its| used_in.includes(id, its))
+            }
+            ThreadTarget::Space(id) => {
+                let its = self.spaces.get(&id);
+                its.is_some_and(|its| used_in.has_projects_in(its.group.as_ref()))
+            }
+        }
+    }
+
+    pub fn connectors_for(&self, target: ThreadTarget) -> BTreeSet<ConnectorId> {
+        let Some(space) = target.space() else {
+            let project = self.project_of(target);
+            return project
+                .map(|its| its.connectors.clone())
+                .unwrap_or_default();
         };
-        let its = self.projects.get(&project);
-        its.is_some_and(|its| self.extension_used_in(extension).includes(project, its))
+        let Some(space) = self.spaces.get(&space) else {
+            return BTreeSet::new();
+        };
+        let group = space.group.as_ref();
+        let its = self.connectors.iter();
+        let its = its.filter(|(_, it)| it.used_in.has_projects_in(group));
+        narrowest(its.map(|(id, it)| (*id, it, (false, it.used_in.names_projects_in(group)))))
     }
 
     pub fn is_used_on(&self, device: DeviceId, extension: &str) -> bool {

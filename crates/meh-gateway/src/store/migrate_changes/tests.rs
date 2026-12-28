@@ -77,6 +77,7 @@ fn whats_read_afterwards_is_what_the_changes_came_to() {
     let State {
         devices,
         projects,
+        spaces: _,
         profiles,
         connectors,
         diagnostics,

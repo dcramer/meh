@@ -115,6 +115,7 @@ mod serving;
 mod settling;
 mod signing_out;
 mod skills;
+mod spaces;
 mod tabs;
 mod things;
 mod threads;

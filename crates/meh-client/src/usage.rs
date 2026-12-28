@@ -49,7 +49,10 @@ impl Query for EachDayKept {
 pub fn each_day_kept(now: u64) -> GetUsage {
     let since = Periods::starting(days(now, DAYS_KEPT));
     let since = since.expect("the days kept are in order, and not too many");
-    GetUsage { since }
+    GetUsage {
+        since,
+        knows_spaces: true,
+    }
 }
 
 fn days(now: u64, most: u64) -> Vec<u64> {

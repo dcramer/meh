@@ -238,6 +238,15 @@ impl Session {
                 }))
                 .await
             }
+            GatewayRequest::Spaces(spaces) => {
+                answer(spaces, async |its| {
+                    fine(local_device.use_space_inputs(its.spaces).await?)
+                })
+                .await
+            }
+            GatewayRequest::StartSpace(start) => {
+                pin!(answer(start, |its| local_device.start_space(its, device))).await
+            }
             GatewayRequest::ArchiveWithParent(archive) => {
                 answer(archive, |its| {
                     local_device.archive(its.thread, Archived::WithParent)

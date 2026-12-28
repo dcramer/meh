@@ -40,7 +40,8 @@ pub async fn list_threads(gateway: Gateway, _: Caller, asked: ListThreads) -> Re
         let all = view.index().threads.range((after, Unbounded));
         let wanted = all.filter(|(_, listed)| {
             let is_in_it = asked.project.is_none_or(|only| listed.target.is_in(only));
-            is_in_it && listed.summary.archived.is_some() == asked.archived
+            let is_shown = listed.target.is_shown_if(asked.knows_spaces);
+            is_shown && is_in_it && listed.summary.archived.is_some() == asked.archived
         });
         let item = |(thread, listed): (&ThreadId, &_)| ListedThread {
             thread: *thread,
@@ -59,7 +60,12 @@ pub async fn get_thread(
     caller: Caller,
     asked: GetThread,
 ) -> Result<ThreadsFound> {
-    let threads = gateway.with(|core| core.view().asks_for(caller.device(), asked.thread));
+    let client = caller.device();
+    let threads = gateway.with(|core| {
+        let mut threads = core.view().asks_for(client, asked.thread);
+        threads.retain(|_, its| its.target.is_shown_if(asked.knows_spaces));
+        threads
+    });
     match threads.is_empty() {
         true => Err(GatewayError::NoThread),
         false => Ok(ThreadsFound { threads }),
@@ -74,7 +80,8 @@ pub async fn search_titles(
     Ok(gateway.with(|core| {
         let view = core.view();
         let found = titles(view.index(), &asked);
-        let threads = with_those_above(&view.index().threads, found);
+        let mut threads = with_those_above(&view.index().threads, found);
+        threads.retain(|_, its| its.target.is_shown_if(asked.knows_spaces));
         ThreadsFound { threads }
     }))
 }

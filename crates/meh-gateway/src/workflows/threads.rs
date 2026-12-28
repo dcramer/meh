@@ -22,18 +22,19 @@ pub use changing::{
     cancel_wait, choose_model, clear_goal, dismiss_question, dont_resume, edit_goal, keep_note,
     mark_unread, pin_thread, rename_thread, resume_goal,
 };
-pub use deleting::{delete_thread, delete_threads};
+pub use deleting::{delete_thread, delete_threads, delete_with};
 pub use delivering::starts_what_waits;
 pub use disabled_policy::{refuses_what_waits, stops_there};
 pub use expiring::{auto_expire::count_expiring, expire_threads};
 pub use panel_actions::{TOO_MUCH, does_whats_clicked};
 pub use read_state::{Unheard, hear, read, read_thread, see_in_panel};
 pub use reading::{follow_thread, list_events, list_turns};
-pub use reparent::{adopt_thread, detach_thread};
+pub use reparent::{adopt_thread, detach_thread, detaches};
 pub use searching::{search_threads, searches};
 pub use sending::{
-    GIVES_UP_AFTER, Sent, begin_edit, edit_message, leave_edit, passes, remove_message,
-    send_message, send_or_queue, send_paused, starts_in_others, streams_files, use_panel,
+    GIVES_UP_AFTER, Sent, begin_edit, edit_message, leave_edit, passes, passes_once_its_back,
+    remove_message, send_message, send_or_queue, send_paused, starts_in_others, streams_files,
+    use_panel,
 };
 pub use starting::{is_below_another_project, start_thread, starts, waits_for_a_check};
 pub use worker_reports::{
@@ -41,7 +42,7 @@ pub use worker_reports::{
     says_hello,
 };
 
-use super::permissions;
+use super::{permissions, spaces};
 use crate::{
     Result, Step, View,
     components::{
@@ -109,6 +110,7 @@ fn catches_up(view: &mut View, device: DeviceId) {
     }
     read_state::hears_what_it_missed(view, device);
     delivering::delivers_there(view, device);
+    spaces::deletes_there(view, device);
     permissions::delivers_there(view, device);
 }
 

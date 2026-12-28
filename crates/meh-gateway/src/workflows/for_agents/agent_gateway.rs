@@ -1,7 +1,7 @@
 use crate::{
     Gateway, GatewayError, Keep, Result, View, While,
     components::{
-        connectors, exports, github, skills,
+        connectors, exports, github, skills, spaces,
         threads::{self, has_heard_from_all},
         usage,
     },
@@ -9,6 +9,7 @@ use crate::{
     shared::api::{LINKS_AGAIN_WITHIN, comes_back, where_it_runs},
     workflows::{
         notifications, permissions, reports, settings_areas,
+        spaces::takes_snapshot,
         threads::{
             GIVES_UP_AFTER, Sent, adopt_thread, passes, searches, send_or_queue, starts,
             stays_open_at_the_gateway, waits_for_a_check,
@@ -25,6 +26,7 @@ use meh_link::{
         files::{About, GetEnclosed},
         gateway_rpc,
         permissions::PermissionAnswer,
+        spaces::{SpaceInputs, SpaceMemorySnapshot},
         threads::SearchThreads,
         worker_rpc,
     },
@@ -37,8 +39,9 @@ use meh_proto::{
     content::Block,
     event::Sender,
     extension::Tried,
-    id::{DeviceId, MessageId, ProjectId, QuestionId, ThreadId},
+    id::{DeviceId, MessageId, QuestionId, SpaceId, ThreadId},
     pr::{NewPr, PrChange, PrDetail, PrId},
+    thread::ThreadTarget,
 };
 use std::time::Duration;
 
@@ -253,14 +256,14 @@ impl AgentGateway {
     pub fn read_for_its_thread<T>(
         &self,
         thread: ThreadId,
-        reads: impl FnOnce(&Index, ProjectId) -> T,
+        reads: impl FnOnce(&Index, ThreadTarget) -> T,
     ) -> Result<T> {
         let Self { gateway, device } = self;
         gateway.with(|core| {
             let view = core.view();
-            let project = connectors::runs_there(&view, *device, thread);
-            let project = project.map_err(|why| GatewayError::Worker(why.into()))?;
-            Ok(reads(view.index(), project))
+            let target = connectors::runs_there(&view, *device, thread);
+            let target = target.map_err(|why| GatewayError::Worker(why.into()))?;
+            Ok(reads(view.index(), target))
         })
     }
 
@@ -314,6 +317,17 @@ impl AgentGateway {
     pub fn record_mismatches(&self, its: worker_rpc::Mismatches) -> Result<u64> {
         let Self { gateway, device } = self;
         gateway.with(|core| notifications::found_on(core, *device, its))
+    }
+
+    pub fn space_inputs(&self, space: SpaceId) -> Result<SpaceInputs> {
+        self.gateway.with(|core| {
+            let view = core.view();
+            spaces::inputs(&view, space, &spaces::find(&view, space)?)
+        })
+    }
+
+    pub fn take_space_memory(&self, space: SpaceId, its: SpaceMemorySnapshot) -> Result<()> {
+        takes_snapshot(&self.gateway, self.device, space, its)
     }
 
     pub fn record_measurements(&self, its: &worker_rpc::Measured) -> Result<()> {

@@ -143,6 +143,12 @@ pub async fn answers(agent: &AgentGateway, what: WorkerRequest) -> RpcResult {
         WorkerRequest::GitHubToken(token) => answer_now(token, |_| fine(())),
         WorkerRequest::TurnsUsed(used) => answer_now(used, |its| agent.record_turns(&its)),
         WorkerRequest::Mismatches(found) => answer_now(found, |its| agent.record_mismatches(its)),
+        WorkerRequest::SpaceInputs(inputs) => {
+            answer_now(inputs, |its| agent.space_inputs(its.space))
+        }
+        WorkerRequest::SpaceMemory(memory) => answer_now(memory, |its| {
+            agent.take_space_memory(its.space, its.snapshot)
+        }),
         WorkerRequest::Measured(measured) => {
             answer_now(measured, |its| agent.record_measurements(&its))
         }
@@ -257,9 +263,14 @@ fn known_threads(
         let all = all.map(|(id, its)| (*id, (its.target, its.summary.parent)));
         with_families(&all.collect(), asked.target)
     });
+    let asker_info = index.workers.get(&asker);
+    let knows_spaces = asker_info.is_some_and(|info| info.spaces.is_supported);
     let is_related = |id| related.as_ref().is_some_and(|its| its.contains(id));
     let its = index.threads.iter();
     let is_in_reach = |id, its: ThreadTarget| {
+        if its.space().is_some() && !knows_spaces {
+            return false;
+        }
         its == asked.target
             || asked.in_its_group && placement::shares_a_group(&index.state, asked.target, its)
             || is_related(id) && is_for(&index.state, asker, its)

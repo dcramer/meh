@@ -38,6 +38,7 @@ pub fn of(
         line: Some(summary.seq),
         question: question.map(Box::new),
         from_project: None,
+        from_space: None,
         shown: shown.map(Box::new),
     })
 }
@@ -86,6 +87,7 @@ pub fn of_deleted(thread: ThreadId, parent: ThreadId, summary: &Summary) -> Fini
         line: Some(summary.seq + 1),
         question: None,
         from_project: None,
+        from_space: None,
         shown: None,
     }
 }

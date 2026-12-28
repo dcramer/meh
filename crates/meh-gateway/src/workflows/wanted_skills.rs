@@ -11,8 +11,8 @@ use meh_link::{
     shared::{AskedFor, SkillOrigin, ToolOwner},
 };
 use meh_proto::{
-    id::ProjectId,
     skills::{Sought, Which, pack_name, short},
+    thread::ThreadTarget,
 };
 
 const LONGEST_ADDRESS: usize = 2000;
@@ -81,9 +81,9 @@ fn only<T>(mut all: impl Iterator<Item = T>) -> Option<T> {
 }
 
 impl There {
-    fn of(index: &Index, project: ProjectId) -> Self {
+    fn of(index: &Index, target: impl Into<ThreadTarget>) -> Self {
         let (mut skills, mut connectors) = (vec![], vec![]);
-        for its in list_skill_sources(index, project) {
+        for its in list_skill_sources(index, target) {
             let SkillSourceEntry {
                 label,
                 from,
@@ -261,8 +261,8 @@ impl Skill {
 pub async fn wants(agent: &AgentGateway, asked: WantSkill) -> Result<SkillIs> {
     agent.wait_for_thread(asked.thread).await;
     let finds = || {
-        agent.read_for_its_thread(asked.thread, |index, project| {
-            There::of(index, project).finds(&asked)
+        agent.read_for_its_thread(asked.thread, |index, target| {
+            There::of(index, target).finds(&asked)
         })
     };
     let mut found = finds()?;

@@ -12,7 +12,12 @@ async fn a_device_says_how_it_is_and_where_it_clones_to() {
     let app = &remote.app;
     let its = app.ask(GetReport { device }).await.unwrap();
     assert!(its.report.starts_with("meh "), "{}", its.report);
-    app.ask(GetLoad { device }).await.unwrap();
+    app.ask(GetLoad {
+        device,
+        knows_spaces: true,
+    })
+    .await
+    .unwrap();
 
     let folder = remote.net.dir.join("one").display().to_string();
     let chooses = |folder: &str| UseCloneFolder {

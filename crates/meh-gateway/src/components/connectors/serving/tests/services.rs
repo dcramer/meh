@@ -493,8 +493,8 @@ async fn a_connector_with_its_name_stays_and_comes_first() {
     let name = "acme".to_owned();
     let gateway = &shop.bench.gateway;
     gateway.set(Adds::Connector { id, name, server }).unwrap();
-    let serving = |at| {
-        let all = serving_in(&gateway.index().state, at);
+    let serving = |at: ProjectId| {
+        let all = serving_in(&gateway.index().state, at.into());
         all.iter()
             .filter_map(ServerConfig::whose)
             .collect::<Vec<_>>()
@@ -503,7 +503,7 @@ async fn a_connector_with_its_name_stays_and_comes_first() {
     assert!(shop.projects.iter().all(only_its), "nobody signed in");
     shop.signs_in().await;
     for at in shop.projects {
-        let all = serving_in(&gateway.index().state, at);
+        let all = serving_in(&gateway.index().state, at.into());
         assert_eq!(serving(at), [id.into(), shop.whose]);
         assert_ne!(all[0].leads(), all[1].leads());
     }

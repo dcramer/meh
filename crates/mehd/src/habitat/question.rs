@@ -181,7 +181,10 @@ pub fn sniff_mime(path: &Path) -> Option<String> {
     let read = fs::File::open(path)
         .and_then(|mut file| file.read(&mut head))
         .unwrap_or(0);
-    let head = &head[..read];
+    sniff_mime_of(path, &head[..read])
+}
+
+pub fn sniff_mime_of(path: &Path, head: &[u8]) -> Option<String> {
     if let Some(mime) = detect_image_mime(head) {
         return Some(mime.to_owned());
     }

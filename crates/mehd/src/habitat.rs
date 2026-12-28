@@ -25,7 +25,7 @@ use meh_proto::{
 };
 pub use question::{
     LARGEST_SHOWN, Question, cant_show, in_wsl, is_external_spelling, is_home_path, read_file,
-    resolve_in_folder, sniff_mime, within, without_line,
+    resolve_in_folder, sniff_mime, sniff_mime_of, within, without_line,
 };
 pub use sandbox::{NewSandbox, SandboxInstance};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -147,7 +147,14 @@ pub enum LivesIn {
     #[default]
     Host,
     Folder,
+    Space,
     Sandbox(SandboxInstance),
+}
+
+impl LivesIn {
+    pub fn is_plain_folder(&self) -> bool {
+        matches!(self, Self::Folder | Self::Space)
+    }
 }
 
 pub struct NewTree {
@@ -169,19 +176,18 @@ pub fn make(
     Ok((tree, LivesIn::Host))
 }
 
-pub fn open_folder(folder: &Path) -> Result<(Worktree, LivesIn), WorkerError> {
+pub fn open_folder(folder: &Path) -> Result<Worktree, WorkerError> {
     if !folder.is_dir() {
         return Err(WorkerError::Agent(format!(
             "{} isn't there anymore",
             folder.display()
         )));
     }
-    let tree = Worktree {
+    Ok(Worktree {
         path: folder.to_owned(),
         branch: String::new(),
         base: String::new(),
-    };
-    Ok((tree, LivesIn::Folder))
+    })
 }
 
 pub fn measured(tree: &Worktree) -> PathBuf {

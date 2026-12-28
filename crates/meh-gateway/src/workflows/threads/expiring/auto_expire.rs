@@ -115,7 +115,8 @@ fn whats_due(view: &View, expiry: Expiry, now_ms: u64) -> Result<Due> {
         most_bytes: expiry.bytes,
     };
     let (mut over, mut on_each) = (BTreeMap::new(), BTreeMap::<DeviceId, Vec<_>>::new());
-    for (thread, listed) in &view.index().threads {
+    let all = view.index().threads.iter();
+    for (thread, listed) in all.filter(|(_, its)| its.target.space().is_none()) {
         let (on, summary) = (listed.worker, &listed.summary);
         if is_purgeable(summary, expiry.expired_stays_ms(), now_ms) {
             over.insert(*thread, on);

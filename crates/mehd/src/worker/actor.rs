@@ -17,9 +17,10 @@ mod scheduler;
 pub(super) mod session_handoff;
 pub(super) mod session_probe;
 mod signing_in;
+mod space;
 mod stopping;
 
-use super::{Ask, Command, Result, Shared, Update, WorkerError, plans, slots::Slot};
+use super::{Ask, Command, PreparedSpace, Result, Shared, Update, WorkerError, plans, slots::Slot};
 use crate::{
     log_error, now_ms,
     panics::{Panics, panicked},
@@ -136,6 +137,7 @@ impl Shared {
             pending_script_acks: vec![],
             waiting_saved: vec![],
             reconcile: None,
+            prepared_space: None,
         };
         actor.withdraw_orphan()?;
         Ok(actor)
@@ -219,6 +221,7 @@ pub(super) struct Actor {
     process: Process,
     renewal_was_busy: bool,
     native: Option<QuestionId>,
+    prepared_space: Option<PreparedSpace>,
     forms: VecDeque<super::elicitation::Form>,
     outlived: bool,
     setup: Option<SettingUp>,

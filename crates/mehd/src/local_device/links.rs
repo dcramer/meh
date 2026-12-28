@@ -340,7 +340,7 @@ impl LocalDevice {
             }
         }
         let folder = self.worker().habitat_of(thread, &local).runs_in();
-        let safe_meh_folder = self.is_safe_meh_folder(&folder);
+        let safe_meh_folder = self.is_safe_meh_folder(thread, &folder);
         for (path, line) in ways.iter().rev() {
             if !is_external_spelling(path) {
                 continue;
@@ -510,10 +510,24 @@ impl LocalDevice {
             .is_some_and(|first| first.starts_with("uncommitted-"))
     }
 
+    fn is_in_its_space(&self, thread: ThreadId, canonical: &Path) -> bool {
+        let target = self.worker().target(thread).ok();
+        let folder = target
+            .and_then(|target| target.space())
+            .map(|id| self.home().spaces().join(id.to_string()));
+        folder.is_some_and(|its| is_within_safe_root(canonical, &self.home().0, &its))
+    }
+
     fn check_meh_home_path(&self, thread: ThreadId, canonical: &Path) -> Result<(), Denied> {
         let home = &self.home().0;
         let files_of_thread = self.home().files().of(thread);
         if is_within_safe_root(canonical, home, &files_of_thread) {
+            return Ok(());
+        }
+        if self.is_in_its_space(thread, canonical) {
+            if has_git_component(canonical) {
+                return Err(Denied::GitInternal);
+            }
             return Ok(());
         }
         let skills = self.home().skills_laid_out();
@@ -555,10 +569,13 @@ impl LocalDevice {
         Err(Denied::OutsideMehHome)
     }
 
-    fn is_safe_meh_folder(&self, folder: &Path) -> bool {
+    fn is_safe_meh_folder(&self, thread: ThreadId, folder: &Path) -> bool {
         let Ok(real) = folder.canonicalize() else {
             return false;
         };
+        if self.is_in_its_space(thread, &real) {
+            return !has_git_component(&real);
+        }
         let home = &self.home().0;
         let worktrees = self.home().worktrees();
         if is_within_safe_root(&real, home, &worktrees) {
@@ -603,7 +620,7 @@ impl LocalDevice {
             || canonical
                 .as_deref()
                 .is_some_and(|path| is_under(path, home));
-        if is_external_spelling(link) && !self.is_safe_meh_folder(folder) && touches_home {
+        if is_external_spelling(link) && !self.is_safe_meh_folder(thread, folder) && touches_home {
             return Ok(false);
         }
         self.check_in_folder_path(thread, folder, &rel, true)?;
@@ -642,7 +659,7 @@ impl LocalDevice {
             || canonical
                 .as_deref()
                 .is_some_and(|path| is_under(path, home));
-        if touches_home && !self.is_safe_meh_folder(folder) {
+        if touches_home && !self.is_safe_meh_folder(thread, folder) {
             return Err(deny(thread, Denied::OutsideMehHome, OUTSIDE.into()));
         }
         Ok(())
@@ -660,7 +677,11 @@ impl LocalDevice {
             .any(|denied| is_under(path, &user.join(denied)))
     }
 
-    fn file_at(&self, thread: ThreadId, path: PathBuf) -> Result<ExportedFile, RpcError> {
+    pub(super) fn file_at(
+        &self,
+        thread: ThreadId,
+        path: PathBuf,
+    ) -> Result<ExportedFile, RpcError> {
         if self.holds_a_secret_at(&path) {
             return Err(deny(
                 thread,

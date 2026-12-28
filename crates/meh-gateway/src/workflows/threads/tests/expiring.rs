@@ -1,17 +1,21 @@
 use super::{archiving::deletes, *};
 use crate::{
+    components::spaces::tests::{keep_space, owned_by},
     now_ms,
     workflows::{
         reports::has_measured,
-        threads::expiring::auto_expire::{count_expiring, looks},
+        threads::{
+            expire_threads,
+            expiring::auto_expire::{count_expiring, looks},
+        },
     },
     {Core, base::work::Next},
 };
 use meh_link::{
     api::{
-        PutAway,
+        PutAway, SpaceSummary,
         background_jobs::{JobKey, JobKind},
-        threads::CountExpiring,
+        threads::{CountExpiring, ExpireThreads},
         worker_rpc::Measured,
     },
     shared::limits::SystemLimits,
@@ -19,6 +23,7 @@ use meh_link::{
     system_load::SystemLoad,
 };
 
+use meh_proto::id::SpaceId;
 use std::time::{Duration, Instant};
 
 const DAY: u64 = 24 * 60 * 60 * 1000;
@@ -391,4 +396,45 @@ async fn a_shorter_time_says_how_many_more_would_be_deleted_with_those_below() {
     assert_eq!(counts(Some(90), Some(7)).await, 4);
     assert_eq!(counts(Some(30), Some(90)).await, 0);
     assert_eq!(counts(Some(30), None).await, 0);
+}
+
+#[tokio::test]
+async fn a_space_never_expires_and_is_never_deleted_by_itself() {
+    let mut clock = Clock::with(Some(30), Some(1));
+    let deletes = |state: &mut meh_link::shared::State| state.advanced.expired_days = Some(90);
+    clock.home.bench.edits(deletes).unwrap();
+    let (space, thread) = (SpaceId::made_at(1), ThreadId::made_at(1));
+    let near = clock.home.near.id;
+    let its = SpaceSummary {
+        thread_id: thread,
+        ..owned_by(near)
+    };
+    keep_space(&clock.home.gateway, space, &its);
+    let mut summary = clock.home.was_archived(None);
+    summary.archived_at_ms = Some(now_ms() - 400 * DAY);
+    let report = Report::Thread {
+        thread,
+        target: space.into(),
+        summary: Box::new(summary),
+    };
+    clock.home.near.reports(&clock.home.gateway, report);
+    clock.takes(near, vec![(thread, taken(900, 900))]);
+    clock.asks_for_nothing().await;
+    assert!(clock.home.is_listed(thread) && !clock.has_expired(thread));
+    let asked = CountExpiring {
+        from_days: None,
+        from_bytes: None,
+        days: Some(1),
+        bytes: Some(1),
+        ..CountExpiring::default()
+    };
+    let counted = count_expiring(clock.home.gateway.clone(), clock.home.someone(), asked);
+    assert_eq!(counted.await.unwrap().threads, 0);
+    let asked = ExpireThreads {
+        device: near,
+        archived_at_ms: [(thread, 20)].into(),
+    };
+    let refused = expire_threads(clock.home.gateway.clone(), clock.home.someone(), asked);
+    let why = refused.await.unwrap().why;
+    assert_eq!(why[&thread], "a space doesn't expire");
 }

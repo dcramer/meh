@@ -35,7 +35,13 @@ pub fn routes() -> Routes {
 }
 
 pub async fn get_load(gateway: Gateway, _: Caller, asked: GetLoad) -> Result<LoadReport> {
-    gateway.with(|core| load_of(&core.view(), asked.device, now_ms()))
+    gateway.with(|core| {
+        let view = core.view();
+        let mut report = load_of(&view, asked.device, now_ms())?;
+        let not_listed = &mut report.not_on_the_list;
+        not_listed.retain(|_, its| its.target.is_shown_if(asked.knows_spaces));
+        Ok(report)
+    })
 }
 
 impl DeviceRelay for GetReport {

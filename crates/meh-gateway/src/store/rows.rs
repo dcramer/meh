@@ -56,7 +56,7 @@ const MADE_ANEW: [ValueKind; 3] = [
     ValueKind::SkillSource,
 ];
 
-const STILL_NAMED: [(What, &str, &str); 23] = [
+const STILL_NAMED: [(What, &str, &str); 25] = [
     (Device, "audit", "the log says who did what"),
     (Device, "gone", "its ID never comes back"),
     (Device, "kept: connector_key", "where a key came from"),
@@ -66,6 +66,8 @@ const STILL_NAMED: [(What, &str, &str); 23] = [
         "settings",
         "when an extension went, by which device",
     ),
+    (Device, "space_memory_snapshots", "whose memory it was"),
+    (Device, "spaces", "it's unavailable, and what's known stays"),
     (Device, "used_from", "what was used stays counted"),
     (Project, "exporting", "a turn it still has to send"),
     (Project, "gone", "its ID never comes back"),

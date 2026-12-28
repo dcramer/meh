@@ -44,13 +44,21 @@ async fn an_old_thread_isnt_on_the_list_but_can_be_found_and_asked_for() {
         words: "review".into(),
         project: None,
         limit: None,
+        knows_spaces: true,
     };
     let found = search_titles(gateway.clone(), caller(), titles);
     let found = found.await.unwrap().threads;
     assert_eq!(found.keys().collect::<Vec<_>>(), [&old, &below]);
 
     let asks = async |thread| {
-        let asked = get_thread(gateway.clone(), caller(), GetThread { thread });
+        let asked = get_thread(
+            gateway.clone(),
+            caller(),
+            GetThread {
+                thread,
+                knows_spaces: true,
+            },
+        );
         asked.await
     };
     let family = asks(below).await.unwrap().threads;

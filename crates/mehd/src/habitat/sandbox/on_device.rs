@@ -54,7 +54,7 @@ impl OnDevice {
             };
         };
         let place = match lives_in {
-            LivesIn::Host | LivesIn::Folder => None,
+            LivesIn::Host | LivesIn::Folder | LivesIn::Space => None,
             LivesIn::Sandbox(instance) => {
                 let (grounds, work) = (self.grounds.clone(), measured(&tree));
                 Some(Arc::new(SandboxLauncher::new(

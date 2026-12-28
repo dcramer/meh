@@ -39,6 +39,7 @@ mod serving;
 mod settings;
 mod signing_in;
 pub mod skills;
+mod spaces;
 mod starting;
 mod suggestions;
 mod tags;
@@ -140,6 +141,7 @@ struct Inner {
     offered_transfers: Mutex<file_transfers::OfferedTransfers>,
     receiving: Mutex<KeyedLock<(ThreadId, ParcelId)>>,
     starting_below: Mutex<KeyedLock<ThreadId>>,
+    spaces: spaces::SpacesHere,
 }
 
 struct Held {
@@ -172,6 +174,7 @@ impl LocalDevice {
         for folder in [
             home.worktrees(),
             home.chats(),
+            home.spaces(),
             home.repositories(),
             home.accounts(),
         ] {
@@ -223,6 +226,7 @@ impl LocalDevice {
         let updates = Updater::new(&home);
         let skills = skills::Skills::new(&home, worker.setting(skills::KNOWN)?);
         let trials = ExtensionTrials::new(worker.setting(extension_trials::AGREED)?);
+        let spaces = spaces::SpacesHere::load(&worker)?;
         let inner = Inner {
             own,
             home,
@@ -263,6 +267,7 @@ impl LocalDevice {
             offered_transfers: Mutex::default(),
             receiving: Mutex::default(),
             starting_below: Mutex::default(),
+            spaces,
         };
         let local_device = Self(Arc::new(inner));
         let weak = Arc::downgrade(&local_device.0);
@@ -285,6 +290,13 @@ impl LocalDevice {
                     .resolve_resource_origin(&device, thread, server, tool, uri)
             },
         ));
+        let weak = Arc::downgrade(&local_device.0);
+        local_device
+            .worker()
+            .prepare_spaces_with(Arc::new(move |space| {
+                let inner = weak.upgrade().ok_or("meh is stopping")?;
+                LocalDevice(inner).prepare_space(space)
+            }));
         local_device.knows_every_branch();
         local_device.knows_whats_newest();
         local_device.knows_every_screen();
@@ -325,6 +337,7 @@ impl LocalDevice {
             || own.pending_queries.is_broken()
             || own.reporting.is_broken()
             || own.skills.is_broken()
+            || own.spaces.is_broken()
     }
 
     pub fn worker(&self) -> &Worker {
@@ -413,7 +426,7 @@ mod tests {
             },
             repo: folder.repository("repo"),
             is_chat: false,
-            is_folder: false,
+            opens: None,
             root: local_device.0.home.0.clone(),
             from: "HEAD".into(),
             parent,

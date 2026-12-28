@@ -54,6 +54,7 @@ fn asked(after: Option<&str>) -> ListNotifications {
         after: after.map(str::to_owned),
         limit: None,
         flags: true,
+        knows_spaces: true,
         ..ListNotifications::default()
     }
 }

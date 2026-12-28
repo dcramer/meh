@@ -16,6 +16,7 @@ use meh_link::{
         views::{GetPanels, Inside, PageOf, What, mark_of},
     },
     rpc::{RpcError, RpcErrorKind},
+    shared::State as Settings,
 };
 use meh_proto::{
     extension::{
@@ -345,6 +346,12 @@ pub struct Tabs {
     pub now: Now,
 }
 
+fn shows_only_changes(state: &Settings, id: &str) -> bool {
+    let kept = state.extensions.get(id);
+    let scopes = kept.and_then(|kept| scopes_in(&kept.manifest).ok());
+    scopes.is_some_and(|scopes| scopes.changes && !scopes.read.is_any())
+}
+
 pub fn tabs(view: &View, asker: &Asker, asked: &GetPanels) -> Result<Tabs> {
     let thread = asked.thread;
     let is_away = !view.is_linked(where_it_runs(view, thread)?);
@@ -353,10 +360,12 @@ pub fn tabs(view: &View, asker: &Asker, asked: &GetPanels) -> Result<Tabs> {
     let has_mehs = asker.may(view, Scope::Admin) && MEHS_PANELS.into_iter().any(is_wanted);
     let all = state.views(&BTreeMap::new()).into_iter();
     let trial = trial_for(view, asker, thread);
+    let is_a_space = index_of(view, thread).is_some_and(|its| its.target.space().is_some());
     let is_tried = |id: &str| trial.as_ref().is_some_and(|its| its.extension == id);
     let all = all.filter(|its| {
         let id = &its.extension;
-        its.inside == Inside::Thread && is_wanted(id) && !is_tried(id)
+        let fits = !is_a_space || !shows_only_changes(state, id);
+        its.inside == Inside::Thread && is_wanted(id) && !is_tried(id) && fits
     });
     let given = all.map(|its| Given::now(view, &its.extension, Of::Thread(thread)));
     let mut given: Vec<_> = given.collect::<Result<_>>()?;

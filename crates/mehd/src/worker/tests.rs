@@ -60,6 +60,7 @@ mod output;
 mod pause_reasons;
 mod permissions;
 mod secrets;
+mod spaces;
 mod starting;
 mod state_machine;
 mod stopping;
@@ -877,7 +878,7 @@ impl Bench {
             sandbox: None,
             message: None,
             is_chat: false,
-            is_folder: false,
+            opens: None,
             id: ThreadId::made_at(now_ms()),
             title: None,
             setup: self.setup.clone(),
@@ -1477,6 +1478,7 @@ async fn looking_something_up_never_waits_for_what_is_being_saved() {
         words: "axe".into(),
         project: None,
         file: None,
+        knows_spaces: true,
     };
     assert_eq!(worker.search(&search).unwrap()[0].thread, thread);
     assert_eq!(worker.turn_page(thread, None, 5).unwrap().turns.len(), 1);
@@ -3505,6 +3507,7 @@ async fn a_new_session_knows_the_others_and_what_is_still_open() {
             line: Some(title.len() as u64),
             question: None,
             from_project: None,
+            from_space: None,
             shown: None,
         };
         let commits = (title == "Kid").then(|| "Its commits are here as kid.".to_owned());

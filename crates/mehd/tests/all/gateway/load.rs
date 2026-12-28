@@ -14,7 +14,12 @@ pub fn of_memory(memory: BTreeMap<ThreadId, u64>) -> Uses {
 }
 
 async fn load_of(app: &Client, worker: DeviceId) -> LoadReport {
-    app.ask(GetLoad { device: worker }).await.unwrap()
+    app.ask(GetLoad {
+        device: worker,
+        knows_spaces: true,
+    })
+    .await
+    .unwrap()
 }
 
 async fn until_moments(remote: &Remote, expected: &[u64]) -> LoadReport {

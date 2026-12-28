@@ -60,6 +60,36 @@ impl LocalDevice {
                 }
                 fine(())
             }),
+            WorkerCommand::CreateSpaceFolder(create) => {
+                answer(create, |its| {
+                    self.create_space_folder(its.space, its.inputs)
+                })
+                .await
+            }
+            WorkerCommand::DeleteSpaceFolder(delete) => {
+                answer(delete, |its| self.delete_space_folder(its.space)).await
+            }
+            WorkerCommand::ReadSpaceMemory(read) => {
+                answer(read, |its| self.read_space_memory(its.space)).await
+            }
+            WorkerCommand::WriteSpaceMemory(write) => {
+                answer(write, |its| {
+                    self.write_space_memory(its.space, its.text, its.expected_hash)
+                })
+                .await
+            }
+            WorkerCommand::ReadSpaceFiles(read) => {
+                answer(read, |its| self.read_space_files(its.space, its.path)).await
+            }
+            WorkerCommand::WriteSpaceFile(write) => {
+                answer(write, |its| {
+                    self.write_space_file(its.space, its.path, its.bytes)
+                })
+                .await
+            }
+            WorkerCommand::RemoveSpaceFile(remove) => {
+                answer(remove, |its| self.remove_space_file(its.space, its.path)).await
+            }
             WorkerCommand::UpdateAgent(update) => {
                 answer_now(update, |its| self.0.catalog.update(its.harness))
             }

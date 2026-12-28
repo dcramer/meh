@@ -32,6 +32,7 @@ impl Remote {
             after,
             limit,
             flags: true,
+            knows_spaces: true,
             ..ListNotifications::default()
         };
         self.app.ask(asked).await.unwrap()

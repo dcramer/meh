@@ -18,7 +18,8 @@ use meh_link::{
 };
 use meh_proto::{
     extension::{ExtensionId, Package, ours_in},
-    id::{ConnectorId, ProjectId, ThreadId},
+    id::{ConnectorId, ThreadId},
+    thread::ThreadTarget,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -66,25 +67,26 @@ pub struct ServerConfig {
 
 pub type ServerSecrets = (BTreeMap<String, String>, Option<Token>);
 
-pub fn servers_for_project(
+pub fn servers_for(
     state: &State,
-    project: ProjectId,
+    target: impl Into<ThreadTarget>,
     extensions: Vec<ServerConfig>,
     tried: Option<ServerConfig>,
 ) -> Vec<ServerConfig> {
-    let Some(its) = state.projects.get(&project) else {
+    let target = target.into();
+    if state.group_of(target).is_none() {
         return vec![];
-    };
-    let connectors = its.connectors.iter();
+    }
+    let connectors = state.connectors_for(target).into_iter();
     let connectors = connectors
-        .filter_map(|id| Some(ServerConfig::from_connector(*id, state.connectors.get(id)?)));
+        .filter_map(|id| Some(ServerConfig::from_connector(id, state.connectors.get(&id)?)));
     let is_tried = |kept: &ServerConfig| {
         let tried = tried.as_ref();
         tried.is_some_and(|tried| tried.source.is_a_version_of(&kept.source))
     };
     let mut kept = extensions;
-    kept.retain(|kept| !is_tried(kept) && is_used_in(state, project, kept));
-    let services = services_in_project(state, project)
+    kept.retain(|kept| !is_tried(kept) && is_used_in(state, target, kept));
+    let services = services_for(state, target)
         .filter(|service| has_its_account(state, service) && !is_tried(service));
     let services: Vec<_> = services.collect();
     let mut taken = BTreeSet::new();
@@ -98,16 +100,13 @@ pub fn enabled_services(state: &State) -> impl Iterator<Item = ServerConfig> {
     kept.filter_map(|id| ServerConfig::from_service(state, id.parse().ok()?))
 }
 
-pub fn services_in_project(
-    state: &State,
-    project: ProjectId,
-) -> impl Iterator<Item = ServerConfig> {
-    enabled_services(state).filter(move |service| is_used_in(state, project, service))
+pub fn services_for(state: &State, target: ThreadTarget) -> impl Iterator<Item = ServerConfig> {
+    enabled_services(state).filter(move |service| is_used_in(state, target, service))
 }
 
-fn is_used_in(state: &State, project: ProjectId, serving: &ServerConfig) -> bool {
+fn is_used_in(state: &State, target: ThreadTarget, serving: &ServerConfig) -> bool {
     let its = serving.source.extension();
-    its.is_none_or(|id| state.uses(project, id))
+    its.is_none_or(|id| state.uses(target, id))
 }
 
 fn has_its_account(state: &State, service: &ServerConfig) -> bool {

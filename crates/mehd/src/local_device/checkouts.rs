@@ -1,6 +1,6 @@
 use super::LocalDevice;
 use crate::{
-    habitat::{LivesIn, MadeSince},
+    habitat::MadeSince,
     log_error, now_ms,
     store::Local,
     worker::{Update, WorkerError},
@@ -151,7 +151,7 @@ impl LocalDevice {
         let Ok(local) = self.worker().local(thread) else {
             return;
         };
-        if local.lives_in == LivesIn::Folder || local.removed {
+        if local.lives_in.is_plain_folder() || local.removed {
             return;
         }
         let uncounted = self.worker().commits_uncounted(Some(thread));
@@ -204,10 +204,7 @@ impl LocalDevice {
         let Ok(local) = self.worker().local(thread) else {
             return;
         };
-        if local.is_chat
-            || local.lives_in == LivesIn::Folder
-            || local.removed
-            || asked.is_too_late()
+        if local.is_chat || local.lives_in.is_plain_folder() || local.removed || asked.is_too_late()
         {
             return;
         }

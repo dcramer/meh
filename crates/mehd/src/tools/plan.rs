@@ -9,6 +9,7 @@ use crate::{
     },
 };
 use meh_daemon_common::formatting::error_string;
+use meh_link::placement::SAY_WHICH_PROJECT;
 use meh_proto::{
     event::{EventKind, Offer, OtherProject, PlanItem, PlanStatus, Suggestion, SuggestionEnd},
     id::{SuggestionId, ThreadId},
@@ -187,6 +188,7 @@ pub async fn update(
             let items = whole(items)?;
             if update.scope == Some(Scope::NewTask)
                 && !worker.is_chat(thread)
+                && !worker.is_space(thread)
                 && worker.may_offer(thread).map_err(error_string)? == MayOffer::Yes
             {
                 let why = "a new task starts with a question, not a plan: the person decides \
@@ -240,6 +242,10 @@ async fn ask_before_starting(
     call_id: Option<&str>,
 ) -> Answer {
     let worker = local_device.worker();
+    if worker.is_space(thread) {
+        let why = "a space can be about anything. Do it here";
+        return Err(CliError::refused(why).hint("thread_start, for work in one of its projects"));
+    }
     if worker.is_chat(thread) && offer.project.is_none() {
         return Err(CliError::refused(
             "a chat can be about anything. Do it here",
@@ -286,6 +292,9 @@ pub async fn suggest(
         return ask_before_starting(local_device, thread, offer, call_id).await;
     }
     let worker = local_device.worker();
+    if worker.is_space(thread) && project.is_none() {
+        return Err(CliError::refused(SAY_WHICH_PROJECT).hint("project_list, to see them"));
+    }
     let why = filled(noticed.why.as_deref().unwrap_or_default(), "why")?;
     let open = worker.suggestions(thread).map_err(error_string)?;
     let same = open

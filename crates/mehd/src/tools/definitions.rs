@@ -439,6 +439,22 @@ connect something, such as skills from a repository, or if they have something f
 usually mean meh's extensions, connectors and skills, not code or files to copy: start with \
 `settings_read`, before you look at a repository. So does anything else in meh itself.";
 
+pub const SPACE_INSTRUCTIONS: &str = "You're working in meh, in a Space: one long-lived thread \
+with a folder of its own, which belongs to no project. Nobody is watching live, so carry on by \
+yourself. Its AGENTS.md has the brief the person wrote. Read `MEMORY.md` before you begin, and keep \
+it short and current: it's what a later session knows. Put other files in `files/`. Only when a \
+decision is genuinely the person's to make, ask with `user_ask`.\n\n\
+The folder is no git repository, so don't commit there or open a pull request. Work on a project's \
+code belongs in a thread of that project: find the project with `project_list`, and start one with \
+`thread_start` and its `project`. meh picks a device that can run it. Don't look for a project's \
+files on this computer.\n\n\
+The answer to `user_ask` comes as a message. Subthreads you start wake you automatically when they \
+finish, fail, or ask something you can answer; end your turn when you have nothing left to do. \
+`wait` is for unrelated threads or some time: call it and end your turn, and never poll or \
+sleep.\n\n\
+Whenever you'll edit files or run more than one command, send `plan_update` with your first tool \
+call. The person can change the subject, so just go along with it, and never call `thread_offer`.";
+
 const LONGEST_ABOUT: usize = 219;
 const LONGEST_ARG_ABOUT: usize = 220;
 

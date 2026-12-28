@@ -271,7 +271,7 @@ fn known_one(habitat: HabitatKind) -> Result<HabitatKind, CantSet> {
     }
 }
 
-fn normalize_icon_override(
+pub(super) fn normalize_icon_override(
     raw: &ProjectIconOverride,
 ) -> Result<Option<ProjectIconOverride>, CantSet> {
     if raw.image.is_some() {

@@ -12,7 +12,7 @@ use crate::{
 };
 use meh_link::{
     api::{
-        Listed, ThreadCommand, ThreadNews, gateway_rpc,
+        Index, Listed, ThreadCommand, ThreadNews, gateway_rpc,
         threads::{AsksAThread as _, DeleteThread, DeleteThreads, ExpireThreads, LeftAlone},
     },
     rpc::RpcError,
@@ -20,6 +20,7 @@ use meh_link::{
 use meh_proto::id::{DeviceId, ThreadId};
 use std::collections::{BTreeMap, BTreeSet};
 
+const IS_A_SPACE: &str = "delete the space instead";
 const OPEN_BELOW: &str = "one of its subthreads is still open";
 
 pub fn went(view: &mut View, thread: ThreadId, before: &Listed) {
@@ -45,6 +46,7 @@ pub async fn delete_thread(gateway: Gateway, caller: Caller, asked: DeleteThread
         let index = view.index();
         let what = gateway_rpc::Thread::new(thread, asked.command()).into();
         let words = words(index, where_it_runs(&view, thread)?, &what);
+        isnt_a_space(index, thread).map_err(RpcError::from)?;
         let all = threads::with_all_below(&view, thread);
         goes(core, Some(&caller), &all, words)
     })
@@ -85,12 +87,21 @@ pub async fn delete_threads(
     })
 }
 
+fn isnt_a_space(index: &Index, thread: ThreadId) -> std::result::Result<(), &'static str> {
+    let listed = index.threads.get(&thread);
+    match listed.is_some_and(|listed| listed.target.space().is_some()) {
+        true => Err(IS_A_SPACE),
+        false => Ok(()),
+    }
+}
+
 fn is_as_seen(
     view: &View,
     thread: ThreadId,
     all: &[(ThreadId, DeviceId)],
     asked: &DeleteThreads,
 ) -> std::result::Result<(), &'static str> {
+    isnt_a_space(view.index(), thread)?;
     let threads = &view.index().threads;
     for (id, on) in all {
         let is_picked = asked.archived_at_ms.contains_key(id);
@@ -115,6 +126,16 @@ pub fn goes(
     all: &[(ThreadId, DeviceId)],
     words: impl IntoIterator<Item = Words>,
 ) -> Result<()> {
+    delete_with(core, by, all, words, |_| Ok(()))
+}
+
+pub fn delete_with(
+    core: &mut Core,
+    by: Option<&Caller>,
+    all: &[(ThreadId, DeviceId)],
+    words: impl IntoIterator<Item = Words>,
+    also: impl FnOnce(&mut Step) -> Result<()>,
+) -> Result<()> {
     let view = core.view();
     let listed = all
         .iter()
@@ -127,6 +148,7 @@ pub fn goes(
         }
         let devices = threads::delete(step, all)?;
         words.into_iter().for_each(|it| step.log_anyway(it.did));
+        also(step)?;
         Ok(devices)
     };
     let devices: BTreeSet<_> = match by {

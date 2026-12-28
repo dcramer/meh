@@ -5,11 +5,12 @@ use super::{
     extensions::ExtensionThere,
     profiles::Began,
     project_guide::ProjectGuide,
+    spaces::{SpaceFiles, SpaceInputs, SpaceMemory},
 };
 use crate::{build::Build, habitat::HabitatKind, pairing::Bytes, rpc::requests};
 use meh_proto::{
     compat_serde::PreserveUnknown,
-    id::{ProfileId, ProjectId, ThreadId},
+    id::{ProfileId, ProjectId, SpaceId, ThreadId},
     profile::{Harness, Model},
     skills::Skill,
 };
@@ -84,6 +85,21 @@ requests! {
         CouldHost {} => Moved;
         CanReach { addresses: Vec<String> } => bool;
         CheckExtension { extension: String } => Option<ExtensionThere>;
+        CreateSpaceFolder { space: SpaceId, inputs: SpaceInputs } => ();
+        DeleteSpaceFolder { space: SpaceId } => ();
+        ReadSpaceMemory { space: SpaceId } => SpaceMemory;
+        WriteSpaceMemory {
+            space: SpaceId,
+            text: String,
+            expected_hash: String,
+        } => SpaceMemory;
+        ReadSpaceFiles { space: SpaceId, path: String } => SpaceFiles;
+        WriteSpaceFile {
+            space: SpaceId,
+            path: String,
+            bytes: Bytes,
+        } => ();
+        RemoveSpaceFile { space: SpaceId, path: String } => ();
         Terminal { terminal: String, action: TerminalAction } => Option<TerminalChunk>;
     }
 }
@@ -141,6 +157,21 @@ impl WorkerCommand {
                 format!("{did} {}", harness.name())
             }
             Self::UpdateAgent(UpdateAgent { harness }) => format!("updated {}", harness.name()),
+            Self::CreateSpaceFolder(CreateSpaceFolder { inputs, .. }) => {
+                format!("made the folder of the space {}", inputs.name)
+            }
+            Self::DeleteSpaceFolder(DeleteSpaceFolder { space }) => {
+                format!("deleted the folder of space {space}")
+            }
+            Self::WriteSpaceMemory(WriteSpaceMemory { space, .. }) => {
+                format!("changed the memory of space {space}")
+            }
+            Self::WriteSpaceFile(WriteSpaceFile { space, path, .. }) => {
+                format!("put {path} in space {space}")
+            }
+            Self::RemoveSpaceFile(RemoveSpaceFile { space, path }) => {
+                format!("deleted {path} from space {space}")
+            }
             Self::Update(_) => "started a newer version of meh".into(),
             Self::Terminal(Terminal {
                 terminal,
@@ -173,6 +204,8 @@ impl WorkerCommand {
             | Self::TakePart(_)
             | Self::CouldHost(_)
             | Self::CanReach(_)
+            | Self::ReadSpaceMemory(_)
+            | Self::ReadSpaceFiles(_)
             | Self::CheckExtension(_) => return None,
         })
     }

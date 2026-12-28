@@ -1,5 +1,5 @@
 use super::{MINUTE_MS, Row, State};
-use crate::{Result, Step, View};
+use crate::{Result, Step, View, shared::space_clients};
 use meh_link::{
     api::{
         Index, News, Scope, Why,
@@ -106,10 +106,20 @@ fn accepts_alert(
 }
 
 pub fn pick_alert_target(view: &View, now_ms: u64, kind_of_alert: AlertKind) -> Option<DeviceId> {
+    pick_screen(view, now_ms, kind_of_alert, |_| true)
+}
+
+fn pick_screen(
+    view: &View,
+    now_ms: u64,
+    kind_of_alert: AlertKind,
+    can_show: impl Fn(DeviceId) -> bool,
+) -> Option<DeviceId> {
     let (state, index) = (view.mine::<State>(), view.index());
     let away = is_away(last_used_ms(state, index), now_ms);
     let eligible = reachable_screens(view).into_iter();
-    let eligible = eligible.filter(|screen| accepts_alert(view, *screen, kind_of_alert));
+    let eligible =
+        eligible.filter(|screen| can_show(screen.0) && accepts_alert(view, *screen, kind_of_alert));
     let eligible = eligible.map(|(id, kind)| {
         let prefer_phone = away && kind == DeviceKind::Phone;
         (prefer_phone, state.used.get(&id), id)
@@ -147,8 +157,12 @@ enum FinishedTarget {
     Wait,
 }
 
-fn finished_target(view: &View, now_ms: u64) -> FinishedTarget {
-    match pick_alert_target(view, now_ms, AlertKind::Finished) {
+fn finished_target(
+    view: &View,
+    now_ms: u64,
+    can_show: impl Fn(DeviceId) -> bool,
+) -> FinishedTarget {
+    match pick_screen(view, now_ms, AlertKind::Finished, can_show) {
         Some(app) => FinishedTarget::Device(app),
         None if reachable_screens(view).is_empty() => FinishedTarget::Wait,
         None => FinishedTarget::Suppressed,
@@ -163,17 +177,34 @@ fn is_subthread(index: &Index, thread: ThreadId) -> bool {
 }
 
 pub fn due_alerts(view: &View, now_ms: u64) -> DueAlerts {
-    let app = pick_alert_target(view, now_ms, AlertKind::NeedsYou);
-    let target = finished_target(view, now_ms);
     let (state, index) = (view.mine::<State>(), view.index());
+    let is_open = |id| view.devices().is_open_app(id);
+    let shows_spaces = |id| match is_open(id) {
+        true => space_clients::knows_spaces(view, id),
+        false => state.push.get(&id).is_some_and(|its| its.knows_spaces),
+    };
+    let targets = |only_with_spaces: bool| {
+        let can_show = |id| !only_with_spaces || shows_spaces(id);
+        let app = pick_screen(view, now_ms, AlertKind::NeedsYou, can_show);
+        (app, finished_target(view, now_ms, can_show))
+    };
+    let (usual, for_spaces) = (targets(false), targets(true));
+    let is_in_space = |thread| {
+        let listed = index.threads.get(&thread);
+        listed.is_some_and(|listed| listed.target.space().is_some())
+    };
     let rows = state.unread.values();
     let arrived = rows.filter(|row| !row.rang && row.is.came_ms <= now_ms);
-    let (finished, others): (Vec<_>, Vec<_>) =
-        arrived.partition(|row| row.is.what == Happened::Finished);
+    let (apart, together): (Vec<_>, Vec<_>) =
+        arrived.partition(|row| usual != for_spaces && is_in_space(row.is.thread));
     let mut due = DueAlerts::default();
-    let is_open = |id| view.devices().is_open_app(id);
-    collect_immediate_alerts(&mut due, index, app, &others, is_open);
-    collect_finished_alerts(&mut due, state, index, target, (&finished, now_ms), is_open);
+    for (rows, (app, target)) in [(together, usual), (apart, for_spaces)] {
+        let (finished, others): (Vec<_>, Vec<_>) = rows
+            .into_iter()
+            .partition(|row| row.is.what == Happened::Finished);
+        collect_immediate_alerts(&mut due, index, app, &others, is_open);
+        collect_finished_alerts(&mut due, state, index, target, (&finished, now_ms), is_open);
+    }
     due
 }
 

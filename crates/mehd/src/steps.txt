@@ -54,6 +54,7 @@ threads 53 c118139c saves Body: goal,GoalEnd: cleared,GoalEnd: dropped,GoalEnd: 
 threads 54 c118139c saves StuckBy: paused
 threads 55 c118139c saves ThingKind: chart,ThingKind: drawing,ThingKind: file,ThingKind: page,ThingKind: picture,ThingKind: table,ThingKind: text
 threads 56 e8beabfb sql 1dd10d51
+threads 57 e8beabfb saves LivesIn: space
 output 1 6910a30f sql 1317ca09
 gateway 1 819f5eb3 sql 620a2a24
 gateway 2 99a6b15f sql 57da7b42
@@ -116,3 +117,4 @@ gateway 58 6ae72855 sql 807b5b26
 gateway 59 1de410ff sql 4c6764d2
 gateway 60 9373bda6 sql 1bee74a4
 gateway 61 2cb1ce07 sql 6e7cbc36
+gateway 62 51948fd2 sql 3b9a4aea

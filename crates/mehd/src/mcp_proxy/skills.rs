@@ -64,11 +64,8 @@ impl McpProxy {
         thread: ThreadId,
         asked: &Value,
     ) -> Result<String, String> {
-        let project = local_device
-            .worker()
-            .project(thread)
-            .map_err(error_string)?;
-        listed::told(&local_device.skills_offered(project), asked)
+        let target = local_device.worker().target(thread).map_err(error_string)?;
+        listed::told(&local_device.skills_offered(target), asked)
     }
 
     pub async fn load_skill(
@@ -79,11 +76,8 @@ impl McpProxy {
     ) -> Result<String, String> {
         let asked = asked_for(asked)?;
         let asked = asked.as_str();
-        let project = local_device
-            .worker()
-            .project(thread)
-            .map_err(error_string)?;
-        let offers = || local_device.skill_offered_as(project, asked);
+        let target = local_device.worker().target(thread).map_err(error_string)?;
+        let offers = || local_device.skill_offered_as(target, asked);
         let loads = async {
             let mut offered = offers();
             while let Some(its) = offered {

@@ -186,8 +186,8 @@ answers and what worked around them.
 ## Where a thread lives
 
 Its `Habitat`, in `mehd/src/habitat.rs`. Get it with `worker.habitat(thread)`. `Host` is a worktree, `Folder` runs directly in a
-project folder, and `Sandbox` runs in a container (`mehd/src/habitat/sandbox/`). [The site](../web/site/src/content/docs/docs/habitats.mdx) says what it means to
-people. The gateway decides which one a new thread gets, and says so when it starts it.
+project folder, `Space` in a Space's own folder, and `Sandbox` in a container (`mehd/src/habitat/sandbox/`).
+[The site](../web/site/src/content/docs/docs/habitats.mdx) says what it means to people. The gateway decides which one a new thread gets, and says so when it starts it.
 
 | You want to | Use |
 | --- | --- |

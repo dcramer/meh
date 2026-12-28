@@ -126,6 +126,7 @@ async fn a_phone_reads_starts_and_answers_threads() {
         words: "one".into(),
         project: None,
         file: None,
+        knows_spaces: true,
     };
     phone.follow(words).await.unwrap();
     phone.ask(ListNotifications::default()).await.unwrap();

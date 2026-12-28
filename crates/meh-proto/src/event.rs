@@ -1150,6 +1150,9 @@ pub enum EventKind {
     },
     Restored,
     Expired,
+    MemoryChanged {
+        content_hash: String,
+    },
     Skipped(Skipped),
     #[serde(other)]
     Unknown,
@@ -1335,6 +1338,7 @@ impl EventKind {
             | Self::Noted { .. }
             | Self::Restored
             | Self::Expired
+            | Self::MemoryChanged { .. }
             | Self::Skipped(_)
             | Self::Unknown => LiveStatusEffect::Keep,
         }

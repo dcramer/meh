@@ -101,6 +101,7 @@ async fn what_an_app_changes_about_a_thread_and_its_usage_come_back() {
     let kept = async || {
         app.ask(GetUsage {
             since: since.clone(),
+            knows_spaces: true,
         })
         .await
         .unwrap()

@@ -205,6 +205,10 @@ impl meh_harness::OnDevice for OnDevice {
         Some("CLAUDE.md")
     }
 
+    fn reads_shared_instructions(&self) -> bool {
+        false
+    }
+
     fn own_settings(&self, user: &Path, own: Option<&Path>) -> Option<OwnSettings> {
         Some(OwnSettings {
             file: settings_file(user, own.map(Path::to_owned).or_else(|| given_in(HOME))),
