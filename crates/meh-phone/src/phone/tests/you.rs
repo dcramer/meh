@@ -277,6 +277,71 @@ fn an_open_thread_you_mark_as_unread_is_read_once_you_choose_it_beside_the_list(
 }
 
 #[test]
+fn a_thread_you_open_before_the_phone_is_online_is_read_if_it_shows_whats_new() {
+    let mut bench = bench();
+    let thread = showing(&mut bench, &json!([]));
+    bench.actor.standing = Standing::Connecting;
+    bench.ask(json!({"ask": "in_front"}));
+    let mut is_read = |seq| {
+        bench.actor.board.index.beneath(|index| {
+            let listed = index.threads.get_mut(&thread);
+            listed.expect("it's there").summary.unread = Some(seq);
+        });
+        bench.flush();
+        !bench.is_unread(thread)
+    };
+    assert!(!is_read(2), "its copy doesn't have that yet");
+    assert!(is_read(1));
+}
+
+#[test]
+fn a_thread_you_open_before_the_phone_is_online_is_read_once_its_page_is_ready() {
+    let mut bench = bench();
+    let thread = bench.thread(None);
+    bench.actor.board.index.beneath(|index| {
+        let listed = index.threads.get_mut(&thread);
+        listed.expect("it's there").summary.unread = Some(1);
+    });
+    bench.actor.standing = Standing::Connecting;
+    bench.ask(json!({"ask": "in_front"}));
+    bench.flush();
+    assert!(bench.is_unread(thread));
+    bench.show(thread);
+    assert!(bench.actor.dirty, "it looks again");
+    bench.flush();
+    assert!(!bench.is_unread(thread));
+}
+
+#[test]
+fn a_thread_you_marked_as_unread_stays_so_when_you_choose_another() {
+    for standing in [Standing::Connecting, Standing::Online] {
+        for is_beside_the_list in [true, false] {
+            let mut bench = bench();
+            let other = bench.thread(None);
+            let left = showing(&mut bench, &json!([]));
+            bench.actor.standing = standing.clone();
+            bench.ask(json!({"ask": "in_front"}));
+            bench.ask(json!({"ask": "covered", "on": !is_beside_the_list}));
+            bench.actor.board.index.beneath(|index| {
+                let listed = index.threads.get_mut(&left);
+                listed.expect("it's there").summary.unread = Some(1);
+            });
+            bench.actor.you.leaves_unread(left);
+            bench.flush();
+            assert!(bench.is_unread(left));
+            bench.ask(json!({"ask": "chose", "thread": other}));
+            bench.ask(json!({"ask": "covered", "on": false}));
+            bench.ask(json!({"ask": "open", "thread": other}));
+            bench.flush();
+            assert!(
+                bench.is_unread(left),
+                "beside the list: {is_beside_the_list}"
+            );
+        }
+    }
+}
+
+#[test]
 fn an_open_thread_you_mark_as_unread_stays_so_until_you_come_back_to_it() {
     let mut bench = bench();
     let thread = showing(&mut bench, &json!([]));
