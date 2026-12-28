@@ -74,11 +74,10 @@ impl Actor {
         match permission {
             Some(id) if self.has_outcome(id)? => {}
             Some(id) => {
-                if self.summary.permission.is_none_or(|open| open < id) {
-                    change.events.push(permission_note(id, None, &note));
-                }
                 if let Some(outcome) = outcome {
                     self.take_outcome(&mut change, &mut local, SavedOutcome::new(id, outcome));
+                } else if self.summary.permission.is_none_or(|open| open < id) {
+                    change.events.push(permission_note(id, None, &note));
                 }
             }
             None => {

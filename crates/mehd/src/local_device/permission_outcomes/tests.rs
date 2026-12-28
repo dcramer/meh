@@ -155,7 +155,25 @@ async fn a_request_thats_over_when_its_answer_comes_is_told_apart_from_it() {
     asks(&bench, Ok(answer)).await.unwrap();
     bench.hears(false).await;
     assert_eq!(bench.told().len(), 1);
-    assert_eq!(bench.notes(), [None, Some(PermissionEnd::Done)]);
+    assert_eq!(bench.notes(), [Some(PermissionEnd::Done)]);
+}
+
+#[tokio::test]
+async fn a_request_whose_tools_come_later_isnt_noted_as_open_once_its_over() {
+    let bench = Bench::new().await;
+    let answer = PermissionAnswer {
+        outcome: Some(outcome(true)),
+        ..is_open()
+    };
+    asks(&bench, Ok(answer)).await.unwrap();
+    assert_eq!(bench.notes(), []);
+    bench
+        .local_device
+        .set_state(state_with_an_unchecked_extension());
+    bench.follows();
+    bench.local_device.has_checked_its_extensions(None, false);
+    bench.is_told().await;
+    assert_eq!(bench.notes(), [Some(PermissionEnd::Done)]);
 }
 
 #[tokio::test]
