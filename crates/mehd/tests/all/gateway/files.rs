@@ -718,6 +718,8 @@ async fn threads_open_their_own_agent_artifact_files_without_exposing_other_meh_
 
     let design = own_brain.join("native_ui_kit_and_traces.md");
     let edited_only = own_brain.join("edited_only.md");
+    let spilled_dir = own_brain.join(".system_generated/steps/1");
+    let spilled_output = spilled_dir.join("output.txt");
     let shot = own_brain.join("mock_native_kit.png");
     let other_file = other_brain.join("other.md");
     let oauth_token = agy_cli.join("antigravity-oauth-token");
@@ -726,8 +728,10 @@ async fn threads_open_their_own_agent_artifact_files_without_exposing_other_meh_
     let escape_token = own_brain.join("escape_token.md");
 
     let png = a_photo(8, 8);
+    fs::create_dir_all(&spilled_dir).unwrap();
     fs::write(&design, "# Design\n").unwrap();
     fs::write(&edited_only, "from step").unwrap();
+    fs::write(&spilled_output, "spilled tool output").unwrap();
     fs::write(&shot, &png).unwrap();
     fs::write(&other_file, "other session").unwrap();
     fs::write(&oauth_token, "secret-token").unwrap();
@@ -773,6 +777,30 @@ async fn threads_open_their_own_agent_artifact_files_without_exposing_other_meh_
                 result: vec![],
                 helper: None,
                 tool: Some("write_file".into()),
+                brief: None,
+                about: None,
+                mcp: None,
+            }),
+        )
+        .await
+        .unwrap();
+    worker
+        .record(
+            thread,
+            EventKind::Step(Step {
+                id: "mcp-1".into(),
+                kind: StepKind::Other,
+                subject: "sentry.search_traces".into(),
+                status: StepStatus::Done,
+                files: vec![],
+                result: vec![Block::ResourceLink {
+                    uri: link_for(&spilled_output),
+                    name: "mcp_tool_output".into(),
+                    mime: Some("text/plain".into()),
+                    bytes: Some(19),
+                }],
+                helper: None,
+                tool: Some("search_traces".into()),
                 brief: None,
                 about: None,
                 mcp: None,
@@ -839,6 +867,7 @@ async fn threads_open_their_own_agent_artifact_files_without_exposing_other_meh_
     );
 
     for denied in [
+        &spilled_output,
         &other_file,
         &oauth_token,
         &conv_db,
@@ -852,6 +881,7 @@ async fn threads_open_their_own_agent_artifact_files_without_exposing_other_meh_
             denied.display()
         );
     }
+    assert!(matches!(read(&spilled_output).await, Found::Failed(_)));
 
     let claude_profile = ProfileId::made_at(3);
     remote

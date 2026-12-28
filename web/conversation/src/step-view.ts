@@ -6,10 +6,12 @@ import { el, icon, isNewTab, patch } from "./dom.ts";
 import { TALLEST_IN_WORK_PX, Tiles } from "./gallery.ts";
 import { type ItemView, type ViewContext, drawParts } from "./item-view.ts";
 import { type Item, type ItemOf, type Picture, type PlacedStep, isRunning, withItsOwn } from "./items.ts";
+import { linked } from "./links.ts";
+import { target } from "./markdown.ts";
 import { type Send, codeBlock, diff } from "./markdown-view.ts";
 import { drawNotNow } from "./missing.ts";
 import { open as opens } from "./motion.ts";
-import type { Step, Widget } from "./proto.ts";
+import type { Block, Step, Widget } from "./proto.ts";
 import { spent } from "./time.ts";
 import { drawWidget } from "./widget.ts";
 import * as words from "./words.ts";
@@ -244,8 +246,32 @@ function openEdited(path: string, event: MouseEvent, { hasPanel, send }: ViewCon
   send({ call: "openPanel", name: outside ? "file" : "changes", detail: path, ...(inTab && { inTab: true }) });
 }
 
+const hasDetailBlock = (result: Block[] | undefined): boolean =>
+  !!result?.some((block) => (block.type === "text" ? !!block.text.trim() : block.type === "structured" || block.type === "resource_link"));
+
 function printsSomething(step: PlacedStep): boolean {
-  return step.action === "run" || !!step.files?.length || !!step.brief || (!!step.result?.length && step.status !== "running");
+  return step.action === "run" || !!step.files?.length || !!step.brief || (step.status !== "running" && (hasDetailBlock(step.result) || (!!step.mcp && !!step.result?.length)));
+}
+
+const shortLinkName = (block: Extract<Block, { type: "resource_link" }>): string => {
+  const name = block.name.trim();
+  if (name && !/^(?:file:|\/|~[/\\]|[a-z]:[/\\])/i.test(name)) return name;
+  const raw = name || block.uri;
+  const part = raw.split(/[?#]/)[0]!.replace(/[/\\]+$/, "").split(/[/\\]/).pop() || raw;
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+};
+
+function drawResourceLink(block: Extract<Block, { type: "resource_link" }>, send: Send): HTMLElement {
+  const to = target(block.uri);
+  if (to && "url" in to) {
+    const label = block.name.trim() || words.address(to.url);
+    return el("p", { class: "step-link" }, linked(el("button", { class: "link" }, label), to.url, send));
+  }
+  return el("p", { class: "step-link" }, el("code", {}, shortLinkName(block)));
 }
 
 const LINES_AT_FIRST = 20;
@@ -266,6 +292,7 @@ function drawDetails(
   const code = words.exitCode(step);
   const text = words.withoutColours(whole ? words.output(whole) : "").replace(/^Exit code \d+\n?/, code === null ? "$&" : "").trimEnd();
   const values = (whole?.brief?.is_gone ? [] : (whole?.result ?? [])).flatMap((block) => (block.type === "structured" ? [drawValue(block.value, IN_THREAD)] : []));
+  const links = ((whole ?? step).result ?? []).flatMap((block) => (block.type === "resource_link" ? [drawResourceLink(block, send)] : []));
   const files = (step.files ?? []).map((file) => {
     const outside = words.isOutsidePath(file.path);
     const open = el("button", { class: "link", title: file.path, onclick: (event) => openEdited(file.path, event, context) }, outside ? "Open file" : "Open changes");
@@ -278,7 +305,7 @@ function drawDetails(
     : step.action === "edit" && /^@@ /m.test(text) ? diff(cut(text, IN_THREAD))
     : drawOutput("", text, step.id, context);
   const back = widget ? el("div", { class: "widget-foot" }, el("button", { class: "link widget-toggle", onclick: toggleRaw }, "Show widget")) : null;
-  return el("div", { class: "output" }, back, ...files, shown, missing && el("p", {}, missing), code !== null && words.testResult(step) && el("p", {}, `It ended with ${words.withCode(code)}.`), ...values);
+  return el("div", { class: "output" }, back, ...files, shown, missing && el("p", {}, missing), code !== null && words.testResult(step) && el("p", {}, `It ended with ${words.withCode(code)}.`), ...values, ...links);
 }
 
 function drawOutput(command: string, text: string, id: string, { send, opened }: ViewContext): HTMLElement {

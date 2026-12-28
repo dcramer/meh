@@ -3261,3 +3261,147 @@ test("a single-file edit opens changes directly while multi-file and failed edit
   await failed.tab.run(`${bad}.click(); ${frame}`);
   assert.match(await failed.tab.run("return document.querySelector('.output').textContent"), /old_string not found/);
 });
+
+test("resource links in step results stay in the drawer, keep widgets reachable, and never open local files", async () => {
+  const { tab, scene } = await host.open("running");
+  const tell = teller(tab, scene);
+  const spillPath = "/home/you/.meh/accounts/antigravity/.gemini/antigravity-cli/brain/s1/.system_generated/steps/1/output.txt";
+  await tell({
+    kind: "step",
+    id: "sentry-1",
+    action: "other",
+    subject: "sentry.search_traces",
+    status: "done",
+    mcp: { source: { kind: "service", extension: "sentry", installation: "i1" }, tool: "search_traces" },
+    result: [{ type: "resource_link", uri: `file://${spillPath}`, name: "mcp_tool_output", mime: "text/plain", bytes: 4096 }],
+  });
+  await tell({
+    kind: "step",
+    id: "links-1",
+    action: "other",
+    subject: "docs.lookup",
+    status: "done",
+    result: [
+      { type: "resource_link", uri: "https://example.com/report.pdf", name: "Load test report" },
+      { type: "resource_link", uri: "sentry+https://sentry.io/traces/1", name: "Prefixed trace" },
+      { type: "resource_link", uri: "javascript:alert(1)", name: "Bad link" },
+      { type: "resource_link", uri: `file://${spillPath}`, name: "" },
+    ],
+  });
+  await tell({
+    kind: "step",
+    id: "img-only",
+    action: "other",
+    subject: "take_screenshot",
+    status: "done",
+    result: [{ type: "image", mime: "image/png", data: { base64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" } }],
+  });
+  await tab.run(`${unfold} ${frame}`);
+
+  assert.equal(await tab.run("return document.querySelectorAll('.turn:last-child .card-button, .turn:last-child .card').length"), 0);
+
+  const imgLine = `[...document.querySelectorAll(".turn:last-child .steps .step-line")].find((b) => b.textContent.includes("Take screenshot"))`;
+  assert.equal(await tab.run(`return ${imgLine}.getAttribute("aria-expanded")`), null);
+
+  const sentryLine = `[...document.querySelectorAll(".turn:last-child .steps .step-line")].find((b) => b.textContent.includes("search traces"))`;
+  assert.equal(await tab.run(`return ${sentryLine}.getAttribute("aria-expanded")`), "false");
+  await tab.run(`posted.length = 0; ${sentryLine}.click(); ${frame}`);
+  const spillOutput = await tab.run<{ text: string; buttons: number; openPanels: number }>(
+    "const out = document.querySelector('.turn:last-child .output'); return { text: out?.textContent ?? '', buttons: out?.querySelectorAll('button').length ?? 0, openPanels: posted.filter((m) => m.call === 'openPanel').length };",
+  );
+  assert.equal(spillOutput.text.trim(), "mcp_tool_output");
+  assert.equal(spillOutput.buttons, 0);
+  assert.equal(spillOutput.openPanels, 0);
+  assert.doesNotMatch(spillOutput.text, /antigravity|output\.txt/);
+
+  const linksLine = `[...document.querySelectorAll(".turn:last-child .steps .step-line")].find((b) => b.textContent.includes("lookup"))`;
+  await tab.run(`posted.length = 0; ${linksLine}.click(); ${frame}`);
+  const rendered = await tab.run<{ links: string[]; plain: string[] }>(
+    `const rows = [...document.querySelectorAll('.turn:last-child .output .step-link')];
+     return {
+       links: rows.flatMap((row) => [...row.querySelectorAll('button.link')].map((b) => b.textContent)),
+       plain: rows.flatMap((row) => [...row.querySelectorAll('code')].map((c) => c.textContent)),
+     };`,
+  );
+  assert.deepEqual(rendered.links, ["Load test report"]);
+  assert.deepEqual(rendered.plain, ["mcp_tool_output", "Prefixed trace", "Bad link", "output.txt"]);
+
+  await tab.run(`document.querySelector('.turn:last-child .output .step-link button.link').click(); ${frame}`);
+  assert.deepEqual(await tab.run<string[]>("return posted.filter((m) => m.call === 'openLink').map((m) => m.url)"), ["https://example.com/report.pdf"]);
+
+  const widgetRun = await host.open("running");
+  const tellWidget = teller(widgetRun.tab, widgetRun.scene);
+  const seq = widgetRun.scene.events.at(-1)!.seq + 1;
+  const widgetStep = {
+    kind: "step" as const,
+    id: "sentry-w",
+    action: "other" as const,
+    subject: "sentry.get_trace_details",
+    status: "done" as const,
+    mcp: { source: { kind: "service" as const, extension: "sentry", installation: "i1" }, tool: "get_trace_details" },
+    result: [{ type: "resource_link" as const, uri: `file://${spillPath}`, name: "mcp_tool_output" }],
+  };
+  await widgetRun.tab.run(`
+    window.steps[${seq}] = ${JSON.stringify(widgetStep)};
+    window.widgets[${seq}] = { title: "Trace 9f2a", blocks: [{ block: "quiet", text: "From widget" }] };
+  `);
+  await tellWidget(widgetStep);
+  await widgetRun.tab.run(`${unfold} ${frame} [...document.querySelectorAll(".turn:last-child .steps .step-line")].find((b) => b.textContent.includes("trace details")).click(); ${frame}`);
+  assert.match(await widgetRun.tab.run<string>("return document.querySelector('.turn:last-child .output .widget')?.innerText ?? ''"), /Trace 9f2a/);
+
+  const mediaWidgetSeq = seq + 1;
+  const mediaWidgetStep = {
+    kind: "step" as const,
+    id: "sentry-img",
+    action: "other" as const,
+    subject: "sentry.render_chart",
+    status: "done" as const,
+    mcp: { source: { kind: "service" as const, extension: "sentry", installation: "i1" }, tool: "render_chart" },
+    result: [{ type: "image" as const, mime: "image/png", data: { base64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" } }],
+  };
+  await widgetRun.tab.run(`
+    window.steps[${mediaWidgetSeq}] = ${JSON.stringify(mediaWidgetStep)};
+    window.widgets[${mediaWidgetSeq}] = { title: "Chart widget", blocks: [{ block: "quiet", text: "From media step" }] };
+  `);
+  await tellWidget(mediaWidgetStep);
+  await widgetRun.tab.run(`${frame} [...document.querySelectorAll(".turn:last-child .steps .step-line")].find((b) => b.textContent.includes("render chart")).click(); ${frame}`);
+  assert.match(await widgetRun.tab.run<string>("return [...document.querySelectorAll('.turn:last-child .output .widget')].at(-1)?.innerText ?? ''"), /Chart widget/);
+
+  const expired = await host.open("running");
+  const tellExpired = teller(expired.tab, expired.scene);
+  await tellExpired({
+    kind: "step",
+    id: "brief-link",
+    action: "other",
+    subject: "docs.expired",
+    status: "done",
+    brief: { is_gone: true },
+    result: [
+      { type: "text", text: "" },
+      { type: "resource_link", uri: "https://example.com/kept.pdf", name: "Kept report" },
+    ],
+  });
+  await tellExpired({
+    kind: "step",
+    id: "offline-link",
+    action: "other",
+    subject: "docs.offline",
+    status: "done",
+    brief: {},
+    result: [
+      { type: "text", text: "" },
+      { type: "resource_link", uri: "https://example.com/offline.pdf", name: "Offline report" },
+    ],
+  });
+  await expired.tab.run(`${unfold} ${frame}`);
+  await expired.tab.run(`
+    [...document.querySelectorAll(".turn:last-child .steps .step-line")]
+      .filter((b) => b.textContent.includes("expired") || b.textContent.includes("offline"))
+      .forEach((b) => b.click());
+    ${frame}
+  `);
+  const keptLinks = await expired.tab.run<string[]>(
+    "return [...document.querySelectorAll('.turn:last-child .output .step-link button.link')].map((b) => b.textContent)",
+  );
+  assert.deepEqual(keptLinks, ["Kept report", "Offline report"]);
+});

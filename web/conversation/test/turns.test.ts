@@ -1250,3 +1250,29 @@ test("a permission request without a note comes at the end", () => {
   turns.showPermissions([]);
   assert.deepEqual(turns.permissionsWithoutNote, []);
 });
+
+test("resource links in step results stay inside the step while shown links still stand alone", () => {
+  const spill: Block = {
+    type: "resource_link",
+    uri: "file:///home/you/.meh/accounts/antigravity/.gemini/antigravity-cli/brain/s1/.system_generated/steps/1/output.txt",
+    name: "mcp_tool_output",
+    mime: "text/plain",
+    bytes: 4096,
+  };
+  const turn = turnsOf(
+    you("a"),
+    started,
+    step("1", "other", "Sentry.search_traces", { result: [spill] }),
+    step("2", "other", "bench.run", { result: [spill, { type: "text", text: "ok" }, image, file] }),
+    { kind: "shown", content: [spill], by: "show" },
+    said("m", "Done."),
+    finished,
+  ).last!;
+  const cards = shown(turn).filter((item): item is ItemOf<"card"> => item.is === "card");
+  assert.equal(cards.length, 2);
+  assert.deepEqual(cards.map(({ placed }) => [placed.block.type, placed.ref]), [
+    ["resource", { seq: 4, index: 3 }],
+    ["resource_link", { seq: 5, index: 0 }],
+  ]);
+  assert.deepEqual(seenIn(turn), [[{ seq: 4, index: 2 }]]);
+});

@@ -436,6 +436,8 @@ code > .end { font-family: var(--sans); }
 .output .edited { margin-bottom: -2px; }
 .output .edited code { font-size: 12px; color: var(--code); }
 .output .edited .link { margin-left: 6px; }
+.output .step-link { margin: 0; overflow-wrap: anywhere; }
+.output .step-link code { font-size: 12px; color: var(--code); }
 .output .codebox + .link { display: block; margin-top: 6px; }
 
 .widget { background: var(--raise); border: 1px solid var(--line); border-radius: var(--corner-card); overflow: hidden; min-width: 0; }

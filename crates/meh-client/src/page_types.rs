@@ -547,6 +547,17 @@ fn told() -> Vec<Vec<Event>> {
             ),
             starts("d"),
             step("d", StepStatus::Done, &[], vec![picture]),
+            step(
+                "d2",
+                StepStatus::Done,
+                &[],
+                vec![Block::ResourceLink {
+                    uri: "file:///home/you/.meh/accounts/antigravity/output.txt".into(),
+                    name: "mcp_tool_output".into(),
+                    mime: Some("text/plain".into()),
+                    bytes: Some(4096),
+                }],
+            ),
             says(4, "Nearly there."),
             starts("e"),
             step("e", StepStatus::Failed, &[], text("Exit code 1\n2 failed")),

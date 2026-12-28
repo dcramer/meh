@@ -63,7 +63,17 @@ export interface Turn {
 }
 
 export function standsAlone(block: Block): boolean {
-  return block.type !== "text" && block.type !== "structured";
+  switch (block.type) {
+    case "image":
+    case "audio":
+    case "resource":
+    case "app":
+      return true;
+    case "text":
+    case "structured":
+    case "resource_link":
+      return false;
+  }
 }
 
 export const textsOf = (content: Placed[]) => content.flatMap(({ block }) => (block.type === "text" ? [block.text] : []));

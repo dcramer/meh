@@ -100,8 +100,12 @@ fn steps(events: &[Event]) -> impl Iterator<Item = (u64, &Step)> {
 }
 
 fn shows_something(step: &Step) -> bool {
-    let is_plain = |block: &Block| matches!(block, Block::Text { .. } | Block::Structured { .. });
-    !step.result.iter().all(is_plain)
+    step.result.iter().any(|block| match block {
+        Block::Image { .. } | Block::Audio { .. } | Block::Resource { .. } | Block::App { .. } => {
+            true
+        }
+        Block::Text { .. } | Block::ResourceLink { .. } | Block::Structured { .. } => false,
+    })
 }
 
 fn shown_steps(events: &[Event]) -> HashSet<String> {
@@ -293,5 +297,52 @@ mod tests {
         assert_eq!(seqs(&short), [(1, 1), (2, 2), (3, 4), (5, 5)]);
         let counts = [0, 2].map(|at| (skipped(&short[at]).steps, skipped(&short[at]).failed));
         assert_eq!(counts, [(1, 0), (1, 1)]);
+    }
+
+    #[test]
+    fn a_step_with_only_a_resource_link_is_folded_into_skipped() {
+        let link = Block::ResourceLink {
+            uri: "file:///home/you/.meh/accounts/antigravity/output.txt".into(),
+            name: "mcp_tool_output".into(),
+            mime: Some("text/plain".into()),
+            bytes: Some(4096),
+        };
+        let [starts, _] = does("a");
+        let ends = EventKind::Step(Step {
+            result: vec![link.clone()],
+            ..step("a", StepStatus::Done)
+        });
+        let failed = EventKind::Step(Step {
+            result: vec![link.clone()],
+            ..step("b", StepStatus::Failed)
+        });
+        let short = outline(log(vec![
+            EventKind::TurnStarted,
+            starts,
+            ends,
+            failed,
+            says(1, "Done."),
+            over(),
+        ]));
+        assert_eq!(seqs(&short), [(1, 1), (2, 4), (5, 5), (6, 6)]);
+        let left_out = skipped(&short[1]);
+        assert_eq!((left_out.steps, left_out.failed), (2, 1));
+
+        let picture = Block::Image {
+            mime: "image/png".into(),
+            data: Data::Base64("aGk=".into()),
+            name: None,
+            looks: Looks::default(),
+        };
+        let mixed = EventKind::Step(Step {
+            result: vec![link.clone(), picture.clone()],
+            ..step("c", StepStatus::Done)
+        });
+        let kept = outline(log(vec![EventKind::TurnStarted, mixed, over()]));
+        assert_eq!(seqs(&kept), [(1, 1), (2, 2), (3, 3)]);
+        let EventKind::Step(kept_step) = &kept[1].kind else {
+            panic!("{kept:?}");
+        };
+        assert_eq!(kept_step.result, [link, picture]);
     }
 }
