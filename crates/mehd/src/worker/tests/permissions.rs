@@ -561,3 +561,20 @@ async fn an_agent_whose_session_lost_an_outcome_hears_only_that_again() {
     assert!(!last.contains(COMES_LATER), "{last}");
     assert_eq!(bench.told(IS_THERE), 0);
 }
+
+#[tokio::test]
+async fn a_damaged_outcome_holds_up_no_other() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.finish().await;
+    let db = rusqlite::Connection::open(bench.dir.join("threads.db")).unwrap();
+    let add = "INSERT INTO inbox (thread, id, place, body, state, starts, doubtful)
+         VALUES (?1, ?2, 100, ?3, 'pending', 0, 0)";
+    let good = serde_json::to_string(&outcome(id(), true)).unwrap();
+    for (its, body) in [("permission:0", "{"), ("permission:1", &good)] {
+        db.execute(add, [&thread.to_string(), its, body]).unwrap();
+    }
+    let pending = bench.store().reads().pending_outcomes().unwrap();
+    assert_eq!(pending, [(thread, outcome(id(), true))]);
+}

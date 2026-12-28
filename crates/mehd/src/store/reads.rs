@@ -131,12 +131,18 @@ impl Reads<'_> {
         let rows = query.query_map([], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?;
-        rows.map(|row| {
+        let read = |row: rusqlite::Result<(String, String)>| {
             let (id, outcome) = row?;
             let id = id.parse().map_err(|_| StoreError::NoThread)?;
-            Ok((id, serde_json::from_str(&outcome)?))
-        })
-        .collect()
+            Ok::<_, StoreError>((id, serde_json::from_str(&outcome)?))
+        };
+        let all = rows.map(read).filter_map(|its| {
+            its.inspect_err(|error| {
+                tracing::warn!("exception.message" = %error, "kept an outcome that can't be read");
+            })
+            .ok()
+        });
+        Ok(all.collect())
     }
 
     pub fn projects(&self) -> Result<BTreeSet<ProjectId>> {
