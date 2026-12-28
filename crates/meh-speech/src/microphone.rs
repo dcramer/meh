@@ -4,7 +4,7 @@ use cpal::{
     traits::{DeviceTrait as _, HostTrait as _, StreamTrait as _},
 };
 use meh_proto::speech::{Heard, Trouble};
-use meh_speech::{Picked, Sound, pass_on};
+use meh_speech::{AudioChunk, Sound, process_audio};
 use std::{
     sync::mpsc::{Sender, channel},
     thread::JoinHandle,
@@ -29,7 +29,7 @@ impl Microphone {
             let plays = file::Plays::start(path.into(), picks_up)?;
             return Ok(Self {
                 source: Source::File(plays),
-                passes_on: std::thread::spawn(move || pass_on(&picked_up, &hears, say_level)),
+                passes_on: std::thread::spawn(move || process_audio(&picked_up, &hears, say_level)),
             });
         }
         let device = cpal::default_host()
@@ -44,7 +44,7 @@ impl Microphone {
                 config.sample_format(),
                 move |data, _| {
                     let samples = as_one_channel(data, channels);
-                    let _ = picks_up.send(Picked {
+                    let _ = picks_up.send(AudioChunk {
                         samples,
                         samples_per_second,
                     });
@@ -61,7 +61,7 @@ impl Microphone {
         stream.play().map_err(trouble)?;
         Ok(Self {
             source: Source::Device(stream),
-            passes_on: std::thread::spawn(move || pass_on(&picked_up, &hears, say_level)),
+            passes_on: std::thread::spawn(move || process_audio(&picked_up, &hears, say_level)),
         })
     }
 
@@ -129,7 +129,7 @@ mod file {
     }
 
     impl Plays {
-        pub fn start(path: PathBuf, picks_up: Sender<Picked>) -> Result<Self, Trouble> {
+        pub fn start(path: PathBuf, picks_up: Sender<AudioChunk>) -> Result<Self, Trouble> {
             let read =
                 std::fs::read(path).map_err(|error| Trouble::Microphone(error.to_string()))?;
             let (header, sound) = read
@@ -147,7 +147,7 @@ mod file {
             let plays = std::thread::spawn(move || {
                 let quiet = std::iter::repeat(vec![1e-4; part]);
                 for samples in samples.chunks(part).map(<[f32]>::to_vec).chain(quiet) {
-                    let picked = Picked {
+                    let picked = AudioChunk {
                         samples,
                         samples_per_second: rate,
                     };

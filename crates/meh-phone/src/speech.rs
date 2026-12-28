@@ -13,7 +13,7 @@ use meh_client::{
 };
 use meh_link::release::FetchError;
 use meh_proto::speech::{Heard, Trouble};
-use meh_speech::{Picked, Sound, pass_on};
+use meh_speech::{AudioChunk, Sound, process_audio};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -36,7 +36,7 @@ const LONGEST: Duration = Duration::from_secs(5 * 60);
 const RESTS_AFTER: Duration = Duration::from_secs(60);
 
 pub type YourWords = Arc<Mutex<Words>>;
-type Microphone = Arc<Mutex<Option<mpsc::Sender<Picked>>>>;
+type Microphone = Arc<Mutex<Option<mpsc::Sender<AudioChunk>>>>;
 
 pub struct Speech {
     tells: UnboundedSender<News>,
@@ -191,7 +191,7 @@ impl Speech {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         if let Some(microphone) = &*microphone {
-            let _ = microphone.send(Picked {
+            let _ = microphone.send(AudioChunk {
                 samples: samples.to_vec(),
                 samples_per_second,
             });
@@ -605,7 +605,7 @@ impl Actor {
         let (hears, sounds) = mpsc::channel();
         let (levels, gives_up) = (tells.clone(), is_given_up.clone());
         thread::spawn(move || {
-            pass_on(&picked_up, &hears, |level| {
+            process_audio(&picked_up, &hears, |level| {
                 let _ = levels.send(News::Heard(number, Heard::Level(level)));
             });
             if !gives_up.load(Ordering::Acquire) {
@@ -634,7 +634,7 @@ impl Actor {
         self.listen_to(Some(picks_up));
     }
 
-    fn listen_to(&self, picks_up: Option<mpsc::Sender<Picked>>) {
+    fn listen_to(&self, picks_up: Option<mpsc::Sender<AudioChunk>>) {
         *self
             .microphone
             .lock()

@@ -1,25 +1,29 @@
 use crate::{
     Sound,
-    rate::{Rate, SAMPLES_PER_SECOND},
+    resampler::{Resampler, TARGET_SAMPLE_RATE},
 };
 use std::sync::mpsc::{Receiver, Sender};
 
-const SAMPLES_PER_LEVEL: usize = SAMPLES_PER_SECOND as usize / 20;
+const SAMPLES_PER_LEVEL: usize = TARGET_SAMPLE_RATE as usize / 20;
 const QUIETEST_DB: f32 = -62.0;
 const LOUDEST_DB: f32 = -12.0;
 
-pub struct Picked {
+pub struct AudioChunk {
     pub samples: Vec<f32>,
     pub samples_per_second: u32,
 }
 
-pub fn pass_on(picked_up: &Receiver<Picked>, hears: &Sender<Sound>, mut tells: impl FnMut(f32)) {
+pub fn process_audio(
+    picked_up: &Receiver<AudioChunk>,
+    hears: &Sender<Sound>,
+    mut tells: impl FnMut(f32),
+) {
     let mut since_level = vec![];
-    let mut rate: Option<(u32, Rate)> = None;
+    let mut rate: Option<(u32, Resampler)> = None;
     for picked in picked_up {
         rate.take_if(|(is, _)| *is != picked.samples_per_second);
         let now = picked.samples_per_second;
-        let (_, rate) = rate.get_or_insert_with(|| (now, Rate::from(now)));
+        let (_, rate) = rate.get_or_insert_with(|| (now, Resampler::from(now)));
         let samples = rate.convert(&picked.samples);
         since_level.extend(&samples);
         if since_level.len() >= SAMPLES_PER_LEVEL {
@@ -56,7 +60,7 @@ mod tests {
         let ((picks_up, picked_up), (hears, sounds)) = (channel(), channel());
         for samples_per_second in [48_000, 24_000] {
             let samples = vec![0.5; samples_per_second as usize];
-            let picked = Picked {
+            let picked = AudioChunk {
                 samples,
                 samples_per_second,
             };
@@ -64,7 +68,7 @@ mod tests {
         }
         drop(picks_up);
         let mut levels = 0;
-        pass_on(&picked_up, &hears, |_| levels += 1);
+        process_audio(&picked_up, &hears, |_| levels += 1);
         let heard = sounds.try_iter().map(|sound| match sound {
             Sound::Part(samples) => samples.len(),
             Sound::End => 0,

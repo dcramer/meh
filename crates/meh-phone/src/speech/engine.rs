@@ -1,6 +1,6 @@
 use super::gate::Gate;
 use meh_proto::speech::{Heard, Trouble};
-use meh_speech::{Ear, Sound, without_words};
+use meh_speech::{Sound, Transcriber, without_words};
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -22,7 +22,7 @@ pub trait Hears: Send {
 
 pub type Opens = Box<dyn FnMut(&Path) -> Result<Box<dyn Hears>, String> + Send>;
 
-impl Hears for Ear {
+impl Hears for Transcriber {
     fn follow(
         &mut self,
         sounds: &Receiver<Sound>,
@@ -37,7 +37,7 @@ impl Hears for Ear {
 }
 
 pub fn opens_the_model() -> Opens {
-    Box::new(|model| match Ear::open(model.to_owned()) {
+    Box::new(|model| match Transcriber::open(model.to_owned()) {
         Ok(ear) => {
             tracing::info!(runs_on = ear.runs_on(), "opened the speech model");
             Ok(Box::new(ear))

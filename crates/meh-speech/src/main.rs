@@ -2,7 +2,7 @@ mod microphone;
 
 use anyhow::Context as _;
 use meh_proto::speech::{Heard, Order, Trouble};
-use meh_speech::{Ear, Sound, without_words};
+use meh_speech::{Sound, Transcriber, without_words};
 use microphone::Microphone;
 use std::{
     io::{self, BufRead as _, Write as _},
@@ -25,7 +25,7 @@ fn listen(
     sounds: &Receiver<Sound>,
     hinted: &Receiver<Vec<String>>,
 ) -> anyhow::Result<()> {
-    let mut ear = Ear::open(model)?;
+    let mut ear = Transcriber::open(model)?;
     let runs_on = ear.runs_on();
     say(&Heard::Ready { runs_on })?;
     while let Some(samples) = ear.follow(sounds, |heard| drop(say(&heard))) {

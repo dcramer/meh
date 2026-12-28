@@ -1,10 +1,10 @@
 use std::f64::consts::PI;
 
-pub const SAMPLES_PER_SECOND: u32 = 16_000;
+pub const TARGET_SAMPLE_RATE: u32 = 16_000;
 const ZEROS_EACH_SIDE: f64 = 16.0;
 const KEEPS_BELOW: f64 = 0.94;
 
-pub struct Rate {
+pub struct Resampler {
     step: f64,
     cutoff: f64,
     reach: f64,
@@ -12,9 +12,9 @@ pub struct Rate {
     held: Vec<f32>,
 }
 
-impl Rate {
+impl Resampler {
     pub fn from(samples_per_second: u32) -> Self {
-        let step = f64::from(samples_per_second) / f64::from(SAMPLES_PER_SECOND);
+        let step = f64::from(samples_per_second) / f64::from(TARGET_SAMPLE_RATE);
         let cutoff = KEEPS_BELOW * (1.0 / step).min(1.0);
         let reach = ZEROS_EACH_SIDE / cutoff;
         let before = reach.ceil();
@@ -75,7 +75,7 @@ mod tests {
     }
 
     fn in_parts(samples: &[f32], rate: u32, part: usize) -> Vec<f32> {
-        let mut to = Rate::from(rate);
+        let mut to = Resampler::from(rate);
         samples.chunks(part).flat_map(|it| to.convert(it)).collect()
     }
 
@@ -89,7 +89,7 @@ mod tests {
                 heard.len()
             );
             assert!((loudest(&heard) - 1.0).abs() < 0.02, "{rate}");
-            let expected = tone(1_000.0, SAMPLES_PER_SECOND);
+            let expected = tone(1_000.0, TARGET_SAMPLE_RATE);
             for (nth, sample) in heard.iter().enumerate().take(12_000).skip(4_000) {
                 assert!((sample - expected[nth]).abs() < 0.02, "{rate} at {nth}");
             }

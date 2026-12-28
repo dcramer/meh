@@ -9,12 +9,12 @@ use transcribe_cpp::{
 const PART_MS: i32 = 560;
 const BEFORE_IT_MS: i32 = 5_600;
 
-pub struct Ear {
+pub struct Transcriber {
     session: Session,
     writes_along: bool,
 }
 
-impl Ear {
+impl Transcriber {
     pub fn open(model: PathBuf) -> Result<Self> {
         transcribe_cpp::init_backends_default()?;
         let model = Model::load(model)?;

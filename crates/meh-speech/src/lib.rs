@@ -1,9 +1,9 @@
-mod ear;
-mod picked;
-mod rate;
+mod audio_pipeline;
+mod resampler;
+mod transcriber;
 
-pub use ear::Ear;
-pub use picked::{Picked, pass_on};
+pub use audio_pipeline::{AudioChunk, process_audio};
+pub use transcriber::Transcriber;
 
 use meh_proto::speech::{Heard, Trouble};
 
