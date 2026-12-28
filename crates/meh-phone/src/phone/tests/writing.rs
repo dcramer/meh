@@ -97,7 +97,7 @@ fn an_answer_leaves_the_composer_once_the_page_sends_it_and_is_back_if_its_refus
     let heard = bench.heard();
     let back = json!({"heard": "put_back", "key": key, "words": "Yes"});
     assert!(heard.contains(&back));
-    assert!(heard.iter().any(|said| said["heard"] == "trouble"));
+    assert!(heard.iter().any(|said| said["heard"] == "toasts"));
 }
 
 #[test]

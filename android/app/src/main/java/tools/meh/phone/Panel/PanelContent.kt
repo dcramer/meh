@@ -72,13 +72,19 @@ class OnPanel(
         OnPanel(gateway, where, at, from, menu, false, false, asks, again, pick, push, open)
 }
 
-class Question(val words: String, val button: String, val click: JSONObject, val taken: () -> Unit)
+class Question(
+    val words: String,
+    val button: String,
+    val click: JSONObject,
+    val taken: () -> Unit,
+    val failed: ((String) -> Unit)? = null
+)
 
 @Composable
 fun QuestionDialog(gateway: Gateway, question: Question, close: () -> Unit) {
     ConfirmAction(question.words, question.button, close, {
         close()
-        gateway.clicks(question.click, question.taken)
+        gateway.clicks(question.click, question.taken, question.failed)
     }) {}
 }
 

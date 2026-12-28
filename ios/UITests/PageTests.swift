@@ -121,6 +121,20 @@ final class PageTests: PhoneTests {
         }
     }
 
+    func testTheThreadListShowsToastsToo() {
+        let phone = Phone(paired: true, mock: "typical")
+        phone.see(phone.named("Jump to anything"), "the thread list")
+        let row = phone.row("Fix the session timeout banner")
+        let before = phone.rests(row, "a thread row").frame.minY
+        XCUIDevice.shared.system.open(URL(string: "meh://pair/127.0.0.1:7433/#K7Q4M2")!)
+        let toast = phone.named("Toast")
+        phone.shown(toast, "the toast on the thread list")
+        XCTAssertEqual(row.frame.minY, before, accuracy: 1, "the toast never shifts the list")
+        phone.shoot("toast-on-list")
+        toast.swipeUp()
+        phone.gone(toast, "the toast, once swiped away")
+    }
+
     func testAFieldKeepsWhatsTooLongAndSaysWhy() {
         let phone = Phone(paired: true, mock: "parts")
         phone.openThread("Fix the session timeout banner")
@@ -133,13 +147,14 @@ final class PageTests: PhoneTests {
         phone.shown(field, "the field").tap()
         let long = String(repeating: "a", count: 81)
         field.typeText(long + "\n")
-        phone.see(phone.named("Trouble"), "why it's refused")
+        let why = phone.named("Field trouble")
+        phone.see(why, "why it's refused inline")
         XCTAssertTrue((field.value as? String)?.contains(long) == true, "the field emptied itself")
         phone.shoot("field-too-long")
-        phone.tap("Hide")
         field.tap()
         let rest = String(repeating: XCUIKeyboardKey.delete.rawValue, count: 60)
         field.typeText(rest + "\n")
+        phone.gone(why, "the inline error, once fixed")
         Phone.comes("the field kept what was taken") { field.value as? String == "cart" }
         phone.shoot("field-taken")
     }

@@ -8,11 +8,15 @@ import android.view.Menu
 import android.view.MenuItem
 import android.view.MotionEvent
 import android.webkit.*
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
@@ -49,6 +53,17 @@ fun PageView(gateway: Gateway, of: String = "", name: String = "Conversation") {
     val look = LocalLook.current
     val focus = LocalFocusManager.current
     DisposableEffect(of) { onDispose { gateway.pageReloads.remove(of) } }
+    val supported = remember {
+        WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)
+    }
+    if (!supported) {
+        Box(Modifier.fillMaxSize().padding(24.dp), Alignment.Center) {
+            FailedLine("Update Android System WebView to open this conversation.")
+        }
+        return
+    }
     key(gateway.pageReloads[of]) {
         var crashed by remember { mutableStateOf(false) }
         if (!crashed) AndroidView(
@@ -122,8 +137,6 @@ class WebPage(
             WebViewCompat.addDocumentStartJavaScript(this, lockdown, origins)
             gateway.runPages[of] = run
             keepsBehind(gateway.fence, context) { if (!released) loadUrl(address) }
-        } else {
-            gateway.trouble = "Update Android System WebView to open this conversation."
         }
     }
 

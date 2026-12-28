@@ -158,7 +158,7 @@ struct LivePane<Buttons: View>: View {
         do {
             try await gateway.ask(["ask": "send_note", "thread": thread, "text": note])
         } catch {
-            gateway.trouble = error.localizedDescription
+            gateway.toast(.failed, error.localizedDescription)
         }
     }
 

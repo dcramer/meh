@@ -96,7 +96,6 @@ class Speech(private val gateway: Gateway) {
     fun press(draft: String, askToHear: () -> Unit) {
         if (talk != null) return stop()
         if (state != "here") return
-        gateway.trouble = null
         if (gateway.says == null && !canHear()) return askToHear()
         listen(draft)
         isHeld = true
@@ -126,7 +125,6 @@ class Speech(private val gateway: Gateway) {
 
     fun listen(draft: String) {
         if (!inFront || talk != null || state != "here") return
-        gateway.trouble = null
         levels = silence
         val typed = gateway.drafts[draft].orEmpty()
         val focused = field?.takeIf { it.draft == draft }
@@ -148,7 +146,8 @@ class Speech(private val gateway: Gateway) {
                 throw error
             } catch (error: Exception) {
                 if (session == talk) {
-                    gateway.trouble = if (error is SecurityException) denied else "Couldn't use the microphone."
+                    if (error is SecurityException) gateway.toast("cant", denied)
+                    else gateway.toast("failed", "Couldn't use the microphone.")
                     cancel()
                 }
             }
@@ -247,7 +246,7 @@ class Speech(private val gateway: Gateway) {
                 if (hasWhatToSend) session.sends?.invoke()
             }
             event.has("failed") -> {
-                gateway.trouble = event.str("failed")
+                gateway.toast("failed", event.str("failed"))
                 finish()
             }
         }

@@ -66,6 +66,7 @@ fun PairScreen(gateway: Gateway, onBack: (() -> Unit)? = null) {
     var pasting by rememberSaveable { mutableStateOf(!camera || still || gateway.invited != null) }
     var link by remember { mutableStateOf("") }
     var pairing by remember { mutableStateOf(false) }
+    var trouble by remember { mutableStateOf<String?>(null) }
     val removed = gateway.standing == "removed" || gateway.isRemoved
     val how = if (pasting) {
         "On your computer, open Settings, then Devices, then Add device. Choose Phone, copy the link and paste it here."
@@ -79,15 +80,14 @@ fun PairScreen(gateway: Gateway, onBack: (() -> Unit)? = null) {
         val uri = Uri.parse(trimmed)
         focus.clearFocus()
         gateway.invited = null
-        gateway.trouble = null
-        if (uri.scheme == "meh" && uri.host == "demo") {
-            gateway.link(uri)
-            return
-        }
+        trouble = null
         pairing = true
         gateway.scope.launch {
             try {
-                gateway.reportTrouble {
+                if (uri.scheme == "meh" && uri.host == "demo") {
+                    val scenario = uri.path.orEmpty().trim('/').ifEmpty { "typical" }
+                    gateway.enterDemo(scenario)
+                } else {
                     val name = Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
                         ?.takeIf { it.isNotBlank() } ?: Build.MODEL
                     gateway.request(json(
@@ -95,6 +95,10 @@ fun PairScreen(gateway: Gateway, onBack: (() -> Unit)? = null) {
                         "name" to name, "model" to Build.MODEL
                     ))
                 }
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                trouble = error.message ?: "Couldn't pair this $device."
             } finally {
                 pairing = false
             }
@@ -133,7 +137,7 @@ fun PairScreen(gateway: Gateway, onBack: (() -> Unit)? = null) {
                 )
             }
             if (!pasting) Viewfinder(pairing) { pair(it) }
-            gateway.trouble?.let { FailedLine(it) }
+            (trouble ?: gateway.startError)?.let { FailedLine(it) }
             if (pasting) {
                 LinkField(link, { link = it }) { pair(link) }
                 val enabled = !pairing && link.isNotBlank()
@@ -152,7 +156,7 @@ fun PairScreen(gateway: Gateway, onBack: (() -> Unit)? = null) {
             if (camera) {
                 QuietButton(if (pasting) "Scan the code instead" else "Paste a link instead") {
                     pasting = !pasting
-                    gateway.trouble = null
+                    trouble = null
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

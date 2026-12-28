@@ -46,7 +46,7 @@ fun Composer(
     var asksForSpeech by remember { mutableStateOf(false) }
     var box by remember { mutableStateOf(Rect.Zero) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { canHear ->
-        if (canHear) speech.listen(draft) else gateway.trouble = Speech.denied
+        if (canHear) speech.listen(draft) else gateway.toast("cant", Speech.denied)
     }
     val moves = if (LocalStill.current) 0 else Motion.usual
 

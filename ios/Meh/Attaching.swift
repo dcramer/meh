@@ -175,7 +175,7 @@ struct AttachButton: View {
         .named("Attach files")
         .photosPicker(isPresented: $picksPhotos, selection: $photos, matching: .any(of: [.images, .videos]))
         .fileImporter(isPresented: $picksFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { picked in
-            do { take(try picked.get()) } catch { gateway.trouble = error.localizedDescription }
+            do { take(try picked.get()) } catch { gateway.toast(.failed, error.localizedDescription) }
         }
         .onChange(of: photos) {
             let picked = photos
@@ -213,6 +213,7 @@ extension Gateway {
     func attach<One: Sendable>(
         _ picked: [One], to draft: String, _ read: @escaping @Sendable (One) async throws -> Brought?
     ) {
+        let epoch = gatewayEpoch
         Task {
             await arrives(in: draft) { set in
                 var failures: [String] = []
@@ -227,8 +228,12 @@ extension Gateway {
                     } catch {
                         failure = error.localizedDescription
                     }
-                    if !failures.contains(failure) { failures.append(failure) }
-                    trouble = failures.suffix(Self.mostFailuresTold).joined(separator: "\n")
+                    if !failures.contains(failure) {
+                        failures.append(failure)
+                        if failures.count <= Self.mostFailuresTold, gatewayEpoch == epoch {
+                            toast(.failed, failure)
+                        }
+                    }
                 }
             }
         }

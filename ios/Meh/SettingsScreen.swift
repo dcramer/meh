@@ -15,6 +15,7 @@ enum SettingsRoute: Hashable {
 struct SettingsScreen: View {
     let open: (SettingsRoute) -> Void
     @State private var unpairing = false
+    @State private var trouble: String?
     @Environment(\.column) private var column
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
@@ -63,7 +64,7 @@ struct SettingsScreen: View {
                         }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
-                    if let trouble = gateway.trouble { FailedLine(words: trouble) }
+                    if let trouble = trouble ?? gateway.lock.trouble { FailedLine(words: trouble) }
                     Button { unpairing = true } label: {
                         Panel {
                             HStack(spacing: 14) {
@@ -86,7 +87,14 @@ struct SettingsScreen: View {
                         titleVisibility: .visible
                     ) {
                         Button("Unpair this \(Platform.device)", role: .destructive) {
-                            Task { try? await gateway.ask(["ask": "forget"]) }
+                            trouble = nil
+                            Task {
+                                do {
+                                    _ = try await gateway.ask(["ask": "forget"])
+                                } catch {
+                                    trouble = error.localizedDescription
+                                }
+                            }
                         }
                     }
                 }
@@ -94,8 +102,8 @@ struct SettingsScreen: View {
             }
         }
         .background(look.ink)
-        .onAppear { gateway.trouble = nil }
-        .onDisappear { gateway.trouble = nil }
+        .onAppear { gateway.lock.trouble = nil }
+        .onDisappear { gateway.lock.trouble = nil }
     }
 }
 
@@ -154,7 +162,7 @@ struct ProfilesScreen: View {
         .background(look.ink)
         .modifier(FollowsUsage(by: "page"))
         .sheet(isPresented: $addingProfile) {
-            AddProfileSheet { added in openProfile(added) }
+            AddProfileSheet { added in openProfile(added) }.coversToasts()
         }
     }
 }

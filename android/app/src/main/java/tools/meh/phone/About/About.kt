@@ -15,12 +15,10 @@ internal fun AboutScreen(gateway: Gateway, back: () -> Unit, openCredits: () -> 
         }
         SettingsGroup {
             HubRow("globe", "Changelog", "GitHub") {
-                gateway.trouble = null
                 gateway.ask("open_link", "url" to about.str("changelog"))
             }
             HubRow("file", "Credits", open = openCredits)
         }
-        gateway.trouble?.let { FailedLine(it) }
         SettingsGroup {
             Panel {
                 Text(

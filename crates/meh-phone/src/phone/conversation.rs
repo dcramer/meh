@@ -1,4 +1,4 @@
-use super::{Actor, Done, ON_YOUR_COMPUTER};
+use super::{Actor, Done, ON_YOUR_COMPUTER, ToastKind, ToastWords};
 use crate::{
     ask::Does, older_drafts, outside::FromOutside, panel::large::ShownId, starting::Starting,
     writing,
@@ -107,8 +107,10 @@ impl Actor {
         if let Some(words) = &answer.typed {
             self.tell(writing::back(&Of::Thread(answer.thread), words));
         }
-        let id = self.outside.ended(answer.question);
-        self.reply(id, Err(format!("{what}: {why}")));
+        if let Some(id) = self.outside.ended(answer.question) {
+            self.reply(Some(id), Err(format!("{what}: {why}")));
+        }
+        self.toast_failed(what, why);
     }
 
     pub(super) fn answer_from_outside(&mut self, answer: FromOutside) {
@@ -144,7 +146,10 @@ impl Actor {
                 if !is_in_the_composer {
                     self.put_back(thread, text);
                 }
-                self.reply(answer.id, Err(why.into()));
+                if let Some(id) = answer.id {
+                    self.reply(Some(id), Err(why.into()));
+                }
+                self.toast_words(ToastKind::Failed, ToastWords::of(why));
             }
         }
     }
@@ -217,7 +222,7 @@ impl Actor {
                     "at": {"by": by, "id": id},
                 }));
             }
-            Wants::Panel(..) => self.says_trouble(ON_YOUR_COMPUTER),
+            Wants::Panel(..) => self.toast_cant(ON_YOUR_COMPUTER),
             Wants::SignIn => {
                 let index = &self.board.index;
                 if let Some(listed) = index.threads.get(&thread) {
@@ -226,18 +231,23 @@ impl Actor {
                 }
             }
             Wants::TurnOn => {
-                self.says_trouble("Turn it on on your computer, under Settings, then Extensions");
+                self.toast_cant(
+                    "Extensions are managed on your computer. Open Settings, then Extensions.",
+                );
             }
             Wants::ChangeLimit => {
-                self.says_trouble("Change it on your computer, under Settings, then Devices");
+                self.toast_cant(
+                    "Devices are managed on your computer. Open Settings, then Devices.",
+                );
             }
             Wants::Copy(text) => self.tell(json!({"heard": "copy", "text": text})),
             Wants::CopyBlock(block) => self.copy_block(of, block),
             Wants::SaveBlock(block) => self.save_block(of, block),
             Wants::CopyFile(path) => self.copy_file(of, path),
             Wants::SaveFile(path) => {
-                let started = self.saves(Linked { thread, path });
-                self.reply(None, started.map(|()| Value::Null));
+                if let Err(why) = self.saves(Linked { thread, path }) {
+                    self.toast_cant(&why);
+                }
             }
             Wants::Queues { goes } => self.tell(json!({"heard": "queues", "on": goes})),
             Wants::Place(_) => self.you.scrolls(Instant::now()),

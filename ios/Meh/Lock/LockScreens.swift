@@ -22,7 +22,7 @@ struct LockOffer: View {
                 .lineSpacing(4)
                 .foregroundStyle(look.quiet)
                 .fixedSize(horizontal: false, vertical: true)
-            if let trouble = gateway.trouble { FailedLine(words: trouble) }
+            if let trouble = lock.trouble { FailedLine(words: trouble) }
             Spacer()
             MainButton(words: "Use \(lock.name)", busy: lock.isChecking) { Task { await lock.choose(true) } }
             QuietButton(words: "Not now") { Task { await lock.decline() } }

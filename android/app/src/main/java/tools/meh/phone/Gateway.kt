@@ -141,7 +141,13 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         private set
     var canDismiss by mutableStateOf(false)
         private set
-    var trouble by mutableStateOf<String?>(null)
+    var startError by mutableStateOf<String?>(null)
+        private set
+    var toasts by mutableStateOf<List<ToastItem>>(emptyList())
+        private set
+    var coveringSheets by mutableIntStateOf(0)
+    val announcedToasts = mutableSetOf<Long>()
+    private var reportedToastsVisible: Boolean? = null
     var savings by mutableStateOf<List<JSONObject>>(emptyList())
         private set
     val saves = mutableStateListOf<File>()
@@ -192,7 +198,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         if (phone == 0L) {
             lock.failed()
             standing = "unpaired"
-            trouble = "This phone couldn't start its connection."
+            startError = "This phone couldn't start its connection."
         } else if (mock != null && shot != "pair") {
             demo(mock, instant = shot != null)
         }
@@ -241,6 +247,12 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         ask("mock", "scenario" to scenario, "instant" to instant)
     }
 
+    suspend fun enterDemo(scenario: String) {
+        keepDrafts()
+        request(json("ask" to "mock", "scenario" to scenario, "instant" to false))
+        isDemo = true
+    }
+
     val needsYou get() = state.strings("waiting").filter { info(it) != null }
 
     val last get() = state.obj("last").takeIf { shot == null }
@@ -266,12 +278,31 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             ask("open_link", "url" to uri.toString())
         } else if (standing == "unpaired" || isRemoved) {
             when (uri.host) {
-                "demo" -> demo(uri.path.orEmpty().trim('/').ifEmpty { "typical" })
-                "pair" -> invited = uri.toString()
+                "demo", "pair" -> invited = uri.toString()
             }
         } else {
-            trouble = "This phone is paired with ${name.ifEmpty { "a gateway" }} already. Unpair it in Settings first."
+            toast(
+                "cant",
+                "This phone is paired with ${name.ifEmpty { "a gateway" }} already.",
+                "Unpair it in Settings first."
+            )
         }
+    }
+
+    fun toast(kind: String, what: String, more: String? = null) {
+        if (more != null) ask("toast", "kind" to kind, "what" to what, "more" to more)
+        else ask("toast", "kind" to kind, "what" to what)
+    }
+
+    fun closeToast(id: Long) {
+        toasts = toasts.filterNot { it.id == id }
+        ask("close_toast", "toast" to id)
+    }
+
+    fun setToastsVisible(on: Boolean) {
+        if (reportedToastsVisible == on) return
+        reportedToastsVisible = on
+        ask("toasts_visible", "on" to on, "frozen" to (shot != null))
     }
 
     fun front() {
@@ -383,21 +414,16 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
 
     fun canSend(key: String) = if (speech.talks(key)) speech.talk?.sends == null else !isEmpty(key) && !isArriving(key)
 
-    suspend fun reportTrouble(block: suspend () -> Unit) {
-        try {
-            block()
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            trouble = error.message
-        }
-    }
-
-    fun clicks(click: JSONObject, taken: () -> Unit) {
+    fun clicks(click: JSONObject, taken: () -> Unit, failed: ((String) -> Unit)? = null) {
         scope.launch {
-            reportTrouble {
+            try {
                 request(click)
                 taken()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                val why = error.message ?: "Couldn't do that."
+                if (failed != null) failed(why) else toast("failed", why)
             }
         }
     }
@@ -405,7 +431,6 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     suspend fun send(key: String, ask: JSONObject): Any? {
         check(!isArriving(key)) { "Still attaching a file. Give it a second." }
         keepDrafts()
-        trouble = null
         val files = attached[key].orEmpty().map { it.str("id") }
         return request(ask.put("text", drafts[key].orEmpty()).put("files", JSONArray(files)))
     }
@@ -491,7 +516,10 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
                 if (nextShutOut != shutOut) {
                     shutOut = nextShutOut
                     if (nextShutOut != "blocked") pairingFromBlocked = false
-                    if (nextShutOut != null) notifications.clear()
+                    if (nextShutOut != null) {
+                        notifications.clear()
+                        toasts = emptyList()
+                    }
                 }
                 you = event.str("you")
                 name = event.str("gateway")
@@ -564,8 +592,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             "reply" -> {
                 val reply = replies[event.optLong("id")]
                 if (!event.isNull("error")) {
-                    val error = event.str("error")
-                    if (reply == null) trouble = error else reply.completeExceptionally(IllegalStateException(error))
+                    reply?.completeExceptionally(IllegalStateException(event.str("error")))
                 } else {
                     reply?.complete(event.opt("ok").takeUnless { it == JSONObject.NULL })
                 }
@@ -591,7 +618,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             "clicking" -> clicking = Where.of(event).takeIf { event.bool("on") }
             "open_html_step", "open_thread_from_html", "open_prompt_from_html", "confirm_html_action" -> html.handle(event)
             "answered" -> answered[thread] = true
-            "trouble" -> trouble = event.str("text")
+            "toasts" -> toasts = event.rows("toasts").map(ToastItem::from)
             "drafts" -> {
                 val saved = event.obj("drafts") ?: return
                 draftsSet = event.getLong("set")
@@ -635,6 +662,10 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     private fun clearGatewayState() {
         lastHeardMs = null
         notifications.clear()
+        toasts = emptyList()
+        savings = emptyList()
+        saves.clear()
+        announcedToasts.clear()
         speech.cancel()
         usage = null
         showsUsage = null

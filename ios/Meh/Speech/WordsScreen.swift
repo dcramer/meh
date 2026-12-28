@@ -27,9 +27,6 @@ struct WordsScreen: View {
                         .font(.besideTitle)
                         .foregroundStyle(look.quiet)
                         .fixedSize(horizontal: false, vertical: true)
-                    if let error = gateway.trouble {
-                        FailedLine(words: error)
-                    }
                     if gateway.manages || !gateway.words.isEmpty {
                         VStack(spacing: 2) {
                             if gateway.manages {
@@ -62,8 +59,6 @@ struct WordsScreen: View {
             }
         }
         .background(look.ink)
-        .onAppear { gateway.trouble = nil }
-        .onDisappear { gateway.trouble = nil }
         .alert(
             replacingWord.map { "What does it write instead of \($0)?" } ?? "",
             isPresented: replacing
@@ -112,7 +107,6 @@ struct WordsScreen: View {
         guard !word.isEmpty else { return }
         trouble = nil
         heardTrouble = nil
-        gateway.trouble = nil
         Task {
             do {
                 _ = try await gateway.ask(["ask": "set_word", "word": word, "on": true])
@@ -128,7 +122,6 @@ struct WordsScreen: View {
     private func removeWord(_ word: String) {
         trouble = nil
         heardTrouble = nil
-        gateway.trouble = nil
         gateway.tell(["ask": "set_word", "word": word, "on": false])
     }
 
@@ -137,7 +130,6 @@ struct WordsScreen: View {
         guard !trimmed.isEmpty else { return }
         trouble = nil
         heardTrouble = nil
-        gateway.trouble = nil
         Task {
             do {
                 _ = try await gateway.ask(["ask": "set_heard_as", "word": word, "heard": trimmed, "on": true])
@@ -150,7 +142,6 @@ struct WordsScreen: View {
     private func removeHeard(_ wrong: String, for word: String) {
         trouble = nil
         heardTrouble = nil
-        gateway.trouble = nil
         gateway.tell(["ask": "set_heard_as", "word": word, "heard": wrong, "on": false])
     }
 }

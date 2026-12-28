@@ -180,6 +180,7 @@ struct Sidebar: View {
         }
         .sheet(isPresented: $showsReachability) {
             ReachabilitySheet()
+                .coversToasts()
                 .environment(gateway)
                 .environment(\.look, look)
                 .presentationDetents([.height(scale.holds(290)), .medium])

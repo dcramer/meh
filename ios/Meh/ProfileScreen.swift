@@ -11,6 +11,7 @@ struct ProfileScreen: View {
     @State private var signInDevice: String?
     @State private var signingInAgain = false
     @State private var isAskingAgent = false
+    @State private var trouble: String?
     @Environment(\.column) private var column
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
@@ -87,7 +88,7 @@ struct ProfileScreen: View {
                             RowGroup(title: "Setup") { setup(of: profile) }
                         }
                         if let key = profile.key { KeySections(key: key, name: profile.name) }
-                        if let trouble = gateway.trouble { FailedLine(words: trouble) }
+                        if let trouble { FailedLine(words: trouble) }
                     }
                     .settingsPage(in: column)
                 }
@@ -139,6 +140,7 @@ struct ProfileScreen: View {
                             signingInAgain = false
                         }
                     )
+                    .coversToasts()
                 }
             } else {
                 TopBar(title: "Profile", back: back) { EmptyView() }
@@ -147,8 +149,6 @@ struct ProfileScreen: View {
         }
         .background(look.ink)
         .modifier(FollowsUsage(by: "profile"))
-        .onAppear { gateway.trouble = nil }
-        .onDisappear { gateway.trouble = nil }
     }
 
     private func setGroup(_ group: String?) {
@@ -173,7 +173,7 @@ struct ProfileScreen: View {
                     .accessibilityElement(children: .combine)
             } else {
                 FoldingRow(label: update.name, value: update.title, isOpen: !update.behind.isEmpty) {
-                    AgentUpdateRows(harness: profile.harness, update: update, isAsking: $isAskingAgent)
+                    AgentUpdateRows(harness: profile.harness, update: update, isAsking: $isAskingAgent, trouble: $trouble)
                 }
             }
         }
@@ -305,6 +305,7 @@ private struct AgentUpdateRows: View {
     let harness: String
     let update: AgentUpdateInfo
     @Binding var isAsking: Bool
+    @Binding var trouble: String?
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
@@ -355,12 +356,12 @@ private struct AgentUpdateRows: View {
     private func ask(_ act: String) {
         guard !isAsking else { return }
         isAsking = true
-        gateway.trouble = nil
+        trouble = nil
         Task {
             do {
                 try await gateway.ask(["ask": act == "update" ? "update_agent" : "check_agent", "harness": harness])
             } catch {
-                gateway.trouble = error.localizedDescription
+                trouble = error.localizedDescription
             }
             isAsking = false
         }

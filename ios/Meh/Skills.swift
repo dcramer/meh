@@ -352,7 +352,7 @@ private struct OffersSkills: ViewModifier {
                 }
             }
             .sheet(item: Bindable(picker).reviewing) { reviewing in
-                SkillReview(skill: reviewing.skill) { picker.isOn(reviewing) }
+                SkillReview(skill: reviewing.skill) { picker.isOn(reviewing) }.coversToasts()
             }
             .coordinateSpace(.named(Self.space))
             .task(id: typing) { await picker.read(typing, from: gateway) }

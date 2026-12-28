@@ -248,6 +248,7 @@ struct TurnsOnModels: ViewModifier {
     func body(content: Content) -> some View {
         content.sheet(item: $its) { key in
             KeyModelsSheet(key: key.key, name: key.name) { its = nil }
+                .coversToasts()
                 .onDisappear { gateway.tell(["ask": "look_at_key", "key": NSNull()]) }
         }
     }

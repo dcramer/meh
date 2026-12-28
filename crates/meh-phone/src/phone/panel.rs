@@ -154,7 +154,7 @@ impl Actor {
     }
 
     pub(super) fn opens_panel(
-        &self,
+        &mut self,
         thread: ThreadId,
         what: &str,
         at: Option<&Value>,
@@ -164,7 +164,7 @@ impl Actor {
             Some(panel) => self.tell(panel::opens(thread, panel, at, asked)),
             None => {
                 let why = self.why_no_panels().map(|why| sentence(&why));
-                self.says_trouble(why.as_deref().unwrap_or(ON_YOUR_COMPUTER));
+                self.toast_cant(why.as_deref().unwrap_or(ON_YOUR_COMPUTER));
             }
         }
     }
@@ -189,7 +189,7 @@ impl Actor {
             Some(Ok(clicked)) => clicked,
             Some(Err(why)) => {
                 let Problem { what, why, .. } = *why.problem;
-                return self.says_trouble(&format!("{what}: {why}"));
+                return self.toast_failed(&what, &why);
             }
             None => return,
         };

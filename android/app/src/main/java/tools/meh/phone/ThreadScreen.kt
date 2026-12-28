@@ -50,7 +50,6 @@ fun ThreadScreen(gateway: Gateway, card: ThreadCard, thread: String, trail: Trai
                 }
             }
             Column(Modifier.widthIn(max = ReadingColumn.reading + column.margin * 2).fillMaxWidth()) {
-                ThreadNews(gateway, column)
                 if (next != null) {
                     NextBar(gateway.info(next)?.str("title").orEmpty(), column) {
                         gateway.answered.remove(thread)
@@ -95,9 +94,11 @@ private fun ThreadComposer(gateway: Gateway, thread: String, column: ReadingColu
         }
         gateway.scope.launch {
             try {
-                gateway.reportTrouble {
-                    gateway.send(thread, json("ask" to "say", "thread" to thread))
-                }
+                gateway.send(thread, json("ask" to "say", "thread" to thread))
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                gateway.toast("failed", error.message ?: "Couldn't send your message.")
             } finally {
                 sending = false
                 gateway.shotAnswered = true

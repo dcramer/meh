@@ -1,0 +1,226 @@
+use meh_client::toasts::{Kind, Toasts, Words};
+use serde::Serialize;
+use serde_json::{Value, json};
+use std::time::{Duration, Instant};
+
+#[derive(Serialize)]
+struct Shown<'a> {
+    id: u64,
+    kind: Kind,
+    icon: &'static str,
+    what: &'a str,
+    more: Option<&'a str>,
+}
+
+type Snapshot = Vec<(u64, Kind, String, Option<String>)>;
+
+#[derive(Default)]
+pub struct PhoneToasts {
+    queue: Toasts<()>,
+    ticked_at: Option<Instant>,
+    is_visible: bool,
+    is_frozen: bool,
+    last_told: Snapshot,
+}
+
+impl PhoneToasts {
+    pub fn set_visible(
+        &mut self,
+        on: bool,
+        frozen: bool,
+        now: Instant,
+        base_active: bool,
+    ) -> Option<Value> {
+        self.tick(now, base_active);
+        (self.is_visible, self.is_frozen) = (on, frozen);
+        self.sync_clock(now, base_active);
+        self.take_snapshot()
+    }
+
+    pub fn settle(&mut self, now: Instant, base_active: bool) -> Option<Value> {
+        self.tick(now, base_active);
+        self.sync_clock(now, base_active);
+        self.take_snapshot()
+    }
+
+    pub fn next_in(&self, now: Instant) -> Option<Duration> {
+        let since = self.ticked_at?;
+        let expiry = self.queue.next_expiry()?;
+        let elapsed = now.saturating_duration_since(since);
+        Some(expiry.saturating_sub(elapsed))
+    }
+
+    pub fn add(
+        &mut self,
+        kind: Kind,
+        words: Words,
+        now: Instant,
+        base_active: bool,
+    ) -> Option<Value> {
+        self.tick(now, base_active);
+        self.queue.add(kind, words, None);
+        self.sync_clock(now, base_active);
+        self.take_snapshot()
+    }
+
+    pub fn failed(
+        &mut self,
+        what: &str,
+        why: &str,
+        now: Instant,
+        base_active: bool,
+    ) -> Option<Value> {
+        self.add(Kind::Failed, Words::failed(what, why), now, base_active)
+    }
+
+    pub fn cant(&mut self, words: &str, now: Instant, base_active: bool) -> Option<Value> {
+        self.add(Kind::Cant, Words::of(words), now, base_active)
+    }
+
+    pub fn close(&mut self, id: u64, now: Instant, base_active: bool) -> Option<Value> {
+        self.tick(now, base_active);
+        self.queue.close(id, Duration::ZERO);
+        self.sync_clock(now, base_active);
+        self.take_snapshot()
+    }
+
+    pub fn clear(&mut self) -> Option<Value> {
+        self.queue.clear();
+        self.ticked_at = None;
+        self.take_snapshot()
+    }
+
+    fn tick(&mut self, now: Instant, base_active: bool) {
+        let should_tick = base_active && self.is_visible && !self.is_frozen;
+        if let Some(since) = self.ticked_at {
+            self.queue.is_front = true;
+            self.queue
+                .pass(now.saturating_duration_since(since), Duration::ZERO);
+        }
+        self.queue.is_front = should_tick;
+    }
+
+    fn sync_clock(&mut self, now: Instant, base_active: bool) {
+        let should_tick = base_active && self.is_visible && !self.is_frozen;
+        self.queue.is_front = should_tick;
+        self.ticked_at = (should_tick && !self.queue.is_empty()).then_some(now);
+    }
+
+    fn take_snapshot(&mut self) -> Option<Value> {
+        let now: Snapshot = self
+            .queue
+            .all()
+            .iter()
+            .map(|toast| {
+                (
+                    toast.id,
+                    toast.kind,
+                    toast.words.what.clone(),
+                    toast.words.more.clone(),
+                )
+            })
+            .collect();
+        if now == self.last_told {
+            return None;
+        }
+        self.last_told = now;
+        let shown = self.queue.all().iter().map(|toast| Shown {
+            id: toast.id,
+            kind: toast.kind,
+            icon: toast.kind.icon(),
+            what: &toast.words.what,
+            more: toast.words.more.as_deref(),
+        });
+        Some(json!({"heard": "toasts", "toasts": shown.collect::<Vec<_>>()}))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SECOND: Duration = Duration::from_secs(1);
+
+    #[test]
+    fn staggered_toasts_expire_independently_and_unrelated_settles_never_postpone() {
+        let start = Instant::now();
+        let mut toasts = PhoneToasts::default();
+        assert!(toasts.set_visible(true, false, start, true).is_none());
+
+        let t0 = start + 60 * SECOND;
+        let first = toasts
+            .add(Kind::Done, Words::of("First"), t0, true)
+            .expect("first snapshot");
+        assert_eq!(first["toasts"].as_array().unwrap().len(), 1);
+        assert_eq!(toasts.next_in(t0), Some(3 * SECOND));
+
+        let t1 = t0 + SECOND;
+        assert!(toasts.settle(t1, true).is_none());
+        assert_eq!(toasts.next_in(t1), Some(2 * SECOND));
+
+        let t2 = t0 + 2 * SECOND;
+        let both = toasts
+            .add(Kind::Done, Words::of("Second"), t2, true)
+            .expect("both snapshot");
+        assert_eq!(both["toasts"].as_array().unwrap().len(), 2);
+        assert_eq!(toasts.next_in(t2), Some(SECOND));
+
+        let t3 = t0 + 3 * SECOND;
+        let only_second = toasts.settle(t3, true).expect("first expired");
+        let list = only_second["toasts"].as_array().unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0]["what"], "Second");
+        assert_eq!(toasts.next_in(t3), Some(2 * SECOND));
+
+        let t4 = t2 + 3 * SECOND;
+        let empty = toasts.settle(t4, true).expect("second expired");
+        assert!(empty["toasts"].as_array().unwrap().is_empty());
+        assert_eq!(toasts.next_in(t4), None);
+    }
+
+    #[test]
+    fn pausing_visibility_or_foreground_freezes_timers_until_resumed() {
+        let start = Instant::now();
+        let mut toasts = PhoneToasts::default();
+        toasts.set_visible(true, false, start, true);
+        toasts.add(Kind::Done, Words::of("Copied"), start, true);
+
+        let t1 = start + SECOND;
+        assert!(toasts.settle(t1, false).is_none());
+        assert_eq!(toasts.next_in(t1), None);
+
+        let t2 = t1 + 120 * SECOND;
+        assert!(toasts.settle(t2, true).is_none());
+        assert_eq!(toasts.next_in(t2), Some(2 * SECOND));
+
+        assert!(
+            toasts
+                .set_visible(false, false, t2 + SECOND, true)
+                .is_none()
+        );
+        assert_eq!(toasts.next_in(t2 + SECOND), None);
+
+        let t3 = t2 + 60 * SECOND;
+        assert!(toasts.set_visible(true, false, t3, true).is_none());
+        assert_eq!(toasts.next_in(t3), Some(SECOND));
+
+        let empty = toasts.settle(t3 + SECOND, true).expect("expired");
+        assert!(empty["toasts"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn frozen_mode_keeps_toasts_until_closed_or_cleared() {
+        let start = Instant::now();
+        let mut toasts = PhoneToasts::default();
+        toasts.set_visible(true, true, start, true);
+        let said = toasts
+            .failed("Couldn't rename", "refused", start, true)
+            .expect("snapshot");
+        let id = said["toasts"][0]["id"].as_u64().unwrap();
+        assert_eq!(toasts.next_in(start), None);
+        assert!(toasts.settle(start + 60 * SECOND, true).is_none());
+
+        let closed = toasts.close(id, start + 60 * SECOND, true).expect("closed");
+        assert!(closed["toasts"].as_array().unwrap().is_empty());
+    }
+}

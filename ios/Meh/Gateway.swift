@@ -449,7 +449,11 @@ final class Gateway {
     private(set) var newNeedsProject = false
     var pageWaiting: [String: String] = [:]
     var hasQueue = false
-    var trouble: String?
+    var toasts: [Toast] = []
+    var coveringSheets = 0
+    var isToastsVisible = false
+    @ObservationIgnored var announcedToasts: Set<UInt64> = []
+    @ObservationIgnored private var reportedToastsVisible: Bool?
     var answered: Set<String> = []
     var drafts: [String: String] = [:]
     var draftCursorAtStart: [String: Int] = [:]
@@ -622,7 +626,11 @@ final class Gateway {
         switch standing {
         case .unpaired, .removed: invited = url.absoluteString
         default:
-            trouble = "This \(Platform.device) is paired with \(gatewayName ?? "a gateway") already. To pair it with another, unpair it in Settings first."
+            toast(
+                .cant,
+                "This \(Platform.device) is paired with \(gatewayName ?? "a gateway") already.",
+                more: "To pair it with another, unpair it in Settings first."
+            )
         }
     }
 
@@ -633,8 +641,30 @@ final class Gateway {
             keepDrafts()
             tell(["ask": "mock", "scenario": scenario, "instant": instant])
         default:
-            trouble = "This \(Platform.device) is paired with \(gatewayName ?? "a gateway") already. Unpair it in Settings first."
+            toast(
+                .cant,
+                "This \(Platform.device) is paired with \(gatewayName ?? "a gateway") already.",
+                more: "Unpair it in Settings first."
+            )
         }
+    }
+
+    func toast(_ kind: Toast.Kind, _ what: String, more: String? = nil) {
+        var ask: [String: Any] = ["ask": "toast", "kind": kind.rawValue, "what": what]
+        if let more { ask["more"] = more }
+        tell(ask)
+    }
+
+    func closeToast(_ id: UInt64) {
+        toasts.removeAll { $0.id == id }
+        tell(["ask": "close_toast", "toast": id])
+    }
+
+    func setToastsVisible(_ on: Bool) {
+        isToastsVisible = on
+        guard reportedToastsVisible != on else { return }
+        reportedToastsVisible = on
+        tell(["ask": "toasts_visible", "on": on, "frozen": Shot.asked != nil])
     }
 
     var cutOff: String? {
@@ -952,8 +982,8 @@ final class Gateway {
         case "attached":
             guard let key = said["key"] as? String else { return }
             attached[key] = Attached.all(said["attached"])
-        case "trouble":
-            trouble = said["text"] as? String
+        case "toasts":
+            toasts = Self.read(ToastsHeard.self, from: data)?.toasts ?? []
         case "skills": skillsHeard += 1
         case "drawings": Drawings.shared.hear(said)
         case "project_icons": ProjectIcons.shared.hear(said)
@@ -998,6 +1028,7 @@ final class Gateway {
             }
             if nextShutOut != nil {
                 Notifications.shared.clearAll()
+                toasts = []
             }
         }
         you = said["you"] as? String
@@ -1006,6 +1037,7 @@ final class Gateway {
         case "unpaired":
             standing = .unpaired
             pushRelay = true
+            toasts = []
         case "connecting": standing = .connecting
         case "online": standing = .online
         case "offline": standing = .offline(why)
@@ -1037,6 +1069,10 @@ final class Gateway {
         (todos, signIns) = ([], [])
         signInSheet = nil
         panelOpen = nil
+        toasts = []
+        savings = []
+        announcedToasts = []
+        exports.clear()
         looks.leavesItsGateway()
         html.disconnect()
     }
@@ -1086,7 +1122,6 @@ final class Gateway {
 
     private func hearReply(_ said: [String: Any]) {
         guard let id = (said["id"] as? NSNumber)?.uint64Value, let answer = replies.removeValue(forKey: id) else {
-            if let error = said["error"] as? String { trouble = error }
             return
         }
         if let error = said["error"] as? String {

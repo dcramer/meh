@@ -122,6 +122,9 @@ impl Actor {
             .values_mut()
             .for_each(|generation| *generation += 1);
         self.told_new = None;
+        self.gateway_generation += 1;
+        self.operation_generation += 1;
+        self.clear_toasts();
         self.savings.forgets();
         self.tell(self.savings.said());
         let locked = std::mem::take(&mut self.lock.waits).into_iter();
@@ -257,6 +260,7 @@ impl Actor {
                 self.connect(paired.clone());
                 self.tell_drafts();
                 self.tell_standing();
+                self.hand_over_saved();
                 self.reply(id, Ok(json!({"gateway": paired.gateway_name})));
             }
             Err(error) => {
@@ -287,6 +291,7 @@ impl Actor {
                         self.bring_project_icons();
                     }
                     self.tell_drafts();
+                    self.hand_over_saved();
                 }
                 self.board.reaches();
                 if let Standing::Connecting | Standing::Offline(_) | Standing::Suspended =
@@ -315,6 +320,7 @@ impl Actor {
                             self.shut_out.set(None);
                             self.pairing_attempt += 1;
                             self.tell_drafts();
+                            self.hand_over_saved();
                         }
                         self.has_synced = true;
                         self.you.has_a_fresh_list();
@@ -373,6 +379,8 @@ impl Actor {
             Told::Refused(why) => {
                 let was_removed = self.shut_out.is_removed();
                 self.shut_out.set(Some(ShutOut::Removed));
+                self.operation_generation += 1;
+                self.clear_toasts();
                 self.board.was_refused();
                 let next = Standing::Removed(why);
                 if self.standing == next && !was_removed {
@@ -384,6 +392,8 @@ impl Actor {
             Told::Suspended => {
                 let was_blocked = self.shut_out.is_blocked();
                 self.shut_out.set(Some(ShutOut::Blocked));
+                self.operation_generation += 1;
+                self.clear_toasts();
                 if self.standing == Standing::Suspended && !was_blocked {
                     self.tell_standing();
                 } else {

@@ -52,6 +52,10 @@ impl You {
         self.is_in_front
     }
 
+    pub fn is_covered(&self) -> bool {
+        self.is_covered
+    }
+
     pub fn comes_to_front(&mut self, now_ms: u64) -> bool {
         let needs_a_fresh_list = !self.is_in_front && self.comes_back(now_ms);
         self.is_in_front = true;

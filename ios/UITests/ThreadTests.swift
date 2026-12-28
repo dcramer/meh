@@ -243,8 +243,17 @@ final class ThreadTests: PhoneTests {
         let stop = phone.see(phone.named("Stop saving mehd-linux-x64"), "that it downloads")
         phone.see(phone.text(saying: " of 93 MB"), "how far it is")
         phone.shoot("saving")
-        stop.tap()
-        phone.gone(stop, "the download, once stopped")
+        if !phone.hasColumns {
+            phone.showSidebar()
+            phone.shown(stop, "the download on the thread list")
+            phone.shoot("saving-on-list")
+            stop.tap()
+            phone.gone(stop, "the download, once stopped on the list")
+            phone.openThread("Fix the session timeout banner")
+        } else {
+            stop.tap()
+            phone.gone(stop, "the download, once stopped")
+        }
         file("notes.md").tap()
         let save = phone.shown(phone.named("Save notes.md"), "the file in the panel")
         phone.see(phone.text(saying: "The binary has the new timer"), "what the file says")

@@ -27,6 +27,7 @@ import kotlin.math.roundToInt
 
 val LocalCovered = staticCompositionLocalOf { false }
 val LocalBehindMenu = staticCompositionLocalOf { false }
+val LocalOnCoverToasts = staticCompositionLocalOf<((Boolean) -> Unit)?> { null }
 private val LocalInDrawer = staticCompositionLocalOf { false }
 
 @Composable
@@ -123,59 +124,93 @@ fun Shell(gateway: Gateway) {
     if (gateway.shotOpens != null && canOpen) LaunchedEffect(Unit) {
         trail.thread?.let { card.openForShot(gateway, it) } ?: choosing.openForShot(gateway.shotOpens)
     }
-    gateway.signIn?.let { signIn ->
-        val profile = gateway.state.rows("profiles").find { it.str("id") == signIn.str("profile") }
-        if (profile != null) AddProfileSheet(gateway, profile, signIn.str("device").ifEmpty { null },
-            dismiss = { gateway.signIn = null }, habitat = signIn.str("habitat").ifEmpty { null })
+    val signInProfile = gateway.signIn?.let { signIn ->
+        gateway.state.rows("profiles").find { it.str("id") == signIn.str("profile") }
     }
-    if (gateway.shot == "limits") LaunchedEffect(trail.thread) {
-        gateway.showsUsage = trail.thread?.let(gateway::info)?.str("profile")
+    LaunchedEffect(gateway.signIn, signInProfile) {
+        if (gateway.signIn != null && signInProfile == null) gateway.signIn = null
     }
-    gateway.showsUsage?.let { profile ->
-        UsageSheet(gateway, profile, { trail.go(Place.Settings("profile:$it")) }) { gateway.showsUsage = null }
+    val onCoverToasts = remember(gateway) {
+        { on: Boolean ->
+            gateway.coveringSheets = if (on) gateway.coveringSheets + 1 else (gateway.coveringSheets - 1).coerceAtLeast(0)
+        }
     }
-    val kept = rememberSaveableStateHolder()
-    trail.page?.id?.let { page -> DisposableEffect(page) { onDispose { kept.removeState(page) } } }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val phone = maxWidth < 600.dp || maxHeight < 480.dp
-        val talkSize = if (phone) TalkSize.onItsOwn else TalkSize.besideOthers
-        val three = maxWidth >= 1080.dp
-        val isAway = phone && (trail.atThreads || trail.panel != null) || !phone && trail.expanded
-        val covered = isAway || card.showsAll || gateway.showsUsage != null
-        LaunchedEffect(card.showsAll && isAway) {
-            if (card.showsAll && isAway) {
-                trail.expanded = false
-                trail.atThreads = false
-                if (phone) trail.closePanel()
+    CompositionLocalProvider(LocalOnCoverToasts provides onCoverToasts) {
+        gateway.signIn?.let { signIn ->
+            if (signInProfile != null) AddProfileSheet(gateway, signInProfile, signIn.str("device").ifEmpty { null },
+                dismiss = { gateway.signIn = null }, habitat = signIn.str("habitat").ifEmpty { null })
+        }
+        if (gateway.shot == "limits") LaunchedEffect(trail.thread) {
+            gateway.showsUsage = trail.thread?.let(gateway::info)?.str("profile")
+        }
+        gateway.showsUsage?.let { profile ->
+            UsageSheet(gateway, profile, { trail.go(Place.Settings("profile:$it")) }) { gateway.showsUsage = null }
+        }
+        val kept = rememberSaveableStateHolder()
+        trail.page?.id?.let { page -> DisposableEffect(page) { onDispose { kept.removeState(page) } } }
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val screenHeight = maxHeight
+            val phone = maxWidth < 600.dp || screenHeight < 480.dp
+            val talkSize = if (phone) TalkSize.onItsOwn else TalkSize.besideOthers
+            val three = maxWidth >= 1080.dp
+            val isAway = phone && (trail.atThreads || trail.panel != null) || !phone && trail.expanded
+            val covered = isAway || card.showsAll || gateway.showsUsage != null
+            val hasModalPanel = phone && trail.panel != null
+            val hasCoveringSheet = gateway.coveringSheets > 0 || card.showsAll
+            val toastsVisible = !hasCoveringSheet
+            LaunchedEffect(toastsVisible) {
+                gateway.setToastsVisible(toastsVisible)
             }
-        }
-        DisposableEffect(covered, trail.thread) {
-            gateway.notifications.visible = trail.thread.takeUnless { covered }
-            onDispose { gateway.notifications.visible = null }
-        }
-        LaunchedEffect(covered) {
-            focus.clearFocus()
-            gateway.ask("covered", "on" to covered)
-        }
-        BackHandler(phone && !trail.atThreads) { trail.atThreads = true }
-        BackHandler(trail.canGoBack && !(phone && trail.atThreads)) { trail.goesBack() }
-        val menu = remember { FocusRequester() }
-        val hasMenu = choosing.isOpen && !choosing.showsAll || card.isOpen && !card.showsAll
-        CompositionLocalProvider(
-            LocalCovered provides covered, LocalBehindMenu provides hasMenu, LocalTalkSize provides talkSize
-        ) {
-            val back = if (choosing.isOpen) choosing::back else card::back
-            val isBehind = if (hasMenu) Modifier.interceptKeys(menu, back).leadsTo(menu).clearAndSetSemantics {} else Modifier
-            Box(isBehind.fillMaxSize()) {
-                if (phone) Drawer(gateway, choosing, card, acts, trail, kept)
-                else Columns(gateway, choosing, card, acts, trail, kept, three)
+            DisposableEffect(Unit) {
+                onDispose { gateway.setToastsVisible(false) }
             }
+            LaunchedEffect(card.showsAll && isAway) {
+                if (card.showsAll && isAway) {
+                    trail.expanded = false
+                    trail.atThreads = false
+                    if (phone) trail.closePanel()
+                }
+            }
+            DisposableEffect(covered, trail.thread) {
+                gateway.notifications.visible = trail.thread.takeUnless { covered }
+                onDispose { gateway.notifications.visible = null }
+            }
+            LaunchedEffect(covered) {
+                focus.clearFocus()
+                gateway.ask("covered", "on" to covered)
+            }
+            BackHandler(phone && !trail.atThreads) { trail.atThreads = true }
+            BackHandler(trail.canGoBack && !(phone && trail.atThreads)) { trail.goesBack() }
+            val menu = remember { FocusRequester() }
+            val hasMenu = choosing.isOpen && !choosing.showsAll || card.isOpen && !card.showsAll
+            CompositionLocalProvider(
+                LocalCovered provides covered, LocalBehindMenu provides hasMenu, LocalTalkSize provides talkSize
+            ) {
+                val back = if (choosing.isOpen) choosing::back else card::back
+                val isBehind = if (hasMenu) Modifier.interceptKeys(menu, back).leadsTo(menu).clearAndSetSemantics {} else Modifier
+                Box(isBehind.fillMaxSize()) {
+                    if (phone) Drawer(gateway, choosing, card, acts, trail, kept)
+                    else Columns(gateway, choosing, card, acts, trail, kept, three)
+                    if (!hasModalPanel && !hasCoveringSheet) {
+                        val toastTop = Size.bar.grown + 8.dp
+                        val toastMax = (screenHeight - toastTop - 80.dp).coerceAtLeast(80.dp)
+                        ToastOverlay(
+                            gateway = gateway,
+                            alignment = if (phone) Alignment.TopCenter else Alignment.TopEnd,
+                            topInset = toastTop,
+                            horizontalPadding = if (phone) 16.dp else 32.dp,
+                            maxHeight = if (screenHeight < 480.dp) toastMax else null,
+                            modifier = Modifier.safeDrawingPadding()
+                        )
+                    }
+                }
+            }
+            CompositionLocalProvider(LocalTalkSize provides talkSize) {
+                ChoiceMenu(gateway, choosing, menu)
+                ThreadCardOver(gateway, card, acts, menu) { trail.go(Place.Settings(it)) }
+            }
+            Asking(gateway, acts)
         }
-        CompositionLocalProvider(LocalTalkSize provides talkSize) {
-            ChoiceMenu(gateway, choosing, menu)
-            ThreadCardOver(gateway, card, acts, menu) { trail.go(Place.Settings(it)) }
-        }
-        Asking(gateway, acts)
     }
 
     val ready = when (gateway.shot) {
@@ -294,7 +329,7 @@ private fun SidePanel(gateway: Gateway, card: ThreadCard, trail: Trail, wide: Bo
     val showMessage = { if (wide) trail.expanded = false else trail.closePanel() }
     val covered = !wide && trail.atThreads || card.showsAll || gateway.showsUsage != null
     CompositionLocalProvider(LocalCovered provides covered) {
-        PanelPane(gateway, thread, trail, expand, coversThread = !wide || trail.expanded, showMessage)
+        PanelPane(gateway, thread, trail, expand, isModal = !wide, showMessage)
     }
 }
 

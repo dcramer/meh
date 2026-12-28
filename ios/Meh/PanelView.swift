@@ -140,23 +140,23 @@ struct PanelButtons: View {
 struct PanelPane: View {
     @Binding var open: OpenPanel
     let canExpand: Bool
-    let coversThread: Bool
+    let isModal: Bool
     @Binding var isWide: Bool
     let showMessage: () -> Void
     let openThread: (String) -> Void
     let close: () -> Void
     @Environment(\.look) private var look
+    @Environment(\.textScale) private var scale
 
     var body: some View {
-        VStack(spacing: 0) {
+        ZStack(alignment: .top) {
             PanelPages(
                 open: $open, buttons: PanelButtons(canExpand: canExpand, isWide: $isWide, close: close),
                 showMessage: showMessage, openThread: openThread
             )
             .id(open.thread)
-            if coversThread {
-                VStack(spacing: 0) { ThreadNews() }
-                    .padding(.bottom, 6)
+            if isModal {
+                ToastOverlay(alignment: .top, topInset: scale.holds(Size.bar) + 8)
             }
         }
         .background(look.ink)

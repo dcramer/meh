@@ -18,7 +18,6 @@ import androidx.compose.ui.window.Dialog
 import org.json.JSONObject
 
 fun Gateway.act(thread: String, action: String, vararg pairs: Pair<String, Any?>) {
-    trouble = null
     ask("tell", "thread" to thread, "command" to json("do" to action, *pairs))
 }
 

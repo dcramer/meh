@@ -155,7 +155,6 @@ struct NewThreadScreen: View {
 
     @ViewBuilder
     private var said: some View {
-        let trouble = trouble ?? gateway.trouble ?? gateway.speech.trouble
         VStack(alignment: .leading, spacing: 8) {
             if let notice = choices?.notice, notice != trouble {
                 Text(notice)

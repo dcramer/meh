@@ -134,7 +134,13 @@ fun LivePane(
             }
             glass.note?.let { line ->
                 Note(line, picture, Modifier.align(Alignment.BottomCenter)) { text ->
-                    gateway.reportTrouble { gateway.request(json("ask" to "send_note", "thread" to thread, "text" to text)) }
+                    try {
+                        gateway.request(json("ask" to "send_note", "thread" to thread, "text" to text))
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        gateway.toast("failed", error.message ?: "Couldn't send that note.")
+                    }
                 }
             }
         }
@@ -164,7 +170,7 @@ private fun Gateway.attachScreen(thread: String, image: Bitmap) {
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
-            trouble = "Couldn't attach that picture."
+            toast("failed", "Couldn't attach that picture.")
         }
     }
 }

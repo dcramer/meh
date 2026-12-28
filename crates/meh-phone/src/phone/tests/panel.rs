@@ -438,7 +438,18 @@ fn an_older_gateway_is_said_to_need_an_update() {
     let link = json!({"call": "openPanel", "name": "changes", "detail": "a.rs"});
     says(&mut its.bench, thread, link);
     its.draws();
-    assert_eq!(its.hears("trouble")["text"], json!(why));
+    let says = |said: &Value| {
+        let last = said["toasts"].as_array().and_then(|all| all.last())?;
+        let what = last["what"].as_str()?;
+        Some(match last["more"].as_str() {
+            Some(more) => format!("{what}: {more}"),
+            None => what.to_owned(),
+        })
+    };
+    assert_eq!(
+        says(&its.hears("toasts")).as_deref(),
+        Some(why.trim_end_matches('.'))
+    );
 }
 
 #[test]
@@ -459,13 +470,19 @@ fn a_link_opens_the_panel_that_says_it_opens_that() {
         path: "a.rs".to_owned(),
         line: Some(4),
     };
-    its.bench
-        .actor
-        .finished(Done::Opened(thread, Ok(opened.clone())));
+    its.bench.actor.finished(Done::Opened(
+        its.bench.actor.operation_generation,
+        thread,
+        Ok(opened.clone()),
+    ));
     its.draws();
-    assert_eq!(its.hears("trouble")["text"], ON_YOUR_COMPUTER);
+    assert_eq!(its.hears("toasts")["toasts"][0]["what"], ON_YOUR_COMPUTER);
     its.has(Some(vec![place("own:other", &[FILE])]));
-    its.bench.actor.finished(Done::Opened(thread, Ok(opened)));
+    its.bench.actor.finished(Done::Opened(
+        its.bench.actor.operation_generation,
+        thread,
+        Ok(opened),
+    ));
     its.draws();
     let said = its.hears("open_panel");
     assert_eq!(said["panel"], "own:other");
@@ -495,32 +512,32 @@ fn a_click_whose_answer_was_lost_goes_again_and_a_second_tap_doesnt() {
     its.sees("After");
     let again = its.asked(CLICK);
     assert_eq!(again, first, "it's the same click");
-    its.hears_no_more("trouble");
+    its.hears_no_more("toasts");
 }
 
 #[test]
 fn each_outcome_of_a_click_is_told() {
     let other = ThreadId::made_at(9);
     let didnt = "Couldn't do that: ";
-    let changed = format!("{didnt}it changed meanwhile. Look at it again");
-    let refused = format!("{didnt}no pull request");
-    let unsure = "That may have worked: meh tried to do that, but it took too long";
+    let changed = format!("{didnt}It changed meanwhile. Look at it again.");
+    let refused = format!("{didnt}No pull request.");
+    let unsure = "That may have worked: meh tried to do that, but it took too long.";
     for (did, kind, says) in [
         (json!({"did": "done", "thread": other}), "go", json!(other)),
         (
             json!({"did": "done", "but": "one stayed"}),
-            "trouble",
+            "toasts",
             json!("Not all of that worked: One stayed."),
         ),
         (
             json!({"did": "refused", "why": "no pull request"}),
-            "trouble",
+            "toasts",
             json!(refused),
         ),
-        (json!({"did": "changed"}), "trouble", json!(changed)),
+        (json!({"did": "changed"}), "toasts", json!(changed)),
         (
             json!({"did": "may_have_worked", "why": "it took too long"}),
-            "trouble",
+            "toasts",
             json!(unsure),
         ),
     ] {
@@ -532,11 +549,16 @@ fn each_outcome_of_a_click_is_told() {
         its.click();
         let said = its.hears(kind);
         let told = if kind == "go" {
-            &said["thread"]
+            said["thread"].clone()
         } else {
-            &said["text"]
+            let last = &said["toasts"][0];
+            let what = last["what"].as_str().expect("what");
+            match last["more"].as_str() {
+                Some(more) => json!(format!("{what}: {more}")),
+                None => json!(what),
+            }
         };
-        assert_eq!(told, &says);
+        assert_eq!(told, says);
         its.answers(&text("After"));
         its.sees("After");
     }
@@ -553,7 +575,7 @@ fn a_click_that_did_nothing_changes_nothing_on_the_screen() {
     its.says.will_say_to(CLICK, Ok(nothing));
     its.click();
     its.until(|said| said["heard"] == "clicking" && said["on"] == false);
-    for kind in ["look", "looks_are_old", "go", "trouble"] {
+    for kind in ["look", "looks_are_old", "go", "toasts"] {
         its.hears_no_more(kind);
     }
 }

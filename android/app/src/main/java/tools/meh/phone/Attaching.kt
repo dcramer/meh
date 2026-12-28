@@ -93,6 +93,7 @@ private fun ContentResolver.attachment(uri: Uri, media: Boolean, cache: File): B
 }
 
 private fun Gateway.attach(draft: String, uris: List<Uri>, pictures: Boolean) {
+    val epoch = gatewayEpoch
     scope.launch {
         val failures = linkedSetOf<String>()
         arrives(draft) { set ->
@@ -104,8 +105,10 @@ private fun Gateway.attach(draft: String, uris: List<Uri>, pictures: Boolean) {
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                failures += error.message?.takeIf { it.startsWith("Couldn't") } ?: "Couldn't read that file."
-                trouble = failures.toList().takeLast(mostFailuresTold).joinToString("\n")
+                val message = error.message?.takeIf { it.startsWith("Couldn't") } ?: "Couldn't read that file."
+                if (failures.add(message) && failures.size <= mostFailuresTold && gatewayEpoch == epoch) {
+                    toast("failed", message)
+                }
             }
         }
     }

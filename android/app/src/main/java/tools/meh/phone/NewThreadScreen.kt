@@ -59,11 +59,12 @@ private fun NewThread(
     }
     var hasComposed by remember { mutableStateOf(false) }
     var starting by remember { mutableStateOf(false) }
+    var trouble by remember { mutableStateOf<String?>(null) }
     DisposableEffect(Unit) { onDispose { gateway.keepDrafts() } }
     LaunchedEffect(gateway.html.openPrompt) {
         val incoming = gateway.html.openPrompt ?: return@LaunchedEffect
         gateway.html.openPrompt = null
-        gateway.trouble = null
+        trouble = null
         if (incoming.needsProject) {
             selected = ""
             hasComposed = true
@@ -96,6 +97,7 @@ private fun NewThread(
     }
     val id = project?.str("id")
     val choices = gateway.start?.takeIf { composing == id }
+    LaunchedEffect(id, choices?.toString()) { trouble = null }
     var lastComposing by remember { mutableStateOf(composing) }
     LaunchedEffect(composing) {
         val changed = composing != lastComposing
@@ -114,15 +116,18 @@ private fun NewThread(
     fun start(project: String) {
         if (starting) return
         starting = true
+        trouble = null
         gateway.scope.launch {
             try {
-                gateway.reportTrouble {
-                    val thread = gateway.send(draft, json("ask" to "start", "project" to project))
-                    if (thread is String) {
-                        gateway.lastProject = project
-                        started(thread)
-                    }
+                val thread = gateway.send(draft, json("ask" to "start", "project" to project))
+                if (thread is String) {
+                    gateway.lastProject = project
+                    started(thread)
                 }
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                trouble = error.message ?: "Couldn't start the thread."
             } finally {
                 starting = false
             }
@@ -151,10 +156,10 @@ private fun NewThread(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     val notice = choices?.str("notice").orEmpty()
-                    if (notice.isNotEmpty() && notice != gateway.trouble) {
+                    if (notice.isNotEmpty() && notice != trouble) {
                         Text(notice, style = Type.control, color = look.quiet)
                     }
-                    gateway.trouble?.let { FailedLine(it) }
+                    trouble?.let { FailedLine(it) }
                 }
                 Composer(
                     gateway, draft, "What should we work on?", column, canSend = id != null && !starting, project = id

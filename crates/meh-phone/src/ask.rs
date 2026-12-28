@@ -11,7 +11,7 @@ use crate::{
     skills,
     usage::ShownBy,
 };
-use meh_client::{html_page, look::Theme, said};
+use meh_client::{html_page, look::Theme, said, toasts::Kind as ToastKind};
 use meh_link::api::{Input, ScreenRef, notifications::PushRegistration};
 use meh_proto::{
     event::ModelChoice,
@@ -89,6 +89,20 @@ pub enum Ask {
     },
     Covered {
         on: bool,
+    },
+    ToastsVisible {
+        on: bool,
+        #[serde(default)]
+        frozen: bool,
+    },
+    Toast {
+        kind: ToastKind,
+        what: String,
+        #[serde(default)]
+        more: Option<String>,
+    },
+    CloseToast {
+        toast: u64,
     },
     Leaving,
     Lock,
@@ -369,6 +383,8 @@ impl Ask {
                 | Self::LookAgain
                 | Self::Zone { .. }
                 | Self::Covered { .. }
+                | Self::ToastsVisible { .. }
+                | Self::CloseToast { .. }
                 | Self::Chose { .. }
                 | Self::Leaving
                 | Self::Lock
@@ -397,6 +413,8 @@ impl Ask {
                 | Self::LookAgain
                 | Self::Zone { .. }
                 | Self::Covered { .. }
+                | Self::ToastsVisible { .. }
+                | Self::CloseToast { .. }
                 | Self::Leaving
                 | Self::Lock
                 | Self::Unlock
@@ -423,6 +441,8 @@ impl Ask {
             | Self::LookAgain
             | Self::Leaving
             | Self::Covered { .. }
+            | Self::ToastsVisible { .. }
+            | Self::CloseToast { .. }
             | Self::Chose { .. }
             | Self::Theme { .. }
             | Self::OtherThreads { .. }
@@ -474,7 +494,8 @@ impl Ask {
             | Self::StartChatGptSignIn { .. }
             | Self::FinishChatGptSignIn(_)
             | Self::SignIn { .. }
-            | Self::StopSignIn => WhileLocked::Waits,
+            | Self::StopSignIn
+            | Self::Toast { .. } => WhileLocked::Waits,
             Self::Pair { .. }
             | Self::Mock { .. }
             | Self::Forget

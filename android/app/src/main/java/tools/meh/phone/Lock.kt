@@ -32,6 +32,7 @@ class PhoneLock(private val gateway: Gateway) {
     private var secure by mutableStateOf(keyguard.isDeviceSecure)
     var known by mutableStateOf(false)
         private set
+    var trouble by mutableStateOf<String?>(null)
     private var locked by mutableStateOf(false)
     private var unasked by mutableStateOf(false)
     private var away by mutableStateOf(true)
@@ -77,8 +78,8 @@ class PhoneLock(private val gateway: Gateway) {
             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                 when (check) {
                     Check.Open -> gateway.ask("unlock")
-                    Check.Enable -> gateway.ask("choose_lock", "on" to true)
-                    Check.Disable -> gateway.ask("choose_lock", "on" to false)
+                    Check.Enable -> keep(true)
+                    Check.Disable -> keep(false)
                     null -> Unit
                 }
                 check = null
@@ -88,7 +89,7 @@ class PhoneLock(private val gateway: Gateway) {
                 check = null
                 gateway.notifications.cancelAnswer()
                 if (code != BiometricPrompt.ERROR_USER_CANCELED && code != BiometricPrompt.ERROR_CANCELED &&
-                    code != BiometricPrompt.ERROR_NEGATIVE_BUTTON) gateway.trouble = message.toString()
+                    code != BiometricPrompt.ERROR_NEGATIVE_BUTTON) trouble = message.toString()
             }
         })
     }
@@ -145,13 +146,27 @@ class PhoneLock(private val gateway: Gateway) {
 
     fun decline() {
         previewed = true
-        gateway.ask("choose_lock", "on" to false)
+        trouble = null
+        keep(false)
+    }
+
+    private fun keep(enabled: Boolean) {
+        trouble = null
+        gateway.scope.launch {
+            try {
+                gateway.request(json("ask" to "choose_lock", "on" to enabled))
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                trouble = error.message ?: "Couldn't keep that."
+            }
+        }
     }
 
     private fun authenticate(why: Check) {
         val owner = prompt ?: return
         if (checking) return
-        gateway.trouble = null
+        trouble = null
         check = why
         owner.authenticate(BiometricPrompt.PromptInfo.Builder()
             .setTitle(why.title)
@@ -205,7 +220,7 @@ fun LockOffer(gateway: Gateway) {
         Text("Use your screen lock for meh", Modifier.semantics { heading() }, style = Type.pageTitle, color = look.text)
         Text("meh can run things on your devices. This keeps out anyone else who's holding your $device.",
             style = Type.reading, color = look.quiet, lineHeight = 24.sp)
-        gateway.trouble?.let { FailedLine(it) }
+        gateway.lock.trouble?.let { FailedLine(it) }
         Spacer(Modifier.weight(1f))
         LockButton("Use screen lock", gateway.lock) { gateway.lock.choose(true) }
         Box(Modifier.align(Alignment.CenterHorizontally)) { QuietButton("Not now", gateway.lock::decline) }

@@ -38,7 +38,12 @@ fun PanelButtons(on: OnPanel, node: JSONObject, isWide: Boolean = false) {
     }
 }
 
-private fun OnPanel.presses(button: JSONObject, typed: String? = null, taken: () -> Unit = {}) {
+private fun OnPanel.presses(
+    button: JSONObject,
+    typed: String? = null,
+    taken: () -> Unit = {},
+    failed: ((String) -> Unit)? = null
+) {
     val link = button.str("link")
     if (link.isNotEmpty()) return gateway.ask("open_link", "url" to link)
     val prompt = button.obj("prompt")
@@ -50,8 +55,8 @@ private fun OnPanel.presses(button: JSONObject, typed: String? = null, taken: ()
     val click = click(button.str("action"))
     if (typed != null) click.put("typed", typed)
     val confirm = button.str("confirm")
-    if (confirm.isNotEmpty()) return asks(Question(confirm, button.str("label"), click, taken))
-    gateway.clicks(click, taken)
+    if (confirm.isNotEmpty()) return asks(Question(confirm, button.str("label"), click, taken, failed))
+    gateway.clicks(click, taken, failed)
 }
 
 @Composable
@@ -60,17 +65,31 @@ private fun FieldWithButton(on: OnPanel, button: JSONObject) {
     val field = button.getJSONObject("ask")
     val initial = field.str("initial")
     var typed by rememberSaveable(initial) { mutableStateOf(initial) }
+    var trouble by remember(initial) { mutableStateOf<String?>(null) }
     val send = {
-        on.presses(button, typed) {
-            focus.clearFocus()
-            typed = initial
-        }
+        trouble = null
+        on.presses(
+            button,
+            typed,
+            taken = {
+                trouble = null
+                focus.clearFocus()
+                typed = initial
+            },
+            failed = { trouble = it }
+        )
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.weight(1f)) {
-            FilterField(field.str("label"), typed, go = { if (!on.isBusy && !on.waits) send() }) { typed = it }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.weight(1f)) {
+                FilterField(field.str("label"), typed, go = { if (!on.isBusy && !on.waits) send() }) {
+                    typed = it
+                    trouble = null
+                }
+            }
+            PanelButton(on, button, press = send)
         }
-        PanelButton(on, button, press = send)
+        trouble?.let { FailedLine(it) }
     }
 }
 

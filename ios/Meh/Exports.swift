@@ -10,6 +10,10 @@ final class Exports: NSObject, UIDocumentPickerDelegate {
         askNext()
     }
 
+    func clear() {
+        waiting.removeAll()
+    }
+
     private func askNext() {
         guard asking == nil, !waiting.isEmpty, let top = Self.top else { return }
         let file = waiting.removeFirst()

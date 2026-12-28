@@ -201,7 +201,7 @@ fn an_action_that_asks_first_goes_only_once_its_confirmed() {
     assert_eq!(clicked.len(), 1, "one yes is one click");
     assert_eq!(clicked[0]["user_activation"], Value::Null, "a click is one");
     assert_eq!(clicked[0]["action"], json!({"does": "asks", "about": 7}));
-    page.its.hears_no_more("trouble");
+    page.its.hears_no_more("toasts");
 }
 
 #[test]

@@ -34,6 +34,7 @@ use crate::{
     skills,
     speech::{Speech, YourWords},
     starting::Starting,
+    toasts::PhoneToasts,
     todos,
     usage::Usage,
     view,
@@ -67,6 +68,7 @@ use meh_client::{
     speech::Words,
     tabs::Key,
     tells::{Host, Platform},
+    toasts::{Kind as ToastKind, Words as ToastWords},
     views::SharedDid,
     words::sentence,
 };
@@ -140,12 +142,14 @@ enum Done {
     DoorOpened(Option<u64>, Option<ProfileId>, Result<Door, String>),
     AgentSignInBegan(ProfileId, Option<Ended<u64>>),
     CodeSent(ProfileId, Option<u64>, Option<Ended<()>>),
-    Opened(ThreadId, Result<Opened, String>),
+    Opened(u64, ThreadId, Result<Opened, (String, String)>),
     Clicked(ThreadId, Option<Ended<Clicked>>),
     HtmlActionEnded(RequestRef, ThreadId, SharedDid, Option<Ended<Clicked>>),
     HtmlDetailsRead(RequestRef, Result<Value, String>),
     PictureFailed(ThreadId, String),
-    KeptBlock(Result<PathBuf, String>),
+    KeptBlock(u64, Result<PathBuf, (String, String)>),
+    Copied(u64, Result<Value, (String, String)>),
+    SignInChecked(u64, Result<Option<String>, ClientError>),
     Went(u64, Went),
     Attached(Option<u64>, Of, u64, Result<drafts::Arrived, String>),
     ProjectIcon(String, Option<Vec<u8>>),
@@ -361,6 +365,9 @@ struct Actor {
     project_icons: ProjectIcons,
     sign_ins: SignIns,
     savings: Savings,
+    toasts: PhoneToasts,
+    gateway_generation: u64,
+    operation_generation: u64,
     handed: AllHanded,
 }
 
@@ -421,6 +428,9 @@ impl Actor {
             large: None,
             attachments: Attachments::default(),
             savings: Savings::new(&home),
+            toasts: PhoneToasts::default(),
+            gateway_generation: 0,
+            operation_generation: 0,
             handed: AllHanded::new(&home),
             home: home.clone(),
             mock: None,
@@ -481,10 +491,13 @@ impl Actor {
         all.into_iter().for_each(|said| self.tell(said));
     }
 
-    fn reply(&self, id: Option<u64>, answer: Result<Value, String>) {
+    fn reply(&mut self, id: Option<u64>, answer: Result<Value, String>) {
         let Some(id) = id else {
-            if let Err(error) = answer {
-                self.tell(json!({"heard": "trouble", "text": error}));
+            if let Err(error) = answer
+                && self.board.link.is_some()
+                && !self.shut_out.is_shut_out()
+            {
+                self.toast_words(ToastKind::Failed, ToastWords::of(&error));
             }
             return;
         };
@@ -596,15 +609,12 @@ impl Actor {
     fn happened(&mut self, happened: Happened) {
         for notice in self.board.happened(happened) {
             match notice {
-                Notice::Problem(Problem { what, why, .. }) => {
-                    self.tell(json!({"heard": "trouble", "text": format!("{what}: {why}")}));
-                }
+                Notice::Problem(Problem { what, why, .. }) => self.toast_failed(&what, &why),
                 Notice::Answered(answer) => self.answered(&answer),
                 Notice::NotAnswered(answer, problem) => self.not_answered(&answer, &problem),
-                Notice::NotSent(thread, _) if self.page.thread() == Some(thread) => {}
-                Notice::NotSent(_, Problem { what, why, .. }) => {
-                    self.tell(json!({"heard": "trouble", "text": format!("{what}. {why}")}));
-                }
+                Notice::NotSent(thread, _)
+                    if self.page.thread() == Some(thread) && !self.you.is_covered() => {}
+                Notice::NotSent(_, Problem { what, why, .. }) => self.toast_failed(&what, &why),
                 Notice::SettingsAreBack => {}
                 Notice::Opens(url) => self.tell(json!({"heard": "sign_in_page", "url": url})),
                 Notice::Drawings(drawings) => {
@@ -633,6 +643,7 @@ impl Actor {
         loop {
             let locks = after(self.lock.locks_in(Moment::now()));
             let settles = after(self.you.says_in(Instant::now()));
+            let toast_expires = after(self.toasts.next_in(Instant::now()));
             tokio::select! {
                 asked = asks.recv() => match asked {
                     Some(asked) => self.ask(asked),
@@ -654,12 +665,14 @@ impl Actor {
                 _ = used.tick(), if self.you.is_in_front() => self.a_minute_passes(),
                 () = locks => {}
                 () = settles => {}
+                () = toast_expires => {}
             }
             self.settle();
         }
     }
 
     fn settle(&mut self) {
+        self.settle_toasts_at(Instant::now());
         if let Some(said) = self.sign_ins.follows_the_browser(&self.board) {
             self.dirty = true;
             self.tell(said);
@@ -838,8 +851,10 @@ impl Actor {
                 self.starts_chatgpt_sign_in(id, profile, door)
             }
             Done::DoorOpened(id, _, Err(why)) => self.reply(id, Err(why)),
-            Done::Opened(thread, Ok(opened)) => self.opened(thread, opened),
-            Done::Opened(_, Err(why)) => self.reply(None, Err(why)),
+            Done::Opened(generation, _, _)
+                if generation != self.operation_generation || self.shut_out.is_shut_out() => {}
+            Done::Opened(_, thread, Ok(opened)) => self.opened(thread, opened),
+            Done::Opened(_, _, Err((what, why))) => self.toast_failed(&what, &why),
             Done::Clicked(thread, ended) => self.clicked(thread, ended),
             Done::HtmlActionEnded(request, thread, told, ended) => {
                 let is_told = self.html.finish_action(request, &told, ended.as_ref());
@@ -851,14 +866,27 @@ impl Actor {
             Done::PictureFailed(thread, path) => self.panel.picture_failed(thread, path),
             Done::ProjectIcon(sum, png) => self.finished_project_icon(sum, png),
             Done::Waited => self.dirty = true,
-            Done::KeptBlock(Ok(path)) => {
+            Done::KeptBlock(generation, _) if generation != self.gateway_generation => {}
+            Done::KeptBlock(_, Ok(path)) => {
                 self.savings.is_ready(&path);
                 self.hand_over_saved();
             }
-            Done::KeptBlock(Err(why)) => self.reply(None, Err(why)),
+            Done::KeptBlock(_, Err((what, why))) => self.toast_failed(&what, &why),
+            Done::Copied(generation, _)
+                if generation != self.operation_generation || self.shut_out.is_shut_out() => {}
+            Done::Copied(_, Ok(said)) => self.tell(said),
+            Done::Copied(_, Err((what, why))) => self.toast_failed(&what, &why),
+            Done::SignInChecked(generation, _)
+                if generation != self.operation_generation || self.shut_out.is_shut_out() => {}
+            Done::SignInChecked(_, Ok(Some(why))) => self.toast_cant(&why),
+            Done::SignInChecked(_, Ok(None)) => {}
+            Done::SignInChecked(_, Err(error)) => {
+                self.toast_failed("Couldn't check sign-in", &paired::words(&error));
+            }
             Done::Went(saving, went) => {
                 if let Some((name, error)) = self.savings.went(saving, went) {
-                    self.reply(None, Err(format!("Couldn't save {name}: {error}")));
+                    let why = self.board.why(&error);
+                    self.toast_failed(&format!("Couldn't save {name}"), &why);
                 }
                 self.tell(self.savings.said());
                 self.hand_over_saved();
@@ -873,7 +901,7 @@ impl Actor {
             return;
         }
         if !self.manages() {
-            return self.says_trouble(DOESNT_MANAGE);
+            return self.toast_cant(DOESNT_MANAGE);
         }
         match sign_ins::goes(&self.board.index, to) {
             None => {}
@@ -887,26 +915,21 @@ impl Actor {
     }
 
     fn asks_to_sign_in(
-        &self,
+        &mut self,
         profile: ProfileId,
         device: Option<DeviceId>,
         habitat: Option<HabitatKind>,
     ) {
         if !self.manages() {
-            return self.says_trouble(DOESNT_MANAGE);
+            return self.toast_cant(DOESNT_MANAGE);
         }
         let Some(looks) = sign_ins::looks_where_its_set_up(&self.board, profile, device) else {
             let index = &self.board.index;
             return self.tell(sign_ins::on_the_sheet(index, profile, device, habitat));
         };
-        let ear = self.ear.clone();
+        let (done, generation) = (self.done.clone(), self.operation_generation);
         self.runtime.spawn(async move {
-            let why = looks
-                .await
-                .unwrap_or_else(|error| Some(paired::words(&error)));
-            if let Some(why) = why {
-                ear(json!({"heard": "trouble", "text": why}).to_string());
-            }
+            let _ = done.send(Done::SignInChecked(generation, looks.await));
         });
     }
 
@@ -925,7 +948,7 @@ impl Actor {
         }
     }
 
-    fn asking<T, F>(&self, id: Option<u64>, asks: impl FnOnce(Link) -> F)
+    fn asking<T, F>(&mut self, id: Option<u64>, asks: impl FnOnce(Link) -> F)
     where
         T: serde::Serialize + Send + 'static,
         F: Future<Output = Result<T, ClientError>> + Send + 'static,
@@ -940,7 +963,7 @@ impl Actor {
                 Ok(value) => json!({"heard": "reply", "id": id, "ok": value}),
                 Err(error) => json!({"heard": "reply", "id": id, "error": paired::words(&error)}),
             };
-            if id.is_some() || said.get("error").is_some() {
+            if id.is_some() {
                 ear(said.to_string());
             }
         });
@@ -1147,6 +1170,28 @@ impl Actor {
             Ask::Covered { on } => {
                 self.you.covers(on);
                 self.dirty = true;
+            }
+            Ask::ToastsVisible { on, frozen } => {
+                let active = self.toasts_active();
+                if let Some(said) = self.toasts.set_visible(on, frozen, Instant::now(), active) {
+                    self.tell(said);
+                }
+            }
+            Ask::Toast { kind, what, more } => {
+                let words = match more {
+                    Some(more) => ToastWords {
+                        what: what.trim_end_matches('.').to_owned(),
+                        more: Some(sentence(&more)),
+                    },
+                    None => ToastWords::of(&what),
+                };
+                self.toast_words(kind, words);
+            }
+            Ask::CloseToast { toast } => {
+                let active = self.toasts_active();
+                if let Some(said) = self.toasts.close(toast, Instant::now(), active) {
+                    self.tell(said);
+                }
             }
             Ask::Chose { thread } => self.you.chooses(thread, now_ms()),
             Ask::Leaving => {
@@ -1430,6 +1475,12 @@ impl Actor {
             Ask::Picture { thread, path } => return self.picture(id, Linked { thread, path }),
             Ask::SaveFile { thread, path } => {
                 let started = self.saves(Linked { thread, path });
+                if id.is_none() {
+                    if let Err(why) = started {
+                        self.toast_cant(&why);
+                    }
+                    return;
+                }
                 return self.reply(id, started.map(|()| Value::Null));
             }
             Ask::SaveThing(its) => match its.thing {
@@ -1447,6 +1498,12 @@ impl Actor {
                         thread: its.thread,
                         path,
                     });
+                    if id.is_none() {
+                        if let Err(why) = started {
+                            self.toast_cant(&why);
+                        }
+                        return;
+                    }
                     return self.reply(id, started.map(|()| Value::Null));
                 }
                 ShownId::Gallery(_) => {}
@@ -1540,8 +1597,51 @@ impl Actor {
         self.tell(json!({"heard": "go", "thread": thread}));
     }
 
-    fn says_trouble(&self, words: &str) {
-        self.tell(json!({"heard": "trouble", "text": words}));
+    fn toasts_active(&self) -> bool {
+        self.is_looked_at() && !self.shut_out.is_shut_out()
+    }
+
+    fn settle_toasts_at(&mut self, now: Instant) {
+        let active = self.toasts_active();
+        if let Some(said) = self.toasts.settle(now, active) {
+            self.tell(said);
+        }
+    }
+
+    fn clear_toasts(&mut self) {
+        if let Some(said) = self.toasts.clear() {
+            self.tell(said);
+        }
+    }
+
+    fn toast_words(&mut self, kind: ToastKind, words: ToastWords) {
+        if self.board.link.is_none() || self.shut_out.is_shut_out() {
+            return;
+        }
+        let active = self.toasts_active();
+        if let Some(said) = self.toasts.add(kind, words, Instant::now(), active) {
+            self.tell(said);
+        }
+    }
+
+    fn toast_failed(&mut self, what: &str, why: &str) {
+        if self.board.link.is_none() || self.shut_out.is_shut_out() {
+            return;
+        }
+        let active = self.toasts_active();
+        if let Some(said) = self.toasts.failed(what, why, Instant::now(), active) {
+            self.tell(said);
+        }
+    }
+
+    fn toast_cant(&mut self, words: &str) {
+        if self.board.link.is_none() || self.shut_out.is_shut_out() {
+            return;
+        }
+        let active = self.toasts_active();
+        if let Some(said) = self.toasts.cant(words, Instant::now(), active) {
+            self.tell(said);
+        }
     }
 }
 

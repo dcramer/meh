@@ -22,6 +22,7 @@ mod sign_ins;
 mod skills;
 mod speech;
 mod starting;
+mod toasts;
 mod todos;
 mod usage;
 mod view;

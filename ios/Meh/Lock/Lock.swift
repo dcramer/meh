@@ -8,6 +8,7 @@ final class Lock {
     private(set) var isOn = false
     private(set) var isChecking = false
     private(set) var hasOpened = false
+    var trouble: String?
     private var isLocked = false
     private var isAway = false
     private var isUnasked = false
@@ -70,11 +71,13 @@ final class Lock {
 
     func choose(_ on: Bool) async {
         guard !isChecking else { return }
+        trouble = nil
         guard await check(to: on ? "Lock meh" : "Stop locking meh") == .you else { return }
         await keep(on)
     }
 
     func decline() async {
+        trouble = nil
         await keep(false)
     }
 
@@ -89,7 +92,7 @@ final class Lock {
         do {
             try await gateway?.ask(["ask": "choose_lock", "on": on])
         } catch {
-            gateway?.trouble = error.localizedDescription
+            trouble = error.localizedDescription
         }
     }
 

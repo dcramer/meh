@@ -213,7 +213,6 @@ final class Acts {
     }
 
     private func tell(_ thread: String, _ command: [String: Any]) {
-        gateway.trouble = nil
         gateway.tell(["ask": "tell", "thread": thread, "command": command])
     }
 }

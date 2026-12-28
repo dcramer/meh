@@ -45,14 +45,22 @@ struct PanelClick {
     let action: String
     let typed: String?
 
-    @MainActor func goes(through gateway: Gateway, taken: @escaping @MainActor () -> Void = {}) {
+    @MainActor func goes(
+        through gateway: Gateway,
+        taken: @escaping @MainActor () -> Void = {},
+        failed: (@MainActor (String) -> Void)? = nil
+    ) {
         let click = place.asks("click", ["at": at, "from": from, "action": action, "typed": typed ?? NSNull()])
         Task {
             do {
                 _ = try await gateway.ask(click)
                 taken()
             } catch {
-                gateway.trouble = error.localizedDescription
+                if let failed {
+                    failed(error.localizedDescription)
+                } else {
+                    gateway.toast(.failed, error.localizedDescription)
+                }
             }
         }
     }
@@ -63,6 +71,7 @@ struct PanelQuestion {
     let button: String
     let click: PanelClick
     let taken: @MainActor () -> Void
+    var failed: (@MainActor (String) -> Void)? = nil
 }
 
 struct PanelContent: View {

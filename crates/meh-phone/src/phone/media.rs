@@ -55,7 +55,7 @@ fn copied(block: &Block, bytes: Vec<u8>, handed: &Handed) -> io::Result<Value> {
 }
 
 impl Actor {
-    pub(super) fn picture(&self, id: Option<u64>, linked: Linked) {
+    pub(super) fn picture(&mut self, id: Option<u64>, linked: Linked) {
         let (turns, done) = (self.panel.takes_turns(), self.done.clone());
         let handed = self.handed.to_a_panel.clone();
         self.asking(id, |link| async move {
@@ -80,12 +80,13 @@ impl Actor {
         large.map(|large| &large.page)
     }
 
-    pub(super) fn frame(&self, id: Option<u64>, of: Option<PageOf>, path: &str) {
+    pub(super) fn frame(&mut self, id: Option<u64>, of: Option<PageOf>, path: &str) {
         let of = match &of {
             None => None,
             Some(PageOf::Thing(thing)) => Some(thing),
             Some(PageOf::Html) => {
-                return self.reply(id, Ok(frame_json(self.html.server().frame(path))));
+                let found = frame_json(self.html.server().frame(path));
+                return self.reply(id, Ok(found));
             }
         };
         let Some(page) = self.page_of(of) else {
@@ -97,7 +98,7 @@ impl Actor {
         });
     }
 
-    pub(super) fn serves(&self, id: Option<u64>, of: Option<PageOf>, path: &str) {
+    pub(super) fn serves(&mut self, id: Option<u64>, of: Option<PageOf>, path: &str) {
         let page = match &of {
             None => self.page_of(None),
             Some(PageOf::Thing(thing)) => self.page_of(Some(thing)),
@@ -192,17 +193,21 @@ impl Actor {
         let Some((block, asked)) = page.and_then(|page| page.copies_block(at)) else {
             return;
         };
-        let (ear, handed) = (self.ear.clone(), self.handed.to_read_once.clone());
+        let (done, generation, handed) = (
+            self.done.clone(),
+            self.operation_generation,
+            self.handed.to_read_once.clone(),
+        );
         self.runtime.spawn(async move {
             let bytes = asked.await;
             meh_telemetry::blocking(move || {
                 let said = bytes
-                    .map_err(|error| paired::words(&error))
+                    .map_err(|error| ("Couldn't copy that".to_owned(), paired::words(&error)))
                     .and_then(|bytes| {
-                        copied(&block, bytes, &handed).map_err(|error| error.to_string())
+                        copied(&block, bytes, &handed)
+                            .map_err(|error| ("Couldn't copy that".to_owned(), error.to_string()))
                     });
-                let trouble = |text| json!({"heard": "trouble", "text": text});
-                ear(said.unwrap_or_else(trouble).to_string());
+                let _ = done.send(Done::Copied(generation, said));
             });
         });
     }
@@ -212,17 +217,21 @@ impl Actor {
         let Some((block, asked)) = page.and_then(|page| page.copies_file(path)) else {
             return;
         };
-        let (ear, handed) = (self.ear.clone(), self.handed.to_read_once.clone());
+        let (done, generation, handed) = (
+            self.done.clone(),
+            self.operation_generation,
+            self.handed.to_read_once.clone(),
+        );
         self.runtime.spawn(async move {
             let bytes = asked.await;
             meh_telemetry::blocking(move || {
                 let said = bytes
-                    .map_err(|error| paired::words(&error))
+                    .map_err(|error| ("Couldn't copy that".to_owned(), paired::words(&error)))
                     .and_then(|bytes| {
-                        copied(&block, bytes, &handed).map_err(|error| error.to_string())
+                        copied(&block, bytes, &handed)
+                            .map_err(|error| ("Couldn't copy that".to_owned(), error.to_string()))
                     });
-                let trouble = |text| json!({"heard": "trouble", "text": text});
-                ear(said.unwrap_or_else(trouble).to_string());
+                let _ = done.send(Done::Copied(generation, said));
             });
         });
     }
@@ -232,32 +241,39 @@ impl Actor {
         let Some((name, asked)) = page.and_then(|page| page.saves_block(at)) else {
             return;
         };
-        let (folder, done) = (self.savings.a_folder(), self.done.clone());
+        let (folder, done, generation) = (
+            self.savings.a_folder(),
+            self.done.clone(),
+            self.gateway_generation,
+        );
         self.runtime.spawn(async move {
             let kept = match asked.await {
                 Ok(bytes) => savings::keeps(folder, &name, &bytes).map_err(|it| it.to_string()),
                 Err(error) => Err(paired::words(&error)),
             };
-            let kept = kept.map_err(|why| format!("Couldn't save {name}: {why}"));
-            let _ = done.send(Done::KeptBlock(kept));
+            let kept = kept.map_err(|why| (format!("Couldn't save {name}"), why));
+            let _ = done.send(Done::KeptBlock(generation, kept));
         });
     }
 
     pub(super) fn opens_file(&self, link: &Link, linked: Linked) {
-        let (link, done) = (link.clone(), self.done.clone());
+        let (link, done, generation) = (link.clone(), self.done.clone(), self.operation_generation);
         self.runtime.spawn(async move {
             let (thread, name) = (linked.thread, files::name_in(&linked.path));
             let opened = files::open(&link, linked).await;
-            let opened = opened.map_err(|error| format!("Couldn't open {name}: {error}"));
-            let _ = done.send(Done::Opened(thread, opened));
+            let opened =
+                opened.map_err(|error| (format!("Couldn't open {name}"), error.to_string()));
+            let _ = done.send(Done::Opened(generation, thread, opened));
         });
     }
 
     pub(super) fn opened(&mut self, thread: ThreadId, opened: Opened) {
         let at = match opened {
             Opened::Saves { path } => {
-                let started = self.saves(Linked { thread, path });
-                return self.reply(None, started.map(|()| Value::Null));
+                if let Err(why) = self.saves(Linked { thread, path }) {
+                    self.toast_cant(&why);
+                }
+                return;
             }
             Opened::View {
                 path,

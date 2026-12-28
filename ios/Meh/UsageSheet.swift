@@ -9,6 +9,7 @@ struct ShowsUsage: ViewModifier {
         content.sheet(isPresented: Binding(get: { gateway.showsUsage != nil }, set: { if !$0 { gateway.showsUsage = nil } })) {
             if let profile = gateway.showsUsage {
                 UsageSheet(profile: profile, openProfile: openProfile)
+                    .coversToasts()
                     .environment(gateway)
                     .environment(\.look, look)
             }

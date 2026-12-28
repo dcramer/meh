@@ -620,6 +620,13 @@ internal fun Sheet(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val look = LocalLook.current
+    val onCover = LocalOnCoverToasts.current
+    if (!hasPages && onCover != null) {
+        DisposableEffect(onCover) {
+            onCover(true)
+            onDispose { onCover(false) }
+        }
+    }
     ModalBottomSheet(
         onDismissRequest = dismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = large),

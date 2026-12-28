@@ -22,11 +22,14 @@ fn an_account_set_up_on_its_device_is_looked_for_there_and_never_opens_the_sheet
     });
     bench.heard();
     says(&mut bench, thread, json!({"call": "signIn"}));
-    let runtime = bench.actor.runtime.clone();
-    let heard = runtime.block_on(meh_testing::until(
-        async || bench.heard(),
-        |heard| heard.iter().any(|said| said["heard"] == "trouble"),
-    ));
+    let done = bench
+        .actor
+        .runtime
+        .block_on(meh_testing::soon(bench.done.recv()))
+        .expect("checked");
+    bench.actor.finished(done);
+    let heard = bench.heard();
+    assert!(heard.iter().any(|said| said["heard"] == "toasts"));
     assert!(!heard.iter().any(|said| said["heard"] == "sign_in"));
 }
 

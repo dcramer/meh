@@ -99,7 +99,6 @@ class Choosing(private val gateway: Gateway) {
 
     fun pick(choice: JSONObject) {
         val pick = choice.obj("pick") ?: return
-        gateway.trouble = null
         gateway.ask("pick", "pick" to pick)
         showsAll = false
         if (lists.size > 1) path = emptyList() else close()

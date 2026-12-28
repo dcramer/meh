@@ -46,6 +46,7 @@ private struct FieldWithButton: View {
     let button: PanelButton
     let field: PanelButton.Ask
     @State private var typed: String
+    @State private var trouble: String?
     @Environment(Gateway.self) private var gateway
 
     init(on: OnPanel, button: PanelButton, field: PanelButton.Ask) {
@@ -54,33 +55,55 @@ private struct FieldWithButton: View {
     }
 
     var body: some View {
-        HStack(spacing: 8) {
-            FilterField(words: field.label, typed: $typed)
-                .submitLabel(.go)
-                .onSubmit {
-                    if !on.waits, gateway.looks.clicking != on.place {
-                        button.press(on, typed: typed, through: gateway, taken: taken)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                FilterField(words: field.label, typed: $typed)
+                    .submitLabel(.go)
+                    .onSubmit {
+                        if !on.waits, gateway.looks.clicking != on.place {
+                            submit()
+                        }
                     }
-                }
-                .named(field.label)
-            PanelButtonView(on: on, button: button, typed: typed, taken: taken).fixedSize()
+                    .onChange(of: typed) { trouble = nil }
+                    .named(field.label)
+                PanelButtonView(on: on, button: button, typed: typed, taken: taken, failed: failed).fixedSize()
+            }
+            if let trouble {
+                FailedLine(words: trouble).named("Field trouble")
+            }
         }
     }
 
+    private func submit() {
+        trouble = nil
+        button.press(on, typed: typed, through: gateway, taken: taken, failed: failed)
+    }
+
     private func taken() {
+        trouble = nil
         Keyboard.dismiss()
         typed = field.initial
+    }
+
+    private func failed(_ why: String) {
+        trouble = why
     }
 }
 
 private extension PanelButton {
-    @MainActor func press(_ on: OnPanel, typed: String?, through gateway: Gateway, taken: @escaping @MainActor () -> Void) {
+    @MainActor func press(
+        _ on: OnPanel,
+        typed: String?,
+        through gateway: Gateway,
+        taken: @escaping @MainActor () -> Void,
+        failed: (@MainActor (String) -> Void)? = nil
+    ) {
         guard let action, typed?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != true else { return }
         let click = on.click(action, typed: typed)
         if let confirm {
-            on.asks(PanelQuestion(words: confirm, button: label, click: click, taken: taken))
+            on.asks(PanelQuestion(words: confirm, button: label, click: click, taken: taken, failed: failed))
         } else {
-            click.goes(through: gateway, taken: taken)
+            click.goes(through: gateway, taken: taken, failed: failed)
         }
     }
 }
@@ -91,6 +114,7 @@ struct PanelButtonView: View {
     var isWide = false
     var typed: String?
     var taken: @MainActor () -> Void = {}
+    var failed: (@MainActor (String) -> Void)? = nil
     @Environment(Gateway.self) private var gateway
     @Environment(\.openURL) private var openURL
 
@@ -108,7 +132,7 @@ struct PanelButtonView: View {
         } else if let prompt = button.prompt {
             gateway.openPrompt(text: prompt.text, source: prompt.source)
         } else {
-            button.press(on, typed: typed, through: gateway, taken: taken)
+            button.press(on, typed: typed, through: gateway, taken: taken, failed: failed)
         }
     }
 }
@@ -121,7 +145,7 @@ struct AsksPanelQuestion: ViewModifier {
         let isAsking = Binding(get: { question != nil }, set: { if !$0 { question = nil } })
         content
             .alert(question?.words ?? "", isPresented: isAsking, presenting: question) { asked in
-                Button(asked.button) { asked.click.goes(through: gateway, taken: asked.taken) }
+                Button(asked.button) { asked.click.goes(through: gateway, taken: asked.taken, failed: asked.failed) }
                 Button("Cancel", role: .cancel) {}
             }
     }

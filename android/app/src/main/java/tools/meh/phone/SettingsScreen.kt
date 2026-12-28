@@ -22,6 +22,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 @Composable
@@ -44,12 +45,10 @@ fun SettingsScreen(gateway: Gateway, showSidebar: (() -> Unit)?, initial: String
     val devices = gateway.state.rows("devices")
     val device = deviceKind()
     fun open(name: String) {
-        gateway.trouble = null
         path = path + name
     }
     fun openProfile(id: String) = open("profile:$id")
     fun back() {
-        gateway.trouble = null
         if (path.size > 1) {
             pages.removeState(page)
             path = path.dropLast(1)
@@ -200,6 +199,11 @@ private fun Settings(gateway: Gateway, device: String, showSidebar: (() -> Unit)
     val look = LocalLook.current
     val profiles = gateway.state.rows("profiles")
     var unpairing by remember { mutableStateOf(false) }
+    var trouble by remember { mutableStateOf<String?>(null) }
+    DisposableEffect(Unit) {
+        gateway.lock.trouble = null
+        onDispose { gateway.lock.trouble = null }
+    }
     SettingsPage("Settings", null, showSidebar = showSidebar, backToThreads = true) {
         RowGroup("Gateway") {
             HubRow("plug", "Profiles", if (profiles.isEmpty()) "" else profiles.size.toString()) {
@@ -217,7 +221,7 @@ private fun Settings(gateway: Gateway, device: String, showSidebar: (() -> Unit)
         SettingsGroup {
             HubRow("meh-face", "About meh", BuildConfig.VERSION_NAME) { open("about") }
         }
-        gateway.trouble?.let { FailedLine(it) }
+        (trouble ?: gateway.lock.trouble)?.let { FailedLine(it) }
         SettingsGroup {
             Box(Modifier.press { unpairing = true }) {
                 Panel {
@@ -233,7 +237,16 @@ private fun Settings(gateway: Gateway, device: String, showSidebar: (() -> Unit)
         val name = gateway.name.ifEmpty { "your gateway" }
         ConfirmAction("Unpair this $device?", "Unpair this $device", { unpairing = false }, {
             unpairing = false
-            gateway.ask("forget")
+            trouble = null
+            gateway.scope.launch {
+                try {
+                    gateway.request(json("ask" to "forget"))
+                } catch (error: kotlinx.coroutines.CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    trouble = error.message ?: "Couldn't unpair this $device."
+                }
+            }
         }) {
             Text(
                 when (gateway.standing) {

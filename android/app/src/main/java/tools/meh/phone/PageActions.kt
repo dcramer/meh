@@ -63,8 +63,10 @@ fun PageActions(gateway: Gateway) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var exporting by rememberSaveable { mutableStateOf<File?>(null) }
+    var exportingEpoch by rememberSaveable { mutableIntStateOf(0) }
     val save = rememberLauncherForActivityResult(StartActivityForResult()) { result ->
         val file = exporting ?: return@rememberLauncherForActivityResult
+        val epoch = exportingEpoch
         exporting = null
         gateway.scope.launch {
             try {
@@ -80,7 +82,7 @@ fun PageActions(gateway: Gateway) {
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
-                gateway.trouble = "Couldn't save the file."
+                if (gateway.gatewayEpoch == epoch) gateway.toast("failed", "Couldn't save the file.")
             } finally {
                 file.parentFile?.deleteRecursively()
             }
@@ -89,12 +91,14 @@ fun PageActions(gateway: Gateway) {
     LaunchedEffect(exporting, gateway.saves.size) {
         if (exporting != null) return@LaunchedEffect
         val file = gateway.saves.removeFirstOrNull() ?: return@LaunchedEffect
+        val epoch = gateway.gatewayEpoch
         try {
             save.launch(createDocument(file.name))
             exporting = file
+            exportingEpoch = epoch
         } catch (_: ActivityNotFoundException) {
             file.parentFile?.deleteRecursively()
-            gateway.trouble = "Couldn't save the file."
+            if (gateway.gatewayEpoch == epoch) gateway.toast("failed", "Couldn't save the file.")
         }
     }
 
@@ -118,10 +122,11 @@ fun PageActions(gateway: Gateway) {
                 } catch (error: CancellationException) {
                     throw error
                 } catch (_: Exception) {
-                    gateway.trouble = when (action) {
+                    val words = when (action) {
                         "open_link" -> "Couldn't open that link."
                         else -> "Couldn't copy that."
                     }
+                    gateway.toast("failed", words)
                 }
             }
         }

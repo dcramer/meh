@@ -33,7 +33,7 @@ struct ThemeRow: View {
         .accessibilityLabel("Theme")
         .accessibilityValue(chosen.name)
         .named("Theme")
-        .sheet(isPresented: $isChoosing) { Themes(chosen: $chosen) }
+        .sheet(isPresented: $isChoosing) { Themes(chosen: $chosen).coversToasts() }
     }
 }
 

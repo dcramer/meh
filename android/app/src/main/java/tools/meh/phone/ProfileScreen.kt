@@ -98,18 +98,21 @@ internal fun ProfileScreen(gateway: Gateway, profile: JSONObject?, back: () -> U
     var menu by remember { mutableStateOf(false) }
 
     var isAskingAgent by rememberSaveable(id) { mutableStateOf(false) }
+    var trouble by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     FollowUsage(gateway, "profile")
 
     fun askAgent(ask: String) {
         if (isAskingAgent) return
         isAskingAgent = true
-        gateway.trouble = null
+        trouble = null
         scope.launch {
             try {
                 gateway.request(json("ask" to ask, "harness" to profile.str("harness")))
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
             } catch (error: Exception) {
-                gateway.trouble = error.message ?: "Couldn't reach your gateway."
+                trouble = error.message ?: "Couldn't reach your gateway."
             } finally {
                 isAskingAgent = false
             }
@@ -183,7 +186,7 @@ internal fun ProfileScreen(gateway: Gateway, profile: JSONObject?, back: () -> U
             }
         }
         if (key != null) KeySections(gateway, key, name)
-        gateway.trouble?.let { FailedLine(it) }
+        trouble?.let { FailedLine(it) }
     }
     when (dialog) {
         "rename" -> NameDialog("Rename profile", "Rename", "Name", name, { dialog = null }) {

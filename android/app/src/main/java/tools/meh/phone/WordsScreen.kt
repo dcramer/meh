@@ -32,17 +32,11 @@ fun WordsScreen(gateway: Gateway, back: () -> Unit) {
     var heardTrouble by remember { mutableStateOf<Pair<String, String>?>(null) }
     var replacing by remember { mutableStateOf<String?>(null) }
 
-    DisposableEffect(Unit) {
-        gateway.trouble = null
-        onDispose { gateway.trouble = null }
-    }
-
     fun addWord() {
         val word = typed.trim()
         if (word.isEmpty()) return
         trouble = null
         heardTrouble = null
-        gateway.trouble = null
         scope.launch {
             try {
                 gateway.request(json("ask" to "set_word", "word" to word, "on" to true))
@@ -58,7 +52,6 @@ fun WordsScreen(gateway: Gateway, back: () -> Unit) {
     fun removeWord(word: String) {
         trouble = null
         heardTrouble = null
-        gateway.trouble = null
         gateway.ask("set_word", "word" to word, "on" to false)
     }
 
@@ -67,7 +60,6 @@ fun WordsScreen(gateway: Gateway, back: () -> Unit) {
         if (trimmed.isEmpty()) return
         trouble = null
         heardTrouble = null
-        gateway.trouble = null
         scope.launch {
             try {
                 gateway.request(json("ask" to "set_heard_as", "word" to word, "heard" to trimmed, "on" to true))
@@ -82,7 +74,6 @@ fun WordsScreen(gateway: Gateway, back: () -> Unit) {
     fun removeHeard(word: String, heard: String) {
         trouble = null
         heardTrouble = null
-        gateway.trouble = null
         gateway.ask("set_heard_as", "word" to word, "heard" to heard, "on" to false)
     }
 
@@ -91,7 +82,6 @@ fun WordsScreen(gateway: Gateway, back: () -> Unit) {
             "Speech to text writes these when it hears something like them, on all your devices.",
             style = Type.besideTitle, color = look.quiet
         )
-        gateway.trouble?.let { FailedLine(it) }
         if (canEdit || words.isNotEmpty()) {
             SettingsGroup {
                 if (canEdit) {

@@ -114,6 +114,9 @@ struct Shell: View {
                         width: space.size.width, isShort: high == .compact, buttonsOn: edge, crease: Platform.crease(in: space)))
                 let isAway = !seen(in: layout).contains(.place)
                 let isCovered = gateway.showsUsage != nil || card.showsAll || isAway
+                let hasModalPanel = layout.arrangement == .drawer && trail.panel != nil
+                let hasCoveringSheet = gateway.coveringSheets > 0 || card.showsAll
+                let toastsVisible = !hasCoveringSheet
                 Group {
                     switch layout.arrangement {
                     case .drawer:
@@ -138,6 +141,11 @@ struct Shell: View {
                         ) { main } panel: { panel(layout) }
                     }
                 }
+                .overlay {
+                    if !hasModalPanel && !hasCoveringSheet {
+                        shellToasts(in: layout)
+                    }
+                }
                 .environment(\.hasKeyboard, layout.isTyping)
                 .environment(\.talkSize, layout.arrangement.talkSize.holding(scale))
                 .background { if layout.arrangement.isWide { Staying(trail: $trail) } }
@@ -145,6 +153,10 @@ struct Shell: View {
                 .onChange(of: isCovered, initial: true) { _, covered in
                     gateway.tell(["ask": "covered", "on": covered])
                 }
+                .onChange(of: toastsVisible, initial: true) { _, visible in
+                    gateway.setToastsVisible(visible)
+                }
+                .onDisappear { gateway.setToastsVisible(false) }
                 .onChange(of: isFullOfHtml(in: layout), initial: true) { _, isFull in Platform.turns = isFull }
                 .onDisappear { Platform.turns = false }
                 .onChange(of: card.showsAll && isAway) { _, isHidden in
@@ -196,8 +208,11 @@ struct Shell: View {
                         AddProfileSheet(existing: profile, initialDevice: prompt.device, habitat: prompt.habitat) { _ in
                             gateway.signInSheet = nil
                         }
+                        .coversToasts()
+                    } else {
+                        Color.clear.onAppear { gateway.signInSheet = nil }
                     }
-                case .page(let url): SignInPage(url: url, done: gateway.stopSignIn)
+                case .page(let url): SignInPage(url: url, done: gateway.stopSignIn).coversToasts()
                 }
             }
             .environment(gateway)
@@ -274,12 +289,56 @@ struct Shell: View {
     }
 
     @ViewBuilder
+    private func shellToasts(in layout: Layout) -> some View {
+        let bar = scale.holds(Size.bar)
+        switch layout.arrangement {
+        case .drawer:
+            ToastOverlay(
+                alignment: .top,
+                topInset: layout.room.top + bar + 8,
+                leadingInset: Layout.margin,
+                trailingInset: Layout.margin
+            )
+        case .columns:
+            ToastOverlay(
+                alignment: .topTrailing,
+                topInset: layout.room.top + bar + 8,
+                leadingInset: Layout.margin,
+                trailingInset: layout.room.trailing + Layout.margin
+            )
+        case .aboveAndBelow(let crease):
+            let top = layout.room.top + bar + 8
+            let upper = max(crease.lowerBound - SideLayout.besideCrease - top - 8, 80)
+            ToastOverlay(
+                alignment: .top,
+                topInset: top,
+                leadingInset: layout.room.leading + Layout.margin,
+                trailingInset: layout.room.trailing + Layout.margin,
+                maxHeight: upper
+            )
+        case .sideButtonsClosed(let edge), .sideButtonsOpen(let edge, _):
+            let side = SideLayout(layout, on: edge, shown: seen(in: layout))
+            let active = side.shown.last ?? .place
+            let span = side.span(of: active)
+            let leading = span.lowerBound + SideLayout.margin
+            let trailing = max(layout.size.width - span.upperBound, 0) + SideLayout.margin
+            let top = side.top(of: active) + max(side.topLine(in: active) + bar / 2 + 8, bar + 8)
+            ToastOverlay(
+                alignment: side.isOpen ? .topTrailing : .top,
+                topInset: top,
+                leadingInset: leading,
+                trailingInset: trailing
+            )
+        }
+    }
+
+    @ViewBuilder
     private func panel(_ layout: Layout) -> some View {
         if let panel = trail.panel {
             let open = Binding(get: { trail.panel ?? panel }, set: { if trail.panel != nil { trail.panel = $0 } })
             PanelPane(
                 open: open, canExpand: layout.arrangement == .columns,
-                coversThread: !seen(in: layout).contains(.place), isWide: $panelWide,
+                isModal: layout.arrangement == .drawer, isWide: $panelWide,
                 showMessage: { showMessage(in: layout) },
                 openThread: { thread in
                     if thread == trail.place.thread { return showMessage(in: layout) }

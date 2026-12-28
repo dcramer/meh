@@ -98,7 +98,6 @@ final class Speech {
     private(set) var cursor: Spot?
     private(set) var levels = Speech.silence
     private(set) var networkCosts = false
-    var trouble: String?
 
     @ObservationIgnored private weak var gateway: Gateway?
     @ObservationIgnored private var phone: OpaquePointer?
@@ -279,7 +278,6 @@ final class Speech {
     func press(in draft: String) {
         if talk != nil { return stop() }
         guard model == .here else { return }
-        trouble = nil
         guard Microphone.pretended == nil, PretendTalk.says == nil else { return listen(in: draft, isHeld: true) }
         switch AVAudioApplication.shared.recordPermission {
         case .granted: listen(in: draft, isHeld: true)
@@ -287,7 +285,12 @@ final class Speech {
             Task {
                 if await AVAudioApplication.requestRecordPermission() { listen(in: draft, isHeld: false) }
             }
-        default: trouble = "meh can't hear you. Check Microphone in Settings, under Privacy & Security."
+        default:
+            gateway?.toast(
+                .cant,
+                "meh can't hear you.",
+                more: "Check Microphone in Settings, under Privacy & Security."
+            )
         }
     }
 
@@ -375,7 +378,7 @@ final class Speech {
             let hasWhatToSend = talk.sendsOnlyWords ? !text.isEmpty : gateway?.isEmpty(talk.draft) == false
             if hasWhatToSend { talk.sends?() }
         } else if let why = said["failed"] as? String {
-            trouble = why
+            gateway?.toast(.failed, why)
             finish()
         }
     }
@@ -406,7 +409,7 @@ final class Speech {
         microphone.start(hears: hears) { [weak self] why in
             Task { @MainActor in
                 guard let self, self.talk?.number == number else { return }
-                self.trouble = why
+                self.gateway?.toast(.failed, why)
                 self.giveUp()
             }
         }

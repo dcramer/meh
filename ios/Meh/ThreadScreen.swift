@@ -46,7 +46,6 @@ struct ThreadScreen: View {
                     cover
                 }
                 VStack(spacing: 0) {
-                    ThreadNews()
                     if let next {
                         NextBar(title: next.title) {
                             gateway.answered.remove(thread)
@@ -207,7 +206,7 @@ struct ThreadScreen: View {
             do {
                 _ = try await gateway.send(["ask": "say", "thread": thread], from: thread)
             } catch {
-                gateway.trouble = error.localizedDescription
+                gateway.toast(.failed, error.localizedDescription)
             }
             sending = false
         }

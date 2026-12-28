@@ -177,7 +177,7 @@ struct KeySections: View {
         .onChange(of: key) { gateway.tell(["ask": "look_at_key", "key": key]) }
         .onDisappear { gateway.tell(["ask": "look_at_key", "key": NSNull()]) }
         .sheet(isPresented: $picking) {
-            KeyModelsSheet(key: key, name: name) { picking = false }
+            KeyModelsSheet(key: key, name: name) { picking = false }.coversToasts()
         }
     }
 

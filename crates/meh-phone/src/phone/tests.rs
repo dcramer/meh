@@ -153,6 +153,7 @@ fn pairing_with_nothing_there_says_where_it_looked() {
 
 struct Bench {
     actor: Actor,
+    done: UnboundedReceiver<Done>,
     happened: UnboundedReceiver<Happened>,
     came: UnboundedReceiver<Came>,
     heard: Receiver<String>,
@@ -194,6 +195,7 @@ fn just_paired() -> Bench {
     (actor.standing, actor.has_synced) = (Standing::Online, true);
     let mut bench = Bench {
         actor,
+        done: outcomes.done,
         happened: outcomes.happened,
         came: outcomes.came,
         heard,
@@ -359,11 +361,19 @@ impl Bench {
 
     fn trouble(&self) -> String {
         let heard = self.heard();
-        let trouble = heard.iter().find(|said| said["heard"] == "trouble");
-        trouble.expect("trouble")["text"]
-            .as_str()
-            .expect("words")
-            .into()
+        let toasts = heard
+            .iter()
+            .rfind(|said| said["heard"] == "toasts")
+            .expect("toasts");
+        let last = toasts["toasts"]
+            .as_array()
+            .and_then(|all| all.last())
+            .expect("a toast");
+        let what = last["what"].as_str().expect("what");
+        match last["more"].as_str() {
+            Some(more) => format!("{what}: {more}"),
+            None => what.to_owned(),
+        }
     }
 }
 
@@ -484,7 +494,7 @@ fn what_you_send_is_on_the_page_at_once_and_waits_without_an_answer() {
         is_on_its_way
     );
     bench.happens();
-    assert!(!bench.heard().iter().any(|said| said["heard"] == "trouble"));
+    assert!(!bench.heard().iter().any(|said| said["heard"] == "toasts"));
     let outbox = Outbox::open(outbox::folder(&bench.home));
     assert_eq!(outbox.waiting(bench.gateway()), 1, "it's on disk");
     assert_eq!(bench.actor.board.waiting(), 1);
@@ -1054,9 +1064,11 @@ fn exports_wait_while_blocked_and_push_registration_clears_on_gateway_switch() {
     let saved = bench.actor.savings.a_folder().join("report.txt");
     std::fs::create_dir_all(saved.parent().unwrap()).unwrap();
     std::fs::write(&saved, b"secret").unwrap();
-    bench.actor.finished(Done::KeptBlock(Ok(saved)));
+    bench
+        .actor
+        .finished(Done::KeptBlock(bench.actor.gateway_generation, Ok(saved)));
     assert!(
-        !bench.heard().iter().any(|said| said["heard"] == "saved"),
+        !bench.heard().iter().any(|said| said["heard"] == "save"),
         "exports stay withheld while blocked"
     );
 
@@ -1076,7 +1088,7 @@ fn exports_wait_while_blocked_and_push_registration_clears_on_gateway_switch() {
         Some(9),
     ));
     assert!(
-        !bench.heard().iter().any(|said| said["heard"] == "saved"),
+        !bench.heard().iter().any(|said| said["heard"] == "save"),
         "exports from the old gateway are dropped on switch"
     );
     assert!(
@@ -1331,6 +1343,12 @@ fn a_block_you_copy_reaches_the_phone() {
     let mut does = |call: &str, index: usize| {
         let block = json!({"seq": 1, "index": index});
         says(&mut bench, thread, json!({"call": call, "block": block}));
+        let done = bench
+            .actor
+            .runtime
+            .block_on(meh_testing::soon(bench.done.recv()))
+            .expect("copied");
+        bench.actor.finished(done);
         let heard = meh_testing::next_from(&bench.heard);
         serde_json::from_str::<Value>(&heard).expect("JSON")
     };
@@ -1478,8 +1496,11 @@ fn a_link_opens_outside_or_goes_to_its_thread() {
     assert_eq!(opens(subthread), [goes]);
     let page = json!({"call": "openPanel", "name": "page", "detail": "http://127.0.0.1:3000"});
     let elsewhere = "Open that in meh on your computer";
-    let trouble = json!({"heard": "trouble", "text": elsewhere});
-    assert_eq!(opens(page), [trouble]);
+    let opened_page = opens(page);
+    assert_eq!(opened_page.len(), 1);
+    assert_eq!(opened_page[0]["heard"], "toasts");
+    assert_eq!(opened_page[0]["toasts"][0]["kind"], "cant");
+    assert_eq!(opened_page[0]["toasts"][0]["what"], elsewhere);
     let old = ThreadId::made_at(9);
     let goes = json!({"heard": "go", "thread": old});
     let by_link = opens(link(meh_client::link_to(old)));
@@ -1574,7 +1595,7 @@ fn an_archived_thread_goes_at_once_and_stays_when_the_gateway_is_away() {
     );
     bench.happens();
     assert!(is_archived(&bench));
-    assert!(!bench.heard().iter().any(|said| said["heard"] == "trouble"));
+    assert!(!bench.heard().iter().any(|said| said["heard"] == "toasts"));
 }
 
 #[test]
@@ -1887,6 +1908,89 @@ fn what_only_a_computer_can_do_says_so() {
         .expect("sign_in");
     assert!(sign_in["profile"].is_string());
     assert!(sign_in["device"].is_string());
+}
+
+#[test]
+fn toasts_support_close_envelope_session_guards_and_covered_outbox_failures() {
+    let parsed: Asked =
+        serde_json::from_value(json!({"id": 42, "ask": "close_toast", "toast": 7})).unwrap();
+    assert_eq!(parsed.id, Some(42));
+    assert!(matches!(parsed.ask, Ask::CloseToast { toast: 7 }));
+
+    let mut bench = bench();
+    let thread = showing(&mut bench, &json!([]));
+    bench.ask(json!({"ask": "in_front"}));
+    bench.ask(json!({"ask": "toasts_visible", "on": true}));
+    bench.heard();
+
+    bench.ask(json!({"ask": "toast", "kind": "failed", "what": "Couldn't copy", "more": "clipboard busy"}));
+    let added = bench.heard();
+    let list = added
+        .iter()
+        .rfind(|said| said["heard"] == "toasts")
+        .expect("toasts");
+    let first_id = list["toasts"][0]["id"].as_u64().unwrap();
+    assert_eq!(list["toasts"][0]["what"], "Couldn't copy");
+    assert_eq!(list["toasts"][0]["more"], "Clipboard busy.");
+
+    bench.ask(json!({"ask": "close_toast", "toast": first_id}));
+    let closed = bench.heard();
+    let empty = closed
+        .iter()
+        .rfind(|said| said["heard"] == "toasts")
+        .expect("cleared");
+    assert!(empty["toasts"].as_array().unwrap().is_empty());
+
+    let old_op = bench.actor.operation_generation;
+    bench.ask(json!({"ask": "toast", "kind": "cant", "what": "Only on your computer"}));
+    assert!(bench.heard().iter().any(|said| said["heard"] == "toasts"));
+    bench.actor.told(Told::Refused("removed".into()));
+    let after_refused = bench.heard();
+    let cleared = after_refused
+        .iter()
+        .rfind(|said| said["heard"] == "toasts")
+        .expect("cleared on refusal");
+    assert!(cleared["toasts"].as_array().unwrap().is_empty());
+
+    bench.actor.finished(Done::Copied(
+        old_op,
+        Ok(json!({"heard": "copy", "text": "stale"})),
+    ));
+    assert!(!bench.heard().iter().any(|said| said["heard"] == "copy"));
+
+    bench.actor.shut_out.set(None);
+    bench.actor.finished(Done::Copied(
+        old_op,
+        Err(("Couldn't copy that".into(), "stale".into())),
+    ));
+    assert!(!bench.heard().iter().any(|said| said["heard"] == "toasts"));
+
+    bench.actor.finished(Done::Copied(
+        bench.actor.operation_generation,
+        Err(("Couldn't copy that".into(), "current".into())),
+    ));
+    let current = bench.heard();
+    let toast = current
+        .iter()
+        .rfind(|said| said["heard"] == "toasts")
+        .expect("current error toasts");
+    assert!(toast["toasts"][0]["id"].as_u64().unwrap() > first_id);
+
+    let now = Instant::now();
+    bench.actor.settle_toasts_at(now);
+    bench.actor.settle_toasts_at(now + Duration::from_secs(30));
+    let expired = bench.heard();
+    let gone = expired
+        .iter()
+        .rfind(|said| said["heard"] == "toasts")
+        .expect("expired");
+    assert!(gone["toasts"].as_array().unwrap().is_empty());
+
+    assert_eq!(bench.actor.page.thread(), Some(thread));
+    bench.ask(json!({"ask": "covered", "on": true}));
+    assert!(bench.actor.you.is_covered());
+    bench.ask(json!({"ask": "covered", "on": false}));
+    assert!(!bench.actor.you.is_covered());
 }
 
 #[test]

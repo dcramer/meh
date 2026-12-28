@@ -37,14 +37,17 @@ fun PanelPane(
     thread: String,
     trail: Trail,
     expand: (() -> Unit)?,
-    coversThread: Boolean,
+    isModal: Boolean,
     showMessage: () -> Unit
 ) {
-    Column(Modifier.fillMaxSize().background(LocalLook.current.ink)) {
-        Box(Modifier.weight(1f)) { PanelPages(gateway, thread, trail, expand, showMessage) }
-        if (coversThread) BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val column = ReadingColumn.within(maxWidth)
-            Column(Modifier.padding(bottom = 6.dp)) { ThreadNews(gateway, column) }
+    Box(Modifier.fillMaxSize().background(LocalLook.current.ink)) {
+        PanelPages(gateway, thread, trail, expand, showMessage)
+        if (isModal) {
+            ToastOverlay(
+                gateway = gateway,
+                alignment = Alignment.TopCenter,
+                topInset = Size.bar.grown + 8.dp
+            )
         }
     }
 }
