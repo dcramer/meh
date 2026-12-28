@@ -193,7 +193,15 @@ pub async fn inspect(
             organization: None,
         },
     };
-    let models = config_options::list_models(peer, &session, &opened, MOST_MODELS).await?;
+    let models = config_options::list_models(
+        peer,
+        &session,
+        &opened,
+        MOST_MODELS,
+        MOST_MODELS,
+        config_options::RefusedModel::Skip,
+    )
+    .await?;
     let _ = peer
         .request("session/close", json!({"sessionId": session}))
         .await;

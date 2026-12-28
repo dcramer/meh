@@ -50,6 +50,28 @@ impl FakeAcp {
             .await;
     }
 
+    async fn permission(&mut self, options: Value) -> Value {
+        self.say(json!({
+            "jsonrpc": "2.0",
+            "id": 99,
+            "method": "session/request_permission",
+            "params": {"sessionId": SESSION, "options": options}
+        }))
+        .await;
+        let line = meh_testing::soon(self.heard.next_line())
+            .await
+            .unwrap()
+            .unwrap();
+        let reply: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(reply["id"], 99);
+        reply["result"]["outcome"].clone()
+    }
+
+    async fn expect_permission_cancelled(&mut self) {
+        let once = json!([{"optionId": "yes", "kind": "allow_once"}]);
+        assert_eq!(self.permission(once).await, json!({"outcome": "cancelled"}));
+    }
+
     async fn update(&mut self, update: Value) {
         self.say(json!({
             "jsonrpc": "2.0",
@@ -216,6 +238,20 @@ async fn runs_full_turn_with_config_options_tool_step_usage_and_steering() {
         .await;
 
         let prompt = acp.hears("session/prompt").await;
+        let choices = json!([
+            {"optionId": "always", "kind": "allow_always"},
+            {"optionId": "no", "kind": "reject_once"},
+            {"optionId": "yes", "kind": "allow_once"}
+        ]);
+        assert_eq!(
+            acp.permission(choices).await,
+            json!({"outcome": "selected", "optionId": "yes"})
+        );
+        let permanent = json!([{"optionId": "always", "kind": "allow_always"}]);
+        assert_eq!(
+            acp.permission(permanent).await,
+            json!({"outcome": "cancelled"})
+        );
         acp.update(json!({
             "sessionUpdate": "tool_call",
             "toolCallId": "t1",
@@ -337,8 +373,46 @@ async fn runs_full_turn_with_config_options_tool_step_usage_and_steering() {
 }
 
 #[tokio::test]
-async fn suppresses_replay_updates_during_session_load_and_handles_requests_before_start_finishes()
-{
+async fn prefers_resume_without_authenticating_or_loading_history() {
+    let ((host_r, host_w), (bridge_r, bridge_w)) = pipe_pair();
+    let (client, (r, w)) = pipe_pair();
+    let bridge = tokio::spawn(run_session(
+        MockAdapter::new(vec![client]),
+        bridge_r,
+        bridge_w,
+    ));
+    let (host, _incoming) = rpc::connect(host_r, host_w, None);
+    let mut acp = FakeAcp::new(r, w);
+    let server = async {
+        let init = acp.hears("initialize").await;
+        acp.expect_permission_cancelled().await;
+        let about = json!({
+            "authMethods": [{"id": "login", "name": "Login"}],
+            "agentCapabilities": {"loadSession": true, "sessionCapabilities": {"resume": {}}}
+        });
+        acp.answer(&init, about).await;
+        let resume = acp.hears("session/resume").await;
+        assert_eq!(resume["params"]["sessionId"], SESSION);
+        assert_eq!(resume["params"]["cwd"], "/work/api");
+        assert_eq!(resume["params"]["mcpServers"][0]["name"], "meh");
+        acp.answer(
+            &resume,
+            json!({"configOptions": config_with_effort("acme-1", "high")}),
+        )
+        .await;
+    };
+    let (started, ()) = tokio::join!(
+        meh_testing::soon(host.request(wire::START, start_params(Some(SESSION)))),
+        server
+    );
+    assert_eq!(started.unwrap()["session"], SESSION);
+    acp.expect_permission_cancelled().await;
+    drop(host);
+    bridge.await.unwrap();
+}
+
+#[tokio::test]
+async fn refused_resume_falls_back_to_load_and_suppresses_replayed_updates() {
     let ((host_r, host_w), (bridge_r, bridge_w)) = pipe_pair();
     let ((acp_client_r, acp_client_w), (acp_server_r, acp_server_w)) = pipe_pair();
     let adapter = MockAdapter::new(vec![(acp_client_r, acp_client_w)]);
@@ -351,10 +425,15 @@ async fn suppresses_replay_updates_during_session_load_and_handles_requests_befo
         let init = acp.hears("initialize").await;
         acp.answer(
             &init,
-            json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true}}),
+            json!({"protocolVersion": 1, "agentCapabilities": {
+                "loadSession": true, "sessionCapabilities": {"resume": {}}
+            }}),
         )
         .await;
+        let resume = acp.hears("session/resume").await;
+        acp.refuse(&resume, NO_METHOD, "unsupported").await;
         let load = acp.hears("session/load").await;
+        assert_eq!(load["params"], resume["params"]);
         assert_eq!(load["params"]["sessionId"], SESSION);
         acp.update(json!({
             "sessionUpdate": "agent_message_chunk",
@@ -371,20 +450,7 @@ async fn suppresses_replay_updates_during_session_load_and_handles_requests_befo
             "configOptions": config_with_effort("acme-1", "high")
         }))
         .await;
-        acp.say(json!({
-            "jsonrpc": "2.0",
-            "id": 99,
-            "method": "session/request_permission",
-            "params": {"options": [{"optionId": "allow_once", "kind": "allow_once"}]}
-        }))
-        .await;
-        let perm_reply = meh_testing::soon(acp.heard.next_line())
-            .await
-            .unwrap()
-            .unwrap();
-        let perm_reply: Value = serde_json::from_str(&perm_reply).unwrap();
-        assert_eq!(perm_reply["id"], 99);
-        assert_eq!(perm_reply["result"]["outcome"]["optionId"], "allow_once");
+        acp.expect_permission_cancelled().await;
 
         acp.answer(&load, json!({})).await;
         acp
@@ -443,6 +509,7 @@ async fn maps_missing_session_and_unsupported_attachments_and_cancel_stop_reason
         let prompt = acp.hears("session/prompt").await;
         let cancel = acp.hears("session/cancel").await;
         assert_eq!(cancel["params"]["sessionId"], SESSION);
+        acp.expect_permission_cancelled().await;
         acp.answer(&prompt, json!({"stopReason": "cancelled"}))
             .await;
         acp
@@ -552,10 +619,22 @@ async fn emits_cut_off_when_acp_dies_mid_turn_without_marking_unheard_message_dr
 }
 
 #[tokio::test]
-async fn maps_not_found_on_load_to_session_gone_and_auth_required_to_not_signed_in() {
-    for (code, expected) in [
-        (NOT_FOUND, wire::SESSION_GONE),
-        (SIGN_IN_NEEDED, wire::NOT_SIGNED_IN),
+async fn only_missing_or_unsupported_sessions_are_gone() {
+    let load = json!({"loadSession": true});
+    let resume = json!({"sessionCapabilities": {"resume": {}}});
+    let both = json!({"sessionCapabilities": {"resume": {}}, "loadSession": true});
+    for (caps, method, code, expected) in [
+        (load.clone(), "session/load", NOT_FOUND, wire::SESSION_GONE),
+        (load, "session/load", SIGN_IN_NEEDED, wire::NOT_SIGNED_IN),
+        (
+            resume.clone(),
+            "session/resume",
+            NOT_FOUND,
+            wire::SESSION_GONE,
+        ),
+        (resume, "session/resume", INTERNAL, INTERNAL),
+        (both, "session/resume", SIGN_IN_NEEDED, wire::NOT_SIGNED_IN),
+        (json!({}), "", 0, wire::SESSION_GONE),
     ] {
         let ((host_r, host_w), (bridge_r, bridge_w)) = pipe_pair();
         let ((acp_client_r, acp_client_w), (acp_server_r, acp_server_w)) = pipe_pair();
@@ -569,11 +648,14 @@ async fn maps_not_found_on_load_to_session_gone_and_auth_required_to_not_signed_
             let init = acp.hears("initialize").await;
             acp.answer(
                 &init,
-                json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true}}),
+                json!({"protocolVersion": 1, "agentCapabilities": caps}),
             )
             .await;
-            let load = acp.hears("session/load").await;
-            acp.refuse(&load, code, "refused").await;
+            if !method.is_empty() {
+                let request = acp.hears(method).await;
+                acp.refuse(&request, code, "refused").await;
+            }
+            acp
         });
 
         let err = host_peer
@@ -589,6 +671,138 @@ async fn maps_not_found_on_load_to_session_gone_and_auth_required_to_not_signed_
         acp_task.await.unwrap();
         bridge.await.unwrap();
     }
+}
+
+#[tokio::test]
+async fn large_catalog_probes_only_forty_other_models_and_keeps_refusals() {
+    let (client, (r, w)) = pipe_pair();
+    let mut acp = FakeAcp::new(r, w);
+    let adapter = MockAdapter::new(vec![client]);
+    assert_eq!(adapter.max_models(), 5_000);
+    let open: wire::Open = serde_json::from_value(
+        json!({"protocol": 2, "program": "/bin/mock", "keeps_in": "/tmp/kept"}),
+    )
+    .unwrap();
+    let ctx = AccountContext::from(&open);
+    let closers = Arc::new(CloserRegistry::default());
+    let server = async {
+        let init = acp.hears("initialize").await;
+        acp.answer(
+            &init,
+            json!({"agentCapabilities": {"sessionCapabilities": {"close": {}}}}),
+        )
+        .await;
+        let new = acp.hears("session/new").await;
+        let mut options = config_with_effort("m449", "medium");
+        let listed = [json!({"value": " "}), json!({"value": "m0"})]
+            .into_iter()
+            .chain((0..450).map(|i| json!({"value": format!("m{i}")})));
+        options[0]["options"] = listed.collect();
+        acp.answer(
+            &new,
+            json!({"sessionId": SESSION, "configOptions": options}),
+        )
+        .await;
+        for i in 0..40 {
+            let set = acp.hears("session/set_config_option").await;
+            let model = format!("m{i}");
+            assert_eq!(set["params"]["value"], model);
+            if i == 0 {
+                acp.refuse(&set, INTERNAL, "unavailable").await;
+            } else {
+                acp.answer(
+                    &set,
+                    json!({"configOptions": config_with_effort(&model, "high")}),
+                )
+                .await;
+            }
+        }
+        let close = acp.hears("session/close").await;
+        acp.answer(&close, json!({})).await;
+    };
+    let (models, ()) = tokio::join!(
+        probe_models(adapter.as_ref(), &open, &ctx, &closers),
+        server
+    );
+    let models = models.unwrap();
+    assert_eq!(models.len(), 450);
+    assert!(models[0].is_default);
+    assert_eq!(models[0].id, "m449");
+    assert_eq!(models[0].default_effort.as_deref(), Some("medium"));
+    assert_eq!(models[1].id, "m0");
+    assert!(models[1].efforts.is_empty());
+    assert_eq!(models[1].default_effort, None);
+    assert_eq!(models[40].default_effort.as_deref(), Some("high"));
+    assert!(
+        models[41..]
+            .iter()
+            .all(|m| m.efforts.is_empty() && m.default_effort.is_none())
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn effort_probes_share_a_deadline_and_keep_the_rest_of_the_catalog() {
+    let ((r, w), (sr, sw)) = pipe_pair();
+    let (peer, _incoming) = rpc::connect(r, w, None);
+    let mut acp = FakeAcp::new(sr, sw);
+    let mut options = config_with_effort("a", "medium");
+    options[0]["options"] = ["b", "b", "", "c", "d", "e", "a"]
+        .into_iter()
+        .map(|id| json!({"value": id}))
+        .collect();
+    let opened = json!({"configOptions": options});
+    let server = async {
+        let first = acp.hears("session/set_config_option").await;
+        assert_eq!(first["params"]["value"], "b");
+        tokio::time::advance(Duration::from_secs(15)).await;
+        acp.answer(
+            &first,
+            json!({"configOptions": config_with_effort("b", "high")}),
+        )
+        .await;
+        let second = acp.hears("session/set_config_option").await;
+        assert_eq!(second["params"]["value"], "c");
+    };
+    let start = tokio::time::Instant::now();
+    let client = config_options::list_models(
+        &peer,
+        SESSION,
+        &opened,
+        4,
+        40,
+        config_options::RefusedModel::Keep,
+    );
+    let (models, ()) = tokio::join!(client, server);
+    assert_eq!(start.elapsed(), Duration::from_secs(20));
+    let models = models.unwrap();
+    assert_eq!(models.len(), 4);
+    assert_eq!(models[0].default_effort.as_deref(), Some("medium"));
+    assert_eq!(models[1].default_effort.as_deref(), Some("high"));
+    assert!(models[2].efforts.is_empty());
+    assert_eq!(models[3].id, "d");
+    assert!(models[3].efforts.is_empty());
+}
+
+#[tokio::test]
+async fn effort_probe_propagates_sign_in_required() {
+    let ((r, w), (sr, sw)) = pipe_pair();
+    let (peer, _incoming) = rpc::connect(r, w, None);
+    let mut acp = FakeAcp::new(sr, sw);
+    let opened = json!({"configOptions": config_with_effort("acme-1", "medium")});
+    let server = async {
+        let set = acp.hears("session/set_config_option").await;
+        acp.refuse(&set, SIGN_IN_NEEDED, "signed out").await;
+    };
+    let client = config_options::list_models(
+        &peer,
+        SESSION,
+        &opened,
+        2,
+        1,
+        config_options::RefusedModel::Keep,
+    );
+    let (result, ()) = tokio::join!(client, server);
+    assert!(matches!(result, Err(RpcError::Refused(SIGN_IN_NEEDED, ..))));
 }
 
 #[tokio::test]
@@ -1019,20 +1233,7 @@ async fn config_option_update_and_permission_request_during_set_config_option_do
             "configOptions": config_with_effort("acme-1", "high")
         }))
         .await;
-        acp.say(json!({
-            "jsonrpc": "2.0",
-            "id": 77,
-            "method": "session/request_permission",
-            "params": {"options": [{"optionId": "allow_once", "kind": "allow_once"}]}
-        }))
-        .await;
-        let perm_reply = meh_testing::soon(acp.heard.next_line())
-            .await
-            .unwrap()
-            .unwrap();
-        let perm_reply: Value = serde_json::from_str(&perm_reply).unwrap();
-        assert_eq!(perm_reply["id"], 77);
-        assert_eq!(perm_reply["result"]["outcome"]["optionId"], "allow_once");
+        acp.expect_permission_cancelled().await;
 
         acp.answer(
             &set,

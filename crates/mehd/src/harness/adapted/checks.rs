@@ -43,7 +43,7 @@ fn at_most<T>(most: usize, what: &str, all: &[T]) -> Checked<()> {
 }
 
 pub fn models(all: Vec<Model>) -> Checked<Vec<Model>> {
-    at_most(MOST_LISTED, "models", &all).map(|()| all)
+    at_most(wire::MOST_MODELS, "models", &all).map(|()| all)
 }
 
 pub fn session(its: String) -> Checked<String> {

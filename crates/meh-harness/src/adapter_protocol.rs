@@ -13,6 +13,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use std::{collections::BTreeMap, fmt, path::PathBuf};
 
 pub const KEYS_ONLY: u32 = 1;
+pub const MOST_MODELS: usize = 5_000;
 
 pub const START: &str = "start";
 pub const SAY: &str = "say";

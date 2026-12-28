@@ -95,6 +95,21 @@ fn of_two_alike_who_said_it_last_decides_and_an_odd_version_is_the_oldest() {
 }
 
 #[test]
+fn large_catalogs_keep_their_order_and_device_availability() {
+    let [a, b] = [1, 2].map(device);
+    let many = (0..450).map(|n| model(&format!("m{n}")));
+    let newer = cleaned(list("2.0.0", many)).unwrap();
+    let older = list("1.0.0", [model("m449"), usual("other")]);
+    let models = merge([(b, 1, older), (a, 2, newer)]).unwrap();
+    assert_eq!(models.all.len(), 451);
+    assert_eq!(models.all[448].only_on, Some([a].into()));
+    assert_eq!(models.all[449].model.id, "m449");
+    assert_eq!(models.all[449].only_on, None);
+    assert_eq!(models.all[450].only_on, Some([b].into()));
+    assert!(models.all[450].model.is_older);
+}
+
+#[test]
 fn a_list_is_cut_and_cleaned_and_an_empty_one_is_none() {
     let effort = |n: usize| format!("effort-{n}");
     let long = Model {
@@ -114,7 +129,7 @@ fn a_list_is_cut_and_cleaned_and_an_empty_one_is_none() {
         model("a\0b"),
         model(&"i".repeat(201)),
     ];
-    let many = (0..500).map(|n| model(&format!("m{n}")));
+    let many = (0..MOST_MODELS).map(|n| model(&format!("m{n}")));
     let all = odd.into_iter().chain([long, nameless, model("long")]);
     let said = cleaned(list("1.0.0\n", all.chain(many))).unwrap();
     assert_eq!(

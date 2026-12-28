@@ -11,25 +11,24 @@ pub struct ClientCapabilities {
     pub meta: Option<Value>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PromptCapabilities {
     pub image: bool,
     pub audio: bool,
     pub embedded_context: bool,
 }
 
-impl Default for PromptCapabilities {
-    fn default() -> Self {
-        Self {
-            image: true,
-            audio: true,
-            embedded_context: true,
-        }
-    }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AuthMethod {
+    pub id: String,
+    pub name: String,
+    pub description: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct AgentCapabilities {
+    pub auth_methods: Vec<AuthMethod>,
+    pub resume_session: bool,
     pub load_session: bool,
     pub close_session: bool,
     pub additional_directories: bool,
@@ -40,21 +39,37 @@ pub struct AgentCapabilities {
 
 impl AgentCapabilities {
     pub fn from_initialize(raw: Value) -> Self {
+        let auth_methods = raw["authMethods"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|method| {
+                Some(AuthMethod {
+                    id: method["id"].as_str()?.to_owned(),
+                    name: method["name"].as_str()?.to_owned(),
+                    description: method["description"].as_str().map(str::to_owned),
+                })
+            })
+            .collect();
         let caps = &raw["agentCapabilities"];
+        let resume = &caps["sessionCapabilities"]["resume"];
+        let resume_session = resume.is_object() || resume == true;
         let load_session = caps["loadSession"].as_bool().unwrap_or(false);
         let close_session = !caps["sessionCapabilities"]["close"].is_null();
         let additional_directories =
             !caps["sessionCapabilities"]["additionalDirectories"].is_null();
         let prompt_caps = &caps["promptCapabilities"];
         let prompt = PromptCapabilities {
-            image: prompt_caps["image"].as_bool().unwrap_or(true),
+            image: prompt_caps["image"].as_bool().unwrap_or(false),
             audio: prompt_caps["audio"].as_bool().unwrap_or(false),
-            embedded_context: prompt_caps["embeddedContext"].as_bool().unwrap_or(true),
+            embedded_context: prompt_caps["embeddedContext"].as_bool().unwrap_or(false),
         };
         let steering_supported = raw["_meta"]["steering"]["supported"]
             .as_bool()
             .unwrap_or(false);
         Self {
+            auth_methods,
+            resume_session,
             load_session,
             close_session,
             additional_directories,
@@ -184,21 +199,17 @@ pub fn refuse_request(peer: &Peer, id: Value, method: &str) {
 }
 
 pub fn respond_permission(peer: &Peer, id: Value, method: &str, params: &Value, allow: bool) {
-    if method != "session/request_permission" {
+    if !allow || method != "session/request_permission" {
         refuse_request(peer, id, method);
         return;
     }
-    let choices = params["options"].as_array().into_iter().flatten();
-    let mut allows = choices.filter(|choice| {
-        let kind = choice["kind"].as_str().unwrap_or_default();
-        kind.starts_with("allow")
-    });
-    match allows.next().filter(|_| allow) {
-        Some(choice) => {
-            let yes = json!({"outcome": "selected", "optionId": choice["optionId"]});
-            let _ = peer.respond(id, json!({"outcome": yes}));
-        }
-        None => refuse_request(peer, id, method),
+    let options = params["options"].as_array().into_iter().flatten();
+    let mut once = options.filter(|choice| choice["kind"] == "allow_once");
+    if let Some(option_id) = once.find_map(|choice| choice["optionId"].as_str()) {
+        let yes = json!({"outcome": "selected", "optionId": option_id});
+        let _ = peer.respond(id, json!({"outcome": yes}));
+    } else {
+        refuse_request(peer, id, method);
     }
 }
 
@@ -210,6 +221,10 @@ mod tests {
     fn parses_agent_capabilities_from_initialize() {
         let caps = AgentCapabilities::from_initialize(json!({
             "protocolVersion": 1,
+            "authMethods": [
+                {"id": "login", "name": "Login", "description": "In the browser"},
+                {"id": "token", "name": "Token"}
+            ],
             "agentCapabilities": {
                 "loadSession": true,
                 "promptCapabilities": {
@@ -218,6 +233,7 @@ mod tests {
                     "embeddedContext": true
                 },
                 "sessionCapabilities": {
+                    "resume": {},
                     "additionalDirectories": {}
                 }
             },
@@ -225,12 +241,39 @@ mod tests {
                 "steering": { "supported": true }
             }
         }));
+        assert_eq!(
+            caps.auth_methods,
+            [
+                AuthMethod {
+                    id: "login".into(),
+                    name: "Login".into(),
+                    description: Some("In the browser".into())
+                },
+                AuthMethod {
+                    id: "token".into(),
+                    name: "Token".into(),
+                    description: None
+                },
+            ]
+        );
+        assert!(caps.resume_session);
         assert!(caps.load_session);
         assert!(caps.additional_directories);
         assert!(caps.prompt.image);
         assert!(!caps.prompt.audio);
         assert!(caps.prompt.embedded_context);
         assert!(caps.steering_supported);
+    }
+
+    #[test]
+    fn omitted_capabilities_only_allow_text_and_links() {
+        let caps = AgentCapabilities::from_initialize(json!({"agentCapabilities": {}}));
+        assert!(caps.auth_methods.is_empty());
+        assert!(!caps.resume_session);
+        assert!(!caps.prompt.image);
+        assert!(!caps.prompt.audio);
+        assert!(!caps.prompt.embedded_context);
+        assert_eq!(caps.prompt, PromptCapabilities::default());
     }
 
     #[test]

@@ -5,6 +5,10 @@ use meh_harness::{
 };
 use meh_proto::{event::ModelChoice, profile::Model};
 use serde_json::{Value, json};
+use std::{collections::HashSet, time::Duration};
+use tokio::time::{Instant, timeout_at};
+
+const EFFORT_PROBE_BUDGET: Duration = Duration::from_secs(20);
 
 pub const MODEL_CATEGORY: &str = "model";
 pub const MODEL_IDS: &[&str] = &["model"];
@@ -148,55 +152,59 @@ pub async fn apply_choice(
     Ok(())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RefusedModel {
+    Keep,
+    Skip,
+}
+
 pub async fn list_models(
     peer: &Peer,
     session: &str,
     opened: &Value,
     max_models: usize,
+    max_effort_probes: usize,
+    refused: RefusedModel,
 ) -> Result<Vec<Model>, RpcError> {
     let options = &opened["configOptions"];
     let Some(model_option) = option(options, MODEL_CATEGORY, MODEL_IDS) else {
         return Ok(models_from_legacy_field(opened, max_models));
     };
-    let model_config_id = model_option["id"]
-        .as_str()
-        .unwrap_or(MODEL_IDS[0])
-        .to_owned();
-    let usual = current(options, MODEL_CATEGORY, MODEL_IDS);
+    let config_id = model_option["id"].as_str().unwrap_or(MODEL_IDS[0]);
+    let current_id = model_option["currentValue"].as_str();
     let listed = values(model_option);
+    let deadline = Instant::now() + EFFORT_PROBE_BUDGET;
+    let mut remaining = max_effort_probes;
     let mut models = vec![];
-    for model in listed.into_iter().take(max_models) {
-        let text = |key: &str| model[key].as_str().map(str::to_owned);
-        let Some(id) = text("value") else { continue };
-        let is_default = usual.as_ref() == Some(&id);
-        let with_it = if is_default {
-            options.clone()
-        } else {
-            match set(peer, session, &model_config_id, &id).await {
-                Ok(with_it) => with_it,
-                Err(RpcError::Refused(code, ..)) if code != SIGN_IN_NEEDED => continue,
-                Err(error) => return Err(error),
+    for mut model in catalog(listed.iter().copied(), "value", current_id, max_models) {
+        if model.is_default {
+            set_efforts(&mut model, options);
+        } else if remaining > 0 && Instant::now() < deadline {
+            remaining -= 1;
+            match timeout_at(deadline, set(peer, session, config_id, &model.id)).await {
+                Ok(Ok(updated)) => set_efforts(&mut model, &updated),
+                Ok(Err(RpcError::Refused(code, ..))) if code != SIGN_IN_NEEDED => {
+                    if refused == RefusedModel::Skip {
+                        continue;
+                    }
+                }
+                Ok(Err(error)) => return Err(error),
+                Err(_) => remaining = 0,
             }
-        };
-        let efforts = option(&with_it, EFFORT_CATEGORY, EFFORT_IDS)
-            .map(values)
-            .unwrap_or_default();
-        let efforts = efforts
-            .iter()
-            .filter_map(|effort| effort["value"].as_str())
-            .map(str::to_owned)
-            .collect();
-        models.push(Model {
-            name: text("name").unwrap_or_else(|| id.clone()),
-            description: text("description").unwrap_or_default(),
-            efforts,
-            default_effort: current(&with_it, EFFORT_CATEGORY, EFFORT_IDS),
-            is_default,
-            id,
-            is_older: false,
-        });
+        }
+        models.push(model);
     }
     Ok(models)
+}
+
+fn set_efforts(model: &mut Model, options: &Value) {
+    model.efforts = option(options, EFFORT_CATEGORY, EFFORT_IDS)
+        .into_iter()
+        .flat_map(values)
+        .filter_map(|effort| effort["value"].as_str())
+        .map(str::to_owned)
+        .collect();
+    model.default_effort = current(options, EFFORT_CATEGORY, EFFORT_IDS);
 }
 
 fn models_from_legacy_field(opened: &Value, max_models: usize) -> Vec<Model> {
@@ -205,24 +213,40 @@ fn models_from_legacy_field(opened: &Value, max_models: usize) -> Vec<Model> {
         .as_array()
         .into_iter()
         .flatten();
-    listed
-        .take(max_models)
-        .filter_map(|entry| {
-            let id = entry["modelId"].as_str()?.to_owned();
-            let name = entry["name"].as_str().unwrap_or(&id).to_owned();
-            let description = entry["description"].as_str().unwrap_or_default().to_owned();
-            let is_default = current_id == Some(id.as_str());
+    let mut models: Vec<_> = catalog(listed, "modelId", current_id, max_models).collect();
+    if let Some(model) = models.first_mut().filter(|model| model.is_default) {
+        set_efforts(model, &opened["configOptions"]);
+    }
+    models
+}
+
+fn catalog<'a>(
+    listed: impl Iterator<Item = &'a Value> + Clone,
+    key: &'a str,
+    current_id: Option<&'a str>,
+    max_models: usize,
+) -> impl Iterator<Item = Model> {
+    let default = current_id.and_then(|id| listed.clone().find(|entry| entry[key] == id));
+    let mut seen = HashSet::new();
+    default
+        .into_iter()
+        .chain(listed)
+        .filter_map(move |entry| {
+            let id = entry[key].as_str()?;
+            if id.trim().is_empty() || !seen.insert(id) {
+                return None;
+            }
             Some(Model {
-                id,
-                name,
-                description,
+                id: id.to_owned(),
+                name: entry["name"].as_str().unwrap_or(id).to_owned(),
+                description: entry["description"].as_str().unwrap_or_default().to_owned(),
                 efforts: vec![],
                 default_effort: None,
-                is_default,
+                is_default: current_id == Some(id),
                 is_older: false,
             })
         })
-        .collect()
+        .take(max_models)
 }
 
 #[cfg(test)]
@@ -338,7 +362,7 @@ mod tests {
             ]
         });
 
-        let client = list_models(&peer, "s1", &opened, 40);
+        let client = list_models(&peer, "s1", &opened, 40, 40, RefusedModel::Keep);
         let server = async {
             let line = lines.next_line().await.unwrap().unwrap();
             let msg: Value = serde_json::from_str(&line).unwrap();
@@ -381,6 +405,31 @@ mod tests {
         assert!(!models[1].is_default);
         assert_eq!(models[1].efforts, ["high"]);
         assert_eq!(models[1].default_effort.as_deref(), Some("high"));
+    }
+
+    #[test]
+    fn legacy_catalog_counts_unique_nonempty_models_and_keeps_the_current_one() {
+        let listed = [
+            json!({"modelId": ""}),
+            json!({"modelId": "  "}),
+            json!({"modelId": "m0"}),
+        ]
+        .into_iter()
+        .chain((0..451).map(|i| json!({"modelId": format!("m{i}")})))
+        .collect::<Vec<_>>();
+        let opened = json!({
+            "models": {"currentModelId": "m450", "availableModels": listed},
+            "configOptions": [{
+                "id": "thought_level", "currentValue": "high", "options": [{"value": "high"}]
+            }]
+        });
+        let models = models_from_legacy_field(&opened, 450);
+        assert_eq!(models.len(), 450);
+        assert!(models[0].is_default);
+        assert_eq!(models[0].id, "m450");
+        assert_eq!(models[0].efforts, ["high"]);
+        assert!(models[1].efforts.is_empty());
+        assert_eq!(models[449].id, "m448");
     }
 
     #[tokio::test]

@@ -264,6 +264,10 @@ pub trait AcpAdapter: Send + Sync {
     }
 
     fn max_models(&self) -> usize {
+        wire::MOST_MODELS
+    }
+
+    fn max_effort_probes(&self) -> usize {
         40
     }
 
@@ -451,7 +455,6 @@ struct PendingLoad {
 
 struct SessionState {
     session_id: Option<String>,
-    replaying: bool,
     pending_load: Option<PendingLoad>,
     pending_turn: Option<PendingTurn>,
     active_turn: Option<ActiveTurn>,
@@ -726,7 +729,6 @@ async fn handle_start(
     );
     let state = Arc::new(Mutex::new(SessionState {
         session_id: start.session.clone(),
-        replaying: false,
         pending_load: None,
         pending_turn: None,
         active_turn: None,
@@ -780,7 +782,7 @@ async fn handle_start(
 
     let (session_id, opened) = match &start.session {
         Some(existing) => {
-            if !caps.load_session {
+            if !caps.resume_session && !caps.load_session {
                 cleanup().await;
                 return Err(BridgeError::session_gone(format!(
                     "{} doesn't support resuming sessions",
@@ -788,29 +790,8 @@ async fn handle_start(
                 )));
             }
             session_params.insert("sessionId".to_owned(), json!(existing));
-            let (tx, rx) = oneshot::channel();
-            let sent = {
-                let mut guard = state.lock().unwrap();
-                guard.replaying = true;
-                match acp_peer.request_in_order("session/load", Value::Object(session_params)) {
-                    Ok(request_id) => {
-                        guard.pending_load = Some(PendingLoad {
-                            request_id,
-                            reply: tx,
-                        });
-                        Ok(())
-                    }
-                    Err(error) => {
-                        guard.replaying = false;
-                        Err(error)
-                    }
-                }
-            };
-            let loaded = match sent {
-                Ok(()) => rx.await.unwrap_or(Err(RpcError::Unanswered)),
-                Err(error) => Err(error),
-            };
-            match loaded {
+            let params = Value::Object(session_params);
+            match resume_session(&acp_peer, &caps, &state, params).await {
                 Ok(opened) => (existing.clone(), opened),
                 Err(error) => {
                     cleanup().await;
@@ -894,6 +875,27 @@ async fn handle_start(
         acp_closed,
     };
     Ok((started, session))
+}
+
+async fn resume_session(
+    peer: &Peer,
+    caps: &AgentCapabilities,
+    state: &Mutex<SessionState>,
+    params: Value,
+) -> Result<Value, RpcError> {
+    if caps.resume_session {
+        match peer.request("session/resume", params.clone()).await {
+            Err(RpcError::Refused(code, ..)) if caps.load_session && code != SIGN_IN_NEEDED => {}
+            result => return result,
+        }
+    }
+    let (reply, rx) = oneshot::channel();
+    {
+        let mut guard = state.lock().unwrap();
+        let request_id = peer.request_in_order("session/load", params)?;
+        guard.pending_load = Some(PendingLoad { request_id, reply });
+    }
+    rx.await.unwrap_or(Err(RpcError::Unanswered))
 }
 
 struct PreparedSay {
@@ -1103,7 +1105,7 @@ async fn run_acp_pump(
                         .session_id
                         .as_deref()
                         .is_some_and(|id| params["sessionId"].as_str() == Some(id));
-                    if !matches || guard.replaying {
+                    if !matches || guard.pending_load.is_some() {
                         continue;
                     }
                     let mut out = vec![];
@@ -1133,10 +1135,10 @@ async fn run_acp_pump(
                 let allow = {
                     let guard = state.lock().unwrap();
                     guard.auto_approve_permissions
-                        && !guard
+                        && guard
                             .active_turn
                             .as_ref()
-                            .is_some_and(|turn| turn.was_stopped)
+                            .is_some_and(|turn| !turn.was_stopped)
                 };
                 acp::respond_permission(&acp_peer, id, &method, &params, allow);
             }
@@ -1148,7 +1150,6 @@ async fn run_acp_pump(
                         .as_ref()
                         .is_some_and(|pending| pending.request_id == id)
                     {
-                        guard.replaying = false;
                         guard.pending_load.take().map(|pending| pending.reply)
                     } else {
                         None
@@ -1216,7 +1217,6 @@ async fn run_acp_pump(
 
     let (outputs, names_threads) = {
         let mut guard = state.lock().unwrap();
-        guard.replaying = false;
         guard.pending_load = None;
         let Some(turn) = guard.active_turn.take() else {
             drop(guard);
@@ -1387,10 +1387,16 @@ async fn probe_models(
             BridgeError::internal(format!("{} didn't return a session ID", adapter.name()))
         })?;
 
-        let models =
-            config_options::list_models(&acp_peer, &session_id, &opened, adapter.max_models())
-                .await
-                .map_err(|error| map_start_rpc_error(adapter.name(), error))?;
+        let models = config_options::list_models(
+            &acp_peer,
+            &session_id,
+            &opened,
+            adapter.max_models(),
+            adapter.max_effort_probes(),
+            config_options::RefusedModel::Keep,
+        )
+        .await
+        .map_err(|error| map_start_rpc_error(adapter.name(), error))?;
 
         if caps.close_session {
             let _ = timeout(

@@ -21,6 +21,7 @@ pub use quotas::quota_read;
 pub use requests::routes;
 
 use crate::gateway::{Result, Step, View, base::Tx};
+use meh_harness::adapter_protocol::MOST_MODELS;
 use meh_link::{
     api::{
         FoundAccount, Index, News,
@@ -45,7 +46,6 @@ use signing_in::SignIns;
 pub use signing_in::{has_output, start as sign_in};
 pub use store::{MODELS, a_key_of_its_own_for_each_profile};
 
-const MOST_MODELS: usize = 100;
 const MOST_EFFORTS: usize = 20;
 const MOST_FOUND: usize = 16;
 const LONGEST_ID: usize = 200;
@@ -328,28 +328,26 @@ fn merged(by: &SaidBy) -> Option<ModelsOf> {
         let version = said.is.agent.parse::<Version>().ok();
         Reverse((version, said.as_of_ms, **device))
     });
-    let mut all: Vec<Model> = vec![];
-    for (at, (_, said)) in newest_first.iter().enumerate() {
+    let mut all = vec![];
+    let mut devices = BTreeMap::new();
+    for (at, (device, said)) in newest_first.into_iter().enumerate() {
         for model in &said.is.models {
-            if all.iter().any(|known| known.id == model.id) {
-                continue;
-            }
-            all.push(match at {
-                0 => model.clone(),
-                _ => Model {
-                    is_default: false,
-                    is_older: true,
-                    ..model.clone()
-                },
+            let on = devices.entry(model.id.as_str()).or_insert_with(|| {
+                let mut model = model.clone();
+                if at != 0 {
+                    model.is_default = false;
+                    model.is_older = true;
+                }
+                all.push(model);
+                BTreeSet::new()
             });
+            on.insert(*device);
         }
     }
     let said_by: BTreeSet<_> = by.keys().copied().collect();
     let offered = |model: Model| {
-        let has_it = |said: &Said| said.is.models.iter().any(|its| its.id == model.id);
-        let on = by.iter().filter(|(_, said)| has_it(said));
-        let on: BTreeSet<_> = on.map(|(device, _)| *device).collect();
-        let only_on = (on != said_by).then_some(on);
+        let on = devices.remove(model.id.as_str()).unwrap();
+        let only_on = (on.len() != said_by.len()).then_some(on);
         Offered { model, only_on }
     };
     let all: Vec<_> = all.into_iter().map(offered).collect();
@@ -357,12 +355,13 @@ fn merged(by: &SaidBy) -> Option<ModelsOf> {
 }
 
 fn cleaned(said: ModelsSaid) -> Option<ModelsSaid> {
-    let mut models: Vec<Model> = vec![];
+    let mut seen = BTreeSet::new();
+    let mut models = vec![];
     for model in said.models {
         if models.len() == MOST_MODELS {
             break;
         }
-        if !is_usable(&model.id) || models.iter().any(|known| known.id == model.id) {
+        if !is_usable(&model.id) || !seen.insert(model.id.clone()) {
             continue;
         }
         let name = words(&model.name, LONGEST_NAME);
