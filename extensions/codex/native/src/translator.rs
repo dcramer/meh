@@ -1,4 +1,4 @@
-mod pace;
+mod timing;
 
 use super::session;
 use meh_harness::{
@@ -16,12 +16,12 @@ use meh_proto::{
     tally::Tally,
 };
 use meh_thread::Question;
-use pace::Pace;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap},
     path::PathBuf,
 };
+use timing::TurnTiming;
 
 pub const CAPABILITIES: Capabilities = Capabilities {
     steer: true,
@@ -93,7 +93,7 @@ pub struct Translator {
     helped: Tokens,
     started_by: HashMap<String, Step>,
     starts: Vec<Starts>,
-    paces: HashMap<String, Pace>,
+    timings: HashMap<String, TurnTiming>,
     readings: BTreeMap<(String, String), Reading>,
     thought: ThoughtLine,
     pub on_plan: bool,
@@ -146,7 +146,7 @@ impl Translator {
             helped: Tokens::default(),
             started_by: HashMap::new(),
             starts: vec![],
-            paces: HashMap::new(),
+            timings: HashMap::new(),
             readings: BTreeMap::new(),
             thought: ThoughtLine::default(),
             on_plan: false,
@@ -253,7 +253,7 @@ impl Translator {
                 })]
             }
             ("turn/completed" | "thread/closed", Some(helper)) => {
-                self.paces.remove(helper);
+                self.timings.remove(helper);
                 let status = params["turn"]["status"].as_str();
                 let has_failed = matches!(status, Some("failed" | "interrupted"));
                 let blocked = blocked(&params["turn"]["error"]).map(Output::Event);
@@ -272,15 +272,16 @@ impl Translator {
     fn follows_the_pace(&mut self, method: &str, params: &Value, now_ms: u64) {
         let thread = params["threadId"].as_str().unwrap_or(&self.thread);
         if method == "turn/started" {
-            self.paces.insert(thread.to_owned(), Pace::since(now_ms));
+            self.timings
+                .insert(thread.to_owned(), TurnTiming::since(now_ms));
         }
-        let Some(pace) = self.paces.get_mut(thread) else {
+        let Some(timing) = self.timings.get_mut(thread) else {
             return;
         };
         match method {
-            "item/agentMessage/delta" => pace.writes(now_ms),
+            "item/agentMessage/delta" => timing.writes(now_ms),
             "item/started" | "item/completed" => {
-                pace.item(&params["item"], method == "item/completed", now_ms);
+                timing.item(&params["item"], method == "item/completed", now_ms);
             }
             _ => {}
         }
@@ -296,10 +297,10 @@ impl Translator {
         if used == Tokens::default() {
             return vec![];
         }
-        let Some(pace) = self.paces.get_mut(thread) else {
+        let Some(timing) = self.timings.get_mut(thread) else {
             return vec![];
         };
-        let (began_ms, ended_ms) = pace.responded(now_ms);
+        let (began_ms, ended_ms) = timing.responded(now_ms);
         vec![Output::Event(EventKind::responded(Response {
             began_ms,
             ended_ms,
@@ -310,13 +311,13 @@ impl Translator {
     }
 
     fn was_cut_off(&mut self, now_ms: u64) -> Option<Output> {
-        let pace = self.paces.remove(&self.thread);
-        let pace = pace.filter(Pace::has_begun)?;
-        let (began_ms, ended_ms) = pace.times(now_ms);
+        let timing = self.timings.remove(&self.thread);
+        let timing = timing.filter(TurnTiming::has_begun)?;
+        let (began_ms, ended_ms) = timing.times(now_ms);
         Some(Output::Event(EventKind::responded(Response {
             began_ms,
             ended_ms,
-            cut_off: !pace.is_waiting_for_tools(),
+            cut_off: !timing.is_waiting_for_tools(),
             ..Response::default()
         })))
     }

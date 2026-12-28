@@ -1,7 +1,7 @@
 mod steer_read_point;
 
 use super::{
-    terms,
+    param_allowlist,
     translator::{CAPABILITIES, SIGN_IN_NEEDED, translator},
 };
 use meh_acp::{AgentCapabilities, ClientCapabilities, Translator, config_options, protocol as acp};
@@ -452,7 +452,7 @@ impl Session {
         writer: impl AsyncWrite + Unpin + Send + 'static,
         options: Options,
     ) -> Result<(Self, mpsc::UnboundedReceiver<Output>)> {
-        let (peer, incoming) = rpc::connect(reader, writer, Some(terms::RULES));
+        let (peer, incoming) = rpc::connect(reader, writer, Some(param_allowlist::RULES));
         let about = initialize(&peer, &options.sign_in).await?;
         let mut asked = json!({
             "cwd": options.folder,
@@ -1015,7 +1015,7 @@ mod tests {
         duplex, split,
     };
 
-    mod stories;
+    mod state_machine;
 
     struct Agy {
         heard: Lines<BufReader<ReadHalf<DuplexStream>>>,
@@ -2689,7 +2689,7 @@ mod tests {
     #[tokio::test]
     async fn models_come_with_the_efforts_each_one_has() {
         let (mut agy, reader, writer) = wires();
-        let (peer, _incoming) = rpc::connect(reader, writer, Some(terms::RULES));
+        let (peer, _incoming) = rpc::connect(reader, writer, Some(param_allowlist::RULES));
         let agys = async {
             let new = agy.hears("session/new").await;
             agy.answer(
@@ -2756,7 +2756,7 @@ mod tests {
     #[tokio::test]
     async fn a_model_antigravity_refuses_doesnt_hide_the_rest() {
         let (mut agy, reader, writer) = wires();
-        let (peer, _incoming) = rpc::connect(reader, writer, Some(terms::RULES));
+        let (peer, _incoming) = rpc::connect(reader, writer, Some(param_allowlist::RULES));
         let agys = async {
             let new = agy.hears("session/new").await;
             let mut options = config("flash", "low");
@@ -2790,7 +2790,7 @@ mod tests {
     async fn nobody_signed_in_is_no_account_and_a_cloud_that_refuses_says_why() {
         let look = async |sign_in: SignInSpec| {
             let (mut agy, reader, writer) = wires();
-            let (peer, _incoming) = rpc::connect(reader, writer, Some(terms::RULES));
+            let (peer, _incoming) = rpc::connect(reader, writer, Some(param_allowlist::RULES));
             let agys = async {
                 let new = agy.hears("session/new").await;
                 agy.refuse(&new, SIGN_IN_NEEDED, "Authentication required")

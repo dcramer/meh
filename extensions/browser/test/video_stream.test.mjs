@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { until } from "../../../scripts/until.mjs";
-import { film } from "../film.mjs";
+import { film } from "../video_stream.mjs";
 
 const browser = (encodes) => {
   const asked = [];

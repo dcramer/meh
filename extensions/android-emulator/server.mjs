@@ -8,7 +8,7 @@ import { homedir, totalmem } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
-import { films } from "./film.mjs";
+import { films } from "./video_stream.mjs";
 
 const IDLE_MS = 10 * 60 * 1000;
 const ANSWERS_WITHIN_MS = 50_000;

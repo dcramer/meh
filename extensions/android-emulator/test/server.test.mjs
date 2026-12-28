@@ -9,7 +9,7 @@ import { createInterface } from "node:readline";
 import { after, before, test } from "node:test";
 import { crc32, deflateSync } from "node:zlib";
 import { until as comes } from "../../../scripts/until.mjs";
-import { films } from "../film.mjs";
+import { films } from "../video_stream.mjs";
 
 const FOLDER = process.env.PRETEND_FOLDER;
 const notes = (what) => appendFileSync(join(FOLDER, "log"), `${JSON.stringify(what)}\n`);

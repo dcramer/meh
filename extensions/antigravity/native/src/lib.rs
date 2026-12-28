@@ -1,6 +1,6 @@
 mod limits;
+mod param_allowlist;
 mod session;
-mod terms;
 mod translator;
 
 use meh_harness::{
@@ -150,7 +150,7 @@ impl Spare {
         let mut process = session::spawn(&program.path, sign_in, &here, None, path.as_deref())
             .map_err(|e| format!("couldn't start Antigravity: {e}"))?;
         let (stdout, stdin) = pipes(&mut process)?;
-        let (peer, _incoming) = rpc::connect(stdout, stdin, Some(terms::RULES));
+        let (peer, _incoming) = rpc::connect(stdout, stdin, Some(param_allowlist::RULES));
         Ok(Self {
             process: Some(Process::of(&program, process)),
             peer,
@@ -351,7 +351,7 @@ mod tests {
         let (reader, writer) = tokio::io::split(ours);
         let spare = Spare {
             process: Some(Process::new(process.unwrap())),
-            peer: rpc::connect(reader, writer, Some(terms::RULES)).0,
+            peer: rpc::connect(reader, writer, Some(param_allowlist::RULES)).0,
             settings: settings.to_path_buf(),
             session: SESSION.to_owned().into(),
         };

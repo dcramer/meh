@@ -9,7 +9,7 @@ import { homedir, tmpdir, totalmem } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
-import { films, isWideFilm, isWidePicture } from "./film.mjs";
+import { films, isWideFilm, isWidePicture } from "./video_stream.mjs";
 import { asks, double, fieldsOf, message, text, whole } from "./idb.mjs";
 
 const IDLE_MS = 10 * 60 * 1000;

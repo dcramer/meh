@@ -1,6 +1,6 @@
+mod param_allowlist;
 mod plan;
 mod session;
-mod terms;
 mod translator;
 
 use axum::http::Method;
@@ -330,7 +330,7 @@ async fn spare(shop: &dyn Shop, sign_in: &SignInSpec, checking: bool) -> Result<
     )
     .map_err(|e| format!("couldn't start Codex: {e}"))?;
     let (stdout, stdin) = pipes(&mut process)?;
-    let (peer, incoming) = rpc::connect(stdout, stdin, Some(terms::RULES));
+    let (peer, incoming) = rpc::connect(stdout, stdin, Some(param_allowlist::RULES));
     Ok((Process::of(&program, process), peer, incoming))
 }
 
@@ -420,7 +420,7 @@ impl ProbesTrait for Probes {
             )
             .map_err(|error| format!("couldn't start Codex: {error}"))?;
             let (stdout, stdin) = pipes(&mut process)?;
-            let (peer, _incoming) = rpc::connect(stdout, stdin, Some(terms::RULES));
+            let (peer, _incoming) = rpc::connect(stdout, stdin, Some(param_allowlist::RULES));
             let process = Process::of(&program, process);
             let forgets = async {
                 timeout(FORGETS_WITHIN, session::initialize(&peer, None)).await??;

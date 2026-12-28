@@ -3,7 +3,7 @@ import { mkdirSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { canFilm, film } from "./film.mjs";
+import { canFilm, film } from "./video_stream.mjs";
 
 const IDLE_MS = 10 * 60 * 1000;
 const STARTS_WITHIN_MS = 20_000;

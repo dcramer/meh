@@ -1,5 +1,5 @@
-import { Refused, later } from './asked.mjs';
-import { eachLine, writeLine } from './lines.mjs';
+import { Refused, later } from './rpc.mjs';
+import { eachLine, writeLine } from './ndjson.mjs';
 import { Probe } from './probe.mjs';
 import { Session } from './session.mjs';
 

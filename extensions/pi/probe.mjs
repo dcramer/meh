@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { promisify } from 'node:util';
-import { Refused, SESSION_GONE } from './asked.mjs';
+import { Refused, SESSION_GONE } from './rpc.mjs';
 import { EFFORTS, apiOf, environmentFor, fileOf, filesOf, settingsFor } from './settings.mjs';
 
 const runs = promisify(execFile);

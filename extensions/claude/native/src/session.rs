@@ -884,7 +884,7 @@ mod tests {
         assert!(paid_by_another(KEY).len() < SHOWN_AS_WORDS);
     }
 
-    mod stories;
+    mod state_machine;
 
     struct Told(mpsc::UnboundedSender<String>);
 

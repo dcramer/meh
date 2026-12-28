@@ -30,20 +30,20 @@ macro_rules! from {
 }
 
 const ALL: &[Folder] = folders![
-    "android-emulator" ["film.mjs", "mcp.json", "server.mjs"],
+    "android-emulator" ["mcp.json", "server.mjs", "video_stream.mjs"],
     "antigravity" with "icon.svg" [],
     "blender" ["mcp.json", "server.mjs", "view.py"],
-    "browser" ["film.mjs", "mcp.json", "server.mjs"],
+    "browser" ["mcp.json", "server.mjs", "video_stream.mjs"],
     "changes" ["tools.meh/main.ts"],
     "claude" with "icon.svg" [],
     "codex" with "icon.svg" [],
     "files" ["tools.meh/main.ts"],
     "github" with "icon.svg" [],
     "graph" ["tools.meh/main.ts", "tools.meh/view.html", "tools.meh/view.ts"],
-    "ios-simulator" ["film.mjs", "idb.mjs", "mcp.json", "server.mjs"],
+    "ios-simulator" ["idb.mjs", "mcp.json", "server.mjs", "video_stream.mjs"],
     "opencode-go" with "icon.svg" [],
     "openrouter" with "icon.svg" [],
-    "pi" with "icon.svg" "radius.svg" ["adapter.mjs", "asked.mjs", "inside.mjs", "lines.mjs", "probe.mjs", "session.mjs", "settings.mjs", "steps.mjs", "thought.mjs"],
+    "pi" with "icon.svg" "radius.svg" ["adapter.mjs", "ndjson.mjs", "pi_plugin.mjs", "probe.mjs", "rpc.mjs", "session.mjs", "settings.mjs", "steps.mjs", "thinking_summary.mjs"],
     "sentry" with "icon.svg" ["mcp.json", "tools.meh/main.ts", "tools.meh/migrations/001_init.sql"],
     "vercel" with "icon.svg" [],
 ];

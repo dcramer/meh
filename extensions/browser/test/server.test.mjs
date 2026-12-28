@@ -123,7 +123,7 @@ const tests = ({ name, path }) => {
     const listening = createServer();
     await new Promise((done) => listening.listen(join(folder, "screen"), done));
     const connected = new Promise((done) => listening.once("connection", done));
-    server = spawn(process.execPath, [join(import.meta.dirname, "..", "server.mjs"), "film.mjs", process.execPath, import.meta.filename, "tools"], {
+    server = spawn(process.execPath, [join(import.meta.dirname, "..", "server.mjs"), "video_stream.mjs", process.execPath, import.meta.filename, "tools"], {
       env: { ...process.env, npm_config_registry: "http://127.0.0.1:1/", NODE_TEST_CONTEXT: "", PLUGIN_DATA: folder, MEH_SCREEN: join(folder, "screen"), MEH_PROGRAMS: JSON.stringify({ [name]: path }) },
       stdio: ["pipe", "pipe", "inherit"],
     });
@@ -503,7 +503,7 @@ const startsWith = async (it, { name, path }, withGpu) => {
   writeFileSync(chrome, script, { mode: 0o755 });
   const listening = createServer((socket) => socket.resume());
   await new Promise((done) => listening.listen(join(folder, "screen"), done));
-  const server = spawn(process.execPath, [join(import.meta.dirname, "..", "server.mjs"), "film.mjs", process.execPath, import.meta.filename, "tools"], {
+  const server = spawn(process.execPath, [join(import.meta.dirname, "..", "server.mjs"), "video_stream.mjs", process.execPath, import.meta.filename, "tools"], {
     env: { ...process.env, REAL_CHROME: path, NODE_TEST_CONTEXT: "", PLUGIN_DATA: folder, MEH_SCREEN: join(folder, "screen"), MEH_PROGRAMS: JSON.stringify({ [name]: chrome }) },
     stdio: ["pipe", "pipe", "inherit"],
   });

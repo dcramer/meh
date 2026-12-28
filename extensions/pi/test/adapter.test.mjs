@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { IS_STUCK_MS, until } from '../../../scripts/until.mjs';
-import { eachLine, writeLine } from '../lines.mjs';
+import { eachLine, writeLine } from '../ndjson.mjs';
 
 const program = [join(import.meta.dirname, '../../../agents/commands/pi')].find((path) => existsSync(path));
 let folder;

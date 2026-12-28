@@ -2,11 +2,11 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { Refused, SESSION_GONE, later } from './asked.mjs';
-import { eachLine, writeLine } from './lines.mjs';
+import { Refused, SESSION_GONE, later } from './rpc.mjs';
+import { eachLine, writeLine } from './ndjson.mjs';
 import { environmentFor, fileOf, providerIdOf, sessionsIn, settingsFor } from './settings.mjs';
 import { stepOf } from './steps.mjs';
-import { ThoughtLine } from './thought.mjs';
+import { ThoughtLine } from './thinking_summary.mjs';
 
 const ITS_PROJECTS = '.agents/skills';
 const ITS_OWN_EFFORT = 'medium';
@@ -57,7 +57,7 @@ export class Session {
     const its = join(folder, ITS_PROJECTS);
     const given = [...skills, ...(existsSync(its) ? [its] : [])].flatMap((path) => ['--skill', path]);
     const args = ['--mode', 'rpc', '--agent-dir', this.#settings, '--session-dir', sessionsIn(keepsIn), '--session-id', id];
-    const only = ['-ne', ...own, '-e', join(import.meta.dirname, 'inside.mjs'), '-ns', '-np', ...given];
+    const only = ['-ne', ...own, '-e', join(import.meta.dirname, 'pi_plugin.mjs'), '-ns', '-np', ...given];
     const providerFile = provider ? join(this.#settings, 'provider.json') : undefined;
     this.#pi = spawn(program, [...args, '--model', `${this.#provider}/${choice.model}`, ...only], {
       cwd: folder,

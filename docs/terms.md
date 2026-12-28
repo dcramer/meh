@@ -14,8 +14,8 @@ reading, not legal advice, of 17 December 2026.
 | **One person's account does that person's work.** No sharing, and no switching accounts to get past a limit | A thread's profile can't change |
 | **The agent says it's run by meh** | `initialize` in each session |
 
-What isn't on a list is refused before the agent sees it: `RULES` and `SETTINGS` in `codex/native/src/terms.rs`, `RULES` in
-`antigravity/native/src/terms.rs`, and `MAY_SET` in `agents/claude.mjs`. **Before you add to one,** find the option in the
+What isn't on a list is refused before the agent sees it: `RULES` and `SETTINGS` in `codex/native/src/param_allowlist.rs`, `RULES` in
+`antigravity/native/src/param_allowlist.rs`, and `MAY_SET` in `agents/claude.mjs`. **Before you add to one,** find the option in the
 maker's documentation and check it against the terms below. Never `developerInstructions`, `baseInstructions`,
 `dynamicTools` or session/request `_meta`: they change the prompt or the tools. Documented per-tool MCP `_meta`
 on meh's own tools, such as Anthropic's `anthropic/alwaysLoad`, is allowed.

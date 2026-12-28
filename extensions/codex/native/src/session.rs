@@ -1,5 +1,5 @@
 use super::{
-    terms,
+    param_allowlist,
     translator::{CAPABILITIES, Translator, unwrapped},
 };
 use meh_harness::{
@@ -372,7 +372,7 @@ pub async fn vouch(
     let pipes = child.stdout.take().zip(child.stdin.take());
     let (stdout, stdin) = pipes.ok_or(SessionError::Unexpected("no pipes"))?;
     let _process = Process::new(child);
-    let (peer, _incoming) = rpc::connect(stdout, stdin, Some(terms::RULES));
+    let (peer, _incoming) = rpc::connect(stdout, stdin, Some(param_allowlist::RULES));
     initialize(&peer, None).await?;
     let reply = peer.request("hooks/list", json!({"cwds": [here]})).await?;
     Ok(vec![
@@ -431,7 +431,7 @@ pub fn spawn(
         let forgets_the_key = ["-c", "cli_auth_credentials_store=\"ephemeral\""];
         settings.extend(forgets_the_key.map(str::to_owned));
     }
-    if let Some(setting) = unlisted_setting(&terms::SETTINGS, &settings) {
+    if let Some(setting) = unlisted_setting(&param_allowlist::SETTINGS, &settings) {
         let why = RpcError::Unlisted(setting.to_owned());
         return Err(std::io::Error::other(why));
     }
@@ -765,7 +765,7 @@ impl Session {
         writer: impl AsyncWrite + Unpin + Send + 'static,
         options: Options,
     ) -> Result<(Self, mpsc::UnboundedReceiver<Output>)> {
-        let (peer, incoming) = rpc::connect(reader, writer, Some(terms::RULES));
+        let (peer, incoming) = rpc::connect(reader, writer, Some(param_allowlist::RULES));
         initialize(&peer, options.api_key.as_deref()).await?;
         let personal = Personal::look(&peer, &options.folder).await?;
 
@@ -1257,7 +1257,7 @@ mod tests {
     };
 
     mod elicitation;
-    mod stories;
+    mod state_machine;
 
     struct Fake {
         lines: Lines<BufReader<ReadHalf<DuplexStream>>>,

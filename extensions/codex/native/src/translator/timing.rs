@@ -11,7 +11,7 @@ const TOOLS: [&str; 5] = [
 ];
 
 #[derive(Debug)]
-pub struct Pace {
+pub struct TurnTiming {
     began_ms: u64,
     wrote_ms: Option<u64>,
     has_run_one: bool,
@@ -20,7 +20,7 @@ pub struct Pace {
     waits_for: BTreeSet<String>,
 }
 
-impl Pace {
+impl TurnTiming {
     pub fn since(began_ms: u64) -> Self {
         Self::once_over(BTreeSet::new(), began_ms)
     }
@@ -102,12 +102,12 @@ mod tests {
     use serde_json::json;
 
     fn times(does: &[(u64, &str, bool)], now_ms: u64) -> (u64, u64) {
-        let mut pace = Pace::since(10);
+        let mut timing = TurnTiming::since(10);
         for (at_ms, kind, is_over) in does {
             let (kind, id) = kind.split_once(' ').unwrap_or((kind, "a"));
-            pace.item(&json!({"type": kind, "id": id}), *is_over, *at_ms);
+            timing.item(&json!({"type": kind, "id": id}), *is_over, *at_ms);
         }
-        pace.times(now_ms)
+        timing.times(now_ms)
     }
 
     #[test]
@@ -132,16 +132,16 @@ mod tests {
     #[test]
     fn the_next_response_begins_once_all_that_the_last_one_called_is_over() {
         let next = |does: &[(u64, &str, bool)], now_ms: u64| {
-            let mut pace = Pace::since(10);
+            let mut timing = TurnTiming::since(10);
             for (at_ms, what, is_over) in does {
                 let item = |id: &str| json!({"type": "commandExecution", "id": id});
                 match *what {
-                    "used" => assert_eq!(pace.responded(*at_ms).0, 10),
-                    "says" => pace.item(&json!({"type": "agentMessage"}), *is_over, *at_ms),
-                    id => pace.item(&item(id), *is_over, *at_ms),
+                    "used" => assert_eq!(timing.responded(*at_ms).0, 10),
+                    "says" => timing.item(&json!({"type": "agentMessage"}), *is_over, *at_ms),
+                    id => timing.item(&item(id), *is_over, *at_ms),
                 }
             }
-            pace.times(now_ms)
+            timing.times(now_ms)
         };
         let after = [(40, "a", false), (80, "a", true), (81, "used", true)];
         assert_eq!(next(&after, 99), (81, 99));
