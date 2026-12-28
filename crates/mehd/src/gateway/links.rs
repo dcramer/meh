@@ -7,7 +7,7 @@ use super::{
         access::{RequestedBy, is_in},
         api::{Reached, Words},
     },
-    together::{self, devices, follow, reports},
+    workflows::{self, devices, follow, reports},
 };
 use crate::now_ms;
 use meh_link::{
@@ -333,7 +333,7 @@ impl Gateway {
     pub fn tick(&self, now_ms: u64) {
         let core = &mut self.core();
         devices::tick(core, now_ms);
-        together::notifications::tick(core, now_ms);
+        workflows::notifications::tick(core, now_ms);
     }
 
     pub fn drop_silent(&self) {

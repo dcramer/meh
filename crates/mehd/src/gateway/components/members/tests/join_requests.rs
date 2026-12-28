@@ -6,7 +6,7 @@ use crate::{
     gateway::{
         GatewayError,
         bench::{at_once, code},
-        together::devices::finish_pairing,
+        workflows::devices::finish_pairing,
     },
     now_ms,
 };

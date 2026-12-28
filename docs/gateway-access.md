@@ -52,7 +52,7 @@ A request's scope goes by the worst it can lead to. Take the first that covers i
 
 ## What a worker may do
 
-Its agents ask through it, so its key can ask the same without them. `together/for_agents/rights.rs` and
+Its agents ask through it, so its key can ask the same without them. `workflows/for_agents/rights.rs` and
 `components/github/rules.rs` check that against the shared settings, never against what the worker says of itself:
 
 - **Only projects its group allows.** For the rest, there's no such thread. Without a group that's every project.
@@ -89,7 +89,7 @@ gets no new threads until it's updated, after an hour to do so.
 **To add a doubt:** a name in `Concern`, a call to `raise` in `gateway/shared/devices.rs`, and its words in
 `meh-client/src/asks.rs`. The gateway works out what can be answered, in `components/members/questions.rs`. What notices
 something reports a fact, and neither asks nor suspends. What a device only lacks, such as a sign-in, is a kind of
-`About` there. After every save, `together/follow.rs` cuts off whoever is out, whatever did it.
+`About` there. After every save, `workflows/follow.rs` cuts off whoever is out, whatever did it.
 
 ## What this doesn't cover
 

@@ -24,7 +24,7 @@ use super::{
         sign_ins, streams,
     },
     store::Store,
-    together::{fit, follow, threads::starts_what_waits},
+    workflows::{fit, follow, threads::starts_what_waits},
 };
 use crate::{blocking_mutex::block_in_place, now_ms};
 use meh_link::{
@@ -887,7 +887,7 @@ mod tests {
         base::secrets::{Given, SecretId},
         bench::{self, Adds, Bench, Worker},
         shared::access::Moving,
-        together::{removal, reports},
+        workflows::{removal, reports},
     };
     use meh_link::{
         answer::Failure,

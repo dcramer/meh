@@ -12,7 +12,7 @@ use crate::gateway::{
         work::{Failed, Next, Then},
     },
     bench::{Bench, Worker, at_once, hello, project, summary},
-    together::for_agents::AgentGateway,
+    workflows::for_agents::AgentGateway,
 };
 use axum::{
     Router,

@@ -21,7 +21,7 @@ use super::{
         sign_ins::{self, App},
     },
     store::Store,
-    together::devices::finish_pairing,
+    workflows::devices::finish_pairing,
 };
 use crate::{
     agent_releases::{ReleaseSources, npm_registry::NpmRegistry},

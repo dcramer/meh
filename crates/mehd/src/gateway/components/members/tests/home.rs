@@ -5,7 +5,7 @@ use crate::gateway::{
     bench::{Bench, Laptop, Worker, at_once, hello, summary},
     components::{agents, projects},
     shared::access::Caller,
-    together::threads::delete_thread,
+    workflows::threads::delete_thread,
 };
 use meh_link::{
     api::{Listed, Report, Scope, WorkerInfo, members::ReplaceDevice, threads::DeleteThread},

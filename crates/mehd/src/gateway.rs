@@ -7,8 +7,8 @@ mod links;
 mod save;
 mod shared;
 mod store;
-mod together;
 mod transfer;
+mod workflows;
 
 #[cfg(test)]
 pub use components::extensions::{DbKey, DbPool};
@@ -27,8 +27,8 @@ pub(crate) use shared::{access::Caller, api::Routes};
 #[cfg(test)]
 pub use store::Store as OpenStore;
 pub use store::{STEPS, StoreError, delete_unfinished_copies, empty_secrets};
-pub use together::for_agents::{AgentGateway, enclosed};
 pub use transfer::IncomingTransfer;
+pub use workflows::for_agents::{AgentGateway, enclosed};
 
 use crate::{
     agent_releases::ReleaseSources,
@@ -228,14 +228,14 @@ impl Gateway {
         let openai = OpenAi::new(openai, key.public().thumbprint());
         let (parts, known) = {
             let tx = store.begin(Keep::Soon)?;
-            let from = together::start::From {
+            let from = workflows::start::From {
                 internet,
                 openai,
                 newest: agents,
                 apps,
                 key: key.clone(),
             };
-            let parts = together::start::load(&tx, book, dir, from)?;
+            let parts = workflows::start::load(&tx, book, dir, from)?;
             let known = devices::load(&tx, now_ms())?;
             tx.commit().map_err(StoreError::from)?;
             (parts, known)
@@ -300,7 +300,7 @@ impl Gateway {
         let github = listener.hears_of(shared::github::whose());
         gateway.0.github.is_heard_by(github);
         sign_ins::is_heard_by(&mut gateway.core().view(), listener);
-        together::start::settle(&mut gateway.core());
+        workflows::start::settle(&mut gateway.core());
         if !is_known {
             gateway
                 .core()
@@ -311,7 +311,7 @@ impl Gateway {
                     })
                 })?;
         }
-        together::start::show(&mut gateway.core().view());
+        workflows::start::show(&mut gateway.core().view());
         let startup_prune = gateway.core().parts.extensions.take_pending_db_prune();
         if let Some(pool) = startup_prune {
             pool.prune_orphans_on_disk();
@@ -393,12 +393,12 @@ impl Gateway {
     }
 
     pub async fn works(self) {
-        together::work::works(self).await;
+        workflows::work::works(self).await;
     }
 
     pub async fn own_skills(&self, sum: &str) -> Result<Vec<u8>> {
         let itself = self.admits_worker(self.0.own)?;
-        together::skill_files::skill_files(self.clone(), itself, sum.to_owned()).await
+        workflows::skill_files::skill_files(self.clone(), itself, sum.to_owned()).await
     }
 
     pub async fn own_extension(&self, mark: &str) -> Result<Vec<u8>> {

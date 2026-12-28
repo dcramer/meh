@@ -1,7 +1,7 @@
 use crate::gateway::{
     GatewayError, Result,
     bench::{Bench, Laptop, Worker, allow, allow_writes, at_once, code, half_paired, pairs},
-    together::devices::finish_pairing,
+    workflows::devices::finish_pairing,
 };
 use meh_link::{
     api::{News, WorkerInfo, members::FinishPairing},

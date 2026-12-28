@@ -4,7 +4,7 @@ use super::super::{
     Elsewhere, Gateway,
     base::stored_values::{OnDecodeError, ValueKind},
     bench::{at_once, opened, project},
-    together::threads::delete_thread,
+    workflows::threads::delete_thread,
 };
 use crate::{internet::Internet, now_ms};
 use What::*;

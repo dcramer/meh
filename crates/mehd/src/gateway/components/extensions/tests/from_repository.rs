@@ -24,7 +24,7 @@ use crate::gateway::{
         skills,
     },
     shared::{access::Asker, repositories},
-    together::tidying::tidies_clones,
+    workflows::tidying::tidies_clones,
 };
 use crate::git_credentials::CredentialHelper;
 use meh_link::api::{

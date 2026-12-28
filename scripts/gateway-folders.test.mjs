@@ -40,11 +40,11 @@ test('a component never uses another one, or what is above it', () => {
       [COMPONENT, 'fn a(step: &mut Step) { crate::gateway::components::skills::add(step) }'],
       [COMPONENT, 'fn a(state: &crate::gateway::components::skills::State) {}'],
       [COMPONENT, 'use crate::gateway; fn a() { gateway::components::skills::add() }'],
-      [COMPONENT, 'use crate::gateway::together::removal;'],
+      [COMPONENT, 'use crate::gateway::workflows::removal;'],
       [COMPONENT, 'use crate::gateway::{Components};'],
       [COMPONENT, 'use crate::gateway::{Core, Step};'],
       [DEEPER, 'use crate::gateway::components::skills;'],
-      ['components.rs', 'use crate::gateway::together::removal;'],
+      ['components.rs', 'use crate::gateway::workflows::removal;'],
     ],
     ['gateway-components-stay-apart'],
   );
@@ -54,14 +54,14 @@ test('shared never uses a component, and the base uses neither', () => {
   each(
     [
       ['shared/access.rs', 'use crate::gateway::components::agents;'],
-      ['shared/access.rs', 'use crate::gateway::together::fit;'],
+      ['shared/access.rs', 'use crate::gateway::workflows::fit;'],
     ],
     ['gateway-components-stay-apart'],
   );
   each(
     [
       ['base/subscriptions.rs', 'use crate::gateway::components::agents;'],
-      ['base/subscriptions.rs', 'use crate::gateway::{Result, together::fit};'],
+      ['base/subscriptions.rs', 'use crate::gateway::{Result, workflows::fit};'],
       ['base/subscriptions.rs', 'use crate::gateway::Core;'],
     ],
     ['gateway-components-stay-apart'],
@@ -90,7 +90,7 @@ test('nothing in the folders uses what is beside them', () => {
       [COMPONENT, 'use crate::gateway::{self as all};'],
       ['base/db.rs', 'use crate::gateway::store::Store;'],
       ['shared/access.rs', 'use crate::gateway::{base::Subscriptions, transfer::OutgoingTransfer};'],
-      ['together/reports.rs', 'use crate::gateway::{Core, links::Link};'],
+      ['workflows/reports.rs', 'use crate::gateway::{Core, links::Link};'],
     ],
     ['gateway-folders-use-nothing-beside-them'],
   );
@@ -98,7 +98,7 @@ test('nothing in the folders uses what is beside them', () => {
 
 test('only what has to do with the whole gateway is beside the folders', () => {
   const files = readdirSync(join(root, GATEWAY)).filter((name) => name.endsWith('.rs'));
-  const folders = ['base.rs', 'components.rs', 'shared.rs', 'together.rs'];
+  const folders = ['base.rs', 'components.rs', 'shared.rs', 'workflows.rs'];
   const beside = files.filter((name) => !folders.includes(name)).sort();
   assert.deepEqual(beside, ['bench.rs', 'http.rs', 'links.rs', 'save.rs', 'store.rs', 'transfer.rs']);
 });
@@ -110,7 +110,7 @@ test('a path cannot lead out of a folder unseen', () => {
       [DEEPER, 'use super::{Said, super::skills};'],
       [DEEPER, 'fn a() { self::super::super::skills::add() }'],
       ['base/subscriptions.rs', 'use super::super::links;'],
-      ['together/start.rs', 'use super::super::links;'],
+      ['workflows/start.rs', 'use super::super::links;'],
       ['transfer.rs', 'use super::super::worker::Worker;'],
     ],
     ['gateway-paths-say-where-they-lead'],
@@ -129,7 +129,7 @@ test('a path cannot lead out of a folder unseen', () => {
       [COMPONENT, 'use super::{skills};'],
       [COMPONENT, 'fn a() { super::skills::add() }'],
       [COMPONENT, 'fn a() { assert!(super::skills::is_on()) }'],
-      ['together.rs', 'use super::lending;'],
+      ['workflows.rs', 'use super::lending;'],
       ['../gateway.rs', 'use super::worker::Worker;'],
     ],
     ['gateway-component-doesnt-look-beside-itself'],
@@ -151,7 +151,7 @@ test('a component starts nothing by itself', () => {
       [COMPONENT, 'fn a(view: &mut View) { view.work(|work| work.want(job, look)); }'],
       [COMPONENT, 'fn a(asking: &mut JoinSet<()>) { asking.spawn(ask()); }'],
       [COMPONENT, 'mod tests { fn a() { tokio::spawn(look()); } }'],
-      ['together/work.rs', 'fn a() { tokio::spawn(run()); }'],
+      ['workflows/work.rs', 'fn a() { tokio::spawn(run()); }'],
     ],
     [],
   );
@@ -161,13 +161,13 @@ test('the folders change things only in a save', () => {
   each(
     [
       [COMPONENT, 'fn a(subscriptions: &mut Subscriptions) { subscriptions.index_mut().models.clear() }'],
-      ['together/start.rs', 'fn a(core: &mut Core) { core.index.index_mut().models.clear() }'],
+      ['workflows/start.rs', 'fn a(core: &mut Core) { core.index.index_mut().models.clear() }'],
       ['base/work.rs', 'fn a(subscriptions: &mut Subscriptions) { Subscriptions::index_mut(subscriptions).models.clear() }'],
       ['shared/access.rs', 'fn a(gateway: &Gateway) { gateway.core().index.models.len() }'],
       [COMPONENT, 'fn a(gateway: &Gateway, op: Op) { gateway.set(op) }'],
-      ['together/start.rs', 'fn a(core: &mut Core, news: News) { core.index.publish(news) }'],
-      ['together/start.rs', 'fn a(core: &mut Core) { core.store.put_quota() }'],
-      ['together/start.rs', 'fn a(core: &mut Core, next: Shared) { core.shared = next }'],
+      ['workflows/start.rs', 'fn a(core: &mut Core, news: News) { core.index.publish(news) }'],
+      ['workflows/start.rs', 'fn a(core: &mut Core) { core.store.put_quota() }'],
+      ['workflows/start.rs', 'fn a(core: &mut Core, next: Shared) { core.shared = next }'],
       [COMPONENT, 'fn a(gateway: &Gateway) { gateway.with(|core| core.index.threads.len()) }'],
       [COMPONENT, 'fn a(gateway: &Gateway) { gateway.with(|it| it.index.threads.len()) }'],
       [COMPONENT, 'fn a(gateway: &Gateway) { gateway.relay_within(worker, None, what, LIMIT) }'],
@@ -180,12 +180,12 @@ test('the folders change things only in a save', () => {
     [[COMPONENT, 'fn a(gateway: &Gateway) { gateway.with(|core| core.save(While::ItMoves, Keep::Soon, add)) }']],
     ['gateway-asks-whether-it-still-is'],
   );
-  each([[COMPONENT, 'fn a(step: &Step) { step.parts() }']], ['gateway-parts-are-for-together']);
+  each([[COMPONENT, 'fn a(step: &Step) { step.parts() }']], ['gateway-parts-are-for-workflows']);
   each(
     [
       [COMPONENT, 'impl Gateway { pub fn add(&self) {} }'],
       [COMPONENT, 'impl Adds for crate::gateway::Step<\'_> {}'],
-      ['together/start.rs', 'impl Core { pub fn start(&self) {} }'],
+      ['workflows/start.rs', 'impl Core { pub fn start(&self) {} }'],
     ],
     ['gateway-has-no-methods-from-its-parts'],
   );
@@ -206,8 +206,8 @@ test('a macro hides nothing', () => {
   each(
     [
       [COMPONENT, 'fn a() { tracing::info!("{}", crate::gateway::usage::total()) }'],
-      ['together/start.rs', 'fn a() { vec![(crate::gateway::links::Link(),)] }'],
-      ['together/start.rs', 'fn a(core: &mut Core) { matches!(core.index.index_mut(), _) }'],
+      ['workflows/start.rs', 'fn a() { vec![(crate::gateway::links::Link(),)] }'],
+      ['workflows/start.rs', 'fn a(core: &mut Core) { matches!(core.index.index_mut(), _) }'],
     ],
     ['gateway-isnt-hidden-in-a-macro'],
   );
@@ -218,19 +218,19 @@ test('what goes down, and tests, are left alone', () => {
     [
       [COMPONENT, 'mod store; use crate::gateway::{Result, Step, View, base::Tx, shared::Access}; pub(super) struct State;'],
       [COMPONENT, '#[cfg(test)] mod tests { use super::*; use crate::gateway::{bench::Bench, components::skills}; }'],
-      ['components/agents/tests.rs', 'use super::*; use crate::gateway::{bench::Bench, together::removal};'],
+      ['components/agents/tests.rs', 'use super::*; use crate::gateway::{bench::Bench, workflows::removal};'],
       [DEEPER, 'use super::{Said, SaidBy}; use crate::gateway::base::Tx;'],
       ['base/subscriptions.rs', 'use super::db; impl Subscriptions { pub fn index_mut(&mut self) {} }'],
       ['shared/access.rs', 'use super::settings; use crate::gateway::{Gateway, shared::devices};'],
-      ['together/start.rs', 'use crate::gateway::{Components, Core, components::agents}; fn a(step: &Step) { step.parts() }'],
+      ['workflows/start.rs', 'use crate::gateway::{Components, Core, components::agents}; fn a(step: &Step) { step.parts() }'],
       [COMPONENT, 'fn a(path: &Path, asked: Asked) { let components = path.components(); (asked.parts, asked.core, components) }'],
       [DEEPER, 'fn a() { vec![super::said()] }'],
       ['components/agents/store/deep.rs', 'use super::super::Said;'],
       ['base/db/deep.rs', 'use super::super::Subscriptions;'],
-      ['together/reports.rs', 'fn a(core: &mut Core) { core.save(While::ItMoves, Keep::Soon, |step| Ok(())); core.view().show(news) }'],
+      ['workflows/reports.rs', 'fn a(core: &mut Core) { core.save(While::ItMoves, Keep::Soon, |step| Ok(())); core.view().show(news) }'],
       [COMPONENT, 'fn a(gateway: Gateway) { gateway.with(|core| core.view().index().threads.len()) }'],
       ['shared/api/relay.rs', 'async fn a(gateway: Gateway) { gateway.ask_device(&caller, device, words, what, limit).await }'],
-      ['links.rs', 'use super::{Core, together::removal}; impl Core { fn a(&mut self) { self.index.index_mut() } }'],
+      ['links.rs', 'use super::{Core, workflows::removal}; impl Core { fn a(&mut self) { self.index.index_mut() } }'],
     ],
     [],
   );
@@ -250,7 +250,7 @@ test('the gateway and a worker use nothing of each other', () => {
       [COMPONENT, 'fn a() { assert!(crate::worker::is_on()) }'],
       [COMPONENT, 'async fn a() { tokio::select! { _ = crate::local_device::ends() => {} } }'],
       ['shared/api/relay.rs', 'use crate::cli::devices::say;'],
-      ['together/threads/sending.rs', 'use crate::worker::WorkerError;'],
+      ['workflows/threads/sending.rs', 'use crate::worker::WorkerError;'],
       ['../gateway.rs', 'use crate::worker::Worker;'],
       ['transfer/send.rs', 'use crate::{now_ms, worker::Worker};'],
       [COMPONENT, 'use crate::install::ReleaseSources;'],

@@ -8,7 +8,7 @@ use crate::gateway::{
     bench::{Worker, at_once, summary},
     components::{agents::have_some_leftover, threads},
     shared::{access::is_for, api::listens},
-    together::threads::see_in_panel,
+    workflows::threads::see_in_panel,
 };
 use axum::http::HeaderMap;
 use meh_link::{

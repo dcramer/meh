@@ -36,7 +36,7 @@ mod tests {
     use std::{fs, path::Path};
 
     const WRITE: &str = "MEH_WRITE_TYPES";
-    const LIST: &str = "src/gateway/together/requests.txt";
+    const LIST: &str = "src/gateway/workflows/requests.txt";
 
     #[test]
     fn the_list_has_each_request_with_its_scope() {

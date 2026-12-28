@@ -68,7 +68,7 @@ Into one of these folders in `mehd/src/gateway`. Each uses only itself and what'
 
 | | Has |
 | --- | --- |
-| **`together/`** | What several components do in a fixed order: starting, taking reports, removing or replacing a device |
+| **`workflows/`** | What several components do in a fixed order: starting, taking reports, removing or replacing a device |
 | **`components/`** | One for each thing the gateway keeps, with its state, rules and tables. It never uses another |
 | **`shared/`** | What several components need |
 | **`base/`** | The database, `Subscriptions` with the `Index` and its news, secrets, and background work |
@@ -98,7 +98,7 @@ never spawns or sleeps.
 
 1. Add its `Kind` in `meh-link/src/api/work.rs`, and how many may run at once to `most`.
 2. Ask the service without holding anything, then save. The save checks that it's still wanted. `components/skills` does.
-3. Want it where `together/start.rs` and `together/follow.rs` lead, and end what's gone with `keep_only`.
+3. Want it where `workflows/start.rs` and `workflows/follow.rs` lead, and end what's gone with `keep_only`.
 
 When the gateway moves, jobs are held before changes are, or a sign-in that was just renewed is lost.
 
@@ -124,11 +124,11 @@ endpoint!(PinThread: PUT "/v2/threads/{thread}/pinned" (thread), Operate => ());
 ```
 
 A client calls `client.ask(PinThread { … })`. The component's `requests.rs` answers: `on` for what the gateway does, `relay`
-for what it passes on to a device, `file` and `live` for files and streams. Its `routes()` goes in `together/requests.rs`.
+for what it passes on to a device, `file` and `live` for files and streams. Its `routes()` goes in `workflows/requests.rs`.
 Call `gateway.ask_device` outside of `gateway.with`. The same request twice has to change nothing more, because a client
 asks again when it got no answer.
 
-[`requests.txt`](../crates/mehd/src/gateway/together/requests.txt) lists them all.
+[`requests.txt`](../crates/mehd/src/gateway/workflows/requests.txt) lists them all.
 `MEH_WRITE_TYPES=1 mise x -- cargo nextest run --locked --workspace -E 'package(mehd) & test(the_list_has)'` writes it.
 
 ## What's true of one agent
@@ -164,7 +164,7 @@ can follow.
 
 ## Handing something to an agent
 
-When meh starts a thread to get something done for the person, it's an `Errand` in `gateway/together/errands.rs`. Say what to do on which
+When meh starts a thread to get something done for the person, it's an `Errand` in `gateway/workflows/errands.rs`. Say what to do on which
 devices. It writes the prompt, picks the profile and device, and says what the agent may do without asking. From there it's a thread
 like any other.
 
@@ -212,7 +212,7 @@ What meh deletes on a device without being asked, so nobody has to look after th
 | **Archiving what's finished** | `janitor/archiving.rs` |
 | **Worktrees** | `janitor/worktrees.rs`, whatever the reason. Their snapshots in `janitor/snapshots.rs` |
 | **What an extension made** | `mehd/src/local_device/extensions/tidying.rs` |
-| **When an archived thread expires, and an expired one is deleted** | Not a `Chore`: the gateway decides, `gateway/together/threads/expiring/by_itself.rs` with `meh-thread/src/letting_go.rs`. The worker refuses to expire one that was restored meanwhile. Deleting is the same as by hand |
+| **When an archived thread expires, and an expired one is deleted** | Not a `Chore`: the gateway decides, `gateway/workflows/threads/expiring/by_itself.rs` with `meh-thread/src/letting_go.rs`. The worker refuses to expire one that was restored meanwhile. Deleting is the same as by hand |
 | **An expired thread's output and attachments** | Not a `Chore`: `mehd/src/worker/output.rs`, which moves output between databases anyway |
 | **Which threads a chore is about** | `mehd/src/store/tidying.rs`, so no chore reads all of them every minute |
 | **How big it is, and what went** | `janitor/measuring.rs` and `janitor/cleanup_log.rs` |

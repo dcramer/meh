@@ -10,7 +10,7 @@ use super::{
         },
         streams::hand_on,
     },
-    together::{
+    workflows::{
         self,
         for_agents::{self, AgentGateway},
         skill_files::skill_files,
@@ -266,7 +266,7 @@ async fn traced(request: Request, next: Next) -> Response {
 }
 
 pub(crate) fn routes() -> Routes {
-    together::requests::routes()
+    workflows::requests::routes()
 }
 
 async fn nothing_here(uri: Uri) -> Response {
