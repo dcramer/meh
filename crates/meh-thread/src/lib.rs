@@ -31,7 +31,7 @@ pub use pull_request::{
     has_to_be_looked_at_soon, has_to_be_looked_for, is_known, waits_for_its_pull_request,
 };
 pub use question::{Question, Withdraws};
-pub use quiet_turn::{WAKE_QUIET_HINT, can_stay_quiet, is_quiet_turn};
+pub use quiet_turn::is_quiet_turn;
 pub use reconcile::{
     ExternalUpdate, PrNotification, PrSnapshot, ReconcileResult, ThreadContext, reconcile,
 };

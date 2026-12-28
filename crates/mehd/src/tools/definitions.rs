@@ -562,14 +562,6 @@ pub const TOOLS: &[Tool] = &[
         loading: ToolLoading::Default,
     },
     Tool {
-        name: "stay_quiet",
-        about: "Keep a wake-up turn quiet when there's nothing for the person. Call it and end \
-                your turn: they won't be notified and the turn stays folded away.",
-        arguments: &[],
-        before: &[],
-        loading: ToolLoading::Eager,
-    },
-    Tool {
         name: "goal_update",
         about: "Say that a goal the person set is met, or that you're stuck on it. Only for a goal \
                 that meh told you of by name: never make one up. While it's open, meh starts another \
@@ -1002,7 +994,6 @@ mod tests {
             "wait",
             "user_ask",
             "user_reply",
-            "stay_quiet",
             "pr_open",
         ]
         .into_iter()

@@ -523,22 +523,21 @@ test("links in a shown markdown delivery open sibling files shown with it, and r
   assert.deepEqual(opened, [["attachment", "5/1"]]);
 });
 
-test("a turn that had nothing for you is one quiet line, and nobody hears about it", async () => {
+test("a quiet turn keeps its lead and folds work without inventing a Nothing needed you line", async () => {
   const { tab } = await host.open("quiet");
   const turn = await tab.run<string>("return document.querySelector('.turn:last-child').innerText.replace(/\\s+/g, ' ').trim()");
-  assert.equal(turn, "22 minutes later: checks on #482 passed. Nothing needed you.");
+  assert.equal(turn, "Checks on #482 passed. Worked for 18s");
+  await tab.run(`document.querySelector('.turn:last-child .fold > .act').click(); ${frame}`);
+  const expanded = await tab.run<string>("return document.querySelector('.turn:last-child').innerText.replace(/\\s+/g, ' ').trim()");
+  assert.ok(expanded.includes("Checks are green; waiting on review."), expanded);
 });
 
-test("what woke a turn that had nothing for you has its icon", async () => {
-  const icons = async (scene: string) => {
-    const { tab } = await host.open(scene);
-    return tab.run<string[]>("return [...document.querySelectorAll('.fold > .mark .icon')].map((icon) => [...icon.classList].find((name) => name.startsWith('is-')))");
-  };
-  assert.deepEqual([await icons("quiet"), await icons("timers")], [["is-git-pull-request"], ["is-wait"]]);
-});
-
-test("a timer that went off for nothing leaves nothing to see", async () => {
+test("a quiet timer wake-up shows its clock icon when it worked, and nothing when it didn't", async () => {
   const { tab } = await host.open("timers");
+  const icons = await tab.run<string[]>("return [...document.querySelectorAll('.fold > .mark .icon')].map((icon) => [...icon.classList].find((name) => name.startsWith('is-')))");
+  assert.deepEqual(icons, ["is-wait"]);
+  const folded = await tab.run<string>("return document.querySelector('.fold > .act').textContent.replace(/\\s+/g, ' ').trim()");
+  assert.equal(folded, "60 minutes passed. Worked for 18s");
   assert.deepEqual(await tab.run("const last = document.querySelector('.turn:last-child'); return [last.childElementCount, last.offsetHeight]"), [0, 0]);
 });
 

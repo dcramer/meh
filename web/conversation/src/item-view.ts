@@ -75,8 +75,8 @@ export function drawNumbered(said: string, pr: PullRequest, send: Send): Node[] 
   return [...drawSaid(said.slice(0, at), send), open, ...drawSaid(said.slice(at + number.length), send)];
 }
 
-export function drawMark(item: ItemOf<"pr" | "waited"> | undefined): SVGSVGElement {
-  return item?.is === "pr" ? prIcon(item.pr) : icon(isTimer(item) ? "wait" : "note");
+export function drawMark(item: ItemOf<"pr" | "waited">): SVGSVGElement {
+  return item.is === "pr" ? prIcon(item.pr) : icon(isTimer(item) ? "wait" : "note");
 }
 
 const TRY_AGAIN_MS = 10_000;

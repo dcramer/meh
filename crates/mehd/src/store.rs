@@ -372,8 +372,6 @@ pub struct Local {
     pub needs_secret: Option<SecretRequest>,
     #[serde(default)]
     pub unshown_secret: Option<SecretRequest>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub stay_quiet: bool,
     #[serde(default)]
     pub run: Option<SavedRun>,
 }

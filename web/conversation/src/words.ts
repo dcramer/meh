@@ -1,5 +1,5 @@
 import type { Absent, AgentActivity, Goal, Held, ModelChoice, Names, PlanItem, Printed, PullRequest, Sender, Sending, Step, StepKind, SubthreadNow, WaitingItem } from "./proto.ts";
-import { type ItemOf, type Picture, type PlacedStep, type Stretch, type Turn, isRunning, isTimer, withItsOwn, wokenBy } from "./items.ts";
+import { type ItemOf, type Picture, type PlacedStep, type Stretch, type Turn, isRunning, withItsOwn } from "./items.ts";
 import { PR } from "./pr-status.ts";
 import { brief, clockOn, count, duration, spent } from "./time.ts";
 
@@ -80,16 +80,6 @@ export function made(turn: Turn): Line[] {
     ...outside.map(([path, change]) => ({ said: [file(path), ...lines([change])], opens: "file" as const, path, about: path, verb: "Open file" })),
     ...(pr ? [{ said: [passedPrOn ? `#${pr.number}` : `#${pr.number}, ${prStatus(pr)}`], opens: "pr" as const, about: pr.url }] : []),
   ];
-}
-
-export function nothingForYou(turn: Turn): string {
-  const news = wokenBy(turn);
-  const said = news?.is === "pr" ? news.note || pullRequest(news.pr) : news?.text ?? "";
-  if (!said) return "Nothing needed you.";
-  const since = turn.sinceLastMs ?? 0;
-  if (since < 60_000 || isTimer(news)) return `${said} Nothing needed you.`;
-  const lower = /^[A-Z][a-z]/.test(said) ? said.charAt(0).toLowerCase() + said.slice(1) : said;
-  return `${initial(duration(since))} later: ${lower} Nothing needed you.`;
 }
 
 function objects({ action, subject, files }: Step): Part[] {

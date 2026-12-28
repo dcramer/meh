@@ -56,7 +56,6 @@ export interface Turn {
   suggestions: ItemOf<"suggestions"> | null;
   end: ItemOf<"stopped"> | ItemOf<"failed"> | null;
   quiet: boolean;
-  sinceLastMs: number | null;
   readonly files: Map<string, { added: number; removed: number }>;
   pr: PullRequest | null;
   card: Made | null;
@@ -194,18 +193,11 @@ export const isNews = (item: Item) => item.is === "pr" || item.is === "waited" |
 
 export const isTimer = (item: Item | undefined) => item?.is === "waited" && item.isTimer;
 
-export function wokenBy({ items, leadCount }: Turn): ItemOf<"pr"> | ItemOf<"waited"> | undefined {
-  return items.slice(0, leadCount).findLast((item) => item.is === "pr" || item.is === "waited");
-}
-
-export function isUnseen(turn: Turn): boolean {
-  const news = turn.items.slice(0, turn.leadCount).filter(isNews);
-  return turn.quiet && news.every(isTimer) && stretches(turn).every(({ work }) => !work.size);
-}
-
-export function lead({ items, begun, leadCount, quiet }: Turn): Item[] {
+export function lead(turn: Turn): Item[] {
+  const { items, begun, leadCount, quiet } = turn;
   const here = (begun ? items.slice(0, leadCount) : items).filter((item) => !isEmpty(item));
-  return begun && quiet ? here.filter((item) => !isNews(item) || item.is === "subthreads") : here;
+  if (!begun || !quiet) return here;
+  return stretches(turn).some(({ work }) => work.size > 0) ? here : here.filter((item) => !isTimer(item));
 }
 
 export function stretches(turn: Turn): Stretch[] {
@@ -380,7 +372,7 @@ function mergeWidgets(turn: Turn, all: Stretch[]) {
 
 function inOrder(turn: Turn, items: Item[]): Item[] {
   const isLast = (item: Item) => isAsk(item) || fromYou(item) || item === turn.end;
-  const said = beforeTheAnswer(turn.quiet ? items.filter((item) => item !== turn.answer) : items);
+  const said = beforeTheAnswer(items);
   return [...said.filter((item) => !isMade(item) && !isLast(item)), ...said.filter(isMade), ...said.filter(isLast)];
 }
 

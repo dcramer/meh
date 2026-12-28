@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type Item, type Turn, isRunning, isUnseen, lead, picturesIn, runningNow, stretches, withItsOwn } from "../src/items.ts";
+import { type Item, type Turn, isRunning, lead, picturesIn, runningNow, stretches, withItsOwn } from "../src/items.ts";
 import type { BackgroundTask, Block, Event, EventKind } from "../src/proto.ts";
 import { Turns } from "../src/turns.ts";
 import { made, status, stepLine, worked } from "../src/words.ts";
@@ -171,7 +171,6 @@ function draws(turns: Turns, background: readonly BackgroundTask[]) {
     }
     lead(turn);
     made(turn);
-    isUnseen(turn);
   }
 }
 

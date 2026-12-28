@@ -1,5 +1,5 @@
 import type { BackgroundTask, BesideBlock, Block, Event, EventKind, FileChange, GoalEnd, Id, Live, Made, PermissionEnd, PermissionRow, PullRequest, ScreenRef, Sender, Sending, Step, SubthreadNow, Wait, Widget } from "./proto.ts";
-import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Going, type Result, type Turn, isDone, isFile, isGoing, isNews, isPage, isPicture, isPinnedResult, isRunning, isSamePr, isUnseen, lastWords, lastingName, needsFix, shownPathOf, standsAlone, withItsOwn } from "./items.ts";
+import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Going, type Result, type Turn, isDone, isFile, isGoing, isNews, isPage, isPicture, isPinnedResult, isRunning, isSamePr, lastWords, lastingName, needsFix, shownPathOf, standsAlone, withItsOwn } from "./items.ts";
 import { introduction, isOutsidePath } from "./words.ts";
 import { date } from "./time.ts";
 
@@ -105,7 +105,6 @@ export class Turns {
   #screens = new Map<string, Of<"screen">>();
   #openNow = new Set<string>();
   #worked: Turn | null = null;
-  #finishedAt: number | null = null;
   #permissions = new Map<Id, PermissionRow>();
   #permissionItems = new Map<Id, Of<"permission">>();
   #permissionsOver = new Set<Id>();
@@ -694,7 +693,7 @@ export class Turns {
     if (before && before.state !== "done") this.#close(before);
     const turn: Turn = {
       key: `turn ${key}`, rev: 0, items: [], state: "ahead", begun: false, leadCount: 0, workedMs: 0, workingSince: null,
-      answer: null, plan: null, gallery: null, suggestions: null, end: null, quiet: false, sinceLastMs: null, files: new Map(), pr: null, card: null, passedPrOn: false,
+      answer: null, plan: null, gallery: null, suggestions: null, end: null, quiet: false, files: new Map(), pr: null, card: null, passedPrOn: false,
       stepGroups: new Map(),
     };
     this.all.push(turn);
@@ -748,7 +747,6 @@ export class Turns {
     if (!turn.begun) {
       turn.leadCount = turn.items.findLastIndex((item) => item.is === "message" || isNews(item)) + 1;
       turn.begun = true;
-      turn.sinceLastMs = this.#finishedAt === null ? null : at - this.#finishedAt;
       for (const item of turn.items.slice(turn.leadCount)) {
         if (item.is !== "note" || item.isOutcome) continue;
         item.isWork = true;
@@ -780,7 +778,6 @@ export class Turns {
       turn.end = this.#stopped.item;
     }
     this.#close(turn, event.nothing_for_you);
-    if (!isUnseen(turn)) this.#finishedAt = at;
   }
 
   #cutShort(turn: Turn) {
@@ -797,7 +794,13 @@ export class Turns {
     turn.state = "done";
     if (hasRepoChanges(turn) && this.#pr && !turn.pr) this.#givePr(turn, this.#pr);
     turn.quiet = nothingForYou;
-    if (turn.quiet && turn.pr) this.#givePr(this.#thatHas(turn.pr) ?? turn, turn.pr);
+    if (turn.quiet && turn.pr && !hasRepoChanges(turn)) {
+      const pr = turn.pr;
+      turn.pr = null;
+      const prior = this.#thatHas(pr);
+      if (prior) this.#givePr(prior, pr);
+      else this.#placeMade();
+    }
     if (turn.answer?.is === "said" && turn.answer === lastWords(turn.items) && !turn.quiet) {
       this.news++;
       this.#touch(turn, turn.answer);
@@ -1087,7 +1090,7 @@ export class Turns {
   }
 
   #thatHas(its: PullRequest): Turn | undefined {
-    return this.all.findLast(({ pr, quiet }) => pr && !quiet && isSamePr(pr, its));
+    return this.all.findLast((turn) => turn.pr && (!turn.quiet || hasRepoChanges(turn)) && isSamePr(turn.pr, its));
   }
 
   #givePr(turn: Turn, pr: PullRequest) {
@@ -1100,7 +1103,7 @@ export class Turns {
     const later: PullRequest[] = [];
     for (const turn of this.all.toReversed()) {
       const { pr } = turn;
-      if (!pr || turn.quiet) continue;
+      if (!pr || (turn.quiet && !hasRepoChanges(turn))) continue;
       const passedPrOn = later.some((other) => isSamePr(other, pr));
       const card = (!passedPrOn && this.#made.find(({ names }) => names.includes(pr.url) || names.includes(lastingName(pr)))) || null;
       later.push(pr);

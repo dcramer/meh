@@ -77,7 +77,6 @@ impl Actor {
         if change.events.iter().any(ends_a_turn) {
             local.asks = None;
             local.needs_secret = None;
-            local.stay_quiet = false;
         }
         let archives = |kind: &EventKind| matches!(kind, EventKind::Archived { .. });
         if change.events.iter().any(archives) {

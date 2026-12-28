@@ -677,14 +677,7 @@ impl Tools {
                     .map_err(error_string)?;
                 Ok(reply)
             }
-            "stay_quiet" => {
-                let reply = "Noted. End your turn; the person won't be notified.".to_owned();
-                worker
-                    .stay_quiet(thread, saved_call(call_id, &reply))
-                    .await
-                    .map_err(error_string)?;
-                Ok(reply)
-            }
+            "stay_quiet" => Ok("Noted.".to_owned()),
             "html_show" | "file_show" => {
                 let (content, title) = match name {
                     "html_show" => (

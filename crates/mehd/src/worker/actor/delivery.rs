@@ -22,7 +22,6 @@ use meh_proto::{
     id::MessageId,
     thread::WaitsForYou,
 };
-use meh_thread::WAKE_QUIET_HINT;
 use std::time::Duration;
 use tokio::time::timeout;
 use tracing::Instrument;
@@ -233,7 +232,7 @@ impl Actor {
             return;
         }
         self.fetch_subthread_commits(&batch).await;
-        let content = self.build_turn_content(&batch, 0);
+        let content = self.build_turn_content(&batch);
         let Some(session) = self.process.session() else {
             return;
         };
@@ -284,7 +283,7 @@ impl Actor {
     }
 
     async fn start_turn(&mut self, batch: DeliveryBatch, is_counted: bool) {
-        let content = self.build_turn_content(&batch, 0).unwrap_or_default();
+        let content = self.build_turn_content(&batch).unwrap_or_default();
         self.begin_trace(&content);
         let span = self.traced.span();
         self.launch_and_send(batch, is_counted)
@@ -325,7 +324,7 @@ impl Actor {
         self.fetch_subthread_commits(&batch).await;
         let choice = self.summary.choice.clone();
         let sent = loop {
-            let mut content = match self.build_turn_content(&batch, local.wakes) {
+            let mut content = match self.build_turn_content(&batch) {
                 Ok(content) => content,
                 Err(error) => break Err(NotSent::Refused(error.to_string())),
             };
@@ -447,7 +446,7 @@ impl Actor {
         let mut local = self.next_local();
         local.renewal = Renewal::default();
         self.keep(local);
-        self.begin_trace(&self.build_turn_content(batch, 0).unwrap_or_default());
+        self.begin_trace(&self.build_turn_content(batch).unwrap_or_default());
         let mut anew = self.next_local();
         anew.leave_session();
         anew.titled = true;
@@ -481,15 +480,11 @@ impl Actor {
         });
     }
 
-    fn build_turn_content(&self, batch: &DeliveryBatch, wakes: u32) -> Result<Vec<Block>> {
+    fn build_turn_content(&self, batch: &DeliveryBatch) -> Result<Vec<Block>> {
         let mut notes = self.format_items(&batch.notes, batch);
         if !batch.as_messages {
             let notes = join_notes(notes).as_deref().map(note);
             let news = join_notes(self.format_items(&batch.primary, batch)).unwrap_or_default();
-            let news = match batch.is_for_the_goal() {
-                true => news,
-                false => self.append_quiet_end_hint(news, wakes),
-            };
             let news = Block::text(news);
             return Ok(notes.into_iter().chain([news]).collect());
         }
@@ -567,13 +562,6 @@ impl Actor {
             words
         });
         words.collect()
-    }
-
-    fn append_quiet_end_hint(&self, news: String, wakes: u32) -> String {
-        if wakes == 0 || self.summary.parent.is_some() {
-            return news;
-        }
-        format!("{news}\n\n{WAKE_QUIET_HINT}")
     }
 
     pub(super) fn acquire_or_queue_slot(&mut self) {

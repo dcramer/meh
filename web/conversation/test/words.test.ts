@@ -4,7 +4,7 @@ import type { Block, EventKind, Names, PullRequest, Step } from "../src/proto.ts
 import { type PlacedStep, type Turn, needsFix, runningNow, stretches } from "../src/items.ts";
 import { clock, spent } from "../src/time.ts";
 import { Turns } from "../src/turns.ts";
-import { asks, gallery, headline, inlineStatusParts, lastOutput, latest, liveThought, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, quoted, setsGoal, status, stepLine, testResult, running, took, unanswered, waitingLine, waitingSummary, waitingTime, waitingTooltip, whyNotGoing, worked } from "../src/words.ts";
+import { asks, gallery, headline, inlineStatusParts, lastOutput, latest, liveThought, made, madeBy, modelChanged, paused, pullRequest, quoted, setsGoal, status, stepLine, testResult, running, took, unanswered, waitingLine, waitingSummary, waitingTime, waitingTooltip, whyNotGoing, worked } from "../src/words.ts";
 import { PR } from "../src/pr-status.ts";
 import { prIconOf } from "../src/pr-view.ts";
 import { prints, pulls } from "./from-rust.ts";
@@ -209,18 +209,6 @@ test("what it told another thread is quoted, up to a line", () => {
   assert.equal(quoted("\nUse the .deb.\n\nIt has the updater."), "“Use the .deb.”");
   const long = quoted("word ".repeat(60));
   assert.ok(long.endsWith("word…”") && long.length < 125, long);
-});
-
-test("a turn with nothing for you says what woke it, and how long after the last one", () => {
-  const woken = (...before: EventKind[]) => {
-    const turns = turnsOf(...before, { kind: "wait_over", id: "w", end: "happened", note: "Checks on #91 passed." }, started, finished);
-    return nothingForYou(turns.last!);
-  };
-  assert.equal(woken(), "Checks on #91 passed. Nothing needed you.");
-  assert.equal(woken(you("a"), started, said("m"), finished), "2 minutes later: checks on #91 passed. Nothing needed you.");
-  const timer: EventKind = { kind: "waiting", id: "w", for: { what: "time" }, text: "60 minutes", until_ms: 0 };
-  const passed: EventKind = { kind: "wait_over", id: "w", end: "happened", note: "60 minutes passed." };
-  assert.equal(nothingForYou(turnsOf(you("a"), started, timer, finished, passed, started, finished).last!), "60 minutes passed. Nothing needed you.");
 });
 
 test("what it waits for hides default deadlines and formats timers and links", () => {

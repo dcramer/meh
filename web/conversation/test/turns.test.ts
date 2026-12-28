@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type Item, type ItemOf, type PlacedStep, type Turn, isPending, isUnseen, lead, picturesIn, shownResults, stretches } from "../src/items.ts";
+import { type Item, type ItemOf, type PlacedStep, type Turn, isPending, lead, picturesIn, shownResults, stretches } from "../src/items.ts";
 import type { Archived, Block, Event, EventKind, GoalEnd, Made, PermissionEnd, PermissionRow, PrStatus, PullRequest, Sending, Step, SubthreadEnd, SubthreadNow } from "../src/proto.ts";
 import { type Queued, Turns } from "../src/turns.ts";
 import { Log } from "../src/log.ts";
@@ -951,16 +951,16 @@ test("news of one pull request leaves what another needs", () => {
   assert.equal(turnsOf(...before, second({ state: "merged" }, "#2 was merged."), started, edit, finished).last!.pr?.number, 1);
 });
 
-test("a turn with nothing for you is only its line, and says no word", () => {
+test("a quiet turn keeps its lead and folds any narration with its work", () => {
   const over: EventKind = { kind: "wait_over", id: "w", end: "happened", note: "The checks passed." };
   const ends = (...kinds: EventKind[]) => {
     const turns = turnsOf(over, started, step("1", "read", "a"), ...kinds);
-    return [turns.last!.quiet, is(shown(turns.last!)), turns.news];
+    return [turns.last!.quiet, is(shown(turns.last!)), is(work(turns.last!)), turns.news];
   };
-  assert.deepEqual(ends(hadNothing), [true, [], 0]);
-  assert.deepEqual(ends(said("m", "Nothing for you."), hadNothing), [true, [], 0]);
-  assert.deepEqual(ends(said("m", "It's merged."), finished), [false, ["waited", "said"], 1]);
-  assert.deepEqual(ends(failed), [false, ["waited", "failed"], 0]);
+  assert.deepEqual(ends(hadNothing), [true, ["waited"], ["steps"], 0]);
+  assert.deepEqual(ends(said("m", "Checks passed; waiting on review."), hadNothing), [true, ["waited"], ["steps", "said"], 0]);
+  assert.deepEqual(ends(said("m", "It's merged."), finished), [false, ["waited", "said"], ["steps"], 1]);
+  assert.deepEqual(ends(failed), [false, ["waited", "failed"], ["steps"], 0]);
 });
 
 test("making room, or a note while it works, is part of the work", () => {
@@ -968,20 +968,47 @@ test("making room, or a note while it works, is part of the work", () => {
   assert.deepEqual([is(shown(turn)), is(work(turn))], [["message", "note", "said"], ["note"]]);
 });
 
-test("a timer that went off for nothing isn't seen, unless there's work to open", () => {
+test("a quiet turn only shows a work fold when it has work or notes, and hides silent timers", () => {
   const timer = (id: string): EventKind => ({ kind: "waiting", id, for: { what: "time" }, text: "60 minutes", until_ms: 0 });
   const over = (id: string): EventKind => ({ kind: "wait_over", id, end: "happened", note: "60 minutes passed." });
+  const subthread: EventKind = { kind: "subthread_finished", thread: "c1", title: "Design review", summary: "Looks good.", end: "finished" };
   const before = [you("a"), started, timer("w"), said("m"), finished];
-  const nothing = [said("n", "Nothing for you."), hadNothing];
   const last = (...kinds: EventKind[]) => turnsOf(...before, ...kinds).last!;
-  assert.equal(isUnseen(last(over("w"), started, ...nothing)), true);
+  const folds = (turn: Turn) => stretches(turn).some(({ work }) => work.size > 0);
+
+  const timerNoop = last(over("w"), started, hadNothing);
+  assert.deepEqual([is(lead(timerNoop)), folds(timerNoop)], [[], false]);
+
   const skipped = { kind: "skipped", last: 8, steps: 1, failed: 0 } as const;
-  assert.equal(isUnseen(last(over("w"), started, skipped, hadNothing)), false);
-  assert.equal(isUnseen(last(over("w"), started, step("1", "read", "a"), ...nothing)), false);
-  assert.equal(isUnseen(last(over("w"), started, said("n"), finished)), false);
-  assert.equal(isUnseen(last(news("Checks failed."), over("w"), started, ...nothing)), false);
-  const next = last(over("w"), started, ...nothing, over("x"), started, step("1", "read", "a"), ...nothing);
-  assert.equal(next.sinceLastMs, 6 * MINUTE, "since the last turn anyone saw");
+  const timerSkipped = last(over("w"), started, skipped, hadNothing);
+  assert.deepEqual([is(lead(timerSkipped)), folds(timerSkipped)], [["waited"], true]);
+
+  const timerWorked = last(over("w"), started, step("1", "read", "a"), said("n", "Still waiting."), hadNothing);
+  assert.deepEqual([is(lead(timerWorked)), folds(timerWorked)], [["waited"], true]);
+
+  const prNoop = last(news("Checks passed."), started, hadNothing);
+  assert.deepEqual([is(lead(prNoop)), folds(prNoop)], [["pr"], false]);
+
+  const subNoop = last(subthread, started, hadNothing);
+  assert.deepEqual([is(lead(subNoop)), folds(subNoop)], [["subthreads"], false]);
+
+  const subNoteOnly = last(subthread, started, said("n", "Found a bug in login."), hadNothing);
+  assert.deepEqual([is(lead(subNoteOnly)), folds(subNoteOnly), is(work(subNoteOnly))], [["subthreads"], true, ["said"]]);
+
+  const subWorked = last(subthread, started, step("1", "read", "a"), said("n", "Started next slice."), hadNothing);
+  assert.deepEqual([is(lead(subWorked)), folds(subWorked)], [["subthreads"], true]);
+});
+
+test("a quiet turn shows changed files when it edited code, and passes PR status back when it didn't", () => {
+  const edit = step("1", "edit", "a.ts", { files: [{ path: "a.ts", added: 3, removed: 1 }] });
+  const opened: EventKind = { kind: "pr_changed", pr: { ...pr, status: "checks_run" }, note: "Opened #1." };
+  const ready: EventKind = { kind: "pr_changed", pr: { ...pr, status: "ready" }, note: "Checks passed." };
+  const checkOnly = turnsOf(you("a"), started, edit, opened, said("m"), finished, ready, started, step("2", "run", "gh pr checks"), hadNothing);
+  assert.deepEqual(made(checkOnly.last!), []);
+  assert.equal(checkOnly.all[0]!.pr?.status, "ready");
+
+  const fixed = turnsOf(you("a"), started, edit, opened, said("m"), finished, news("Checks failed."), started, step("2", "edit", "b.ts", { files: [{ path: "b.ts", added: 2, removed: 0 }] }), hadNothing);
+  assert.ok(made(fixed.last!).some((line) => line.opens === "changes"));
 });
 
 test("news that nobody started on isn't left ahead of the next turn", () => {

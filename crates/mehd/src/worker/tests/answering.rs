@@ -60,9 +60,9 @@ async fn an_agent_hears_that_a_thread_answered_and_not_the_person() {
         .unwrap();
     bench.started().await;
     let expected = "send The thread \"Parent\", not the person, answered your question \
-                    \"Which?\": A\n\nThe person didn't ask for this turn.";
+                    \"Which?\": A";
     let heard = bench.fake.heard().pop().unwrap();
-    assert!(heard.starts_with(expected), "{heard}");
+    assert_eq!(heard, expected);
     let summary = bench.worker.summary(thread).unwrap();
     assert_eq!(summary.question, None);
     assert!(summary.unread.is_some(), "the person hasn't read it");

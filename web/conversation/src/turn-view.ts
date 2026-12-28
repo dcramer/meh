@@ -5,7 +5,7 @@ import { GalleryView } from "./gallery.ts";
 import { Glimpses } from "./glimpses.ts";
 import { CardView, type ItemView, LineView, PlanView, type ViewContext, drawMark, drawParts } from "./item-view.ts";
 import { PermissionView } from "./permission-view.ts";
-import { type Ask, type Item, type ItemOf, type Stretch, type Turn, answersOf, isAsk, isDoingSomething, isMade, isPending, isUnseen, lead, picturesIn, runningNow, stretches, textsOf, wokenBy } from "./items.ts";
+import { type Ask, type Item, type ItemOf, type Stretch, type Turn, answersOf, isAsk, isDoingSomething, isMade, isPending, lead, picturesIn, runningNow, stretches, textsOf } from "./items.ts";
 import { linked } from "./links.ts";
 import { drawSaid } from "./markdown-view.ts";
 import { MessageView } from "./message-view.ts";
@@ -23,7 +23,7 @@ import type { Spot } from "./turns.ts";
 import { WidgetShelfView } from "./widget.ts";
 import * as words from "./words.ts";
 
-const saysItWorked = (turn: Turn, { work, settled }: Stretch) => (turn.quiet ? !isUnseen(turn) : work.size > 0 || (!settled && turn.state === "running"));
+const saysItWorked = (turn: Turn, { work, settled }: Stretch) => work.size > 0 || (!settled && turn.state === "running");
 
 function wakes(turn: Turn, [first]: Stretch[]): ItemOf<"waited"> | null {
   const last = lead(turn).at(-1);
@@ -272,8 +272,8 @@ export class TurnView {
   #drawMade(news: boolean): HTMLElement[] {
     const { turn } = this;
     const { send } = this.#context;
-    const all = turn.quiet ? [] : words.made(turn);
-    const card = turn.quiet ? null : turn.card;
+    const all = words.made(turn);
+    const card = turn.card;
     if (!all.length && !card) return [];
     if (!this.#made?.isConnected) this.#made = el("div", { class: `entry made${news ? " arrives" : ""}` });
     const buttons = all.map((one) => {
@@ -404,8 +404,8 @@ class Fold {
     else this.#button.removeAttribute("aria-expanded");
     this.el.classList.toggle("open", open);
     this.#glimpses.show(open ? [] : picturesIn(stretch));
-    if (turn.quiet || woken) {
-      this.#mark.replaceChildren(drawMark(woken ?? wokenBy(turn)));
+    if (woken) {
+      this.#mark.replaceChildren(drawMark(woken));
       this.el.prepend(this.#mark);
     } else this.#mark.remove();
     this.tick(clock());
@@ -418,7 +418,7 @@ class Fold {
   tick(now: number) {
     if (!this.#of) return;
     const { turn, stretch, open, woken } = this.#of;
-    const said = turn.quiet ? words.nothingForYou(turn) : [woken?.text, words.worked(stretch, turn, now)].filter(Boolean).join(" ");
+    const said = [woken?.text, words.worked(stretch, turn, now)].filter(Boolean).join(" ");
     if (this.#shown !== said) {
       this.#shown = said;
       patch(this.#said, drawSaid(said, this.#context.send));

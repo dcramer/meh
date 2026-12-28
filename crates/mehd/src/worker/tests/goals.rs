@@ -83,11 +83,6 @@ async fn a_goal_goes_on_turn_after_turn_until_its_met() {
         assert_eq!(bench.started().await.goal.unwrap().turns, turn);
         let told = bench.last_heard();
         assert!(told.contains("all tests pass") && told.contains(&goal.name()));
-        assert!(!told.contains(WAKE_QUIET_HINT), "{told}");
-        assert!(matches!(
-            bench.worker.stay_quiet(thread, None).await,
-            Err(WorkerError::TurnCannotStayQuiet)
-        ));
     }
     let met = bench.updates_its_goal(thread, &goal, Some(GoalEnd::Met));
     met.await.unwrap();
@@ -148,7 +143,7 @@ async fn a_blocked_goal_needs_you_and_can_be_resumed() {
     bench.changes_its_goal(thread, resume.clone()).await;
     bench.started().await;
     let told = bench.last_heard();
-    assert!(told.contains("wants you to go on") && !told.contains(WAKE_QUIET_HINT));
+    assert!(told.contains("wants you to go on"));
     let dropped = bench.updates_its_goal(thread, &goal, Some(GoalEnd::Dropped));
     assert!(matches!(dropped.await, Err(WorkerError::NobodyDroppedIt)));
     let events = bench.worker.summary(thread).unwrap().seq;
@@ -560,11 +555,6 @@ async fn an_edit_ends_a_wait_and_is_no_news_nobody_asked_for() {
     bench.started().await;
     let told = bench.last_heard();
     assert!(told.contains("changed your goal"), "{told}");
-    assert!(!told.contains(WAKE_QUIET_HINT), "{told}");
-    assert!(matches!(
-        bench.worker.stay_quiet(thread, None).await,
-        Err(WorkerError::TurnCannotStayQuiet)
-    ));
 }
 
 #[tokio::test]

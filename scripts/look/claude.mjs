@@ -199,7 +199,6 @@ async function turn(run, words, handover) {
     }
     if (/were waiting for/.test(words)) {
       await step('Read', { file_path: 'calc.py' }, 'def add(a, b):\n    return a - b\n', 300);
-      await tool('stay_quiet', {});
       return end();
     }
     await think(400);

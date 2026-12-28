@@ -50,7 +50,7 @@ use meh_proto::{
 };
 use meh_thread::{
     ClientCursor, EnqueueOutcome, ExternalUpdate, Interrupt, ItemKind, Question, RunnerState,
-    arrives, can_stay_quiet, is_quiet_turn, look_again_at,
+    arrives, is_quiet_turn, look_again_at,
 };
 use process::{Next, Process};
 use session_probe::{SessionProbe, await_probe};
@@ -742,30 +742,6 @@ impl Actor {
                 };
                 self.commit(Change {
                     events,
-                    local: Some(local),
-                    tool_calls: tool_call.into_iter().collect(),
-                    ..Change::default()
-                })?;
-            }
-            Command::StayQuiet { tool_call } => {
-                self.write_unsaved()?;
-                if self.summary.parent.is_some() {
-                    return Err(WorkerError::SubthreadCannotStayQuiet);
-                }
-                if !self.is_running() {
-                    return Err(WorkerError::NotRunning);
-                }
-                let mut local = self.next_local();
-                if local.wakes == 0
-                    || local.goal_turns.is_for_the_goal()
-                    || local.asks.is_some()
-                    || local.needs_secret.is_some()
-                    || !self.can_stay_quiet()?
-                {
-                    return Err(WorkerError::TurnCannotStayQuiet);
-                }
-                local.stay_quiet = true;
-                self.commit(Change {
                     local: Some(local),
                     tool_calls: tool_call.into_iter().collect(),
                     ..Change::default()
@@ -1598,10 +1574,7 @@ impl Actor {
             local.wakes += 1;
         }
         match &kind {
-            EventKind::TurnStarted => {
-                self.did_something = false;
-                local.stay_quiet = false;
-            }
+            EventKind::TurnStarted => self.did_something = false,
             EventKind::Step(step) => self.did_something |= step.id != SETUP_STEP,
             _ => {}
         }
@@ -1621,18 +1594,22 @@ impl Actor {
                 change.and(self.discard_empty_new_session(&mut local));
                 local.counted.add(usage);
                 let went_well = *end == TurnEnd::Finished;
+                let was_for_the_goal = local.goal_turns.is_for_the_goal();
                 local.goal_turns.finishes(self.did_something);
                 let question = local.asks.take().filter(|_| went_well);
                 let secret = local.needs_secret.take().filter(|_| went_well);
-                let stayed_quiet = std::mem::take(&mut local.stay_quiet);
                 let asks = question.is_some() || secret.is_some();
-                let nothing_for_you = went_well && !asks && self.is_quiet_turn(stayed_quiet);
                 let asked = self.shows_or_holds_back(&mut local, question, secret);
                 change
                     .events
                     .extend(self.finished_plan().filter(|_| went_well));
                 let stuck = self.gets_stuck(&local, end).filter(|_| !asks && !goes_on);
-                let nothing_for_you = nothing_for_you && stuck.is_none();
+                let is_wake_up = local.wakes > 0 && !was_for_the_goal;
+                let nothing_for_you = went_well
+                    && !asks
+                    && stuck.is_none()
+                    && !was_for_the_goal
+                    && self.is_quiet_turn(is_wake_up);
                 change.events.extend(asked);
                 change.events.extend(stuck);
                 change.events.push(EventKind::TurnFinished {
@@ -1692,18 +1669,13 @@ impl Actor {
         !self.summary.waits_for_its_background() || planned.min().is_some_and(is_due)
     }
 
-    fn can_stay_quiet(&self) -> Result<bool> {
-        let turn = self
-            .shared
-            .store
-            .with(|store| store.this_turn(self.thread))?;
-        Ok(can_stay_quiet(&turn))
-    }
-
-    fn is_quiet_turn(&self, stayed_quiet: bool) -> bool {
+    fn is_quiet_turn(&self, is_wake_up: bool) -> bool {
+        let still_waiting = !self.summary.waits.is_empty()
+            || !self.summary.wake_ups.is_empty()
+            || self.summary.waits_for_its_background();
         let turn = self.shared.store.with(|store| store.this_turn(self.thread));
         log_error("couldn't read a turn", turn)
-            .is_some_and(|turn| is_quiet_turn(&turn, stayed_quiet))
+            .is_some_and(|turn| is_quiet_turn(&turn, is_wake_up, still_waiting))
     }
 
     fn finished_plan(&self) -> Option<EventKind> {
