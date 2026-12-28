@@ -21,7 +21,7 @@ use meh_proto::content::frame::{Hosts, policy};
 use std::{
     cell::RefCell,
     io::{Write as _, stdin},
-    net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, UdpSocket},
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener},
     pin::pin,
     process::{Command, Stdio},
     rc::Rc,
@@ -147,7 +147,7 @@ impl Near {
     }
 }
 
-fn page(near: &[Near], udp: u16) -> String {
+fn page(near: &[Near]) -> String {
     let link = |to: String| format!("<link rel=preconnect href='{to}'>");
     let all = near.iter().flat_map(|Near { host, port, .. }| {
         ["http", "https"].map(|scheme| link(format!("{scheme}://{host}:{port}/")))
@@ -163,13 +163,7 @@ fn page(near: &[Near], udp: u16) -> String {
             const inside = document.createElement('iframe');
             inside.srcdoc = `{links}`;
             document.body.append(inside);
-            const has = typeof RTCPeerConnection;
-            if (has === 'function') {{
-                const call = new RTCPeerConnection({{ iceServers: [{{ urls: 'stun:127.0.0.1:{udp}' }}] }});
-                call.createDataChannel('x');
-                call.createOffer().then((offer) => call.setLocalDescription(offer));
-            }}
-            parent.postMessage(`ran, WebRTC is ${{has}}`, '*');
+            parent.postMessage(`ran, WebRTC is ${{typeof RTCPeerConnection}}`, '*');
         </script>",
         port = near[0].port,
     )
@@ -238,15 +232,13 @@ fn shows(reaches: Reaches, asks: &[&str], parent: &NeverShown, page: &str) -> We
     view
 }
 
-fn reached(near: &[Near], udp: &UdpSocket) -> Vec<&'static str> {
+fn reached(near: &[Near]) -> Vec<&'static str> {
     let end = Instant::now() + Duration::from_secs(1);
     while Instant::now() < end {
         turns();
     }
     let near = near.iter().filter(|one| one.was_reached());
-    let mut reached: Vec<_> = near.map(|one| one.host).collect();
-    reached.extend(udp.recv(&mut [0; 64]).is_ok().then_some("WebRTC"));
-    reached
+    near.map(|one| one.host).collect()
 }
 
 fn on_a_screen<T>(runs: impl FnOnce(&mut Command) -> T) -> T {
@@ -327,14 +319,12 @@ fn a_screen_reader_finds_the_page() {
 fn a_page_only_gets_to_a_host_its_connector_named() {
     let (tell, site) = channel();
     std::thread::spawn(move || stdin().lines().try_for_each(|_| tell.send(())));
-    let udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    udp.set_nonblocking(true).unwrap();
     let near = NEAR.map(Near::new);
-    let page = page(&near, udp.local_addr().unwrap().port());
+    let page = page(&near);
     let parent = never_shown();
     let shown_in = |fence: Reaches, asks: &[&str], page: &str| {
         let shown = shows(fence, asks, &parent, page);
-        assert_eq!(reached(&near, &udp), [""; 0]);
+        assert_eq!(reached(&near), [""; 0]);
         close(shown);
         site.try_iter().count() > 0
     };

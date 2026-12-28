@@ -89,9 +89,7 @@ impl AppUpdates {
             work: None,
         }
     }
-}
 
-impl AppUpdates {
     pub fn is_asked(&self, id: DeviceId) -> bool {
         self.asked.contains_key(&id)
     }
@@ -344,9 +342,6 @@ impl AppState {
     }
 
     pub fn update_while_quitting(&mut self) {
-        if self.is_mock() {
-            return;
-        }
         let Some(prepared) = self.take_prepared() else {
             return;
         };

@@ -283,10 +283,8 @@ impl Terminal {
         if dims != self.dims {
             self.dims = dims;
             self.term.resize(dims);
-            self.tell_size();
-        } else if self.sent.is_none() {
-            self.tell_size();
         }
+        self.tell_size();
     }
 
     fn paste(&mut self, item: &ClipboardItem, cx: &mut Context<Self>) {
@@ -442,12 +440,7 @@ async fn follow(
     }
 }
 
-fn print<T: EventListener>(
-    parser: &mut Processor,
-    term: &mut Term<T>,
-    bytes: &[u8],
-    cleared: usize,
-) {
+fn print(parser: &mut Processor, term: &mut Term<Asked>, bytes: &[u8], cleared: usize) {
     let (before, after) = bytes.split_at(cleared);
     if !before.is_empty() {
         parser.advance(term, before);
@@ -456,7 +449,7 @@ fn print<T: EventListener>(
     parser.advance(term, after);
 }
 
-fn clear<T: EventListener>(term: &mut Term<T>) -> bool {
+fn clear(term: &mut Term<Asked>) -> bool {
     if term.mode().contains(TermMode::ALT_SCREEN) {
         return false;
     }
@@ -662,8 +655,6 @@ fn colour(colour: Color, look: &AppTheme) -> Rgba {
         Color::Indexed(at) => indexed(at, look),
         Color::Named(named) => match named as usize {
             at @ 0..=15 => indexed(at as u8, look),
-            257 => look.ink,
-            at @ 259..=266 => indexed((at - 259) as u8, look),
             _ => look.text,
         },
     }

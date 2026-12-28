@@ -98,7 +98,7 @@ Section
     ExecWait '"$PLUGINSDIR\webview2.exe" /silent /install'
     !insertmacro FindWebView2 $0
     ${If} $0 == ""
-      MessageBox MB_OK|MB_ICONINFORMATION "meh is installed, but it can't show conversations without Microsoft's WebView2. Get it from https://go.microsoft.com/fwlink/p/?LinkId=2124703" /SD IDOK
+      MessageBox MB_OK|MB_ICONINFORMATION "meh is installed, but it can't show conversations without Microsoft's WebView2. Get it from ${GET_WEBVIEW2}" /SD IDOK
     ${EndIf}
   ${EndIf}
 SectionEnd

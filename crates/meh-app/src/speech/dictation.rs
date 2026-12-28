@@ -108,10 +108,9 @@ impl Shell {
     }
 
     fn write_down(&mut self, said: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let is_here = |talk: &&mut Talk, at| draft_of(at).as_ref() == Some(&talk.draft);
-        let (at, words) = (self.at, your_words(cx));
+        let words = your_words(cx);
         let Some(talk) = &mut self.talk else { return };
-        if is_here(&talk, at) {
+        if draft_of(self.at).as_ref() == Some(&talk.draft) {
             let field = self.composer.field.clone();
             field.update(cx, |field, cx| {
                 let selected = field.selected_range();
@@ -169,9 +168,6 @@ impl Shell {
                 shell.let_go_of_talking(cx);
             }
         });
-        let let_go = |_: &MouseUpEvent, shell: &mut Self, cx: &mut Context<Self>| {
-            shell.let_go_of_talking(cx);
-        };
         let talk = self.talks_here().and(self.talk.as_ref());
         let button = match talk {
             None => {
@@ -202,11 +198,11 @@ impl Shell {
             .on_mouse_down(MouseButton::Left, press)
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(move |shell, event, _, cx| let_go(event, shell, cx)),
+                cx.listener(|shell, _, _, cx| shell.let_go_of_talking(cx)),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(move |shell, event, _, cx| let_go(event, shell, cx)),
+                cx.listener(|shell, _, _, cx| shell.let_go_of_talking(cx)),
             )
             .on_click(press_by_key);
         Some(button.into_any_element())
