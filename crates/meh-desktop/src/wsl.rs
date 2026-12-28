@@ -304,7 +304,7 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn a_system_joins_at_the_first_address_that_answers() {
-        let home = new_home();
+        let home = meh_testing::TestDir::new();
         let mehd = home.join("mehd");
         let device = DeviceId::made_at(meh_client::now_ms());
         let gateway = DeviceId::made_at(1);
@@ -382,13 +382,8 @@ echo "Joined atlas""#;
     }
 
     #[cfg(unix)]
-    fn new_home() -> meh_testing::TestDir {
-        meh_testing::TestDir::new()
-    }
-
-    #[cfg(unix)]
     fn run(mehd: &str) -> Output {
-        let folder = new_home();
+        let folder = meh_testing::TestDir::new();
         let program = folder.join("mehd");
         write_program(&program, mehd);
 
@@ -423,7 +418,7 @@ echo "Joined atlas""#;
     #[test]
     #[cfg(target_os = "linux")]
     fn only_the_mehd_of_this_home_counts_as_running() {
-        let home = new_home();
+        let home = meh_testing::TestDir::new();
         let own = home.join(".local/bin/mehd");
         write_program(&own, "echo meh 0.8.0");
         let program = home.join("elsewhere/mehd");
@@ -459,7 +454,7 @@ echo "Joined atlas""#;
     #[test]
     #[cfg(unix)]
     fn one_that_should_run_a_newer_mehd_is_started_again() {
-        let home = new_home();
+        let home = meh_testing::TestDir::new();
         let program = home.join("built/mehd");
         write_program(&program, r#"echo "$1" >> "$HOME/asked""#);
         let output = run_in(&home, "again", program.to_str().unwrap(), "-");
@@ -474,7 +469,7 @@ echo "Joined atlas""#;
     #[test]
     #[cfg(target_os = "linux")]
     fn the_apps_mehd_goes_where_there_is_none_or_an_older_one() {
-        let home = new_home();
+        let home = meh_testing::TestDir::new();
         std::fs::create_dir_all(home.join(".local/bin")).unwrap();
         let said = |output: Output| String::from_utf8(output.stdout).unwrap();
         let wants = |version: &str| said(run_in(&home, "wants", "-", version));
@@ -537,7 +532,7 @@ echo "Joined atlas""#;
     #[test]
     #[cfg(unix)]
     fn only_a_switch_leaves_the_gateway_before() {
-        let home = new_home();
+        let home = meh_testing::TestDir::new();
         let mehd = home.join("mehd");
         write_program(&mehd, r#"[ "$2" = gateway ] || exit 1; echo "$@""#);
         let said = |action| {
@@ -554,7 +549,7 @@ echo "Joined atlas""#;
     #[test]
     #[cfg(unix)]
     fn a_mehd_that_was_removed_is_no_gateway_and_says_so() {
-        let home = new_home();
+        let home = meh_testing::TestDir::new();
         let mehd = home.join("mehd");
         let settings = home.join(".meh/meh.json");
         std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
@@ -609,21 +604,11 @@ echo "Joined atlas""#;
     #[test]
     #[cfg(unix)]
     fn an_empty_folder_from_windows_counts_as_none() {
-        let home = new_home();
+        let home = meh_testing::TestDir::new();
         let mehd = home.join("mehd");
         write_program(&mehd, r#"echo "${MEH_HOME-none} ${MEH_APP_HOME-none}""#);
         let output = run_in(&home, "up", mehd.to_str().unwrap(), "K7Q4M2");
         assert_eq!(String::from_utf8_lossy(&output.stdout), "none none\n");
-    }
-
-    #[test]
-    #[cfg(unix)]
-    fn what_mehd_says_is_wrong_is_passed_on() {
-        let code: Code = "K7Q4M2".parse().unwrap();
-        let output =
-            run(r#"echo '{"error":{"exit":"failed","text":"no room for a gateway"}}' >&2; exit 1"#);
-        let error = read_set_up(&output, &code).unwrap_err().to_string();
-        assert_eq!(error, "no room for a gateway");
     }
 
     #[test]

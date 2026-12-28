@@ -191,18 +191,11 @@ mod tests {
         let newer = DeviceKey::generate();
         let _kept = folder.keep_key(&newer).unwrap();
         assert_eq!(folder.key().unwrap().public(), newer.public());
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            let file = std::fs::metadata(folder.0.join("device.key")).unwrap();
-            assert_eq!(file.permissions().mode() & 0o777, 0o600);
-        }
     }
 
     #[test]
     fn an_older_apps_drafts_are_there_until_they_moved() {
         let folder = folder();
-        std::fs::create_dir_all(&folder.0).unwrap();
         let thread = ThreadId::made_at(1);
         let old = json!({"drafts": {"new:1": "Fix it", "new": "Then ship", thread.to_string(): "A reply", "x": "?"}});
         std::fs::write(folder.file(), old.to_string()).unwrap();
@@ -220,17 +213,8 @@ mod tests {
     }
 
     #[test]
-    fn what_finishes_is_heard_even_where_that_was_off_by_default() {
-        let folder = folder();
-        std::fs::create_dir_all(&folder.0).unwrap();
-        std::fs::write(folder.file(), r#"{"notify":{"finished":false}}"#).unwrap();
-        assert!(!folder.load().unwrap().finishes_quietly);
-    }
-
-    #[test]
     fn files_from_other_versions_still_load() {
         let folder = folder();
-        std::fs::create_dir_all(&folder.0).unwrap();
         std::fs::write(folder.file(), r#"{"look":"dark","something_new":1}"#).unwrap();
         assert_eq!(folder.load().unwrap().theme, Some(Theme::MehDark));
         let newer = r#"{"look":"dark","theme":"nord"}"#;

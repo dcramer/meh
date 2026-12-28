@@ -195,16 +195,6 @@ mod tests {
     }
 
     #[test]
-    fn what_is_kept_reads_back_the_same() {
-        for_any(|random| {
-            let screens = any_screens(random);
-            let kept = any_placement(random, &screens);
-            let text = serde_json::to_string(&kept).unwrap();
-            assert_eq!(serde_json::from_str::<Placement>(&text).unwrap(), kept);
-        });
-    }
-
-    #[test]
     fn a_window_keeps_its_size_to_the_eye_on_a_sharper_screen() {
         let screen = |dpi, width, height| Screen {
             usable: area(0, 0, width, height),

@@ -519,7 +519,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(not(windows))]
     fn who_updates_it_depends_on_where_it_is() {
         let scratch = Scratch::new();
         std::fs::create_dir_all(scratch.0.join("meh.app/Contents/MacOS")).unwrap();
