@@ -9,7 +9,7 @@ use crate::{
     over::{Line, then},
     rows::needs_you,
     shell::{At, Shell},
-    ui::{self, Lit as _, Ring as _, shortcut},
+    ui::{self, Lit as _, Ring as _},
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -209,7 +209,7 @@ impl Shell {
             .text_size(ui::CONTROL)
             .child(
                 div().px(px(8.)).child(
-                    line("new", "plus", "New thread", &shortcut("N"), new, cx)
+                    line("new", "square-pen", "New thread", "", new, cx)
                         .on_click(cx.listener(|shell, _, window, cx| shell.new_thread(window, cx))),
                 ),
             )

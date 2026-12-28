@@ -45,7 +45,7 @@ class Acts(private val gateway: Gateway) {
         val projectId = info.str("project")
         val projectName = info.str("project_name")
         val projectAct = if (!isChat && projectId.isNotEmpty() && projectName.isNotEmpty()) {
-            listOf(Act("New thread in $projectName", "plus") {
+            listOf(Act("New thread in $projectName", "square-pen") {
                 gateway.lastProject = projectId
                 gateway.ask("compose", "project" to projectId)
                 gateway.startOver = projectId

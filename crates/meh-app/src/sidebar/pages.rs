@@ -1,8 +1,8 @@
 use super::{BETWEEN, line_with_unread};
 use crate::{
     Confirm,
-    look::look,
-    over::{Kind, Line},
+    look::{button_ground, look},
+    over::{Kind, Line, Over},
     shell::{At, Shell},
     ui::{self, Ring as _},
 };
@@ -54,35 +54,78 @@ impl Shell {
         );
     }
 
-    pub(super) fn render_pages_of_extensions(&self, cx: &mut Context<Self>) -> Option<Div> {
+    pub(crate) fn render_pages_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let all = self.in_sidebar(cx);
-        all.all().next()?;
+        if !all.has_more() {
+            return None;
+        }
+        let is_open = matches!(
+            self.over,
+            Some(Over::List(ref list)) if matches!(list.kind, Kind::Pages(_))
+        );
         let is_elsewhere = all.all().any(|its| !its.is_pinned && self.is_at_page(its));
+        let on = is_open || is_elsewhere;
         let unpinned_unread = all.unpinned_unread();
-        let more = all.has_more().then(|| {
-            let count = all.all().count().to_string();
-            line_with_unread(
-                "pages",
-                ("layout-grid", unpinned_unread),
-                "Pages",
-                &count,
-                is_elsewhere,
-                Some(SharedString::from("pages-row")),
-                cx,
-            )
+        let says = match unpinned_unread {
+            Some(unread)
+                if matches!(
+                    unread.tone,
+                    Some(meh_proto::ui::Tone::Warn | meh_proto::ui::Tone::Bad)
+                ) =>
+            {
+                "Pages, needs you"
+            }
+            Some(_) => "Pages, new",
+            None => "Pages",
+        };
+        let look = look(cx);
+        let ground = if on { look.pick } else { look.rail };
+        let hover = Some((SharedString::from("pages-button"), button_ground(&look)));
+        let icon_color = if on { look.text } else { look.quiet };
+        let icon = ui::icon_with_dot(
+            "layout-grid",
+            px(16.),
+            icon_color,
+            unpinned_unread,
+            (ground, hover),
+            &look,
+        );
+        let button = ui::icon_button_with(icon, "pages", says, &self.holes, cx)
+            .group("pages-button")
             .relative()
+            .occlude()
+            .when(on, |button| button.bg(look.pick))
             .child(self.spots.record("pages".into()))
             .on_click(cx.listener(|shell, _, window, cx| {
+                if matches!(
+                    shell.over,
+                    Some(Over::List(ref list)) if matches!(list.kind, Kind::Pages(_))
+                ) {
+                    return shell.dismiss(window, cx);
+                }
                 let at = shell.spots.menu_from_the_left("pages");
                 shell.show_list(Kind::Pages(at), window, cx);
-            }))
-        });
+            }));
+        Some(button.into_any_element())
+    }
+
+    pub(super) fn render_pages_of_extensions(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let all = self.in_sidebar(cx);
         let pinned: Vec<_> = all
             .pinned()
             .map(|its| self.render_pinned_page(its, cx))
             .collect();
-        let lines = div().flex().flex_col().gap(BETWEEN).pt(BETWEEN);
-        Some(lines.children(pinned).children(more))
+        if pinned.is_empty() {
+            return None;
+        }
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(BETWEEN)
+                .pt(BETWEEN)
+                .children(pinned),
+        )
     }
 
     fn render_pinned_page(&self, its: &Listed, cx: &mut Context<Self>) -> Stateful<Div> {

@@ -147,7 +147,7 @@ final class Acts {
         }
         if let project = its.project, let name = its.projectName, !name.isEmpty {
             groups.append([
-                Act(name: "New thread in \(name)", icon: "plus") {
+                Act(name: "New thread in \(name)", icon: "square-pen") {
                     self.gateway.tell(["ask": "compose", "project": project])
                     self.gateway.startOver = project
                 }

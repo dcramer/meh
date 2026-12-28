@@ -22,6 +22,7 @@ use meh_proto::{id::ThreadId, thread::State};
 const SIDEBAR_PAD: f32 = 14.;
 const SIDEBAR_TRAILING: f32 = 10.;
 const SEARCH_GAP: f32 = 2.;
+const BRAND_WIDTH: f32 = 72.;
 const HIDDEN_GAP: f32 = 12.;
 const HIDDEN_COMPACT_GAP: f32 = 10.;
 const MIN_RIGHT_FOR_SEARCH: f32 = 160.;
@@ -52,6 +53,7 @@ struct Layout {
     left_width: Option<f32>,
     left_right_pad: f32,
     show_brand: bool,
+    show_pages: bool,
     show_search: bool,
     search_beside_toggle: bool,
     right_pad: f32,
@@ -97,11 +99,26 @@ impl Layout {
         } else {
             HIDDEN_COMPACT_GAP
         };
+        let show_brand = !input.is_macos && !input.sidebar_hidden;
+        let brand_width = if show_brand { BRAND_WIDTH } else { 0. };
+        let show_pages = left_width.is_some_and(|width| {
+            show_search
+                && width
+                    >= left_pad
+                        + ICON_BUTTON
+                        + brand_width
+                        + SEARCH_GAP
+                        + ICON_BUTTON
+                        + SEARCH_GAP
+                        + ICON_BUTTON
+                        + SIDEBAR_TRAILING
+        });
         Self {
             left_pad,
             left_width,
             left_right_pad,
-            show_brand: !input.is_macos && !input.sidebar_hidden,
+            show_brand,
+            show_pages,
             show_search,
             search_beside_toggle: input.sidebar_hidden && show_search,
             right_pad,
@@ -134,6 +151,14 @@ impl Layout {
             Some(width) => width - self.left_right_pad - ICON_BUTTON,
             None => self.left_pad + ICON_BUTTON + SEARCH_GAP,
         })
+    }
+
+    #[cfg(test)]
+    fn pages_x(self) -> Option<f32> {
+        if !self.show_pages {
+            return None;
+        }
+        self.search_x().map(|x| x - SEARCH_GAP - ICON_BUTTON)
     }
 
     #[cfg(test)]
@@ -359,7 +384,7 @@ impl Shell {
             return Some(page);
         }
         match self.at {
-            At::New(_) => Some(("plus", "New thread".to_owned())),
+            At::New(_) => Some(("square-pen", "New thread".to_owned())),
             At::Notifications => Some(("bell", "Inbox".to_owned())),
             At::Activity => Some(("chart-column", "Activity".to_owned())),
             at if at.page().is_some() => Some(("settings", "Settings".to_owned())),
@@ -532,6 +557,9 @@ impl Shell {
                 .occlude()
                 .on_click(cx.listener(|shell, _, window, cx| shell.show_jump(window, cx)))
         };
+        let pages = (layout.show_pages && self.setup.is_none() && !refused)
+            .then(|| self.render_pages_button(cx))
+            .flatten();
         let left = div()
             .flex()
             .flex_none()
@@ -548,7 +576,11 @@ impl Shell {
                 row.child(div().pl(px(8.)).child(logo_with_face(is_asleep, cx)))
             })
             .when(layout.show_search && !layout.search_beside_toggle, |row| {
-                row.child(div().flex_1()).child(make_search(cx))
+                row.child(div().flex_1())
+                    .when_some(pages, |row, pages| {
+                        row.child(div().pr(px(SEARCH_GAP)).child(pages))
+                    })
+                    .child(make_search(cx))
             });
         let min_drag = if has_extra_tabs { px(24.) } else { px(8.) };
         let row_bounds = self.tab_drag_row.clone();
@@ -1347,6 +1379,13 @@ mod tests {
                 Some(hidden.sidebar_toggle_x() + ICON_BUTTON + SEARCH_GAP)
             );
             assert!(hidden.tab_x() >= hidden.search_x().unwrap() + ICON_BUTTON + FOOT_RADIUS);
+            assert!(shown.show_pages);
+            assert!(!hidden.show_pages);
+            assert_eq!(
+                shown.pages_x(),
+                Some(shown.search_x().unwrap() - SEARCH_GAP - ICON_BUTTON)
+            );
+            assert_eq!(hidden.pages_x(), None);
             assert!(shown.show_search);
             assert!(hidden.show_search);
             assert!(!shown.search_beside_toggle);
@@ -1432,6 +1471,7 @@ mod tests {
         });
         let left_width = cramped.left_width.unwrap();
         assert!(left_width + ICON_BUTTON + cramped.right_pad <= 280.);
+        assert!(!cramped.show_pages);
     }
 
     #[test]
