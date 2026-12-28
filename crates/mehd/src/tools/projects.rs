@@ -106,7 +106,7 @@ fn called<'a>(all: &'a [ProjectBeside], wanted: &str) -> problem::Result<&'a Pro
         [its] => Ok(its),
         [] => {
             let why = format!("no project here is called {wanted}");
-            Err(Problem::from(why).hint("project_list, to see them"))
+            Err(Problem::refused(why).hint("project_list, to see them"))
         }
         _ => {
             let ids = found.iter().map(|its| {
@@ -115,7 +115,7 @@ fn called<'a>(all: &'a [ProjectBeside], wanted: &str) -> problem::Result<&'a Pro
             });
             let ids: Vec<_> = ids.collect();
             let why = format!("{} projects are called {wanted}", found.len());
-            Err(Problem::from(why).hint(format!("one of their IDs: {}", ids.join(", "))))
+            Err(Problem::usage(why).hint(format!("one of their IDs: {}", ids.join(", "))))
         }
     }
 }

@@ -23,6 +23,10 @@ pub fn linked(wanted: &str) -> Option<ThreadId> {
     id.trim_end_matches('/').to_uppercase().parse().ok()
 }
 
+pub fn direct_id(wanted: &str) -> Option<ThreadId> {
+    linked(wanted).or_else(|| wanted.trim().to_uppercase().parse().ok())
+}
+
 pub fn without_prefix(branch: &str) -> &str {
     branch.strip_prefix("meh/").unwrap_or(branch)
 }
@@ -80,7 +84,12 @@ fn matches<'a>(all: &'a [Named], wanted: &str) -> Vec<&'a Named> {
         return by_branch;
     }
     let start = wanted.to_uppercase();
-    pick(&|thread| !start.is_empty() && thread.id.to_string().starts_with(&start))
+    let by_id: Vec<_> =
+        pick(&|thread| !start.is_empty() && thread.id.to_string().starts_with(&start));
+    if !by_id.is_empty() {
+        return by_id;
+    }
+    pick(&|thread| !wanted.is_empty() && thread.summary().title.eq_ignore_ascii_case(wanted))
 }
 
 pub fn find<'a>(all: &'a [Named], wanted: &str) -> Result<&'a Named, Problem> {
@@ -189,6 +198,9 @@ pub mod tests {
             (&id(1), 1),
             (&id(1)[..12], 1),
             (&id(2)[..10].to_lowercase(), 2),
+            ("Fix login", 0),
+            ("fix login", 0),
+            ("From an older mehd", 2),
         ] {
             assert_eq!(find(&all, wanted).unwrap().id, all[index].id, "{wanted}");
         }
@@ -202,6 +214,27 @@ pub mod tests {
         assert_eq!(linked(&format!("meh://thread/{thread}")), Some(thread));
         assert_eq!(linked("meh://thread/fix-login"), None);
         assert_eq!(linked(&thread.to_string()), None);
+        assert_eq!(direct_id(&format!("meh://thread/{thread}")), Some(thread));
+        assert_eq!(direct_id(&thread.to_string()), Some(thread));
+        assert_eq!(
+            direct_id(&format!(" {} ", thread.to_string().to_lowercase())),
+            Some(thread)
+        );
+        assert_eq!(direct_id("fix-login"), None);
+    }
+
+    #[test]
+    fn a_title_shared_by_two_open_threads_lists_both() {
+        let mut all = vec![
+            thread(1_000_000, Some("fix-login-1"), "Fix login"),
+            thread(2_000_000, Some("fix-login-2"), "Fix login"),
+        ];
+        let problem = find(&all, "Fix login").unwrap_err();
+        assert_eq!(problem.exit, Exit::Usage);
+        assert_eq!(problem.text, "Fix login could be 2 threads");
+
+        all[0].listed.summary.archived = Some(Archived::Merged);
+        assert_eq!(find(&all, "Fix login").unwrap().id, all[1].id);
     }
 
     #[test]

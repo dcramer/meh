@@ -487,9 +487,10 @@ impl Tools {
             }
             "wait" => {
                 let arguments = with_minutes(arguments)?;
-                Ok(local_device
+                local_device
                     .begin_wait(thread, read(arguments)?, call_id)
-                    .await?)
+                    .await
+                    .map_err(failure_problem)
             }
             "thread_read" => {
                 let One {
@@ -834,10 +835,42 @@ impl Tools {
             Ok(vec![in_text(&run.await?)])
         };
         let answer = run.instrument(span.clone()).await;
-        if answer.is_err() {
-            meh_telemetry::failed(&span, "tool_error");
+        if let Err(problem) = &answer
+            && let Some(kind) = tool_error_type(problem.exit)
+        {
+            meh_telemetry::failed(&span, kind);
         }
         answer
+    }
+}
+
+fn tool_error_type(exit: Exit) -> Option<&'static str> {
+    match exit {
+        Exit::Usage | Exit::Refused => None,
+        Exit::TimedOut => Some("timeout"),
+        Exit::Unreachable => Some("unreachable"),
+        Exit::Failed | Exit::NotStarted | Exit::NotSetUp => Some("tool_error"),
+    }
+}
+
+fn failure_problem(error: Failure) -> Problem {
+    match error.kind {
+        FailureKind::NoThread
+        | FailureKind::Gone
+        | FailureKind::TooOld
+        | FailureKind::NotARepository
+        | FailureKind::NoModel
+        | FailureKind::NoPreview
+        | FailureKind::Archived
+        | FailureKind::Asked
+        | FailureKind::MovedOn
+        | FailureKind::NoMessage
+        | FailureKind::Taken
+        | FailureKind::Expired => Problem::refused(error.words),
+        FailureKind::Unreachable
+        | FailureKind::TimedOut
+        | FailureKind::NotYet
+        | FailureKind::Other => error.into(),
     }
 }
 
@@ -1062,7 +1095,7 @@ async fn name_threads(
         }
     }
     for value in &mut names {
-        if let Some(id) = value.as_str().and_then(names::linked) {
+        if let Some(id) = value.as_str().and_then(names::direct_id) {
             **value = json!(id);
         }
     }
@@ -1230,7 +1263,8 @@ async fn tell(
             command,
             parcel,
         })
-        .await?;
+        .await
+        .map_err(failure_problem)?;
     Ok(())
 }
 
@@ -1245,7 +1279,7 @@ async fn tell_as_thread(
         command,
         parcel,
     });
-    Ok(told.await?.unwrap_or_default())
+    Ok(told.await.map_err(failure_problem)?.unwrap_or_default())
 }
 
 async fn offer(
@@ -1322,7 +1356,7 @@ pub fn find_here(
     Ok(Some(local_device.list_thread(to, its, summary)))
 }
 
-pub async fn find(
+pub async fn find_raw(
     local_device: &LocalDevice,
     from: ThreadId,
     project: ProjectId,
@@ -1348,6 +1382,17 @@ pub async fn find(
     }
     let known = local_device.lookup_thread_in_group(project, to).await?;
     known.map(|known| known.listed).ok_or_else(nothing)
+}
+
+pub async fn find(
+    local_device: &LocalDevice,
+    from: ThreadId,
+    project: ProjectId,
+    to: ThreadId,
+) -> problem::Result<Listed> {
+    find_raw(local_device, from, project, to)
+        .await
+        .map_err(failure_problem)
 }
 
 pub async fn work(
@@ -1965,5 +2010,213 @@ mod tests {
             recorded[2].data.get("otel.status_code"),
             Some(&Value::from("ERROR"))
         );
+    }
+
+    fn folder_thread(
+        id: ThreadId,
+        project: ProjectId,
+        title: &str,
+        repo: &std::path::Path,
+    ) -> crate::worker::NewThread {
+        crate::worker::NewThread {
+            id,
+            title: Some(title.into()),
+            project,
+            profile: ProfileId::made_at(1),
+            choice: ModelChoice {
+                model: "m".into(),
+                effort: None,
+            },
+            repo: repo.to_path_buf(),
+            is_chat: false,
+            is_folder: true,
+            root: repo.to_path_buf(),
+            from: String::new(),
+            sandbox: None,
+            parent: None,
+            sender: None,
+            message: None,
+            content: vec![Block::text("Start")],
+            device: None,
+            setup: meh_link::shared::Setup::default(),
+            notes: Notes::new(),
+            not_fetched: None,
+        }
+    }
+
+    #[test]
+    fn mcp_server_spans_mark_only_server_errors_as_failed() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let folder = meh_testing::Folder::new();
+        let local_device = crate::test_worker::local_device(&folder);
+        local_device.worker().hold_turns();
+        let project = ProjectId::made_at(1);
+        let isolated = ProjectId::made_at(2);
+        let thread = ThreadId::made_at(10);
+        let other = ThreadId::made_at(20);
+        let hidden = ThreadId::made_at(30);
+        let repo = folder.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let mut state = meh_link::shared::State::default();
+        state
+            .projects
+            .insert(project, meh_link::shared::Project::default());
+        state.projects.insert(
+            isolated,
+            meh_link::shared::Project {
+                group: Some("Work".into()),
+                ..meh_link::shared::Project::default()
+            },
+        );
+        local_device.set_state(state);
+        runtime.block_on(async {
+            local_device
+                .worker()
+                .create(folder_thread(thread, project, "Caller", &repo))
+                .await
+                .unwrap();
+            local_device
+                .worker()
+                .create(folder_thread(other, project, "Fix login", &repo))
+                .await
+                .unwrap();
+            local_device
+                .worker()
+                .create(folder_thread(hidden, isolated, "Secret", &repo))
+                .await
+                .unwrap();
+        });
+        let tools = Tools::new();
+        let unready = meh_telemetry::testing::spans(false, || {
+            let err = runtime
+                .block_on(tools.run_traced(
+                    thread,
+                    None,
+                    false,
+                    "thread_send",
+                    json!({"thread": other, "message": "Hi"}),
+                ))
+                .unwrap_err();
+            assert_eq!(err.exit, Exit::Failed);
+        });
+        assert_eq!(unready[0].data["error.type"], "tool_error");
+        assert_eq!(unready[0].data["otel.status_code"], "ERROR");
+
+        tools.connect(local_device);
+        for (tool, arguments) in [("thread_send", json!({})), ("thread_read", json!({}))] {
+            let usage = meh_telemetry::testing::spans(false, || {
+                let err = runtime
+                    .block_on(tools.run_traced(thread, None, false, tool, arguments))
+                    .unwrap_err();
+                assert_eq!(err.exit, Exit::Usage, "{tool}");
+            });
+            assert!(
+                !usage[0].data.contains_key("error.type"),
+                "{tool}: {usage:#?}"
+            );
+            assert!(
+                !usage[0].data.contains_key("otel.status_code"),
+                "{tool}: {usage:#?}"
+            );
+        }
+
+        for (tool, arguments) in [
+            (
+                "thread_send",
+                json!({"thread": "nonexistent", "project": "missing", "message": "Hi"}),
+            ),
+            (
+                "thread_read",
+                json!({"thread": "nonexistent", "project": "missing"}),
+            ),
+            ("thread_send", json!({"thread": hidden, "message": "Hi"})),
+            ("thread_read", json!({"thread": hidden})),
+            ("wait", json!({"on": [hidden]})),
+        ] {
+            let refused = meh_telemetry::testing::spans(false, || {
+                let err = runtime
+                    .block_on(tools.run_traced(thread, None, false, tool, arguments))
+                    .unwrap_err();
+                assert_eq!(err.exit, Exit::Refused, "{tool}");
+            });
+            assert!(
+                !refused[0].data.contains_key("error.type"),
+                "{tool}: {refused:#?}"
+            );
+            assert!(
+                !refused[0].data.contains_key("otel.status_code"),
+                "{tool}: {refused:#?}"
+            );
+        }
+
+        let unreachable = meh_telemetry::testing::spans(false, || {
+            let err = runtime
+                .block_on(tools.run_traced(
+                    thread,
+                    None,
+                    false,
+                    "thread_send",
+                    json!({"thread": ThreadId::made_at(99), "message": "Hi"}),
+                ))
+                .unwrap_err();
+            assert_eq!(err.exit, Exit::Unreachable);
+        });
+        assert_eq!(unreachable[0].data["error.type"], "unreachable");
+        assert_eq!(unreachable[0].data["otel.status_code"], "ERROR");
+
+        assert_eq!(tool_error_type(Exit::Usage), None);
+        assert_eq!(tool_error_type(Exit::Refused), None);
+        assert_eq!(tool_error_type(Exit::TimedOut), Some("timeout"));
+        assert_eq!(tool_error_type(Exit::Unreachable), Some("unreachable"));
+        assert_eq!(tool_error_type(Exit::Failed), Some("tool_error"));
+    }
+
+    #[tokio::test]
+    async fn thread_send_and_thread_read_resolve_titles_and_case_insensitive_full_ids() {
+        let folder = meh_testing::Folder::new();
+        let local_device = crate::test_worker::local_device(&folder);
+        local_device.worker().hold_turns();
+        let project = ProjectId::made_at(1);
+        let thread = ThreadId::made_at(10);
+        let other = ThreadId::made_at(20);
+        let repo = folder.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        local_device
+            .worker()
+            .create(folder_thread(thread, project, "Caller", &repo))
+            .await
+            .unwrap();
+        local_device
+            .worker()
+            .create(folder_thread(other, project, "Fix login", &repo))
+            .await
+            .unwrap();
+        let tools = Tools::new();
+        tools.connect(local_device);
+
+        for target in [
+            "Fix login".to_owned(),
+            "fix login".to_owned(),
+            format!(" {} ", other.to_string().to_lowercase()),
+        ] {
+            let reply = tools
+                .run(
+                    thread,
+                    "thread_send",
+                    json!({"thread": target, "message": "Check this"}),
+                )
+                .await
+                .unwrap();
+            assert_eq!(reply, "Sent.");
+
+            let read = tools
+                .run(thread, "thread_read", json!({"thread": target}))
+                .await
+                .unwrap();
+            assert!(read.contains("\"Fix login\""), "{read}");
+        }
     }
 }

@@ -85,7 +85,7 @@ pub fn called(state: &State, project: ProjectId, wanted: &str) -> problem::Resul
         _ => {
             let ids = its.iter().map(ProfileId::to_string).collect::<Vec<_>>();
             let why = format!("{} profiles are called {wanted}", its.len());
-            return Err(Problem::from(why).hint(format!("one of their IDs: {}", ids.join(", "))));
+            return Err(Problem::usage(why).hint(format!("one of their IDs: {}", ids.join(", "))));
         }
     }
     let of_one_key = |id: &&ProfileId| {
@@ -100,10 +100,10 @@ pub fn called(state: &State, project: ProjectId, wanted: &str) -> problem::Resul
     let names: Vec<_> = names.map(|name| format!("\"{name}\"")).collect();
     if names.is_empty() {
         let why = format!("this project has no profile called {wanted}");
-        return Err(Problem::from(why).hint("profile_list, to see them"));
+        return Err(Problem::refused(why).hint("profile_list, to see them"));
     }
     let why = format!("{wanted} is for several agents");
-    Err(Problem::from(why).hint(format!("one of {}", names.join(", "))))
+    Err(Problem::usage(why).hint(format!("one of {}", names.join(", "))))
 }
 
 fn left(its: &Room, now: u64) -> String {

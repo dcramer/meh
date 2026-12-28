@@ -3,7 +3,7 @@ use crate::{
     local_device::LocalDevice,
     log_error, now_ms,
     store::SavedToolCall,
-    tools::{find, find_here, in_another, ok_answer, state, work},
+    tools::{find_here, find_raw, in_another, ok_answer, state, work},
     worker::{Update, WorkerError},
 };
 use meh_link::{
@@ -188,7 +188,7 @@ impl LocalDevice {
         let project = self.worker().project(thread).map_err(error_string)?;
         let mut titles = vec![];
         for id in &ids {
-            titles.push(find(self, thread, project, *id).await?.summary.title);
+            titles.push(find_raw(self, thread, project, *id).await?.summary.title);
         }
         Ok((Awaited::Threads { threads: ids }, quoted(&titles)))
     }
