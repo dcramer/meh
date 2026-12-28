@@ -520,6 +520,7 @@ pub struct Conversation<V> {
     strip: bool,
     strip_height: f32,
     bottom_corners: (bool, bool),
+    on_panel: bool,
     number: Option<usize>,
     closable: bool,
     queues: bool,
@@ -631,6 +632,7 @@ impl<V: View> Conversation<V> {
             strip: false,
             strip_height: 0.,
             bottom_corners: (true, true),
+            on_panel: false,
             number: None,
             closable: false,
             queues: false,
@@ -748,6 +750,17 @@ impl<V: View> Conversation<V> {
         }
     }
 
+    pub fn on_panel(&self) -> bool {
+        self.on_panel
+    }
+
+    pub fn set_on_panel(&mut self, on: bool) {
+        if self.on_panel != on {
+            self.on_panel = on;
+            self.tell_on_panel();
+        }
+    }
+
     pub fn stops(&self, thread: ThreadId) -> Option<StopThread> {
         if self.sends_when_stopped() && self.thread() == Some(thread) {
             self.tell(&Tells::SendNow);
@@ -807,6 +820,7 @@ impl<V: View> Conversation<V> {
             look,
             pace: *pace,
             names,
+            on_panel: self.on_panel,
         });
         self.tell_inset();
         if self.strip {
@@ -849,6 +863,10 @@ impl<V: View> Conversation<V> {
             bottom_left,
             bottom_right,
         });
+    }
+
+    fn tell_on_panel(&self) {
+        self.tell(&Tells::OnPanel { on: self.on_panel });
     }
 
     fn names_the_computer(&mut self, board: &Board) {

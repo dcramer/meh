@@ -449,7 +449,7 @@ impl Shell {
                 hub.has_open(its_window, BTreeSet::new(), cx);
             });
         }));
-        let page = page::Page::new(hub.clone(), hub.read(cx).copies.clone(), window, cx);
+        let page = page::Page::new(hub.clone(), hub.read(cx).copies.clone(), false, window, cx);
         watching.push(cx.observe(&page, |_, _, cx| cx.notify()));
         watching.push(cx.subscribe_in(
             &page,

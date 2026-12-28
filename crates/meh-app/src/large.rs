@@ -27,6 +27,13 @@ pub enum LargeEvent {
 
 impl EventEmitter<LargeEvent> for Large {}
 
+pub struct LargeHost<'a> {
+    pub link: &'a Link,
+    pub thread: ThreadId,
+    pub hub: &'a Entity<Hub>,
+    pub on_panel: bool,
+}
+
 pub struct Large {
     pub page: Entity<Page>,
     pub bounds: Region,
@@ -37,62 +44,71 @@ pub struct Large {
 impl Large {
     pub fn new(
         at: BlockRef,
-        (link, thread): (&Link, ThreadId),
-        hub: &Entity<Hub>,
+        host: LargeHost<'_>,
         main_page: &Entity<Page>,
         window: &mut Window,
         cx: &mut App,
     ) -> Entity<Self> {
-        let copies = hub.read(cx).copies.clone();
-        let page = Page::new(hub.clone(), copies, window, cx);
+        let copies = host.hub.read(cx).copies.clone();
+        let page = Page::new(host.hub.clone(), copies, host.on_panel, window, cx);
         let known = main_page.read(cx);
         let known = known
             .event_at(at.seq)
-            .filter(|_| known.thread() == Some(thread));
-        page.update(cx, |page, _| page.open_only(link, thread, at, known));
-        Self::setup(page, window, cx)
+            .filter(|_| known.thread() == Some(host.thread));
+        page.update(cx, |page, _| {
+            page.open_only(host.link, host.thread, at, known)
+        });
+        Self::setup(page, host.on_panel, window, cx)
     }
 
     pub fn new_file(
         path: String,
         mime: String,
         size: u64,
-        (link, thread): (&Link, ThreadId),
-        hub: &Entity<Hub>,
+        host: LargeHost<'_>,
         window: &mut Window,
         cx: &mut App,
     ) -> Entity<Self> {
-        let copies = hub.read(cx).copies.clone();
-        let page = Page::new(hub.clone(), copies, window, cx);
-        page.update(cx, |page, _| page.open_file(link, thread, path, mime, size));
-        Self::setup(page, window, cx)
+        let copies = host.hub.read(cx).copies.clone();
+        let page = Page::new(host.hub.clone(), copies, host.on_panel, window, cx);
+        page.update(cx, |page, _| {
+            page.open_file(host.link, host.thread, path, mime, size)
+        });
+        Self::setup(page, host.on_panel, window, cx)
     }
 
     pub fn new_gallery(
         items: Vec<GalleryItem>,
         at: usize,
-        (link, thread): (&Link, ThreadId),
-        hub: &Entity<Hub>,
+        host: LargeHost<'_>,
         main_page: &Entity<Page>,
         window: &mut Window,
         cx: &mut App,
     ) -> Entity<Self> {
-        let copies = hub.read(cx).copies.clone();
-        let page = Page::new(hub.clone(), copies, window, cx);
+        let copies = host.hub.read(cx).copies.clone();
+        let page = Page::new(host.hub.clone(), copies, host.on_panel, window, cx);
         let known = main_page.read(cx);
-        let events = if known.thread() == Some(thread) {
+        let events = if known.thread() == Some(host.thread) {
             known.events_for_gallery(&items)
         } else {
             vec![]
         };
         page.update(cx, |page, _| {
-            page.open_gallery(link, thread, items, at, events)
+            page.open_gallery(host.link, host.thread, items, at, events)
         });
-        Self::setup(page, window, cx)
+        Self::setup(page, host.on_panel, window, cx)
     }
 
-    fn setup(page: Entity<Page>, window: &mut Window, cx: &mut App) -> Entity<Self> {
-        page.update(cx, |page, _| page.set_bottom_corners(false, false));
+    fn setup(
+        page: Entity<Page>,
+        on_panel: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<Self> {
+        page.update(cx, |page, cx| {
+            page.set_bottom_corners(false, false);
+            page.set_on_panel(on_panel, cx);
+        });
         cx.new(|cx: &mut Context<Self>| {
             cx.spawn(async move |large, cx| {
                 cx.background_executor().timer(SAYS_LOADING_AFTER).await;
@@ -122,6 +138,11 @@ impl Large {
 
     pub fn show_at(&self, at: usize, cx: &mut Context<Self>) {
         self.page.update(cx, |page, _| page.show_at(at));
+    }
+
+    pub fn set_on_panel(&self, on_panel: bool, cx: &mut Context<Self>) {
+        self.page
+            .update(cx, |page, cx| page.set_on_panel(on_panel, cx));
     }
 
     pub fn web(&self, cx: &App) -> Rc<Web> {

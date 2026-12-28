@@ -116,6 +116,25 @@ fn a_ground_can_be_told_from_what_it_is_on() {
 }
 
 #[test]
+fn for_panel_page_swaps_page_background_and_raised_ground() {
+    for (name, look) in all() {
+        let panel_look = look.for_panel_page();
+        let style = panel_look.page_style();
+        assert_eq!(
+            style.get("--meh-background").map(String::as_str),
+            Some(look.colours.panel.to_string().as_str()),
+            "{name}"
+        );
+        assert_eq!(
+            style.get("--meh-raised").map(String::as_str),
+            Some(look.colours.ink.to_string().as_str()),
+            "{name}"
+        );
+        assert_eq!(panel_look.colours.ink, look.colours.panel, "{name}");
+    }
+}
+
+#[test]
 fn a_ring_can_be_seen_but_is_dimmer_than_the_words() {
     for (name, Look { colours: its, .. }) in all() {
         for ground in [its.rail, its.pick, its.panel, its.raise, its.raise_3] {

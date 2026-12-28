@@ -1,7 +1,7 @@
 use super::{CardEvent, HEAVY_BYTES, OpenCard, OpenCardArgs, RenderCardCtx, WebSurface, watch};
 use crate::{
     hub::Hub,
-    large::{Large, LargeEvent},
+    large::{Large, LargeEvent, LargeHost},
     page::Page,
     shell::Shell,
     ui::{self, sentence},
@@ -28,6 +28,7 @@ struct MediaView {
     large: Option<Entity<Large>>,
     trouble: Option<String>,
     gallery_at: usize,
+    in_tab: bool,
     _watching: Vec<Subscription>,
 }
 
@@ -66,6 +67,7 @@ impl MediaView {
             large: None,
             trouble: None,
             gallery_at,
+            in_tab: args.in_tab,
             _watching: vec![],
         };
         view.ensure_loaded(window, cx);
@@ -81,6 +83,12 @@ impl MediaView {
         let Some(link) = self.hub.read(cx).link.clone() else {
             return;
         };
+        let host = LargeHost {
+            link: &link,
+            thread: self.thread,
+            hub: &self.hub,
+            on_panel: !self.in_tab,
+        };
         let large = match &self.key {
             Key::File(path) | Key::Picture(path) => {
                 let (mime, size) = self.file_meta.clone().unwrap_or_else(|| {
@@ -91,21 +99,12 @@ impl MediaView {
                         .unwrap_or_else(|| "application/octet-stream".to_owned());
                     (mime, 0)
                 });
-                Large::new_file(
-                    path.clone(),
-                    mime,
-                    size,
-                    (&link, self.thread),
-                    &self.hub,
-                    window,
-                    cx,
-                )
+                Large::new_file(path.clone(), mime, size, host, window, cx)
             }
             Key::Gallery(items) => Large::new_gallery(
                 items.clone(),
                 self.gallery_at,
-                (&link, self.thread),
-                &self.hub,
+                host,
                 &self.main_page,
                 window,
                 cx,
@@ -115,14 +114,7 @@ impl MediaView {
                     seq: *seq,
                     index: *index,
                 };
-                Large::new(
-                    block,
-                    (&link, self.thread),
-                    &self.hub,
-                    &self.main_page,
-                    window,
-                    cx,
-                )
+                Large::new(block, host, &self.main_page, window, cx)
             }
             _ => return,
         };
@@ -193,6 +185,7 @@ impl MediaView {
                 let name = format!("Save {}", linked.name());
                 Some(
                     ui::icon_button("save-file", "download", name, ctx.holes, cx)
+                        .occlude()
                         .on_click(cx.listener(move |_, _, _, cx| {
                             cx.emit(CardEvent::SaveFile(linked.clone()));
                         }))
@@ -216,6 +209,7 @@ impl MediaView {
                 let name = format!("Save {}", frames::file_name(block));
                 Some(
                     ui::icon_button("save-file", "download", name, ctx.holes, cx)
+                        .occlude()
                         .on_click(cx.listener(move |_, _, _, cx| {
                             cx.emit(CardEvent::SaveBlock {
                                 at,
@@ -229,24 +223,37 @@ impl MediaView {
         }
     }
 
-    fn render_body(&self, ctx: &RenderCardCtx<'_>, cx: &mut Context<Self>) -> AnyElement {
+    fn set_in_tab(&mut self, in_tab: bool, cx: &mut Context<Self>) {
+        self.in_tab = in_tab;
+        if let Some(large) = self.large.clone() {
+            large.update(cx, |large, cx| large.set_on_panel(!in_tab, cx));
+        }
+    }
+
+    fn render_body(&mut self, ctx: &RenderCardCtx<'_>, cx: &mut Context<Self>) -> AnyElement {
+        self.set_in_tab(ctx.in_tab, cx);
         if let Some(trouble) = ctx.gateway_trouble.or(self.trouble.as_deref()) {
             return div()
                 .px(px(16.))
                 .child(ui::quiet(trouble.to_owned(), cx))
                 .into_any_element();
         }
-        let save = self.save_button(ctx, cx).map(|button| {
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .px(px(16.))
-                .pt(if ctx.in_tab { px(6.) } else { px(0.) })
-                .pb(px(6.))
-                .child(div().flex_1())
-                .child(button)
-        });
+        let save = ctx
+            .in_tab
+            .then(|| self.save_button(ctx, cx))
+            .flatten()
+            .map(|button| {
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .pl(px(16.))
+                    .pr(px(10.))
+                    .pt(px(6.))
+                    .pb(px(6.))
+                    .child(div().flex_1())
+                    .child(button)
+            });
         let body = self.large.as_ref().map_or_else(
             || div().into_any_element(),
             |large| large.read(cx).render(cx),
@@ -318,6 +325,11 @@ impl OpenCard for MediaCard {
             .update(cx, |view, cx| view.ensure_loaded(window, cx));
     }
 
+    fn set_in_tab(&mut self, in_tab: bool, cx: &mut App) {
+        self.entity
+            .update(cx, |view, cx| view.set_in_tab(in_tab, cx));
+    }
+
     fn render(
         &mut self,
         ctx: &RenderCardCtx<'_>,
@@ -325,6 +337,10 @@ impl OpenCard for MediaCard {
         cx: &mut App,
     ) -> AnyElement {
         self.entity.update(cx, |view, cx| view.render_body(ctx, cx))
+    }
+
+    fn header_action(&self, ctx: &RenderCardCtx<'_>, cx: &mut App) -> Option<AnyElement> {
+        self.entity.update(cx, |view, cx| view.save_button(ctx, cx))
     }
 
     fn surface(&self, cx: &App) -> Option<WebSurface> {

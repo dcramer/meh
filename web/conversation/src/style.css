@@ -27,6 +27,7 @@
 }
 :root[data-joined] { --gap: 0px; }
 :root[data-pointing] { --outline: none; }
+:root[data-on-panel] { --page-ground: var(--panel); --table-ground: var(--panel); }
 
 * { box-sizing: border-box; scrollbar-color: var(--bar) transparent; }
 :is(.code, .wide, .preview, .tray ul) { scrollbar-width: thin; }
@@ -53,7 +54,7 @@ button, .link { transition: background-color var(--quick), color var(--quick), o
 
 [hidden] { display: none !important; }
 html, body { height: 100%; margin: 0; }
-body { background: var(--ink); color: var(--thread); font: 15px/1.6 var(--sans); overflow: hidden; overflow-wrap: anywhere; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; transition: opacity var(--quick); }
+body { background: var(--page-ground, var(--ink)); color: var(--thread); font: 15px/1.6 var(--sans); overflow: hidden; overflow-wrap: anywhere; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; transition: opacity var(--quick); }
 :root:not([data-theme="light"]) body { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
 body[inert] { opacity: 0.28; }
 p, h1, h2, h3, h4, h5, h6, ul, ol, pre, figure, blockquote { margin: 0; padding: 0; }
@@ -594,6 +595,7 @@ figcaption code { font-size: 12px; }
 .plot .tick { fill: var(--quiet); font-size: 12px; font-variant-numeric: tabular-nums; }
 .plot .line-mark { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .plot .dot { stroke: var(--raise); stroke-width: 2; paint-order: stroke; }
+.whole .plot .dot { stroke: var(--page-ground, var(--ink)); }
 .plot .hair { stroke: var(--faint); opacity: 0; }
 .plot .hair.on { opacity: 1; }
 .plot .looking [data-at]:not(.on) { opacity: 0.45; }
@@ -646,8 +648,9 @@ figcaption:has(> .media-line) .actions { flex: none; }
 .whole > .frame { height: 100%; display: flex; flex-direction: column; }
 .whole > .frame > .stage { flex: 1; min-height: 0; }
 .whole > .preview { padding: 4px 16px 20px; }
-.whole-picture { height: 100%; display: flex; flex-direction: column; overflow: hidden; background: var(--ink); user-select: none; -webkit-user-select: none; --beside: 16px; }
+.whole-picture { height: 100%; display: flex; flex-direction: column; overflow: hidden; background: var(--page-ground, var(--ink)); user-select: none; -webkit-user-select: none; --beside: 16px; }
 .whole-picture > .viewer-bar { justify-content: flex-end; }
+:root[data-on-panel] .whole-picture > .viewer-bar { padding: 0 10px 8px 16px; }
 .whole-picture .viewer-cell { padding-bottom: 16px; }
 .whole .preview > .code { background: none; padding: 0; overflow: visible; }
 

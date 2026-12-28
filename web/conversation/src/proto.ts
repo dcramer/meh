@@ -485,7 +485,7 @@ export type Summary = {
 };
 
 export type Tell =
-  | { "tell": "start", token: string, host: Host, look: Look, pace: number, names: Names }
+  | { "tell": "start", token: string, host: Host, look: Look, pace: number, names: Names, onPanel: boolean }
   | { "tell": "load", thread: Id, summary: Summary, events: Array<Event>, place: Place | null, sending: Array<Sending>, picturesHere: Array<string> }
   | { "tell": "only", thread: Id, hasExpired: boolean, at: BlockRef, block: Block, path?: string, beside?: Array<BesideBlock> }
   | { "tell": "gallery", thread: Id, hasExpired: boolean, pictures: Array<GalleryEntry>, at: number }
@@ -512,6 +512,7 @@ export type Tell =
   | { "tell": "inset", bottom: number, joined: boolean }
   | { "tell": "strip", on: boolean }
   | { "tell": "corners", bottomLeft: boolean, bottomRight: boolean }
+  | { "tell": "onPanel", on: boolean }
   | { "tell": "choose", number: number | null }
   | { "tell": "answering", answer: Answering | null }
   | { "tell": "reply", text: string }

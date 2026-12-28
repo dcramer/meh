@@ -1845,6 +1845,14 @@ async fn strip_mode_tracks_height_per_thread_and_toggles_bottom_corners() {
     let last = told.last().unwrap();
     assert_eq!(last["bottomLeft"], true);
     assert_eq!(last["bottomRight"], true);
+
+    bench.page.set_on_panel(true);
+    assert_eq!(bench.told("onPanel").last().unwrap()["on"], true);
+    bench.page.crashed();
+    bench.ready();
+    assert_eq!(bench.told("start").last().unwrap()["onPanel"], true);
+    bench.page.set_on_panel(false);
+    assert_eq!(bench.told("onPanel").last().unwrap()["on"], false);
 }
 
 #[tokio::test]

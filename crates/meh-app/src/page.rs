@@ -78,7 +78,13 @@ pub enum PageEvent {
 impl EventEmitter<PageEvent> for Page {}
 
 impl Page {
-    pub fn new(hub: Entity<Hub>, copies: Copies, window: &Window, cx: &mut App) -> Entity<Self> {
+    pub fn new(
+        hub: Entity<Hub>,
+        copies: Copies,
+        on_panel: bool,
+        window: &Window,
+        cx: &mut App,
+    ) -> Entity<Self> {
         let own = Own {
             host: Host {
                 platform: Platform::Desktop,
@@ -128,6 +134,7 @@ impl Page {
             names: hears_names,
             key: page.read(cx).view().key.clone(),
             post,
+            on_panel,
         };
         let hears = page.downgrade();
         window
@@ -183,6 +190,22 @@ impl Page {
 
     pub fn set_up(&mut self, around: Around, cx: &App) {
         self.conversation.set_up(&self.hub.read(cx).board, around);
+        self.sync_background(cx);
+    }
+
+    pub fn set_on_panel(&mut self, on_panel: bool, cx: &App) {
+        self.conversation.set_on_panel(on_panel);
+        self.sync_background(cx);
+    }
+
+    fn sync_background(&self, cx: &App) {
+        let colours = crate::look::look(cx).its.colours;
+        let background = if self.conversation.on_panel() {
+            colours.panel
+        } else {
+            colours.ink
+        };
+        self.web().set_background(colour_rgba(background));
     }
 
     pub fn shows(&mut self, cx: &App) {
@@ -216,6 +239,11 @@ impl Page {
     }
 }
 
+pub fn colour_rgba(colour: meh_client::look::Colour) -> (u8, u8, u8, u8) {
+    let [_, red, green, blue] = colour.0.to_be_bytes();
+    (red, green, blue, 0xff)
+}
+
 #[derive(Debug, PartialEq)]
 pub enum WebMessage {
     Posted(Value),
@@ -229,6 +257,7 @@ pub struct Closed {
     pub names: InPage,
     pub key: String,
     pub post: UnboundedSender<WebMessage>,
+    pub on_panel: bool,
 }
 
 impl Closed {
@@ -236,8 +265,14 @@ impl Closed {
         let address = address(&self.key);
         let crashes = self.post.clone();
         let crashed = move || drop(crashes.send(WebMessage::Crashed));
-        let ink = cx.update(|_, cx| crate::look::look(cx).its.colours.ink)?;
-        let [_, red, green, blue] = ink.0.to_be_bytes();
+        let background = cx.update(|_, cx| {
+            let colours = crate::look::look(cx).its.colours;
+            if self.on_panel {
+                colours.panel
+            } else {
+                colours.ink
+            }
+        })?;
         let mut context = None;
         let fence::Inside {
             builder,
@@ -246,7 +281,7 @@ impl Closed {
             rules,
         } = fence::inside(self.reaches, &mut context).await;
         let builder = builder
-            .with_background_color((red, green, blue, 0xff))
+            .with_background_color(colour_rgba(background))
             .with_incognito(true)
             .with_devtools(cfg!(debug_assertions))
             .with_asynchronous_custom_protocol("meh".into(), self.page)

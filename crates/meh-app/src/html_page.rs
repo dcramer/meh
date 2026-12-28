@@ -64,7 +64,7 @@ fn serve_pages(server: PageServer) -> Serve {
 }
 
 impl Frame {
-    fn new(window: &Window, cx: &mut App) -> Entity<Self> {
+    fn new(on_panel: bool, window: &Window, cx: &mut App) -> Entity<Self> {
         let frames = format!("{}/", origin("meh-app", "frame"));
         let host = PageHost::new(
             InWindow::default(),
@@ -82,6 +82,7 @@ impl Frame {
             names: names.clone(),
             key: host.view().key.clone(),
             post,
+            on_panel,
         };
         let frame = cx.new(|_| Self { host, names });
         let receiver = frame.downgrade();
@@ -168,6 +169,7 @@ pub struct HtmlView {
     pub previous: Option<History>,
     takes_focus: bool,
     paused: bool,
+    on_panel: bool,
     unloading: Option<Task<()>>,
 }
 
@@ -305,9 +307,29 @@ impl HtmlView {
         self.frame()?.read(cx).key().cloned()
     }
 
-    pub fn update_look(&self, cx: &mut Context<Self>) {
+    fn page_look(&self, cx: &App) -> meh_client::look::Look {
         let look = crate::look::look(cx).its;
-        self.with_host(cx, |host| host.set_look(&look));
+        if self.on_panel {
+            look.for_panel_page()
+        } else {
+            look
+        }
+    }
+
+    pub fn set_on_panel(&mut self, on_panel: bool, cx: &mut Context<Self>) {
+        if self.on_panel != on_panel {
+            self.on_panel = on_panel;
+            self.update_look(cx);
+        }
+    }
+
+    pub fn update_look(&self, cx: &mut Context<Self>) {
+        let look = self.page_look(cx);
+        let background = crate::page::colour_rgba(look.colours.ink);
+        self.with_host(cx, |host| {
+            host.view().web.set_background(background);
+            host.set_look(&look);
+        });
     }
 
     pub fn set_covered(&self, is_covered: bool, cx: &mut Context<Self>) {
@@ -359,8 +381,10 @@ impl HtmlView {
             return;
         }
         let paused = self.paused;
+        let on_panel = self.on_panel;
+        let look = self.page_look(cx);
         let there = self.there.get_or_insert_with(|| {
-            let frame = Frame::new(window, cx);
+            let frame = Frame::new(on_panel, window, cx);
             let receiver =
                 cx.subscribe_in(&frame, window, |html, frame, event, _, cx| match event {
                     HostEvent::Action(action) => cx.emit(HtmlViewEvent::Action {
@@ -379,11 +403,12 @@ impl HtmlView {
                 _watching: [receiver, changed],
             }
         });
-        let look = crate::look::look(cx).its;
+        let background = crate::page::colour_rgba(look.colours.ink);
         there.frame.update(cx, |frame, _| {
             if paused {
                 frame.pause();
             }
+            frame.web().set_background(background);
             frame.set_look(&look);
             frame.show_fresh(page, is_fresh);
         });

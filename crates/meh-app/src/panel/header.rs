@@ -7,6 +7,7 @@ use meh_proto::pr::{PULL_REQUEST_PANEL, drawn::Tone};
 impl Shell {
     pub(super) fn render_panel_header(
         &self,
+        card_action: Option<AnyElement>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -130,6 +131,7 @@ impl Shell {
             .child(back)
             .child(handle)
             .children(why_old)
+            .children(card_action)
             .children(to_tab)
             .into_any_element()
     }

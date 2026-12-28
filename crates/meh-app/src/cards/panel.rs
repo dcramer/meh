@@ -11,7 +11,7 @@ use super::{
 use crate::{
     html_page::{Frame, HtmlView, HtmlViewEvent},
     hub::Hub,
-    large::{Large, LargeEvent},
+    large::{Large, LargeEvent, LargeHost},
     launching::shown_once_drawn,
     look::look,
     page::{InWindow, Page},
@@ -214,7 +214,7 @@ impl PanelView {
             files_to_come: VecDeque::new(),
             html: None,
             is_shown: false,
-            in_tab: false,
+            in_tab: args.in_tab,
         }
     }
 
@@ -454,15 +454,13 @@ impl PanelView {
                 shown == &path && !large.read(cx).is_retryable(cx)
             });
             if !same {
-                let large = Large::new_file(
-                    path.clone(),
-                    mime,
-                    0,
-                    (&link, self.thread),
-                    &self.hub,
-                    window,
-                    cx,
-                );
+                let host = LargeHost {
+                    link: &link,
+                    thread: self.thread,
+                    hub: &self.hub,
+                    on_panel: !self.in_tab,
+                };
+                let large = Large::new_file(path.clone(), mime, 0, host, window, cx);
                 let events = cx.subscribe_in(&large, window, |this, _, event, _, cx| match event {
                     LargeEvent::Wants {
                         page,
@@ -562,6 +560,8 @@ impl PanelView {
             self.html_refresh_failed(GATEWAY_IS_AWAY, cx);
         }
         let html_entity = self.ensure_html(window, cx);
+        let on_panel = !self.in_tab;
+        html_entity.update(cx, |html, cx| html.set_on_panel(on_panel, cx));
         if html_entity
             .read(cx)
             .is_the_same(&looked, None, location, &at)
@@ -827,11 +827,47 @@ impl PanelView {
         let name = format!("Save {}", linked.name());
         Some(
             ui::icon_button("save-file", "download", name, ctx.holes, cx)
+                .occlude()
                 .on_click(cx.listener(move |_, _, _, cx| {
                     cx.emit(CardEvent::SaveFile(linked.clone()));
                 }))
                 .into_any_element(),
         )
+    }
+
+    fn set_in_tab(&mut self, in_tab: bool, cx: &mut Context<Self>) {
+        self.in_tab = in_tab;
+        let on_panel = !in_tab;
+        if let Some((_, large, _)) = &self.file_view {
+            let large = large.clone();
+            large.update(cx, |large, cx| large.set_on_panel(on_panel, cx));
+        }
+        if let Some((html, _)) = &self.html {
+            let html = html.clone();
+            html.update(cx, |html, cx| html.set_on_panel(on_panel, cx));
+        }
+    }
+
+    fn subbar_parts(&self, cx: &App) -> (Option<Vec<Step>>, Option<Option<Value>>, bool) {
+        let up = self.around.up.as_ref();
+        let in_html = self.html_back(up, cx);
+        let trail = if !self.around.trail.is_empty() {
+            Some(self.around.trail.clone())
+        } else if in_html.is_none() {
+            self.pull_request_trail(cx)
+        } else {
+            None
+        };
+        let leads_back = match &in_html {
+            Some(to) => to.is_some(),
+            None => trail.is_none() && self.leads_back() && self.panel != PULL_REQUEST_PANEL,
+        };
+        (trail, in_html, leads_back)
+    }
+
+    fn has_subbar(&self, cx: &App) -> bool {
+        let (trail, _, leads_back) = self.subbar_parts(cx);
+        trail.is_some() || leads_back
     }
 
     fn pull_request_trail(&self, cx: &App) -> Option<Vec<Step>> {
@@ -1019,28 +1055,19 @@ impl PanelView {
         if let Some(look) = &self.look {
             look.now();
         }
-        self.in_tab = ctx.in_tab;
+        self.set_in_tab(ctx.in_tab, cx);
         self.sync_html(window, cx);
         self.marks_whats_chosen(window, cx);
         let look = look(cx);
         let up = self.around.up.clone();
-        let in_html = self.html_back(up.as_ref(), cx);
-        let pr_trail = (self.around.trail.is_empty() && in_html.is_none())
-            .then(|| self.pull_request_trail(cx))
+        let (trail, in_html, leads_back) = self.subbar_parts(cx);
+        let mut save = (ctx.in_tab || trail.is_some() || leads_back)
+            .then(|| self.save_button(ctx, cx))
             .flatten();
-        let mut save = self.save_button(ctx, cx);
         let find = self.render_find(cx);
-        let way = if !self.around.trail.is_empty() {
-            Some(self.render_way(&self.around.trail, save.take(), ctx.width, cx))
-        } else {
-            pr_trail
-                .as_deref()
-                .map(|trail| self.render_way(trail, save.take(), ctx.width, cx))
-        };
-        let leads_back = match &in_html {
-            Some(to) => to.is_some(),
-            None => way.is_none() && self.leads_back() && self.panel != PULL_REQUEST_PANEL,
-        };
+        let way = trail
+            .as_deref()
+            .map(|trail| self.render_way(trail, save.take(), ctx.width, cx));
         let back = leads_back.then(|| {
             ui::button("tool-back", "Back", Weight::Quiet, cx)
                 .flex_row_reverse()
@@ -1057,11 +1084,13 @@ impl PanelView {
                 }))
         });
         let up_bar = (back.is_some() || save.is_some()).then(|| {
+            let right = if save.is_some() { px(10.) } else { px(16.) };
             div()
                 .flex()
                 .flex_none()
                 .items_center()
-                .px(px(16.))
+                .pl(px(16.))
+                .pr(right)
                 .pb(px(6.))
                 .children(back)
                 .child(div().flex_1())
@@ -1724,9 +1753,22 @@ impl OpenCard for PanelCard {
         self.entity.update(cx, |view, cx| view.hidden(cx));
     }
 
+    fn set_in_tab(&mut self, in_tab: bool, cx: &mut App) {
+        self.entity
+            .update(cx, |view, cx| view.set_in_tab(in_tab, cx));
+    }
+
     fn render(&mut self, ctx: &RenderCardCtx<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
         self.entity
             .update(cx, |view, cx| view.render_body(ctx, window, cx))
+    }
+
+    fn header_action(&self, ctx: &RenderCardCtx<'_>, cx: &mut App) -> Option<AnyElement> {
+        self.entity.update(cx, |view, cx| {
+            (!view.has_subbar(cx))
+                .then(|| view.save_button(ctx, cx))
+                .flatten()
+        })
     }
 
     fn set_covered(&mut self, is_covered: bool, cx: &mut App) {

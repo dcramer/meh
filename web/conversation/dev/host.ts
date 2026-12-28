@@ -191,7 +191,7 @@ function waiting(): string[] {
 
 function begin() {
   page.ipc = { postMessage: (message) => received(JSON.parse(message)) };
-  page.meh.hear({ tell: "start", token, host: app, look, pace: 1, names });
+  page.meh.hear({ tell: "start", token, host: app, look, pace: 1, names, onPanel: false });
   show(location.hash.slice(1) || "finished");
 }
 if (page.document.readyState === "complete" && page.meh) begin();

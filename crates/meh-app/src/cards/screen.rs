@@ -165,6 +165,7 @@ impl ScreenCardView {
             .flex_col()
             .gap(px(8.))
             .px(px(12.))
+            .when(ctx.in_tab, |el| el.pt(px(8.)))
             .child(bar)
             .child(div().flex_1().min_h_0().child(self.screen.clone()))
             .into_any_element()

@@ -712,6 +712,7 @@ fn tells() -> String {
             look,
             pace: 1.,
             names,
+            on_panel: false,
         },
         Tells::Load {
             thread,
@@ -858,6 +859,7 @@ fn tells() -> String {
             bottom_left: true,
             bottom_right: false,
         },
+        Tells::OnPanel { on: true },
         Tells::Screens {
             thread: id(1),
             open: &[ScreenRef {

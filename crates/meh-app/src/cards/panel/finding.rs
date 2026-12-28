@@ -324,13 +324,15 @@ impl PanelView {
             .min_w_0()
             .items_center()
             .children(steps);
+        let right = if save.is_some() { px(10.) } else { px(16.) };
         div()
             .flex()
             .flex_none()
             .items_center()
             .gap(px(4.))
             .h(px(28.))
-            .mx(px(16.))
+            .ml(px(16.))
+            .mr(right)
             .mb(px(6.))
             .child(steps)
             .children(save)

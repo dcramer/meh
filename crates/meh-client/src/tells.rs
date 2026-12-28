@@ -100,6 +100,7 @@ pub enum Tells<'a> {
         look: &'a Look,
         pace: f32,
         names: &'a Names,
+        on_panel: bool,
     },
     Load {
         thread: ThreadId,
@@ -213,6 +214,9 @@ pub enum Tells<'a> {
     Corners {
         bottom_left: bool,
         bottom_right: bool,
+    },
+    OnPanel {
+        on: bool,
     },
     Choose {
         number: Option<usize>,

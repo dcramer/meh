@@ -802,6 +802,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
   start(told) {
     ({ token, host, names } = told);
     setLook(told.look);
+    root.toggleAttribute("data-on-panel", told.onPanel);
     root.style.setProperty("--pace", String(told.pace));
     root.dataset.platform = host.platform;
   },
@@ -1014,6 +1015,9 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
   corners({ bottomLeft, bottomRight }) {
     root.toggleAttribute("data-flat-bottom-left", !bottomLeft);
     root.toggleAttribute("data-flat-bottom-right", !bottomRight);
+  },
+  onPanel({ on }) {
+    root.toggleAttribute("data-on-panel", on);
   },
   computer({ name, isOffline }) {
     setComputer(name, isOffline);

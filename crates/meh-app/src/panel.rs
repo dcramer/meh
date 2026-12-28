@@ -326,7 +326,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let in_tab = self.side.tabs.has_main(&id.key);
         if let Some(card) = self.cards.get_mut(id) {
+            card.set_in_tab(in_tab, cx);
             if let Some(at) = initial_at {
                 card.open_at(at, window, cx);
             }
@@ -334,10 +336,11 @@ impl Shell {
         }
         if let Some(existing) = self.cards.find_same(id) {
             self.cards.rekey(&existing, id.clone());
-            if let Some(at) = initial_at
-                && let Some(card) = self.cards.get_mut(id)
-            {
-                card.open_at(at, window, cx);
+            if let Some(card) = self.cards.get_mut(id) {
+                card.set_in_tab(in_tab, cx);
+                if let Some(at) = initial_at {
+                    card.open_at(at, window, cx);
+                }
             }
             return true;
         }
@@ -365,6 +368,7 @@ impl Shell {
             saved,
             initial_at,
             quiet,
+            in_tab,
         };
         let Some(card) = cards::open(id, args, window, cx) else {
             return false;
@@ -1049,7 +1053,7 @@ impl Shell {
             .unwrap_or_default();
         let across = f32::from(self.room.get()).max(320.);
         let trial = self.render_trial(Some(&id.key), cx);
-        let card = self.render_card(&id, title, across, true, window, cx);
+        let (card, _) = self.render_card(&id, title, across, true, window, cx);
         let needs_top_pad = matches!(id.key, Key::Tool(_) | Key::PullRequest(_) | Key::Things);
         match trial {
             Some(trial) => div()
@@ -1072,7 +1076,7 @@ impl Shell {
         in_tab: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> (AnyElement, Option<AnyElement>) {
         let has_trial_trouble = self.has_trial_trouble(&id.key, cx);
         let gateway_trouble = self.side_trouble(cx);
         let news = self.side_news(cx);
@@ -1109,8 +1113,12 @@ impl Shell {
             icon_of_screens: &icon_of_screens,
         };
         self.cards.get_mut(id).map_or_else(
-            || div().into_any_element(),
-            |card| card.render(&ctx, window, cx),
+            || (div().into_any_element(), None),
+            |card| {
+                let body = card.render(&ctx, window, cx);
+                let action = (!in_tab).then(|| card.header_action(&ctx, cx)).flatten();
+                (body, action)
+            },
         )
     }
 
@@ -1134,20 +1142,10 @@ impl Shell {
         };
         let at_home = self.side.tabs.at.is_none() && !self.side.subthreads.open;
         let start = if at_home { px(16.) } else { px(8.) };
-        let head = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(4.))
-            .h(px(titlebar::HEADER))
-            .pl(start)
-            .pr(px(10.))
-            .child(self.render_panel_header(window, cx));
-        let trial = self.render_trial(self.side.tabs.at.as_ref(), cx);
-        let body = if at_home {
-            self.render_overview(window, cx)
+        let (body, header_action) = if at_home {
+            (self.render_overview(window, cx), None)
         } else if self.side.subthreads.open {
-            self.render_all_subthreads(window, cx)
+            (self.render_all_subthreads(window, cx), None)
         } else if let Some(id) = self.side_card_id() {
             let title = self
                 .side
@@ -1157,8 +1155,18 @@ impl Shell {
                 .unwrap_or_default();
             self.render_card(&id, title, across, false, window, cx)
         } else {
-            div().into_any_element()
+            (div().into_any_element(), None)
         };
+        let head = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(4.))
+            .h(px(titlebar::HEADER))
+            .pl(start)
+            .pr(px(10.))
+            .child(self.render_panel_header(header_action, window, cx));
+        let trial = self.render_trial(self.side.tabs.at.as_ref(), cx);
         let cover_web = lit
             && self
                 .side_card_id()

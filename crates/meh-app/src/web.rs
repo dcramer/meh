@@ -71,6 +71,7 @@ pub struct Web {
     goes_to: RefCell<Option<String>>,
     shape: RefCell<Shape>,
     scale: Cell<f32>,
+    background: Cell<Option<(u8, u8, u8, u8)>>,
 }
 
 impl Web {
@@ -90,7 +91,10 @@ impl Web {
             position: PhysicalPosition::new(0, 0).into(),
             size: PhysicalSize::new(1, 1).into(),
         };
-        let builder = builder.with_bounds(nowhere).with_focused(false);
+        let mut builder = builder.with_bounds(nowhere).with_focused(false);
+        if let Some(rgba) = web.upgrade().and_then(|web| web.background.get()) {
+            builder = builder.with_background_color(rgba);
+        }
         let (view, cutter) = native::build(&parent, builder, crashed)?;
         cutter.show(&view, false, &[]);
         let made = Made {
@@ -117,6 +121,15 @@ impl Web {
         match self.made.get() {
             Some(made) => made.go(url),
             None => drop(self.goes_to.replace(Some(url.to_owned()))),
+        }
+    }
+
+    pub fn set_background(&self, rgba: (u8, u8, u8, u8)) {
+        if self.background.replace(Some(rgba)) == Some(rgba) {
+            return;
+        }
+        if let Some(made) = self.made.get() {
+            let _ = made.view.set_background_color(rgba);
         }
     }
 

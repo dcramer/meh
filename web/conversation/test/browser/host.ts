@@ -63,7 +63,7 @@ export async function start() {
     const steps = Object.fromEntries(scene.events.flatMap((event) => (event.kind === "step" ? [[event.seq, event]] : [])));
     scene.events = scene.events.map(inBrief);
     const app = { ...appOn(options.platform ?? "desktop"), runsPages: options.runsPages ?? true };
-    const begins: Tell = { tell: "start", token: TOKEN, host: app, look: looks[options.theme ?? "meh_dark"], pace: 1, names };
+    const begins: Tell = { tell: "start", token: TOKEN, host: app, look: looks[options.theme ?? "meh_dark"], pace: 1, names, onPanel: false };
     await tab.run(`Object.assign(window.steps, ${JSON.stringify(steps)}); meh.hear(${JSON.stringify(begins)});`);
     if (options.isOneBlock) return { tab, scene, server };
     await tab.run(`meh.hear({ tell: "made", thread: ${JSON.stringify(scene.thread)}, made: ${JSON.stringify(scene.made ?? [])} });
