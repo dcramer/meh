@@ -82,6 +82,7 @@ pub async fn list_turns(gateway: Gateway, caller: Caller, asked: ListTurns) -> R
         thread,
         before,
         limit,
+        widgets: _,
     } = asked;
     let limit = turns_at_once(limit.unwrap_or(TURNS));
     let turns = order::Turns {

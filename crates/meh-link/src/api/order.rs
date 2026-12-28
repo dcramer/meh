@@ -151,6 +151,14 @@ requests! {
             limit: usize,
         } => super::TurnPage;
         Turn { thread: ThreadId, at: u64 } => Option<outline::Turn>;
+        WidgetSteps {
+            thread: ThreadId,
+            first: u64,
+            last: u64,
+            #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+            tools: BTreeMap<String, Vec<String>>,
+            limit: usize,
+        } => WidgetStepsReply;
         Trail { thread: ThreadId } => thread::Trail;
         Things {
             thread: ThreadId,
@@ -201,6 +209,14 @@ fn none_as_it_was_before<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<Given
         true => Ok(vec![]),
         false => Vec::deserialize(its).map_err(D::Error::custom),
     }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct WidgetStepsReply {
+    #[serde(default)]
+    pub events: Vec<Event>,
+    #[serde(default)]
+    pub complete: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

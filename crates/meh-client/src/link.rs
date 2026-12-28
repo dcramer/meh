@@ -213,7 +213,10 @@ impl<T> Future for Asked<T> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Since {
     Start,
-    Newest(u64),
+    Newest {
+        after: u64,
+        widgets_after: Option<u64>,
+    },
 }
 
 struct Ends(AbortHandle);
@@ -412,9 +415,12 @@ impl Link {
         };
         let mut opening = Some(Span::current()).filter(|span| !span.is_none());
         self.following(move |out| async move {
-            let (mut after, turns) = match since {
-                Since::Start => (0, None),
-                Since::Newest(after) => (after, Some(TURNS_AT_FIRST)),
+            let (mut after, turns, mut widgets_after) = match since {
+                Since::Start => (0, None, Some(0)),
+                Since::Newest {
+                    after,
+                    widgets_after,
+                } => (after, Some(TURNS_AT_FIRST), widgets_after),
             };
             let mut patience = Patience::of_an_app();
             loop {
@@ -422,6 +428,8 @@ impl Link {
                     thread,
                     after,
                     turns,
+                    widgets: true,
+                    widgets_after,
                 };
                 let connecting = client.follow(asked);
                 let within = opening.clone().unwrap_or_else(Span::none);
@@ -445,6 +453,15 @@ impl Link {
                             match &news {
                                 ThreadNews::Turns { page } => {
                                     after = page.summary.seq;
+                                    widgets_after = if page.widgets_complete {
+                                        Some(after)
+                                    } else {
+                                        Some(
+                                            page.turns
+                                                .first()
+                                                .map_or(after, |turn| turn.first.saturating_sub(1)),
+                                        )
+                                    };
                                     if let Some(receiving) = &mut receiving {
                                         let turns = page.turns.iter();
                                         receiving.events +=
@@ -453,8 +470,31 @@ impl Link {
                                 }
                                 ThreadNews::Event { event } => {
                                     after = after.max(event.seq);
+                                    let is_mcp_step = matches!(
+                                        &event.kind,
+                                        meh_proto::event::EventKind::Step(step)
+                                            if step.status != meh_proto::event::StepStatus::Running
+                                                && step.mcp.is_some()
+                                    );
+                                    if !is_mcp_step
+                                        && widgets_after
+                                            .is_some_and(|cur| event.seq == cur.saturating_add(1))
+                                    {
+                                        widgets_after = Some(event.seq);
+                                    }
                                     if let Some(receiving) = &mut receiving {
                                         receiving.events += 1;
+                                    }
+                                }
+                                ThreadNews::Widgets {
+                                    complete, range, ..
+                                } => {
+                                    if *complete
+                                        && let Some((first, last)) = *range
+                                        && widgets_after
+                                            .is_none_or(|cur| first <= cur.saturating_add(1))
+                                    {
+                                        widgets_after = Some(widgets_after.unwrap_or(0).max(last));
                                     }
                                 }
                                 ThreadNews::Live { .. } => {}

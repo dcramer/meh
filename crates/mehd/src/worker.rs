@@ -1052,6 +1052,18 @@ impl Worker {
             .look_up(|reads| reads.turn_page(thread, before, limit))?)
     }
 
+    pub fn widget_steps(
+        &self,
+        thread: ThreadId,
+        first: u64,
+        last: u64,
+        tools: &BTreeMap<String, Vec<String>>,
+        limit: usize,
+    ) -> Result<meh_link::api::order::WidgetStepsReply> {
+        let store = &self.shared.store;
+        Ok(store.with(|store| store.widget_steps(thread, first, last, tools, limit))?)
+    }
+
     pub fn turn(&self, thread: ThreadId, at: u64) -> Result<Option<Turn>> {
         Ok(self.shared.look_up(|reads| reads.turn(thread, at))?)
     }

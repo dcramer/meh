@@ -28,7 +28,7 @@ pub use deleting::{delete_thread, delete_threads};
 pub use delivering::starts_what_waits;
 pub use expiring::{by_itself::count_expiring, expire_threads};
 pub use marking::{Unheard, hear, read, read_thread, see_in_panel};
-pub use reading::list_events;
+pub use reading::{follow_thread, list_events, list_turns};
 pub use reported::{
     folders_are, follow_their_pull_requests, happened, has_folders, is_gone, left_a_trail, says,
     says_hello,
@@ -51,12 +51,14 @@ use crate::gateway::{
     },
     shared::{api::Routes, threads::Turned},
 };
-use meh_link::api::threads::SearchThreads;
+use meh_link::api::threads::{FollowThread, SearchThreads};
 use meh_proto::id::{DeviceId, ThreadId};
 
 pub fn routes() -> Routes {
     Routes::default()
         .on(list_events)
+        .on(list_turns)
+        .live::<FollowThread, _, _, _>(follow_thread)
         .on(start_thread)
         .on(send_message)
         .on(answer_question)

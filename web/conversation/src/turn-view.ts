@@ -20,6 +20,7 @@ import { SecretView } from "./secret-view.ts";
 import { SuggestionsView } from "./suggestions-view.ts";
 import { Stamp } from "./stamp.ts";
 import type { Spot } from "./turns.ts";
+import { WidgetShelfView } from "./widget.ts";
 import * as words from "./words.ts";
 
 const saysItWorked = (turn: Turn, { work, settled }: Stretch) => (turn.quiet ? !isUnseen(turn) : work.size > 0 || (!settled && turn.state === "running"));
@@ -196,7 +197,7 @@ export class TurnView {
         isAnswerGiven ||= item === stretch.answer;
         if (!isWork && node.matches(".agent")) begun = false;
         if (item === stretch.answer) add(this.#stamp(stretch.answer));
-        if (isWork || isLine(node)) trail(node);
+        if (isWork || isLine(node) || item.is === "widgets") trail(node);
         else add(node);
       }
     }
@@ -316,6 +317,8 @@ export class TurnView {
         return new AwayView(item, context);
       case "steps":
         return new StepsView(item, context);
+      case "widgets":
+        return new WidgetShelfView(item, context);
       case "gallery":
         return new GalleryView(item, context);
       case "card":
@@ -356,7 +359,7 @@ function lastWord(turn: Turn, all: Stretch[]): Item | null {
   return last && last === turn.end ? last : null;
 }
 
-const isBoxed = (item: Item) => ["plan", "gallery", "card", "screen", "subthreads", "suggestions", "question"].includes(item.is) || (item.is === "secret" && item.state === "open");
+const isBoxed = (item: Item) => ["plan", "gallery", "card", "screen", "subthreads", "suggestions", "question", "widgets"].includes(item.is) || (item.is === "secret" && item.state === "open");
 const isAnswered = (item: Item) => item.is === "question" && item.state === "answered";
 
 class AnswerStamp {
@@ -494,7 +497,7 @@ export function guess(turn: Turn, width: number): number {
     "content" in item ? item.content.reduce((sum, { block }) => {
       if (block.type !== "text") return sum + 260;
       return sum + 24 * Math.ceil(block.text.length / across) + 14 * (block.text.split("\n").length - 1);
-    }, 6 + quoted(item)) : item.is === "gallery" ? 144 : item.is === "card" ? 300 : item.is === "screen" ? 72 : item.is === "permission" ? 66 : item.is === "suggestions" ? 32 + 64 * item.all.length : isAnswered(item) ? 0 : 26;
+    }, 6 + quoted(item)) : item.is === "gallery" ? 144 : item.is === "card" ? 300 : item.is === "widgets" ? (item.entries.length > 1 ? 210 : 176) : item.is === "screen" ? 72 : item.is === "permission" ? 66 : item.is === "suggestions" ? 32 + 64 * item.all.length : isAnswered(item) ? 0 : 26;
   const all = stretches(turn);
   const shown = [...lead(turn), ...all.flatMap(({ items, work }) => items.filter((item) => !work.has(item) && !isPending(item))), ...all.flatMap(({ plan }) => plan ?? [])];
   const folds = all.filter((stretch) => saysItWorked(turn, stretch)).length;

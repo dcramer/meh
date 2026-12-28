@@ -502,6 +502,8 @@ impl Reads<'_> {
             summary,
             turns,
             before: first.filter(|first| *first > 1),
+            widgets: Default::default(),
+            widgets_complete: false,
         })
     }
 

@@ -1,4 +1,4 @@
-import type { BackgroundTask, BesideBlock, Block, Event, EventKind, FileChange, GoalEnd, Id, Live, Made, PermissionEnd, PermissionRow, PullRequest, ScreenRef, Sender, Sending, Step, SubthreadNow, Wait } from "./proto.ts";
+import type { BackgroundTask, BesideBlock, Block, Event, EventKind, FileChange, GoalEnd, Id, Live, Made, PermissionEnd, PermissionRow, PullRequest, ScreenRef, Sender, Sending, Step, SubthreadNow, Wait, Widget } from "./proto.ts";
 import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Going, type Result, type Turn, isDone, isFile, isGoing, isNews, isPage, isPicture, isPinnedResult, isRunning, isSamePr, isUnseen, lastWords, lastingName, needsFix, shownPathOf, standsAlone, withItsOwn } from "./items.ts";
 import { introduction, isOutsidePath } from "./words.ts";
 import { date } from "./time.ts";
@@ -99,6 +99,9 @@ export class Turns {
   #pr: PullRequest | null = null;
   #now: Record<Id, SubthreadNow> = {};
   #made: Made[] = [];
+  #widgets = new Map<number, Widget>();
+  #widgetSpots = new Map<number, { turn: Turn; after: Item | null; at: number }>();
+  #skippedRanges: { first: number; last: number; turn: Turn; after: Item | null; at: number }[] = [];
   #screens = new Map<string, Of<"screen">>();
   #openNow = new Set<string>();
   #worked: Turn | null = null;
@@ -173,11 +176,77 @@ export class Turns {
     return changed;
   }
 
-  apply(event: Event) {
+  apply(event: Event, widget?: Widget) {
+    if (widget) this.#widgets.set(event.seq, widget);
     const isQueued = event.kind === "user_message" && event.queued;
     if (!isQueued && !SAYS_NOTHING_OF_THE_TURN.has(event.kind)) this.begin();
     this.#happens(event);
     if (!this.#hasMoreToRead) this.begin();
+  }
+
+  showWidgets(widgets: ReadonlyMap<number, Widget> | Record<string, Widget>) {
+    this.#widgets.clear();
+    if (widgets instanceof Map) {
+      for (const [seq, widget] of widgets) this.#widgets.set(seq, widget);
+    } else {
+      for (const [seq, widget] of Object.entries(widgets)) this.#widgets.set(Number(seq), widget);
+    }
+  }
+
+  applyWidget(seq: number, widget: Widget): boolean {
+    this.#widgets.set(seq, widget);
+    const key = `widget ${seq}`;
+    for (const turn of this.all.toReversed()) {
+      const existing = turn.items.find((item) => item.is === "widgets" && item.key === key);
+      if (existing?.is === "widgets") {
+        if (JSON.stringify(existing.entries[0]?.widget) === JSON.stringify(widget)) return false;
+        existing.entries = [{ seq, widget }];
+        this.#touch(turn, existing);
+        return true;
+      }
+    }
+    const spot =
+      this.#widgetSpots.get(seq) ??
+      this.#skippedRanges.findLast(({ first, last }) => seq >= first && seq <= last);
+    if (!spot) return false;
+    const { turn, after, at } = spot;
+    const insertAt = after ? turn.items.indexOf(after) + 1 : 0;
+    const atIndex = insertAt > 0 ? insertAt : turn.items.length;
+    const fresh: ItemOf<"widgets"> = {
+      key,
+      is: "widgets",
+      at,
+      rev: 0,
+      workedMs: after?.workedMs ?? turn.workedMs,
+      entries: [{ seq, widget }],
+    };
+    turn.items.splice(atIndex, 0, fresh);
+    this.#touch(turn);
+    return true;
+  }
+
+  clearWidgetsInRange(first: number, last: number, keep: ReadonlySet<number>): boolean {
+    for (const seq of [...this.#widgets.keys()]) {
+      if (seq >= first && seq <= last && !keep.has(seq)) this.#widgets.delete(seq);
+    }
+    let changed = false;
+    for (const turn of this.all) {
+      const before = turn.items.length;
+      turn.items.splice(
+        0,
+        turn.items.length,
+        ...turn.items.filter(
+          (item) =>
+            item.is !== "widgets" ||
+            item.entries.some(({ seq }) => seq < first || seq > last || keep.has(seq)),
+        ),
+      );
+      if (turn.items.length !== before) {
+        this.#touch(turn);
+        changed = true;
+      }
+    }
+    return changed;
   }
 
   begin() {
@@ -543,12 +612,19 @@ export class Turns {
     this.hear({ live: "text", message: live.key, append: text }, live.at);
   }
 
-  #skip({ seq, steps, files }: Extract<Event, { kind: "skipped" }>, at: number) {
+  #skip({ seq, last, steps, files }: Extract<Event, { kind: "skipped" }>, at: number) {
     const turn = this.#working();
     this.#startClock(turn, at);
     this.#endStepGroups(turn);
     for (const file of files ?? []) change(turn, file, 1);
-    if (steps) this.#push(turn, { key: `away ${seq}`, is: "away", seq }, at);
+    if (steps) this.#push(turn, { key: `away ${seq}`, is: "away", seq, last }, at);
+    this.#skippedRanges.push({ first: seq, last, turn, after: this.#latest(turn) ?? null, at });
+    const placed: [number, Widget][] = [];
+    for (const [atSeq, widget] of this.#widgets) {
+      if (atSeq >= seq && atSeq <= last) placed.push([atSeq, widget]);
+    }
+    placed.sort((a, b) => a[0] - b[0]);
+    for (const [atSeq, widget] of placed) this.#putWidget(turn, atSeq, widget, at);
   }
 
   #working(): Turn {
@@ -824,6 +900,22 @@ export class Turns {
     this.#touch(turn, group);
     const cards = lifted.filter(({ block }) => !isPicture(block));
     if (cards.length) this.#standAlone(now, cards, event.id, what, at);
+    if (event.status !== "running") {
+      this.#widgetSpots.set(seq, { turn, after: this.#latest(turn) ?? null, at });
+      const widget = this.#widgets.get(seq);
+      if (widget) this.#putWidget(turn, seq, widget, at);
+    }
+  }
+
+  #putWidget(turn: Turn, seq: number, widget: Widget, at: number) {
+    const key = `widget ${seq}`;
+    const existing = turn.items.find((item) => item.is === "widgets" && item.key === key);
+    if (existing?.is === "widgets") {
+      existing.entries = [{ seq, widget }];
+      this.#touch(turn, existing);
+      return;
+    }
+    this.#push(turn, { key, is: "widgets", entries: [{ seq, widget }] }, at);
   }
 
   #begun({ id, status, helper }: Step, now: Turn): Begun | undefined {

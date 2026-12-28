@@ -168,6 +168,7 @@ async fn a_phone_reads_starts_and_answers_threads() {
         thread,
         before: None,
         limit: None,
+        widgets: false,
     };
     let seq = phone.ask(turns).await.unwrap().turns[0].first;
     phone.ask(ReadTurn { thread, seq }).await.unwrap();
@@ -177,6 +178,8 @@ async fn a_phone_reads_starts_and_answers_threads() {
         thread,
         after: 0,
         turns: None,
+        widgets: false,
+        widgets_after: None,
     };
     phone.follow(follow).await.unwrap();
     let words = SearchThreads {

@@ -1,12 +1,12 @@
-use super::{files, following::follow_thread, reading, screens, terminals::follow_terminal};
+use super::{files, reading, screens, terminals::follow_terminal};
 use crate::gateway::shared::api::{Routes, ThreadRelay};
 use meh_link::api::{
     SuggestionAct,
     terminals::{CloseTerminal, FollowTerminal, ResizeTerminal, TypeInTerminal},
     threads::{
-        ActOnSuggestion, CallInlineApp, DrewScreen, FetchFromPort, FollowThread, GiveSecret,
-        InterruptThread, KeepThread, LetTrialRun, ListPanels, ListScreens, LookInFolder,
-        MoveMessage, SayTried, StopTask, StopThread, StopTrial, UseScreen, WatchFolder,
+        ActOnSuggestion, CallInlineApp, DrewScreen, FetchFromPort, GiveSecret, InterruptThread,
+        KeepThread, LetTrialRun, ListPanels, ListScreens, LookInFolder, MoveMessage, SayTried,
+        StopTask, StopThread, StopTrial, UseScreen, WatchFolder,
     },
 };
 use std::time::Duration;
@@ -75,14 +75,12 @@ pub fn routes() -> Routes {
         .on(reading::list_threads)
         .on(reading::get_thread)
         .on(reading::search_titles)
-        .on(reading::list_turns)
         .on(reading::read_turn)
         .on(reading::read_trail)
         .on(reading::list_things)
         .sends(files::get_blob)
         .sends(files::get_version)
         .sends(files::get_file)
-        .live::<FollowThread, _, _, _>(follow_thread)
         .live::<FollowTerminal, _, _, _>(follow_terminal)
         .passed_on(screens::follow)
         .relay::<TypeInTerminal, _>()

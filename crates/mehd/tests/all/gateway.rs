@@ -761,7 +761,7 @@ async fn turn(events: &mut Stream<ThreadNews>, seen: &mut Vec<u64>) -> String {
     let mut said = String::new();
     soon(async {
         loop {
-            let ThreadNews::Event { event } = events.next().await.unwrap() else {
+            let ThreadNews::Event { event, .. } = events.next().await.unwrap() else {
                 continue;
             };
             seen.push(event.seq);
@@ -924,6 +924,8 @@ impl Remote {
             thread,
             after,
             turns,
+            widgets: false,
+            widgets_after: None,
         };
         self.app.follow(asked).await.unwrap()
     }
@@ -1249,7 +1251,7 @@ async fn a_thread_comes_by_turns_and_then_as_it_happens() {
     }
     async fn until_over(events: &mut Stream<ThreadNews>) -> u64 {
         loop {
-            if let ThreadNews::Event { event } = next(events).await
+            if let ThreadNews::Event { event, .. } = next(events).await
                 && let EventKind::TurnFinished { .. } = event.kind
             {
                 return event.seq;
@@ -1268,6 +1270,8 @@ async fn a_thread_comes_by_turns_and_then_as_it_happens() {
         thread,
         after,
         turns: Some(1),
+        widgets: false,
+        widgets_after: None,
     };
     let mut events = remote.app.follow(with_the_last_turn(0)).await.unwrap();
     let ThreadNews::Turns { page } = next(&mut events).await else {
@@ -1287,6 +1291,7 @@ async fn a_thread_comes_by_turns_and_then_as_it_happens() {
         thread,
         before: Some(newest.first),
         limit: None,
+        widgets: false,
     };
     let older = remote.app.ask(older).await.unwrap();
     assert_eq!((older.turns[0].first, older.before), (1, None));
@@ -1299,13 +1304,13 @@ async fn a_thread_comes_by_turns_and_then_as_it_happens() {
     assert!(whole.events.iter().any(brief));
 
     remote.send(thread, "hello").await.unwrap();
-    let ThreadNews::Event { event } = next(&mut events).await else {
+    let ThreadNews::Event { event, .. } = next(&mut events).await else {
         panic!("what happens after comes by itself");
     };
     assert_eq!(event.seq, end + 1);
 
     let mut events = remote.app.follow(with_the_last_turn(end)).await.unwrap();
-    let ThreadNews::Event { event } = next(&mut events).await else {
+    let ThreadNews::Event { event, .. } = next(&mut events).await else {
         panic!("an app that is only a little behind gets what it missed");
     };
     assert_eq!(event.seq, end + 1);
@@ -1316,7 +1321,7 @@ async fn a_stream_leaves_out_what_steps_printed_and_opening_one_brings_it() {
     async fn next_step(events: &mut Stream<ThreadNews>) -> (u64, Step) {
         soon(async {
             loop {
-                if let ThreadNews::Event { event } = events.next().await.unwrap()
+                if let ThreadNews::Event { event, .. } = events.next().await.unwrap()
                     && let EventKind::Step(step) = event.kind
                 {
                     return (event.seq, step);

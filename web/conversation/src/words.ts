@@ -585,3 +585,40 @@ export function prStatus(pr: Pick<PullRequest, "state" | "status">): string {
 export function pullRequest(pr: PullRequest): string {
   return `Pull request #${pr.number}, ${prStatus(pr)}.`;
 }
+
+const MAX_TAB_LABEL = 28;
+const MAX_DISAMBIGUATED_LABEL = 36;
+
+function clipLabel(text: string, max: number): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= max) return trimmed;
+  return `${trimmed.slice(0, max - 1).trimEnd()}…`;
+}
+
+function shortWidgetTitle(title?: string): string {
+  const trimmed = (title ?? "").trim();
+  if (!trimmed) return "Widget";
+  const sep = trimmed.indexOf(" · ");
+  return clipLabel(sep > 0 ? trimmed.slice(0, sep) : trimmed, MAX_TAB_LABEL);
+}
+
+export function widgetTabLabels(entries: readonly { widget: { title?: string } }[]): string[] {
+  const shorts = entries.map(({ widget }) => shortWidgetTitle(widget.title));
+  const counts = new Map<string, number>();
+  for (const label of shorts) counts.set(label, (counts.get(label) ?? 0) + 1);
+  const refined = entries.map(({ widget }, i) => {
+    const short = shorts[i]!;
+    if ((counts.get(short) ?? 0) <= 1) return short;
+    const full = (widget.title ?? "").trim();
+    return full ? clipLabel(full, MAX_DISAMBIGUATED_LABEL) : short;
+  });
+  const refinedCounts = new Map<string, number>();
+  for (const label of refined) refinedCounts.set(label, (refinedCounts.get(label) ?? 0) + 1);
+  const seen = new Map<string, number>();
+  return refined.map((label) => {
+    if ((refinedCounts.get(label) ?? 0) <= 1) return label;
+    const next = (seen.get(label) ?? 0) + 1;
+    seen.set(label, next);
+    return `${label} (${next})`;
+  });
+}

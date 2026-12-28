@@ -88,7 +88,7 @@ main { max-width: min(var(--reading), 100vw - 2 * var(--margin)); margin-left: c
 
 .out-of-reach { padding-top: 24px; }
 .log { padding-top: 6px; --hang: calc(-1 * var(--bleed)); }
-:is(.codebox, .plan, .card, .card-button, .app, .made > .thing, .output > .code, .output > .widget) { margin-right: var(--hang, 0px); }
+:is(.codebox, .plan, .card, .card-button, .app, .made > .thing, .output > .code, .output > .widget, .widget-shelf) { margin-right: var(--hang, 0px); }
 :is(.you .what, .theirs .what, .card > *, .question) { --hang: 0px; }
 .you .what { --row: calc(0.8 * min(var(--reading), 100vw - 2 * var(--margin)) - 2 * var(--bubble-side)); --ground: var(--raise-3); --chip: var(--key); }
 .turn { contain: layout style; }
@@ -441,6 +441,13 @@ code > .end { font-family: var(--sans); }
 .output .step-link code { font-size: 12px; color: var(--code); }
 .output .codebox + .link { display: block; margin-top: 6px; }
 
+.widget-shelf { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.widget-shelf-card { min-width: 0; }
+.widget-tabs { display: flex; flex-wrap: nowrap; gap: 4px; overflow-x: auto; scrollbar-width: none; padding: 1px 0; }
+.widget-tabs::-webkit-scrollbar { display: none; }
+.widget-tab { flex: none; max-width: 240px; height: 26px; padding: 0 10px; border-radius: var(--corner-control); border: 1px solid var(--line); color: var(--quiet); font-size: 12px; line-height: 18px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.widget-tab:hover { background: var(--raise); color: var(--text); }
+.widget-tab[aria-selected="true"] { background: var(--raise-2); border-color: color-mix(in srgb, var(--text) 20%, var(--line)); color: var(--text); }
 .widget { background: var(--raise); border: 1px solid var(--line); border-radius: var(--corner-card); overflow: hidden; min-width: 0; }
 .widget-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; padding: 9px 14px; border-bottom: 1px solid color-mix(in srgb, var(--line) 65%, transparent); }
 .widget-title { font-size: 13px; line-height: 19px; font-weight: 500; color: var(--text); overflow-wrap: anywhere; min-width: 0; }
@@ -886,6 +893,7 @@ body:has(.tray-sheet:not([hidden])) :is(.scroll, .latest, .asking-line, .tray-re
   .task .bar .button { position: relative; height: 34px; padding-inline: 14px; }
   .task .bar .button::after { content: ""; position: absolute; inset: -5px; }
   .widget-link, .widget-toggle { min-height: 44px; display: inline-flex; align-items: center; }
+  .widget-tab { min-height: 44px; padding: 0 12px; }
   .actions > .icon-button { width: 44px; height: 44px; }
   .actions > .icon-button:last-child { place-items: center end; padding-right: var(--bleed); margin-right: calc(-1 * var(--bleed)); }
   .movable:not(.open) > .grip { width: calc(var(--mark) + 12px); margin-inline: -4px calc(var(--indent) - var(--mark) - 8px); }

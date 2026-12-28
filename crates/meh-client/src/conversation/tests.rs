@@ -161,6 +161,8 @@ impl Bench {
             summary: self.board.index.threads[&thread].summary.clone(),
             turns: vec![turn_of(events)],
             before,
+            widgets: BTreeMap::new(),
+            widgets_complete: false,
         }
     }
 
@@ -1914,4 +1916,100 @@ async fn need_step_requests_widgets_and_forwards_widget_metadata_to_page() {
     assert_eq!(told.len(), 1);
     assert_eq!(told[0]["seq"], 5);
     assert_eq!(told[0]["widget"], serde_json::to_value(&widget).unwrap());
+}
+
+#[tokio::test]
+async fn load_append_and_older_forward_widget_metadata_to_page() {
+    use meh_proto::widget::{Widget, WidgetBlock};
+
+    let widget = |title: &str| Widget {
+        title: title.into(),
+        link: None,
+        blocks: vec![WidgetBlock::Quiet { text: "ok".into() }],
+    };
+
+    let mut threads = Threads::new();
+    let thread = threads.thread("a", |_| {});
+    let mut bench = bench(threads);
+    bench.ready();
+    bench.page.open(&bench.board, thread, None);
+    let mut page = bench.page_of(thread, vec![skips(5, 8)], Some(5));
+    page.summary.seq = 8;
+    page.widgets.insert(6, widget("MEH-6"));
+    bench.comes(What::News(ThreadNews::Turns { page: page.into() }));
+    bench.comes(What::News(ThreadNews::CaughtUp));
+
+    let loads = bench.told("load");
+    assert_eq!(loads.len(), 1);
+    assert_eq!(loads[0]["widgets"]["6"]["title"], "MEH-6");
+
+    let live_event = Event {
+        seq: 9,
+        at_ms: 90,
+        kind: EventKind::Note {
+            text: "step".into(),
+            waits_for_you: false,
+            permission: None,
+        },
+    };
+    bench.comes(What::News(ThreadNews::Event { event: live_event }));
+    let appends = bench.told("append");
+    assert_eq!(appends.len(), 1);
+
+    bench.comes(What::News(ThreadNews::Widgets {
+        widgets: BTreeMap::from([(9, widget("MEH-9"))]),
+        complete: false,
+        range: None,
+    }));
+    let live_widgets = bench.told("widgets");
+    assert_eq!(live_widgets.len(), 1);
+    assert_eq!(live_widgets[0]["widgets"]["9"]["title"], "MEH-9");
+
+    let says = Arc::new(Says::default());
+    bench.page.lock().link = Some(says.link());
+    let mut older_page = bench.page_of(thread, vec![skips(1, 4)], None);
+    older_page.widgets.insert(2, widget("MEH-2"));
+    older_page.widgets_complete = true;
+    says.will_say(Ok(serde_json::to_value(older_page).unwrap()));
+
+    bench.says(json!({ "call": "needOlder", "before": 5 }));
+    let came = meh_testing::soon(bench.came.recv()).await.unwrap();
+    bench.page.came(came, &bench.board);
+
+    let asked = says.asked_for();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].1["widgets"], true);
+
+    let older = bench.told("older");
+    assert_eq!(older.len(), 1);
+    assert_eq!(older[0]["widgets"]["2"]["title"], "MEH-2");
+
+    let mut refreshed = bench.page_of(thread, vec![skips(5, 9)], Some(5));
+    refreshed.summary.seq = 9;
+    bench.comes(What::News(ThreadNews::Turns {
+        page: refreshed.into(),
+    }));
+    bench.comes(What::News(ThreadNews::CaughtUp));
+    bench.told_all();
+
+    bench.comes(What::OlderLocal(vec![skips(1, 4)]));
+    let local_older = bench.told("older");
+    assert_eq!(local_older.len(), 1);
+    assert_eq!(local_older[0]["widgets"]["2"]["title"], "MEH-2");
+
+    bench.page.close();
+    let (reopened, _) = bench.page.copies.open(thread);
+    let reopened = reopened.unwrap();
+    assert_eq!(
+        reopened.widgets.get(&2).map(|w| w.title.as_str()),
+        Some("MEH-2")
+    );
+    assert_eq!(
+        reopened.widgets.get(&6).map(|w| w.title.as_str()),
+        Some("MEH-6")
+    );
+    assert_eq!(
+        reopened.widgets.get(&9).map(|w| w.title.as_str()),
+        Some("MEH-9")
+    );
 }

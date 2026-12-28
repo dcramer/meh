@@ -74,7 +74,7 @@ impl Asking {
 
     pub fn hears(mut self, news: &ThreadNews) -> Option<Self> {
         let signs: Vec<_> = match news {
-            ThreadNews::Event { event } => self.sign(&event.kind).into_iter().collect(),
+            ThreadNews::Event { event, .. } => self.sign(&event.kind).into_iter().collect(),
             ThreadNews::Turns { page } => {
                 let events = page.turns.iter().flat_map(|turn| &turn.events);
                 events.filter_map(|event| self.sign(&event.kind)).collect()

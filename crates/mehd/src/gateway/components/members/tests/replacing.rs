@@ -296,6 +296,8 @@ async fn an_open_thread_goes_on_when_the_new_one_connects() {
         thread: OURS[0],
         after: 0,
         turns: None,
+        widgets: false,
+        widgets_after: None,
     };
     let (_until_out, session) = watch::channel(());
     let its = (gateway, caller, asked);

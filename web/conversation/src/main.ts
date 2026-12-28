@@ -20,7 +20,7 @@ import { openAround } from "./markdown-view.ts";
 import { setComputer } from "./computer.ts";
 import { ContextMenu } from "./context-menu.ts";
 import { redrawsWith, setExpired, setThread, triesAgain } from "./missing.ts";
-import type { Absent, AppReply, BlockRef, Call, Event, GalleryEntry, GalleryItem, Held, Host, Id, Look, Names, Made, PermissionRow, Place, ScreenRef, Sending, SubthreadNow, Summary, Tell } from "./proto.ts";
+import type { Absent, AppReply, BlockRef, Call, Event, GalleryEntry, GalleryItem, Held, Host, Id, Look, Names, Made, PermissionRow, Place, ScreenRef, Sending, SubthreadNow, Summary, Tell, Widget } from "./proto.ts";
 import { lineWith, pointOut } from "./found.ts";
 import { Scroll } from "./scroll.ts";
 import { SendingView, goesInTray, inTray } from "./sending.ts";
@@ -148,6 +148,8 @@ let wholeStage: Stage | null = null;
 const viewer = new Viewer(send, panel, tellClosable);
 const menu = new ContextMenu(send, tellClosable, () => host.platform !== "mobile");
 const opened = new Set<string>();
+const pickedWidgets = new Map<string, number>();
+const widgets = new Map<number, Widget>();
 const wholeSteps = new WholeSteps((seq) => send({ call: "needStep", seq }));
 const wholeTurns = new Asks<true>((seq) => send({ call: "needTurn", seq }));
 const mood: Mood = { trouble: "", thought: "", isAway: false, cutOff: null };
@@ -177,6 +179,7 @@ const context: ViewContext = {
   wholeTurns,
   asking,
   opened,
+  pickedWidgets,
   mood,
   get hasPanel() {
     return host.platform === "desktop";
@@ -645,6 +648,17 @@ function add(events: Event[], next: Summary, news: boolean) {
   if (clearsThought) setThought();
 }
 
+function addWidgets(incoming: Record<string, Widget> | undefined): boolean {
+  if (!incoming) return false;
+  let changed = false;
+  for (const [seq, widget] of Object.entries(incoming)) {
+    const num = Number(seq);
+    widgets.set(num, widget);
+    if (turns.applyWidget(num, widget)) changed = true;
+  }
+  return changed;
+}
+
 function replay() {
   const before = turns;
   turns = new Turns();
@@ -653,6 +667,7 @@ function replay() {
   turns.showSubthreads(subthreads?.of === thread ? subthreads.now : {});
   turns.showPermissions(permissionRows());
   turns.showBehind(summary!.background);
+  turns.showWidgets(widgets);
   for (const event of log.events) turns.apply(event);
   turns.goOnFrom(before);
   pointedOut = null;
@@ -806,7 +821,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     root.style.setProperty("--pace", String(told.pace));
     root.dataset.platform = host.platform;
   },
-  load({ thread: id, summary: next, events, place, sending: unsent, picturesHere }) {
+  load({ thread: id, summary: next, events, widgets: initialWidgets, place, sending: unsent, picturesHere }) {
     const began = performance.now();
     for (const resolve of waiting.values()) resolve({ error: "The thread was closed." });
     waiting.clear();
@@ -824,9 +839,12 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     if (viewer.open) viewer.close();
     if (id !== thread) {
       opened.clear();
+      pickedWidgets.clear();
       wholeSteps.clear();
       aloud.clear();
     }
+    widgets.clear();
+    addWidgets(initialWidgets);
     wholeTurns.clear();
     scroll.forgetWaiting();
     tellClosable();
@@ -890,12 +908,39 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
   },
   step({ seq, step, widget }) {
     wholeSteps.came(seq, step ? { step, ...(widget ? { widget } : {}) } : null);
+    if (widget) {
+      widgets.set(seq, widget);
+      if (turns.applyWidget(seq, widget)) draw();
+    }
     pointAgain();
+  },
+  widgets({ widgets: incoming, complete, range }) {
+    if (!thread || !summary) return;
+    let changed = false;
+    if (complete && range) {
+      const [first, last] = range;
+      const keep = new Set(Object.keys(incoming ?? {}).map(Number));
+      for (const seq of [...widgets.keys()]) {
+        if (seq >= first && seq <= last && !keep.has(seq)) widgets.delete(seq);
+      }
+      if (turns.clearWidgetsInRange(first, last, keep)) changed = true;
+    }
+    if (addWidgets(incoming)) changed = true;
+    if (changed) draw();
   },
   turn({ seq, events }) {
     whenStill(() => wholeTurns.came(seq, events && put(events, conversation.foldOver(seq)) ? true : null));
   },
-  older({ events }) {
+  older({ events, widgets: olderWidgets, complete, range }) {
+    if (complete && range) {
+      const [first, last] = range;
+      const keep = new Set(Object.keys(olderWidgets ?? {}).map(Number));
+      for (const seq of [...widgets.keys()]) {
+        if (seq >= first && seq <= last && !keep.has(seq)) widgets.delete(seq);
+      }
+      turns.clearWidgetsInRange(first, last, keep);
+    }
+    addWidgets(olderWidgets);
     const applyOlder = () => {
       inOlder = true;
       let added = false;

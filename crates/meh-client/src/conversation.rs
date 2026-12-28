@@ -1195,6 +1195,10 @@ impl<V: View> Conversation<V> {
         drop(reading);
         self.saves = Some(saves);
         let after = kept.as_ref().map_or(0, Copy::goes_on_from);
+        let widgets_after = kept
+            .as_ref()
+            .filter(|_| after > 0)
+            .map(|copy| copy.widgets_through.min(after));
         let was_here = kept.is_some();
         self.serve(link, thread, kept);
         self.waiting = Waiting::Loading;
@@ -1206,7 +1210,13 @@ impl<V: View> Conversation<V> {
         if was_here {
             self.load();
         }
-        self.follow(thread, Since::Newest(after));
+        self.follow(
+            thread,
+            Since::Newest {
+                after,
+                widgets_after,
+            },
+        );
     }
 
     fn serve(&self, link: &Link, thread: ThreadId, copy: Option<Copy>) {
@@ -1673,6 +1683,7 @@ impl<V: View> Conversation<V> {
                 place: self.place.as_ref(),
                 sending: &open.sending.items(thread),
                 pictures_here: &here,
+                widgets: &copy.widgets,
             };
             let script = self.ready.then(|| load.script()).flatten();
             (script, copy.events.len())
@@ -1718,6 +1729,19 @@ impl<V: View> Conversation<V> {
             What::Older(page) => self.take_older(*page),
             What::OlderLocal(events) => self.take_older_events(events, false),
             What::Step(seq, loaded) => {
+                if let Some((_, Some(widget))) = &loaded {
+                    self.change(|copy| {
+                        copy.widgets.insert(seq, widget.clone());
+                    });
+                    if let Some(saves) = &self.saves {
+                        saves.merge_widgets(
+                            &BTreeMap::from([(seq, widget.clone())]),
+                            false,
+                            None,
+                            None,
+                        );
+                    }
+                }
                 let (step, widget) = match &loaded {
                     Some((step, widget)) => (Some(step), widget.as_ref()),
                     None => (None, None),
@@ -1777,14 +1801,69 @@ impl<V: View> Conversation<V> {
                 self.awaited_threads.clear();
                 self.asked_before = None;
                 self.brings_older = None;
-                self.lock().copy = Some(Copy::from(*page));
+                let complete = page.widgets_complete;
+                let range = crate::copies::page_range(&page);
+                let incoming = page.widgets.clone();
+                let saved = self
+                    .saves
+                    .as_ref()
+                    .map(Saves::saved_widgets)
+                    .unwrap_or_default();
+                let mut preserved = saved.by_seq;
+                let mut through = saved.through;
+                if let Some((existing, prev_through)) =
+                    self.read(|copy| (copy.widgets.clone(), copy.widgets_through))
+                {
+                    preserved.extend(existing);
+                    through = through.max(prev_through);
+                }
+                if complete && let Some((first, last)) = range {
+                    preserved.retain(|&seq, _| seq < first || seq > last);
+                    through = through.max(last);
+                }
+                preserved.extend(incoming.clone());
+                let mut next_copy = Copy::from(*page);
+                next_copy.widgets = preserved;
+                next_copy.widgets_through = next_copy.widgets_through.max(through);
+                self.lock().copy = Some(next_copy);
                 self.saves(Saves::starts_over);
+                if let Some(saves) = &self.saves {
+                    saves.merge_widgets(&incoming, complete, range, complete.then_some(through));
+                }
                 self.goes_by_the_list();
                 if self.shown {
                     self.load();
                 }
             }
             ThreadNews::Event { event } => self.event(event),
+            ThreadNews::Widgets {
+                widgets,
+                complete,
+                range,
+            } => {
+                let through = self
+                    .change(|copy| {
+                        if complete && let Some((first, last)) = range {
+                            copy.widgets.retain(|&seq, _| seq < first || seq > last);
+                            if first <= copy.widgets_through.saturating_add(1) {
+                                copy.widgets_through = copy.widgets_through.max(last);
+                            }
+                        }
+                        copy.widgets.extend(widgets.clone());
+                        copy.widgets_through
+                    })
+                    .filter(|_| complete);
+                if let Some(saves) = &self.saves {
+                    saves.merge_widgets(&widgets, complete, range, through);
+                }
+                if self.shown && (!widgets.is_empty() || (complete && range.is_some())) {
+                    self.tell(&Tells::Widgets {
+                        widgets: &widgets,
+                        complete,
+                        range,
+                    });
+                }
+            }
             ThreadNews::Live { live } => match live {
                 Live::Background {
                     task,
@@ -1916,11 +1995,30 @@ impl<V: View> Conversation<V> {
             self.printed.retain(|id, _| runs(id));
             self.workflows.retain(|id, _| runs(id));
         }
+        let is_mcp_step = matches!(
+            &event.kind,
+            EventKind::Step(step)
+                if step.status != meh_proto::event::StepStatus::Running && step.mcp.is_some()
+        );
         let added = {
             let copy = &mut self.lock().copy;
             match copy {
-                Some(copy) => copy.add(event.clone()),
-                None => Copy::start(event.clone()).map(|started| *copy = Some(started)),
+                Some(copy) => {
+                    let added = copy.add(event.clone());
+                    if added.is_ok()
+                        && !is_mcp_step
+                        && event.seq == copy.widgets_through.saturating_add(1)
+                    {
+                        copy.widgets_through = event.seq;
+                    }
+                    added
+                }
+                None => Copy::start(event.clone()).map(|mut started| {
+                    if !is_mcp_step {
+                        started.widgets_through = event.seq;
+                    }
+                    *copy = Some(started);
+                }),
             }
         };
         if added.is_ok() {
@@ -1980,6 +2078,7 @@ impl<V: View> Conversation<V> {
             thread,
             before: Some(before_seq),
             limit: Some(OLDER_TURNS),
+            widgets: true,
         };
         let (copies, asks, mail) = (self.copies.clone(), link.clone(), self.mail());
         self.brings_older = Some(link.following(|_| async move {
@@ -1998,27 +2097,58 @@ impl<V: View> Conversation<V> {
     }
 
     fn take_older(&mut self, page: TurnPage) {
+        let complete = page.widgets_complete;
+        let range = crate::copies::page_range(&page);
+        let widgets = page.widgets.clone();
         let older = self.change(|copy| copy.put_older(page)).unwrap_or_default();
-        self.finish_older(older, true);
+        self.finish_older(older, &widgets, true, complete, range);
     }
 
     fn take_older_events(&mut self, events: Vec<Event>, save: bool) {
         let older = self
             .change(|copy| copy.put_older_events(events))
             .unwrap_or_default();
-        self.finish_older(older, save);
+        let widgets = older
+            .first()
+            .zip(older.last())
+            .and_then(|(first, last)| {
+                let (from, to) = (first.seq, last.last_seq());
+                self.read(|copy| {
+                    copy.widgets
+                        .range(from..=to)
+                        .map(|(&seq, widget)| (seq, widget.clone()))
+                        .collect::<BTreeMap<_, _>>()
+                })
+            })
+            .unwrap_or_default();
+        self.finish_older(older, &widgets, save, false, None);
     }
 
-    fn finish_older(&mut self, older: Vec<Event>, save: bool) {
+    fn finish_older(
+        &mut self,
+        older: Vec<Event>,
+        widgets: &BTreeMap<u64, Widget>,
+        save: bool,
+        complete: bool,
+        range: Option<(u64, u64)>,
+    ) {
         if older.is_empty() {
             return;
         }
         self.asked_before = None;
         if save {
             self.adds(older.clone());
+            if let Some(saves) = &self.saves {
+                saves.merge_widgets(widgets, complete, range, None);
+            }
         }
         if self.shown {
-            self.tell(&Tells::Older { events: &older });
+            self.tell(&Tells::Older {
+                events: &older,
+                widgets,
+                complete,
+                range,
+            });
         }
     }
 
@@ -2161,12 +2291,25 @@ impl<V: View> Conversation<V> {
             Said::NeedEvents { after } => {
                 let is_missing = |event: &&Event| event.seq > after;
                 let missed = |copy: &Copy| {
-                    let missed = copy.events.iter().filter(is_missing);
-                    missed.cloned().collect::<Vec<_>>()
+                    let events: Vec<_> = copy.events.iter().filter(is_missing).cloned().collect();
+                    let widgets: BTreeMap<_, _> = copy
+                        .widgets
+                        .range((after.saturating_add(1))..)
+                        .map(|(&seq, widget)| (seq, widget.clone()))
+                        .collect();
+                    (events, widgets)
                 };
                 let summary = &self.on_page()?;
-                for event in &self.read(missed)? {
+                let (events, widgets) = self.read(missed)?;
+                for event in &events {
                     self.tell(&Tells::Append { event, summary });
+                }
+                if !widgets.is_empty() {
+                    self.tell(&Tells::Widgets {
+                        widgets: &widgets,
+                        complete: false,
+                        range: None,
+                    });
                 }
                 return None;
             }

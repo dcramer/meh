@@ -943,3 +943,142 @@ fn step_mcp_input_moves_apart_and_reads_back_on_open() {
     let stays = packing::that_stayed(&kept).unwrap();
     assert!(!stays.is_all);
 }
+
+#[test]
+fn widget_steps_filters_by_provenance_skips_running_and_caps_to_latest() {
+    use meh_proto::event::{StepMcp, StepMcpSource};
+    use std::collections::BTreeMap;
+
+    let mut store = Store::in_memory().unwrap();
+    let (thread, _) = with_thread(&mut store);
+    let make_step = |id: &str, status: StepStatus, source: StepMcpSource, tool: &str| {
+        EventKind::Step(EventStep {
+            id: id.into(),
+            kind: StepKind::Other,
+            subject: tool.into(),
+            status,
+            files: vec![],
+            result: vec![Block::text(format!("out-{id}"))],
+            helper: None,
+            tool: Some(format!("mcp__meh_connectors__{tool}")),
+            brief: None,
+            about: None,
+            mcp: Some(Box::new(StepMcp {
+                source,
+                tool: tool.into(),
+                input: Some(json!({"id": id})),
+            })),
+        })
+    };
+    let svc = |ext: &str| StepMcpSource::Service {
+        extension: ext.into(),
+        installation: "inst-1".into(),
+    };
+    let ext = |ext: &str| StepMcpSource::Extension {
+        extension: ext.into(),
+        mark: "mark-1".into(),
+    };
+
+    let (e1, _) = store
+        .append(
+            thread,
+            1,
+            make_step("s1", StepStatus::Running, svc("sentry"), "get_issue"),
+        )
+        .unwrap();
+    let (e2, _) = store
+        .append(
+            thread,
+            2,
+            make_step("s2", StepStatus::Done, svc("sentry"), "get_issue"),
+        )
+        .unwrap();
+    let (_e3, _) = store
+        .append(
+            thread,
+            3,
+            make_step("s3", StepStatus::Done, svc("sentry"), "other_tool"),
+        )
+        .unwrap();
+    let (_e4, _) = store
+        .append(
+            thread,
+            4,
+            make_step(
+                "s4",
+                StepStatus::Done,
+                StepMcpSource::Server {
+                    name: "sentry".into(),
+                },
+                "get_issue",
+            ),
+        )
+        .unwrap();
+    let (e5, _) = store
+        .append(
+            thread,
+            5,
+            make_step("s5", StepStatus::Done, ext("sentry"), "search"),
+        )
+        .unwrap();
+    let (e6, _) = store
+        .append(
+            thread,
+            6,
+            make_step("s6", StepStatus::Failed, svc("sentry"), "get_issue"),
+        )
+        .unwrap();
+
+    let tools = BTreeMap::from([(
+        "sentry".to_owned(),
+        vec!["get_issue".to_owned(), "search".to_owned()],
+    )]);
+
+    let all = store
+        .widget_steps(thread, e1.seq, e6.seq, &tools, 10)
+        .unwrap();
+    assert!(all.complete);
+    let seqs: Vec<u64> = all.events.iter().map(|e| e.seq).collect();
+    assert_eq!(seqs, vec![e2.seq, e5.seq, e6.seq]);
+    assert_eq!(
+        packing::step(&all.events[0])
+            .unwrap()
+            .mcp
+            .as_ref()
+            .unwrap()
+            .input,
+        Some(json!({"id": "s2"}))
+    );
+
+    let capped = store
+        .widget_steps(thread, e1.seq, e6.seq, &tools, 2)
+        .unwrap();
+    assert!(!capped.complete);
+    let capped_seqs: Vec<u64> = capped.events.iter().map(|e| e.seq).collect();
+    assert_eq!(capped_seqs, vec![e5.seq, e6.seq]);
+
+    let huge_step = EventKind::Step(EventStep {
+        id: "huge".into(),
+        kind: StepKind::Other,
+        subject: "get_issue".into(),
+        status: StepStatus::Done,
+        files: vec![],
+        result: vec![Block::text("x".repeat(5 * 1024 * 1024))],
+        helper: None,
+        tool: Some("mcp__meh_connectors__get_issue".into()),
+        brief: None,
+        about: None,
+        mcp: Some(Box::new(StepMcp {
+            source: svc("sentry"),
+            tool: "get_issue".into(),
+            input: None,
+        })),
+    });
+    let (e7, _) = store.append(thread, 7, huge_step).unwrap();
+    let bounded = store
+        .widget_steps(thread, e1.seq, e7.seq, &tools, 10)
+        .unwrap();
+    assert!(!bounded.complete);
+    let bounded_seqs: Vec<u64> = bounded.events.iter().map(|e| e.seq).collect();
+    assert_eq!(bounded_seqs, vec![e2.seq, e5.seq, e6.seq]);
+}

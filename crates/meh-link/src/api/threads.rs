@@ -285,6 +285,10 @@ pub struct FollowThread {
     pub after: u64,
     #[serde(default)]
     pub turns: Option<usize>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub widgets: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub widgets_after: Option<u64>,
 }
 
 endpoint!(FollowThread: GET "/v2/threads/{thread}/events" (thread), Read => Live<ThreadNews>);
@@ -296,6 +300,8 @@ pub struct ListTurns {
     pub before: Option<u64>,
     #[serde(default)]
     pub limit: Option<usize>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub widgets: bool,
 }
 
 endpoint!(ListTurns: GET "/v2/threads/{thread}/turns" (thread), Read => TurnPage);
@@ -368,7 +374,11 @@ pub struct EventList {
     pub items: Vec<Event>,
     #[serde(default)]
     pub next: Option<u64>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        with = "meh_proto::widget::by_seq"
+    )]
     pub widgets: BTreeMap<u64, Widget>,
 }
 

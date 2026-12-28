@@ -24,12 +24,65 @@ const MAX_COLUMN_DEPTH: usize = 4;
 #[serde(default)]
 pub struct Widget {
     #[serde(skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(feature = "typescript", ts(optional, as = "Option<String>"))]
     pub title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "typescript", ts(optional))]
     pub link: Option<WidgetLink>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub blocks: Vec<WidgetBlock>,
+}
+
+pub mod by_seq {
+    use super::Widget;
+    use serde::{
+        Deserializer, Serializer,
+        de::{self, MapAccess, Visitor},
+        ser::SerializeMap,
+    };
+    use std::{collections::BTreeMap, fmt};
+
+    pub fn serialize<S>(widgets: &BTreeMap<u64, Widget>, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let mut map = serializer.serialize_map(Some(widgets.len()))?;
+        for (seq, widget) in widgets {
+            map.serialize_entry(&seq.to_string(), widget)?;
+        }
+        map.end()
+    }
+
+    pub fn deserialize<'de, D>(deserializer: D) -> Result<BTreeMap<u64, Widget>, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct BySeq;
+
+        impl<'de> Visitor<'de> for BySeq {
+            type Value = BTreeMap<u64, Widget>;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a map from sequence numbers to widgets")
+            }
+
+            fn visit_map<M>(self, mut access: M) -> Result<Self::Value, M::Error>
+            where
+                M: MapAccess<'de>,
+            {
+                let mut out = BTreeMap::new();
+                while let Some((key, value)) = access.next_entry::<String, Widget>()? {
+                    let seq = key
+                        .parse::<u64>()
+                        .map_err(|_| de::Error::custom(format!("invalid widget seq: {key}")))?;
+                    out.insert(seq, value);
+                }
+                Ok(out)
+            }
+        }
+
+        deserializer.deserialize_map(BySeq)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

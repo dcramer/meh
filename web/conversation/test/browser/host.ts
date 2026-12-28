@@ -1,7 +1,7 @@
 import { after, afterEach } from "node:test";
 import type { Posted } from "../../src/bridge.ts";
 import { looks } from "../../dev/looks.ts";
-import type { Comes, Event, EventKind, Platform, Summary, Tell } from "../../src/proto.ts";
+import type { Comes, Event, EventKind, Platform, Summary, Tell, Widget } from "../../src/proto.ts";
 import { addressOf, appOn } from "../../dev/apps.ts";
 import { inBrief } from "../../dev/brief.ts";
 import { type Scene, names, scenes, summaryAfter } from "../../dev/scenes.ts";
@@ -117,10 +117,11 @@ export const isLive = "return !!document.querySelector('.viewed.live iframe')";
 
 export function teller(tab: Tab, scene: { events: Event[]; summary: Summary }) {
   let summary = { ...scene.summary, seq: scene.events.length };
-  return async (kind: EventKind, change: Partial<Summary> = {}, laterMs = 0) => {
+  return async (kind: EventKind, change: Partial<Summary> = {}, laterMs = 0, widget?: Widget) => {
     const now = await tab.run<number>("return Date.now()");
     const event: Event = { seq: summary.seq + 1, at_ms: now + laterMs, ...kind };
     summary = summaryAfter(summary, event);
-    return tab.run(`meh.hear({ tell: "append", event: ${JSON.stringify(event)}, summary: ${JSON.stringify({ ...summary, ...change })} }); ${frame}`);
+    const sendWidget = widget ? `meh.hear({ tell: "widgets", widgets: { ${JSON.stringify(String(event.seq))}: ${JSON.stringify(widget)} } });` : "";
+    return tab.run(`meh.hear({ tell: "append", event: ${JSON.stringify(event)}, summary: ${JSON.stringify({ ...summary, ...change })} }); ${sendWidget} ${frame}`);
   };
 }

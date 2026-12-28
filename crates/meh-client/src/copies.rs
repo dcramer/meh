@@ -2,7 +2,7 @@ use crate::{
     link::{Asked, Link},
     local::{
         Items, LocalStore, LogOf, Logged, Packed,
-        collections::{Conversations, Icons, Picture, Pictures, Previews},
+        collections::{Conversations, Icons, Picture, Pictures, Previews, SavedWidgets, Widgets},
     },
 };
 use meh_link::{
@@ -20,9 +20,10 @@ use meh_proto::{
     id::{MessageId, QuestionId, SecretRequestId, ThreadId},
     outline::{Turn, outline},
     thread::{ApplyError, Summary},
+    widget::Widget,
 };
 use std::{
-    collections::{BTreeSet, HashMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 use tokio::sync::Semaphore;
@@ -247,14 +248,25 @@ fn trim_leading_partial_turn(
 pub struct Copy {
     pub summary: Summary,
     pub events: Vec<Event>,
+    pub widgets: BTreeMap<u64, Widget>,
+    pub widgets_through: u64,
     is_another_apps: bool,
 }
 
 impl From<TurnPage> for Copy {
     fn from(page: TurnPage) -> Self {
+        let widgets_through = if page.widgets_complete {
+            page.summary.seq
+        } else {
+            page.turns
+                .first()
+                .map_or(page.summary.seq, |turn| turn.first.saturating_sub(1))
+        };
         Self {
             summary: page.summary,
             events: events_of(page.turns),
+            widgets: page.widgets,
+            widgets_through,
             is_another_apps: false,
         }
     }
@@ -265,6 +277,7 @@ fn newest(thread: ThreadId, limit: usize) -> ListTurns {
         thread,
         before: None,
         limit: Some(limit),
+        widgets: true,
     }
 }
 
@@ -322,6 +335,8 @@ impl Copy {
         Self {
             summary,
             events: vec![],
+            widgets: BTreeMap::new(),
+            widgets_through: 0,
             is_another_apps: false,
         }
     }
@@ -363,7 +378,16 @@ impl Copy {
     }
 
     pub fn put_older(&mut self, page: TurnPage) -> Vec<Event> {
-        self.put_older_events(events_of(page.turns))
+        let complete = page.widgets_complete;
+        let range = page_range(&page);
+        let older = self.put_older_events(events_of(page.turns));
+        if !older.is_empty() {
+            if complete && let Some((first, last)) = range {
+                self.widgets.retain(|&seq, _| seq < first || seq > last);
+            }
+            self.widgets.extend(page.widgets);
+        }
+        older
     }
 
     pub fn put_older_events(&mut self, older: Vec<Event>) -> Vec<Event> {
@@ -412,6 +436,8 @@ impl From<Logged<Packed<Summary>, Packed<Event>>> for Copy {
         Self {
             summary: its.head.0,
             events: entries.map(|Packed(event)| event).collect(),
+            widgets: BTreeMap::new(),
+            widgets_through: 0,
             is_another_apps: !its.is_from_this_app,
         }
     }
@@ -424,6 +450,7 @@ fn packed(events: Vec<Event>) -> Vec<Packed<Event>> {
 pub struct Saves {
     thread: ThreadId,
     log: LogOf<Conversations>,
+    widgets: Items<Widgets>,
     copies: Copies,
 }
 
@@ -432,7 +459,32 @@ impl Saves {
         if !copy.events.is_empty() {
             self.log
                 .replace(self.thread, copy.seq(), copy.clone().into());
+            self.merge_widgets(&copy.widgets, false, None, Some(copy.widgets_through));
         }
+    }
+
+    pub fn saved_widgets(&self) -> SavedWidgets {
+        self.widgets
+            .get(&self.thread)
+            .map(|Packed(all)| all)
+            .unwrap_or_default()
+    }
+
+    pub fn merge_widgets(
+        &self,
+        widgets: &BTreeMap<u64, Widget>,
+        complete: bool,
+        range: Option<(u64, u64)>,
+        through: Option<u64>,
+    ) {
+        save_widgets(
+            &self.widgets,
+            self.thread,
+            widgets,
+            complete,
+            range,
+            through,
+        );
     }
 
     pub fn adds(&self, copy: &Copy, events: Vec<Event>) {
@@ -455,6 +507,7 @@ impl Saves {
 
     pub fn closes(self, copy: Option<Copy>) {
         if let Some(copy) = copy.filter(|copy| !copy.events.is_empty()) {
+            self.merge_widgets(&copy.widgets, false, None, Some(copy.widgets_through));
             self.log.replace(self.thread, copy.seq(), copy.into());
         }
     }
@@ -633,11 +686,16 @@ impl Copies {
             let starts_mid_turn =
                 hit_limit && !trimmed && events.first().is_some_and(|event| event.seq > 1);
             copy.events = outline_finished_turns(events, starts_mid_turn);
+            if let Some(Packed(saved)) = self.local().items::<Widgets>().get(&thread) {
+                copy.widgets = saved.by_seq;
+                copy.widgets_through = saved.through;
+            }
             copy
         });
         let saves = Saves {
             thread,
             log,
+            widgets: self.local().items(),
             copies: self.clone(),
         };
         (copy, saves)
@@ -649,6 +707,7 @@ impl Copies {
         Saves {
             thread,
             log,
+            widgets: self.local().items(),
             copies: self.clone(),
         }
     }
@@ -911,8 +970,8 @@ impl Copies {
         for _ in 0..more {
             let (copies, asks) = (self.clone(), link.clone());
             link.spawn(async move {
-                while let Some((thread, log)) = copies.next(round) {
-                    copies.bring(&asks, thread, log).await;
+                while let Some((thread, log, widgets)) = copies.next(round) {
+                    copies.bring(&asks, thread, log, widgets).await;
                 }
                 let _turn = copies.asks_ahead.acquire().await;
                 while let Some((which, stores)) = copies.next_picture(round) {
@@ -924,24 +983,34 @@ impl Copies {
         }
     }
 
-    async fn bring(&self, link: &Link, thread: ThreadId, log: LogOf<Conversations>) {
+    async fn bring(
+        &self,
+        link: &Link,
+        thread: ThreadId,
+        log: LogOf<Conversations>,
+        widgets: Items<Widgets>,
+    ) {
         if let Some((held_first, held_cursor, true)) = log.head_span(thread) {
             let Ok(newest) = link.ask(newest(thread, NEWEST_TURNS)).await else {
                 return;
             };
+            let complete = newest.widgets_complete;
+            let range = page_range(&newest);
             let copy = Copy::from(newest);
             if let Some(first) = copy.events.first().map(|event| event.seq)
                 && ((first <= held_cursor + 1 && held_first <= first) || copy.before().is_none())
             {
-                return self.came(thread, &log, copy);
+                return self.came(thread, &log, &widgets, copy, complete, range);
             }
         }
         if let Ok(page) = link.ask(newest(thread, TURNS_AT_FIRST)).await {
-            self.came(thread, &log, page.into());
+            let complete = page.widgets_complete;
+            let range = page_range(&page);
+            self.came(thread, &log, &widgets, page.into(), complete, range);
         }
     }
 
-    fn next(&self, round: u64) -> Option<(ThreadId, LogOf<Conversations>)> {
+    fn next(&self, round: u64) -> Option<(ThreadId, LogOf<Conversations>, Items<Widgets>)> {
         let mut kept = self.lock();
         if kept.round != round {
             return None;
@@ -950,7 +1019,7 @@ impl Copies {
         if next.is_none() {
             kept.asking -= 1;
         }
-        next.map(|thread| (thread, kept.local.log()))
+        next.map(|thread| (thread, kept.local.log(), kept.local.items()))
     }
 
     fn next_picture(&self, round: u64) -> Option<(Which, Stores)> {
@@ -960,12 +1029,55 @@ impl Copies {
         Some((next, Stores::of(&kept.local)))
     }
 
-    fn came(&self, thread: ThreadId, log: &LogOf<Conversations>, copy: Copy) {
+    fn came(
+        &self,
+        thread: ThreadId,
+        log: &LogOf<Conversations>,
+        widgets: &Items<Widgets>,
+        copy: Copy,
+        complete: bool,
+        range: Option<(u64, u64)>,
+    ) {
         if !copy.events.is_empty() {
+            let through = complete.then_some(copy.seq());
+            save_widgets(widgets, thread, &copy.widgets, complete, range, through);
             self.lock().wants_previews(thread, &copy.events);
             log.replace(thread, copy.seq(), copy.into());
         }
     }
+}
+
+pub(crate) fn page_range(page: &TurnPage) -> Option<(u64, u64)> {
+    page.turns
+        .first()
+        .zip(page.turns.last())
+        .map(|(first, last)| (first.first, last.last))
+}
+
+fn save_widgets(
+    store: &Items<Widgets>,
+    thread: ThreadId,
+    incoming: &BTreeMap<u64, Widget>,
+    complete: bool,
+    range: Option<(u64, u64)>,
+    through: Option<u64>,
+) {
+    if !complete && incoming.is_empty() && through.is_none() {
+        return;
+    }
+    let incoming = incoming.clone();
+    store.update(&thread, move |current| {
+        let mut saved = current.map(|Packed(it)| it).unwrap_or_default();
+        let had = !saved.by_seq.is_empty() || saved.through > 0;
+        if complete && let Some((first, last)) = range {
+            saved.by_seq.retain(|&seq, _| seq < first || seq > last);
+        }
+        saved.by_seq.extend(incoming);
+        if let Some(through) = through {
+            saved.through = saved.through.max(through);
+        }
+        (had || !saved.by_seq.is_empty() || saved.through > 0).then_some(Packed(saved))
+    });
 }
 
 impl Default for Copies {
@@ -1100,6 +1212,8 @@ mod tests {
             summary,
             turns: turns.into_iter().map(turn).collect(),
             before,
+            widgets: BTreeMap::new(),
+            widgets_complete: false,
         }
     }
 
@@ -1178,6 +1292,8 @@ mod tests {
         copies.saves(thread(1)).closes(Some(Copy {
             summary: head,
             events,
+            widgets: BTreeMap::new(),
+            widgets_through: 0,
             is_another_apps: false,
         }));
 
@@ -1185,7 +1301,8 @@ mod tests {
         let newest_page = page(420, Some(101), vec![(101..=420).map(note).collect()]);
         says.will_say(Ok(serde_json::to_value(newest_page).unwrap()));
         let log = copies.local().log::<Conversations>();
-        copies.bring(&says.link(), thread(1), log).await;
+        let widgets = copies.local().items::<Widgets>();
+        copies.bring(&says.link(), thread(1), log, widgets).await;
 
         assert_eq!(says.asked().len(), 1);
         let full = copies
@@ -1200,7 +1317,8 @@ mod tests {
         let stale_page = page(410, Some(350), vec![vec![skipped(350, 410)]]);
         says.will_say(Ok(serde_json::to_value(stale_page).unwrap()));
         let log = copies.local().log::<Conversations>();
-        copies.bring(&says.link(), thread(1), log).await;
+        let widgets = copies.local().items::<Widgets>();
+        copies.bring(&says.link(), thread(1), log, widgets).await;
         let still_raw = copies
             .local()
             .log::<Conversations>()
@@ -1239,7 +1357,8 @@ mod tests {
         let copies = Copies::default();
         let came = |seq| {
             let log = copies.local().log();
-            copies.came(thread(1), &log, talk(1..=seq));
+            let widgets = copies.local().items();
+            copies.came(thread(1), &log, &widgets, talk(1..=seq), false, None);
         };
         let now = || {
             let (copy, saves) = copies.open(thread(1));
@@ -1430,6 +1549,8 @@ mod tests {
         let full = Copy {
             summary,
             events: events.clone(),
+            widgets: BTreeMap::new(),
+            widgets_through: 0,
             is_another_apps: false,
         };
         copies.saves(thread(1)).closes(Some(full));
@@ -1489,6 +1610,8 @@ mod tests {
         copies.saves(thread(1)).closes(Some(Copy {
             summary: head,
             events,
+            widgets: BTreeMap::new(),
+            widgets_through: 0,
             is_another_apps: false,
         }));
         let (opened, _) = copies.open(thread(1));
@@ -1530,6 +1653,8 @@ mod tests {
         copies.saves(thread(2)).closes(Some(Copy {
             summary: head,
             events,
+            widgets: BTreeMap::new(),
+            widgets_through: 0,
             is_another_apps: false,
         }));
         let (opened, _) = copies.open(thread(2));
@@ -1570,6 +1695,8 @@ mod tests {
         copies.saves(thread(3)).closes(Some(Copy {
             summary: head,
             events,
+            widgets: BTreeMap::new(),
+            widgets_through: 0,
             is_another_apps: false,
         }));
         let (opened, _) = copies.open(thread(3));
@@ -1620,6 +1747,8 @@ mod tests {
         copies.saves(thread(4)).closes(Some(Copy {
             summary: head,
             events,
+            widgets: BTreeMap::new(),
+            widgets_through: 0,
             is_another_apps: false,
         }));
         let (opened, _) = copies.open(thread(4));
@@ -1695,6 +1824,8 @@ mod tests {
         copies.saves(thread(1)).closes(Some(Copy {
             summary: head,
             events,
+            widgets: BTreeMap::new(),
+            widgets_through: 0,
             is_another_apps: false,
         }));
 
@@ -1749,5 +1880,139 @@ mod tests {
             Copy::from(page(10, None, vec![vec![note(1), skipped(2, 9), note(10)]]));
         copies.saves(thread(2)).closes(Some(outlined_only));
         assert!(copies.turn_at(thread(2), 5).is_none());
+    }
+
+    #[test]
+    fn widgets_persist_across_reopen_and_span_updates() {
+        use meh_proto::widget::{Widget, WidgetBlock};
+
+        let widget = |title: &str| Widget {
+            title: title.into(),
+            link: None,
+            blocks: vec![WidgetBlock::Quiet { text: "ok".into() }],
+        };
+
+        let copies = Copies::default();
+        let mut first_page = page(10, None, vec![vec![note(1), skipped(2, 9), note(10)]]);
+        first_page.widgets.insert(3, widget("MEH-1"));
+        first_page.widgets.insert(7, widget("MEH-2"));
+        let copy = Copy::from(first_page);
+        copies.saves(thread(1)).closes(Some(copy));
+
+        let (opened, _) = copies.open(thread(1));
+        let opened = opened.unwrap();
+        assert_eq!(opened.widgets.len(), 2);
+        assert_eq!(opened.widgets[&3].title, "MEH-1");
+        assert_eq!(opened.widgets[&7].title, "MEH-2");
+
+        let mut newer_page = page(
+            15,
+            Some(10),
+            vec![vec![note(11), skipped(12, 14), note(15)]],
+        );
+        newer_page.widgets.insert(13, widget("MEH-3"));
+        newer_page.widgets_complete = true;
+        let log: LogOf<Conversations> = copies.local().log();
+        let widgets: Items<Widgets> = copies.local().items();
+        let range = page_range(&newer_page);
+        copies.came(
+            thread(1),
+            &log,
+            &widgets,
+            Copy::from(newer_page),
+            true,
+            range,
+        );
+
+        let (reopened, _) = copies.open(thread(1));
+        let reopened = reopened.unwrap();
+        assert_eq!(
+            reopened.widgets.get(&3).map(|w| w.title.as_str()),
+            Some("MEH-1")
+        );
+        assert_eq!(
+            reopened.widgets.get(&13).map(|w| w.title.as_str()),
+            Some("MEH-3")
+        );
+
+        let incomplete_refresh = page(15, None, vec![vec![note(1), skipped(2, 14), note(15)]]);
+        let range = page_range(&incomplete_refresh);
+        copies.came(
+            thread(1),
+            &log,
+            &widgets,
+            Copy::from(incomplete_refresh),
+            false,
+            range,
+        );
+        let (after_incomplete, _) = copies.open(thread(1));
+        let after_incomplete = after_incomplete.unwrap();
+        assert_eq!(
+            after_incomplete.widgets.get(&3).map(|w| w.title.as_str()),
+            Some("MEH-1")
+        );
+        assert_eq!(
+            after_incomplete.widgets.get(&13).map(|w| w.title.as_str()),
+            Some("MEH-3")
+        );
+
+        let complete_empty = page(
+            15,
+            Some(10),
+            vec![vec![note(11), skipped(12, 14), note(15)]],
+        );
+        let range = page_range(&complete_empty);
+        copies.came(
+            thread(1),
+            &log,
+            &widgets,
+            Copy::from(complete_empty),
+            true,
+            range,
+        );
+        let (after_complete, _) = copies.open(thread(1));
+        let after_complete = after_complete.unwrap();
+        assert_eq!(
+            after_complete.widgets.get(&3).map(|w| w.title.as_str()),
+            Some("MEH-1")
+        );
+        assert_eq!(after_complete.widgets.get(&13), None);
+
+        let stale_log: LogOf<Conversations> = copies.local().log();
+        let stale_widgets: Items<Widgets> = copies.local().items();
+        copies.is_cleared();
+        let mut stale_page = page(15, None, vec![vec![note(1), skipped(2, 14), note(15)]]);
+        stale_page.widgets.insert(3, widget("STALE"));
+        copies.came(
+            thread(1),
+            &stale_log,
+            &stale_widgets,
+            Copy::from(stale_page),
+            true,
+            Some((1, 15)),
+        );
+        let (after_clear, _) = copies.open(thread(1));
+        assert!(after_clear.is_none());
+        let fresh_widgets: Items<Widgets> = copies.local().items();
+        assert!(fresh_widgets.get(&thread(1)).is_none());
+
+        let folder = meh_testing::Folder::new();
+        let disk = LocalStore::open(&folder);
+        let disk_copies = Copies::on(&disk);
+        let saves = disk_copies.saves(thread(9));
+        saves.merge_widgets(&BTreeMap::from([(1, widget("W-1"))]), false, None, None);
+        saves.merge_widgets(&BTreeMap::from([(2, widget("W-2"))]), false, None, Some(2));
+        disk.waits();
+        let saved = saves.saved_widgets();
+        assert_eq!(saved.by_seq.get(&1).map(|w| w.title.as_str()), Some("W-1"));
+        assert_eq!(saved.by_seq.get(&2).map(|w| w.title.as_str()), Some("W-2"));
+        assert_eq!(saved.through, 2);
+
+        let mut old_copy = Copy::from(page(10, Some(5), vec![vec![note(5), note(10)]]));
+        old_copy.widgets.insert(2, widget("STALE-OLD"));
+        let mut authoritative_older = page(4, None, vec![vec![note(1), note(4)]]);
+        authoritative_older.widgets_complete = true;
+        old_copy.put_older(authoritative_older);
+        assert_eq!(old_copy.widgets.get(&2), None);
     }
 }

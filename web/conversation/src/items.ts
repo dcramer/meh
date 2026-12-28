@@ -1,10 +1,11 @@
 import { kindOf } from "./cards/kinds.ts";
-import type { BesideBlock, Block, BlockRef, CutOff, Delivered, Id, ModelChoice, Made, PermissionRow, PlanItem, PullRequest, Sender, Step, SubthreadEnd, SubthreadNow, Suggestion } from "./proto.ts";
+import type { BesideBlock, Block, BlockRef, CutOff, Delivered, Id, ModelChoice, Made, PermissionRow, PlanItem, PullRequest, Sender, Step, SubthreadEnd, SubthreadNow, Suggestion, Widget } from "./proto.ts";
 import { PR } from "./pr-status.ts";
 import { parse } from "./markdown.ts";
 
 export type Placed = { block: Block; ref: BlockRef };
 export type PlacedStep = Step & { seq: number; began: number | null; took: number | null; cutOff?: boolean; pictures: Picture[]; its: PlacedStep[] };
+export type PlacedWidget = { seq: number; widget: Widget };
 export type Answers = { question: string; device: Id | null };
 export type Result = { thread: Id; title: string; tookMs: number | null; end: SubthreadEnd; said: string; asks: boolean; isLatest: boolean; now: SubthreadNow | null; shown: Delivered | null };
 export type Going = SubthreadNow & { thread: Id };
@@ -16,6 +17,7 @@ export type Item = { key: string; at: number; rev: number; workedMs: number } & 
   | { is: "said"; content: Placed[]; live: boolean }
   | { is: "reply"; content: Placed[] }
   | { is: "steps"; helper: string | null; name: string; steps: PlacedStep[] }
+  | { is: "widgets"; entries: PlacedWidget[] }
   | { is: "plan"; items: PlanItem[] }
   | { is: "gallery"; pictures: Picture[] }
   | { is: "card"; placed: Placed; by: Step | string; beside?: BesideBlock[] }
@@ -32,7 +34,7 @@ export type Item = { key: string; at: number; rev: number; workedMs: number } & 
   | { is: "waited"; text: string; isTimer: boolean }
   | { is: "yourTurn"; text: string }
   | { is: "contact"; did: "told" | "began" | "adopted" | "read" | "stopped" | "started"; thread: Id; title: string; message: string; files: FileLink[]; project?: string }
-  | { is: "away"; seq: number }
+  | { is: "away"; seq: number; last: number }
   | { is: "stopped"; canResume: boolean }
   | { is: "failed"; error: string }
 );
@@ -224,6 +226,7 @@ export function stretches(turn: Turn): Stretch[] {
   if (items.length || !found.length || goesOn) split(turn, items, { settled: turn.state === "done", steered }, found);
   bringDownPlan(turn, found);
   bringDownRunning(found);
+  mergeWidgets(turn, found);
   return found;
 }
 
@@ -269,7 +272,7 @@ function endsAStretch(turn: Turn, item: Item): boolean {
   return !turn.quiet && (isSaid(item) || isTalk(item) || item === turn.end);
 }
 
-const isWork = (turn: Turn, item: Item) => !isTalk(item) && !isMade(item) && item !== turn.end && (turn.quiet || !isSaid(item));
+const isWork = (turn: Turn, item: Item) => !isTalk(item) && !isMade(item) && item !== turn.end && (turn.quiet || (!isSaid(item) && item.is !== "widgets"));
 
 function answersIn({ quiet }: Turn, items: Item[], { settled, steered }: { settled: boolean; steered: boolean }): Set<Item> {
   if (quiet) return new Set();
@@ -325,6 +328,54 @@ function bringDownRunning(all: Stretch[]) {
   };
   going.items = [live, ...going.items];
   going.work.add(live);
+}
+
+const widgetKeys = new WeakMap<Widget, string>();
+function widgetKey(widget: Widget): string {
+  let key = widgetKeys.get(widget);
+  if (key === undefined) widgetKeys.set(widget, (key = JSON.stringify(widget)));
+  return key;
+}
+
+function mergeWidgets(turn: Turn, all: Stretch[]) {
+  for (const stretch of all) {
+    const shelves = stretch.items.filter((item): item is ItemOf<"widgets"> => item.is === "widgets");
+    if (!shelves.length) continue;
+    const bySeq = new Map<number, PlacedWidget>();
+    let rev = 0;
+    for (const shelf of shelves) {
+      rev += shelf.rev + 1;
+      for (const entry of shelf.entries) bySeq.set(entry.seq, entry);
+    }
+    const sorted = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
+    const deduped = new Map<string, PlacedWidget>();
+    for (const entry of sorted) {
+      const k = widgetKey(entry.widget);
+      deduped.delete(k);
+      deduped.set(k, entry);
+    }
+    const entries = [...deduped.values()];
+    if (!entries.length) continue;
+    const first = shelves[0]!;
+    const merged: ItemOf<"widgets"> = {
+      key: `widgets ${stretch.key}`,
+      is: "widgets",
+      at: first.at,
+      rev: rev + entries.reduce((sum, { seq }) => sum + seq, 0),
+      workedMs: first.workedMs,
+      entries,
+    };
+    stretch.items = stretch.items.filter((item) => item.is !== "widgets");
+    for (const shelf of shelves) stretch.work.delete(shelf);
+    if (turn.quiet) {
+      stretch.items.push(merged);
+      stretch.work.add(merged);
+    } else {
+      const insertAt = stretch.items.findIndex((item) => !stretch.work.has(item));
+      if (insertAt < 0) stretch.items.push(merged);
+      else stretch.items.splice(insertAt, 0, merged);
+    }
+  }
 }
 
 function inOrder(turn: Turn, items: Item[]): Item[] {

@@ -655,6 +655,8 @@ async fn an_open_thread_goes_on_where_another_device_has_it() {
         thread,
         after: 0,
         turns: None,
+        widgets: false,
+        widgets_after: None,
     };
     let (_until_out, session) = watch::channel(());
     let its = (home.gateway.clone(), home.someone(), asked);
@@ -684,6 +686,8 @@ async fn a_second_follower_hears_the_cached_live_status_until_an_event_clears_it
         thread,
         after: 0,
         turns: None,
+        widgets: false,
+        widgets_after: None,
     };
     let (_until_out, session) = watch::channel(());
     let headers = HeaderMap::new();
@@ -813,6 +817,8 @@ async fn catch_up_does_not_resurrect_obsolete_live_status_or_duplicate_current_o
         thread,
         after: 0,
         turns: None,
+        widgets: false,
+        widgets_after: None,
     };
     let (_until_out, session) = watch::channel(());
     let headers = HeaderMap::new();
@@ -941,6 +947,8 @@ async fn buffered_live_text_from_before_catch_up_does_not_erase_current_thought(
         thread,
         after: 0,
         turns: None,
+        widgets: false,
+        widgets_after: None,
     };
     let (_until_out, session) = watch::channel(());
     let headers = HeaderMap::new();

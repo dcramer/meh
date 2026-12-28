@@ -26,6 +26,7 @@ export interface ViewContext {
   readonly wholeTurns: Asks<true>;
   readonly asking: Asking;
   opened: Set<string>;
+  pickedWidgets: Map<string, number>;
   keep(node: Element, change: () => void, isGrowing?: boolean): void;
   reading(node: Element): boolean;
   openWhole(ref: BlockRef, inTab?: boolean): void;

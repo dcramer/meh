@@ -1305,6 +1305,8 @@ impl Mock {
             summary: log.summary.clone(),
             turns,
             before: older,
+            widgets: BTreeMap::new(),
+            widgets_complete: false,
         }
     }
 }
@@ -1390,7 +1392,7 @@ impl Fake for Mock {
                         });
                     }
                 }
-                Since::Newest(after) => {
+                Since::Newest { after, .. } => {
                     if after == 0 {
                         let page = Self::turn_page(log, None, crate::copies::TURNS_AT_FIRST);
                         let _ = tx.send(ThreadNews::Turns {

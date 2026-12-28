@@ -109,6 +109,9 @@ pub enum Tells<'a> {
         place: Option<&'a Place>,
         sending: &'a [Item<'a>],
         pictures_here: &'a BTreeSet<String>,
+        #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+        #[cfg_attr(test, ts(optional, type = "Record<string, Widget>"))]
+        widgets: &'a BTreeMap<u64, Widget>,
     },
     Only {
         thread: ThreadId,
@@ -141,6 +144,26 @@ pub enum Tells<'a> {
     },
     Older {
         events: &'a [Event],
+        #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+        #[cfg_attr(test, ts(optional, type = "Record<string, Widget>"))]
+        widgets: &'a BTreeMap<u64, Widget>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        #[cfg_attr(test, ts(optional, as = "Option<bool>"))]
+        complete: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
+        range: Option<(u64, u64)>,
+    },
+    Widgets {
+        #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+        #[cfg_attr(test, ts(optional, type = "Record<string, Widget>"))]
+        widgets: &'a BTreeMap<u64, Widget>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        #[cfg_attr(test, ts(optional, as = "Option<bool>"))]
+        complete: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
+        range: Option<(u64, u64)>,
     },
     Turn {
         seq: u64,

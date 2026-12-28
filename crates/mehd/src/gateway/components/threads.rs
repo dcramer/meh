@@ -36,7 +36,7 @@ pub use files::get_blob;
 pub use files::{described, enclosed};
 #[cfg(test)]
 pub use following::follow_thread;
-pub use following::has_news;
+pub use following::{EnrichFuture, WidgetBatch, WidgetEnricher, follow_thread_with, has_news};
 pub use listing::{
     Left, Listing, Said, device_is, folders_are, folders_on, forget, is_listed, is_read, is_seen,
     join, left, owed_reads, owes_no_read, threads_of, whats_new, when_device_is, who_took_over,
@@ -55,7 +55,7 @@ pub use queued_messages::{
 };
 #[cfg(test)]
 pub use reading::read_trail;
-pub use reading::{PAGE, drop_old_trails, keeps_trail, list_events};
+pub use reading::{PAGE, drop_old_trails, keeps_trail, list_events, list_turns};
 pub use requests::routes;
 pub use starts::{Starts, are_deleted, didnt_start, goes_to};
 pub use store::{

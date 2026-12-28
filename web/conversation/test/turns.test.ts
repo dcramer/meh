@@ -4,7 +4,7 @@ import { type Item, type ItemOf, type PlacedStep, type Turn, isPending, isUnseen
 import type { Archived, Block, Event, EventKind, GoalEnd, Made, PermissionEnd, PermissionRow, PrStatus, PullRequest, Sending, Step, SubthreadEnd, SubthreadNow } from "../src/proto.ts";
 import { type Queued, Turns } from "../src/turns.ts";
 import { Log } from "../src/log.ts";
-import { made, nextInPlan, restOfPlan, worked } from "../src/words.ts";
+import { made, nextInPlan, restOfPlan, widgetTabLabels, worked } from "../src/words.ts";
 import { events, outlined, told } from "./from-rust.ts";
 import { MINUTE, delivered, failed, finished, hadNothing, interrupted, log, queued, reduced, replied, said, started, step, turnsOf, you } from "./log-of.ts";
 
@@ -1289,4 +1289,178 @@ test("resource links in step results stay inside the step while shown links stil
     ["resource_link", { seq: 5, index: 0 }],
   ]);
   assert.deepEqual(seenIn(turn), [[{ seq: 4, index: 2 }]]);
+});
+
+test("tool widgets form a surfaced shelf outside folded work and above the agent reply", () => {
+  const widget = (title: string) => ({ title, blocks: [{ block: "quiet" as const, text: "ok" }] });
+  const events = log(
+    you("a"),
+    started,
+    step("s1", "other", "sentry_get_issue_details"),
+    step("s2", "other", "sentry_get_issue_details"),
+    step("s3", "other", "sentry_get_issue_details"),
+    said("m", "Here are the issues."),
+    finished,
+  );
+  const turns = new Turns();
+  turns.showWidgets({
+    3: widget("MEH-S · couldn't delete worktree"),
+    4: widget("MEH-V · couldn't tell when worktree was used"),
+    5: widget("MEH-S · couldn't delete worktree"),
+  });
+  for (const event of events) turns.apply(event);
+  const turn = turns.last!;
+  assert.deepEqual(is(shown(turn)), ["message", "widgets", "said"]);
+  assert.deepEqual(is(work(turn)), ["steps"]);
+  const shelf = only(shown(turn), "widgets");
+  assert.deepEqual(shelf.entries.map(({ seq, widget: w }) => [seq, w.title]), [
+    [4, "MEH-V · couldn't tell when worktree was used"],
+    [5, "MEH-S · couldn't delete worktree"],
+  ]);
+
+  const skippedTurn = new Turns();
+  for (const event of [
+    events[0]!,
+    events[1]!,
+    { seq: 3, at_ms: 3 * MINUTE, kind: "skipped" as const, last: 5, steps: 3, failed: 0 },
+    events[5]!,
+    events[6]!,
+  ]) skippedTurn.apply(event);
+  assert.equal(skippedTurn.applyWidget(3, widget("MEH-S · couldn't delete worktree")), true);
+  assert.equal(skippedTurn.applyWidget(4, widget("MEH-V · couldn't tell when worktree was used")), true);
+  assert.deepEqual(is(shown(skippedTurn.last!)), ["message", "widgets", "said"]);
+  assert.equal(only(shown(skippedTurn.last!), "widgets").key, "widgets turn 1");
+  assert.deepEqual(
+    only(shown(skippedTurn.last!), "widgets").entries.map(({ seq }) => seq),
+    [3, 4],
+  );
+
+  const zeroStepSkipped = new Turns();
+  for (const event of [
+    events[0]!,
+    events[1]!,
+    { seq: 3, at_ms: 3 * MINUTE, kind: "skipped" as const, last: 5, steps: 0, failed: 0 },
+    events[5]!,
+    events[6]!,
+  ]) zeroStepSkipped.apply(event);
+  assert.equal(zeroStepSkipped.applyWidget(4, widget("MEH-ZERO")), true);
+  assert.deepEqual(
+    only(shown(zeroStepSkipped.last!), "widgets").entries.map((e) => e.widget.title),
+    ["MEH-ZERO"],
+  );
+
+  const crossNoteLive = new Turns();
+  const crossEvents = log(
+    you("a"),
+    started,
+    { kind: "step", id: "s1", action: "other", subject: "sentry", status: "running" },
+    note("Midway."),
+    { kind: "step", id: "s1", action: "other", subject: "sentry", status: "done" },
+    said("m", "Done."),
+    finished,
+  );
+  for (const event of crossEvents) crossNoteLive.apply(event);
+  assert.equal(crossNoteLive.applyWidget(5, widget("MEH-LATE")), true);
+  const crossNoteReplay = new Turns();
+  crossNoteReplay.showWidgets({ 5: widget("MEH-LATE") });
+  for (const event of crossEvents) crossNoteReplay.apply(event);
+  assert.deepEqual(
+    stretches(crossNoteLive.last!).map((s) =>
+      s.items.filter((i): i is ItemOf<"widgets"> => i.is === "widgets").map((w) => [w.key, w.entries.map((e) => e.seq)]),
+    ),
+    stretches(crossNoteReplay.last!).map((s) =>
+      s.items.filter((i): i is ItemOf<"widgets"> => i.is === "widgets").map((w) => [w.key, w.entries.map((e) => e.seq)]),
+    ),
+  );
+
+  const outOfOrder = new Turns();
+  for (const event of events) outOfOrder.apply(event);
+  outOfOrder.applyWidget(4, widget("MEH-4"));
+  outOfOrder.applyWidget(5, widget("MEH-5"));
+  const keyBefore = only(shown(outOfOrder.last!), "widgets").key;
+  outOfOrder.applyWidget(3, widget("MEH-3"));
+  const keyAfter = only(shown(outOfOrder.last!), "widgets").key;
+  assert.equal(keyAfter, keyBefore);
+
+  const splitByNote = new Turns();
+  splitByNote.showWidgets({ 3: widget("MEH-1"), 5: widget("MEH-2") });
+  for (const event of log(
+    you("a"),
+    started,
+    step("s1", "other", "sentry"),
+    note("Paused midway."),
+    step("s2", "other", "sentry"),
+    said("m", "Done."),
+    finished,
+  )) splitByNote.apply(event);
+  const splitShelves = stretches(splitByNote.last!).map((s) =>
+    s.items.filter((item): item is ItemOf<"widgets"> => item.is === "widgets").map((w) => w.entries.map((e) => e.widget.title)),
+  );
+  assert.deepEqual(splitShelves, [[["MEH-1"]], [["MEH-2"]]]);
+
+  const trailing = new Turns();
+  trailing.showWidgets({ 3: widget("MEH-1"), 5: widget("MEH-2") });
+  for (const event of log(
+    you("a"),
+    started,
+    step("s1", "other", "sentry"),
+    said("m", "Summary."),
+    step("s2", "other", "sentry"),
+    finished,
+  )) trailing.apply(event);
+  assert.deepEqual(is(shown(trailing.last!)), ["message", "widgets", "said"]);
+  assert.deepEqual(
+    only(shown(trailing.last!), "widgets").entries.map((e) => e.widget.title),
+    ["MEH-1", "MEH-2"],
+  );
+
+  const liveInterrupted = new Turns();
+  liveInterrupted.showWidgets({ 3: widget("MEH-1"), 4: widget("MEH-2") });
+  const liveEvents = log(you("a"), started, step("s1", "other", "sentry"), step("s2", "other", "sentry"), interrupted);
+  liveInterrupted.apply(liveEvents[0]!);
+  liveInterrupted.apply(liveEvents[1]!);
+  liveInterrupted.apply(liveEvents[2]!);
+  liveInterrupted.hear({ live: "text", message: "draft", append: "Checking" }, 3 * MINUTE);
+  liveInterrupted.apply(liveEvents[3]!);
+  liveInterrupted.apply(liveEvents[4]!);
+  const replayed = new Turns();
+  replayed.showWidgets({ 3: widget("MEH-1"), 4: widget("MEH-2") });
+  for (const event of liveEvents) replayed.apply(event);
+  assert.deepEqual(
+    stretches(liveInterrupted.last!).map((s) => s.items.filter((i) => i.is === "widgets").length),
+    stretches(replayed.last!).map((s) => s.items.filter((i) => i.is === "widgets").length),
+  );
+
+  const quiet = new Turns();
+  quiet.showWidgets({ 3: widget("MEH-1") });
+  for (const event of log(you("a"), started, step("s1", "other", "sentry"), hadNothing)) quiet.apply(event);
+  assert.deepEqual(is(shown(quiet.last!)), ["message"]);
+  assert.ok(work(quiet.last!).some((item) => item.is === "widgets"));
+});
+
+test("widget tab labels use short prefixes, disambiguate duplicates, and handle untitled widgets", () => {
+  const mk = (seq: number, title?: string) => ({ seq, widget: { ...(title !== undefined ? { title } : {}), blocks: [] } });
+  assert.deepEqual(
+    widgetTabLabels([
+      mk(1, "MEH-S · couldn't delete what's left of worktrees"),
+      mk(2, "MEH-V · couldn't tell when a worktree was used"),
+      mk(3, "2 issues · is:unresolved"),
+    ]),
+    ["MEH-S", "MEH-V", "2 issues"],
+  );
+  assert.deepEqual(
+    widgetTabLabels([
+      mk(1, "2 issues · is:unresolved"),
+      mk(2, "2 issues · level:error"),
+    ]),
+    ["2 issues · is:unresolved", "2 issues · level:error"],
+  );
+  assert.deepEqual(
+    widgetTabLabels([mk(1, "Error"), mk(2, "Error")]),
+    ["Error (1)", "Error (2)"],
+  );
+  assert.deepEqual(
+    widgetTabLabels([mk(1), mk(2, "")]),
+    ["Widget (1)", "Widget (2)"],
+  );
 });

@@ -486,13 +486,14 @@ export type Summary = {
 
 export type Tell =
   | { "tell": "start", token: string, host: Host, look: Look, pace: number, names: Names, onPanel: boolean }
-  | { "tell": "load", thread: Id, summary: Summary, events: Array<Event>, place: Place | null, sending: Array<Sending>, picturesHere: Array<string> }
+  | { "tell": "load", thread: Id, summary: Summary, events: Array<Event>, place: Place | null, sending: Array<Sending>, picturesHere: Array<string>, widgets?: Record<string, Widget> }
   | { "tell": "only", thread: Id, hasExpired: boolean, at: BlockRef, block: Block, path?: string, beside?: Array<BesideBlock> }
   | { "tell": "gallery", thread: Id, hasExpired: boolean, pictures: Array<GalleryEntry>, at: number }
   | { "tell": "viewPictures", pictures: Array<GalleryEntry>, at: number }
   | { "tell": "showAt", at: number }
   | { "tell": "append", event: Event, summary: Summary }
-  | { "tell": "older", events: Array<Event> }
+  | { "tell": "older", events: Array<Event>, widgets?: Record<string, Widget>, complete?: boolean, range?: [number, number] }
+  | { "tell": "widgets", widgets?: Record<string, Widget>, complete?: boolean, range?: [number, number] }
   | { "tell": "turn", seq: number, events: Array<Event> | null }
   | { "tell": "step", seq: number, step: Step | null, widget?: Widget }
   | { "tell": "live", live: Live }
@@ -575,7 +576,7 @@ export type Watched =
 
 export type Why = "cant_reach_gateway" | "offline" | "updating" | "suspended";
 
-export type Widget = { title: string, link?: WidgetLink, blocks: Array<WidgetBlock> };
+export type Widget = { title?: string, link?: WidgetLink, blocks: Array<WidgetBlock> };
 
 export type WidgetBlock =
   | { "block": "heading", text: string }

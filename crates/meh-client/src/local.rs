@@ -82,6 +82,16 @@ impl Key for String {
     }
 }
 
+impl Key for ThreadId {
+    fn thread(&self) -> Option<ThreadId> {
+        Some(*self)
+    }
+
+    fn name(&self) -> String {
+        self.to_string()
+    }
+}
+
 impl Key for (Option<ThreadId>, String) {
     fn thread(&self) -> Option<ThreadId> {
         self.0
@@ -435,6 +445,41 @@ impl<C: Collection> Items<C> {
         let thread = key.thread();
         self.store.writes_in(self.generation, thread, move |tx| {
             let Some(body) = item.write() else {
+                return Ok(());
+            };
+            at.put(
+                tx,
+                &Row {
+                    app: VERSION,
+                    cursor: 0,
+                    bytes: body.len(),
+                    body: &body,
+                },
+            )?;
+            Ok(())
+        });
+    }
+
+    pub fn update(
+        &self,
+        key: &C::Key,
+        change: impl FnOnce(Option<C::Item>) -> Option<C::Item> + Send + 'static,
+    ) {
+        let at = At::of::<C>(key);
+        let thread = key.thread();
+        self.store.writes_in(self.generation, thread, move |tx| {
+            let current: Option<Vec<u8>> = tx
+                .prepare_cached(
+                    "SELECT body FROM item
+                     WHERE collection = ?1 AND thread = ?2 AND name = ?3",
+                )?
+                .query_row(params![at.collection, at.thread, at.name], |row| row.get(0))
+                .optional()?;
+            let current = current.and_then(C::Item::read);
+            let Some(next) = change(current) else {
+                return Ok(());
+            };
+            let Some(body) = next.write() else {
                 return Ok(());
             };
             at.put(

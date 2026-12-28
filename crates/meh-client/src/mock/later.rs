@@ -429,7 +429,8 @@ fn an_event_that_cant_be_read_keeps_its_place() {
                 _ => json!({LATER: true}),
             };
             let news = json!({"type": "event", "event": later});
-            let Ok(ThreadNews::Event { event: read }) = as_an_app(|| serde_json::from_value(news))
+            let Ok(ThreadNews::Event { event: read, .. }) =
+                as_an_app(|| serde_json::from_value(news))
             else {
                 panic!("{name} of {said}");
             };

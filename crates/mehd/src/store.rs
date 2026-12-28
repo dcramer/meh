@@ -1031,6 +1031,90 @@ impl Store {
         Ok(is_verified.then_some(mcp))
     }
 
+    pub fn widget_steps(
+        &self,
+        thread: ThreadId,
+        first: u64,
+        last: u64,
+        tools: &BTreeMap<String, Vec<String>>,
+        limit: usize,
+    ) -> Result<meh_link::api::order::WidgetStepsReply> {
+        if tools.is_empty() || limit == 0 || first > last {
+            return Ok(meh_link::api::order::WidgetStepsReply {
+                events: vec![],
+                complete: true,
+            });
+        }
+        let mut complete = true;
+        let matching_seqs = {
+            let mut query = self.db.prepare_cached(
+                "SELECT seq, body ->> '$.mcp' FROM events
+                 WHERE thread = ?1
+                   AND seq BETWEEN ?2 AND ?3
+                   AND body ->> '$.kind' = 'step'
+                   AND body ->> '$.status' <> 'running'
+                   AND body ->> '$.mcp' IS NOT NULL
+                 ORDER BY seq DESC",
+            )?;
+            let mut rows = query.query(params![
+                thread.to_string(),
+                first.cast_signed(),
+                last.cast_signed(),
+            ])?;
+            let mut seqs = Vec::new();
+            while let Some(row) = rows.next()? {
+                let seq = row.get::<_, i64>(0)?.cast_unsigned();
+                let raw: String = row.get(1)?;
+                let Ok(mcp) = serde_json::from_str::<meh_proto::event::StepMcp>(&raw) else {
+                    continue;
+                };
+                let extension = match &mcp.source {
+                    meh_proto::event::StepMcpSource::Service { extension, .. }
+                    | meh_proto::event::StepMcpSource::Extension { extension, .. } => {
+                        extension.as_str()
+                    }
+                    _ => continue,
+                };
+                if tools
+                    .get(extension)
+                    .is_some_and(|allowed| allowed.iter().any(|name| name == &mcp.tool))
+                {
+                    if seqs.len() >= limit {
+                        complete = false;
+                        break;
+                    }
+                    seqs.push(seq);
+                }
+            }
+            seqs
+        };
+        let mut events = Vec::with_capacity(matching_seqs.len());
+        let mut bytes = 0usize;
+        for seq in matching_seqs {
+            if let Some(event) = self.opened(thread, seq.saturating_sub(1))?
+                && event.seq == seq
+                && matches!(
+                    &event.kind,
+                    EventKind::Step(step) if !step.brief.is_some_and(|brief| brief.is_gone)
+                )
+            {
+                let size = serde_json::to_string(&event)?.len();
+                if size > WHOLE_AT_ONCE {
+                    complete = false;
+                    continue;
+                }
+                if bytes + size > WHOLE_AT_ONCE {
+                    complete = false;
+                    break;
+                }
+                bytes += size;
+                events.push(event);
+            }
+        }
+        events.reverse();
+        Ok(meh_link::api::order::WidgetStepsReply { events, complete })
+    }
+
     pub fn delete_tool_call(&self, thread: ThreadId, id: &str) -> Result<()> {
         self.db.execute(
             "DELETE FROM tool_calls WHERE thread = ?1 AND id = ?2",

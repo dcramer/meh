@@ -964,6 +964,14 @@ pub struct TurnPage {
     pub summary: Summary,
     pub turns: Vec<Turn>,
     pub before: Option<u64>,
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        with = "meh_proto::widget::by_seq"
+    )]
+    pub widgets: BTreeMap<u64, meh_proto::widget::Widget>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub widgets_complete: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -975,6 +983,18 @@ pub enum ThreadNews {
     Event {
         #[serde(deserialize_with = "in_an_app::event")]
         event: Event,
+    },
+    Widgets {
+        #[serde(
+            default,
+            skip_serializing_if = "BTreeMap::is_empty",
+            with = "meh_proto::widget::by_seq"
+        )]
+        widgets: BTreeMap<u64, meh_proto::widget::Widget>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        complete: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        range: Option<(u64, u64)>,
     },
     Live {
         live: Live,
@@ -1573,5 +1593,38 @@ mod tests {
         }
         let lent = Lent(BTreeMap::from([("a key".into(), "sk-ant-secret".into())]));
         assert_eq!(format!("{lent:?}"), r#"Lent {"a key"}"#);
+    }
+
+    #[test]
+    fn thread_news_turns_and_widgets_round_trip_with_numeric_seq_keys() {
+        let widget = meh_proto::widget::Widget {
+            title: "MEH-S".into(),
+            link: None,
+            blocks: vec![meh_proto::widget::WidgetBlock::Quiet {
+                text: "last seen 1m ago".into(),
+            }],
+        };
+        let summary = meh_testing::summary("t", ProfileId::made_at(1), 1);
+        let turns = ThreadNews::Turns {
+            page: Box::new(TurnPage {
+                summary,
+                turns: vec![],
+                before: None,
+                widgets: BTreeMap::from([(5, widget.clone())]),
+                widgets_complete: true,
+            }),
+        };
+        let raw = serde_json::to_string(&turns).unwrap();
+        let decoded: ThreadNews = serde_json::from_str(&raw).unwrap();
+        assert_eq!(decoded, turns);
+
+        let batch = ThreadNews::Widgets {
+            widgets: BTreeMap::from([(11, widget)]),
+            complete: true,
+            range: Some((1, 12)),
+        };
+        let raw_batch = serde_json::to_string(&batch).unwrap();
+        let decoded_batch: ThreadNews = serde_json::from_str(&raw_batch).unwrap();
+        assert_eq!(decoded_batch, batch);
     }
 }

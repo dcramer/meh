@@ -721,6 +721,7 @@ fn tells() -> String {
             place: Some(&place),
             sending: messages,
             pictures_here: &BTreeSet::from(["text".to_owned()]),
+            widgets: &BTreeMap::new(),
         },
         Tells::Media {
             file: "text",
@@ -770,7 +771,17 @@ fn tells() -> String {
             event: &events[0],
             summary,
         },
-        Tells::Older { events },
+        Tells::Older {
+            events,
+            widgets: &BTreeMap::new(),
+            complete: false,
+            range: None,
+        },
+        Tells::Widgets {
+            widgets: &BTreeMap::new(),
+            complete: false,
+            range: None,
+        },
         Tells::Turn {
             seq,
             events: Some(events),

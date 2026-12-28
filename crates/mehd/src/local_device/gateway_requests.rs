@@ -206,6 +206,9 @@ impl Session {
                 worker.turn_page(its.thread, its.before, its.limit)
             }),
             What::Turn(turn) => answer_now(turn, |its| worker.turn(its.thread, its.at)),
+            What::WidgetSteps(steps) => answer_now(steps, |its| {
+                worker.widget_steps(its.thread, its.first, its.last, &its.tools, its.limit)
+            }),
             What::Trail(trail) => answer_now(trail, |its| worker.trail(its.thread)),
             What::Things(things) => answer_now(things, |its| {
                 worker

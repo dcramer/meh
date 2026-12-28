@@ -1,12 +1,15 @@
 use super::{Body, Collection, Limit, Log, Most, Packed};
 use meh_link::api::Index;
-use meh_proto::{event::Event, id::ThreadId, thread::Summary};
+use meh_proto::{event::Event, id::ThreadId, thread::Summary, widget::Widget};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 const MB: u64 = 1_000_000;
 
 pub const ALL: &[Limit] = &[
     Limit::of::<TheList>(),
     Limit::of_log::<Conversations>(),
+    Limit::of::<Widgets>(),
     Limit::of::<ThreadAnswers>(),
     Limit::of::<OtherAnswers>(),
     Limit::of::<Icons>(),
@@ -37,6 +40,24 @@ impl Log for Conversations {
     fn span(entry: &Self::Entry) -> (u64, u64) {
         (entry.0.seq, entry.0.last_seq())
     }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SavedWidgets {
+    #[serde(default, with = "meh_proto::widget::by_seq")]
+    pub by_seq: BTreeMap<u64, Widget>,
+    #[serde(default)]
+    pub through: u64,
+}
+
+pub struct Widgets;
+
+impl Collection for Widgets {
+    const NAME: &'static str = "widgets";
+    const MOST: Most = Most::Bytes(4 * MB);
+
+    type Key = ThreadId;
+    type Item = Packed<SavedWidgets>;
 }
 
 pub struct ThreadAnswers;
