@@ -680,6 +680,9 @@ impl Actor {
         self.board
             .has_open(self.page.thread().into_iter().collect());
         self.says_where_you_are();
+        if self.standing != Standing::Online && !self.shut_out.is_shut_out() {
+            self.dirty |= self.shows_unread().is_some();
+        }
         self.dirty |= self.board.has_changed() || self.board.waiting() != self.told_outbox;
         self.follow_screens();
         let lacks = self.what_screens_lack();
@@ -785,10 +788,19 @@ impl Actor {
     }
 
     fn read_open(&mut self) {
-        let is_looked_at = self.is_looked_at() && self.standing == Standing::Online;
-        if let Some(thread) = self.you.reads(self.page.thread(), is_looked_at) {
+        let thread = match self.standing {
+            Standing::Online => self.you.reads(self.page.thread(), self.is_looked_at()),
+            _ => self.shows_unread(),
+        };
+        if let Some(thread) = thread {
             self.board.read(thread);
         }
+    }
+
+    fn shows_unread(&self) -> Option<ThreadId> {
+        let thread = self.you.reads(self.page.thread(), self.is_looked_at())?;
+        let unread = self.board.index.threads.get(&thread)?.summary.unread?;
+        (self.page.shown_seq()? >= unread).then_some(thread)
     }
 
     fn a_minute_passes(&mut self) {

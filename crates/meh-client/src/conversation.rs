@@ -712,6 +712,14 @@ impl<V: View> Conversation<V> {
         self.ready && self.shown
     }
 
+    pub fn shown_seq(&self) -> Option<u64> {
+        let open = self.lock();
+        open.copy
+            .as_ref()
+            .filter(|_| self.is_shown())
+            .map(Copy::seq)
+    }
+
     pub fn has_something_open(&self) -> bool {
         self.is_shown() && self.closable
     }
