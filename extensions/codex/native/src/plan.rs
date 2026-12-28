@@ -1,4 +1,4 @@
-use meh_harness::patience::answer_within;
+use meh_harness::timed_command::answer_within;
 use meh_link::keyed::{Follows, Sender};
 use serde_json::{Value, json};
 use std::{

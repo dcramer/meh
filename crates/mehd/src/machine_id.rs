@@ -1,7 +1,7 @@
 use crate::{
     home::{Home, home_folder},
     host_environment,
-    patience::output_within,
+    timed_command::output_within,
 };
 use meh_link::icons::sum_of;
 use std::{path::Path, process::Command, time::Duration};

@@ -1,4 +1,4 @@
-use meh_harness::terms::Rules;
+use meh_harness::param_allowlist::Rules;
 
 pub const RULES: Rules = &[
     ("initialize", &["clientInfo", "capabilities"]),
@@ -84,7 +84,7 @@ pub const SETTINGS: [&str; 14] = [
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_harness::terms::{unlisted, unlisted_setting};
+    use meh_harness::param_allowlist::{unlisted, unlisted_setting};
     use serde_json::{Value, json};
 
     #[test]

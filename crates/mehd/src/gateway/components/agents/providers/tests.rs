@@ -11,7 +11,7 @@ use axum::{
     http::StatusCode as Status,
     response::{IntoResponse as _, Response},
 };
-use meh_harness::odd;
+use meh_harness::fuzz_helpers as odd;
 use meh_link::api::{
     Listed, What,
     profiles::{AddProfile, ProfileSource, RemoveProfile},

@@ -319,7 +319,7 @@ impl LiveHarness for Live {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_harness::one_program::OneProgram;
+    use meh_harness::stub_shop::OneProgram;
     use tokio::{io::duplex, process::Command};
 
     const SESSION: &str = "ec33ebf9-0cba-4100-8142-c61503f6c587";

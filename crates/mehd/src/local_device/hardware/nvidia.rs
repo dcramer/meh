@@ -3,7 +3,7 @@ use super::{
     cards::{Card, Cards},
     known,
 };
-use crate::patience::answer_within;
+use crate::timed_command::answer_within;
 use meh_link::hardware::whole_gb;
 use std::{
     path::{Path, PathBuf},

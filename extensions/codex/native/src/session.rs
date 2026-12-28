@@ -10,13 +10,13 @@ use meh_harness::{
         skip_partial_line,
     },
     models as harness_models, now_ms,
+    param_allowlist::unlisted_setting,
     process::Process,
     processes::Environment,
     rpc::{self, INVALID, INVALID_PARAMS, Incoming, Peer, RpcError},
     shell,
     shell_command::command_title,
     skills::as_it_reads_them,
-    terms::unlisted_setting,
 };
 use meh_proto::{
     content::{Block, Data},

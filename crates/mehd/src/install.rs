@@ -15,10 +15,10 @@ use crate::{
     home::Home,
     local_device::NO_GATEWAY,
     log_error,
-    patience::answer_within,
     private::replaces,
     runner::ProgramMatch,
     search_path,
+    timed_command::answer_within,
     update::rollback,
 };
 use folders::{InUse, NothingComes, Turns, comes_whole, is_coming};

@@ -8,7 +8,7 @@ use super::{
     provider::Unhad,
     settle,
 };
-use crate::packs::{about::shortened, listed::Version};
+use crate::packs::{frontmatter::shortened, listed::Version};
 use crate::{
     gateway::{
         Gateway, GatewayError, Keep, Result, View, While,

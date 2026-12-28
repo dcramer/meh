@@ -1,5 +1,5 @@
 use crate::gateway::components::extensions::view_model::RequestedPermissions;
-use meh_harness::odd;
+use meh_harness::fuzz_helpers as odd;
 use meh_link::shared::State;
 use meh_proto::extension::{API, Kept, Package, Place, ours_in};
 use rand::seq::IndexedRandom;

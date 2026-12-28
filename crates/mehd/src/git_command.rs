@@ -1,4 +1,4 @@
-use crate::{patience::output_within, temp_dir::TempDir};
+use crate::{temp_dir::TempDir, timed_command::output_within};
 use std::{
     ffi::OsStr,
     fs::{self, File},

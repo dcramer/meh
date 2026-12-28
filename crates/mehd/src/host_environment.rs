@@ -1,4 +1,4 @@
-use crate::patience;
+use crate::timed_command;
 use meh_link::{
     api::{DEFAULT_PORT, InWsl},
     listen::{Entrance, Through, entrances},
@@ -95,7 +95,7 @@ fn parse_wsl_distro_from_unc(root: &str) -> Option<String> {
 }
 
 fn run_stdout(command: &mut Command) -> Option<String> {
-    let output = patience::soon(command)?.ok()?;
+    let output = timed_command::soon(command)?.ok()?;
     let is_fine = output.status.success();
     is_fine.then(|| String::from_utf8_lossy(&output.stdout).into_owned())
 }

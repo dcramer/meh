@@ -1,5 +1,5 @@
 use super::model::{Source, Waits};
-use crate::packs::{about::shortened, listed::Version};
+use crate::packs::{frontmatter::shortened, listed::Version};
 use meh_link::{
     api::skill_sources::{Review, SkillIsNow, SkillSource, SourceSkill, ToReview},
     shared::SkillsFrom,

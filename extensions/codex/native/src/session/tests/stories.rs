@@ -1,5 +1,5 @@
 use super::*;
-use meh_harness::odd::{Heard, all_is_quiet, dice};
+use meh_harness::fuzz_helpers::{Heard, all_is_quiet, dice};
 use rand::{RngExt, rngs::StdRng, seq::IndexedRandom};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -209,7 +209,7 @@ async fn whatever_happens_codex_hears_each_message_or_hands_it_back() {
         let (tell, does) = mpsc::unbounded_channel();
         let codex = Codex {
             fake,
-            dice: meh_harness::odd::dice(seed ^ 0xc0de),
+            dice: meh_harness::fuzz_helpers::dice(seed ^ 0xc0de),
             turns: 0,
             turn: None,
             unread: vec![],

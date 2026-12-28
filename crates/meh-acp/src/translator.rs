@@ -1,7 +1,9 @@
 mod response_timing;
 
 use crate::protocol::SIGN_IN_NEEDED;
-use meh_harness::{Output, rpc::RpcError, shown, shows_itself, thought::ThoughtLine, within};
+use meh_harness::{
+    Output, rpc::RpcError, shown, shows_itself, thinking_summary::ThoughtLine, within,
+};
 use meh_proto::{
     content::Block,
     event::{
@@ -554,7 +556,7 @@ fn changed_lines(before: &str, after: &str) -> (u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_harness::odd;
+    use meh_harness::fuzz_helpers as odd;
     use meh_link::servers::{CONNECTORS, MEH};
     use meh_proto::event::Response;
     use rand::RngExt;

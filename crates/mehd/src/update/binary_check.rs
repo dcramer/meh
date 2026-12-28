@@ -1,4 +1,4 @@
-use crate::patience::answer_within;
+use crate::timed_command::answer_within;
 use meh_link::release::Version;
 use rustix::io::Errno;
 use std::{

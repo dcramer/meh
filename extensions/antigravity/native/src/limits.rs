@@ -1,4 +1,4 @@
-use meh_harness::{SignInSpec, patience::answer_within, percent};
+use meh_harness::{SignInSpec, percent, timed_command::answer_within};
 use meh_proto::{
     quota::{Reading, window_name},
     words::read_time,

@@ -400,7 +400,8 @@ mod tests {
 
     #[test]
     fn shared_cases_match_expected_summaries() {
-        let cases: Vec<Case> = serde_json::from_str(include_str!("thought_cases.json")).unwrap();
+        let cases: Vec<Case> =
+            serde_json::from_str(include_str!("thinking_summary_cases.json")).unwrap();
         for case in cases {
             let mut thought = ThoughtLine::default();
             let mut started = false;

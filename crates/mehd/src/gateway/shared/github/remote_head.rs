@@ -3,7 +3,7 @@ use crate::{
     gateway::shared::error::Error,
     git_command::is_full_id,
     git_credentials::{Credential, CredentialSource, Denied, first_with_access},
-    patience::answer_within,
+    timed_command::answer_within,
 };
 use meh_proto::remote::github_repository;
 use reqwest::header::{AUTHORIZATION, LOCATION, USER_AGENT};

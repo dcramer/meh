@@ -3,7 +3,7 @@ use crate::{
     gateway::shared::error::Error,
     git_command::{self, GitError, fed, is_full_id, limited, run_within},
     git_credentials::{Credential, CredentialSource},
-    patience::answer_within,
+    timed_command::answer_within,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},

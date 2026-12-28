@@ -7,9 +7,9 @@ use crate::{
         isolation::{IsolationBackend as _, ProxyListener, SandboxSpec},
         layout::SandboxLayout,
     },
-    patience::answer_within,
     processes::Environment,
     temp_dir::TempDir,
+    timed_command::answer_within,
 };
 use meh_proto::id::ThreadId;
 use std::{

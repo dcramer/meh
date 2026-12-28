@@ -2,7 +2,7 @@ use crate::{
     gateway::shared::github::{Contents, EntryKind, TreeEntry},
     packs::{
         MOST_BYTES, Pack, Packed,
-        about::{About, for_agents},
+        frontmatter::{About, for_agents},
         is_a_name,
     },
 };

@@ -1,7 +1,7 @@
 use crate::{
     git::{self as program, Result, git},
-    patience::answer_within,
     temp_dir::TempDir,
+    timed_command::answer_within,
 };
 use meh_link::{
     api::{LooseFile, LooseFiles},

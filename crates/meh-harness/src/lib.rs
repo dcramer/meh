@@ -1,15 +1,12 @@
 pub mod adapter_protocol;
 pub mod background;
 pub mod elicitation;
+#[cfg(feature = "test")]
+pub mod fuzz_helpers;
 pub mod model_service;
 pub mod models;
 pub mod notes;
-#[cfg(feature = "test")]
-pub mod odd;
-#[cfg(feature = "test")]
-pub mod one_program;
-pub mod patience;
-mod pretend;
+pub mod param_allowlist;
 pub mod process;
 pub mod processes;
 pub mod rpc;
@@ -19,8 +16,11 @@ pub mod shell;
 pub mod shell_command;
 pub mod skills;
 mod spec;
-pub mod terms;
-pub mod thought;
+#[cfg(feature = "test")]
+pub mod stub_shop;
+mod test_session;
+pub mod thinking_summary;
+pub mod timed_command;
 
 use axum::http::HeaderName;
 use meh_link::{

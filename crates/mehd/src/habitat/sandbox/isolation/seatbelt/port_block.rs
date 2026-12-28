@@ -1,5 +1,5 @@
 use super::processes::{self, SANDBOX_TAG_PREFIX};
-use crate::{patience::output_within, ports::kept_to_itself};
+use crate::{ports::kept_to_itself, timed_command::output_within};
 use rustix::net::{
     AddressFamily, SocketType, bind,
     ipproto::{TCP, UDP},

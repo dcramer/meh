@@ -6,7 +6,7 @@ use crate::{
     adapter::skills::{BY_ITSELF, InAProject, called, in_a_project, leads_inside},
     formatting::truncate,
     harness::on_device,
-    packs::{NOT_TEXT, about::whole, as_shown, as_text, stays_inside},
+    packs::{NOT_TEXT, as_shown, as_text, frontmatter::whole, stays_inside},
 };
 use meh_link::api::{
     connector_skills::{FileToReview, SkillToReview},

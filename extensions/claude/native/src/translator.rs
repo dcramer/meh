@@ -1,7 +1,7 @@
 use super::{background::Job, workflow::Progress};
 use meh_harness::{
     Capabilities, Output, background::CommandLogs, percent, retrying, shell_command::command_title,
-    shown, shows_itself, thought::ThoughtLine, within,
+    shown, shows_itself, thinking_summary::ThoughtLine, within,
 };
 use meh_proto::{
     content::{Block, Data, Looks},
@@ -1126,7 +1126,7 @@ fn count_changes(detail: &Value) -> (u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_harness::odd;
+    use meh_harness::fuzz_helpers as odd;
     use rand::RngExt;
     use serde_json::json;
     use std::path::Path;

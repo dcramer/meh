@@ -1,4 +1,4 @@
-use crate::terms::{self, Rules};
+use crate::param_allowlist::{self, Rules};
 use meh_proto::{json_lines, words::without_ansi_codes};
 use serde_json::{Value, json};
 use std::{
@@ -308,7 +308,7 @@ impl Peer {
     fn check(&self, method: &str, params: &Value) -> Result<(), RpcError> {
         let found = self
             .rules
-            .and_then(|rules| terms::unlisted(rules, method, params));
+            .and_then(|rules| param_allowlist::unlisted(rules, method, params));
         found.map_or(Ok(()), |found| Err(RpcError::Unlisted(found)))
     }
 

@@ -1,4 +1,4 @@
-use crate::{patience::answer_within, processes::Environment};
+use crate::{processes::Environment, timed_command::answer_within};
 use rustix::{
     fs::{Access, access},
     process::{getgid, getuid},

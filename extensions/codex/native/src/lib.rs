@@ -552,7 +552,7 @@ impl LiveHarness for Live {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_harness::one_program::OneProgram;
+    use meh_harness::stub_shop::OneProgram;
 
     #[tokio::test]
     async fn its_program_is_in_use_for_as_long_as_its_asked() {

@@ -1,9 +1,9 @@
-mod left;
 #[cfg(not(target_os = "linux"))]
 mod mac;
+mod orphans;
 mod ports;
 
-pub use left::{left_running, stop_left};
+pub use orphans::{left_running, stop_left};
 #[cfg(target_os = "linux")]
 pub use ports::is_served_beside;
 use ports::listening_on;

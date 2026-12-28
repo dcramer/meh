@@ -15,7 +15,7 @@ use crate::{
     git_proxy::ProxyUse,
     home::Home,
     log_error,
-    packs::{about::shortened, is_a_name, is_a_sum, sum_of},
+    packs::{frontmatter::shortened, is_a_name, is_a_sum, sum_of},
     repository::{
         self, ForAgents, Toward, agent_worktree_include_files,
         agent_worktree_include_files_at_start, for_agents,

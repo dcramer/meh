@@ -1,4 +1,4 @@
-use crate::{patience::answer_within, search_path};
+use crate::{search_path, timed_command::answer_within};
 use meh_link::release::Version;
 use std::{path::Path, process::Command, time::Duration};
 

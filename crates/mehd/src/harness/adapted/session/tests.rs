@@ -1,5 +1,5 @@
 use super::*;
-use meh_harness::odd::{self, Heard};
+use meh_harness::fuzz_helpers::{self as odd, Heard};
 use meh_proto::profile::Account;
 use serde_json::from_value;
 use std::collections::BTreeSet;

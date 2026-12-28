@@ -9,7 +9,7 @@ use crate::{
         ServerConfig,
         skill_sources::{LabelledServer, label_servers, strip_mcp_suffix},
     },
-    packs::{about::for_agents_at_most, sum_of},
+    packs::{frontmatter::for_agents_at_most, sum_of},
 };
 use meh_link::{
     api::order::GivenSkill,
@@ -276,7 +276,7 @@ mod tests {
     use super::*;
     use crate::{
         adapter::skills::{in_packs, own_names},
-        packs::about::LONGEST_FOR_AGENTS,
+        packs::frontmatter::LONGEST_FOR_AGENTS,
     };
     use meh_link::shared::{Connector, McpServer, UsedIn};
     use meh_proto::id::ConnectorId;

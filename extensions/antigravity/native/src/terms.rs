@@ -1,4 +1,4 @@
-use meh_harness::terms::Rules;
+use meh_harness::param_allowlist::Rules;
 
 pub const RULES: Rules = &[
     (
@@ -30,7 +30,7 @@ pub const RULES: Rules = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_harness::terms::unlisted;
+    use meh_harness::param_allowlist::unlisted;
     use serde_json::json;
 
     #[test]

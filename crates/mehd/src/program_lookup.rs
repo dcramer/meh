@@ -1,4 +1,4 @@
-use crate::{home::home_folder, patience::answer_within, search_path::found_in};
+use crate::{home::home_folder, search_path::found_in, timed_command::answer_within};
 use meh_proto::extension::{FoundPrograms, Needed};
 use std::{
     path::{Path, PathBuf},

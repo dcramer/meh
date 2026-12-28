@@ -142,7 +142,7 @@ impl Probe {
 mod tests {
     use super::*;
     use crate::harness::adapted::protocol::KEYS_ONLY;
-    use meh_harness::odd;
+    use meh_harness::fuzz_helpers as odd;
     use meh_proto::id::{ProfileId, ThreadId};
     use serde_json::{Value, json};
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};

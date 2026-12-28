@@ -9,8 +9,8 @@ use crate::{
     runner::{PlanSpec, ProgramMatch, SignInSpec, StartSession},
 };
 pub use meh_harness::{
-    Asks, Inspected, Known, NotStarted, Output, Reply, Work, new_uuid, retrying,
-    runs_nothing_in_the_background, says_its_limits_as_it_works, sessions, skills, terms,
+    Asks, Inspected, Known, NotStarted, Output, Reply, Work, new_uuid, param_allowlist, retrying,
+    runs_nothing_in_the_background, says_its_limits_as_it_works, sessions, skills,
 };
 use meh_link::release::Version;
 use meh_proto::{

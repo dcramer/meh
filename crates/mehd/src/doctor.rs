@@ -6,10 +6,10 @@ use crate::{
     install,
     local_device::Refused,
     log,
-    patience::answer_within,
     problem::{Exit, Problem},
     search_path::{self, Answer},
     service::{self, Starts},
+    timed_command::answer_within,
 };
 use meh_link::{
     api::{Diagnosis, OwnSignIn, WorkerInfo},

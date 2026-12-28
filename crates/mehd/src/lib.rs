@@ -84,7 +84,7 @@ mod traced;
 pub mod update;
 pub mod worker;
 
-use meh_harness::{notes, now_ms, patience, process, processes, rpc};
+use meh_harness::{notes, now_ms, process, processes, rpc, timed_command};
 use meh_proto::id::ThreadId;
 use std::fmt::{Debug, Display};
 

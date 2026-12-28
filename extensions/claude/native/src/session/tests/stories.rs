@@ -1,5 +1,5 @@
 use super::*;
-use meh_harness::odd::{Heard, all_is_quiet, dice};
+use meh_harness::fuzz_helpers::{Heard, all_is_quiet, dice};
 use rand::{RngExt, seq::IndexedRandom};
 
 #[derive(Clone, Copy, Debug, PartialEq)]

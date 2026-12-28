@@ -6,9 +6,9 @@ use crate::{
 };
 use meh_harness::{
     Output, adapter_protocol as wire, now_ms,
+    param_allowlist::Rules,
     process::{Process, pipes},
     rpc::{self, INTERNAL, INVALID_PARAMS, Incoming, NO_METHOD, NOT_FOUND, Peer, RpcError},
-    terms::Rules,
 };
 use meh_proto::{
     content::Block,

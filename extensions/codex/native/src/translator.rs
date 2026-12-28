@@ -2,7 +2,7 @@ mod pace;
 
 use super::session;
 use meh_harness::{
-    Capabilities, Output, retrying, shown, shows_itself, thought::ThoughtLine, within,
+    Capabilities, Output, retrying, shown, shows_itself, thinking_summary::ThoughtLine, within,
 };
 use meh_proto::{
     content::Block,
@@ -708,7 +708,7 @@ pub fn unwrapped(command: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_harness::odd;
+    use meh_harness::fuzz_helpers as odd;
     use serde_json::json;
 
     const NOW: u64 = 1_797_307_202_000;

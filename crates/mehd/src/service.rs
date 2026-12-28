@@ -1,6 +1,6 @@
 use crate::{
     home::{Home, home_folder},
-    host_environment, log, patience,
+    host_environment, log, timed_command,
 };
 use rustix::process::geteuid;
 use std::{
@@ -65,7 +65,7 @@ fn manager_if(it_answers: bool) -> Manager {
 }
 
 fn manager_soon() -> Option<Manager> {
-    let answer = patience::soon(&mut asks_the_manager())?;
+    let answer = timed_command::soon(&mut asks_the_manager())?;
     Some(manager_if(
         answer.is_ok_and(|answer| answer.status.success()),
     ))
@@ -223,7 +223,9 @@ pub const PATH_WITHOUT_A_SHELL: &str = if cfg!(target_os = "macos") {
 };
 
 pub fn path_from_systemd() -> Option<String> {
-    path_in(&patience::says(users_systemctl().arg("show-environment"))?)
+    path_in(&timed_command::says(
+        users_systemctl().arg("show-environment"),
+    )?)
 }
 
 fn path_in(environment: &str) -> Option<String> {
@@ -360,7 +362,7 @@ fn ask_how_it_starts() -> Option<Starts> {
             let command = format!("launchctl enable {domain}/{LABEL}");
             let mut asks = Command::new("launchctl");
             asks.args(["print-disabled", &domain]);
-            let says = patience::says(&mut asks).filter(|says| !says.is_empty())?;
+            let says = timed_command::says(&mut asks).filter(|says| !says.is_empty())?;
             if is_disabled_in(&says) {
                 Starts::TurnedOff { command }
             } else {
@@ -373,8 +375,8 @@ fn ask_how_it_starts() -> Option<Starts> {
             let turned_off = |command: &str| Starts::TurnedOff {
                 command: command.to_owned(),
             };
-            let goes_on = || Some(lingers_in(&patience::says(&mut asks_if_it_lingers())?));
-            match patience::says(&mut asks)?.trim() {
+            let goes_on = || Some(lingers_in(&timed_command::says(&mut asks_if_it_lingers())?));
+            match timed_command::says(&mut asks)?.trim() {
                 "enabled" if host_environment::is_wsl() || goes_on()? => Starts::ByItself,
                 "enabled" => Starts::UntilLogout { command: TO_LINGER },
                 "disabled" | "enabled-runtime" | "linked" | "linked-runtime" => {

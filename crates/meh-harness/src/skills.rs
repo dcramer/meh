@@ -1,7 +1,7 @@
-pub mod about;
+pub mod frontmatter;
 
 use crate::notes::noted;
-use about::{About, about};
+use frontmatter::{About, about};
 use meh_proto::{
     content::Block,
     skills::{Skill, named, short, spelled},

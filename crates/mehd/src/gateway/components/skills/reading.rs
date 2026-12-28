@@ -10,7 +10,7 @@ use crate::packs::listed::Version;
 use crate::{
     gateway::{Gateway, Result, View, shared::access::Caller},
     mcp::skills::SHEET,
-    packs::{Saved, about::whole, as_shown, as_text, copy::Copy},
+    packs::{Saved, as_shown, as_text, copy::Copy, frontmatter::whole},
 };
 use meh_link::{
     api::{

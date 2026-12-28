@@ -1,5 +1,5 @@
 use super::guard::SANDBOX_EXEC_BIN;
-use crate::patience::answer_within;
+use crate::timed_command::answer_within;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};

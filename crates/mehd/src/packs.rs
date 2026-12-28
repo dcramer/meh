@@ -2,7 +2,7 @@ pub mod copy;
 pub mod listed;
 
 use crate::formatting::truncate;
-pub use meh_harness::skills::about;
+pub use meh_harness::skills::frontmatter;
 use meh_link::{
     build::{hex, unpack_at_most},
     pairing::Bytes,

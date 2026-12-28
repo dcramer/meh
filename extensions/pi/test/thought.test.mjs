@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { ThoughtLine } from '../thought.mjs';
 
-const cases = JSON.parse(readFileSync(new URL('../../../crates/meh-harness/src/thought_cases.json', import.meta.url), 'utf8'));
+const cases = JSON.parse(readFileSync(new URL('../../../crates/meh-harness/src/thinking_summary_cases.json', import.meta.url), 'utf8'));
 
 for (const { name, steps } of cases) {
   test(`matches Rust ThoughtLine: ${name}`, () => {
