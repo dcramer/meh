@@ -1,4 +1,4 @@
-mod pace;
+mod response_timing;
 
 use crate::protocol::SIGN_IN_NEEDED;
 use meh_harness::{Output, rpc::RpcError, shown, shows_itself, thought::ThoughtLine, within};
@@ -10,7 +10,7 @@ use meh_proto::{
     },
     id::MessageId,
 };
-use pace::Pace;
+use response_timing::ResponseTiming;
 use serde_json::{Map, Value};
 use std::{
     collections::{HashMap, HashSet},
@@ -81,7 +81,7 @@ pub struct Translator {
     calls: HashMap<String, Map<String, Value>>,
     elicited_calls: HashSet<String>,
     used: Usage,
-    pace: Pace,
+    response_timing: ResponseTiming,
     end: Result<TurnEnd, RpcError>,
     was_blocked: bool,
 }
@@ -96,7 +96,7 @@ impl Translator {
             calls: HashMap::new(),
             elicited_calls: HashSet::new(),
             used: Usage::default(),
-            pace: Pace::default(),
+            response_timing: ResponseTiming::default(),
             end: Ok(TurnEnd::Finished),
             was_blocked: false,
         }
@@ -107,19 +107,19 @@ impl Translator {
     }
 
     pub fn begins(&mut self, asked_ms: u64) {
-        self.pace.begins(asked_ms);
+        self.response_timing.begins(asked_ms);
     }
 
     pub fn update(&mut self, update: &Value, now_ms: u64) -> Vec<Output> {
         match update["sessionUpdate"].as_str() {
             Some("agent_message_chunk") => {
                 self.thought.clear();
-                let mut outputs = told(self.pace.writes());
+                let mut outputs = told(self.response_timing.writes());
                 outputs.extend(self.chunk(update, now_ms));
                 outputs
             }
             Some("agent_thought_chunk") => {
-                let mut outputs = told(self.pace.writes());
+                let mut outputs = told(self.response_timing.writes());
                 outputs.extend(self.finish_message());
                 let text = update["content"]["text"].as_str().unwrap_or_default();
                 outputs.extend(self.thought.push(text));
@@ -144,7 +144,7 @@ impl Translator {
             Some("usage_update") => {
                 self.thought.clear();
                 let mut outputs = self.finish_message();
-                outputs.extend(told(self.pace.has_responded(now_ms)));
+                outputs.extend(told(self.response_timing.has_responded(now_ms)));
                 outputs
             }
             _ => vec![],
@@ -200,7 +200,7 @@ impl Translator {
 
     pub fn is_gone(&mut self, now_ms: u64) -> Vec<Output> {
         let mut outputs = self.finish_message();
-        outputs.extend(told(self.pace.ends(true, now_ms)));
+        outputs.extend(told(self.response_timing.ends(true, now_ms)));
         outputs
     }
 
@@ -257,7 +257,7 @@ impl Translator {
         outputs.extend(self.leave_calls());
         let end = std::mem::replace(&mut self.end, Ok(TurnEnd::Finished));
         let was_cut_off = was_stopped || end.is_err();
-        outputs.extend(told(self.pace.ends(was_cut_off, now_ms)));
+        outputs.extend(told(self.response_timing.ends(was_cut_off, now_ms)));
         if std::mem::take(&mut self.was_blocked) {
             outputs.push(Output::Event(EventKind::blocked(Blocked::default())));
         }
@@ -329,7 +329,8 @@ impl Translator {
         }
         let is = status(&call);
         if was != Some(is) {
-            self.pace.runs(id, is == StepStatus::Running, now_ms);
+            self.response_timing
+                .runs(id, is == StepStatus::Running, now_ms);
         }
         let after = self.read(id, &call, is);
         self.calls.insert(id.to_owned(), call);

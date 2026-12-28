@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 type Stretch = (u64, u64);
 
 #[derive(Debug, Default)]
-pub struct Pace {
+pub struct ResponseTiming {
     is_in_a_turn: bool,
     free_since_ms: Option<u64>,
     longest: Option<Stretch>,
@@ -13,7 +13,7 @@ pub struct Pace {
     waits_for_its_calls: Option<Stretch>,
 }
 
-impl Pace {
+impl ResponseTiming {
     pub fn begins(&mut self, asked_ms: u64) {
         if !std::mem::replace(&mut self.is_in_a_turn, true) {
             self.free_since_ms = Some(asked_ms);
@@ -115,7 +115,7 @@ mod tests {
     use Does::{Ran, Runs, Used, Writes};
 
     fn told(does: &[(u64, Does)], was_cut_off: bool, over_ms: u64) -> Vec<(usize, u64, u64, bool)> {
-        let mut pace = Pace::default();
+        let mut pace = ResponseTiming::default();
         pace.begins(0);
         let mut all = vec![];
         for (at, (now_ms, does)) in does.iter().enumerate() {
@@ -197,7 +197,7 @@ mod tests {
 
     #[test]
     fn nothing_is_said_of_what_happens_between_turns() {
-        let mut pace = Pace::default();
+        let mut pace = ResponseTiming::default();
         assert_eq!(pace.writes(), None);
         pace.runs("1", false, 5);
         assert_eq!(pace.has_responded(6), []);
