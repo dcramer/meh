@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
 val LocalCovered = staticCompositionLocalOf { false }
+val LocalUnderThreads = staticCompositionLocalOf { false }
 val LocalBehindMenu = staticCompositionLocalOf { false }
 val LocalOnCoverToasts = staticCompositionLocalOf<((Boolean) -> Unit)?> { null }
 private val LocalInDrawer = staticCompositionLocalOf { false }
@@ -302,7 +303,7 @@ private fun Drawer(
         )
         val hidden = if (out || trail.panel != null) Modifier.clearAndSetSemantics {} else Modifier
         Box(hidden.fillMaxSize().safeDrawingPadding()) {
-            CompositionLocalProvider(LocalInDrawer provides true) {
+            CompositionLocalProvider(LocalInDrawer provides true, LocalUnderThreads provides out) {
                 MainPane(gateway, choosing, card, trail, kept) { trail.atThreads = true }
             }
         }

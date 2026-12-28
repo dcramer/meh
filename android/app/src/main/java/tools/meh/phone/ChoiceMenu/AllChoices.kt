@@ -68,7 +68,7 @@ private fun AllChoices(
     val rows = if (typed.isBlank()) everything else found ?: everything
     val scroll = rememberLazyListState()
     val isDragged by scroll.interactionSource.collectIsDraggedAsState()
-    BackHandler(onBack = back)
+    BackHandler(!LocalUnderThreads.current, back)
     DisposableEffect(keyboard) { onDispose { keyboard.clearFocus() } }
     LaunchedEffect(isDragged) { if (isDragged) keyboard.clearFocus() }
     LaunchedEffect(found) { scroll.scrollToItem(0) }
