@@ -1,4 +1,5 @@
 mod carrying_out;
+mod connector_add;
 mod delivering;
 mod end_to_end;
 mod extension_install;
@@ -169,6 +170,7 @@ struct Office {
     worker: Worker,
     laptop: DeviceId,
     phone: DeviceId,
+    project: ProjectId,
     thread: ThreadId,
 }
 
@@ -187,6 +189,7 @@ impl Office {
             worker: Worker::joins(&gateway, 2),
             laptop: joins(&gateway, 9, "laptop", DeviceKind::App),
             phone: joins(&gateway, 8, "phone", DeviceKind::Phone),
+            project: ProjectId::made_at(1),
             thread: ThreadId::made_at(1),
             gateway,
             bench,
@@ -212,7 +215,7 @@ impl Office {
         };
         info.threads.sets_parents = true;
         let threads = threads.iter().cloned();
-        let threads = threads.map(|(id, its)| (id, (ProjectId::made_at(1), its)));
+        let threads = threads.map(|(id, its)| (id, (self.project, its)));
         let threads: BTreeMap<_, _> = threads.collect();
         self.worker.reports(&self.gateway, hello(info, threads));
     }
@@ -234,7 +237,7 @@ impl Office {
     fn lists(&self, thread: ThreadId, summary: Summary) {
         let report = Report::Thread {
             thread,
-            project: ProjectId::made_at(1),
+            project: self.project,
             summary: Box::new(summary),
         };
         self.worker.reports(&self.gateway, report);

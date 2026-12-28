@@ -454,7 +454,7 @@ fn names_near_ours_are_told_apart_too() {
         );
     }
     for it in &ALL {
-        let mut called = ALL.iter().filter(|other| is_called(other, it.name));
+        let mut called = ALL.iter().filter(|other| looks_like(it.name, other.name));
         assert_eq!(called.next().map(|other| other.name), Some(it.name));
         assert_eq!(called.next(), None, "{}", it.name);
     }

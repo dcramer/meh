@@ -2,17 +2,19 @@
 mod tests;
 
 use super::{
+    add_server::{AddServer, Prepared},
     keys::{self, ConnectorKey, NewSecret},
     offers::{self, Taken},
     servers::{as_listed, as_sent, free_name, read, starts_with_a_variable},
-    trying, was_removed,
+    was_removed,
 };
 use crate::{
     gateway::{
-        Gateway, GatewayError, Keep, Result, Step, View,
+        Gateway, GatewayError, Result, Step, View,
         base::secrets::Given,
         shared::{
             access::Caller,
+            permissions::Outcome,
             servers::with_key,
             sign_ins::{self, Network},
         },
@@ -21,10 +23,7 @@ use crate::{
     secrets::connector_secret,
 };
 use meh_link::{
-    api::{
-        Scope,
-        connectors::{AddConnector, AddFrom, Added, NewConnector, NewKey, Next},
-    },
+    api::connectors::{AddConnector, AddFrom, NewConnector, NewKey, Next},
     servers::secrets,
     shared::{For, McpServer, State as Settings, UsedIn},
 };
@@ -38,26 +37,47 @@ struct New {
     network: Option<Network>,
 }
 
-pub async fn add_connector(gateway: Gateway, caller: Caller, asked: AddConnector) -> Result<Added> {
-    let id = asked.connector;
-    if let Some(next) = gateway.with(|core| next_of(&core.view(), id)) {
-        return Ok(Added { next });
-    }
-    let mut new = what_is_new(&gateway, &caller, &asked).await?;
-    if asked.key.is_none() {
-        (new.server, new.network) = sign_ins::with_its_sign_in(&gateway, None, new.server).await;
-    }
-    let caller = gateway.admits_again(&caller, &[Scope::Admin])?;
-    gateway.with(|core| {
-        let next = core.act(&caller, Keep::ForSure, |step| add(step, &asked, new))?;
-        if next != Next::SignIn {
-            trying::again(&mut core.view(), &caller, id.into());
-        }
-        Ok(Added { next })
-    })
+pub struct ByHand {
+    connector: ConnectorId,
+    name: String,
+    server: McpServer,
+    used_in: UsedIn,
+    is_offered: bool,
+    network: Option<Network>,
 }
 
-fn next_of(view: &View, connector: ConnectorId) -> Option<Next> {
+pub(super) async fn to_add(
+    gateway: &Gateway,
+    caller: &Caller,
+    asked: AddConnector,
+) -> Result<(AddServer, Prepared)> {
+    let mut new = what_is_new(gateway, caller, &asked).await?;
+    if asked.key.is_none() {
+        (new.server, new.network) = sign_ins::with_its_sign_in(gateway, None, new.server).await;
+    }
+    let New {
+        name,
+        server,
+        is_for,
+        keys,
+        network,
+    } = new;
+    let its = ByHand {
+        connector: asked.connector,
+        name,
+        server,
+        used_in: is_for.map_or(asked.used_in, UsedIn::from),
+        is_offered: matches!(asked.from, AddFrom::Offer { .. }),
+        network,
+    };
+    let key = asked.key;
+    Ok((
+        AddServer::Hand(Box::new(its)),
+        Prepared::ByHand { keys, key },
+    ))
+}
+
+pub(super) fn next_of(view: &View, connector: ConnectorId) -> Option<Next> {
     let its = view.index().state.connectors.get(&connector)?;
     let secrets = view.secrets();
     let has = |name: &str| secrets.called(&connector_secret(connector, name)).is_some();
@@ -129,24 +149,24 @@ fn from_a_device(taken: Taken) -> New {
     }
 }
 
-fn with_what_was_given(new: New, key: Option<&NewKey>) -> Result<New> {
+fn with_what_was_given(
+    called: &str,
+    server: McpServer,
+    mut keys: Vec<NewSecret>,
+    key: Option<&NewKey>,
+) -> Result<(McpServer, Vec<NewSecret>)> {
     let Some(NewKey { name, value }) = key else {
-        return Ok(new);
+        return Ok((server, keys));
     };
     let value = value.0.trim();
     if value.is_empty() {
         return Err(GatewayError::Worker("that key is empty".into()));
     }
-    let (server, secret) = with_key(&new.name, new.server, name.as_deref())?;
+    let (server, secret) = with_key(called, server, name.as_deref())?;
     let value = as_sent(&server, &secret, value.to_owned());
-    let mut keys = new.keys;
     keys.retain(|its| its.name != secret);
     keys.push(NewSecret::by_you(secret, value, now_ms()));
-    Ok(New {
-        server,
-        keys,
-        ..new
-    })
+    Ok((server, keys))
 }
 
 fn next(server: &McpServer, has: impl Fn(&str) -> bool) -> Next {
@@ -164,33 +184,32 @@ pub(super) fn a_free_name(settings: &Settings, name: &str, used_in: &UsedIn) -> 
     free_name(name, |name| settings.is_called(name, used_in))
 }
 
-fn add(step: &mut Step, asked: &AddConnector, new: New) -> Result<Next> {
-    let connector = asked.connector;
+pub(super) fn save(
+    step: &mut Step,
+    its: ByHand,
+    keys: Vec<NewSecret>,
+    key: Option<&NewKey>,
+) -> Result<Outcome> {
+    let ByHand {
+        connector,
+        name,
+        server,
+        used_in,
+        is_offered,
+        network,
+    } = its;
     if let Some(its) = step.settings().connectors.get(&connector) {
-        let has = |name: &str| step.has_secret(&connector_secret(connector, name));
-        return Ok(next(&its.server, has));
+        return Ok(is_there(&its.name));
     }
     if step.is_gone(connector) {
         return Err(was_removed());
     }
-    let used_in = new.is_for.clone().map(UsedIn::from);
-    let used_in = used_in.unwrap_or_else(|| asked.used_in.clone());
-    let is_offered = matches!(asked.from, AddFrom::Offer { .. });
-    if is_offered && offers::is_yours(step.settings(), &new.server, &used_in) {
+    if is_offered && offers::is_yours(step.settings(), &server, &used_in) {
         return Err(GatewayError::Worker("you have that one already".into()));
     }
-    let new = New {
-        name: a_free_name(step.settings(), &new.name, &used_in),
-        ..new
-    };
-    let New {
-        name,
-        server,
-        keys,
-        network,
-        ..
-    } = with_what_was_given(new, asked.key.as_ref())?;
-    let next = next(&server, |name| keys.iter().any(|key| key.name == name));
+    let name = a_free_name(step.settings(), &name, &used_in);
+    let (server, keys) = with_what_was_given(&name, server, keys, key)?;
+    let outcome = is_there(&name);
     let url = match &server {
         McpServer::Http { url, .. } => url.clone(),
         McpServer::Command { .. } => String::new(),
@@ -205,5 +224,12 @@ fn add(step: &mut Step, asked: &AddConnector, new: New) -> Result<Next> {
     for key in keys {
         keys::keep(step, connector, key)?;
     }
-    Ok(next)
+    Ok(outcome)
+}
+
+fn is_there(name: &str) -> Outcome {
+    Outcome {
+        says: format!("{name} is there"),
+        renews_agent: false,
+    }
 }

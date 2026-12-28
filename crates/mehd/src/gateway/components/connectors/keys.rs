@@ -37,7 +37,7 @@ pub(in crate::gateway) struct ConnectorKey {
     pub(super) on: Option<DeviceId>,
 }
 
-pub(super) struct NewSecret {
+pub(in crate::gateway) struct NewSecret {
     pub(super) name: String,
     pub(super) value: String,
     pub(super) is: ConnectorKey,

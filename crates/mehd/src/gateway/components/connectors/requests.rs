@@ -1,5 +1,5 @@
 use super::{
-    adding::add_connector,
+    adding::{next_of, to_add},
     icons::look_for_icons,
     keys::{remove_connector_key, set_connector_key},
     offers::get_offers,
@@ -8,16 +8,17 @@ use super::{
     state::Known,
     tools_of,
     trying::{again, schedule_sign_in_probe, try_connector},
+    was_removed,
 };
 use crate::gateway::{
     Gateway, Result, View,
-    shared::{access::Caller, api::Routes, settings::set, sign_ins},
+    shared::{access::Caller, api::Routes, permissions::approve_by_hand, settings::set, sign_ins},
 };
 use meh_link::{
     api::{
         connectors::{
-            ChangeConnector, ConnectorPage, FinishSignIn, GetConnector, RemoveConnector, SignOut,
-            SignedOut,
+            AddConnector, Added, ChangeConnector, ConnectorPage, FinishSignIn, GetConnector, Next,
+            RemoveConnector, SignOut, SignedOut,
         },
         tools::{ConnectorTools, GetConnectorTools},
     },
@@ -39,6 +40,27 @@ pub fn routes() -> Routes {
         .on(look_for_icons)
         .on(set::<ChangeConnector>)
         .on(set::<RemoveConnector>)
+}
+
+pub(super) async fn add_connector(
+    gateway: Gateway,
+    caller: Caller,
+    asked: AddConnector,
+) -> Result<Added> {
+    let id = asked.connector;
+    if let Some(next) = gateway.with(|core| next_of(&core.view(), id)) {
+        return Ok(Added { next });
+    }
+    let (action, prepared) = to_add(&gateway, &caller, asked).await?;
+    gateway.with(|core| {
+        let approval = approve_by_hand(&core.view(), &caller, action)?;
+        core.apply_approved(approval, prepared)?;
+        let next = next_of(&core.view(), id).ok_or_else(was_removed)?;
+        if next != Next::SignIn {
+            again(&mut core.view(), &caller, id.into());
+        }
+        Ok(Added { next })
+    })
 }
 
 async fn finish(gateway: Gateway, caller: Caller, asked: FinishSignIn) -> Result<()> {

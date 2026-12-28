@@ -1,3 +1,4 @@
+mod add_server;
 mod adding;
 mod connecting;
 pub mod icons;
@@ -5,6 +6,8 @@ mod keys;
 mod known;
 mod offers;
 mod older;
+mod public_address;
+mod requested;
 mod requests;
 mod servers;
 mod service_proxy;
@@ -29,8 +32,10 @@ use meh_link::{
 use meh_proto::id::{ConnectorId, DeviceId};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub use add_server::AddServer;
 pub use icons::icon_png;
 pub use older::without_services;
+pub use requested::{add, listed_for_agents, names_a_known_one};
 pub use requests::routes;
 pub use service_proxy::proxy_request;
 pub use serving::{ask, looks_up_a_skill, runs_there, serve, until_its_listed};
@@ -57,6 +62,7 @@ pub struct State {
     skills: skills::AllListed,
     asking: tools::Asking,
     heard: BTreeMap<DeviceId, BTreeMap<ConnectorId, Heard>>,
+    untried: BTreeSet<ConnectorId>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

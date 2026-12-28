@@ -68,6 +68,13 @@ struct Mixed {
     groups: BTreeMap<String, InGroup>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProjectAccess {
+    On,
+    Off,
+    Elsewhere,
+}
+
 enum Shared<'a> {
     Project(ProjectId),
     Group(&'a String),
@@ -440,6 +447,38 @@ impl UsedIn {
             }
     }
 
+    pub fn only_in(id: ProjectId, project: &Project) -> Self {
+        match (project.is_for_chats, &project.group) {
+            (false, _) => For::Project(id).into(),
+            (true, None) => Self {
+                projects: false,
+                ..Self::OUTSIDE_GROUPS
+            },
+            (true, Some(group)) => {
+                let its = InGroup {
+                    chats: Some(true),
+                    projects: Some(false),
+                    picked: BTreeSet::new(),
+                };
+                Self {
+                    groups: [(group.clone(), its)].into(),
+                    ..Self::NOWHERE
+                }
+            }
+        }
+    }
+
+    pub fn access_of(&self, id: ProjectId, project: &Project) -> ProjectAccess {
+        if self.includes(id, project) {
+            return ProjectAccess::On;
+        }
+        let is_turned_off = self.own.get(&id) == Some(&false);
+        match is_turned_off && self.has_projects_in(project.group.as_ref()) {
+            true => ProjectAccess::Off,
+            false => ProjectAccess::Elsewhere,
+        }
+    }
+
     pub fn reaches(&self, group: Option<&String>) -> bool {
         match group {
             None => self.chats || self.projects || self.groups.values().any(InGroup::has_a_kind_on),
@@ -620,6 +659,19 @@ fn those_of(
 }
 
 impl State {
+    pub fn connector_access(&self, connector: ConnectorId, id: ProjectId) -> ProjectAccess {
+        let its = self.connectors.get(&connector).zip(self.projects.get(&id));
+        let Some((its, project)) = its else {
+            return ProjectAccess::Elsewhere;
+        };
+        let access = its.used_in.access_of(id, project);
+        let is_hidden = || !those_of(&self.connectors, id, project).contains(&connector);
+        match access {
+            ProjectAccess::On if is_hidden() => ProjectAccess::Elsewhere,
+            _ => access,
+        }
+    }
+
     pub fn share_connectors(&mut self) {
         for (id, project) in &mut self.projects {
             project.connectors = those_of(&self.connectors, *id, project);

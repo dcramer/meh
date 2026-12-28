@@ -45,7 +45,7 @@ use std::{
 use url::{Host, Url};
 pub use used_by::For;
 pub(crate) use used_by::as_older_ones_read_it;
-pub use used_in::UsedIn;
+pub use used_in::{ProjectAccess, UsedIn};
 pub use whose::Whose;
 
 const LONG_ENOUGH_TO_DIFFER: usize = 16;

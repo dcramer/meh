@@ -42,6 +42,9 @@ async fn only_public_addresses_of_a_name_are_left() {
     assert!(!names.only_leads_out("home.example").await);
     assert!(!names.only_leads_out("gone.example").await);
     assert!(names.only_leads_out("out.example").await);
+    assert!(!names.is_public("both.example").await.unwrap());
+    assert!(names.is_public("out.example").await.unwrap());
+    names.is_public("gone.example").await.unwrap_err();
     let both = led_to(&names, "both.example").await;
     assert_eq!(both, ["8.8.8.8:443"], "the other is on its own network");
 }

@@ -100,7 +100,13 @@ pub(super) fn whats_new(view: &mut View) {
         whose.extension().is_some() && !couldnt.contains_key(whose) && !is_under_way(view, *whose)
     };
     let new: Vec<_> = serving::unknown(view).into_iter().filter(is_new).collect();
-    for whose in new {
+    let untried = std::mem::take(&mut view.mine_mut::<State>().untried);
+    let untried = untried.into_iter().map(Whose::from);
+    let untried = untried.filter(|whose| {
+        serving::of(&view.index().state, *whose).is_some() && serving::can_be_asked(view, *whose)
+    });
+    let untried: Vec<_> = untried.collect();
+    for whose in new.into_iter().chain(untried) {
         looks_later(view, whose);
     }
 }

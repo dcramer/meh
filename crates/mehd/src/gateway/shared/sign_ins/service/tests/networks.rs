@@ -135,12 +135,12 @@ async fn a_company_server_keeps_its_sign_in_on_its_own_network_or_on_the_interne
         });
         let server = server.await;
         let address = format!("{}/mcp", server.at);
-        let wants = world.sign_ins.wants_one(&address, None).await.unwrap();
-        let expected = Wants {
-            a_sign_in: true,
+        let checked = world.sign_ins.check_access(&address, None).await;
+        let expected = Checked {
+            access: ServerAccess::NeedsSignIn,
             network: Some(Network::Local),
         };
-        assert_eq!(wants, expected);
+        assert_eq!(checked, expected);
         for is_from_before in [false, true] {
             let mut session = world.signs_in(&server).await.unwrap();
             assert_eq!(session.network, Some(Network::Local));
@@ -218,8 +218,9 @@ async fn a_page_that_isnt_a_sign_in_decides_nothing() {
     for path in ["/free", "/not-there"] {
         let server = on_the_internet(ON_THE_INTERNET, |_| {}).await;
         let address = format!("{}{path}", server.at);
-        let wants = world.sign_ins.wants_one(&address, None).await;
-        assert_eq!(wants.unwrap(), Wants::default(), "{path}");
+        let checked = world.sign_ins.check_access(&address, None).await;
+        assert_ne!(checked.access, ServerAccess::NeedsSignIn, "{path}");
+        assert_eq!(checked.network, None, "{path}");
     }
 }
 

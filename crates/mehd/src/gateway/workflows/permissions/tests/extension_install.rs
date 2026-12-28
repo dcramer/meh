@@ -799,13 +799,11 @@ async fn settings_say_whats_there_and_what_can_change() {
     ] {
         assert_eq!(shop.reads_settings(about).unwrap(), read, "{about}");
     }
-    for about in ["keys", "a Linear connector", ""] {
+    for about in ["keys", ""] {
         let read = shop.reads_settings(about).unwrap();
         assert_eq!(read["areas"][0]["about"], "extensions", "{about}");
         let change = &read["areas"][0]["changes"][0];
         assert_eq!(change["change"], "extension_install");
-        let connectors = read["connectors"].as_str().unwrap();
-        assert!(connectors.contains("Settings > Connectors"));
     }
 }
 

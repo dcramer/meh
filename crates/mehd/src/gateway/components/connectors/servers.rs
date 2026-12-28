@@ -1,4 +1,4 @@
-use super::known::{ALL, Popular};
+use super::known::{ALL, Popular, whose};
 use meh_link::{
     servers::{AUTHORIZATION, LeadsTo, after_its_host, host_in_sight, package},
     shared::McpServer,
@@ -293,9 +293,18 @@ pub fn leads_to(server: &McpServer) -> LeadsTo {
     }
 }
 
+const SHORTEST_INSIDE: usize = 5;
+const ADDED_TO_NAMES: [&str; 12] = [
+    "mcp", "app", "api", "hq", "get", "my", "ai", "io", "cloud", "server", "tools", "use",
+];
+
 fn how_it_looks(c: char) -> char {
     match c {
         'i' | '1' | 'ı' | 'í' | 'ì' | 'ï' | 'і' | 'ї' | 'ӏ' | 'ι' => 'l',
+        '3' => 'e',
+        '4' => 'a',
+        '5' => 's',
+        '7' => 't',
         '0' | 'о' | 'ο' | 'ö' | 'ó' => 'o',
         'а' | 'α' | 'á' | 'à' | 'ä' => 'a',
         'е' | 'ё' | 'é' | 'è' | 'ë' => 'e',
@@ -318,20 +327,53 @@ fn how_it_looks(c: char) -> char {
     }
 }
 
-fn is_called(it: &Popular, name: &str) -> bool {
-    let looks = |words: &str| words.chars().map(how_it_looks).collect::<String>();
+fn looks(words: &str) -> String {
+    words.chars().map(how_it_looks).collect()
+}
+
+pub fn looks_like(name: &str, other: &str) -> bool {
     let name = name.to_lowercase();
     let words = name.split(|c: char| !c.is_alphanumeric());
     let words = words.filter(|word| !["mcp", "server", "app"].contains(word));
     let words: Vec<_> = words.collect();
     let is_a_number = |word: &str| word.chars().all(|c| c.is_ascii_digit());
     let unnumbered = words.iter().filter(|word| !is_a_number(word));
-    let its = looks(&it.name.to_lowercase());
-    its == looks(&words.concat()) || its == looks(&unnumbered.copied().collect::<String>())
+    let its = other.to_lowercase();
+    let its: String = its.chars().filter(|c| c.is_alphanumeric()).collect();
+    let its = looks(&its);
+    !its.is_empty()
+        && (its == looks(&words.concat()) || its == looks(&unnumbered.copied().collect::<String>()))
+}
+
+pub fn imitated_by(host: &str) -> Option<&'static Popular> {
+    if whose(host).is_some() {
+        return None;
+    }
+    ALL.iter().find(|it| has_name_in_it(host, it.name))
+}
+
+pub fn has_name_in_it(host: &str, name: &str) -> bool {
+    let its = name.to_lowercase();
+    let its: String = its.chars().filter(|c| c.is_alphanumeric()).collect();
+    let its = looks(&its);
+    let is_long = its.chars().count() >= SHORTEST_INSIDE;
+    let is_around = |label: &str| {
+        let label = looks(&label.replace('-', ""));
+        let mut added = ADDED_TO_NAMES.iter().map(|more| looks(more));
+        is_long && label.contains(&its)
+            || added.any(|more| label == more.clone() + &its || label == its.clone() + &more)
+    };
+    let mut labels = host.split('.');
+    !its.is_empty()
+        && labels.any(|label| {
+            looks_like(label, name)
+                || label.split('-').any(|part| looks_like(part, name))
+                || is_around(label)
+        })
 }
 
 pub fn the_real_one(name: &str, server: &McpServer) -> Option<String> {
-    let it = ALL.iter().find(|it| is_called(it, name))?;
+    let it = ALL.iter().find(|it| looks_like(name, it.name))?;
     let is_there = match server {
         McpServer::Http { url, .. } => it.hosts().contains(&&*host_in_sight(url)),
         McpServer::Command { .. } => false,

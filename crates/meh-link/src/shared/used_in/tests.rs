@@ -683,3 +683,69 @@ fn whats_saved_reads_as_it_did_and_an_older_one_reads_what_it_knows() {
     let read: UsedIn = serde_json::from_value(limited.clone()).unwrap();
     assert_eq!(its(read), limited);
 }
+
+#[test]
+fn what_an_agent_adds_is_only_where_it_is() {
+    let all = All::new();
+    let json_of = |its: &UsedIn| serde_json::to_string(its).unwrap();
+    for name in ALL {
+        let id = project(name);
+        let used_in = UsedIn::only_in(id, &all.state.projects[&id]);
+        let used_in: UsedIn = serde_json::from_str(&json_of(&used_in)).unwrap();
+        let used_in = used_in.found_in(&all.state, None).unwrap();
+        for other in ALL {
+            let project = &all.state.projects[&project(other)];
+            let is_on = used_in.includes(super::tests::project(other), project);
+            assert_eq!(is_on, name == other, "{name} in {other}");
+        }
+    }
+    let work = &all.state.projects[&project(WORK_CHATS)];
+    let its = json_of(&UsedIn::only_in(project(WORK_CHATS), work));
+    assert!(!its.contains("mixed"), "older ones read it: {its}");
+}
+
+#[test]
+fn one_that_is_only_elsewhere_isnt_told_from_one_that_isnt_there() {
+    use ProjectAccess::{Elsewhere, Off, On};
+    let all = All::new();
+    let access = |its: &UsedIn, name: &str| {
+        its.access_of(project(name), &all.state.projects[&project(name)])
+    };
+    let mut without_web = UsedIn::default();
+    turns(In(WEB), false)(&mut without_web, &all.state);
+    let mut only_chats = UsedIn::NOWHERE;
+    only_chats.turn_chats(true);
+    let chats = &all.state.projects[&project(CHATS)];
+    let mut not_work = UsedIn::default();
+    not_work.turn_group("Work", false);
+    for (used_in, expected) in [
+        (not_work, [Elsewhere, Elsewhere, On, On, Elsewhere]),
+        (UsedIn::default(), [On, On, On, On, On]),
+        (without_web, [Off, On, On, On, On]),
+        (
+            only(API).into(),
+            [Elsewhere, On, Elsewhere, Elsewhere, Elsewhere],
+        ),
+        (
+            only(CALC).into(),
+            [Elsewhere, Elsewhere, On, Elsewhere, Elsewhere],
+        ),
+        (work().into(), [On, On, Elsewhere, Elsewhere, On]),
+        (
+            UsedIn::OUTSIDE_GROUPS,
+            [Elsewhere, Elsewhere, On, On, Elsewhere],
+        ),
+        (UsedIn::NOWHERE, [Elsewhere; 5]),
+        (only_chats, [Elsewhere, Elsewhere, Elsewhere, On, On]),
+        (
+            UsedIn::only_in(project(CHATS), chats),
+            [Elsewhere, Elsewhere, Elsewhere, On, Elsewhere],
+        ),
+    ] {
+        assert_eq!(
+            ALL.map(|name| access(&used_in, name)),
+            expected,
+            "{used_in:?}"
+        );
+    }
+}

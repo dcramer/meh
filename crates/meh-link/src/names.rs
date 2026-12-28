@@ -172,11 +172,16 @@ impl Names {
     }
 
     pub async fn only_leads_out(&self, name: &str) -> bool {
-        let Ok(found) = (self.look_up)(name.to_owned()).await else {
-            return false;
-        };
+        self.is_public(name).await.unwrap_or(false)
+    }
+
+    pub async fn is_public(&self, name: &str) -> io::Result<bool> {
+        let found = (self.look_up)(name.to_owned()).await?;
         let all = found.len();
-        all > 0 && self.safe_among(found, ENCRYPTED).await.len() == all
+        if all == 0 {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        Ok(self.safe_among(found, ENCRYPTED).await.len() == all)
     }
 
     async fn leave_translated(&self, found: &mut Vec<IpAddr>) -> bool {

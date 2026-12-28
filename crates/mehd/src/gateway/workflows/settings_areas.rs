@@ -1,6 +1,7 @@
 use super::permissions::change_called;
 use crate::gateway::{
-    GatewayError, Result, View, components::extensions::listed_for_agents,
+    GatewayError, Result, View,
+    components::{connectors, extensions},
     shared::permissions::AskedBy,
 };
 use meh_proto::id::ThreadId;
@@ -8,18 +9,27 @@ use serde_json::{Map, Value, json};
 
 struct Area {
     name: &'static str,
+    has_name: fn(&str) -> bool,
     changes: &'static [&'static str],
     lists: fn(&View, AskedBy) -> Vec<Value>,
 }
 
-const AREAS: &[Area] = &[Area {
-    name: "extensions",
-    changes: &["extension_install"],
-    lists: listed_for_agents,
-}];
+const AREAS: &[Area] = &[
+    Area {
+        name: "extensions",
+        has_name: |_| false,
+        changes: &["extension_install"],
+        lists: extensions::listed_for_agents,
+    },
+    Area {
+        name: "connectors",
+        has_name: connectors::names_a_known_one,
+        changes: &["connector_add"],
+        lists: connectors::listed_for_agents,
+    },
+];
 
 const CALL_AGAIN: &str = "Call settings_read again with about set to exactly one of these areas";
-const CONNECTORS: &str = "They're the person's to add, under Settings > Connectors. Some services, such as Sentry, are extensions";
 const THE_REST: &str = "Everything else in meh is the person's to change, under Settings";
 
 impl Area {
@@ -54,14 +64,20 @@ fn overview() -> Value {
         json!({"about": its.name, "changes": changes})
     });
     let areas: Vec<_> = areas.collect();
-    json!({"areas": areas, "next": CALL_AGAIN, "connectors": CONNECTORS, "rest": THE_REST})
+    json!({"areas": areas, "next": CALL_AGAIN, "rest": THE_REST})
 }
 
 pub fn read(view: &View, thread: ThreadId, about: &str) -> Result<String> {
     let listed = view.index().threads.get(&thread);
     let project = listed.ok_or(GatewayError::NoThread)?.project;
-    let mut areas = AREAS.iter();
-    let its = match areas.find(|its| its.is_named_in(about)) {
+    let named: Vec<_> = AREAS.iter().filter(|its| its.is_named_in(about)).collect();
+    let has_name = || AREAS.iter().find(|its| (its.has_name)(about));
+    let area = match named[..] {
+        [area] => Some(area),
+        [] => has_name(),
+        _ => None,
+    };
+    let its = match area {
         Some(area) => area.describe(view, AskedBy { thread, project }),
         None => overview(),
     };

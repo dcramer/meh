@@ -260,8 +260,8 @@ struct SignsInAt<'a> {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Wants {
-    pub a_sign_in: bool,
+pub struct Checked {
+    pub access: ServerAccess,
     pub network: Option<Network>,
 }
 
@@ -503,6 +503,15 @@ impl<T: Ord> Turns<T> {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ServerAccess {
+    Open,
+    NeedsSignIn,
+    Refused,
+    #[default]
+    NoAnswer,
+}
+
 #[derive(Clone, Debug)]
 pub struct Services {
     clients: ConnectorClients,
@@ -557,6 +566,10 @@ impl Services {
 
     pub async fn ends_a_shared_one(&self, at: Option<&str>) -> Option<OwnedRwLockWriteGuard<()>> {
         Some(self.shared.of(at?.to_owned()).write_owned().await)
+    }
+
+    pub fn internet(&self) -> &Internet {
+        &self.internet
     }
 
     pub fn guarded(&self) -> Option<&Sender> {
@@ -655,18 +668,35 @@ impl Services {
         }
     }
 
-    pub async fn wants_one(&self, server: &str, network: Option<Network>) -> Result<Wants> {
-        let at = safe(server)?;
-        let (client, greeting) = self.greet_from_the_right_client(&at, network).await?;
-        let turns_you_away = [StatusCode::UNAUTHORIZED, StatusCode::FORBIDDEN];
-        if !turns_you_away.contains(&greeting.status) {
-            return Ok(Wants::default());
+    pub fn is_guarded_on_the_internet(&self, server: &str) -> bool {
+        let access = |at| self.clients.access(&at, Some(Network::Internet));
+        safe(server).is_ok_and(|at| access(at) == Access::Guarded)
+    }
+
+    pub async fn check_access(&self, server: &str, network: Option<Network>) -> Checked {
+        let Ok(at) = safe(server) else {
+            return Checked::default();
+        };
+        let greeted = self.greet_from_the_right_client(&at, network).await;
+        let Ok((client, greeting)) = greeted else {
+            return Checked::default();
+        };
+        let access = match greeting.status {
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+                let found = found(&client, &at, &greeting).await;
+                match found.is_ok_and(|found| found.issuer.lets_apps_in()) {
+                    true => ServerAccess::NeedsSignIn,
+                    false => ServerAccess::Refused,
+                }
+            }
+            status if status.is_success() => ServerAccess::Open,
+            _ => ServerAccess::NoAnswer,
+        };
+        let learned = self.clients.learned(&at, &client);
+        Checked {
+            access,
+            network: learned.filter(|_| access == ServerAccess::NeedsSignIn),
         }
-        let found = found(&client, &at, &greeting).await?;
-        Ok(Wants {
-            a_sign_in: found.issuer.lets_apps_in(),
-            network: self.clients.learned(&at, &client),
-        })
     }
 
     async fn begin_at(
@@ -1860,10 +1890,9 @@ mod tests {
     async fn a_server_wants_a_sign_in_if_it_turns_you_away_and_meh_could_sign_in() {
         let sign_ins = Services::default();
         let wants_one = async |server: &Server, path: &str| {
-            let wants_one = sign_ins
-                .wants_one(&format!("{}{path}", server.at), None)
-                .await;
-            wants_one.is_ok_and(|wants| wants.a_sign_in)
+            let address = format!("{}{path}", server.at);
+            let checked = sign_ins.check_access(&address, None).await;
+            checked.access == ServerAccess::NeedsSignIn
         };
         let server = serve(|_| {}).await;
         assert!(wants_one(&server, "/mcp").await);

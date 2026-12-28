@@ -1,7 +1,10 @@
 use super::carrying_out::{CarriedOut, carry_out};
 use crate::gateway::{
     Gateway, GatewayError, Result, View,
-    components::extensions::{InstallExtension, InstallOffered, LookForRepository, install},
+    components::{
+        connectors::{self, AddServer},
+        extensions::{InstallExtension, InstallOffered, LookForRepository, install},
+    },
     shared::{
         access::Caller,
         permissions::{
@@ -124,6 +127,20 @@ fn all() -> Vec<Change> {
         )
         .or::<InstallOffered>()
         .or::<LookForRepository>(),
+        Change::new::<AddServer, _, _>(
+            (
+                "connector_add",
+                "Add one to this project. It takes a sign-in or key only from the person, later",
+            ),
+            &[
+                ("name", "One that's offered here, such as Linear"),
+                (
+                    "address",
+                    "Its https address, if it isn't offered here. Never one with a key in it",
+                ),
+            ],
+            connectors::add,
+        ),
     ];
     #[cfg(test)]
     let ours = ours.into_iter().chain(super::tests::changes()).collect();

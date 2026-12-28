@@ -234,6 +234,12 @@ impl Internet {
         names.map(Names::at_any_port)
     }
 
+    pub async fn is_public(&self, name: &str) -> Result<bool, Unreached> {
+        let names = self.names.as_ref().ok_or(Unreached::BehindAProxy)?;
+        let failed = |why: std::io::Error| names::Unreached::Failed(why.to_string());
+        Ok(names.is_public(name).await.map_err(failed)?)
+    }
+
     pub fn looks_names_up_itself(&self) -> bool {
         self.sender.is_some() && self.names.is_some()
     }

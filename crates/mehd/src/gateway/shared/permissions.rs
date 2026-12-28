@@ -1,6 +1,7 @@
 mod packages;
 mod prompted;
 mod repositories;
+mod servers;
 mod stored;
 #[cfg(test)]
 mod tests;
@@ -12,6 +13,7 @@ pub use prompted::{asker, sentence};
 pub use repositories::{
     AskedBy, LOOKS, NamesRepository, asked_by, asked_ms, has_looked, may_look_again,
 };
+pub use servers::NamesServer;
 pub use stored::{
     ApprovedRequest, Asked, StoredRequest, TABLES, add_call, add_message, by_call, can_lift,
     forget_messages, has_asked, has_lifted, is_subthread, of_thread, one, open, refuse_messages,
@@ -49,6 +51,13 @@ pub trait GuardedAction: Serialize + DeserializeOwned + Send + Sync + 'static {
     }
 
     fn prompt(&self, view: &View) -> std::result::Result<Prompt, Moot>;
+
+    fn why_not(
+        _: &Look,
+        _: &Approval<Self>,
+    ) -> impl Future<Output = Result<Option<String>>> + Send {
+        async { Ok(None) }
+    }
 
     fn prepare(
         look: &Look,

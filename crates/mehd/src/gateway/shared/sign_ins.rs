@@ -46,7 +46,7 @@ use meh_proto::{
 };
 use network::{ConnectorClients, Decided, origin_of};
 use place::Place;
-use service::{Attempt, Ended, Services, Session};
+use service::{Attempt, Checked, Ended, Services, Session};
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Duration,
@@ -59,7 +59,7 @@ pub use hearing::{Listener, answered, heard, hears, is_heard, is_heard_by, turne
 pub use moved::githubs_own_is_its_extensions;
 pub use network::{Access, ConnectorClient, Network};
 pub use renewing::{renew_now, until_renewed};
-pub use service::Error;
+pub use service::{Error, ServerAccess};
 pub use unsaved::keep_unsaved;
 
 const FOUND_WITHIN: Duration = Duration::from_secs(15);
@@ -299,11 +299,9 @@ pub async fn with_its_sign_in(
         let network = whose.and_then(|whose| mine.network(whose, url));
         (mine.services.clone(), network)
     });
-    let wants = timeout(FOUND_WITHIN, services.wants_one(url, network)).await;
-    let wants = wants.ok().and_then(std::result::Result::ok);
-    let wants = wants.unwrap_or_default();
-    *sign_in = wants.a_sign_in;
-    (server, wants.network)
+    let checked = check_access(&services, url, network).await;
+    *sign_in = checked.access == ServerAccess::NeedsSignIn;
+    (server, checked.network)
 }
 
 pub fn why_not_renewed(view: &View, whose: Whose) -> Option<String> {
@@ -311,6 +309,36 @@ pub fn why_not_renewed(view: &View, whose: Whose) -> Option<String> {
     let can_come_back = session.is_over() && can_come_back(view, whose);
     let known = view.mine::<State>().heard.get(&whose);
     known?.renewal_problem.clone().filter(|_| can_come_back)
+}
+
+async fn check_access(services: &Services, address: &str, network: Option<Network>) -> Checked {
+    let checked = timeout(FOUND_WITHIN, services.check_access(address, network)).await;
+    checked.unwrap_or_default()
+}
+
+pub async fn check_public_access(gateway: &Gateway, address: &str) -> ServerAccess {
+    let services = gateway.with(|core| core.view().mine::<State>().services.clone());
+    match services.is_guarded_on_the_internet(address) {
+        true => {
+            let checked = check_access(&services, address, Some(Network::Internet)).await;
+            checked.access
+        }
+        false => ServerAccess::NoAnswer,
+    }
+}
+
+pub fn internet<'a>(view: &'a View<'a>) -> &'a Internet {
+    view.mine::<State>().services.internet()
+}
+
+#[cfg(test)]
+pub fn trust_any_certificate(gateway: &Gateway) {
+    gateway.with(|core| {
+        let mut view = core.view();
+        let services = &mut view.mine_mut::<State>().services;
+        let build = || meh_link::tls::internet().tls_danger_accept_invalid_certs(true);
+        *services = Services::through(build, services.internet().clone(), BuiltIn::default());
+    });
 }
 
 pub fn token(settings: &shared::State, secrets: &Secrets, whose: Whose) -> Option<String> {

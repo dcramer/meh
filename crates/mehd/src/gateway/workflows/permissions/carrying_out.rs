@@ -31,8 +31,19 @@ pub async fn carry_out<A: GuardedAction>(gateway: Gateway, id: PermissionId) -> 
         return Ok(CarriedOut::Done);
     };
     let look = Look::new(gateway.clone());
-    let prepared = timeout(PREPARES_WITHIN, A::prepare(&look, &approval)).await;
+    let prepares = async {
+        match A::why_not(&look, &approval).await? {
+            Some(why) => Ok(Err(why)),
+            None => A::prepare(&look, &approval).await.map(Ok),
+        }
+    };
+    let prepared = timeout(PREPARES_WITHIN, prepares).await;
     let prepared = prepared.unwrap_or_else(|_| Err(Failure::from(TOOK_TOO_LONG).into()));
+    let prepared = match prepared {
+        Ok(Err(why)) => return Ok(CarriedOut::IsMoot(Moot::Gone(why))),
+        Ok(Ok(prepared)) => Ok(prepared),
+        Err(error) => Err(error),
+    };
     gateway.with(|core| {
         core.view().still_works()?;
         let applied = prepared.and_then(|its| core.apply_approved(approval, its));
