@@ -216,6 +216,8 @@ pub fn approve<A: GuardedAction>(
         Err(moot) => return Ok(Approved::Moot(moot)),
     };
     let hash = prompted::hash(action, request.revision(), &prompt);
+    let mut approved = request.clone();
+    approved.is_now(&prompt);
     let now = shown(view, request, action, prompt);
     if asked.format < now.format {
         return Err(Failure::from(TOO_OLD_TO_SHOW).into());
@@ -223,8 +225,7 @@ pub fn approve<A: GuardedAction>(
     if asked.hash != now.hash {
         return Ok(Approved::Changed(now));
     }
-    let request = request.clone().with_approval(&approval, hash);
-    Ok(Approved::Is(request))
+    Ok(Approved::Is(approved.with_approval(&approval, hash)))
 }
 
 pub fn approved<A: GuardedAction>(view: &View, id: PermissionId) -> Result<Option<Approval<A>>> {

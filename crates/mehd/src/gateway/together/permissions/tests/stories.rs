@@ -1027,3 +1027,19 @@ impl Office {
         .await;
     }
 }
+
+#[tokio::test]
+async fn an_approval_keeps_the_words_of_the_question_that_was_approved() {
+    let office = Office::new();
+    let id = office.asked("1", "Den").await;
+    office.renames("Shed");
+    let looked = office.question(id).unwrap();
+    assert_eq!(looked.question.title, "Rename Shed?");
+    assert_eq!(office.yes_to(id, &looked).unwrap(), None);
+    let request = office.gateway.with(|core| {
+        let view = core.view();
+        view.read(|db| crate::gateway::shared::permissions::one(db, id))
+    });
+    let title = request.unwrap().unwrap().title().to_owned();
+    assert!(title.contains("Shed"), "{title}");
+}
