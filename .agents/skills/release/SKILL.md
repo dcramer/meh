@@ -98,7 +98,8 @@ mise x -- node scripts/verify/verify.mjs $made/releases/0.0.9 --version 0.0.9 --
 **A TestFlight build is for the team,** unless the person says it's for the beta, everybody or a release. If you can't tell, ask
 which. The team is the internal group `Team`, which gets every other build too. Only the team's may be ahead of the last nightly, so
 say if it needs a newer `mehd` than that. The commit has to be on `main`, and one whose `scripts/ios.sh` doesn't know
-`testflight team` yet is refused.
+`testflight team` yet is refused. Once `testflight.yml` is submitted, give the person the run link and stop: don't watch or wait for
+it to finish unless asked.
 
 Apple wants each build number of a version to be higher than the last. So make none for the team while a nightly is being made, which
 the script checks. A team build ahead of a draft can also keep that release from TestFlight.
