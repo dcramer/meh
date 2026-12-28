@@ -158,8 +158,6 @@ async fn page_glance_tracks_unread_clears_on_open_and_persists_seen_across_resta
 #[tokio::test(flavor = "multi_thread")]
 async fn opening_page_before_first_poll_records_seen_cursor_and_clears_boolean_unread() {
     let (acme, _bench) = Acme::opens().await;
-    acme.gateway
-        .with(|core| app_opened(core, acme.laptop.id, Software::default()));
     acme.keeps(glance_package());
     acme.signs_in().await;
     acme.says(
@@ -185,6 +183,8 @@ async fn opening_page_before_first_poll_records_seen_cursor_and_clears_boolean_u
         page: Some(alerts_id),
     };
 
+    acme.gateway
+        .with(|core| app_opened(core, acme.laptop.id, Software::default()));
     let looked = look_account(&acme, None).await;
     assert!(matches!(looked.is, Saw::View(_)));
 
