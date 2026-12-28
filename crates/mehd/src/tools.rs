@@ -901,12 +901,8 @@ impl HostCall for Arc<Tools> {
             );
             let answer = ask.instrument(span.clone()).await;
             let answer = answer.map_err(Refusal::for_whoever_called);
-            match &answer {
-                Ok(answer) if answer["isError"] == true => {
-                    meh_telemetry::failed(&span, "tool_error");
-                }
-                Ok(_) => {}
-                Err(refusal) => meh_telemetry::failed(&span, &refusal.code.to_string()),
+            if let Some(error) = mcp_call_error(&method, &answer) {
+                meh_telemetry::failed(&span, &error);
             }
             answer
         })
@@ -1820,6 +1816,17 @@ async fn list(
     })
 }
 
+fn mcp_call_error(method: &str, answer: &Result<Value, Refusal>) -> Option<String> {
+    match answer {
+        Ok(answer) if answer["isError"] == true => Some("tool_error".to_owned()),
+        Ok(_) => None,
+        Err(refusal) if method == "server/discover" && refusal.code == crate::rpc::NO_METHOD => {
+            None
+        }
+        Err(refusal) => Some(refusal.code.to_string()),
+    }
+}
+
 fn page_address(text: &str) -> Result<String, String> {
     if text.parse::<u16>().is_ok() {
         return Ok(format!("http://localhost:{text}/"));
@@ -1902,5 +1909,61 @@ mod tests {
         assert_eq!(waits(json!({"on": ["a"]})), json!({"on": ["a"]}));
         let wrong = with_minutes(json!({"deadline": "soon"})).unwrap_err();
         assert_eq!(wrong.exit, Exit::Usage);
+    }
+
+    #[test]
+    fn server_discover_no_method_probe_is_not_recorded_as_a_failed_span() {
+        let folder = meh_testing::Folder::new();
+        let local_device = crate::test_worker::local_device(&folder);
+        let tools = Arc::new(Tools::default());
+        tools.connect(local_device);
+        let thread = ThreadId::made_at(1);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let recorded = meh_telemetry::testing::spans(false, || {
+            runtime.block_on(async {
+                let ask = |method: &str, params: Value| {
+                    tools.ask_server(
+                        thread,
+                        CallContext::default(),
+                        meh_link::servers::CONNECTORS.to_owned(),
+                        method.to_owned(),
+                        params,
+                    )
+                };
+                let discover = ask("server/discover", json!({})).await.unwrap_err();
+                assert_eq!(discover.code, crate::rpc::NO_METHOD);
+                let invalid = ask("server/discover", json!([])).await.unwrap_err();
+                assert_eq!(invalid.code, crate::rpc::INVALID_PARAMS);
+                let listen = ask("subscriptions/listen", json!({})).await.unwrap_err();
+                assert_eq!(listen.code, crate::rpc::NO_METHOD);
+            });
+        });
+        assert_eq!(recorded.len(), 3, "{recorded:#?}");
+        assert_eq!(recorded[0].name, "server/discover");
+        assert_eq!(recorded[0].data.get("error.type"), None);
+        assert_eq!(recorded[0].data.get("otel.status_code"), None);
+
+        assert_eq!(recorded[1].name, "server/discover");
+        assert_eq!(
+            recorded[1].data.get("error.type"),
+            Some(&Value::from(crate::rpc::INVALID_PARAMS.to_string()))
+        );
+        assert_eq!(
+            recorded[1].data.get("otel.status_code"),
+            Some(&Value::from("ERROR"))
+        );
+
+        assert_eq!(recorded[2].name, "subscriptions/listen");
+        assert_eq!(
+            recorded[2].data.get("error.type"),
+            Some(&Value::from(crate::rpc::NO_METHOD.to_string()))
+        );
+        assert_eq!(
+            recorded[2].data.get("otel.status_code"),
+            Some(&Value::from("ERROR"))
+        );
     }
 }

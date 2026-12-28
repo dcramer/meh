@@ -432,11 +432,12 @@ impl McpProxy {
         {
             return answer;
         }
-        let merged = self.merged_server(local_device, thread, server).await;
+        let merged = || self.merged_server(local_device, thread, server);
         if let Some((method, key, uri_field)) = RESOURCE_LIST_METHODS
             .into_iter()
             .find(|(name, ..)| *name == method)
         {
+            let merged = merged().await;
             let prefix =
                 |backend: &Backend, item: &mut Value| backend.prefix_uri(&mut item[uri_field]);
             let items = self.collect_and_transform(
@@ -449,9 +450,14 @@ impl McpProxy {
             return Ok(json!({key: items.await}));
         }
         match method {
-            "initialize" => Ok(agents_side::greeting(&params, &merged.hello, server)),
-            "tools/list" => Ok(merged.list_tools_response()),
+            "initialize" => Ok(agents_side::greeting(
+                &params,
+                &merged().await.hello,
+                server,
+            )),
+            "tools/list" => Ok(merged().await.list_tools_response()),
             "tools/call" => {
+                let merged = merged().await;
                 let ResolvedTool {
                     backend,
                     original_name,
@@ -474,6 +480,7 @@ impl McpProxy {
                 .await
             }
             "resources/read" => {
+                let merged = merged().await;
                 let uri = params["uri"].as_str().unwrap_or_default().to_owned();
                 let (backend, uri) = merged.resolve_resource_uri(&uri)?;
                 params["uri"] = json!(uri);
@@ -487,6 +494,7 @@ impl McpProxy {
                 Ok(answer)
             }
             "prompts/list" => {
+                let merged = merged().await;
                 let prompts = self
                     .list_merged_prompts(local_device, thread, &merged)
                     .await
@@ -498,6 +506,7 @@ impl McpProxy {
                 Ok(json!({"prompts": prompts.collect::<Vec<_>>()}))
             }
             "prompts/get" => {
+                let merged = merged().await;
                 let (backend, name) = self
                     .resolve_merged_prompt(local_device, thread, &merged, &params["name"])
                     .await?;
@@ -513,6 +522,7 @@ impl McpProxy {
                 Ok(answer)
             }
             "completion/complete" => {
+                let merged = merged().await;
                 let backend = match params["ref"]["type"].as_str() {
                     Some("ref/prompt") => {
                         let prompt_name = &params["ref"]["name"];
@@ -812,5 +822,21 @@ mod tests {
         let unadvertised = merged.resolve_tool(&json!("sentry_made_up_tool")).unwrap();
         assert!(unadvertised.definition.is_none());
         assert!(ServerTarget::for_config(&config).route_key.is_some());
+    }
+
+    #[tokio::test]
+    async fn unsupported_merged_methods_return_before_initializing_servers() {
+        let folder = meh_testing::Folder::new();
+        let local_device = crate::test_worker::local_device(&folder);
+        let thread = ThreadId::made_at(1);
+        for method in ["server/discover", "subscriptions/listen"] {
+            let refused = local_device
+                .mcp_proxy()
+                .handle_agent_request(&local_device, thread, CONNECTORS, method, json!({}))
+                .await
+                .unwrap_err();
+            assert_eq!(refused.code, rpc::NO_METHOD, "{method}");
+        }
+        assert!(local_device.mcp_proxy().merged.lock().unwrap().is_empty());
     }
 }
