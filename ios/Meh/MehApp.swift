@@ -96,7 +96,6 @@ struct Root: View {
     @Environment(\.dynamicTypeSize) private var systemText
     @Environment(\.scenePhase) private var phase
     @AppStorage("theme") private var chosen = Theme.system
-    @AppStorage("show_working_in_sidebar") private var showWorking = false
     @AppStorage("other_threads_open") private var otherThreadsOpen = false
     @State private var host: PageHost?
     @State private var acts: Acts?
@@ -137,7 +136,6 @@ struct Root: View {
         .tint(look.text)
         .preferredColorScheme(theme == .system ? shot?.scheme : look.isDark ? .dark : .light)
         .onChange(of: look) { tellLook(look) }
-        .onChange(of: showWorking) { gateway.tell(["ask": "show_working", "on": showWorking]) }
         .onChange(of: otherThreadsOpen) { gateway.tell(["ask": "other_threads", "open": otherThreadsOpen]) }
         .onChange(of: gateway.hasView) { placeFirst() }
         .onChange(of: gateway.profiles.isEmpty) { placeFirst() }
@@ -174,7 +172,6 @@ struct Root: View {
         }
         .task {
             tellLook(look)
-            gateway.tell(["ask": "show_working", "on": showWorking])
             gateway.tell(["ask": "other_threads", "open": otherThreadsOpen])
             host = PageHost(gateway: gateway)
             acts = Acts(gateway: gateway)

@@ -211,7 +211,6 @@ private fun Settings(gateway: Gateway, device: String, showSidebar: (() -> Unit)
             Setting("Theme", leading = { ThemeMark(gateway.theme) }, trailing = {
                 Text(gateway.theme.label, style = Type.control, color = look.quiet)
             }) { open("themes") }
-            ShowWorkingRow(gateway)
             HubRow("mic", "Speech to text", gateway.speech.summary) { open("speech") }
             if (gateway.lock.canChange) LockRow(gateway)
         }
@@ -244,32 +243,6 @@ private fun Settings(gateway: Gateway, device: String, showSidebar: (() -> Unit)
                 },
                 style = Type.reading, color = look.quiet
             )
-        }
-    }
-}
-
-@Composable
-private fun ShowWorkingRow(gateway: Gateway) {
-    val on = gateway.showWorking
-    Box(
-        Modifier.semantics { stateDescription = if (on) "On" else "Off" }
-            .press { gateway.chooseShowWorking(!on) }
-    ) {
-        Panel {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(Modifier.width(24.dp), Alignment.Center) { Icon("loader") }
-                Text(
-                    "Show working threads",
-                    Modifier.weight(1f),
-                    style = Type.sans(Size.control, FontWeight.SemiBold),
-                    color = LocalLook.current.text
-                )
-                Switch(on)
-            }
         }
     }
 }

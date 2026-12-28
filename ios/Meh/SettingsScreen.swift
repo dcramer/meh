@@ -52,7 +52,6 @@ struct SettingsScreen: View {
                     }
                     RowGroup(title: "This \(Platform.device)") {
                         ThemeRow()
-                        ShowWorkingRow()
                         HubRow(icon: "mic", title: "Speech to text", value: gateway.speech.summary) {
                             open(.speech)
                         }
@@ -97,38 +96,6 @@ struct SettingsScreen: View {
         .background(look.ink)
         .onAppear { gateway.trouble = nil }
         .onDisappear { gateway.trouble = nil }
-    }
-}
-
-private struct ShowWorkingRow: View {
-    @AppStorage("show_working_in_sidebar") private var showWorking = false
-    @Environment(\.look) private var look
-
-    private let words = "Show working threads"
-
-    var body: some View {
-        Button {
-            showWorking.toggle()
-        } label: {
-            Panel {
-                HStack(spacing: 14) {
-                    Icon(name: "loader")
-                        .foregroundStyle(look.quiet)
-                        .frame(width: 24)
-                    Text(words)
-                        .font(.sans(Size.control, .semibold))
-                        .foregroundStyle(look.text)
-                    Spacer(minLength: 8)
-                    Switch(isOn: showWorking)
-                }
-            }
-        }
-        .buttonStyle(Press())
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(words)
-        .accessibilityValue(showWorking ? "On" : "Off")
-        .accessibilityAddTraits([.isButton, .isToggle])
-        .named(words)
     }
 }
 

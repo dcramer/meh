@@ -358,7 +358,6 @@ struct Actor {
     notifications: Notifications,
     look: Look,
     other_threads_open: bool,
-    show_working: bool,
     project_icons: ProjectIcons,
     sign_ins: SignIns,
     savings: Savings,
@@ -463,7 +462,6 @@ impl Actor {
             notifications: Notifications::default(),
             look: Look::of(Theme::System, true),
             other_threads_open: false,
-            show_working: false,
             project_icons: ProjectIcons::default(),
             sign_ins: SignIns::default(),
         };
@@ -737,7 +735,6 @@ impl Actor {
         let showing = sidebar::Showing {
             open: self.page.thread(),
             other_expanded: self.other_threads_open,
-            show_working: self.show_working,
             unsent: self.board.not_sent(),
         };
         let disconnected = self.is_disconnected();
@@ -1043,10 +1040,6 @@ impl Actor {
             }
             Ask::OtherThreads { open } => {
                 self.other_threads_open = open;
-                self.dirty = true;
-            }
-            Ask::ShowWorking { on } => {
-                self.show_working = on;
                 self.dirty = true;
             }
             Ask::PageSaid {

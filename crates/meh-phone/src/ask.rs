@@ -103,9 +103,6 @@ pub enum Ask {
     OtherThreads {
         open: bool,
     },
-    ShowWorking {
-        on: bool,
-    },
     Open {
         thread: ThreadId,
     },
@@ -379,7 +376,6 @@ impl Ask {
                 | Self::ChooseLock { .. }
                 | Self::Theme { .. }
                 | Self::OtherThreads { .. }
-                | Self::ShowWorking { .. }
                 | Self::PageSaid { .. }
                 | Self::PageCrashed { .. }
                 | Self::Draft { .. }
@@ -407,7 +403,6 @@ impl Ask {
                 | Self::ChooseLock { .. }
                 | Self::Theme { .. }
                 | Self::OtherThreads { .. }
-                | Self::ShowWorking { .. }
                 | Self::Draft { .. }
                 | Self::WriteNote { .. }
                 | Self::Attach { .. }
@@ -431,7 +426,6 @@ impl Ask {
             | Self::Chose { .. }
             | Self::Theme { .. }
             | Self::OtherThreads { .. }
-            | Self::ShowWorking { .. }
             | Self::Zone { .. }
             | Self::Draft { .. }
             | Self::WriteNote { .. }

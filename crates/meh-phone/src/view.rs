@@ -430,7 +430,6 @@ pub fn build(board: &Board, ctx: &Context<'_>) -> Value {
         "workers": index.workers.len(),
         "pages": pages,
         "sections": sections,
-        "show_working": showing.show_working,
         "waiting": sidebar::waiting(index),
         "last": last,
         "threads": threads,

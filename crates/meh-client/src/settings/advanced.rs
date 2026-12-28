@@ -182,7 +182,7 @@ pub fn sections(now: &Advanced) -> [Section; 4] {
                     [
                         "hide-read",
                         "Hide read threads",
-                        "Move to Other threads after reading. Except pinned, unread, or needing you.",
+                        "Move to Older after reading. Except pinned, unread, or needing you.",
                     ],
                     Limit::HideReadHours(now.hide_read_hours),
                     times(&HIDE_READ_HOURS, now.hide_read_hours, Limit::HideReadHours),

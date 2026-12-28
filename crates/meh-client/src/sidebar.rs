@@ -23,7 +23,6 @@ use std::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Group {
     Pinned,
-    ForYou,
     Recent,
     Other,
 }
@@ -32,7 +31,6 @@ impl Group {
     pub fn id(self) -> &'static str {
         match self {
             Self::Pinned => "pinned",
-            Self::ForYou => "for_you",
             Self::Recent => "recent",
             Self::Other => "other",
         }
@@ -40,8 +38,8 @@ impl Group {
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Pinned | Self::ForYou | Self::Recent => "",
-            Self::Other => "Other threads",
+            Self::Pinned | Self::Recent => "",
+            Self::Other => "Older",
         }
     }
 }
@@ -120,7 +118,6 @@ pub struct Row {
 pub struct Showing {
     pub open: Option<ThreadId>,
     pub other_expanded: bool,
-    pub show_working: bool,
     pub unsent: BTreeSet<ThreadId>,
 }
 
@@ -156,7 +153,6 @@ pub fn sections(index: &Index, showing: &Showing, now: u64) -> Vec<Section> {
     let selected = showing.open.and_then(|id| top_of(index, showing, id));
     let hide_after_ms = index.state.advanced.hide_read_after_ms();
     let mut pinned = vec![];
-    let mut for_you = vec![];
     let mut recent = vec![];
     let mut other = vec![];
 
@@ -167,17 +163,11 @@ pub fn sections(index: &Index, showing: &Showing, now: u64) -> Vec<Section> {
             pinned.push(row);
             continue;
         }
-        let was_allowed = listed.permission.is_some_and(|its| its.was_allowed());
-        if row.state.is_for_you() || was_allowed {
-            for_you.push(row);
-            continue;
-        }
-        let is_working_like = matches!(row.state, State::Working | State::Later);
-        let in_other = if is_working_like {
-            !showing.show_working
-        } else {
-            is_family_older(index, showing, top, below, now, hide_after_ms)
-        };
+        let stays_visible = row.state.is_for_you()
+            || matches!(row.state, State::Working | State::Later)
+            || listed.permission.is_some_and(|its| its.was_allowed());
+        let in_other =
+            !stays_visible && is_family_older(index, showing, top, below, now, hide_after_ms);
         if in_other {
             other.push(row);
         } else {
@@ -188,9 +178,6 @@ pub fn sections(index: &Index, showing: &Showing, now: u64) -> Vec<Section> {
     let mut sections = vec![];
     if !pinned.is_empty() {
         sections.push(Section::new(Group::Pinned, pinned));
-    }
-    if !for_you.is_empty() {
-        sections.push(Section::new(Group::ForYou, for_you));
     }
     if !recent.is_empty() {
         sections.push(Section::new(Group::Recent, recent));
@@ -861,16 +848,9 @@ pub(crate) mod tests {
             let sections = sections(&bench.index, &showing, 0);
             assert_eq!(
                 lines(&sections),
-                [
-                    "for_you",
-                    "  Bump sqlx",
-                    "recent",
-                    "  Retry on 502s",
-                    "other",
-                    "  Fix race",
-                ],
+                ["recent", "  Fix race", "  Bump sqlx", "  Retry on 502s"],
             );
-            let working = &sections[2].rows[0];
+            let working = &sections[0].rows[0];
             assert_eq!((working.state, working.is_working), (State::Working, true));
             assert_eq!(working.active_subthreads, 1);
             assert_eq!(working.pr.as_ref().map(|pr| pr.each[0].number), Some(482));
@@ -1038,7 +1018,7 @@ pub(crate) mod tests {
             };
             assert_eq!(
                 lines(&sections(&bench.index, &showing, 0)),
-                ["for_you", "  Top"]
+                ["recent", "  Top"]
             );
             assert_eq!(top_of(&bench.index, &showing, below), Some(top));
         }
@@ -1058,7 +1038,6 @@ pub(crate) mod tests {
         let away = bench.thread("Away", |s| s.archived = Some(Archived::ByHand));
         let showing = Showing {
             open: Some(middle),
-            show_working: true,
             ..Showing::default()
         };
         let sections = sections(&bench.index, &showing, 0);
@@ -1216,7 +1195,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn other_threads_holds_working_by_default_and_older_idle_threads() {
+    fn older_holds_only_aged_read_threads_while_working_stays_in_place() {
         let mut bench = Bench::new();
         let day = 24 * 60 * 60 * 1000;
         let now = 20 * day;
@@ -1235,7 +1214,7 @@ pub(crate) mod tests {
             s.last_active_ms = now - 60_000;
             s.pretend("running", true);
         });
-        let _ = (older, fresh, pinned_working);
+        let _ = (working, fresh, pinned_working);
 
         let folded = sections(&bench.index, &Showing::default(), now);
         assert_eq!(
@@ -1245,17 +1224,20 @@ pub(crate) mod tests {
                 "  Pinned working",
                 "recent",
                 "  Fresh 1m",
+                "  Working",
                 "other (folded)",
             ]
         );
-        assert_eq!(folded[2].hidden_count, 2);
-        assert_eq!(folded[2].hides.map(|h| h.state), Some(State::Working));
+        assert_eq!(folded[2].name, "Older");
+        assert_eq!(folded[2].hidden_count, 1);
+        assert_eq!(folded[2].hides, None);
 
-        let open_working = Showing {
-            open: Some(working),
+        let open_older = Showing {
+            open: Some(older),
             ..Showing::default()
         };
-        let with_open = sections(&bench.index, &open_working, now);
+        let older_age = words::age(now - day - 60_000, now);
+        let with_open = sections(&bench.index, &open_older, now);
         assert_eq!(
             lines(&with_open),
             [
@@ -1263,36 +1245,17 @@ pub(crate) mod tests {
                 "  Pinned working",
                 "recent",
                 "  Fresh 1m",
-                "other (folded)",
-                "  Working",
-            ]
-        );
-        assert_eq!(with_open[2].hidden_count, 1);
-        assert_eq!(with_open[2].hides, None);
-
-        let show_working = Showing {
-            show_working: true,
-            ..Showing::default()
-        };
-        let with_working = sections(&bench.index, &show_working, now);
-        assert_eq!(
-            lines(&with_working),
-            [
-                "pinned",
-                "  Pinned working",
-                "recent",
-                "  Fresh 1m",
                 "  Working",
                 "other (folded)",
+                &format!("  Older {older_age}"),
             ]
         );
-        assert_eq!(with_working[2].hidden_count, 1);
+        assert_eq!(with_open[2].hidden_count, 0);
 
         let expanded = Showing {
             other_expanded: true,
             ..Showing::default()
         };
-        let older_age = words::age(now - day - 60_000, now);
         assert_eq!(
             lines(&sections(&bench.index, &expanded, now)),
             [
@@ -1300,8 +1263,8 @@ pub(crate) mod tests {
                 "  Pinned working",
                 "recent",
                 "  Fresh 1m",
-                "other",
                 "  Working",
+                "other",
                 &format!("  Older {older_age}"),
             ]
         );
@@ -1361,13 +1324,12 @@ pub(crate) mod tests {
             [
                 "pinned",
                 "  Old pinned 5d",
-                "for_you",
-                "  Old asks 5d",
-                "  Old failed 5d",
-                "  Old unread 5d",
                 "recent",
                 "  Restored 2h",
                 "  Read recently 3d",
+                "  Old asks 5d",
+                "  Old failed 5d",
+                "  Old unread 5d",
                 "other",
                 "  Read 24h ago 3d",
             ]
@@ -1379,12 +1341,11 @@ pub(crate) mod tests {
             [
                 "pinned",
                 "  Old pinned 5d",
-                "for_you",
+                "recent",
+                "  Restored 2h",
                 "  Old asks 5d",
                 "  Old failed 5d",
                 "  Old unread 5d",
-                "recent",
-                "  Restored 2h",
                 "other",
                 "  Read 24h ago 3d",
                 "  Read recently 3d",
@@ -1397,14 +1358,13 @@ pub(crate) mod tests {
             [
                 "pinned",
                 "  Old pinned 5d",
-                "for_you",
-                "  Old asks 5d",
-                "  Old failed 5d",
-                "  Old unread 5d",
                 "recent",
                 "  Restored 2h",
                 "  Read 24h ago 3d",
                 "  Read recently 3d",
+                "  Old asks 5d",
+                "  Old failed 5d",
+                "  Old unread 5d",
             ]
         );
     }
@@ -1484,19 +1444,21 @@ pub(crate) mod tests {
 
     #[test]
     fn folding_other_keeps_parent_visible_when_its_subthread_is_open() {
+        let day = 24 * 60 * 60 * 1000;
+        let now = 20 * day;
         let mut bench = Bench::new();
-        let top = bench.thread("Top", |_| {});
+        let top = bench.thread("Top", |s| s.last_active_ms = now - 3 * day);
         let open = bench.thread("Open", |s| {
             s.parent = Some(top);
-            s.pretend("running", true);
+            s.last_active_ms = now - 3 * day;
         });
         let showing = Showing {
             open: Some(open),
             ..Showing::default()
         };
         assert_eq!(
-            lines(&sections(&bench.index, &showing, 0)),
-            ["other (folded)", "  Top"]
+            lines(&sections(&bench.index, &showing, now)),
+            ["other (folded)", "  Top 3d"]
         );
     }
 
@@ -1566,15 +1528,10 @@ pub(crate) mod tests {
             ..Showing::default()
         };
         let titles = |showing: &Showing| lines(&sections(&bench.index, showing, 0));
-        let expected = ["other (folded)", "  Restored"];
+        let expected = ["recent", "  Restored"];
         assert_eq!(titles(&showing), expected);
         showing.unsent = [unsent].into();
-        let expected = [
-            "for_you",
-            "  Not sent archived",
-            "other (folded)",
-            "  Restored",
-        ];
+        let expected = ["recent", "  Not sent archived", "  Restored"];
         assert_eq!(titles(&showing), expected);
     }
 
@@ -1593,18 +1550,14 @@ pub(crate) mod tests {
         let mut bench = Bench::new();
         bench.thread("Working", |s| s.pretend("running", true));
         bench.device_is(|info| info.online = false);
-        let showing = Showing {
-            other_expanded: true,
-            ..Showing::default()
-        };
         assert_eq!(
-            lines(&sections(&bench.index, &showing, 0)),
-            ["other", "  Working offline"]
+            lines(&sections(&bench.index, &Showing::default(), 0)),
+            ["recent", "  Working offline"]
         );
     }
 
     #[test]
-    fn within_each_block_the_newest_is_first() {
+    fn active_threads_stay_in_one_newest_first_list_without_jumping() {
         let mut bench = Bench::new();
         let other = bench.another_project("web-app");
         let ask = |at| {
@@ -1640,25 +1593,19 @@ pub(crate) mod tests {
             s.pretend("failed", true);
             s.archived = Some(Archived::ByHand);
         });
-        let showing = Showing {
-            other_expanded: true,
-            ..Showing::default()
-        };
         assert_eq!(
-            lines(&sections(&bench.index, &showing, 0)),
+            lines(&sections(&bench.index, &Showing::default(), 0)),
             [
-                "for_you",
-                "  Elsewhere",
-                "  Red",
-                "  Answered",
-                "  Late",
-                "  Early",
                 "recent",
                 "  Quiet",
+                "  Elsewhere",
                 "  Seen",
-                "other",
+                "  Red",
+                "  Answered",
                 "  Talking",
                 "  Testing",
+                "  Late",
+                "  Early",
             ]
         );
     }
@@ -1783,7 +1730,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_subthread_that_needs_you_promotes_its_parent_to_for_you() {
+    fn a_subthread_that_needs_you_marks_its_parent_in_place() {
         let mut bench = Bench::new();
         let top = bench.thread("Top", |_| {});
         bench.thread("Other", |_| {});
@@ -1794,10 +1741,34 @@ pub(crate) mod tests {
             open: Some(top),
             ..Showing::default()
         };
-        assert_eq!(
-            lines(&sections(&bench.index, &showing, 0)),
-            ["for_you", "  Top", "recent", "  Other"]
-        );
+        let shown = sections(&bench.index, &showing, 0);
+        assert_eq!(lines(&shown), ["recent", "  Other", "  Top"]);
+        assert_eq!(shown[0].rows[1].state, State::NeedsYou);
+    }
+
+    #[test]
+    fn a_thread_stays_put_through_every_state_transition() {
+        let mut bench = Bench::new();
+        bench.thread("Older", |_| {});
+        let turn = bench.thread("Turn", |_| {});
+        bench.thread("Newer", |_| {});
+        let changes: [fn(&mut Summary); 5] = [
+            |s| s.pretend("running", true),
+            |s| s.question = Some(QuestionId::made_at(1)),
+            |s| {
+                s.pretend("running", false);
+                (s.question, s.unread) = (None, Some(1));
+            },
+            |s| s.pretend("failed", true),
+            |s| s.unread = None,
+        ];
+        for change in changes {
+            bench.index.threads.get_mut(&turn).unwrap().changes(change);
+            assert_eq!(
+                lines(&sections(&bench.index, &Showing::default(), 0)),
+                ["recent", "  Newer", "  Turn", "  Older"]
+            );
+        }
     }
 
     #[test]
@@ -1851,16 +1822,18 @@ pub(crate) mod tests {
             let listed = bench.index.threads.get_mut(&asks).unwrap();
             listed.asks_permission(open);
             let sections = sections(&bench.index, &Showing::default(), 0);
-            let place = |its: &&Section| its.rows.iter().any(|row| row.thread == asks);
-            let section = sections.iter().find(place)?;
-            Some((section.group, section.rows[0].state))
+            let row = sections
+                .iter()
+                .flat_map(|its| its.rows.iter().map(move |row| (its.group, row)))
+                .find(|(_, row)| row.thread == asks)?;
+            Some((row.0, row.1.state))
         };
-        let waits = Some((Group::ForYou, State::NeedsYou));
+        let waits = Some((Group::Recent, State::NeedsYou));
         assert_eq!(shown(PermissionState::Waiting), waits);
-        let is_done = Some((Group::ForYou, State::Later));
+        let is_done = Some((Group::Recent, State::Later));
         assert_eq!(shown(PermissionState::Approved), is_done);
         assert_eq!(shown(PermissionState::Done), is_done);
-        assert_eq!(shown(PermissionState::Declined), None, "it's folded away");
+        assert_eq!(shown(PermissionState::Declined), is_done);
     }
 
     #[test]
@@ -1927,7 +1900,7 @@ pub(crate) mod tests {
             ..Showing::default()
         };
         let sections = sections(&bench.index, &showing, 0);
-        assert_eq!(lines(&sections), ["other", "  Top"]);
+        assert_eq!(lines(&sections), ["recent", "  Top"]);
         assert_eq!(sections[0].rows[0].state, State::Working);
     }
 

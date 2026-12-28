@@ -40,25 +40,11 @@ impl Shell {
                     hub.remember(cx, |prefs| prefs.finishes_quietly = !prefs.finishes_quietly)
                 });
             }));
-        let show_working = prefs.show_working_in_sidebar;
-        let working_label = "Show working threads in the sidebar";
-        let working_switch = ui::switch("show-working", working_label, show_working, cx).on_click(
-            cx.listener(|shell, _, _, cx| {
-                shell.hub.update(cx, |hub, cx| {
-                    hub.remember(cx, |prefs| {
-                        prefs.show_working_in_sidebar = !prefs.show_working_in_sidebar
-                    })
-                });
-            }),
-        );
         let rows = [
             self.theme_row(cx),
             Row::new(when)
                 .detail("You'll always hear when one needs you.")
                 .control(notify),
-            Row::new(working_label)
-                .detail("Keep running threads in the main list instead of under Other threads.")
-                .control(working_switch),
         ];
         let rows = rows
             .into_iter()

@@ -1647,19 +1647,9 @@ fn subthreads_stay_out_of_the_sidebar_and_mark_the_parent() {
         view["sections"][0]["rows"].take()
     };
     let shown = rows(&mut bench);
-    assert_eq!(shown.as_array().map(Vec::len), Some(0));
-
-    bench.ask(json!({"ask": "other_threads", "open": true}));
-    let shown = rows(&mut bench);
     assert_eq!(shown.as_array().map(Vec::len), Some(1));
     assert_eq!(shown[0]["state"], json!("working"));
     assert_eq!(shown[0]["active_subthreads"], json!(1));
-
-    bench.ask(json!({"ask": "other_threads", "open": false}));
-    bench.ask(json!({"ask": "open", "thread": top}));
-    let shown = rows(&mut bench);
-    assert_eq!(shown.as_array().map(Vec::len), Some(1));
-    assert_eq!(shown[0]["state"], json!("working"));
 
     let legacy = bench.home.join("folded.json");
     std::fs::write(&legacy, "[]").unwrap();
@@ -1683,7 +1673,6 @@ fn working_rings_stop_moving_when_disconnected() {
             .unwrap()
             .changes(|its| its.pretend("running", true));
     });
-    bench.ask(json!({"ask": "show_working", "on": true}));
     let view = viewed(&mut bench);
     assert_eq!(view["sections"][0]["rows"][0]["working"], true);
 

@@ -63,15 +63,6 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         preferences.edit { putString("theme", next.slug) }
     }
 
-    var showWorking by mutableStateOf(preferences.getBoolean("show_working_in_sidebar", false))
-        private set
-
-    fun chooseShowWorking(on: Boolean) {
-        showWorking = on
-        preferences.edit { putBoolean("show_working_in_sidebar", on) }
-        ask("show_working", "on" to on)
-    }
-
     var otherThreadsOpen by mutableStateOf(preferences.getBoolean("other_threads_open", false))
         private set
 

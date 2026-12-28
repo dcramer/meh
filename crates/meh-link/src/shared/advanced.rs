@@ -237,7 +237,7 @@ impl Limit {
             }
             Self::HideReadHours(Some(hours)) => {
                 let after = count(hours.into(), "hour");
-                format!("let read threads move to Other threads after {after}")
+                format!("let read threads move to Older after {after}")
             }
             Self::HideReadHours(None) => "turned off hiding read threads by age".to_owned(),
             Self::UnusedDays(Some(days)) => {

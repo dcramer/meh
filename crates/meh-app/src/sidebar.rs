@@ -140,7 +140,6 @@ impl Shell {
     pub fn listed(&mut self, cx: &App) -> Vec<Section> {
         let hub = self.hub.read(cx);
         self.showing.open = self.at.thread();
-        self.showing.show_working = hub.prefs.show_working_in_sidebar;
         self.showing.unsent = hub.not_sent();
         sidebar::sections(&hub.index, &self.showing, meh_client::now_ms())
     }
