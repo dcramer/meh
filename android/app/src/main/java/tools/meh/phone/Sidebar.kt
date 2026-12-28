@@ -506,7 +506,7 @@ private fun ThreadRow(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (subthreads > 0 || pr != null || isPinned || detail.isNotEmpty()) {
+                    if (subthreads > 0 || pr != null || detail.isNotEmpty()) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -521,7 +521,6 @@ private fun ThreadRow(
                                 }
                             }
                             pr?.let { PullRequestIcon(it) }
-                            if (isPinned) Icon("pin", 11.dp, look.faint)
                             Beside(detail, Modifier)
                         }
                     }

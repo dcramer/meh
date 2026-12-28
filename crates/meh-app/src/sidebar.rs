@@ -494,26 +494,21 @@ impl Shell {
                 .child(ui::icon("network").size(px(11.)).text_color(look.faint))
                 .child(row.active_subthreads.to_string())
         });
-        let pin = is_pinned.then(|| ui::icon("pin").size(px(10.5)).text_color(look.faint));
         let (pr, detail) = (row.pr.as_ref(), row.detail.clone());
-        let trailing =
-            (subthreads.is_some() || pr.is_some() || pin.is_some() || !detail.is_empty()).then(
-                || {
-                    div()
-                        .flex_none()
-                        .text_size(px(12.))
-                        .font_weight(FontWeight::NORMAL)
-                        .text_color(look.faint)
-                        .font_features(ui::even_digits())
-                        .flex()
-                        .items_center()
-                        .gap(px(5.))
-                        .children(subthreads)
-                        .children(pr.map(|pr| ui::pr(pr.icon, pr.tone, &look).size(px(12.))))
-                        .children(pin)
-                        .when(!detail.is_empty(), |it| it.child(detail))
-                },
-            );
+        let trailing = (subthreads.is_some() || pr.is_some() || !detail.is_empty()).then(|| {
+            div()
+                .flex_none()
+                .text_size(px(12.))
+                .font_weight(FontWeight::NORMAL)
+                .text_color(look.faint)
+                .font_features(ui::even_digits())
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .children(subthreads)
+                .children(pr.map(|pr| ui::pr(pr.icon, pr.tone, &look).size(px(12.))))
+                .when(!detail.is_empty(), |it| it.child(detail))
+        });
         let more_id = SharedString::from(format!("menu-{key}"));
         let more = ui::icon_button(more_id, "ellipsis", "More", &self.holes, cx)
             .size(MORE)

@@ -842,7 +842,7 @@ private struct RowView: View {
                             .foregroundStyle(isOpen || row.forYou ? look.text : look.thread)
                             .lineLimit(1)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        if subthreads > 0 || row.pr != nil || isPinned || !row.detail.isEmpty {
+                        if subthreads > 0 || row.pr != nil || !row.detail.isEmpty {
                             HStack(spacing: 5) {
                                 if subthreads > 0 {
                                     HStack(spacing: 2) {
@@ -852,10 +852,6 @@ private struct RowView: View {
                                     }
                                 }
                                 if let pr = row.pr { PullRequestIcon(pr: pr) }
-                                if isPinned {
-                                    Icon(name: "pin", size: 11)
-                                        .foregroundStyle(look.faint)
-                                }
                                 if !row.detail.isEmpty { Beside(words: row.detail) }
                             }
                             .fixedSize()
