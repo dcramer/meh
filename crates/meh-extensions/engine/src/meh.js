@@ -40,7 +40,7 @@ export const ui = {
   text: (text) => view("text")({ text }),
   quiet: (text) => view("quiet")({ text }),
   markdown: (text) => view("markdown")({ text: visible(text) }),
-  facts: (facts) => view("facts")({ rows: Object.entries(facts) }),
+  facts: (facts, { code } = {}) => view("facts")({ rows: Object.entries(facts), ...(code ? { code } : {}) }),
   rows: (rows, { find } = {}) => view("rows")({ rows, find }),
   graph: (boxes) => view("graph")({ boxes }),
   html: ({ data = null, threads, text } = {}) => view("html")({ data, threads, text }),

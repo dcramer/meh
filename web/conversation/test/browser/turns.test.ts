@@ -3022,76 +3022,166 @@ test("an expanded step with widget metadata renders the widget and toggles origi
   const opened = await tab.run<string[]>("return posted.filter((m) => m.call === 'openLink').map((m) => m.url)");
   assert.deepEqual(opened, ["https://acme.sentry.io/issues/4812"]);
 
-  await tab.run(`document.querySelector('.widget-toggle').click(); ${frame}`);
+  await tab.run(`document.querySelector('.widget-step-foot .widget-foot-btn').click(); ${frame}`);
   const rawText = await tab.run<string>("return document.querySelector('.output')?.innerText ?? ''");
   assert.match(rawText, /Cannot find module "sharp"/);
   assert.match(rawText, /Show widget/);
 
-  await tab.run(`document.querySelector('.widget-toggle').click(); ${frame}`);
+  await tab.run(`document.querySelector('.widget-step-foot .widget-foot-btn').click(); ${frame}`);
   assert.ok(await tab.run<boolean>("return !!document.querySelector('.output .widget')"));
   assert.match(await tab.run<string>("return document.querySelector('.widget-shelf .widget')?.innerText ?? ''"), /MEH-4812/);
 });
 
-test("tool widgets surface in a turn shelf below collapsed work with tabs for multiple widgets", async () => {
+test("tool widgets surface in a turn shelf with compact switcher, disclosure, copyable facts, row links, and original output", async () => {
   const { tab, scene } = await host.open("running");
   const tell = teller(tab, scene);
   const issueS = {
     title: "MEH-S · couldn't delete what's left of worktrees",
     link: { label: "Open in Sentry", url: "https://acme.sentry.io/issues/1" },
-    blocks: [{ block: "stats" as const, stats: [{ label: "Events", value: "23" }, { label: "Status", value: "unresolved", tone: "bad" as const }] }],
+    blocks: [
+      { block: "stats" as const, stats: [{ label: "Events", value: "23" }, { label: "Users", value: "1" }, { label: "Status", value: "Unresolved", detail: "escalating", tone: "bad" as const }] },
+      {
+        block: "facts" as const,
+        rows: [
+          ["Culprit", "drop_glue<T>"],
+          ["Location", "crates/mehd/src/outpost/janitor.rs:201"],
+          ["Release", "meh@0.4.0"],
+          ["Last seen", "2026-12-28 16:26 UTC"],
+          ["Project", "meh"],
+          ["Environment", "stable"],
+        ] as [string, string][],
+        code: ["Culprit", "Location", "Release"],
+      },
+    ],
   };
-  const issueV = {
-    title: "MEH-V · couldn't tell when a worktree was used",
-    link: { label: "Open in Sentry", url: "https://acme.sentry.io/issues/2" },
-    blocks: [{ block: "stats" as const, stats: [{ label: "Events", value: "8" }, { label: "Status", value: "unresolved", tone: "bad" as const }] }],
+  const searchWidget = {
+    title: "6 issues · is:unresolved",
+    link: { label: "Open in Sentry", url: "https://acme.sentry.io/issues/?query=is%3Aunresolved" },
+    blocks: [
+      {
+        block: "rows" as const,
+        rows: Array.from({ length: 6 }, (_, i) => ({
+          title: `Issue ${i + 1}`,
+          tone: "bad" as const,
+          mono: false,
+          detail: `MEH-${i + 1} · meh`,
+          indent: 0,
+          says: `${10 - i} events · 1 user`,
+          url: `https://acme.sentry.io/issues/${i + 1}`,
+        })),
+      },
+      { block: "quiet" as const, text: "Showing 6 of 24 issues." },
+    ],
   };
 
   await tell(said("m-before", "Finished earlier turn."));
   await tell(finished);
   await tell({ kind: "user_message", id: "u-sentry", device: "desk", content: [{ type: "text", text: "Show latest Sentry issues" }] });
   await tell({ kind: "turn_started" });
-  await tell(
-    { kind: "step", id: "sentry-1", action: "other", subject: "sentry_get_issue_details", status: "done" },
-    {},
-    0,
-    issueS,
-  );
-  assert.equal(await tab.run("return document.querySelectorAll('.turn:last-child .widget-shelf .widget-tab').length"), 0);
+  const stepOneSeq = scene.events.length + 5;
+  const stepOne = {
+    kind: "step" as const,
+    id: "sentry-1",
+    action: "other" as const,
+    subject: "sentry_get_issue_details",
+    status: "done" as const,
+    result: [{ type: "text" as const, text: "{\"shortId\":\"MEH-S\",\"events\":23}" }],
+  };
+  await tab.run(`window.steps[${stepOneSeq}] = ${JSON.stringify(stepOne)};`);
+  await tell(stepOne, {}, 0, issueS);
+  assert.equal(await tab.run("return document.querySelectorAll('.turn:last-child .widget-shelf .widget-switcher').length"), 0);
   assert.match(await tab.run("return document.querySelector('.turn:last-child .widget-shelf .widget')?.innerText ?? ''"), /MEH-S/);
+  assert.equal(await tab.run("return document.querySelectorAll('.turn:last-child .widget-shelf .widget-fact').length"), 4);
+
+  await tab.run(`posted.length = 0; document.querySelector('.turn:last-child .widget-shelf .widget-fact .copy').click(); ${frame}`);
+  assert.deepEqual(
+    await tab.run("return posted.filter((m) => m.call === 'copy').map((m) => m.text)"),
+    ["drop_glue<T>"],
+  );
 
   await tell(
-    { kind: "step", id: "sentry-2", action: "other", subject: "sentry_get_issue_details", status: "done" },
+    { kind: "step", id: "sentry-2", action: "other", subject: "sentry_search_issues", status: "done" },
     {},
     0,
-    issueV,
+    searchWidget,
   );
   await tell(said("m-sentry", "Checked both issues."));
   await tell(finished);
 
   assert.equal(await tab.run("return document.querySelector('.turn:last-child .fold .act').getAttribute('aria-expanded')"), "false");
   assert.deepEqual(
-    await tab.run("return [...document.querySelectorAll('.turn:last-child .widget-tab')].map((b) => [b.textContent, b.getAttribute('aria-selected')])"),
-    [["MEH-S", "false"], ["MEH-V", "true"]],
+    await tab.run("return [document.querySelector('.turn:last-child .widget-switcher-label')?.textContent, document.querySelector('.turn:last-child .widget-switcher-count')?.textContent]"),
+    ["6 issues", "2 of 2"],
   );
-  assert.match(await tab.run("return document.querySelector('.turn:last-child .widget-shelf .widget')?.innerText ?? ''"), /MEH-V/);
-  assert.equal(await tab.run("return document.querySelector('.turn:last-child .widget-shelf .widget-toggle')"), null);
+  assert.equal(await tab.run("return document.querySelectorAll('.turn:last-child .widget-shelf .widget-row').length"), 4);
+  assert.match(await tab.run<string>("return document.querySelector('.turn:last-child .widget-shelf')?.innerText ?? ''"), /Showing 6 of 24 issues/);
+
+  await tab.run(`posted.length = 0; document.querySelector('.turn:last-child .widget-shelf .widget-row.is-link').click(); ${frame}`);
+  assert.deepEqual(
+    await tab.run("return posted.filter((m) => m.call === 'openLink').map((m) => m.url)"),
+    ["https://acme.sentry.io/issues/1"],
+  );
+
+  const topBeforeExpand = await tab.run<number>("return Math.round(document.querySelector('.turn:last-child .widget-shelf').getBoundingClientRect().top)");
+  await tab.run(`document.querySelector('.turn:last-child .widget-shelf .widget-foot-btn').click(); ${frame}`);
+  assert.equal(await tab.run("return document.querySelectorAll('.turn:last-child .widget-shelf .widget-row').length"), 6);
+  assert.equal(await tab.run("return document.querySelector('.turn:last-child .widget-shelf .widget').classList.contains('is-expanded')"), true);
+  const topAfterExpand = await tab.run<number>("return Math.round(document.querySelector('.turn:last-child .widget-shelf').getBoundingClientRect().top)");
+  assert.ok(topAfterExpand >= 0 && Math.abs(topAfterExpand - topBeforeExpand) <= 2, `top moved from ${topBeforeExpand} to ${topAfterExpand}`);
 
   const order = await tab.run<string[]>(
     "return [...document.querySelectorAll('.turn:last-child > .entry')].map((el) => el.classList.contains('fold') ? 'fold' : el.querySelector('.widget-shelf') ? 'shelf' : el.classList.contains('agent') ? 'agent' : 'other').filter((k) => k !== 'other')",
   );
   assert.deepEqual(order, ["fold", "shelf", "agent"]);
 
-  await tab.run(`document.querySelector('.turn:last-child .widget-tab').click(); ${frame}`);
-  assert.equal(await tab.run("return document.querySelector('.turn:last-child .fold .act').getAttribute('aria-expanded')"), "false");
-  assert.match(await tab.run("return document.querySelector('.turn:last-child .widget-shelf .widget')?.innerText ?? ''"), /MEH-S/);
-
   await tab.run(`
-    const tabEl = document.querySelector('.turn:last-child .widget-tab[aria-selected="true"]');
-    tabEl.focus();
-    tabEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    posted.length = 0;
+    document.querySelector('.turn:last-child .widget-picker-trigger').click();
+    ${frame}
+    document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     ${frame}
   `);
-  assert.match(await tab.run("return document.querySelector('.turn:last-child .widget-shelf .widget')?.innerText ?? ''"), /MEH-V/);
+  assert.equal(await tab.run("return !!document.querySelector('.turn:last-child .widget-picker')"), false);
+  assert.deepEqual(await tab.run("return posted.filter((m) => m.call === 'key').map((m) => m.key)"), []);
+  assert.deepEqual(await tab.run("return posted.filter((m) => m.call === 'closable').map((m) => m.on)"), [true, false]);
+
+  await tab.run(`
+    const prev = document.querySelector('.turn:last-child .widget-nav[aria-label="Previous widget"]');
+    prev.focus();
+    prev.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    ${frame}
+  `);
+  assert.equal(await tab.run("return document.querySelector('.turn:last-child .fold .act').getAttribute('aria-expanded')"), "false");
+  assert.match(await tab.run("return document.querySelector('.turn:last-child .widget-shelf .widget')?.innerText ?? ''"), /MEH-S/);
+  assert.equal(await tab.run("return document.activeElement?.classList.contains('widget-picker-trigger')"), true);
+
+  await tab.run(`
+    window.pinnedWidgetNode = document.querySelector('.turn:last-child .widget-shelf .widget');
+    document.querySelector('.turn:last-child .widget-shelf .widget-link').focus();
+  `);
+  await tell(
+    { kind: "step", id: "sentry-3", action: "other", subject: "sentry_get_issue_details", status: "done" },
+    {},
+    0,
+    { title: "MEH-Z · later arrival", blocks: [{ block: "quiet", text: "arrived" }] },
+  );
+  assert.equal(await tab.run("return document.querySelector('.turn:last-child .widget-shelf .widget') === window.pinnedWidgetNode"), true);
+  assert.equal(await tab.run("return document.activeElement?.classList.contains('widget-link')"), true);
+
+  await tab.run(`document.querySelector('.turn:last-child .widget-shelf .widget-raw-toggle').click(); ${frame}`);
+  assert.match(await tab.run<string>("return document.querySelector('.turn:last-child .widget-shelf')?.innerText ?? ''"), /"shortId":"MEH-S"/);
+  assert.equal(await tab.run("return document.activeElement?.textContent"), "Show widget");
+  await tab.run(`document.querySelector('.turn:last-child .widget-shelf .widget-raw-toggle').click(); ${frame}`);
+  assert.match(await tab.run<string>("return document.querySelector('.turn:last-child .widget-shelf .widget')?.innerText ?? ''"), /MEH-S/);
+
+  await tab.run(`
+    const trigger = document.querySelector('.turn:last-child .widget-picker-trigger');
+    trigger.focus();
+    trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    ${frame}
+  `);
+  assert.match(await tab.run("return document.querySelector('.turn:last-child .widget-shelf .widget')?.innerText ?? ''"), /6 issues/);
+  assert.equal(await tab.run("return document.querySelectorAll('.turn:last-child .widget-shelf .widget-row').length"), 6);
 
   await tab.run(`
     meh.hear({
@@ -3111,7 +3201,7 @@ test("tool widgets surface in a turn shelf below collapsed work with tabs for mu
     });
     ${frame}
   `);
-  assert.equal(await tab.run("return document.querySelectorAll('.widget-shelf .widget-tab').length"), 0);
+  assert.equal(await tab.run("return document.querySelectorAll('.widget-shelf .widget-switcher').length"), 0);
   assert.match(await tab.run("return document.querySelector('.widget-shelf .widget')?.innerText ?? ''"), /MEH-S/);
 
   const narrow = await host.open("running", { width: 390, height: 760 });
@@ -3128,33 +3218,32 @@ test("tool widgets surface in a turn shelf below collapsed work with tabs for mu
       { title: `MEH-${i} · issue number ${i}`, blocks: [{ block: "quiet", text: `detail ${i}` }] },
     );
   }
-  const latestVisible = await narrow.tab.run<boolean>(`
-    const bar = document.querySelector('.turn:last-child .widget-tabs');
-    const active = bar.querySelector('.widget-tab[aria-selected="true"]');
-    const br = bar.getBoundingClientRect();
-    const ar = active.getBoundingClientRect();
-    return active.textContent === 'MEH-10' && ar.right <= br.right + 1 && ar.left >= br.left - 1;
-  `);
-  assert.equal(latestVisible, true, "default latest tab must scroll into view on narrow screens");
+  assert.deepEqual(
+    await narrow.tab.run("return [document.querySelector('.turn:last-child .widget-switcher-label')?.textContent, document.querySelector('.turn:last-child .widget-switcher-count')?.textContent]"),
+    ["MEH-10", "10 of 10"],
+  );
 
   await narrow.tab.run(`
-    const tabs = document.querySelectorAll('.turn:last-child .widget-tab');
-    tabs[8].focus();
-    tabs[8].click();
+    document.querySelector('.turn:last-child .widget-picker-trigger').click();
+    ${frame}
+    const search = document.querySelector('.turn:last-child .widget-picker-search');
+    search.value = 'MEH-9';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
     ${frame}
   `);
+  assert.equal(await narrow.tab.run("return document.querySelectorAll('.turn:last-child .widget-picker-option').length"), 1);
+  await narrow.tab.run(`document.querySelector('.turn:last-child .widget-picker-option').click(); ${frame}`);
+
   await narrowTell(
     { kind: "step", id: "many-11", action: "other", subject: "sentry", status: "done" },
     {},
     0,
     { title: "MEH-11 · issue number 11", blocks: [{ block: "quiet", text: "detail 11" }] },
   );
-  const keptFocus = await narrow.tab.run<[string | null, number]>(`
-    const bar = document.querySelector('.turn:last-child .widget-tabs');
-    return [document.activeElement?.textContent ?? null, bar.scrollLeft];
-  `);
-  assert.equal(keptFocus[0], "MEH-9");
-  assert.ok(keptFocus[1] > 0);
+  assert.deepEqual(
+    await narrow.tab.run("return [document.querySelector('.turn:last-child .widget-switcher-label')?.textContent, document.querySelector('.turn:last-child .widget-switcher-count')?.textContent]"),
+    ["MEH-9", "9 of 11"],
+  );
 });
 
 test("live thoughts stay across tool gaps below the work line while muted status runs on the right", async () => {

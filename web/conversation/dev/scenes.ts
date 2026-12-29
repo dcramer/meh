@@ -1,4 +1,4 @@
-import type { AgentActivity, Data, Block, Card, Event, EventKind, Held, Made, Names, PermissionRow, ScreenRef, SubthreadNow, Summary, Usage, WaitingItem, WorkflowAgent, WorkflowProgress, WorkflowStep } from "../src/proto.ts";
+import type { AgentActivity, Data, Block, Card, Event, EventKind, Held, Made, Names, PermissionRow, ScreenRef, SubthreadNow, Summary, Usage, WaitingItem, Widget, WorkflowAgent, WorkflowProgress, WorkflowStep } from "../src/proto.ts";
 import { boardPage, boardStill, layers } from "./board.ts";
 import { pawn } from "./model.ts";
 import { HOSTILE_APP, HOSTILE_MARKDOWN } from "./hostile.ts";
@@ -13,6 +13,7 @@ export interface Scene {
   subthreads?: Record<string, SubthreadNow>;
   held?: Held;
   permissions?: PermissionRow[];
+  widgets?: Record<string, Widget>;
   workflow?: { task: string; progress: WorkflowProgress };
   then?: EventKind[];
 }
@@ -726,6 +727,64 @@ export function scenes(now: number): Record<string, Scene> {
       [9, { kind: "turn_started" }],
       [8.9, { kind: "turn_finished", outcome: "finished", usage, nothing_for_you: true }],
     ] as Line[], now),
+
+    widgets: {
+      ...scene("Latest Sentry issues", [
+        [3, { kind: "user_message", id: "m1", device: DESK, content: text("show me the latest issue from sentry") }],
+        [3, { kind: "turn_started" }],
+        [2.8, { kind: "step", id: "s1", action: "other", subject: "sentry.search_issues", status: "done" }],
+        [2.5, { kind: "step", id: "s2", action: "other", subject: "sentry.get_issue_details", status: "done" }],
+        [2.2, { kind: "agent_message", id: "m2", content: text("From the `meh-21` / `meh` Sentry project:\n\n**Most recently seen: MEH-S** — `couldn't delete what's left of worktrees: Io(Os { code: 2, kind: NotFound })` (23 events, 1 user, last seen 16:26 UTC).") }],
+        [2.1, { kind: "turn_finished", outcome: "finished", usage }],
+      ], now),
+      widgets: {
+        "4": {
+          title: "6 issues · is:unresolved",
+          link: { label: "Open in Sentry", url: "https://acme.sentry.io/issues/?query=is%3Aunresolved" },
+          blocks: [
+            {
+              block: "rows",
+              rows: [
+                { title: "couldn't delete what's left of worktrees: Io(Os { code: 2, kind: NotFound, message: ... })", tone: "bad", mono: false, detail: "MEH-S · meh · drop_glue<T>", indent: 0, says: "23 events · 1 user", url: "https://acme.sentry.io/issues/1" },
+                { title: "couldn't tell when a worktree was used: Git(Git(...))", tone: "bad", mono: false, detail: "MEH-V · meh · Janitor::does", indent: 0, says: "8 events · 1 user", url: "https://acme.sentry.io/issues/2" },
+                { title: "extension render timed out after 2000ms on get_trace_details", tone: "warn", mono: false, detail: "MEH-R · meh · widgets::render", indent: 0, says: "5 events · 2 users", url: "https://acme.sentry.io/issues/3" },
+                { title: "SSE stream dropped before CaughtUp on wake from sleep", tone: "bad", mono: false, detail: "MEH-Q · meh · following::goes", indent: 0, says: "4 events · 1 user", url: "https://acme.sentry.io/issues/4" },
+                { title: "SQLite busy timeout while flushing local cache", tone: "bad", mono: false, detail: "MEH-P · meh · local::update", indent: 0, says: "3 events · 1 user", url: "https://acme.sentry.io/issues/5" },
+                { title: "connector refresh returned 429 rate limited", tone: "warn", mono: false, detail: "MEH-N · meh · oauth::refresh", indent: 0, says: "2 events · 1 user", url: "https://acme.sentry.io/issues/6" },
+              ],
+            },
+            { block: "quiet", text: "Showing 6 of 24 issues." },
+          ],
+        },
+        "5": {
+          title: "MEH-S · couldn't delete what's left of worktrees: Io(Os { code: 2, kind: NotFound, message: \"No such file or directory\" })",
+          link: { label: "Open in Sentry", url: "https://acme.sentry.io/issues/1" },
+          blocks: [
+            {
+              block: "stats",
+              stats: [
+                { label: "Events", value: "23" },
+                { label: "Users", value: "1" },
+                { label: "Status", value: "Unresolved", detail: "escalating", tone: "bad" },
+              ],
+            },
+            {
+              block: "facts",
+              rows: [
+                ["Culprit", "drop_glue<T>"],
+                ["Location", "crates/mehd/src/outpost/janitor.rs:201"],
+                ["Release", "meh@0.4.0"],
+                ["Last seen", "2026-12-28 16:26 UTC"],
+                ["Project", "meh"],
+                ["Environment", "stable"],
+                ["First seen", "2026-12-27 18:26 UTC"],
+              ],
+              code: ["Culprit", "Location", "Release"],
+            },
+          ],
+        },
+      },
+    },
 
     everything: scene("Everything the page can show", [
       [2000, { kind: "user_message", id: "m1", device: DESK, content: [...text("Here's the chart from staging.\nWhat's wrong with it? See https://example.com/dash?a=1 and\n\n```\n# not a heading\nerror: *not emphasis*\n```"), { type: "image", mime: "image/svg+xml", data: { text: CHART }, name: "staging.png" }] }],

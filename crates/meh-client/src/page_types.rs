@@ -809,6 +809,7 @@ fn tells() -> String {
                     },
                     WidgetBlock::Facts {
                         rows: vec![("Release".into(), "0.4.2".into())],
+                        code: vec!["Release".into()],
                     },
                     WidgetBlock::Rows {
                         rows: vec![WidgetRow {
@@ -819,6 +820,7 @@ fn tells() -> String {
                             body: None,
                             indent: 1,
                             says: "120 ms".into(),
+                            url: Some("https://sentry.io/traces/1".into()),
                         }],
                     },
                     WidgetBlock::Quiet {

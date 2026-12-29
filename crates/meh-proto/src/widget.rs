@@ -138,6 +138,9 @@ pub struct WidgetRow {
     pub indent: u32,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub says: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    pub url: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -158,6 +161,9 @@ pub enum WidgetBlock {
     },
     Facts {
         rows: Vec<(String, String)>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[cfg_attr(feature = "typescript", ts(optional, as = "Option<Vec<String>>"))]
+        code: Vec<String>,
     },
     Rows {
         rows: Vec<WidgetRow>,
@@ -264,19 +270,31 @@ impl Widget {
                     widget.blocks.push(WidgetBlock::Stats { stats: out });
                 }
                 View::Facts { rows, code } => {
-                    if !code.is_empty() {
-                        return Err("a widget's ui.facts can't have code".to_owned());
-                    }
                     if rows.is_empty() || rows.len() > MAX_WIDGET_FACTS {
                         return Err(format!(
                             "a widget's ui.facts needs 1 to {MAX_WIDGET_FACTS} rows"
+                        ));
+                    }
+                    if code.len() > MAX_WIDGET_FACTS {
+                        return Err(format!(
+                            "a widget's ui.facts can have at most {MAX_WIDGET_FACTS} code keys"
                         ));
                     }
                     for (label, value) in &rows {
                         check_required(label, "fact label", MAX_WIDGET_LABEL_CHARS)?;
                         check_optional(value, "fact value", MAX_WIDGET_FACT_VALUE_CHARS)?;
                     }
-                    widget.blocks.push(WidgetBlock::Facts { rows });
+                    let mut clean_code = Vec::with_capacity(code.len());
+                    for key in code {
+                        check_required(&key, "fact code key", MAX_WIDGET_LABEL_CHARS)?;
+                        if !clean_code.contains(&key) {
+                            clean_code.push(key);
+                        }
+                    }
+                    widget.blocks.push(WidgetBlock::Facts {
+                        rows,
+                        code: clean_code,
+                    });
                 }
                 View::Rows { rows, find } => {
                     if find.is_some() {
@@ -312,16 +330,35 @@ impl Widget {
                     {
                         if open.is_some()
                             || thread.is_some()
-                            || !buttons.is_empty()
+                            || buttons.len() > 1
                             || counts.is_some()
                             || !trend.is_empty()
                             || icon.is_some()
                         {
                             return Err(
-                                "a widget row can only have title, tone, mono, detail, body, indent and says"
+                                "a widget row can only have title, tone, mono, detail, body, indent, says and at most one plain ui.link"
                                     .to_owned(),
                             );
                         }
+                        let url = match buttons.into_iter().next() {
+                            None => None,
+                            Some(Button {
+                                does: Does::Link(url),
+                                primary: false,
+                                confirm: None,
+                                ask: None,
+                                ..
+                            }) => {
+                                validate_widget_url(&url)?;
+                                Some(url)
+                            }
+                            Some(_) => {
+                                return Err(
+                                    "a widget row can only have a plain ui.link, not actions or prompts"
+                                        .to_owned(),
+                                );
+                            }
+                        };
                         check_required(&title, "row title", MAX_WIDGET_DETAIL_CHARS)?;
                         check_optional(&detail, "row detail", MAX_WIDGET_DETAIL_CHARS)?;
                         if let Some(body) = &body {
@@ -342,6 +379,7 @@ impl Widget {
                             body,
                             indent,
                             says,
+                            url,
                         });
                     }
                     widget.blocks.push(WidgetBlock::Rows { rows: out });
@@ -421,15 +459,23 @@ impl Widget {
                         check_optional(&stat.detail, "stat detail", MAX_WIDGET_VALUE_CHARS)?;
                     }
                 }
-                WidgetBlock::Facts { rows } => {
+                WidgetBlock::Facts { rows, code } => {
                     if rows.is_empty() || rows.len() > MAX_WIDGET_FACTS {
                         return Err(format!(
                             "a widget's facts needs 1 to {MAX_WIDGET_FACTS} rows"
                         ));
                     }
+                    if code.len() > MAX_WIDGET_FACTS {
+                        return Err(format!(
+                            "a widget's facts can have at most {MAX_WIDGET_FACTS} code keys"
+                        ));
+                    }
                     for (label, value) in rows {
                         check_required(label, "fact label", MAX_WIDGET_LABEL_CHARS)?;
                         check_optional(value, "fact value", MAX_WIDGET_FACT_VALUE_CHARS)?;
+                    }
+                    for key in code {
+                        check_required(key, "fact code key", MAX_WIDGET_LABEL_CHARS)?;
                     }
                 }
                 WidgetBlock::Rows { rows } => {
@@ -453,6 +499,9 @@ impl Widget {
                             return Err(format!(
                                 "a widget row's indent can be at most {MAX_WIDGET_INDENT}"
                             ));
+                        }
+                        if let Some(url) = &row.url {
+                            validate_widget_url(url)?;
                         }
                     }
                 }
@@ -510,7 +559,7 @@ mod tests {
                 },
                 View::Facts {
                     rows: vec![("Release".to_owned(), "0.4.2".to_owned())],
-                    code: vec![],
+                    code: vec!["Release".to_owned()],
                 },
                 View::Rows {
                     rows: vec![Row {
@@ -520,6 +569,13 @@ mod tests {
                         detail: "http.server".to_owned(),
                         indent: 1,
                         says: "1.2 s".to_owned(),
+                        buttons: vec![Button {
+                            label: "Open".to_owned(),
+                            does: Does::Link("https://sentry.io/issues/4812".to_owned()),
+                            primary: false,
+                            confirm: None,
+                            ask: None,
+                        }],
                         ..Row::default()
                     }],
                     find: None,
@@ -548,9 +604,34 @@ mod tests {
             })
         );
         assert_eq!(widget.blocks.len(), 4);
+        assert_eq!(
+            widget.blocks[1],
+            WidgetBlock::Facts {
+                rows: vec![("Release".to_owned(), "0.4.2".to_owned())],
+                code: vec!["Release".to_owned()],
+            }
+        );
+        match &widget.blocks[2] {
+            WidgetBlock::Rows { rows } => {
+                assert_eq!(
+                    rows[0].url.as_deref(),
+                    Some("https://sentry.io/issues/4812")
+                );
+            }
+            other => panic!("expected rows, got {other:?}"),
+        }
         let roundtrip: Widget =
             serde_json::from_str(&serde_json::to_string(&widget).unwrap()).unwrap();
         assert_eq!(roundtrip, widget);
+        let legacy: Widget = serde_json::from_value(json!({
+            "title": "Old",
+            "blocks": [
+                {"block": "facts", "rows": [["Release", "0.4.0"]]},
+                {"block": "rows", "rows": [{"title": "MEH-1"}]}
+            ]
+        }))
+        .unwrap();
+        assert!(legacy.validate().is_ok());
     }
 
     #[test]
@@ -634,6 +715,34 @@ mod tests {
                     ..Row::default()
                 }],
                 find: Some("Search".to_owned()),
+            },
+            View::Rows {
+                rows: vec![Row {
+                    title: "a".to_owned(),
+                    buttons: vec![Button {
+                        label: "Run".to_owned(),
+                        does: Does::Action(json!({"does": "go"})),
+                        primary: false,
+                        confirm: None,
+                        ask: None,
+                    }],
+                    ..Row::default()
+                }],
+                find: None,
+            },
+            View::Rows {
+                rows: vec![Row {
+                    title: "a".to_owned(),
+                    buttons: vec![Button {
+                        label: "Bad".to_owned(),
+                        does: Does::Link("http://sentry.io/1".to_owned()),
+                        primary: false,
+                        confirm: None,
+                        ask: None,
+                    }],
+                    ..Row::default()
+                }],
+                find: None,
             },
             View::Heading {
                 text: "Only a heading".to_owned(),

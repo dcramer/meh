@@ -583,7 +583,7 @@ export type WidgetBlock =
   | { "block": "text", text: string }
   | { "block": "quiet", text: string }
   | { "block": "stats", stats: Array<WidgetStat> }
-  | { "block": "facts", rows: Array<[string, string]> }
+  | { "block": "facts", rows: Array<[string, string]>, code?: Array<string> }
   | { "block": "rows", rows: Array<WidgetRow> }
   | { "block": "unknown" };
 
@@ -597,6 +597,7 @@ export type WidgetRow = {
   body?: string;
   indent: number;
   says: string;
+  url?: string;
 };
 
 export type WidgetStat = { label: string, value: string, detail?: string, tone?: WidgetTone };

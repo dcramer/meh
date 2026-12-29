@@ -27,6 +27,7 @@ export interface ViewContext {
   readonly asking: Asking;
   opened: Set<string>;
   pickedWidgets: Map<string, number>;
+  openPicker(close: () => void): () => void;
   keep(node: Element, change: () => void, isGrowing?: boolean): void;
   reading(node: Element): boolean;
   openWhole(ref: BlockRef, inTab?: boolean): void;

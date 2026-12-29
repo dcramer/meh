@@ -302,7 +302,7 @@ export class TurnView {
     if (isBoxed(item)) view.el.classList.add("boxed");
     this.#items.set(item.key, { view, rev: item.rev });
     if (view.placed) this.#fresh.push(view);
-    if (news && (isAsk(item) || item.is === "reply" || item.is === "permission" || answersOf(item))) arrive(view.el);
+    if (news && (isAsk(item) || item.is === "reply" || item.is === "permission" || answersOf(item) || (item.is === "widgets" && this.turn.state === "running"))) arrive(view.el);
     return view.el;
   }
 
@@ -497,7 +497,7 @@ export function guess(turn: Turn, width: number): number {
     "content" in item ? item.content.reduce((sum, { block }) => {
       if (block.type !== "text") return sum + 260;
       return sum + 24 * Math.ceil(block.text.length / across) + 14 * (block.text.split("\n").length - 1);
-    }, 6 + quoted(item)) : item.is === "gallery" ? 144 : item.is === "card" ? 300 : item.is === "widgets" ? (item.entries.length > 1 ? 210 : 176) : item.is === "screen" ? 72 : item.is === "permission" ? 66 : item.is === "suggestions" ? 32 + 64 * item.all.length : isAnswered(item) ? 0 : 26;
+    }, 6 + quoted(item)) : item.is === "gallery" ? 144 : item.is === "card" ? 300 : item.is === "widgets" ? (item.entries.length > 1 ? 260 : 220) : item.is === "screen" ? 72 : item.is === "permission" ? 66 : item.is === "suggestions" ? 32 + 64 * item.all.length : isAnswered(item) ? 0 : 26;
   const all = stretches(turn);
   const shown = [...lead(turn), ...all.flatMap(({ items, work }) => items.filter((item) => !work.has(item) && !isPending(item))), ...all.flatMap(({ plan }) => plan ?? [])];
   const folds = all.filter((stretch) => saysItWorked(turn, stretch)).length;

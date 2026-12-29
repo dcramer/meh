@@ -1479,7 +1479,9 @@ const investigations: Page<InvestigationsAt, AccountPage> = {
 const wO = (v: unknown): Record<Str, any> | undefined => v && typeof v === "object" && !isArr(v) ? (v as Record<Str, any>) : U,
  wD = (st: ToolStep) => {const s = wO(st.structured); if (s) return s; const t = st.content.find(b => b.type === "text"); if (t?.type !== "text") return U; try {return wO(JSON.parse(t.text));} catch {return U;}},
  wU = (r: unknown) => {if (!isS(r)) return U; const c = r.trim(), h = c.match(/^https:\/\/([a-z0-9.-]+)(?:\/[^\s#]*)?$/i)?.[1]?.toLowerCase(); return h && (h === "sentry.io" || h.endsWith(".sentry.io")) ? c : U;},
- wT = (s: unknown): Tone | undefined => !isS(s) ? U : s === "resolved" ? "good" : s === "ignored" || s === "warning" ? "warn" : ["unresolved", "error", "fatal", "regressed"].includes(s) ? "bad" : U,
+ wT = (s: unknown): Tone | undefined => {if (!isS(s)) return U; const k = s.toLowerCase(); return k === "resolved" ? "good" : k === "ignored" || k === "warning" ? "warn" : ["unresolved", "error", "fatal", "regressed"].includes(k) ? "bad" : U;},
+ wCap = (s: Str) => s ? s[0]!.toUpperCase() + s.slice(1) : s,
+ wCnt = (n: Num, one: Str, many: Str) => `${fN(n)} ${n === 1 ? one : many}`,
  wDt = (r: unknown) => isS(r) && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(r) ? `${r.slice(0, 10)} ${r.slice(11, 16)} UTC` : U,
  wLk = (u: unknown) => {const c = wU(u); return c && Bt(Lk("Open in Sentry", c));},
  isN = (v: unknown): v is Num => typeof v === "number" && isFin(v),
@@ -1488,13 +1490,18 @@ const wO = (v: unknown): Record<Str, any> | undefined => v && typeof v === "obje
    if (st.status !== "done") return U;
    const d = wD(st), i = wO(d?.["issue"]);
    if (!i || !isS(i["shortId"]) || !isS(i["title"])) return U;
-   const s: Stat[] = [...(isN(i["occurrences"]) ? [mkS("Events", fN(i["occurrences"]))] : []), ...(isN(i["usersImpacted"]) ? [mkS("Users", fN(i["usersImpacted"]))] : []), ...(isS(i["status"]) ? [mkS("Status", i["status"], isS(i["substatus"]) ? i["substatus"] : U, wT(i["status"]))] : [])];
-   const fs: Record<Str, Str> = {}, add = (k: Str, v: unknown) => {if (isS(v) && v.trim()) fs[k] = clip(v.trim(), 200);}, loc = wO(d?.["codeLocation"]), tags = isArr(wO(d?.["event"])?.["tags"]) ? (wO(d?.["event"])!["tags"] as any[]) : [], tag = (k: Str) => tags.find(x => x?.key === k && isS(x?.value))?.value;
-   add("Culprit", i["culprit"]); add("Project", i["project"]); add("Assignee", i["assignedTo"]);
-   if (loc && isS(loc["path"])) add("Location", `${loc["path"]}${isN(loc["line"]) ? `:${loc["line"]}` : ""}`);
-   add("Release", tag("release")); add("Environment", tag("environment")); add("First seen", wDt(i["firstSeen"])); add("Last seen", wDt(i["lastSeen"]));
+   const s: Stat[] = [...(isN(i["occurrences"]) ? [mkS("Events", fN(i["occurrences"]))] : []), ...(isN(i["usersImpacted"]) ? [mkS("Users", fN(i["usersImpacted"]))] : []), ...(isS(i["status"]) ? [mkS("Status", wCap(i["status"]), isS(i["substatus"]) ? i["substatus"] : U, wT(i["status"]))] : [])];
+   const fs: Record<Str, Str> = {}, code: Str[] = [], add = (k: Str, v: unknown, isCode = false) => {if (isS(v) && v.trim()) {fs[k] = clip(v.trim(), 200); if (isCode) code.push(k);}}, loc = wO(d?.["codeLocation"]), tags = isArr(wO(d?.["event"])?.["tags"]) ? (wO(d?.["event"])!["tags"] as any[]) : [], tag = (k: Str) => tags.find(x => x?.key === k && isS(x?.value))?.value;
+   add("Culprit", i["culprit"], true);
+   if (loc && isS(loc["path"])) add("Location", `${loc["path"]}${isN(loc["line"]) ? `:${loc["line"]}` : ""}`, true);
+   add("Release", tag("release"), true);
+   add("Last seen", wDt(i["lastSeen"]));
+   add("Project", i["project"]);
+   add("Environment", tag("environment"));
+   add("Assignee", i["assignedTo"]);
+   add("First seen", wDt(i["firstSeen"]));
    const hf = Object.keys(fs).length > 0;
-   return Cl(Hd(`${i["shortId"]} · ${clip(i["title"], 160)}`), s.length > 0 && St(s), hf && ui.facts(fs), !s.length && !hf && Q(clip(i["title"], 200)), wLk(i["url"]));
+   return Cl(Hd(`${i["shortId"]} · ${clip(i["title"], 160)}`), s.length > 0 && St(s), hf && ui.facts(fs, code.length ? {code} : U), !s.length && !hf && Q(clip(i["title"], 200)), wLk(i["url"]));
   },
   search_issues(st: ToolStep) {
    if (st.status !== "done") return U;
@@ -1502,7 +1509,7 @@ const wO = (v: unknown): Record<Str, any> | undefined => v && typeof v === "obje
    if (!isArr(all)) return U;
    const q = isS(wO(d?.["executedSearch"])?.["query"]) ? wO(d?.["executedSearch"])!["query"] : isS(d?.["query"]) ? d!["query"] : "", hd = `${all.length} ${all.length === 1 ? "issue" : "issues"}${q ? ` · ${clip(q, 80)}` : ""}`;
    if (!all.length) return Cl(Hd(hd), Q(isArr(d?.["notes"]) && isS(d!["notes"][0]) ? d!["notes"][0] : "No matching issues."), wLk(d?.["url"]));
-   const rs = all.slice(0, 12).flatMap(r => {const x = wO(r); if (!x || !isS(x["title"])) return []; const det = [x["shortId"], x["projectSlug"], isS(x["culprit"]) ? clip(x["culprit"], 60) : U, x["assignedTo"]].filter(isS).join(" · "), says = [isN(x["occurrences"]) && `${fN(x["occurrences"])} events`, isN(x["usersImpacted"]) && `${fN(x["usersImpacted"])} users`].filter(isS).join(" · "), t = wT(x["status"]); return [{title: clip(x["title"], 180), ...(t ? {tone: t} : {}), ...(det ? {detail: det} : {}), ...(says ? {says} : {})}];});
+   const rs = all.slice(0, 12).flatMap(r => {const x = wO(r); if (!x || !isS(x["title"])) return []; const det = [x["shortId"], x["projectSlug"], isS(x["culprit"]) ? clip(x["culprit"], 60) : U, x["assignedTo"]].filter(isS).join(" · "), says = [isN(x["occurrences"]) && wCnt(x["occurrences"], "event", "events"), isN(x["usersImpacted"]) && wCnt(x["usersImpacted"], "user", "users")].filter(isS).join(" · "), t = wT(x["status"]), u = wU(x["url"]); return [{title: clip(x["title"], 180), ...(t ? {tone: t} : {}), ...(det ? {detail: det} : {}), ...(says ? {says} : {}), ...(u ? {buttons: [Lk("Open in Sentry", u)]} : {})}];});
    return rs.length ? Cl(Hd(hd), Rw(rs), all.length > 12 && Q(`Showing 12 of ${all.length} issues.`), wLk(d?.["url"])) : U;
   },
   get_trace_details(st: ToolStep) {
@@ -1519,12 +1526,12 @@ const wO = (v: unknown): Record<Str, any> | undefined => v && typeof v === "obje
     if (rs.length >= 16) continue;
     const ps = m[3]!.split("·").map(p => p.trim()), dur = ps.find(p => /^\d+(?:\.\d+)?\s*(?:ms|s)$/.test(p)), op = ps.length >= 3 ? ps[0] : U, ms = dur ? (dur.endsWith("ms") ? parseFloat(dur) : parseFloat(dur) * 1e3) : U, ind = min(6, max(0, floor((m[1]!.length - 6) / 3)));
     if (rMs === U && ms !== U) rMs = ms;
-    rs.push({title: clip(m[2]!, 140), mono: true, ...(op ? {detail: op} : {}), ...(dur ? {says: dur} : {}), ...(ind > 0 ? {indent: ind} : {}), ...(ms !== U && ms >= 1e3 ? {tone: "warn" as Tone} : {})});
+    rs.push({title: clip(m[2]!, 140), mono: true, ...(op ? {detail: op} : {}), ...(dur ? {says: dur} : {}), ...(ind > 0 ? {indent: ind} : {})});
    }
    const s: Stat[] = [...(rMs !== U ? [mkS("Duration", time(rMs))] : []), ...(sp !== U ? [mkS("Spans", fN(sp))] : []), ...(er !== U ? [mkS("Errors", fN(er), U, er > 0 ? "bad" : U)] : []), ...(pf !== U && pf > 0 ? [mkS("Perf issues", fN(pf), U, "warn")] : [])];
    if (!s.length && !rs.length) return U;
    const nt = ovN > 16 ? `Showing 16 of ${sp ?? ovN} spans.` : ov.match(/^\*(Overview shows [^*]+)\*$/m)?.[1];
-   return Cl(Hd(`Trace ${h[1]!.slice(0, 8)}${h[2] ? ` · ${h[2]}` : ""}`), s.length > 0 && St(s), rs.length > 0 && Rw(rs), nt && Q(nt), wLk(tx.match(/\*\*Sentry URL\*\*:\s*(\S+)/)?.[1]));
+   return Cl(Hd(`Trace ${h[1]!.slice(0, 8)}${h[2] ? ` · ${h[2]}` : ""}`), s.length > 0 && St(s), ui.facts({"Trace ID": h[1]!}, {code: ["Trace ID"]}), rs.length > 0 && Rw(rs), nt && Q(nt), wLk(tx.match(/\*\*Sentry URL\*\*:\s*(\S+)/)?.[1]));
   },
  };
 

@@ -150,6 +150,17 @@ const menu = new ContextMenu(send, tellClosable, () => host.platform !== "mobile
 const opened = new Set<string>();
 const pickedWidgets = new Map<string, number>();
 const widgets = new Map<number, Widget>();
+let closePicker: (() => void) | null = null;
+function openPicker(close: () => void): () => void {
+  if (closePicker && closePicker !== close) closePicker();
+  closePicker = close;
+  tellClosable();
+  return () => {
+    if (closePicker !== close) return;
+    closePicker = null;
+    tellClosable();
+  };
+}
 const wholeSteps = new WholeSteps((seq) => send({ call: "needStep", seq }));
 const wholeTurns = new Asks<true>((seq) => send({ call: "needTurn", seq }));
 const mood: Mood = { trouble: "", thought: "", isAway: false, cutOff: null };
@@ -180,6 +191,7 @@ const context: ViewContext = {
   asking,
   opened,
   pickedWidgets,
+  openPicker,
   mood,
   get hasPanel() {
     return host.platform === "desktop";
@@ -303,6 +315,7 @@ function setStrip(on: boolean) {
     }
     scroll.paused = true;
     menu.close();
+    closePicker?.();
     if (viewer.open) viewer.close();
     inStrip = true;
     reportedStripHeight = -1;
@@ -574,6 +587,7 @@ function drawReason() {
 function dismiss(): boolean {
   if (menu.isOpen) menu.close();
   else if (viewer.open) viewer.close();
+  else if (closePicker) closePicker();
   else if (asking.question?.isWarning) asking.question.dontSend();
   else if (tray.isBusy) tray.cancel();
   else return false;
@@ -581,7 +595,7 @@ function dismiss(): boolean {
 }
 
 function tellClosable() {
-  const on = menu.isOpen || viewer.open || !!asking.question?.isWarning || tray.isBusy;
+  const on = menu.isOpen || viewer.open || !!closePicker || !!asking.question?.isWarning || tray.isBusy;
   if (on === toldClosable) return;
   toldClosable = on;
   send({ call: "closable", on });
@@ -836,6 +850,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     }
     reportedStripHeight = 0;
     menu.close();
+    closePicker?.();
     if (viewer.open) viewer.close();
     if (id !== thread) {
       opened.clear();

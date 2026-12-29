@@ -1890,6 +1890,7 @@ async fn need_step_requests_widgets_and_forwards_widget_metadata_to_page() {
         link: None,
         blocks: vec![WidgetBlock::Facts {
             rows: vec![("Status".into(), "unresolved".into())],
+            code: vec![],
         }],
     };
     let reply = EventList {

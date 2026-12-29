@@ -182,7 +182,7 @@ declare module "meh" {
     text(text: string): View;
     quiet(text: string): View;
     markdown(text: string | null | undefined): View;
-    facts(facts: Record<string, string>): View;
+    facts(facts: Record<string, string>, more?: { code?: string[] }): View;
     rows<At>(rows: Row<At>[], more?: { find?: string }): View;
     graph<At>(boxes: Box<At>[]): View;
     html<Data>(it: { data?: Data; text: string; threads?: undefined }): HtmlViewWithText;
@@ -341,13 +341,14 @@ declare module "meh/test" {
     readonly body?: string;
     readonly indent?: number;
     readonly says?: string;
+    readonly url?: string;
   };
   export type WidgetBlock =
     | { readonly block: "heading"; readonly text: string }
     | { readonly block: "text"; readonly text: string }
     | { readonly block: "quiet"; readonly text: string }
     | { readonly block: "stats"; readonly stats: WidgetStat[] }
-    | { readonly block: "facts"; readonly rows: [string, string][] }
+    | { readonly block: "facts"; readonly rows: [string, string][]; readonly code?: string[] }
     | { readonly block: "rows"; readonly rows: WidgetRow[] };
   export type Widget = {
     readonly title?: string;

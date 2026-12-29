@@ -1,0 +1,82 @@
+import { IN_THREAD } from "./cards/component.ts";
+import { drawValue } from "./cards/data.ts";
+import { cut } from "./cards/words.ts";
+import { el } from "./dom.ts";
+import type { ViewContext } from "./item-view.ts";
+import { linked } from "./links.ts";
+import { target } from "./markdown.ts";
+import { type Send, codeBlock, diff } from "./markdown-view.ts";
+import type { Block, Step } from "./proto.ts";
+import * as words from "./words.ts";
+
+const LINES_AT_FIRST = 20;
+
+const shortLinkName = (block: Extract<Block, { type: "resource_link" }>): string => {
+  const name = block.name.trim();
+  if (name && !/^(?:file:|\/|~[/\\]|[a-z]:[/\\])/i.test(name)) return name;
+  const raw = name || block.uri;
+  const part = raw.split(/[?#]/)[0]!.replace(/[/\\]+$/, "").split(/[/\\]/).pop() || raw;
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+};
+
+export function drawResourceLink(block: Extract<Block, { type: "resource_link" }>, send: Send): HTMLElement {
+  const to = target(block.uri);
+  if (to && "url" in to) {
+    const label = block.name.trim() || words.address(to.url);
+    return el("p", { class: "step-link" }, linked(el("button", { class: "link" }, label), to.url, send));
+  }
+  return el("p", { class: "step-link" }, el("code", {}, shortLinkName(block)));
+}
+
+export function drawOutput(command: string, text: string, id: string, { send, opened }: ViewContext): HTMLElement {
+  const lines = text.split("\n");
+  const key = `all ${id}`;
+  const end = command !== "";
+  const long = lines.length > LINES_AT_FIRST && !opened.has(key);
+  const some = long ? (end ? lines.slice(-LINES_AT_FIRST) : lines.slice(0, LINES_AT_FIRST)).join("\n") : text;
+  const say = (words: string) => [command, words].filter(Boolean).join("\n");
+  const box = codeBlock(say(some), "", send);
+  if (!long) return box;
+  const more = el("button", { class: "link", onclick: () => {
+    opened.add(key);
+    const all = codeBlock(say(text), "", send);
+    const pre = all.querySelector("pre")!;
+    pre.style.maxHeight = `${box.querySelector("pre")!.clientHeight}px`;
+    box.replaceWith(all);
+    if (end) pre.scrollTop = pre.scrollHeight;
+    more.replaceWith();
+    pre.focus({ preventScroll: true });
+  } }, `Show all ${lines.length} lines`);
+  return el("div", {}, box, more);
+}
+
+export function drawStepBody(step: Step, whole: Step | null, id: string, context: ViewContext): HTMLElement[] {
+  const { send } = context;
+  const code = words.exitCode(step);
+  const text = words.withoutColours(whole ? words.output(whole) : "").replace(/^Exit code \d+\n?/, code === null ? "$&" : "").trimEnd();
+  const values = (whole?.brief?.is_gone ? [] : (whole?.result ?? [])).flatMap((block) => (block.type === "structured" ? [drawValue(block.value, IN_THREAD)] : []));
+  const links = ((whole ?? step).result ?? []).flatMap((block) => (block.type === "resource_link" ? [drawResourceLink(block, send)] : []));
+  const command = `$ ${(whole ?? step).subject.trim()}${whole?.brief?.is_cut ? "…" : ""}`;
+  const missing = whole && words.missing(whole);
+  const shown = step.action === "run" ? drawOutput(command, text, id, context)
+    : !text ? null
+    : step.action === "edit" && /^@@ /m.test(text) ? diff(cut(text, IN_THREAD))
+    : drawOutput("", text, id, context);
+  return [
+    shown,
+    missing && el("p", {}, missing),
+    code !== null && words.testResult(step) && el("p", {}, `It ended with ${words.withCode(code)}.`),
+    ...values,
+    ...links,
+  ].filter((node): node is HTMLElement => !!node);
+}
+
+export function drawStepOutput(whole: Step, id: string, context: ViewContext): HTMLElement {
+  const parts = drawStepBody(whole, whole, id, context);
+  if (!parts.length) parts.push(el("p", { class: "widget-quiet" }, "No output."));
+  return el("div", { class: "widget-raw-output" }, ...parts);
+}

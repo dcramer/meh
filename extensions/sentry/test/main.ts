@@ -1772,8 +1772,22 @@ test("widgets render get_issue_details from structured and json text payloads", 
     stats: [
       { label: "Events", value: "1.4k" },
       { label: "Users", value: "84" },
-      { label: "Status", value: "unresolved", detail: "ongoing", tone: "bad" },
+      { label: "Status", value: "Unresolved", detail: "ongoing", tone: "bad" },
     ],
+  });
+  assert.deepEqual(fromStructured?.blocks[1], {
+    block: "facts",
+    rows: [
+      ["Culprit", "web/conversation/src/step-view.ts in renderStep"],
+      ["Location", "web/conversation/src/step-view.ts:196"],
+      ["Release", "0.4.2"],
+      ["Last seen", "2026-12-27 18:20 UTC"],
+      ["Project", "meh-web"],
+      ["Environment", "production"],
+      ["Assignee", "David"],
+      ["First seen", "2026-12-24 10:15 UTC"],
+    ],
+    code: ["Culprit", "Location", "Release"],
   });
   const fromText = await render.widget({
     tool: "get_issue_details",
@@ -1806,6 +1820,7 @@ test("widgets render search_issues list and empty state", async () => {
           assignedTo: "David",
           occurrences: 1420,
           usersImpacted: 84,
+          url: "https://acme.sentry.io/issues/4812/",
         },
         {
           shortId: "MEH-4799",
@@ -1814,8 +1829,9 @@ test("widgets render search_issues list and empty state", async () => {
           projectSlug: "mehd",
           culprit: "store.rs",
           assignedTo: null,
-          occurrences: 12,
-          usersImpacted: 3,
+          occurrences: 1,
+          usersImpacted: 1,
+          url: "https://evil.example/issues/4799",
         },
       ],
     },
@@ -1827,7 +1843,10 @@ test("widgets render search_issues list and empty state", async () => {
     assert.equal(listed.blocks[0].rows.length, 2);
     assert.equal(listed.blocks[0].rows[0]?.tone, "bad");
     assert.equal(listed.blocks[0].rows[0]?.says, "1.4k events · 84 users");
+    assert.equal(listed.blocks[0].rows[0]?.url, "https://acme.sentry.io/issues/4812/");
     assert.equal(listed.blocks[0].rows[1]?.tone, "good");
+    assert.equal(listed.blocks[0].rows[1]?.says, "1 event · 1 user");
+    assert.equal(listed.blocks[0].rows[1]?.url, undefined);
   }
 
   const empty = await render.widget({
@@ -1883,16 +1902,21 @@ test("widgets render get_trace_details markdown output", async () => {
       { label: "Perf issues", value: "1", tone: "warn" },
     ],
   });
-  assert.equal(trace?.blocks[1]?.block, "rows");
-  if (trace?.blocks[1]?.block === "rows") {
-    assert.equal(trace.blocks[1].rows.length, 4);
-    assert.equal(trace.blocks[1].rows[0]?.mono, true);
-    assert.equal(trace.blocks[1].rows[0]?.tone, "warn");
-    assert.equal(trace.blocks[1].rows[1]?.detail, "http.client");
-    assert.equal(trace.blocks[1].rows[1]?.indent, 1);
-    assert.equal(trace.blocks[1].rows[2]?.indent, 2);
+  assert.deepEqual(trace?.blocks[1], {
+    block: "facts",
+    rows: [["Trace ID", "a4d1aae7216b47ff8117cf4e09ce9d0a"]],
+    code: ["Trace ID"],
+  });
+  assert.equal(trace?.blocks[2]?.block, "rows");
+  if (trace?.blocks[2]?.block === "rows") {
+    assert.equal(trace.blocks[2].rows.length, 4);
+    assert.equal(trace.blocks[2].rows[0]?.mono, true);
+    assert.equal(trace.blocks[2].rows[0]?.tone, undefined);
+    assert.equal(trace.blocks[2].rows[1]?.detail, "http.client");
+    assert.equal(trace.blocks[2].rows[1]?.indent, 1);
+    assert.equal(trace.blocks[2].rows[2]?.indent, 2);
   }
-  assert.deepEqual(trace?.blocks[2], { block: "quiet", text: "Overview shows 4 of 112 spans." });
+  assert.deepEqual(trace?.blocks[3], { block: "quiet", text: "Overview shows 4 of 112 spans." });
 
   const manyLines = Array.from({ length: 20 }, (_, i) => `      ├─ span ${i + 1} [db.query · ${10 + i}ms · sp${i}]`);
   const manyMarkdown = [
@@ -1911,11 +1935,11 @@ test("widgets render get_trace_details markdown output", async () => {
     status: "done",
     content: [{ type: "text", text: manyMarkdown }],
   });
-  assert.equal(capped?.blocks[1]?.block, "rows");
-  if (capped?.blocks[1]?.block === "rows") {
-    assert.equal(capped.blocks[1].rows.length, 16);
+  assert.equal(capped?.blocks[2]?.block, "rows");
+  if (capped?.blocks[2]?.block === "rows") {
+    assert.equal(capped.blocks[2].rows.length, 16);
   }
-  assert.deepEqual(capped?.blocks[2], { block: "quiet", text: "Showing 16 of 112 spans." });
+  assert.deepEqual(capped?.blocks[3], { block: "quiet", text: "Showing 16 of 112 spans." });
 
   assert.equal(await render.widget({ tool: "get_trace_details", status: "done", content: [{ type: "text", text: "plain text" }] }), undefined);
 });

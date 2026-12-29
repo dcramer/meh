@@ -476,6 +476,7 @@ export default extension({
             widget.blocks,
             vec![WidgetBlock::Facts {
                 rows: vec![("Tool".into(), "get_item".into())],
+                code: vec![],
             }]
         );
 

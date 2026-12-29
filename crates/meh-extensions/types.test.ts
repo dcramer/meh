@@ -170,4 +170,5 @@ const _radius: Radius = "--meh-radius-control";
 const _size: Size = "--meh-control-height";
 const _motion: Motion = "--meh-duration-quick";
 const _icon: IconName = "copy";
-void [_radius, _size, _motion, _icon];
+const _facts = ui.facts({ Release: "0.4.2" }, { code: ["Release"] });
+void [_radius, _size, _motion, _icon, _facts];
