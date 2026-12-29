@@ -699,6 +699,9 @@ impl Shell {
         }
         match self.at {
             At::New(_) => self.starts_with_added(id, window, cx),
+            At::Thread(_) if self.space_to_start(cx).is_some() => {
+                self.pick_profile(id, window, cx);
+            }
             at if is_new && at.page().is_some() => {
                 self.go(At::Profile(id), window, cx);
             }

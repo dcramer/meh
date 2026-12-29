@@ -3,16 +3,17 @@ use crate::{
     project_icon::{self, ProjectIcon},
     project_name,
     pull_request::Together,
+    space_icon::{self, SpaceIcon},
     subthreads,
     system::{System, device_icon},
 };
 use meh_link::{
-    api::{Index, Listed, ancestors, family},
+    api::{Index, Listed, ancestors, archived_along},
     shared::SourceHash,
 };
 use meh_proto::{
     extension::ExtensionId,
-    id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
+    id::{ConnectorId, DeviceId, ProfileId, ProjectId, SpaceId, ThreadId},
     thread::{Does, State, Status, ThreadTarget, Went},
 };
 use std::{
@@ -22,6 +23,7 @@ use std::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Group {
+    Spaces,
     Pinned,
     Recent,
     Other,
@@ -30,6 +32,7 @@ pub enum Group {
 impl Group {
     pub fn id(self) -> &'static str {
         match self {
+            Self::Spaces => "spaces",
             Self::Pinned => "pinned",
             Self::Recent => "recent",
             Self::Other => "other",
@@ -38,7 +41,7 @@ impl Group {
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Pinned | Self::Recent => "",
+            Self::Spaces | Self::Pinned | Self::Recent => "",
             Self::Other => "Older",
         }
     }
@@ -97,9 +100,16 @@ impl Hidden {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct SpaceRow {
+    pub id: SpaceId,
+    pub icon: SpaceIcon,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Row {
     pub thread: ThreadId,
     pub target: ThreadTarget,
+    pub space: Option<SpaceRow>,
     pub project_name: String,
     pub project_icon: ProjectIcon,
     pub title: String,
@@ -136,7 +146,9 @@ pub fn top_of(index: &Index, showing: &Showing, thread: ThreadId) -> Option<Thre
     let parent = |id| index.threads.get(&id)?.summary.parent;
     let shows = |id: &ThreadId| {
         let listed = index.threads.get(id);
-        listed.is_some_and(|listed| !showing.is_put_away(*id, listed))
+        listed.is_some_and(|listed| {
+            !showing.is_put_away(*id, listed) && !is_in_a_deleted_space(index, listed.target)
+        })
     };
     once(thread)
         .chain(ancestors(thread, parent))
@@ -144,11 +156,53 @@ pub fn top_of(index: &Index, showing: &Showing, thread: ThreadId) -> Option<Thre
         .last()
 }
 
+const UNAVAILABLE: &str = "unavailable";
+
+pub fn is_in_a_deleted_space(index: &Index, target: ThreadTarget) -> bool {
+    let space = target.space();
+    space.is_some_and(|id| index.spaces.get(&id).is_none_or(|its| its.deleting))
+}
+
+struct Icons {
+    projects: BTreeMap<ProjectId, ProjectIcon>,
+    spaces: BTreeMap<SpaceId, SpaceIcon>,
+}
+
+impl Icons {
+    fn of(index: &Index) -> Self {
+        Self {
+            projects: project_icon::all(&index.state.projects),
+            spaces: space_icon::all(&index.spaces),
+        }
+    }
+
+    fn of_project(&self, target: ThreadTarget) -> ProjectIcon {
+        let project = target.project().and_then(|id| self.projects.get(&id));
+        let of_space = || {
+            let its = self.spaces.get(&target.space()?)?.clone();
+            Some(ProjectIcon::Monogram {
+                label: its.label,
+                tint: its.tint,
+                image: its.image,
+            })
+        };
+        let project = project.cloned().or_else(of_space);
+        project.unwrap_or(ProjectIcon::Chat)
+    }
+
+    fn of_space(&self, target: ThreadTarget) -> Option<SpaceRow> {
+        let id = target.space()?;
+        let icon = self.spaces.get(&id)?.clone();
+        Some(SpaceRow { id, icon })
+    }
+}
+
 pub fn sections(index: &Index, showing: &Showing, now: u64) -> Vec<Section> {
     let families = families(index, showing);
-    let icons = project_icon::all(&index.state.projects);
+    let icons = Icons::of(index);
     let selected = showing.open.and_then(|id| top_of(index, showing, id));
     let hide_after_ms = index.state.advanced.hide_read_after_ms();
+    let mut spaces = vec![];
     let mut pinned = vec![];
     let mut recent = vec![];
     let mut other = vec![];
@@ -156,6 +210,10 @@ pub fn sections(index: &Index, showing: &Showing, now: u64) -> Vec<Section> {
     for (&top, below) in families.iter().rev() {
         let listed = &index.threads[&top];
         let row = family_row(index, showing, top, below, &icons, now);
+        if let Some(space) = listed.target.space() {
+            spaces.push((space, row));
+            continue;
+        }
         if listed.summary.pinned {
             pinned.push(row);
             continue;
@@ -173,6 +231,11 @@ pub fn sections(index: &Index, showing: &Showing, now: u64) -> Vec<Section> {
     }
 
     let mut sections = vec![];
+    if !spaces.is_empty() {
+        spaces.sort_by_key(|(space, _)| *space);
+        let rows = spaces.into_iter().map(|(_, row)| row).collect();
+        sections.push(Section::new(Group::Spaces, rows));
+    }
     if !pinned.is_empty() {
         sections.push(Section::new(Group::Pinned, pinned));
     }
@@ -318,7 +381,7 @@ fn family_row(
     showing: &Showing,
     top: ThreadId,
     below: &[ThreadId],
-    icons: &BTreeMap<ProjectId, ProjectIcon>,
+    icons: &Icons,
     now: u64,
 ) -> Row {
     let mut first = row(index, showing, top, icons, now);
@@ -334,6 +397,7 @@ fn family_row(
         }
         if first.state == State::Working
             && more_urgent_than_its_pr(&index.threads[&top].status).is_none()
+            && !is_unavailable(index, first.target)
         {
             first.detail.clear();
         }
@@ -344,13 +408,12 @@ fn family_row(
     first
 }
 
-fn row(
-    index: &Index,
-    showing: &Showing,
-    thread: ThreadId,
-    icons: &BTreeMap<ProjectId, ProjectIcon>,
-    now: u64,
-) -> Row {
+fn is_unavailable(index: &Index, target: ThreadTarget) -> bool {
+    let space = target.space().and_then(|id| index.spaces.get(&id));
+    space.is_some_and(|its| its.unavailable)
+}
+
+fn row(index: &Index, showing: &Showing, thread: ThreadId, icons: &Icons, now: u64) -> Row {
     let listed = &index.threads[&thread];
     let summary = &listed.summary;
     let state = showing.state(thread, listed);
@@ -359,22 +422,25 @@ fn row(
         (state != State::Working && summary.last_active_ms > 0)
             .then(|| formatting::age(summary.last_active_ms, now))
     };
-    let detail = more_urgent_than_its_pr(&listed.status).or_else(age);
-    let project = listed.target.project();
-    let project_icon = project.and_then(|project| icons.get(&project)).cloned();
-    let project_icon = project_icon.unwrap_or(ProjectIcon::Chat);
+    let is_unavailable = is_unavailable(index, listed.target);
+    let detail = match is_unavailable {
+        true => Some(UNAVAILABLE.to_owned()),
+        false => more_urgent_than_its_pr(&listed.status).or_else(age),
+    };
     let asks = (state == State::NeedsYou)
         .then(|| subthreads::asks(index, thread, listed))
         .flatten();
     Row {
         thread,
         target: listed.target,
+        space: icons.of_space(listed.target),
         project_name: project_name(index, listed.target),
-        project_icon,
+        project_icon: icons.of_project(listed.target),
         title: summary.title.clone(),
         state,
         says: match showing.unsent.contains(&thread) {
             true => "message not sent",
+            false if is_unavailable => UNAVAILABLE,
             false => says(&listed.status),
         },
         asks,
@@ -525,7 +591,7 @@ pub fn is_archived(index: &Index, thread: ThreadId) -> bool {
 }
 
 pub fn project_left(index: &Index, open: ThreadId, away: ThreadId) -> Option<ProjectId> {
-    let goes_too = open == away || family(&index.threads, away).contains(&open);
+    let goes_too = open == away || archived_along(&index.threads, away).contains(&open);
     let listed = index.threads.get(&open).filter(|_| goes_too)?;
     listed.target.project()
 }
@@ -535,7 +601,7 @@ pub fn archiving_stops(index: &Index, thread: ThreadId) -> Option<String> {
         let listed = index.threads.get(id);
         listed.is_some_and(|listed| listed.status.is_busy())
     };
-    let below = family(&index.threads, thread);
+    let below = archived_along(&index.threads, thread);
     let below = below.iter().filter(|id| stops(id)).count() as u64;
     let subthreads = formatting::count(below, "subthread");
     let are = if below == 1 { "is" } else { "are" };
@@ -559,6 +625,7 @@ pub enum Place {
     Project(ProjectId),
     NewThread,
     NewChat,
+    NewSpace,
     Notifications,
     Activity,
     AddProject,
@@ -582,6 +649,7 @@ impl Place {
             Self::Project(_) => "folder",
             Self::NewThread => "square-pen",
             Self::NewChat => "message-circle",
+            Self::NewSpace => "layers",
             Self::Notifications => "bell",
             Self::Activity => "chart-column",
             Self::AddProject => "folder-plus",
@@ -638,9 +706,10 @@ impl Page {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::space_icon::tests::space;
     use meh_link::{
         api::{
-            Line, News, WorkerInfo,
+            Line, News, SpaceSummary, WorkerInfo,
             permissions::{PermissionRequest, PermissionState},
         },
         shared::Project,
@@ -722,6 +791,21 @@ pub(crate) mod tests {
             id
         }
 
+        pub fn space(&mut self, name: &str) -> (SpaceId, ThreadId) {
+            self.next += 1;
+            let (n, id) = (self.next, SpaceId::made_at(self.next));
+            let its = SpaceSummary {
+                owner_device_id: self.worker,
+                has_begun: true,
+                ..space(n, name)
+            };
+            let thread = its.thread_id;
+            let listed = Listed::new(self.worker, id, summary(name));
+            self.index.threads.insert(thread, listed);
+            self.index.spaces.insert(id, its);
+            (id, thread)
+        }
+
         pub fn chat(&mut self, chats: ProjectId, title: &str) -> ThreadId {
             let id = self.thread(title, |_| {});
             self.index.threads.get_mut(&id).unwrap().target = chats.into();
@@ -781,7 +865,7 @@ pub(crate) mod tests {
     }
 
     fn single_row(index: &Index, showing: &Showing, thread: ThreadId, now: u64) -> Row {
-        let icons = project_icon::all(&index.state.projects);
+        let icons = Icons::of(index);
         row(index, showing, thread, &icons, now)
     }
 
@@ -886,6 +970,80 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn spaces_come_first_in_the_order_they_were_made_and_nothing_changes_without_one() {
+        let mut bench = Bench::new();
+        bench.thread("Pinned", |s| s.pinned = true);
+        bench.thread("Fix race", |_| {});
+        let showing = Showing::default();
+        let before = sections(&bench.index, &showing, 0);
+        let (home, thread) = bench.space("Home");
+        let (_, music) = bench.space("Music");
+        let pinned = bench.index.threads.get_mut(&music).unwrap();
+        pinned.summary.pinned = true;
+
+        let list = sections(&bench.index, &showing, 0);
+        assert_eq!(lines(&list)[..3], ["spaces", "  Home", "  Music"]);
+        assert_eq!(list[0].name, "", "it has no label");
+        assert_eq!(list[1..], before);
+        let row = &list[0].rows[0];
+        let its = row.space.as_ref().unwrap();
+        assert_eq!((its.id, row.thread), (home, thread));
+        assert_eq!(its.icon.label, "H");
+
+        for listed in [thread, music] {
+            let listed = bench.index.threads.get_mut(&listed).unwrap();
+            listed.summary.archived = Some(Archived::ByHand);
+        }
+        assert_eq!(sections(&bench.index, &showing, 0), before);
+    }
+
+    #[test]
+    fn a_space_shows_what_waits_below_it_but_not_what_a_child_finished() {
+        let mut bench = Bench::new();
+        let (space, thread) = bench.space("Home");
+        let child = bench.thread("Fix race", |s| {
+            s.parent = Some(thread);
+            s.unread = Some(1);
+        });
+        let of = |bench: &Bench| {
+            let list = sections(&bench.index, &Showing::default(), 0);
+            assert_eq!(list.len(), 1, "its thread isn't in another list");
+            list[0].rows[0].clone()
+        };
+        assert_eq!(
+            (of(&bench).state, of(&bench).active_subthreads),
+            (State::Quiet, 0)
+        );
+
+        let its = bench.index.threads.get_mut(&child).unwrap();
+        its.changes(|s| s.question = Some(QuestionId::made_at(1)));
+        assert_eq!(
+            (of(&bench).state, of(&bench).active_subthreads),
+            (State::NeedsYou, 1)
+        );
+
+        bench.index.spaces.get_mut(&space).unwrap().unavailable = true;
+        assert_eq!(of(&bench).detail, "unavailable");
+        assert_eq!(of(&bench).state, State::NeedsYou, "that still needs you");
+
+        bench.index.spaces.get_mut(&space).unwrap().deleting = true;
+        let list = sections(&bench.index, &Showing::default(), 0);
+        assert_eq!(lines(&list), ["recent", "  Fix race"]);
+    }
+
+    #[test]
+    fn a_space_isnt_older_and_says_when_its_device_is_offline() {
+        let mut bench = Bench::new();
+        let (_, thread) = bench.space("Home");
+        let its = bench.index.threads.get_mut(&thread).unwrap();
+        its.changes(|s| s.last_active_ms = 1);
+        its.status.is_away = true;
+        let list = sections(&bench.index, &Showing::default(), u64::MAX / 2);
+        assert_eq!(lines(&list), ["spaces", "  Home offline"]);
+        assert_eq!(next(&list, None, Way::Down), Some(thread));
+    }
+
+    #[test]
     fn what_needs_you_says_whether_its_still_running() {
         let mut bench = Bench::new();
         let asks = |s: &mut Summary| s.question = Some(QuestionId::made_at(1));
@@ -953,6 +1111,12 @@ pub(crate) mod tests {
             s.patch("running", true);
         });
         bench.thread("Another", |s| s.patch("running", true));
+        let (_, home) = bench.space("Home");
+        bench.thread("Its own", |s| {
+            s.parent = Some(home);
+            s.patch("running", true);
+        });
+        assert_eq!(archiving_stops(&bench.index, home), None, "it goes on");
         let stops = |bench: &Bench| archiving_stops(&bench.index, top).unwrap();
         assert_eq!(stops(&bench), "1 subthread is running.");
 

@@ -3,6 +3,7 @@ use crate::{link::Link, thread_commands::ToThread};
 use meh_link::{
     api::{
         ErrorCode, NotSent,
+        spaces::SendToSpace,
         threads::{ArchiveThread, DeleteThread, EditMessage, RemoveMessage, SendMessage},
     },
     client::ClientError,
@@ -74,7 +75,7 @@ impl From<ClientError> for Outcome {
 impl Errand {
     fn thread(&self) -> ThreadId {
         match &self.to {
-            To::Thread { thread, .. } => *thread,
+            To::Thread { thread, .. } | To::Space { thread, .. } => *thread,
             To::NewThread(start) => start.id,
         }
     }
@@ -119,7 +120,7 @@ impl Errand {
 
     pub(super) fn seen(&self) -> Option<u64> {
         match self.to {
-            To::Thread { seen, .. } => self.has_waited.then_some(seen),
+            To::Thread { seen, .. } | To::Space { seen, .. } => self.has_waited.then_some(seen),
             To::NewThread(_) => None,
         }
     }
@@ -138,6 +139,22 @@ impl Errand {
                     seen: self.seen(),
                 };
                 link.set(message).await
+            }
+            To::Space {
+                space,
+                profile,
+                choice,
+                ..
+            } => {
+                let message = SendToSpace {
+                    space: *space,
+                    id: self.id,
+                    content: (*self.content).clone(),
+                    profile: *profile,
+                    choice: choice.clone(),
+                    seen: self.seen(),
+                };
+                link.set(message).await.map(drop)
             }
             To::NewThread(start) => {
                 let mut start = start.clone();

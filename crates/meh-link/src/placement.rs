@@ -248,7 +248,7 @@ pub fn may_run(device: &Device, project: &Project) -> Result<(), String> {
     may_run_in(device, &project.group)
 }
 
-fn may_run_in(device: &Device, its_group: &Option<String>) -> Result<(), String> {
+pub fn may_run_in(device: &Device, its_group: &Option<String>) -> Result<(), String> {
     match &device.group {
         _ if device.suspended.is_some() => Err(format!("{} is blocked", device.name)),
         _ if device.no_threads => Err(format!("{} doesn't run threads", device.name)),

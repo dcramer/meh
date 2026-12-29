@@ -1,4 +1,7 @@
-use meh_link::{icons::Icon, shared::Project};
+use meh_link::{
+    icons::Icon,
+    shared::{Project, ProjectIconOverride},
+};
 use meh_proto::id::ProjectId;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,19 +27,18 @@ impl ProjectIcon {
         }
         let tokens = tokenize(&project.name);
         let label = custom_label(project).unwrap_or_else(|| primary_label(&tokens, &project.name));
-        let tint = project
-            .icon
-            .as_ref()
-            .and_then(|it| it.tint)
-            .map(|tint| tint % PROJECT_TINT_COUNT)
-            .unwrap_or_else(|| tint_of(&project.name));
+        let tint = tint(project.icon.as_ref(), &project.name);
         let image = project.icon.as_ref().and_then(|it| it.image.clone());
         Self::Monogram { label, tint, image }
     }
 }
 
 fn custom_label(project: &Project) -> Option<String> {
-    let raw = project.icon.as_ref()?.label.as_deref()?.trim();
+    own_label(project.icon.as_ref()?)
+}
+
+pub(crate) fn own_label(icon: &ProjectIconOverride) -> Option<String> {
+    let raw = icon.label.as_deref()?.trim();
     if raw.is_empty() {
         return None;
     }
@@ -54,33 +56,31 @@ pub fn of(projects: &BTreeMap<ProjectId, Project>, id: ProjectId) -> Option<Proj
 }
 
 pub fn all(projects: &BTreeMap<ProjectId, Project>) -> BTreeMap<ProjectId, ProjectIcon> {
-    let mut out = BTreeMap::new();
-    let mut used = BTreeSet::new();
-    for project in projects.values() {
-        if !project.is_for_chats
-            && let Some(label) = custom_label(project)
-        {
-            used.insert(label);
-        }
-    }
-    for (&id, project) in projects {
-        if project.is_for_chats {
-            out.insert(id, ProjectIcon::Chat);
-            continue;
-        }
-        let tint = project
-            .icon
-            .as_ref()
-            .and_then(|it| it.tint)
-            .map(|tint| tint % PROJECT_TINT_COUNT)
-            .unwrap_or_else(|| tint_of(&project.name));
+    let real = projects.iter().filter(|(_, its)| !its.is_for_chats);
+    let named = real.map(|(id, its)| (*id, its.name.as_str(), custom_label(its)));
+    let mut labels = labels(named);
+    let icon = |(id, project): (&ProjectId, &Project)| {
+        let Some(label) = labels.remove(id) else {
+            return (*id, ProjectIcon::Chat);
+        };
+        let tint = tint(project.icon.as_ref(), &project.name);
         let image = project.icon.as_ref().and_then(|it| it.image.clone());
-        if let Some(label) = custom_label(project) {
-            out.insert(id, ProjectIcon::Monogram { label, tint, image });
-            continue;
+        (*id, ProjectIcon::Monogram { label, tint, image })
+    };
+    projects.iter().map(icon).collect()
+}
+
+pub(crate) fn labels<'a, K: Ord>(
+    named: impl IntoIterator<Item = (K, &'a str, Option<String>)>,
+) -> BTreeMap<K, String> {
+    let named: Vec<_> = named.into_iter().collect();
+    let mut used: BTreeSet<_> = named.iter().filter_map(|(.., own)| own.clone()).collect();
+    let label = |(id, name, own): (K, &str, Option<String>)| {
+        if let Some(own) = own {
+            return (id, own);
         }
-        let tokens = tokenize(&project.name);
-        let mut label = primary_label(&tokens, &project.name);
+        let tokens = tokenize(name);
+        let mut label = primary_label(&tokens, name);
         if used.contains(&label)
             && let Some(alt) = fallback_label(&tokens)
             && !used.contains(&alt)
@@ -88,9 +88,14 @@ pub fn all(projects: &BTreeMap<ProjectId, Project>) -> BTreeMap<ProjectId, Proje
             label = alt;
         }
         used.insert(label.clone());
-        out.insert(id, ProjectIcon::Monogram { label, tint, image });
-    }
-    out
+        (id, label)
+    };
+    named.into_iter().map(label).collect()
+}
+
+pub(crate) fn tint(icon: Option<&ProjectIconOverride>, name: &str) -> u8 {
+    let picked = icon.and_then(|it| it.tint);
+    picked.map_or_else(|| tint_of(name), |tint| tint % PROJECT_TINT_COUNT)
 }
 
 pub fn tint_of(name: &str) -> u8 {

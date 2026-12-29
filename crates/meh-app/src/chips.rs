@@ -126,7 +126,7 @@ impl Shell {
 
     fn chips_at(&self, fit: Fit, cx: &App) -> Vec<Chip> {
         let hub = self.hub.read(cx);
-        let started = matches!(self.at, At::Thread(_));
+        let started = matches!(self.at, At::Thread(_)) && self.space_to_start(cx).is_none();
         let shorter = |than: Fit| fit as u8 >= than as u8;
         let profile = self
             .profile(cx)

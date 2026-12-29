@@ -8,6 +8,7 @@ mod permissions;
 mod rich_thread;
 mod screen;
 mod skills;
+mod spaces;
 #[cfg(test)]
 mod tests;
 mod views;
@@ -100,6 +101,7 @@ use meh_proto::{
 use permissions::Permissions;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
+use spaces::SpaceContents;
 use std::{
     collections::{BTreeMap, HashMap},
     sync::{
@@ -128,6 +130,7 @@ struct World {
     updates: Vec<FinishedUpdate>,
     flags: Vec<FlagEntry>,
     permissions: Permissions,
+    spaces: SpaceContents,
     offline: Option<String>,
     refused: Option<String>,
     is_suspended: bool,
@@ -149,6 +152,7 @@ impl World {
             updates: seed.updates,
             flags: seed.flags,
             permissions: seed.permissions,
+            spaces: seed.spaces,
             offline: seed.initial_offline,
             refused: seed.initial_refused,
             is_suspended: seed.is_suspended,
@@ -834,6 +838,10 @@ impl Mock {
                 drop(world);
                 self.handle_permission_ask(name, body)
             }
+            _ if spaces::handles(name) => {
+                drop(world);
+                self.handle_space_ask(name, body)
+            }
             _ => {
                 drop(world);
                 self.handle_thread_ask(name, body)
@@ -1165,7 +1173,7 @@ impl Mock {
         let summary = Summary::start(&first).map_err(|e| ClientError::Unreadable(e.to_string()))?;
         let mut log = ThreadLog {
             worker,
-            project: start.project,
+            target: start.project.into(),
             events: vec![first],
             summary,
             blobs: HashMap::new(),
@@ -1339,7 +1347,7 @@ impl Fake for Mock {
         let mut by_worker: HashMap<DeviceId, Vec<Hit>> = HashMap::new();
         for (&thread, log) in &world.threads {
             if let Some(project) = search.project
-                && log.project != project
+                && !log.target.is_in(project)
             {
                 continue;
             }

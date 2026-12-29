@@ -39,13 +39,14 @@ use meh_link::{
         notifications::ListNotifications,
         project_guide::GetProjectGuide,
         provider_keys::{GetKeysCredit, GetKeysModels},
+        spaces::{GetSpaceBrief, GetSpaceFiles, GetSpaceMemory},
         threads::{CountExpiring, ListArchived, ListThings},
         tools::GetConnectorTools,
         usage::{GetThreadUsage, GetUsage},
     },
     shared::ToolOwner,
 };
-use meh_proto::id::ThreadId;
+use meh_proto::id::{SpaceId, ThreadId};
 use serde::Serialize;
 
 const USED_AT_MOST_EVERY_MS: u64 = 3_000;
@@ -109,6 +110,16 @@ fn with_those_below(index: &Index, thread: ThreadId) -> Vec<(ThreadId, Option<u6
     all.map(|it| (it, seq(index, it))).collect()
 }
 
+fn folder_of(index: &Index, space: SpaceId) -> impl Serialize {
+    let its = index.spaces.get(&space);
+    let is_there = its.map(|its| {
+        let is_online = index.device(its.owner_device_id).is_online();
+        (its.unavailable, is_online)
+    });
+    let seq = its.and_then(|its| seq(index, its.thread_id));
+    (is_there, seq)
+}
+
 fn repositories(index: &Index) -> impl Serialize {
     let is_one = |key: &JobKey| matches!(key.of, JobKind::ExtensionRepositories);
     let work = index.work.iter().filter(|(key, _)| is_one(key));
@@ -161,6 +172,17 @@ known! {
         let marks = all.map(|id| index.extension(id).mark.clone());
         Version::newest_of((marks.collect::<Vec<_>>(), repositories(index)))
     };
+    GetSpaceBrief: |it, index| {
+        let its = index.spaces.get(&it.space);
+        let links = its.into_iter().flat_map(|its| &its.linked_projects);
+        let names = links.map(|id| index.state.project_name(*id).to_string());
+        let rev = its.map(|its| its.inputs_rev);
+        Version::newest_of((rev, names.collect::<Vec<_>>()))
+    };
+    GetSpaceMemory: |it, index| Version::newest_of(folder_of(index, it.space)),
+        at most every USED_AT_MOST_EVERY_MS;
+    GetSpaceFiles: |it, index| Version::newest_of(folder_of(index, it.space)),
+        at most every USED_AT_MOST_EVERY_MS;
     GetProjectGuide: |_it, _index| Version::newest();
     GetThreadUsage: |it, index| Version::newest_of(with_those_below(index, it.thread)),
         with it.thread, at most every USED_AT_MOST_EVERY_MS;

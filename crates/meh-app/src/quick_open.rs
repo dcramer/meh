@@ -21,6 +21,7 @@ use meh_client::{
     queue::is_an_older_gateways,
     search::{Found, Is, Looking, Typed, groups},
     sidebar::Place,
+    space_icon, spaces,
 };
 use meh_link::{
     api::threads::{SearchThreads, SearchTitles, ThreadsFound},
@@ -194,6 +195,7 @@ impl Shell {
             Place::Thread(thread) => self.go(At::Thread(thread), window, cx),
             Place::Project(project) => self.go(At::New(Some(project)), window, cx),
             Place::NewThread => self.new_thread(window, cx),
+            Place::NewSpace => self.new_space(window, cx),
             Place::NewChat => self.new_chat(window, cx),
             Place::Notifications => self.go(At::Notifications, window, cx),
             Place::Activity => self.show_activity(Asked::default(), window, cx),
@@ -247,14 +249,23 @@ impl Shell {
             }
             _ => None,
         };
+        let space_icon = match place {
+            Place::Thread(thread) => {
+                let index = &self.hub.read(cx).index;
+                let its = spaces::of_thread(index, thread);
+                its.and_then(|(id, _)| space_icon::of(&index.spaces, id))
+            }
+            _ => None,
+        };
         let icon = match place {
             Place::Device(id) => Some(logos::device(self.hub.read(cx), id)),
-            _ if project_icon.is_some() => None,
+            _ if project_icon.is_some() || space_icon.is_some() => None,
             _ => found.icon.as_deref().map(ui::known_icon),
         };
         let line = Line {
             icon,
             project_icon,
+            space_icon,
             place: Some(place),
             ..Line::new(found.title, move |shell, window, cx| {
                 shell.go_to_found(place, window, cx);

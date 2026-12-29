@@ -59,7 +59,13 @@ impl AppState {
             .projects
             .values()
             .filter_map(|project| project.icon.as_ref()?.image.as_ref());
-        let icons = self.index.icons.values().chain(project_icons);
+        let space_icons = self
+            .index
+            .spaces
+            .values()
+            .filter_map(|space| space.icon.as_ref()?.base.image.as_ref());
+        let icons = self.index.icons.values();
+        let icons = icons.chain(project_icons).chain(space_icons);
         let wanted: HashMap<_, _> = icons.map(|it| (it.sum.clone(), it.clone())).collect();
         let gone = self
             .icons

@@ -39,6 +39,7 @@ pub const MAX_FILE_BYTES: usize = 10 * 1024 * 1024;
 const MAX_BRIEF_BODY: usize = 8 * MAX_BRIEF_BYTES;
 const MAX_MEMORY_BODY: usize = 6 * MAX_MEMORY_BYTES + 1024;
 const MAX_FILE_BODY: usize = MAX_FILE_BYTES / 3 * 4 + 16 * 1024;
+const MAX_DELETE_BODY: usize = 1024 * 1024;
 const MAX_MESSAGE_BODY: usize = 64 * 1024 * 1024;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -184,14 +185,18 @@ pub struct UpdateSpace {
 
 endpoint!(UpdateSpace: PUT "/v2/spaces/{space}" (space), Admin => SpaceSummary);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeleteSpace {
     pub space: SpaceId,
     #[serde(default)]
     pub delete_children: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_children: Option<BTreeSet<ThreadId>>,
 }
 
-endpoint!(DeleteSpace: DELETE "/v2/spaces/{space}" (space), Admin => ());
+endpoint!(DeleteSpace: DELETE "/v2/spaces/{space}" (space), Admin => () {
+    const MOST: usize = MAX_DELETE_BODY;
+});
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetSpaceIcon {

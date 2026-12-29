@@ -75,6 +75,8 @@ pub mod settings;
 pub mod sidebar;
 pub mod sign_ins;
 pub mod skills;
+pub mod space_icon;
+pub mod spaces;
 pub mod speech;
 pub mod stale_prompts;
 pub mod subthreads;
@@ -181,6 +183,10 @@ pub fn title_and_where(index: &Index, thread: ThreadId) -> Option<String> {
 }
 
 pub fn project_icon(index: &Index, target: impl Into<ThreadTarget>) -> &'static str {
+    let target = target.into();
+    if target.space().is_some() {
+        return "layers";
+    }
     match index.state.is_for_chats(target) {
         true => "message-circle",
         false => "folder",
@@ -196,6 +202,10 @@ pub fn icon_within(index: &Index, thread: ThreadId) -> &'static str {
 }
 
 pub fn project_name(index: &Index, target: impl Into<ThreadTarget>) -> String {
+    let target = target.into();
+    if target.space().is_some() {
+        return "Space".to_owned();
+    }
     index
         .state
         .project_of(target)

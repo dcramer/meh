@@ -2,8 +2,10 @@ use super::{Looking, MOST_THREADS, Quoted, Typed};
 use crate::{
     extensions::{Page, PageOfAccount, Pages},
     formatting, project_name,
-    sidebar::{self, Place},
-    skills, views,
+    sidebar::{self, Place, is_in_a_deleted_space},
+    skills,
+    spaces::can_create,
+    views,
 };
 use meh_link::{
     api::{Index, Listed, views::Inside},
@@ -113,6 +115,7 @@ fn before_you_type(
     let open = index.threads.iter();
     let mut open: Vec<_> = open
         .filter(|(_, listed)| listed.summary.archived.is_none())
+        .filter(|(_, listed)| !is_in_a_deleted_space(index, listed.target))
         .collect();
     open.sort_unstable_by_key(|(id, listed)| Reverse((listed.summary.last_active_ms, **id)));
     let recent = open.into_iter().take(MOST_THREADS);
@@ -122,6 +125,7 @@ fn before_you_type(
     let places = [
         Some(Place::NewThread),
         has_chats.then_some(Place::NewChat),
+        can_create(index).then_some(Place::NewSpace),
         Some(Place::Notifications),
         Some(Place::Activity),
         Some(Place::AddComputer),
@@ -161,6 +165,7 @@ fn threads_named(index: &Index, looking: &Looking, read: &Typed, now: u64) -> Ve
         return vec![];
     }
     let all = looking.knows(index).all();
+    let all = all.filter(|(_, its)| !is_in_a_deleted_space(index, its.target));
     let all = all.filter(|(_, its)| read.project.is_none_or(|only| its.target.is_in(only)));
     let matches = all.filter_map(|(id, listed)| {
         let SearchMatch { score, recent } = title_fits(&index.state, &read.words, listed)?;
@@ -282,6 +287,7 @@ fn places_named(index: &Index, read: &Typed, pages: &Pages) -> Vec<Match> {
         _ => (place, "", ""),
     };
     let chat = state.chats().next().map(|_| Place::NewChat);
+    let space = can_create(index).then_some(Place::NewSpace);
     let projects = state.real_projects();
     let projects = projects.flat_map(|(&id, _)| [Place::Project(id), Place::ProjectSettings(id)]);
     let doing = [
@@ -303,7 +309,12 @@ fn places_named(index: &Index, read: &Typed, pages: &Pages) -> Vec<Match> {
     let skills = skills.map(|it| (Place::Skills(it.source_mark()), "Skills", ""));
     let profiles = state.once_for_each_key();
     let profiles = profiles.map(|(id, _)| (Place::Profile(*id), "Profile", "limits usage"));
-    let all = chat.into_iter().chain(projects).chain(doing).map(plain);
+    let all = chat
+        .into_iter()
+        .chain(space)
+        .chain(projects)
+        .chain(doing)
+        .map(plain);
     let all = all.chain(devices).chain(connectors).chain(skills);
     let all = all
         .chain(profiles)
@@ -328,6 +339,7 @@ pub(super) fn name(index: &Index, place: Place) -> String {
         Place::ProjectSettings(id) => format!("{} settings", project_name(index, id)),
         Place::NewThread => "New thread".into(),
         Place::NewChat => "New chat".into(),
+        Place::NewSpace => "New space".into(),
         Place::Notifications => "Inbox".into(),
         Place::Activity => "Activity".into(),
         Place::AddProject => "Add a project".into(),

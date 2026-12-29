@@ -47,6 +47,7 @@ mod setup;
 mod shell;
 mod sidebar;
 mod skill_dialog;
+mod spaces;
 mod speech;
 mod startup_trace;
 mod switch_list;

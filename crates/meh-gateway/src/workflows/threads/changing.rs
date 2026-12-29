@@ -37,6 +37,11 @@ use std::time::Duration;
 const CHANGES_WITHIN: Duration = Duration::from_secs(2 * 60);
 
 pub async fn pin_thread(gateway: Gateway, caller: Caller, asked: PinThread) -> Result<()> {
+    let is_a_space =
+        gateway.with(|core| archiving::is_a_space(&core.view().index().threads, asked.thread));
+    if asked.pinned && is_a_space {
+        return Err(RpcError::from("a space is always at the top, so it can't be pinned").into());
+    }
     changes(gateway, caller, asked.thread, asked.command()).await
 }
 

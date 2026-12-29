@@ -95,6 +95,7 @@ pub fn preview(index: &Index, place: Place, looking: &Looking, now: u64) -> Prev
         }
         Place::Settings(page) => of_page(index, page),
         Place::NewChat => says("A thread without a project."),
+        Place::NewSpace => says("A thread with its own brief, memory and files."),
         Place::AddProject => says("One you already have."),
         Place::NewProject => says("An empty one, from just a name."),
         Place::PageOfAccount(..)
@@ -130,9 +131,10 @@ fn of_thread(index: &Index, id: ThreadId, looking: &Looking, now: u64) -> Previe
     let device = index.state.devices.get(&listed.worker);
     let device = device.filter(|_| index.workers.len() > 1);
     let archived = summary.archived.and(summary.archived_at_ms);
+    let project = listed.target.project();
     let facts = [
         named.parent(id).map(|(_, title)| ("Parent", title)),
-        Some(("Project", project_name(index, listed.target))),
+        project.map(|id| ("Project", project_name(index, id))),
         device.map(|its| ("Device", its.name.clone())),
         Some(("Started", capital(&when(id.created_ms(), now)))),
         Some(("Last active", capital(&ago(summary.last_active_ms, now)))),

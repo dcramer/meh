@@ -1,4 +1,5 @@
 mod bullets;
+pub mod space;
 
 pub use bullets::{Edit, ListMarker, MarkerKind, after_newline, list_markers, newline};
 
@@ -133,6 +134,18 @@ impl Start {
     pub fn pick_place(&mut self, on: Where) {
         self.on = Some(on);
         self.picked.on = true;
+    }
+
+    pub(crate) fn with(profile: Option<ProfileId>, model: Option<ModelChoice>) -> Self {
+        Self {
+            profile,
+            model,
+            picked: Picked {
+                profile: profile.is_some(),
+                ..Picked::default()
+            },
+            ..Self::default()
+        }
     }
 
     pub fn pick_profile(&mut self, profile: ProfileId) {
@@ -695,13 +708,17 @@ pub fn candidates(
             }
         })
         .collect();
+    by_room(&mut candidates);
+    (candidates, hidden)
+}
+
+fn by_room(candidates: &mut [Candidate]) {
     candidates.sort_by(|a, b| {
         let out = |c: &Candidate| c.room.is_out();
         out(a)
             .cmp(&out(b))
             .then(b.room.rank().total_cmp(&a.room.rank()))
     });
-    (candidates, hidden)
 }
 
 fn out_of_usage(index: &Index, project: ProjectId, start: &Start, now: u64) -> Option<String> {

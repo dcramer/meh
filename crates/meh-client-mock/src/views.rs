@@ -141,7 +141,7 @@ pub fn look(index: &Index, log: &ThreadLog, asked: &LookAtPanel, now_ms: u64) ->
         Some(its) if its.extension == SLOW => {
             (Some(usage_page::slow_requests(&at)), Around::default())
         }
-        Some(_) => files(log, &index.state.project_name(log.project), &at),
+        Some(_) => files(log, &meh_client::project_name(index, log.target), &at),
         None => (None, Around::default()),
     };
     let nothing = || {

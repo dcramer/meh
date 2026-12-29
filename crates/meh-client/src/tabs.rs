@@ -24,6 +24,36 @@ pub enum Key {
     Screen { by: String, id: String },
     Things,
     PullRequest(PrId),
+    Space(SpacePanel),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpacePanel {
+    Brief,
+    Memory,
+    Files,
+    Settings,
+}
+
+impl SpacePanel {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Brief => "Brief",
+            Self::Memory => "Memory",
+            Self::Files => "Files",
+            Self::Settings => "Settings",
+        }
+    }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::Brief => "file-text",
+            Self::Memory => "brain",
+            Self::Files => "folder",
+            Self::Settings => "settings-2",
+        }
+    }
 }
 
 impl Key {
@@ -67,7 +97,8 @@ impl Key {
             | Self::File(_)
             | Self::Gallery(_)
             | Self::Things
-            | Self::PullRequest(_) => None,
+            | Self::PullRequest(_)
+            | Self::Space(_) => None,
         }
     }
 }
@@ -142,6 +173,10 @@ impl Tab {
             id: its.id.clone(),
         };
         Self::new(key, &its.title, &its.icon)
+    }
+
+    pub fn space(panel: SpacePanel) -> Self {
+        Self::new(Key::Space(panel), panel.name(), panel.icon())
     }
 
     pub fn pull_request(id: PrId, title: &str) -> Self {
@@ -333,6 +368,8 @@ pub struct Tabs {
     pull_requests: Vec<KeptPullRequest>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     kept_tabs: Vec<KeptTab>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    space_tabs: Vec<KeptSpaceTab>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -412,6 +449,15 @@ struct KeptPullRequest {
     id: PrId,
     name: String,
     place: usize,
+    is_here: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct KeptSpaceTab {
+    panel: SpacePanel,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    place: Option<usize>,
+    #[serde(default)]
     is_here: bool,
 }
 
@@ -868,8 +914,18 @@ impl Tabs {
     pub fn kept(&self) -> Self {
         let mut main = Vec::with_capacity(self.main.len());
         let mut subthreads = Vec::with_capacity(self.subthreads.len());
+        let mut space_tabs = vec![];
         for unit in self.root_units() {
             match unit {
+                RootUnit::Tab(Key::Space(panel)) => {
+                    let place = Some(main.len() + subthreads.len() + space_tabs.len());
+                    let is_here = self.main_at == Some(Key::Space(panel));
+                    space_tabs.push(KeptSpaceTab {
+                        panel,
+                        place,
+                        is_here,
+                    });
+                }
                 RootUnit::Tab(key) => {
                     if key != Key::Things
                         && let Some(tab) = self.main.iter().find(|t| is_same_key(&t.key, &key))
@@ -905,6 +961,7 @@ impl Tabs {
             subthreads,
             main_at,
             active_subthread,
+            space_tabs,
             ..Self::default()
         };
         let Some(current) = self.current().filter(|tab| tab.key != Key::Things) else {
@@ -916,6 +973,14 @@ impl Tabs {
                     id: id.clone(),
                     name: current.name.clone(),
                     place: 0,
+                    is_here: true,
+                });
+            }
+            Key::Space(panel) => {
+                let (panel, place) = (*panel, None);
+                kept.space_tabs.push(KeptSpaceTab {
+                    panel,
+                    place,
                     is_here: true,
                 });
             }
@@ -1010,9 +1075,23 @@ impl Tabs {
         }
         self.main = main;
         self.subthreads = subthreads;
-        self.active_subthread = self
-            .active_subthread
-            .filter(|sub| self.subthreads.iter().any(|open| open.thread == *sub));
+        let (mut main_at, active_subthread) = (self.main_at.take(), self.active_subthread);
+        for its in std::mem::take(&mut self.space_tabs) {
+            let tab = Tab::space(its.panel);
+            match its.place {
+                Some(place) => {
+                    let key = self.open_in_main_at_unit(tab, place);
+                    if its.is_here {
+                        main_at = Some(key);
+                    }
+                }
+                None if !self.has_main(&tab.key) => self.open(tab),
+                None => {}
+            }
+        }
+        self.main_at = main_at;
+        self.active_subthread =
+            active_subthread.filter(|sub| self.subthreads.iter().any(|open| open.thread == *sub));
         self.main_at = if self.active_subthread.is_some() {
             None
         } else {
@@ -1122,6 +1201,34 @@ mod tests {
         content::Data,
         event::{Event, EventKind},
     };
+
+    #[test]
+    fn a_spaces_own_tabs_are_kept_where_an_older_app_doesnt_look() {
+        let mut tabs = Tabs::default();
+        tabs.open_in_main(Tab::space(SpacePanel::Brief));
+        tabs.open_subthread(ThreadId::made_at(1));
+        tabs.open_in_main(Tab::page("http://localhost:3000/"));
+        tabs.open_in_main(Tab::space(SpacePanel::Settings));
+        tabs.select_main(None);
+        tabs.open(Tab::space(SpacePanel::Memory));
+        let kept = serde_json::to_value(tabs.kept()).unwrap();
+        let known = |of: &str| kept[of].to_string();
+        for of in ["open", "main", "at", "main_at", "kept_tabs"] {
+            assert!(!known(of).contains("space"), "{of}: {}", known(of));
+        }
+        let read: Tabs = serde_json::from_value(kept).unwrap();
+        let restored = read.restored();
+        assert_eq!(restored.root_units(), tabs.root_units());
+        assert_eq!(restored.at, Some(Key::Space(SpacePanel::Memory)));
+        assert_eq!(restored.main_at, None);
+
+        tabs.select_main(Some(Key::Space(SpacePanel::Brief)));
+        let kept = serde_json::to_value(tabs.kept()).unwrap();
+        assert!(kept.get("main_at").is_none(), "{kept}");
+        let read: Tabs = serde_json::from_value(kept).unwrap();
+        let restored = read.restored();
+        assert_eq!(restored.main_at, Some(Key::Space(SpacePanel::Brief)));
+    }
 
     #[test]
     fn a_port_or_a_bare_name_is_an_address_and_what_runs_in_a_page_is_not() {

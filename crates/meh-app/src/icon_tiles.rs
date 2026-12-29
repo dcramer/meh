@@ -1,10 +1,15 @@
 use crate::{app_state::AppState, icons::Picture, motion, shell::Shell, theme::look, ui};
 use gpui_kit::{prelude::FluentBuilder as _, *};
-use meh_client::{project_icon::ProjectIcon, project_page::Icon};
+use meh_client::{
+    project_icon::ProjectIcon,
+    project_page::Icon,
+    space_icon::{Mark, SpaceIcon},
+};
 
 pub const IN_A_ROW: Pixels = px(28.);
 pub const ON_ITS_OWN: Pixels = px(32.);
 const INSIDE_A_TILE: f32 = 0.72;
+const GLYPH_IN_A_CIRCLE: f32 = 0.6;
 
 impl Shell {
     pub fn emblem_of(&self, icon: &Icon, size: Pixels, cx: &App) -> Div {
@@ -93,6 +98,38 @@ pub fn project_tile(
     }
 }
 
+pub fn space_tile(icon: &SpaceIcon, size: Pixels, hub: &AppState, cx: &App) -> Div {
+    let radius = size / 2.;
+    if let Mark::Image(image) = icon.mark()
+        && let Some(picture) = hub.icon_by_sum(&image.sum)
+    {
+        return drawn_with_radius(&picture, size, radius, cx);
+    }
+    space_tile_without_image(icon, size, cx)
+}
+
+pub fn space_tile_without_image(icon: &SpaceIcon, size: Pixels, cx: &App) -> Div {
+    let (ground, ink) = look(cx).project_tint(icon.tint);
+    let circle = space(size).rounded_full().bg(ground).text_color(ink);
+    match icon.mark_without_image() {
+        Mark::Glyph(name) => {
+            let glyph = ui::icon(name).size(size * GLYPH_IN_A_CIRCLE);
+            circle.child(glyph.text_color(ink))
+        }
+        Mark::Image(_) => circle,
+        Mark::Monogram(label) => {
+            let share = match label.chars().count() {
+                1 => 0.54,
+                _ => 0.44,
+            };
+            circle
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_size((size * share).max(px(6.5)))
+                .child(label.to_owned())
+        }
+    }
+}
+
 pub fn tile(glyph: &str, size: Pixels, cx: &App) -> Div {
     let look = look(cx);
     let glyph = ui::icon(glyph).size(size * 0.5).text_color(look.quiet);
@@ -113,4 +150,25 @@ fn space(size: Pixels) -> Div {
 
 fn corner(size: Pixels) -> Pixels {
     size * 0.25
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meh_client::tabs::SpacePanel;
+    use meh_link::api::spaces::GLYPHS;
+    use std::prelude::v1::test;
+
+    #[test]
+    fn every_icon_a_space_can_have_is_in_the_app() {
+        let panels = [
+            SpacePanel::Brief,
+            SpacePanel::Memory,
+            SpacePanel::Files,
+            SpacePanel::Settings,
+        ];
+        let icons = GLYPHS.into_iter().chain(panels.map(SpacePanel::icon));
+        let missing: Vec<_> = icons.filter(|name| !ui::has_icon(name)).collect();
+        assert!(missing.is_empty(), "{missing:?}");
+    }
 }

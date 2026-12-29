@@ -7,9 +7,12 @@ use crate::{
     ui_inspector::Named as _,
 };
 use gpui_kit::*;
-use meh_client::{project_icon, pull_request::Together};
-use meh_link::habitat::HabitatKind;
-use meh_proto::{id::ThreadId, thread::ThreadTarget};
+use meh_client::{project_icon, pull_request::Together, spaces};
+use meh_link::{api::SpaceSummary, habitat::HabitatKind};
+use meh_proto::{
+    id::{SpaceId, ThreadId},
+    thread::ThreadTarget,
+};
 
 const AROUND: f32 = 4.;
 const ICON: f32 = 12.;
@@ -47,16 +50,16 @@ impl Shell {
         }
     }
 
-    pub(super) fn render_place(
-        &self,
-        thread: ThreadId,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement + use<>> {
+    pub(super) fn render_place(&self, thread: ThreadId, cx: &mut Context<Self>) -> Option<Div> {
         let look = look(cx);
         let hub = self.hub.read(cx);
         let index = &hub.index;
         let listed = index.threads.get(&thread)?;
         let target = listed.target;
+        if let Some((space, its)) = spaces::of_thread(index, thread) {
+            let its = its.clone();
+            return Some(self.render_place_of_space(space, &its, cx));
+        }
         let small = |name| ui::icon(name).size(px(ICON)).text_color(look.faint);
         let project_mark = |target: ThreadTarget| {
             target
@@ -164,6 +167,34 @@ impl Shell {
             .children(device)
             .children(pr);
         Some(line)
+    }
+
+    fn render_place_of_space(
+        &self,
+        space: SpaceId,
+        its: &SpaceSummary,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let look = look(cx);
+        let hub = self.hub.read(cx);
+        let device = logos::device(hub, its.owner_device_id);
+        let device = ui::icon(device).size(px(ICON)).text_color(look.faint);
+        let aloud = format!("{} settings", its.name);
+        let where_it_is = spaces::where_it_is(&hub.index, its);
+        let place = part("within", device.flex_none(), where_it_is, aloud);
+        let place =
+            self.lead(place, cx)
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    shell.show_space_settings(space, window, cx)
+                }));
+        div()
+            .flex()
+            .items_center()
+            .mx(px(-AROUND - 1.))
+            .text_size(px(12.))
+            .line_height(px(16.))
+            .text_color(look.quiet)
+            .child(place)
     }
 
     pub(crate) fn render_whose_page(&self, at: At, cx: &mut Context<Self>) -> Option<Div> {

@@ -674,6 +674,52 @@ fn a_change_that_was_refused_is_told_about() {
 }
 
 #[test]
+fn a_refused_first_message_to_a_space_goes_with_another_profile() {
+    let mut trial = Trial::new();
+    let [first, second] = [ProfileId::made_at(1), ProfileId::made_at(2)];
+    trial.can_start(first);
+    trial.can_start(second);
+    let gateway = trial.gateway();
+    let info = trial.bench.index.workers.get_mut(&gateway).unwrap();
+    info.spaces.is_supported = true;
+    let (space, thread) = trial.bench.space("Home");
+    trial.bench.index.threads.remove(&thread);
+    let its = trial.bench.index.spaces.get_mut(&space).unwrap();
+    its.has_begun = false;
+    trial.outbox.show(&mut trial.bench.index);
+    let picks = |trial: &mut Trial, profile| {
+        let index = &trial.bench.index;
+        trial
+            .outbox
+            .change_space_start(index, space, |start| start.pick_profile(profile));
+    };
+    picks(&mut trial, first);
+    let id = trial
+        .outbox
+        .say_in_space(gateway, space, said("Hi"), &trial.bench.index, WRITTEN)
+        .unwrap();
+    let start = |trial: &Trial| trial.outbox.space_start(&trial.bench.index, thread);
+    assert_eq!(start(&trial), None, "it's on its way");
+
+    trial.bench.index.state.profiles.remove(&first);
+    let runs_it = |trial: &Trial| match &trial.outbox.all[0].to {
+        To::Space { profile, .. } => *profile,
+        _ => None,
+    };
+    trial.outbox.send_now(id, &trial.bench.index, WRITTEN);
+    assert_eq!(runs_it(&trial), Some(first), "only you change who runs it");
+    let refused = Outcome::NotSent(NotSent::Refused("that profile is gone".into()));
+    trial.outbox.went(id, refused, WRITTEN);
+    trial.reopen();
+    trial.outbox.show(&mut trial.bench.index);
+    assert_eq!(start(&trial).unwrap().1.profile, Some(second));
+    trial.outbox.send_now(id, &trial.bench.index, WRITTEN);
+    assert_eq!(runs_it(&trial), Some(second));
+    assert_eq!(trial.outbox.all[0].id, id);
+    assert_eq!(start(&trial), None);
+}
+
+#[test]
 fn a_change_before_it_went_is_all_that_goes() {
     let mut trial = Trial::new();
     let thread = trial.thread();

@@ -16,11 +16,14 @@ use gpui_kit::*;
 use meh_client::{
     formatting,
     overview::{self, Buttons, NOTHING_YET, Row, icon_or_puzzle},
+    spaces,
     tabs::{Key, Tab, is_same_key, read_url},
     views::CHANGE,
 };
+use meh_link::api::SpaceSummary;
 use meh_proto::{
     artifact::Artifact,
+    id::SpaceId,
     pr::PULL_REQUEST_PANEL,
     ui::{Glance, Tab as Plugin},
 };
@@ -62,14 +65,21 @@ impl Shell {
             && made.is_none()
             && say.is_empty();
         let trouble = self.side_trouble(cx);
-        let is_empty = is_empty && trouble.is_none() && self.newest_things().here().is_some();
+        let is_a_space = self.space_shown(cx).is_some();
+        let is_empty =
+            is_empty && !is_a_space && trouble.is_none() && self.newest_things().here().is_some();
         let is_heard = self.has_heard_of_panels(cx);
+        let (tools, only_its_own) = match is_heard {
+            true => (tools, None),
+            false => (None, tools.filter(|_| is_a_space)),
+        };
         let body = div()
             .flex()
             .flex_col()
             .gap(px(18.))
             .px(px(16.))
             .pb(px(18.))
+            .children(only_its_own)
             .when(is_heard, |body| {
                 body.children(tools)
                     .children(work)
@@ -116,13 +126,11 @@ impl Shell {
             !panels.iter().any(|shown| shown.id == tool.id)
                 && has_new_key(new_items, &Key::Tool(tool.id.clone()))
         });
-        let mut its: Vec<_> = panels
-            .into_iter()
-            .map(|it| {
-                let is_new = has_new_key(new_items, &Key::Tool(it.id.clone()));
-                self.render_tool_button(it, is_new, window, cx)
-            })
-            .collect();
+        let mut its = self.render_space_buttons(window, cx);
+        its.extend(panels.into_iter().map(|it| {
+            let is_new = has_new_key(new_items, &Key::Tool(it.id.clone()));
+            self.render_tool_button(it, is_new, window, cx)
+        }));
         its.extend(all.map(|says| {
             button(ALL_PANELS, "layout-grid", says, hidden_has_new, cx)
                 .relative()
@@ -135,6 +143,59 @@ impl Shell {
         }));
         let has_some = !its.is_empty();
         has_some.then(|| div().flex().flex_wrap().gap(px(6.)).children(its))
+    }
+
+    pub(super) fn space_shown(&self, cx: &App) -> Option<(SpaceId, SpaceSummary)> {
+        let index = &self.hub.read(cx).index;
+        let (space, its) = spaces::of_thread(index, self.side.thread?)?;
+        Some((space, its.clone()))
+    }
+
+    fn render_space_buttons(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let panels = self.space_shown(cx).map(|(_, its)| spaces::panels(&its));
+        let panels = panels.into_iter().flatten();
+        let buttons = panels.map(|panel| {
+            let tab = Tab::space(panel);
+            let name = panel.name();
+            let group = SharedString::from(format!("space-panel-group-{name}"));
+            let in_tab = tab.clone();
+            let to_tab = open_in_tab_button(
+                SharedString::from(format!("space-panel-tab-{name}")),
+                group.clone(),
+                &self.holes,
+                cx,
+            )
+            .bg(look(cx).raise_2)
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                cx.stop_propagation();
+                shell.open_tab_where(in_tab.clone(), true, window, cx);
+            }));
+            let drag =
+                self.make_dragged_tab(tab.clone(), DragFrom::Overview, None, None, window, cx);
+            let id = SharedString::from(format!("space-panel-{name}"));
+            button(id, panel.icon(), name.to_owned(), false, cx)
+                .relative()
+                .group(group)
+                .child(
+                    div()
+                        .absolute()
+                        .right(px(4.))
+                        .top_0()
+                        .bottom_0()
+                        .flex()
+                        .items_center()
+                        .child(to_tab),
+                )
+                .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
+                    let in_tab = event.modifiers().secondary(cx);
+                    shell.open_tab_where(tab.clone(), in_tab, window, cx);
+                }))
+                .when_some(drag, |button, drag| {
+                    button.on_drag(drag, self.tab_drag_constructor(cx))
+                })
+                .into_any_element()
+        });
+        buttons.collect()
     }
 
     pub fn panel_lines(&self, cx: &App) -> Vec<Line> {

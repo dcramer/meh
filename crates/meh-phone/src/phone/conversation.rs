@@ -11,7 +11,7 @@ use meh_client::{
     drafts::{self, Brings, Of},
     files::Linked,
     now_ms,
-    outbox::is_starting,
+    outbox::why_cant_write_to,
     sidebar,
     tabs::Key,
     thread_commands::ToThread,
@@ -347,12 +347,7 @@ impl Actor {
     }
 
     fn can_write_to(&self, thread: ThreadId) -> Result<(), String> {
-        let listed = self.board.index.threads.get(&thread);
-        let waits_on_the_gateway = self.board.index.starting.contains_key(&thread);
-        match listed.is_some_and(is_starting) && !waits_on_the_gateway {
-            true => Err("This thread hasn't started yet. Give it a second".into()),
-            false => Ok(()),
-        }
+        why_cant_write_to(&self.board.index, thread).map_or(Ok(()), Err)
     }
 
     pub(super) fn send_note(&mut self, id: Option<u64>, thread: ThreadId, text: &str) {

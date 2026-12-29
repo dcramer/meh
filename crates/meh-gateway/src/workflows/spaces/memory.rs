@@ -32,6 +32,14 @@ pub fn takes_snapshot(
     })
 }
 
+fn seen_now(memory: SpaceMemory) -> SpaceMemory {
+    SpaceMemory {
+        is_live: true,
+        as_of_ms: Some(now_ms()),
+        ..memory
+    }
+}
+
 fn last_known(view: &View, space: SpaceId, is_missing: bool) -> Result<SpaceMemory> {
     let its = spaces::find(view, space)?;
     let latest = view.read(|db| spaces::latest_snapshot(db, space))?;
@@ -71,13 +79,7 @@ pub(super) async fn get_space_memory(
         None => None,
     };
     let is_missing = match read {
-        Some(Ok(live)) => {
-            return Ok(SpaceMemory {
-                is_live: true,
-                as_of_ms: Some(now_ms()),
-                ..live
-            });
-        }
+        Some(Ok(live)) => return Ok(seen_now(live)),
         Some(Err(GatewayError::Worker(why))) if why.kind == RpcErrorKind::Gone => true,
         Some(Err(error @ GatewayError::Worker(_))) => return Err(error),
         Some(Err(_)) | None => false,
@@ -110,5 +112,6 @@ pub(super) async fn put_space_memory(
         text,
         expected_hash,
     };
-    asks(&gateway, &caller, owner, request, ANSWERS_WITHIN).await
+    let written = asks(&gateway, &caller, owner, request, ANSWERS_WITHIN).await?;
+    Ok(seen_now(written))
 }

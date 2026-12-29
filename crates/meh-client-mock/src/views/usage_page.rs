@@ -165,7 +165,7 @@ fn in_threads(
     let rows = known.into_iter().chain([gone]).enumerate().map(|(n, its)| {
         let project = its.thread.as_ref().and_then(|id| id.parse().ok());
         let project = project.and_then(|id| threads.get(&id));
-        let project = project.map(|log| index.state.project_name(log.project));
+        let project = project.map(|log| meh_client::project_name(index, log.target));
         Row {
             title: its.title,
             thread: its.thread,

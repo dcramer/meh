@@ -5,13 +5,17 @@ use crate::{
     shared::{access::Caller, api::Reached},
     workflows::threads::{delete_with, detaches},
 };
-use meh_link::api::{
-    SpaceSummary, background_jobs::JobKind, gateway_rpc, spaces::DeleteSpace,
-    worker_commands::DeleteSpaceFolder,
+use meh_link::{
+    api::{
+        SpaceSummary, background_jobs::JobKind, gateway_rpc, spaces::DeleteSpace,
+        worker_commands::DeleteSpaceFolder,
+    },
+    rpc::{RpcError, RpcErrorKind},
 };
 use meh_proto::id::{DeviceId, SpaceId, ThreadId};
 use std::time::Duration;
 
+const STARTED_MORE: &str = "it has started another thread since you looked";
 const DELETES_WITHIN: Duration = Duration::from_secs(2 * 60);
 
 fn open_children(view: &View, thread: ThreadId) -> Vec<ThreadId> {
@@ -38,6 +42,7 @@ pub(super) async fn delete_space(
     let DeleteSpace {
         space,
         delete_children,
+        expected_children,
     } = asked;
     let lock = gateway.with(|core| spaces::lock(&mut core.view(), space));
     let _alone = lock.lock().await;
@@ -46,6 +51,14 @@ pub(super) async fn delete_space(
         let its = spaces::find(&view, space)?;
         if its.deleting {
             return Ok(());
+        }
+        let is_expected = |id: &ThreadId| {
+            let expected = expected_children.as_ref();
+            *id == its.thread_id || expected.is_none_or(|all| all.contains(id))
+        };
+        let mut goes = all_of(&view, &its, delete_children).into_iter();
+        if !goes.all(|(thread, _)| is_expected(&thread)) {
+            return Err(RpcError::new(RpcErrorKind::MovedOn, STARTED_MORE).into());
         }
         if !delete_children {
             for thread in open_children(&view, its.thread_id) {

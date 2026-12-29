@@ -15,7 +15,7 @@ use crate::{
     workflows::{
         for_agents::{self, AgentGateway},
         index_stream::get_index,
-        threads::{archive_thread, searches},
+        threads::{archive_thread, pin_thread, searches},
     },
 };
 use meh_link::{
@@ -32,7 +32,7 @@ use meh_link::{
             PutSpaceMemory, SendToSpace, SentToSpace, SetSpaceIcon, SpaceChange, SpaceIconOverride,
             SpaceInputs, SpaceMemory, SpaceMemorySnapshot, UpdateSpace,
         },
-        threads::{ArchiveThread, SearchThreads},
+        threads::{ArchiveThread, PinThread, SearchThreads},
         worker_commands::{DeleteSpaceFolder, WorkerCommand},
         worker_rpc,
     },
@@ -294,9 +294,18 @@ impl Office {
     }
 
     fn deletes(&self, delete_children: bool) -> JoinHandle<Result<()>> {
+        self.deletes_only(delete_children, None)
+    }
+
+    fn deletes_only(
+        &self,
+        delete_children: bool,
+        expected_children: Option<BTreeSet<ThreadId>>,
+    ) -> JoinHandle<Result<()>> {
         let asked = DeleteSpace {
             space: self.space,
             delete_children,
+            expected_children,
         };
         tokio::spawn(delete_space(self.gateway.clone(), self.someone(), asked))
     }
@@ -798,11 +807,33 @@ async fn a_deleted_space_stays_until_its_folder_is_gone() {
 }
 
 #[tokio::test]
+async fn a_space_cant_be_pinned() {
+    let office = Office::with_a_space_that_began().await;
+    let pins = |pinned| {
+        let thread = office.is().thread_id;
+        let asked = PinThread { thread, pinned };
+        pin_thread(office.gateway.clone(), office.someone(), asked)
+    };
+    let refused = why(pins(true).await).1;
+    assert_eq!(
+        refused,
+        "a space is always at the top, so it can't be pinned"
+    );
+}
+
+#[tokio::test]
 async fn what_a_space_started_is_deleted_only_if_you_say_so() {
     let mut office = Office::with_a_space_that_began().await;
     let child = office.has_a_child();
     office.works();
-    soon(office.deletes(true)).await.unwrap().unwrap();
+    let refused = soon(office.deletes_only(true, Some(BTreeSet::new()))).await;
+    assert_eq!(why(refused.unwrap()).0, RpcErrorKind::MovedOn);
+    assert!(office.gateway.index().threads.contains_key(&child));
+    let expected = Some([child].into());
+    soon(office.deletes_only(true, expected))
+        .await
+        .unwrap()
+        .unwrap();
     let deletes = |command: &ThreadCommand| matches!(command, ThreadCommand::Delete);
     office.far.is_asked(told(child, deletes)).await;
 }
@@ -991,8 +1022,15 @@ async fn a_memory_isnt_changed_while_the_space_works() {
     let writes = is_command(|command| matches!(command, WorkerCommand::WriteSpaceMemory(_)));
     assert!(office.near.wasnt_asked(&writes));
     office.lists_space(|_| {});
-    let _putting = puts(&office);
-    office.near.is_asked(writes).await;
+    let putting = puts(&office);
+    let order = office.near.is_asked(writes).await;
+    let written = SpaceMemory {
+        text: "Mondays".into(),
+        ..SpaceMemory::default()
+    };
+    office.near.answers(&office.gateway, order, &written);
+    let written = soon(putting).await.unwrap().unwrap();
+    assert!(written.is_live && written.as_of_ms.is_some());
 }
 
 #[tokio::test]

@@ -8,9 +8,13 @@ use meh_proto::{
     id::{DeviceId, ProfileId, ProjectId},
 };
 
+fn is_an_empty_space(listed: &Listed) -> bool {
+    listed.target.space().is_some() && listed.summary.seq == 0
+}
+
 fn yours(index: &Index) -> impl Iterator<Item = &Listed> {
     let newest_first = index.threads.iter().rev().map(|(_, listed)| listed);
-    newest_first.filter(|listed| listed.summary.parent.is_none())
+    newest_first.filter(|its| its.summary.parent.is_none() && !is_an_empty_space(its))
 }
 
 fn in_project(index: &Index, project: ProjectId) -> impl Iterator<Item = &Listed> {
@@ -70,6 +74,11 @@ pub fn each<T: PartialEq>(index: &Index, of: impl Fn(&Listed) -> T) -> Vec<T> {
     used
 }
 
+pub fn choice_of_profile(index: &Index, profile: ProfileId) -> Option<ModelChoice> {
+    let last = yours(index).find(|listed| listed.summary.profile == profile)?;
+    Some(last.summary.choice.clone())
+}
+
 pub fn choice(index: &Index, project: ProjectId, profile: ProfileId) -> Option<ModelChoice> {
     let with_it = || yours(index).filter(|listed| listed.summary.profile == profile);
     let here = with_it().find(|listed| listed.target.is_in(project));
@@ -83,7 +92,7 @@ mod tests {
     use crate::shared::{Profile, Project};
     use meh_proto::{
         event::{Event, EventKind},
-        id::ThreadId,
+        id::{SpaceId, ThreadId},
         profile::{Account, Harness},
         thread::Summary,
     };
@@ -161,6 +170,15 @@ mod tests {
         );
         assert_eq!(of(choice(&bench.index, api, a)).as_deref(), Some("small"));
         assert_eq!(of(choice(&bench.index, web, b)).as_deref(), Some("big"));
+        let space = bench.thread(api, a, "unsent", None);
+        let listed = bench.index.threads.get_mut(&space).unwrap();
+        listed.target = SpaceId::made_at(1).into();
+        listed.changes(|its| its.seq = 0);
+        assert_eq!(
+            of(choice_of_profile(&bench.index, a)).as_deref(),
+            Some("other"),
+            "an empty space used nothing yet"
+        );
         let used = each(&bench.index, |its| its.summary.profile);
         assert_eq!(used, [a, b], "each once, the last one first");
         assert_eq!(

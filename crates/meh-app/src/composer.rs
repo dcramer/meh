@@ -24,10 +24,10 @@ use meh_client::{
     drafts::{Attached, Of, Written},
     empty_states::{Moment, say},
     formatting, limits,
-    outbox::is_starting,
+    outbox::why_cant_write_to,
     prompts,
     provider_keys::{could_start_with, has_a_model_on},
-    sign_ins,
+    sign_ins, spaces,
 };
 use meh_link::{
     api::{StartThread, profiles::Room, sign_ins::SignInTo},
@@ -39,7 +39,7 @@ use meh_proto::{
     event::ModelChoice,
     extension::ExtensionMetadata,
     goal,
-    id::{DeviceId, FileId, ProfileId, ProjectId, QuestionId, ThreadId},
+    id::{DeviceId, FileId, ProfileId, ProjectId, QuestionId, SpaceId, ThreadId},
     thread::ThreadTarget,
 };
 use std::{
@@ -377,6 +377,9 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.composer.added = None;
+        if let Some(space) = self.space_to_start(cx) {
+            return self.change_space_start(space, |start| start.pick_profile(profile), cx);
+        }
         self.start_with(|start| start.pick_profile(profile), window, cx);
         let state = &self.hub.read(cx).index.state;
         let its_chats = match self.at {
@@ -386,6 +389,24 @@ impl Shell {
         if let Some(chats) = its_chats.filter(|chats| self.at != At::New(Some(*chats))) {
             self.change_project(chats, window, cx);
         }
+    }
+
+    pub fn space_to_start(&self, cx: &App) -> Option<SpaceId> {
+        let hub = self.hub.read(cx);
+        let start = self.at.thread().and_then(|it| hub.board.space_start(it));
+        start.map(|(space, _)| space)
+    }
+
+    pub fn change_space_start(
+        &mut self,
+        space: SpaceId,
+        change: impl FnOnce(&mut Start),
+        cx: &mut Context<Self>,
+    ) {
+        self.hub.update(cx, |hub, cx| {
+            hub.board.change_space_start(space, change);
+            cx.notify();
+        });
     }
 
     pub fn starts_with_added(
@@ -407,6 +428,7 @@ impl Shell {
             _ => None,
         };
         let words = match listed {
+            Some(_) if self.space_to_start(cx).is_some() => "What should we work on?".to_owned(),
             None => "What should we work on?".to_owned(),
             Some(its)
                 if its.status.your_message_goes_out_ms.is_none() && self.has_choice(1, cx) =>
@@ -572,8 +594,14 @@ impl Shell {
             return false;
         };
         let waits_on_the_gateway = hub.index.starting.contains_key(&thread);
-        if is_starting(listed) && !waits_on_the_gateway {
-            self.cant("This thread hasn't started yet. Give it a second.", cx);
+        let nobody_there = || {
+            let (space, start) = hub.board.space_start(thread)?;
+            let now = meh_client::now_ms();
+            let is_nobody = start.profile.is_none();
+            is_nobody.then(|| compose::space::notice(&hub.index, space, &start, now))?
+        };
+        if let Some(why) = why_cant_write_to(&hub.index, thread).or_else(nobody_there) {
+            self.cant(sentence(&why), cx);
             return false;
         }
         let (worker, profile) = (listed.worker, listed.summary.profile);
@@ -1020,6 +1048,9 @@ impl Shell {
         if let Some(thread) = self.expired(cx) {
             return self.render_goes_on(thread, cx);
         }
+        if self.why_unavailable(cx).is_some() {
+            return Empty.into_any_element();
+        }
         let look = look(cx);
         self.update_placeholder(window, cx);
         let running = self.running(cx);
@@ -1031,6 +1062,10 @@ impl Shell {
         let hub = self.hub.read(cx);
         let is_missing_a_choice = match self.at {
             At::New(project) => project.is_none() || self.profile(cx).is_none(),
+            At::Thread(thread) => {
+                let start = hub.board.space_start(thread);
+                start.is_some_and(|(_, start)| start.profile.is_none())
+            }
             _ => false,
         };
         let looks_off = empty || is_missing_a_choice;
@@ -1055,6 +1090,11 @@ impl Shell {
         let notice = match self.at {
             At::New(project) => project
                 .and_then(|project| compose::notice(&hub.index, project, start, now))
+                .or_else(|| self.why_no_agent_is_ready(cx)),
+            At::Thread(thread) if hub.board.space_start(thread).is_some() => hub
+                .board
+                .space_start(thread)
+                .and_then(|(space, start)| compose::space::notice(&hub.index, space, &start, now))
                 .or_else(|| self.why_no_agent_is_ready(cx)),
             _ => left
                 .as_ref()
@@ -1267,6 +1307,11 @@ impl Shell {
             })
             .child(box_.flex_none())
             .into_any_element()
+    }
+
+    pub fn why_unavailable(&self, cx: &App) -> Option<String> {
+        let thread = self.at.thread()?;
+        spaces::unavailable(&self.hub.read(cx).index, thread)
     }
 
     pub fn expired(&self, cx: &App) -> Option<ThreadId> {

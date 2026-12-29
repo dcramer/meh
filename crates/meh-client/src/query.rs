@@ -1079,6 +1079,13 @@ impl<K: Query> LiveQuery<K> {
         self.without_drawing()
     }
 
+    pub fn is_heard(&self) -> bool {
+        let all = self.held.all.all();
+        let entry = all.entries.get(&self.held.name);
+        let its = entry.and_then(Entry::shown);
+        its.is_some_and(|its| its.connection == Some(all.connection))
+    }
+
     pub fn seen(&self, is_drawn: bool) -> Shows<K::Answer> {
         match is_drawn {
             true => self.now(),

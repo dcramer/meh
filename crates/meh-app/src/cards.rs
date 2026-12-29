@@ -3,6 +3,7 @@ pub(crate) mod media;
 pub(crate) mod page;
 pub(crate) mod panel;
 pub(crate) mod screen;
+pub(crate) mod space;
 pub(crate) mod terminal;
 
 use crate::{
@@ -21,7 +22,12 @@ use meh_client::{
     webview_inbound::BlockRef,
 };
 use meh_link::api::{OnScreen, views::ReadThreadDetails};
-use meh_proto::{extension::ExtensionId, id::ThreadId, pr::PULL_REQUEST_PANEL, ui::TERMINAL_PANEL};
+use meh_proto::{
+    extension::ExtensionId,
+    id::{SpaceId, ThreadId},
+    pr::PULL_REQUEST_PANEL,
+    ui::TERMINAL_PANEL,
+};
 use serde_json::{Value, json};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 use tokio::sync::oneshot;
@@ -57,6 +63,7 @@ pub struct OpenCardArgs<'a> {
     pub hub: Entity<AppState>,
     pub main_page: Entity<Page>,
     pub holes: ui::Holes,
+    pub spots: ui::Spots,
     pub tab: Option<&'a Tab>,
     pub file_meta: Option<(String, u64)>,
     pub on_screen: &'a [OnScreen],
@@ -95,6 +102,7 @@ pub enum CardEvent {
     OpenFile(String),
     OpenChanges(String),
     OpenThread(ThreadId),
+    DeleteSpace(SpaceId),
     OpenLink(String),
     OpenExtensionSettings(ExtensionId),
     OpenPrompt {
@@ -286,6 +294,8 @@ pub fn open(
             media::MediaCard::open(id.thread, id.key.clone(), args, window, cx)
                 .map(|card| Box::new(card) as Box<dyn OpenCard>)
         }
+        Key::Space(panel) => space::SpaceCard::open(id.thread, *panel, args, window, cx)
+            .map(|card| Box::new(card) as Box<dyn OpenCard>),
         Key::Things => Some(Box::new(artifacts::ThingsCard::open(
             id.thread, args, window, cx,
         ))),

@@ -17,7 +17,7 @@ use gpui_kit::*;
 use meh_client::{
     compose, extensions, formatting, project_name, questions,
     sidebar::{self, Group, Marks, Page, Row, Section},
-    skills,
+    skills, spaces,
 };
 use meh_link::api::threads::{
     ArchiveThread, DeleteThread, DetachThread, PinThread, RenameThread, RestoreThread,
@@ -35,6 +35,7 @@ const ICON_TILE: Pixels = px(19.);
 const AROUND_WORDS: Pixels = px(7.);
 const TITLE: Pixels = px(20.);
 const MORE: Pixels = px(22.);
+const NEW_SPACE_ICON: &str = "layers";
 
 #[derive(Clone)]
 struct Dragged {
@@ -153,8 +154,9 @@ impl Shell {
         let sections = self.listed(cx);
         let hub = self.hub.read(cx);
         let has_pinned = sections
-            .first()
-            .is_some_and(|section| section.group == Group::Pinned);
+            .iter()
+            .any(|section| section.group == Group::Pinned);
+        let can_create_a_space = spaces::can_create(&hub.index);
         let empty =
             hub.index.state.real_projects().next().is_none() && hub.status == Status::Online;
         let new = matches!(self.at, At::New(_)) && !self.shows_trouble;
@@ -200,10 +202,23 @@ impl Shell {
             .child(list);
         frame
             .child(
-                div().px(px(8.)).child(
-                    line("new", "square-pen", "New thread", "", new, cx)
-                        .on_click(cx.listener(|shell, _, window, cx| shell.new_thread(window, cx))),
-                ),
+                div()
+                    .px(px(8.))
+                    .flex()
+                    .flex_col()
+                    .gap(BETWEEN)
+                    .child(
+                        line("new", "square-pen", "New thread", "", new, cx).on_click(
+                            cx.listener(|shell, _, window, cx| shell.new_thread(window, cx)),
+                        ),
+                    )
+                    .when(can_create_a_space, |its| {
+                        its.child(
+                            line("new-space", NEW_SPACE_ICON, "New space", "", false, cx).on_click(
+                                cx.listener(|shell, _, window, cx| shell.new_space(window, cx)),
+                            ),
+                        )
+                    }),
             )
             .child(list)
             .children(self.render_trouble_line(cx))
@@ -313,6 +328,7 @@ impl Shell {
         let shown_in = section.group;
         let id = shown_in.id();
         let is_pinned = shown_in == Group::Pinned;
+        let is_of_spaces = shown_in == Group::Spaces;
         let disclosure = (shown_in == Group::Other).then(|| {
             let row = self.render_other_toggle(&section, cx);
             self.places.label(format!("name-{id}"), row, cx)
@@ -340,10 +356,12 @@ impl Shell {
                     .into_iter()
                     .map(|row| self.render_row(row, is_pinned, cx)),
             )
-            .drag_over::<Dragged>(move |style, _, _, _| style.bg(look.pick))
-            .on_drop(cx.listener(move |shell, dragged: &Dragged, window, cx| {
-                shell.drop_row(dragged.thread, is_pinned, window, cx)
-            }))
+            .when(!is_of_spaces, |it| {
+                it.drag_over::<Dragged>(move |style, _, _, _| style.bg(look.pick))
+                    .on_drop(cx.listener(move |shell, dragged: &Dragged, window, cx| {
+                        shell.drop_row(dragged.thread, is_pinned, window, cx)
+                    }))
+            })
     }
 
     fn render_other_toggle(&self, section: &Section, cx: &mut Context<Self>) -> Div {
@@ -384,7 +402,7 @@ impl Shell {
         self.keep(cx, |kept| kept.other_threads_open = open);
     }
 
-    fn render_project_tile(
+    fn render_tile(
         &self,
         row: &Row,
         group: SharedString,
@@ -394,15 +412,19 @@ impl Shell {
     ) -> AnyElement {
         let (base_ground, hover_ground) = grounds;
         let look = look(cx);
-        let tile = icon_tiles::project_tile(
-            &row.project_icon,
-            ICON_TILE,
-            px(5.),
-            px(10.5),
-            px(9.),
-            self.hub.read(cx),
-            cx,
-        );
+        let hub = self.hub.read(cx);
+        let tile = match &row.space {
+            Some(space) => icon_tiles::space_tile(&space.icon, ICON_TILE, hub, cx),
+            None => icon_tiles::project_tile(
+                &row.project_icon,
+                ICON_TILE,
+                px(5.),
+                px(10.5),
+                px(9.),
+                hub,
+                cx,
+            ),
+        };
         let badge = ui::corner_mark(
             row.state,
             is_live,
@@ -436,7 +458,9 @@ impl Shell {
             .relative()
             .flex_none()
             .size(ICON_TILE)
-            .tooltip(ui::tip(row.project_name.clone(), &self.holes))
+            .when(row.space.is_none(), |it| {
+                it.tooltip(ui::tip(row.project_name.clone(), &self.holes))
+            })
             .child(tile)
             .children(badge)
             .into_any_element()
@@ -453,7 +477,11 @@ impl Shell {
         let selected = selected_thread == Some(thread) && !self.shows_trouble;
         let group = SharedString::from(format!("row-{key}"));
         let title = SharedString::from(row.title.clone());
-        let within = format!(", in {}", row.project_name);
+        let within = match &row.space {
+            Some(_) => ", space".to_owned(),
+            None => format!(", in {}", row.project_name),
+        };
+        let is_a_space = row.space.is_some();
         let state = match row.says {
             "" => String::new(),
             says => format!(", {says}"),
@@ -477,7 +505,7 @@ impl Shell {
             well_ground
         };
         let hover_ground = if selected { look.pick } else { hover_bg };
-        let tile = self.render_project_tile(
+        let tile = self.render_tile(
             &row,
             group.clone(),
             (base_ground, hover_ground),
@@ -633,8 +661,10 @@ impl Shell {
                     shell.menu_is_of(thread);
                 }),
             )
-            .on_drag(Dragged { thread, title }, |dragged, _, _, cx| {
-                cx.new(|_| dragged.clone())
+            .when(!is_a_space, |line| {
+                line.on_drag(Dragged { thread, title }, |dragged, _, _, cx| {
+                    cx.new(|_| dragged.clone())
+                })
             });
         self.places
             .row(thread.to_string(), div().child(line), look.rail, cx)
@@ -665,6 +695,9 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let hub = self.hub.read(cx);
+        if let Some((space, _)) = spaces::of_thread(&hub.index, thread) {
+            return self.show_space_menu(space, at, window, cx);
+        }
         let Some(listed) = hub.index.threads.get(&thread) else {
             return;
         };
@@ -710,12 +743,7 @@ impl Shell {
             })
             .by_key('r'),
             Line::new("Copy link", move |shell, _, cx| {
-                #[expect(
-                    clippy::disallowed_methods,
-                    reason = "the menu is gone, so a toast says it"
-                )]
-                cx.write_to_clipboard(ClipboardItem::new_string(meh_client::link_to(thread)));
-                shell.done_unseen("Copied the link", cx);
+                shell.copy_link_to(thread, cx);
             })
             .by_key('c'),
             Line::new("Open in new window", move |_, _, cx| {
@@ -809,6 +837,15 @@ impl Shell {
         }
         every.extend(lines);
         self.show_menu(at, every, window, cx);
+    }
+
+    pub fn copy_link_to(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the menu is gone, so a toast says it"
+        )]
+        cx.write_to_clipboard(ClipboardItem::new_string(meh_client::link_to(thread)));
+        self.done_unseen("Copied the link", cx);
     }
 
     pub fn archive_or_ask(

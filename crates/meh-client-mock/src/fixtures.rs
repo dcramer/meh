@@ -1,4 +1,5 @@
 use super::permissions::Permissions;
+use super::spaces::SpaceContents;
 use super::{keys, screen};
 use meh_client::{
     fleet_fixture::{self, FleetFixture},
@@ -43,7 +44,7 @@ use meh_proto::{
     pr::{PrCard, PrId, Size as PrSize},
     profile::{Account, Harness, Model},
     quota::Reading,
-    thread::Summary,
+    thread::{Summary, ThreadTarget},
 };
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -70,10 +71,11 @@ pub enum Scenario {
     Accounts,
     Parts,
     Permissions,
+    Spaces,
 }
 
 impl Scenario {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Typical,
         Self::Empty,
         Self::Offline,
@@ -85,6 +87,7 @@ impl Scenario {
         Self::Accounts,
         Self::Parts,
         Self::Permissions,
+        Self::Spaces,
     ];
 
     pub fn name(self) -> &'static str {
@@ -100,6 +103,7 @@ impl Scenario {
             Self::Accounts => "accounts",
             Self::Parts => "parts",
             Self::Permissions => "permissions",
+            Self::Spaces => "spaces",
         }
     }
 }
@@ -127,7 +131,7 @@ pub enum Pacing {
 
 pub struct ThreadLog {
     pub worker: DeviceId,
-    pub project: ProjectId,
+    pub target: ThreadTarget,
     pub events: Vec<Event>,
     pub summary: Summary,
     pub blobs: HashMap<BlobId, (String, Vec<u8>)>,
@@ -143,7 +147,7 @@ impl ThreadLog {
     }
 
     pub fn listed(&self) -> Listed {
-        let mut listed = Listed::new(self.worker, self.project, self.summary.clone());
+        let mut listed = Listed::new(self.worker, self.target, self.summary.clone());
         listed.whats_new = None;
         let mut listed = listed.with(self.there(), false);
         listed.has_nothing_new_yet();
@@ -151,7 +155,7 @@ impl ThreadLog {
     }
 
     pub fn listed_after(&self, before: Listed) -> Listed {
-        let mut listed = Listed::new(self.worker, self.project, self.summary.clone());
+        let mut listed = Listed::new(self.worker, self.target, self.summary.clone());
         (listed.there, listed.whats_new, listed.read_at_ms) =
             (before.there, before.whats_new, before.read_at_ms);
         listed.with(self.there(), false)
@@ -179,6 +183,7 @@ pub struct Seed {
     pub updates: Vec<FinishedUpdate>,
     pub flags: Vec<FlagEntry>,
     pub(super) permissions: Permissions,
+    pub(super) spaces: SpaceContents,
     pub initial_offline: Option<String>,
     pub initial_refused: Option<String>,
     pub is_suspended: bool,
@@ -304,6 +309,7 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
             updates: vec![],
             flags: vec![],
             permissions: Permissions::new(),
+            spaces: SpaceContents::default(),
             initial_offline: None,
             initial_refused: None,
             is_suspended: false,
@@ -1394,6 +1400,21 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
         }
         history.sort_by_key(|it| std::cmp::Reverse(it.at_ms));
     }
+    let mut spaces = SpaceContents::default();
+    if scenario == Scenario::Spaces {
+        let made = super::spaces::threads(
+            &mut index,
+            [gateway_id, studio_id, home_id],
+            [api_id, web_id],
+            (primary_profile, &primary_choice),
+            now,
+        );
+        spaces = made.contents;
+        for (thread, log) in made.threads {
+            index.threads.insert(thread, log.listed());
+            threads.insert(thread, log);
+        }
+    }
     let updates = match scenario {
         Scenario::Long => updating(&mut index, [gateway_id, studio_id], now),
         _ => vec![],
@@ -1444,6 +1465,7 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
         updates,
         flags,
         permissions,
+        spaces,
         initial_offline,
         initial_refused,
         is_suspended: scenario == Scenario::Suspended,
@@ -1598,9 +1620,9 @@ fn flags([gateway, studio]: [DeviceId; 2], thread: Option<ThreadId>, now: u64) -
     all.into()
 }
 
-fn start_log(
+pub(super) fn start_log(
     worker: DeviceId,
-    project: ProjectId,
+    target: impl Into<ThreadTarget>,
     title: &str,
     profile: ProfileId,
     choice: ModelChoice,
@@ -1621,7 +1643,7 @@ fn start_log(
     let summary = Summary::start(&first).expect("valid created event");
     ThreadLog {
         worker,
-        project,
+        target: target.into(),
         events: vec![first],
         summary,
         blobs: HashMap::new(),

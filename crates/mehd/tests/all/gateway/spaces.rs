@@ -203,6 +203,7 @@ async fn a_deleted_space_leaves_no_folder_and_no_thread() {
     let deletes = DeleteSpace {
         space: s.space,
         delete_children: false,
+        expected_children: None,
     };
     s.remote.app.ask(deletes).await.unwrap();
     let index = async || s.remote.net.gateway.index();

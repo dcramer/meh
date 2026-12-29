@@ -1491,3 +1491,10 @@ test("widget tab labels use short prefixes, disambiguate duplicates, and handle 
     ["Widget (1)", "Widget (2)"],
   );
 });
+
+test("a changed memory is a quiet line that doesn't start or end a turn", () => {
+  const changed: EventKind = { kind: "memory_changed", content_hash: "abc" };
+  const turns = turnsOf(you("a"), started, said("m", "Done."), finished, changed);
+  assert.deepEqual(turns.all.map(({ state }) => state), ["done", "ahead"]);
+  assert.equal(only(turns.all.flatMap(({ items }) => items), "note").text, "Memory updated");
+});

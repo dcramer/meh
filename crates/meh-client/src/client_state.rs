@@ -14,7 +14,7 @@ use crate::{
     local::LocalStore,
     notifications::History,
     now_ms,
-    outbox::{self, Errand, Gone, Outbox, Outcome, Row, To},
+    outbox::{self, Errand, Gone, Outbox, Outcome, Row, To, is_starting},
     pending_changes::{Change, Shown},
     permissions,
     query::{self, LiveQuery, Queries, Query, Told},
@@ -46,7 +46,7 @@ use meh_link::{
 };
 use meh_proto::{
     content::words,
-    id::{DeviceId, EditId, FileId, MessageId, PermissionId, ProjectId, ThreadId},
+    id::{DeviceId, EditId, FileId, MessageId, PermissionId, ProjectId, SpaceId, ThreadId},
 };
 use serde::Serialize;
 use std::{
@@ -658,6 +658,7 @@ impl ClientState {
         if let Some((heard_ms, index)) = kept {
             self.heard_ms = heard_ms;
             self.index.beneath(|known| *known = index);
+            self.show_unstarted();
             self.queue.shows_again(&mut self.index);
             self.follow_drawings();
         }
@@ -890,6 +891,7 @@ impl ClientState {
         }
         let beside = &mut self.beside;
         self.index.beneath(|index| beside.hears(index, news));
+        self.show_unstarted();
         if is_whole {
             self.queue.shows_again(&mut self.index);
             self.follow_drawings();
@@ -1131,7 +1133,12 @@ impl ClientState {
         let listed = self.index.threads.get(&thread)?;
         let written = written.into();
         let origin = written.origin.clone();
-        let id = self.outbox.say(gateway, thread, listed, written, now_ms());
+        let space = listed.target.space().filter(|_| is_starting(listed));
+        let (outbox, now) = (&mut self.outbox, now_ms());
+        let id = match space {
+            Some(space) => outbox.say_in_space(gateway, space, written, &self.index, now)?,
+            None => outbox.say(gateway, thread, listed, written, now),
+        };
         self.takes_the_draft_of(id, origin);
         if self.stopping.contains(&thread) {
             self.outbox.stopped(thread);
@@ -1216,7 +1223,7 @@ impl ClientState {
         let unsent = outbox.get(id).filter(|_| outbox.holds(id))?;
         let starts_in = match &unsent.to {
             To::NewThread(start) => Some(start.project),
-            To::Thread { .. } => None,
+            To::Thread { .. } | To::Space { .. } => None,
         };
         let thread = unsent.thread();
         let may_be_there = outbox.may_be_in_its_thread(id);
@@ -1331,6 +1338,7 @@ impl ClientState {
                 let (what, why) = match gone {
                     Gone::Thread => ("Couldn't send your message", "its thread was deleted"),
                     Gone::Project => ("Couldn't start your thread", "its project was removed"),
+                    Gone::Space => ("Couldn't send your message", "its space was deleted"),
                     Gone::Gateway => ("Couldn't send your message", "it was for another gateway"),
                 };
                 self.notice(Notice::Problem(Problem::once(what, why)));
@@ -1352,6 +1360,19 @@ impl ClientState {
             let what = "Couldn't keep your message on this device";
             self.notice(Notice::Problem(Problem::once(what, error)));
         }
+        self.show_unstarted();
+    }
+
+    pub fn space_start(&self, thread: ThreadId) -> Option<(SpaceId, Start)> {
+        self.outbox.space_start(&self.index, thread)
+    }
+
+    pub fn change_space_start(&mut self, space: SpaceId, change: impl FnOnce(&mut Start)) {
+        self.outbox.change_space_start(&self.index, space, change);
+        self.show_unstarted();
+    }
+
+    fn show_unstarted(&mut self) {
         let outbox = &mut self.outbox;
         self.has_changed |= self.index.beneath(|index| outbox.show(index));
     }

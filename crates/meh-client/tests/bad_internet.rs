@@ -54,6 +54,9 @@ use tokio::{
 };
 use tokio_rustls::TlsAcceptor;
 
+#[path = "bad_internet/spaces.rs"]
+mod spaces;
+
 #[derive(Default)]
 struct Seen {
     news: AtomicU32,
@@ -63,6 +66,7 @@ struct Seen {
     hangs_up: bool,
     padding: usize,
     file: Mutex<Sent>,
+    space: Mutex<spaces::Kept>,
 }
 
 #[derive(Default)]
@@ -252,6 +256,7 @@ impl Gateway {
             .route("/v2/threads/{thread}/file", get(file))
             .route("/v2/threads/{thread}/blobs/{blob}", get(file))
             .route("/v2/threads/{thread}/blobs/{blob}/{version}", get(gone))
+            .merge(spaces::routes())
             .route("/v2/builds", post(wants_nothing))
             .route("/v2/updates", post(updates))
             .fallback(unknown)

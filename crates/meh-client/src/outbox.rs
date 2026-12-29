@@ -1,5 +1,6 @@
 use crate::{
     attachments,
+    compose::{self, Start},
     drafts::{Attached, Origin, Written},
     local::{
         LocalStore,
@@ -8,7 +9,9 @@ use crate::{
     thread_commands::ToThread,
 };
 use meh_link::{
-    api::{HeldMessage, Index, Listed, NotSent, StartThread},
+    api::{
+        HeldMessage, Index, Listed, NotSent, SpaceSummary, StartThread, agents::EVERY_DEVICE_TAKES,
+    },
     habitat::HabitatKind,
     placement,
     shared::Where,
@@ -16,9 +19,9 @@ use meh_link::{
 use meh_proto::{
     command,
     content::{Block, Card, Data, Looks, texts},
-    event::{Event, EventKind, Sender},
+    event::{Event, EventKind, ModelChoice, Sender},
     excerpt,
-    id::{DeviceId, DraftId, EditId, MessageId, ThreadId},
+    id::{DeviceId, DraftId, EditId, MessageId, ProfileId, SpaceId, ThreadId},
     thread::{Needs, Status, Summary},
 };
 use serde::{Deserialize, Serialize};
@@ -52,8 +55,18 @@ pub fn folder(home: &Path) -> PathBuf {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum To {
-    Thread { thread: ThreadId, seen: u64 },
+    Thread {
+        thread: ThreadId,
+        seen: u64,
+    },
     NewThread(Box<StartThread>),
+    Space {
+        space: SpaceId,
+        thread: ThreadId,
+        profile: Option<ProfileId>,
+        choice: Option<ModelChoice>,
+        seen: u64,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,7 +145,7 @@ impl Unsent {
 
     pub fn thread(&self) -> ThreadId {
         match &self.to {
-            To::Thread { thread, .. } => *thread,
+            To::Thread { thread, .. } | To::Space { thread, .. } => *thread,
             To::NewThread(start) => start.id,
         }
     }
@@ -140,7 +153,7 @@ impl Unsent {
     fn starts(&self) -> Option<&StartThread> {
         match &self.to {
             To::NewThread(start) => Some(start),
-            To::Thread { .. } => None,
+            To::Thread { .. } | To::Space { .. } => None,
         }
     }
 
@@ -168,10 +181,23 @@ impl Unsent {
     fn belongs_in(&self, index: &Index) -> bool {
         match &self.to {
             To::Thread { thread, .. } => is_known(index, *thread),
+            To::Space { space, .. } => has_space(index, *space),
             To::NewThread(start) => {
                 is_known(index, start.id) || index.state.projects.contains_key(&start.project)
             }
         }
+    }
+
+    fn can_go(&self, index: &Index) -> bool {
+        let waits_for_its_device = match &self.to {
+            To::Space { space, thread, .. } => {
+                let its = index.spaces.get(space).filter(|its| !its.unavailable);
+                let is_away = its.is_some_and(|its| !index.device(its.owner_device_id).is_there());
+                !is_there(index, *thread) && is_away
+            }
+            _ => false,
+        };
+        self.belongs_in(index) && !waits_for_its_device
     }
 
     fn listed(&self, index: &Index) -> Option<Listed> {
@@ -230,6 +256,7 @@ pub enum Notice {
 pub enum Gone {
     Thread,
     Project,
+    Space,
     Gateway,
 }
 
@@ -249,6 +276,7 @@ pub struct Outbox {
     all: Vec<Unsent>,
     shown: BTreeMap<ThreadId, Listed>,
     marked: BTreeSet<ThreadId>,
+    space_starts: BTreeMap<SpaceId, Start>,
 }
 
 impl Outbox {
@@ -260,6 +288,7 @@ impl Outbox {
             local: None,
             shown: BTreeMap::new(),
             marked: BTreeSet::new(),
+            space_starts: BTreeMap::new(),
         }
     }
 
@@ -295,6 +324,7 @@ impl Outbox {
             local: None,
             shown: BTreeMap::new(),
             marked: BTreeSet::new(),
+            space_starts: BTreeMap::new(),
         }
     }
 
@@ -417,6 +447,64 @@ impl Outbox {
         let seen = listed.summary.seq;
         let to = To::Thread { thread, seen };
         self.add(gateway, to, written.into(), queued, now_ms)
+    }
+
+    pub fn say_in_space(
+        &mut self,
+        gateway: DeviceId,
+        space: SpaceId,
+        written: impl Into<Written>,
+        index: &Index,
+        now_ms: u64,
+    ) -> Option<MessageId> {
+        let thread = index.spaces.get(&space)?.thread_id;
+        let listed = index.threads.get(&thread)?;
+        let start = self.start_in(index, space);
+        let to = To::Space {
+            space,
+            thread,
+            profile: start.profile,
+            choice: compose::space::choice(index, space, &start),
+            seen: listed.summary.seq,
+        };
+        let queued = will_queue(&listed.status);
+        Some(self.add(gateway, to, written.into(), queued, now_ms))
+    }
+
+    pub fn space_start(&self, index: &Index, thread: ThreadId) -> Option<(SpaceId, Start)> {
+        let listed = index.threads.get(&thread).filter(|it| is_starting(it))?;
+        let space = listed.target.space()?;
+        let is_open = self.first_on_its_way(space).is_none();
+        is_open.then(|| (space, self.start_in(index, space)))
+    }
+
+    fn start_in(&self, index: &Index, space: SpaceId) -> Start {
+        let refused = self
+            .first_to_space(space)
+            .and_then(|first| match &first.to {
+                To::Space {
+                    profile, choice, ..
+                } => Some(Start::with(*profile, choice.clone())),
+                _ => None,
+            });
+        let picked = self.space_starts.get(&space).cloned().or(refused);
+        compose::space::started(index, space, picked.as_ref())
+    }
+
+    fn first_on_its_way(&self, space: SpaceId) -> Option<&Unsent> {
+        let first = self.first_to_space(space);
+        first.filter(|first| first.not_sent.is_none())
+    }
+
+    pub fn change_space_start(
+        &mut self,
+        index: &Index,
+        space: SpaceId,
+        change: impl FnOnce(&mut Start),
+    ) {
+        let mut start = self.start_in(index, space);
+        change(&mut start);
+        self.space_starts.insert(space, start);
     }
 
     pub fn start(
@@ -620,7 +708,7 @@ impl Outbox {
     pub fn remove(&mut self, id: MessageId, now_ms: u64) {
         let Some(unsent) = self.find(id) else { return };
         let owed = match unsent.to {
-            To::Thread { .. } => Owed::Remove,
+            To::Thread { .. } | To::Space { .. } => Owed::Remove,
             To::NewThread(_) => Owed::Archive,
         };
         self.take_away(id, owed, now_ms);
@@ -686,13 +774,32 @@ impl Outbox {
         let shelf = self.shelf.clone();
         let generation = self.shelf_generation;
         let local = self.local.clone();
+        let unsent = self.all.iter().find(|unsent| unsent.id == id);
+        let refused = unsent.filter(|unsent| unsent.not_sent.is_some());
+        let start = refused.and_then(|unsent| match unsent.to {
+            To::Space { space, thread, .. } if !is_there(index, thread) => {
+                let start = self.start_in(index, space);
+                let choice = compose::space::choice(index, space, &start);
+                Some((start.profile, choice))
+            }
+            _ => None,
+        });
         let Some(unsent) = self.find(id) else { return };
+        if let (
+            To::Space {
+                profile, choice, ..
+            },
+            Some(start),
+        ) = (&mut unsent.to, start)
+        {
+            (*profile, *choice) = start;
+        }
         let was_held = !std::mem::take(&mut unsent.edits).is_empty();
         unsent.is_reworded |= was_held && unsent.may_be_there;
         unsent.now.is_changed |= was_held && unsent.now.is_going;
         (unsent.at_ms, unsent.not_sent, unsent.reworded_by) = (now_ms, None, None);
         unsent.goes_at_once();
-        if let To::Thread { thread, seen, .. } = &mut unsent.to
+        if let To::Thread { thread, seen } | To::Space { thread, seen, .. } = &mut unsent.to
             && let Some(listed) = index.threads.get(thread)
         {
             *seen = listed.summary.seq;
@@ -785,7 +892,7 @@ impl Outbox {
             let age = now_ms.saturating_sub(unsent.at_ms);
             let can_go = match unsent.owed {
                 Some(_) => is_there(index, unsent.thread()),
-                None => unsent.belongs_in(index),
+                None => unsent.can_go(index),
             };
             let is_free = !unsent.now.is_going
                 && !unsent.now.is_preparing
@@ -970,6 +1077,7 @@ impl Outbox {
                 _ if unsent.gateway != gateway => Gone::Gateway,
                 To::Thread { .. } => Gone::Thread,
                 To::NewThread(_) => Gone::Project,
+                To::Space { .. } => Gone::Space,
             });
         }
         told
@@ -996,7 +1104,14 @@ impl Outbox {
         let own = self.all.iter().filter(|unsent| !unsent.is_taken_away());
         let own = own.filter(|unsent| unsent.belongs_in(index));
         let own = own.filter_map(|unsent| Some((unsent.thread(), unsent.listed(index)?)));
-        let all: Vec<_> = kept.chain(own).collect();
+        let spaces = index.spaces.iter().filter(|(_, its)| !its.deleting);
+        let empty = spaces.filter(|(_, its)| !index.threads.contains_key(&its.thread_id));
+        let empty = empty.filter_map(|(id, its)| {
+            let start = self.start_in(index, *id);
+            let first = self.first_on_its_way(*id);
+            Some((its.thread_id, empty_space(index, *id, its, start, first)?))
+        });
+        let all: Vec<_> = kept.chain(own).chain(empty).collect();
         for (thread, listed) in all {
             if let Entry::Vacant(free) = index.threads.entry(thread) {
                 free.insert(listed.clone());
@@ -1005,6 +1120,11 @@ impl Outbox {
         }
         self.marked = self.not_sent();
         (&self.shown, &self.marked) != (&before.0, &before.1)
+    }
+
+    fn first_to_space(&self, id: SpaceId) -> Option<&Unsent> {
+        let mut all = self.all.iter().filter(|unsent| !unsent.is_taken_away());
+        all.find(|unsent| matches!(unsent.to, To::Space { space, .. } if space == id))
     }
 
     pub fn on_their_way(&self, thread: ThreadId) -> Vec<MessageId> {
@@ -1090,13 +1210,22 @@ impl Outbox {
                 });
             }
         }
+        let waits_for_device = |unsent: &Unsent| {
+            let on = index.threads.get(&unsent.thread())?.worker;
+            let waits = unsent.belongs_in(index) && !unsent.can_go(index);
+            waits.then(|| index.state.device_name(on))
+        };
         let all = self
             .all
             .iter()
             .filter(|unsent| !unsent.is_taken_away() && !seen_ids.contains(&unsent.id));
         let its = all.filter(|unsent| unsent.thread() == thread);
         rows.extend(its.map(|unsent| {
-            let who = (!is_online || !unsent.now.is_new).then_some(gateway);
+            let waits_for_gateway = !is_online || !unsent.now.is_new;
+            let who = match is_online.then(|| waits_for_device(unsent)).flatten() {
+                Some(device) => Some(device),
+                None => waits_for_gateway.then(|| gateway.to_owned()),
+            };
             Row {
                 id: unsent.id,
                 at_ms: unsent.at_ms,
@@ -1106,7 +1235,7 @@ impl Outbox {
                 busy: unsent.now.is_going
                     || unsent.now.is_preparing
                     || unsent.now.arrived_ms.is_some(),
-                waits_for: who.filter(|_| unsent.not_sent.is_none()).map(str::to_owned),
+                waits_for: who.filter(|_| unsent.not_sent.is_none()),
                 handed_to: None,
                 is_only_here: unsent.now.arrived_ms.is_none(),
                 not_sent: unsent.not_sent.as_ref().map(NotSent::why),
@@ -1369,6 +1498,62 @@ fn is_there(index: &Index, thread: ThreadId) -> bool {
 
 pub fn is_known(index: &Index, thread: ThreadId) -> bool {
     index.threads.contains_key(&thread) || index.starting.contains_key(&thread)
+}
+
+fn has_space(index: &Index, space: SpaceId) -> bool {
+    index.spaces.get(&space).is_some_and(|its| !its.deleting)
+}
+
+pub fn why_cant_write_to(index: &Index, thread: ThreadId) -> Option<String> {
+    let listed = index.threads.get(&thread)?;
+    let space = listed.target.space().and_then(|id| index.spaces.get(&id));
+    if let Some(its) = space {
+        let device = index.state.device_name(its.owner_device_id);
+        let gone = || format!("{}'s folder isn't on {device} anymore", its.name);
+        return (its.unavailable || its.deleting).then(gone);
+    }
+    let waits_on_the_gateway = index.starting.contains_key(&thread);
+    let is_too_early = is_starting(listed) && !waits_on_the_gateway;
+    is_too_early.then(|| "This thread hasn't started yet. Give it a second".to_owned())
+}
+
+fn empty_space(
+    index: &Index,
+    space: SpaceId,
+    its: &SpaceSummary,
+    start: Start,
+    first: Option<&Unsent>,
+) -> Option<Listed> {
+    let (profile, choice) = match first.map(|unsent| &unsent.to) {
+        Some(To::Space {
+            profile, choice, ..
+        }) => (*profile, choice.clone()),
+        _ => (None, None),
+    };
+    let start = Start {
+        profile: profile.or(start.profile),
+        ..start
+    };
+    let choice = choice.or_else(|| compose::space::choice(index, space, &start));
+    let nobody = || space.to_string().parse().ok();
+    let profile = start.profile.or_else(nobody)?;
+    let created = Event {
+        seq: 1,
+        at_ms: its.thread_id.created_ms(),
+        kind: EventKind::Created {
+            title: its.name.clone(),
+            profile,
+            choice: choice.unwrap_or(ModelChoice {
+                model: EVERY_DEVICE_TAKES.to_owned(),
+                effort: None,
+            }),
+            parent: None,
+            is_sandboxed: false,
+        },
+    };
+    let summary = Summary::not_created_yet(&created, first.is_some()).ok()?;
+    let listed = Listed::new(its.owner_device_id, space, summary);
+    Some(listed.on(its.thread_id, index.workers.get(&its.owner_device_id)))
 }
 
 fn named(on: &Where) -> Option<DeviceId> {

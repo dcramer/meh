@@ -155,10 +155,13 @@ impl Shell {
     }
 
     pub fn profile_lines(&self, cx: &App) -> Vec<Line> {
-        let At::New(Some(project)) = self.at else {
-            return vec![];
-        };
         let hub = self.hub.read(cx);
+        let space = self.at.thread().and_then(|it| hub.board.space_start(it));
+        let project = match self.at {
+            At::New(Some(project)) => Some(project),
+            _ if space.is_some() => None,
+            _ => return vec![],
+        };
         if hub.index.state.agents_on().next().is_none() {
             let add = Line {
                 icon: Some("puzzle"),
@@ -169,7 +172,11 @@ impl Shell {
             return below(vec![Line::note(NO_AGENTS)], vec![add]);
         }
         let now = meh_client::now_ms();
-        let on = self.composer.start().on.as_ref();
+        let start = match &space {
+            Some((_, start)) => start,
+            None => self.composer.start(),
+        };
+        let on = start.on.as_ref();
         let place = match on {
             Some(Where::Computer { id }) => hub.device_name(*id),
             Some(on @ Where::Tag { .. }) => {
@@ -177,8 +184,12 @@ impl Shell {
             }
             _ => "any device".to_owned(),
         };
-        let (candidates, hidden) = compose::candidates(&hub.index, project, on, now);
-        let now_on = self.composer.start().profile;
+        let (candidates, hidden) = match (&space, project) {
+            (Some((space, _)), _) => compose::space::candidates(&hub.index, *space, now),
+            (None, Some(project)) => compose::candidates(&hub.index, project, on, now),
+            (None, None) => (vec![], 0),
+        };
+        let now_on = start.profile;
         let mut lines = vec![];
         for candidate in candidates {
             let (id, harness) = (candidate.profile, candidate.harness);
@@ -231,8 +242,9 @@ impl Shell {
                 note: true,
                 ..Line::new(
                     format!("{words} {are} in other groups."),
-                    move |shell, window, cx| {
-                        shell.go(At::Project(project), window, cx);
+                    move |shell, window, cx| match project {
+                        Some(project) => shell.go(At::Project(project), window, cx),
+                        None => shell.go(At::Settings(Page::Profiles), window, cx),
                     },
                 )
             });
@@ -343,6 +355,9 @@ impl Shell {
     }
 
     fn choose_model(&mut self, choice: ModelChoice, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(space) = self.space_to_start(cx) {
+            return self.change_space_start(space, |start| start.pick_model(choice), cx);
+        }
         match self.at {
             At::Thread(thread) => {
                 if self.choice(cx).as_ref() != Some(&choice) {

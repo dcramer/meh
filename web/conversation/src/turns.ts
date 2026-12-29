@@ -567,6 +567,9 @@ export class Turns {
       case "skipped":
         this.#skip(event, at);
         break;
+      case "memory_changed":
+        this.#say({ key, is: "note", text: "Memory updated" }, at, this.#between(seq));
+        break;
       case "background":
         this.showBehind(event.tasks);
         break;
@@ -579,7 +582,6 @@ export class Turns {
       case "responded":
       case "checked_out":
       case "blocked":
-      case "memory_changed":
       case "goal_set":
       case "goal_resumed":
       case "goal_stuck":

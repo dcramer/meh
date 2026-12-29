@@ -400,6 +400,13 @@ pub fn family(all: &Threads, thread: ThreadId) -> Vec<ThreadId> {
     Families::of(all).below(thread)
 }
 
+pub fn archived_along(all: &Threads, thread: ThreadId) -> Vec<ThreadId> {
+    match all.get(&thread).and_then(|its| its.target.space()) {
+        Some(_) => vec![],
+        None => family(all, thread),
+    }
+}
+
 pub fn with_families(
     all: &BTreeMap<ThreadId, (ThreadTarget, Option<ThreadId>)>,
     target: impl Into<ThreadTarget>,

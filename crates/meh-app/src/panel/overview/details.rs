@@ -1,5 +1,6 @@
 use super::{super::charts::bars, note, tasks::Up};
 use crate::{
+    icon_tiles,
     rows::chevron,
     shell::{At, Shell},
     theme::look,
@@ -10,11 +11,13 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     formatting, now_ms,
+    outbox::is_starting,
     query::{LiveQuery, Shows},
+    space_icon, spaces,
     usage::{OfThread, OneBelow, Waited, of_thread},
 };
-use meh_link::api::usage::SpentOn;
-use meh_proto::ui::View;
+use meh_link::api::{SpaceSummary, usage::SpentOn};
+use meh_proto::{id::SpaceId, ui::View};
 
 const TURNS: usize = 60;
 const SLICES_IN_BRIEF: u64 = 66;
@@ -38,7 +41,8 @@ impl Shell {
         let now = hub.board.cut_off_since_ms().unwrap_or_else(now_ms);
         let used = used.and_then(|used| of_thread(&hub.index, used, now));
         let is_open = self.kept.details_open;
-        if used.is_none() && self.side.info_view.is_none() {
+        let is_a_space = self.space_shown(cx).is_some();
+        if used.is_none() && self.side.info_view.is_none() && !is_a_space {
             return None;
         }
         let words = match &used {
@@ -204,9 +208,17 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let (rows, code) = match self.side.info_view().cloned()? {
-            View::Facts { rows, code } => (rows, code),
-            other => return Some(self.render_view(&other, "info".to_owned(), window, cx)),
+        let space = self.space_shown(cx);
+        let info = self.side.info_view().cloned();
+        if info.is_none() && space.is_none() {
+            return None;
+        }
+        let (rows, code) = match info {
+            None => Default::default(),
+            Some(View::Facts { rows, code }) => (rows, code),
+            Some(other) => {
+                return Some(self.render_view(&other, "info".to_owned(), window, cx));
+            }
         };
         let memory = self.memory().filter(|_| up.is_empty());
         let memory = memory.map(|memory| fact("Memory", cx).child(memory));
@@ -233,14 +245,38 @@ impl Shell {
         });
         let rows: Vec<_> = rows.collect();
         let places = self.render_places(cx);
+        let of_space = space.map(|(id, its)| self.render_space_facts(id, &its, cx));
+        let title = match of_space.is_some() {
+            true => "This space",
+            false => "This thread",
+        };
         let facts = div()
             .text_size(ui::CONTROL)
             .line_height(px(20.))
-            .child(ui::label("This thread", cx).pb(px(2.)))
+            .child(ui::label(title, cx).pb(px(2.)))
             .children(rows)
+            .children(of_space.into_iter().flatten())
             .children(places)
             .children(memory);
         Some(facts.into_any_element())
+    }
+
+    fn render_space_facts(
+        &self,
+        id: SpaceId,
+        its: &SpaceSummary,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let hub = self.hub.read(cx);
+        let names = spaces::linked_names(&hub.index, its);
+        let icon = space_icon::of(&hub.index.spaces, id);
+        let icon = icon.map(|icon| icon_tiles::space_tile(&icon, px(16.), hub, cx));
+        let projects = (!names.is_empty()).then(|| {
+            let names = div().flex_1().min_w_0().truncate().child(names.join(", "));
+            fact("Projects", cx).child(names).into_any_element()
+        });
+        let icon = icon.map(|icon| fact("Icon", cx).child(icon).into_any_element());
+        projects.into_iter().chain(icon).collect()
     }
 
     fn render_places(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -251,12 +287,13 @@ impl Shell {
         };
         let (profile, device) = (listed.summary.profile, listed.worker);
         let state = &index.state;
+        let has_a_profile = !is_starting(listed) || state.profiles.contains_key(&profile);
         let profile_name = state.profiles.get(&profile).map(|it| it.name.clone());
         let device_name = state.devices.get(&device).map(|it| it.name.clone());
-        vec![
-            render_place("Profile", profile_name, At::Profile(profile), cx),
-            render_place("Device", device_name, At::Device(device), cx),
-        ]
+        let profile =
+            has_a_profile.then(|| render_place("Profile", profile_name, At::Profile(profile), cx));
+        let device = render_place("Device", device_name, At::Device(device), cx);
+        profile.into_iter().chain([device]).collect()
     }
 }
 

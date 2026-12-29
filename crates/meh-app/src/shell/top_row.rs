@@ -2,7 +2,7 @@ use super::{At, GAP, Shell, logo_with_face};
 use crate::{
     Jump,
     app_state::Status,
-    keys,
+    icon_tiles, keys,
     overlays::{Line as MenuLine, Sits},
     tab_drag::{DragFrom, DragKind, DragScope, DraggedTab, DropTarget},
     theme::{button_ground, look},
@@ -14,7 +14,7 @@ use crate::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
-    sidebar,
+    sidebar, space_icon, spaces,
     tabs::{
         Key, RootUnit, RowTab, Tab, is_same_key, is_same_root_unit, is_same_row_tab, layout_tabs,
     },
@@ -43,6 +43,7 @@ const PAGE_TAB_MAX: f32 = 180.;
 const TAB_MORE: f32 = 22.;
 const TAB_CLOSE: f32 = 20.;
 const TAB_GAP: f32 = 4.;
+const SPACE_ICON: Pixels = px(15.);
 const MORE_BUTTON_WIDTH: f32 = 76.;
 const DRAG_RESERVE: f32 = 48.;
 const CHAR_WIDTH: f32 = 7.4;
@@ -174,8 +175,8 @@ impl Layout {
     }
 }
 
-fn estimate_thread_tab_width(title: &str) -> f32 {
-    (18. + title.chars().count() as f32 * CHAR_WIDTH + 28.).clamp(80., THREAD_TAB_MAX)
+fn estimate_thread_tab_width(title: &str, leading: f32) -> f32 {
+    (18. + leading + title.chars().count() as f32 * CHAR_WIDTH + 28.).clamp(80., THREAD_TAB_MAX)
 }
 
 fn estimate_item_tab_width(title: &str) -> f32 {
@@ -681,10 +682,29 @@ impl Shell {
             .as_ref()
             .is_some_and(|cur| is_same_row_tab(cur, &RowTab::Thread(root)));
         let connected = !self.is_disconnected(cx);
-        let leading = (!root_active)
+        let mark = (!root_active)
             .then_some(root_mark)
             .flatten()
             .map(|state| ui::mark(state, connected, &look, cx).into_any_element());
+        let icon = {
+            let hub = self.hub.read(cx);
+            let space = spaces::of_thread(&hub.index, root);
+            let icon = space.and_then(|(id, _)| space_icon::of(&hub.index.spaces, id));
+            icon.map(|icon| icon_tiles::space_tile(&icon, SPACE_ICON, hub, cx))
+        };
+        let leading_width = if icon.is_some() { 21. } else { 0. };
+        let leading = match icon {
+            Some(icon) => Some(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(icon)
+                    .children(mark)
+                    .into_any_element(),
+            ),
+            None => mark,
+        };
         let more = root_active.then(|| {
             ui::more("open-thread", &self.spots, &self.holes, cx)
                 .size(px(TAB_MORE))
@@ -762,7 +782,7 @@ impl Shell {
         };
         let placed = layout_tabs(
             layout_available,
-            estimate_thread_tab_width(&root_title),
+            estimate_thread_tab_width(&root_title, leading_width),
             &tab_widths,
             active_in_remaining,
             TAB_GAP,
@@ -1479,7 +1499,10 @@ mod tests {
 
     #[test]
     fn tab_width_estimates_respect_max_caps() {
-        assert_eq!(estimate_thread_tab_width(&"a".repeat(200)), THREAD_TAB_MAX);
+        assert_eq!(
+            estimate_thread_tab_width(&"a".repeat(200), 0.),
+            THREAD_TAB_MAX
+        );
         assert_eq!(
             estimate_subthread_tab_width(&"a".repeat(200), true, true),
             THREAD_TAB_MAX
@@ -1489,7 +1512,7 @@ mod tests {
             THREAD_TAB_MAX
         );
         assert_eq!(estimate_item_tab_width(&"b".repeat(200)), PAGE_TAB_MAX);
-        assert!(estimate_thread_tab_width("Hi") >= 80.);
+        assert!(estimate_thread_tab_width("Hi", 0.) >= 80.);
         assert!(estimate_subthread_tab_width("Hi", true, true) >= 72.);
         assert!(estimate_item_tab_width("Hi") >= 72.);
     }

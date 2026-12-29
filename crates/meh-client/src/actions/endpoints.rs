@@ -6,7 +6,7 @@ use crate::{
     formatting,
     link::BoxFuture,
     oauth_callback::OAuthCallbackServer,
-    query::Queries,
+    query::{Queries, Who},
 };
 use meh_link::{
     api::{
@@ -29,6 +29,10 @@ use meh_link::{
         projects::{AddProject, StartProject, UseProjectFolder},
         skill_sources::{SetSkills, SetSource},
         skills::CheckSkills,
+        spaces::{
+            CreateSpace, DeleteSpace, GetSpaceBrief, GetSpaceMemory, PutSpaceBrief, PutSpaceMemory,
+            SetSpaceIcon, UpdateSpace,
+        },
         threads::{DeleteThreads, ExpireThreads, LeftAlone, ListArchived},
         updates::{
             AgentNotAsked, AskedUpdate, CheckAgent, CheckForUpdates, FoundUpdates, LookForRelease,
@@ -40,7 +44,7 @@ use meh_link::{
     copy::sentence,
     shared::ToolOwner,
 };
-use meh_proto::id::{DeviceId, ThreadId};
+use meh_proto::id::{DeviceId, SpaceId, ThreadId};
 use std::{any::Any, collections::BTreeMap, time::Duration};
 
 macro_rules! acts {
@@ -48,6 +52,7 @@ macro_rules! acts {
         $(, same by $same:expr)?
         $(, replaces $replaced:expr)?
         $(, makes old $($old:ident)and+)?
+        $(, answers $answered:expr)?
         $(, again within $within:expr)?
         $(, while away: $away:expr)?;)*) => {
         $(
@@ -70,6 +75,11 @@ macro_rules! acts {
 
                 $(fn makes_old(&self, queries: &Queries) {
                     $(queries.are_old::<$old>();)+
+                })?
+
+                $(fn shows(&self, answer: &Self::Answer, index: &Index, queries: &Queries) {
+                    let $it = self;
+                    queries.shows_now(&$answered, answer.clone(), Who::CantSay, index);
                 })?
 
                 $(fn begins_while_away(&self) -> bool {
@@ -107,9 +117,18 @@ impl Repeats for EndAgentSignIn {}
 impl Repeats for FinishChatGptSignIn {}
 impl Repeats for FinishSignIn {}
 impl Repeats for StartProject {}
+impl Repeats for CreateSpace {}
+impl Repeats for DeleteSpace {}
+impl Repeats for PutSpaceBrief {}
+impl Repeats for UpdateSpace {}
 
 fn change_it_on(index: &Index, device: DeviceId) -> String {
     format!("change it on {}", index.state.device_name(device))
+}
+
+fn space_named(index: &Index, space: SpaceId) -> String {
+    let its = index.spaces.get(&space);
+    its.map_or_else(|| "that space".to_owned(), |its| its.name.clone())
 }
 
 fn named(index: &Index, whose: ToolOwner) -> String {
@@ -136,8 +155,14 @@ acts! {
         same by it.agent;
     CheckExtension: |it, index| format!("check {}", index.state.device_name(it.device)),
         same by it;
+    CreateSpace: |it, index| "create that space",
+        same by it.id,
+        again within FOR_A_DROP;
     CheckSkills: |it, index| "check for updates",
         same by it.repository;
+    DeleteSpace: |it, index| format!("delete {}", space_named(index, it.space)),
+        same by it.space,
+        again within FOR_A_DROP;
     FinishChatGptSignIn: |it, index| "sign in to ChatGPT",
         again within FOR_A_DROP,
         while away: true;
@@ -148,6 +173,15 @@ acts! {
     KeepTried: |it, index| "keep that extension",
         same by it;
     MakeCode: |it, index| "make a code";
+    PutSpaceBrief: |it, index| "save that brief",
+        replaces it.space,
+        makes old GetSpaceBrief,
+        answers GetSpaceBrief { space: it.space },
+        again within FOR_A_DROP;
+    PutSpaceMemory: |it, index| "save that memory",
+        replaces it.space,
+        makes old GetSpaceMemory,
+        answers GetSpaceMemory { space: it.space };
     RemoveRepository: |it, index| format!("remove {}", it.repository),
         same by it.repository,
         makes old GetExtensions and GetExtension;
@@ -161,6 +195,8 @@ acts! {
         false => "turn that skill on",
     };
     SetSource: |it, index| "change that";
+    SetSpaceIcon: |it, index| "change that icon",
+        replaces it.space;
     SetUpExtension: |it, index| "set up that extension";
     SignInToAgent: |it, index| format!("sign in to {}", it.harness.name());
     SignOut: |it, index| format!("sign out of {}", named(index, it.connector)),
@@ -177,6 +213,8 @@ acts! {
     TypeCode: |it, index| "let that device in";
     UpdateCommand: |it, index| format!("update {}", it.command),
         same by it;
+    UpdateSpace: |it, index| format!("change {}", space_named(index, it.space)),
+        again within FOR_A_DROP;
     UseCloneFolder: |it, index| change_it_on(index, it.device),
         replaces it.device;
     UseProjectFolder: |it, index| change_it_on(index, it.device),

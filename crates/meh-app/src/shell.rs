@@ -676,9 +676,11 @@ impl Shell {
         let away = told.thread();
         let (left, away_root, family_away) = {
             let index = &self.hub.read(cx).index;
-            let family_away = meh_link::api::family(&index.threads, away);
+            let family_away = meh_link::api::archived_along(&index.threads, away);
             let left = match self.at {
-                At::Thread(open) => sidebar::project_left(index, open, away),
+                At::Thread(open) if open == away || family_away.contains(&open) => {
+                    Some(sidebar::project_left(index, open, away))
+                }
                 _ => None,
             };
             let away_root = Some(root_of(index, away))
@@ -703,7 +705,8 @@ impl Shell {
                     window,
                     cx,
                 ),
-                None => self.go(At::New(Some(project)), window, cx),
+                None if project.is_none() => self.new_thread(window, cx),
+                None => self.go(At::New(project), window, cx),
             }
         }
     }
@@ -2295,8 +2298,10 @@ impl Shell {
             .filter(|height| *height > 1.);
         let pane_info = self.render_pane_info(cx);
         let note = self.render_note(cx);
+        let unavailable = self.why_unavailable(cx).map(|why| render_banner(why, cx));
         let web_below_top_corners = pane_info.is_none()
             && note.is_none()
+            && unavailable.is_none()
             && ((!on_tab && self.is_page_shown(cx))
                 || (matches!(self.at, At::Extension(..) | At::PageOfAccount(..))
                     && self.html.read(cx).is_visible(cx)));
@@ -2317,6 +2322,7 @@ impl Shell {
             )
             .overflow_hidden()
             .children(pane_info)
+            .children(unavailable)
             .children(note)
             .when(web_below_top_corners, |main| main.pt(px(10.)))
             .child(
@@ -2381,6 +2387,21 @@ impl Shell {
             )
             .into_any_element()
     }
+}
+
+fn render_banner(words: String, cx: &App) -> Div {
+    let look = look(cx);
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .min_h(px(38.))
+        .px(px(16.))
+        .py(px(8.))
+        .bg(look.pick)
+        .text_size(ui::CONTROL)
+        .text_color(look.text)
+        .child(div().min_w_0().child(words))
 }
 
 impl Render for Shell {

@@ -13,7 +13,7 @@ use crate::{
 use meh_daemon_common::thread_validation::ThreadValidationError;
 use meh_link::{
     api::{
-        PutAway, ThreadCommand, Threads,
+        PutAway, ThreadCommand, Threads, archived_along,
         background_jobs::JobKind,
         family,
         threads::{ArchiveThread, RestoreThread},
@@ -109,7 +109,7 @@ fn since_now(archived: Option<Archived>) -> Wanted {
     Wanted { archived, at_ms }
 }
 
-fn is_a_space(threads: &Threads, thread: ThreadId) -> bool {
+pub(super) fn is_a_space(threads: &Threads, thread: ThreadId) -> bool {
     let listed = threads.get(&thread);
     listed.is_some_and(|listed| listed.target.space().is_some())
 }
@@ -117,11 +117,8 @@ fn is_a_space(threads: &Threads, thread: ThreadId) -> bool {
 fn reopened_below(core: &mut Core, thread: ThreadId, on: DeviceId) -> Vec<ThreadId> {
     let view = core.view();
     let threads = &view.index().threads;
-    if is_a_space(threads, thread) {
-        return vec![];
-    }
     let is_reopened = |id| threads::is_wanted(&view, id).is_some_and(|its| its.archived.is_none());
-    let mut its = family(threads, thread);
+    let mut its = archived_along(threads, thread);
     its.retain(|id| *id != thread && threads[id].worker == on && is_reopened(*id));
     its
 }

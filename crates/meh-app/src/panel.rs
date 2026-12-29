@@ -361,6 +361,7 @@ impl Shell {
             hub: self.hub.clone(),
             main_page: self.page.clone(),
             holes: self.holes.clone(),
+            spots: self.spots.clone(),
             tab: tab.as_ref(),
             file_meta,
             on_screen: &self.side.on_screen,
@@ -398,6 +399,7 @@ impl Shell {
                 }
             }
             CardEvent::OpenChanges(path) => self.open_changes(path, false, window, cx),
+            CardEvent::DeleteSpace(space) => self.delete_space(*space, window, cx),
             CardEvent::OpenThread(thread) => self.go(At::Thread(*thread), window, cx),
             CardEvent::OpenLink(url) => self.open_link(url, window, cx),
             CardEvent::OpenExtensionSettings(id) => {
@@ -1083,7 +1085,10 @@ impl Shell {
         let across = f32::from(self.room.get()).max(320.);
         let trial = self.render_trial(Some(&id.key), cx);
         let (card, _) = self.render_card(&id, title, across, true, window, cx);
-        let needs_top_pad = matches!(id.key, Key::Tool(_) | Key::PullRequest(_) | Key::Things);
+        let needs_top_pad = matches!(
+            id.key,
+            Key::Tool(_) | Key::PullRequest(_) | Key::Things | Key::Space(_)
+        );
         match trial {
             Some(trial) => div()
                 .size_full()

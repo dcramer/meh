@@ -57,6 +57,7 @@ async fn every_scenario_builds_and_streams_its_initial_state() {
             }
             Scenario::Typical
             | Scenario::Long
+            | Scenario::Spaces
             | Scenario::SignIns
             | Scenario::Accounts
             | Scenario::Parts

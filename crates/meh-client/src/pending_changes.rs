@@ -1,7 +1,7 @@
 use crate::{queue::Lane, settings::Wanted, thread_commands::ToThread};
 use meh_link::{
     api::{
-        DerivedStates, Index, Listed, News, SuggestionAct, family,
+        DerivedStates, Index, Listed, News, SuggestionAct, archived_along, family,
         members::Question,
         notifications::{ClearNotifications, Notifications, ReadNotifications, SeeNotifications},
         permissions::{DeclinePermission, PermissionRequest, PermissionState},
@@ -331,7 +331,7 @@ impl Real {
                 let mut changed = self.happens(index, thread, at_ms, |listed| {
                     listed.once_archived(Archived::ByHand)
                 });
-                for child in family(&index.threads, thread) {
+                for child in archived_along(&index.threads, thread) {
                     changed |= self.happens(index, child, at_ms, |listed| {
                         listed.once_archived(Archived::WithParent)
                     });
@@ -942,6 +942,20 @@ mod tests {
             app.sees(thread).archived.is_none(),
             "it was done, so what comes after counts"
         );
+    }
+
+    #[test]
+    fn what_a_space_started_goes_on_when_its_archived() {
+        let mut bench = Bench::new();
+        let (_, home) = bench.space("Home");
+        let child = bench.thread("a", |summary| {
+            summary.parent = Some(home);
+            summary.patch("running", true);
+        });
+        let mut app = App::new(bench);
+        app.tell(ArchiveThread { thread: home }).unwrap();
+        assert!(app.sees(home).archived.is_some());
+        assert!(app.sees(child).archived.is_none());
     }
 
     #[test]

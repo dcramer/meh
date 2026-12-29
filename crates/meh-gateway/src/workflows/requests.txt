@@ -140,7 +140,7 @@ PUT    /v2/skills/source                app      SetSource
 GET    /v2/skills/version               manage   ReadSkill
 GET    /v2/skills/version/file          manage   ReadSkillFile
 POST   /v2/spaces                       admin    CreateSpace 1 MB
-DELETE /v2/spaces/{space}               admin    DeleteSpace
+DELETE /v2/spaces/{space}               admin    DeleteSpace 1 MB
 PUT    /v2/spaces/{space}               admin    UpdateSpace
 GET    /v2/spaces/{space}/brief         read     GetSpaceBrief
 PUT    /v2/spaces/{space}/brief         admin    PutSpaceBrief 1 MB

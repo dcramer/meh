@@ -23,6 +23,7 @@ use crate::{
     overlays::Then,
     rows::{self, Row},
     shell::{At, Shell},
+    spaces::Creating,
     terminal::Terminal,
     theme::look,
     titlebar,
@@ -135,6 +136,7 @@ pub enum Step {
         text: String,
     },
     New(Making),
+    Space(Creating),
     Computer(Box<NewDevice>),
     Joined {
         worker: DeviceId,
@@ -878,6 +880,7 @@ impl Shell {
             }
             Step::Extensions { .. } => self.leave_extensions(window, cx),
             Step::New(_) => self.new_next(window, cx),
+            Step::Space(_) => self.create_space(window, cx),
             Step::Computer(_) => self.new_device_next(typed, window, cx),
             Step::Joined { worker, .. } => {
                 let worker = *worker;
@@ -1396,6 +1399,7 @@ impl Shell {
                 moves,
             } => self.render_folder(setup, *project, *worker, *moves, cx),
             Step::New(making) => self.render_new_project(making, cx),
+            Step::Space(creating) => self.render_new_space(creating, cx),
             _ => self.render_add_profile(cx),
         };
         let foot = content.pop();

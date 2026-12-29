@@ -28,6 +28,7 @@ use meh_client::filter_threshold::is_many;
 use meh_client::project_icon::ProjectIcon;
 use meh_client::query::LiveQuery;
 use meh_client::skills::Usage;
+use meh_client::space_icon::SpaceIcon;
 use meh_client::theme::Theme;
 use meh_client::usage::EachDayKept;
 use meh_client::{search::Quoted, sidebar::Place};
@@ -35,7 +36,7 @@ use meh_link::{api::permissions::Question, thread_search::score};
 use meh_proto::{
     extension::ExtensionId, id::ThreadId, pr::display::Tone, profile::Harness, thread::State,
 };
-use std::{cmp::Reverse, rc::Rc, time::Duration};
+use std::{cell::Cell, cmp::Reverse, rc::Rc, time::Duration};
 
 pub type Then = Rc<dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)>;
 pub type Submit = Rc<dyn Fn(&mut Shell, String, &mut Window, &mut Context<Shell>) -> Answer>;
@@ -178,6 +179,7 @@ pub struct Line {
     pub icon: Option<&'static str>,
     pub unread: Option<meh_proto::ui::PageUnread>,
     pub project_icon: Option<ProjectIcon>,
+    pub space_icon: Option<SpaceIcon>,
     pub harness: Option<Harness>,
     pub mark: Option<State>,
     pub pr: Option<(&'static str, Tone)>,
@@ -372,6 +374,7 @@ pub struct Dialog {
     pub field: Option<Entity<InputState>>,
     other: Other,
     removes: bool,
+    pub option: Option<DialogOption>,
     pub button: String,
     pub then: Submit,
 }
@@ -388,9 +391,57 @@ impl Dialog {
             field: None,
             other: Other::Cancel,
             removes: false,
+            option: None,
             button: String::new(),
             then: Rc::new(|_, _, _, _| Answer::Done),
         }
+    }
+}
+
+#[derive(Clone)]
+pub struct DialogOption {
+    label: String,
+    is_on: Rc<Cell<bool>>,
+}
+
+impl DialogOption {
+    pub fn off(label: String) -> Self {
+        let is_on = Rc::default();
+        Self { label, is_on }
+    }
+
+    pub fn is_on(&self) -> bool {
+        self.is_on.get()
+    }
+
+    fn render(&self, cx: &mut Context<Shell>) -> AnyElement {
+        let toggles = self.is_on.clone();
+        let flip = cx.listener(move |_, _: &ClickEvent, _, cx| {
+            toggles.set(!toggles.get());
+            cx.notify();
+        });
+        let flip = Rc::new(flip);
+        let on_box = flip.clone();
+        div()
+            .id("dialog-option-line")
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(8.))
+            .pt(px(4.))
+            .cursor_pointer()
+            .text_size(ui::CONTROL)
+            .child(
+                ui::checkbox("dialog-option", self.label.clone(), self.is_on(), cx).on_click(
+                    move |event, window, cx| {
+                        cx.stop_propagation();
+                        on_box(event, window, cx);
+                    },
+                ),
+            )
+            .child(div().min_w_0().child(self.label.clone()))
+            .on_click(move |event, window, cx| flip(event, window, cx))
+            .into_any_element()
     }
 }
 
@@ -844,6 +895,12 @@ impl Shell {
         }
     }
 
+    pub fn offer_option(&mut self, option: DialogOption) {
+        if let Some(Overlay::Dialog(dialog)) = &mut self.over {
+            dialog.option = Some(option);
+        }
+    }
+
     pub fn ask(
         &mut self,
         it: Question,
@@ -1084,7 +1141,7 @@ impl Shell {
         }
     }
 
-    fn agree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn agree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Overlay::Dialog(dialog)) = &self.over else {
             return;
         };
@@ -1517,6 +1574,7 @@ impl Shell {
             && rings.is_some()
             && line.icon.is_none()
             && line.project_icon.is_none()
+            && line.space_icon.is_none()
             && line.harness.is_none()
             && line.mark == Some(State::Working))
         .then(|| ElementId::from(("list-row", at)));
@@ -1526,6 +1584,11 @@ impl Shell {
             .map(|icon| {
                 icon_tiles::project_tile_sized(icon, px(16.), self.hub.read(cx), cx)
                     .into_any_element()
+            })
+            .or_else(|| {
+                let icon = line.space_icon.as_ref()?;
+                let hub = self.hub.read(cx);
+                Some(icon_tiles::space_tile(icon, px(16.), hub, cx).into_any_element())
             })
             .or_else(|| {
                 line.icon.map(|name| {
@@ -1816,6 +1879,7 @@ impl Shell {
                 let field = ui_inspector::field(dialog.title.clone(), input);
                 popup.child(field.flex_none().py(px(4.)))
             })
+            .children(dialog.option.as_ref().map(|option| option.render(cx)))
             .children(confirmation_says(its, cx))
             .child(
                 div()
