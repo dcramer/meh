@@ -315,26 +315,91 @@ pub fn row_entries<'a>(
     valid_subthread: impl Fn(ThreadId) -> bool,
 ) -> Vec<RowTab> {
     let mut entries = vec![RowTab::Thread(root)];
-    for unit in root_tabs.root_units() {
-        match unit {
-            RootUnit::Tab(key) => {
-                entries.push(RowTab::Item { owner: root, key });
-            }
-            RootUnit::Subthread(sub) if sub != root && valid_subthread(sub) => {
-                entries.push(RowTab::Thread(sub));
-                if let Some(sub_tabs) = tabs_of(sub) {
-                    for tab in &sub_tabs.main {
-                        entries.push(RowTab::Item {
-                            owner: sub,
-                            key: tab.key.clone(),
-                        });
-                    }
+    for tab in &root_tabs.main {
+        entries.push(RowTab::Item {
+            owner: root,
+            key: tab.key.clone(),
+        });
+    }
+    for sub in &root_tabs.subthreads {
+        if sub.thread != root && valid_subthread(sub.thread) {
+            entries.push(RowTab::Thread(sub.thread));
+            if let Some(sub_tabs) = tabs_of(sub.thread) {
+                for tab in &sub_tabs.main {
+                    entries.push(RowTab::Item {
+                        owner: sub.thread,
+                        key: tab.key.clone(),
+                    });
                 }
             }
-            RootUnit::Subthread(_) => {}
         }
     }
     entries
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NarrowTab {
+    Thread(ThreadId),
+    Overview,
+    SplitItem(Key),
+    MainItem(Key),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NarrowRow {
+    pub tabs: Vec<NarrowTab>,
+    pub other_threads: Vec<ThreadId>,
+}
+
+pub fn narrow_row_entries(
+    root: ThreadId,
+    current: ThreadId,
+    root_tabs: &Tabs,
+    current_tabs: &Tabs,
+    valid_subthread: impl Fn(ThreadId) -> bool,
+) -> NarrowRow {
+    let mut tabs = vec![NarrowTab::Thread(current), NarrowTab::Overview];
+    for tab in &current_tabs.split {
+        tabs.push(NarrowTab::SplitItem(tab.key.clone()));
+    }
+    for tab in &current_tabs.main {
+        if !current_tabs
+            .split
+            .iter()
+            .any(|s| is_same_key(&s.key, &tab.key))
+        {
+            tabs.push(NarrowTab::MainItem(tab.key.clone()));
+        }
+    }
+    let mut other_threads = vec![];
+    if root != current {
+        other_threads.push(root);
+    }
+    for sub in &root_tabs.subthreads {
+        if sub.thread != root
+            && sub.thread != current
+            && valid_subthread(sub.thread)
+            && !other_threads.contains(&sub.thread)
+        {
+            other_threads.push(sub.thread);
+        }
+    }
+    NarrowRow {
+        tabs,
+        other_threads,
+    }
+}
+
+pub fn is_passive_preview(key: &Key) -> bool {
+    matches!(
+        key,
+        Key::File(_)
+            | Key::Picture(_)
+            | Key::Gallery(_)
+            | Key::Block { .. }
+            | Key::Page(_)
+            | Key::Things
+    )
 }
 
 pub fn step_row(entries: &[RowTab], current: &RowTab, forward: bool) -> Option<RowTab> {
@@ -387,7 +452,12 @@ pub enum PaneNode {
 pub enum SplitOpen {
     Preview,
     Pinned,
-    Zoomed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OpenedIn {
+    Split(Key),
+    Main(Key),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -482,6 +552,10 @@ pub struct Tabs {
     pub at: Option<Key>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub main: Vec<Tab>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub split: Vec<Tab>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split_at: Option<Key>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview: Option<Key>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -592,6 +666,8 @@ struct KeptSpaceTab {
     is_here: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     is_preview: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    in_split: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -616,12 +692,21 @@ impl Tabs {
         self.main.iter().any(|tab| is_same_key(&tab.key, key))
     }
 
+    pub fn has_split_key(&self, key: &Key) -> bool {
+        self.split.iter().any(|tab| is_same_key(&tab.key, key))
+    }
+
+    pub fn has_any(&self, key: &Key) -> bool {
+        self.has_main(key) || self.has_split_key(key)
+    }
+
     pub fn has_split(&self) -> bool {
-        !self.main.is_empty()
+        !self.split.is_empty()
     }
 
     pub fn split_active(&self) -> Option<&Tab> {
-        self.main_current().or_else(|| self.main.first())
+        let at = self.split_at.as_ref()?;
+        self.split.iter().find(|tab| is_same_key(&tab.key, at))
     }
 
     pub fn split_active_key(&self) -> Option<&Key> {
@@ -642,122 +727,195 @@ impl Tabs {
         false
     }
 
-    pub fn open_split(&mut self, tab: Tab, mode: SplitOpen) -> Key {
+    pub fn open_split(&mut self, tab: Tab, mode: SplitOpen) -> OpenedIn {
         if self.at.as_ref().is_some_and(|at| is_same_key(at, &tab.key)) {
             self.go_home();
         }
         if let Some(existing) = self.main.iter().find(|t| is_same_key(&t.key, &tab.key)) {
             let key = existing.key.clone();
-            if mode != SplitOpen::Preview && self.is_preview(&key) {
-                self.preview = None;
-            }
-            if mode == SplitOpen::Zoomed {
-                self.split_zoomed = true;
-            }
             self.main_at = Some(key.clone());
             self.active_subthread = None;
-            return key;
+            return OpenedIn::Main(key);
+        }
+        if let Some(existing) = self.split.iter().find(|t| is_same_key(&t.key, &tab.key)) {
+            let key = existing.key.clone();
+            if mode == SplitOpen::Pinned && self.is_preview(&key) {
+                self.preview = None;
+            }
+            self.split_at = Some(key.clone());
+            self.main_at = None;
+            self.active_subthread = None;
+            return OpenedIn::Split(key);
         }
         let key = tab.key.clone();
         match mode {
             SplitOpen::Preview => {
                 if let Some(prev) = self.preview.clone()
-                    && let Some(pos) = self.main.iter().position(|t| is_same_key(&t.key, &prev))
+                    && let Some(pos) = self.split.iter().position(|t| is_same_key(&t.key, &prev))
                 {
-                    self.main[pos] = tab;
+                    self.split[pos] = tab;
                 } else {
-                    let end = self.main.len();
-                    self.insert_main_at(end, tab);
-                    self.trim_open_subthreads(None);
+                    self.split.push(tab);
                 }
                 self.preview = Some(key.clone());
             }
-            SplitOpen::Pinned | SplitOpen::Zoomed => {
-                let end = self.main.len();
-                self.insert_main_at(end, tab);
-                self.trim_open_subthreads(None);
-                if mode == SplitOpen::Zoomed {
-                    self.split_zoomed = true;
-                }
+            SplitOpen::Pinned => {
+                self.split.push(tab);
             }
         }
-        self.main_at = Some(key.clone());
+        self.split_at = Some(key.clone());
+        self.main_at = None;
         self.active_subthread = None;
-        key
+        OpenedIn::Split(key)
     }
 
     pub fn open_split_at(&mut self, tab: Tab, at: usize) -> Key {
-        let key = self.open_in_main_at(tab, at);
+        if self
+            .at
+            .as_ref()
+            .is_some_and(|cur| is_same_key(cur, &tab.key))
+        {
+            self.go_home();
+        }
+        if let Some(pos) = self.main.iter().position(|t| is_same_key(&t.key, &tab.key)) {
+            self.remove_main_at(pos);
+            if self
+                .main_at
+                .as_ref()
+                .is_some_and(|cur| is_same_key(cur, &tab.key))
+            {
+                self.main_at = None;
+            }
+        }
+        if let Some(pos) = self
+            .split
+            .iter()
+            .position(|t| is_same_key(&t.key, &tab.key))
+        {
+            let existing = self.split.remove(pos);
+            let key = existing.key.clone();
+            let dest = at.min(self.split.len());
+            self.split.insert(dest, existing);
+            self.pin_preview(&key);
+            self.split_at = Some(key.clone());
+            self.main_at = None;
+            self.active_subthread = None;
+            return key;
+        }
+        let key = tab.key.clone();
+        let dest = at.min(self.split.len());
+        self.split.insert(dest, tab);
         self.pin_preview(&key);
+        self.split_at = Some(key.clone());
+        self.main_at = None;
+        self.active_subthread = None;
         key
     }
 
-    pub fn select_split(&mut self, key: &Key) -> bool {
-        let Some(found) = self.main.iter().find(|t| is_same_key(&t.key, key)) else {
+    pub fn move_split(&mut self, key: &Key, to: usize) -> bool {
+        let Some(from) = self.split.iter().position(|t| is_same_key(&t.key, key)) else {
             return false;
         };
-        let next = Some(found.key.clone());
-        let changed = self.main_at != next;
-        self.main_at = next;
-        self.active_subthread = None;
-        changed
+        let tab = self.split.remove(from);
+        let dest = to.min(self.split.len());
+        self.split.insert(dest, tab);
+        self.pin_preview(key);
+        dest != from
+    }
+
+    pub fn select_split(&mut self, key: Option<&Key>) -> bool {
+        match key {
+            None => {
+                let changed = self.split_at.take().is_some();
+                let main_changed = self.main_at.take().is_some();
+                self.active_subthread = None;
+                changed || main_changed
+            }
+            Some(key) => {
+                let Some(found) = self.split.iter().find(|t| is_same_key(&t.key, key)) else {
+                    return false;
+                };
+                let next = Some(found.key.clone());
+                let changed = self.split_at != next;
+                let main_changed = self.main_at.take().is_some();
+                self.split_at = next;
+                self.active_subthread = None;
+                changed || main_changed
+            }
+        }
     }
 
     pub fn close_split(&mut self, key: &Key) -> Option<Key> {
-        let pos = self.main.iter().position(|t| is_same_key(&t.key, key))?;
-        let removed = self.remove_main_at(pos);
+        let pos = self.split.iter().position(|t| is_same_key(&t.key, key))?;
+        let removed = self.split.remove(pos);
         if self.is_preview(&removed.key) {
             self.preview = None;
         }
         if self
-            .main_at
+            .split_at
             .as_ref()
             .is_some_and(|at| is_same_key(at, &removed.key))
         {
-            self.main_at = pos
+            self.split_at = pos
                 .checked_sub(1)
-                .and_then(|prev| self.main.get(prev))
-                .or_else(|| self.main.first())
+                .and_then(|prev| self.split.get(prev))
+                .or_else(|| self.split.first())
                 .map(|tab| tab.key.clone());
-        }
-        if self.main.is_empty() {
-            self.split_zoomed = false;
-            self.main_at = None;
         }
         Some(removed.key)
     }
 
-    pub fn set_split_zoomed(&mut self, zoomed: bool) -> bool {
-        let next = zoomed && !self.main.is_empty();
-        let changed = self.split_zoomed != next;
-        self.split_zoomed = next;
-        changed
+    pub fn move_split_to_main(&mut self, key: &Key) -> Option<Key> {
+        let pos = self.split.iter().position(|t| is_same_key(&t.key, key))?;
+        let tab = self.split.remove(pos);
+        if self.is_preview(&tab.key) {
+            self.preview = None;
+        }
+        if self
+            .split_at
+            .as_ref()
+            .is_some_and(|at| is_same_key(at, &tab.key))
+        {
+            self.split_at = pos
+                .checked_sub(1)
+                .and_then(|prev| self.split.get(prev))
+                .or_else(|| self.split.first())
+                .map(|t| t.key.clone());
+        }
+        Some(self.open_in_main(tab))
     }
 
-    pub fn toggle_split_zoom(&mut self) -> bool {
-        if self.main.is_empty() {
-            self.split_zoomed = false;
-            return false;
+    pub fn move_main_to_split(&mut self, key: &Key, at: Option<usize>) -> Option<Key> {
+        let pos = self.main.iter().position(|t| is_same_key(&t.key, key))?;
+        let tab = self.remove_main_at(pos);
+        if self
+            .main_at
+            .as_ref()
+            .is_some_and(|cur| is_same_key(cur, &tab.key))
+        {
+            self.main_at = None;
         }
-        self.split_zoomed = !self.split_zoomed;
-        true
+        let dest = at.unwrap_or(self.split.len());
+        Some(self.open_split_at(tab, dest))
     }
 
     pub fn step_split(&mut self, forward: bool) -> bool {
-        if self.main.len() <= 1 {
+        if self.split.is_empty() {
             return false;
         }
+        let total = 1 + self.split.len();
         let current = self
-            .main_at
+            .split_at
             .as_ref()
-            .and_then(|at| self.main.iter().position(|t| is_same_key(&t.key, at)))
-            .unwrap_or(0);
+            .and_then(|at| self.split.iter().position(|t| is_same_key(&t.key, at)))
+            .map_or(0, |idx| idx + 1);
         let next = if forward {
-            (current + 1) % self.main.len()
+            (current + 1) % total
         } else {
-            (current + self.main.len() - 1) % self.main.len()
+            (current + total - 1) % total
         };
-        self.main_at = Some(self.main[next].key.clone());
+        self.split_at = next.checked_sub(1).map(|idx| self.split[idx].key.clone());
+        self.main_at = None;
         self.active_subthread = None;
         true
     }
@@ -769,18 +927,23 @@ impl Tabs {
             active: None,
             preview: None,
         };
-        if self.main.is_empty() {
+        if self.main_at.is_some() {
+            return PaneNode::Leaf {
+                id: 2,
+                tabs: self.main.clone(),
+                active: self.main_at.clone(),
+                preview: None,
+            };
+        }
+        if self.split.is_empty() {
             return conversation;
         }
         let split = PaneNode::Leaf {
             id: 1,
-            tabs: self.main.clone(),
+            tabs: self.split.clone(),
             active: self.split_active_key().cloned(),
             preview: self.preview.clone(),
         };
-        if self.split_zoomed {
-            return split;
-        }
         PaneNode::Split {
             axis: SplitAxis::Horizontal,
             ratio,
@@ -794,17 +957,19 @@ impl Tabs {
             return false;
         };
         self.go_home();
-        if let Some(existing) = self.main.iter().find(|t| is_same_key(&t.key, &tab.key)) {
-            if self.main_at.is_none() {
-                self.main_at = Some(existing.key.clone());
+        if self.has_main(&tab.key) {
+            return true;
+        }
+        if let Some(existing) = self.split.iter().find(|t| is_same_key(&t.key, &tab.key)) {
+            if self.split_at.is_none() {
+                self.split_at = Some(existing.key.clone());
             }
             return true;
         }
         let key = tab.key.clone();
-        let end = self.main.len();
-        self.insert_main_at(end, tab);
-        if self.main_at.is_none() {
-            self.main_at = Some(key);
+        self.split.push(tab);
+        if self.split_at.is_none() {
+            self.split_at = Some(key);
         }
         true
     }
@@ -841,6 +1006,27 @@ impl Tabs {
         if self.at.as_ref().is_some_and(|at| is_same_key(at, &tab.key)) {
             self.go_home();
         }
+        if let Some(pos) = self
+            .split
+            .iter()
+            .position(|t| is_same_key(&t.key, &tab.key))
+        {
+            self.split.remove(pos);
+            if self.is_preview(&tab.key) {
+                self.preview = None;
+            }
+            if self
+                .split_at
+                .as_ref()
+                .is_some_and(|cur| is_same_key(cur, &tab.key))
+            {
+                self.split_at = pos
+                    .checked_sub(1)
+                    .and_then(|prev| self.split.get(prev))
+                    .or_else(|| self.split.first())
+                    .map(|t| t.key.clone());
+            }
+        }
         if let Some(pos) = self.main.iter().position(|t| is_same_key(&t.key, &tab.key)) {
             let existing = self.remove_main_at(pos);
             let key = existing.key.clone();
@@ -853,7 +1039,6 @@ impl Tabs {
         let key = tab.key.clone();
         let dest = at.min(self.main.len());
         self.insert_main_at(dest, tab);
-        self.trim_open_subthreads(None);
         self.main_at = Some(key.clone());
         self.active_subthread = None;
         key
@@ -905,7 +1090,7 @@ impl Tabs {
     }
 
     fn trim_open_subthreads(&mut self, keep: Option<ThreadId>) {
-        while self.main.len() + self.subthreads.len() > MOST_OPEN {
+        while self.subthreads.len() > MOST_OPEN {
             let Some(pos) = self
                 .subthreads
                 .iter()
@@ -923,6 +1108,20 @@ impl Tabs {
         self.subthreads.retain(|sub| sub.thread != thread);
         let cleared = self.clear_missing_active_subthread();
         self.subthreads.len() != before || cleared
+    }
+
+    pub fn move_subthread(&mut self, thread: ThreadId, to: usize) -> bool {
+        let Some(from) = self.subthreads.iter().position(|it| it.thread == thread) else {
+            return false;
+        };
+        let item = self.subthreads.remove(from);
+        let dest = to.min(self.subthreads.len());
+        self.subthreads.insert(dest, item);
+        let place = self.main.len();
+        for sub in &mut self.subthreads {
+            sub.place = place;
+        }
+        dest != from
     }
 
     pub fn prune_subthreads(&mut self, keep: impl Fn(ThreadId) -> bool) -> bool {
@@ -1022,6 +1221,27 @@ impl Tabs {
         if self.at.as_ref().is_some_and(|at| is_same_key(at, &tab.key)) {
             self.go_home();
         }
+        if let Some(pos) = self
+            .split
+            .iter()
+            .position(|t| is_same_key(&t.key, &tab.key))
+        {
+            self.split.remove(pos);
+            if self.is_preview(&tab.key) {
+                self.preview = None;
+            }
+            if self
+                .split_at
+                .as_ref()
+                .is_some_and(|cur| is_same_key(cur, &tab.key))
+            {
+                self.split_at = pos
+                    .checked_sub(1)
+                    .and_then(|prev| self.split.get(prev))
+                    .or_else(|| self.split.first())
+                    .map(|t| t.key.clone());
+            }
+        }
         let mut units = self.root_units();
         let key = if let Some(existing) = self.main.iter().find(|t| is_same_key(&t.key, &tab.key)) {
             let key = existing.key.clone();
@@ -1035,7 +1255,6 @@ impl Tabs {
         let dest = unit_pos.min(units.len());
         units.insert(dest, RootUnit::Tab(key.clone()));
         self.apply_root_units(&units);
-        self.trim_open_subthreads(None);
         self.main_at = Some(key.clone());
         self.active_subthread = None;
         key
@@ -1080,18 +1299,12 @@ impl Tabs {
     pub fn close_main(&mut self, key: &Key) -> Option<Key> {
         if let Some(pos) = self.main.iter().position(|t| is_same_key(&t.key, key)) {
             let removed = self.remove_main_at(pos);
-            if self.is_preview(&removed.key) {
-                self.preview = None;
-            }
             if self
                 .main_at
                 .as_ref()
                 .is_some_and(|at| is_same_key(at, &removed.key))
             {
-                self.main_at = pos.checked_sub(1).map(|prev| self.main[prev].key.clone());
-            }
-            if self.main.is_empty() {
-                self.split_zoomed = false;
+                self.main_at = None;
             }
             return Some(removed.key);
         }
@@ -1140,6 +1353,59 @@ impl Tabs {
             }
             return;
         }
+        if let Some(pos) = self.split.iter().position(|t| is_same_key(&t.key, from)) {
+            if self.at.as_ref().is_some_and(|at| is_same_key(at, &to.key)) {
+                self.go_home();
+            }
+            let was_active = self
+                .split_at
+                .as_ref()
+                .is_some_and(|at| is_same_key(at, from));
+            if let Some(existing) = self.main.iter().find(|t| is_same_key(&t.key, &to.key)) {
+                let keep = existing.key.clone();
+                if self.is_preview(from) {
+                    self.preview = None;
+                }
+                self.split.remove(pos);
+                if was_active {
+                    self.split_at = pos
+                        .checked_sub(1)
+                        .and_then(|p| self.split.get(p))
+                        .or_else(|| self.split.first())
+                        .map(|t| t.key.clone());
+                    self.main_at = Some(keep);
+                    self.active_subthread = None;
+                }
+                return;
+            }
+            if let Some(other) = self
+                .split
+                .iter()
+                .position(|t| is_same_key(&t.key, &to.key))
+                .filter(|other| *other != pos)
+            {
+                let keep = self.split[other].key.clone();
+                if self.is_preview(from) {
+                    self.preview = None;
+                }
+                self.split.remove(pos);
+                if was_active {
+                    self.split_at = Some(keep);
+                    self.active_subthread = None;
+                }
+            } else {
+                let new_key = to.key.clone();
+                if self.is_preview(from) {
+                    self.preview = Some(new_key.clone());
+                }
+                self.split[pos] = to;
+                if was_active {
+                    self.split_at = Some(new_key);
+                    self.active_subthread = None;
+                }
+            }
+            return;
+        }
         let Some(pos) = self.main.iter().position(|t| is_same_key(&t.key, from)) else {
             return;
         };
@@ -1157,9 +1423,6 @@ impl Tabs {
             .filter(|other| *other != pos)
         {
             let keep = self.main[other].key.clone();
-            if self.is_preview(from) {
-                self.preview = None;
-            }
             self.remove_main_at(pos);
             if was_active {
                 self.main_at = Some(keep);
@@ -1167,9 +1430,6 @@ impl Tabs {
             }
         } else {
             let new_key = to.key.clone();
-            if self.is_preview(from) {
-                self.preview = Some(new_key.clone());
-            }
             self.main[pos] = to;
             if was_active {
                 self.main_at = Some(new_key);
@@ -1188,7 +1448,7 @@ impl Tabs {
         };
         if has_pr(&id) {
             let key = Key::Tool(PULL_REQUEST_PANEL.to_owned());
-            if self.has_main(&key) {
+            if self.has_any(&key) {
                 self.go_home();
             } else {
                 self.open(Tab::new(key, name, "git-pull-request"));
@@ -1229,6 +1489,24 @@ impl Tabs {
                 matched = true;
             }
             if !matched
+                && let Some(existing) = self.split.iter_mut().find(|open| open.is_an_earlier(&tab))
+            {
+                let old = existing.key.clone();
+                if matches!(existing.key, Key::Page(_)) {
+                    (existing.name, existing.icon) = (tab.name.clone(), tab.icon.clone());
+                } else {
+                    if self.split_at.as_ref() == Some(&old) {
+                        self.split_at = Some(tab.key.clone());
+                    }
+                    if self.preview.as_ref().is_some_and(|p| is_same_key(p, &old)) {
+                        self.preview = Some(tab.key.clone());
+                    }
+                    *existing = tab.clone();
+                }
+                again.push(old);
+                matched = true;
+            }
+            if !matched
                 && let Some(existing) = self.main.iter_mut().find(|open| open.is_an_earlier(&tab))
             {
                 let old = existing.key.clone();
@@ -1237,9 +1515,6 @@ impl Tabs {
                 } else {
                     if self.main_at.as_ref() == Some(&old) {
                         self.main_at = Some(tab.key.clone());
-                    }
-                    if self.preview.as_ref().is_some_and(|p| is_same_key(p, &old)) {
-                        self.preview = Some(tab.key.clone());
                     }
                     *existing = tab.clone();
                 }
@@ -1255,19 +1530,39 @@ impl Tabs {
 
     pub fn kept(&self) -> Self {
         let mut main = Vec::with_capacity(self.main.len());
+        let mut split = Vec::with_capacity(self.split.len());
         let mut subthreads = Vec::with_capacity(self.subthreads.len());
         let mut space_tabs = vec![];
+        for (idx, tab) in self.split.iter().enumerate() {
+            match tab.key {
+                Key::Things => {}
+                Key::Space(panel) => {
+                    space_tabs.push(KeptSpaceTab {
+                        panel,
+                        place: Some(idx),
+                        is_here: self.split_at == Some(Key::Space(panel)),
+                        is_preview: self.is_preview(&Key::Space(panel)),
+                        in_split: true,
+                    });
+                }
+                _ => split.push(tab.clone()),
+            }
+        }
         for unit in self.root_units() {
             match unit {
                 RootUnit::Tab(Key::Space(panel)) => {
-                    let place = Some(main.len() + subthreads.len() + space_tabs.len());
+                    let place = Some(
+                        main.len()
+                            + subthreads.len()
+                            + space_tabs.iter().filter(|it| !it.in_split).count(),
+                    );
                     let is_here = self.main_at == Some(Key::Space(panel));
-                    let is_preview = self.is_preview(&Key::Space(panel));
                     space_tabs.push(KeptSpaceTab {
                         panel,
                         place,
                         is_here,
-                        is_preview,
+                        is_preview: false,
+                        in_split: false,
                     });
                 }
                 RootUnit::Tab(key) => {
@@ -1293,19 +1588,27 @@ impl Tabs {
                 .find(|t| is_same_key(&t.key, at))
                 .map(|t| t.key.clone())
         });
+        let split_at = self.split_at.as_ref().and_then(|at| {
+            split
+                .iter()
+                .find(|t| is_same_key(&t.key, at))
+                .map(|t| t.key.clone())
+        });
         let preview = self.preview.as_ref().and_then(|key| {
-            main.iter()
+            split
+                .iter()
                 .find(|t| is_same_key(&t.key, key))
                 .map(|t| t.key.clone())
         });
-        let split_zoomed = self.split_zoomed && (!main.is_empty() || !space_tabs.is_empty());
         let mut kept = Self {
             looked: self.looked,
             tried: self.tried,
             met: self.met.clone(),
             main,
+            split,
+            split_at,
             preview,
-            split_zoomed,
+            split_zoomed: false,
             subthreads,
             main_at,
             active_subthread,
@@ -1331,6 +1634,7 @@ impl Tabs {
                     place,
                     is_here: true,
                     is_preview: false,
+                    in_split: false,
                 });
             }
             Key::File(_) | Key::Gallery(_) => {
@@ -1359,6 +1663,9 @@ impl Tabs {
         }
         if let Some(Key::Picture(path)) = &self.main_at {
             self.main_at = Some(Key::File(path.clone()));
+        }
+        if let Some(Key::Picture(path)) = &self.split_at {
+            self.split_at = Some(Key::File(path.clone()));
         }
         if let Some(Key::Picture(path)) = &self.preview {
             self.preview = Some(Key::File(path.clone()));
@@ -1425,11 +1732,58 @@ impl Tabs {
                 }
             }
         }
+        let mut split = vec![];
+        for mut tab in std::mem::take(&mut self.split) {
+            if let Key::Picture(path) = &tab.key {
+                tab.key = Key::File(path.clone());
+            }
+            if tab.key == Key::Things {
+                continue;
+            }
+            if self.at.as_ref().is_some_and(|at| is_same_key(at, &tab.key))
+                || main.iter().any(|kept| is_same_key(&kept.key, &tab.key))
+                || split
+                    .iter()
+                    .any(|kept: &Tab| is_same_key(&kept.key, &tab.key))
+            {
+                continue;
+            }
+            split.push(tab);
+        }
         self.main = main;
+        self.split = split;
         self.subthreads = subthreads;
-        let (mut main_at, active_subthread) = (self.main_at.take(), self.active_subthread);
+        let (mut main_at, mut split_at, active_subthread) = (
+            self.main_at.take(),
+            self.split_at.take(),
+            self.active_subthread,
+        );
         let mut preview = self.preview.take();
-        for its in std::mem::take(&mut self.space_tabs) {
+        let space_tabs = std::mem::take(&mut self.space_tabs);
+        let mut split_spaces: Vec<KeptSpaceTab> = space_tabs
+            .iter()
+            .filter(|its| its.in_split)
+            .cloned()
+            .collect();
+        split_spaces.sort_by_key(|its| its.place.unwrap_or(usize::MAX));
+        for its in split_spaces {
+            let tab = Tab::space(its.panel);
+            if self.has_any(&tab.key)
+                || self.at.as_ref().is_some_and(|at| is_same_key(at, &tab.key))
+            {
+                continue;
+            }
+            let key = tab.key.clone();
+            let dest = its.place.unwrap_or(self.split.len()).min(self.split.len());
+            self.split.insert(dest, tab);
+            if its.is_here {
+                split_at = Some(key.clone());
+            }
+            if its.is_preview {
+                preview = Some(key);
+            }
+        }
+        for its in space_tabs.into_iter().filter(|its| !its.in_split) {
             let tab = Tab::space(its.panel);
             match its.place {
                 Some(place) => {
@@ -1437,28 +1791,30 @@ impl Tabs {
                     if its.is_here {
                         main_at = Some(key.clone());
                     }
-                    if its.is_preview {
-                        preview = Some(key);
-                    }
                 }
-                None if !self.has_main(&tab.key) => self.open(tab),
+                None if !self.has_any(&tab.key) => self.open(tab),
                 None => {}
             }
         }
-        self.main_at = main_at;
-        self.preview = preview.and_then(|key| {
-            self.main
-                .iter()
-                .find(|tab| is_same_key(&tab.key, &key))
-                .map(|tab| tab.key.clone())
-        });
-        self.split_zoomed = self.split_zoomed && !self.main.is_empty();
+        self.split_zoomed = false;
         self.active_subthread =
             active_subthread.filter(|sub| self.subthreads.iter().any(|open| open.thread == *sub));
-        self.main_at = self.main_at.as_ref().and_then(|at| {
+        self.main_at = main_at.as_ref().and_then(|at| {
             self.main
                 .iter()
                 .find(|tab| is_same_key(&tab.key, at))
+                .map(|tab| tab.key.clone())
+        });
+        self.split_at = split_at.as_ref().and_then(|at| {
+            self.split
+                .iter()
+                .find(|tab| is_same_key(&tab.key, at))
+                .map(|tab| tab.key.clone())
+        });
+        self.preview = preview.and_then(|key| {
+            self.split
+                .iter()
+                .find(|tab| is_same_key(&tab.key, &key))
                 .map(|tab| tab.key.clone())
         });
         self
@@ -1468,6 +1824,9 @@ impl Tabs {
         if let Some(open) = self.open.first_mut()
             && open.key == tab.key
         {
+            (open.name, open.icon) = (tab.name.clone(), tab.icon.clone());
+        }
+        if let Some(open) = self.split.iter_mut().find(|open| open.key == tab.key) {
             (open.name, open.icon) = (tab.name.clone(), tab.icon.clone());
         }
         if let Some(open) = self.main.iter_mut().find(|open| open.key == tab.key) {
@@ -1492,7 +1851,7 @@ impl Tabs {
                 None => closed.push(at),
             }
         }
-        for tab in &mut self.main {
+        for tab in self.split.iter_mut().chain(self.main.iter_mut()) {
             if !matches!(tab.key, Key::Screen { .. }) {
                 continue;
             }
@@ -1881,7 +2240,10 @@ mod tests {
 
         tabs.select_main(Some(term.key.clone()));
         assert_eq!(tabs.close_main(&term.key), Some(term.key.clone()));
-        assert_eq!(tabs.main_at, Some(changes.key.clone()));
+        assert_eq!(
+            tabs.main_at, None,
+            "closing a full-width top tab returns to its owning thread"
+        );
         assert_eq!(tabs.close_main(&changes.key), Some(changes.key.clone()));
         assert_eq!(tabs.main_at, None);
 
@@ -2086,14 +2448,14 @@ mod tests {
                     owner: main_id,
                     key: changes.key.clone(),
                 },
+                RowTab::Item {
+                    owner: main_id,
+                    key: files.key.clone(),
+                },
                 RowTab::Thread(sub_a),
                 RowTab::Item {
                     owner: sub_a,
                     key: sub_file.key.clone(),
-                },
-                RowTab::Item {
-                    owner: main_id,
-                    key: files.key.clone(),
                 },
                 RowTab::Thread(sub_b),
                 RowTab::Thread(grand),
@@ -2112,7 +2474,7 @@ mod tests {
             Some(RowTab::Thread(grand))
         );
 
-        assert!(root_tabs.move_root_unit(&RootUnit::Subthread(sub_a), 0));
+        assert!(root_tabs.move_root_unit(&RootUnit::Subthread(sub_b), 0));
         let after_move = row_entries(
             main_id,
             &root_tabs,
@@ -2120,20 +2482,26 @@ mod tests {
             |id| bench.index.threads.contains_key(&id) && root_of(&bench.index, id) == main_id,
         );
         assert_eq!(
-            after_move[0..4],
-            [
+            after_move,
+            vec![
                 RowTab::Thread(main_id),
+                RowTab::Item {
+                    owner: main_id,
+                    key: changes.key.clone(),
+                },
+                RowTab::Item {
+                    owner: main_id,
+                    key: files.key.clone(),
+                },
+                RowTab::Thread(sub_b),
                 RowTab::Thread(sub_a),
                 RowTab::Item {
                     owner: sub_a,
                     key: sub_file.key.clone(),
                 },
-                RowTab::Item {
-                    owner: main_id,
-                    key: changes.key.clone(),
-                },
+                RowTab::Thread(grand),
             ],
-            "subthread's own tabs move along with it"
+            "each thread's full-width tabs stay contiguously grouped right after it"
         );
 
         assert!(root_tabs.close_subthread(sub_a));
@@ -2474,7 +2842,7 @@ mod tests {
     }
 
     #[test]
-    fn open_subthread_caps_total_open_tabs_at_most_open_without_evicting_front() {
+    fn open_subthread_caps_subthreads_at_most_open_without_evicting_for_item_tabs() {
         let mut tabs = Tabs::default();
         let ids: Vec<ThreadId> = (1..=(MOST_OPEN as u64 + 2))
             .map(ThreadId::made_at)
@@ -2500,25 +2868,9 @@ mod tests {
         for &id in &mixed_ids {
             mixed.open_subthread(id);
         }
-        assert_eq!(mixed.main.len() + mixed.subthreads.len(), MOST_OPEN);
-        assert_eq!(mixed.subthreads.len(), MOST_OPEN - 5);
-        assert!(!mixed.has_subthread(mixed_ids[0]));
-        assert!(!mixed.has_subthread(mixed_ids[4]));
-        assert!(mixed.has_subthread(mixed_ids[5]));
+        assert_eq!(mixed.subthreads.len(), MOST_OPEN);
+        assert!(mixed.has_subthread(mixed_ids[0]));
         assert!(mixed.has_subthread(*mixed_ids.last().unwrap()));
-
-        let mut full_main = Tabs::default();
-        for i in 0..MOST_OPEN {
-            full_main.open_in_main(Tab::new(
-                Key::File(format!("m{i}.rs")),
-                format!("m{i}.rs"),
-                "file",
-            ));
-        }
-        let front = ThreadId::made_at(999);
-        assert!(full_main.open_subthread(front));
-        assert!(full_main.has_subthread(front));
-        assert_eq!(full_main.subthreads.len(), 1);
     }
 
     #[test]
@@ -2590,15 +2942,18 @@ mod tests {
         assert!(pruned.prune_subthreads(|_| false));
         assert_eq!(pruned.active_subthread, None);
 
-        let mut trimmed = restored;
+        let mut not_evicted = restored;
         for i in 0..MOST_OPEN {
-            trimmed.open_in_main(Tab::new(
+            not_evicted.open_in_main(Tab::new(
                 Key::File(format!("t{i}.rs")),
                 format!("t{i}.rs"),
                 "file",
             ));
         }
-        assert_eq!(trimmed.active_subthread, None);
+        assert!(
+            not_evicted.has_subthread(sub_a),
+            "opening item tabs never evicts open subthreads"
+        );
 
         let stale = serde_json::json!({
             "main": [
@@ -2650,41 +3005,42 @@ mod tests {
     }
 
     #[test]
-    fn split_pane_preview_pin_zoom_close_and_tree() {
+    fn candidate_c_split_promote_dock_back_narrow_and_space_persistence() {
         let mut tabs = Tabs::default();
         let changes = tool("changes");
         let files = tool("files");
-        let term = tool("terminal");
+        let file_a = Tab::file("a.rs", CardKind::Code, None);
+        let file_b = Tab::file("b.rs", CardKind::Code, None);
 
         assert!(!tabs.has_split());
+        assert!(is_passive_preview(&file_a.key));
+        assert!(!is_passive_preview(&changes.key));
+        assert!(!is_passive_preview(&Key::Space(SpacePanel::Brief)));
         assert!(matches!(tabs.pane_tree(0.5), PaneNode::Leaf { id: 0, .. }));
 
-        tabs.open_split(changes.clone(), SplitOpen::Preview);
+        assert_eq!(
+            tabs.open_split(file_a.clone(), SplitOpen::Preview),
+            OpenedIn::Split(file_a.key.clone())
+        );
         assert!(tabs.has_split());
-        assert!(tabs.is_preview(&changes.key));
-        assert_eq!(tabs.split_active_key(), Some(&changes.key));
-        assert!(!tabs.split_zoomed);
+        assert!(tabs.is_preview(&file_a.key));
+        assert_eq!(tabs.split_active_key(), Some(&file_a.key));
 
-        tabs.open_split(files.clone(), SplitOpen::Preview);
-        assert_eq!(tabs.main.len(), 1);
-        assert_eq!(tabs.main[0].key, files.key);
-        assert!(tabs.is_preview(&files.key));
+        assert_eq!(
+            tabs.open_split(file_b.clone(), SplitOpen::Preview),
+            OpenedIn::Split(file_b.key.clone())
+        );
+        assert_eq!(tabs.split.len(), 1);
+        assert_eq!(tabs.split[0].key, file_b.key);
+        assert!(tabs.is_preview(&file_b.key));
 
-        assert!(tabs.pin_preview(&files.key));
-        assert!(!tabs.is_preview(&files.key));
-        tabs.open_split(changes.clone(), SplitOpen::Preview);
-        assert_eq!(tabs.main.len(), 2);
-        assert!(!tabs.is_preview(&files.key));
-        assert!(tabs.is_preview(&changes.key));
-
-        tabs.open_split(term.clone(), SplitOpen::Zoomed);
-        assert_eq!(tabs.main.len(), 3);
-        assert!(tabs.split_zoomed);
-        assert!(!tabs.is_preview(&term.key));
-        assert!(matches!(tabs.pane_tree(0.5), PaneNode::Leaf { id: 1, .. }));
-
-        assert!(tabs.toggle_split_zoom());
-        assert!(!tabs.split_zoomed);
+        assert!(tabs.pin_preview(&file_b.key));
+        assert!(!tabs.is_preview(&file_b.key));
+        assert_eq!(
+            tabs.open_split(changes.clone(), SplitOpen::Pinned),
+            OpenedIn::Split(changes.key.clone())
+        );
+        assert_eq!(tabs.split.len(), 2);
         assert!(matches!(
             tabs.pane_tree(0.5),
             PaneNode::Split {
@@ -2693,20 +3049,85 @@ mod tests {
             }
         ));
 
-        assert!(tabs.set_split_zoomed(true));
+        assert!(tabs.select_split(None));
+        assert_eq!(tabs.split_active_key(), None, "Overview is active in split");
+
+        assert_eq!(
+            tabs.move_split_to_main(&changes.key),
+            Some(changes.key.clone())
+        );
+        assert!(!tabs.has_split_key(&changes.key));
+        assert!(tabs.has_main(&changes.key));
+        assert_eq!(tabs.main_at, Some(changes.key.clone()));
+        assert!(matches!(tabs.pane_tree(0.5), PaneNode::Leaf { id: 2, .. }));
+
+        assert_eq!(
+            tabs.open_split(changes.clone(), SplitOpen::Pinned),
+            OpenedIn::Main(changes.key.clone()),
+            "one item in one place: already in main focuses main instead of duplicating"
+        );
+        assert!(!tabs.has_split_key(&changes.key));
+
+        assert_eq!(
+            tabs.move_main_to_split(&changes.key, None),
+            Some(changes.key.clone())
+        );
+        assert!(!tabs.has_main(&changes.key));
+        assert!(tabs.has_split_key(&changes.key));
+        assert_eq!(tabs.split_active_key(), Some(&changes.key));
+        assert_eq!(tabs.main_at, None);
+
+        tabs.open_split(Tab::space(SpacePanel::Brief), SplitOpen::Pinned);
+        tabs.open_in_main(files.clone());
+        let saved = serde_json::to_value(tabs.kept()).unwrap();
+        assert!(!saved["split"].to_string().contains("space"));
+        let restored = serde_json::from_value::<Tabs>(saved).unwrap().restored();
+        assert!(restored.has_split_key(&Key::Space(SpacePanel::Brief)));
+        assert_eq!(
+            restored.split_active_key(),
+            Some(&Key::Space(SpacePanel::Brief))
+        );
+        assert_eq!(restored.main_at, Some(files.key.clone()));
+
+        let root = ThreadId::made_at(1);
+        let sub = ThreadId::made_at(2);
+        let mut root_tabs = restored;
+        root_tabs.open_subthread(sub);
+        let narrow = narrow_row_entries(root, root, &root_tabs, &root_tabs, |_| true);
+        assert_eq!(narrow.tabs[0], NarrowTab::Thread(root));
+        assert_eq!(narrow.tabs[1], NarrowTab::Overview);
+        assert!(
+            narrow
+                .tabs
+                .contains(&NarrowTab::SplitItem(changes.key.clone()))
+        );
+        assert!(
+            narrow
+                .tabs
+                .contains(&NarrowTab::MainItem(files.key.clone()))
+        );
+        assert_eq!(narrow.other_threads, vec![sub]);
+
+        root_tabs.close_split(&Key::Space(SpacePanel::Brief));
+        root_tabs.close_split(&changes.key);
+        root_tabs.close_split(&file_b.key);
+        assert!(!root_tabs.has_split());
+        assert_eq!(root_tabs.split_active_key(), None);
+    }
+
+    #[test]
+    fn move_subthread_updates_place_and_persists_across_save_and_restore() {
+        let sub_a = ThreadId::made_at(10);
+        let sub_b = ThreadId::made_at(11);
+        let mut tabs = Tabs::default();
+        assert!(tabs.open_subthread(sub_a));
+        tabs.open_in_main(tool("changes"));
+        assert!(tabs.open_subthread(sub_b));
+        assert!(tabs.move_subthread(sub_b, 0));
         let saved = serde_json::to_value(tabs.kept()).unwrap();
         let restored = serde_json::from_value::<Tabs>(saved).unwrap().restored();
-        assert!(restored.split_zoomed);
-        assert!(restored.is_preview(&changes.key));
-        assert_eq!(restored.main_at, Some(term.key.clone()));
-
-        tabs.close_split(&term.key);
-        tabs.close_split(&changes.key);
-        assert!(tabs.preview.is_none());
-        tabs.close_split(&files.key);
-        assert!(!tabs.has_split());
-        assert!(!tabs.split_zoomed);
-        assert_eq!(tabs.main_at, None);
+        let order: Vec<ThreadId> = restored.subthreads.iter().map(|s| s.thread).collect();
+        assert_eq!(order, vec![sub_b, sub_a]);
     }
 
     #[test]
@@ -2736,8 +3157,8 @@ mod tests {
         assert!(tabs.absorb_legacy_side());
         assert_eq!(tabs.at, None);
         assert!(tabs.open.is_empty());
-        assert_eq!(tabs.main.len(), 1);
-        assert_eq!(tabs.main_at, Some(changes.key));
+        assert_eq!(tabs.split.len(), 1);
+        assert_eq!(tabs.split_at, Some(changes.key));
     }
 
     #[test]
@@ -2758,7 +3179,7 @@ mod tests {
             None
         );
         assert!(!removed.absorb_legacy_side());
-        assert!(removed.main.is_empty());
+        assert!(removed.split.is_empty());
 
         let mut kept = serde_json::from_value::<Tabs>(old_pr).unwrap().restored();
         assert_eq!(
@@ -2766,8 +3187,8 @@ mod tests {
             Some(id.clone())
         );
         assert!(kept.absorb_legacy_side());
-        assert_eq!(kept.main.len(), 1);
-        assert_eq!(kept.main[0].key, Key::Tool(PULL_REQUEST_PANEL.to_owned()));
+        assert_eq!(kept.split.len(), 1);
+        assert_eq!(kept.split[0].key, Key::Tool(PULL_REQUEST_PANEL.to_owned()));
 
         let with_existing = serde_json::json!({
             "main": [tool(PULL_REQUEST_PANEL), tool("files")],

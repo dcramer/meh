@@ -9,13 +9,11 @@ impl Shell {
         let why_old = self
             .side_why_old()
             .map(|why| ui::why_old(why, &self.holes, cx).pl(px(6.)));
-        let close = ui::icon_button("close-overview", "x", "Hide overview", &self.holes, cx)
+        let close = ui::icon_button("close-overview", "x", "Hide right pane", &self.holes, cx)
             .size(px(26.))
             .occlude()
             .on_click(cx.listener(|shell, _, window, cx| {
-                if !shell.close_overview_overlay(window, cx) {
-                    shell.close_overview(window, cx);
-                }
+                shell.close_right_pane(window, cx);
             }));
         if !self.side.subthreads.open {
             return div()

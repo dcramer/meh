@@ -1,23 +1,22 @@
 use crate::{
     panel::subthreads::AllSubthreads,
-    shell::{At, GAP, Shell},
+    shell::{At, Shell},
     theme::look,
     titlebar, ui,
 };
 use gpui_kit::*;
 use meh_client::{
     cards::CardId,
-    tabs::{Key, RootUnit, Tab, insert_index, is_same_key, is_same_root_unit, root_of},
+    tabs::{Key, Tab, insert_index, is_same_key, root_of},
 };
 use meh_proto::{id::ThreadId, pr::display::Tone, thread::State};
 use serde_json::Value;
-
 use std::{cell::RefCell, rc::Rc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DragScope {
-    Root(ThreadId),
-    Subthread(ThreadId),
+    Subthreads(ThreadId),
+    MainTabs(ThreadId),
     Split(ThreadId),
 }
 
@@ -27,12 +26,12 @@ const GHOST_OFFSET_X: f32 = 8.;
 const GHOST_OFFSET_Y: f32 = 6.;
 const ROW_TOP_SLACK: f32 = 12.;
 const ROW_BOTTOM_SLACK: f32 = 6.;
-const SIDE_DROP_TRIGGER: f32 = 268.;
+const SIDE_DROP_TRIGGER: f32 = 280.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DragFrom {
-    Tab,
-    SideHeader,
+    TopTab,
+    SplitTab,
     Overview,
 }
 
@@ -62,23 +61,32 @@ pub struct DraggedTab {
 }
 
 impl DraggedTab {
-    pub fn scope(&self) -> DragScope {
+    pub fn row_scope(&self) -> DragScope {
         match &self.kind {
-            DragKind::Subthread { .. } => DragScope::Root(self.root),
-            DragKind::Tab { owner, .. } => DragScope::Split(*owner),
+            DragKind::Subthread { .. } => DragScope::Subthreads(self.root),
+            DragKind::Tab { owner, .. } => DragScope::MainTabs(*owner),
         }
     }
 
-    pub fn root_unit(&self) -> Option<RootUnit> {
+    pub fn split_scope(&self) -> Option<DragScope> {
         match &self.kind {
-            DragKind::Subthread { thread, .. } => Some(RootUnit::Subthread(*thread)),
-            DragKind::Tab { .. } => None,
+            DragKind::Tab { owner, .. } => Some(DragScope::Split(*owner)),
+            DragKind::Subthread { .. } => None,
         }
     }
 
     pub fn can_drop_side(&self, current_thread: Option<ThreadId>, has_room_for_both: bool) -> bool {
         has_room_for_both
-            && self.from == DragFrom::Overview
+            && matches!(self.from, DragFrom::Overview | DragFrom::TopTab)
+            && matches!(&self.kind, DragKind::Tab { owner, .. } if Some(*owner) == current_thread)
+    }
+
+    pub fn can_drop_split_bar(
+        &self,
+        current_thread: Option<ThreadId>,
+        has_room_for_both: bool,
+    ) -> bool {
+        has_room_for_both
             && matches!(&self.kind, DragKind::Tab { owner, .. } if Some(*owner) == current_thread)
     }
 }
@@ -162,8 +170,10 @@ impl Render for DragGhost {
 
 pub(crate) struct DropGeometry {
     pub top_row: Option<Bounds<Pixels>>,
+    pub strict_top_row: bool,
     pub split_row: Option<Bounds<Pixels>>,
-    pub tab_mids: Vec<f32>,
+    pub row_mids: Vec<f32>,
+    pub split_mids: Vec<f32>,
     pub composer: Option<Bounds<Pixels>>,
     pub side_zone: Option<Bounds<Pixels>>,
     pub allow_side: bool,
@@ -177,17 +187,22 @@ pub(crate) fn compute_drop_target(pos: Point<Pixels>, geo: &DropGeometry) -> Opt
         && pos.y <= split_row.bottom() + px(ROW_BOTTOM_SLACK)
     {
         let x = f32::from(pos.x);
-        let slot = geo.tab_mids.iter().filter(|&&mid| x > mid).count();
+        let slot = geo.split_mids.iter().filter(|&&mid| x > mid).count();
         return Some(DropTarget::SplitBar(slot));
     }
+    let bottom_slack = if geo.strict_top_row {
+        0.
+    } else {
+        ROW_BOTTOM_SLACK
+    };
     if let Some(row) = geo.top_row
         && pos.x >= row.left()
         && pos.x <= row.right()
         && pos.y >= row.top() - px(ROW_TOP_SLACK)
-        && pos.y <= row.bottom() + px(ROW_BOTTOM_SLACK)
+        && pos.y <= row.bottom() + px(bottom_slack)
     {
         let x = f32::from(pos.x);
-        let slot = geo.tab_mids.iter().filter(|&&mid| x > mid).count();
+        let slot = geo.row_mids.iter().filter(|&&mid| x > mid).count();
         return Some(DropTarget::Row(slot));
     }
     if let Some(composer) = geo.composer
@@ -256,7 +271,7 @@ impl Shell {
     }
 
     pub(crate) fn is_side_drop_lit(&self, window: &Window, cx: &App) -> bool {
-        let has_room = self.widths(window).has_room_for_both();
+        let has_room = !self.is_narrow_workspace(window);
         self.active_tab_drag(cx).is_some_and(|active| {
             active.drag.can_drop_side(self.side.thread, has_room)
                 && active.target == Some(DropTarget::Side)
@@ -307,7 +322,7 @@ impl Shell {
             root,
             thread,
             kind: DragKind::Tab { owner, tab },
-            from: DragFrom::Tab,
+            from: DragFrom::TopTab,
             initial_at: None,
             title,
             draft_name,
@@ -333,7 +348,7 @@ impl Shell {
             root,
             thread,
             kind: DragKind::Subthread { thread: sub, mark },
-            from: DragFrom::Tab,
+            from: DragFrom::TopTab,
             initial_at: None,
             draft_name: title.clone(),
             title,
@@ -377,11 +392,6 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if drag.from == DragFrom::Tab
-            && let DragKind::Tab { owner, tab } = &drag.kind
-        {
-            self.update_thread_tabs(*owner, |tabs| tabs.pin_preview(&tab.key), cx);
-        }
         self.let_go_of_page(cx);
         self.let_go_of_cards(cx);
         window.focus(&self.focus, cx);
@@ -408,7 +418,7 @@ impl Shell {
             cx.stop_active_drag(window);
             return;
         }
-        if !drag.can_drop_side(self.side.thread, self.widths(window).has_room_for_both())
+        if !drag.can_drop_side(self.side.thread, !self.is_narrow_workspace(window))
             && self
                 .tab_drag
                 .as_ref()
@@ -492,22 +502,17 @@ impl Shell {
                         .is_some_and(|tabs| tabs.has_subthread(*sub))
             }
             DragKind::Tab { owner, tab } => {
-                if drag.from == DragFrom::Tab
+                if drag.from == DragFrom::TopTab
                     && !self
                         .tabs_of_thread(*owner, hub)
                         .is_some_and(|tabs| tabs.has_main(&tab.key))
                 {
                     return false;
                 }
-                if drag.from == DragFrom::SideHeader
-                    && (*owner != drag.thread
-                        || !self.is_side_open()
-                        || !self
-                            .side
-                            .tabs
-                            .at
-                            .as_ref()
-                            .is_some_and(|at| is_same_key(at, &tab.key)))
+                if drag.from == DragFrom::SplitTab
+                    && !self
+                        .tabs_of_thread(*owner, hub)
+                        .is_some_and(|tabs| tabs.has_split_key(&tab.key))
                 {
                     return false;
                 }
@@ -526,26 +531,34 @@ impl Shell {
         }
     }
 
-    fn dragged_scope_index(&self, drag: &DraggedTab, cx: &App) -> Option<usize> {
+    fn dragged_row_index(&self, drag: &DraggedTab, cx: &App) -> Option<usize> {
         let hub = self.hub.read(cx);
-        match drag.scope() {
-            DragScope::Root(root) => {
-                let unit = drag.root_unit()?;
-                self.tabs_of_thread(root, hub)?
-                    .root_units()
-                    .iter()
-                    .position(|it| is_same_root_unit(it, &unit))
-            }
-            DragScope::Subthread(sub) | DragScope::Split(sub) => {
-                let DragKind::Tab { tab, .. } = &drag.kind else {
-                    return None;
-                };
-                self.tabs_of_thread(sub, hub)?
-                    .main
-                    .iter()
-                    .position(|t| is_same_key(&t.key, &tab.key))
-            }
+        match &drag.kind {
+            DragKind::Subthread { thread: sub, .. } => self
+                .tabs_of_thread(drag.root, hub)?
+                .subthreads
+                .iter()
+                .position(|it| it.thread == *sub),
+            DragKind::Tab { owner, tab } if drag.from == DragFrom::TopTab => self
+                .tabs_of_thread(*owner, hub)?
+                .main
+                .iter()
+                .position(|t| is_same_key(&t.key, &tab.key)),
+            DragKind::Tab { .. } => None,
         }
+    }
+
+    fn dragged_split_index(&self, drag: &DraggedTab, cx: &App) -> Option<usize> {
+        if drag.from != DragFrom::SplitTab {
+            return None;
+        }
+        let DragKind::Tab { owner, tab } = &drag.kind else {
+            return None;
+        };
+        self.tabs_of_thread(*owner, self.hub.read(cx))?
+            .split
+            .iter()
+            .position(|t| is_same_key(&t.key, &tab.key))
     }
 
     fn tab_drop_target(
@@ -555,38 +568,47 @@ impl Shell {
         window: &Window,
         cx: &App,
     ) -> Option<DropTarget> {
-        let scope = drag.scope();
-        let dragged_idx = self.dragged_scope_index(drag, cx);
-        let tab_mids = merged_scope_rects(&self.tab_drag_rects.borrow(), scope, dragged_idx)
+        let narrow = self.is_narrow_workspace(window);
+        let rects = self.tab_drag_rects.borrow();
+        let row_scope = drag.row_scope();
+        let dragged_row = self.dragged_row_index(drag, cx);
+        let row_mids = merged_scope_rects(&rects, row_scope, dragged_row)
             .into_iter()
             .map(|(_, bounds)| f32::from(bounds.left() + bounds.size.width / 2.))
             .collect();
-        let composer = (!self.is_split_full_width(window) && self.expired(cx).is_none())
+        let split_mids = drag
+            .split_scope()
+            .map(|scope| {
+                let dragged_split = self.dragged_split_index(drag, cx);
+                merged_scope_rects(&rects, scope, dragged_split)
+                    .into_iter()
+                    .map(|(_, bounds)| f32::from(bounds.left() + bounds.size.width / 2.))
+                    .collect()
+            })
+            .unwrap_or_default();
+        drop(rects);
+
+        let composer = (!self.is_side_alone(window) && self.expired(cx).is_none())
             .then(|| self.composer_bounds.get())
             .flatten();
-        let widths = self.widths(window);
-        let is_split_tab = matches!(scope, DragScope::Split(_));
-        let allow_side = drag.can_drop_side(self.side.thread, widths.has_room_for_both());
+        let allow_split_bar = drag.can_drop_split_bar(self.side.thread, !narrow);
+        let allow_side = drag.can_drop_side(self.side.thread, !narrow);
         let side_zone = allow_side.then(|| {
             let viewport = window.viewport_size();
-            let overview_w = if self.is_overview_docked(window) {
-                px(widths.panel() + GAP * 2.)
-            } else {
-                px(0.)
-            };
-            let right_edge = (viewport.width - overview_w).max(px(0.));
             let width = px(SIDE_DROP_TRIGGER);
             Bounds::from_corners(
-                point((right_edge - width).max(px(0.)), px(titlebar::HEADER)),
-                point(right_edge, viewport.height),
+                point((viewport.width - width).max(px(0.)), px(titlebar::HEADER)),
+                point(viewport.width, viewport.height),
             )
         });
         compute_drop_target(
             pos,
             &DropGeometry {
-                top_row: (!is_split_tab).then(|| self.tab_drag_row.get()).flatten(),
-                split_row: is_split_tab.then(|| self.split_drag_row.get()).flatten(),
-                tab_mids,
+                top_row: (!narrow).then(|| self.tab_drag_row.get()).flatten(),
+                strict_top_row: matches!(drag.from, DragFrom::SplitTab | DragFrom::Overview),
+                split_row: allow_split_bar.then(|| self.split_drag_row.get()).flatten(),
+                row_mids,
+                split_mids,
                 composer,
                 side_zone,
                 allow_side,
@@ -609,112 +631,188 @@ impl Shell {
                 let DragKind::Tab { owner, tab } = &drag.kind else {
                     return;
                 };
-                let scope = DragScope::Split(*owner);
-                let dragged_idx = self.dragged_scope_index(drag, cx);
-                let visible: Vec<usize> =
-                    merged_scope_rects(&self.tab_drag_rects.borrow(), scope, dragged_idx)
-                        .into_iter()
-                        .map(|(idx, _)| idx)
-                        .collect();
-                let total = self
-                    .tabs_of_thread(*owner, self.hub.read(cx))
-                    .map_or(0, |t| t.main.len());
-                let dest = insert_index(&visible, dragged_idx, slot, total);
-                if drag.from == DragFrom::Tab {
-                    let moved = self.update_thread_tabs(
-                        *owner,
-                        |tabs| {
-                            tabs.pin_preview(&tab.key);
-                            tabs.move_main(&tab.key, dest)
-                        },
-                        cx,
-                    );
-                    if moved {
-                        cx.notify();
-                    }
+                if Some(*owner) != self.side.thread {
                     return;
                 }
-                if let Key::Tool(id) = &tab.key {
-                    self.hub.update(cx, |hub, cx| hub.note_opened(id, cx));
-                }
-                self.side.clicked = None;
-                self.side.subthreads = AllSubthreads::default();
-                self.side.overview_overlay = false;
-                let key = self.side.tabs.open_split_at(tab.clone(), dest);
-                self.finish_open_dropped_tab(drag, key, window, cx);
-            }
-            DropTarget::Row(slot) => {
-                let scope = drag.scope();
-                let dragged_idx = self.dragged_scope_index(drag, cx);
+                let scope = DragScope::Split(*owner);
+                let dragged_idx = self.dragged_split_index(drag, cx);
                 let visible: Vec<usize> =
                     merged_scope_rects(&self.tab_drag_rects.borrow(), scope, dragged_idx)
                         .into_iter()
                         .map(|(idx, _)| idx)
                         .collect();
-                if let DragScope::Root(root) = scope
-                    && let DragKind::Subthread { thread: sub, .. } = &drag.kind
-                {
-                    let total = self
-                        .tabs_of_thread(root, self.hub.read(cx))
-                        .map_or(0, |t| t.root_units().len());
-                    let dest = insert_index(&visible, dragged_idx, slot, total);
-                    let moved = self.update_thread_tabs(
-                        root,
-                        |tabs| tabs.move_root_unit(&RootUnit::Subthread(*sub), dest),
-                        cx,
-                    );
-                    if moved {
-                        cx.notify();
+                let total = self.side.tabs.split.len();
+                let dest = insert_index(&visible, dragged_idx, slot, total);
+                match drag.from {
+                    DragFrom::SplitTab => {
+                        let pinned = self.side.tabs.pin_preview(&tab.key);
+                        let moved = self.side.tabs.move_split(&tab.key, dest);
+                        if moved || pinned {
+                            self.keep_tabs(cx);
+                            cx.notify();
+                        }
+                    }
+                    DragFrom::TopTab => {
+                        self.move_main_tab_to_split(&tab.key, Some(dest), window, cx);
+                    }
+                    DragFrom::Overview => {
+                        if let Key::Tool(id) = &tab.key {
+                            self.hub.update(cx, |hub, cx| hub.note_opened(id, cx));
+                        }
+                        self.side.clicked = None;
+                        self.side.subthreads = AllSubthreads::default();
+                        let key = self.side.tabs.open_split_at(tab.clone(), dest);
+                        self.finish_open_dropped_split(drag, key, window, cx);
+                    }
+                }
+            }
+            DropTarget::Row(slot) => {
+                let scope = drag.row_scope();
+                let dragged_idx = self.dragged_row_index(drag, cx);
+                let visible: Vec<usize> =
+                    merged_scope_rects(&self.tab_drag_rects.borrow(), scope, dragged_idx)
+                        .into_iter()
+                        .map(|(idx, _)| idx)
+                        .collect();
+                match &drag.kind {
+                    DragKind::Subthread { thread: sub, .. } => {
+                        let total = self
+                            .tabs_of_thread(drag.root, self.hub.read(cx))
+                            .map_or(0, |t| t.subthreads.len());
+                        let dest = insert_index(&visible, dragged_idx, slot, total);
+                        let moved = self.update_thread_tabs(
+                            drag.root,
+                            |tabs| tabs.move_subthread(*sub, dest),
+                            cx,
+                        );
+                        if moved {
+                            cx.notify();
+                        }
+                    }
+                    DragKind::Tab { owner, tab } => {
+                        let total = self
+                            .tabs_of_thread(*owner, self.hub.read(cx))
+                            .map_or(0, |t| t.main.len());
+                        let dest = insert_index(&visible, dragged_idx, slot, total);
+                        match drag.from {
+                            DragFrom::TopTab => {
+                                let moved = self.update_thread_tabs(
+                                    *owner,
+                                    |tabs| tabs.move_main(&tab.key, dest),
+                                    cx,
+                                );
+                                if moved {
+                                    cx.notify();
+                                }
+                            }
+                            DragFrom::SplitTab => {
+                                if Some(*owner) != self.side.thread {
+                                    return;
+                                }
+                                let key = self.side.tabs.open_in_main_at(tab.clone(), dest);
+                                if !self.side.tabs.has_split() {
+                                    self.side.temp_right_open = false;
+                                }
+                                self.finish_open_dropped_main(drag, key, window, cx);
+                            }
+                            DragFrom::Overview => {
+                                if Some(*owner) != self.side.thread {
+                                    return;
+                                }
+                                if let Key::Tool(id) = &tab.key {
+                                    self.hub.update(cx, |hub, cx| hub.note_opened(id, cx));
+                                }
+                                self.side.clicked = None;
+                                self.side.subthreads = AllSubthreads::default();
+                                let key = self.side.tabs.open_in_main_at(tab.clone(), dest);
+                                self.finish_open_dropped_main(drag, key, window, cx);
+                            }
+                        }
                     }
                 }
             }
             DropTarget::Side => {
-                if !drag.can_drop_side(self.side.thread, self.widths(window).has_room_for_both()) {
+                if !drag.can_drop_side(self.side.thread, !self.is_narrow_workspace(window)) {
                     return;
                 }
                 let DragKind::Tab { tab, .. } = &drag.kind else {
                     return;
                 };
-                if let Key::Tool(id) = &tab.key {
-                    self.hub.update(cx, |hub, cx| hub.note_opened(id, cx));
+                match drag.from {
+                    DragFrom::TopTab => {
+                        self.move_main_tab_to_split(&tab.key, None, window, cx);
+                    }
+                    DragFrom::Overview => {
+                        if let Key::Tool(id) = &tab.key {
+                            self.hub.update(cx, |hub, cx| hub.note_opened(id, cx));
+                        }
+                        self.side.clicked = None;
+                        self.side.subthreads = AllSubthreads::default();
+                        match self
+                            .side
+                            .tabs
+                            .open_split(tab.clone(), meh_client::tabs::SplitOpen::Pinned)
+                        {
+                            meh_client::tabs::OpenedIn::Main(key) => {
+                                self.finish_open_dropped_main(drag, key, window, cx);
+                            }
+                            meh_client::tabs::OpenedIn::Split(key) => {
+                                self.finish_open_dropped_split(drag, key, window, cx);
+                            }
+                        }
+                    }
+                    DragFrom::SplitTab => {}
                 }
-                self.side.clicked = None;
-                self.side.subthreads = AllSubthreads::default();
-                self.side.overview_overlay = false;
-                let key = self
-                    .side
-                    .tabs
-                    .open_split(tab.clone(), meh_client::tabs::SplitOpen::Pinned);
-                self.finish_open_dropped_tab(drag, key, window, cx);
             }
             DropTarget::Composer => {
-                if !self.is_split_full_width(window) && self.expired(cx).is_none() {
+                if !self.is_side_alone(window) && self.expired(cx).is_none() {
                     self.append_to_composer(&drag.draft_name, window, cx);
                 }
             }
         }
     }
 
-    fn finish_open_dropped_tab(
+    fn finish_open_dropped_split(
         &mut self,
         drag: &DraggedTab,
         key: Key,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.widths(window).tier() == crate::pane_resize::WorkspaceTier::Narrow {
-            self.side.narrow_shows_split = true;
+        let narrow = self.is_narrow_workspace(window);
+        if !self.kept.panel_open {
+            self.side.temp_right_open = true;
         }
-        self.ensure_card(
-            &CardId::new(drag.thread, key),
-            drag.initial_at.clone(),
-            false,
-            window,
-            cx,
-        );
-        if self.is_split_full_width(window) {
+        if narrow {
+            self.side.narrow_pane_open = true;
+        }
+        let id = CardId::new(drag.thread, key);
+        self.ensure_card(&id, drag.initial_at.clone(), false, window, cx);
+        if let Some(card) = self.cards.get_mut(&id) {
+            card.set_in_tab(narrow, cx);
+        }
+        if self.is_side_alone(window) {
             self.let_go_of_page(cx);
         }
+        self.keep_tabs(cx);
+        self.follow_panels(window, cx);
+        self.show_tab(window, cx);
+        self.see_if_its_front(window, cx);
+    }
+
+    fn finish_open_dropped_main(
+        &mut self,
+        drag: &DraggedTab,
+        key: Key,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = CardId::new(drag.thread, key);
+        self.ensure_card(&id, drag.initial_at.clone(), false, window, cx);
+        if let Some(card) = self.cards.get_mut(&id) {
+            card.set_in_tab(true, cx);
+        }
+        self.let_go_of_page(cx);
         self.keep_tabs(cx);
         self.follow_panels(window, cx);
         self.show_tab(window, cx);
@@ -735,8 +833,10 @@ mod tests {
     fn compute_drop_target_picks_row_slot_composer_and_side_zones() {
         let geo = DropGeometry {
             top_row: Some(rect(280., 0., 820., 44.)),
+            strict_top_row: false,
             split_row: None,
-            tab_mids: vec![560., 700.],
+            row_mids: vec![560., 700.],
+            split_mids: vec![],
             composer: Some(rect(340., 680., 460., 80.)),
             side_zone: Some(rect(832., 44., 268., 756.)),
             allow_side: true,
@@ -774,9 +874,23 @@ mod tests {
             "sidebar area above sidebar drops nowhere"
         );
 
+        let strict = DropGeometry {
+            strict_top_row: true,
+            ..geo
+        };
+        assert_eq!(
+            compute_drop_target(point(px(500.), px(47.)), &strict),
+            None,
+            "strict top row requires pointer clearly inside titlebar before promoting"
+        );
+        assert_eq!(
+            compute_drop_target(point(px(500.), px(20.)), &strict),
+            Some(DropTarget::Row(0))
+        );
+
         let narrow = DropGeometry {
             allow_side: false,
-            ..geo
+            ..strict
         };
         assert_eq!(
             compute_drop_target(point(px(950.), px(300.)), &narrow),
@@ -790,20 +904,20 @@ mod tests {
         let root = ThreadId::made_at(1);
         let sub = ThreadId::made_at(2);
         let rects = vec![
-            (DragScope::Root(root), 0, rect(300., 7., 100., 30.)),
-            (DragScope::Root(root), 1, rect(404., 7., 110., 30.)),
-            (DragScope::Root(root), 1, rect(518., 7., 90., 30.)),
-            (DragScope::Subthread(sub), 0, rect(518., 7., 90., 30.)),
-            (DragScope::Root(root), 2, rect(612., 7., 100., 30.)),
+            (DragScope::Subthreads(root), 0, rect(300., 7., 100., 30.)),
+            (DragScope::Subthreads(root), 1, rect(404., 7., 110., 30.)),
+            (DragScope::Subthreads(root), 1, rect(518., 7., 90., 30.)),
+            (DragScope::MainTabs(sub), 0, rect(518., 7., 90., 30.)),
+            (DragScope::Subthreads(root), 2, rect(612., 7., 100., 30.)),
         ];
 
-        let root_merged = merged_scope_rects(&rects, DragScope::Root(root), None);
+        let root_merged = merged_scope_rects(&rects, DragScope::Subthreads(root), None);
         assert_eq!(root_merged.len(), 3);
         assert_eq!(root_merged[1].0, 1);
         assert_eq!(root_merged[1].1.left(), px(404.));
         assert_eq!(root_merged[1].1.right(), px(608.));
 
-        let sub_only = merged_scope_rects(&rects, DragScope::Subthread(sub), None);
+        let sub_only = merged_scope_rects(&rects, DragScope::MainTabs(sub), None);
         assert_eq!(sub_only.len(), 1);
         assert_eq!(sub_only[0].0, 0);
         assert_eq!(sub_only[0].1.left(), px(518.));

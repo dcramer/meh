@@ -246,6 +246,8 @@ pub struct Shell {
     pub showing: Showing,
     pub kept: prefs::Window,
     pub opened_while_narrow: bool,
+    pub was_narrow_workspace: Cell<bool>,
+    pub last_tab_closed_at: Option<Instant>,
     pub focus: FocusHandle,
     pub list_focus: FocusHandle,
     pub opener: Option<FocusHandle>,
@@ -566,6 +568,8 @@ impl Shell {
             },
             kept,
             opened_while_narrow: false,
+            was_narrow_workspace: Cell::new(false),
+            last_tab_closed_at: None,
             focus: cx.focus_handle(),
             list_focus: cx.focus_handle(),
             opener: None,
@@ -1201,7 +1205,7 @@ impl Shell {
                             self.select_tab(None, window, cx);
                         }
                         if self.is_side_alone(window) {
-                            self.close_side(window, cx);
+                            self.show_narrow_chat(window, cx);
                         }
                     }
                     TabFocus::Restore => {}
@@ -1410,14 +1414,6 @@ impl Shell {
         self.fill_composer(window, cx);
         self.fields = std::mem::take(&mut self.fields).start_over();
         self.arrive_at_settings(window, cx);
-        if matches!(focus, TabFocus::Conversation)
-            && matches!(at, At::Thread(_))
-            && !self.widths(window).has_room_for_both()
-            && self.kept.panel_open
-        {
-            self.side.covers_main = false;
-            self.keep(cx, |kept| kept.panel_open = false);
-        }
         self.side_opened_at(focus, window, cx);
         if let (At::Thread(thread), Some((tab, in_tab))) = (at, open_in_tab) {
             self.open_tab_in(thread, tab, in_tab, window, cx);
@@ -1917,7 +1913,7 @@ impl Shell {
             )
     }
 
-    fn render_pane_info(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_pane_info(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.shows_trouble
             || matches!(
                 self.hub.read(cx).status,
@@ -1927,7 +1923,7 @@ impl Shell {
             return None;
         }
         let line = match self.at {
-            At::Thread(_) if self.has_active_tab() => None,
+            At::Thread(_) if self.is_side_alone(window) => None,
             At::Thread(thread) => self
                 .render_place(thread, cx)
                 .map(IntoElement::into_any_element),
@@ -2318,13 +2314,8 @@ impl Shell {
             self.hub.read(cx).status,
             Status::Refused(_) | Status::Suspended | Status::TooOld
         );
-        let on_tab = self.is_split_full_width(window);
-        let narrow_chat_switcher = (!refused
-            && !self.shows_trouble
-            && !on_tab
-            && self.has_split()
-            && self.widths(window).tier() == crate::pane_resize::WorkspaceTier::Narrow)
-            .then(|| self.render_narrow_switcher(window, cx));
+        let on_tab = self.is_side_alone(window);
+        let on_main_tab = self.is_on_main_tab();
         let (content, composer) = match self.at {
             _ if refused || self.shows_trouble => (self.render_nothing(cx), false),
             At::Thread(_) if on_tab => (self.render_main_tab(window, cx), true),
@@ -2344,19 +2335,18 @@ impl Shell {
         };
         let room = self.room.clone();
         let is_centred = composer && matches!(self.at, At::New(_));
-        let strip_height = (on_tab && self.is_page_shown(cx) && self.expired(cx).is_none())
+        let strip_height = (on_main_tab && self.is_page_shown(cx) && self.expired(cx).is_none())
             .then(|| {
                 let max_strip = (f32::from(window.viewport_size().height) * 0.45).max(160.);
                 self.page.read(cx).strip_height().min(max_strip)
             })
             .filter(|height| *height > 1.);
-        let pane_info = self.render_pane_info(cx);
+        let pane_info = self.render_pane_info(window, cx);
         let note = self.render_note(cx);
         let unavailable = self.why_unavailable(cx).map(|why| render_banner(why, cx));
         let web_below_top_corners = pane_info.is_none()
             && note.is_none()
             && unavailable.is_none()
-            && narrow_chat_switcher.is_none()
             && ((!on_tab && self.is_page_shown(cx))
                 || (matches!(self.at, At::Extension(..) | At::PageOfAccount(..))
                     && self.html.read(cx).is_visible(cx)));
@@ -2379,7 +2369,6 @@ impl Shell {
             .children(pane_info)
             .children(unavailable)
             .children(note)
-            .children(narrow_chat_switcher)
             .when(web_below_top_corners, |main| main.pt(px(10.)))
             .child(
                 div()
@@ -2583,30 +2572,10 @@ impl Render for Shell {
                 .into_any_element();
         }
         let square_tl = self.has_joined_tab_at_pane_edge(window, cx);
-        let widths = self.widths(window);
-        let overview_docked = self.is_overview_docked(window);
-        let pane_tree = self.side.tabs.pane_tree(widths.split_ratio());
-        let show_split_beside = matches!(pane_tree, meh_client::tabs::PaneNode::Split { .. })
-            && matches!(self.at, At::Thread(_))
-            && widths.tier() != crate::pane_resize::WorkspaceTier::Narrow;
         let body = if self.is_covered(cx) {
             self.render_setup(window, cx)
         } else {
-            let split_pane = match &pane_tree {
-                meh_client::tabs::PaneNode::Split { .. } if show_split_beside => {
-                    let overview_w = if overview_docked {
-                        widths.panel() + GAP * 2.
-                    } else {
-                        0.
-                    };
-                    let ws_w = (widths.beside_sidebar() - overview_w).max(620.);
-                    let split_w = widths.split_pane(ws_w);
-                    Some(self.render_split_pane(Some(split_w), false, false, window, cx))
-                }
-                _ => self.render_split_drop_preview(window, cx),
-            };
-            let overview = self.render_side(window, cx);
-            let overview_overlay = self.render_overview_overlay(window, cx);
+            let right_pane = self.render_right_pane(window, cx);
             div()
                 .flex_1()
                 .min_h_0()
@@ -2632,20 +2601,18 @@ impl Render for Shell {
                         .when(!square_tl, |pane| pane.rounded_tl(px(10.)))
                         .overflow_hidden()
                         .child(self.render_main(window, cx))
-                        .children(split_pane)
-                        .children(overview)
-                        .children(overview_overlay),
+                        .children(right_pane),
                 )
                 .into_any_element()
         };
         let side_beside_main =
-            !alone && (show_split_beside || overview_docked || self.is_side_drop_lit(window, cx));
+            !alone && (self.is_right_pane_visible(window) || self.is_side_drop_lit(window, cx));
         let place = {
             let (region, holes) = (self.region.clone(), self.holes.clone());
             let (page, under) = (self.page.clone(), self.under.clone());
             let shell_weak = cx.weak_entity();
             let can_join = self.can_join;
-            let strip_on = self.is_split_full_width(window);
+            let strip_on = self.is_on_main_tab();
             let webs = self
                 .card_webs(cx)
                 .into_iter()
@@ -2784,7 +2751,12 @@ impl Render for Shell {
             .on_action(cx.listener(|shell, _: &ShowKeys, window, cx| shell.show_keys(window, cx)))
             .on_action(cx.listener(|shell, _: &CloseTabOrWindow, window, cx| {
                 if !shell.close_active_tab(window, cx) {
-                    window.remove_window();
+                    let recently_closed = shell
+                        .last_tab_closed_at
+                        .is_some_and(|at| at.elapsed() < Duration::from_secs(1));
+                    if !recently_closed {
+                        window.remove_window();
+                    }
                 }
             }))
             .on_action(cx.listener(|_, _: &CloseWindow, window, _| window.remove_window()))

@@ -199,7 +199,7 @@ shortcuts! {
     ctrl "`" => ToggleTerminal, "Show or hide the terminal";
     main "b" => ToggleSidebar, "Show or hide the sidebar";
     anywhere "shift-b" => ToggleSidePanel, "Show or hide overview";
-    anywhere "shift-m" => MoveTab, "Zoom or split the active tab";
+    anywhere "shift-m" => MoveTab, "Move tab between right pane and top bar";
     anywhere "+" => ZoomIn, "Zoom in";
     anywhere "-" => ZoomOut, "Zoom out";
     anywhere "0" => ActualSize, "Actual size";

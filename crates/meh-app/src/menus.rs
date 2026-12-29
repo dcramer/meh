@@ -112,7 +112,7 @@ fn menus() -> Vec<Menu> {
             MenuItem::action("Thread below", ThreadBelow),
             MenuItem::action("Previous tab", PreviousTab),
             MenuItem::action("Next tab", NextTab),
-            MenuItem::action("Move between the side panel and a tab", MoveTab),
+            MenuItem::action("Move between right pane and top bar", MoveTab),
             MenuItem::submenu(Menu::new("Open").items(nth)),
             MenuItem::Separator,
             MenuItem::action("Close tab or window", CloseTabOrWindow),

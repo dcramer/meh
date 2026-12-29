@@ -451,7 +451,7 @@ fn overview_follows_space_documents_and_opens_settings_from_menu_path() {
             shell
                 .side
                 .tabs
-                .at
+                .split_at
                 .clone()
                 .or_else(|| shell.side.tabs.main_at.clone())
         };
@@ -524,7 +524,7 @@ fn space_overview_follows_files_opens_entries_and_navigates_linked_projects() {
             let key = shell
                 .side
                 .tabs
-                .at
+                .split_at
                 .clone()
                 .or_else(|| shell.side.tabs.main_at.clone());
             assert_eq!(key, Some(Key::Space(SpacePanel::Files)));

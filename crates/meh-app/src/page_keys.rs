@@ -128,17 +128,8 @@ impl Shell {
         cx.notify();
     }
 
-    fn escape_from_extension(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.close_overview_overlay(window, cx) {
-            return;
-        }
-        if self.is_split_zoomed() {
-            self.unzoom_split(window, cx);
-        } else if self.is_narrow_split(window) {
-            self.show_narrow_chat(window, cx);
-        } else {
-            self.let_go_of_page(cx);
-        }
+    fn escape_from_extension(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.let_go_of_page(cx);
     }
 
     pub fn run_shortcut(

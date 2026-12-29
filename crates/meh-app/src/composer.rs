@@ -1003,8 +1003,9 @@ impl Shell {
             .iter()
             .any(|context| context.contains("Input"));
         let here = self.composer.is_focused(window, cx);
+        let showing_chat = !self.is_side_alone(window);
         self.running(cx)
-            .filter(|_| self.is_composer_empty(cx) && (here || !is_typing))
+            .filter(|_| showing_chat && self.is_composer_empty(cx) && (here || !is_typing))
     }
 
     fn sends_when_stopped(&self, cx: &App) -> bool {
@@ -1423,16 +1424,16 @@ impl Shell {
 
     fn raw_ambient_reply(
         &self,
-        window: &Window,
+        _window: &Window,
         cx: &App,
     ) -> Option<(ThreadId, meh_proto::event::ReplyTo)> {
         let At::Thread(thread) = self.at else {
             return None;
         };
-        if !self.is_split_full_width(window) {
+        if !self.is_on_main_tab() {
             return None;
         }
-        let key = self.side.tabs.split_active_key()?;
+        let key = &self.side.tabs.main_current()?.key;
         let id = meh_client::cards::CardId::new(thread, key.clone());
         let reply = self.cards.get(&id)?.ambient_reply(cx)?;
         Some((thread, reply))

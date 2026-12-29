@@ -22,8 +22,11 @@ const TAB_GAP: f32 = 4.;
 const TAB_CLOSE: f32 = 18.;
 const CHAR_WIDTH: f32 = 7.0;
 const OVERFLOW_BUTTON_WIDTH: f32 = 28.;
-const CONTROLS_RESERVE: f32 = 64.;
-const CHAT_SWITCHER_WIDTH: f32 = 72.;
+const OVERVIEW_LABEL_WIDTH: f32 = 92.;
+const OVERVIEW_ICON_WIDTH: f32 = 28.;
+const OVERVIEW_LABEL_MIN_PANE: f32 = 380.;
+const CONTROLS_WITH_PROMOTE: f32 = 62.;
+const CONTROLS_ONLY_ADD: f32 = 32.;
 const SLOT_WIDTH: f32 = 96.;
 const DIMMED_OPACITY: f32 = 0.45;
 
@@ -33,6 +36,7 @@ struct SplitTabItem<'a> {
     title: &'a str,
     active: bool,
     is_preview: bool,
+    has_news: bool,
     dimmed: bool,
     shrunk_width: Option<f32>,
 }
@@ -43,26 +47,20 @@ fn estimate_pane_tab_width(title: &str) -> f32 {
 }
 
 impl Shell {
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "renders the split bar with responsive flags and optional card metadata"
-    )]
     pub(super) fn render_split_bar(
         &self,
         available_width: f32,
-        narrow: bool,
-        zoomed: bool,
         why_old: Option<String>,
         card_action: Option<AnyElement>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let look = look(cx);
-        let tabs = &self.side.tabs.main;
+        let tabs = &self.side.tabs.split;
         let active_key = self.side.tabs.split_active_key();
         let active_idx =
             active_key.and_then(|at| tabs.iter().position(|tab| is_same_key(&tab.key, at)));
-        let showing_split = !narrow || self.is_split_full_width(window);
+        let overview_active = active_idx.is_none();
+        let show_overview_label = tabs.len() == 1 && available_width >= OVERVIEW_LABEL_MIN_PANE;
 
         let active_drag = self.active_tab_drag(cx);
         let split_slot = active_drag.and_then(|active| match active.target {
@@ -71,7 +69,7 @@ impl Shell {
         });
         let dragged_idx = active_drag.and_then(|active| match &active.drag.kind {
             crate::tab_drag::DragKind::Tab { owner, tab }
-                if active.drag.from == DragFrom::Tab && Some(*owner) == self.side.thread =>
+                if active.drag.from == DragFrom::SplitTab && Some(*owner) == self.side.thread =>
             {
                 tabs.iter().position(|t| is_same_key(&t.key, &tab.key))
             }
@@ -89,21 +87,25 @@ impl Shell {
         let active_in_remaining =
             active_idx.and_then(|idx| remaining.iter().position(|&item| item == idx));
 
+        let overview_w = if show_overview_label {
+            OVERVIEW_LABEL_WIDTH
+        } else {
+            OVERVIEW_ICON_WIDTH
+        };
         let extra_action =
             if card_action.is_some() { 30. } else { 0. } + if why_old.is_some() { 26. } else { 0. };
-        let chat_reserve = if narrow {
-            CHAT_SWITCHER_WIDTH + TAB_GAP
-        } else {
-            0.
-        };
         let slot_reserve = if split_slot.is_some() {
             SLOT_WIDTH + TAB_GAP
         } else {
             0.
         };
-        let controls = if narrow { 34. } else { CONTROLS_RESERVE };
+        let controls = if active_key.is_some() {
+            CONTROLS_WITH_PROMOTE
+        } else {
+            CONTROLS_ONLY_ADD
+        };
         let strip_budget =
-            (available_width - 16. - controls - extra_action - chat_reserve - slot_reserve)
+            (available_width - 16. - overview_w - TAB_GAP - controls - extra_action - slot_reserve)
                 .max(PANE_TAB_MIN);
         let placed = layout_pane_tabs(
             strip_budget,
@@ -113,16 +115,21 @@ impl Shell {
             OVERFLOW_BUTTON_WIDTH,
         );
 
+        let news = self.side_news(cx);
         let mut strip_children: Vec<AnyElement> = Vec::new();
-        if narrow {
-            strip_children.push(self.render_narrow_chat_button(!showing_split, cx));
-        }
+        strip_children.push(self.render_overview_tab(
+            overview_active,
+            show_overview_label,
+            !overview_active && self.has_unopened_news(cx),
+            cx,
+        ));
 
         let render_tab = |idx: usize, shell: &Self, window: &Window, cx: &mut Context<Self>| {
             let tab = &tabs[idx];
             let title = &titles[idx];
-            let is_active = showing_split && active_idx == Some(idx);
+            let is_active = active_idx == Some(idx);
             let is_preview = shell.side.tabs.is_preview(&tab.key);
+            let has_news = !is_active && news.iter().any(|item| is_same_key(&item.key, &tab.key));
             let dimmed = split_slot.is_none() && dragged_idx == Some(idx);
             shell.render_split_tab(
                 SplitTabItem {
@@ -131,6 +138,7 @@ impl Shell {
                     title,
                     active: is_active,
                     is_preview,
+                    has_news,
                     dimmed,
                     shrunk_width: placed.shrunk_width,
                 },
@@ -166,42 +174,30 @@ impl Shell {
             strip_children.push(self.render_split_overflow(&overflow, tabs, &titles, cx));
         }
 
-        let has_unseen = self
-            .side_news(cx)
-            .iter()
-            .any(|item| !self.side.tabs.has_main(&item.key));
         let add_button = ui::icon_button("split-add", "plus", "Open panel", &self.holes, cx)
             .size(px(26.))
             .occlude()
             .relative()
             .child(self.spots.record("split-add".into()))
-            .when(has_unseen, |btn| {
-                btn.child(
-                    ui::dot(look.news)
-                        .size(px(6.))
-                        .absolute()
-                        .top(px(2.))
-                        .right(px(2.)),
-                )
-            })
             .on_click(cx.listener(|shell, _, window, cx| {
                 let at = shell.spots.menu_from_the_left("split-add");
                 let lines = shell.split_launcher_lines(cx);
                 shell.show_menu_of("split-add", at, lines, window, cx);
             }));
 
-        let zoom_button = (!narrow).then(|| {
-            let (icon, tip) = if zoomed {
-                ("minimize-2", "Exit zoom")
-            } else {
-                ("maximize-2", "Zoom pane")
-            };
-            ui::icon_button("split-zoom", icon, tip, &self.holes, cx)
-                .size(px(26.))
-                .occlude()
-                .on_click(cx.listener(|shell, _, window, cx| {
-                    shell.toggle_split_zoom(window, cx);
-                }))
+        let promote_button = active_key.cloned().map(|promote_key| {
+            ui::icon_button(
+                "split-promote",
+                "panel-top",
+                "Move to its own tab",
+                &self.holes,
+                cx,
+            )
+            .size(px(26.))
+            .occlude()
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                shell.move_split_to_tab(&promote_key, window, cx);
+            }))
         });
 
         let bar_bounds = self.split_drag_row.clone();
@@ -235,23 +231,33 @@ impl Shell {
             .children(why_old.map(|why| ui::why_old(why, &self.holes, cx)))
             .children(card_action)
             .child(add_button)
-            .children(zoom_button)
+            .children(promote_button)
             .into_any_element()
     }
 
-    fn render_narrow_chat_button(&self, active: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_overview_tab(
+        &self,
+        active: bool,
+        show_label: bool,
+        has_news: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let look = look(cx);
         let hover_bg = button_ground(&look);
         div()
-            .id("narrow-chat-tab")
+            .id("split-overview-tab")
             .role(Role::Button)
-            .named("Chat")
+            .named("Overview")
+            .occlude()
+            .relative()
             .flex()
             .flex_none()
             .items_center()
+            .justify_center()
             .gap(px(6.))
             .h(px(TAB_HEIGHT))
-            .px(px(9.))
+            .when(show_label, |el| el.px(px(8.)))
+            .when(!show_label, |el| el.w(px(OVERVIEW_ICON_WIDTH)))
             .rounded(px(6.))
             .text_size(px(13.))
             .cursor_pointer()
@@ -264,14 +270,24 @@ impl Shell {
                 el.text_color(look.quiet)
                     .hover(move |style| style.bg(hover_bg).text_color(look.text))
             })
-            .child(
-                ui::icon("messages-square")
-                    .size(px(13.))
-                    .text_color(if active { look.text } else { look.quiet }),
-            )
-            .child("Chat")
+            .tooltip(ui::tip("Overview", &self.holes))
+            .child(ui::icon("layout-grid").size(px(13.)).text_color(if active {
+                look.text
+            } else {
+                look.quiet
+            }))
+            .when(show_label, |el| el.child("Overview"))
+            .when(has_news, |el| {
+                el.child(
+                    ui::dot(look.news)
+                        .size(px(6.))
+                        .absolute()
+                        .top(px(3.))
+                        .right(px(3.)),
+                )
+            })
             .on_click(cx.listener(|shell, _, window, cx| {
-                shell.show_narrow_chat(window, cx);
+                shell.select_overview(window, cx);
             }))
             .into_any_element()
     }
@@ -288,6 +304,7 @@ impl Shell {
             title,
             active,
             is_preview,
+            has_news,
             dimmed,
             shrunk_width,
         } = item;
@@ -332,7 +349,7 @@ impl Shell {
         let mid_key = tab.key.clone();
         let drag = self.make_dragged_tab(
             tab.clone(),
-            DragFrom::Tab,
+            DragFrom::SplitTab,
             None,
             Some(title.to_owned()),
             window,
@@ -394,14 +411,13 @@ impl Shell {
             )
             .child(div().flex_none().flex().items_center().child(icon))
             .child(label)
+            .when(has_news, |el| {
+                el.child(ui::dot(look.news).size(px(6.)).flex_none())
+            })
             .child(close)
             .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
                 if event.click_count() >= 2 {
-                    if shell.side.tabs.is_preview(&select_key) {
-                        shell.pin_preview_tab(&select_key, cx);
-                    } else {
-                        shell.toggle_split_zoom(window, cx);
-                    }
+                    shell.pin_preview_tab(&select_key, cx);
                     return;
                 }
                 shell.select_split_tab(&select_key, window, cx);

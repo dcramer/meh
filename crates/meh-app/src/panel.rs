@@ -28,7 +28,7 @@ use crate::{
     overlays::{Line as MenuLine, Sits, then},
     page::Page,
     page_keys::KeySource,
-    pane_resize::{ResizeEdge, WorkspaceTier},
+    pane_resize::ResizeEdge,
     shell::{At, GAP, Shell, TabFocus},
     theme::look,
     titlebar,
@@ -115,8 +115,8 @@ pub struct Side {
     tries: Option<u64>,
     pub(crate) covers_main: bool,
     pub(crate) is_brief: bool,
-    pub(crate) overview_overlay: bool,
-    pub(crate) narrow_shows_split: bool,
+    pub(crate) temp_right_open: bool,
+    pub(crate) narrow_pane_open: bool,
     pub(crate) last_kept_tabs: Option<Tabs>,
     overview_scroll: ScrollHandle,
     overviews: VecDeque<(ThreadId, OverviewState)>,
@@ -195,8 +195,8 @@ impl Side {
         self.tries = None;
         self.covers_main = false;
         self.is_brief = false;
-        self.overview_overlay = false;
-        self.narrow_shows_split = false;
+        self.temp_right_open = false;
+        self.narrow_pane_open = false;
         self.overview_scroll = restored.overview_scroll;
         self.details_scroll = restored.details_scroll;
         self.prints = restored.prints;
@@ -245,10 +245,13 @@ impl Shell {
 
     pub fn card_threads(&self, cx: &App) -> Vec<ThreadId> {
         let mut threads = vec![];
-        if let Some(id) = self.split_card_id()
-            && let Some(card) = self.cards.get(&id)
+        for id in [self.main_card_id(), self.split_card_id()]
+            .into_iter()
+            .flatten()
         {
-            threads.extend(card.shows_threads(cx));
+            if let Some(card) = self.cards.get(&id) {
+                threads.extend(card.shows_threads(cx));
+            }
         }
         if let Some(view) = self.side.info_view() {
             threads.extend(view.threads());
@@ -277,62 +280,70 @@ impl Shell {
         Some(CardId::new(thread, key))
     }
 
+    pub(crate) fn main_card_id(&self) -> Option<CardId> {
+        let thread = self.side.thread?;
+        let key = self.side.tabs.main_current()?.key.clone();
+        Some(CardId::new(thread, key))
+    }
+
+    pub(crate) fn narrow_split_key(&self) -> Option<&Key> {
+        self.side
+            .narrow_pane_open
+            .then(|| self.side.tabs.split_active_key())
+            .flatten()
+    }
+
+    pub(crate) fn is_narrow_overview(&self) -> bool {
+        self.side.narrow_pane_open && self.side.tabs.split_active_key().is_none()
+    }
+
+    pub(crate) fn active_card_id(&self, window: &Window) -> Option<CardId> {
+        let thread = self.side.thread?;
+        if self.is_on_main_tab() {
+            return self.main_card_id();
+        }
+        if self.is_narrow_workspace(window) {
+            return self
+                .narrow_split_key()
+                .map(|key| CardId::new(thread, key.clone()));
+        }
+        if self.is_right_pane_visible(window) {
+            return self.split_card_id();
+        }
+        None
+    }
+
     fn is_in_the_active_tab(&self, panel: &str) -> bool {
-        let active = self.side.tabs.split_active_key();
+        let active = self
+            .side
+            .tabs
+            .main_current()
+            .map(|tab| &tab.key)
+            .or_else(|| self.side.tabs.split_active_key());
         active.is_some_and(|key| key.tool() == Some(panel))
     }
 
-    pub fn has_split(&self) -> bool {
-        matches!(self.at, At::Thread(_)) && self.side.tabs.has_split()
-    }
-
-    pub fn is_split_zoomed(&self) -> bool {
-        self.has_split() && self.side.tabs.split_zoomed
-    }
-
-    pub fn is_narrow_split(&self, window: &Window) -> bool {
-        self.has_split()
-            && self.widths(window).tier() == WorkspaceTier::Narrow
-            && self.side.narrow_shows_split
-    }
-
-    pub fn is_split_full_width(&self, window: &Window) -> bool {
-        match self.widths(window).tier() {
-            WorkspaceTier::Narrow => {
-                self.has_split() && (self.side.narrow_shows_split || self.side.tabs.split_zoomed)
-            }
-            WorkspaceTier::Medium | WorkspaceTier::Wide => self.is_split_zoomed(),
-        }
-    }
-
-    pub fn is_split_beside_chat(&self, window: &Window) -> bool {
-        self.has_split()
-            && !self.is_split_zoomed()
-            && self.widths(window).tier() != WorkspaceTier::Narrow
-    }
-
-    pub fn is_split_visible(&self, window: &Window) -> bool {
-        self.is_split_beside_chat(window) || self.is_split_full_width(window)
-    }
-
-    pub(crate) fn can_dock_overview(&self, window: &Window) -> bool {
-        !self.has_split() && self.widths(window).tier() != WorkspaceTier::Narrow
-    }
-
-    pub fn is_overview_docked(&self, window: &Window) -> bool {
-        self.side.thread.is_some() && self.kept.panel_open && self.can_dock_overview(window)
-    }
-
-    pub fn is_overview_overlay(&self, window: &Window) -> bool {
-        self.side.thread.is_some() && self.side.overview_overlay && !self.is_overview_docked(window)
-    }
-
-    pub fn is_overview_visible(&self, window: &Window) -> bool {
-        self.is_overview_docked(window) || self.is_overview_overlay(window)
+    pub fn is_on_main_tab(&self) -> bool {
+        matches!(self.at, At::Thread(_)) && self.side.tabs.main_current().is_some()
     }
 
     pub fn has_active_tab(&self) -> bool {
-        self.is_split_zoomed()
+        self.is_on_main_tab()
+    }
+
+    pub fn is_right_pane_open(&self) -> bool {
+        matches!(self.at, At::Thread(_)) && (self.kept.panel_open || self.side.temp_right_open)
+    }
+
+    pub fn is_right_pane_visible(&self, window: &Window) -> bool {
+        self.is_right_pane_open() && !self.is_on_main_tab() && !self.is_narrow_workspace(window)
+    }
+
+    pub fn is_narrow_showing_panel(&self, window: &Window) -> bool {
+        matches!(self.at, At::Thread(_))
+            && !self.is_on_main_tab()
+            && self.is_narrow_workspace(window)
+            && self.side.narrow_pane_open
     }
 
     fn visible_card_ids(&self, window: &Window, cx: &App) -> Vec<CardId> {
@@ -344,12 +355,7 @@ impl Shell {
         {
             return vec![];
         }
-        if self.is_split_visible(window)
-            && let Some(id) = self.split_card_id()
-        {
-            return vec![id];
-        }
-        vec![]
+        self.active_card_id(window).into_iter().collect()
     }
 
     pub fn sync_visible_cards(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -375,7 +381,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let in_tab = self.is_split_full_width(window);
+        let in_tab = self.side.tabs.has_main(&id.key) || self.is_narrow_workspace(window);
         if let Some(card) = self.cards.get_mut(id) {
             card.set_in_tab(in_tab, cx);
             if let Some(at) = initial_at {
@@ -403,6 +409,7 @@ impl Shell {
             .tabs
             .open
             .iter()
+            .chain(self.side.tabs.split.iter())
             .chain(self.side.tabs.main.iter())
             .find(|tab| is_same_key(&tab.key, &id.key))
             .cloned();
@@ -551,11 +558,15 @@ impl Shell {
             CardEvent::KeyUpInPage(key) => self.talk_key_was_released(key, cx),
             CardEvent::CoverPressed => self.a_page_was_pressed(window, cx),
             CardEvent::PageUsed => {
-                self.pin_active_preview(cx);
+                if !self.is_on_main_tab() {
+                    self.pin_active_preview(cx);
+                }
                 self.is_used_in_a_page(cx);
             }
             CardEvent::RunPanelAction(action) => {
-                self.pin_active_preview(cx);
+                if !self.is_on_main_tab() {
+                    self.pin_active_preview(cx);
+                }
                 self.run_panel_action(
                     action.thread,
                     action.panel.clone(),
@@ -626,13 +637,18 @@ impl Shell {
         match focus {
             TabFocus::Restore => {}
             TabFocus::Conversation => {
-                tabs.split_zoomed = false;
+                tabs.main_at = None;
             }
             TabFocus::Tab(key) => {
-                tabs.select_split(&key);
+                if !tabs.select_main(Some(key.clone())) {
+                    tabs.select_split(Some(&key));
+                }
             }
         }
         self.side.switch_thread(thread, tabs);
+        if !self.kept.panel_open && self.side.tabs.split_active_key().is_some() {
+            self.side.temp_right_open = true;
+        }
         self.side.last_kept_tabs = stored;
         if !preserved_pending_subthread {
             self.keep_tabs(cx);
@@ -643,13 +659,12 @@ impl Shell {
                 json!({ "looking": { "pr": id } }),
             );
         }
-        if let (Some(thread), Some(key)) = (thread, self.side.tabs.split_active_key().cloned()) {
-            let id = CardId::new(thread, key);
+        if let Some(id) = self.active_card_id(window) {
             self.ensure_card(&id, None, quiet, window, cx);
             if let Some(card) = self.cards.get_mut(&id) {
                 card.set_quiet(quiet, cx);
             }
-            if self.side.tabs.split_zoomed {
+            if self.is_on_main_tab() {
                 self.let_go_of_page(cx);
             }
         }
@@ -782,6 +797,7 @@ impl Shell {
         let has_started = self.has_started(cx) && !needs_a_newer_gateway(index);
         let thread = self.side.thread.filter(|_| has_started)?;
         let only = match self.is_side_open()
+            || !self.side.tabs.split.is_empty()
             || !self.side.tabs.main.is_empty()
             || self.trying(cx).is_some()
         {
@@ -987,14 +1003,17 @@ impl Shell {
         cx.notify();
     }
 
-    pub fn close_side(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_overview(window, cx);
-    }
-
-    pub fn close_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn close_right_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_narrow_workspace(window) {
+            self.side.clicked = None;
+            self.side.subthreads = AllSubthreads::default();
+            self.show_narrow_chat(window, cx);
+            return;
+        }
         self.side.clicked = None;
         self.side.subthreads = AllSubthreads::default();
-        self.side.overview_overlay = false;
+        self.side.temp_right_open = false;
+        self.side.narrow_pane_open = false;
         self.side.is_brief = false;
         if self.kept.panel_open {
             self.keep(cx, |kept| kept.panel_open = false);
@@ -1007,17 +1026,6 @@ impl Shell {
         self.read_open(window, cx);
         self.focus_main(window, cx);
         cx.notify();
-    }
-
-    pub fn close_overview_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if !self.side.overview_overlay {
-            return false;
-        }
-        self.side.overview_overlay = false;
-        self.side.subthreads = AllSubthreads::default();
-        self.sync_visible_cards(window, cx);
-        cx.notify();
-        true
     }
 
     pub fn find_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1044,9 +1052,16 @@ impl Shell {
             return;
         }
         let terminal = Key::Tool(TERMINAL.to_owned());
-        if self.is_split_visible(window) && self.side.tabs.split_active_key() == Some(&terminal) {
+        if self.is_on_main_tab() && self.side.tabs.main_at.as_ref() == Some(&terminal) {
+            self.close_main_tab(&terminal, window, cx);
+        } else if (self.is_right_pane_visible(window)
+            && self.side.tabs.split_active_key() == Some(&terminal))
+            || (self.is_narrow_workspace(window) && self.narrow_split_key() == Some(&terminal))
+        {
             self.close_split_tab(&terminal, window, cx);
         } else if self.side.tabs.has_main(&terminal) {
+            self.select_main_tab(Some(terminal), window, cx);
+        } else if self.side.tabs.has_split_key(&terminal) {
             self.select_split_tab(&terminal, window, cx);
         } else {
             self.open_tool_pinned(TERMINAL, Value::Null, window, cx);
@@ -1057,35 +1072,50 @@ impl Shell {
         if !self.can_change_panels(cx) {
             return;
         }
-        let can_dock = self.can_dock_overview(window);
-        if self.is_overview_visible(window) {
-            if can_dock {
-                self.close_overview(window, cx);
+        if self.is_narrow_workspace(window) {
+            if self.is_narrow_overview() && !self.is_on_main_tab() {
+                self.show_narrow_chat(window, cx);
             } else {
-                self.close_overview_overlay(window, cx);
+                self.select_overview(window, cx);
             }
             return;
         }
-        if can_dock {
-            self.side.overview_overlay = false;
-            self.side.subthreads = AllSubthreads::default();
-            self.show_side(window, cx);
-        } else {
-            self.side.overview_overlay = true;
-            self.side.subthreads = AllSubthreads::default();
+        if self.is_on_main_tab() {
+            self.side.tabs.select_main(None);
+            self.side.temp_right_open = false;
+            self.keep(cx, |kept| kept.panel_open = true);
+            self.keep_tabs(cx);
             self.follow_panels(window, cx);
-            self.follow_usage(cx);
-            self.follow_info(cx);
-            self.sync_visible_cards(window, cx);
-            cx.notify();
+            self.show_tab(window, cx);
+            self.see_if_its_front(window, cx);
+            self.read_open(window, cx);
+            return;
+        }
+        if self.is_right_pane_visible(window) {
+            self.close_right_pane(window, cx);
+        } else {
+            self.side.temp_right_open = false;
+            self.keep(cx, |kept| kept.panel_open = true);
+            self.follow_panels(window, cx);
+            self.show_tab(window, cx);
         }
     }
 
     pub fn move_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_change_panels(cx) || !self.has_split() {
+        if !self.can_change_panels(cx) {
             return;
         }
-        self.toggle_split_zoom(window, cx);
+        if self.is_on_main_tab() {
+            if let Some(key) = self.side.tabs.main_at.clone() {
+                self.move_main_tab_to_split(&key, None, window, cx);
+            }
+            return;
+        }
+        if self.is_right_pane_visible(window)
+            && let Some(key) = self.side.tabs.split_active_key().cloned()
+        {
+            self.move_split_to_tab(&key, window, cx);
+        }
     }
 
     fn can_change_panels(&self, cx: &App) -> bool {
@@ -1093,7 +1123,14 @@ impl Shell {
     }
 
     pub fn is_side_open(&self) -> bool {
-        self.side.thread.is_some() && (self.kept.panel_open || self.side.overview_overlay)
+        self.side.thread.is_some()
+            && (self.kept.panel_open || self.side.temp_right_open || self.side.narrow_pane_open)
+    }
+
+    pub(crate) fn has_unopened_news(&self, cx: &App) -> bool {
+        self.side_news(cx)
+            .iter()
+            .any(|item| !self.side.tabs.has_any(&item.key))
     }
 
     pub fn render_side_toggle(
@@ -1102,21 +1139,23 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         self.side.thread?;
+        if self.is_narrow_workspace(window) {
+            return None;
+        }
         let look = look(cx);
-        let is_open = self.is_overview_visible(window);
+        let on_main = self.is_on_main_tab();
+        let is_open = self.is_right_pane_visible(window);
         self.side.newest.are_drawn();
         self.side.panels.are_drawn();
-        let has_news = !is_open
-            && self
-                .side_news(cx)
-                .iter()
-                .any(|item| !self.side.tabs.has_main(&item.key));
-        let label = if is_open {
-            "Hide overview"
+        let has_news = !is_open && self.has_unopened_news(cx);
+        let label = if on_main {
+            "Show chat & right pane"
+        } else if is_open {
+            "Hide right pane"
         } else {
-            "Show overview"
+            "Show right pane"
         };
-        let button = ui::icon_button("side", "panel-right", label, &self.holes, cx)
+        let right_toggle = ui::icon_button("side", "panel-right", label, &self.holes, cx)
             .occlude()
             .relative()
             .when(is_open, |btn| btn.bg(look.raise_2).text_color(look.text))
@@ -1130,66 +1169,120 @@ impl Shell {
                 )
             })
             .on_click(cx.listener(|shell, _, window, cx| shell.toggle_side_panel(window, cx)));
-        Some(button.into_any_element())
-    }
-
-    pub fn render_side(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        if self.is_overview_docked(window) {
-            return Some(self.render_overview_dock(false, window, cx));
+        if !on_main {
+            return Some(right_toggle.into_any_element());
         }
-        None
-    }
-
-    pub fn render_overview_overlay(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        if !self.is_overview_overlay(window) {
-            return None;
-        }
-        let sheet = self.render_overview_dock(true, window, cx);
+        let dock_key = self.side.tabs.main_at.clone();
+        let dock = ui::icon_button("dock-tab", "columns-2", "Move beside chat", &self.holes, cx)
+            .occlude()
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                if let Some(key) = &dock_key {
+                    shell.move_main_tab_to_split(key, None, window, cx);
+                }
+            }));
         Some(
             div()
-                .id("overview-overlay-backdrop")
-                .absolute()
-                .inset_0()
                 .flex()
-                .justify_end()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|shell, _, window, cx| {
-                        shell.close_overview_overlay(window, cx);
-                    }),
-                )
-                .child(
-                    div()
-                        .h_full()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .child(self.holes.record())
-                        .child(sheet),
-                )
+                .flex_none()
+                .items_center()
+                .gap(px(4.))
+                .child(dock)
+                .child(right_toggle)
+                .into_any_element(),
+        )
+    }
+
+    pub fn render_right_pane(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.is_right_pane_visible(window) {
+            return self.render_split_drop_preview(window, cx);
+        }
+        self.side.newest.are_drawn();
+        self.side.panels.are_drawn();
+        if let Some(look) = &self.side.info_look {
+            look.now();
+        }
+        let look = look(cx);
+        let width = self.widths(window).right_pane();
+        let lit = self.is_side_drop_lit(window, cx);
+        let has_split = self.side.tabs.has_split();
+        let (header, trial, body) = if !has_split {
+            let start = if self.side.subthreads.open {
+                px(8.)
+            } else {
+                px(16.)
+            };
+            let head = div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(4.))
+                .h(px(titlebar::HEADER))
+                .pl(start)
+                .pr(px(10.))
+                .child(self.render_panel_header(cx))
+                .into_any_element();
+            let body = if self.side.subthreads.open {
+                self.render_all_subthreads(window, cx)
+            } else {
+                self.render_overview(window, cx)
+            };
+            (head, None, body)
+        } else if let Some(id) = self.split_card_id() {
+            let title = self
+                .side
+                .tabs
+                .split_active()
+                .map(|tab| tab.name.clone())
+                .unwrap_or_default();
+            let (body, header_action) = self.render_card(&id, title, width, false, window, cx);
+            let why_old = self.split_why_old(cx);
+            let bar = self.render_split_bar(width, why_old, header_action, window, cx);
+            let trial = self.render_trial(self.side.tabs.split_active_key(), cx);
+            (bar, trial, body)
+        } else {
+            let why_old = self.side_why_old();
+            let bar = self.render_split_bar(width, why_old, None, window, cx);
+            let body = if self.side.subthreads.open {
+                self.render_all_subthreads(window, cx)
+            } else {
+                self.render_overview(window, cx)
+            };
+            (bar, None, body)
+        };
+        let inner = div()
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(if lit { look.raise_2 } else { look.panel })
+            .rounded(px(8.))
+            .overflow_hidden()
+            .child(header)
+            .children(trial)
+            .child(div().flex_1().min_h_0().w_full().child(body));
+        Some(
+            div()
+                .relative()
+                .flex_none()
+                .w(px(width + GAP * 2.))
+                .h_full()
+                .p(px(GAP))
+                .child(inner)
+                .child(self.render_edge(ResizeEdge::Split, cx))
                 .into_any_element(),
         )
     }
 
     pub fn render_split_drop_preview(&self, window: &Window, cx: &App) -> Option<AnyElement> {
-        if self.has_split() || !self.is_side_drop_lit(window, cx) {
+        if !self.is_side_drop_lit(window, cx) {
             return None;
         }
         let look = look(cx);
-        let widths = self.widths(window);
-        let overview = if self.is_overview_docked(window) {
-            widths.panel() + GAP * 2.
-        } else {
-            0.
-        };
-        let ws = (widths.beside_sidebar() - overview).max(620.);
-        let split_w = widths.split_pane(ws);
+        let split_w = self.widths(window).right_pane();
         Some(
             div()
                 .flex_none()
@@ -1212,94 +1305,7 @@ impl Shell {
     }
 
     pub fn is_side_alone(&self, window: &Window) -> bool {
-        self.is_split_full_width(window)
-    }
-
-    pub(crate) fn render_split_pane(
-        &mut self,
-        pane_width: Option<f32>,
-        narrow: bool,
-        zoomed: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        self.side.newest.are_drawn();
-        self.side.panels.are_drawn();
-        let look = look(cx);
-        let across = pane_width.unwrap_or_else(|| f32::from(self.room.get()).max(320.));
-        let in_tab = self.is_split_full_width(window);
-        let (body, header_action) = if let Some(id) = self.split_card_id() {
-            let title = self
-                .side
-                .tabs
-                .split_active()
-                .map(|tab| tab.name.clone())
-                .unwrap_or_default();
-            self.render_card(&id, title, across, in_tab, window, cx)
-        } else {
-            (div().into_any_element(), None)
-        };
-        let why_old = self.split_why_old(cx);
-        let bar = self.render_split_bar(across, narrow, zoomed, why_old, header_action, window, cx);
-        let trial = self.render_trial(self.side.tabs.split_active_key(), cx);
-        let body_wrap = div()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|shell, _, _, cx| {
-                    shell.pin_active_preview(cx);
-                }),
-            )
-            .on_key_down(cx.listener(|shell, _, _, cx| {
-                shell.pin_active_preview(cx);
-            }))
-            .child(body);
-        if zoomed || narrow {
-            return div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .child(bar)
-                .children(trial)
-                .child(body_wrap)
-                .into_any_element();
-        }
-        let lit = self.is_side_drop_lit(window, cx);
-        let inner = div()
-            .relative()
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(if lit { look.raise_2 } else { look.panel })
-            .rounded(px(8.))
-            .overflow_hidden()
-            .child(bar)
-            .children(trial)
-            .child(body_wrap);
-        let width = pane_width.unwrap_or(440.);
-        let docked_overview = self.is_overview_docked(window);
-        div()
-            .relative()
-            .flex_none()
-            .w(px(width + if docked_overview { GAP } else { GAP * 2. }))
-            .h_full()
-            .py(px(GAP))
-            .pl(px(GAP))
-            .pr(px(if docked_overview { 0. } else { GAP }))
-            .child(inner)
-            .child(self.render_edge(ResizeEdge::Split, cx))
-            .into_any_element()
-    }
-
-    pub(crate) fn render_narrow_switcher(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let across = self.widths(window).beside_sidebar().max(320.);
-        self.render_split_bar(across, true, false, None, None, window, cx)
+        self.is_on_main_tab() || self.is_narrow_showing_panel(window)
     }
 
     pub(crate) fn render_main_tab(
@@ -1307,9 +1313,79 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let narrow = self.widths(window).tier() == WorkspaceTier::Narrow;
-        let zoomed = self.is_split_zoomed();
-        self.render_split_pane(None, narrow, zoomed, window, cx)
+        self.side.newest.are_drawn();
+        self.side.panels.are_drawn();
+        if let Some(look) = &self.side.info_look {
+            look.now();
+        }
+        let across = f32::from(self.room.get()).max(320.);
+        if self.is_on_main_tab()
+            && let Some(id) = self.main_card_id()
+        {
+            let title = self
+                .side
+                .tabs
+                .main_current()
+                .map(|tab| tab.name.clone())
+                .unwrap_or_default();
+            let (body, _) = self.render_card(&id, title, across, true, window, cx);
+            let trial = self.render_trial(self.side.tabs.main_at.as_ref(), cx);
+            return div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .children(trial)
+                .child(div().flex_1().min_h_0().w_full().child(body))
+                .into_any_element();
+        }
+        if let Some(key) = self.narrow_split_key().cloned()
+            && let Some(thread) = self.side.thread
+        {
+            let id = CardId::new(thread, key.clone());
+            let title = self
+                .side
+                .tabs
+                .split
+                .iter()
+                .find(|tab| is_same_key(&tab.key, &key))
+                .map(|tab| tab.name.clone())
+                .unwrap_or_default();
+            let (body, _) = self.render_card(&id, title, across, true, window, cx);
+            let trial = self.render_trial(Some(&key), cx);
+            return div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .children(trial)
+                .child(div().flex_1().min_h_0().w_full().child(body))
+                .into_any_element();
+        }
+        let body = if self.side.subthreads.open {
+            let head = div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(4.))
+                .h(px(titlebar::HEADER))
+                .pl(px(8.))
+                .pr(px(10.))
+                .child(self.render_panel_header(cx));
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(head)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(self.render_all_subthreads(window, cx)),
+                )
+                .into_any_element()
+        } else {
+            self.render_overview(window, cx)
+        };
+        div().size_full().child(body).into_any_element()
     }
 
     fn render_card(
@@ -1364,61 +1440,6 @@ impl Shell {
                 (body, action)
             },
         )
-    }
-
-    fn render_overview_dock(
-        &mut self,
-        overlay: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        self.side.newest.are_drawn();
-        self.side.panels.are_drawn();
-        if let Some(look) = &self.side.info_look {
-            look.now();
-        }
-        let look = look(cx);
-        let width = self.widths(window).panel();
-        let body = if self.side.subthreads.open {
-            self.render_all_subthreads(window, cx)
-        } else {
-            self.render_overview(window, cx)
-        };
-        let start = if self.side.subthreads.open {
-            px(8.)
-        } else {
-            px(16.)
-        };
-        let head = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(4.))
-            .h(px(titlebar::HEADER))
-            .pl(start)
-            .pr(px(10.))
-            .child(self.render_panel_header(cx));
-        let inner = div()
-            .relative()
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(if overlay { look.pop } else { look.panel })
-            .rounded(px(if overlay { 10. } else { 8. }))
-            .overflow_hidden()
-            .child(head)
-            .child(div().flex_1().min_h_0().child(body));
-        div()
-            .relative()
-            .flex_none()
-            .w(px(width + GAP * 2.))
-            .h_full()
-            .p(px(GAP))
-            .child(inner)
-            .when(!overlay, |panel| {
-                panel.child(self.render_edge(ResizeEdge::Panel, cx))
-            })
-            .into_any_element()
     }
 }
 

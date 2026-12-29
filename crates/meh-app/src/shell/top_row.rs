@@ -16,7 +16,8 @@ use gpui_kit::*;
 use meh_client::{
     sidebar, space_icon, spaces,
     tabs::{
-        Key, RootUnit, RowTab, Tab, is_same_key, is_same_root_unit, is_same_row_tab, layout_tabs,
+        Key, NarrowTab, RowTab, Tab, is_same_key, is_same_row_tab, layout_tabs, narrow_row_entries,
+        root_of,
     },
 };
 use meh_proto::{id::ThreadId, thread::State};
@@ -201,6 +202,8 @@ struct TabShell {
     max_width: f32,
     leading: Option<AnyElement>,
     title: String,
+    tooltip: Option<String>,
+    italic: bool,
     trailing: Option<AnyElement>,
 }
 
@@ -257,11 +260,14 @@ fn render_tab_foot(side: FootSide, color: Rgba) -> AnyElement {
 enum RestKind {
     Subthread {
         thread: ThreadId,
+        sub_idx: usize,
         title: String,
         mark: Option<State>,
     },
     Item {
         owner: ThreadId,
+        owner_sub_idx: Option<usize>,
+        owner_title: String,
         item_idx: usize,
         tab: Tab,
         title: String,
@@ -270,7 +276,6 @@ enum RestKind {
 
 struct RestEntry {
     row_tab: RowTab,
-    unit_idx: usize,
     kind: RestKind,
 }
 
@@ -285,7 +290,7 @@ fn entry_matches_drag(entry: &RestEntry, drag: &DraggedTab) -> bool {
             RestKind::Item {
                 owner: o, tab: t, ..
             },
-        ) => o == owner && is_same_key(&t.key, &tab.key),
+        ) if drag.from == DragFrom::TopTab => o == owner && is_same_key(&t.key, &tab.key),
         _ => false,
     }
 }
@@ -293,8 +298,10 @@ fn entry_matches_drag(entry: &RestEntry, drag: &DraggedTab) -> bool {
 struct ItemTab<'a> {
     elem_idx: usize,
     root: ThreadId,
-    unit_idx: usize,
     owner: ThreadId,
+    owner_sub_idx: Option<usize>,
+    owner_title: String,
+    show_owner_in_tip: bool,
     item_idx: usize,
     tab: &'a Tab,
     title: String,
@@ -305,12 +312,13 @@ struct ItemTab<'a> {
 struct SubthreadTab {
     elem_idx: usize,
     root: ThreadId,
-    unit_idx: usize,
+    sub_idx: usize,
     thread: ThreadId,
     title: String,
     mark: Option<State>,
     active: bool,
     dimmed: bool,
+    group_gap: bool,
 }
 
 fn render_tab_slot(cx: &App) -> AnyElement {
@@ -339,10 +347,13 @@ fn tab_shell(
         max_width,
         leading,
         title,
+        tooltip,
+        italic,
         trailing,
     } = spec;
     let look = look(cx);
     let hover_bg = button_ground(&look);
+    let tip = tooltip.unwrap_or_else(|| title.clone());
     div()
         .id(id.into())
         .relative()
@@ -375,9 +386,15 @@ fn tab_shell(
                 .hover(move |style| style.bg(hover_bg))
         })
         .text_size(px(13.))
-        .tooltip(ui::tip(title.clone(), holes))
+        .tooltip(ui::tip(tip, holes))
         .children(leading.map(|leading| div().flex().flex_none().items_center().child(leading)))
-        .child(div().min_w_0().truncate().child(title))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .when(italic, |el| el.italic())
+                .child(title),
+        )
         .children(trailing.map(|trailing| div().flex_none().mr(px(-3.)).child(trailing)))
 }
 
@@ -406,6 +423,9 @@ impl Shell {
         );
         if refused || self.shows_trouble {
             return false;
+        }
+        if matches!(self.at, At::Thread(_)) && self.is_narrow_workspace(window) {
+            return !self.is_side_alone(window);
         }
         if let Some((root, _)) = self.row_tabs(cx) {
             return self
@@ -486,17 +506,25 @@ impl Shell {
             .render_side_toggle(window, cx)
             .map(|el| div().flex_none().mb(px(CONTROL_BOTTOM)).child(el));
         let side_toggle_width = if side_toggle.is_some() {
-            ICON_BUTTON + TAB_GAP
+            if self.is_on_main_tab() {
+                ICON_BUTTON * 2. + TAB_GAP * 2.
+            } else {
+                ICON_BUTTON + TAB_GAP
+            }
         } else {
             0.
         };
         let right_reserved = layout.right_pad + waits_width + trouble_width + side_toggle_width;
         let tabs_available = (window_width - layout.left_used() - right_reserved).max(0.);
+        let narrow_ws = self.is_narrow_workspace(window);
         let row_tabs = show_content.then(|| self.row_tabs(cx)).flatten();
         let has_extra_tabs = row_tabs
             .as_ref()
-            .is_some_and(|(_, entries)| entries.len() > 1);
-        let tabs: Vec<AnyElement> = if let Some((root, entries)) = row_tabs {
+            .is_some_and(|(_, entries)| entries.len() > 1)
+            || (narrow_ws && thread.is_some());
+        let tabs: Vec<AnyElement> = if let Some(current_thread) = thread.filter(|_| narrow_ws) {
+            self.render_narrow_top_tabs(current_thread, tabs_available, hidden, cx)
+        } else if let Some((root, entries)) = row_tabs {
             self.render_thread_tabs(root, &entries, tabs_available, hidden, window, cx)
         } else if let Some((icon, name)) = non_thread.as_ref() {
             let leading = ui::icon(icon)
@@ -513,6 +541,8 @@ impl Shell {
                         max_width: PAGE_TAB_MAX,
                         leading: Some(leading),
                         title: name.clone(),
+                        tooltip: None,
+                        italic: false,
                         trailing: None,
                     },
                     &self.holes,
@@ -599,6 +629,388 @@ impl Shell {
             .into_any_element()
     }
 
+    fn render_narrow_top_tabs(
+        &self,
+        current: ThreadId,
+        available: f32,
+        sidebar_hidden: bool,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let look = look(cx);
+        let hover_bg = button_ground(&look);
+        let (root, current_title, narrow, other_threads_info) = {
+            let hub = self.hub.read(cx);
+            let index = &hub.index;
+            let root = root_of(index, current);
+            let current_title = index
+                .threads
+                .get(&current)
+                .map(|listed| listed.summary.title.clone())
+                .unwrap_or_default();
+            let empty = meh_client::tabs::Tabs::default();
+            let root_tabs = self.tabs_of_thread(root, hub).unwrap_or(&empty);
+            let narrow = narrow_row_entries(root, current, root_tabs, &self.side.tabs, |id| {
+                index.threads.contains_key(&id) && root_of(index, id) == root
+            });
+            let other_threads_info: Vec<(ThreadId, String, Option<State>)> = narrow
+                .other_threads
+                .iter()
+                .filter_map(|&id| {
+                    let listed = index.threads.get(&id)?;
+                    let state = self.showing.state(id, listed);
+                    let mark = (state != State::Quiet).then_some(state);
+                    Some((id, listed.summary.title.clone(), mark))
+                })
+                .collect();
+            (root, current_title, narrow, other_threads_info)
+        };
+        let chat_active = !self.is_on_main_tab() && !self.side.narrow_pane_open;
+        let overview_active = !self.is_on_main_tab() && self.is_narrow_overview();
+        let icon = {
+            let hub = self.hub.read(cx);
+            let space = spaces::of_thread(&hub.index, root);
+            let icon = space.and_then(|(id, _)| space_icon::of(&hub.index.spaces, id));
+            icon.map(|icon| icon_tiles::space_tile(&icon, SPACE_ICON, hub, cx).into_any_element())
+        };
+        let leading_width = if icon.is_some() { 21. } else { 0. };
+        let more = chat_active.then(|| {
+            ui::more("open-thread", &self.spots, &self.holes, cx)
+                .size(px(TAB_MORE))
+                .occlude()
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    let at = shell.spots.menu_from_the_left("open-thread");
+                    shell.show_thread_menu(current, at, window, cx);
+                }))
+                .into_any_element()
+        });
+        let mut thread_tab = tab_shell(
+            "open-tab",
+            TabShell {
+                active: chat_active,
+                left_foot: chat_active && sidebar_hidden,
+                right_foot: chat_active,
+                max_width: 170.,
+                leading: icon,
+                title: current_title.clone(),
+                tooltip: None,
+                italic: false,
+                trailing: more,
+            },
+            &self.holes,
+            cx,
+        )
+        .occlude();
+        if !chat_active {
+            thread_tab = thread_tab
+                .role(Role::Button)
+                .named(current_title.clone())
+                .on_click(cx.listener(|shell, _, window, cx| {
+                    shell.show_narrow_chat(window, cx);
+                }));
+        }
+
+        let overview_has_news = !overview_active && self.has_unopened_news(cx);
+        let overview_tab = div()
+            .id("narrow-overview-tab")
+            .role(Role::Button)
+            .named("Overview")
+            .occlude()
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .w(px(34.))
+            .when(overview_active, |tab| {
+                tab.h(px(ACTIVE_TAB_HEIGHT))
+                    .pb(px(4.))
+                    .rounded_t(px(ACTIVE_TAB_RADIUS))
+                    .bg(look.ink)
+                    .text_color(look.text)
+                    .child(render_tab_foot(FootSide::Left, look.ink))
+                    .child(render_tab_foot(FootSide::Right, look.ink))
+            })
+            .when(!overview_active, |tab| {
+                tab.h(px(INACTIVE_TAB_HEIGHT))
+                    .mb(px(INACTIVE_TAB_BOTTOM))
+                    .rounded(px(INACTIVE_TAB_RADIUS))
+                    .text_color(look.quiet)
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(hover_bg).text_color(look.text))
+            })
+            .tooltip(ui::tip("Overview", &self.holes))
+            .child(
+                ui::icon("layout-grid")
+                    .size(px(14.))
+                    .text_color(if overview_active {
+                        look.text
+                    } else {
+                        look.quiet
+                    }),
+            )
+            .when(overview_has_news, |tab| {
+                tab.child(
+                    ui::dot(look.news)
+                        .size(px(6.))
+                        .absolute()
+                        .top(px(5.))
+                        .right(px(5.)),
+                )
+            })
+            .on_click(cx.listener(|shell, _, window, cx| {
+                shell.select_overview(window, cx);
+            }))
+            .into_any_element();
+
+        let items: Vec<(bool, Tab, String)> = narrow
+            .tabs
+            .iter()
+            .skip(2)
+            .filter_map(|entry| match entry {
+                NarrowTab::SplitItem(key) => {
+                    let tab = self
+                        .side
+                        .tabs
+                        .split
+                        .iter()
+                        .find(|t| is_same_key(&t.key, key))?
+                        .clone();
+                    let title = self.tab_title(&tab);
+                    Some((true, tab, title))
+                }
+                NarrowTab::MainItem(key) => {
+                    let tab = self
+                        .side
+                        .tabs
+                        .main
+                        .iter()
+                        .find(|t| is_same_key(&t.key, key))?
+                        .clone();
+                    let title = self.tab_title(&tab);
+                    Some((false, tab, title))
+                }
+                NarrowTab::Thread(_) | NarrowTab::Overview => None,
+            })
+            .collect();
+
+        let active_item_idx = items.iter().position(|(is_split, tab, _)| {
+            if *is_split {
+                !self.is_on_main_tab()
+                    && self
+                        .narrow_split_key()
+                        .is_some_and(|k| is_same_key(k, &tab.key))
+            } else {
+                self.side
+                    .tabs
+                    .main_at
+                    .as_ref()
+                    .is_some_and(|k| is_same_key(k, &tab.key))
+            }
+        });
+
+        let item_widths: Vec<f32> = items
+            .iter()
+            .map(|(_, _, title)| estimate_item_tab_width(title).min(130.))
+            .collect();
+        let reserved_for_others = if other_threads_info.is_empty() {
+            0.
+        } else {
+            MORE_BUTTON_WIDTH + TAB_GAP
+        };
+        let fixed_leading =
+            estimate_thread_tab_width(&current_title, leading_width).min(170.) + TAB_GAP + 34.;
+        let placed = layout_tabs(
+            (available - reserved_for_others).max(0.),
+            fixed_leading,
+            &item_widths,
+            active_item_idx,
+            TAB_GAP,
+            if other_threads_info.is_empty() {
+                MORE_BUTTON_WIDTH
+            } else {
+                0.
+            },
+            16.,
+        );
+
+        let mut elements = vec![thread_tab.into_any_element(), overview_tab];
+        for &idx in &placed.visible {
+            let (is_split, tab, title) = &items[idx];
+            let active = active_item_idx == Some(idx);
+            let is_preview = *is_split && self.side.tabs.is_preview(&tab.key);
+            let icon = match self.pull_request_in(&tab.key, cx) {
+                Some((icon, tone)) => ui::pr(icon, tone, &look).size(px(14.)).into_any_element(),
+                None => ui::icon(&tab.icon)
+                    .size(px(14.))
+                    .text_color(if active { look.text } else { look.quiet })
+                    .into_any_element(),
+            };
+            let close_key = tab.key.clone();
+            let close_is_split = *is_split;
+            let close = div()
+                .id(("narrow-close-tab", idx))
+                .role(Role::Button)
+                .named(format!("Close {title}"))
+                .occlude()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(TAB_CLOSE))
+                .rounded(px(5.))
+                .text_color(look.quiet)
+                .cursor_pointer()
+                .hover(move |style| style.bg(button_ground(&look)).text_color(look.text))
+                .tooltip(ui::tip("Close tab", &self.holes))
+                .child(ui::icon("x").size(px(12.)).text_color(look.quiet))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    cx.stop_propagation();
+                    if close_is_split {
+                        shell.close_split_tab(&close_key, window, cx);
+                    } else {
+                        shell.close_main_tab(&close_key, window, cx);
+                    }
+                }))
+                .into_any_element();
+            let select_key = tab.key.clone();
+            let select_is_split = *is_split;
+            let mid_key = tab.key.clone();
+            let mid_is_split = *is_split;
+            elements.push(
+                tab_shell(
+                    ("narrow-item-tab", idx),
+                    TabShell {
+                        active,
+                        left_foot: active,
+                        right_foot: active,
+                        max_width: 130.,
+                        leading: Some(icon),
+                        title: title.clone(),
+                        tooltip: None,
+                        italic: is_preview,
+                        trailing: Some(close),
+                    },
+                    &self.holes,
+                    cx,
+                )
+                .role(Role::Button)
+                .named(title.clone())
+                .occlude()
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    if select_is_split {
+                        shell.select_split_tab(&select_key, window, cx);
+                    } else {
+                        shell.select_main_tab(Some(select_key.clone()), window, cx);
+                    }
+                }))
+                .on_mouse_down(
+                    MouseButton::Middle,
+                    cx.listener(move |shell, _, window, cx| {
+                        cx.stop_propagation();
+                        if mid_is_split {
+                            shell.close_split_tab(&mid_key, window, cx);
+                        } else {
+                            shell.close_main_tab(&mid_key, window, cx);
+                        }
+                    }),
+                )
+                .into_any_element(),
+            );
+        }
+
+        let hidden_count = other_threads_info.len() + placed.overflow.len();
+        if hidden_count > 0 {
+            let urgent_mark = other_threads_info
+                .iter()
+                .filter_map(|(_, _, mark)| *mark)
+                .find(|m| *m == State::NeedsYou)
+                .or_else(|| {
+                    other_threads_info
+                        .iter()
+                        .filter_map(|(_, _, mark)| *mark)
+                        .find(|m| *m == State::Unread)
+                });
+            let overflow_items: Vec<(bool, Key, String, String)> = placed
+                .overflow
+                .iter()
+                .filter_map(|&idx| {
+                    let (is_split, tab, title) = items.get(idx)?;
+                    Some((*is_split, tab.key.clone(), title.clone(), tab.icon.clone()))
+                })
+                .collect();
+            let label = format!("{hidden_count} more");
+            let connected = !self.is_disconnected(cx);
+            elements.push(
+                div()
+                    .id("more-tabs")
+                    .role(Role::Button)
+                    .named(label.clone())
+                    .tab_index(0)
+                    .occlude()
+                    .relative()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(4.))
+                    .h(px(INACTIVE_TAB_HEIGHT))
+                    .mb(px(INACTIVE_TAB_BOTTOM))
+                    .px(px(9.))
+                    .rounded(px(INACTIVE_TAB_RADIUS))
+                    .text_size(px(13.))
+                    .text_color(look.quiet)
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(hover_bg).text_color(look.text))
+                    .ring(look.focus)
+                    .child(self.spots.record("more-tabs".into()))
+                    .children(urgent_mark.map(|state| ui::mark(state, connected, &look, cx)))
+                    .child(label)
+                    .child(
+                        ui::icon("chevron-down")
+                            .size(px(13.))
+                            .text_color(look.quiet),
+                    )
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        let at = shell.spots.menu_from_the_left("more-tabs");
+                        let mut lines: Vec<MenuLine> = other_threads_info
+                            .iter()
+                            .map(|(thread, title, mark)| {
+                                let thread = *thread;
+                                MenuLine {
+                                    mark: *mark,
+                                    sits: Sits::First,
+                                    ..MenuLine::new(title.clone(), move |shell, window, cx| {
+                                        shell.select_row_tab(RowTab::Thread(thread), window, cx);
+                                    })
+                                }
+                            })
+                            .collect();
+                        for (is_split, key, title, icon) in &overflow_items {
+                            let key = key.clone();
+                            let is_split = *is_split;
+                            let pr = shell.pull_request_in(&key, cx);
+                            lines.push(MenuLine {
+                                icon: pr.is_none().then(|| ui::known_icon(icon)),
+                                pr,
+                                sits: Sits::First,
+                                ..MenuLine::new(title.clone(), move |shell, window, cx| {
+                                    if is_split {
+                                        shell.select_split_tab(&key, window, cx);
+                                    } else {
+                                        shell.select_main_tab(Some(key.clone()), window, cx);
+                                    }
+                                })
+                            });
+                        }
+                        shell.show_menu_of("more-tabs", at, lines, window, cx);
+                    }))
+                    .into_any_element(),
+            );
+        }
+
+        elements
+    }
+
     fn render_thread_tabs(
         &self,
         root: ThreadId,
@@ -610,7 +1022,7 @@ impl Shell {
     ) -> Vec<AnyElement> {
         let look = look(cx);
         let current = self.current_row_tab();
-        let (root_title, root_mark, rest) = {
+        let (root_title, root_mark, has_subthreads, rest) = {
             let hub = self.hub.read(cx);
             let index = &hub.index;
             let root_listed = index.threads.get(&root);
@@ -623,23 +1035,27 @@ impl Shell {
             });
             let empty = meh_client::tabs::Tabs::default();
             let root_tabs = self.tabs_of_thread(root, hub).unwrap_or(&empty);
-            let root_units = root_tabs.root_units();
+            let has_subthreads = entries
+                .iter()
+                .skip(1)
+                .any(|e| matches!(e, RowTab::Thread(_)));
             let rest: Vec<RestEntry> = entries
                 .iter()
                 .skip(1)
                 .filter_map(|row_tab| match row_tab {
                     RowTab::Thread(sub) => {
                         let listed = index.threads.get(sub)?;
-                        let unit_idx = root_units
+                        let sub_idx = root_tabs
+                            .subthreads
                             .iter()
-                            .position(|u| is_same_root_unit(u, &RootUnit::Subthread(*sub)))?;
+                            .position(|it| it.thread == *sub)?;
                         let state = self.showing.state(*sub, listed);
                         let mark = (state != State::Quiet).then_some(state);
                         Some(RestEntry {
                             row_tab: row_tab.clone(),
-                            unit_idx,
                             kind: RestKind::Subthread {
                                 thread: *sub,
+                                sub_idx,
                                 title: listed.summary.title.clone(),
                                 mark,
                             },
@@ -649,14 +1065,21 @@ impl Shell {
                         let tabs = self.tabs_of_thread(*owner, hub)?;
                         let item_idx = tabs.main.iter().position(|t| is_same_key(&t.key, key))?;
                         let tab = tabs.main[item_idx].clone();
-                        let unit = if *owner == root {
-                            RootUnit::Tab(key.clone())
+                        let owner_sub_idx = if *owner != root {
+                            Some(
+                                root_tabs
+                                    .subthreads
+                                    .iter()
+                                    .position(|it| it.thread == *owner)?,
+                            )
                         } else {
-                            RootUnit::Subthread(*owner)
+                            None
                         };
-                        let unit_idx = root_units
-                            .iter()
-                            .position(|u| is_same_root_unit(u, &unit))?;
+                        let owner_title = index
+                            .threads
+                            .get(owner)
+                            .map(|listed| listed.summary.title.clone())
+                            .unwrap_or_default();
                         let title = if self.side.thread == Some(*owner) {
                             self.tab_title(&tab)
                         } else {
@@ -664,9 +1087,10 @@ impl Shell {
                         };
                         Some(RestEntry {
                             row_tab: row_tab.clone(),
-                            unit_idx,
                             kind: RestKind::Item {
                                 owner: *owner,
+                                owner_sub_idx,
+                                owner_title,
                                 item_idx,
                                 tab,
                                 title,
@@ -675,7 +1099,7 @@ impl Shell {
                     }
                 })
                 .collect();
-            (root_title, root_mark, rest)
+            (root_title, root_mark, has_subthreads, rest)
         };
 
         let root_active = current
@@ -690,7 +1114,7 @@ impl Shell {
             let hub = self.hub.read(cx);
             let space = spaces::of_thread(&hub.index, root);
             let icon = space.and_then(|(id, _)| space_icon::of(&hub.index.spaces, id));
-            icon.map(|icon| icon_tiles::space_tile(&icon, SPACE_ICON, hub, cx))
+            icon.map(|icon| icon_tiles::space_tile(&icon, SPACE_ICON, hub, cx).into_any_element())
         };
         let leading_width = if icon.is_some() { 21. } else { 0. };
         let leading = match icon {
@@ -724,13 +1148,15 @@ impl Shell {
                 max_width: THREAD_TAB_MAX,
                 leading,
                 title: root_title.clone(),
+                tooltip: None,
+                italic: false,
                 trailing: more,
             },
             &self.holes,
             cx,
         )
         .occlude();
-        if !root_active || self.is_split_full_width(window) {
+        if !root_active {
             thread_tab = thread_tab
                 .role(Role::Button)
                 .named(root_title.clone())
@@ -751,8 +1177,8 @@ impl Shell {
             }
             return elements;
         }
-        let drag_scope = active_drag.map(|active| active.drag.scope());
-        let drag_from_tab = active_drag.is_some_and(|active| active.drag.from == DragFrom::Tab);
+        let drag_scope = active_drag.map(|active| active.drag.row_scope());
+        let drag_from_top = active_drag.is_some_and(|active| active.drag.from == DragFrom::TopTab);
         let remaining: Vec<usize> = (0..rest.len())
             .filter(|&idx| {
                 !(row_slot.is_some()
@@ -770,6 +1196,7 @@ impl Shell {
                 RestKind::Item { title, .. } => estimate_item_tab_width(title),
                 RestKind::Subthread { title, mark, .. } => {
                     estimate_subthread_tab_width(title, mark.is_some(), active_idx == Some(idx))
+                        + 6.
                 }
             })
             .collect();
@@ -796,103 +1223,123 @@ impl Shell {
         );
         elements.push(thread_tab.into_any_element());
 
-        let render_entry = |idx: usize, shell: &Self, window: &Window, cx: &mut Context<Self>| {
-            let entry = &rest[idx];
-            let dimmed = row_slot.is_none()
-                && drag_from_tab
-                && active_drag.is_some_and(|active| entry_matches_drag(entry, &active.drag));
-            let active = active_idx == Some(idx);
-            match &entry.kind {
-                RestKind::Subthread {
-                    thread,
-                    title,
-                    mark,
-                } => shell.render_subthread_tab(
-                    SubthreadTab {
-                        elem_idx: idx,
-                        root,
-                        unit_idx: entry.unit_idx,
-                        thread: *thread,
-                        title: title.clone(),
-                        mark: *mark,
-                        active,
-                        dimmed,
-                    },
-                    window,
-                    cx,
-                ),
-                RestKind::Item {
-                    owner,
-                    item_idx,
-                    tab,
-                    title,
-                } => shell.render_item_tab(
-                    ItemTab {
-                        elem_idx: idx,
-                        root,
-                        unit_idx: entry.unit_idx,
-                        owner: *owner,
-                        item_idx: *item_idx,
+        let render_entry =
+            |idx: usize, group_gap: bool, shell: &Self, window: &Window, cx: &mut Context<Self>| {
+                let entry = &rest[idx];
+                let dimmed = row_slot.is_none()
+                    && drag_from_top
+                    && active_drag.is_some_and(|active| entry_matches_drag(entry, &active.drag));
+                let active = active_idx == Some(idx);
+                match &entry.kind {
+                    RestKind::Subthread {
+                        thread,
+                        sub_idx,
+                        title,
+                        mark,
+                    } => shell.render_subthread_tab(
+                        SubthreadTab {
+                            elem_idx: idx,
+                            root,
+                            sub_idx: *sub_idx,
+                            thread: *thread,
+                            title: title.clone(),
+                            mark: *mark,
+                            active,
+                            dimmed,
+                            group_gap,
+                        },
+                        window,
+                        cx,
+                    ),
+                    RestKind::Item {
+                        owner,
+                        owner_sub_idx,
+                        owner_title,
+                        item_idx,
                         tab,
-                        title: title.clone(),
-                        active,
-                        dimmed,
-                    },
-                    window,
-                    cx,
-                ),
-            }
-        };
+                        title,
+                    } => shell.render_item_tab(
+                        ItemTab {
+                            elem_idx: idx,
+                            root,
+                            owner: *owner,
+                            owner_sub_idx: *owner_sub_idx,
+                            owner_title: owner_title.clone(),
+                            show_owner_in_tip: has_subthreads,
+                            item_idx: *item_idx,
+                            tab,
+                            title: title.clone(),
+                            active,
+                            dimmed,
+                        },
+                        window,
+                        cx,
+                    ),
+                }
+            };
 
         match (row_slot, drag_scope) {
-            (Some(slot), Some(DragScope::Root(_))) => {
-                let mut seen_units = 0usize;
-                let mut last_unit: Option<usize> = None;
+            (Some(slot), Some(DragScope::Subthreads(_))) => {
+                let mut seen_subs = 0usize;
+                let mut last_sub: Option<usize> = None;
                 let mut slot_emitted = false;
                 for &rem_idx in &placed.visible {
                     let idx = remaining[rem_idx];
-                    let unit_idx = rest[idx].unit_idx;
-                    if last_unit != Some(unit_idx) {
-                        if !slot_emitted && slot == seen_units {
-                            elements.push(render_tab_slot(cx));
-                            slot_emitted = true;
+                    match &rest[idx].kind {
+                        RestKind::Subthread { sub_idx, .. } => {
+                            if last_sub != Some(*sub_idx) {
+                                if !slot_emitted && slot == seen_subs {
+                                    elements.push(render_tab_slot(cx));
+                                    slot_emitted = true;
+                                }
+                                seen_subs += 1;
+                                last_sub = Some(*sub_idx);
+                            }
+                            elements.push(render_entry(idx, true, self, window, cx));
                         }
-                        seen_units += 1;
-                        last_unit = Some(unit_idx);
+                        RestKind::Item { .. } => {
+                            elements.push(render_entry(idx, false, self, window, cx));
+                        }
                     }
-                    elements.push(render_entry(idx, self, window, cx));
                 }
                 if !slot_emitted {
                     elements.push(render_tab_slot(cx));
                 }
             }
-            (Some(slot), Some(DragScope::Subthread(sub))) => {
+            (Some(slot), Some(DragScope::MainTabs(target_owner))) => {
                 let mut seen_items = 0usize;
-                let mut in_sub = false;
+                let mut in_owner = target_owner == root;
                 let mut slot_emitted = false;
                 for &rem_idx in &placed.visible {
                     let idx = remaining[rem_idx];
                     match &rest[idx].kind {
-                        RestKind::Subthread { thread, .. } if *thread == sub => {
-                            elements.push(render_entry(idx, self, window, cx));
-                            in_sub = true;
+                        RestKind::Subthread { thread, .. } => {
+                            if in_owner && !slot_emitted {
+                                elements.push(render_tab_slot(cx));
+                                slot_emitted = true;
+                                in_owner = false;
+                            }
+                            elements.push(render_entry(idx, true, self, window, cx));
+                            if *thread == target_owner {
+                                in_owner = true;
+                            }
                         }
-                        RestKind::Item { owner, .. } if *owner == sub => {
-                            in_sub = true;
+                        RestKind::Item { owner, .. } if *owner == target_owner => {
+                            in_owner = true;
                             if !slot_emitted && slot == seen_items {
                                 elements.push(render_tab_slot(cx));
                                 slot_emitted = true;
                             }
                             seen_items += 1;
-                            elements.push(render_entry(idx, self, window, cx));
+                            elements.push(render_entry(idx, false, self, window, cx));
                         }
-                        _ => {
-                            if in_sub && !slot_emitted {
+                        RestKind::Item { .. } => {
+                            if in_owner && !slot_emitted {
                                 elements.push(render_tab_slot(cx));
                                 slot_emitted = true;
-                                in_sub = false;
+                                in_owner = false;
                             }
-                            elements.push(render_entry(idx, self, window, cx));
+                            elements.push(render_entry(idx, false, self, window, cx));
                         }
                     }
                 }
@@ -903,7 +1350,8 @@ impl Shell {
             _ => {
                 for &rem_idx in &placed.visible {
                     let idx = remaining[rem_idx];
-                    elements.push(render_entry(idx, self, window, cx));
+                    let is_sub = matches!(rest[idx].kind, RestKind::Subthread { .. });
+                    elements.push(render_entry(idx, is_sub, self, window, cx));
                 }
             }
         }
@@ -928,12 +1376,13 @@ impl Shell {
         let SubthreadTab {
             elem_idx,
             root,
-            unit_idx,
+            sub_idx,
             thread,
             title,
             mark,
             active,
             dimmed,
+            group_gap,
         } = sub;
         let look = look(cx);
         let connected = !self.is_disconnected(cx);
@@ -991,6 +1440,8 @@ impl Shell {
                 max_width: THREAD_TAB_MAX,
                 leading,
                 title: title.clone(),
+                tooltip: None,
+                italic: false,
                 trailing: Some(trailing),
             },
             &self.holes,
@@ -999,13 +1450,14 @@ impl Shell {
         .role(Role::Button)
         .named(title)
         .occlude()
+        .when(group_gap, |el| el.ml(px(6.)))
         .when(dimmed, |el| el.opacity(DIMMED_OPACITY))
         .child(
             canvas(
                 move |bounds, _, _| {
                     rects
                         .borrow_mut()
-                        .push((DragScope::Root(root), unit_idx, bounds));
+                        .push((DragScope::Subthreads(root), sub_idx, bounds));
                 },
                 |_, (), _, _| {},
             )
@@ -1037,8 +1489,10 @@ impl Shell {
         let ItemTab {
             elem_idx,
             root,
-            unit_idx,
             owner,
+            owner_sub_idx,
+            owner_title,
+            show_owner_in_tip,
             item_idx,
             tab,
             title,
@@ -1086,6 +1540,8 @@ impl Shell {
         let mid_target = select_target.clone();
         let rects = self.tab_drag_rects.clone();
         let drag = self.make_row_tab_drag(owner, tab.clone(), title.clone(), window, cx);
+        let tooltip = (show_owner_in_tip && !owner_title.is_empty())
+            .then(|| format!("{title} · {owner_title}"));
         tab_shell(
             ("thread-tab", elem_idx),
             TabShell {
@@ -1095,6 +1551,8 @@ impl Shell {
                 max_width: PAGE_TAB_MAX,
                 leading: Some(icon),
                 title: title.clone(),
+                tooltip,
+                italic: false,
                 trailing: Some(close),
             },
             &self.holes,
@@ -1108,9 +1566,9 @@ impl Shell {
             canvas(
                 move |bounds, _, _| {
                     let mut rects = rects.borrow_mut();
-                    rects.push((DragScope::Root(root), unit_idx, bounds));
-                    if owner != root {
-                        rects.push((DragScope::Subthread(owner), item_idx, bounds));
+                    rects.push((DragScope::MainTabs(owner), item_idx, bounds));
+                    if let Some(sub_idx) = owner_sub_idx {
+                        rects.push((DragScope::Subthreads(root), sub_idx, bounds));
                     }
                 },
                 |_, (), _, _| {},
@@ -1164,6 +1622,7 @@ impl Shell {
                     thread,
                     title,
                     mark,
+                    ..
                 } => Some(MoreEntry::Subthread {
                     thread: *thread,
                     title: title.clone(),
