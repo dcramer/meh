@@ -254,7 +254,6 @@ fn line_of_update(index: &Index, is: &FinishedUpdate, when: String) -> Option<Li
 
 fn icon(what: &Happened) -> &'static str {
     match what {
-        Happened::NeedsYou { sign_in: true, .. } => "log-in",
         Happened::NeedsYou { .. } => "message-circle-question-mark",
         Happened::Failed { .. } | Happened::Unread { .. } => "circle-alert",
         Happened::Finished => "circle-check",
@@ -274,7 +273,6 @@ fn icon(what: &Happened) -> &'static str {
 
 fn what(what: &Happened, is_archived: bool) -> String {
     match what {
-        Happened::NeedsYou { sign_in: true, .. } => "Needs a sign-in".into(),
         Happened::NeedsYou { .. } => "Needs you".into(),
         Happened::Failed { .. } => "Failed".into(),
         Happened::Unread { about, .. } => match about {

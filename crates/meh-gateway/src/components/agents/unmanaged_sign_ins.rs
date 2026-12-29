@@ -105,10 +105,7 @@ fn without_whats_not_mehs(mut notes: Notes, info: &WorkerInfo, settings: &shared
             || match Presence::of(info, *of) {
                 Presence::Here => is_unsure || has_a_copy_of_mehs_own(info, *of),
                 Presence::Absent => false,
-                Presence::Coming
-                | Presence::ComingOrFailed
-                | Presence::Failed
-                | Presence::Unknown => true,
+                Presence::Coming | Presence::Failed | Presence::Unknown => true,
             }
     });
     notes

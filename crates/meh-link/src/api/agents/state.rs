@@ -11,7 +11,6 @@ use std::collections::BTreeMap;
 pub enum Presence {
     Here,
     Coming,
-    ComingOrFailed,
     Failed,
     Absent,
     #[default]
@@ -60,16 +59,13 @@ impl Presence {
             _ if names(&info.agents.installed) => Self::Here,
             Some(coming) if !names(coming) => Self::Absent,
             _ if info.agent_failure(harness).is_some() => Self::Failed,
-            Some(_) if info.agents.failed_agents.is_none() && !info.problems.is_empty() => {
-                Self::ComingOrFailed
-            }
             Some(_) => Self::Coming,
             None => Self::Unknown,
         }
     }
 
     pub fn is_on_its_way(self) -> bool {
-        matches!(self, Self::Coming | Self::ComingOrFailed)
+        self == Self::Coming
     }
 }
 
@@ -111,11 +107,7 @@ impl AgentState {
         let is_too_old = failure.is_some_and(|its| its.is_outdated && !its.is_given);
         Self {
             is,
-            problems: match failed {
-                Some(_) => info.agent_failure(harness).into_iter().collect(),
-                None if matches!(is, Presence::Here | Presence::Absent) => vec![],
-                None => info.problems.clone(),
-            },
+            problems: info.agent_failure(harness).into_iter().collect(),
             why: failure.map(|failure| failure.why.clone()),
             is_given: failure.is_some_and(|failure| failure.is_given),
             version: its.map(|its| its.version.clone()),

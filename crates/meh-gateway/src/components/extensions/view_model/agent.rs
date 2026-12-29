@@ -93,7 +93,7 @@ impl ExtensionViewModel {
                 };
                 (status_text(Tone::Failed, why), action)
             }
-            (Presence::Coming | Presence::ComingOrFailed, _) => working(INSTALLING),
+            (Presence::Coming, _) => working(INSTALLING),
             _ if info.agents.knows_wanted => working(INSTALLING),
             _ if is_updating() => working("Updating meh first"),
             _ if !index.device(device).is_online() => note("Installs when it's back"),

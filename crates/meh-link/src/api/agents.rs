@@ -100,7 +100,6 @@ pub struct AgentsThere {
     pub installed: Vec<String>,
     pub installing: Option<Vec<String>>,
     pub failed_agents: Option<BTreeMap<String, AgentFailure>>,
-    pub problems_about_agents: usize,
     pub versions: BTreeMap<String, AgentVersion>,
     pub sign_outs: BTreeMap<ProfileId, String>,
     pub own_sign_ins: Option<BTreeMap<String, OwnSignIn>>,

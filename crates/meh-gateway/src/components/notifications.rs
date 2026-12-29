@@ -32,8 +32,7 @@ use meh_link::{
     api::{
         Listed, News, Threads, ancestors,
         notifications::{
-            Happened, ListNotifications, Notification, NotificationPage, PushRegistration,
-            SayWhatRings,
+            ListNotifications, Notification, NotificationPage, PushRegistration, SayWhatRings,
         },
     },
     keys::DeviceKey,
@@ -108,9 +107,7 @@ impl State {
 }
 
 pub fn load(tx: &Tx, key: DeviceKey) -> Result<State> {
-    let is_an_account = |row: &Row| matches!(row.is.what, Happened::NeedsYou { sign_in: true, .. });
     let rows = store::unread(tx)?.into_iter();
-    let rows = rows.filter(|row| !is_an_account(row));
     let push =
         stored_values::load_all::<DeviceId, PushRegistration>(tx, ValueKind::PushRegistration)?;
     Ok(State {

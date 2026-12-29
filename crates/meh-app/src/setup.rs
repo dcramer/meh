@@ -1631,7 +1631,7 @@ impl Shell {
         match index.device(worker).presence(harness) {
             Presence::Here => {}
             Presence::Coming | Presence::Unknown => return Some("Installing".into()),
-            Presence::ComingOrFailed | Presence::Failed | Presence::Absent => return None,
+            Presence::Failed | Presence::Absent => return None,
         }
         let Some(found) = &agents.found else {
             return Some("Looking for who's signed in".into());

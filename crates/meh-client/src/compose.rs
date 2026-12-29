@@ -534,7 +534,7 @@ fn about_its_agent(
         _ if waits_for_its_key => Some(is_coming()),
         Presence::Unknown if !is_refused => None,
         Presence::Coming | Presence::Unknown => Some(is_coming()),
-        Presence::Here | Presence::ComingOrFailed | Presence::Absent => None,
+        Presence::Here | Presence::Absent => None,
     }
 }
 
@@ -1223,34 +1223,14 @@ mod tests {
         };
         WorkerInfo {
             online: true,
-            problems: vec!["as an older mehd says it".into(), about_the_device.into()],
+            problems: vec![about_the_device.into()],
             agents: AgentsThere {
                 installing: Some(vec![harness.name().into()]),
                 failed_agents: Some([(harness.name().into(), failure)].into()),
-                problems_about_agents: 1,
                 ..AgentsThere::default()
             },
             ..WorkerInfo::default()
         }
-    }
-
-    #[test]
-    fn what_an_older_mehd_says_is_shown_and_nothing_more() {
-        let said = ["Codex isn't installed yet: no network", "git is missing"];
-        let sent = serde_json::json!({
-            "online": true, "installing": ["Codex"], "problems": said,
-        });
-        let info: WorkerInfo = serde_json::from_value(sent).unwrap();
-        assert_eq!(info.all_problems().collect::<Vec<_>>(), said);
-        assert_eq!(info.agent_failures().next(), None);
-        let its = state(&info);
-        assert_eq!(its.agent(Harness::Codex).unwrap().problems, said);
-        assert_eq!(its.presence(Harness::Codex), Presence::ComingOrFailed);
-        assert_eq!(
-            its.why_an_agent_is_missing(),
-            Some(said[0]),
-            "so it can't say to wait"
-        );
     }
 
     #[test]

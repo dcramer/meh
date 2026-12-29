@@ -226,7 +226,7 @@ impl WorkerInfo {
     }
 
     pub fn device_problems(&self) -> impl Iterator<Item = &String> {
-        self.problems.iter().skip(self.agents.problems_about_agents)
+        self.problems.iter()
     }
 
     pub fn all_problems(&self) -> impl Iterator<Item = String> {
@@ -294,7 +294,6 @@ mod tests {
             "installing": ["claude"],
             "problems": ["the disk is nearly full"],
             "failed_agents": { "claude": { "why": "no network", "is_outdated": false } },
-            "problems_about_agents": 0,
             "stale": [thread],
             "disk_bytes": 9,
             "update": {
