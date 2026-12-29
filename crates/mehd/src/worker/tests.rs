@@ -224,6 +224,15 @@ impl Fake {
     }
 
     fn numbered(&self, output: DurableOutput, form: bool) {
+        self.numbered_counted(output, form, None);
+    }
+
+    fn numbered_counted(
+        &self,
+        output: DurableOutput,
+        form: bool,
+        counted: Option<meh_proto::usage_totals::UsageTotals>,
+    ) {
         let mut script = self.0.lock().unwrap();
         script.next_seq += 1;
         let seq = script.next_seq;
@@ -231,7 +240,12 @@ impl Fake {
             .say
             .as_ref()
             .unwrap()
-            .send(SessionOutput::Durable(NumberedOutput { form, seq, output }))
+            .send(SessionOutput::Durable(NumberedOutput {
+                form,
+                counted: counted.map(Box::new),
+                seq,
+                output,
+            }))
             .unwrap();
     }
 
@@ -3002,6 +3016,78 @@ async fn an_agent_that_died_goes_on_from_the_total_it_started_with() {
         counted,
         [0, 100, 100, 3],
         "it saves its total when it's closed"
+    );
+}
+
+#[tokio::test]
+async fn authoritative_counted_heals_poisoned_baseline_and_survives_crash() {
+    let mut bench = Bench::new();
+    let thread = bench.idle_thread().await;
+    let tally = |output: u64| {
+        meh_proto::usage_totals::UsageTotals::from(Usage {
+            output,
+            ..Usage::default()
+        })
+    };
+    let finish_counted = async |bench: &mut Bench, text: &str, delta: u64, total: u64| {
+        bench.say_as_a_person(thread, text).await;
+        bench.started().await;
+        let event = EventKind::turn_finished(
+            TurnEnd::Finished,
+            Usage {
+                output: delta,
+                ..Usage::default()
+            },
+        );
+        bench
+            .fake
+            .numbered_counted(DurableOutput::Event(event), false, Some(tally(total)));
+        bench.until(is_over).await;
+    };
+
+    finish_counted(&mut bench, "one", 500, 500).await;
+    bench.restart();
+    finish_counted(&mut bench, "two", 0, 120).await;
+    bench.fake.0.lock().unwrap().say = None;
+    bench.is_settled().await;
+    finish_counted(&mut bench, "three", 15, 135).await;
+    bench.fake.0.lock().unwrap().say = None;
+    bench.is_settled().await;
+    finish_counted(&mut bench, "four", 5, 140).await;
+
+    let counted = bench.fake.0.lock().unwrap().counted.clone();
+    assert_eq!(counted, [0, 500, 120, 135]);
+}
+
+#[tokio::test]
+async fn discarded_empty_new_session_leaves_counted_at_zero() {
+    let mut bench = Bench::new();
+    bench.fake.0.lock().unwrap().is_slow = true;
+    let thread = bench.thread("one").await;
+    bench.is_settled().await;
+    let handover = bench.fake.0.lock().unwrap().unnamed.pop().unwrap();
+    bench.fake.durable(DurableOutput::Dropped(handover));
+    bench.fake.say(EventKind::TurnStarted);
+    let event = EventKind::turn_finished(
+        TurnEnd::Failed {
+            error: "failed before hearing".into(),
+        },
+        Usage::default(),
+    );
+    let total = meh_proto::usage_totals::UsageTotals::from(Usage {
+        output: 77,
+        ..Usage::default()
+    });
+    bench
+        .fake
+        .numbered_counted(DurableOutput::Event(event), false, Some(total));
+    bench.until(is_over).await;
+    bench.is_settled().await;
+    let local = bench.worker.local(thread).unwrap();
+    assert_eq!(local.session, None);
+    assert_eq!(
+        local.counted,
+        meh_proto::usage_totals::UsageTotals::default()
     );
 }
 

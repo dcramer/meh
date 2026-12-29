@@ -38,6 +38,7 @@ fn says_as(agent: &mpsc::UnboundedSender<SessionOutput>, kind: EventKind) {
     let output = DurableOutput::Event(kind);
     let said = SessionOutput::Durable(NumberedOutput {
         form: false,
+        counted: None,
         seq: 0,
         output,
     });

@@ -20,6 +20,7 @@ use meh_proto::{
     id::{QuestionId, ThreadId},
     profile::Harness,
     quota::Reading,
+    usage_totals::UsageTotals,
 };
 use meh_screens::host::Used;
 use serde::{Deserialize, Serialize};
@@ -129,6 +130,8 @@ pub enum DurableOutput {
 pub struct NumberedOutput {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub form: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counted: Option<Box<UsageTotals>>,
     pub seq: u64,
     pub output: DurableOutput,
 }
@@ -1697,6 +1700,7 @@ mod tests {
                     thread,
                     output: SessionOutput::Durable(NumberedOutput {
                         form: false,
+                        counted: None,
                         seq,
                         output: DurableOutput::Event(kind),
                     }),
@@ -1711,11 +1715,40 @@ mod tests {
                 thread,
                 output: SessionOutput::Durable(NumberedOutput {
                     form: false,
+                    counted: None,
                     seq: 20,
                     output: DurableOutput::Heard {
                         handover: "h1".to_owned(),
                         is_saved: true,
                     },
+                }),
+            },
+        );
+        assert_wire_json(
+            r#"{"push":"session_output","run_id":"run1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","output":{"Durable":{"counted":{"input":10,"output":20,"cache_read":0,"cache_write":0,"cost_micros":500},"seq":23,"output":{"Event":{"kind":"turn_finished","outcome":"finished","usage":{"input":1,"output":2,"cache_read":0,"cache_write":0,"cost_micros":50}}}}}}"#,
+            &RunnerPush::SessionOutput {
+                run_id: "run1".to_owned(),
+                thread,
+                output: SessionOutput::Durable(NumberedOutput {
+                    form: false,
+                    counted: Some(Box::new(UsageTotals::from(meh_proto::event::Usage {
+                        input: 10,
+                        output: 20,
+                        cache_read: 0,
+                        cache_write: 0,
+                        cost_micros: Some(500),
+                    }))),
+                    seq: 23,
+                    output: DurableOutput::Event(EventKind::turn_finished(
+                        TurnEnd::Finished,
+                        meh_proto::event::Usage {
+                            input: 1,
+                            output: 2,
+                            cache_read: 0,
+                            cache_write: 0,
+                            cost_micros: Some(50),
+                        },
+                    )),
                 }),
             },
         );
@@ -1726,6 +1759,7 @@ mod tests {
                 thread,
                 output: SessionOutput::Durable(NumberedOutput {
                     form: false,
+                    counted: None,
                     seq: 21,
                     output: DurableOutput::SendFailed {
                         handover: "h2".to_owned(),
@@ -1742,6 +1776,7 @@ mod tests {
                 thread,
                 output: SessionOutput::Durable(NumberedOutput {
                     form: false,
+                    counted: None,
                     seq: 22,
                     output: DurableOutput::AnswerFailed {
                         question,

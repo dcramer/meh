@@ -115,6 +115,19 @@ impl Serves {
     fn said(&self, output: Output) -> Said {
         match output {
             Output::Event(event) | Output::FormQuestion(event) => event_said(event),
+            Output::TurnFinished {
+                end,
+                usage,
+                counted,
+            } => Said::TurnEnded(wire::TurnEnded {
+                how: match end {
+                    TurnEnd::Finished => wire::Ended::Finished,
+                    TurnEnd::Interrupted => wire::Ended::Stopped,
+                    TurnEnd::Failed { error } => wire::Ended::Failed { error },
+                },
+                used: Some(*usage),
+                counted: Some(*counted),
+            }),
             Output::Live(live) => live_said(live),
             Output::Quota(readings) => {
                 let one = |its: meh_proto::quota::Reading| wire::Limit {
@@ -209,6 +222,7 @@ fn event_said(event: EventKind) -> Said {
                 TurnEnd::Failed { error } => wire::Ended::Failed { error },
             },
             used: Some(usage),
+            counted: None,
         }),
         EventKind::AgentMessage { id, content } => Said::Wrote(wire::Wrote {
             reply: id.to_string(),

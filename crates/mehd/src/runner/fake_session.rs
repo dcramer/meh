@@ -69,6 +69,7 @@ impl Says {
         let seq = self.last.fetch_add(1, Ordering::Relaxed) + 1;
         let numbered = NumberedOutput {
             form: false,
+            counted: None,
             seq,
             output,
         };

@@ -1851,6 +1851,23 @@ fn output_to_said(output: Output, names_threads: bool) -> Option<wire::Said> {
             Some(wire::Said::TurnEnded(wire::TurnEnded {
                 how,
                 used: Some(usage),
+                counted: None,
+            }))
+        }
+        Output::TurnFinished {
+            end,
+            usage,
+            counted,
+        } => {
+            let how = match end {
+                TurnEnd::Finished => wire::Ended::Finished,
+                TurnEnd::Interrupted => wire::Ended::Stopped,
+                TurnEnd::Failed { error } => wire::Ended::Failed { error },
+            };
+            Some(wire::Said::TurnEnded(wire::TurnEnded {
+                how,
+                used: Some(*usage),
+                counted: Some(*counted),
             }))
         }
         Output::Title(title) if names_threads => Some(wire::Said::Named { title }),

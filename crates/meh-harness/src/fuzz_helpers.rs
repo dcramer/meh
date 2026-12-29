@@ -87,6 +87,15 @@ pub fn can_be_passed_on(outputs: &[Output]) {
     for output in outputs {
         match output {
             Output::Event(event) | Output::FormQuestion(event) => comes_through(event),
+            Output::TurnFinished {
+                end,
+                usage,
+                counted,
+            } => {
+                comes_through(end);
+                comes_through(usage);
+                comes_through(counted);
+            }
             Output::Live(live) => comes_through(live),
             Output::Quota(readings) => comes_through(readings),
             _ => {}
@@ -125,7 +134,7 @@ impl Heard {
                 assert!(!self.in_turn, "began twice");
                 self.in_turn = true;
             }
-            Output::Event(EventKind::TurnFinished { .. }) => {
+            Output::Event(EventKind::TurnFinished { .. }) | Output::TurnFinished { .. } => {
                 assert!(self.in_turn, "ended twice");
                 (self.in_turn, self.question) = (false, None);
             }

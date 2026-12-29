@@ -49,6 +49,7 @@ async fn durable_outputs_ack_after_save_and_skip_replayed_seqs() {
     let say = bench.fake.0.lock().unwrap().say.clone().unwrap();
     say.send(SessionOutput::Durable(NumberedOutput {
         form: false,
+        counted: None,
         seq: last_seq,
         output: DurableOutput::Event(msg),
     }))

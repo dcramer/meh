@@ -55,7 +55,11 @@ impl UsageTotals {
         });
         Self {
             all,
-            by_model: new.filter(|(_, usage)| usage.total() > 0).collect(),
+            by_model: new
+                .filter(|(_, usage)| {
+                    usage.total() > 0 || usage.cost_micros.is_some_and(|cost| cost > 0)
+                })
+                .collect(),
         }
     }
 }

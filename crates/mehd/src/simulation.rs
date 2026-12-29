@@ -92,6 +92,7 @@ impl FakeAgentRuntime {
         let seq = *next;
         let _ = state.outputs[&thread].send(SessionOutput::Durable(NumberedOutput {
             form: false,
+            counted: None,
             seq,
             output,
         }));

@@ -29,12 +29,13 @@ use meh_link::{
 };
 use meh_proto::{
     content::Block,
-    event::{EventKind, Live, ModelChoice},
+    event::{EventKind, Live, ModelChoice, TurnEnd},
     extension::Provider,
     id::{ProfileId, QuestionId, ThreadId},
     profile::{Account, Harness, Model},
     quota::Reading,
     skills::Skill,
+    usage_totals::UsageTotals,
 };
 use model_service::GetsToItsModels;
 use processes::Environment;
@@ -107,6 +108,11 @@ pub fn now_ms() -> u64 {
 pub enum Output {
     FormQuestion(EventKind),
     Event(EventKind),
+    TurnFinished {
+        end: TurnEnd,
+        usage: Box<UsageTotals>,
+        counted: Box<UsageTotals>,
+    },
     Live(Live),
     Quota(Vec<Reading>),
     Capabilities(Capabilities),
@@ -115,7 +121,10 @@ pub enum Output {
     Title(String),
     SignedOut,
     CutOff(String),
-    Heard { handover: String, is_saved: bool },
+    Heard {
+        handover: String,
+        is_saved: bool,
+    },
     Dropped(String),
 }
 

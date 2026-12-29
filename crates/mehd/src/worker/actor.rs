@@ -52,6 +52,7 @@ use meh_proto::{
     id::{DeviceId, EditId, MessageId, QuestionId, SecretRequestId, ThreadId},
     quota::keep_newest,
     thread::{Summary, WaitsForYou},
+    usage_totals::UsageTotals,
 };
 use meh_thread::{
     ClientCursor, EnqueueOutcome, ExternalUpdate, Interrupt, ItemKind, Question, RunnerState,
@@ -1348,7 +1349,12 @@ impl Actor {
 
     async fn output(&mut self, output: Option<SessionOutput>) {
         match output {
-            Some(SessionOutput::Durable(NumberedOutput { seq, output, form })) => {
+            Some(SessionOutput::Durable(NumberedOutput {
+                seq,
+                output,
+                form,
+                counted,
+            })) => {
                 let run_id = self.process.run_id().map(str::to_owned);
                 if let Some(run_id) = &run_id
                     && seq > 0
@@ -1367,7 +1373,7 @@ impl Actor {
                 match output {
                     DurableOutput::Event(mut kind) => {
                         self.shared.media.describe(kind.content_mut()).await;
-                        self.agent_did(kind, form);
+                        self.agent_did(kind, form, counted);
                     }
                     DurableOutput::Session(session) => {
                         let mut local = self.next_local();
@@ -1510,7 +1516,7 @@ impl Actor {
                 Ok(Some(Event { kind: EventKind::Asked { id: asked, blocks: true, .. }, .. })) if asked == id)
     }
 
-    fn agent_did(&mut self, mut kind: EventKind, form: bool) {
+    fn agent_did(&mut self, mut kind: EventKind, form: bool, counted: Option<Box<UsageTotals>>) {
         if let EventKind::QuestionWithdrawn {
             id,
             dismissed: false,
@@ -1614,8 +1620,15 @@ impl Actor {
                 let goes_on = self.goes_on_after(end, &mut local, &mut change);
                 change.and(self.confirm_heard_handovers(&mut local));
                 change.and(self.mark_answers_heard());
+                let synced = counted.is_some();
+                match counted {
+                    Some(total) => local.counted = *total,
+                    None => local.counted.add(usage),
+                }
                 change.and(self.discard_empty_new_session(&mut local));
-                local.counted.add(usage);
+                if synced {
+                    self.process.counts_from(local.counted.clone());
+                }
                 let went_well = *end == TurnEnd::Finished;
                 let was_for_the_goal = local.goal_turns.is_for_the_goal();
                 local.goal_turns.finishes(self.did_something);

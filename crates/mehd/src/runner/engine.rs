@@ -27,6 +27,7 @@ use meh_proto::{
     event::EventKind,
     id::{MessageId, QuestionId, ThreadId},
     profile::Harness,
+    usage_totals::UsageTotals,
 };
 use serde_json::{Value, json};
 use std::{
@@ -154,6 +155,7 @@ impl SessionEntry {
                 state.unacked.push_back(NumberedOutput {
                     seq,
                     form: false,
+                    counted: None,
                     output: withdrawal(id),
                 });
             }
@@ -1449,6 +1451,19 @@ impl Engine {
                     }
                     self.push_durable(&entry, DurableOutput::Event(event));
                 }
+                Output::TurnFinished {
+                    end,
+                    usage,
+                    counted,
+                } => {
+                    self.drops_what_nobody_took(&entry);
+                    self.number_output(
+                        &entry,
+                        DurableOutput::Event(EventKind::turn_finished(end, *usage)),
+                        false,
+                        Some(counted),
+                    );
+                }
                 Output::HasNoPlans(has_none) => {
                     self.push_durable(&entry, DurableOutput::HasNoPlans(has_none))
                 }
@@ -1465,7 +1480,7 @@ impl Engine {
                     self.push_durable(&entry, DurableOutput::Heard { handover, is_saved })
                 }
                 Output::FormQuestion(event) => {
-                    self.number_output(&entry, DurableOutput::Event(event), true)
+                    self.number_output(&entry, DurableOutput::Event(event), true, None)
                 }
                 Output::Dropped(handover) => {
                     self.push_durable(&entry, DurableOutput::Dropped(handover))
@@ -1516,10 +1531,16 @@ impl Engine {
     }
 
     fn push_durable(&self, entry: &SessionEntry, output: DurableOutput) {
-        self.number_output(entry, output, false);
+        self.number_output(entry, output, false, None);
     }
 
-    fn number_output(&self, entry: &SessionEntry, output: DurableOutput, form: bool) {
+    fn number_output(
+        &self,
+        entry: &SessionEntry,
+        output: DurableOutput,
+        form: bool,
+        counted: Option<Box<UsageTotals>>,
+    ) {
         let attached = self.attached.lock().unwrap();
         let mut state = entry.state.lock().unwrap();
         if state.dismissed {
@@ -1568,7 +1589,12 @@ impl Engine {
             }
             _ => {}
         }
-        let numbered = NumberedOutput { form, seq, output };
+        let numbered = NumberedOutput {
+            form,
+            counted,
+            seq,
+            output,
+        };
         state.unacked.push_back(numbered.clone());
         if let Some(link) = attached.as_ref().filter(|link| link.began) {
             let _ = link.conn.send_push(&RunnerPush::SessionOutput {
@@ -2314,6 +2340,7 @@ mod tests {
                         thread: bench.thread,
                         output: SessionOutput::Durable(NumberedOutput {
                             form: false,
+                            counted: None,
                             seq,
                             output
                         }),
@@ -2390,6 +2417,7 @@ mod tests {
                     offer: None,
                 }),
                 true,
+                None,
             )
         };
         ask(1);

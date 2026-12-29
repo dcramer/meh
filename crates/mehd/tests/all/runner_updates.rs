@@ -1470,6 +1470,7 @@ async fn a_new_mehd_works_with_an_older_release_runner_and_drains_it() {
                                 thread: t_old,
                                 output: SessionOutput::Durable(NumberedOutput {
                                     form: false,
+                                    counted: None,
                                     seq: 2,
                                     output: DurableOutput::Event(EventKind::AgentMessage {
                                         id: meh_proto::id::MessageId::made_at(2),
@@ -1482,6 +1483,7 @@ async fn a_new_mehd_works_with_an_older_release_runner_and_drains_it() {
                                 thread: t_old,
                                 output: SessionOutput::Durable(NumberedOutput {
                                     form: false,
+                                    counted: None,
                                     seq: 3,
                                     output: DurableOutput::Event(EventKind::turn_finished(
                                         TurnEnd::Finished,
@@ -1506,6 +1508,7 @@ async fn a_new_mehd_works_with_an_older_release_runner_and_drains_it() {
                                 thread: t_old,
                                 output: SessionOutput::Durable(NumberedOutput {
                                     form: false,
+                                    counted: None,
                                     seq: 4,
                                     output: DurableOutput::Ended { error: None },
                                 }),

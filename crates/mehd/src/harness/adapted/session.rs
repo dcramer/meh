@@ -152,11 +152,22 @@ impl State {
         failed.collect()
     }
 
-    fn ends(&mut self, end: TurnEnd, its_own_count: Option<UsageTotals>) -> Vec<Output> {
+    fn ends(
+        &mut self,
+        end: TurnEnd,
+        its_own_count: Option<UsageTotals>,
+        counted: Option<UsageTotals>,
+    ) -> Vec<Output> {
         let mut outputs = self.leaves_the_turn();
-        let counted = std::mem::take(&mut self.used);
-        let used = its_own_count.unwrap_or(counted);
-        outputs.push(Output::Event(EventKind::turn_finished(end, used)));
+        let used = its_own_count.unwrap_or_else(|| std::mem::take(&mut self.used));
+        outputs.push(match counted {
+            Some(counted) => Output::TurnFinished {
+                end,
+                usage: Box::new(used),
+                counted: Box::new(counted),
+            },
+            None => Output::Event(EventKind::turn_finished(end, used)),
+        });
         outputs
     }
 
@@ -172,7 +183,7 @@ impl State {
         };
         tracing::warn!("{error}");
         match method {
-            wire::TURN_ENDED if self.in_turn => self.ends(TurnEnd::Failed { error }, None),
+            wire::TURN_ENDED if self.in_turn => self.ends(TurnEnd::Failed { error }, None, None),
             wire::CUT_OFF => self.is_gone(error),
             _ if waits_for_an_answer => self.is_gone(error),
             _ => vec![],
@@ -189,13 +200,13 @@ impl State {
                 (self.in_turn, self.rests) = (true, false);
                 event(EventKind::TurnStarted)
             }
-            Said::TurnEnded(wire::TurnEnded { how, used }) if self.in_turn => {
+            Said::TurnEnded(wire::TurnEnded { how, used, counted }) if self.in_turn => {
                 let end = match how {
                     Ended::Finished => TurnEnd::Finished,
                     Ended::Stopped => TurnEnd::Interrupted,
                     Ended::Failed { error } => TurnEnd::Failed { error },
                 };
-                self.ends(end, used)
+                self.ends(end, used, counted)
             }
             Said::CutOff { error } => self.is_gone(error),
             Said::Heard { message, saved }

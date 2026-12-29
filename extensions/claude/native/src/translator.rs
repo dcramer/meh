@@ -440,7 +440,7 @@ impl Translator {
         let Some(session) = session.as_str() else {
             return vec![];
         };
-        if self.session.is_empty() || self.session == session {
+        if session.is_empty() || self.session.is_empty() || self.session == session {
             return vec![];
         }
         session.clone_into(&mut self.session);
@@ -947,7 +947,8 @@ impl Translator {
     }
 
     fn turn_finished(&mut self, result: &Value, now_ms: u64) -> Vec<Output> {
-        let usage = self.count(read_total(result));
+        let failed = result["is_error"] == true || result["subtype"] != "success";
+        let (usage, counted) = self.count(read_total(result), failed);
         self.turn_ended_ms = now_ms;
         if !std::mem::take(&mut self.told_its_plans) {
             self.forget_what_was_due(now_ms);
@@ -962,11 +963,12 @@ impl Translator {
             .retain(|id, _| self.steps.contains_key(id));
         self.planning.clear();
 
+        let mut out = vec![];
+
         let full = self.full.take().filter(|(_, at)| *at > now_ms);
         let signed_out = std::mem::take(&mut self.signed_out);
         let stopped = std::mem::take(&mut self.interrupting);
-        let failed = result["is_error"] == true || result["subtype"] != "success";
-        let mut out = self.tell_what_it_plans();
+        out.extend(self.tell_what_it_plans());
         let left = self.responding.take().filter(|_| failed);
         out.extend(left.map(|left| left.ends(None, true, now_ms)));
         let refused = self.refused.take().map(EventKind::blocked);
@@ -992,20 +994,36 @@ impl Translator {
                 error: error_text(result),
             },
         };
-        out.push(Output::Event(EventKind::turn_finished(end, usage)));
+        out.push(match counted {
+            Some(counted) => Output::TurnFinished {
+                end,
+                usage: Box::new(usage),
+                counted: Box::new(counted),
+            },
+            None => Output::Event(EventKind::turn_finished(end, usage)),
+        });
         out
     }
 
-    fn count(&mut self, total: UsageTotals) -> UsageTotals {
+    fn count(&mut self, total: UsageTotals, failed: bool) -> (UsageTotals, Option<UsageTotals>) {
         if Usage::default().includes(&total.all) {
-            return UsageTotals::default();
+            return (UsageTotals::default(), None);
         }
-        let before = std::mem::replace(&mut self.total, total.clone());
-        if total.all.includes(&before.all) {
-            total.since(&before)
-        } else {
-            total
+        let usage = total.since(&self.total);
+        let missing_cost = self.total.all.cost_micros.is_some() && total.all.cost_micros.is_none()
+            || self.total.all.cost_micros.is_some_and(|before| before > 0)
+                && total.all.cost_micros == Some(0);
+        let missing_tokens = self.total.all.total() > 0 && total.all.total() == 0;
+        if total.all.includes(&self.total.all) && !missing_cost {
+            self.total = total.clone();
+            return (usage, Some(total));
         }
+        if failed || missing_cost || missing_tokens {
+            self.total.add(&usage);
+            return (usage, None);
+        }
+        self.total = total.clone();
+        (usage, Some(total))
     }
 
     fn relative(&self, path: &str) -> String {
@@ -1061,7 +1079,11 @@ fn error_text(result: &Value) -> String {
 }
 
 fn read_total(result: &Value) -> UsageTotals {
-    let micros = |usd: &Value| usd.as_f64().map(|usd| (usd * 1e6).round() as u64);
+    let micros = |usd: &Value| {
+        usd.as_f64()
+            .filter(|usd| usd.is_finite() && *usd >= 0.0 && *usd < 1e9)
+            .map(|usd| (usd * 1e6).round() as u64)
+    };
     let models = result["modelUsage"].as_object().into_iter().flatten();
     let by_model: BTreeMap<_, _> = models
         .map(|(name, model)| {
@@ -1076,10 +1098,24 @@ fn read_total(result: &Value) -> UsageTotals {
             (name.clone(), usage)
         })
         .collect();
+    let summed: Usage = by_model.values().copied().sum();
+    let summed_cost = (!by_model.is_empty()
+        && by_model.values().all(|usage| usage.cost_micros.is_some()))
+    .then_some(summed.cost_micros)
+    .flatten();
+    let total_cost = &result["total_cost_usd"];
+    let cost_micros = if total_cost.is_null() {
+        summed_cost
+    } else {
+        match micros(total_cost) {
+            Some(0) => summed_cost.filter(|cost| *cost > 0).or(Some(0)),
+            other => other,
+        }
+    };
     UsageTotals {
         all: Usage {
-            cost_micros: micros(&result["total_cost_usd"]),
-            ..by_model.values().copied().sum()
+            cost_micros,
+            ..summed
         },
         by_model,
     }
@@ -1147,6 +1183,9 @@ mod tests {
             .into_iter()
             .filter_map(|o| match o {
                 Output::Event(kind) => Some(kind),
+                Output::TurnFinished { end, usage, .. } => {
+                    Some(EventKind::turn_finished(end, *usage))
+                }
                 _ => None,
             })
             .collect()
@@ -1431,11 +1470,176 @@ mod tests {
         assert_eq!(finishes(&mut claude, 140).all.output, 3);
         assert_eq!(
             finishes(&mut claude, 5).all.output,
-            5,
-            "it began at zero again"
+            0,
+            "a drop in the same session never dumps the cumulative total"
         );
-        assert_eq!(finishes(&mut claude, 9).all.output, 4);
+        assert_eq!(
+            finishes(&mut claude, 9).all.output,
+            4,
+            "and the baseline resyncs so the next turn is exact"
+        );
         assert!(used.knows_the_models());
+    }
+
+    #[test]
+    fn poisoned_or_dipped_baseline_heals_without_dumping_cumulative_cost() {
+        let send = |claude: &mut Translator, result: Value| -> (UsageTotals, Option<UsageTotals>) {
+            let out = claude.message(&result, NOW);
+            match out.into_iter().last() {
+                Some(Output::TurnFinished { usage, counted, .. }) => (*usage, Some(*counted)),
+                Some(Output::Event(EventKind::TurnFinished { usage, .. })) => (usage, None),
+                other => panic!("{other:?}"),
+            }
+        };
+        let ok = |input: u64, output: u64, cost: f64| {
+            json!({"type": "result", "subtype": "success",
+                "total_cost_usd": cost,
+                "modelUsage": {"opus": {"inputTokens": input, "outputTokens": output, "costUSD": cost}}})
+        };
+
+        let poisoned = UsageTotals::from(Usage {
+            input: 10_000_000,
+            output: 500_000,
+            cost_micros: Some(10_000_000_000),
+            ..Usage::default()
+        });
+        let mut claude = Translator::going_on("/work", poisoned, true);
+        let (delta, synced) = send(&mut claude, ok(744_000, 3_700, 358.0));
+        assert_eq!(delta.all.output, 0, "never dumps cumulative total");
+        assert_eq!(delta.all.cost_micros, Some(0));
+        let synced = synced.expect("complete success result resyncs baseline");
+        assert_eq!(synced.all.cost_micros, Some(358_000_000));
+
+        let mut resumed = Translator::going_on("/work", synced, true);
+        let (delta, synced2) = send(&mut resumed, ok(745_000, 3_900, 359.25));
+        assert_eq!(delta.all.input, 1_000);
+        assert_eq!(delta.all.output, 200);
+        assert_eq!(delta.all.cost_micros, Some(1_250_000));
+        assert_eq!(synced2.unwrap().all.cost_micros, Some(359_250_000));
+
+        let (delta, synced3) = send(&mut resumed, ok(746_500, 4_000, 359.249_999));
+        assert_eq!(delta.all.input, 1_500);
+        assert_eq!(delta.all.output, 100);
+        assert_eq!(delta.all.cost_micros, Some(0));
+        assert_eq!(synced3.unwrap().all.cost_micros, Some(359_249_999));
+
+        let partial_err = json!({"type": "result", "subtype": "error_during_execution",
+            "is_error": true, "total_cost_usd": 1.0,
+            "modelUsage": {"opus": {"inputTokens": 500, "outputTokens": 50, "costUSD": 1.0}}});
+        let (delta, synced_err) = send(&mut resumed, partial_err);
+        assert_eq!(delta.all.output, 0);
+        assert_eq!(
+            synced_err, None,
+            "failed partial result leaves baseline intact"
+        );
+        let (delta, _) = send(&mut resumed, ok(747_000, 4_050, 360.249_999));
+        assert_eq!(delta.all.input, 500);
+        assert_eq!(delta.all.cost_micros, Some(1_000_000));
+
+        let no_cost = json!({"type": "result", "subtype": "success",
+            "modelUsage": {"opus": {"inputTokens": 500, "outputTokens": 50}}});
+        assert_eq!(send(&mut resumed, no_cost).1, None);
+        let no_tokens = json!({"type": "result", "subtype": "success", "total_cost_usd": 1.0});
+        assert_eq!(send(&mut resumed, no_tokens).1, None);
+        let (delta, _) = send(&mut resumed, ok(747_200, 4_060, 360.749_999));
+        assert_eq!(delta.all.input, 200);
+        assert_eq!(delta.all.cost_micros, Some(500_000));
+
+        let model_only_cost = json!({"type": "result", "subtype": "success",
+            "modelUsage": {"opus": {"inputTokens": 747_300, "outputTokens": 4_070, "costUSD": 361.0}}});
+        let (delta, synced4) = send(&mut resumed, model_only_cost);
+        assert_eq!(delta.all.cost_micros, Some(250_001));
+        assert_eq!(synced4.unwrap().all.cost_micros, Some(361_000_000));
+
+        let negative_cost = json!({"type": "result", "subtype": "success",
+            "total_cost_usd": -5.0,
+            "modelUsage": {"opus": {"inputTokens": 100, "outputTokens": 10, "costUSD": 5.0}}});
+        assert_eq!(send(&mut resumed, negative_cost).1, None);
+        let huge_cost = json!({"type": "result", "subtype": "success",
+            "total_cost_usd": 1e300,
+            "modelUsage": {"opus": {"inputTokens": 100, "outputTokens": 10, "costUSD": 5.0}}});
+        assert_eq!(send(&mut resumed, huge_cost).1, None);
+
+        let partial_model_costs = json!({"type": "result", "subtype": "success",
+        "modelUsage": {
+            "opus": {"inputTokens": 100, "outputTokens": 10},
+            "haiku": {"inputTokens": 50, "outputTokens": 5, "costUSD": 0.01}
+        }});
+        assert_eq!(send(&mut resumed, partial_model_costs).1, None);
+
+        let zero_cost_with_model = json!({"type": "result", "subtype": "success",
+            "total_cost_usd": 0.0,
+            "modelUsage": {"opus": {"inputTokens": 747_400, "outputTokens": 4_080, "costUSD": 361.5}}});
+        let (delta, synced5) = send(&mut resumed, zero_cost_with_model);
+        assert_eq!(delta.all.cost_micros, Some(500_000));
+        assert_eq!(synced5.unwrap().all.cost_micros, Some(361_500_000));
+
+        let zero_cost_only = json!({"type": "result", "subtype": "success",
+            "total_cost_usd": 0.0,
+            "modelUsage": {"opus": {"inputTokens": 747_500, "outputTokens": 4_090}}});
+        let (delta, synced6) = send(&mut resumed, zero_cost_only);
+        assert_eq!(delta.all.input, 100);
+        assert_eq!(delta.all.cost_micros, Some(0));
+        assert_eq!(synced6, None);
+
+        let higher_tokens_no_cost = json!({"type": "result", "subtype": "success",
+            "modelUsage": {"opus": {"inputTokens": 748_000, "outputTokens": 4_100}}});
+        let (delta, synced7) = send(&mut resumed, higher_tokens_no_cost);
+        assert_eq!(delta.all.input, 500);
+        assert_eq!(delta.all.output, 10);
+        assert_eq!(delta.all.cost_micros, None);
+        assert_eq!(synced7, None);
+        let (delta, synced8) = send(&mut resumed, ok(748_200, 4_120, 362.0));
+        assert_eq!(delta.all.input, 200);
+        assert_eq!(delta.all.output, 20);
+        assert_eq!(delta.all.cost_micros, Some(500_000));
+        assert_eq!(synced8.unwrap().all.cost_micros, Some(362_000_000));
+
+        let higher_cost_failed = json!({"type": "result", "subtype": "error_during_execution",
+            "is_error": true, "total_cost_usd": 365.0,
+            "modelUsage": {"opus": {"inputTokens": 500, "outputTokens": 50, "costUSD": 365.0}}});
+        let (delta, synced9) = send(&mut resumed, higher_cost_failed);
+        assert_eq!(delta.all.input, 0);
+        assert_eq!(delta.all.cost_micros, Some(3_000_000));
+        assert_eq!(synced9, None);
+        let (delta, synced10) = send(&mut resumed, ok(748_500, 4_150, 365.5));
+        assert_eq!(delta.all.input, 300);
+        assert_eq!(delta.all.cost_micros, Some(500_000));
+        assert_eq!(
+            delta.by_model.get("opus").and_then(|u| u.cost_micros),
+            Some(500_000)
+        );
+        assert_eq!(synced10.unwrap().all.cost_micros, Some(365_500_000));
+
+        let mut free_session = Translator::going_on(
+            "/work",
+            UsageTotals::from(Usage {
+                input: 100,
+                cost_micros: Some(0),
+                ..Usage::default()
+            }),
+            true,
+        );
+        let no_cost_on_free = json!({"type": "result", "subtype": "success",
+            "modelUsage": {"opus": {"inputTokens": 200}}});
+        let (delta, synced_free) = send(&mut free_session, no_cost_on_free);
+        assert_eq!(delta.all.input, 100);
+        assert_eq!(synced_free, None);
+        assert_eq!(free_session.total.all.cost_micros, Some(0));
+
+        resumed.session = "sess-1".into();
+        let different_session_result = json!({"type": "result", "subtype": "success",
+            "session_id": "sess-2", "total_cost_usd": 366.0,
+            "modelUsage": {"opus": {"inputTokens": 748_600, "outputTokens": 4_160, "costUSD": 366.0}}});
+        let out = resumed.message(&different_session_result, NOW);
+        assert!(
+            !out.iter().any(|o| matches!(o, Output::Session(_))),
+            "{out:?}"
+        );
+
+        let empty_init = json!({"type": "system", "subtype": "init", "session_id": ""});
+        assert!(resumed.message(&empty_init, NOW).is_empty());
+        assert_eq!(resumed.session, "sess-1");
     }
 
     #[test]
