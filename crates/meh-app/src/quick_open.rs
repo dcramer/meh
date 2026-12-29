@@ -36,6 +36,7 @@ const TYPING_RESTS: Duration = Duration::from_millis(120);
 
 pub struct Search {
     gateway: DeviceId,
+    spaces: bool,
     looking: Looking,
     trouble: Option<String>,
     _asking: Vec<Task<()>>,
@@ -75,6 +76,14 @@ impl Shell {
         }
     }
 
+    pub fn follow_search(&mut self, cx: &mut Context<Self>) {
+        if let Some(search) = self.looking()
+            && search.spaces != self.hub.read(cx).index.state.advanced.spaces
+        {
+            self.search_again(cx);
+        }
+    }
+
     fn search(&mut self, cx: &mut Context<Self>) {
         let link = self.link(cx);
         let index = &self.hub.read(cx).index;
@@ -85,6 +94,7 @@ impl Shell {
             return;
         };
         let gateway = link.paired().gateway;
+        let spaces = index.state.advanced.spaces;
         let typed = field.read(cx).value();
         let before = list.search.take();
         let read = Typed::read(index, &typed);
@@ -94,6 +104,7 @@ impl Shell {
             looking.give_up();
             list.search = Some(Search {
                 gateway,
+                spaces,
                 looking,
                 trouble: read.no_project,
                 _asking: vec![],
@@ -111,6 +122,7 @@ impl Shell {
         let said = said.map(|said| Self::ask_what_was_said(link, said, cx));
         list.search = Some(Search {
             gateway,
+            spaces,
             looking,
             trouble: None,
             _asking: titles.into_iter().chain(said).collect(),

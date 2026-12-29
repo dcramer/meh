@@ -1346,6 +1346,9 @@ impl Fake for Mock {
         let needle = search.words.trim().to_ascii_lowercase();
         let mut by_worker: HashMap<DeviceId, Vec<Hit>> = HashMap::new();
         for (&thread, log) in &world.threads {
+            if !log.target.is_shown_if(search.knows_spaces) {
+                continue;
+            }
             if let Some(project) = search.project
                 && !log.target.is_in(project)
             {

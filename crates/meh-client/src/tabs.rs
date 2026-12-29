@@ -298,7 +298,12 @@ pub fn root_of(index: &Index, thread: ThreadId) -> ThreadId {
     let parent = |id| index.threads.get(&id)?.summary.parent;
     std::iter::once(thread)
         .chain(ancestors(thread, parent))
-        .filter(|id| index.threads.contains_key(id))
+        .filter(|id| {
+            index
+                .threads
+                .get(id)
+                .is_some_and(|it| it.target.is_shown_if(index.state.advanced.spaces))
+        })
         .last()
         .unwrap_or(thread)
 }

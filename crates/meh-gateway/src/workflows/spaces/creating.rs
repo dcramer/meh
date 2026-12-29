@@ -8,7 +8,10 @@ use crate::{
 use meh_link::{
     api::{
         Scope, SpaceSummary,
-        spaces::{CreateSpace, MAX_BRIEF_BYTES, SpaceInputs, valid_group, valid_links, valid_name},
+        spaces::{
+            CreateSpace, MAX_BRIEF_BYTES, SPACES_OFF, SpaceInputs, valid_group, valid_links,
+            valid_name,
+        },
         worker_commands::CreateSpaceFolder,
     },
     rpc::RpcError,
@@ -53,6 +56,9 @@ pub(super) async fn create_space(
     let _alone = lock.lock().await;
     let known = gateway.with(|core| {
         let view = core.view();
+        if !view.index().state.advanced.spaces {
+            return Err(RpcError::from(SPACES_OFF).into());
+        }
         match view.index().spaces.contains_key(&space) {
             true => spaces::find_editable(&view, space).map(Some),
             false => Ok(None),
@@ -91,6 +97,9 @@ async fn makes(
     let caller = gateway.admits_again(caller, &[Scope::Admin])?;
     let save = |step: &mut Step| {
         let settings = step.settings();
+        if !settings.advanced.spaces {
+            return Err(RpcError::from(SPACES_OFF).into());
+        }
         spaces::can_own(settings, owner, &planned.group)?;
         valid_links(settings, planned.group.as_ref(), &planned.linked_projects)?;
         spaces::keep_folder(step, space)?;

@@ -22,6 +22,37 @@ fn titles(groups: &[Group]) -> Vec<(&'static str, Vec<&str>)> {
 }
 
 #[test]
+fn spaces_only_appear_in_jump_and_search_when_enabled() {
+    let mut bench = Bench::new();
+    bench.device_is(|worker| worker.spaces.is_supported = true);
+    let (_, home) = bench.space("Home");
+    let child = bench.thread("Plumbing", |s| s.parent = Some(home));
+    let looking = found(vec![hit(home, By::You, "repairs")]);
+    assert!(!bench.index.state.advanced.spaces);
+    for on in [false, true, false] {
+        bench.index.state.advanced.spaces = on;
+        let index = &bench.index;
+        let shows = |typed, place| {
+            groups(index, typed, &looking, &Pages::default(), NOW)
+                .iter()
+                .flat_map(|group| &group.found)
+                .any(|item| item.place == place)
+        };
+        assert_eq!(shows("", Place::NewSpace), on);
+        assert_eq!(shows("new space", Place::NewSpace), on);
+        assert_eq!(shows("", Place::Thread(home)), on);
+        assert_eq!(shows("Home", Place::Thread(home)), on);
+        assert_eq!(shows("repairs", Place::Thread(home)), on);
+        assert!(shows("Plumbing", Place::Thread(child)));
+        assert_eq!(crate::parent(index, child).is_some(), on);
+        assert_eq!(crate::tabs::root_of(index, child) == home, on);
+        let typed = Typed::read(index, "repairs");
+        assert_eq!(typed.search().unwrap().knows_spaces, on);
+        assert_eq!(typed.titles().unwrap().knows_spaces, on);
+    }
+}
+
+#[test]
 fn it_finds_threads_projects_and_settings() {
     let mut bench = Bench::new();
     let race = bench.thread("Fix token refresh race", |s| s.last_active_ms = 5);

@@ -173,6 +173,7 @@ fn latest(index: &Index, is_there: impl Fn(&Listed) -> bool, now: u64) -> Vec<Ne
     let threads = index.threads.iter();
     let mut threads: Vec<_> = threads
         .filter(|(_, its)| its.summary.archived.is_none() && is_there(its))
+        .filter(|(_, its)| !crate::sidebar::is_in_a_hidden_space(index, its.target))
         .map(|(id, its)| (its.summary.last_active_ms, *id, its))
         .collect();
     threads.sort_unstable_by_key(|(active, id, _)| Reverse((*active, *id)));

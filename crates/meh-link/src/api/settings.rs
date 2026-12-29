@@ -762,3 +762,30 @@ impl Grouped {
         Ok(())
     }
 }
+
+#[test]
+fn spaces_are_opt_in_and_only_saved_when_on() {
+    use crate::shared::limits::SystemLimits;
+    use serde_json::json;
+
+    let mut state = State::default();
+    assert!(!state.advanced.spaces);
+    for (on, audit) in [(true, "turned Spaces on"), (false, "turned Spaces off")] {
+        let wire = json!({"type": "advanced", "limit": {"spaces": on}});
+        let change: Change = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(json!(change), wire);
+        assert_eq!(change.describe(&state), audit);
+        change.apply(&mut state, 0).unwrap();
+        assert_eq!(
+            state.advanced,
+            SystemLimits {
+                spaces: on,
+                ..SystemLimits::USUAL
+            }
+        );
+        let saved = json!(state.advanced);
+        assert_eq!(saved.get("spaces"), on.then_some(&Value::Bool(true)));
+        let read: SystemLimits = serde_json::from_value(saved).unwrap();
+        assert_eq!(read, state.advanced);
+    }
+}

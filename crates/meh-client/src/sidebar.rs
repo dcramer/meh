@@ -147,7 +147,7 @@ pub fn top_of(index: &Index, showing: &Showing, thread: ThreadId) -> Option<Thre
     let shows = |id: &ThreadId| {
         let listed = index.threads.get(id);
         listed.is_some_and(|listed| {
-            !showing.is_put_away(*id, listed) && !is_in_a_deleted_space(index, listed.target)
+            !showing.is_put_away(*id, listed) && !is_in_a_hidden_space(index, listed.target)
         })
     };
     once(thread)
@@ -158,9 +158,10 @@ pub fn top_of(index: &Index, showing: &Showing, thread: ThreadId) -> Option<Thre
 
 const UNAVAILABLE: &str = "unavailable";
 
-pub fn is_in_a_deleted_space(index: &Index, target: ThreadTarget) -> bool {
-    let space = target.space();
-    space.is_some_and(|id| index.spaces.get(&id).is_none_or(|its| its.deleting))
+pub fn is_in_a_hidden_space(index: &Index, target: ThreadTarget) -> bool {
+    target.space().is_some_and(|id| {
+        !index.state.advanced.spaces || index.spaces.get(&id).is_none_or(|its| its.deleting)
+    })
 }
 
 struct Icons {
@@ -534,6 +535,7 @@ fn more_urgent_than_its_pr(status: &Status) -> Option<String> {
 pub fn waiting(index: &Index) -> Vec<ThreadId> {
     let threads = index.threads.iter();
     let mut waiting: Vec<_> = threads
+        .filter(|(_, listed)| !is_in_a_hidden_space(index, listed.target))
         .filter_map(|(&id, listed)| Some((listed.status.needs_since_ms?, id)))
         .collect();
     waiting.sort();
@@ -543,6 +545,7 @@ pub fn waiting(index: &Index) -> Vec<ThreadId> {
 pub fn unread(index: &Index) -> Vec<ThreadId> {
     let threads = index.threads.iter();
     let mut unread: Vec<_> = threads
+        .filter(|(_, listed)| !is_in_a_hidden_space(index, listed.target))
         .filter(|(_, listed)| listed.summary.archived.is_none() && listed.status.is_unread)
         .map(|(&id, listed)| (listed.summary.last_active_ms, id))
         .collect();
@@ -981,6 +984,8 @@ pub(crate) mod tests {
         let pinned = bench.index.threads.get_mut(&music).unwrap();
         pinned.summary.pinned = true;
 
+        assert_eq!(sections(&bench.index, &showing, 0), before);
+        bench.index.state.advanced.spaces = true;
         let list = sections(&bench.index, &showing, 0);
         assert_eq!(lines(&list)[..3], ["spaces", "  Home", "  Music"]);
         assert_eq!(list[0].name, "", "it has no label");
@@ -989,6 +994,11 @@ pub(crate) mod tests {
         let its = row.space.as_ref().unwrap();
         assert_eq!((its.id, row.thread), (home, thread));
         assert_eq!(its.icon.label, "H");
+
+        bench.index.state.advanced.spaces = false;
+        assert_eq!(sections(&bench.index, &showing, 0), before);
+        bench.index.state.advanced.spaces = true;
+        assert_eq!(sections(&bench.index, &showing, 0), list);
 
         for listed in [thread, music] {
             let listed = bench.index.threads.get_mut(&listed).unwrap();
@@ -1000,6 +1010,7 @@ pub(crate) mod tests {
     #[test]
     fn a_space_shows_what_waits_below_it_but_not_what_a_child_finished() {
         let mut bench = Bench::new();
+        bench.index.state.advanced.spaces = true;
         let (space, thread) = bench.space("Home");
         let child = bench.thread("Fix race", |s| {
             s.parent = Some(thread);
@@ -1034,6 +1045,7 @@ pub(crate) mod tests {
     #[test]
     fn a_space_isnt_older_and_says_when_its_device_is_offline() {
         let mut bench = Bench::new();
+        bench.index.state.advanced.spaces = true;
         let (_, thread) = bench.space("Home");
         let its = bench.index.threads.get_mut(&thread).unwrap();
         its.changes(|s| s.last_active_ms = 1);

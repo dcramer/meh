@@ -159,8 +159,11 @@ impl<'a> Named<'a> {
 
     pub fn parent(self, thread: ThreadId) -> Option<(ThreadId, String)> {
         let parent = self.get(thread)?.summary.parent?;
-        let title = self.get(parent)?.summary.title.clone();
-        Some((parent, title))
+        let listed = self.get(parent)?;
+        listed
+            .target
+            .is_shown_if(self.index.state.advanced.spaces)
+            .then(|| (parent, listed.summary.title.clone()))
     }
 }
 

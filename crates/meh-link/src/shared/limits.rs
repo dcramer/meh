@@ -47,6 +47,8 @@ pub struct SystemLimits {
     pub turns_for_an_older_mehd: u32,
     pub subthreads: u32,
     pub parcel_bytes: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub spaces: bool,
 }
 
 impl Default for SystemLimits {
@@ -72,6 +74,7 @@ pub enum LimitChange {
     ParcelBytes(u64),
     #[serde(rename = "turns_alone")]
     FromAnOlderApp(u32),
+    Spaces(bool),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -106,6 +109,7 @@ impl SystemLimits {
         turns_for_an_older_mehd: u32::MAX,
         subthreads: 6,
         parcel_bytes: 10 * GB,
+        spaces: false,
     };
 
     pub fn finished_stays_ms(&self) -> Option<u64> {
@@ -207,6 +211,7 @@ impl SystemLimits {
                 within(&PARCEL, &bytes, size)?;
                 self.parcel_bytes = bytes;
             }
+            LimitChange::Spaces(on) => self.spaces = on,
             LimitChange::FromAnOlderApp(_) => {
                 return Err("Threads have no limit on turns anymore. Update the app.".to_owned());
             }
@@ -279,6 +284,8 @@ impl LimitChange {
                     format_bytes(bytes)
                 )
             }
+            Self::Spaces(true) => "turned Spaces on".to_owned(),
+            Self::Spaces(false) => "turned Spaces off".to_owned(),
             Self::FromAnOlderApp(_) => "asked for a limit that this meh doesn't have".to_owned(),
         }
     }

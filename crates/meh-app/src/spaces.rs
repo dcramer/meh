@@ -37,6 +37,9 @@ pub struct Creating {
 impl Shell {
     pub fn new_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let hub = self.hub.clone();
+        if !spaces::can_create(&hub.read(cx).index) {
+            return;
+        }
         let new = NewSpace::on(&hub.read(cx).index, now_ms());
         let (spots, holes) = (self.spots.clone(), self.holes.clone());
         let form = cx.new(|cx| SpaceForm::to_create(new, (hub, spots, holes), window, cx));

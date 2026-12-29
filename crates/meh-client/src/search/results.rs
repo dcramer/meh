@@ -2,7 +2,7 @@ use super::{Looking, MOST_THREADS, Quoted, Typed};
 use crate::{
     extensions::{Page, PageOfAccount, Pages},
     formatting, project_name,
-    sidebar::{self, Place, is_in_a_deleted_space},
+    sidebar::{self, Place, is_in_a_hidden_space},
     skills,
     spaces::can_create,
     views,
@@ -115,7 +115,7 @@ fn before_you_type(
     let open = index.threads.iter();
     let mut open: Vec<_> = open
         .filter(|(_, listed)| listed.summary.archived.is_none())
-        .filter(|(_, listed)| !is_in_a_deleted_space(index, listed.target))
+        .filter(|(_, listed)| !is_in_a_hidden_space(index, listed.target))
         .collect();
     open.sort_unstable_by_key(|(id, listed)| Reverse((listed.summary.last_active_ms, **id)));
     let recent = open.into_iter().take(MOST_THREADS);
@@ -165,7 +165,7 @@ fn threads_named(index: &Index, looking: &Looking, read: &Typed, now: u64) -> Ve
         return vec![];
     }
     let all = looking.knows(index).all();
-    let all = all.filter(|(_, its)| !is_in_a_deleted_space(index, its.target));
+    let all = all.filter(|(_, its)| !is_in_a_hidden_space(index, its.target));
     let all = all.filter(|(_, its)| read.project.is_none_or(|only| its.target.is_in(only)));
     let matches = all.filter_map(|(id, listed)| {
         let SearchMatch { score, recent } = title_fits(&index.state, &read.words, listed)?;

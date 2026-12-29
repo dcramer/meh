@@ -163,6 +163,12 @@ impl At {
         }
     }
 
+    fn is_disabled_space(self, index: &Index) -> bool {
+        self.thread()
+            .and_then(|id| index.threads.get(&id))
+            .is_some_and(|listed| !listed.target.is_shown_if(index.state.advanced.spaces))
+    }
+
     fn is_in(self, index: &Index) -> bool {
         let state = &index.state;
         match self {
@@ -841,6 +847,19 @@ impl Shell {
             }
         }
         self.finds_your_place(window, cx);
+        self.follow_search(cx);
+        if !self.hub.read(cx).index.state.advanced.spaces {
+            if matches!(
+                self.setup.as_ref().map(|setup| &setup.step),
+                Some(Step::Space(_))
+            ) {
+                self.close_setup(window, cx);
+            }
+            if self.at.is_disabled_space(&self.hub.read(cx).index) {
+                self.at = At::Nothing;
+                self.starts_with_a_new_thread(window, cx);
+            }
+        }
         self.sync_tabs_from_prefs(window, cx);
         if let At::Thread(thread) = self.at
             && self.hub.read(cx).status == Status::Online
@@ -871,6 +890,7 @@ impl Shell {
                     if let Some(old_root) = prev_root
                         && old_root != root
                         && old_root != thread
+                        && !At::Thread(old_root).is_disabled_space(&self.hub.read(cx).index)
                     {
                         self.update_thread_tabs(old_root, |tabs| tabs.close_subthread(thread), cx);
                     }
@@ -1209,7 +1229,9 @@ impl Shell {
         let hub = self.hub.read(cx);
         let exists = |project| hub.index.state.projects.contains_key(&project);
         let there = self.back.iter().rev().copied().find(|at| match at {
-            At::Thread(thread) => hub.index.threads.contains_key(thread),
+            At::Thread(thread) => {
+                hub.index.threads.contains_key(thread) && !at.is_disabled_space(&hub.index)
+            }
             At::New(project) => project.is_none_or(exists),
             At::Extension(project, id, page) => exists(*project) && pages.get(*id, *page).is_some(),
             At::PageOfAccount(id, page) => pages.of_account(*id, *page).is_some(),
@@ -1325,6 +1347,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if at.is_disabled_space(&self.hub.read(cx).index) {
+            return self.starts_with_a_new_thread(window, cx);
+        }
         self.stop_talking(cx);
         self.setup
             .take_if(|setup| matches!(setup.step, Step::Extensions { .. }));

@@ -44,6 +44,7 @@ pub struct Row {
     pub id: &'static str,
     pub name: &'static str,
     pub detail: &'static str,
+    pub limit: LimitChange,
     pub now: String,
     pub choices: Vec<Choice>,
 }
@@ -72,6 +73,7 @@ impl Row {
             id,
             name,
             detail,
+            limit: now,
             now: said(now),
             choices: all.into_iter().map(choice).collect(),
         }
@@ -119,6 +121,8 @@ fn said(limit: LimitChange) -> String {
         LimitChange::AppCacheBytes(bytes) => format!("{} per computer", size(bytes)),
         LimitChange::ParcelBytes(bytes) => format!("Up to {}", size(bytes)),
         LimitChange::Subthreads(most) => format!("{most} per thread"),
+        LimitChange::Spaces(true) => "On".to_owned(),
+        LimitChange::Spaces(false) => "Off".to_owned(),
         LimitChange::FromAnOlderApp(most) => most.to_string(),
     }
 }
@@ -175,7 +179,7 @@ fn times(
     times.map(move |time| Pick::Set(limit(time)))
 }
 
-pub fn sections(now: &SystemLimits) -> [Section; 4] {
+pub fn sections(now: &SystemLimits) -> [Section; 5] {
     [
         Section {
             name: "Old threads",
@@ -314,6 +318,18 @@ pub fn sections(now: &SystemLimits) -> [Section; 4] {
                 Sized::AppCache.among(&APP_CACHE, Some(now.app_cache_bytes)),
             )],
         },
+        Section {
+            name: "Experimental",
+            rows: vec![Row::new(
+                [
+                    "spaces",
+                    "Spaces",
+                    "Persistent threads with their own folder, brief, and memory.",
+                ],
+                LimitChange::Spaces(now.spaces),
+                [false, true].map(|on| Pick::Set(LimitChange::Spaces(on))),
+            )],
+        },
     ]
 }
 
@@ -431,6 +447,7 @@ mod tests {
             "6 per thread",
             "Up to 10 GB",
             "200 MB per computer",
+            "Off",
         ];
         assert_eq!(now, wanted);
     }

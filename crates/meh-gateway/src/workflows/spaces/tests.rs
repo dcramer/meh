@@ -126,6 +126,7 @@ impl Office {
         let laptop = Laptop::joins(&gateway);
         let (api, profile) = (ProjectId::made_at(1), ProfileId::made_at(1));
         let added = bench.edits(|state| {
+            state.advanced.spaces = true;
             let its = Project {
                 name: "api".into(),
                 remote: Some("https://example.com/api.git".into()),
@@ -175,6 +176,12 @@ impl Office {
         info.spaces.is_supported = true;
         info.spaces.folders = folders.iter().copied().collect();
         info
+    }
+
+    fn disable_spaces(&self) {
+        self.bench
+            .edits(|state| state.advanced.spaces = false)
+            .unwrap();
     }
 
     fn hello(info: WorkerInfo, threads: &[(ThreadId, ThreadTarget, Summary)]) -> Report {
@@ -362,6 +369,10 @@ async fn a_space_is_there_once_its_device_made_the_folder() {
 
     let again = soon(office.creates(office.asked())).await.unwrap().unwrap();
     assert_eq!(again, made, "asking again doesn't make another");
+    office.disable_spaces();
+    let refused = soon(office.creates(office.asked())).await.unwrap();
+    assert_eq!(why(refused).1, meh_link::api::spaces::SPACES_OFF);
+    assert_eq!(office.is(), made);
     assert!(office.near.wasnt_asked(makes_folder));
     assert_eq!(office.bench.opened_again().index().spaces.len(), 1);
 }
@@ -444,6 +455,21 @@ async fn a_space_is_only_made_as_it_can_be() {
     office.near.refuses(&office.gateway, order, full);
     let refused = soon(creating).await.unwrap();
     assert_eq!(why(refused).1, "the disk is full");
+    assert!(office.gateway.index().spaces.is_empty());
+}
+
+#[tokio::test]
+async fn turning_spaces_off_while_the_folder_is_being_made_cancels_creation() {
+    let mut office = Office::new();
+    office.works();
+    let creating = office.creates(office.asked());
+    let order = office.near.is_asked(makes_folder).await;
+    office.disable_spaces();
+    office.near.answers(&office.gateway, order, &());
+    let refused = soon(creating).await.unwrap();
+    assert_eq!(why(refused).1, meh_link::api::spaces::SPACES_OFF);
+    let order = office.near.is_asked(deletes_folder(office.space)).await;
+    office.near.answers(&office.gateway, order, &());
     assert!(office.gateway.index().spaces.is_empty());
 }
 
@@ -782,6 +808,7 @@ async fn a_deleted_space_stays_until_its_folder_is_gone() {
     office.gateway.unlink(office.near.id, office.near.link);
     soon(office.deletes(false)).await.unwrap().unwrap();
     assert!(office.is().deleting);
+    office.disable_spaces();
     let brief = PutSpaceBrief {
         space: office.space,
         text: "Too late".into(),
@@ -974,6 +1001,7 @@ async fn a_memory_comes_from_its_device_or_as_it_last_was() {
     };
     let refused = office.asks(office.far.id, memory.clone()).await;
     assert!(refused.unwrap_err().words.contains("on another device"));
+    office.disable_spaces();
     office.asks(office.near.id, memory).await.unwrap();
 
     let asked = GetSpaceMemory {

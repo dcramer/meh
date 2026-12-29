@@ -9,8 +9,8 @@ use meh_link::{
         Endpoint, ErrorCode, Index, News, SpaceSummary,
         spaces::{
             CreateSpace, DeleteSpace, GetSpaceBrief, GetSpaceFiles, GetSpaceMemory, PutSpaceBrief,
-            PutSpaceMemory, SendToSpace, SentToSpace, SetSpaceIcon, SpaceBrief, SpaceChange,
-            SpaceEntry, SpaceFiles, SpaceIconOverride, SpaceMemory, UpdateSpace,
+            PutSpaceMemory, SPACES_OFF, SendToSpace, SentToSpace, SetSpaceIcon, SpaceBrief,
+            SpaceChange, SpaceEntry, SpaceFiles, SpaceIconOverride, SpaceMemory, UpdateSpace,
         },
     },
     client::ClientError,
@@ -67,6 +67,7 @@ pub fn threads(
     (profile, choice): (ProfileId, &ModelChoice),
     now: u64,
 ) -> Made {
+    index.state.advanced.spaces = true;
     for info in index.workers.values_mut() {
         info.spaces.is_supported = true;
     }
@@ -278,6 +279,9 @@ impl Mock {
             }
             CreateSpace::NAME => {
                 let asked: CreateSpace = parse(body)?;
+                if !world.index.state.advanced.spaces {
+                    return Err(refused(ErrorCode::Refused, SPACES_OFF));
+                }
                 if let Ok(known) = world.space(asked.id) {
                     return reply(&known);
                 }

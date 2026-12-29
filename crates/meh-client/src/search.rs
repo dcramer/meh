@@ -22,6 +22,7 @@ const MOST_IN_A_PROJECT: usize = 50;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Typed {
+    knows_spaces: bool,
     pub words: String,
     pub project: Option<ProjectId>,
     pub file: Option<String>,
@@ -30,7 +31,10 @@ pub struct Typed {
 
 impl Typed {
     pub fn read(index: &Index, typed: &str) -> Self {
-        let mut read = Self::default();
+        let mut read = Self {
+            knows_spaces: index.state.advanced.spaces,
+            ..Self::default()
+        };
         let mut words = vec![];
         for word in typed.split_whitespace() {
             if let Some(name) = word.strip_prefix("in:") {
@@ -54,7 +58,7 @@ impl Typed {
             words: self.words.clone(),
             project: self.project,
             file: self.file.clone(),
-            knows_spaces: true,
+            knows_spaces: self.knows_spaces,
         })
     }
 
@@ -68,7 +72,7 @@ impl Typed {
             words: self.words.clone(),
             project: self.project,
             limit: Some(self.most_threads()),
-            knows_spaces: true,
+            knows_spaces: self.knows_spaces,
         })
     }
 
@@ -229,6 +233,9 @@ impl Looking {
         let mut said: Vec<_> = hits
             .filter_map(|hit| {
                 let listed = self.knows(index).get(hit.thread)?;
+                if crate::sidebar::is_in_a_hidden_space(index, listed.target) {
+                    return None;
+                }
                 let line = Quoted::of(index, listed, &hit.best, now);
                 let found = found_thread(index, self, hit.thread, listed, Some(line), now);
                 Some((listed.summary.last_active_ms, found))
@@ -377,7 +384,7 @@ pub(crate) mod tests {
             words: "refresh token".into(),
             project: Some(api),
             file: Some("src/due.rs".into()),
-            knows_spaces: true,
+            knows_spaces: false,
         };
         assert_eq!(search, Some(expected));
         assert_eq!(read("in:api-").project, Some(bench.project));
