@@ -122,6 +122,81 @@ fn touches_any(listing: &Listing, roots: &[PathBuf]) -> bool {
             .any(|entry| lexical_is_under(&listing.within.join(&entry.name), roots))
 }
 
+fn normalize_lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+fn requested_touches_any(root: &Path, path: &str, protected: &[PathBuf]) -> bool {
+    let requested = Path::new(path);
+    let full = match requested.is_absolute() {
+        true => requested.to_path_buf(),
+        false => root.join(requested),
+    };
+    let normalized = normalize_lexical(&full);
+    lexical_is_under(&normalized, protected)
+}
+
+fn matches_artifact_relative(rel: &Path, pattern: &str) -> bool {
+    let mut parts = vec![];
+    for part in rel.components() {
+        let Component::Normal(name) = part else {
+            return false;
+        };
+        if name.to_string_lossy().starts_with('.') {
+            return false;
+        }
+        parts.push(name);
+    }
+    let pat: Vec<&str> = pattern.split('/').collect();
+    if parts.len() <= pat.len() {
+        return false;
+    }
+    parts
+        .iter()
+        .zip(&pat)
+        .all(|(seg, expected)| *expected == "*" || *seg == std::ffi::OsStr::new(expected))
+}
+
+fn is_allowed_agent_artifact(
+    listing: &Listing,
+    agent_roots: &[PathBuf],
+    limits: &ExportLimits,
+) -> bool {
+    if limits.allow_directory || limits.artifact_folders.is_empty() {
+        return false;
+    }
+    let [
+        Entry {
+            name,
+            kind: Kind::File { .. },
+        },
+    ] = listing.entries.as_slice()
+    else {
+        return false;
+    };
+    let full = listing.within.join(name);
+    let Some(rel) = agent_roots
+        .iter()
+        .find_map(|root| full.strip_prefix(root).ok())
+    else {
+        return false;
+    };
+    limits
+        .artifact_folders
+        .iter()
+        .any(|pattern| matches_artifact_relative(rel, pattern))
+}
+
 impl Sandbox {
     pub(super) async fn carries_out(
         &self,
@@ -152,12 +227,17 @@ impl Sandbox {
         if is_procfs(&listing.within) {
             return Err(ExportError::IsNoFile.into());
         }
-        let mut protected = vec![self.instance.room.agent_dir()];
-        if let Some(sign_ins) = limits.sandbox_sign_ins.clone() {
-            protected.push(sign_ins);
-        }
-        let protected = blocking(move || Ok(resolve_protected_roots(protected))).await?;
-        if touches_any(&listing, &protected) {
+        let agent_dir = self.instance.room.agent_dir();
+        let sign_ins = limits.sandbox_sign_ins.clone();
+        let (agent_roots, sign_in_roots) = blocking(move || {
+            let agent = resolve_protected_roots(vec![agent_dir]);
+            let sign_ins = sign_ins
+                .map(|dir| resolve_protected_roots(vec![dir]))
+                .unwrap_or_default();
+            Ok((agent, sign_ins))
+        })
+        .await?;
+        if !sign_in_roots.is_empty() && touches_any(&listing, &sign_in_roots) {
             return Err(ExportError::IsASecret.into());
         }
         if let Some(files_root) = limits.files_root.clone() {
@@ -177,6 +257,12 @@ impl Sandbox {
             if touches {
                 return Err(ExportError::IsASecret.into());
             }
+        }
+        let requested_in_agent = requested_touches_any(&self.tree.path, &path, &agent_roots);
+        if (requested_in_agent || touches_any(&listing, &agent_roots))
+            && !is_allowed_agent_artifact(&listing, &agent_roots, &limits)
+        {
+            return Err(ExportError::IsASecret.into());
         }
         let bytes = checked(&listing, &limits)?;
         let copy = self.makes_a_place(bytes).await?;

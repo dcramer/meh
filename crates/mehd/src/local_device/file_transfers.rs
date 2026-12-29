@@ -159,6 +159,9 @@ impl LocalDevice {
         limits.home = Some(self.0.user.clone());
         limits.files_root = Some(self.home().files().root().to_owned());
         limits.sandbox_sign_ins = Some(self.home().sign_ins_of_sandboxes());
+        if !limits.allow_directory {
+            limits.artifact_folders = self.thread_artifact_folders(thread);
+        }
         habitat
             .export_file(given.to_owned(), limits)
             .await

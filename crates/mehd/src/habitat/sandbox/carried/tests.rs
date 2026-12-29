@@ -239,3 +239,110 @@ async fn home_paths_expand_in_the_room_and_secrets_and_agent_state_are_refused()
         ExportError::IsASecret
     );
 }
+
+#[tokio::test]
+async fn declared_agent_artifacts_export_from_sandbox_while_hidden_and_symlinks_stay_refused() {
+    let its = Life::new();
+    let agent = its.sandbox.instance.room.agent_dir();
+    let plans = agent.join("plans");
+    let memory = agent.join("projects/my-repo/memory");
+    let hidden_plans = plans.join(".system_generated");
+    let hidden_proj = agent.join("projects/.hidden/memory");
+    let sign_ins = its._project.fixture.dir.join("accounts/sandboxes");
+    let creds = sign_ins.join("p1/.credentials.json");
+    for dir in [&plans, &memory, &hidden_plans, &hidden_proj] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    fs::create_dir_all(creds.parent().unwrap()).unwrap();
+    fs::write(plans.join("spec.md"), "# Spec").unwrap();
+    fs::write(memory.join("MEMORY.md"), "# Mem").unwrap();
+    fs::write(agent.join("projects/my-repo/session.jsonl"), "log").unwrap();
+    fs::write(agent.join("state"), "private").unwrap();
+    fs::write(hidden_plans.join("out.txt"), "internal").unwrap();
+    fs::write(plans.join(".secret"), "dotfile").unwrap();
+    fs::write(hidden_proj.join("note.md"), "hidden-proj").unwrap();
+    fs::write(&creds, "oauth-token").unwrap();
+    let ordinary = its
+        .sandbox
+        .instance
+        .room
+        .home_dir()
+        .join(".local/share/ordinary.txt");
+    fs::create_dir_all(ordinary.parent().unwrap()).unwrap();
+    fs::write(&ordinary, "outside-agent").unwrap();
+    let big_transcript = agent.join("projects/my-repo/big_session.jsonl");
+    fs::write(&big_transcript, vec![b'x'; 256]).unwrap();
+    std::os::unix::fs::symlink(agent.join("state"), plans.join("escape_state.md")).unwrap();
+    std::os::unix::fs::symlink(&creds, plans.join("escape_creds.md")).unwrap();
+    std::os::unix::fs::symlink(&ordinary, plans.join("escape_ordinary.md")).unwrap();
+
+    let mut limits = A_FILE;
+    limits.sandbox_sign_ins = Some(sign_ins);
+    limits.artifact_folders = vec!["plans".into(), "projects/*/memory".into()];
+
+    let spec = its
+        .takes("~/agent/plans/spec.md", limits.clone())
+        .await
+        .unwrap();
+    assert_eq!(fs::read(spec.path()).unwrap(), b"# Spec");
+    drop(spec);
+
+    let mem = its
+        .takes("~/agent/projects/my-repo/memory/MEMORY.md", limits.clone())
+        .await
+        .unwrap();
+    assert_eq!(fs::read(mem.path()).unwrap(), b"# Mem");
+    drop(mem);
+
+    for denied in [
+        "~/agent/projects/my-repo/session.jsonl",
+        "~/agent/projects/my-repo/big_session.jsonl",
+        "~/agent/state",
+        "~/agent/plans/.system_generated/out.txt",
+        "~/agent/plans/.secret",
+        "~/agent/projects/.hidden/memory/note.md",
+        "~/agent/plans/escape_state.md",
+        "~/agent/plans/escape_creds.md",
+        "~/agent/plans/escape_ordinary.md",
+    ] {
+        assert_eq!(
+            its.takes(denied, limits.clone()).await.unwrap_err(),
+            ExportError::IsASecret,
+            "{denied}"
+        );
+    }
+
+    let mut dir_limits = ExportLimits::APP;
+    dir_limits.artifact_folders = limits.artifact_folders.clone();
+    assert_eq!(
+        its.takes("~/agent/projects/my-repo/memory", dir_limits)
+            .await
+            .unwrap_err(),
+        ExportError::IsASecret
+    );
+
+    let older = Life::with(true, |_| {});
+    assert_eq!(
+        older
+            .takes("~/agent/plans/spec.md", limits.clone())
+            .await
+            .unwrap_err(),
+        ExportError::WaitsForRest
+    );
+
+    let real_rooms = its._project.fixture.dir.join("real-art-rooms");
+    let link_rooms = its._project.fixture.dir.join("link-art-rooms");
+    fs::create_dir_all(&real_rooms).unwrap();
+    std::os::unix::fs::symlink(&real_rooms, &link_rooms).unwrap();
+    let mut symlinked = Life::new();
+    symlinked.sandbox.instance.room =
+        SandboxLayout::for_thread(&link_rooms, symlinked.sandbox.thread);
+    let sym_plans = symlinked.sandbox.instance.room.agent_dir().join("plans");
+    fs::create_dir_all(&sym_plans).unwrap();
+    fs::write(sym_plans.join("ok.md"), "symlink-home-ok").unwrap();
+    let exported = symlinked
+        .takes("~/agent/plans/ok.md", limits)
+        .await
+        .unwrap();
+    assert_eq!(fs::read(exported.path()).unwrap(), b"symlink-home-ok");
+}

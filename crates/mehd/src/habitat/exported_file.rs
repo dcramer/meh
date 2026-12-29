@@ -16,6 +16,7 @@ pub struct ExportLimits {
     pub home: Option<PathBuf>,
     pub files_root: Option<PathBuf>,
     pub sandbox_sign_ins: Option<PathBuf>,
+    pub artifact_folders: Vec<String>,
 }
 
 impl ExportLimits {
@@ -25,6 +26,7 @@ impl ExportLimits {
         home: None,
         files_root: None,
         sandbox_sign_ins: None,
+        artifact_folders: Vec::new(),
     };
 
     pub const fn file(max_bytes: u64) -> Self {
@@ -34,6 +36,7 @@ impl ExportLimits {
             home: None,
             files_root: None,
             sandbox_sign_ins: None,
+            artifact_folders: Vec::new(),
         }
     }
 }

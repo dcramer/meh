@@ -222,7 +222,7 @@ fn matches_artifact_pattern(
 }
 
 impl LocalDevice {
-    fn reference_candidates(&self, path: &str) -> Vec<String> {
+    fn reference_candidates(&self, thread: ThreadId, path: &str) -> Vec<String> {
         let mut out = vec![];
         let mut push = |candidate: String| {
             if !candidate.is_empty() && !out.contains(&candidate) {
@@ -232,6 +232,32 @@ impl LocalDevice {
         push(path.to_owned());
         let on_it = in_wsl(path).unwrap_or_else(|| path.to_owned());
         push(on_it.clone());
+        let sandbox_home =
+            self.worker()
+                .local(thread)
+                .ok()
+                .and_then(|local| match local.lives_in {
+                    crate::habitat::LivesIn::Sandbox(instance) => Some(instance.room.home_dir()),
+                    _ => None,
+                });
+        if let Some(home) = &sandbox_home {
+            let expanded = expand_home(Some(home), &on_it);
+            push(expanded.to_string_lossy().into_owned());
+            if let Ok(rel) = expanded.strip_prefix(home)
+                && !rel.as_os_str().is_empty()
+            {
+                push(format!("~/{}", rel.to_string_lossy().replace('\\', "/")));
+            }
+            if let Ok(real_home) = home.canonicalize() {
+                let real_expanded = expand_home(Some(&real_home), &on_it);
+                push(real_expanded.to_string_lossy().into_owned());
+                if let Ok(rel) = real_expanded.strip_prefix(&real_home)
+                    && !rel.as_os_str().is_empty()
+                {
+                    push(format!("~/{}", rel.to_string_lossy().replace('\\', "/")));
+                }
+            }
+        }
         let expanded = expand_home(Some(&self.0.user), &on_it);
         push(expanded.to_string_lossy().into_owned());
         if let Ok(rel) = expanded.strip_prefix(&self.0.user)
@@ -313,7 +339,7 @@ impl LocalDevice {
             if !is_external_spelling(path) {
                 continue;
             }
-            let candidates = self.reference_candidates(path);
+            let candidates = self.reference_candidates(thread, path);
             let is_named = self
                 .worker()
                 .names(thread, &candidates)
@@ -337,6 +363,17 @@ impl LocalDevice {
             return true;
         };
         worktrees.iter().any(|tree| is_under(canonical, tree))
+    }
+
+    pub(super) fn thread_artifact_folders(&self, thread: ThreadId) -> Vec<String> {
+        let Ok(summary) = self.worker().summary(thread) else {
+            return vec![];
+        };
+        let state = self.state();
+        let Some(profile) = state.profiles.get(&summary.profile) else {
+            return vec![];
+        };
+        self.artifact_folders_for(profile.harness)
     }
 
     pub(super) fn artifact_folders_for(&self, harness: Harness) -> Vec<String> {
