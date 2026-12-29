@@ -1,4 +1,7 @@
-use super::{Api, AtNpm, Provider, is_name, npm::Inside};
+use super::{
+    Api, AtNpm, MAX_ARTIFACT_FOLDERS, MAX_ARTIFACT_PATTERN_DEPTH, MAX_ARTIFACT_PATTERN_LEN,
+    Provider, is_name, npm::Inside,
+};
 use crate::profile::{AuthMethods, Harness};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
@@ -30,6 +33,8 @@ pub struct Agent {
     pub sign_in: Option<SignIn>,
     #[serde(default, deserialize_with = "given")]
     pub local: Option<Local>,
+    #[serde(default, deserialize_with = "given")]
+    artifact_folders: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -148,6 +153,14 @@ impl Agent {
         self.in_meh.is_none()
     }
 
+    pub fn has_artifact_folders(&self) -> bool {
+        self.artifact_folders.is_some()
+    }
+
+    pub fn artifact_folders(&self) -> &[String] {
+        self.artifact_folders.as_deref().unwrap_or(&[])
+    }
+
     pub fn uses_keys(&self) -> bool {
         !self.speaks.is_empty()
     }
@@ -184,7 +197,9 @@ impl Agent {
                 }
                 Some(_) => {
                     let program = self.program.as_ref().map_or(Ok(()), Installed::is_whole);
-                    program.and_then(|()| self.are_accounts_known())
+                    program
+                        .and_then(|()| self.are_accounts_known())
+                        .and_then(|()| self.are_artifact_folders_known())
                 }
                 None => Err("this meh has no such agent".to_owned()),
             };
@@ -200,6 +215,7 @@ impl Agent {
             newer => return Err(format!("protocol {newer} needs another meh")),
         }
         self.are_accounts_known()?;
+        self.are_artifact_folders_known()?;
         if self.speaks.is_empty() && !self.has_accounts() {
             return speaks_nothing();
         }
@@ -211,6 +227,84 @@ impl Agent {
             None => Err("program says where it comes from".to_owned()),
         }
     }
+    fn are_artifact_folders_known(&self) -> Result<(), String> {
+        let folders = self.artifact_folders();
+        if folders.len() > MAX_ARTIFACT_FOLDERS {
+            return Err(format!(
+                "artifact_folders has at most {MAX_ARTIFACT_FOLDERS} entries"
+            ));
+        }
+        let sign_in_files: Vec<Vec<&str>> = self
+            .sign_in
+            .iter()
+            .flat_map(|its| {
+                its.sandbox_file
+                    .iter()
+                    .chain(its.watched_files.iter())
+                    .map(|path| path.split('/').filter(|part| !part.is_empty()).collect())
+            })
+            .collect();
+        let mut seen = BTreeSet::new();
+        for pattern in folders {
+            if pattern.is_empty() || pattern.len() > MAX_ARTIFACT_PATTERN_LEN {
+                return Err("artifact_folders entries must be 1..=128 bytes".to_owned());
+            }
+            if pattern.contains('\\')
+                || pattern.chars().any(char::is_control)
+                || pattern.starts_with('/')
+                || pattern.ends_with('/')
+            {
+                return Err(format!(
+                    "artifact_folders entry {pattern:?} must be a relative '/'-separated path"
+                ));
+            }
+            if !seen.insert(pattern.as_str()) {
+                return Err(format!("artifact_folders repeats {pattern:?}"));
+            }
+            let segments: Vec<&str> = pattern.split('/').collect();
+            if segments.len() > MAX_ARTIFACT_PATTERN_DEPTH {
+                return Err(format!(
+                    "artifact_folders entry {pattern:?} has more than {MAX_ARTIFACT_PATTERN_DEPTH} segments"
+                ));
+            }
+            for (index, segment) in segments.iter().enumerate() {
+                if segment.is_empty() || segment.trim().is_empty() {
+                    return Err(format!(
+                        "artifact_folders entry {pattern:?} has an empty segment"
+                    ));
+                }
+                if *segment == "*" {
+                    if index == 0 {
+                        return Err(format!(
+                            "artifact_folders entry {pattern:?} must start with a literal folder"
+                        ));
+                    }
+                    continue;
+                }
+                if segment.starts_with('.') || segment.contains('*') {
+                    return Err(format!(
+                        "artifact_folders entry {pattern:?} has an invalid segment {segment:?}"
+                    ));
+                }
+            }
+            for sign_in_file in &sign_in_files {
+                if patterns_overlap(&segments, sign_in_file) {
+                    return Err(format!(
+                        "artifact_folders entry {pattern:?} overlaps a sign-in file"
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn patterns_overlap(pattern: &[&str], file: &[&str]) -> bool {
+    !file.is_empty()
+        && pattern
+            .iter()
+            .zip(file.iter())
+            .all(|(pat, seg)| *pat == "*" || pat.eq_ignore_ascii_case(seg))
 }
 
 pub(crate) fn may_be_an_agents(id: &str) -> bool {
@@ -296,5 +390,87 @@ mod tests {
         assert!(picky.runs(&both, Some("anthropic")) && any.runs(&both, None));
         assert!(!picky.runs(&both, Some("openai")) && !picky.runs(&both, None));
         assert!(!picky.runs(&other, Some("anthropic")) && !any.runs(&other, Some("openai")));
+    }
+
+    #[test]
+    fn artifact_folders_validates_patterns_and_sign_in_overlap() {
+        let base = json!({
+            "speaks": ["messages"],
+            "adapter": {"protocol": 2, "command": "node", "args": ["${PLUGIN_ROOT}/adapter.mjs"]},
+            "program": {"npm": "@acme/agent", "since": "1.2.0"},
+            "sign_in": {
+                "at": {"name": "Acme", "hosts": ["acme.dev"], "code": "shown_there"},
+                "login_args": ["login", "${FOLDER}"],
+                "logout_args": ["logout", "${FOLDER}"],
+                "watched_files": ["auth/token.json"],
+                "sandbox_file": "creds.json"
+            }
+        });
+        let with_folders = |folders: Value| {
+            let mut agent = base.clone();
+            agent["artifact_folders"] = folders;
+            brings(&agent)
+        };
+        assert_eq!(
+            with_folders(json!([
+                "plans",
+                "projects/*/memory",
+                "antigravity-cli/brain"
+            ]))
+            .is_all_known(),
+            Ok(())
+        );
+        for bad in [
+            json!([""]),
+            json!(["*"]),
+            json!(["*/plans"]),
+            json!(["/plans"]),
+            json!(["plans/"]),
+            json!(["plans//sub"]),
+            json!(["plans\\sub"]),
+            json!(["plans/\nfoo"]),
+            json!([".hidden"]),
+            json!(["plans/.hidden"]),
+            json!(["plans/.."]),
+            json!(["projects/a*b/memory"]),
+            json!(["plans", "plans"]),
+            json!(["a/b/c/d/e/f/g/h/i"]),
+            json!(["auth"]),
+            json!(["auth/*"]),
+            json!(["auth/token.json"]),
+            json!(["creds.json"]),
+            json!([" "]),
+        ] {
+            assert!(
+                with_folders(bad.clone()).is_all_known().is_err(),
+                "expected error for {bad}"
+            );
+        }
+        let too_many: Vec<String> = (0..=MAX_ARTIFACT_FOLDERS)
+            .map(|i| format!("dir-{i}"))
+            .collect();
+        assert!(with_folders(json!(too_many)).is_all_known().is_err());
+
+        for value in [json!(["plans"]), json!([])] {
+            let old_api = json!({
+                "extensions": {
+                    "tools.meh": {
+                        "api": 20,
+                        "name": "Acme",
+                        "agent": {
+                            "in_meh": "claude",
+                            "speaks": ["messages"],
+                            "artifact_folders": value
+                        }
+                    }
+                }
+            });
+            assert!(
+                Package::new(old_api.to_string(), "")
+                    .is_all_known()
+                    .is_err(),
+                "expected API 20 rejection for artifact_folders={value}"
+            );
+        }
     }
 }

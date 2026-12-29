@@ -81,7 +81,7 @@ pub const ACTIVITY_TYPES: &str = "tools.meh/thread_activity.d.ts";
 pub const SCHEMA: &str = "tools.meh/plugin.schema.json";
 pub const TEST: &str = "test/main.ts";
 pub const SERVERS: &str = "mcp.json";
-pub const API: u32 = 20;
+pub const API: u32 = 21;
 const FOR_A_NEWER_MEH: &str = "it's made for a newer meh";
 
 const SINCE_ACCOUNTS: u32 = 2;
@@ -111,8 +111,12 @@ pub const SINCE_PAGES: u32 = 19;
 pub const SINCE_UI_KIT: u32 = 19;
 pub const SINCE_WIDGETS: u32 = 20;
 const SINCE_PAGE_PRIMITIVES: u32 = 20;
+pub const SINCE_ARTIFACT_FOLDERS: u32 = 21;
 pub const MAX_WIDGETS: usize = 32;
 pub const MAX_WIDGET_TOOL_NAME: usize = 128;
+pub const MAX_ARTIFACT_FOLDERS: usize = 16;
+pub const MAX_ARTIFACT_PATTERN_LEN: usize = 128;
+pub const MAX_ARTIFACT_PATTERN_DEPTH: usize = 8;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ours {
@@ -492,6 +496,11 @@ impl Ours {
                 agent(Agent::uses_adapter),
                 "an agent with an adapter",
                 SINCE_ADDED_AGENTS,
+            ),
+            (
+                agent(Agent::has_artifact_folders),
+                "artifact_folders",
+                SINCE_ARTIFACT_FOLDERS,
             ),
         ];
         let there = all.into_iter().filter(|(is_there, ..)| *is_there);

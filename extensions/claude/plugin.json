@@ -5,7 +5,7 @@
   "homepage": "https://claude.com/product/claude-code",
   "extensions": {
     "tools.meh": {
-      "api": 13,
+      "api": 21,
       "name": "Claude Code",
       "icon": "agent-claude",
       "display": {
@@ -23,6 +23,7 @@
         "program": { "npm": "@anthropic-ai/claude-code-${SYSTEM}", "since": "2.1.334", "file": "claude" },
         "speaks": ["messages"],
         "makers": ["anthropic"],
+        "artifact_folders": ["plans", "projects/*/memory"],
         "sign_in": {
           "at": {
             "name": "Claude",

@@ -1,8 +1,9 @@
 use super::{
     API, Account, Agent, Api, Commands, Migration, Options, Ours, Package, PageSource, Provider,
-    Runs, SINCE_ACCOUNT_PAGES, SINCE_ACCOUNTS, SINCE_COMMANDS, SINCE_DATABASE, SINCE_FILES,
-    SINCE_HTML, SINCE_NAMED_PROVIDERS, SINCE_NPM, SINCE_OPTIONS, SINCE_PAGES,
-    SINCE_PROGRAMS_OF_OURS, SINCE_WHOLE_FOLDERS, SINCE_WIDGETS, SINCE_WRITES, Service, ToFetch,
+    Runs, SINCE_ACCOUNT_PAGES, SINCE_ACCOUNTS, SINCE_ARTIFACT_FOLDERS, SINCE_COMMANDS,
+    SINCE_DATABASE, SINCE_FILES, SINCE_HTML, SINCE_NAMED_PROVIDERS, SINCE_NPM, SINCE_OPTIONS,
+    SINCE_PAGES, SINCE_PROGRAMS_OF_OURS, SINCE_WHOLE_FOLDERS, SINCE_WIDGETS, SINCE_WRITES, Service,
+    ToFetch,
     manifest_compat::{
         Manifest, NormalizedManifest, ONE_SHAPE, as_an_older_engine_loads_it, as_written,
         first_that_says, its_provider_says,
@@ -128,6 +129,9 @@ fn leaves_out_what_is_newer(
     }
     if api < SINCE_PROGRAMS_OF_OURS && ours.agent.as_ref().is_some_and(is_in_meh) {
         leaves_out("agent", "program");
+    }
+    if api < SINCE_ARTIFACT_FOLDERS {
+        leaves_out("agent", "artifact_folders");
     }
     if api < SINCE_OPTIONS {
         all.remove("options");
@@ -773,5 +777,67 @@ mod tests {
         let ours18 = ours_in(&api18.manifest).unwrap();
         assert!(ours18.widgets.is_empty());
         assert!(!ours18.scopes.database);
+    }
+
+    #[test]
+    fn api_21_downgrade_strips_agent_artifact_folders() {
+        let manifest = json!({
+            "name": "claude",
+            "description": "",
+            "extensions": {"tools.meh": {
+                "api": 21,
+                "name": "Claude Code",
+                "agent": {
+                    "in_meh": "claude",
+                    "speaks": ["messages"],
+                    "artifact_folders": ["plans", "projects/*/memory"],
+                },
+            }}
+        })
+        .to_string();
+        let full = Package::new(manifest, "");
+        assert_eq!(full.is_all_known(), Ok(()));
+        let kept = InstalledExtension::without_files(&full).with_files_of(&full);
+        assert_eq!(
+            ours_in(&kept.manifest)
+                .unwrap()
+                .agent
+                .unwrap()
+                .artifact_folders(),
+            ["plans", "projects/*/memory"]
+        );
+
+        let api20 = kept.as_known_to(20).unwrap();
+        assert!(api20.is_known_to(20));
+        assert_ne!(api20.mark, kept.mark);
+        assert_eq!(api20.mark, api20.package().unwrap().mark());
+        assert!(
+            !api20.manifest.contains("artifact_folders"),
+            "{}",
+            api20.manifest
+        );
+        let ours20 = ours_in(&api20.manifest).unwrap();
+        assert!(ours20.agent.unwrap().artifact_folders().is_empty());
+
+        let empty_manifest = json!({
+            "name": "codex",
+            "description": "",
+            "extensions": {"tools.meh": {
+                "api": 21,
+                "name": "Codex",
+                "agent": {
+                    "in_meh": "codex",
+                    "speaks": ["responses"],
+                    "artifact_folders": [],
+                },
+            }}
+        })
+        .to_string();
+        let empty_pkg = Package::new(empty_manifest, "");
+        assert_eq!(empty_pkg.is_all_known(), Ok(()));
+        let empty_kept = InstalledExtension::without_files(&empty_pkg).with_files_of(&empty_pkg);
+        let empty_api20 = empty_kept.as_known_to(20).unwrap();
+        assert!(empty_api20.is_known_to(20));
+        assert!(!empty_api20.manifest.contains("artifact_folders"));
     }
 }

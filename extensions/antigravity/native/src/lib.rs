@@ -60,10 +60,6 @@ impl OnDeviceTrait for OnDevice {
         Some(AdditionalAccountKind::CloudProject)
     }
 
-    fn artifact_folders(&self) -> &'static [&'static str] {
-        &["antigravity-cli/brain"]
-    }
-
     fn denied_home_paths(&self) -> &'static [&'static str] {
         &[
             ".gemini/antigravity-cli/antigravity-oauth-token",
@@ -375,7 +371,12 @@ mod tests {
 
     #[test]
     fn artifact_folders_declares_antigravity_brain() {
-        assert_eq!(OnDevice.artifact_folders(), ["antigravity-cli/brain"]);
+        assert_eq!(
+            meh_proto::extension::Agent::built_in(Harness::Antigravity)
+                .unwrap()
+                .artifact_folders(),
+            ["antigravity-cli/brain"]
+        );
     }
 
     #[test]

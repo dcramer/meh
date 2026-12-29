@@ -14,6 +14,7 @@ use meh_daemon_common::{files::path_is_under as is_under, formatting::error_stri
 use meh_link::rpc::{RpcError, RpcErrorKind};
 use meh_proto::{
     cards::mime_of,
+    extension::{Agent, ours_in},
     folder::{File, Look, Place},
     id::ThreadId,
     profile::Harness,
@@ -140,24 +141,47 @@ fn openable(thread: ThreadId, user: &Path, path: &Path) -> Result<PathBuf, RpcEr
     }
 }
 
-fn harness_account_subfolders() -> Vec<PathBuf> {
-    let probe = Path::new("accounts");
-    let mut subdirs = vec![];
-    for harness in Harness::IN_MEH {
-        let Some(own) = on_device(harness).folder_of_mehs_own(probe) else {
-            continue;
-        };
-        let Ok(rel) = own.strip_prefix(probe) else {
-            continue;
-        };
-        let mut parts = rel.components();
-        let _account = parts.next();
-        let sub: PathBuf = parts.collect();
-        if !sub.as_os_str().is_empty() && !subdirs.contains(&sub) {
-            subdirs.push(sub);
-        }
+fn account_subdir_of(harness: Harness) -> Option<PathBuf> {
+    if !Harness::IN_MEH.contains(&harness) {
+        return None;
     }
-    subdirs
+    let probe = Path::new("accounts");
+    let own = on_device(harness).folder_of_mehs_own(probe)?;
+    let rel = own.strip_prefix(probe).ok()?;
+    let mut parts = rel.components();
+    let _account = parts.next();
+    let sub: PathBuf = parts.collect();
+    (!sub.as_os_str().is_empty()).then_some(sub)
+}
+
+fn dir_matches_prefix(first: &str, prefix: &str) -> bool {
+    first == prefix
+        || first
+            .strip_prefix(prefix)
+            .is_some_and(|rest| rest.starts_with('-'))
+}
+
+fn owner_by_name(first: &str, known: &[Harness]) -> Option<Harness> {
+    if let Some(&exact) = known
+        .iter()
+        .find(|&&harness| first == harness.slug() || first == crate::install::kept_as(harness))
+    {
+        return Some(exact);
+    }
+    known
+        .iter()
+        .filter_map(|&harness| {
+            let slug = harness.slug();
+            let kept = crate::install::kept_as(harness);
+            let best = [slug, kept.as_str()]
+                .into_iter()
+                .filter(|prefix| dir_matches_prefix(first, prefix))
+                .map(str::len)
+                .max()?;
+            Some((best, harness))
+        })
+        .max_by_key(|(len, _)| *len)
+        .map(|(_, harness)| harness)
 }
 
 fn matches_artifact_pattern(
@@ -315,6 +339,67 @@ impl LocalDevice {
         worktrees.iter().any(|tree| is_under(canonical, tree))
     }
 
+    pub(super) fn artifact_folders_for(&self, harness: Harness) -> Vec<String> {
+        if let Some(agent) = Agent::built_in(harness) {
+            return agent.artifact_folders().to_vec();
+        }
+        let state = self.state();
+        let used = self.0.installed_extensions.in_use(&state);
+        let Some(package) = used.get(harness.slug()) else {
+            return vec![];
+        };
+        ours_in(&package.manifest)
+            .ok()
+            .and_then(|ours| ours.agent)
+            .map(|agent| agent.artifact_folders().to_vec())
+            .unwrap_or_default()
+    }
+
+    fn all_known_harnesses(&self) -> Vec<Harness> {
+        let mut known: Vec<Harness> = Harness::IN_MEH.into_iter().collect();
+        let state = self.state();
+        for harness in state.agents() {
+            if !known.contains(&harness) {
+                known.push(harness);
+            }
+        }
+        for profile in state.profiles.values() {
+            if !known.contains(&profile.harness) {
+                known.push(profile.harness);
+            }
+        }
+        let held = self.0.held.lock().unwrap();
+        for place in &held.places {
+            if !known.contains(&place.harness) {
+                known.push(place.harness);
+            }
+        }
+        known
+    }
+
+    fn owner_of_account_dir(&self, first: &str, accounts: &Path) -> Option<Harness> {
+        let state = self.state();
+        if let Some(profile) = state.profiles.values().find(|profile| {
+            meh_daemon_common::secrets::account_name(profile).as_deref() == Some(first)
+        }) {
+            return Some(profile.harness);
+        }
+        let candidate = accounts.join(first);
+        {
+            let held = self.0.held.lock().unwrap();
+            if let Some(place) = held.places.iter().find(|place| {
+                place
+                    .folder
+                    .as_deref()
+                    .is_some_and(|folder| is_under(folder, &candidate))
+            }) {
+                return Some(place.harness);
+            }
+        }
+        let known = self.all_known_harnesses();
+        owner_by_name(first, &known)
+    }
+
     fn check_artifact_path(&self, canonical: &Path) -> Option<Result<(), Denied>> {
         let accounts = self.home().accounts();
         let real_accounts = accounts.canonicalize().ok()?;
@@ -330,8 +415,14 @@ impl LocalDevice {
         if first == OsStr::new("sandboxes") || is_hidden_component(first) {
             return None;
         }
+        let first_str = first.to_str()?;
+        let owner = self.owner_of_account_dir(first_str, &accounts)?;
+        let patterns = self.artifact_folders_for(owner);
+        if patterns.is_empty() {
+            return None;
+        }
         let mut prefixes = vec![1_usize];
-        for sub in harness_account_subfolders() {
+        if let Some(sub) = account_subdir_of(owner) {
             let sub_parts: Vec<&OsStr> = sub
                 .components()
                 .filter_map(|part| match part {
@@ -345,20 +436,18 @@ impl LocalDevice {
             }
         }
         let mut saw_hidden = false;
-        for harness in Harness::IN_MEH {
-            for pattern in on_device(harness).artifact_folders() {
-                for &prefix_len in &prefixes {
-                    match matches_artifact_pattern(
-                        &accounts,
-                        &real_accounts,
-                        &parts,
-                        prefix_len,
-                        pattern,
-                    ) {
-                        Some(true) => return Some(Ok(())),
-                        Some(false) => saw_hidden = true,
-                        None => {}
-                    }
+        for pattern in &patterns {
+            for &prefix_len in &prefixes {
+                match matches_artifact_pattern(
+                    &accounts,
+                    &real_accounts,
+                    &parts,
+                    prefix_len,
+                    pattern,
+                ) {
+                    Some(true) => return Some(Ok(())),
+                    Some(false) => saw_hidden = true,
+                    None => {}
                 }
             }
         }
@@ -696,5 +785,43 @@ impl LocalDevice {
                 Err(why) => return Err(why_not(why)),
             },
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn owner_by_name_prefers_exact_and_longest_match_across_all_known_agents() {
+        let acme = Harness::added("acme").unwrap();
+        let acme_beta = Harness::added("acme-beta").unwrap();
+        let claude_beta = Harness::added("claude-beta").unwrap();
+        let known = [
+            Harness::Antigravity,
+            Harness::ClaudeCode,
+            Harness::Codex,
+            acme,
+            acme_beta,
+            claude_beta,
+        ];
+        assert_eq!(owner_by_name("with-acme-beta", &known), Some(acme_beta));
+        assert_eq!(
+            owner_by_name("with-acme-beta-1234", &known),
+            Some(acme_beta)
+        );
+        assert_eq!(owner_by_name("with-acme-1234", &known), Some(acme));
+        assert_eq!(
+            owner_by_name("claude-beta-with-k1", &known),
+            Some(claude_beta)
+        );
+        assert_eq!(
+            owner_by_name("claude-with-k1", &known),
+            Some(Harness::ClaudeCode)
+        );
+        assert_eq!(
+            owner_by_name("antigravity-cloud-demo", &known),
+            Some(Harness::Antigravity)
+        );
     }
 }

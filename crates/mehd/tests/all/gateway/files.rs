@@ -1098,21 +1098,33 @@ async fn threads_open_referenced_artifact_files_without_exposing_meh_internals()
     let memory = memory_dir.join("MEMORY.md");
     let transcript = claude_dir.join("projects/my-repo/session.jsonl");
     let creds = claude_dir.join(".credentials.json");
+    let cross_agy_plans = remote
+        .local_device
+        .home()
+        .accounts()
+        .join("antigravity/plans/wrong-owner.md");
+    let cross_claude_brain = claude_dir.join("antigravity-cli/brain/s1/wrong-owner.md");
+    fs::create_dir_all(cross_agy_plans.parent().unwrap()).unwrap();
+    fs::create_dir_all(cross_claude_brain.parent().unwrap()).unwrap();
     fs::write(&plan, "# Plan\n").unwrap();
     fs::write(&memory, "# Memory\n").unwrap();
     fs::write(&transcript, "{}\n").unwrap();
     fs::write(&creds, "{}").unwrap();
+    fs::write(&cross_agy_plans, "not claude").unwrap();
+    fs::write(&cross_claude_brain, "not antigravity").unwrap();
     worker
         .record(
             claude_thread,
             EventKind::AgentMessage {
                 id: meh_proto::id::MessageId::made_at(2),
                 content: vec![Block::text(format!(
-                    "See [plan]({}), [mem]({}), [log]({}), and [creds]({}).",
+                    "See [plan]({}), [mem]({}), [log]({}), [creds]({}), [x1]({}), and [x2]({}).",
                     link_for(&plan),
                     link_for(&memory),
                     link_for(&transcript),
-                    link_for(&creds)
+                    link_for(&creds),
+                    link_for(&cross_agy_plans),
+                    link_for(&cross_claude_brain)
                 ))],
             },
         )
@@ -1146,7 +1158,7 @@ async fn threads_open_referenced_artifact_files_without_exposing_meh_internals()
             .found,
         Found::Answer(json!({"text": "# Memory\n"}))
     );
-    for denied in [&transcript, &creds] {
+    for denied in [&transcript, &creds, &cross_agy_plans, &cross_claude_brain] {
         let found = remote
             .local_device
             .look_in_folder(

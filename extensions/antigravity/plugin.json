@@ -5,7 +5,7 @@
   "homepage": "https://antigravity.google/",
   "extensions": {
     "tools.meh": {
-      "api": 11,
+      "api": 21,
       "name": "Antigravity",
       "icon": "agent-antigravity",
       "display": {
@@ -26,6 +26,7 @@
         "speaks": ["gemini"],
         "makers": ["google"],
         "sandbox": false,
+        "artifact_folders": ["antigravity-cli/brain"],
         "sign_in": {
           "at": {
             "name": "Google",

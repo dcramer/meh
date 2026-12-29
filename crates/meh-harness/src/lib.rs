@@ -294,10 +294,6 @@ pub trait OnDevice: Send + Sync {
         vec![]
     }
 
-    fn artifact_folders(&self) -> &'static [&'static str] {
-        &[]
-    }
-
     fn denied_home_paths(&self) -> &'static [&'static str] {
         &[]
     }
