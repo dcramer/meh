@@ -8,13 +8,31 @@ use crate::{
 use gpui_kit::*;
 use meh_client::{
     formatting,
-    query::{LiveQuery, Shows},
+    query::{Fresh, LiveQuery, Shows},
     spaces::{file_parent, file_within, files_in_order},
 };
-use meh_link::api::spaces::{GetSpaceFiles, SpaceEntry, SpaceFiles};
+use meh_link::api::{
+    Index,
+    devices::DeviceIs,
+    spaces::{GetSpaceFiles, SpaceEntry, SpaceFiles},
+};
 use meh_proto::id::SpaceId;
 use serde_json::{Value, json};
 use std::sync::Arc;
+
+fn files_note(index: &Index, space: SpaceId, is_up_to_date: bool, is: Fresh) -> Option<String> {
+    if matches!(is, Fresh::Failed(_))
+        && is_up_to_date
+        && let Some(its) = index.spaces.get(&space)
+        && index.device(its.owner_device_id).is == DeviceIs::Offline
+    {
+        let device = index.state.device_name(its.owner_device_id);
+        return Some(format!(
+            "{device} is offline. Its files show once it's back."
+        ));
+    }
+    super::document::query_note(is)
+}
 
 pub(super) struct FilesView {
     space: SpaceId,
@@ -152,8 +170,8 @@ impl FilesView {
         let mut lines = vec![];
         lines.extend(self.render_up(cx));
         let note = now.as_ref().and_then(|now| {
-            let as_of = now.as_of().map(|when| format!("As of {when}."));
-            as_of.or_else(|| now.here().and(now.why_not()))
+            let hub = self.hub.read(cx);
+            files_note(&hub.index, self.space, hub.is_up_to_date(), now.is())
         });
         lines.extend(note.map(|note| ui::quiet(note, cx).into_any_element()));
         match &now {
@@ -182,9 +200,6 @@ impl FilesView {
                     );
                 }
             },
-            Some(Shows::Not { why }) => {
-                lines.push(ui::quiet(why.clone(), cx).into_any_element());
-            }
             Some(Shows::NotYet { is_slow: true } | Shows::Before { is_slow: true, .. }) => {
                 lines.push(ui::busy("Loading", cx));
             }
@@ -200,5 +215,52 @@ impl FilesView {
         ui::vertical_scroll("space-files", &self.scroll, rows)
             .size_full()
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meh_link::{keys::DeviceKey, pairing::DeviceKind, shared::Device};
+    use meh_proto::id::{DeviceId, ThreadId};
+    use std::prelude::v1::test;
+
+    #[test]
+    fn cached_files_use_the_timestamp_as_given() {
+        let when = Fresh::AsOf("As of 5 minutes ago".into());
+        let note = files_note(&Index::default(), SpaceId::made_at(1), false, when);
+        assert_eq!(note.as_deref(), Some("As of 5 minutes ago."));
+    }
+
+    #[test]
+    fn files_name_the_offline_computer_only_with_a_live_gateway() {
+        let mut index = Index::default();
+        let (space, owner) = (SpaceId::made_at(1), DeviceId::made_at(2));
+        let key = DeviceKey::generate().public();
+        let device = Device::new("atlas".into(), DeviceKind::Computer, key);
+        index.state.devices.insert(owner, device);
+        let its = json!({
+            "name": "Launch",
+            "thread_id": ThreadId::made_at(3),
+            "owner_device_id": owner,
+        });
+        index
+            .spaces
+            .insert(space, serde_json::from_value(its).unwrap());
+        let failed = || Fresh::Failed("The gateway is offline.".into());
+        assert_eq!(
+            files_note(&index, space, true, failed()).as_deref(),
+            Some("atlas is offline. Its files show once it's back.")
+        );
+        assert_eq!(
+            files_note(&index, space, false, failed()).as_deref(),
+            Some("The gateway is offline.")
+        );
+        index.workers.entry(owner).or_default().online = true;
+        let missing = Fresh::Failed("That file is gone.".into());
+        assert_eq!(
+            files_note(&index, space, true, missing).as_deref(),
+            Some("That file is gone.")
+        );
     }
 }

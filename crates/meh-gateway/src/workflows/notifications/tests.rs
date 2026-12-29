@@ -709,6 +709,14 @@ fn a_space_rings_in_an_app_that_shows_it() {
     };
     opens(home.laptop.id, true);
     opens(phone, false);
+    let spaces = |on| {
+        home.bench
+            .edits(|state| state.advanced.spaces = on)
+            .unwrap()
+    };
+    assert!(rings_in().is_empty(), "Spaces are off by default");
+    spaces(true);
+    assert_eq!(count_alerts(&home, || gateway.tick(now_ms())), 0);
     assert_eq!(rings_in(), [home.laptop.id], "a phone goes first otherwise");
     opens(phone, true);
     assert_eq!(rings_in(), [home.laptop.id], "one of its streams is older");
@@ -725,4 +733,10 @@ fn a_space_rings_in_an_app_that_shows_it() {
     );
     registers_push(gateway, phone, true);
     assert!(rings_in().is_empty(), "it's pushed to the phone");
+    let due = || notifications::due_alerts(&gateway.core().view(), now_ms());
+    assert_eq!(due().pushes.len(), 1);
+    spaces(false);
+    assert!(rings_in().is_empty());
+    assert!(due().pushes.is_empty());
+    assert!(gateway.index().spaces.contains_key(&space));
 }

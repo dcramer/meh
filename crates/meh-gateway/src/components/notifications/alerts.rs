@@ -176,6 +176,13 @@ fn is_subthread(index: &Index, thread: ThreadId) -> bool {
         .is_some_and(|listed| listed.summary.parent.is_some())
 }
 
+pub(super) fn is_in_space(index: &Index, thread: ThreadId) -> bool {
+    index
+        .threads
+        .get(&thread)
+        .is_some_and(|listed| listed.target.space().is_some())
+}
+
 pub fn due_alerts(view: &View, now_ms: u64) -> DueAlerts {
     let (state, index) = (view.mine::<State>(), view.index());
     let is_open = |id| view.devices().is_open_app(id);
@@ -188,17 +195,18 @@ pub fn due_alerts(view: &View, now_ms: u64) -> DueAlerts {
         let app = pick_screen(view, now_ms, AlertKind::NeedsYou, can_show);
         (app, finished_target(view, now_ms, can_show))
     };
-    let (usual, for_spaces) = (targets(false), targets(true));
-    let is_in_space = |thread| {
-        let listed = index.threads.get(&thread);
-        listed.is_some_and(|listed| listed.target.space().is_some())
-    };
+    let usual = targets(false);
+    let for_spaces = index.state.advanced.spaces.then(|| targets(true));
     let rows = state.unread.values();
     let arrived = rows.filter(|row| !row.rang && row.is.came_ms <= now_ms);
     let (apart, together): (Vec<_>, Vec<_>) =
-        arrived.partition(|row| usual != for_spaces && is_in_space(row.is.thread));
+        arrived.partition(|row| Some(usual) != for_spaces && is_in_space(index, row.is.thread));
     let mut due = DueAlerts::default();
-    for (rows, (app, target)) in [(together, usual), (apart, for_spaces)] {
+    for (rows, targets) in [(together, Some(usual)), (apart, for_spaces)] {
+        let Some((app, target)) = targets else {
+            due.settled.extend(rows.iter().map(|row| row.is.thread));
+            continue;
+        };
         let (finished, others): (Vec<_>, Vec<_>) = rows
             .into_iter()
             .partition(|row| row.is.what == Happened::Finished);

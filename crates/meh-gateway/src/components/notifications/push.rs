@@ -1,4 +1,4 @@
-use super::{State, set_push, settle_alerts};
+use super::{State, alerts::is_in_space, set_push, settle_alerts};
 use crate::{
     Gateway, Keep, View, While,
     base::work::{Did, Every, Failed, Job, Next},
@@ -109,19 +109,23 @@ fn safe_collapse(raw: &str) -> String {
         .collect()
 }
 
+fn is_shown(index: &Index, thread: ThreadId, knows_spaces: bool) -> bool {
+    (index.state.advanced.spaces && knows_spaces) || !is_in_space(index, thread)
+}
+
+fn badge(index: &Index, knows_spaces: bool) -> u32 {
+    let unread = index.notifications.unread.iter();
+    unread
+        .filter(|(thread, item)| item.what.needs_you() && is_shown(index, **thread, knows_spaces))
+        .count() as u32
+}
+
 pub fn build_push_alert(
     index: &Index,
     news: &News,
     knows_spaces: bool,
 ) -> Option<(Vec<ThreadId>, String, PushAlert)> {
-    let is_shown = |thread| {
-        let listed = index.threads.get(thread);
-        listed.is_none_or(|its| its.target.is_shown_if(knows_spaces))
-    };
-    let unread = index.notifications.unread.iter();
-    let badge = unread
-        .filter(|(thread, item)| item.what.needs_you() && is_shown(*thread))
-        .count() as u32;
+    let badge = badge(index, knows_spaces);
     match news {
         News::Alert {
             thread,
@@ -134,6 +138,9 @@ pub fn build_push_alert(
             } else {
                 threads.clone()
             };
+            if !all.iter().all(|id| is_shown(index, *id, knows_spaces)) {
+                return None;
+            }
             let listed = (all.len() == 1)
                 .then(|| index.threads.get(thread))
                 .flatten();
@@ -361,7 +368,7 @@ async fn send_to(gateway: Gateway, url: &str) -> Did {
     };
     let mut retry_error: Option<String> = None;
 
-    for (key, item) in items {
+    for (key, mut item) in items {
         let reg = gateway.with(|core| {
             let mut view = core.view();
             if view.index().state.no_push_relay || view.devices().is_open_app(item.device) {
@@ -369,21 +376,28 @@ async fn send_to(gateway: Gateway, url: &str) -> Did {
                 return None;
             }
             let state = view.mine::<State>();
+            let Some(reg) = state.push.get(&item.device) else {
+                view.mine_mut::<State>().pending_pushes.remove(&key);
+                return None;
+            };
             if !item.threads.is_empty() {
+                let visible = item
+                    .threads
+                    .iter()
+                    .all(|id| is_shown(view.index(), *id, reg.knows_spaces));
                 let still_pending = item
                     .threads
                     .iter()
                     .any(|thread| state.unread.get(thread).is_some_and(|row| !row.rang));
-                if !still_pending {
+                if !visible || !still_pending {
                     view.mine_mut::<State>().pending_pushes.remove(&key);
                     return None;
                 }
             }
-            let reg = state.push.get(&item.device).cloned();
-            if reg.is_none() {
-                view.mine_mut::<State>().pending_pushes.remove(&key);
+            if let Some(alert) = &mut item.alert {
+                alert.badge = badge(view.index(), reg.knows_spaces);
             }
-            reg
+            Some(reg.clone())
         });
         let Some(reg) = reg else {
             continue;
@@ -446,7 +460,9 @@ mod tests {
     use super::*;
     use crate::{
         base::work::{End, Work},
-        components::notifications::{due_alerts, pick_alert_target, register_push},
+        components::notifications::{
+            due_alerts, permission_changed, pick_alert_target, register_push,
+        },
         test_harness::{Bench, joins, with_a_thread},
     };
     use axum::{Json, Router, http::StatusCode, routing::post};
@@ -463,7 +479,7 @@ mod tests {
     use meh_proto::extension::{ExtensionId, InstalledExtension, Package};
     use meh_proto::{
         event::{Event, EventKind},
-        id::{ConnectorId, PermissionId, ProfileId, ProjectId, QuestionId},
+        id::{ConnectorId, PermissionId, ProfileId, ProjectId, QuestionId, SpaceId},
     };
     use serde_json::Value;
     use std::sync::{Arc, Mutex};
@@ -644,6 +660,58 @@ mod tests {
         }
         assert_eq!(seen.lock().unwrap().len(), 2);
         server.abort();
+    }
+
+    #[tokio::test]
+    async fn turning_spaces_off_omits_queued_space_pushes_and_their_badge_count() {
+        let bench = Bench::new();
+        let asking = Asking::on(&bench).await;
+        let gateway = &bench.gateway;
+        bench.edits(|state| state.advanced.spaces = true).unwrap();
+        let thread = ThreadId::made_at(22);
+        let mut listed = gateway.index().threads[&asking.thread].clone();
+        listed.target = SpaceId::made_at(1).into();
+        gateway.with(|core| {
+            let mut view = core.view();
+            let push = &mut view.mine_mut::<State>().push;
+            push.get_mut(&asking.phone).unwrap().knows_spaces = true;
+            view.show(News::Thread {
+                thread,
+                listed: Box::new(listed),
+            });
+            core.save(While::ItsTheGateway, Keep::Soon, |step| {
+                permission_changed(
+                    step,
+                    thread,
+                    PermissionId::made_at(1),
+                    Some("Allow?".into()),
+                    None,
+                )
+            })
+            .unwrap();
+        });
+        gateway.tick(now_ms());
+        let index = gateway.index();
+        assert_eq!(badge(&index, true), 2);
+        assert_eq!(badge(&index, false), 1);
+        let pending = || gateway.core().view().mine::<State>().pending_pushes.len();
+        assert_eq!(pending(), 2);
+        bench.edits(|state| state.advanced.spaces = false).unwrap();
+        let seen = Arc::new(Mutex::new(vec![]));
+        let (url, server) = mock_relay(Arc::new(Mutex::new(StatusCode::OK)), seen.clone()).await;
+        send_to(gateway.clone(), &url).await.unwrap();
+        server.abort();
+        assert_eq!(pending(), 0);
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        let sealed = seen[0]["sealed"].as_str().unwrap();
+        let plain = asking
+            .phone_keys
+            .open(gateway.key().public(), sealed)
+            .unwrap();
+        let alert: PushAlert = serde_json::from_slice(&plain).unwrap();
+        assert_eq!(alert.thread, asking.thread.to_string());
+        assert_eq!(alert.badge, 1);
     }
 
     #[tokio::test]
