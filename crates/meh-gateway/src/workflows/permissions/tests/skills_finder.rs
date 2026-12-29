@@ -618,3 +618,21 @@ async fn turned_on_in_settings_the_request_ends_or_shows_whats_left() {
     let (_, heard) = library.hears(id).await;
     assert!(heard.starts_with("It's done already. "), "{heard}");
 }
+
+#[tokio::test]
+async fn a_private_one_they_remove_while_it_waits_isnt_added_again() {
+    let library = Library::unlisted(&["a"]).await;
+    library.is_private();
+    library.office.works();
+    let id = library.wants_and_is_asked(json!({"from": ITS})).await;
+    library.says_yes(id, &[]);
+    library.hears(id).await;
+    let id = library.wants_and_is_asked(json!({"from": ITS})).await;
+    let removed = Setting::RemoveSkills {
+        repository: ITS.to_owned(),
+    };
+    library.office.gateway.set(removed).unwrap();
+    let (_, heard) = library.hears(id).await;
+    assert!(heard.contains("isn't in their skills any more"), "{heard}");
+    assert_eq!(library.group(), None);
+}

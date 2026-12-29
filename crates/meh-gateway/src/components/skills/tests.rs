@@ -99,8 +99,9 @@ pub async fn gets(gateway: &Gateway, worker: DeviceId, sum: &str) -> bool {
 pub fn leaves_no_room(gateway: &Gateway, from: &SkillOrigin, sum: &str) {
     let place = Place::approved(from, sum);
     gateway.with(|core| {
-        let kept = (place, cache::MOST_KEPT);
-        core.view().mine_mut::<State>().copies.has_kept(kept);
+        let mut view = core.view();
+        let copies = &mut view.mine_mut::<State>().copies;
+        copies.counts(place, cache::MOST_KEPT);
     });
 }
 

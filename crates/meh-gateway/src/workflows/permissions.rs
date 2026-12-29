@@ -51,6 +51,8 @@ use signed_in::follow_sign_ins;
 
 const NEWER: &str = "This needs a newer meh on your gateway";
 const CHANGED: &str = "This changed since you looked at it";
+const ANSWERED_DIFFERENTLY: &str =
+    "somebody said yes already, but not to the same ones. That answer counts";
 const IS_BEING_DONE: &str = "somebody said yes already, and it's being done";
 
 pub fn routes() -> Routes {
@@ -172,6 +174,9 @@ async fn approve_permission(
             _ if is_unreadable(&request) => return Err(refused(NEWER)),
             PermissionState::Waiting => {}
             PermissionState::Approved | PermissionState::Done => {
+                if !request.was_answered_without(&asked.leaves_out) {
+                    return Err(refused(ANSWERED_DIFFERENTLY));
+                }
                 return Ok(ApprovalAnswer::default());
             }
             PermissionState::Declined | PermissionState::Over | PermissionState::Unknown => {

@@ -17,8 +17,10 @@ use crate::{
         error,
         github::Visited,
         permissions::{AnyAction, AskedBy, Leads, Look, Outcome},
+        repositories::source_of,
     },
 };
+use meh_daemon_common::git_credentials::CredentialSource;
 use meh_daemon_common::packs::{copy::Copy, listed::Version};
 use meh_link::{
     api::{background_jobs::JobStatus, skill_sources::SkillIsNow},
@@ -404,6 +406,8 @@ fn in_listed(view: &View, from: &SkillOrigin, names: &[&str]) -> Result<SkillsFo
                 name: at.name.clone(),
                 commit: at.commit.clone(),
                 is_private: at.is_private,
+                is_public: source_of(view, &from.to_string(), &at.name)?
+                    == Some(CredentialSource::Anonymous),
             },
             skills,
             copies: BTreeMap::new(),
@@ -472,6 +476,7 @@ impl VisitedSkills {
                 name: known.name.clone(),
                 commit: known.commit.clone(),
                 is_private: false,
+                is_public: true,
             },
             opened,
         })

@@ -1,6 +1,6 @@
 use super::{
     State,
-    cache::{Place, Written},
+    cache::{KeptCopy, Place, Written},
     change_one,
     finding::listed_names,
     from_github::{self, LONGEST_LOOK, Opened, Unusable, unsaved},
@@ -221,7 +221,7 @@ fn as_long_as_its_this(why: String, looked_ms: u64) -> Failed {
 }
 
 type Found = (Listed, Vec<Written>);
-type Kept = (Listed, Vec<(Place, u64)>);
+type Kept = (Listed, Vec<KeptCopy>);
 
 fn has_looked(
     gateway: &Gateway,
@@ -302,7 +302,7 @@ pub struct SkillsRead {
     refused: Option<String>,
 }
 
-fn stays_if_possible(written: Written) -> Option<(Place, u64)> {
+fn stays_if_possible(written: Written) -> Option<KeptCopy> {
     let kept = written.stays();
     kept.inspect_err(|error| {
         tracing::warn!("exception.message" = %error, "couldn't keep a skill's files yet");

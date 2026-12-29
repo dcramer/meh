@@ -303,7 +303,9 @@ pub fn approve<A: GuardedAction>(
         return Ok(Approved::Changed(now));
     }
     if asked.leaves_out.is_empty() {
-        return Ok(Approved::Is(approved.with_approval(&approval, hash)));
+        return Ok(Approved::Is(
+            approved.with_approval(&approval, (hash, &asked.leaves_out)),
+        ));
     }
     let action = narrowed(approval.action(), &now.question, &asked.leaves_out)?;
     let approval = Approval { action, ..approval };
@@ -314,7 +316,9 @@ pub fn approve<A: GuardedAction>(
     let hash = prompted::hash(approval.action(), request.revision(), &prompt);
     approved.is_now(&prompt);
     approved.leaves_some_out();
-    Ok(Approved::Is(approved.with_approval(&approval, hash)))
+    Ok(Approved::Is(
+        approved.with_approval(&approval, (hash, &asked.leaves_out)),
+    ))
 }
 
 fn narrowed<A: GuardedAction>(

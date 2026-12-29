@@ -42,10 +42,42 @@ pub(super) struct Written {
     partial: PartialFile,
 }
 
+pub(super) struct KeptCopy {
+    place: Place,
+    size: u64,
+    deleted_if_dropped: Option<PathBuf>,
+}
+
+impl KeptCopy {
+    pub fn place(&self) -> &Place {
+        &self.place
+    }
+
+    pub fn leave_for_next_start(mut self) {
+        self.deleted_if_dropped = None;
+    }
+}
+
+impl Drop for KeptCopy {
+    fn drop(&mut self) {
+        if let Some(file) = &self.deleted_if_dropped
+            && let Err(error) = private::remove(file)
+        {
+            tracing::warn!("exception.message" = %error, "couldn't delete a skill's files that weren't saved");
+        }
+    }
+}
+
 impl Written {
-    pub fn stays(self) -> io::Result<(Place, u64)> {
+    pub fn stays(self) -> io::Result<KeptCopy> {
+        let file = self.partial.path().with_file_name(&self.place.sum);
+        let is_new = !file.exists();
         self.partial.rename_to(&self.place.sum)?;
-        Ok((self.place, self.size))
+        Ok(KeptCopy {
+            place: self.place,
+            size: self.size,
+            deleted_if_dropped: is_new.then_some(file),
+        })
     }
 
     pub fn reaches_disk(&self) -> io::Result<()> {
@@ -181,7 +213,12 @@ impl Copies {
         sizes.values().sum::<u64>() <= MOST_KEPT
     }
 
-    pub fn has_kept(&mut self, (place, size): (Place, u64)) {
+    pub fn has_kept(&mut self, mut kept: KeptCopy) {
+        kept.deleted_if_dropped = None;
+        self.counts(kept.place.clone(), kept.size);
+    }
+
+    pub fn counts(&mut self, place: Place, size: u64) {
         self.there.insert(place, size);
     }
 

@@ -43,6 +43,8 @@ const PROJECT_IS_GONE: &str = "the project it was asked in is gone";
 const IS_ANOTHER: &str = "another repository may have that name now";
 const ANOTHER_ACCOUNT: &str = "it was read with another account than the one that's signed in now, so nobody knows if this \
      one may have it";
+const ISNT_LISTED: &str = "that repository isn't in their skills any more";
+const CHANGED_MEANWHILE: &str = "one of them was turned on or off meanwhile";
 const HAS_NO_FILES: &str = "its files aren't there any more. Ask for it again";
 const NO_ROOM: &str = "the gateway already keeps 1 GB of skills. Turn one off first";
 const MOST_NAMED: usize = 5;
@@ -74,6 +76,8 @@ pub struct RequestedRepository {
     pub name: String,
     pub commit: String,
     pub is_private: bool,
+    #[serde(default)]
+    pub is_public: bool,
 }
 
 impl RequestedRepository {
@@ -310,6 +314,15 @@ impl AddSkills {
             return is_its_account(now, &self.mark);
         };
         is_its_account(repository.mark(github), &self.mark)?;
+        let settings = &view.index().state;
+        let is_allowed = repository.is_public
+            || settings.has_source(&self.from)
+            || settings
+                .extension_repositories
+                .contains_key(&self.from.to_string());
+        if !is_allowed {
+            return Err(Moot::Gone(ISNT_LISTED.to_owned()));
+        }
         let Some((source, at)) = source.and_then(|its| Some((its, its.at.as_ref()?))) else {
             return Ok(());
         };
@@ -686,6 +699,10 @@ impl GuardedAction for AddSkills {
             });
         }
         let state = step.mine::<State>();
+        let to_turn_on = action.to_turn_on(source_in(&state.sources, &action.from));
+        if !to_turn_on.keys().copied().eq(ready.keys()) {
+            return Err(refused(CHANGED_MEANWHILE));
+        }
         if !state.copies.has_room_for(ready.values()) {
             return Err(refused(NO_ROOM));
         }
@@ -708,8 +725,8 @@ impl GuardedAction for AddSkills {
         for written in ready.into_values() {
             kept.push(written.stays().map_err(unsaved)?);
         }
-        if let Some((place, _)) = kept.first() {
-            let file = place.file(step.mine::<State>().copies.root());
+        if let Some(first) = kept.first() {
+            let file = first.place().file(step.mine::<State>().copies.root());
             private::bring_folder_to_disk(&file).map_err(unsaved)?;
         }
         step.change(move |state: &mut State| {

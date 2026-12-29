@@ -171,6 +171,17 @@ impl Library {
         sets(&self.office.gateway, asked).await.unwrap();
     }
 
+    pub fn sum_now(&self, name: &str) -> String {
+        self.shown().skill(name).unwrap().sum.clone().unwrap()
+    }
+
+    pub fn approved_files(&self) -> usize {
+        let folder = self.office.gateway.folder().join("skills/copies");
+        let sources = fs::read_dir(folder).into_iter().flatten();
+        let files = sources.flat_map(|its| fs::read_dir(its.unwrap().path()).unwrap());
+        files.count()
+    }
+
     pub fn files(&self) -> u32 {
         self.office.gateway.with(|core| {
             let sql = "SELECT count(*) FROM permission_files";
@@ -264,7 +275,7 @@ async fn two_of_four_are_unticked_and_a_restart_turns_on_only_the_others() {
     library.office.restarts();
     assert_eq!(library.on(), ["a", "c"]);
     let why = library.asks("2", &["b"]).await.unwrap_err();
-    assert!(why.contains("they said yes only to this"), "{why}");
+    assert!(why.contains("only kept this"), "{why}");
     library.person_writes();
     library.asked("3", &["b"]).await;
 }
@@ -477,12 +488,109 @@ async fn a_disk_that_fails_at_any_write_turns_on_nothing() {
             let prepares = AddSkills::prepare(&look, &approval);
             tokio::runtime::Handle::current().block_on(prepares)
         })?;
-        gateway
+        let applied = gateway
             .with(|core| core.apply_approved(approval, ready))
-            .map(drop)
+            .map(drop);
+        assert_eq!(
+            library.approved_files(),
+            if applied.is_ok() { 2 } else { 0 }
+        );
+        applied
     };
     assert!(library.office.bench.refused_at_each_write(does) > 2);
     assert_eq!(library.on(), ["a", "b"]);
+}
+
+#[tokio::test]
+async fn one_thats_turned_on_and_off_while_its_prepared_isnt_left_out_silently() {
+    let library = Library::with(&["a", "b"]).await;
+    let id = library.asked("1", &["a", "b"]).await;
+    library.says_yes(id, &[]);
+    let gateway = &library.office.gateway;
+    let approval = || {
+        let approval = gateway.with(|core| approved::<AddSkills>(&core.view(), id));
+        approval.unwrap().unwrap()
+    };
+    let sum = library.shown().skill("a").unwrap().sum.clone().unwrap();
+    let turned = skills::tests::turns(gateway, &library.from, "a", Some(&sum));
+    turned.await.unwrap();
+    skills::tests::comes(gateway, &library.from).await;
+    let look = Look::new(gateway.clone());
+    let ready = AddSkills::prepare(&look, &approval()).await.unwrap();
+    let turned = skills::tests::turns(gateway, &library.from, "a", None);
+    turned.await.unwrap();
+    assert_eq!(library.on(), [""; 0]);
+    let approval = approval();
+    let applied = gateway.with(|core| core.apply_approved(approval, ready));
+    let why = applied.map(drop).unwrap_err().to_string();
+    assert!(why.contains("turned on or off meanwhile"), "{why}");
+    assert_eq!((library.on(), library.files()), (vec![], 2));
+}
+
+#[tokio::test]
+async fn a_second_yes_to_other_skills_hears_that_it_doesnt_count() {
+    let library = Library::with(&["a", "b"]).await;
+    let id = library.asked("1", &["a", "b"]).await;
+    let looked = library.office.question(id).unwrap();
+    library.says_yes_without(id, &looked, &["b"]).unwrap();
+    for is_done in [false, true] {
+        if is_done {
+            library.office.works();
+            library.hears(id).await;
+        }
+        assert_eq!(library.says_yes_without(id, &looked, &["b"]).unwrap(), None);
+        for other in [&[][..], &["a"]] {
+            let why = library.says_yes_without(id, &looked, other);
+            let why = why.unwrap_err().to_string();
+            assert!(why.contains("not to the same ones"), "{why}");
+        }
+    }
+    assert_eq!(library.on(), ["a"]);
+}
+
+#[tokio::test]
+async fn what_the_agent_hears_about_the_ones_left_out_is_true_however_it_ends() {
+    for then in ["declined", "on already", "they wrote"] {
+        let library = Library::with(&["a", "b"]).await;
+        let id = library.asked("1", &["a", "b"]).await;
+        library.says_yes(id, &["b"]);
+        match then {
+            "declined" => {
+                let copies = library.office.gateway.folder().join("skills/copies");
+                let _ = fs::remove_dir(&copies);
+                fs::write(&copies, "in its way").unwrap();
+                library.office.works();
+                library.waits_again(id).await;
+                library.office.says_no(id).unwrap();
+            }
+            "on already" => {
+                let sum = library.sum_now("a");
+                let gateway = &library.office.gateway;
+                let turned = skills::tests::turns(gateway, &library.from, "a", Some(&sum));
+                turned.await.unwrap();
+                library.office.works();
+            }
+            _ => {
+                library.person_writes();
+                library.office.works();
+            }
+        }
+        let (_, heard) = library.hears(id).await;
+        let leaves_out = heard.contains("They left out the rest of what you asked for.");
+        let cant_ask = heard.contains("Don't ask for it, or anything else from there");
+        let expected = match then {
+            "declined" => (false, false),
+            "on already" => (true, true),
+            _ => (true, false),
+        };
+        assert_eq!((leaves_out, cant_ask), expected, "{then}: {heard}");
+        let next = library.asks("2", &["b"]).await;
+        match then {
+            "declined" => assert!(next.unwrap_err().contains("they said no to this")),
+            "on already" => assert!(next.unwrap_err().contains("only kept this")),
+            _ => assert!(next.unwrap().permission.is_some()),
+        }
+    }
 }
 
 #[tokio::test]

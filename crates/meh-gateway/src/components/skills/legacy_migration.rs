@@ -127,7 +127,7 @@ fn approved(
     let files = copy.sums();
     let sum = sum_of_all(&files);
     let written = Place::approved(from, &sum).write(root, copy)?;
-    written.stays()?;
+    written.stays()?.leave_for_next_start();
     Ok(Entry {
         in_use: Some(InUse {
             is: Version { sum, files, ..is },

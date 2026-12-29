@@ -56,7 +56,9 @@ const UNREADABLE: &str = "A request for your permission";
 const DAMAGED: &str = "meh can't read it any more";
 const MOST_MESSAGES: u32 = 50;
 const MOST_REPEATED_CALLS: u32 = 500;
-const LEFT_SOME_OUT: &str = "They left out the rest of what you asked for. Don't ask for it, or anything else from there, until they write to you.";
+const LEFT_SOME_OUT: &str = "They left out the rest of what you asked for.";
+const DONT_ASK_FOR_THE_REST: &str =
+    "Don't ask for it, or anything else from there, until they write to you.";
 const ALLOWED: &str = "You allowed this";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -107,6 +109,8 @@ struct Row {
     is_replaced: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     leaves_some_out: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    answered_without: Option<BTreeSet<String>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     refuses_the_rest: bool,
     progress: Progress,
@@ -170,6 +174,7 @@ impl StoredRequest {
             is_unanswered: true,
             is_replaced: false,
             leaves_some_out: false,
+            answered_without: None,
             refuses_the_rest: false,
             progress: Progress::Waiting,
         });
@@ -204,6 +209,7 @@ impl StoredRequest {
             is_unanswered: false,
             is_replaced: false,
             leaves_some_out: false,
+            answered_without: None,
             refuses_the_rest: false,
             progress: Progress::Ended {
                 outcome,
@@ -299,6 +305,11 @@ impl StoredRequest {
         self.0.refuses_the_rest = true;
     }
 
+    pub fn was_answered_without(&self, leaves_out: &BTreeSet<String>) -> bool {
+        let its = self.0.answered_without.as_ref();
+        its.is_none_or(|its| its == leaves_out)
+    }
+
     pub fn refuses_the_rest(&self) -> bool {
         self.0.refuses_the_rest
     }
@@ -311,7 +322,16 @@ impl StoredRequest {
         self.0.declined.clone_from(&prompt.declined);
     }
 
-    fn ends(&mut self, outcome: PermissionOutcome) {
+    fn ends(&mut self, mut outcome: PermissionOutcome) {
+        if self.0.leaves_some_out && outcome.end != PermissionEnd::Declined {
+            let says = &mut outcome.for_the_agent;
+            says.push(' ');
+            says.push_str(LEFT_SOME_OUT);
+            if self.0.refuses_the_rest {
+                says.push(' ');
+                says.push_str(DONT_ASK_FOR_THE_REST);
+            }
+        }
         self.0.trouble = None;
         self.0.progress = Progress::Ended {
             is_refused: outcome.end == PermissionEnd::Declined,
@@ -410,10 +430,7 @@ impl StoredRequest {
     }
 
     fn is_done(&mut self, outcome: &Outcome) {
-        let mut says = sentence(&outcome.says);
-        if self.0.leaves_some_out {
-            says = format!("{says} {LEFT_SOME_OUT}");
-        }
+        let says = sentence(&outcome.says);
         self.ends(PermissionOutcome {
             end: PermissionEnd::Done,
             for_the_agent: format!("They said yes, and it's done. {says}"),
@@ -447,9 +464,10 @@ impl StoredRequest {
     pub(super) fn with_approval<A: GuardedAction>(
         mut self,
         approval: &Approval<A>,
-        hash: String,
+        (hash, without): (String, &BTreeSet<String>),
     ) -> ApprovedRequest {
         let by = approval.by;
+        self.0.answered_without = Some(without.clone());
         self.0.values = serde_json::json!(approval.action());
         self.0.trouble = None;
         self.0.is_unanswered = false;
@@ -628,6 +646,7 @@ fn read(kept: Kept) -> StoredRequest {
                 is_unanswered: false,
                 is_replaced: false,
                 leaves_some_out: false,
+                answered_without: None,
                 refuses_the_rest: false,
                 progress,
             })
@@ -760,10 +779,10 @@ pub fn why_cant_ask(all: &[StoredRequest], action: &AnyAction) -> Option<String>
     } else {
         let no = all.iter().find(|its| its.is_refusal_of(action))?;
         let title = no.title();
-        if no.refuses_the_rest() {
+        if no.refuses_the_rest() && no.state() != PermissionState::Declined {
             return Some(format!(
-                "they said yes only to this: {title}. You can't ask for the rest, or anything \
-                 else from there, until they write to you"
+                "they left out some of what you asked for, and only kept this: {title}. You can't \
+                 ask for the rest, or anything else from there, until they write to you"
             ));
         }
         Some(format!(
