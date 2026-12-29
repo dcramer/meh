@@ -734,25 +734,20 @@ impl Shell {
         } else {
             px(24.)
         };
-        let column = div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .child(
-                div()
-                    .flex_none()
-                    .w_full()
-                    .max_w(widest)
-                    .px(px(PAGE_SIDES))
-                    .pt(top_pad)
-                    .pb(px(40.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(16.))
-                    .children(header)
-                    .child(body),
-            );
+        let column = div().w_full().flex().flex_col().items_center().child(
+            div()
+                .flex_none()
+                .w_full()
+                .max_w(widest)
+                .px(px(PAGE_SIDES))
+                .pt(top_pad)
+                .pb(px(40.))
+                .flex()
+                .flex_col()
+                .gap(px(16.))
+                .children(header)
+                .child(body),
+        );
         div()
             .size_full()
             .relative()
