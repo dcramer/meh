@@ -15,6 +15,8 @@ const MEHD = `mehd-${SYSTEM}-${CHIP}`;
 const APP = `meh-linux-${CHIP}.tar.gz`;
 const linux = { skip: SYSTEM !== "linux" && "the app's archive is for Linux" };
 
+delete process.env.MEH_VERSION;
+
 let folder, release, home, server, key;
 
 const writeProgram = (at, does) => writeFile(at, `#!/bin/sh\n${does}\n`, { mode: 0o755 });
