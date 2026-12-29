@@ -225,6 +225,8 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "picture-in-panel", scene: "gallery", height: 760, do: `meh.hear({ tell: "only", thread: THREAD, at: { seq: 1, index: 0 }, block: ${JSON.stringify(shot(1))} })` },
   { name: "video", scene: "video", height: 640 },
   { name: "video-playing", scene: "video", height: 640, do: `document.querySelector(".video-play")?.click()` },
+  { name: "audio", scene: "audio", height: 560 },
+  { name: "audio-panel", scene: "audio", height: 480, do: `meh.hear({ tell: "only", thread: THREAD, at: { seq: 3, index: 0 }, block: { type: "resource", uri: "meh://shown/theme_song.wav", mime: "audio/wav", data: { blob: { id: "audio-demo-theme", bytes: 4800000, text: false } } } })` },
   { name: "widgets", scene: "widgets", height: 640 },
   { name: "widgets-rows", scene: "widgets", height: 680, do: `document.querySelector(".widget-nav[aria-label='Previous widget']").click()` },
   { name: "widgets-picker", scene: "widgets", height: 680, do: `document.querySelector(".widget-picker-trigger").click()` },

@@ -124,22 +124,20 @@ export function drawWhole(block: Block, ref: BlockRef, { send, frames, path, bes
   const name = nameOf(block);
   const { draws, whole } = COMPONENTS[kindOf(block)];
   const inPlace = () => el("div", { class: "still" }, clearedCard(block));
-  if (wentWithThread(block)) return el("div", { class: "whole", label: name }, inPlace());
-  const cleared = () => all.replaceChildren(inPlace());
+  if (isGone(block)) return el("div", { class: "whole", label: name }, inPlace());
+  let root: HTMLElement | null = null;
+  const cleared = () => root?.replaceChildren(inPlace());
   const its: Its = { ref, name, ...(path && { path }), ...(beside?.length && { beside }), isWhole: true, most: WHOLE, send, frames, cleared };
   const source = sourceFromIts(its);
-  if (whole) {
-    const view = whole(block, its);
-    if (source) registerCardTarget(view, source);
-    return view;
-  }
-  const all = el(
-    "div",
-    { class: "whole", label: name },
-    draws(block, its) ?? el("p", { class: "still" }, "meh can't show this kind of file. Save it and open it in something else."),
-  );
-  if (source) registerCardTarget(all, source);
-  return all;
+  root = whole
+    ? whole(block, its)
+    : el(
+        "div",
+        { class: "whole", label: name },
+        draws(block, its) ?? el("p", { class: "still" }, "meh can't show this kind of file. Save it and open it in something else."),
+      );
+  if (source) registerCardTarget(root, source);
+  return root;
 }
 
 const isSaved = (block: Block) => (block.type === "app" ? !!(block.card?.original ?? block.card?.drawn) : block.type !== "resource_link");

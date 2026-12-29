@@ -159,7 +159,8 @@ async fn fetch(
             .to_owned(),
         mime => mime.to_owned(),
     };
-    let limit = files::size_limit(cards::Kind::of_file(&mime, &linked.path, false));
+    let limit = files::size_limit(cards::Kind::of_file(&mime, &linked.path, false))
+        .min(MOST_CACHE_BYTES as u64);
     if about.size > limit {
         return Err(ClientError::GaveUp("it's too big to show".into()));
     }

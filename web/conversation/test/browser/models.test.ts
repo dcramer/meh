@@ -161,9 +161,9 @@ test("a still that couldn't come is asked for once it can", async () => {
   assert.ok((await tab.run<number>(stills)) > before);
 });
 
-test("a sound that's on its way is left with its thread", async () => {
-  const sound: Block = { type: "audio", mime: "audio/mpeg", data: { blob: { id: "blob-sound", bytes: 9_000_000 } } };
-  const heard = (scene: Scene) => scene.events.forEach((event) => event.kind === "shown" && (event.content = [sound]));
+test("a file that's on its way is left with its thread", async () => {
+  const note: Block = { type: "resource", uri: "meh://shown/notes.md", mime: "text/markdown", data: { blob: { id: "blob-notes", bytes: 9_000_000, text: true } } };
+  const heard = (scene: Scene) => scene.events.forEach((event) => event.kind === "shown" && (event.content = [note]));
   const { tab, scene } = await host.open("models", { before: NOTES, height: 1200, edit: heard });
   await tab.run(`window.brings = () => {}; ${atRest}`);
   await tab.until("return posted.some((said) => said.call === 'bringMedia')");

@@ -1,4 +1,5 @@
 import { AbrPicker, type StreamVariant } from "./abr.ts";
+import { watchDisconnect } from "./format.ts";
 
 export interface VideoInfo {
   mode: "hls" | "range";
@@ -24,7 +25,7 @@ const BUFFER_AHEAD_SECS = 12;
 const BUFFER_BEHIND_SECS = 30;
 const CLEARED_STATUS = 410;
 
-export function xhrBytes(url: string, signal?: AbortSignal): Promise<{ status: number; buffer: ArrayBuffer | null }> {
+export function xhrBytes(url: string, signal?: AbortSignal, range?: string): Promise<{ status: number; buffer: ArrayBuffer | null }> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new DOMException("Aborted", "AbortError"));
     const xhr = new XMLHttpRequest();
@@ -34,6 +35,7 @@ export function xhrBytes(url: string, signal?: AbortSignal): Promise<{ status: n
     };
     signal?.addEventListener("abort", onAbort, { once: true });
     xhr.open("GET", url);
+    if (range) xhr.setRequestHeader("Range", range);
     xhr.responseType = "arraybuffer";
     xhr.onload = () => {
       signal?.removeEventListener("abort", onAbort);
@@ -47,6 +49,37 @@ export function xhrBytes(url: string, signal?: AbortSignal): Promise<{ status: n
       signal?.removeEventListener("abort", onAbort);
       reject(new DOMException("Aborted", "AbortError"));
     };
+    xhr.send();
+  });
+}
+
+export function probeMediaStatus(url: string, signal?: AbortSignal): Promise<number> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve(0);
+    const xhr = new XMLHttpRequest();
+    let settled = false;
+    const finish = (status: number) => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener("abort", onAbort);
+      resolve(status);
+    };
+    const onAbort = () => {
+      xhr.abort();
+      finish(0);
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    xhr.open("GET", url);
+    xhr.setRequestHeader("Range", "bytes=0-0");
+    xhr.onreadystatechange = () => {
+      if (xhr.readyState >= XMLHttpRequest.HEADERS_RECEIVED && xhr.status > 0) {
+        const status = xhr.status;
+        finish(status);
+        if (xhr.readyState < XMLHttpRequest.DONE) xhr.abort();
+      }
+    };
+    xhr.onerror = () => finish(0);
+    xhr.onabort = () => finish(0);
     xhr.send();
   });
 }
@@ -96,7 +129,7 @@ export class VideoStream {
   #destroyed = false;
   #generation = 0;
   #mode: "mse" | "native-hls" | "range" = "range";
-  #disconnectWatch: MutationObserver | null = null;
+  #unwatchDisconnect: (() => void) | null = null;
 
   constructor(
     video: HTMLVideoElement,
@@ -173,8 +206,8 @@ export class VideoStream {
     this.#generation++;
     this.#abort?.abort();
     this.#abort = null;
-    this.#disconnectWatch?.disconnect();
-    this.#disconnectWatch = null;
+    this.#unwatchDisconnect?.();
+    this.#unwatchDisconnect = null;
     this.#video.removeEventListener("timeupdate", this.#onTimeUpdate);
     this.#video.removeEventListener("seeking", this.#onSeeking);
     if (this.#objectUrl) {
@@ -188,12 +221,8 @@ export class VideoStream {
   }
 
   #watchDisconnect() {
-    if (this.#disconnectWatch || typeof MutationObserver === "undefined" || !document.body) return;
-    const watch = new MutationObserver(() => {
-      if (!this.#video.isConnected) this.destroy();
-    });
-    watch.observe(document.body, { childList: true, subtree: true });
-    this.#disconnectWatch = watch;
+    if (this.#unwatchDisconnect) return;
+    this.#unwatchDisconnect = watchDisconnect(this.#video, () => this.destroy());
   }
 
   #startRange() {

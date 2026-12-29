@@ -3725,3 +3725,184 @@ test("a video card shows a poster and duration inline, plays inline with a quali
   assert.equal(playing.overlayHidden, true);
   assert.deepEqual(playing.options, ["auto", "source", "720p", "480p", "360p"]);
 });
+
+test("an audio card streams metadata, toggles speed and mute, opens whole, and clears on 410", async () => {
+  const { tab, scene } = await host.open("running");
+  const tell = teller(tab, scene);
+  await tell({
+    kind: "shown",
+    by: "show",
+    content: [
+      {
+        type: "resource",
+        uri: "meh://shown/theme_song.wav",
+        mime: "audio/wav",
+        data: { blob: { id: "audio-demo-theme", bytes: 24_044, text: false } },
+      },
+    ],
+  });
+  await tab.run(`
+    await new Promise((resolve) => {
+      const check = () => {
+        const time = document.querySelector('figure.card:has(.audio-card) .audio-time');
+        if (time && time.textContent && time.textContent.includes('/ 0:03')) resolve(null);
+        else requestAnimationFrame(check);
+      };
+      check();
+    });
+  `);
+  const before = await tab.run<{
+    name: string;
+    time: string;
+    rate: string;
+    seekDisabled: boolean;
+    actions: string[];
+  }>(`
+    const card = document.querySelector('figure.card:has(.audio-card)');
+    return {
+      name: card.querySelector('figcaption .name').textContent,
+      time: card.querySelector('.audio-time').textContent,
+      rate: card.querySelector('.audio-rate').textContent,
+      seekDisabled: card.querySelector('.audio-seek').disabled,
+      actions: [...card.querySelectorAll('figcaption .actions button')].map((b) => b.getAttribute('aria-label')),
+    };
+  `);
+  assert.equal(before.name, "theme_song.wav");
+  assert.equal(before.time, "0:00 / 0:03");
+  assert.equal(before.rate, "1×");
+  assert.equal(before.seekDisabled, false);
+  assert.deepEqual(before.actions, [
+    "Open theme_song.wav in side panel",
+    "Open theme_song.wav in new tab",
+    "Save theme_song.wav",
+  ]);
+
+  const toggled = await tab.run<{ rate: string; rateLabel: string; muted: boolean; muteLabel: string; seekText: string }>(`
+    const card = document.querySelector('figure.card:has(.audio-card)');
+    card.querySelector('.audio-rate').click();
+    card.querySelector('.audio-mute').click();
+    const audio = card.querySelector('audio');
+    return {
+      rate: card.querySelector('.audio-rate').textContent,
+      rateLabel: card.querySelector('.audio-rate').getAttribute('aria-label'),
+      muted: audio.muted,
+      muteLabel: card.querySelector('.audio-mute').getAttribute('aria-label'),
+      seekText: card.querySelector('.audio-seek').getAttribute('aria-valuetext'),
+    };
+  `);
+  assert.equal(toggled.rate, "1.25×");
+  assert.equal(toggled.rateLabel, "Playback speed 1.25×");
+  assert.equal(toggled.muted, true);
+  assert.equal(toggled.muteLabel, "Unmute");
+  assert.equal(toggled.seekText, "0:00 of 0:03");
+
+  const pauseClearsLoading = await tab.run<string>(`
+    const card = document.querySelector('figure.card:has(.audio-card)');
+    const audio = card.querySelector('audio');
+    Object.defineProperty(audio, 'paused', { configurable: true, get: () => false });
+    audio.dispatchEvent(new Event('waiting'));
+    Object.defineProperty(audio, 'paused', { configurable: true, get: () => true });
+    audio.dispatchEvent(new Event('pause'));
+    delete audio.paused;
+    return card.querySelector('.media-line').textContent;
+  `);
+  assert.equal(pauseClearsLoading, "");
+
+  const bufferedRange = await tab.run<{ left: string; width: string }>(`
+    const card = document.querySelector('figure.card:has(.audio-card)');
+    const audio = card.querySelector('audio');
+    Object.defineProperty(audio, 'buffered', {
+      configurable: true,
+      get: () => ({ length: 1, start: () => 1.5, end: () => 3.0 }),
+    });
+    audio.dispatchEvent(new Event('progress'));
+    delete audio.buffered;
+    const bar = card.querySelector('.audio-buffered');
+    return { left: bar.style.left, width: bar.style.width };
+  `);
+  assert.equal(Number.parseFloat(bufferedRange.left), 50);
+  assert.equal(Number.parseFloat(bufferedRange.width), 50);
+
+  const retryPreservesRate = await tab.run<number>(`
+    const card = document.querySelector('figure.card:has(.audio-card)');
+    const audio = card.querySelector('audio');
+    audio.currentTime = 1.5;
+    audio.dispatchEvent(new Event('error'));
+    await new Promise((resolve) => {
+      const check = () => {
+        const btn = card.querySelector('.media-line button.link');
+        if (btn) resolve(null);
+        else requestAnimationFrame(check);
+      };
+      check();
+    });
+    card.querySelector('.media-line button.link').click();
+    await new Promise((resolve) => {
+      const check = () => {
+        if (audio.readyState >= 1) resolve(null);
+        else requestAnimationFrame(check);
+      };
+      check();
+    });
+    return audio.playbackRate;
+  `);
+  assert.equal(retryPreservesRate, 1.25);
+
+  await tab.run(`meh.hear({ tell: "only", thread: ${JSON.stringify(scene.thread)}, at: { seq: 1, index: 0 }, block: { type: "resource", uri: "meh://shown/theme_song.wav", mime: "audio/wav", data: { blob: { id: "audio-demo-theme", bytes: 4800000, text: false } } } })`);
+  await tab.run(`
+    await new Promise((resolve) => {
+      const check = () => {
+        if (document.querySelector('.whole-audio .audio-name')) resolve(null);
+        else requestAnimationFrame(check);
+      };
+      check();
+    });
+  `);
+  const panel = await tab.run<{ name: string; sub: string }>(`
+    return {
+      name: document.querySelector('.whole-audio .audio-name').textContent,
+      sub: document.querySelector('.whole-audio .audio-sub').textContent,
+    };
+  `);
+  assert.equal(panel.name, "theme_song.wav");
+  assert.equal(panel.sub, "WAV · 4.8 MB");
+
+  const { tab: clearedTab, scene: clearedScene } = await host.open("running");
+  await teller(clearedTab, clearedScene)({
+    kind: "shown",
+    by: "show",
+    content: [
+      {
+        type: "audio",
+        mime: "audio/wav",
+        data: { blob: { id: "cleared-audio", bytes: 24_044, text: false } },
+      },
+    ],
+  });
+  await clearedTab.run(`
+    await new Promise((resolve) => {
+      const check = () => {
+        if (document.querySelector('p.gone')) resolve(null);
+        else requestAnimationFrame(check);
+      };
+      check();
+    });
+  `);
+  const goneText = await clearedTab.run<string>(`return document.querySelector('p.gone').textContent`);
+  assert.equal(goneText, "Audio expired");
+
+  await clearedTab.run(`meh.hear({ tell: "only", thread: ${JSON.stringify(clearedScene.thread)}, at: { seq: 1, index: 0 }, block: { type: "audio", mime: "audio/wav", data: { blob: { id: "cleared-audio-panel", bytes: 24044, text: false } } } })`);
+  await clearedTab.run(`
+    await new Promise((resolve) => {
+      const check = () => {
+        if (document.querySelector('.whole-audio p.gone')) resolve(null);
+        else requestAnimationFrame(check);
+      };
+      check();
+    });
+  `);
+  const panelGone = await clearedTab.run<string>(`return document.querySelector('.whole-audio p.gone').textContent`);
+  assert.equal(panelGone, "Audio expired");
+  assert.deepEqual(clearedTab.errors, []);
+  await clearedTab.close();
+});

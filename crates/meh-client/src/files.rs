@@ -289,7 +289,7 @@ mod tests {
             ("a.png", LARGEST_VIEWED + 1),
             ("pawn.glb", LARGEST_VIEWED + 1),
             ("trailer.mp4", LARGEST_STREAMED + 1),
-            ("track.wav", LARGEST_VIEWED + 1),
+            ("track.wav", LARGEST_STREAMED + 1),
             ("data.csv", LARGEST_WORDS + 1),
             ("mehd-linux-x64", 5),
             ("archive.zip", 5),

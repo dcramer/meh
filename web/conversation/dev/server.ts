@@ -31,6 +31,28 @@ const TIMING = `<script>
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 
+function makeDemoWav(seconds = 3, sampleRate = 8000): Buffer {
+  const numSamples = seconds * sampleRate;
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0);
+  header.writeUInt32LE(36 + numSamples, 4);
+  header.write("WAVE", 8);
+  header.write("fmt ", 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(sampleRate, 28);
+  header.writeUInt16LE(1, 32);
+  header.writeUInt16LE(8, 34);
+  header.write("data", 36);
+  header.writeUInt32LE(numSamples, 40);
+  const pcm = Buffer.alloc(numSamples, 128);
+  return Buffer.concat([header, pcm]);
+}
+
+const DEMO_WAV = makeDemoWav(3);
+
 export async function serve({ port = 0 } = {}) {
   const page = await readFile(here("../dist/conversation.html"), "utf8");
   const [beforeShown, viewer] = await Promise.all([bundleShown(), readFile(here("../dist/model.html"), "utf8")]);
@@ -51,6 +73,31 @@ export async function serve({ port = 0 } = {}) {
     const reply = (status: number, type: string, body: string | Buffer, headers = {}) => {
       response.writeHead(status, { "content-type": type, "cache-control": "no-store", ...headers });
       response.end(body);
+    };
+    const replyMedia = (type: string, body: Buffer, extraHeaders = {}) => {
+      const rangeHeader = typeof request.headers.range === "string" ? request.headers.range : "";
+      const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
+      if (match && body.length > 0) {
+        const [, rawStart, rawEnd] = match;
+        let start = rawStart ? Number(rawStart) : 0;
+        let end = rawEnd ? Number(rawEnd) : body.length - 1;
+        if (!rawStart && rawEnd) {
+          start = Math.max(0, body.length - Number(rawEnd));
+          end = body.length - 1;
+        }
+        end = Math.min(end, body.length - 1);
+        if (start >= body.length || start > end) {
+          return reply(416, "text/plain", "Range Not Satisfiable", { "content-range": `bytes */${body.length}` });
+        }
+        const slice = body.subarray(start, end + 1);
+        return reply(206, type, slice, {
+          "accept-ranges": "bytes",
+          "content-range": `bytes ${start}-${end}/${body.length}`,
+          "content-length": String(slice.length),
+          ...extraHeaders,
+        });
+      }
+      return reply(200, type, body, { "accept-ranges": "bytes", "content-length": String(body.length), ...extraHeaders });
     };
     const framed = (html: string, hosts: Hosts = { asks: [], loads: [] }) =>
       reply(200, "text/html; charset=utf-8", html, { "content-security-policy": framePolicy(hosts), "x-content-type-options": "nosniff" });
@@ -115,9 +162,13 @@ export async function serve({ port = 0 } = {}) {
       const path = decodeURIComponent(encoded);
       const name = path.split("/").pop() ?? "";
       const stem = name.replace(/\.[^.]+$/, "");
+      const sec = { "x-content-type-options": "nosniff", "content-security-policy": "sandbox; default-src 'none'" };
+      if (name === "voice-note.wav" || name === "theme_song.wav") {
+        return replyMedia("audio/wav", DEMO_WAV, sec);
+      }
       const blob = blobs[name] ?? blobs[stem] ?? blobs[path];
       return blob
-        ? reply(200, blob.mime, blob.isBase64 ? Buffer.from(blob.body, "base64") : blob.body, { "x-content-type-options": "nosniff", "content-security-policy": "sandbox; default-src 'none'" })
+        ? replyMedia(blob.mime, blob.isBase64 ? Buffer.from(blob.body, "base64") : Buffer.from(blob.body), sec)
         : reply(404, "text/plain", "No such file");
     }
     if (/^\/(?:blob|preview|light)\//.test(url.pathname)) {
@@ -125,10 +176,14 @@ export async function serve({ port = 0 } = {}) {
       const id = decodeURIComponent(url.pathname.split("/")[3]!);
       if (id.startsWith("cleared-")) return reply(410, "text/plain", "Cleared");
       if (isPreview && id.startsWith("plain-")) return reply(422, "text/plain", "No preview");
+      const sec = { "x-content-type-options": "nosniff", "content-security-policy": "sandbox; default-src 'none'" };
+      if (!isPreview && id.startsWith("audio-demo")) {
+        return replyMedia("audio/wav", DEMO_WAV, sec);
+      }
       const blob = blobs[id];
       if (isPreview && blob?.preview) return void readFile(here(blob.preview)).then((body) => reply(200, "image/png", body));
       return blob
-        ? reply(200, blob.mime, blob.isBase64 ? Buffer.from(blob.body, "base64") : blob.body, { "x-content-type-options": "nosniff", "content-security-policy": "sandbox; default-src 'none'" })
+        ? replyMedia(blob.mime, blob.isBase64 ? Buffer.from(blob.body, "base64") : Buffer.from(blob.body), sec)
         : reply(404, "text/plain", "No such blob");
     }
     switch (url.pathname) {

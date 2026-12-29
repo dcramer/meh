@@ -150,10 +150,8 @@ mod tests {
         }
         assert!(Kind::Picture.has_preview() && Kind::Model.has_preview());
         assert!(!Kind::Video.has_preview() && !Kind::Html.has_preview());
-        assert!(Kind::Video.is_streamed());
-        assert!(
-            !Kind::Sound.is_streamed() && !Kind::Picture.is_streamed() && !Kind::File.is_streamed()
-        );
+        assert!(Kind::Video.is_streamed() && Kind::Sound.is_streamed());
+        assert!(!Kind::Picture.is_streamed() && !Kind::File.is_streamed());
     }
 
     #[test]

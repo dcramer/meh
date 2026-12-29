@@ -1095,6 +1095,23 @@ export function scenes(now: number): Record<string, Scene> {
       [2, { kind: "agent_message", id: "a1", content: text("Trailer v2 is rendered at 1080p60. Press play to watch inline, or open it in the side panel.") }],
       [2, { kind: "turn_finished", outcome: "finished", usage }],
     ], now),
+    audio: scene("Voiceover and synth render", [
+      [9, { kind: "user_message", id: "u1", device: DESK, content: text("Render the trailer synth stem and voiceover clip.") }],
+      [9, { kind: "turn_started" }],
+      [4, { kind: "shown", by: "show", content: [{
+        type: "resource",
+        uri: "meh://shown/theme_song.wav",
+        mime: "audio/wav",
+        data: { blob: { id: "audio-demo-theme", bytes: 4_800_000, text: false } },
+      }] }],
+      [3, { kind: "shown", by: "show", content: [{
+        type: "audio",
+        mime: "audio/wav",
+        data: { blob: { id: "audio-demo-voice", bytes: 24_044, text: false } },
+      }] }],
+      [2, { kind: "agent_message", id: "a1", content: text("Both audio stems are ready. Press play inline or open one in the side panel.") }],
+      [2, { kind: "turn_finished", outcome: "finished", usage }],
+    ], now),
     board: scene("Sensor hub board", [
       [9, { kind: "user_message", id: "u1", device: DESK, content: text("Route the sensor hub on two layers and show me.") }],
       [9, { kind: "turn_started" }],
