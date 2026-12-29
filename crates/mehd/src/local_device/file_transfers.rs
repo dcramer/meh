@@ -158,6 +158,7 @@ impl LocalDevice {
         let habitat = self.worker().habitat(thread).map_err(error_string)?;
         limits.home = Some(self.0.user.clone());
         limits.files_root = Some(self.home().files().root().to_owned());
+        limits.sandbox_sign_ins = Some(self.home().sign_ins_of_sandboxes());
         habitat
             .export_file(given.to_owned(), limits)
             .await

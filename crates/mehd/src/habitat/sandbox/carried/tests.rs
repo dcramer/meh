@@ -136,24 +136,19 @@ async fn a_room_cant_send_more_or_other_than_it_listed() {
 }
 
 #[tokio::test]
-async fn an_older_room_gives_a_file_and_an_app_waits_until_it_rests() {
+async fn an_older_room_waits_until_it_rests() {
     let its = Life::with(true, |_| {});
-    let exported = its.takes("Toy.app/Toy", A_FILE).await.unwrap();
-    assert!(exported.is_copy());
-    assert_eq!(fs::read(exported.path()).unwrap(), b"runs");
-    drop(exported);
-    for (path, limits, why) in [
-        ("Toy.app", ExportLimits::APP, ExportError::WaitsForRest),
-        ("Toy.app", A_FILE, ExportError::IsAFolder),
-        ("none", A_FILE, ExportError::IsMissing),
+    for (path, limits) in [
+        ("Toy.app/Toy", A_FILE),
+        ("Toy.app", ExportLimits::APP),
+        ("none", A_FILE),
     ] {
-        assert_eq!(its.takes(path, limits).await.unwrap_err(), why, "{path}");
+        assert_eq!(
+            its.takes(path, limits).await.unwrap_err(),
+            ExportError::WaitsForRest,
+            "{path}"
+        );
     }
-    let tiny = its.takes("Toy.app/Toy", ExportLimits::file(3)).await;
-    assert_eq!(
-        tiny.unwrap_err(),
-        ExportError::IsTooBig { bytes: 4, most: 3 }
-    );
     assert_eq!(its.left(), 0);
 }
 
@@ -213,16 +208,34 @@ async fn home_paths_expand_in_the_room_and_secrets_and_agent_state_are_refused()
         ExportError::IsASecret
     );
 
-    let older = Life::with(true, |_| {});
-    let older_files = older._project.fixture.dir.join("files");
-    let older_secrets = older_files
-        .join(older.sandbox.thread.to_string())
-        .join("secrets");
-    fs::create_dir_all(&older_secrets).unwrap();
-    let mut older_limits = A_FILE;
-    older_limits.files_root = Some(older_files);
+    let sign_ins = its._project.fixture.dir.join("accounts/sandboxes");
+    let creds = sign_ins.join("profile-1/.credentials.json");
+    fs::create_dir_all(creds.parent().unwrap()).unwrap();
+    fs::write(&creds, "oauth-token").unwrap();
+    let mut sign_in_limits = A_FILE;
+    sign_in_limits.sandbox_sign_ins = Some(sign_ins);
     assert_eq!(
-        older.takes("Toy.app/Toy", older_limits).await.unwrap_err(),
-        ExportError::WaitsForRest
+        its.takes(&creds.display().to_string(), sign_in_limits)
+            .await
+            .unwrap_err(),
+        ExportError::IsASecret
+    );
+
+    let real_rooms = its._project.fixture.dir.join("real-rooms");
+    let link_rooms = its._project.fixture.dir.join("link-rooms");
+    fs::create_dir_all(&real_rooms).unwrap();
+    std::os::unix::fs::symlink(&real_rooms, &link_rooms).unwrap();
+    let mut symlinked = Life::new();
+    symlinked.sandbox.instance.room =
+        SandboxLayout::for_thread(&link_rooms, symlinked.sandbox.thread);
+    fs::create_dir_all(symlinked.sandbox.instance.room.agent_dir()).unwrap();
+    fs::write(
+        symlinked.sandbox.instance.room.agent_dir().join("token"),
+        "secret",
+    )
+    .unwrap();
+    assert_eq!(
+        symlinked.takes("~/agent/token", A_FILE).await.unwrap_err(),
+        ExportError::IsASecret
     );
 }

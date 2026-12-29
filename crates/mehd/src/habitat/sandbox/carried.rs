@@ -1,7 +1,6 @@
 use super::{
     inside::parts::{DEEPEST, Entry, Kind, Listing, MOST_ENTRIES, Mark, PART},
     instance::{Outcome, Sandbox},
-    older,
     requests::SandboxAction,
 };
 use crate::{
@@ -11,7 +10,7 @@ use crate::{
 };
 use meh_daemon_common::{
     disk_reserve::{check_room, describe_write_error},
-    files::path_touches_secrets,
+    files::{lexical_is_under, path_touches_secrets},
     temp_dir::TempDir,
 };
 use meh_link::pairing::Bytes;
@@ -102,6 +101,27 @@ fn makes(at: &Path, is_executable: bool) -> io::Result<File> {
     options.write(true).create_new(true).mode(mode).open(at)
 }
 
+fn resolve_protected_roots(dirs: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut roots = Vec::with_capacity(dirs.len() * 2);
+    for dir in dirs {
+        if let Ok(real) = dir.canonicalize()
+            && real != dir
+        {
+            roots.push(real);
+        }
+        roots.push(dir);
+    }
+    roots
+}
+
+fn touches_any(listing: &Listing, roots: &[PathBuf]) -> bool {
+    lexical_is_under(&listing.within, roots)
+        || listing
+            .entries
+            .iter()
+            .any(|entry| lexical_is_under(&listing.within.join(&entry.name), roots))
+}
+
 impl Sandbox {
     pub(super) async fn carries_out(
         &self,
@@ -125,40 +145,35 @@ impl Sandbox {
             may_be_a_folder: limits.allow_directory,
         };
         let listed: Result<Listing, ExportError> = match self.send_request(action).await {
-            Err(NoAnswer::IsOlder) => {
-                let secrets_dir = limits
-                    .files_root
-                    .as_ref()
-                    .map(|root| root.join(self.thread.to_string()).join("secrets"));
-                if secrets_dir.as_ref().is_some_and(|dir| dir.exists()) {
-                    return Err(ExportError::WaitsForRest.into());
-                }
-                let bytes = older::take_out(self, path.clone(), limits).await?;
-                if secrets_dir.as_ref().is_some_and(|dir| dir.exists()) {
-                    return Err(ExportError::WaitsForRest.into());
-                }
-                return self.keeps(path, bytes).await;
-            }
+            Err(NoAnswer::IsOlder) => return Err(ExportError::WaitsForRest.into()),
             said => said.map_err(WorkerError::from)?,
         };
         let listing = listed?;
         if is_procfs(&listing.within) {
             return Err(ExportError::IsNoFile.into());
         }
-        let agent = self.instance.room.agent_dir();
-        let touches_agent = listing.within.starts_with(&agent)
-            || listing
-                .entries
-                .iter()
-                .any(|entry| listing.within.join(&entry.name).starts_with(&agent));
-        if touches_agent {
+        let mut protected = vec![self.instance.room.agent_dir()];
+        if let Some(sign_ins) = limits.sandbox_sign_ins.clone() {
+            protected.push(sign_ins);
+        }
+        let protected = blocking(move || Ok(resolve_protected_roots(protected))).await?;
+        if touches_any(&listing, &protected) {
             return Err(ExportError::IsASecret.into());
         }
-        if let Some(files_root) = limits.files_root.as_deref() {
-            let touches = path_touches_secrets(files_root, &listing.within)
-                || listing.entries.iter().any(|entry| {
-                    path_touches_secrets(files_root, &listing.within.join(&entry.name))
-                });
+        if let Some(files_root) = limits.files_root.clone() {
+            let within = listing.within.clone();
+            let names: Vec<String> = listing
+                .entries
+                .iter()
+                .map(|entry| entry.name.clone())
+                .collect();
+            let touches = blocking(move || {
+                Ok(path_touches_secrets(&files_root, &within)
+                    || names
+                        .iter()
+                        .any(|name| path_touches_secrets(&files_root, &within.join(name))))
+            })
+            .await?;
             if touches {
                 return Err(ExportError::IsASecret.into());
             }
@@ -204,15 +219,6 @@ impl Sandbox {
             to = blocking(move || to.write_all(&part).map(|()| to)).await?;
         }
         Ok(())
-    }
-
-    async fn keeps(&self, path: String, bytes: Vec<u8>) -> Result<ExportedFile, Stops> {
-        let copy = self.makes_a_place(bytes.len() as u64).await?;
-        let name = Path::new(&path).file_name().ok_or(ExportError::IsNoFile)?;
-        let to = copy.join(name);
-        let at = to.clone();
-        blocking(move || makes(&to, false)?.write_all(&bytes)).await?;
-        Ok(ExportedFile::copied(at, copy))
     }
 
     async fn makes_a_place(&self, bytes: u64) -> Result<TempDir, Stops> {

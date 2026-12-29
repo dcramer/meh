@@ -1249,15 +1249,32 @@ async fn folder_project_at_home_still_denies_meh_internals_and_ssh_keys_on_tilde
 
     let key = home.0.join("gateway.key");
     let ssh = fake_home.join(".ssh/id_rsa");
+    let claude_creds = fake_home.join(".claude/.credentials.json");
     let notes = fake_home.join("notes.md");
+    let symlink_ssh = fake_home.join("harmless.txt");
     fs::create_dir_all(ssh.parent().unwrap()).unwrap();
+    fs::create_dir_all(claude_creds.parent().unwrap()).unwrap();
     fs::write(&key, "secret-key").unwrap();
     fs::write(&ssh, "ssh-key").unwrap();
+    fs::write(&claude_creds, "claude-token").unwrap();
     fs::write(&notes, "normal home note").unwrap();
+    std::os::unix::fs::symlink(&ssh, &symlink_ssh).unwrap();
+    let thread_file = home.files().of(thread).join("mine.md");
+    fs::create_dir_all(thread_file.parent().unwrap()).unwrap();
+    fs::write(&thread_file, "thread-owned file").unwrap();
+    let other_tree_file = home.worktrees().join("other/a.md");
+    fs::create_dir_all(other_tree_file.parent().unwrap()).unwrap();
+    fs::write(&other_tree_file, "other worktree file").unwrap();
+
     let tilde_key = "~/.meh/gateway.key";
     let tilde_ssh = "~/.ssh/id_rsa";
     let tilde_notes = "~/notes.md";
-    let msg = format!("See [key]({tilde_key}), [ssh]({tilde_ssh}), and [notes]({tilde_notes}).");
+    let msg = format!(
+        "See [key]({tilde_key}), [ssh]({tilde_ssh}), [notes]({tilde_notes}), \
+         [mine]({}), and [other]({}).",
+        thread_file.display(),
+        other_tree_file.display()
+    );
     local_device
         .worker()
         .hear(
@@ -1267,33 +1284,161 @@ async fn folder_project_at_home_still_denies_meh_internals_and_ssh_keys_on_tilde
         .await
         .unwrap();
     settled(local_device.worker()).await;
-    for denied in [tilde_key, tilde_ssh] {
+    for denied in [
+        Look::Read {
+            path: tilde_key.to_owned(),
+        },
+        Look::Read {
+            path: tilde_ssh.to_owned(),
+        },
+        Look::Read {
+            path: ".ssh/id_rsa".to_owned(),
+        },
+        Look::Read {
+            path: ".meh/gateway.key".to_owned(),
+        },
+        Look::Read {
+            path: ".claude/.credentials.json".to_owned(),
+        },
+        Look::Read {
+            path: "harmless.txt".to_owned(),
+        },
+        Look::Find {
+            link: ".ssh/id_rsa".to_owned(),
+        },
+        Look::Find {
+            link: ".meh/gateway.key".to_owned(),
+        },
+        Look::Find {
+            link: key.display().to_string(),
+        },
+        Look::Find {
+            link: "harmless.txt".to_owned(),
+        },
+        Look::List {
+            path: ".ssh".to_owned(),
+        },
+        Look::List {
+            path: ".meh".to_owned(),
+        },
+        Look::Diff {
+            path: ".ssh/id_rsa".to_owned(),
+        },
+    ] {
         let found = local_device
+            .look_in_folder(thread, denied.clone())
+            .await
+            .unwrap()
+            .found;
+        assert!(
+            matches!(found, Found::Failed(_)),
+            "expected denied for {denied:?}: {found:?}"
+        );
+    }
+    for allowed_path in [tilde_notes, "notes.md"] {
+        let allowed = local_device
             .look_in_folder(
                 thread,
                 Look::Read {
-                    path: denied.to_owned(),
+                    path: allowed_path.to_owned(),
+                },
+            )
+            .await
+            .unwrap()
+            .found;
+        assert_eq!(allowed, Found::Answer(json!({"text": "normal home note"})));
+    }
+    for (abs_path, expected) in [
+        (&thread_file, "thread-owned file"),
+        (&other_tree_file, "other worktree file"),
+    ] {
+        let found = local_device
+            .look_in_folder(
+                thread,
+                Look::Find {
+                    link: abs_path.display().to_string(),
                 },
             )
             .await
             .unwrap()
             .found;
         assert!(
-            matches!(found, Found::Failed(_)),
-            "expected denied for {denied}: {found:?}"
+            matches!(found, Found::Answer(_)),
+            "expected Find allowed for {}: {found:?}",
+            abs_path.display()
+        );
+        let read = local_device
+            .look_in_folder(
+                thread,
+                Look::Read {
+                    path: abs_path.display().to_string(),
+                },
+            )
+            .await
+            .unwrap()
+            .found;
+        assert_eq!(read, Found::Answer(json!({"text": expected})));
+    }
+    for dir_link in ["./".to_owned(), fake_home.display().to_string()] {
+        let found = local_device
+            .look_in_folder(
+                thread,
+                Look::Find {
+                    link: dir_link.clone(),
+                },
+            )
+            .await
+            .unwrap()
+            .found;
+        assert!(
+            matches!(found, Found::Answer(_)),
+            "expected Find allowed for {dir_link}: {found:?}"
         );
     }
-    let allowed = local_device
-        .look_in_folder(
-            thread,
-            Look::Read {
-                path: tilde_notes.to_owned(),
-            },
-        )
+    let root_listing = local_device
+        .look_in_folder(thread, Look::List { path: "".into() })
         .await
         .unwrap()
         .found;
-    assert_eq!(allowed, Found::Answer(json!({"text": "normal home note"})));
+    assert!(matches!(root_listing, Found::Answer(_)), "{root_listing:?}");
+
+    let meh_home_as_folder = LocalDevice::new(
+        remote.local_device.own(),
+        meh_daemon_common::home::Home(fake_home.clone()),
+        fake_home.parent().unwrap().to_path_buf(),
+        remote.local_device.worker().clone(),
+        remote.net.echoes.clone(),
+        remote.net.echoes.clone(),
+    )
+    .unwrap();
+    fs::write(fake_home.join("gateway.key"), "home-secret").unwrap();
+    let sandbox_creds = fake_home.join("accounts/sandboxes/p/.credentials.json");
+    fs::create_dir_all(sandbox_creds.parent().unwrap()).unwrap();
+    fs::write(&sandbox_creds, "sandbox-token").unwrap();
+    for denied in [
+        Look::Read {
+            path: "gateway.key".to_owned(),
+        },
+        Look::Find {
+            link: "gateway.key".to_owned(),
+        },
+        Look::Read {
+            path: "accounts/sandboxes/p/.credentials.json".to_owned(),
+        },
+        Look::List {
+            path: "accounts".to_owned(),
+        },
+    ] {
+        let found = meh_home_as_folder
+            .look_in_folder(thread, denied.clone())
+            .await
+            .unwrap()
+            .found;
+        assert!(
+            matches!(found, Found::Failed(_)),
+            "expected denied when project folder is meh home for {denied:?}: {found:?}"
+        );
+    }
 }
 
 fn resident() -> u64 {

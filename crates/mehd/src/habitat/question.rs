@@ -129,7 +129,7 @@ pub fn within(root: &Path, path: &str) -> Result<PathBuf, String> {
     }
 }
 
-fn find(root: &Path, link: &str) -> Result<Option<Place>, String> {
+pub fn resolve_in_folder(root: &Path, link: &str) -> Result<Option<(String, Option<u32>)>, String> {
     let outside = || "that's outside this thread's folder".to_owned();
     if is_home_path(link) {
         return Ok(None);
@@ -146,6 +146,13 @@ fn find(root: &Path, link: &str) -> Result<Option<Place>, String> {
         if !is_external_spelling(candidate) || lexically_inside(root, candidate) {
             return Err(outside());
         }
+        return Ok(None);
+    };
+    Ok(Some((path, line)))
+}
+
+fn find(root: &Path, link: &str) -> Result<Option<Place>, String> {
+    let Some((path, line)) = resolve_in_folder(root, link)? else {
         return Ok(None);
     };
     let full = there(root, &path)?;

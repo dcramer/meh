@@ -15,6 +15,7 @@ pub struct ExportLimits {
     pub max_bytes: u64,
     pub home: Option<PathBuf>,
     pub files_root: Option<PathBuf>,
+    pub sandbox_sign_ins: Option<PathBuf>,
 }
 
 impl ExportLimits {
@@ -23,6 +24,7 @@ impl ExportLimits {
         max_bytes: MAX_APP_BYTES,
         home: None,
         files_root: None,
+        sandbox_sign_ins: None,
     };
 
     pub const fn file(max_bytes: u64) -> Self {
@@ -31,6 +33,7 @@ impl ExportLimits {
             max_bytes,
             home: None,
             files_root: None,
+            sandbox_sign_ins: None,
         }
     }
 }

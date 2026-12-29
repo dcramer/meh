@@ -5,11 +5,12 @@ use super::{
 use crate::{
     habitat::{
         ExportError, ExportLimits, ExportedFile, LARGEST_SHOWN, Question, cant_show, expand_home,
-        in_wsl, is_external_spelling, is_procfs, read_file, sniff_mime, within, without_line,
+        in_wsl, is_external_spelling, is_procfs, read_file, resolve_in_folder, sniff_mime, within,
+        without_line,
     },
     harness::on_device,
 };
-use meh_daemon_common::formatting::error_string;
+use meh_daemon_common::{files::path_is_under as is_under, formatting::error_string};
 use meh_link::rpc::{RpcError, RpcErrorKind};
 use meh_proto::{
     cards::mime_of,
@@ -82,30 +83,6 @@ const DENIED_HOME_PATHS: &[&str] = &[
 fn deny(thread: ThreadId, reason: Denied, failure: RpcError) -> RpcError {
     tracing::info!(%thread, ?reason, "refused thread file link");
     failure
-}
-
-fn is_under(path: &Path, root: &Path) -> bool {
-    let real_root = root.canonicalize().ok();
-    let real_path = path.canonicalize().ok();
-    fn strip(x: &Path) -> &Path {
-        x.strip_prefix("/System/Volumes/Data").unwrap_or(x)
-    }
-    let check = |p: &Path, r: &Path| {
-        if cfg!(target_os = "macos") {
-            let p = strip(p).to_string_lossy().to_lowercase();
-            let r = strip(r).to_string_lossy().to_lowercase();
-            p == r || p.starts_with(&format!("{r}/"))
-        } else {
-            p.starts_with(r)
-        }
-    };
-    check(path, root)
-        || real_root.as_deref().is_some_and(|r| check(path, r))
-        || real_path.as_deref().is_some_and(|p| check(p, root))
-        || real_path
-            .as_deref()
-            .zip(real_root.as_deref())
-            .is_some_and(|(p, r)| check(p, r))
 }
 
 fn is_within_safe_root(canonical: &Path, home: &Path, root: &Path) -> bool {
@@ -279,18 +256,35 @@ impl LocalDevice {
             }
         }
         let local = self.worker().local(thread).map_err(error_string)?;
+        let is_sandboxed = matches!(local.lives_in, crate::habitat::LivesIn::Sandbox(_));
         if !local.removed {
             let habitat = self.worker().habitat_of(thread, &local);
-            let link = link.to_owned();
-            let found = habitat.ask(Question::Folder(Look::Find { link })).await;
-            let found =
-                serde_json::from_value(found.map_err(error_string)?).map_err(error_string)?;
-            if let Some(place) = found {
-                let is = Is::InTheFolder;
-                return Ok(Linked { place, is });
+            let try_in_folder = match is_sandboxed {
+                true => true,
+                false => {
+                    let folder = habitat.runs_in();
+                    let local_device = self.clone();
+                    let candidate = link.to_owned();
+                    meh_telemetry::blocking(move || {
+                        local_device.preflight_in_folder_link(thread, &folder, &candidate)
+                    })
+                    .await
+                    .map_err(error_string)??
+                }
+            };
+            if try_in_folder {
+                let link = link.to_owned();
+                let found = habitat.ask(Question::Folder(Look::Find { link })).await;
+                let found: Option<Place> =
+                    serde_json::from_value(found.map_err(error_string)?).map_err(error_string)?;
+                if let Some(place) = found {
+                    let is = Is::InTheFolder;
+                    return Ok(Linked { place, is });
+                }
             }
         }
         let folder = self.worker().habitat_of(thread, &local).runs_in();
+        let safe_meh_folder = self.is_safe_meh_folder(&folder);
         for (path, line) in ways.iter().rev() {
             if !is_external_spelling(path) {
                 continue;
@@ -300,7 +294,9 @@ impl LocalDevice {
                 .worker()
                 .names(thread, &candidates)
                 .map_err(error_string)?;
-            if is_named && !Path::new(path).starts_with(&folder) {
+            let home_in_parent_folder =
+                !safe_meh_folder && is_under(Path::new(path), &self.home().0);
+            if is_named && (!Path::new(path).starts_with(&folder) || home_in_parent_folder) {
                 let place = place(path, *line);
                 let is = Is::Named;
                 return Ok(Linked { place, is });
@@ -427,6 +423,99 @@ impl LocalDevice {
         Err(Denied::OutsideMehHome)
     }
 
+    fn is_safe_meh_folder(&self, folder: &Path) -> bool {
+        let Ok(real) = folder.canonicalize() else {
+            return false;
+        };
+        let home = &self.home().0;
+        let worktrees = self.home().worktrees();
+        if is_within_safe_root(&real, home, &worktrees) {
+            let root = worktrees.canonicalize().unwrap_or(worktrees);
+            if let Ok(rel) = real.strip_prefix(&root)
+                && !rel.as_os_str().is_empty()
+                && !has_git_component(rel)
+                && !self.is_in_sandboxed_worktree(&real)
+            {
+                return true;
+            }
+        }
+        let chats = self.home().chats();
+        if is_within_safe_root(&real, home, &chats)
+            && !is_under(&real, &self.home().chat_repositories())
+        {
+            let root = chats.canonicalize().unwrap_or(chats);
+            if let Ok(rel) = real.strip_prefix(&root)
+                && !rel.as_os_str().is_empty()
+                && !has_git_component(rel)
+                && !self.is_in_sandboxed_worktree(&real)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn preflight_in_folder_link(
+        &self,
+        thread: ThreadId,
+        folder: &Path,
+        link: &str,
+    ) -> Result<bool, RpcError> {
+        let Some((rel, _)) = resolve_in_folder(folder, link).map_err(RpcError::from)? else {
+            return Ok(false);
+        };
+        let full = folder.join(&rel);
+        let canonical = full.canonicalize().ok();
+        let home = &self.home().0;
+        let touches_home = is_under(&full, home)
+            || canonical
+                .as_deref()
+                .is_some_and(|path| is_under(path, home));
+        if is_external_spelling(link) && !self.is_safe_meh_folder(folder) && touches_home {
+            return Ok(false);
+        }
+        self.check_in_folder_path(thread, folder, &rel, true)?;
+        Ok(true)
+    }
+
+    pub(super) fn check_in_folder_path(
+        &self,
+        thread: ThreadId,
+        folder: &Path,
+        rel: &str,
+        allow_ancestor_dir: bool,
+    ) -> Result<(), RpcError> {
+        let full = folder.join(rel);
+        let canonical = full.canonicalize().ok();
+        let home = &self.home().0;
+        let is_dir = canonical.as_deref().unwrap_or(&full).is_dir();
+        let is_above_home =
+            allow_ancestor_dir && is_dir && !is_under(&full, home) && is_under(home, &full);
+        for path in std::iter::once(full.as_path()).chain(canonical.as_deref()) {
+            if !is_above_home && self.holds_a_secret_at(path) {
+                return Err(deny(
+                    thread,
+                    Denied::Secret,
+                    why_not(ExportError::IsASecret),
+                ));
+            }
+            if is_procfs(path) {
+                return Err(deny(thread, Denied::Procfs, OUTSIDE.into()));
+            }
+            if self.is_denied_host_path(path) {
+                return Err(deny(thread, Denied::HostPath, OUTSIDE.into()));
+            }
+        }
+        let touches_home = is_under(&full, home)
+            || canonical
+                .as_deref()
+                .is_some_and(|path| is_under(path, home));
+        if touches_home && !self.is_safe_meh_folder(folder) {
+            return Err(deny(thread, Denied::OutsideMehHome, OUTSIDE.into()));
+        }
+        Ok(())
+    }
+
     fn is_denied_host_path(&self, path: &Path) -> bool {
         let user = &self.0.user;
         let harness_denied = Harness::IN_MEH
@@ -534,7 +623,8 @@ impl LocalDevice {
             let local_device = self.clone();
             let opened = move || {
                 let resolved = openable(thread, &user, &path)?;
-                let in_worktree = is_under(&resolved, &folder);
+                let in_worktree =
+                    is_under(&resolved, &folder) && !is_under(&resolved, &local_device.home().0);
                 if in_worktree {
                     let root = folder.canonicalize().unwrap_or_else(|_| folder.clone());
                     let rel = resolved

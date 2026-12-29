@@ -299,6 +299,34 @@ fn path_of(block: &Block) -> Option<PathBuf> {
     uri.to_file_path().ok()
 }
 
+pub fn path_is_under(path: &Path, root: &Path) -> bool {
+    let real_root = root.canonicalize().ok();
+    let real_path = path.canonicalize().ok();
+    let check = |p: &Path, r: &Path| lexical_is_under(p, &[r]);
+    check(path, root)
+        || real_root.as_deref().is_some_and(|r| check(path, r))
+        || real_path.as_deref().is_some_and(|p| check(p, root))
+        || real_path
+            .as_deref()
+            .zip(real_root.as_deref())
+            .is_some_and(|(p, r)| check(p, r))
+}
+
+pub fn lexical_is_under<P: AsRef<Path>>(path: &Path, roots: &[P]) -> bool {
+    fn strip(x: &Path) -> &Path {
+        x.strip_prefix("/System/Volumes/Data").unwrap_or(x)
+    }
+    if cfg!(target_os = "macos") {
+        let p = strip(path).to_string_lossy().to_lowercase();
+        roots.iter().any(|root| {
+            let r = strip(root.as_ref()).to_string_lossy().to_lowercase();
+            p == r || p.starts_with(&format!("{r}/"))
+        })
+    } else {
+        roots.iter().any(|root| path.starts_with(root.as_ref()))
+    }
+}
+
 pub fn path_touches_secrets(files_root: &Path, path: &Path) -> bool {
     let real_root = files_root.canonicalize().ok();
     let roots = std::iter::once(files_root).chain(real_root.as_deref());

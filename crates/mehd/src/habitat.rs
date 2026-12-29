@@ -18,7 +18,7 @@ use meh_link::api::Commits;
 use meh_proto::{event::FileChange, folder::Look as InFolder, id::ThreadId};
 pub use question::{
     LARGEST_SHOWN, Question, cant_show, in_wsl, is_external_spelling, is_home_path, read_file,
-    sniff_mime, within, without_line,
+    resolve_in_folder, sniff_mime, within, without_line,
 };
 pub use sandbox::{NewSandbox, SandboxInstance};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};

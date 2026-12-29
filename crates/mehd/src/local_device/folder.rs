@@ -48,6 +48,30 @@ impl LocalDevice {
                     false => json!(file),
                 }))
             }
+            Look::List { path } | Look::Read { path } | Look::Diff { path } => {
+                let local = self.worker().local(thread).ok()?;
+                if local.removed {
+                    return None;
+                }
+                if matches!(local.lives_in, crate::habitat::LivesIn::Sandbox(_)) {
+                    return None;
+                }
+                let habitat = self.worker().habitat_of(thread, &local);
+                let is_list = matches!(look, Look::List { .. });
+                let folder = habitat.runs_in();
+                let local_device = self.clone();
+                let rel = path.clone();
+                let checked = meh_telemetry::blocking(move || {
+                    local_device.check_in_folder_path(thread, &folder, &rel, is_list)
+                })
+                .await
+                .map_err(error_string);
+                match checked {
+                    Ok(Ok(())) => None,
+                    Ok(Err(why)) => Some(Err(why)),
+                    Err(error) => Some(Err(error.into())),
+                }
+            }
             _ => None,
         }
     }
