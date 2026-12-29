@@ -74,3 +74,17 @@ fn somebody_sorted_every_request() {
         .collect();
     assert_eq!(once, all, "sort it in sorted.txt: may an agent ask for it?");
 }
+
+#[test]
+fn a_repositorys_name_doesnt_say_what_its_about() {
+    let named = |about: &str| -> Vec<_> {
+        let all = AREAS.iter().filter(|its| its.is_named_in(about));
+        all.map(|its| its.name).collect()
+    };
+    assert_eq!(named("the skill from acme/extension-tools"), ["skills"]);
+    assert_eq!(
+        named("an extension, github.com/acme/skills"),
+        ["extensions"]
+    );
+    assert_eq!(named("extensions and skills"), ["extensions", "skills"]);
+}

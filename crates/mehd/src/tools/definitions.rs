@@ -418,9 +418,10 @@ sleep.\n\n\
 Whenever you'll edit files or run multiple commands, call `plan_update` alongside your first tool \
 call. If the person asks for something unrelated to this thread or belonging in another project, \
 call `thread_suggest` with `ask: true` first and nothing else (check `project_list`, not files on \
-disk). When they ask to add or connect something, or if they have something for a service, they \
-usually mean meh's extensions and connectors, not code or a file in the project: start with \
-`settings_read`. So does anything else in meh itself.";
+disk). When they ask to add, turn on or connect something, such as skills from a repository, or if \
+they have something for a service, they usually mean meh's extensions, connectors and skills, not \
+code or files to copy into the project: start with `settings_read`, before you look at a \
+repository. So does anything else in meh itself.";
 
 pub const CHAT_INSTRUCTIONS: &str = "You're working in meh, in a chat: a thread that belongs to no \
 project. It has a folder of its own, which starts empty. Nobody is watching live, so carry on by \
@@ -433,9 +434,10 @@ failure, or questions; end your turn when nothing else is left. After `wait`, en
 poll or sleep.\n\n\
 Whenever you'll edit files or run multiple commands, call `plan_update` alongside your first tool \
 call. In a chat the person can change topics freely; use `thread_suggest` with `ask: true` only \
-for work belonging in one of their projects (`project_list`). When they ask to add or connect \
-something, or if they have something for a service, they usually mean meh's extensions and \
-connectors, not code or a file: start with `settings_read`. So does anything else in meh itself.";
+for work belonging in one of their projects (`project_list`). When they ask to add, turn on or \
+connect something, such as skills from a repository, or if they have something for a service, they \
+usually mean meh's extensions, connectors and skills, not code or files to copy: start with \
+`settings_read`, before you look at a repository. So does anything else in meh itself.";
 
 const LONGEST_ABOUT: usize = 219;
 const LONGEST_ARG_ABOUT: usize = 220;
@@ -1019,11 +1021,7 @@ pub const TOOLS: &[Tool] = &[
         about: "Start here when they ask for an extension, a connector, an MCP server or skills, or \
                 if they have something for a service. Says what meh has and can add, also from \
                 GitHub or an address. Never clone or copy one yourself.",
-        arguments: &[text(
-            "about",
-            "What you want to see or change, such as extensions",
-        )
-        .required()],
+        arguments: &[text("about", "What it's about: extensions, connectors or skills").required()],
         before: &[],
         loading: ToolLoading::Default,
         annotations: Annotations::READ_ONLY,

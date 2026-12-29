@@ -56,7 +56,9 @@ impl Area {
     }
 
     fn is_named_in(&self, about: &str) -> bool {
-        let mut words = about.split(|its: char| !its.is_alphanumeric());
+        let without_repositories = about.split_whitespace().filter(|its| !its.contains('/'));
+        let mut words =
+            without_repositories.flat_map(|its| its.split(|its: char| !its.is_alphanumeric()));
         words.any(|word| {
             let word = word.to_lowercase();
             word == self.name || Some(&*word) == self.name.strip_suffix('s')

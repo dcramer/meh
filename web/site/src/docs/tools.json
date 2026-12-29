@@ -637,7 +637,7 @@
           "name": "about",
           "kind": "string",
           "required": true,
-          "about": "What you want to see or change, such as extensions"
+          "about": "What it's about: extensions, connectors or skills"
         }
       ]
     },
