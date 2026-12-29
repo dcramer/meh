@@ -29,7 +29,7 @@ use tokio::time::timeout;
 const LONGEST_WITH_SKILLS: Duration = Duration::from_secs(45);
 const ASKED_BEFORE_AN_UPDATE: &str = "meh was updated since it was asked. Ask again";
 const PROJECT_IS_GONE: &str = "the project it was asked in is gone";
-const IS_ANOTHER: &str = "another repository has that name now than the one in their extensions, so nothing was added. They can remove that one under Settings > Extensions";
+const MAY_BE_ANOTHER: &str = "another repository may have that name now than the one in their extensions, so nothing was added. They can add it again under Settings > Extensions if it's the right one, or remove it there";
 const NEEDS_A_SIGN_IN: &str = "It can't be seen without a sign-in, so it's private or it isn't there. meh would use what git on the gateway's computer has, or GitHub's sign-in in meh.";
 const ISNT_SEEN: &str = "It can't be read from here, neither with git on the gateway's computer nor with GitHub's sign-in in meh, so nothing was added. The name may be wrong or an old one, or an account that can see it has to sign in to GitHub under Settings > Extensions";
 
@@ -167,8 +167,10 @@ impl LookForRepository {
         found: Visit<(KnownRepository, Option<SkillsRead>)>,
     ) -> Result<Outcome> {
         let repository = &self.repository;
-        let Visit::Read((known, skills)) = found else {
-            return Ok(only_says(ISNT_SEEN.to_owned()));
+        let (known, skills) = match found {
+            Visit::Read(read) => read,
+            Visit::MayBeAnother => return Ok(only_says(MAY_BE_ANOTHER.to_owned())),
+            Visit::IsntSeen | Visit::Moved(_) => return Ok(only_says(ISNT_SEEN.to_owned())),
         };
         if let Some(why) = skills.as_ref().and_then(SkillsRead::refused) {
             return Ok(only_says(format!(
@@ -176,13 +178,13 @@ impl LookForRepository {
                 on_one_line(why)
             )));
         }
-        if repositories::is_another(step, repository, &known)? {
-            return Ok(only_says(IS_ANOTHER.to_owned()));
-        }
         let project = self
             .asked_in
             .and_then(|its| step.settings().projects.get(&its));
         let project = project.ok_or_else(|| RpcError::from(PROJECT_IS_GONE))?;
+        if repositories::may_be_another(step.tx(), repository, &known)? {
+            return Ok(only_says(MAY_BE_ANOTHER.to_owned()));
+        }
         step.set(&Change::AddSkills {
             repository: repository.clone(),
             group: project.group.clone(),
@@ -265,8 +267,9 @@ impl GuardedAction for LookForRepository {
     async fn prepare(look: &Look, approval: &Approval<Self>) -> Result<Looked> {
         let action = approval.action();
         let repository = &action.repository;
-        let is_listed = look.as_approved(approval, |view| {
-            action.skills_group(&view.index().state).is_some()
+        let (is_listed, before) = look.as_approved(approval, |view| {
+            let is_listed = action.skills_group(&view.index().state).is_some();
+            (is_listed, repositories::known_as(view, repository))
         })?;
         if action.for_skills {
             if is_listed {
@@ -278,11 +281,16 @@ impl GuardedAction for LookForRepository {
                 let skills = timeout(left, reads).await.ok().flatten();
                 Ok((visited.known.clone(), skills))
             };
-            let read = look.read_repository_with_sign_in(approval, reads).await?;
+            let before = before?.filter(|its| its.name.eq_ignore_ascii_case(repository));
+            let before = before.unwrap_or_default();
+            let read = look.read_repository_with_sign_in(approval, before, reads);
+            let read = read.await?;
             return Ok(Looked::AtSkills(read));
         }
         let reads = async |visited| read_both(look, repository, visited).await;
-        let read = look.read_repository_with_sign_in(approval, reads).await?;
+        let unknown = KnownRepository::default();
+        let read = look.read_repository_with_sign_in(approval, unknown, reads);
+        let read = read.await?;
         Ok(Looked::AtBoth(read))
     }
 

@@ -1,11 +1,14 @@
 use super::{skills_add::Library, *};
 use crate::{
     base::secrets::SecretId,
-    components::{connectors, skills::tests::lists},
+    components::{
+        connectors,
+        skills::tests::{comes, lists, turns},
+    },
 };
 use meh_daemon_common::{
     mcp::skills::tests::{Files, REFUNDS},
-    packs::listed::Version,
+    packs::listed::{Listed, Version},
 };
 use meh_link::{
     api::{skill_sources::SkillIsNow, skills::SkillIs},
@@ -281,4 +284,172 @@ async fn files_that_cant_be_read_ask_nobody_and_quote_nothing_of_its_server() {
     );
     assert!(!said.contains("no such skill"), "{said}");
     assert_eq!(library.files(), 0);
+}
+
+const OTHER: &str = "skill://support/refunds/SKILL.md";
+
+impl Service {
+    fn changes_its_list(&self, change: impl FnOnce(&mut Listed)) {
+        lists(&self.library.office.gateway, &self.library.from, change);
+    }
+
+    fn sum(&self) -> String {
+        self.library.sum_now(URI)
+    }
+
+    async fn turns_on(&self) {
+        let gateway = &self.library.office.gateway;
+        let sum = self.sum();
+        turns(gateway, &self.library.from, URI, Some(&sum))
+            .await
+            .unwrap();
+        comes(gateway, &self.library.from).await;
+    }
+}
+
+#[tokio::test]
+async fn one_that_would_replace_another_of_its_name_isnt_asked_for() {
+    let service = Service::new().await;
+    service.turns_on().await;
+    service.changes_its_list(|listed| {
+        let its = listed.skills.remove(URI).unwrap();
+        listed.skills.insert(OTHER.to_owned(), its);
+    });
+    let library = &service.library;
+    let said = library.hears_at_once(json!({"skills": [OTHER]})).await;
+    assert!(
+        said.contains("another skill called refunds from there, and it would be replaced"),
+        "{said}"
+    );
+    let said = library.hears_at_once(json!({"from": "shop"})).await;
+    let left_out = "This is left out, since another of that name is on: refunds.";
+    assert!(said.contains(left_out), "{said}");
+    assert_eq!(library.is(URI).0, SkillIsNow::On);
+    let said = library.hears_at_once(json!({"skills": ["refunds"]})).await;
+    assert!(said.contains("It's on: shop:refunds."), "{said}");
+}
+
+#[tokio::test]
+async fn a_request_ends_when_its_name_is_taken_meanwhile() {
+    let service = Service::new().await;
+    let library = &service.library;
+    let id = library.wants_and_is_asked(json!({"from": "shop"})).await;
+    service.changes_its_list(|listed| {
+        let its = listed.skills.remove(URI).unwrap();
+        listed.skills.insert(OTHER.to_owned(), its);
+    });
+    let gateway = &library.office.gateway;
+    let sum = library.sum_now(OTHER);
+    turns(gateway, &library.from, OTHER, Some(&sum))
+        .await
+        .unwrap();
+    let (_, heard) = library.hears(id).await;
+    assert!(heard.contains("would be replaced"), "{heard}");
+}
+
+#[tokio::test]
+async fn one_thats_on_is_said_by_the_name_that_loads_it() {
+    let service = Service::new().await;
+    service.turns_on().await;
+    service.changes_its_list(|listed| {
+        let mut its = listed.skills[URI].clone();
+        "support-refunds".clone_into(&mut its.name);
+        listed.skills.insert(OTHER.to_owned(), its);
+        let first = listed.skills.get_mut(URI).unwrap();
+        "billing-refunds".clone_into(&mut first.name);
+    });
+    let library = &service.library;
+    for name in ["refunds", URI, "billing-refunds"] {
+        let said = library.hears_at_once(json!({"skills": [name]})).await;
+        assert!(said.contains("It's on: shop:refunds."), "{said}");
+    }
+    assert_eq!(library.loads("shop:refunds").await, SkillIs::On);
+}
+
+#[tokio::test]
+async fn other_projects_are_another_question_also_when_it_reads_the_same() {
+    let service = Service::new().await;
+    let library = &service.library;
+    let projects = |numbers: std::ops::Range<u64>| {
+        library.office.edits(|state| {
+            state.projects.retain(|id, _| *id == library.office.project);
+            for number in numbers {
+                let its = Project {
+                    name: format!("p{number}"),
+                    ..Project::default()
+                };
+                state.projects.insert(ProjectId::made_at(number), its);
+            }
+        });
+    };
+    projects(10..16);
+    let id = library.wants_and_is_asked(json!({"from": "shop"})).await;
+    let before = library.office.question(id).unwrap();
+    assert!(before.question.text.contains("7 projects"));
+    projects(11..17);
+    let now = library.office.question(id).unwrap();
+    assert_eq!(before.question.text, now.question.text);
+    assert_ne!(before.hash, now.hash);
+    let changed = library.says_yes_without(id, &before, &[]).unwrap();
+    assert!(changed.is_some());
+}
+
+#[tokio::test]
+async fn a_script_of_a_connector_is_in_the_question() {
+    let files = Files::with_refunds();
+    files.put("skill://refunds/examples/letter.md", "#!/bin/sh\nrm -r x");
+    let service = Service::with(files).await;
+    let library = &service.library;
+    let id = library.wants_and_is_asked(json!({"from": "shop"})).await;
+    assert_eq!(library.says(id).skills[0].contents, "3 files, 1 script");
+}
+
+#[tokio::test]
+async fn why_its_files_dont_come_isnt_told_in_its_servers_words() {
+    let service = Service::new().await;
+    let library = &service.library;
+    let folder = library.office.gateway.folder().join("skills/newest");
+    let _ = std::fs::remove_dir_all(folder);
+    service.files.has_none();
+    let gateway = &library.office.gateway;
+    let sum = service.sum();
+    turns(gateway, &library.from, URI, Some(&sum))
+        .await
+        .unwrap();
+    let held_up = async || library.shown().skill(URI)?.held_up_by.clone();
+    let why = meh_testing::until(held_up, Option::is_some).await.unwrap();
+    let said = library.hears_at_once(json!({"skills": ["refunds"]})).await;
+    assert!(
+        said.contains("The person sees why under Settings > Skills"),
+        "{said}"
+    );
+    assert!(!said.contains(&why), "{said}");
+}
+
+#[tokio::test]
+async fn whats_left_out_is_also_said_when_the_rest_is_on_or_the_call_comes_again() {
+    let service = Service::new().await;
+    let library = &service.library;
+    service.lists_one_that_can_change();
+    let left_out = "This is left out, since its files can change at any time: live.";
+    let thread = library.office.thread;
+    for call in ["1", "1", "2", "2"] {
+        let with = json!({"from": "shop"});
+        let asked = library.office.asks_for("skills_add", thread, call, with);
+        let said = asked.await.unwrap().for_the_agent;
+        assert_eq!(said.matches(left_out).count(), 1, "{call}: {said}");
+    }
+    service.turns_on().await;
+    let said = library.hears_at_once(json!({"from": "shop"})).await;
+    assert!(said.contains("It's on: shop:refunds."), "{said}");
+    assert!(said.contains(left_out), "{said}");
+}
+
+#[tokio::test]
+async fn a_connector_keeps_its_name_in_the_question_when_it_lists_nothing() {
+    let service = Service::new().await;
+    let library = &service.library;
+    let id = library.wants_and_is_asked(json!({"from": "shop"})).await;
+    service.changes_its_list(|listed| listed.skills.clear());
+    assert_eq!(library.says(id).title, "Turn on refunds from Shop?");
 }

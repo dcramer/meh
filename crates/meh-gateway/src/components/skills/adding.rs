@@ -47,6 +47,7 @@ const ANOTHER_ACCOUNT: &str = "it was read with another account than the one tha
 const ISNT_LISTED: &str = "that repository isn't in their skills any more";
 const CONNECTOR_IS_GONE: &str = "that connector isn't used in this project any more";
 const CONNECTOR_CHANGED: &str = "that connector, its sign-in or its key changed since";
+const MAY_BE_ANOTHER: &str = "another repository may have that name now than the one in their extensions. They can change that under Settings > Extensions";
 const HAS_NO_FILES: &str = "its files aren't there any more. Ask for it again";
 const NO_ROOM: &str = "the gateway already keeps 1 GB of skills. Turn one off first";
 const MOST_NAMED: usize = 5;
@@ -69,6 +70,8 @@ pub struct RequestedVersion {
     pub is: Version,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     not_shown: BTreeMap<String, NotShown>,
+    #[serde(default)]
+    scripts: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,10 +139,15 @@ struct Now<'a> {
 
 struct Where {
     group: Option<String>,
-    connector_is_used_in: Option<String>,
+    connector_is_used_in: Option<UsedIn>,
     is_listed: bool,
     is_used_there: bool,
     project: String,
+}
+
+struct UsedIn {
+    projects: BTreeSet<ProjectId>,
+    named: String,
 }
 
 pub fn group_of(group: Option<&String>) -> String {
@@ -177,19 +185,21 @@ fn called_in(settings: &shared::State, project: ProjectId, from: &SkillOrigin) -
     its.map_or_else(|| from.to_string(), |its| its.label)
 }
 
-fn projects_that_use(settings: &shared::State, from: &SkillOrigin) -> String {
+fn projects_that_use(settings: &shared::State, from: &SkillOrigin) -> UsedIn {
     let all = settings.projects.iter();
     let all = all.filter(|(id, _)| project_uses_source(settings, **id, from));
+    let projects = all.clone().map(|(id, _)| *id).collect();
     let names = all.map(|(_, its)| match its.is_for_chats {
         true => "chats".to_owned(),
         false => on_one_line(&its.name),
     });
     let mut names: Vec<_> = names.collect();
     names.sort_by_key(|its| its.to_lowercase());
-    match names.len() {
+    let named = match names.len() {
         ..=MOST_NAMED => joined(&names),
         many => format!("{many} projects"),
-    }
+    };
+    UsedIn { projects, named }
 }
 
 fn they_are(names: &[String]) -> &'static str {
@@ -206,6 +216,13 @@ pub(super) fn sentences(says: Vec<String>) -> String {
         _ => formatting::capital(&says),
     });
     each.collect::<Vec<_>>().join(". ")
+}
+
+pub(super) fn would_replace(names: &str) -> String {
+    format!(
+        "they already have another skill called {names} from there, and it would be replaced. They \
+         can choose under Settings > Skills"
+    )
 }
 
 pub(super) fn says_theyre_on(names: &[String]) -> String {
@@ -226,6 +243,8 @@ pub(super) fn says_theyre_coming(names: &[String]) -> String {
 
 impl RequestedVersion {
     pub fn of(is: Version, copy: &Copy) -> Self {
+        let scripts = copy.files().values().filter(|its| its.is_executable());
+        let scripts = scripts.count() as u64;
         let files = copy.files().iter();
         let not_shown = files.map(|(path, file)| {
             (
@@ -236,6 +255,7 @@ impl RequestedVersion {
         Self {
             is,
             not_shown: not_shown.filter(|(_, its)| !its.is_empty()).collect(),
+            scripts,
         }
     }
 
@@ -252,13 +272,12 @@ impl RequestedVersion {
                 *notes.entry(note).or_default() += 1;
             }
         }
-        if files.len() < 2 && notes.is_empty() {
+        if files.len() < 2 && notes.is_empty() && self.scripts == 0 {
             return String::new();
         }
         let mut says = vec![formatting::count(files.len() as u64, "file")];
-        let scripts = files.values().filter(|its| its.is_program).count() as u64;
-        if scripts > 0 {
-            says.push(formatting::count(scripts, "script"));
+        if self.scripts > 0 {
+            says.push(formatting::count(self.scripts, "script"));
         }
         says.extend(notes.into_iter().map(|(note, count)| {
             let note = note.to_lowercase();
@@ -350,7 +369,12 @@ impl AddSkills {
             return Err(Moot::Gone(ISNT_LISTED.to_owned()));
         }
         let Some((source, at)) = source.and_then(|its| Some((its, its.at.as_ref()?))) else {
-            return Ok(());
+            let (listed, now) = (self.from.to_string(), repository.last_read().into());
+            let may_be_another = view.read(|db| repositories::may_be_another(db, &listed, &now));
+            return match may_be_another {
+                Ok(false) => Ok(()),
+                _ => Err(Moot::Gone(MAY_BE_ANOTHER.to_owned())),
+            };
         };
         if !repository.is_same_as(at) {
             return Err(Moot::Gone(IS_ANOTHER.to_owned()));
@@ -407,9 +431,16 @@ impl AddSkills {
             .collect()
     }
 
+    fn name_in_use(&self, source: Option<&Source>) -> Option<String> {
+        let source = source?;
+        let mut all = self.to_turn_on(Some(source)).into_iter();
+        let (_, taken) = all.find(|(id, its)| source.uses_name_for_another(id, &its.is.name))?;
+        Some(on_one_line(&taken.is.name))
+    }
+
     fn says(
         &self,
-        settings: &shared::State,
+        (settings, source): (&shared::State, Option<&Source>),
         coming: &BTreeSet<&str>,
         is_used_there: bool,
     ) -> String {
@@ -417,13 +448,15 @@ impl AddSkills {
         let named = |is_coming: bool| {
             let its = self.skills.iter();
             let its = its.filter(|(id, _)| coming.contains(id.as_str()) == is_coming);
-            let full = |RequestedVersion { is, .. }: &RequestedVersion| match is_used_there
-                && !is_coming
-            {
-                true => full_name(&from, &is.name),
-                false => on_one_line(&is.name),
+            let full = |(id, its): (&String, &RequestedVersion)| {
+                let given = source.and_then(|source| source.given(id));
+                let name = &given.unwrap_or(&its.is).name;
+                match is_used_there && !is_coming {
+                    true => full_name(&from, name),
+                    false => on_one_line(name),
+                }
             };
-            let its: Vec<_> = its.map(|(_, is)| full(is)).collect();
+            let its: Vec<_> = its.map(full).collect();
             its
         };
         let (on, coming) = (named(false), named(true));
@@ -488,7 +521,10 @@ impl AddSkills {
         let first = match (&there.is_used_there, is_one) {
             (true, _) if let Some(used_in) = &there.connector_is_used_in => {
                 let them = if is_one { "it" } else { "them" };
-                format!("Agents can use {them} where {from} is used: {used_in}.")
+                format!(
+                    "Agents can use {them} where {from} is used: {}.",
+                    used_in.named
+                )
             }
             (true, true) => format!("Agents can use it in {group}."),
             (true, false) => format!("Agents can use them in {group}."),
@@ -619,13 +655,17 @@ impl GuardedAction for AddSkills {
             let coming = states.iter().filter(|(_, is)| **is == SkillIsNow::Coming);
             let coming = coming.map(|(id, _)| *id).collect();
             return Err(Moot::Done(Outcome {
-                says: self.says(settings, &coming, true),
+                says: self.says((settings, source), &coming, true),
                 renews_agent: false,
                 awaits: None,
             }));
         }
-        let source_name = source.filter(|_| there.is_used_there);
-        let from = source_name.and_then(|its| name(settings, &self.from, its));
+        if let Some(taken) = self.name_in_use(source).filter(|_| there.is_used_there) {
+            return Err(Moot::Gone(would_replace(&taken)));
+        }
+        let none = Source::default();
+        let its_name = || name(settings, &self.from, source.unwrap_or(&none));
+        let from = there.is_used_there.then(its_name).flatten();
         let from = from.or_else(|| Some(self.repository.as_ref()?.name.clone()));
         let from = on_one_line(&from.unwrap_or_else(|| self.from.to_string()));
         let mut skills: Vec<_> = to_turn_on
@@ -688,7 +728,7 @@ impl GuardedAction for AddSkills {
                 there.is_listed,
                 there.group,
                 there.is_used_there,
-                there.connector_is_used_in,
+                there.connector_is_used_in.as_ref().map(|its| &its.projects),
                 is_trusted,
                 states,
                 now.is_another
@@ -761,16 +801,10 @@ impl GuardedAction for AddSkills {
         let is_used_there = there.is_ok_and(|its| its.is_used_there);
         if ready.is_empty() {
             return Ok(Outcome {
-                says: action.says(step.settings(), &coming, is_used_there),
+                says: action.says((step.settings(), source), &coming, is_used_there),
                 renews_agent: false,
                 awaits: None,
             });
-        }
-        let known = action.repository.as_ref().map(|its| its.last_read().into());
-        if let Some(known) = &known
-            && repositories::is_another(step, &action.from.to_string(), known)?
-        {
-            return Err(refused(IS_ANOTHER));
         }
         action.lists_its_repository(step)?;
         let ids: BTreeSet<_> = ready.keys().cloned().collect();
@@ -789,7 +823,8 @@ impl GuardedAction for AddSkills {
             change_one(all, &action.from, |source| action.puts_in_use(source, &ids));
         })?;
         let source = step.mine::<State>().sources.get(&action.from).cloned();
-        let of = name(step.settings(), &action.from, &source.unwrap_or_default());
+        let source = source.unwrap_or_default();
+        let of = name(step.settings(), &action.from, &source);
         let of = of.unwrap_or_else(|| action.from.to_string());
         for id in &ids {
             let name = on_one_line(&action.skills[id].is.name);
@@ -797,7 +832,7 @@ impl GuardedAction for AddSkills {
         }
         step.is_followed_anyway();
         Ok(Outcome {
-            says: action.says(step.settings(), &coming, is_used_there),
+            says: action.says((step.settings(), Some(&source)), &coming, is_used_there),
             renews_agent: false,
             awaits: None,
         })

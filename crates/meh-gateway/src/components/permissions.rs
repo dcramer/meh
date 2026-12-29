@@ -99,8 +99,12 @@ pub fn message_is_accepted(step: &mut Step, thread: ThreadId, message: MessageId
     Ok(permissions::has_lifted(step.tx(), thread, message)?)
 }
 
-pub fn asks_the_same_again(step: &mut Step, request: &StoredRequest, call: &str) -> Result<()> {
-    Ok(permissions::add_call(step.tx(), request, call)?)
+pub fn asks_the_same_again(
+    step: &mut Step,
+    request: &mut StoredRequest,
+    call: (&str, &str),
+) -> Result<()> {
+    permissions::add_call(step, request, call)
 }
 
 pub fn waits_again(step: &mut Step, request: &mut StoredRequest, why: &str) -> Result<()> {

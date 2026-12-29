@@ -34,6 +34,12 @@ pub struct Packed {
     pub content: Bytes,
 }
 
+impl Packed {
+    pub fn is_executable(&self) -> bool {
+        self.is_program || self.content.0.starts_with(b"#!")
+    }
+}
+
 pub fn as_text(content: Vec<u8>) -> Result<String, String> {
     String::from_utf8(content).map_err(|_| NOT_TEXT.to_owned())
 }

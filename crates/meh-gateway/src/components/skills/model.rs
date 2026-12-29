@@ -398,6 +398,15 @@ impl Source {
         });
     }
 
+    pub fn uses_name_for_another(&self, id: &str, name: &str) -> bool {
+        let mut others = self.entries.iter().filter(|(other, _)| *other != id);
+        others.any(|(_, entry)| {
+            let in_use = entry.in_use.as_ref().map(|its| &its.is);
+            let coming = entry.coming.as_ref().map(|its| &its.is);
+            in_use.into_iter().chain(coming).any(|its| its.name == name)
+        })
+    }
+
     pub fn cant_come(&mut self, id: &str, is: &Version, mark: &str, why: String) -> bool {
         let is_wanted = self.mark == mark && self.wanted().any(|its| its.id == id && its.is == is);
         if let Some(entry) = self.entries.get_mut(id).filter(|_| is_wanted) {

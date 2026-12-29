@@ -107,7 +107,7 @@ impl McpProxy {
                 .map(|(path, its)| SkillFile {
                     path,
                     content: &its.content.0,
-                    executable: its.is_program || its.content.0.starts_with(b"#!"),
+                    executable: its.is_executable(),
                 })
                 .collect();
             let place = local_device.materialize_skill(thread, &offered, &files)?;

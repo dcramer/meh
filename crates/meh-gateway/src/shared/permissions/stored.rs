@@ -17,7 +17,7 @@ use meh_proto::{
 use rusqlite::{Connection, OptionalExtension as _, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const TABLES: &str = "CREATE TABLE permissions (
          id TEXT PRIMARY KEY,
@@ -111,6 +111,8 @@ struct Row {
     leaves_some_out: bool,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     accepted: BTreeSet<AcceptedAnswer>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    notes: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     refuses_the_rest: bool,
     progress: Progress,
@@ -160,8 +162,10 @@ impl StoredRequest {
             package: _,
             skills: _,
             is_same: _,
-            note: _,
+            note,
         } = action;
+        let notes = [(call.clone(), note)].into_iter();
+        let notes = notes.filter(|(_, note)| !note.is_empty()).collect();
         let mut its = Self(Row {
             id,
             thread,
@@ -182,6 +186,7 @@ impl StoredRequest {
             is_replaced: false,
             leaves_some_out: false,
             accepted: BTreeSet::new(),
+            notes,
             refuses_the_rest: false,
             progress: Progress::Waiting,
         });
@@ -217,6 +222,7 @@ impl StoredRequest {
             is_replaced: false,
             leaves_some_out: false,
             accepted: BTreeSet::new(),
+            notes: BTreeMap::new(),
             refuses_the_rest: false,
             progress: Progress::Ended {
                 outcome,
@@ -232,6 +238,10 @@ impl StoredRequest {
 
     pub fn thread(&self) -> ThreadId {
         self.0.thread
+    }
+
+    pub fn note_for(&self, call: &str) -> Option<&str> {
+        self.0.notes.get(call).map(String::as_str)
     }
 
     pub fn call(&self) -> &str {
@@ -663,6 +673,7 @@ fn read(kept: Kept) -> StoredRequest {
                 is_replaced: false,
                 leaves_some_out: false,
                 accepted: BTreeSet::new(),
+                notes: BTreeMap::new(),
                 refuses_the_rest: false,
                 progress,
             })
@@ -719,12 +730,21 @@ fn forget(db: &Connection, id: PermissionId) -> Stored<()> {
     Ok(())
 }
 
-pub fn add_call(db: &Connection, request: &StoredRequest, call: &str) -> Stored<()> {
+pub fn add_call(
+    step: &mut Step,
+    request: &mut StoredRequest,
+    (call, note): (&str, &str),
+) -> Result<()> {
     let its = "INSERT INTO repeated_calls (thread, call, permission) SELECT ?1, ?2, ?3
          WHERE (SELECT count(*) FROM repeated_calls WHERE thread = ?1) < ?4
          ON CONFLICT DO NOTHING";
     let (thread, id) = (request.thread().to_string(), request.id().to_string());
-    db.execute(its, params![thread, call, id, MOST_REPEATED_CALLS])?;
+    let added = params![thread, call, id, MOST_REPEATED_CALLS];
+    let added = step.tx().execute(its, added);
+    if added.map_err(crate::StoreError::from)? > 0 && !note.is_empty() {
+        request.0.notes.insert(call.to_owned(), note.to_owned());
+        request.save(step)?;
+    }
     Ok(())
 }
 

@@ -30,8 +30,15 @@ enum Lane {
 
 pub struct VisitTurn {
     sign_in: SignInUse,
+    known: KnownRepository,
     folder: PathBuf,
     removed: Arc<RemovedOnDrop>,
+}
+
+impl VisitTurn {
+    pub fn with_known(self, known: KnownRepository) -> Self {
+        Self { known, ..self }
+    }
 }
 
 pub struct Visits {
@@ -51,6 +58,7 @@ pub enum Visit<T> {
     Read(T),
     IsntSeen,
     Moved(String),
+    MayBeAnother,
 }
 
 impl Lane {
@@ -127,6 +135,7 @@ impl GitHub {
         });
         Ok(VisitTurn {
             sign_in,
+            known: KnownRepository::default(),
             folder,
             removed,
         })
@@ -140,19 +149,19 @@ impl GitHub {
     ) -> Result<Visit<T>> {
         let VisitTurn {
             sign_in,
+            known: before,
             folder,
             removed,
         } = turn;
         let (kept, began) = (removed.clone(), Instant::now());
         let visit = async {
-            let unknown = KnownRepository::default();
-            let known = match self.look(repository, &unknown, sign_in, true).await {
+            let known = match self.look(repository, &before, sign_in, true).await {
                 Ok(known) => known,
                 Err(LookError::Error(Error::NotFound(_))) => return Ok(Visit::IsntSeen),
                 Err(LookError::Moved(to)) => return Ok(Visit::Moved(to)),
                 Err(LookError::Error(error)) => return Err(error),
                 Err(LookError::AnotherRepository(_) | LookError::Unproven { .. }) => {
-                    return Err(Error::Unreachable("GitHub"));
+                    return Ok(Visit::MayBeAnother);
                 }
             };
             let source = known.source.unwrap_or(CredentialSource::Anonymous);

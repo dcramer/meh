@@ -169,24 +169,36 @@ pub fn keep(step: &Step, listed: &str, known: &KnownRepository) -> Result<()> {
     Ok(())
 }
 
-pub fn is_another(step: &Step, listed: &str, now: &KnownRepository) -> Result<bool> {
-    let before = stored(step.tx(), listed)?.and_then(|its| its.github_id);
-    let both = before.zip(now.github_id);
-    Ok(both.is_some_and(|(before, now)| before != now))
+impl KnownRepository {
+    fn may_be_another(&self, now: &Self) -> bool {
+        match (self.github_id, now.github_id) {
+            (Some(before), Some(now)) => before != now,
+            (None, _) if self.commit.is_empty() => false,
+            _ => self.id != now.id && self.commit != now.commit,
+        }
+    }
+}
+
+pub fn known_as(view: &View, listed: &str) -> Result<Option<KnownRepository>> {
+    view.read(|db| stored(db, listed))
+}
+
+pub fn may_be_another(db: &Connection, listed: &str, now: &KnownRepository) -> Stored<bool> {
+    let before = stored(db, listed)?;
+    Ok(before.is_some_and(|before| before.may_be_another(now)))
 }
 
 pub fn keep_access(step: &Step, listed: &str, now: &KnownRepository) -> Result<()> {
-    let before = stored(step.tx(), listed)?;
-    let is_proven = |its: &KnownRepository| {
-        its.id == now.id || (its.github_id.is_some() && its.github_id == now.github_id)
+    let known = match stored(step.tx(), listed)? {
+        Some(before) => KnownRepository {
+            id: if before.id == 0 { now.id } else { before.id },
+            github_id: now.github_id.or(before.github_id),
+            source: now.source.or(before.source),
+            ..now.clone()
+        },
+        None => now.clone(),
     };
-    match before {
-        Some(before) if !is_proven(&before) => {
-            let source = now.source;
-            keep(step, listed, &KnownRepository { source, ..before })
-        }
-        _ => keep(step, listed, now),
-    }
+    keep(step, listed, &known)
 }
 
 pub fn fit(step: &Step) -> Result<()> {

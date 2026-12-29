@@ -2,7 +2,7 @@ use super::{
     State,
     adding::{
         AddSkills, RequestedRepository, RequestedVersion, full_name, joined, says_theyre_coming,
-        says_theyre_on, sentences,
+        says_theyre_on, sentences, would_replace,
     },
     from_github::{self, Opened, Unusable},
     is_as_it_says,
@@ -53,6 +53,7 @@ const HAS_LISTED_NONE: &str = "hasn't listed any skills yet";
 const MAY_HAVE_MORE: &str = ", and there may be more";
 const LISTED_A_PART: &str = "It didn't list all of its skills, so there may be more";
 const CONNECTOR_CANT_SEND: &str = "the files of its skills can't be read now, so the person wasn't asked. They see why under Settings > Skills";
+const SEES_WHY: &str = "The person sees why under Settings > Skills";
 const IS_BEING_READ: &str = "is still being read. Try again in a minute";
 
 #[derive(Debug, Deserialize)]
@@ -113,7 +114,7 @@ struct Offered<'a> {
     source: Option<&'a Source>,
     skills: BTreeMap<&'a str, &'a Version>,
     has_more: bool,
-    held_up: Option<&'a String>,
+    held_up: Option<String>,
 }
 
 enum Choice {
@@ -155,7 +156,10 @@ impl<'a> Offered<'a> {
             source: Some(source),
             skills,
             has_more: source.listed.as_ref().is_some_and(|its| its.has_more),
-            held_up: state.held_up.get(from),
+            held_up: state.held_up.get(from).map(|why| match from {
+                SkillOrigin::Repository(_) => format!("Because: {why}"),
+                SkillOrigin::Connector(_) => SEES_WHY.to_owned(),
+            }),
         })
     }
 
@@ -183,15 +187,27 @@ impl<'a> Offered<'a> {
         if let Some((id, _)) = self.skills.get_key_value(name) {
             return Some(id);
         }
-        let mut all = self.skills.iter();
-        let exact = all.find(|(_, its)| its.name == name);
-        let mut all = self.skills.iter();
-        let found = exact.or_else(|| all.find(|(_, its)| is_same(&its.name, name)));
-        found.map(|(id, _)| *id)
+        let find = |is_it: &dyn Fn(&str) -> bool| {
+            let mut ids = self.skills.keys().copied();
+            let given = ids.find(|id| self.given(id).is_some_and(|its| is_it(&its.name)));
+            let mut all = self.skills.iter();
+            given.or_else(|| all.find(|(_, its)| is_it(&its.name)).map(|(id, _)| *id))
+        };
+        find(&|its| its == name).or_else(|| find(&|its| is_same(its, name)))
+    }
+
+    fn would_replace(&self, id: &str) -> bool {
+        let is = self.source.zip(self.skills.get(id));
+        is.is_some_and(|(source, is)| source.uses_name_for_another(id, &is.name))
+    }
+
+    fn given(&self, id: &str) -> Option<&'a Version> {
+        self.source?.given(id)
     }
 
     fn name(&self, id: &str) -> String {
-        on_one_line(self.skills.get(id).map_or(id, |its| &its.name))
+        let its = self.given(id).or_else(|| self.skills.get(id).copied());
+        on_one_line(its.map_or(id, |its| &its.name))
     }
 
     fn names(&self, ids: impl IntoIterator<Item = &'a str>) -> Vec<String> {
@@ -218,7 +234,7 @@ impl<'a> Offered<'a> {
         }
         if !coming.is_empty() {
             let names = says_theyre_coming(&self.names(coming.iter().copied()));
-            let why = self.held_up.map(|why| format!(". Because: {why}"));
+            let why = self.held_up.as_ref().map(|why| format!(". {why}"));
             says.push(format!("{names}{}", why.unwrap_or_default()));
         }
         Leads::IsDone(Outcome {
@@ -249,7 +265,11 @@ impl<'a> Offered<'a> {
             its.collect::<Vec<_>>()
         };
         let (on, coming) = (which(SkillIsNow::On), which(SkillIsNow::Coming));
-        let (off, unusable) = (which(SkillIsNow::Off), which(SkillIsNow::CantBeUsed));
+        let (mut off, unusable) = (which(SkillIsNow::Off), which(SkillIsNow::CantBeUsed));
+        let replacing: Vec<_> = off.extract_if(.., |id| self.would_replace(id)).collect();
+        if !names.is_empty() && !replacing.is_empty() {
+            return Err(refused(would_replace(&joined(&self.names(replacing)))));
+        }
         let is_unusable = !unusable.is_empty() && (!names.is_empty() || off.is_empty());
         if is_unusable && (!names.is_empty() || (on.is_empty() && coming.is_empty())) {
             let names = listed_names(self.names(unusable));
@@ -259,11 +279,29 @@ impl<'a> Offered<'a> {
             let more = if self.has_more { MAY_HAVE_MORE } else { "" };
             return Err(refused(format!("{from} has no skills{more}")));
         }
+        let mut left_out = vec![];
+        if !unusable.is_empty() {
+            let names = listed_names(self.names(unusable));
+            left_out.push(format!(
+                "This is left out, since its files can change at any time: {names}"
+            ));
+        }
+        if !replacing.is_empty() {
+            let names = listed_names(self.names(replacing));
+            left_out.push(format!(
+                "This is left out, since another of that name is on: {names}"
+            ));
+        }
+        if names.is_empty() && self.has_more {
+            left_out.push(LISTED_A_PART.to_owned());
+        }
         if off.is_empty() {
             let mut leads = self.says_what_is_on(&on, &coming);
-            if let (Leads::IsDone(its), true) = (&mut leads, names.is_empty() && self.has_more) {
-                its.says.push_str(". ");
-                its.says.push_str(LISTED_A_PART);
+            if let Leads::IsDone(its) = &mut leads {
+                for says in left_out {
+                    its.says.push_str(". ");
+                    its.says.push_str(&says);
+                }
             }
             return Ok(Choice::Leads(leads));
         }
@@ -282,15 +320,7 @@ impl<'a> Offered<'a> {
         {
             note.push(sentence(&its.says));
         }
-        if !unusable.is_empty() {
-            let names = listed_names(self.names(unusable));
-            note.push(format!(
-                "This is left out, since its files can change at any time: {names}."
-            ));
-        }
-        if names.is_empty() && self.has_more {
-            note.push(format!("{LISTED_A_PART}."));
-        }
+        note.extend(left_out.iter().map(|its| sentence(its)));
         let versions = off.into_iter().filter_map(|id| {
             let is = *self.skills.get(id)?;
             Some((id.to_owned(), is.clone()))

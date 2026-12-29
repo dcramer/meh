@@ -4,7 +4,7 @@ use crate::{
     base::db::Stored,
     shared::{
         error,
-        github::{Visit, Visited},
+        github::{KnownRepository, Visit, Visited},
     },
 };
 use meh_link::{rpc::RpcError, shared::SignInUse};
@@ -154,19 +154,21 @@ impl Look {
         checks(count)?;
         Ok(match github.visit(turn, repository, reads).await? {
             Visit::Read(read) => Some(read),
-            Visit::IsntSeen | Visit::Moved(_) => None,
+            Visit::IsntSeen | Visit::Moved(_) | Visit::MayBeAnother => None,
         })
     }
 
     pub async fn read_repository_with_sign_in<A: NamesRepository, T>(
         &self,
         approval: &Approval<A>,
+        before: KnownRepository,
         reads: impl AsyncFnOnce(Visited) -> error::Result<T>,
     ) -> Result<Visit<T>> {
         let Self { gateway } = self;
         let github = gateway.with(|core| core.view().github().clone());
         let repository = approval.action().repository();
         let turn = github.waits_for_turn(SignInUse::ForThisName).await?;
+        let turn = turn.with_known(before);
         Ok(github.visit(turn, repository, reads).await?)
     }
 }

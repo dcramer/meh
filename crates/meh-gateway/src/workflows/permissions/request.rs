@@ -31,18 +31,22 @@ const NEEDS_A_NEWER_GATEWAY: &str = "An earlier request of yours is kept, but th
 const TOOLS_COME_AFTER_THIS_TURN: &str = "If you don't have its tools, meh starts you again with them after this turn, before the next message.";
 const ITS_BEING_DONE: &str = "They said yes, and it's being done. You'll hear how it went.";
 
-fn answer(view: &mut View, request: &StoredRequest) -> PermissionAnswer {
+fn answer(view: &mut View, request: &StoredRequest, call: &str) -> PermissionAnswer {
     let title = request.title();
     let agent = asker(view.index(), request.thread()).agent;
     let can_be_taken_back = request.waits_for_its_delivery()
         && view.work(|work| work.is_held(JobKind::PermissionOutcomes));
     let outcome = request.outcome().filter(|_| !can_be_taken_back).cloned();
-    let for_the_agent = match (&outcome, request.state()) {
+    let mut for_the_agent = match (&outcome, request.state()) {
         (Some(outcome), _) => outcome.for_the_agent.clone(),
         (None, _) if is_unreadable(request) => NEEDS_A_NEWER_GATEWAY.to_owned(),
         (None, PermissionState::Approved) => ITS_BEING_DONE.to_owned(),
         (None, _) => format!("{THEY_WERE_ASKED} What for: {title}."),
     };
+    if let Some(note) = request.note_for(call).filter(|_| outcome.is_none()) {
+        for_the_agent.push(' ');
+        for_the_agent.push_str(note);
+    }
     PermissionAnswer {
         permission: Some(request.id()),
         note: format!(
@@ -89,7 +93,7 @@ fn is_done_already(
 
 fn known(view: &mut View, thread: ThreadId, call: &str) -> Result<Option<PermissionAnswer>> {
     let request = view.read(|db| by_call(db, thread, call))?;
-    Ok(request.map(|its| answer(view, &its)))
+    Ok(request.map(|its| answer(view, &its, call)))
 }
 
 fn may_ask(view: &View, thread: ThreadId) -> Result<ProjectId> {
@@ -137,14 +141,7 @@ pub async fn ask(gateway: &Gateway, asked: worker_rpc::Permission) -> Result<Per
             may_ask(&core.view(), thread)?;
             is_done_already(core, thread, outcome)
         }),
-        Leads::Asks(action) => {
-            let note = action.note().to_owned();
-            let mut answer = gateway.with(|core| asks(core, (thread, call), action))?;
-            if !note.is_empty() {
-                answer.for_the_agent = format!("{} {note}", answer.for_the_agent);
-            }
-            Ok(answer)
-        }
+        Leads::Asks(action) => gateway.with(|core| asks(core, (thread, call), action)),
     }
 }
 
@@ -164,11 +161,11 @@ fn asks(
         return Err(refused(NEEDS_A_NEWER_GATEWAY));
     }
     let mut waiting = open
-        .iter()
+        .into_iter()
         .filter(|its| its.state() == PermissionState::Waiting);
-    if let Some(same) = waiting.find(|its| its.is_for(&action)) {
-        asks_the_same_again(core, same, &call)?;
-        return Ok(answer(&mut core.view(), same));
+    if let Some(mut same) = waiting.find(|its| its.is_for(&action)) {
+        asks_the_same_again(core, &mut same, (&call, action.note()))?;
+        return Ok(answer(&mut core.view(), &same, &call));
     }
     let kind = action_called(action.name()).ok_or_else(|| refused("nothing does that"))?;
     let id = PermissionId::made_at(now_ms());
@@ -210,5 +207,5 @@ fn opens_with(
     };
     let request = StoredRequest::new(asked, action.clone(), &prompt);
     opened(core, action, &request)?;
-    Ok(answer(&mut core.view(), &request))
+    Ok(answer(&mut core.view(), &request, request.call()))
 }

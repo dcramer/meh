@@ -278,7 +278,11 @@ pub fn message_arrives(core: &mut Core, thread: ThreadId, message: MessageId) ->
     })
 }
 
-pub fn asks_the_same_again(core: &mut Core, request: &StoredRequest, call: &str) -> Result<()> {
+pub fn asks_the_same_again(
+    core: &mut Core,
+    request: &mut StoredRequest,
+    call: (&str, &str),
+) -> Result<()> {
     core.save(While::ItsTheGateway, Keep::ForSure, |step| {
         requests::asks_the_same_again(step, request, call)
     })
