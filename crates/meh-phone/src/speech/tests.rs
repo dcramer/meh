@@ -420,18 +420,6 @@ async fn the_app_gets_apples_and_the_row_says_how_far_it_is() {
     assert_eq!(it.hear("used").await, "apple");
 }
 
-#[tokio::test]
-async fn an_engine_picked_before_there_was_a_list_stays_if_its_there() {
-    for (has_model, used) in [(true, "nemotron"), (false, "apple")] {
-        let mut it = trial(has_model, USUAL);
-        it.does(&json!({"does": "apple", "state": "here"}));
-        it.does(&json!({"does": "picked_before", "engine": "nemotron"}));
-        it.does(&json!({"does": "network", "costs": false}));
-        let used_now = async || it.hear("used").await;
-        until(used_now, |now| now == used).await;
-    }
-}
-
 fn neural_is(state: &str) -> Value {
     json!({"does": "neural", "state": state, "why": "no plan", "model": "iPhone17,1"})
 }
@@ -533,6 +521,9 @@ async fn a_nemotron_nobody_picked_or_only_half_of_it_becomes_the_neural_one_too(
         let mut it = trial(is_whole, USUAL);
         let half = part_of(&it.models.path(Listener::NemotronUnified));
         if !is_whole {
+            it.next_choice().await;
+            it.choice_after(&json!({"does": "pick", "engine": "nemotron"}))
+                .await;
             std::fs::create_dir_all(half.parent().unwrap()).unwrap();
             std::fs::write(&half, "half").unwrap();
             it = it.restarts().await;

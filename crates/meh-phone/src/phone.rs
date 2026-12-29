@@ -178,9 +178,7 @@ impl Phone {
         reporting::resume(&home);
         let network = Network::start()?;
         let (asks, heard) = unbounded_channel();
-        for old in ["sidebar.json", "arrived.json", "folded.json"] {
-            let _ = std::fs::remove_file(home.join(old));
-        }
+        let _ = std::fs::remove_file(home.join("folded.json"));
         let stores = paired::stores_in(&home)?;
         let glass = Arc::<Mutex<Glass>>::default();
         let screens = Screens::seen_through(glass.clone());

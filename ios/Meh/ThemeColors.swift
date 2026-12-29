@@ -15,15 +15,6 @@ extension Color {
     }
 }
 
-extension Theme {
-    static func keepTheChoiceOfBefore(_ kept: UserDefaults = .standard) {
-        guard kept.string(forKey: "theme") == nil, let before = kept.string(forKey: "look") else { return }
-        let theme: Theme = before == "dark" ? .mehDark : before == "light" ? .mehLight : .system
-        kept.set(theme.rawValue, forKey: "theme")
-        kept.removeObject(forKey: "look")
-    }
-}
-
 extension Look {
     var underWhite: Color { isDark ? raise3 : text }
 

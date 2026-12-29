@@ -91,10 +91,10 @@ fn a_new_phone_is_unpaired() {
 }
 
 #[test]
-fn what_an_older_app_kept_of_whats_new_goes() {
+fn what_an_older_app_kept_of_folded_projects_goes() {
     let home = meh_testing::TestDir::new();
-    let older = home.join("arrived.json");
-    std::fs::write(&older, "{}").expect("it's written");
+    let older = home.join("folded.json");
+    std::fs::write(&older, "[]").expect("it's written");
     let _trial = trial_in(home);
     assert!(!older.exists());
 }

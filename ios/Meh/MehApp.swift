@@ -8,7 +8,6 @@ struct MehApp: App {
     @Environment(\.scenePhase) private var phase
 
     init() {
-        Theme.keepTheChoiceOfBefore()
         let gateway = Gateway(home: Gateway.home)
         _gateway = State(initialValue: gateway)
         Notifications.shared.start(gateway: gateway)

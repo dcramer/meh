@@ -127,7 +127,6 @@ final class Speech {
         self.phone = phone
         self.gateway = gateway
         microphone = Microphone()
-        tellWhatWasPickedBefore()
         does(["does": "neural", "state": "on", "model": Platform.model])
         Task { await findApple() }
         network.pathUpdateHandler = { [weak self] path in
@@ -174,12 +173,6 @@ final class Speech {
     }
 
     func dontGet() { does(["does": "dont_get"]) }
-
-    private func tellWhatWasPickedBefore() {
-        guard let before = UserDefaults.standard.string(forKey: "listener") else { return }
-        does(["does": "picked_before", "engine": before])
-        UserDefaults.standard.removeObject(forKey: "listener")
-    }
 
     private func findApple() async {
         if PretendTalk.says != nil { return tellApple(is: "here") }

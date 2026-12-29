@@ -182,10 +182,6 @@ impl Models {
         Ok(())
     }
 
-    pub fn has_half(&self, listener: Listener) -> bool {
-        part_of(&self.path(listener)).exists()
-    }
-
     pub fn drop_half(&self, listener: Listener) -> io::Result<()> {
         if listener.folder().is_some() && !self.has(listener) {
             remove(&self.path(listener))?;

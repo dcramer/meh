@@ -52,9 +52,6 @@ enum Does {
         #[serde(default)]
         anyway: bool,
     },
-    PickedBefore {
-        engine: Pick,
-    },
     DontGet,
     Apple(Apple),
     Neural(Neural),
@@ -257,9 +254,6 @@ impl Actor {
             wants,
             loads_neural,
         } = Choice::load(&self.file);
-        let has_half = self.models.has_half(self.nemotron);
-        let half = || has_half.then_some(Pick::Nemotron);
-        let wants = wants.or_else(|| half().filter(|_| uses.is_none()));
         self.uses = uses;
         self.wish = wants.map(|engine| Wish::new(engine, false));
         self.loads_neural = loads_neural;
@@ -311,11 +305,6 @@ impl Actor {
     fn does(&mut self, does: Does) {
         match does {
             Does::Pick { engine, anyway } => self.pick(engine, anyway),
-            Does::PickedBefore { engine } => {
-                if engine == Pick::Apple || self.is_ready(engine) {
-                    self.pick(engine, false);
-                }
-            }
             Does::DontGet => {
                 self.drop_wish();
                 self.remember();
