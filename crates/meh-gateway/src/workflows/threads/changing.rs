@@ -50,8 +50,12 @@ pub async fn rename_thread(gateway: Gateway, caller: Caller, asked: RenameThread
         return Err(RpcError::from(ThreadValidationError::EmptyMessage).into());
     }
     gateway.with(|core| {
+        let view = core.view();
+        if archiving::is_a_space(&view.index().threads, asked.thread) {
+            return Err(RpcError::from("rename the space instead").into());
+        }
         let title = asked.title.trim();
-        isnt_decided_since(&core.view(), asked.thread, "renamed", |now| {
+        isnt_decided_since(&view, asked.thread, "renamed", |now| {
             let is_new = asked.was.as_ref().is_some_and(|was| *was != now.title);
             is_new && now.title != title
         })

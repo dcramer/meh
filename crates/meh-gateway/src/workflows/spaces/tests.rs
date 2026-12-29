@@ -15,7 +15,7 @@ use crate::{
     workflows::{
         for_agents::{self, AgentGateway},
         index_stream::get_index,
-        threads::{archive_thread, pin_thread, searches},
+        threads::{archive_thread, pin_thread, rename_thread, searches},
     },
 };
 use meh_link::{
@@ -32,7 +32,7 @@ use meh_link::{
             PutSpaceMemory, SendToSpace, SentToSpace, SetSpaceIcon, SpaceChange, SpaceIconOverride,
             SpaceInputs, SpaceMemory, SpaceMemorySnapshot, UpdateSpace,
         },
-        threads::{ArchiveThread, PinThread, SearchThreads},
+        threads::{ArchiveThread, PinThread, RenameThread, SearchThreads},
         worker_commands::{DeleteSpaceFolder, WorkerCommand},
         worker_rpc,
     },
@@ -846,6 +846,17 @@ async fn a_space_cant_be_pinned() {
         refused,
         "a space is always at the top, so it can't be pinned"
     );
+    let renamed = rename_thread(
+        office.gateway.clone(),
+        office.someone(),
+        RenameThread {
+            thread: office.is().thread_id,
+            title: "Other".into(),
+            was: None,
+        },
+    )
+    .await;
+    assert_eq!(why(renamed).1, "rename the space instead");
 }
 
 #[tokio::test]

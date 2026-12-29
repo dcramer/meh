@@ -146,6 +146,16 @@ impl AgentGateway {
         title: String,
         from: Sender,
     ) -> Result<Option<PutAway>> {
+        let is_a_space = self.gateway.with(|core| {
+            core.view()
+                .index()
+                .threads
+                .get(&thread)
+                .is_some_and(|its| its.target.space().is_some())
+        });
+        if is_a_space {
+            return Err(RpcError::from("rename the space instead").into());
+        }
         let command = ThreadCommand::RenameAsThread { title, from };
         passes(&self.gateway, thread, command).await
     }
