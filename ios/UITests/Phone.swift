@@ -52,6 +52,9 @@ final class Phone {
         } else if paired {
             app.launchArguments += ["-MehPair", invitation]
         }
+        if let traces = said["MEH_TRACES_TO_FILE"] {
+            app.launchEnvironment["MEH_TRACES_TO_FILE"] = traces
+        }
         app.launch()
         guard paired else { return }
         if XCUIDevice.shared.hinge != nil {

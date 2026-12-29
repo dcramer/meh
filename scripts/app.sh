@@ -107,8 +107,6 @@ if [ -n "$with_mehd$newer" ]; then
   unset MEH_VERSION MEH_BUILD
 fi
 
-[ "$command" != run ] || [ -n "$release" ] || node scripts/traces.mjs --receive
-
 if [ "$app" = windows ]; then
   only=''
   [ "$command" = run ] || only=--only-build
@@ -130,5 +128,9 @@ fi
 if [ "$command" = build ]; then
   echo "built $program"
   exit
+fi
+if [ -z "$release" ]; then
+  node scripts/traces.mjs --receive
+  export MEH_TRACES_TO_FILE="$PWD/target/traces-to"
 fi
 exec scripts/as-your-shell.sh "$program"

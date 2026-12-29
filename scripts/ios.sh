@@ -181,17 +181,21 @@ compile() {
 
 compile_rust() {
   target=$1
-  rust_log=$2/rust.log
+  log_dir=$2
   shift 2
   rustup target add "$target"
   crates=${CARGO_TARGET_DIR:-$repo/target}/$target
   cargo_flags=CARGO_TARGET_$(echo "$target" | tr 'a-z-' 'A-Z_')_RUSTFLAGS
+  tmp_log=$(mktemp)
+  status=0
   env IPHONEOS_DEPLOYMENT_TARGET="$oldest_ios" "$cargo_flags=--cfg=oldest_ios=\"$oldest_ios\"" cargo rustc --locked --quiet "$@" -p meh-phone --lib --crate-type staticlib --target "$target" \
-    > "$rust_log" 2>&1 || { cat "$rust_log" >&2; fail "meh-phone doesn't build for $target"; }
+    > "$tmp_log" 2>&1 || status=$?
+  mkdir -p "$log_dir"
+  mv "$tmp_log" "$log_dir/rust.log"
+  [ "$status" = 0 ] || { cat "$log_dir/rust.log" >&2; fail "meh-phone doesn't build for $target"; }
 }
 
 rust_for() {
-  mkdir -p "$built"
   compile_rust "$1" "$built" --profile ios-dev
   library=$crates/ios-dev
 }
@@ -206,8 +210,8 @@ make_project() {
 
 build() {
   signer
-  node scripts/traces.mjs --receive
   rust_for aarch64-apple-ios-macabi
+  node scripts/traces.mjs --receive
   prune
   make_project
   if ! compile; then
@@ -256,8 +260,8 @@ team_profile() {
 
 phone_ready() {
   signer
-  node scripts/traces.mjs --receive
   rust_for aarch64-apple-ios-sim
+  node scripts/traces.mjs --receive
   prune
   make_project
 }
@@ -355,7 +359,7 @@ launch() {
   : > "$said"
   status=0
   take_slot runs 6 perl -e 'alarm(shift); exec(@ARGV) or die' "$((minutes * 60))" \
-    open -g -n -W --stderr "$said" "$app" --args -ApplePersistenceIgnoreState YES "$@" || status=$?
+    open -g -n -W --env "MEH_TRACES_TO_FILE=$repo/target/traces-to" --stderr "$said" "$app" --args -ApplePersistenceIgnoreState YES "$@" || status=$?
   if [ "$status" = 142 ]; then
     pkill -f "$app/Contents/MacOS/" 2> /dev/null || true
     fail "it was still running after $minutes minutes, so it was stopped"
@@ -408,7 +412,8 @@ case "$command" in
     if [ -s "$look_at/invitations" ]; then
       set -- -MehPair "$(invitation)"
     fi
-    xcrun simctl launch --terminate-running-process "$udid" "$bundle" "$@" > /dev/null
+    SIMCTL_CHILD_MEH_TRACES_TO_FILE="$repo/target/traces-to" \
+      xcrun simctl launch --terminate-running-process "$udid" "$bundle" "$@" > /dev/null
     echo "running in the simulator called $simulator. mise ios sim stop shuts it down"
     ;;
   qa)
@@ -427,7 +432,8 @@ case "$command" in
     qa=$repo/target/ios-qa
     rm -rf "$qa"
     status=0
-    node scripts/ios-qa.mjs "$udid" "$bundle" "$(invitation)" "$qa" "$word" || status=$?
+    SIMCTL_CHILD_MEH_TRACES_TO_FILE="$repo/target/traces-to" \
+      node scripts/ios-qa.mjs "$udid" "$bundle" "$(invitation)" "$qa" "$word" || status=$?
     node scripts/ios-look.mjs stop > /dev/null
     [ "$status" = 0 ] || fail "QA found trouble. The screens are in $qa/shots"
     echo "QA passed. The screens are in $qa/shots"
@@ -559,7 +565,8 @@ PLIST
     rm -rf "$out"
     mkdir -p "$out/shots" "$out/homes"
     status=0
-    TEST_RUNNER_MEH_INVITATIONS=$(cat "$look_at/invitations") TEST_RUNNER_MEH_HOMES=$out/homes \
+    TEST_RUNNER_MEH_TRACES_TO_FILE="$repo/target/traces-to" \
+      TEST_RUNNER_MEH_INVITATIONS=$(cat "$look_at/invitations") TEST_RUNNER_MEH_HOMES=$out/homes \
       TEST_RUNNER_MEH_SHOTS=$out/shots phone_xcodebuild "$out/test.log" test -destination "id=$udid" \
       -resultBundlePath "$out/result.xcresult" "$@" || status=$?
     node scripts/ios-look.mjs stop > /dev/null

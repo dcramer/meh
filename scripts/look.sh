@@ -14,8 +14,8 @@ if [ "${1:-}" = start ]; then
     *) unset MEH_SENTRY_DSN ;;
   esac
   export MEH_GITHUB_APP="${LOOK_GITHUB_APP-pretend pretend}" MEH_SENTRY_APP="${LOOK_SENTRY_APP-pretend}"
-  node scripts/traces.mjs --receive
   cargo build --locked -p mehd -p meh-app -p meh-speech
+  node scripts/traces.mjs --receive
   built=${CARGO_TARGET_DIR:-target}/debug
   scripts/speech-beside.sh "$built"
   shift

@@ -249,6 +249,7 @@ const environment = (display) => ({
   MEH_AGENTS: join(base, 'agents'),
   MEH_NODE: process.execPath,
   MEH_LOOK: names,
+  MEH_TRACES_TO_FILE: join(repo, 'target/traces-to'),
   WEBKIT_DISABLE_COMPOSITING_MODE: '1',
   ...(display && { DISPLAY: display }),
 });

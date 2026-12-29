@@ -102,9 +102,12 @@ until cp "$target/windows/meh-app.exe" "$folder/" 2> /dev/null; do
 done
 rm -rf "$folder/speech"
 cp -r "$target/windows/speech" "$folder/"
-if [ "$profile" = debug ] && [ -s target/traces-to ]; then
-  MEH_TRACES_TO=$(cat target/traces-to)
-  export MEH_TRACES_TO
+if [ "$profile" = debug ]; then
+  node scripts/traces.mjs --receive
+  if [ -s target/traces-to ]; then
+    MEH_TRACES_TO=$(cat target/traces-to)
+    export MEH_TRACES_TO
+  fi
 fi
 export WSLENV="MEH_TRACES_TO:MEHD:MEH_APP_HOME/p:MEH_HOME:RUST_LOG:RUST_BACKTRACE:${WSLENV:-}"
 cd "$folder"

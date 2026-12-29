@@ -39,6 +39,7 @@ const environment = (home) => ({
   MEH_APP_HOME: join(home, '.meh/app'),
   MEH_AGENTS: join(base, 'agents'),
   MEH_NODE: process.execPath,
+  MEH_TRACES_TO_FILE: join(repo, 'target/traces-to'),
   MEH_GITHUB: fs.readFileSync(itsGitHub, 'utf8'),
   MEH_PRETEND_INTERNET: '127.0.0.1:9',
   npm_config_prefer_offline: 'true',
