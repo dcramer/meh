@@ -1,6 +1,5 @@
 use super::super::{check, delete_gateway_data, move_out, transfer};
 use crate::{
-    config::{Config, Role},
     gateway::{
         Gateway, GatewayError, OpenStore, STEPS,
         bench::{
@@ -8,14 +7,16 @@ use crate::{
             is_waiting_for_start, stops_answering,
         },
     },
-    gateway_server,
+    gateway_server, store, test_worker,
+};
+use axum::{body::Body, extract::Request};
+use meh_daemon_common::{
+    config::{Config, Role},
     home::Home,
     migrate::migrate,
     operation_lock::OperationLock,
-    store, test_worker,
     update::rollback::{self, Trial},
 };
-use axum::{body::Body, extract::Request};
 use meh_link::{
     api::{
         Endpoint as _, ErrorCode, Moved, What, WorkerCommand,

@@ -6,7 +6,6 @@ use super::{
 };
 use crate::{
     adapter::new_uuid,
-    files::as_paths,
     notes::note,
     runner::{CloseOutcome, GivenBack, NotSent},
     store::{
@@ -15,6 +14,7 @@ use crate::{
     },
     worker::{Result, Update, WorkerError},
 };
+use meh_daemon_common::files::as_paths;
 use meh_proto::{
     content::{Block, Data},
     event::EventKind,

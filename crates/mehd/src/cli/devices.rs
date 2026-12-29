@@ -5,9 +5,10 @@ use super::{
     reach::{self, Reach},
 };
 use crate::{
-    config, doctor, formatting, now_ms,
+    doctor, now_ms,
     problem::{Problem, Result},
 };
+use meh_daemon_common::{config, formatting};
 use meh_link::{
     api::{
         Diagnosis,

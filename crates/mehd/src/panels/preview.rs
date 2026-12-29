@@ -1,6 +1,6 @@
 use super::{Context, Panel, show};
 use crate::adapter::Reply;
-use crate::formatting::error_string;
+use meh_daemon_common::formatting::error_string;
 use meh_link::{
     answer::Failure,
     api::{Fetch, Fetched},

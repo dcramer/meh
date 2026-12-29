@@ -3,14 +3,11 @@ use super::{
     instructions::{self, Said},
     is_visible_to, legacy_skills, names, structured_output,
 };
-use crate::{
-    local_device::LocalDevice,
-    log_error,
+use crate::{local_device::LocalDevice, log_error, rpc, store::connector_names::Names};
+use meh_daemon_common::{
     mcp::{Answer, Refusal},
     mcp_servers::server_names::assign_name,
     mcp_servers::{ServerCapabilities, ServerSource},
-    rpc,
-    store::connector_names::Names,
 };
 use meh_link::servers::{CONNECTORS, CONNECTORS_BEFORE};
 use meh_proto::{
@@ -675,7 +672,7 @@ impl McpProxy {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{mcp::Listed, mcp_servers::ServerConfig};
+    use meh_daemon_common::{mcp::Listed, mcp_servers::ServerConfig};
     use meh_link::{
         servers::CONNECTORS,
         shared::{Connector, McpServer, UsedIn},
@@ -788,7 +785,7 @@ mod tests {
                 secrets: BTreeMap::new(),
                 sign_in: true,
             },
-            runs: crate::mcp_servers::ServerLifetime::Thread,
+            runs: meh_daemon_common::mcp_servers::ServerLifetime::Thread,
         };
         let long_name = "find_everything_there_is_about_a_customer_and_more";
         let listed = Listed {

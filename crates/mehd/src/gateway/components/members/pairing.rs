@@ -1,14 +1,12 @@
 use super::{State, join_requests};
-use crate::{
-    gateway::{
-        GatewayError, Result, Step, View,
-        shared::{
-            access::{is_in, may_answer, not_known},
-            devices::another_name,
-        },
+use crate::gateway::{
+    GatewayError, Result, Step, View,
+    shared::{
+        access::{is_in, may_answer, not_known},
+        devices::another_name,
     },
-    random_token::random_token,
 };
+use meh_daemon_common::random_token::random_token;
 use meh_link::{
     api::{
         Hidden, Index, WorkerInfo,

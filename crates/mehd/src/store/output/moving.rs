@@ -4,14 +4,13 @@ use super::{
     put_file, put_printed,
 };
 use crate::{
-    disk_reserve::check_room,
     log_error,
     store::{
         APART, ExtractedBlob, OUTPUT_APART, Result, Store, StoreError, WAITS, exists,
         tidying::has_expired,
     },
-    update::rollback,
 };
+use meh_daemon_common::{disk_reserve::check_room, update::rollback};
 use meh_proto::{
     event::Event,
     id::{BlobId, ThreadId},
@@ -85,7 +84,7 @@ impl Piece {
             },
             Self::Files(files) => {
                 let packed = files.iter().map(|(thread, file)| {
-                    let packed = file.packed().map_err(StoreError::Output)?;
+                    let packed = super::packing::pack_blob(file).map_err(StoreError::Output)?;
                     Ok((*thread, packed.into_owned()))
                 });
                 Moves::Files(packed.collect::<Result<_>>()?)

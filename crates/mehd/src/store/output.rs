@@ -6,10 +6,10 @@ use packing::{Packed, pack, unpack};
 pub use packing::{Printed, Stays, that_stayed};
 
 use super::{ExtractedBlob, Failure};
-use crate::{
-    log_error,
+use crate::{log_error, now_ms};
+use meh_daemon_common::{
     migrate::{MigrateError, Step, migrate},
-    now_ms, private,
+    private,
 };
 use meh_proto::id::{BlobId, ThreadId};
 use rusqlite::{
@@ -143,7 +143,7 @@ impl Output {
                 put_printed(tx, thread, seq, &pack(printed)?)?;
             }
             for file in files {
-                put_file(tx, thread, seq, &file.packed()?)?;
+                put_file(tx, thread, seq, &packing::pack_blob(file)?)?;
             }
             Ok(())
         });

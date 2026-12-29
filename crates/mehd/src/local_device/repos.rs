@@ -4,13 +4,11 @@ use super::{
     folder_guard::FolderGuard,
 };
 use crate::{
-    formatting::error_string,
     git_proxy::ProxyUse,
-    habitat,
-    home::Home,
-    log_error, repository,
+    habitat, log_error, repository,
     worker::{Worker, WorkerError},
 };
+use meh_daemon_common::{formatting::error_string, home::Home};
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{

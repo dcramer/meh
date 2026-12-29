@@ -1,10 +1,8 @@
 use super::{
     QUERIES_KEPT_READY, Result, SavedOutcome, StoreError, WAITS, exists, read_local, search::Marks,
 };
-use crate::{
-    blocking_mutex::BlockingMutex,
-    habitat::{LivesIn, Worktree, sandbox::Lodgers},
-};
+use crate::habitat::{LivesIn, Worktree, sandbox::Lodgers};
+use meh_daemon_common::blocking_mutex::BlockingMutex;
 use meh_proto::{
     event::{Event, EventKind, Usage},
     id::{ProjectId, ThreadId},

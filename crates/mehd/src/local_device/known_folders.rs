@@ -3,7 +3,8 @@ use super::{
     folder_guard::{AllowedFolder, FolderGuard, PathAccess},
     found_servers::Places,
 };
-use crate::{formatting::error_string, repository};
+use crate::repository;
+use meh_daemon_common::formatting::error_string;
 use meh_link::api::{CloneFolder, CloneFolders, FoundRepository};
 use std::{
     collections::BTreeMap,

@@ -7,17 +7,15 @@ use super::{
     providers::{self, NewKey},
     remember_models, remembered_models,
 };
-use crate::{
-    gateway::{
-        Gateway, Keep, Result,
-        base::secrets::Secret,
-        shared::{
-            access::Caller,
-            api::{DeviceRelay, asks, relayed},
-        },
+use crate::gateway::{
+    Gateway, Keep, Result,
+    base::secrets::Secret,
+    shared::{
+        access::Caller,
+        api::{DeviceRelay, asks, relayed},
     },
-    native_agents::{AdditionalAccountKind, agent_accepting},
 };
+use meh_daemon_common::native_agents::{AdditionalAccountKind, agent_accepting};
 use meh_link::{
     answer::Failure,
     api::{

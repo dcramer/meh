@@ -4,10 +4,8 @@ use super::{
     reach::{self, Reach},
     updates,
 };
-use crate::{
-    problem::{Problem, Result},
-    update::rollback,
-};
+use crate::problem::{Problem, Result};
+use meh_daemon_common::update::rollback;
 use meh_link::{
     api::{
         Index, WorkerInfo,

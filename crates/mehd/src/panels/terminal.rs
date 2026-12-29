@@ -3,9 +3,9 @@ mod on_screen;
 use super::{Context, Panel, show};
 use crate::{
     adapter::Reply,
-    formatting::error_string,
     runner::{TerminalSpec, multi_runtime::thread_terminal_id},
 };
+use meh_daemon_common::formatting::error_string;
 use meh_link::answer::Failure;
 use meh_proto::ui::{Shown, TERMINAL_PANEL, View};
 use serde_json::Value;

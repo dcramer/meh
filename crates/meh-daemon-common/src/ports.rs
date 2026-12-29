@@ -16,7 +16,7 @@ use std::{
 pub const PORTS: std::ops::Range<u16> = DEFAULT_PORT..DEFAULT_PORT + 1000;
 const CONNECTS_WITHIN: Duration = Duration::from_millis(200);
 pub const BLOCK: &str = "MEH_PORTS";
-pub(crate) const HANDED_ON: &str = "MEH_SOCKETS";
+pub const HANDED_ON: &str = "MEH_SOCKETS";
 
 #[cfg(target_os = "linux")]
 const KEPT_TO_ITSELF: FdFlags = FdFlags::CLOEXEC;
@@ -131,7 +131,7 @@ fn open_at(address: SocketAddr) -> io::Result<TcpListener> {
     kept_to_itself(TcpListener::bind(address)?)
 }
 
-pub(crate) fn kept_to_itself<S: AsFd>(socket: S) -> io::Result<S> {
+pub fn kept_to_itself<S: AsFd>(socket: S) -> io::Result<S> {
     fcntl_setfd(&socket, KEPT_TO_ITSELF)?;
     Ok(socket)
 }
@@ -190,7 +190,7 @@ pub fn listen(address: SocketAddr) -> io::Result<tokio::net::TcpListener> {
     tokio::net::TcpListener::from_std(socket)
 }
 
-pub(crate) fn hand_on(reserved: &[TcpListener]) -> io::Result<String> {
+pub fn hand_on(reserved: &[TcpListener]) -> io::Result<String> {
     let open = OPEN.lock().unwrap();
     let mut handed = vec![];
     for socket in open.iter().map(|open| &open.socket).chain(reserved) {

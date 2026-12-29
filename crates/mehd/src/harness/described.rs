@@ -1,5 +1,5 @@
 use super::{Accounts, adapted, model_service::GetsToItsModels, on_device};
-use crate::native_agents::{NATIVE_AGENTS, native_agent, uses_adapter};
+use meh_daemon_common::native_agents::{NATIVE_AGENTS, native_agent, uses_adapter};
 use meh_proto::{
     extension::{Agent, Installed, Provider},
     profile::{Account, Harness},

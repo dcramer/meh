@@ -1,8 +1,6 @@
 use super::{asks, guide::who_have_it, store};
-use crate::{
-    gateway::{Gateway, Keep, Result, shared::access::Caller},
-    icon_drawing::{draw_png_only, draw_upload},
-};
+use crate::gateway::{Gateway, Keep, Result, shared::access::Caller};
+use meh_daemon_common::icon_drawing::{draw_png_only, draw_upload};
 use meh_link::{
     answer::Failure,
     api::{

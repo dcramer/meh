@@ -560,5 +560,32 @@ fn brightness(colour: [f32; 3]) -> f32 {
     0.2126 * red + 0.7152 * green + 0.0722 * blue
 }
 
+#[cfg(any(test, feature = "test"))]
+pub mod test_support {
+    use super::*;
+
+    pub const RED: [u8; 4] = [220, 40, 30, 255];
+    const NOTHING: [u8; 4] = [0; 4];
+
+    pub fn dot(side: u32, colour: [u8; 4]) -> RgbaImage {
+        let quarter = side / 4;
+        let is_in = move |at| (quarter..side - quarter).contains(&at);
+        RgbaImage::from_fn(side, side, |x, y| {
+            Rgba(match is_in(x) && is_in(y) {
+                true => colour,
+                false => NOTHING,
+            })
+        })
+    }
+
+    pub fn png(picture: &RgbaImage) -> Vec<u8> {
+        let mut bytes = Cursor::new(vec![]);
+        DynamicImage::from(picture.clone())
+            .write_to(&mut bytes, ImageFormat::Png)
+            .unwrap();
+        bytes.into_inner()
+    }
+}
+
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;

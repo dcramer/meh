@@ -1,4 +1,4 @@
-use crate::home::Home;
+use meh_daemon_common::home::Home;
 use meh_telemetry::MakeWriter;
 use rustix::fs::{Stat, fstat, stat};
 use std::{

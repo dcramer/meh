@@ -1,6 +1,5 @@
 use super::{Answer, projects, saved_call};
 use crate::{
-    formatting::error_string,
     local_device::LocalDevice,
     now_ms,
     problem::Problem,
@@ -9,6 +8,7 @@ use crate::{
         plans::advanced,
     },
 };
+use meh_daemon_common::formatting::error_string;
 use meh_proto::{
     event::{EventKind, Offer, OtherProject, PlanItem, PlanStatus, Suggestion, SuggestionEnd},
     id::{SuggestionId, ThreadId},

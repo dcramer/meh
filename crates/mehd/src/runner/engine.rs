@@ -16,13 +16,11 @@ use crate::{
     agent_socket::{AgentHandler, AgentSocket, OwnerHandler},
     commands::{self, AskToRun, Run},
     harness::{LiveAgent, LiveEnv, LiveHarnesses, LiveStart, adapted},
-    home::Home,
-    internet::Internet,
-    mcp::Refusal,
     now_ms, processes,
     repository::shared_skills,
     worker::WorkerError,
 };
+use meh_daemon_common::{home::Home, internet::Internet, mcp::Refusal};
 use meh_harness::Host;
 use meh_link::{api::Takes, pairing::Bytes, pretend, release::Version};
 use meh_proto::{
@@ -700,10 +698,10 @@ impl Engine {
                     .services
                     .local_server_request_with(&slot, &method, params, |thread| {
                         let Some(call) = elicitation else {
-                            return crate::mcp::Elicitation::default();
+                            return meh_daemon_common::mcp::Elicitation::default();
                         };
                         let conn = conn.clone();
-                        crate::mcp::Elicitation::new(move |params| {
+                        meh_daemon_common::mcp::Elicitation::new(move |params| {
                             let conn = conn.clone();
                             async move {
                                 let request = HostRequest::Elicit(meh_link::api::order::Elicit {

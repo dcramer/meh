@@ -1,10 +1,8 @@
 use super::{State, comes};
-use crate::{
-    gateway::{Gateway, Result, shared::access::Caller},
-    http_stream::{ActivityTracker, StreamRewriter, cancel_on, rewrite_stream},
-};
+use crate::gateway::{Gateway, Result, shared::access::Caller};
 use axum::body::{Body, BodyDataStream, Bytes};
 use futures_core::Stream;
+use meh_daemon_common::http_stream::{ActivityTracker, StreamRewriter, cancel_on, rewrite_stream};
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{

@@ -8,9 +8,8 @@ use crate::{
     adapter::{Reply, Work},
     commands::{AskToRun, Run},
     habitat::sandbox::SandboxRequest,
-    mcp_servers::ServerLifetime,
-    ports::takes_connections,
 };
+use meh_daemon_common::{mcp_servers::ServerLifetime, ports::takes_connections};
 use meh_link::{
     api::{Drew, InTurn, Input, OnScreen, Open, Said, ScreenRef, Takes},
     habitat::WhyNot,

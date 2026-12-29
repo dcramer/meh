@@ -2,23 +2,23 @@
 mod tests;
 
 use super::serving::{runs_there, until_its_listed};
-use crate::{
-    credential_proxy::{CredentialProxy, ProxyRequest, is_uncompressed, track_request_body},
-    gateway::{
-        Gateway, View,
-        shared::{
-            cut_off::{CHANGED, once_it_may_not},
-            sign_ins,
-        },
+use crate::gateway::{
+    Gateway, View,
+    shared::{
+        cut_off::{CHANGED, once_it_may_not},
+        sign_ins,
     },
-    http_response::text_response,
-    http_stream::ActivityTracker,
-    mcp::Token,
-    service_request::ServiceRequest,
 };
 use axum::{
     http::{HeaderValue, StatusCode, header::AUTHORIZATION},
     response::Response,
+};
+use meh_daemon_common::{
+    credential_proxy::{CredentialProxy, ProxyRequest, is_uncompressed, track_request_body},
+    http_response::text_response,
+    http_stream::ActivityTracker,
+    mcp::Token,
+    service_request::ServiceRequest,
 };
 use meh_link::{
     address::is_usual,

@@ -4,9 +4,8 @@ use crate::{
         worktree::{STAGED_DELETE_PREFIX, delete},
     },
     log_error,
-    private::remove,
-    temp_dir::remove_stale,
 };
+use meh_daemon_common::{private::remove, temp_dir::remove_stale};
 use meh_proto::id::ThreadId;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

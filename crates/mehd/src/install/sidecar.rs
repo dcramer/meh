@@ -1,8 +1,6 @@
 use super::{Result, hex, npm_packages::NpmInstaller};
-use crate::{
-    agent_releases::{NODE_VERSION, npm_registry::NpmRegistry},
-    harness::on_device,
-};
+use crate::harness::on_device;
+use meh_daemon_common::agent_releases::{NODE_VERSION, npm_registry::NpmRegistry};
 use meh_proto::profile::Harness;
 use serde_json::Value;
 use sha2::{Digest, Sha256};

@@ -1,17 +1,15 @@
 use super::*;
-use crate::{
-    gateway::{
-        base::secrets::SecretId,
-        bench::remote_repository::RemoteRepository,
-        components::extensions::{add_repository, get_extensions},
-        shared::repositories::look_again,
-        workflows::{
-            permissions::{message_arrives, message_is_delivered},
-            threads::delete_thread,
-        },
+use crate::gateway::{
+    base::secrets::SecretId,
+    bench::remote_repository::RemoteRepository,
+    components::extensions::{add_repository, get_extensions},
+    shared::repositories::look_again,
+    workflows::{
+        permissions::{message_arrives, message_is_delivered},
+        threads::delete_thread,
     },
-    git_credentials::CredentialHelper,
 };
+use meh_daemon_common::git_credentials::CredentialHelper;
 use meh_link::{
     api::{
         Hidden,

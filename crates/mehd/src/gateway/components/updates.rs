@@ -17,11 +17,11 @@ use crate::{
         shared::finished::Finished,
     },
     now_ms,
-    update::{Updater, takes_own},
 };
 use ages::Ages;
 use fetching::Fetches;
 use handing::{Fleet, Handed};
+use meh_daemon_common::update::{Updater, takes_own};
 use meh_link::{
     api::{Index, News, WorkerInfo, order},
     release::{Channel, Version},

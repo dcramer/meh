@@ -1,5 +1,6 @@
 use super::know;
-use crate::{migrate::migrate, store::STEPS};
+use crate::store::STEPS;
+use meh_daemon_common::migrate::migrate;
 use meh_proto::{id::ThreadId, pr::PrDetail};
 use meh_thread::{FailureTracker, ItsPullRequest, PrFailure};
 use rusqlite::Connection;

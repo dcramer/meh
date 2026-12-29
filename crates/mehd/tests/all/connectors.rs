@@ -19,7 +19,7 @@ use std::{
 };
 
 const NAMED: [&str; 4] = ["notes_find", "notes_ask", "notes_slow", "notes_grow"];
-const PRETEND: &str = include_str!("../data/mcp.sh");
+const PRETEND: &str = meh_daemon_common::mcp::TEST_MCP_SERVER_SCRIPT;
 const NEW: &str = "2026-07-28";
 const NO_SUCH_METHOD: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;

@@ -1,8 +1,8 @@
 use crate::{
-    formatting,
     gateway::{Gateway, GatewayError},
     gateway_transfer::refusal,
 };
+use meh_daemon_common::formatting;
 use meh_link::{
     api::{Moved, for_worker},
     client::can_reach,

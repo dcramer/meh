@@ -1,4 +1,5 @@
 use super::{Owner, grounds, needs_a_sandbox, runners};
+use meh_daemon_common::{home::Home, internet::Internet};
 use meh_proto::id::ProfileId;
 use meh_proto::id::ThreadId;
 use mehd::{
@@ -9,8 +10,6 @@ use mehd::{
         egress_proxy::{BlockedRequest, EgressProxyConfig, ProxyHost},
         layout::SandboxLayout,
     },
-    home::Home,
-    internet::Internet,
     runner::{ScriptKind, StartScript, client::Runners, multi_runtime::SandboxHandle},
 };
 use std::{fs, sync::Arc};

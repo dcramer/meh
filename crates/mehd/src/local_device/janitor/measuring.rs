@@ -1,10 +1,10 @@
 use crate::{
     habitat::{LivesIn, measured, sandbox::layout::SandboxLayout},
-    home::Home,
     local_device::LocalDevice,
     store::{StoreError, output::expiry::output_sizes_in},
     worker::WorkerError,
 };
+use meh_daemon_common::home::Home;
 use meh_link::disk::{Own, Taken, drop_the_smallest_records};
 use meh_proto::id::ThreadId;
 use std::{

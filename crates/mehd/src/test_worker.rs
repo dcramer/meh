@@ -1,6 +1,5 @@
 use crate::{
     adapter::{Catalog, Command, Inspected, Launch, NotStarted, Prepared, Reply},
-    home::Home,
     local_device::LocalDevice,
     runner::{
         ProgramMatch, RunningScript, Runtime, SignInSpec, StartResult, StartScript, StartSession,
@@ -9,6 +8,7 @@ use crate::{
     store::Store,
     worker::Worker,
 };
+use meh_daemon_common::home::Home;
 use meh_link::api::ScreenRef;
 use meh_proto::{
     id::{DeviceId, ProfileId, ThreadId},

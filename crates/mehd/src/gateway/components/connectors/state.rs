@@ -3,10 +3,8 @@ use super::{
     keys::{self, ConnectorKey, ConnectorKeys},
     known, servers, serving,
 };
-use crate::{
-    formatting::truncate,
-    gateway::{View, shared::sign_ins},
-};
+use crate::gateway::{View, shared::sign_ins};
+use meh_daemon_common::formatting::truncate;
 use meh_link::{
     api::{
         ConnectorSignIn, ConnectorUse, Index, News, WorkerInfo,

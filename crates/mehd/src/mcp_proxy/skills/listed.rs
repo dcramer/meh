@@ -1,4 +1,5 @@
-use crate::{local_device::skills::offered::Offered, packs::frontmatter::shortened};
+use crate::local_device::skills::offered::Offered;
+use meh_daemon_common::packs::frontmatter::shortened;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;

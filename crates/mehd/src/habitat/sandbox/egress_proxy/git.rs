@@ -1,8 +1,5 @@
 use super::{BlockReason, ProxyHost, ProxyState, policy::GITHUB};
-use crate::{
-    git_request::{GitRequest, request_headers},
-    proxied::ENCRYPTED,
-};
+use crate::proxied::ENCRYPTED;
 use axum::{
     body::{Body, BodyDataStream, Bytes},
     http::{
@@ -12,6 +9,7 @@ use axum::{
     response::{IntoResponse, Redirect, Response},
 };
 use futures_core::Stream;
+use meh_daemon_common::git_request::{GitRequest, request_headers};
 use meh_proto::id::ThreadId;
 use std::{
     pin::Pin,

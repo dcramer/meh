@@ -6,12 +6,13 @@ use super::{
     service::{is_already_up, owner, say_started, start_service, wait_for},
 };
 use crate::{
-    config::{self, Config, JoinError, Role},
-    gateway_transfer,
-    home::Home,
-    now_ms,
+    gateway_transfer, now_ms,
     problem::{Problem, Reason, Result},
     service,
+};
+use meh_daemon_common::{
+    config::{self, Config, JoinError, Role},
+    home::Home,
 };
 use meh_link::{
     client::{self, ClientError},
@@ -454,7 +455,8 @@ fn who_it_cuts_off(role: &Role, now: u64) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{config::Hosted, problem::Exit};
+    use crate::problem::Exit;
+    use meh_daemon_common::config::Hosted;
     use meh_link::{client::Paired, pairing::Bytes};
 
     #[test]

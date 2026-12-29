@@ -1,4 +1,4 @@
-use crate::migrate::Failure;
+use meh_daemon_common::migrate::Failure;
 use meh_proto::event::Usage;
 use rusqlite::{Transaction, params};
 
@@ -43,7 +43,8 @@ fn aggregate_usage(turns: &[Usage]) -> Usage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{migrate::migrate, store::STEPS};
+    use crate::store::STEPS;
+    use meh_daemon_common::migrate::migrate;
     use rusqlite::Connection;
 
     fn turn(output: u64, cache_read: u64) -> Usage {

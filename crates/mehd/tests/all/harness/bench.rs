@@ -5,6 +5,7 @@ use super::{
     openai::PretendOpenai,
     site::Site,
 };
+use meh_daemon_common::home::Home;
 use meh_proto::{
     content::Block,
     event::{EventKind, ModelChoice, TurnEnd, Usage},
@@ -18,7 +19,6 @@ use mehd::{
     },
     agent_socket::AgentSocket,
     commands::shell,
-    home::Home,
     install::Installer,
     runner::{ProviderSpec, Runtime, SignInSpec, client::Runners},
     store::Store,

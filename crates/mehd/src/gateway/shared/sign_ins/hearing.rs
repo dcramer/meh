@@ -2,8 +2,8 @@ use super::{State, are_shown, held, renewing, service::Session};
 use crate::{
     gateway::{Gateway, Step, View, base::secrets::Secret},
     now_ms,
-    secrets::{Hears, mark_of},
 };
+use meh_daemon_common::secrets::{Hears, mark_of};
 use meh_link::{api::Heard, shared::Whose};
 use reqwest::StatusCode;
 use std::{collections::BTreeSet, fmt, sync::Arc};
@@ -112,7 +112,11 @@ pub fn hears(view: &View, whose: Whose) -> Option<Hears> {
 pub fn answered(gateway: &Gateway, whose: Whose, token: &str, status: StatusCode) {
     let is_let_in = status.is_success();
     if is_let_in || status == StatusCode::UNAUTHORIZED {
-        heard(gateway, whose, &crate::secrets::heard(token, is_let_in));
+        heard(
+            gateway,
+            whose,
+            &meh_daemon_common::secrets::heard(token, is_let_in),
+        );
     }
 }
 

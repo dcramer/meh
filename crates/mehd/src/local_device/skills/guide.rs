@@ -1,9 +1,9 @@
 use super::last_used;
 use crate::{
-    formatting::error_string,
     local_device::LocalDevice,
     repository::guide::{self, guide, part},
 };
+use meh_daemon_common::formatting::error_string;
 use meh_link::api::{
     connector_skills::{SkillFile, SkillToReview},
     for_worker::{ReadGuideFile, ReadGuidePart},

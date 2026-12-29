@@ -1,6 +1,5 @@
 use super::{archiving::comes_back_for, changing::changes_there, delivering};
 use crate::{
-    blob_extraction::extract,
     gateway::{
         Core, Gateway, GatewayError, Keep, Result, Step, View, While,
         components::{
@@ -18,6 +17,9 @@ use crate::{
         workflows::{devices::COMES_BACK_WITHIN, permissions},
     },
     log_error, now_ms,
+};
+use meh_daemon_common::{
+    blob_extraction::extract,
     thread_validation::{ThreadValidationError, parse_goal_action, validate_message},
 };
 use meh_link::{

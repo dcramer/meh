@@ -29,7 +29,7 @@ impl AccountsTrait for Accounts {
         let local = self.1.as_ref().and_then(|its| its.local.as_ref());
         let usual = local.map(|its| its.home.clone());
         let usual = usual.unwrap_or_else(|| format!(".{}", self.0.slug()));
-        crate::home::home_folder().join(usual)
+        meh_daemon_common::home::home_folder().join(usual)
     }
 
     fn sign_in(&self, folder: Option<&Path>) -> Vec<String> {

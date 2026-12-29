@@ -1,9 +1,6 @@
 use super::{BlockReason, IDLE_TIMEOUT, PendingUpgrade, ProxyState, UpgradeAction};
 use crate::{
-    credential_proxy::{CredentialProxy, ProxyRequest, is_uncompressed, track_request_body},
     harness::model_service::ModelService,
-    http_response::text_response,
-    http_stream::ActivityTracker,
     proxied::{ENCRYPTED, is_key},
 };
 use axum::{
@@ -15,6 +12,11 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use hyper::body::Incoming;
+use meh_daemon_common::{
+    credential_proxy::{CredentialProxy, ProxyRequest, is_uncompressed, track_request_body},
+    http_response::text_response,
+    http_stream::ActivityTracker,
+};
 use url::Url;
 
 const WEBSOCKET: HeaderValue = HeaderValue::from_static("websocket");

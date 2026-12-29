@@ -1,5 +1,6 @@
 use super::{LocalDevice, TRY_AGAIN};
-use crate::{formatting::error_string, store::ends_a_turn, worker::Update};
+use crate::{store::ends_a_turn, worker::Update};
+use meh_daemon_common::formatting::error_string;
 use meh_link::api::ask;
 use tokio::sync::broadcast::{Receiver, error::RecvError};
 

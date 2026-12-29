@@ -2,8 +2,8 @@ use super::{SKILL, copy};
 use crate::{
     git::{self as program, Result, git_bytes, run},
     harness::on_device,
-    temp_dir::TempDir,
 };
+use meh_daemon_common::temp_dir::TempDir;
 use meh_link::build::sum_of;
 use meh_proto::profile::Harness;
 use std::{

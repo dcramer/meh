@@ -1,10 +1,7 @@
 use super::{LocalDevice, NO_GATEWAY, links::why_not};
-use crate::{
-    formatting::error_string,
-    habitat::{ExportedFile, sniff_mime},
-    http_stream::file_range_body,
-};
+use crate::habitat::{ExportedFile, sniff_mime};
 use axum::body::{Body, Bytes};
+use meh_daemon_common::{formatting::error_string, http_stream::file_range_body};
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{

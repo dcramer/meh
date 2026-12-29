@@ -19,15 +19,17 @@ mod turns;
 mod usage_backfill;
 
 use crate::{
+    habitat::{LivesIn, Worktree},
+    log_error,
+};
+use inbox::{ItemChange, Told};
+use meh_daemon_common::{
     blob_extraction::{ExtractedBlob, exceeds_inline_limit, extract, inline_blobs},
     disk_reserve::DiskReserve,
-    habitat::{LivesIn, Worktree},
     home::Home,
-    log_error,
     media::Previews,
     migrate::{Failure, MigrateError, Step, code, migrate, rewrite},
 };
-use inbox::{ItemChange, Told};
 use meh_link::{
     api::Asks,
     shared::{Setup, advanced::Advanced},
@@ -1877,7 +1879,10 @@ pub mod tests {
         };
         let (event, _) = store.append(thread, 2, shown).unwrap();
         let mut content = event.kind.content().to_vec();
-        assert_eq!(crate::blob_extraction::blob_ids(&content).len(), 3);
+        assert_eq!(
+            meh_daemon_common::blob_extraction::blob_ids(&content).len(),
+            3
+        );
         assert!(serde_json::to_string(&content).unwrap().len() < 900);
         store.whole(thread, &mut content).unwrap();
         assert_eq!(content, sent);

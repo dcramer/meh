@@ -2,24 +2,24 @@ use super::{
     may_act, note,
     rules::{may_push, works_on},
 };
-use crate::{
-    gateway::{
-        Gateway, Result, View,
-        shared::{
-            cut_off::{CHANGED, once_it_may_not},
-            error::{Error, Result as Sent},
-            github::{GitHub, whose},
-            sign_ins,
-        },
+use crate::gateway::{
+    Gateway, Result, View,
+    shared::{
+        cut_off::{CHANGED, once_it_may_not},
+        error::{Error, Result as Sent},
+        github::{GitHub, whose},
+        sign_ins,
     },
-    git_request::{GitRequest, NOT_ALLOWED, UNREADABLE_PUSH, forward_response, request_headers},
-    http_response::text_response,
-    http_stream::{ActivityTracker, StreamRewriter, cancel_on, rewrite_stream},
 };
 use axum::{
     body::Body,
     http::{HeaderMap, Method, StatusCode, header},
     response::Response,
+};
+use meh_daemon_common::{
+    git_request::{GitRequest, NOT_ALLOWED, UNREADABLE_PUSH, forward_response, request_headers},
+    http_response::text_response,
+    http_stream::{ActivityTracker, StreamRewriter, cancel_on, rewrite_stream},
 };
 use meh_link::api::Hidden;
 use meh_proto::{id::DeviceId, remote::github_repository};

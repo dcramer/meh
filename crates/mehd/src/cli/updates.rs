@@ -4,9 +4,10 @@ use super::{
     reach::{self, Reach},
 };
 use crate::{
-    formatting, now_ms,
+    now_ms,
     problem::{Exit, Problem, Result},
 };
+use meh_daemon_common::formatting;
 use meh_link::{
     api::{
         AskedUpdate, Index, NewVersion, WorkerInfo,

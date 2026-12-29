@@ -2,18 +2,16 @@
 pub(super) mod tests;
 
 use super::{State, servers::as_sent, trying, was_removed, whose_is};
-use crate::{
-    gateway::{
-        Gateway, GatewayError, Keep, Result, Step, View,
-        base::{
-            Tx,
-            secrets::{Given, SecretId},
-            stored_values::{self, ValueKind},
-        },
-        shared::{access::Caller, servers::with_key},
+use crate::gateway::{
+    Gateway, GatewayError, Keep, Result, Step, View,
+    base::{
+        Tx,
+        secrets::{Given, SecretId},
+        stored_values::{self, ValueKind},
     },
-    secrets::{connector_secret, server_secrets},
+    shared::{access::Caller, servers::with_key},
 };
+use meh_daemon_common::secrets::{connector_secret, server_secrets};
 use meh_link::{
     api::{
         Hidden,

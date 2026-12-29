@@ -360,7 +360,7 @@ async fn a_known_one_says_what_it_needs_next_and_is_added_once() {
     assert_eq!(connectors.len(), 1);
     let linear = &connectors[&asked.connector];
     assert_eq!(linear.name, "Linear");
-    assert!(crate::secrets::signs_in(linear));
+    assert!(meh_daemon_common::secrets::signs_in(linear));
 
     let another = AddConnector {
         connector: ConnectorId::made_at(2),

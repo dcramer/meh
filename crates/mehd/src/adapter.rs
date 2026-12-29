@@ -1,13 +1,13 @@
 pub mod agents;
 pub mod title;
 
-pub use crate::mcp::Refusal;
 use crate::{
     harness::Described,
     install::{self, Program},
     processes::{self, Environment},
     runner::{PlanSpec, ProgramMatch, SignInSpec, StartSession},
 };
+pub use meh_daemon_common::mcp::Refusal;
 pub use meh_harness::{
     Asks, Inspected, Known, NotStarted, Output, Reply, Work, new_uuid, param_allowlist, retrying,
     runs_nothing_in_the_background, says_its_limits_as_it_works, sessions, skills,

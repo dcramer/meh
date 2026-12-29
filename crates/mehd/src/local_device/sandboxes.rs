@@ -1,12 +1,10 @@
 use super::{Held, LocalDevice};
 use crate::{
-    files::ONLY_YOU,
-    formatting::error_string,
     habitat::{delete, sandbox::restrict_macos_keychain_lookups},
     harness::{Described, model_service::GetsToItsModels},
     log_error,
-    native_agents::uses_adapter,
 };
+use meh_daemon_common::{files::ONLY_YOU, formatting::error_string, native_agents::uses_adapter};
 use meh_link::{
     habitat::{HabitatsThere, Sandboxes},
     shared::{Profile, State},

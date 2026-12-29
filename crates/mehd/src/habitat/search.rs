@@ -1,4 +1,5 @@
-use crate::{formatting::error_string, git::git_within};
+use crate::git::git_within;
+use meh_daemon_common::formatting::error_string;
 use meh_proto::folder::PathQuery;
 use std::{
     collections::VecDeque,

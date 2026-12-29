@@ -5,11 +5,13 @@ use super::{
     updates,
 };
 use crate::{
-    config::{self, Config, Role},
-    doctor, formatting,
-    home::Home,
-    now_ms,
+    doctor, now_ms,
     problem::{Exit, Problem, Result},
+};
+use meh_daemon_common::{
+    config::{self, Config, Role},
+    formatting,
+    home::Home,
 };
 use meh_link::{
     api::{

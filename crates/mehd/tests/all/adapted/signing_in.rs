@@ -1,4 +1,5 @@
 use crate::runner_updates::real_node;
+use meh_daemon_common::home::Home;
 use meh_link::{
     api::{
         FoundAccount, Report, TerminalAction,
@@ -21,7 +22,6 @@ use meh_proto::{
 use mehd::{
     adapter::agents::{Agents, Programs},
     agent_socket::AgentSocket,
-    home::Home,
     install::Installer,
     local_device::{LocalDevice, Session},
     runner::client::Runners,

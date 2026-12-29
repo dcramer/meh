@@ -5,9 +5,7 @@ use super::{Around, upstream::Upstream};
 use crate::{
     agent_socket::bind_unix,
     gateway_client::GatewayClient,
-    http_stream::{ActivityTracker, StreamRewriter, rewrite_stream},
     proxied::{self, Asked, Target, is_key, key_for},
-    service_request::ServiceRequest,
 };
 use axum::{
     body::Body,
@@ -25,6 +23,10 @@ use base64::{
 };
 use hyper::{body::Incoming, service::service_fn, upgrade::OnUpgrade};
 use hyper_util::rt::TokioIo;
+use meh_daemon_common::{
+    http_stream::{ActivityTracker, StreamRewriter, rewrite_stream},
+    service_request::ServiceRequest,
+};
 use meh_link::api::door::{AskThroughDoor, FROM_THE_SERVICE};
 use serde_json::json;
 use std::{

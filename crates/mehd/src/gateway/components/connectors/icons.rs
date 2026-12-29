@@ -8,7 +8,6 @@ use super::{
     State,
     known::{site_of, whose},
 };
-use crate::icon_drawing::Drawn;
 use crate::{
     gateway::{
         Gateway, Keep, Result, Step, View, While,
@@ -21,6 +20,7 @@ use crate::{
     },
     now_ms,
 };
+use meh_daemon_common::icon_drawing::Drawn;
 use meh_link::{
     api::{
         News,

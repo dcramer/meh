@@ -1,5 +1,5 @@
 use super::{IDLE_TIMEOUT, ProxyState, Target};
-use crate::{commands::proxy::HOP_BY_HOP, http_response::text_response};
+use crate::commands::proxy::HOP_BY_HOP;
 use axum::{
     body::Body,
     http::{
@@ -13,6 +13,7 @@ use hyper::{
     client::conn::http1::{SendRequest, handshake},
 };
 use hyper_util::rt::TokioIo;
+use meh_daemon_common::http_response::text_response;
 use tokio::{net::TcpStream, time::timeout};
 
 async fn open_http1_client(upstream: TcpStream) -> hyper::Result<SendRequest<Incoming>> {

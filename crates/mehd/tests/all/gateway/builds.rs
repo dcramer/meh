@@ -1,4 +1,5 @@
 use super::*;
+use meh_daemon_common::update::Updater;
 use meh_link::{
     answer::Answer,
     api::{
@@ -19,7 +20,6 @@ use meh_link::{
 };
 use meh_proto::thread::Summary;
 use meh_testing::Signer;
-use mehd::update::Updater;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};

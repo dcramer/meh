@@ -1,7 +1,6 @@
 use super::{LocalDevice, accounts::provider_of};
 use crate::{
     adapter::Reply,
-    formatting::error_string,
     gateway_client::GatewayClient,
     habitat::{
         LivesIn,
@@ -11,8 +10,8 @@ use crate::{
         },
     },
     harness::model_service::GetsToItsModels,
-    internet,
 };
+use meh_daemon_common::{formatting::error_string, internet};
 use meh_proto::id::{ProfileId, ThreadId};
 use std::{
     path::PathBuf,

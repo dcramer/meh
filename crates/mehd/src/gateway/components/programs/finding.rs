@@ -1,12 +1,10 @@
 use super::github_release;
-use crate::{
-    agent_releases::{
-        ReleaseSources, npm_registry::PackageVersions, release_policy::ReleasePolicy,
-    },
-    gateway::shared::{
-        error::{Error, Result},
-        github::GitHub,
-    },
+use crate::gateway::shared::{
+    error::{Error, Result},
+    github::GitHub,
+};
+use meh_daemon_common::agent_releases::{
+    ReleaseSources, npm_registry::PackageVersions, release_policy::ReleasePolicy,
 };
 use meh_link::release::Version;
 use meh_proto::{

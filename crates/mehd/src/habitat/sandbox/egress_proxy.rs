@@ -11,10 +11,7 @@ mod tunnel;
 use crate::{
     adapter::Reply,
     gateway_client::GatewayClient,
-    git_request::GitRequest,
     harness::model_service::{GetsToItsModels, ModelService},
-    http_response::text_response,
-    internet::{Internet, Unreached},
     proxied::{self, Asked, ODD, Target, is_key, key_for},
 };
 use axum::{
@@ -28,6 +25,11 @@ use axum::{
 use hyper::{body::Incoming, service::service_fn, upgrade::OnUpgrade};
 use hyper_util::rt::TokioIo;
 pub use keys::ProxyKeys;
+use meh_daemon_common::{
+    git_request::GitRequest,
+    http_response::text_response,
+    internet::{Internet, Unreached},
+};
 use meh_link::names;
 use meh_proto::id::{ProfileId, ThreadId};
 use policy::GITHUB;

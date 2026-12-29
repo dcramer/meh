@@ -1,8 +1,6 @@
 use super::{InstallError, Result, finish};
-use crate::{
-    agent_releases::npm_registry::{NpmError, NpmRegistry},
-    search_path,
-};
+use crate::search_path;
+use meh_daemon_common::agent_releases::npm_registry::{NpmError, NpmRegistry};
 use meh_link::release::Version;
 use meh_proto::extension::NpmPackage;
 use serde::Deserialize;

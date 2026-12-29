@@ -2,13 +2,10 @@ pub mod adapted;
 mod described;
 
 use crate::{
-    adapter::agents::Programs,
-    agent_socket::AgentSocket,
-    native_agents::{NATIVE_AGENTS, native_agent},
-    runner::SessionSetup,
-    search_path,
+    adapter::agents::Programs, agent_socket::AgentSocket, runner::SessionSetup, search_path,
 };
 pub use described::Described;
+use meh_daemon_common::native_agents::{NATIVE_AGENTS, native_agent};
 pub use meh_harness::{
     Accounts, KeyCheck, LiveAgent, LiveEnv, LiveHarness, LiveStart, OnDevice, Probes,
     SignOfASignIn, Source, model_service, servers,

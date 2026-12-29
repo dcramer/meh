@@ -18,7 +18,7 @@ use meh_proto::{
 use mehd::local_device::ServerTarget;
 use serde_json::json;
 
-const PRETEND: &str = include_str!("../../data/mcp.sh");
+const PRETEND: &str = meh_daemon_common::mcp::TEST_MCP_SERVER_SCRIPT;
 const KEY: &str = "ntn-secret-4f2a";
 const ONLY_THE_FIRST_WORKS: &str = r#"
     if mkdir taken 2>/dev/null; then exec sh -c "$1" sh new "$PWD/heard"; fi

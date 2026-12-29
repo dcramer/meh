@@ -2,10 +2,10 @@ use super::{engine::Engine, relay, transport::Connection};
 use crate::{
     agent_socket::{AgentSocket, bind_unix},
     harness::LiveHarnesses,
-    home::Home,
     log::Log,
     processes,
 };
+use meh_daemon_common::home::Home;
 use meh_link::release::Version;
 use std::{
     fs, io,

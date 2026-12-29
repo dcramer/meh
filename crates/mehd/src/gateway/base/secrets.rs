@@ -2,7 +2,7 @@ use super::{
     StoreError,
     db::{Stored, Tx, text},
 };
-use crate::secrets::{
+use meh_daemon_common::secrets::{
     EXPORT_KEY, chatgpt_account, chatgpt_name, connector_secret, is_chatgpt, profile_key,
     provider_key, sign_in, whose_sign_in,
 };

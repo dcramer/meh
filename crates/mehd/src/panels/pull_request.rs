@@ -1,6 +1,6 @@
 use super::{Context, Panel, plural, show};
 use crate::adapter::Reply;
-use crate::formatting::{error_string, format_sentence};
+use meh_daemon_common::formatting::{error_string, format_sentence};
 use meh_link::{
     answer::Failure,
     shared::{GITHUB, State},

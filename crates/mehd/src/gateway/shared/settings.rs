@@ -4,18 +4,16 @@ mod tests;
 
 pub use requests::{routes, set};
 
-use crate::{
-    gateway::{
-        GatewayError, Result,
-        base::{
-            StoreError, Tx,
-            db::{Stored, json, parse, text},
-        },
+use crate::gateway::{
+    GatewayError, Result,
+    base::{
+        StoreError, Tx,
+        db::{Stored, json, parse, text},
     },
-    secrets::{
-        EXPORT_KEY, chatgpt_name, connector_secrets, is_of_a_known_kind, key_of, may_be_a_profiles,
-        provider_key, sign_in,
-    },
+};
+use meh_daemon_common::secrets::{
+    EXPORT_KEY, chatgpt_name, connector_secrets, is_of_a_known_kind, key_of, may_be_a_profiles,
+    provider_key, sign_in,
 };
 use meh_link::{
     habitat::HabitatKind,

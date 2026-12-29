@@ -12,6 +12,7 @@ use axum::{
     routing::post,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
+use meh_daemon_common::{home::Home, internet::Internet};
 use meh_harness::Program;
 use meh_link::{
     listen::encrypt,
@@ -42,8 +43,6 @@ use mehd::{
         Described,
         adapted::{Probing, protocol::Choice},
     },
-    home::Home,
-    internet::Internet,
     runner::{
         AdapterSpec, CallContext, CloseOutcome, CloseWhen, DurableOutput, EphemeralOutput,
         GivenBack, HostCall, InterruptOutcome, ProviderSpec, Runtime, Session, SessionOutput,

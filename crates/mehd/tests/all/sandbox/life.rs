@@ -1,4 +1,5 @@
 use super::{Nobody, grounds, needs_a_sandbox};
+use meh_daemon_common::{home::Home, internet::Internet};
 use meh_proto::{id::ThreadId, profile::Harness};
 use mehd::{
     git::command,
@@ -6,8 +7,6 @@ use mehd::{
         ExportError, ExportLimits, Habitat, LivesIn, NewTree, OnUnsaved, Repo, Repos, Worktree,
         sandbox::{Lodgers, NewSandbox, OnDevice, Sandbox, layout::SandboxLayout},
     },
-    home::Home,
-    internet::Internet,
     local_device::skills::skills_for,
     runner::{client::Runners, multi_runtime::MultiRuntime},
     worker::WorkerError,

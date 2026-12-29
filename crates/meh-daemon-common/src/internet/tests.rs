@@ -1,41 +1,10 @@
 use super::*;
-use axum::Router;
-use meh_link::{address::is_usual, listen::encrypt, names::LookUp, tls::GatewayCertificate};
-use std::{net::Ipv4Addr, process::Stdio, sync::Arc};
+use meh_link::address::is_usual;
+use std::process::Stdio;
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
     net::TcpListener,
 };
-
-impl Internet {
-    pub fn led_by(
-        builder: ClientBuilder,
-        look_up: impl Fn(&str) -> Vec<&'static str> + Send + Sync + 'static,
-        pretend: Option<SocketAddr>,
-    ) -> Self {
-        let look_up: LookUp = Arc::new(move |name| {
-            let found = look_up(&name).into_iter().map(|at| at.parse().unwrap());
-            let found: Vec<_> = found.collect();
-            Box::pin(async move {
-                match found.is_empty() {
-                    true => Err(std::io::ErrorKind::NotFound.into()),
-                    false => Ok(found),
-                }
-            })
-        });
-        Self::with(builder, Leads::By(Names::of(look_up, |_| false, pretend)))
-    }
-
-    pub async fn serves_over_tls(router: Router) -> SocketAddr {
-        let certificate = GatewayCertificate::generate().unwrap();
-        let config = Arc::new(certificate.server_config().unwrap());
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-        let listener = encrypt(listener, config.into(), None).unwrap();
-        let at = listener.address;
-        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-        at
-    }
-}
 
 #[test]
 fn the_real_one_keeps_away_from_home_and_checks_certificates_itself() {

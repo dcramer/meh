@@ -2,11 +2,8 @@ use super::{
     super::{Most, follow, hold_back},
     *,
 };
-use crate::{
-    agent_releases::tests::Npm,
-    gateway::{Elsewhere, Keep, While, bench::joins, github::Places},
-    internet::Internet,
-};
+use crate::gateway::{Elsewhere, Keep, While, bench::joins, github::Places};
+use meh_daemon_common::{agent_releases::tests::Npm, internet::Internet};
 use meh_link::{
     api::{
         AgentVersion, AgentsThere, Order, Scope, What, WorkerCommand, mcp::Links, settings::Change,

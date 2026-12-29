@@ -1,5 +1,5 @@
-use crate::{
-    gateway::shared::partial_file::{PartialFile, is_partial_file},
+use crate::gateway::shared::partial_file::{PartialFile, is_partial_file};
+use meh_daemon_common::{
     packs::{
         Saved,
         copy::{Copy, sum_of_all},
@@ -200,7 +200,7 @@ pub(super) fn tidy(gone: &[PathBuf]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::packs::copy::tests::files;
+    use meh_daemon_common::packs::copy::tests::files;
 
     fn from(repository: &str) -> SkillsFrom {
         SkillsFrom::Repository(repository.to_owned())

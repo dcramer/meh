@@ -1,10 +1,12 @@
 use super::{UNCOMMITTED, make_a_plugin};
 use crate::{
     adapter::skills::{BY_ITSELF, IN_A_PLUGIN},
-    formatting::error_string,
     harness::on_device,
     local_device::LocalDevice,
     mcp_proxy::skills::TOOL,
+};
+use meh_daemon_common::{
+    formatting::error_string,
     mcp_servers::{
         ServerConfig,
         skill_sources::{LabelledServer, label_servers, strip_mcp_suffix},
@@ -274,10 +276,8 @@ impl LocalDevice {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        adapter::skills::{in_packs, own_names},
-        packs::frontmatter::LONGEST_FOR_AGENTS,
-    };
+    use crate::adapter::skills::{in_packs, own_names};
+    use meh_daemon_common::packs::frontmatter::LONGEST_FOR_AGENTS;
     use meh_link::shared::{Connector, McpServer, UsedIn};
     use meh_proto::id::ConnectorId;
 

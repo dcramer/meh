@@ -7,11 +7,11 @@ use super::{
 use crate::{
     adapter::{Asks, Inspected, Known, Reply, says_its_limits_as_it_works},
     harness::{KeyCheck, Probes as ProbesTrait},
-    internet::Internet,
     processes::Environment,
     runner::{SessionSetup, SignInSpec},
     search_path,
 };
+use meh_daemon_common::internet::Internet;
 use meh_harness::Shop;
 use meh_proto::{profile::Harness, quota::Reading};
 use std::sync::Arc;

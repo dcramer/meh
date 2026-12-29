@@ -4,8 +4,10 @@ use super::{
 };
 use crate::{
     adapter::skills::{BY_ITSELF, InAProject, called, in_a_project, leads_inside},
-    formatting::truncate,
     harness::on_device,
+};
+use meh_daemon_common::{
+    formatting::truncate,
     packs::{NOT_TEXT, as_shown, as_text, frontmatter::whole, stays_inside},
 };
 use meh_link::api::{

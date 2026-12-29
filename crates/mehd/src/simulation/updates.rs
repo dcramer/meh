@@ -1,5 +1,5 @@
 use super::{LOCAL_DEVICE, Simulation};
-use crate::{home::Home, update::Updater};
+use meh_daemon_common::{home::Home, update::Updater};
 use meh_link::{
     api::NewVersion,
     build::{Build, sum_of},

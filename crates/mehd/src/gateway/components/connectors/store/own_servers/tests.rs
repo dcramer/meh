@@ -1,10 +1,10 @@
 use super::*;
-use crate::{
-    gateway::{
-        base::secrets,
-        components::connectors::SERVICES,
-        shared::settings::{self, Settings},
-    },
+use crate::gateway::{
+    base::secrets,
+    components::connectors::SERVICES,
+    shared::settings::{self, Settings},
+};
+use meh_daemon_common::{
     mcp_servers::{server_names::assign_name, servers_for_project},
     secrets::connector_secret,
 };

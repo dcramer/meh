@@ -6,8 +6,10 @@ use super::{
 };
 use crate::{
     gateway::{Result, base::Tx},
-    home::Home,
     log_error,
+};
+use meh_daemon_common::{
+    home::Home,
     mcp::skills::{Resources, Served},
     packs::{
         LARGEST_WRITTEN, Pack, Packed, Saved,
@@ -280,8 +282,8 @@ fn forget_files(home: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        gateway::base::db::begin,
+    use crate::gateway::base::db::begin;
+    use meh_daemon_common::{
         mcp::skills::tests::{REFUNDS, refunds},
         packs::{copy::tests::files, sum_of},
     };

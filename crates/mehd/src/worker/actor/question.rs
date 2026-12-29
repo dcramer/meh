@@ -3,11 +3,12 @@ use super::{
     delivery::DeliveryBatch,
     item_text::{format_dismissed, format_withdrawn},
 };
+use crate::runner::NotSent;
 use crate::store::{
     Change, Local,
     inbox::{Body, Id, Item, ItemChange, NewItem},
 };
-use crate::{runner::NotSent, thread_validation::ThreadValidationError};
+use meh_daemon_common::thread_validation::ThreadValidationError;
 use meh_proto::{
     event::{EventKind, Offer, SecretRequest},
     id::QuestionId,

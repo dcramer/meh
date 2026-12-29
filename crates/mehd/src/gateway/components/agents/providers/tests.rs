@@ -1,16 +1,14 @@
 use super::*;
-use crate::{
-    gateway::{
-        bench::{Bench, Laptop, Worker, on_the_internet, summary},
-        shared::{access::Caller, threads::Turned},
-    },
-    internet::Internet,
+use crate::gateway::{
+    bench::{Bench, Laptop, Worker, on_the_internet, summary},
+    shared::{access::Caller, threads::Turned},
 };
 use axum::{
     extract::Request,
     http::StatusCode as Status,
     response::{IntoResponse as _, Response},
 };
+use meh_daemon_common::internet::Internet;
 use meh_harness::fuzz_helpers as odd;
 use meh_link::api::{
     Listed, What,

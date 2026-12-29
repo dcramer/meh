@@ -11,7 +11,6 @@ use crate::{
         proxy::{self, ProxyConfig, StartedProxy},
         shell, shim,
     },
-    formatting::error_string,
     install::{
         InstallError, Installer,
         folders::{InUse, Turns, comes_whole},
@@ -21,6 +20,7 @@ use crate::{
     processes::Environment,
     search_path,
 };
+use meh_daemon_common::formatting::error_string;
 use meh_link::{
     api::door::{AskThroughDoor, opened_for},
     release::download,

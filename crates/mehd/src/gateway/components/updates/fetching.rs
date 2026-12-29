@@ -4,15 +4,13 @@ use super::{
     sets::{percent, takes_list, was_fetched},
     show,
 };
-use crate::{
-    blocking_mutex::block_in_place,
-    disk_reserve::describe_write_error,
-    gateway::{
-        Gateway, View,
-        base::work::{Did, Every, Job, Next},
-    },
-    incoming_file::IncomingBuild,
-    update::Updater,
+use crate::gateway::{
+    Gateway, View,
+    base::work::{Did, Every, Job, Next},
+};
+use meh_daemon_common::{
+    blocking_mutex::block_in_place, disk_reserve::describe_write_error,
+    incoming_file::IncomingBuild, update::Updater,
 };
 use meh_link::{
     answer::Failure,

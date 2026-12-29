@@ -22,12 +22,12 @@ use super::{
         sign_ins,
     },
 };
-use crate::{
+use crate::now_ms;
+use meh_daemon_common::{
     blocking_mutex::block_in_place,
     database_copy,
     home::Home,
     migrate::{self, Step, code, migrate},
-    now_ms,
     private::{self, remove_or_report},
     stored_secrets::{self, has_table, may_have_rows},
     update::rollback,
@@ -355,14 +355,11 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        gateway::{
-            base::{db::json, stored_values::ValueKind},
-            shared::{self, github::KnownRepository},
-        },
-        git_credentials::CredentialSource,
-        migrate::MigrateError,
+    use crate::gateway::{
+        base::{db::json, stored_values::ValueKind},
+        shared::{self, github::KnownRepository},
     };
+    use meh_daemon_common::{git_credentials::CredentialSource, migrate::MigrateError};
     use meh_link::{
         api::{NotSent, WorkerInfo},
         release::Version,

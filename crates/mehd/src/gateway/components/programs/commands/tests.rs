@@ -3,11 +3,11 @@ use super::{
     *,
 };
 use crate::{
-    agent_releases::release_policy::ReleasePolicy,
     gateway::{Gateway, Keep, While, bench::Bench},
     now_ms,
 };
 use axum::{Json, Router, routing::get};
+use meh_daemon_common::agent_releases::release_policy::ReleasePolicy;
 use meh_link::api::settings::Change;
 use meh_proto::formatting::read_time;
 use serde_json::{Value, json};

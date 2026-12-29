@@ -6,22 +6,24 @@ mod sidecar;
 
 use crate::{
     adapter::{Reply, agents::Programs},
+    harness::{Source, on_device},
+    local_device::NO_GATEWAY,
+    log_error,
+    runner::ProgramMatch,
+    search_path,
+    timed_command::answer_within,
+};
+use folders::{InUse, NothingComes, Turns, comes_whole, is_coming};
+use meh_daemon_common::{
     agent_releases::{
         NODE_VERSION, ReleaseError, current_system, declared_program, follows_npm_latest,
         npm_registry::{NpmError, NpmRegistry},
         oldest_supported,
     },
-    harness::{Source, on_device},
     home::Home,
-    local_device::NO_GATEWAY,
-    log_error,
     private::replaces,
-    runner::ProgramMatch,
-    search_path,
-    timed_command::answer_within,
     update::rollback,
 };
-use folders::{InUse, NothingComes, Turns, comes_whole, is_coming};
 pub use meh_harness::Program;
 use meh_harness::Setup;
 use meh_link::{
@@ -976,15 +978,15 @@ async fn finish(command: Command, doing: &str, reason: fn(&str) -> Option<&str>)
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::agent_releases::{
+    use aws_lc_rs::digest;
+    use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use meh_daemon_common::agent_releases::{
         ReleaseSources,
         google::GoogleManifests,
         npm_registry,
         tests::{GOOGLES, NEW, NEWER, Npm, packed, where_codex_is},
     };
-    use aws_lc_rs::digest;
-    use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
-    use base64::{Engine, engine::general_purpose::STANDARD};
     use meh_testing::{Signer, write_stub_script};
     use serde_json::json;
 

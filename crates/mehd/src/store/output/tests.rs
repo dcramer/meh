@@ -3,8 +3,9 @@ use super::super::{
     tests::{with_old_thread, with_thread},
 };
 use super::*;
-use crate::{habitat::Worktree, home::Home, update::rollback};
+use crate::habitat::Worktree;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use meh_daemon_common::{home::Home, update::rollback};
 use meh_link::release::Version;
 use meh_proto::{
     compact_events::Turn,

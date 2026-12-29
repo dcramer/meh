@@ -10,7 +10,7 @@ use crate::gateway::{
         db::{Stored, id, json, pair, parse, text, those_read},
     },
 };
-use crate::mcp_servers::ServerCapabilities;
+use meh_daemon_common::mcp_servers::ServerCapabilities;
 use meh_link::api::tools::ConnectorTools;
 use meh_proto::id::ConnectorId;
 use rusqlite::{Connection, params};

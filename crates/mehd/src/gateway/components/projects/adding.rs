@@ -7,9 +7,9 @@ use crate::{
         Gateway, Keep, Result, Step,
         shared::{access::Caller, api::Words},
     },
-    icon_drawing::{Drawn, draw_png_only},
     now_ms,
 };
+use meh_daemon_common::icon_drawing::{Drawn, draw_png_only};
 use meh_link::{
     answer::Failure,
     api::{

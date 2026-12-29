@@ -1,5 +1,7 @@
 use super::InstallError;
-use crate::private::{bring_all_to_disk, bring_folder_to_disk, remove_if_there, replaces};
+use meh_daemon_common::private::{
+    bring_all_to_disk, bring_folder_to_disk, remove_if_there, replaces,
+};
 use std::{
     collections::BTreeMap,
     fs, io,
@@ -133,7 +135,7 @@ pub async fn comes_whole(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent_releases::ReleaseError;
+    use meh_daemon_common::agent_releases::ReleaseError;
     use std::{os::unix::fs::PermissionsExt, task::Poll};
 
     #[tokio::test]

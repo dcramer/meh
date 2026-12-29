@@ -1,4 +1,4 @@
-use crate::agent_releases::release_policy::ReleasePolicy;
+use meh_daemon_common::agent_releases::release_policy::ReleasePolicy;
 use meh_proto::extension::{AtGitHub, Download, version_of};
 use serde_json::Value;
 use std::collections::BTreeMap;

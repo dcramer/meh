@@ -1,5 +1,6 @@
 use super::RetryBackoff;
-use crate::{local_device::LocalDevice, log_error, update::rollback, worker::WorkerError};
+use crate::{local_device::LocalDevice, log_error, worker::WorkerError};
+use meh_daemon_common::update::rollback;
 use meh_proto::id::ThreadId;
 use std::time::Instant;
 

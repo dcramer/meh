@@ -1,10 +1,9 @@
 use super::LocalDevice;
 use crate::{
-    formatting::error_string,
-    thread_validation::ThreadValidationError,
     tools,
     worker::{Said, WorkerError},
 };
+use meh_daemon_common::{formatting::error_string, thread_validation::ThreadValidationError};
 use meh_link::{
     answer::Failure,
     api::{StartThread, SuggestionAct, ancestors, ask, threads::MOST_LEVELS_BELOW},

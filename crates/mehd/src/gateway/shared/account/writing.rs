@@ -1,10 +1,8 @@
 use super::{
     Asking, LONGEST, State, asking, is_the_one_it_was_drawn_by, refused, that_is_on, whole,
 };
-use crate::{
-    gateway::{Gateway, Result, View, shared::sign_ins},
-    mcp::Hidden,
-};
+use crate::gateway::{Gateway, Result, View, shared::sign_ins};
+use meh_daemon_common::mcp::Hidden;
 use meh_link::{
     address::{self, LARGEST_ANSWER},
     api::extensions::{WriteToAccount, Written},

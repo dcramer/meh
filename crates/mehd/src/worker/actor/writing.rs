@@ -1,11 +1,11 @@
 use super::Actor;
 use crate::{
-    formatting::format_sentence,
     now_ms,
     runner::CloseWhen,
     store::{Change, Local, Renewal, SavedRun, Store, StoreError, Written, ends_a_turn},
     worker::{Result, Update},
 };
+use meh_daemon_common::formatting::format_sentence;
 use meh_proto::{
     event::{CutOff, Event, EventKind, TurnEnd, Usage},
     thread::WaitsForYou,

@@ -1,8 +1,6 @@
 use super::*;
-use crate::{
-    gateway::{bench::remote_repository::RemoteRepository, shared::github::Places},
-    git_credentials,
-};
+use crate::gateway::{bench::remote_repository::RemoteRepository, shared::github::Places};
+use meh_daemon_common::git_credentials;
 use meh_link::api::Hidden;
 use meh_testing::{Committed, TestDir};
 use std::time::Duration;

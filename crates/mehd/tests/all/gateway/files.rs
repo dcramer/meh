@@ -1235,7 +1235,7 @@ async fn folder_project_at_home_still_denies_meh_internals_and_ssh_keys_on_tilde
         .thread;
     settled(remote.local_device.worker()).await;
 
-    let home = mehd::home::Home(fake_home.join(".meh"));
+    let home = meh_daemon_common::home::Home(fake_home.join(".meh"));
     let local_device = LocalDevice::new(
         remote.local_device.own(),
         home.clone(),

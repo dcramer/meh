@@ -1,12 +1,4 @@
-use crate::{
-    credential_proxy::{CredentialProxy, ProxyRequest, is_uncompressed, track_request_body},
-    harness::model_service::paths_of,
-    http_response::text_response,
-    http_stream::ActivityTracker,
-    internet::Internet,
-    ports::Block,
-    runner::ProviderSpec,
-};
+use crate::{harness::model_service::paths_of, runner::ProviderSpec};
 use aws_lc_rs::constant_time::verify_slices_are_equal;
 use axum::{
     Router,
@@ -14,6 +6,13 @@ use axum::{
     extract::{Request, State},
     http::{HeaderMap, HeaderName, Method, StatusCode, Uri, header::AUTHORIZATION},
     response::Response,
+};
+use meh_daemon_common::{
+    credential_proxy::{CredentialProxy, ProxyRequest, is_uncompressed, track_request_body},
+    http_response::text_response,
+    http_stream::ActivityTracker,
+    internet::Internet,
+    ports::Block,
 };
 use meh_proto::extension::Api;
 use std::{collections::BTreeMap, io, net::Ipv4Addr, sync::Arc, time::Duration};

@@ -1,15 +1,16 @@
 use crate::{
     adapter::agents::Programs,
-    agent_socket,
-    config::{Config, Role},
-    home::Home,
-    install,
+    agent_socket, install,
     local_device::Refused,
     log,
     problem::{Exit, Problem},
     search_path::{self, Answer},
     service::{self, Starts},
     timed_command::answer_within,
+};
+use meh_daemon_common::{
+    config::{Config, Role},
+    home::Home,
 };
 use meh_link::{
     api::{Diagnosis, OwnSignIn, WorkerInfo},

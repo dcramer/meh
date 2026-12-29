@@ -11,9 +11,9 @@ use crate::{
             work::{Failed, Next, Then},
         },
     },
-    git_credentials::CredentialSource,
     now_ms,
 };
+use meh_daemon_common::git_credentials::CredentialSource;
 use meh_link::{
     api::work::{Key, Kind},
     shared::{self, SignInUse},

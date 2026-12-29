@@ -1,4 +1,4 @@
-use crate::{
+use meh_daemon_common::{
     icon_drawing::{Drawn, Found, LARGEST_SVG, LARGEST_UPLOAD, draw_upload},
     packs::stays_inside,
 };
@@ -1117,8 +1117,8 @@ fn attr_value(tag: &str, name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::temp_dir::TempDir;
     use image::ImageEncoder as _;
+    use meh_daemon_common::temp_dir::TempDir;
 
     const RED_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4" fill="#dc281e"/></svg>"##;
     const BLUE_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4" fill="#2563eb"/></svg>"##;

@@ -13,8 +13,8 @@ use crate::{
         },
     },
     now_ms,
-    thread_validation::ThreadValidationError,
 };
+use meh_daemon_common::thread_validation::ThreadValidationError;
 use meh_link::{
     answer::Failure,
     api::{

@@ -11,12 +11,14 @@ use crate::{
     gateway::{
         Gateway, Keep, Result, Step, View, While, base::secrets::SecretId, shared::sign_ins,
     },
+    now_ms,
+};
+use meh_daemon_common::{
     mcp::{
         Address, Client, Hidden, Refusal, Room,
         skills::{Found, GET, LookUps, are_served},
     },
     mcp_servers::{CachedEra, ConnectionStatus, ServerCapabilities, ServerConfig, ToolSummaries},
-    now_ms,
 };
 use meh_link::shared::{McpServer, Whose};
 use meh_proto::id::ConnectorId;

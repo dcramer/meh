@@ -2,14 +2,12 @@ use super::{
     Loaded,
     repositories::{Catalog, Catalogs},
 };
-use crate::{
-    gateway::base::{
-        Tx,
-        db::{Stored, json, pair, parse, text, those_read},
-        stored_values::{ValueKind, load_all, set},
-    },
-    migrate::Failure,
+use crate::gateway::base::{
+    Tx,
+    db::{Stored, json, pair, parse, text, those_read},
+    stored_values::{ValueKind, load_all, set},
 };
+use meh_daemon_common::migrate::Failure;
 use meh_proto::extension::{InstalledExtension, Package};
 use rusqlite::{Connection, OptionalExtension as _, Transaction};
 use serde::Deserialize;

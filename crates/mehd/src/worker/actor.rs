@@ -32,11 +32,13 @@ use crate::{
         Change, Local, PlannedStart, SavedRun, Store, StoreError,
         inbox::{self as items, Body, GoesOn, Id, ItemChange, Kept, Known, NewItem},
     },
-    thread_validation::{ThreadValidationError, parse_goal_action, validate_message},
     traced::Traced,
 };
 use delivery::requeue_handover_and_withdraw_history;
 use folder::{Cleaning, SettingUp, Unpacking, finished};
+use meh_daemon_common::thread_validation::{
+    ThreadValidationError, parse_goal_action, validate_message,
+};
 use meh_link::api::{Hidden, ThreadCommand};
 use meh_proto::{
     content::{Block, reworded, words},

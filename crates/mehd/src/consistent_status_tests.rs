@@ -1,10 +1,10 @@
 use crate::{
     cli::devices::say,
-    formatting::relative_time,
     gateway::whats_news,
     tools::{self, devices::State},
 };
 use meh_client::{devices, notifications::unread, sidebar, subthreads};
+use meh_daemon_common::formatting::relative_time;
 use meh_link::{
     api::{Index, Line, Listed, WorkerInfo, ask::KnownComputer, notifications::Notification},
     keys::DeviceKey,

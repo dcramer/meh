@@ -154,13 +154,11 @@ fn is_what_it_was_asked_for(new: &New, its: &ConnectorTools) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        gateway::{
-            bench::{Adds, Bench, Worker, connector},
-            components::connectors,
-        },
-        mcp::skills::NotWhole,
+    use crate::gateway::{
+        bench::{Adds, Bench, Worker, connector},
+        components::connectors,
     };
+    use meh_daemon_common::mcp::skills::NotWhole;
     use meh_link::{
         answer::{Failure, FailureKind},
         api::{

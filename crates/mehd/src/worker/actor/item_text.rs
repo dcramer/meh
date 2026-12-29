@@ -3,12 +3,12 @@ use super::{
     question::{Open, Unanswered},
 };
 use crate::{
-    formatting::format_question,
     harness::on_device,
     now_ms,
     store::inbox::{Body, GoesOn, Item, Kept},
     worker::offers,
 };
+use meh_daemon_common::formatting::format_question;
 use meh_link::api::{Asks, Finished};
 use meh_proto::{
     event::{CutOff, Offer, Sender, SubthreadEnd},

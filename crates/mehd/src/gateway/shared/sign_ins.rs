@@ -23,13 +23,15 @@ use crate::{
             work::Every,
         },
     },
-    internet::Internet,
     now_ms,
-    packs::sum_of,
-    secrets::{signs_in, whose_sign_in},
 };
 use built_in::Ends;
 use kinds::Kinds;
+use meh_daemon_common::{
+    internet::Internet,
+    packs::sum_of,
+    secrets::{signs_in, whose_sign_in},
+};
 use meh_link::{
     api::{
         ConnectorSignIn, Index, Scope,

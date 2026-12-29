@@ -3,10 +3,10 @@ mod tests;
 
 use crate::{
     git::{self, GitError, Result, run, run_within},
-    git_command::{probe, without_display, without_prompts, without_traces},
     git_proxy::{GitProxy, ProxyUse},
     repository::{Toward, on_github},
 };
+use meh_daemon_common::git_command::{probe, without_display, without_prompts, without_traces};
 use std::{
     collections::HashMap,
     env,

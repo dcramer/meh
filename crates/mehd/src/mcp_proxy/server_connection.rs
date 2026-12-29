@@ -1,9 +1,6 @@
 use super::ServerTarget;
-use crate::{
-    local_device::LocalDevice,
-    mcp::{Answer, Client, Elicitation, Listed, Refusal, Token, skills},
-    runner::Runtime,
-};
+use crate::{local_device::LocalDevice, runner::Runtime};
+use meh_daemon_common::mcp::{Answer, Client, Elicitation, Listed, Refusal, Token, skills};
 use meh_link::api::{mcp::AskConnector, order::Elicit};
 use meh_proto::id::ThreadId;
 use serde_json::{Value, json};

@@ -1,5 +1,5 @@
 use super::IDLE_TIMEOUT;
-use crate::http_stream::ActivityTracker;
+use meh_daemon_common::http_stream::ActivityTracker;
 use std::io;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 

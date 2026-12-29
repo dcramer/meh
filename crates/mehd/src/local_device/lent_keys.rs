@@ -1,5 +1,5 @@
 use super::LocalDevice;
-use crate::{
+use meh_daemon_common::{
     mcp::{Refusal, Token},
     mcp_servers::{ServerConfig, ServerSecrets},
     secrets::{account_name, is_chatgpt, is_profile_key, is_provider_key, key_of},

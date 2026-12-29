@@ -1,4 +1,5 @@
-use crate::{migrate::migrate, store::STEPS};
+use crate::store::STEPS;
+use meh_daemon_common::migrate::migrate;
 use rusqlite::{Connection, params};
 use std::sync::{
     Arc,

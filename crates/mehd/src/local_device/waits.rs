@@ -1,11 +1,11 @@
 use crate::{
-    formatting::error_string,
     local_device::LocalDevice,
     log_error, now_ms,
     store::SavedToolCall,
     tools::{find_here, find_raw, in_another, ok_answer, state, work},
     worker::{Update, WorkerError},
 };
+use meh_daemon_common::formatting::error_string;
 use meh_link::{
     answer::{Failure, FailureKind},
     api::Listed,

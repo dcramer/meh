@@ -7,7 +7,6 @@ mod updates;
 
 use crate::{
     adapter::{Asks, Catalog, Command, Inspected, Known, Launch, NotStarted, Prepared, Reply},
-    home::Home,
     local_device::LocalDevice,
     now_ms,
     runner::{
@@ -18,6 +17,7 @@ use crate::{
     store::Store,
     worker::{NewThread, Worker},
 };
+use meh_daemon_common::home::Home;
 use meh_link::{
     answer::{Failure, FailureKind, written},
     api::{Ask, HeardPr, Report, ask},

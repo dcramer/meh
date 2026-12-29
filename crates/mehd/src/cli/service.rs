@@ -1,11 +1,12 @@
 use super::{out::Out, reach::not_set_up};
 use crate::{
-    agent_socket,
-    config::{self, Config},
-    home::{Holder, Home},
-    log,
+    agent_socket, log,
     problem::{Exit, Problem, Reason, Result},
     service,
+};
+use meh_daemon_common::{
+    config::{self, Config},
+    home::{Holder, Home},
 };
 use meh_link::release::VERSION;
 use serde_json::{Value, json};

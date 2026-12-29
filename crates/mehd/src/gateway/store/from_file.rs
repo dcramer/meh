@@ -2,7 +2,7 @@
 pub mod tests;
 
 use super::super::base::secrets::TABLES;
-use crate::{migrate::Failure, private};
+use meh_daemon_common::{migrate::Failure, private};
 use rusqlite::{Connection, Transaction};
 use std::{
     collections::BTreeMap,

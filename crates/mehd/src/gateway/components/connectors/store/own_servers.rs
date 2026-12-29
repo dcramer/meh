@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests;
 
-use crate::migrate::Failure;
+use meh_daemon_common::migrate::Failure;
 use meh_link::{
     icons::sum_of,
     servers::{as_agents_know, plain_name},

@@ -2,7 +2,8 @@ mod history;
 
 pub use history::LoadHistory;
 
-use crate::{host_environment::is_wsl, local_device::LocalDevice, log_error, now_ms};
+use crate::{local_device::LocalDevice, log_error, now_ms};
+use meh_daemon_common::host_environment::is_wsl;
 use meh_link::{
     load::{Load, Room, Short},
     pretend,

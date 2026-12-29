@@ -11,10 +11,9 @@ use crate::{
         },
         shared::sign_ins,
     },
-    internet::at_most,
-    mcp::Hidden,
     now_ms,
 };
+use meh_daemon_common::{internet::at_most, mcp::Hidden};
 use meh_link::{
     api::exports::{Destination, GoesTo, key_as_sent},
     keyed,

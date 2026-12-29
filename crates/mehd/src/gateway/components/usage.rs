@@ -2,13 +2,11 @@ mod activity;
 mod requests;
 mod time;
 
-use crate::{
-    blocking_mutex::BlockingMutex,
-    gateway::{
-        Result, Step, StoreError,
-        base::db::{self, Stored as Kept},
-    },
+use crate::gateway::{
+    Result, Step, StoreError,
+    base::db::{self, Stored as Kept},
 };
+use meh_daemon_common::blocking_mutex::BlockingMutex;
 use meh_link::api::{
     Families,
     usage::{TurnUsed, Used},

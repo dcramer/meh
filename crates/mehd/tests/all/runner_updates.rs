@@ -3,6 +3,7 @@ use crate::{
     place::{Place, Said},
 };
 use futures_core::Stream;
+use meh_daemon_common::{home::Home, update::rollback};
 use meh_link::{
     api::{Frame, Takes},
     release::Version,
@@ -16,7 +17,6 @@ use meh_proto::{
 };
 use mehd::{
     adapter::{Catalog, Inspected, Launch, NotStarted, Prepared, Reply, Work},
-    home::Home,
     runner::{
         CallContext, CloseOutcome, DurableOutput, HostCall, LocalServerSpec, NumberedOutput,
         ProgramSpec, RunnerPush, RunnerReply, SessionOutput, SidecarSpec, SignInSpec, StartSession,
@@ -27,7 +27,6 @@ use mehd::{
         wire::Inventory,
     },
     store::{Change, SavedToolCall, Store, inbox::ItemChange},
-    update::rollback,
     worker::{Limits, NewThread, Worker},
 };
 use rustix::{
@@ -959,7 +958,7 @@ async fn local_mcp_server_and_terminal_survive_mehd_detach_and_reattach() {
     let repo = folder.join("work");
     std::fs::create_dir_all(&repo).unwrap();
     let thread = ThreadId::made_at(crate::place::now_ms());
-    let mcp_script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/mcp.sh");
+    let mcp_script = meh_daemon_common::mcp::test_mcp_server_script_path();
     let mcp_heard = folder.join("mcp-heard");
     let slot = format!("one:{thread}:echo");
 
@@ -2798,7 +2797,7 @@ async fn a_long_meh_home_fails_a_turn_with_too_long_a_path_and_max_length_works(
     assert_eq!(runner_id.len(), 8, "{sock}");
     assert!(runner_id.chars().all(|c| c.is_ascii_hexdigit()), "{sock}");
 
-    let mcp_script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/mcp.sh");
+    let mcp_script = meh_daemon_common::mcp::test_mcp_server_script_path();
     let mcp_heard = folder.join("mcp-heard-limit");
     inst_ok
         .runners

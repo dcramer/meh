@@ -1,7 +1,7 @@
-use crate::{
+use crate::store::{Reads, STEPS, Store};
+use meh_daemon_common::{
     home::Home,
     migrate::migrate,
-    store::{Reads, STEPS, Store},
     update::rollback::{self, Trial},
 };
 use meh_link::{api::threads::SearchThreads, release::Version, search::Hit};

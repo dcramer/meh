@@ -7,9 +7,9 @@ use super::{
     remote_head::RemoteHead,
     unreachable,
 };
-use crate::{
-    gateway::shared::error::{self, Error},
-    git_credentials::CredentialSource::{self, Anonymous, CredentialHelper, SignIn},
+use crate::gateway::shared::error::{self, Error};
+use meh_daemon_common::git_credentials::CredentialSource::{
+    self, Anonymous, CredentialHelper, SignIn,
 };
 use meh_link::shared::SignInUse;
 use serde::{Deserialize, Serialize};

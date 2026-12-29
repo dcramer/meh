@@ -1,5 +1,6 @@
 use super::LocalDevice;
-use crate::{update::rollback, worker::WorkerError};
+use crate::worker::WorkerError;
+use meh_daemon_common::update::rollback;
 use meh_link::{
     answer::{Failure, FailureKind},
     api::PutAway,

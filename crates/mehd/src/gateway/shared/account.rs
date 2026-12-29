@@ -8,10 +8,8 @@ pub use clicks::{State, begins, chooses, may_choose};
 pub use writing::write;
 
 use super::sign_ins;
-use crate::{
-    gateway::{Gateway, GatewayError, Result, View},
-    mcp::{Hidden, Token},
-};
+use crate::gateway::{Gateway, GatewayError, Result, View};
+use meh_daemon_common::mcp::{Hidden, Token};
 use meh_link::{
     address::{self, LARGEST_ANSWER, is_usual},
     api::extensions::{AccountAnswer, AccountUser, GetAccountUser, ReadAccount},

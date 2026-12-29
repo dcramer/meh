@@ -1,5 +1,6 @@
 use super::flags::Raised;
-use crate::{gateway::Step, packs::is_a_name};
+use crate::gateway::Step;
+use meh_daemon_common::packs::is_a_name;
 use meh_link::{
     api::{
         flags::{Evidence, Flag, Icon},

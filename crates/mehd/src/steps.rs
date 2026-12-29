@@ -1,8 +1,5 @@
-use crate::{
-    gateway,
-    migrate::{Step, short_sum},
-    store,
-};
+use crate::{gateway, store};
+use meh_daemon_common::migrate::{Step, short_sum};
 use rusqlite::Connection;
 
 const ALL: [(&str, &[Step]); 3] = [
@@ -11,12 +8,12 @@ const ALL: [(&str, &[Step]); 3] = [
     ("gateway", &gateway::STEPS),
 ];
 
-pub fn list() -> Result<String, crate::migrate::MigrateError> {
+pub fn list() -> Result<String, meh_daemon_common::migrate::MigrateError> {
     let mut lines = String::new();
     for (name, steps) in ALL {
         let mut db = Connection::open_in_memory()?;
         for (at, step) in steps.iter().enumerate() {
-            crate::migrate::migrate(&mut db, None, &steps[..=at])?;
+            meh_daemon_common::migrate::migrate(&mut db, None, &steps[..=at])?;
             let all = "SELECT coalesce(group_concat(sql, ';' ORDER BY type, name), '')
                        FROM sqlite_schema";
             let shape: String = db.query_row(all, [], |row| row.get(0))?;

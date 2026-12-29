@@ -1,10 +1,6 @@
 use super::Answer;
-use crate::{
-    formatting::{error_string, relative_time},
-    local_device::LocalDevice,
-    now_ms, problem,
-    problem::Problem,
-};
+use crate::{local_device::LocalDevice, now_ms, problem, problem::Problem};
+use meh_daemon_common::formatting::{error_string, relative_time};
 use meh_link::{
     api::{UsableProfile, ask, profiles::Room},
     place,

@@ -1,13 +1,11 @@
-use crate::{
-    gateway::{
-        Result, Step, View,
-        shared::{
-            account::{changed_meanwhile, refused},
-            sign_ins,
-        },
+use crate::gateway::{
+    Result, Step, View,
+    shared::{
+        account::{changed_meanwhile, refused},
+        sign_ins,
     },
-    private,
 };
+use meh_daemon_common::private;
 use meh_extension_db::{
     Cancellation, DbError, ExtensionDb, MigrationStep, RenderBudget, remove_db_files,
 };

@@ -1,13 +1,12 @@
 use super::LocalDevice;
 use crate::{
-    files::CanSee,
-    formatting::error_string,
     git_proxy::ProxyUse,
     habitat::{self, LivesIn, NewSandbox, sandbox::layout::SandboxLayout},
     repository::{self, Toward},
     search_path,
     worker::{NewThread, WorkerError},
 };
+use meh_daemon_common::{files::CanSee, formatting::error_string};
 use meh_link::{
     answer::Failure,
     api::{Commits, StartThread, order, parcels::Parcel},

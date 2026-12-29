@@ -1,5 +1,5 @@
 use super::model::{Source, Waits};
-use crate::packs::{frontmatter::shortened, listed::Version};
+use meh_daemon_common::packs::{frontmatter::shortened, listed::Version};
 use meh_link::{
     api::skill_sources::{Review, SkillIsNow, SkillSource, SourceSkill, ToReview},
     shared::SkillsFrom,
@@ -103,7 +103,7 @@ pub(super) fn in_order(mut all: Vec<SkillSource>) -> Vec<SkillSource> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::packs::listed::Listed;
+    use meh_daemon_common::packs::listed::Listed;
 
     fn version(name: &str, sum: &str) -> (String, Version) {
         let its = Version {

@@ -10,8 +10,8 @@ use crate::{
     git_proxy::GitProxy,
     habitat::worktree::{came_home, own_branch, where_it_ended},
     repository::{PUSHED, descends, fetch, one_at_a_time},
-    temp_dir::TempDir,
 };
+use meh_daemon_common::temp_dir::TempDir;
 use std::{
     fs,
     path::{Path, PathBuf},

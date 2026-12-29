@@ -1,20 +1,13 @@
-use super::*;
+use super::{
+    test_support::{RED, dot, png},
+    *,
+};
 use std::io::Write as _;
 
-pub(crate) const RED: [u8; 4] = [220, 40, 30, 255];
 const NOTHING: [u8; 4] = [0; 4];
 
 fn picture(width: u32, height: u32, of: impl Fn(u32, u32) -> [u8; 4]) -> RgbaImage {
     RgbaImage::from_fn(width, height, |x, y| Rgba(of(x, y)))
-}
-
-pub(crate) fn dot(side: u32, colour: [u8; 4]) -> RgbaImage {
-    let quarter = side / 4;
-    let is_in = move |at| (quarter..side - quarter).contains(&at);
-    picture(side, side, move |x, y| match is_in(x) && is_in(y) {
-        true => colour,
-        false => NOTHING,
-    })
 }
 
 fn bytes_of(picture: &RgbaImage, format: ImageFormat) -> Vec<u8> {
@@ -26,10 +19,6 @@ fn bytes_of(picture: &RgbaImage, format: ImageFormat) -> Vec<u8> {
     };
     picture.write_to(&mut bytes, format).unwrap();
     bytes.into_inner()
-}
-
-pub(crate) fn png(picture: &RgbaImage) -> Vec<u8> {
-    bytes_of(picture, ImageFormat::Png)
 }
 
 fn ico(entries: &[(u8, &[u8])]) -> Vec<u8> {

@@ -1,13 +1,7 @@
 use crate::{
     local_device::LocalDevice,
     local_device::extensions::{FOR, WORKTREE_NAME},
-    log_error,
-    mcp::{
-        self, Answer, Cause, Client, Hidden, Place, Refusal, Run, Token, Words,
-        skills::{Found, GET, LookUps, are_served},
-    },
-    mcp_servers::{ServerCapabilities, ServerConfig, ServerLifetime, ServerSource},
-    processes, rpc,
+    log_error, processes, rpc,
     runner::{
         LocalServerSpec, Runtime, ServerInventory, StartedLocalServer,
         services::{format_era, parse_era},
@@ -16,6 +10,13 @@ use crate::{
     store::SavedToolCall,
 };
 use checks::Checks;
+use meh_daemon_common::{
+    mcp::{
+        self, Answer, Cause, Client, Hidden, Place, Refusal, Run, Token, Words,
+        skills::{Found, GET, LookUps, are_served},
+    },
+    mcp_servers::{ServerCapabilities, ServerConfig, ServerLifetime, ServerSource},
+};
 use meh_link::{
     answer::Failure,
     api::{ConnectorUse, order},
@@ -1474,7 +1475,8 @@ fn record_server_failure(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{mcp::PAGE, test_worker};
+    use crate::test_worker;
+    use meh_daemon_common::mcp::PAGE;
     use meh_proto::id::ConnectorId;
 
     #[test]

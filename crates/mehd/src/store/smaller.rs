@@ -1,5 +1,5 @@
 use super::{search, turns};
-use crate::migrate::Failure;
+use meh_daemon_common::migrate::Failure;
 use rusqlite::Transaction;
 
 pub fn make(tx: &Transaction) -> std::result::Result<(), Failure> {

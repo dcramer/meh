@@ -1,8 +1,6 @@
-use crate::{
-    database_copy::{DatabaseCopy, SendProgress},
-    gateway::{Gateway, GatewayError, Result},
-};
+use crate::gateway::{Gateway, GatewayError, Result};
 use axum::body::Body;
+use meh_daemon_common::database_copy::{DatabaseCopy, SendProgress};
 use meh_link::{
     answer::read,
     api::{Moved, order},

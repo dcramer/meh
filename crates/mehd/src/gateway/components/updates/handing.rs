@@ -1,5 +1,5 @@
 use super::sets::Held;
-use crate::update::Offer;
+use meh_daemon_common::update::Offer;
 use meh_link::{
     api::{
         Index, WorkerInfo,

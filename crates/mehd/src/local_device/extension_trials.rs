@@ -1,13 +1,15 @@
 use super::LocalDevice;
 use crate::{
-    formatting::error_string,
     habitat::within,
     log_error,
-    mcp_servers::{self, ServerConfig},
     panels::extension::not_from_the_gateway,
     problem::{self, Problem},
     tools::html::{self, PageShots},
     worker::WorkerError,
+};
+use meh_daemon_common::{
+    formatting::error_string,
+    mcp_servers::{self, ServerConfig},
 };
 use meh_link::{api::ask, pairing::DeviceKind};
 use meh_proto::{

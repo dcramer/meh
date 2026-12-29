@@ -1,5 +1,5 @@
 use super::*;
-use crate::mcp::{Client, Elicitation, Era, Hidden, Place, Start};
+use meh_daemon_common::mcp::{Client, Elicitation, Era, Hidden, Place, Start};
 use meh_link::api::order::Elicit;
 use serde_json::{Value, json};
 
@@ -45,7 +45,7 @@ async fn stdio_elicitation_validates_in_order_and_dismissal_discards_partial_con
         command: "sh".into(),
         args: vec![
             "-c".into(),
-            include_str!("../../../tests/data/mcp.sh").into(),
+            meh_daemon_common::mcp::TEST_MCP_SERVER_SCRIPT.into(),
             "sh".into(),
             "old".into(),
             "heard".into(),

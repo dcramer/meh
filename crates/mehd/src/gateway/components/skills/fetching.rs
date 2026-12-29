@@ -8,7 +8,6 @@ use super::{
     provider::Unhad,
     settle,
 };
-use crate::packs::{frontmatter::shortened, listed::Version};
 use crate::{
     gateway::{
         Gateway, GatewayError, Keep, Result, View, While,
@@ -19,8 +18,11 @@ use crate::{
             skills_found::flag_of,
         },
     },
-    git_credentials::CredentialSource,
     now_ms,
+};
+use meh_daemon_common::packs::{frontmatter::shortened, listed::Version};
+use meh_daemon_common::{
+    git_credentials::CredentialSource,
     packs::{Saved, copy::Copy},
 };
 use meh_link::{

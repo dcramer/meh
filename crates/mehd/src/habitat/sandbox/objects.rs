@@ -1,7 +1,5 @@
-use crate::{
-    git::{GitError, Result, exact, fed, is_full_id, run},
-    temp_dir::TempDir,
-};
+use crate::git::{GitError, Result, exact, fed, is_full_id, run};
+use meh_daemon_common::temp_dir::TempDir;
 use meh_link::pairing::Bytes;
 use serde::{Deserialize, Serialize};
 use std::{

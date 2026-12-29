@@ -1,4 +1,3 @@
-use crate::git_credentials::Credential;
 use axum::{
     Router,
     body::Bytes,
@@ -6,6 +5,7 @@ use axum::{
     http::{HeaderMap, HeaderName, Method, StatusCode, Uri},
     response::{IntoResponse, Response},
 };
+use meh_daemon_common::git_credentials::Credential;
 use meh_testing::{Committed, GitQuery, GitServer, TestDir};
 use serde_json::json;
 use std::{

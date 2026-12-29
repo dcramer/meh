@@ -7,7 +7,6 @@ use super::{
     look,
 };
 use crate::{
-    agent_releases::{allowed_version, check_system, follows_npm_latest, oldest_supported},
     gateway::{
         Gateway, Result, Step, View,
         base::{
@@ -16,8 +15,11 @@ use crate::{
         },
         shared::{access::Caller, api::asks},
     },
-    native_agents::uses_adapter,
     now_ms,
+};
+use meh_daemon_common::{
+    agent_releases::{allowed_version, check_system, follows_npm_latest, oldest_supported},
+    native_agents::uses_adapter,
 };
 use meh_link::{
     answer::Failure,

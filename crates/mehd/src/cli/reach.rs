@@ -1,8 +1,10 @@
 use crate::{
     agent_socket,
+    problem::{Exit, Problem, Result},
+};
+use meh_daemon_common::{
     config::{self, Config, Role},
     home::Home,
-    problem::{Exit, Problem, Result},
 };
 use meh_link::{
     api::{
@@ -346,7 +348,10 @@ fn one<K: Copy + ToString>(all: impl Iterator<Item = (K, String)>, wanted: &str)
             let none = if known.is_empty() {
                 none
             } else {
-                none.detail(format!("There's {}.", crate::formatting::join_list(&known)))
+                none.detail(format!(
+                    "There's {}.",
+                    meh_daemon_common::formatting::join_list(&known)
+                ))
             };
             Err(none.hint("meh device"))
         }

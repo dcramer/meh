@@ -3,13 +3,13 @@ use super::{
     folder_guard::{AllowedFolder, FolderGuard, PathAccess},
 };
 use crate::{
-    formatting::error_string,
     habitat::{
         ExportError, ExportLimits, ExportedFile, LARGEST_SHOWN, Question, cant_show, expand_home,
         in_wsl, is_external_spelling, is_procfs, read_file, sniff_mime, within, without_line,
     },
     harness::on_device,
 };
+use meh_daemon_common::formatting::error_string;
 use meh_link::answer::{Failure, FailureKind};
 use meh_proto::{
     cards::mime_of,

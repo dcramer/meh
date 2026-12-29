@@ -14,8 +14,6 @@ mod who;
 use super::{LiveEnv, LiveStart};
 use crate::{
     habitat::sandbox::restrict_macos_keychain_lookups,
-    internet::Internet,
-    ports::Block,
     process::{Process, pipes},
     processes::Environment,
     rpc,
@@ -23,6 +21,7 @@ use crate::{
 };
 pub use accounts::Accounts;
 pub use door::Door;
+use meh_daemon_common::{internet::Internet, ports::Block};
 use meh_harness::Program;
 use meh_proto::profile::Account;
 pub use on_device::OnDevice;

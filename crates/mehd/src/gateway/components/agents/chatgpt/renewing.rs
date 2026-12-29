@@ -8,8 +8,8 @@ use crate::{
         },
     },
     now_ms,
-    secrets::chatgpt_account,
 };
+use meh_daemon_common::secrets::chatgpt_account;
 use meh_link::{
     answer::Failure,
     api::work::{Key, Kind},

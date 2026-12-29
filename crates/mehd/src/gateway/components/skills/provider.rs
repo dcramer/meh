@@ -1,9 +1,7 @@
-use crate::{
-    gateway::{Gateway, View},
-    packs::{
-        copy::Copy,
-        listed::{Listed, Version},
-    },
+use crate::gateway::{Gateway, View};
+use meh_daemon_common::packs::{
+    copy::Copy,
+    listed::{Listed, Version},
 };
 use meh_link::{answer::Failure, shared::Whose};
 use std::{fmt, pin::Pin, sync::Arc};

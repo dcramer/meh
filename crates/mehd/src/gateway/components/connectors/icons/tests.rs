@@ -1,11 +1,9 @@
 use super::*;
-use crate::{
-    gateway::{
-        bench::{Adds, Bench, allow},
-        store::Store,
-    },
-    internet::Internet,
+use crate::gateway::{
+    bench::{Adds, Bench, allow},
+    store::Store,
 };
+use meh_daemon_common::internet::Internet;
 use meh_link::{
     api::{
         Scope,

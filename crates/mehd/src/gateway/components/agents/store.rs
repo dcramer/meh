@@ -1,11 +1,9 @@
 use super::{Said, SaidBy};
-use crate::{
-    gateway::base::{
-        Tx,
-        db::{Stored, id, json, parse, those_read},
-    },
-    migrate::Failure,
+use crate::gateway::base::{
+    Tx,
+    db::{Stored, id, json, parse, those_read},
 };
+use meh_daemon_common::migrate::Failure;
 use meh_link::api::agents::ModelsSaid;
 use meh_proto::{
     id::{DeviceId, ProfileId},

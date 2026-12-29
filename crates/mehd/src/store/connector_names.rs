@@ -38,7 +38,7 @@ mod tests {
         super::{STEPS, tests::with_thread},
         *,
     };
-    use crate::migrate::migrate;
+    use meh_daemon_common::migrate::migrate;
     use rusqlite::Connection;
 
     #[test]

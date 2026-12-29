@@ -1,11 +1,9 @@
 use super::*;
-use crate::{
-    home::Home,
-    runner::{
-        Inventory, PROTOCOL_VERSION, RunnerReply, ScreenInventory, ServerInventory,
-        SessionInventory, server::runner_socket, starting::New, transport::Connection,
-    },
+use crate::runner::{
+    Inventory, PROTOCOL_VERSION, RunnerReply, ScreenInventory, ServerInventory, SessionInventory,
+    server::runner_socket, starting::New, transport::Connection,
 };
+use meh_daemon_common::home::Home;
 use serde_json::json;
 use tokio::net::UnixListener;
 

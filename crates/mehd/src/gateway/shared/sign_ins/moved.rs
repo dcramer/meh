@@ -1,4 +1,4 @@
-use crate::migrate::Failure;
+use meh_daemon_common::migrate::Failure;
 use rusqlite::{OptionalExtension as _, Transaction, params};
 use serde::Deserialize;
 use serde_json::json;

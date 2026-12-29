@@ -4,9 +4,9 @@ use crate::{
         Change, Local, Renewal, SavedOutcome,
         inbox::{self, Body, Id, ItemChange, NewItem},
     },
-    thread_validation::ThreadValidationError,
     worker::{AskedPermission, Result},
 };
+use meh_daemon_common::thread_validation::ThreadValidationError;
 use meh_link::api::permissions::PermissionOutcome;
 use meh_proto::{
     event::{EventKind, NotePermission},

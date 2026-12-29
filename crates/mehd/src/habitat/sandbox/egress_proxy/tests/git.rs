@@ -189,7 +189,7 @@ async fn its_own_branch_is_pushed_also_by_force_and_away() {
     assert_eq!(inside.opened.host.reasons(), []);
     let secret = inside.opened.proof();
     for (path, headers) in inside.github().heard().iter() {
-        let sent = crate::git_request::request_headers(headers);
+        let sent = meh_daemon_common::git_request::request_headers(headers);
         assert!(!sent.values().any(|value| *value == *secret), "{path}");
     }
 }

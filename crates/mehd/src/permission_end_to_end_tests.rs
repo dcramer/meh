@@ -1,7 +1,6 @@
 use crate::{
     gateway::bench::PermissionOffice as Office,
     gateway_client::GatewayClient,
-    home::Home,
     local_device::LocalDevice,
     runner::{CallContext, HostCall as _},
     simulation::FakeAgentRuntime,
@@ -9,6 +8,7 @@ use crate::{
     tools::Tools,
     worker::{NewThread, Worker as ThreadWorker},
 };
+use meh_daemon_common::home::Home;
 use meh_link::{
     answer::Failure,
     api::{Ask, ForThread, Report, What, permissions::PermissionState},

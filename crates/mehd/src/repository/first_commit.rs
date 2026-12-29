@@ -1,8 +1,8 @@
 use crate::{
     git::{self as program, Result, git},
-    temp_dir::TempDir,
     timed_command::answer_within,
 };
+use meh_daemon_common::temp_dir::TempDir;
 use meh_link::{
     api::{LooseFile, LooseFiles},
     build::hex,

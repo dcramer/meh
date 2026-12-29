@@ -2,6 +2,11 @@ use crate::{
     asks::{self, Asks, change, checks_out, finds_accounts, sets_key, turns_auto_fix_on},
     kept::{files_with, keeps},
 };
+use meh_daemon_common::{
+    config::{Config, Role},
+    home::Home,
+    internet::Internet,
+};
 use meh_link::{
     answer::FailureKind,
     api::{
@@ -47,13 +52,8 @@ use meh_proto::{
 use meh_testing::soon;
 use mehd::{
     adapter::{Catalog, Inspected, Launch, NotStarted, Prepared, Reply, Work},
-    config::{Config, Role},
     gateway::{App, Apps, Elsewhere, Gateway, github::Places, updates},
-    gateway_server,
-    home::Home,
-    install,
-    internet::Internet,
-    link,
+    gateway_server, install, link,
     local_device::{LocalDevice, ServerTarget},
     problem::{Exit, Problem},
     runner::{

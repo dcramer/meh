@@ -1,6 +1,6 @@
 use super::Result;
-use crate::blob_extraction::ExtractedBlob;
 use flate2::{Compression, read::DeflateDecoder, write::DeflateEncoder};
+use meh_daemon_common::blob_extraction::ExtractedBlob;
 use meh_proto::{
     content::Block,
     event::{Event, EventKind, Step},
@@ -109,23 +109,21 @@ impl Packed<'_> {
     }
 }
 
-impl ExtractedBlob {
-    pub fn packed(&self) -> Result<Packed<'_>> {
-        let (id, mime) = (self.id, self.mime.as_str());
-        let is_text = mime == "image/svg+xml";
-        let may_shrink = is_text || !ALREADY_PACKED.iter().any(|kind| mime.starts_with(kind));
-        let packed = may_shrink.then(|| deflate(&self.bytes)).transpose()?;
-        let packed = packed.filter(|packed| {
-            let is_smaller = packed.len() < self.bytes.len();
-            is_smaller && inflate(packed).is_ok_and(|bytes| bytes == self.bytes)
-        });
-        Ok(Packed {
-            id,
-            mime: mime.into(),
-            is_packed: packed.is_some(),
-            bytes: packed.map_or(Cow::Borrowed(&self.bytes), Cow::Owned),
-        })
-    }
+pub fn pack_blob(blob: &ExtractedBlob) -> Result<Packed<'_>> {
+    let (id, mime) = (blob.id, blob.mime.as_str());
+    let is_text = mime == "image/svg+xml";
+    let may_shrink = is_text || !ALREADY_PACKED.iter().any(|kind| mime.starts_with(kind));
+    let packed = may_shrink.then(|| deflate(&blob.bytes)).transpose()?;
+    let packed = packed.filter(|packed| {
+        let is_smaller = packed.len() < blob.bytes.len();
+        is_smaller && inflate(packed).is_ok_and(|bytes| bytes == blob.bytes)
+    });
+    Ok(Packed {
+        id,
+        mime: mime.into(),
+        is_packed: packed.is_some(),
+        bytes: packed.map_or(Cow::Borrowed(&blob.bytes), Cow::Owned),
+    })
 }
 
 pub fn pack(printed: &Printed) -> Result<Vec<u8>> {

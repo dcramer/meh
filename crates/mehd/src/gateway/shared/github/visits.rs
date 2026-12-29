@@ -3,10 +3,8 @@ use super::{
     clones::{Clones, Remote, RemovedOnDrop, remove},
     identity::sources,
 };
-use crate::{
-    gateway::shared::error::{Error, Result},
-    git_credentials::CredentialSource,
-};
+use crate::gateway::shared::error::{Error, Result};
+use meh_daemon_common::git_credentials::CredentialSource;
 use meh_link::shared::SignInUse;
 use std::{
     fs, io,

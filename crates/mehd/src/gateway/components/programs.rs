@@ -5,7 +5,6 @@ mod github_release;
 mod requests;
 
 use crate::{
-    agent_releases::{ReleaseSources, release_policy::ReleasePolicy},
     gateway::{
         Gateway, Keep, Result, Step, View, While,
         base::{
@@ -17,6 +16,7 @@ use crate::{
     log_error,
 };
 use finding::{From, Said};
+use meh_daemon_common::agent_releases::{ReleaseSources, release_policy::ReleasePolicy};
 use meh_link::{
     api::work::{Key, Kind},
     release::Version,

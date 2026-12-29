@@ -5,9 +5,9 @@ use crate::{
         Change, Local, SavedToolCall,
         inbox::{Body, GOAL, GOAL_TURN, Id, Item, ItemChange, NewItem},
     },
-    thread_validation::{ThreadValidationError, validate_goal},
     worker::{Result, WorkerError},
 };
+use meh_daemon_common::thread_validation::{ThreadValidationError, validate_goal};
 use meh_link::api::ThreadCommand;
 use meh_proto::{
     event::{EventKind, TurnEnd},

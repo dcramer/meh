@@ -1,9 +1,8 @@
 mod parts;
 
 use super::LocalDevice;
-use crate::{
-    formatting::error_string, log_error, runner::Runtime, store::ends_a_turn, worker::Update,
-};
+use crate::{log_error, runner::Runtime, store::ends_a_turn, worker::Update};
+use meh_daemon_common::formatting::error_string;
 use meh_link::{
     answer::Answer,
     api::{Ask, ErrorCode, Report, TerminalChunk},

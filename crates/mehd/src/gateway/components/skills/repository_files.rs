@@ -1,10 +1,8 @@
-use crate::{
-    gateway::shared::github::{Contents, EntryKind, TreeEntry},
-    packs::{
-        MOST_BYTES, Pack, Packed,
-        frontmatter::{About, for_agents},
-        is_a_name,
-    },
+use crate::gateway::shared::github::{Contents, EntryKind, TreeEntry};
+use meh_daemon_common::packs::{
+    MOST_BYTES, Pack, Packed,
+    frontmatter::{About, for_agents},
+    is_a_name,
 };
 use meh_link::pairing::Bytes;
 use std::{

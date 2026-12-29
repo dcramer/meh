@@ -1,12 +1,12 @@
 use super::repository_files::{self, Listing};
-use crate::{
-    gateway::{
-        base::work::{Failed, Next, Then},
-        shared::{
-            error::Error,
-            github::{CloneError, GitHub},
-        },
+use crate::gateway::{
+    base::work::{Failed, Next, Then},
+    shared::{
+        error::Error,
+        github::{CloneError, GitHub},
     },
+};
+use meh_daemon_common::{
     git_credentials::CredentialSource,
     packs::{
         MOST_BYTES,

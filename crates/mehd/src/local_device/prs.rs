@@ -1,5 +1,4 @@
 use crate::{
-    formatting::error_string,
     gateway_client::GatewayClient,
     git_proxy::{GitProxy, ProxyUse},
     install::Asks,
@@ -8,6 +7,7 @@ use crate::{
     search_path,
     worker::WorkerError,
 };
+use meh_daemon_common::formatting::error_string;
 use meh_link::{
     answer::Failure,
     api::{HeardPr, ask},

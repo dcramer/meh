@@ -2,8 +2,8 @@ use super::{
     page::{HEAD_ENDS, icons_named, is_short},
     whose,
 };
-use crate::{
-    gateway::shared::error::{self, Error},
+use crate::gateway::shared::error::{self, Error};
+use meh_daemon_common::{
     icon_drawing::{Drawn, Found, draw_raster},
     internet::{Internet, at_most},
 };

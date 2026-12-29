@@ -6,6 +6,7 @@ use super::{
     site::WHAT_LOOK_SAYS,
 };
 use crate::sandbox::{leads_to, needs_a_sandbox};
+use meh_daemon_common::home::Home;
 use meh_link::tls::GatewayCertificate;
 use meh_proto::{
     event::TurnEnd,
@@ -29,7 +30,6 @@ use mehd::{
         },
     },
     harness::Described,
-    home::Home,
     runner::{client::Runners, multi_runtime::MultiRuntime},
     store::Store,
     worker::{Limits, Worker},

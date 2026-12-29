@@ -1,12 +1,10 @@
 #[cfg(test)]
 mod tests;
 
-use crate::{
-    gateway::{Result, workflows::for_agents::AgentGateway},
-    mcp_servers::{
-        ServerConfig,
-        skill_sources::{SkillSourceEntry, list_skill_sources, strip_mcp_suffix},
-    },
+use crate::gateway::{Result, workflows::for_agents::AgentGateway};
+use meh_daemon_common::mcp_servers::{
+    ServerConfig,
+    skill_sources::{SkillSourceEntry, list_skill_sources, strip_mcp_suffix},
 };
 use meh_link::{
     api::{Index, ask::WantSkill, skill_sources::SkillIsNow, skills::SkillIs},

@@ -1,9 +1,11 @@
 use super::{LocalDevice, lent_keys::server_secrets_from};
 use crate::{
     connector_cache::ConnectorCache,
+    mcp_proxy::{self, ServerTarget},
+};
+use meh_daemon_common::{
     formatting::error_string,
     mcp::{Hidden, Refusal},
-    mcp_proxy::{self, ServerTarget},
     mcp_servers::{self, ServerConfig, ServerSource},
     secrets::Hears,
 };
@@ -212,7 +214,8 @@ impl LocalDevice {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{mcp::Listed, secrets::connector_secret, test_worker};
+    use crate::test_worker;
+    use meh_daemon_common::{mcp::Listed, secrets::connector_secret};
     use meh_link::shared::{Connector, McpServer, State, UsedIn};
 
     #[tokio::test]

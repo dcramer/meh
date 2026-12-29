@@ -26,7 +26,8 @@ use super::{
     store::Store,
     workflows::{fit, follow, threads::starts_what_waits},
 };
-use crate::{blocking_mutex::block_in_place, now_ms};
+use crate::now_ms;
+use meh_daemon_common::blocking_mutex::block_in_place;
 use meh_link::{
     api::{
         Endpoint, Hidden, Index, News, Scope, Threads, What, mcp,
@@ -881,7 +882,6 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::blocking_mutex::tests::runs_while_locked;
     use crate::gateway::{
         Gateway, GatewayError,
         base::secrets::{Given, SecretId},
@@ -889,6 +889,7 @@ mod tests {
         shared::access::Moving,
         workflows::{removal, reports},
     };
+    use meh_daemon_common::blocking_mutex::tests::runs_while_locked;
     use meh_link::{
         answer::Failure,
         api::{

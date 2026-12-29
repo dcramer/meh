@@ -1,5 +1,6 @@
 use super::{port_block, processes};
-use crate::{habitat::sandbox::layout::SandboxLayout, ports};
+use crate::habitat::sandbox::layout::SandboxLayout;
+use meh_daemon_common::ports;
 use serde::{Deserialize, Serialize};
 use std::{
     fs, io,

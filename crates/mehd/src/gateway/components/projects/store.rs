@@ -1,14 +1,12 @@
 use super::State;
-use crate::{
-    gateway::{
-        Result, Step, View,
-        base::{
-            Tx,
-            stored_values::{ValueKind, load_all, load_keys, set},
-        },
+use crate::gateway::{
+    Result, Step, View,
+    base::{
+        Tx,
+        stored_values::{ValueKind, load_all, load_keys, set},
     },
-    icon_drawing::Drawn,
 };
+use meh_daemon_common::icon_drawing::Drawn;
 use meh_link::pairing::Bytes;
 use meh_proto::id::{DeviceId, ProjectId};
 use std::collections::BTreeMap;

@@ -1,9 +1,8 @@
 use super::GitHub;
-use crate::{
-    gateway::shared::error::Error,
+use crate::{gateway::shared::error::Error, timed_command::answer_within};
+use meh_daemon_common::{
     git_command::{self, GitError, fed, is_full_id, limited, run_within},
     git_credentials::{Credential, CredentialSource},
-    timed_command::answer_within,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},

@@ -12,16 +12,14 @@ pub use unread::{
 #[cfg(test)]
 pub use unread::{glances_cancel_receivers, seen_latest};
 
-use crate::{
-    gateway::{
-        GatewayError, Result, Step, View,
-        base::{
-            Tx,
-            stored_values::{ValueKind, load_all, set},
-        },
+use crate::gateway::{
+    GatewayError, Result, Step, View,
+    base::{
+        Tx,
+        stored_values::{ValueKind, load_all, set},
     },
-    keyed_lock::KeyedLock,
 };
+use meh_daemon_common::keyed_lock::KeyedLock;
 use meh_extensions::Extension;
 use meh_link::api::views::{Did, mark_of};
 use meh_proto::{

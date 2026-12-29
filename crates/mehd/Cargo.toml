@@ -12,9 +12,7 @@ workspace = true
 [dependencies]
 meh-bundle.workspace = true
 meh-cards.workspace = true
-meh-antigravity.workspace = true
-meh-claude.workspace = true
-meh-codex.workspace = true
+meh-daemon-common.workspace = true
 meh-harness.workspace = true
 meh-extension-db.workspace = true
 meh-extensions.workspace = true
@@ -60,13 +58,12 @@ shlex.workspace = true
 tower-service.workspace = true
 url.workspace = true
 percent-encoding.workspace = true
-serde-saphyr.workspace = true
-semver.workspace = true
 jiff.workspace = true
 
 [dev-dependencies]
 meh-acp.workspace = true
 meh-client.workspace = true
+meh-daemon-common = { workspace = true, features = ["test"] }
 meh-harness = { workspace = true, features = ["test"] }
 meh-link = { workspace = true, features = ["typescript"] }
 meh-thread = { workspace = true, features = ["typescript"] }

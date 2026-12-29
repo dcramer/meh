@@ -5,6 +5,7 @@ mod serving;
 
 use crate::runner_updates::runs;
 use axum::{Router, http::HeaderMap};
+use meh_daemon_common::{home::Home, internet::Internet};
 use meh_link::{
     api::Hidden,
     listen::encrypt,
@@ -26,8 +27,6 @@ use mehd::{
         layout::SandboxLayout,
     },
     harness::{model_service::GetsToItsModels, on_device},
-    home::Home,
-    internet::Internet,
     runner::{
         CallContext, HostCall, ProgramSpec, ScriptKind, SignInSpec, StartScript, StartSession,
         client::Runners, multi_runtime::SandboxHandle,

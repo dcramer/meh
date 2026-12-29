@@ -1,10 +1,8 @@
-use crate::{
-    gateway::{
-        Gateway, GatewayError, Result, View,
-        shared::access::{Caller, RequestedBy},
-    },
-    thread_validation::ThreadValidationError,
+use crate::gateway::{
+    Gateway, GatewayError, Result, View,
+    shared::access::{Caller, RequestedBy},
 };
+use meh_daemon_common::thread_validation::ThreadValidationError;
 use meh_link::{
     answer::{Failure, Request as Asks, read},
     api::{

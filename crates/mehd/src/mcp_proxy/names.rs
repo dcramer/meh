@@ -53,7 +53,7 @@ pub fn in_one_server(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mcp_servers::server_names::assign_name;
+    use meh_daemon_common::mcp_servers::server_names::assign_name;
     use meh_link::servers::{CONNECTORS, CONNECTORS_BEFORE};
 
     const LONGEST: usize = 39;

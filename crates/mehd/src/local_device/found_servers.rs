@@ -3,13 +3,13 @@ use super::{
     folder_guard::{AllowedFolder, FolderGuard},
 };
 use crate::{
-    formatting::error_string,
     harness::{
         on_device,
         servers::{self, Known, OwnSettings, Server},
     },
     repository,
 };
+use meh_daemon_common::formatting::error_string;
 use meh_link::{
     api::{FoundServer, Lent},
     shared::McpServer,

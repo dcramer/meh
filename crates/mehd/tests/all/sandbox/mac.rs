@@ -1,12 +1,11 @@
 use super::{Sandboxed, all_end, grounds, needs_a_sandbox, runners, who_works_in};
+use meh_daemon_common::{home::Home, internet::Internet};
 use meh_proto::id::ThreadId;
 use mehd::{
     habitat::{
         SandboxInstance,
         sandbox::{Grounds, SandboxLauncher, restrict_macos_keychain_lookups},
     },
-    home::Home,
-    internet::Internet,
     runner::{multi_runtime::SandboxHandle, starting::Starts},
 };
 use rustix::process::{Pid, Resource, Rlimit, Signal, getrlimit, kill_process, setrlimit};

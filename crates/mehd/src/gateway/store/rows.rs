@@ -6,9 +6,10 @@ use super::super::{
     bench::{at_once, opened, project},
     workflows::threads::delete_thread,
 };
-use crate::{internet::Internet, now_ms};
+use crate::now_ms;
 use What::*;
 use fixture::{Those, fill, put_builds};
+use meh_daemon_common::internet::Internet;
 use meh_link::{
     api::{Scope, threads::DeleteThread},
     keys::DeviceKey,

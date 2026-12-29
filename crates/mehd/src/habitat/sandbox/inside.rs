@@ -7,8 +7,8 @@ use crate::{
         OnUnsaved, Within, Worktree, apply_unsaved_work_policy, bring_back, is_on_its_own,
         own_branch, uncommitted, why_not,
     },
-    private::remove,
 };
+use meh_daemon_common::private::remove;
 use std::{ffi::OsString, fs, path::Path, time::Duration};
 
 const UNPACKED_WITHIN: Duration = Duration::from_secs(10 * 60);

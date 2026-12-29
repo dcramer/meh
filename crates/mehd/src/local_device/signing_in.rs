@@ -4,15 +4,13 @@ use super::{
     sandboxes::{ANOTHER_ACCOUNT, signs_in_apart},
 };
 use crate::{
-    formatting::error_string,
     habitat::delete,
     install::kept_as,
-    log_error,
-    native_agents::uses_adapter,
-    now_ms,
+    log_error, now_ms,
     runner::{SignInSpec, TerminalSpec},
     search_path,
 };
+use meh_daemon_common::{formatting::error_string, native_agents::uses_adapter};
 use meh_link::{
     api::{
         FoundAccount,

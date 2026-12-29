@@ -1,15 +1,14 @@
 use super::{Server, ServerSetup, ServerTarget, record_server_failure};
-use crate::{
+use crate::{local_device::LocalDevice, process::Programs};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use meh_daemon_common::{
     formatting::error_string,
-    local_device::LocalDevice,
     mcp::{
         Refusal, Run,
         skills::{NotWhole, fetch},
     },
-    process::Programs,
     secrets::heard,
 };
-use base64::{Engine, engine::general_purpose::STANDARD};
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{ConnectorUse, order},
@@ -181,15 +180,15 @@ pub async fn copy_of_a_skill(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
+    use crate::{process, test_worker};
+    use meh_daemon_common::{
         mcp::Cause,
         mcp_servers::{ServerConfig, ServerLifetime, ServerSource},
-        process, test_worker,
     };
     use meh_link::shared::McpServer;
     use meh_proto::id::ConnectorId;
 
-    const PRETEND: &str = include_str!("../../tests/data/mcp.sh");
+    const PRETEND: &str = meh_daemon_common::mcp::TEST_MCP_SERVER_SCRIPT;
     const TOO_LONG: &str = "it took too long";
 
     struct Bench {

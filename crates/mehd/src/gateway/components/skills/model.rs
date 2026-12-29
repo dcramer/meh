@@ -1,7 +1,5 @@
-use crate::{
-    gateway::shared::repositories::LastRead,
-    packs::listed::{Listed, Version},
-};
+use crate::gateway::shared::repositories::LastRead;
+use meh_daemon_common::packs::listed::{Listed, Version};
 use meh_link::api::github::GitHub;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};

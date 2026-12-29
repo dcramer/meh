@@ -1,4 +1,4 @@
-use crate::private;
+use meh_daemon_common::private;
 use serde::{Deserialize, Serialize};
 use std::{fs, io, path::Path};
 

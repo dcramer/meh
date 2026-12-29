@@ -1,8 +1,6 @@
 use super::*;
-use crate::{
-    gateway::base::db::{begin, open},
-    secrets::key_name,
-};
+use crate::gateway::base::db::{begin, open};
+use meh_daemon_common::secrets::key_name;
 use meh_link::{
     api::extensions::{Known, RunsOn},
     habitat::HabitatKind,

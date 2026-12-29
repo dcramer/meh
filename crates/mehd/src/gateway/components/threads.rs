@@ -70,13 +70,10 @@ pub use waiting_starts::{
     start_never_went, starting,
 };
 
-use crate::{
-    gateway::{Result, Step, View, base::Tx},
-    keyed_lock::KeyedLock,
-    media::Media,
-};
+use crate::gateway::{Result, Step, View, base::Tx};
 use copies::Copies;
 use following::Followed;
+use meh_daemon_common::{keyed_lock::KeyedLock, media::Media};
 use meh_proto::id::{DeviceId, MessageId};
 use meh_thread::SteadyClock;
 use std::{collections::BTreeSet, sync::Arc};

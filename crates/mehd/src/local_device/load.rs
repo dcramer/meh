@@ -1,5 +1,6 @@
 use super::{LocalDevice, TRY_AGAIN};
-use crate::{formatting::error_string, runner::Uses, system_load::LoadHistory};
+use crate::{runner::Uses, system_load::LoadHistory};
+use meh_daemon_common::formatting::error_string;
 use meh_link::{
     api::{Report, ask},
     disk::{CleanUp, Own, Taken},

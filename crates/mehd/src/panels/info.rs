@@ -1,5 +1,6 @@
 use super::{Context, Panel, show};
-use crate::{adapter::Reply, formatting::error_string, habitat::LivesIn};
+use crate::{adapter::Reply, habitat::LivesIn};
+use meh_daemon_common::formatting::error_string;
 use meh_link::answer::Failure;
 use meh_proto::ui::{Glance, Shown, Tab, View};
 use serde_json::Value;

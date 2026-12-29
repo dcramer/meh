@@ -1,13 +1,11 @@
-use crate::{
-    gateway::{
-        Gateway, Keep, Result, Step, View, While,
-        base::{
-            Tx,
-            stored_values::{self, ValueKind},
-        },
+use crate::gateway::{
+    Gateway, Keep, Result, Step, View, While,
+    base::{
+        Tx,
+        stored_values::{self, ValueKind},
     },
-    packs::sum_of,
 };
+use meh_daemon_common::packs::sum_of;
 use meh_link::api::flags::Flag;
 use meh_proto::id::DeviceId;
 use serde::{Deserialize, Serialize};

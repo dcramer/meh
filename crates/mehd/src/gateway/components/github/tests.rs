@@ -3,7 +3,7 @@ mod looked_for;
 use super::*;
 use crate::gateway::bench::{Adds, Bench, Worker, hello, on_the_internet, project, summary};
 use crate::gateway::components::extensions::App;
-use crate::{gateway::shared::github::whose, git_request::GitRequest, internet::Internet};
+use crate::gateway::shared::github::whose;
 use axum::{
     Json, Router,
     body::{Body, to_bytes},
@@ -14,6 +14,7 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_core::Stream;
+use meh_daemon_common::{git_request::GitRequest, internet::Internet};
 use meh_link::api::{Report, What, WorkerInfo, members::RemoveDevice, projects::RemoveProject};
 use meh_proto::{
     event::{Archived, Awaited, Checks, PrState, PrStatus, PullRequest, Wait},

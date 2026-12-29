@@ -78,7 +78,7 @@ pub struct Offer {
 }
 
 impl Offer {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test"))]
     pub fn pretend(version: Version, build: BuildNumber) -> Self {
         Self {
             version,

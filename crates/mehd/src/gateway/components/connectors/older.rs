@@ -1,4 +1,4 @@
-use crate::mcp_servers::{ServerConfig, servers_for_project};
+use meh_daemon_common::mcp_servers::{ServerConfig, servers_for_project};
 use meh_link::{servers::plain_name, shared::State as Settings};
 use meh_proto::extension::Package;
 use std::collections::BTreeSet;

@@ -1,14 +1,15 @@
 use super::{Held, LocalDevice};
 use crate::{
     adapter::sessions::{self, Search},
-    formatting::error_string,
     harness::{SignOfASignIn, model_service::GetsToItsModels, on_device},
-    log_error,
-    native_agents::{AdditionalAccountKind, agent_accepting, uses_adapter},
-    repository,
+    log_error, repository,
     runner::{Cloud, ProviderSpec, SignInSpec, says_its_session},
-    secrets::{account_name, chatgpt_name, cloud_name, is_chatgpt, key_name, provider_key},
     store::tidying::OpenThread,
+};
+use meh_daemon_common::{
+    formatting::error_string,
+    native_agents::{AdditionalAccountKind, agent_accepting, uses_adapter},
+    secrets::{account_name, chatgpt_name, cloud_name, is_chatgpt, key_name, provider_key},
 };
 use meh_link::{
     api::{AgentFailure, AgentsThere, FoundAccount, Lent, OwnSignIn, ProjectsThere, WorkerInfo},

@@ -1,6 +1,6 @@
 use super::ProxyState;
-use crate::http_response::text_response;
 use axum::{http::StatusCode, response::Response};
+use meh_daemon_common::http_response::text_response;
 
 pub const GITHUB: &str = "github.com";
 const MAX_RECORDED_BLOCKS: usize = 256;

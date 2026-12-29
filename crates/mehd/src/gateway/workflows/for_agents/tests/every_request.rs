@@ -4,9 +4,9 @@ use crate::{
         bench::{Adds, hello},
         components::github::{self, tests::Desk},
     },
-    mcp::skills::tests::Files,
     now_ms,
 };
+use meh_daemon_common::mcp::skills::tests::Files;
 use meh_link::{
     api::{
         Ask, Finished, ForThread, Order, Report, StartThread, SuggestionAct, ThreadCommand, What,

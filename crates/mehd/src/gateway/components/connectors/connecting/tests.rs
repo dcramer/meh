@@ -1,11 +1,8 @@
 use super::super::serving;
-use crate::{
-    gateway::{
-        Gateway, Keep, While,
-        bench::{Adds, Bench, connector},
-        shared::sign_ins::{self, Access, Network},
-    },
-    internet::Internet,
+use crate::gateway::{
+    Gateway, Keep, While,
+    bench::{Adds, Bench, connector},
+    shared::sign_ins::{self, Access, Network},
 };
 use axum::{
     Json, Router,
@@ -13,6 +10,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::post,
 };
+use meh_daemon_common::internet::Internet;
 use meh_link::{api::connectors::RemoveConnector, shared::McpServer, tls};
 use meh_proto::id::ConnectorId;
 use serde_json::{Value, json};

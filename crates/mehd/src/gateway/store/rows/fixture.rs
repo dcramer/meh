@@ -1,9 +1,7 @@
 use super::What;
+use crate::gateway::{bench::summary, store::Store};
 use crate::{gateway::base::stored_values::ValueKind, now_ms};
-use crate::{
-    gateway::{bench::summary, store::Store},
-    mcp_servers::ServerConfig,
-};
+use meh_daemon_common::mcp_servers::ServerConfig;
 use meh_link::{
     api::{HeldMessage, Listed},
     keys::DeviceKey,

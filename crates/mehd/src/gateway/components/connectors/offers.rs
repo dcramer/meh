@@ -7,12 +7,10 @@ use super::{
     servers::{already_serves, as_listed, is_inside, is_same, leads_to, the_real_one},
 };
 use crate::{
-    formatting::truncate,
     gateway::{Gateway, GatewayError, Result, View, shared::access::Caller},
-    mcp_servers::enabled_services,
     now_ms,
-    packs::sum_of,
 };
+use meh_daemon_common::{formatting::truncate, mcp_servers::enabled_services, packs::sum_of};
 use meh_link::{
     answer::read,
     api::{

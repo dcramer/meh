@@ -12,17 +12,12 @@ pub use actor::recovery::had_active_work;
 
 use crate::{
     adapter::Catalog,
-    blocking_mutex::BlockingMutex,
-    files::Files,
     git::GitError,
     habitat::{
         self, Counted, Folder, Habitat, Host, LivesIn, MadeSince, NewSandbox, NewTree, Repo, Repos,
         Worktree, sandbox::Sandbox,
     },
-    keyed_lock::KeyedLock,
-    log_error,
-    media::{Found, Media},
-    now_ms, repository,
+    log_error, now_ms, repository,
     runner::{Attached, RunId, Runtime, ScriptKind},
     store::{
         Local, Reader, Reads, SavedOutcome, SavedToolCall, Store, StoreError,
@@ -30,6 +25,12 @@ use crate::{
         inbox::{Body, Id, Item, Letter, Letters, NewItem, Told},
         sessions::Left,
     },
+};
+use meh_daemon_common::{
+    blocking_mutex::BlockingMutex,
+    files::Files,
+    keyed_lock::KeyedLock,
+    media::{Found, Media},
     thread_validation::{ThreadValidationError, validate_initial_message},
 };
 use meh_link::{

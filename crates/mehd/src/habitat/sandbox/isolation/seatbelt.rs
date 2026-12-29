@@ -12,11 +12,11 @@ use super::{IsolationBackend, LaunchCommand, ProxyBinding, SandboxSpec, SpawnedS
 use crate::{
     adapter::Reply,
     habitat::sandbox::{egress_proxy::ProxyListener, layout::SandboxLayout},
-    ports::takes_connections,
     processes::Environment,
 };
 use guard::GuardState;
 use macos_paths::MacosPaths;
+use meh_daemon_common::ports::takes_connections;
 use meh_link::habitat::WhyNot;
 use port_block::PortBlock;
 use state::SeatbeltState;

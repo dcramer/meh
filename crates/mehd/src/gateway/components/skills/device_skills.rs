@@ -8,9 +8,9 @@ use crate::{
         base::work::Failed,
         shared::{access::Caller, commands::list_commands},
     },
-    mcp_servers::skill_sources::{SkillSourceEntry, list_skill_sources},
     now_ms,
 };
+use meh_daemon_common::mcp_servers::skill_sources::{SkillSourceEntry, list_skill_sources};
 use meh_link::{
     answer::read,
     api::{

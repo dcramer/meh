@@ -3,13 +3,12 @@ use crate::{
     adapter::Reply,
     agent_socket::bind_unix,
     habitat::sandbox::{egress_proxy::ProxyListener, layout::SandboxLayout},
-    host_environment, private,
     process::Process,
     processes::{Environment, is_served_beside},
     runner::relay,
-    temp_dir::TempDir,
     timed_command::output_within,
 };
+use meh_daemon_common::{host_environment, private, temp_dir::TempDir};
 use meh_link::habitat::WhyNot;
 use meh_proto::id::ThreadId;
 use rustix::{

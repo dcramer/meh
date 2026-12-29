@@ -75,7 +75,7 @@ impl<T> Saved<T> {
 }
 
 impl Pack {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test"))]
     pub fn written(&self) -> io::Result<(String, Vec<u8>)> {
         let plain = serde_json::to_vec(self)?;
         Ok((sum_of(&plain), meh_link::build::pack(&plain)?))

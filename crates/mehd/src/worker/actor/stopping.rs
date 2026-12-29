@@ -8,9 +8,9 @@ use crate::{
         Change, Local, StoreError,
         inbox::{GO_ON, GOAL, Item, ItemChange},
     },
-    thread_validation::ThreadValidationError,
     worker::{Result, WorkerError},
 };
+use meh_daemon_common::thread_validation::ThreadValidationError;
 use meh_link::api::ThreadCommand;
 use meh_proto::{
     event::{Archived, EventKind, NotePermission, Sender},

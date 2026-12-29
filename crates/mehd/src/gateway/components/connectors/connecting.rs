@@ -1,13 +1,11 @@
 #[cfg(test)]
 mod tests;
 
-use crate::{
-    gateway::{
-        Gateway,
-        shared::sign_ins::{self, Access, ConnectorClient},
-    },
-    mcp::{Address, Client, Era, Hidden, Place, Refusal},
+use crate::gateway::{
+    Gateway,
+    shared::sign_ins::{self, Access, ConnectorClient},
 };
+use meh_daemon_common::mcp::{Address, Client, Era, Hidden, Place, Refusal};
 use meh_link::{address, shared::Whose};
 use url::Url;
 

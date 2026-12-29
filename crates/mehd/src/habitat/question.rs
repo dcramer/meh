@@ -2,8 +2,9 @@ use super::{
     search,
     worktree::{self, Worktree},
 };
-use crate::{formatting::error_string, git::GitError, worker::WorkerError};
+use crate::{git::GitError, worker::WorkerError};
 use meh_cards::{detect_image_mime, is_one};
+use meh_daemon_common::formatting::error_string;
 use meh_proto::{
     cards::mime_of,
     content::MODEL,

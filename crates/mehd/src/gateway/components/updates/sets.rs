@@ -3,16 +3,16 @@ use super::{
     handing::{TurnedDown, has_ended},
     put_handed, show,
 };
-use crate::{
-    blocking_mutex::block_in_place,
-    gateway::{
-        Gateway, GatewayError, Keep, Result, Step, View, While,
-        base::{
-            Tx,
-            stored_values::{ValueKind, load_all, set},
-        },
-        shared::access::Caller,
+use crate::gateway::{
+    Gateway, GatewayError, Keep, Result, Step, View, While,
+    base::{
+        Tx,
+        stored_values::{ValueKind, load_all, set},
     },
+    shared::access::Caller,
+};
+use meh_daemon_common::{
+    blocking_mutex::block_in_place,
     incoming_file::{self, IncomingBuild, ReceivedFile},
 };
 use meh_link::{
@@ -332,11 +332,11 @@ fn why_not(view: &View, set: &Set) -> std::result::Result<(), Failure> {
         ));
     }
     let running = own.update.build.as_ref();
-    let running = running.ok_or(crate::update::CANT_REPLACE)?;
+    let running = running.ok_or(meh_daemon_common::update::CANT_REPLACE)?;
     let sum = set.sum_of(&running.file);
     let sum = sum.ok_or_else(|| format!("it has nothing for your gateway, {}", running.file))?;
     if running.cant_be_replaced && sum != running.sum {
-        return Err(crate::update::CANT_REPLACE.into());
+        return Err(meh_daemon_common::update::CANT_REPLACE.into());
     }
     let held = state.sets.running.as_ref().map(|held| held.set.number);
     let runs = own.update.number().max(held);

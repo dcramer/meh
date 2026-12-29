@@ -2,7 +2,8 @@ use super::{
     McpProxy, names,
     skills::{NAMES_BEFORE, listed::LIST},
 };
-use crate::{local_device::LocalDevice, log_error, mcp::Answer, tools::in_text};
+use crate::{local_device::LocalDevice, log_error, tools::in_text};
+use meh_daemon_common::mcp::Answer;
 use meh_link::servers::CONNECTORS_BEFORE;
 use meh_proto::id::ThreadId;
 use serde_json::{Value, json};

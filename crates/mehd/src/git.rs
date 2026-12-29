@@ -1,4 +1,5 @@
-use crate::{git_command, search_path};
+use crate::search_path;
+use meh_daemon_common::git_command;
 use std::{ffi::OsStr, path::Path, process::Command, time::Duration};
 
 pub use git_command::{GitError, Result, fed, is_full_id, limited, run, run_within};

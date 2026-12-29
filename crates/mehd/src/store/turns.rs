@@ -571,7 +571,7 @@ mod tests {
         tests::{with_old_thread, with_thread},
     };
     use super::*;
-    use crate::migrate::migrate;
+    use meh_daemon_common::migrate::migrate;
     use meh_proto::{
         content::Block,
         event::{Step, StepKind, StepStatus, Usage, WaitEnd},

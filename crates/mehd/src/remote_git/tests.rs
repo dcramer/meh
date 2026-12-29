@@ -1,7 +1,6 @@
 use super::*;
 use crate::{
     git::git,
-    git_credentials::Credential,
     repository::{
         clone, fetch,
         fixture::{commit, give_identity},
@@ -14,6 +13,7 @@ use axum::{
     http::{HeaderMap, HeaderName, Method, StatusCode, Uri},
     response::{IntoResponse, Response},
 };
+use meh_daemon_common::git_credentials::Credential;
 use meh_testing::{GitQuery, GitServer, TestDir};
 use std::{
     fs,

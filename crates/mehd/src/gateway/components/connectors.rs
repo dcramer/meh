@@ -21,10 +21,8 @@ mod tools;
 mod trying;
 mod without_sign_in;
 
-use crate::{
-    gateway::{GatewayError, Result, Step, View, base::Tx, shared::sign_ins},
-    internet::Internet,
-};
+use crate::gateway::{GatewayError, Result, Step, View, base::Tx, shared::sign_ins};
+use meh_daemon_common::internet::Internet;
 use meh_link::{
     api::{ConnectorsThere, Heard, News, tools::ConnectorTools},
     shared::Whose,

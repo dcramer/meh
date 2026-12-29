@@ -4,6 +4,10 @@ use crate::{
     asks::{Asks, change, sets_key},
     kept,
 };
+use meh_daemon_common::{
+    config::{Before, Config, Role, Taken},
+    home::Home,
+};
 use meh_link::{
     api::{
         ErrorCode, Hidden, Index, Linked, Moved, Order, Report, Reports, What, WorkerCommand,
@@ -27,10 +31,6 @@ use meh_link::{
 use meh_proto::{
     id::{ConnectorId, DeviceId, ProjectId},
     system::System,
-};
-use mehd::{
-    config::{Before, Config, Role, Taken},
-    home::Home,
 };
 use serde_json::{Value, json};
 use std::{

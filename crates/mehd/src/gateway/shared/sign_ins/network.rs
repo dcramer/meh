@@ -1,4 +1,4 @@
-use crate::internet::Internet;
+use meh_daemon_common::internet::Internet;
 use meh_link::{
     keyed::{Follows, Sender},
     listen::leads_near,

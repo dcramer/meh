@@ -72,7 +72,7 @@ impl Habitat for Folder {
                 resolve_path_with_home(root, limits.home.as_deref(), &path, limits.allow_directory);
             let resolved = resolved.and_then(|found| {
                 let is_secret = limits.files_root.as_deref().is_some_and(|files_root| {
-                    crate::files::path_touches_secrets(files_root, &found)
+                    meh_daemon_common::files::path_touches_secrets(files_root, &found)
                 });
                 match is_secret {
                     true => Err(ExportError::IsASecret),

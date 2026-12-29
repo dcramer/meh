@@ -100,10 +100,8 @@ impl Store {
 mod tests {
     use super::super::{Change, STEPS, tests::with_thread};
     use super::*;
-    use crate::{
-        habitat::{SandboxInstance, sandbox::layout::SandboxLayout},
-        migrate::migrate,
-    };
+    use crate::habitat::{SandboxInstance, sandbox::layout::SandboxLayout};
+    use meh_daemon_common::migrate::migrate;
 
     fn known(store: &Store) -> Vec<String> {
         let all = store.reads().sessions().unwrap();

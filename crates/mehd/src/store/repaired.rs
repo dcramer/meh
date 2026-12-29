@@ -1,4 +1,4 @@
-use crate::migrate::Failure;
+use meh_daemon_common::migrate::Failure;
 use meh_proto::event::{Event, EventKind, Usage};
 use rusqlite::{Transaction, params};
 
@@ -83,7 +83,7 @@ fn its_own(turn: &Usage, so_far: &Usage) -> Usage {
 mod tests {
     use super::super::{STEPS, Store, tests::with_thread};
     use super::*;
-    use crate::migrate::migrate;
+    use meh_daemon_common::migrate::migrate;
     use meh_proto::{event::TurnEnd, id::ThreadId};
     use rusqlite::Connection;
 

@@ -247,4 +247,36 @@ impl Internet {
     pub fn lets(&self, address: SocketAddr) -> bool {
         self.names.as_ref().is_some_and(|names| names.lets(address))
     }
+
+    #[cfg(any(test, feature = "test"))]
+    pub fn led_by(
+        builder: ClientBuilder,
+        look_up: impl Fn(&str) -> Vec<&'static str> + Send + Sync + 'static,
+        pretend: Option<SocketAddr>,
+    ) -> Self {
+        let look_up: meh_link::names::LookUp = std::sync::Arc::new(move |name| {
+            let found = look_up(&name).into_iter().map(|at| at.parse().unwrap());
+            let found: Vec<_> = found.collect();
+            Box::pin(async move {
+                match found.is_empty() {
+                    true => Err(std::io::ErrorKind::NotFound.into()),
+                    false => Ok(found),
+                }
+            })
+        });
+        Self::with(builder, Leads::By(Names::of(look_up, |_| false, pretend)))
+    }
+
+    #[cfg(any(test, feature = "test"))]
+    pub async fn serves_over_tls(router: axum::Router) -> SocketAddr {
+        let certificate = meh_link::tls::GatewayCertificate::generate().unwrap();
+        let config = std::sync::Arc::new(certificate.server_config().unwrap());
+        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let listener = meh_link::listen::encrypt(listener, config.into(), None).unwrap();
+        let at = listener.address;
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        at
+    }
 }

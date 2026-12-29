@@ -521,7 +521,7 @@ impl<'a> LookUps<'a> {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test"))]
 pub mod tests {
     use super::*;
     use axum::{
@@ -629,6 +629,7 @@ pub mod tests {
         })
     }
 
+    #[cfg(test)]
     fn read(root: &str) -> Served {
         Served::read(refunds(root)).unwrap()
     }
@@ -672,6 +673,7 @@ pub mod tests {
         assert!(matches!(fetches().await, Err(NotWhole::Because(_))));
     }
 
+    #[cfg(test)]
     fn hello() -> Value {
         json!({"capabilities": {"extensions": {SKILLS: {}}}})
     }

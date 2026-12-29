@@ -1,11 +1,11 @@
 use crate::{
-    formatting::error_string,
     git_proxy::ProxyUse,
     habitat,
     local_device::LocalDevice,
     repository::{self, Toward},
     worker::WorkerError,
 };
+use meh_daemon_common::formatting::error_string;
 use meh_link::{
     answer::{Answer, Failure, FailureKind, Request, read},
     api::{

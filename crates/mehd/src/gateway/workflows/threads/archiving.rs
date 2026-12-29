@@ -11,8 +11,8 @@ use crate::{
         },
     },
     log_error, now_ms,
-    thread_validation::ThreadValidationError,
 };
+use meh_daemon_common::thread_validation::ThreadValidationError;
 use meh_link::{
     answer::{Failure, read},
     api::{

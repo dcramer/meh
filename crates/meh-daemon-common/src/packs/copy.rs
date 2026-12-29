@@ -68,7 +68,7 @@ impl Copy {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test"))]
 pub mod tests {
     use super::*;
     use meh_link::pairing::Bytes;
@@ -84,6 +84,7 @@ pub mod tests {
         files.collect()
     }
 
+    #[cfg(test)]
     #[test]
     fn a_copy_is_only_read_as_what_its_sum_says() {
         let its = Copy::of(files(&[("scripts/go.sh", "echo hi", true)])).unwrap();
@@ -99,6 +100,7 @@ pub mod tests {
         }
     }
 
+    #[cfg(test)]
     #[test]
     fn no_file_of_a_copy_leads_out_of_its_folder() {
         for path in ["../a", "/a", "a/../../b", ""] {

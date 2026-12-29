@@ -14,13 +14,13 @@ use crate::{
         Reply, Repos, Restored, StagedDeletion, WorktreeStatus,
         worktree::{self, Within, Worktree, why_off_its_own},
     },
-    private::remove,
     repository::{
         self, ForAgents, Toward, agent_worktree_include_files, for_agents, worktree_include_files,
     },
     runner::{NoAnswer, Runtime},
     worker::WorkerError,
 };
+use meh_daemon_common::private::remove;
 use meh_link::api::Commits;
 use meh_proto::{folder::Look as InFolder, id::ThreadId, remote::github_repository};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};

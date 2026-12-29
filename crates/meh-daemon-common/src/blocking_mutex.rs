@@ -34,7 +34,7 @@ impl<T> BlockingMutex<T> {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test"))]
 pub mod tests {
     use meh_testing::pretend_it_takes;
     use rusqlite::Connection;

@@ -1,10 +1,10 @@
-use crate::{
+use crate::gateway::base::{
+    Tx,
+    db::{Stored, id, json, parse, those_read},
+    stored_values::{ValueKind, load_all},
+};
+use meh_daemon_common::{
     blob_extraction::{ExtractedBlob, extract},
-    gateway::base::{
-        Tx,
-        db::{Stored, id, json, parse, those_read},
-        stored_values::{ValueKind, load_all},
-    },
     migrate::Failure,
 };
 use meh_link::api::{HeldAnswer, HeldMessage, Listed, Starting};

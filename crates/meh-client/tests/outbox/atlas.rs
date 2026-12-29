@@ -3,6 +3,7 @@ use meh_client::{
     now_ms,
     reconnect::{self, Connected},
 };
+use meh_daemon_common::home::Home;
 use meh_link::{
     api::{
         Endpoint, Index,
@@ -26,9 +27,7 @@ use meh_testing::Timeline;
 use mehd::{
     adapter::{Catalog, Inspected, Launch, NotStarted, Prepared, Reply},
     gateway::Gateway,
-    gateway_server,
-    home::Home,
-    link,
+    gateway_server, link,
     local_device::LocalDevice,
     runner::{
         ProgramMatch, RunningScript, Runtime, SignInSpec, StartResult, StartScript, StartSession,

@@ -2,7 +2,7 @@
 pub mod tests;
 
 use super::super::shared::settings::TABLES;
-use crate::migrate::Failure;
+use meh_daemon_common::migrate::Failure;
 use rusqlite::{Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

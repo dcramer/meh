@@ -1,4 +1,5 @@
-use crate::{local_device::skills::storage::SkillFile, mcp::skills::SHEET};
+use crate::local_device::skills::storage::SkillFile;
+use meh_daemon_common::mcp::skills::SHEET;
 use serde::Serialize;
 use std::{ops::Not, path::Path};
 

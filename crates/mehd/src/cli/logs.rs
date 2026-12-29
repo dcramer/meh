@@ -3,9 +3,10 @@ use super::{
     reach::{self, Reach},
 };
 use crate::{
-    config, formatting, log,
+    log,
     problem::{Problem, Result},
 };
+use meh_daemon_common::{config, formatting};
 use meh_link::api::members::{Did, GetLog};
 use serde_json::json;
 use std::time::Duration;

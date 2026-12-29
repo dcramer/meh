@@ -1,10 +1,9 @@
 use crate::{
-    doctor,
-    formatting::error_string,
-    gateway_transfer,
+    doctor, gateway_transfer,
     local_device::LocalDevice,
     runner::{Cloud, Replay},
 };
+use meh_daemon_common::formatting::error_string;
 use meh_link::{
     answer::{Answer, answer, answer_now, fine},
     api::{TerminalAction, TerminalChunk, WorkerCommand},

@@ -1,4 +1,4 @@
-use crate::host_environment::is_wsl;
+use meh_daemon_common::host_environment::is_wsl;
 use meh_link::hardware::{self, Hardware};
 use std::collections::BTreeSet;
 

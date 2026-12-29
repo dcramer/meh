@@ -16,8 +16,8 @@ use crate::{
         },
     },
     now_ms,
-    secrets::whose_sign_in,
 };
+use meh_daemon_common::secrets::whose_sign_in;
 use meh_link::shared::Whose;
 use meh_link::{
     answer::Failure,

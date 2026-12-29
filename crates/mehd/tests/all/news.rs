@@ -1,3 +1,4 @@
+use meh_daemon_common::home::Home;
 use meh_link::shared::Setup;
 use meh_proto::{
     content::Block,
@@ -7,7 +8,6 @@ use meh_proto::{
 };
 use mehd::{
     adapter::{Catalog, Inspected, Launch, NotStarted, Prepared, Reply},
-    home::Home,
     local_device::LocalDevice,
     runner::{
         ProgramMatch, RunningScript, Runtime, SignInSpec, StartResult, StartScript, StartSession,

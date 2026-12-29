@@ -6,9 +6,9 @@ use super::{
     model::{CAN_CHANGE, CHANGED_SINCE, NOT_LISTED},
     refused,
 };
-use crate::packs::listed::Version;
-use crate::{
-    gateway::{Gateway, Result, View, shared::access::Caller},
+use crate::gateway::{Gateway, Result, View, shared::access::Caller};
+use meh_daemon_common::packs::listed::Version;
+use meh_daemon_common::{
     mcp::skills::SHEET,
     packs::{Saved, as_shown, as_text, copy::Copy, frontmatter::whole},
 };

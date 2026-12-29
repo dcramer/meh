@@ -26,7 +26,7 @@ use crate::gateway::{
     shared::{access::Asker, repositories},
     workflows::tidying::tidies_clones,
 };
-use crate::git_credentials::CredentialHelper;
+use meh_daemon_common::git_credentials::CredentialHelper;
 use meh_link::api::{
     Hidden,
     extensions::{

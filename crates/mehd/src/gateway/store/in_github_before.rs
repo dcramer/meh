@@ -1,11 +1,11 @@
 use super::{STEPS, Store, open};
-use crate::{
-    gateway::{
-        Apps, Elsewhere, Gateway, Keep, While,
-        base::secrets::SecretId,
-        bench::opened,
-        shared::{github::whose, sign_ins::App},
-    },
+use crate::gateway::{
+    Apps, Elsewhere, Gateway, Keep, While,
+    base::secrets::SecretId,
+    bench::opened,
+    shared::{github::whose, sign_ins::App},
+};
+use meh_daemon_common::{
     home::Home,
     internet::Internet,
     migrate::migrate,

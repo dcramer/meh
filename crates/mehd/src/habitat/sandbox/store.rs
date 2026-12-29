@@ -2,10 +2,10 @@ use super::objects::{change_refs, existing};
 use crate::{
     git::{Result, exact, fed, git, is_full_id, run, without_settings},
     git_proxy::GitProxy,
-    private::remove_if_there,
     remote_git::{GIVES_UP, Read},
     repository::{fetch, one_at_a_time},
 };
+use meh_daemon_common::private::remove_if_there;
 use std::{
     collections::{BTreeMap, HashSet},
     fs, io,

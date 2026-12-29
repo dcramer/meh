@@ -196,19 +196,19 @@ pub struct WireRefusal {
     pub may_have_happened: bool,
 }
 
-impl From<crate::mcp::Refusal> for WireRefusal {
-    fn from(refusal: crate::mcp::Refusal) -> Self {
+impl From<meh_daemon_common::mcp::Refusal> for WireRefusal {
+    fn from(refusal: meh_daemon_common::mcp::Refusal) -> Self {
         Self {
             code: refusal.code,
             message: refusal.message,
             printed: refusal.printed,
             cause: match refusal.cause {
-                crate::mcp::Cause::Answered => WireCause::Answered,
-                crate::mcp::Cause::NotLetIn => WireCause::NotLetIn,
-                crate::mcp::Cause::NoProgram => WireCause::NoProgram,
-                crate::mcp::Cause::Down => WireCause::Down,
-                crate::mcp::Cause::Ended => WireCause::Ended,
-                crate::mcp::Cause::Other => WireCause::Other,
+                meh_daemon_common::mcp::Cause::Answered => WireCause::Answered,
+                meh_daemon_common::mcp::Cause::NotLetIn => WireCause::NotLetIn,
+                meh_daemon_common::mcp::Cause::NoProgram => WireCause::NoProgram,
+                meh_daemon_common::mcp::Cause::Down => WireCause::Down,
+                meh_daemon_common::mcp::Cause::Ended => WireCause::Ended,
+                meh_daemon_common::mcp::Cause::Other => WireCause::Other,
             },
             wants_a_new_greeting: refusal.wants_a_new_greeting,
             may_have_happened: refusal.may_have_happened,
@@ -216,19 +216,19 @@ impl From<crate::mcp::Refusal> for WireRefusal {
     }
 }
 
-impl From<WireRefusal> for crate::mcp::Refusal {
+impl From<WireRefusal> for meh_daemon_common::mcp::Refusal {
     fn from(refusal: WireRefusal) -> Self {
         Self {
             code: refusal.code,
             message: refusal.message,
             printed: refusal.printed,
             cause: match refusal.cause {
-                WireCause::Answered => crate::mcp::Cause::Answered,
-                WireCause::NotLetIn => crate::mcp::Cause::NotLetIn,
-                WireCause::NoProgram => crate::mcp::Cause::NoProgram,
-                WireCause::Down => crate::mcp::Cause::Down,
-                WireCause::Ended => crate::mcp::Cause::Ended,
-                WireCause::Other => crate::mcp::Cause::Other,
+                WireCause::Answered => meh_daemon_common::mcp::Cause::Answered,
+                WireCause::NotLetIn => meh_daemon_common::mcp::Cause::NotLetIn,
+                WireCause::NoProgram => meh_daemon_common::mcp::Cause::NoProgram,
+                WireCause::Down => meh_daemon_common::mcp::Cause::Down,
+                WireCause::Ended => meh_daemon_common::mcp::Cause::Ended,
+                WireCause::Other => meh_daemon_common::mcp::Cause::Other,
             },
             wants_a_new_greeting: refusal.wants_a_new_greeting,
             may_have_happened: refusal.may_have_happened,

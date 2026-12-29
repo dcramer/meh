@@ -1,14 +1,11 @@
-use crate::{
-    gateway::{
-        Gateway, View,
-        components::{
-            connectors,
-            skills::{Fetching, Provider, Says, Unhad},
-        },
+use crate::gateway::{
+    Gateway, View,
+    components::{
+        connectors,
+        skills::{Fetching, Provider, Says, Unhad},
     },
-    mcp::skills::NotWhole,
-    packs::listed::Version,
 };
+use meh_daemon_common::{mcp::skills::NotWhole, packs::listed::Version};
 use meh_link::shared::Whose;
 
 pub const PROVIDER: Provider = Provider {

@@ -8,9 +8,9 @@ use crate::{
         layout::SandboxLayout,
     },
     processes::Environment,
-    temp_dir::TempDir,
     timed_command::answer_within,
 };
+use meh_daemon_common::temp_dir::TempDir;
 use meh_proto::id::ThreadId;
 use std::{
     fs,

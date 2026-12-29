@@ -2,9 +2,9 @@ use super::installed;
 use crate::{
     harness::Described,
     local_device::LocalDevice,
-    native_agents::uses_adapter,
     runner::{AdapterSpec, SignInSpec},
 };
+use meh_daemon_common::native_agents::uses_adapter;
 use meh_link::shared::State;
 use meh_proto::{
     extension::{Agent, in_root, ours_in},

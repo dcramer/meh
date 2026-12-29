@@ -4,9 +4,9 @@ pub use passing::passes;
 
 use super::access::Caller;
 use crate::gateway::{Gateway, GatewayError, Result};
-use crate::random_token::random_token;
 use axum::body::{Body, BodyDataStream, Bytes};
 use futures_core::Stream;
+use meh_daemon_common::random_token::random_token;
 use meh_link::{
     answer::{Request, read},
     api::What,

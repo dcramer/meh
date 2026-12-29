@@ -6,7 +6,6 @@ use super::{
     },
 };
 use crate::{
-    blob_extraction::extract,
     gateway::{
         Core, Gateway, GatewayError, Keep, Result, Step, View, While,
         base::work::Failed,
@@ -20,8 +19,8 @@ use crate::{
         },
     },
     log_error, now_ms,
-    thread_validation::validate_initial_message,
 };
+use meh_daemon_common::{blob_extraction::extract, thread_validation::validate_initial_message};
 use meh_link::{
     answer::{Failure, FailureKind, read},
     api::{

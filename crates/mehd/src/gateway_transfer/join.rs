@@ -1,11 +1,14 @@
 use crate::{
-    config::{Config, Role},
     gateway::{Gateway, GatewayError},
     gateway_transfer::{pause, reachability::reachable, refusal, request_restart, resume},
-    home::Home,
-    machine_id, now_ms,
-    private::remove_or_report,
+    now_ms,
     worker::Worker,
+};
+use meh_daemon_common::{
+    config::{Config, Role},
+    home::Home,
+    machine_id,
+    private::remove_or_report,
 };
 use meh_link::{
     api::moving::JoinGateway,

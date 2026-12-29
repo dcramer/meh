@@ -1,9 +1,11 @@
 use super::{super::LocalDevice, NotChecked, group_access_fix};
 use crate::{
-    group_access, log_error,
-    mcp_servers::{self, ServerConfig, ServerSource},
-    search_path,
+    log_error, search_path,
     worker::{Worker, WorkerError},
+};
+use meh_daemon_common::{
+    group_access,
+    mcp_servers::{self, ServerConfig, ServerSource},
 };
 use meh_link::{
     api::extensions::{Check, ExtensionThere},

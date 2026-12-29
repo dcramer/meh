@@ -1,7 +1,5 @@
-use crate::{
-    gateway::{Gateway, View},
-    http_stream::ActivityTracker,
-};
+use crate::gateway::{Gateway, View};
+use meh_daemon_common::http_stream::ActivityTracker;
 use meh_proto::id::DeviceId;
 use std::time::Duration;
 use tokio::sync::watch;

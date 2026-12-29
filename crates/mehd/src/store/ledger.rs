@@ -284,7 +284,7 @@ impl Reads<'_> {
 mod tests {
     use super::super::{Change, STEPS, insert_event, tests::with_thread};
     use super::*;
-    use crate::migrate::migrate;
+    use meh_daemon_common::migrate::migrate;
     use meh_link::api::usage::Ended;
     use meh_proto::{
         event::{TurnEnd, Usage},

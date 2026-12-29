@@ -1,4 +1,4 @@
-use crate::group_access::{GroupAccess, check_path};
+use meh_daemon_common::group_access::{GroupAccess, check_path};
 use meh_proto::extension::{Fix, Lack, Works};
 use std::path::Path;
 

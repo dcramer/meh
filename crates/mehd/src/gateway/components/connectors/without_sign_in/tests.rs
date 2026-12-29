@@ -1,13 +1,10 @@
 use super::*;
-use crate::{
-    gateway::{
-        bench::{Adds, Bench, Laptop, Worker, connector, project},
-        components::{
-            connectors::{requests::sign_out, skills::has_skills, trying},
-            skills::tests::{comes, given, reads, turns},
-        },
+use crate::gateway::{
+    bench::{Adds, Bench, Laptop, Worker, connector, project},
+    components::{
+        connectors::{requests::sign_out, skills::has_skills, trying},
+        skills::tests::{comes, given, reads, turns},
     },
-    mcp::skills::tests::resource,
 };
 use axum::{
     Json, Router,
@@ -15,6 +12,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::post,
 };
+use meh_daemon_common::mcp::skills::tests::resource;
 use meh_link::{
     api::{
         Scope,

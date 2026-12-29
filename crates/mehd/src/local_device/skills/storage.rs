@@ -1,7 +1,5 @@
-use crate::{
-    habitat::delete,
-    packs::{Saved, copy::Copy},
-};
+use crate::habitat::delete;
+use meh_daemon_common::packs::{Saved, copy::Copy};
 use meh_link::api::mismatches::{MOST_FILES, Was};
 use similar::{ChangeTag, TextDiff};
 use std::{
@@ -347,7 +345,7 @@ fn permission_bits(about: &fs::Metadata) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
+    use meh_daemon_common::{
         mcp::skills::tests::REFUNDS,
         packs::copy::{sum_of_all, tests::files},
     };

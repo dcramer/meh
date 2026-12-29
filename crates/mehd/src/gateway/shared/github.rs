@@ -12,8 +12,10 @@ use crate::{
         error::{Error, Result},
         repositories::Looks,
     },
-    git_credentials::CredentialHelper,
     now_ms,
+};
+use meh_daemon_common::{
+    git_credentials::CredentialHelper,
     secrets::{Hears, heard},
 };
 use meh_link::{
@@ -469,8 +471,8 @@ impl GitHub {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::secrets::mark_of;
     use axum::{Router, http::HeaderMap as Headers};
+    use meh_daemon_common::secrets::mark_of;
     use tokio::net::TcpListener;
 
     #[tokio::test]

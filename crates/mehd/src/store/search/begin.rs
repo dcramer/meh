@@ -1,5 +1,6 @@
 use super::{Change, change, changed_files};
-use crate::{migrate::Failure, store::Result};
+use crate::store::Result;
+use meh_daemon_common::migrate::Failure;
 use meh_proto::{event::Event, id::ThreadId};
 use rusqlite::{Connection, Transaction, params};
 

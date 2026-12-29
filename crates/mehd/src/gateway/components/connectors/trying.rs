@@ -10,8 +10,8 @@ use crate::{
         shared::{access::Caller, sign_ins},
     },
     now_ms,
-    secrets::connector_secrets,
 };
+use meh_daemon_common::secrets::connector_secrets;
 use meh_link::{
     api::{
         Lent, Scope,

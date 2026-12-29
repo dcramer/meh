@@ -13,8 +13,8 @@ use crate::{
         },
     },
     log_error, now_ms,
-    update::rollback::REACHES_WITHIN,
 };
+use meh_daemon_common::update::rollback::REACHES_WITHIN;
 use meh_link::{
     api::{
         AppInfo, News, WorkerInfo,

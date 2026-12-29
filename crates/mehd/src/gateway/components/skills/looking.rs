@@ -12,8 +12,8 @@ use crate::{
         shared::repositories::{self, Head, Reader},
     },
     now_ms,
-    packs::listed::Listed,
 };
+use meh_daemon_common::packs::listed::Listed;
 use meh_link::{
     api::work::{Key, Kind},
     shared::{SkillsFrom, Whose},

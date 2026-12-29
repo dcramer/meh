@@ -2,9 +2,9 @@ use super::{
     offered::Offered,
     storage::{FileDiffs, SkillArchiveCache, SkillFile, materialize_skill_dir},
 };
-use crate::{
+use crate::local_device::LocalDevice;
+use meh_daemon_common::{
     formatting::error_string,
-    local_device::LocalDevice,
     packs::{Saved, copy::Copy},
 };
 use meh_link::api::{mismatches::Mismatch, order::GivenSkill};

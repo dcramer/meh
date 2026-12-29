@@ -28,6 +28,13 @@ pub use stdio::{Program, Run, Start};
 
 const APPS: &str = "io.modelcontextprotocol/ui";
 pub const PAGE: &str = "text/html;profile=mcp-app";
+#[cfg(any(test, feature = "test"))]
+pub const TEST_MCP_SERVER_SCRIPT: &str = include_str!("../tests/data/mcp.sh");
+
+#[cfg(any(test, feature = "test"))]
+pub fn test_mcp_server_script_path() -> std::path::PathBuf {
+    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/mcp.sh")
+}
 
 const PASSED_ON: [&str; 7] = [
     "resources/list",

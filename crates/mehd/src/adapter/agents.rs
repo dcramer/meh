@@ -11,11 +11,11 @@ use crate::{
         model_service::Told, on_device,
     },
     install::{self, Installer, Program},
-    native_agents::uses_adapter,
     processes::Environment,
     runner::{PlanSpec, ProgramSpec, Runtime, SessionSetup, SidecarSpec, SignInSpec, StartSession},
     search_path,
 };
+use meh_daemon_common::native_agents::uses_adapter;
 use meh_link::{
     keyed::{Follows, Sender},
     release::Version,
@@ -618,10 +618,10 @@ mod tests {
     use super::*;
     use crate::{
         adapter::Work,
-        agent_releases::tests::where_codex_is,
         processes::Uses,
         runner::{CallContext, HostCall, ProgramMatch, RunningScript, StartResult, StartScript},
     };
+    use meh_daemon_common::agent_releases::tests::where_codex_is;
     use meh_proto::{event::ModelChoice, usage_totals::UsageTotals};
     use meh_testing::write_stub_script;
     use serde_json::Value;

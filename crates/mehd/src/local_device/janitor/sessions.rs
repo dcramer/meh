@@ -1,8 +1,6 @@
 use super::RetryBackoff;
-use crate::{
-    local_device::LocalDevice, log_error, store::sessions::Left, update::rollback::is_on_trial,
-    worker::WorkerError,
-};
+use crate::{local_device::LocalDevice, log_error, store::sessions::Left, worker::WorkerError};
+use meh_daemon_common::update::rollback::is_on_trial;
 use meh_proto::id::ProfileId;
 use std::{collections::BTreeMap, time::Instant};
 

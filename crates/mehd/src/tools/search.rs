@@ -1,10 +1,6 @@
 use super::{Answer, everyone, projects};
-use crate::{
-    formatting::{error_string, relative_time},
-    local_device::LocalDevice,
-    names, now_ms,
-    problem::Problem,
-};
+use crate::{local_device::LocalDevice, names, now_ms, problem::Problem};
+use meh_daemon_common::formatting::{error_string, relative_time};
 use meh_link::{
     api::{ask, threads::SearchThreads},
     search::By,

@@ -12,8 +12,6 @@ use crate::{
     adapter::{Reply, sessions::copy_all},
     habitat::worktree::delete,
     harness::{model_service::GetsToItsModels, on_device},
-    home::Home,
-    internet::Internet,
     log_error,
     processes::Environment,
     runner::{
@@ -24,6 +22,7 @@ use crate::{
     },
     search_path,
 };
+use meh_daemon_common::{home::Home, internet::Internet};
 use meh_proto::id::ThreadId;
 use std::{
     fs, io,

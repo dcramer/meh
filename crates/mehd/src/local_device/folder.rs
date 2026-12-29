@@ -1,8 +1,6 @@
 use super::LocalDevice;
-use crate::{
-    formatting::error_string,
-    habitat::{Question, is_external_spelling},
-};
+use crate::habitat::{Question, is_external_spelling};
+use meh_daemon_common::formatting::error_string;
 use meh_link::answer::{Answer, FailureKind};
 use meh_proto::{
     folder::{Found, Look, Seen, Watched},

@@ -1,11 +1,11 @@
 use super::{LOOKS_WITHIN, TOOL};
 use crate::{
     local_device::LocalDevice,
-    mcp::{
-        Refusal,
-        skills::{GET, Served, are_served, isnt_there},
-    },
     mcp_proxy::{McpProxy, ServerTarget},
+};
+use meh_daemon_common::mcp::{
+    Refusal,
+    skills::{GET, Served, are_served, isnt_there},
 };
 use meh_link::api::{ask::WantSkill, skills::SkillIs};
 use meh_proto::id::ThreadId;

@@ -1,16 +1,14 @@
 use super::*;
-use crate::{
-    gateway::{
-        Keep, While,
-        bench::{Adds, Bench, Laptop, connector, project, with_a_thread},
-        components::{
-            connectors::requests::get_connector_tools,
-            skills::tests::{copies_of, gets, given, loses, reads, sets, turns},
-        },
-        shared::{access::Caller, flags},
+use crate::gateway::{
+    Keep, While,
+    bench::{Adds, Bench, Laptop, connector, project, with_a_thread},
+    components::{
+        connectors::requests::get_connector_tools,
+        skills::tests::{copies_of, gets, given, loses, reads, sets, turns},
     },
-    mcp::skills::tests::Files,
+    shared::{access::Caller, flags},
 };
+use meh_daemon_common::mcp::skills::tests::Files;
 use meh_link::{
     api::{
         Scope,
@@ -469,7 +467,7 @@ fn one_whose_name_no_agent_can_use_or_another_has_is_left_out() {
 #[tokio::test]
 async fn a_file_that_isnt_the_listed_one_is_never_shown() {
     let shop = Shop::new().await;
-    let sheet = crate::mcp::skills::tests::REFUNDS.replace("Read", "Skip");
+    let sheet = meh_daemon_common::mcp::skills::tests::REFUNDS.replace("Read", "Skip");
     shop.files.put(URI, &sheet);
     let refused = shop.reads().await.unwrap_err().to_string();
     assert!(!refused.contains("Skip"), "{refused}");

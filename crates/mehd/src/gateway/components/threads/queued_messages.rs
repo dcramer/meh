@@ -6,9 +6,11 @@ use super::{
     store,
 };
 use crate::{
-    blob_extraction::{ExtractedBlob, blob_ids},
     gateway::{Result, Step, View},
     log_error,
+};
+use meh_daemon_common::{
+    blob_extraction::{ExtractedBlob, blob_ids},
     thread_validation::ThreadValidationError,
 };
 use meh_link::{

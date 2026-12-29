@@ -3,15 +3,13 @@ use super::{
     sending::{GIVES_UP_AFTER, can_run_goal_command, hears_once, is_restarting, knows_edits},
     starting::{can_start, starts_it},
 };
-use crate::{
-    blob_extraction::inline_blobs,
-    gateway::{
-        Core, Gateway, GatewayError, Keep, Result, Step, View, While,
-        base::work::{Did, Failed, Next},
-        components::threads::{self, schedule_job_after_hello},
-        shared::api::{Reached, may_go_on, where_it_runs},
-    },
+use crate::gateway::{
+    Core, Gateway, GatewayError, Keep, Result, Step, View, While,
+    base::work::{Did, Failed, Next},
+    components::threads::{self, schedule_job_after_hello},
+    shared::api::{Reached, may_go_on, where_it_runs},
 };
+use meh_daemon_common::blob_extraction::inline_blobs;
 use meh_link::{
     answer::FailureKind,
     api::{

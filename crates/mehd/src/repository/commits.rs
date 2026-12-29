@@ -3,8 +3,8 @@ use crate::{
     git::{GitError, Result, git, git_bytes},
     git_proxy::GitProxy,
     habitat::where_it_ended,
-    temp_dir::TempDir,
 };
+use meh_daemon_common::temp_dir::TempDir;
 use meh_link::{api::Commits, pairing::Bytes};
 use std::{ffi::OsStr, path::Path};
 

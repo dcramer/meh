@@ -1,13 +1,12 @@
 mod statuses;
 
-use crate::{
-    log_error,
+use crate::{log_error, worker::Worker};
+use meh_daemon_common::{
     mcp::{Era, Hidden, Listed, Refusal},
     mcp_servers::{
         CachedEra, ServerCapabilities, ServerConfig, ServerSource, ToolSummaries,
         connection_status::REPEAT_AFTER_MS,
     },
-    worker::Worker,
 };
 use meh_link::api::{ConnectorUse, Heard, tools::ConnectorTools};
 use meh_proto::id::ConnectorId;
@@ -234,7 +233,8 @@ const KEPT: &str = "connectors";
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{mcp::Cause, mcp_servers::ServerLifetime, now_ms, test_worker::worker};
+    use crate::{now_ms, test_worker::worker};
+    use meh_daemon_common::{mcp::Cause, mcp_servers::ServerLifetime};
     use meh_link::shared::McpServer;
     use serde_json::{Value, json};
 

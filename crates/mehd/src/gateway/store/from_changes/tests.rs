@@ -2,7 +2,7 @@ use super::{
     super::{STEPS, Store},
     *,
 };
-use crate::migrate::migrate;
+use meh_daemon_common::migrate::migrate;
 use meh_link::{
     habitat::HabitatKind,
     shared::{State, advanced::Advanced},

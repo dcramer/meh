@@ -1,5 +1,6 @@
 use super::{LocalDevice, TRY_AGAIN};
-use crate::{formatting::error_string, log_error, now_ms, worker::WorkerError};
+use crate::{log_error, now_ms, worker::WorkerError};
+use meh_daemon_common::formatting::error_string;
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{

@@ -3,10 +3,10 @@ use super::wire::{
 };
 use crate::{
     agent_socket::bind_unix,
-    mcp::{self, Era, Hidden, Place, Refusal, Run, Words},
     terminal::{Replay, Start as TerminalStart, Terminals},
 };
 use axum::body::Bytes as Raw;
+use meh_daemon_common::mcp::{self, Era, Hidden, Place, Refusal, Run, Words};
 use meh_link::{
     api::{Drew, InTurn, Input, Open, Said, Takes},
     pairing::Bytes,

@@ -1,4 +1,4 @@
-use crate::{migrate::MigrateError, private};
+use meh_daemon_common::{migrate::MigrateError, private};
 use rusqlite::{Connection, Params, Row, Transaction, TransactionBehavior};
 use serde::{Serialize, de::DeserializeOwned};
 use std::{path::Path, str::FromStr, time::Duration};

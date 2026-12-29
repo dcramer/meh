@@ -214,10 +214,8 @@ impl Reads<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        migrate::{Step, migrate},
-        store::{STEPS, Store, tests::with_thread},
-    };
+    use crate::store::{STEPS, Store, tests::with_thread};
+    use meh_daemon_common::migrate::{Step, migrate};
     use meh_proto::{
         content::{Block, Data, Looks},
         event::EventKind,

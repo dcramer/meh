@@ -20,8 +20,8 @@ use crate::{
         },
     },
     now_ms,
-    secrets::connector_secret,
 };
+use meh_daemon_common::secrets::connector_secret;
 use meh_link::{
     api::connectors::{AddConnector, AddFrom, NewConnector, NewKey, Next},
     servers::secrets,

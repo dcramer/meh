@@ -2,10 +2,8 @@ mod device_requests;
 mod thread_requests;
 
 use super::reporting::Session;
-use crate::{
-    formatting::error_string, gateway_transfer, log_error, store::StoreError, tools,
-    worker::WorkerError,
-};
+use crate::{gateway_transfer, log_error, store::StoreError, tools, worker::WorkerError};
+use meh_daemon_common::formatting::error_string;
 use meh_link::{
     answer::{Answer, Failure, FailureKind, answer, answer_now, fine},
     api::{

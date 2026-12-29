@@ -1,12 +1,10 @@
 use super::*;
-use crate::{
-    gateway::{bench::on_the_internet, store::Store},
-    internet::Internet,
-};
+use crate::gateway::{bench::on_the_internet, store::Store};
 use axum::{
     extract::Request,
     response::{IntoResponse, Response},
 };
+use meh_daemon_common::internet::Internet;
 use meh_link::api::{extensions::KeepExtension, settings::Change};
 use meh_proto::extension::{ExtensionId, Package};
 use rusqlite::Connection;

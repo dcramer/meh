@@ -2,10 +2,8 @@ use super::{
     begin::{WHO, note_words},
     *,
 };
-use crate::{
-    migrate::migrate,
-    store::{Local, STEPS, Store},
-};
+use crate::store::{Local, STEPS, Store};
+use meh_daemon_common::migrate::migrate;
 use meh_proto::{
     event::{Checks, FileChange, PrState, PrStatus, PullRequest, Sender, StepKind},
     id::{DeviceId, ProfileId, ProjectId, QuestionId},
@@ -474,7 +472,7 @@ fn who_said_it_is_the_same_for_old_threads_and_new_ones() {
     let mut db = Connection::open_in_memory().unwrap();
     let before = STEPS
         .iter()
-        .position(|step| matches!(step, crate::migrate::Step::Sql(sql) if *sql == WHO))
+        .position(|step| matches!(step, meh_daemon_common::migrate::Step::Sql(sql) if *sql == WHO))
         .unwrap();
     migrate(&mut db, None, &STEPS[..before]).unwrap();
     let thread = ThreadId::made_at(1);

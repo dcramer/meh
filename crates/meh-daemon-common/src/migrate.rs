@@ -16,17 +16,19 @@ pub enum Step {
     Saves(&'static [&'static str]),
 }
 
+#[macro_export]
 macro_rules! code {
     ($does:path) => {
         $crate::migrate::Step::Code(stringify!($does), $does)
     };
 }
+#[macro_export]
 macro_rules! rewrite {
     ($does:path) => {
         $crate::migrate::Step::Rewrite(stringify!($does), $does)
     };
 }
-pub(crate) use {code, rewrite};
+pub use crate::{code, rewrite};
 
 impl Step {
     pub fn does(&self) -> String {

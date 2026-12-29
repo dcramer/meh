@@ -4,11 +4,9 @@ mod tests;
 
 pub use challenges::Challenges;
 
-use crate::{
-    gateway::{GatewayError, Result, View, shared::api::Room},
-    random_token::random_token,
-};
+use crate::gateway::{GatewayError, Result, View, shared::api::Room};
 use challenges::Used;
+use meh_daemon_common::random_token::random_token;
 use meh_link::{
     api::{Endpoint, Hidden, Moved, Scope, members::SignIn, proof_of_key},
     concern::how_to_settle,

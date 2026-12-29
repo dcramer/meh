@@ -1,11 +1,11 @@
 use super::*;
-use crate::icon_drawing::tests::{self as pictures, RED, dot};
 use axum::{
     Router,
     body::Body,
     extract::Request,
     http::{HeaderMap, Response, header::LOCATION},
 };
+use meh_daemon_common::icon_drawing::test_support::{self as pictures, RED, dot};
 use meh_link::tls;
 use reqwest::ClientBuilder;
 use std::{

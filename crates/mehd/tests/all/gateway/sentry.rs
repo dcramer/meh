@@ -10,6 +10,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use meh_daemon_common::internet::Internet;
 use meh_link::{
     api::{
         Hidden,
@@ -25,10 +26,7 @@ use meh_proto::{
     extension::ExtensionId,
     id::{ClickId, ThreadId},
 };
-use mehd::{
-    gateway::{Apps, Elsewhere},
-    internet::Internet,
-};
+use mehd::gateway::{Apps, Elsewhere};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{

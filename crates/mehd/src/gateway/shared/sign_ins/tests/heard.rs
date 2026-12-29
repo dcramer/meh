@@ -1,5 +1,5 @@
 use super::*;
-use crate::secrets::heard;
+use meh_daemon_common::secrets::heard;
 use meh_link::api::connectors::{Act, WayIn};
 
 const LET_IN: bool = true;

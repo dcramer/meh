@@ -161,7 +161,7 @@ impl CredentialHelper {
         credential
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test"))]
     pub fn with_config(config: &Path, limit: Duration) -> Self {
         let variable = |name: &str, value: &str| (name.to_owned(), value.to_owned());
         Self {

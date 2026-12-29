@@ -2,9 +2,9 @@ use super::*;
 use crate::store::Change;
 use crate::{
     habitat::Worktree,
-    migrate::migrate,
     store::{STEPS, Store},
 };
+use meh_daemon_common::migrate::migrate;
 use meh_proto::id::{ProfileId, ProjectId};
 use std::collections::BTreeSet;
 

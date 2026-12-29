@@ -6,13 +6,11 @@ use super::{
     },
     *,
 };
-use crate::{
-    gateway::{
-        base::stored_values::{ValueKind, load_all},
-        bench::hello,
-    },
-    icon_drawing::draw_upload,
+use crate::gateway::{
+    base::stored_values::{ValueKind, load_all},
+    bench::hello,
 };
+use meh_daemon_common::icon_drawing::draw_upload;
 use meh_link::{
     api::{
         projects::{

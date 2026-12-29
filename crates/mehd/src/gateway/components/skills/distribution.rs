@@ -1,11 +1,9 @@
 use super::{State, fetching, is_as_it_says, model::Source};
-use crate::{
-    gateway::{
-        Gateway, GatewayError, Result, View,
-        shared::access::{WorkerCaller, is_for},
-    },
-    packs::listed::Version,
+use crate::gateway::{
+    Gateway, GatewayError, Result, View,
+    shared::access::{WorkerCaller, is_for},
 };
+use meh_daemon_common::packs::listed::Version;
 use meh_link::{
     api::order::{self, GivenSkill},
     place,

@@ -37,7 +37,7 @@ use std::{
     },
 };
 
-const PRETEND: &str = include_str!("../../data/mcp.sh");
+const PRETEND: &str = meh_daemon_common::mcp::TEST_MCP_SERVER_SCRIPT;
 const KEY: &str = "ntn-secret-4f2a";
 
 #[derive(Clone, Default)]

@@ -2,8 +2,8 @@ use crate::{
     gateway::{Gateway, Orders},
     gateway_client::GatewayClient,
     local_device::{LocalDevice, Refused, Session},
-    update::Updater,
 };
+use meh_daemon_common::update::Updater;
 use meh_link::{
     api::{
         ErrorCode, Linked, Moved, Order, Report, Reports, THREADS_AT_ONCE, What, mcp::Links, order,

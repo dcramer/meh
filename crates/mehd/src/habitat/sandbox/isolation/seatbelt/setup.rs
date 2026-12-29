@@ -5,10 +5,10 @@ use super::{
 };
 use crate::{
     habitat::sandbox::{isolation::SandboxSpec, layout::SandboxLayout},
-    ports::{BLOCK, Block},
     processes::Environment,
     search_path::all_in,
 };
+use meh_daemon_common::ports::{BLOCK, Block};
 use std::{
     env::{join_paths, split_paths},
     fs, io,
@@ -100,7 +100,7 @@ fn write_runtime_shims(layout: &SandboxLayout, path: &str, dyld_export: &str) ->
                 let script = format!("#!/bin/sh\n{dyld_export}exec {quoted} \"$@\"\n");
                 write_atomic(&bin_dir.join(name), script.as_bytes(), 0o755)?;
             }
-            None => crate::private::remove(&bin_dir.join(name))?,
+            None => meh_daemon_common::private::remove(&bin_dir.join(name))?,
         }
     }
     let nohup = format!("#!/bin/sh\n{dyld_export}{NOHUP_WRAPPER_SCRIPT}");
@@ -113,7 +113,7 @@ fn copy_xcrun_db(layout: &SandboxLayout, folders: &UserFolders) -> io::Result<Pa
         return Err(io::ErrorKind::NotADirectory.into());
     }
     let dest = cache_dir.join(XCRUN_DB_NAME);
-    crate::private::remove(&dest)?;
+    meh_daemon_common::private::remove(&dest)?;
     if let Ok(mut source) = fs::File::open(folders.temporary.join(XCRUN_DB_NAME)) {
         let mut options = fs::File::options();
         let mut out = options

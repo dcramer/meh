@@ -12,8 +12,6 @@ use super::{
     *,
 };
 use crate::adapter::{Asks, Catalog, Inspected, Known, Launch, NotStarted, Prepared, Reply};
-use crate::blocking_mutex::tests::{lock_database, runs_while_locked};
-use crate::disk_reserve::DiskReserve;
 use crate::repository::fixture::{commit, give_identity};
 use crate::runner::{
     Capabilities, CloseOutcome, CloseWhen, DurableOutput, EphemeralOutput, GivenBack,
@@ -23,6 +21,8 @@ use crate::runner::{
 };
 use crate::service::is_running;
 use crate::store::Change;
+use meh_daemon_common::blocking_mutex::tests::{lock_database, runs_while_locked};
+use meh_daemon_common::disk_reserve::DiskReserve;
 use meh_link::api::Line;
 use meh_proto::{
     content::{Data, Looks, texts},

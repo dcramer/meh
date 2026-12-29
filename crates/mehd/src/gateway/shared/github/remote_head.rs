@@ -1,9 +1,8 @@
 use super::{GitHub, clones::Remote, identity::LookError, unreachable};
-use crate::{
-    gateway::shared::error::Error,
+use crate::{gateway::shared::error::Error, timed_command::answer_within};
+use meh_daemon_common::{
     git_command::is_full_id,
     git_credentials::{Credential, CredentialSource, Denied, first_with_access},
-    timed_command::answer_within,
 };
 use meh_proto::remote::github_repository;
 use reqwest::header::{AUTHORIZATION, LOCATION, USER_AGENT};
