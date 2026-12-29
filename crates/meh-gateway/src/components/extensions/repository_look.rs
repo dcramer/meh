@@ -1,6 +1,7 @@
 use super::repositories::{
     self, ToList,
     reading::{RunsSql, read},
+    skills_listing,
 };
 use crate::{
     Result, Step, View,
@@ -14,15 +15,20 @@ use meh_link::{
     shared::SignInUse,
     text_sanitize::on_one_line,
 };
+use meh_proto::id::ProjectId;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::collections::BTreeSet;
 
+const ASKED_BEFORE_AN_UPDATE: &str = "meh was updated since it was asked. Ask again";
 const ISNT_SEEN: &str = "It can't be read from here, neither with git on the gateway's computer nor with GitHub's sign-in in meh, so nothing was added. The name may be wrong or an old one, or an account that can see it has to sign in to GitHub under Settings > Extensions";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LookForRepository {
     pub repository: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_in: Option<ProjectId>,
 }
 
 impl NamesRepository for LookForRepository {
@@ -54,7 +60,10 @@ impl GuardedAction for LookForRepository {
     }
 
     fn prompt(&self, view: &View) -> std::result::Result<Prompt, Moot> {
-        let Self { repository } = self;
+        let Self {
+            repository,
+            asked_in,
+        } = self;
         let settings = &view.index().state;
         let is_listed = settings.extension_repositories.contains_key(repository);
         if is_listed && settings.sign_in_use(repository) != SignInUse::Never {
@@ -64,6 +73,11 @@ impl GuardedAction for LookForRepository {
                 awaits: None,
             }));
         }
+        let asked_in = asked_in.ok_or_else(|| Moot::Gone(ASKED_BEFORE_AN_UPDATE.to_owned()))?;
+        let listing = skills_listing(view.mine(), settings, repository, Some(asked_in))?;
+        let skills = listing.as_ref().map_or_else(String::new, |its| {
+            format!(" Its skills are listed too {}, all off.", its.whose())
+        });
         Ok(Prompt {
             title: format!("Look for {repository} with your git sign-in"),
             doing: format!("Looking for {repository}"),
@@ -71,16 +85,22 @@ impl GuardedAction for LookForRepository {
             declined: format!("You didn't let meh look for {repository}"),
             question: Question {
                 title: format!("Look for {repository}?"),
-                text: "It can't be seen without a sign-in, so it's private or it isn't there. meh \
-                       would use what git on the gateway's computer has, or GitHub's sign-in in \
-                       meh. If it's there, it joins your repositories, its skills are listed too, \
-                       all off, and the agent learns which extensions it has."
-                    .to_owned(),
+                text: format!(
+                    "It can't be seen without a sign-in, so it's private or it isn't there. meh \
+                     would use what git on the gateway's computer has, or GitHub's sign-in in \
+                     meh. If it's there, it joins your repositories, and the agent learns which \
+                     extensions it has.{skills}"
+                ),
                 button: "Look".to_owned(),
                 ..Question::default()
             },
-            basis: String::new(),
+            basis: json!(listing).to_string(),
         })
+    }
+
+    async fn why_not(_: &Look, approval: &Approval<Self>) -> Result<Option<String>> {
+        let is_older = approval.action().asked_in.is_none();
+        Ok(is_older.then(|| ASKED_BEFORE_AN_UPDATE.to_owned()))
     }
 
     async fn prepare(look: &Look, approval: &Approval<Self>) -> Result<Visit<ToList>> {
@@ -89,7 +109,10 @@ impl GuardedAction for LookForRepository {
     }
 
     fn apply(step: &mut Step, approval: Approval<Self>, found: Visit<ToList>) -> Result<Outcome> {
-        let Self { repository } = approval.into_action();
+        let Self {
+            repository,
+            asked_in,
+        } = approval.into_action();
         if let Visit::Moved(to) = &found {
             let to = on_one_line(to);
             step.log_anyway(format!("didn't add {repository}, which leads to {to} now"));
@@ -108,7 +131,8 @@ impl GuardedAction for LookForRepository {
             names.into_iter().collect::<Vec<_>>().join(", ")
         };
         let (usable, unusable) = (names(true), names(false));
-        repositories::list(step, &repository, SignInUse::ForThisName, found)?;
+        let with = (SignInUse::ForThisName, asked_in);
+        repositories::list(step, &repository, with, found)?;
         let mut has = match usable.is_empty() {
             true => "It has no extensions that can be installed".to_owned(),
             false => format!(

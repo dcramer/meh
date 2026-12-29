@@ -639,7 +639,7 @@ async fn what_was_found_with_a_yes_replaces_an_older_list_of_the_same_repository
             entries: vec![],
             packages: BTreeMap::new(),
         };
-        home.changes(|step| repositories::list(step, ITS, SignInUse::Never, its));
+        home.changes(|step| repositories::list(step, ITS, (SignInUse::Never, None), its));
         home.gateway().with(|core| {
             let view = core.view();
             let its = &view.mine::<State>().catalogs[ITS];

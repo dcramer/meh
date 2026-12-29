@@ -424,6 +424,7 @@ pub async fn install(look: Look, by: AskedBy, wanted: ExtensionWanted) -> Result
     }
     let asks_next = AnyAction::new(&LookForRepository {
         repository: repository.clone(),
+        asked_in: Some(by.project),
     });
     let wanted = (&*repository, &asks_next);
     let found = look.read_public_repository(by.thread, wanted, read_for_agents);

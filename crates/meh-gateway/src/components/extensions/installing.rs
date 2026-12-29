@@ -3,7 +3,7 @@ use super::{
     databases::validate_migrations,
     finding::is_visible,
     keeping::{CHANGED, add, keep, refused, remove_same_name_from_elsewhere, turn_on},
-    repositories::{self, Catalog, ISNT_THERE, ToList},
+    repositories::{self, Catalog, ISNT_THERE, SkillsListing, ToList, skills_listing},
     store,
     view_model::{
         ApprovalOutcome, NEEDS_SIGN_IN, approval_digest, display_name, has_it_there,
@@ -257,7 +257,23 @@ impl InstallExtension {
         all.contains_key(&self.repository()) || listed_as.any(|its| all.contains_key(its))
     }
 
-    fn basis(&self, state: &State, settings: &shared::State) -> String {
+    fn skills_listing(
+        &self,
+        state: &State,
+        settings: &shared::State,
+    ) -> std::result::Result<Option<SkillsListing>, Moot> {
+        if self.is_listed(state, settings) || self.is_beside_another(state, settings) {
+            return Ok(None);
+        }
+        skills_listing(state, settings, &self.repository(), self.asked_in)
+    }
+
+    fn basis(
+        &self,
+        state: &State,
+        settings: &shared::State,
+        skills: Option<&SkillsListing>,
+    ) -> String {
         let has = approval_digest(settings, &self.extension, &self.package);
         let named = self.listed_as(state);
         let listed = named.map(|name| {
@@ -266,16 +282,20 @@ impl InstallExtension {
         });
         let listed: Vec<_> = listed.collect();
         let is_beside_another = self.is_beside_another(state, settings);
-        json!((
-            has,
-            listed,
-            self.is_listed(state, settings),
-            is_beside_another
-        ))
+        let is_listed = self.is_listed(state, settings);
+        match skills.and_then(|its| its.group.as_ref()) {
+            Some(group) => json!((has, listed, is_listed, is_beside_another, group)),
+            None => json!((has, listed, is_listed, is_beside_another)),
+        }
         .to_string()
     }
 
-    fn listing(&self, state: &State, settings: &shared::State) -> Option<String> {
+    fn listing(
+        &self,
+        state: &State,
+        settings: &shared::State,
+        skills: Option<&SkillsListing>,
+    ) -> Option<String> {
         if self.is_listed(state, settings) {
             return None;
         }
@@ -287,10 +307,16 @@ impl InstallExtension {
             ));
         }
         let adds = format!("Also adds {repository} to your repositories, so updates are found.");
-        let has_new_skills = self.has_skills && !settings.skills.contains_key(&self.repository());
-        Some(match has_new_skills {
-            true => format!("{adds} Its skills are listed too, all off."),
-            false => adds,
+        let whose = skills.map(SkillsListing::whose);
+        let is_for_a_group = skills.is_some_and(|its| its.group.is_some());
+        Some(match whose {
+            Some(whose) if self.has_skills => {
+                format!("{adds} Its skills are listed too {whose}, all off.")
+            }
+            Some(whose) if is_for_a_group => {
+                format!("{adds} If it gets skills, they're listed {whose}, all off.")
+            }
+            _ => adds,
         })
     }
 
@@ -326,6 +352,7 @@ impl GuardedAction for InstallExtension {
         if is_there && !is_hidden {
             return Err(have_it(settings, &its.extension));
         }
+        let skills = its.skills_listing(state, settings)?;
         let asks = install_prompt(view, &its);
         let (name, question) = asks.ok_or_else(|| {
             let is_there = its.package_in_request(view).is_some();
@@ -336,12 +363,12 @@ impl GuardedAction for InstallExtension {
             question.text = format!("{} {NOT_USED_THERE}", question.text);
         }
         if !is_there
-            && let Some(listing) = its.listing(state, settings)
+            && let Some(listing) = its.listing(state, settings, skills.as_ref())
             && let Some(source) = &mut question.source
         {
             source.detail = format!("{}. {listing}", source.detail);
         }
-        let basis = its.basis(state, settings);
+        let basis = its.basis(state, settings, skills.as_ref());
         Ok(Verbs::of(&question, is_hidden).prompt(&name, &its.source.repository, question, basis))
     }
 
@@ -421,7 +448,8 @@ fn list_its_repository(
     let listed_as: Vec<_> = action.listed_as(step.mine()).cloned().collect();
     if listed_as.is_empty() {
         let its = ToList::with_one(&action.source, action.has_skills, package)?;
-        return repositories::list(step, &action.repository(), SignInUse::Never, its);
+        let with = (SignInUse::Never, action.asked_in);
+        return repositories::list(step, &action.repository(), with, its);
     }
     if action.is_listed(step.mine(), step.settings()) {
         return Ok(());

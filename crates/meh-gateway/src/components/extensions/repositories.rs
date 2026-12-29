@@ -13,6 +13,7 @@ use crate::{
     now_ms,
     shared::{
         github::{KnownRepository, github_id},
+        permissions::Moot,
         repositories::{self as shared_repositories, Head, LastRead, Reader, all_listed},
     },
 };
@@ -26,9 +27,11 @@ use meh_link::{
     icons::sum_of,
     release::Version,
     shared::{self, ExtensionRepository, SignInUse, setting::CantSet},
+    text_sanitize::on_one_line,
 };
-use meh_proto::extension::{
-    GitSource, InstalledExtension, Origin, Package, is_name, ours_in, own_id,
+use meh_proto::{
+    extension::{GitSource, InstalledExtension, Origin, Package, is_name, ours_in, own_id},
+    id::ProjectId,
 };
 use reading::{Reading, RunsSql, Unreadable, read};
 use serde::{Deserialize, Serialize};
@@ -41,6 +44,7 @@ use std::{
 const OPEN: Duration = Duration::from_secs(5 * 60);
 const CLOSED: Duration = Duration::from_secs(60 * 60);
 const LONGEST_LOOK: Duration = Duration::from_secs(15 * 60);
+const PROJECT_IS_GONE: &str = "the project it was asked in is gone";
 pub(super) const ISNT_THERE: &str = "that isn't in its repository any more. Look again";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,6 +73,8 @@ pub struct Catalog {
     pub looked_ms: u64,
     pub had_skills: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub skills_group: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub refused: Option<RefusedCommit>,
     pub entries: Vec<Entry>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -79,6 +85,20 @@ pub struct Catalog {
 pub struct RefusedCommit {
     pub commit: String,
     pub why: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SkillsListing {
+    pub group: Option<String>,
+}
+
+impl SkillsListing {
+    pub fn whose(&self) -> String {
+        match &self.group {
+            Some(group) => format!("for projects in {}", on_one_line(group)),
+            None => "for every project".to_owned(),
+        }
+    }
 }
 
 pub type Catalogs = BTreeMap<String, Arc<Catalog>>;
@@ -109,7 +129,8 @@ impl Catalog {
         is_newer && kept.origin() == Origin::Repository(self.id) && kept.mark != mark
     }
 
-    fn keeps_newer_of(&mut self, before: &Self) {
+    fn carry_over(&mut self, before: &Self) {
+        self.skills_group.clone_from(&before.skills_group);
         let newer = before.installed_newer.iter();
         let newer = newer.filter(|(_, asked_ms)| **asked_ms > self.looked_ms);
         self.installed_newer = newer.map(|(id, at)| (id.clone(), *at)).collect();
@@ -337,14 +358,15 @@ fn has_looked(
                 return Ok(());
             }
             if let Some(now) = now {
-                catalog.keeps_newer_of(now);
+                catalog.carry_over(now);
             }
             if let Some(reading) = reading {
                 for (mark, package) in &reading.packages {
                     super::keeping::put_package(step, mark, package)?;
                 }
                 if reading.has_skills && !catalog.had_skills {
-                    add_its_skills(step, repository)?;
+                    let group = catalog.skills_group.clone();
+                    add_its_skills(step, repository, group)?;
                 }
                 catalog.had_skills |= reading.has_skills;
                 catalog.entries = reading.entries;
@@ -357,7 +379,7 @@ fn has_looked(
     })
 }
 
-fn add_its_skills(step: &mut Step, repository: &str) -> Result<()> {
+fn add_its_skills(step: &mut Step, repository: &str, group: Option<String>) -> Result<()> {
     let settings = step.settings();
     let is_for_both = settings.extension_repositories.contains_key(repository);
     if !is_for_both || settings.skills.contains_key(repository) {
@@ -366,7 +388,7 @@ fn add_its_skills(step: &mut Step, repository: &str) -> Result<()> {
     let sign_in = settings.sign_in_use(repository);
     let adds = Change::AddSkills {
         repository: repository.to_owned(),
-        group: None,
+        group,
     };
     let added = step.set(&adds).and_then(|()| {
         step.edit(|state| {
@@ -486,13 +508,43 @@ fn lists(step: &mut Step, repository: &str, sign_in: SignInUse) -> Result<()> {
     })
 }
 
-pub fn list(step: &mut Step, repository: &str, sign_in: SignInUse, its: ToList) -> Result<()> {
+pub fn skills_listing(
+    state: &State,
+    settings: &shared::State,
+    repository: &str,
+    asked_in: Option<ProjectId>,
+) -> std::result::Result<Option<SkillsListing>, Moot> {
+    let project = asked_in.map(|project| {
+        let project = settings.projects.get(&project);
+        project.ok_or_else(|| Moot::Gone(PROJECT_IS_GONE.to_owned()))
+    });
+    let asked_for = project.transpose()?.and_then(|its| its.group.clone());
+    if settings.skills.contains_key(repository) {
+        return Ok(None);
+    }
+    let is_listed = settings.extension_repositories.contains_key(repository);
+    let group = match state.catalogs.get(repository) {
+        Some(catalog) => catalog.skills_group.clone(),
+        None => asked_for.filter(|_| !is_listed),
+    };
+    Ok(Some(SkillsListing { group }))
+}
+
+pub fn list(
+    step: &mut Step,
+    repository: &str,
+    (sign_in, asked_in): (SignInUse, Option<ProjectId>),
+    its: ToList,
+) -> Result<()> {
     let ToList {
         known,
         has_skills,
         entries,
         packages,
     } = its;
+    let listing = skills_listing(step.mine(), step.settings(), repository, asked_in);
+    let listing = listing.map_err(|_| refused(PROJECT_IS_GONE))?;
+    let skills_group = listing.and_then(|its| its.group);
     lists(step, repository, sign_in)?;
     let before = step.mine::<State>().catalogs.get(repository).cloned();
     let before = before.as_deref();
@@ -506,7 +558,7 @@ pub fn list(step: &mut Step, repository: &str, sign_in: SignInUse, its: ToList) 
         super::keeping::put_package(step, mark, package)?;
     }
     if has_skills {
-        add_its_skills(step, repository)?;
+        add_its_skills(step, repository, skills_group.clone())?;
     }
     shared_repositories::keep(step, repository, &known)?;
     let mut catalog = Catalog {
@@ -514,11 +566,12 @@ pub fn list(step: &mut Step, repository: &str, sign_in: SignInUse, its: ToList) 
         name: known.name,
         commit: known.commit,
         had_skills: has_skills || before.is_some_and(|its| its.had_skills),
+        skills_group,
         entries,
         ..Catalog::default()
     };
     if let Some(before) = before {
-        catalog.keeps_newer_of(before);
+        catalog.carry_over(before);
     }
     put(step, repository, catalog)
 }

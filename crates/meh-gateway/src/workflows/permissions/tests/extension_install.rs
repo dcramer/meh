@@ -107,12 +107,14 @@ impl Shop {
         let office = Office::with_bench(Bench::with_github(&at));
         repository.commits(&files.committed());
         office.says_hello(&[(office.thread, its())]);
-        office.works();
-        Self {
+        let shop = Self {
             office,
             repository,
             folder: None,
-        }
+        };
+        shop.has_its_project();
+        shop.office.works();
+        shop
     }
 
     async fn toy() -> Self {
@@ -181,6 +183,12 @@ impl Shop {
         self.repository.is_only_readable_with(&[("dana", "1")]);
         if and_git_has_it {
             self.gives_git_a_sign_in();
+        }
+    }
+
+    fn needs_a_sign_in_if(&self, is_private: bool) {
+        if is_private {
+            self.needs_a_sign_in(true);
         }
     }
 
@@ -345,8 +353,20 @@ impl Shop {
         });
     }
 
+    fn its_project_is_in(&self, group: Option<&str>) {
+        let project = self.office.project;
+        self.office.edits(|state| {
+            let its = state.projects.get_mut(&project).unwrap();
+            its.group = group.map(str::to_owned);
+        });
+    }
+
+    fn skills_group(&self) -> Option<Option<String>> {
+        let state = &self.office.gateway.index().state;
+        state.skills.get(PUBLIC).map(|its| its.group.clone())
+    }
+
     async fn installs_toy(&self) -> (String, bool) {
-        self.has_its_project();
         let id = self.asked_for_toy("1").await;
         let heard = self.says_yes_and_hears(id).await;
         let request = self.office.gateway.with(|core| {
@@ -695,7 +715,6 @@ async fn one_thats_used_only_elsewhere_is_asked_for_as_if_it_was_new() {
 #[tokio::test]
 async fn settings_and_a_request_ask_in_the_same_words() {
     let shop = Shop::with(Files::new().with_a_page_and_tools("toy")).await;
-    shop.has_its_project();
     let first = shop.asked_for_toy("1").await;
     let unlisted = shop.office.question(first).unwrap().question;
     shop.adds_in_settings().await;
@@ -1160,4 +1179,134 @@ async fn a_look_that_waits_for_its_turn_isnt_counted_before_it_begins() {
     drop(turn);
     shop.asked_for_toy("2").await;
     assert_eq!(shop.count("repository_looks"), 1);
+}
+
+fn toy_and_ship() -> Files {
+    let toy = Files::new().extension("toy");
+    toy.file("skills/ship/SKILL.md", SHIP)
+}
+
+#[tokio::test]
+async fn skills_of_a_repository_an_agent_asked_for_are_for_its_projects_group() {
+    for (group, says) in [
+        (
+            Some("Work"),
+            "Its skills are listed too for projects in Work, all off.",
+        ),
+        (
+            None,
+            "Its skills are listed too for every project, all off.",
+        ),
+    ] {
+        for is_private in [true, false] {
+            let shop = Shop::with(toy_and_ship()).await;
+            shop.needs_a_sign_in_if(is_private);
+            shop.its_project_is_in(group);
+            let id = shop.asked_for_toy("1").await;
+            let question = shop.office.question(id).unwrap().question;
+            let said = match is_private {
+                true => question.text,
+                false => question.source.unwrap().detail,
+            };
+            assert!(said.contains(says), "{said}");
+            shop.says_yes_and_hears(id).await;
+            assert_eq!(shop.skills_group(), Some(group.map(str::to_owned)));
+        }
+    }
+}
+
+#[tokio::test]
+async fn skills_that_come_later_are_for_the_group_that_was_said() {
+    let mut shop = Shop::toy().await;
+    shop.needs_a_sign_in(true);
+    shop.its_project_is_in(Some("Work"));
+    let look = shop.asked_for_toy("1").await;
+    shop.says_yes_and_hears(look).await;
+    assert_eq!(shop.skills_group(), None);
+    shop.its_project_is_in(Some("Home"));
+    let (new, _folder) = shop.office.bench.moved_from(&shop.office.gateway);
+    shop.office.gateway = new;
+    shop.office.comes_back();
+    shop.gives_git_a_sign_in();
+    shop.repository.pushes(&toy_and_ship().committed());
+    shop.office.works();
+    shop.looks_again();
+    let group = meh_testing::until(async || shop.skills_group(), Option::is_some).await;
+    assert_eq!(group, Some(Some("Work".to_owned())));
+}
+
+#[tokio::test]
+async fn a_repository_from_settings_keeps_its_skills_for_every_project() {
+    let shop = Shop::toy().await;
+    shop.adds_in_settings().await;
+    let catalogs = async || shop.count("kept WHERE kind = 'extension_catalog'");
+    meh_testing::until(catalogs, |all| *all == 1).await;
+    shop.its_project_is_in(Some("Work"));
+    let id = shop.asked_for_toy("1").await;
+    shop.says_yes_and_hears(id).await;
+    shop.repository.pushes(&toy_and_ship().committed());
+    shop.looks_again();
+    let group = meh_testing::until(async || shop.skills_group(), Option::is_some).await;
+    assert_eq!(group, Some(None));
+}
+
+#[tokio::test]
+async fn a_project_that_moves_to_another_group_needs_a_new_yes() {
+    let shop = Shop::with(toy_and_ship()).await;
+    shop.needs_a_sign_in(true);
+    shop.its_project_is_in(Some("Work"));
+    let id = shop.asked_for_toy("1").await;
+    let looked = shop.office.question(id).unwrap();
+    shop.its_project_is_in(Some("Home"));
+    let changed = shop.office.yes_to(id, &looked).unwrap().unwrap();
+    let text = changed.now.question.text;
+    assert!(text.contains("for projects in Home"), "{text}");
+    assert_eq!(shop.skills_group(), None);
+}
+
+#[tokio::test]
+async fn a_question_says_for_whom_skills_are_that_may_come_later() {
+    let shop = Shop::toy().await;
+    shop.its_project_is_in(Some("Work"));
+    let id = shop.asked_for_toy("1").await;
+    let detail = shop.office.question(id).unwrap().question.source;
+    let detail = detail.unwrap().detail;
+    let says = "If it gets skills, they're listed for projects in Work, all off.";
+    assert!(detail.contains(says), "{detail}");
+}
+
+#[tokio::test]
+async fn an_approved_look_from_before_an_update_uses_no_sign_in() {
+    let mut shop = Shop::toy().await;
+    shop.needs_a_sign_in(true);
+    let id = shop.asked_for_toy("1").await;
+    let (new, _folder) = shop.office.bench.moved_from(&shop.office.gateway);
+    shop.office.gateway = new;
+    shop.office.comes_back();
+    shop.gives_git_a_sign_in();
+    shop.office.says_yes(id);
+    shop.office.changes_row(id, |row| {
+        let its = row["values"].as_object_mut().unwrap();
+        assert!(its.remove("asked_in").is_some());
+    });
+    shop.office.works();
+    let heard = shop.hears(id).await;
+    assert!(heard.contains("Ask again"), "{heard}");
+    assert!(!shop.lists_repository() && !shop.sign_in_was_used());
+}
+
+#[tokio::test]
+async fn a_look_that_doesnt_say_which_project_asked_is_over() {
+    let mut shop = Shop::with(toy_and_ship()).await;
+    shop.needs_a_sign_in(true);
+    let id = shop.asked_for_toy("1").await;
+    shop.office.changes_row(id, |row| {
+        let its = row["values"].as_object_mut().unwrap();
+        assert!(its.remove("asked_in").is_some());
+    });
+    shop.office.restarts();
+    shop.office.works();
+    let heard = shop.hears(id).await;
+    assert!(heard.contains("Ask again"), "{heard}");
+    assert!(!shop.lists_repository() && !shop.sign_in_was_used());
 }
