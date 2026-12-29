@@ -1419,6 +1419,26 @@ type InvestigationSource = {
  prompt: Str;
 };
 
+type InvWorkflowFilter = "all" | "awaiting_input" | "running" | "completed" | "failed";
+
+type InvAt = InvestigationsAt & {
+ workflow?: InvWorkflowFilter;
+ page?: Num;
+};
+
+type InvIcon = "running" | "passed" | "failed" | "skipped";
+
+type InvOrgState = {
+ seen: Record<Str, Str>;
+ order?: Str[];
+ rev: Num;
+ ackRev?: Num;
+ tone?: Tone;
+ eventRev?: Num;
+ top?: Str;
+ baselineAtMs?: Num;
+};
+
 type InvestigationBlock = {
  title: Str;
  kind: Str;
@@ -1471,8 +1491,14 @@ type InvestigationDetail = InvestigationSummary & {
  workflowReport?: InvestigationReport;
 };
 
-const INV_CACHE_TTL = 2 * MIN;
+const INV_RUNNING_TTL = 15 * SEC;
+const INV_SETTLED_TTL = 2 * MIN;
+const INV_PAGE_LIMIT = 25;
+const INV_GLANCE_PER_PAGE = 10;
+const INV_GLANCE_BUDGET = 5;
+const INV_SEEN_LIMIT = 100;
 const TERMINAL_ACTION_STATUSES = new Set(["completed", "succeeded", "applied", "dismissed", "rejected", "cancelled", "canceled"]);
+const LABELED_TRACE_ID_RE = /(?:^|[^a-z0-9_])(?:trace(?:[_ -]?id)?[\s:=#`"'/-]+|traces\/)([a-f0-9]{32})(?=$|[^a-f0-9])/i;
 
 const isRecord = (v: unknown): v is Record<Str, unknown> => typeof v === "object" && v !== null && !isArr(v);
 
@@ -1510,60 +1536,67 @@ const humanizeToken = (raw: Str) => {
  return first.toUpperCase() + cleaned.slice(first.length);
 };
 
-const workflowMeta = (workflowStatus: Str, status: InvestigationStatus): {label: Str; tone?: Tone; glanceTone?: Tone; urgency: Num} => {
+const isRunningWorkflow = (wf: Str) => wf === "running" || wf === "processing" || wf === "pending";
+const isCompletedWorkflow = (wf: Str) => wf === "completed" || wf === "succeeded";
+
+const parseWorkflowFilter = (v: unknown): InvWorkflowFilter =>
+ v === "awaiting_input" || v === "running" || v === "completed" || v === "failed" ? v : "all";
+
+const matchesWorkflowFilter = (item: InvestigationSummary, wf: InvWorkflowFilter) =>
+ wf === "all"
+  ? true
+  : wf === "awaiting_input"
+   ? item.workflowStatus === "awaiting_input"
+   : wf === "running"
+    ? isRunningWorkflow(item.workflowStatus)
+    : wf === "completed"
+     ? isCompletedWorkflow(item.workflowStatus)
+     : item.workflowStatus === "failed";
+
+const workflowMeta = (workflowStatus: Str, status: InvestigationStatus): {label: Str; icon?: InvIcon; tone?: Tone; urgency: Num} => {
  switch (workflowStatus) {
   case "failed":
-   return {label: "Failed", tone: "bad", glanceTone: "bad", urgency: 0};
+   return {label: "Failed", icon: "failed", tone: "bad", urgency: 0};
   case "awaiting_input":
-   return {label: "Needs input", tone: "warn", glanceTone: "warn", urgency: 1};
+   return {label: "Needs input", tone: "warn", urgency: 1};
   case "running":
-   return {label: "Running", urgency: 2};
+   return {label: "Running", icon: "running", urgency: 2};
   case "processing":
-   return {label: "Processing", urgency: 2};
+   return {label: "Processing", icon: "running", urgency: 2};
   case "pending":
-   return {label: "Pending", urgency: 2};
+   return {label: "Pending", icon: "running", urgency: 2};
   case "completed":
-   return {label: "Completed", tone: "good", urgency: 3};
+   return {label: "Completed", icon: "passed", urgency: 3};
   case "succeeded":
-   return {label: "Succeeded", tone: "good", urgency: 3};
+   return {label: "Succeeded", icon: "passed", urgency: 3};
+  case "archived":
+  case "cancelled":
+  case "canceled":
+   return {label: humanizeToken(workflowStatus), icon: "skipped", urgency: 4};
   default:
-   return {label: workflowStatus ? humanizeToken(workflowStatus) : status === "archived" ? "Archived" : "Active", urgency: 4};
+   return {
+    label: workflowStatus ? humanizeToken(workflowStatus) : status === "archived" ? "Archived" : "Active",
+    ...(status === "archived" ? {icon: "skipped" as const} : {}),
+    urgency: 4,
+   };
  }
 };
 
-const formatAge = (isoDate: Str, now: Num) => {
+const formatAge = (isoDate: Str, now: Num, short = false) => {
  const ms = toMs(isoDate);
  if (!ms) return "";
  const age = max(0, now - ms);
  if (age < MIN) return "just now";
- if (age < HR) return `${round(age / MIN)}m ago`;
- if (age < DAY) return `${round(age / HR)}h ago`;
- return `${round(age / DAY)}d ago`;
+ const suffix = short ? "" : " ago";
+ if (age < HR) return `${max(1, floor(age / MIN))}m${suffix}`;
+ if (age < DAY) return `${max(1, floor(age / HR))}h${suffix}`;
+ return `${max(1, floor(age / DAY))}d${suffix}`;
 };
 
 const formatSourceTrigger = (sourceType: Str, trigger: Str) => {
  const parts = [humanizeToken(sourceType), humanizeToken(trigger)].filter(Boolean);
  const unique = parts.filter((part, idx) => parts.findIndex(p => p.toLowerCase() === part.toLowerCase()) === idx);
  return unique.join(" · ");
-};
-
-const clampUtf8Bytes = (text: Str, maxBytes: Num) => {
- let bytes = 0;
- let out = "";
- for (const ch of text) {
-  const code = ch.codePointAt(0) ?? 0;
-  const width = code <= 0x7f ? 1 : code <= 0x7ff ? 2 : code <= 0xffff ? 3 : 4;
-  if (bytes + width > maxBytes) break;
-  out += ch;
-  bytes += width;
- }
- return out;
-};
-
-const buildGlanceCursor = (orgSlug: Str, id: Str, dateUpdated: Str) => {
- const raw = [orgSlug, id, dateUpdated].filter(Boolean).join(":").replace(/[\u0000-\u001f\u007f]/g, "").trim();
- const clamped = clampUtf8Bytes(raw, 128).trim();
- return clamped || U;
 };
 
 const validId = (v: unknown): Str | undefined => {
@@ -1616,6 +1649,29 @@ const extractBlock = (raw: unknown): InvestigationBlock | undefined => {
  const text = extractReadableText(raw);
  if (!title && !text) return U;
  return {title, kind, text: text === title ? "" : text};
+};
+
+const extractTraceId = (blocks: InvestigationBlock[]): Str | undefined => {
+ const pick = (text: Str) => {
+  const m = text.match(LABELED_TRACE_ID_RE);
+  const id = m?.[1]?.toLowerCase();
+  return id && !/^0+$/.test(id) ? id : U;
+ };
+ const isExactTraceKind = (b: InvestigationBlock) => {
+  const k = b.kind.trim().toLowerCase();
+  return k === "trace" || k === "traces";
+ };
+ for (const block of blocks) {
+  if (!isExactTraceKind(block)) continue;
+  const id = pick(block.text) ?? pick(block.title);
+  if (id) return id;
+ }
+ for (const block of blocks) {
+  if (isExactTraceKind(block)) continue;
+  const id = pick(block.text) ?? pick(block.title);
+  if (id) return id;
+ }
+ return U;
 };
 
 const extractActionRequest = (raw: unknown): InvestigationAction | undefined => {
@@ -1897,22 +1953,30 @@ const toReportRows = (entries: (InvestigationReportEntry | Str)[]): Parameters<t
   };
  });
 
-const invDetailTrail = (org: OrgInfo, up: InvestigationsAt) => [
+const invDetailTrail = (org: OrgInfo, up: InvAt) => [
  {label: org.slug, open: up},
  {label: "Investigations", open: up},
 ];
 
-const invRefRow = (at: InvestigationsAt, ms: Num, now: Num, refN: Num) => {
- const age = now - ms;
- const detail = !ms ? "Reload from Sentry" : age < MIN ? "Updated just now" : `Updated ${round(age / (age < HR ? MIN : HR))}${age < HR ? "m" : "h"} ago`;
- return Rw([{title: "Refresh", detail, open: {...at, refresh: refN}}]);
-};
+const mkInvAt = (org: Str, status: InvestigationStatus, workflow: InvWorkflowFilter = "all"): InvAt => ({
+ view: "overview",
+ org,
+ status,
+ ...(workflow !== "all" ? {workflow} : {}),
+});
 
-const invOverviewPicks = (orgs: OrgInfo[], org: OrgInfo, status: InvestigationStatus): (View | false)[] => {
- const mkAt = (o: Str, st: InvestigationStatus): InvestigationsAt => ({view: "overview", org: o, status: st});
+const invOverviewPicks = (orgs: OrgInfo[], org: OrgInfo, status: InvestigationStatus, workflow: InvWorkflowFilter): (View | false)[] => {
+ const chosen = mkInvAt(org.slug, status, workflow);
  return [
-  orgs.length > 1 && pk("Org", orgs.map(o => [o.slug, mkAt(o.slug, status)]), mkAt(org.slug, status)),
-  pk("Status", [["Active", mkAt(org.slug, "active")], ["Archived", mkAt(org.slug, "archived")]], mkAt(org.slug, status)),
+  orgs.length > 1 && pk("Org", orgs.map(o => [o.slug, mkInvAt(o.slug, status, workflow)]), chosen),
+  pk("Status", [["Active", mkInvAt(org.slug, "active", workflow)], ["Archived", mkInvAt(org.slug, "archived", workflow)]], chosen),
+  pk("Workflow", [
+   ["All", mkInvAt(org.slug, status, "all")],
+   ["Needs input", mkInvAt(org.slug, status, "awaiting_input")],
+   ["Running", mkInvAt(org.slug, status, "running")],
+   ["Completed", mkInvAt(org.slug, status, "completed")],
+   ["Failed", mkInvAt(org.slug, status, "failed")],
+  ], chosen),
  ];
 };
 
@@ -1927,9 +1991,213 @@ const invOvCacheKey = (orgSlug: Str, status: InvestigationStatus) => `inv_ov|${o
 const invLegacyDtPrefix = (orgSlug: Str) => `inv_dt|${orgSlug}|`;
 const invDtPrefix = (orgSlug: Str) => `inv_dt2|${orgSlug}|`;
 const invDtCacheKey = (orgSlug: Str, id: Str) => `${invDtPrefix(orgSlug)}${id}`;
-const invGlanceKey = (orgSlug: Str) => `inv_glance:${orgSlug}`;
+const invStateKey = (orgSlug: Str) => `inv_state:${orgSlug}`;
 const invCursorOf = (item?: InvestigationSummary) => item ? `${item.id}:${item.dateUpdated}` : "";
-const INV_PAGE_LIMIT = 25;
+
+const hasOwn = (obj: Record<Str, Str>, key: Str) => Object.prototype.hasOwnProperty.call(obj, key);
+const toneRank = (t?: Tone) => t === "bad" ? 2 : t === "warn" ? 1 : 0;
+const maxTone = (a?: Tone, b?: Tone): Tone | undefined => {
+ const ra = toneRank(a);
+ const rb = toneRank(b);
+ return ra === 0 && rb === 0 ? U : ra >= rb ? a : b;
+};
+const clampTone = (tone?: Tone, cap?: Tone): Tone | undefined => toneRank(tone) <= toneRank(cap) ? tone : cap;
+const validTone = (v: unknown): Tone | undefined => v === "warn" || v === "bad" ? v : U;
+
+const computeBaselineAt = (items: InvestigationSummary[]): Num => {
+ const ts = items.map(i => toMs(i.dateUpdated) || toMs(i.dateCreated)).filter(t => t > 0);
+ return ts.length ? min(...ts) : 0;
+};
+
+const utf8ByteLength = (text: Str) => {
+ let bytes = 0;
+ for (const ch of text) {
+  const code = ch.codePointAt(0) ?? 0;
+  bytes += code <= 0x7f ? 1 : code <= 0x7ff ? 2 : code <= 0xffff ? 3 : 4;
+ }
+ return bytes;
+};
+
+const hashGlanceKey = (text: Str) => {
+ let h1 = 0x811c9dc5;
+ let h2 = 0x01000193;
+ for (let i = 0; i < text.length; i += 1) {
+  const c = text.charCodeAt(i);
+  h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+  h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b) >>> 0;
+ }
+ return `${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
+};
+
+const formatGlanceLatest = (entries: Str[]): Str => {
+ const raw = `inv:${entries.join(",")}`.replace(/[\u0000-\u001f\u007f]/g, "");
+ if (utf8ByteLength(raw) <= 128) return raw;
+ return `inv:${hashGlanceKey(raw)}:${entries.length}`;
+};
+
+const activeItemsMaxTone = (items: InvestigationSummary[]): Tone | undefined =>
+ items.reduce<Tone | undefined>(
+  (acc, item) => maxTone(acc, item.workflowStatus === "failed" ? "bad" : item.workflowStatus === "awaiting_input" ? "warn" : U),
+  U,
+ );
+
+const parseInvOrgState = (raw: Str | undefined): InvOrgState | undefined => {
+ if (!raw) return U;
+ try {
+  const parsed = JSON.parse(raw);
+  if (!isRecord(parsed) || !isRecord(parsed["seen"])) return U;
+  const seen: Record<Str, Str> = {};
+  for (const [k, v] of Object.entries(parsed["seen"])) {
+   if (k && isS(v)) seen[k] = v;
+  }
+  const rawOrder = parsed["order"];
+  const order = isArr(rawOrder) ? rawOrder.filter((id): id is Str => isS(id) && hasOwn(seen, id)) : U;
+  const rawRev = parsed["rev"];
+  const rev = typeof rawRev === "number" && isFin(rawRev) && rawRev >= 0 ? floor(rawRev) : 0;
+  const rawAckRev = parsed["ackRev"];
+  const ackRev = typeof rawAckRev === "number" && isFin(rawAckRev) && rawAckRev >= 0 ? floor(rawAckRev) : U;
+  const tone = validTone(parsed["tone"]);
+  const rawEventRev = parsed["eventRev"];
+  const eventRev = typeof rawEventRev === "number" && isFin(rawEventRev) && rawEventRev >= 0 ? floor(rawEventRev) : U;
+  const top = isS(parsed["top"]) ? parsed["top"] : U;
+  const rawBaseline = parsed["baselineAtMs"] ?? parsed["baselineCutoffMs"];
+  const baselineAtMs = typeof rawBaseline === "number" && isFin(rawBaseline) && rawBaseline >= 0 ? floor(rawBaseline) : U;
+  return {
+   seen,
+   ...(order ? {order} : {}),
+   rev,
+   ...(ackRev !== U ? {ackRev} : {}),
+   ...(tone ? {tone} : {}),
+   ...(eventRev !== U ? {eventRev} : {}),
+   ...(top !== U ? {top} : {}),
+   ...(baselineAtMs !== U ? {baselineAtMs} : {}),
+  };
+ } catch {
+  return U;
+ }
+};
+
+const mergeInvSeen = (prev: InvOrgState | undefined, items: InvestigationSummary[]): {seen: Record<Str, Str>; order: Str[]} => {
+ const nextSeen: Record<Str, Str> = {};
+ const nextOrder: Str[] = [];
+ for (const item of items) {
+  if (!hasOwn(nextSeen, item.id)) {
+   nextSeen[item.id] = item.workflowStatus;
+   nextOrder.push(item.id);
+  }
+ }
+ if (prev) {
+  const prevKeys = prev.order?.length ? prev.order : Object.keys(prev.seen);
+  for (const id of prevKeys) {
+   if (nextOrder.length >= INV_SEEN_LIMIT) break;
+   if (hasOwn(prev.seen, id) && !hasOwn(nextSeen, id)) {
+    nextSeen[id] = prev.seen[id]!;
+    nextOrder.push(id);
+   }
+  }
+ }
+ return {seen: nextSeen, order: nextOrder};
+};
+
+const evaluateOrgEvents = (prev: InvOrgState | undefined, items: InvestigationSummary[]) => {
+ const {seen: nextSeen, order: nextOrder} = mergeInvSeen(prev, items);
+ const nextTop = invCursorOf(items[0]);
+ const activeTone = activeItemsMaxTone(items);
+ const baselineAtMs = prev ? prev.baselineAtMs : computeBaselineAt(items);
+ if (!prev) {
+  return {fired: false, changedIds: [] as Str[], topChanged: false, nextSeen, nextOrder, nextTop, eventTone: U as Tone | undefined, activeTone, baselineAtMs};
+ }
+ let fired = false;
+ let eventTone: Tone | undefined = U;
+ const changedSet = new Set<Str>();
+ for (const item of items) {
+  const prevStatus = hasOwn(prev.seen, item.id) ? prev.seen[item.id] : U;
+  const nextStatus = item.workflowStatus;
+  if (prevStatus === U) {
+   const createdMs = toMs(item.dateCreated) || toMs(item.dateUpdated);
+   const existedBeforeBaseline = Boolean(
+    prev.baselineAtMs &&
+    prev.baselineAtMs > 0 &&
+    createdMs > 0 &&
+    createdMs < prev.baselineAtMs,
+   );
+   if (!existedBeforeBaseline) {
+    fired = true;
+    changedSet.add(item.id);
+    if (nextStatus === "failed") eventTone = maxTone(eventTone, "bad");
+    else if (nextStatus === "awaiting_input") eventTone = maxTone(eventTone, "warn");
+   }
+  } else if (prevStatus !== nextStatus) {
+   changedSet.add(item.id);
+   if (nextStatus === "failed") {
+    fired = true;
+    eventTone = maxTone(eventTone, "bad");
+   } else if (nextStatus === "awaiting_input") {
+    fired = true;
+    eventTone = maxTone(eventTone, "warn");
+   } else if (isCompletedWorkflow(nextStatus) && !isCompletedWorkflow(prevStatus)) {
+    fired = true;
+   }
+  }
+ }
+ const topChanged = prev.top !== U && prev.top !== nextTop;
+ if (topChanged) {
+  if (items[0]?.id) changedSet.add(items[0].id);
+  const sep = prev.top!.indexOf(":");
+  const prevTopId = sep > 0 ? prev.top!.slice(0, sep) : "";
+  if (prevTopId) changedSet.add(prevTopId);
+ }
+ return {fired, changedIds: [...changedSet], topChanged, nextSeen, nextOrder, nextTop, eventTone, activeTone, baselineAtMs};
+};
+
+const stampUpdated = <T extends View>(ms: Num, now: Num, view: T): View => {
+ const updatedFn = (ui as {updated?: (ms: Num, view: View) => View}).updated;
+ if (typeof updatedFn !== "function") return view;
+ const ts = isFin(ms) && ms > 0 ? floor(ms) : max(0, floor(now));
+ return ts > 0 ? updatedFn(ts, view) : view;
+};
+
+const destButton = (label: Str, target: {page?: Str; at?: Json}) => {
+ const destFn = (ui as {destination?: typeof ui.destination}).destination;
+ return typeof destFn === "function" ? destFn(label, target) : false as const;
+};
+
+const runBatched = async (db: Database, stmts: SqlStatement[]) => {
+ for (let i = 0; i < stmts.length; i += 64) {
+  await db.batch(stmts.slice(i, i + 64));
+ }
+};
+
+const invCached = async <T>(
+ db: Database,
+ key: Str,
+ ttlOf: (v: T) => Num,
+ now: Num,
+ force: boolean,
+ load: () => Promise<T>,
+ clear?: Str | Str[],
+): Promise<{v: T; ms: Num; stale?: Str; fromCache: boolean}> => {
+ const row = (await db.query<SqlRow>("SELECT payload,fetched_ms,expires_ms FROM cache WHERE cache_key=?", [key]))[0];
+ let hit: {v: T; ms: Num; exp: Num} | undefined;
+ if (isS(row?.["payload"])) try {hit = {v: JSON.parse(row["payload"]) as T, ms: +(row["fetched_ms"] ?? 0), exp: +(row["expires_ms"] ?? 0)};} catch {}
+ if (!force && hit && hit.exp > now) return {v: hit.v, ms: hit.ms, fromCache: true};
+ try {
+  const v = await load();
+  const ttl = ttlOf(v);
+  const dc = `${Q_DEL}cache WHERE `;
+  const clears = clear ? (isArr(clear) ? clear : [clear]) : [];
+  await db.batch([
+   ...clears.map(p => qS(`${dc}substr(cache_key,1,?)=?`, [p.length, p])),
+   qS(`${Q_INS}cache VALUES (?,?,?,?)`, [key, JSON.stringify(v), now, now + ttl]),
+   qS(`${dc}expires_ms<?`, [now - DAY]),
+   qS(`${dc}cache_key NOT IN (SELECT cache_key FROM cache ORDER BY fetched_ms DESC LIMIT 200)`),
+  ]);
+  return {v, ms: now, fromCache: false};
+ } catch (err) {
+  if (isRet(err) && hit && hit.ms > 0 && now - hit.ms <= DAY) return {v: hit.v, ms: hit.ms, stale: staleMsg(err), fromCache: true};
+  throw err;
+ }
+};
 
 const readCachedActiveCursor = async (db: Database, orgSlug: Str): Promise<{present: boolean; cursor: Str | null}> => {
  const row = (await db.query<SqlRow>("SELECT payload FROM cache WHERE cache_key=?", [invOvCacheKey(orgSlug, "active")]))[0];
@@ -1942,82 +2210,246 @@ const readCachedActiveCursor = async (db: Database, orgSlug: Str): Promise<{pres
  return {present: true, cursor: null};
 };
 
-const investigations: Page<InvestigationsAt, AccountPage> = {
+const cachedOverviewNeedsInvalidation = async (db: Database, orgSlug: Str, status: InvestigationStatus, item: InvestigationDetail): Promise<boolean> => {
+ const row = (await db.query<SqlRow>("SELECT payload FROM cache WHERE cache_key=?", [invOvCacheKey(orgSlug, status)]))[0];
+ if (!isS(row?.["payload"])) return false;
+ try {
+  const parsed = JSON.parse(row["payload"]) as {disabled?: boolean; items?: InvestigationSummary[]};
+  if (parsed?.disabled || !isArr(parsed?.items)) return true;
+  const match = parsed.items.find(i => i.id === item.id);
+  if (!match) return true;
+  return match.workflowStatus !== item.workflowStatus || match.dateUpdated !== item.dateUpdated || match.status !== item.status;
+ } catch {
+  return true;
+ }
+};
+
+const parseGlanceOrgsCache = (raw: Str | undefined): {ms: Num; orgs: OrgInfo[]} | undefined => {
+ if (!raw) return U;
+ try {
+  const parsed = JSON.parse(raw);
+  if (!isRecord(parsed) || !isArr(parsed["orgs"])) return U;
+  const ms = typeof parsed["ms"] === "number" && isFin(parsed["ms"]) && parsed["ms"] > 0 ? floor(parsed["ms"]) : 0;
+  const orgs = parsed["orgs"]
+   .flatMap(o => isRecord(o) ? (c => c ? [c] : [])(toOrgInfo(S(o["slug"]), o["reg"], o["url"])) : [])
+   .sort(compareOrgSlug);
+  return ms > 0 ? {ms, orgs} : U;
+ } catch {
+  return U;
+ }
+};
+
+const loadGlanceOrgs = async (db: Database, kv: Map<Str, Str>, get: Account["get"], now: Num): Promise<{orgs: OrgInfo[]; requests: Num}> => {
+ const rows = await db.query<SqlRow>("SELECT slug,region_url,organization_url,fetched_ms FROM orgs ORDER BY slug");
+ const shared = rows.flatMap(r => {const o = toOrgInfo(S(r["slug"]), r["region_url"] || "https://sentry.io", r["organization_url"]); return o ? [o] : [];}).sort(compareOrgSlug);
+ const sharedMs = +(kv.get("orgs_ms") ?? rows[0]?.["fetched_ms"] ?? 0);
+ if (sharedMs > 0 && now - sharedMs < 30 * MIN) return {orgs: shared, requests: 0};
+ const glanceCached = parseGlanceOrgsCache(kv.get("inv_glance_orgs"));
+ if (glanceCached && now - glanceCached.ms < 30 * MIN) return {orgs: glanceCached.orgs, requests: 0};
+ try {
+  const raw = await asked(get<any[]>(ORGS_U, {pages: 1}), isArr);
+  const fresh = raw.flatMap(o => {const c = toOrgInfo(S(o?.slug), o?.links?.regionUrl, o?.links?.organizationUrl); return c ? [c] : [];}).sort(compareOrgSlug);
+  const serialized = JSON.stringify({ms: now, orgs: fresh});
+  await db.batch([kvS("inv_glance_orgs", serialized, now)]);
+  kv.set("inv_glance_orgs", serialized);
+  return {orgs: fresh, requests: 1};
+ } catch (err) {
+  if (isRet(err)) {
+   if (glanceCached && now - glanceCached.ms <= DAY) return {orgs: glanceCached.orgs, requests: 1};
+   if (sharedMs > 0 && now - sharedMs <= DAY) return {orgs: shared, requests: 1};
+  }
+  throw err;
+ }
+};
+
+const investigations: Page<InvAt, AccountPage> = {
  async glance({account, get, db}): Promise<PageGlance | undefined> {
   if (!account.signed_in) return U;
   const now = Date.now();
   const kv = await readKv(db);
   let orgs: OrgInfo[];
+  let requestsUsed = 0;
   try {
-   orgs = (await loadCachedOrgs(db, kv, get, now, false)).orgs;
+   const loaded = await loadGlanceOrgs(db, kv, get, now);
+   orgs = loaded.orgs;
+   requestsUsed = loaded.requests;
   } catch (err) {
    const st = (err as Refused | undefined)?.status;
    if (err instanceof NothingToShow || (st !== U && NOT_YOURS.includes(st))) return U;
    throw err;
   }
   if (!orgs.length) return U;
+  const budgetLeft = max(0, INV_GLANCE_BUDGET - requestsUsed);
+  const maxChecks = min(3, budgetLeft);
   const pref = kv.get("inv_org") || kv.get("org");
   const preferred = pref ? orgs.find(o => o.slug === pref) : U;
-  const candidates = [...(preferred ? [preferred] : []), ...orgs.filter(o => o.slug !== preferred?.slug)].slice(0, 3);
-  for (const org of candidates) {
-   const listUrl = api0(org.reg, `organizations/${enc(org.slug)}/notebooks/?status=active&sort=dateUpdated&per_page=1`);
-   const raw = await get<unknown>(listUrl, {pages: 1}).catch((err: Refused) => {
-    if (err?.status === 404) return null;
+  const primary = preferred ?? orgs[0]!;
+  const others = orgs.filter(o => o.slug !== primary.slug);
+  const rotNeeded = others.length > 2;
+  const rawRot = +(kv.get("inv_glance_rot") ?? 0);
+  const rotStart = rotNeeded && isFin(rawRot) && rawRot >= 0 ? floor(rawRot) % others.length : 0;
+  const rotatedPool = rotNeeded
+   ? [others[rotStart]!, others[(rotStart + 1) % others.length]!]
+   : others;
+  const candidates: {org: OrgInfo; isRotated: boolean}[] = maxChecks > 0
+   ? [{org: primary, isRotated: false}, ...rotatedPool.slice(0, max(0, maxChecks - 1)).map(org => ({org, isRotated: rotNeeded}))]
+   : [];
+
+  let globalRev = max(0, floor(+(kv.get("inv_glance_rev") ?? 0) || 0));
+  const states = new Map<Str, InvOrgState>();
+  for (const org of orgs) {
+   const parsed = parseInvOrgState(kv.get(invStateKey(org.slug)));
+   if (parsed) states.set(org.slug, parsed);
+  }
+
+  const cacheStmts: SqlStatement[] = [];
+  const kvStmts: SqlStatement[] = [];
+  const updates: {slug: Str; prev?: InvOrgState; fired: boolean; eventTone?: Tone; activeTone?: Tone; nextSeen: Record<Str, Str>; nextOrder: Str[]; nextTop: Str; baselineAtMs?: Num}[] = [];
+  let anyFired = false;
+  let primaryDisabled = false;
+  let firstEnabledOrg: Str | undefined;
+  let succeededCount = 0;
+  let disabledCount = 0;
+  let rotatedAttempted = 0;
+  let transientErr: unknown;
+
+  for (const {org, isRotated} of candidates) {
+   if (requestsUsed >= INV_GLANCE_BUDGET) break;
+   const listUrl = api0(org.reg, `organizations/${enc(org.slug)}/notebooks/?status=active&sort=dateUpdated&per_page=${INV_GLANCE_PER_PAGE}`);
+   requestsUsed += 1;
+   let raw: unknown;
+   try {
+    raw = await get<unknown>(listUrl, {pages: 1});
+   } catch (err) {
+    const st = (err as Refused | undefined)?.status;
+    if (st === 404) {
+     disabledCount += 1;
+     if (isRotated) rotatedAttempted += 1;
+     if (org.slug === primary.slug) primaryDisabled = true;
+     continue;
+    }
+    if (isBud(err)) {
+     if (transientErr === U) transientErr = err;
+     break;
+    }
+    if (isRet(err)) {
+     if (isRotated) rotatedAttempted += 1;
+     if (transientErr === U) transientErr = err;
+     continue;
+    }
+    if (st !== U && NOT_YOURS.includes(st)) {
+     if (isRotated) rotatedAttempted += 1;
+     continue;
+    }
     throw err;
+   }
+   if (isRotated) rotatedAttempted += 1;
+   if (!isArr(raw)) continue;
+   succeededCount += 1;
+   if (!firstEnabledOrg) firstEnabledOrg = org.slug;
+   const items = raw.map(entry => parseInvestigationItem(entry)).filter((item): item is InvestigationSummary => !!item);
+   const prev = states.get(org.slug);
+   const ev = evaluateOrgEvents(prev, items);
+   if (ev.fired) anyFired = true;
+   updates.push({
+    slug: org.slug,
+    prev,
+    fired: ev.fired,
+    eventTone: ev.eventTone,
+    activeTone: ev.activeTone,
+    nextSeen: ev.nextSeen,
+    nextOrder: ev.nextOrder,
+    nextTop: ev.nextTop,
+    baselineAtMs: ev.baselineAtMs,
    });
-   if (raw === null) continue;
-   if (!isArr(raw)) return U;
-   const top = raw.map(entry => parseInvestigationItem(entry)).find((item): item is InvestigationSummary => !!item);
-   const cursor = invCursorOf(top);
-   const glanceKey = invGlanceKey(org.slug);
-   const prevCursor = kv.get(glanceKey);
    const cachedOv = await readCachedActiveCursor(db, org.slug);
-   const stmts: SqlStatement[] = [];
-   if (kv.get("inv_org") !== org.slug) stmts.push(kvS("inv_org", org.slug, now));
-   if (prevCursor !== cursor || (cachedOv.present && cachedOv.cursor !== cursor)) {
-    stmts.push(
-     kvS(glanceKey, cursor, now),
-     qS(`${Q_DEL}cache WHERE cache_key=?`, [invOvCacheKey(org.slug, "active")]),
-    );
-    if (top?.id) {
-     stmts.push(
-      qS(`${Q_DEL}cache WHERE cache_key=?`, [invDtCacheKey(org.slug, top.id)]),
-      qS(`${Q_DEL}cache WHERE cache_key=?`, [`${invLegacyDtPrefix(org.slug)}${top.id}`]),
+   if (ev.fired || ev.topChanged || ev.changedIds.length > 0 || (cachedOv.present && cachedOv.cursor !== ev.nextTop)) {
+    cacheStmts.push(qS(`${Q_DEL}cache WHERE cache_key=?`, [invOvCacheKey(org.slug, "active")]));
+    for (const id of ev.changedIds) {
+     cacheStmts.push(
+      qS(`${Q_DEL}cache WHERE cache_key=?`, [invDtCacheKey(org.slug, id)]),
+      qS(`${Q_DEL}cache WHERE cache_key=?`, [`${invLegacyDtPrefix(org.slug)}${id}`]),
      );
     }
-    if (prevCursor) {
-     const sep = prevCursor.indexOf(":");
-     const prevId = sep > 0 ? prevCursor.slice(0, sep) : "";
-     if (prevId && prevId !== top?.id) {
-      stmts.push(
-       qS(`${Q_DEL}cache WHERE cache_key=?`, [invDtCacheKey(org.slug, prevId)]),
-       qS(`${Q_DEL}cache WHERE cache_key=?`, [`${invLegacyDtPrefix(org.slug)}${prevId}`]),
-      );
-     }
-    }
    }
-   if (stmts.length) await db.batch(stmts);
-   if (!top) return U;
-   const latest = buildGlanceCursor(org.slug, top.id, top.dateUpdated);
-   if (!latest) return U;
-   const {glanceTone} = workflowMeta(top.workflowStatus, top.status);
-   return {latest, ...(glanceTone ? {tone: glanceTone} : {})};
   }
-  return U;
+
+  if (succeededCount === 0 && disabledCount === 0 && transientErr !== U) throw transientErr;
+
+  if (anyFired) globalRev += 1;
+  for (const u of updates) {
+   const prevAck = u.prev?.ackRev ?? 0;
+   const prevRev = u.prev?.rev ?? 0;
+   let nextState: InvOrgState;
+   if (u.fired) {
+    const prevPendingTone = prevRev > prevAck ? clampTone(u.prev?.tone, u.activeTone) : U;
+    const mergedTone = maxTone(prevPendingTone, u.eventTone);
+    nextState = {
+     seen: u.nextSeen,
+     order: u.nextOrder,
+     rev: prevRev + 1,
+     ackRev: prevAck,
+     ...(mergedTone ? {tone: mergedTone} : {}),
+     eventRev: globalRev,
+     top: u.nextTop,
+     ...(u.baselineAtMs !== U ? {baselineAtMs: u.baselineAtMs} : {}),
+    };
+   } else {
+    const retainedTone = prevRev > prevAck ? clampTone(u.prev?.tone, u.activeTone) : U;
+    nextState = {
+     seen: u.nextSeen,
+     order: u.nextOrder,
+     rev: prevRev,
+     ackRev: prevAck,
+     ...(retainedTone ? {tone: retainedTone} : {}),
+     ...(u.prev?.eventRev !== U ? {eventRev: u.prev.eventRev} : {}),
+     top: u.nextTop,
+     ...(u.baselineAtMs !== U ? {baselineAtMs: u.baselineAtMs} : {}),
+    };
+   }
+   states.set(u.slug, nextState);
+   const serialized = JSON.stringify(nextState);
+   if (serialized !== kv.get(invStateKey(u.slug))) kvStmts.push(kvS(invStateKey(u.slug), serialized, now));
+  }
+  if (rotNeeded && rotatedAttempted > 0) {
+   kvStmts.push(kvS("inv_glance_rot", S((rotStart + rotatedAttempted) % others.length), now));
+  }
+  if (firstEnabledOrg && (!preferred || primaryDisabled) && kv.get("inv_org") !== firstEnabledOrg) {
+   kvStmts.push(kvS("inv_org", firstEnabledOrg, now));
+  }
+  if (anyFired) kvStmts.push(kvS("inv_glance_rev", S(globalRev), now));
+
+  if (cacheStmts.length + kvStmts.length <= 64) {
+   if (cacheStmts.length + kvStmts.length > 0) await db.batch([...cacheStmts, ...kvStmts]);
+  } else {
+   await runBatched(db, cacheStmts);
+   await runBatched(db, kvStmts);
+  }
+
+  const unacked = orgs.flatMap(o => {
+   const s = states.get(o.slug);
+   return s && s.rev > (s.ackRev ?? 0) ? [{slug: o.slug, s}] : [];
+  });
+  if (!unacked.length) return U;
+  const latest = formatGlanceLatest(unacked.map(({slug, s}) => `${slug}@${s.rev}`));
+  const aggTone = unacked.reduce<Tone | undefined>((acc, {s}) => maxTone(acc, s.tone), U);
+  return {latest, ...(aggTone ? {tone: aggTone} : {})};
  },
 
- async render({account, get, db}, at) {
+ async render({account, get, db}, at, options) {
   if (!account.signed_in) return No("Not signed in", `Sign in to Sentry ${EXT_SET}`);
-  const a: InvestigationsAt = at && typeof at === "object" && !isArr(at) ? at : {};
+  const a: InvAt = at && typeof at === "object" && !isArr(at) ? at : {};
   const now = Date.now();
   const kv = await readKv(db);
   const kg = (k: Str) => kv.get(k);
+  const reload = options?.reload === true;
   const refT = typeof a.refresh === "number" ? S(a.refresh) : "";
   const retT = typeof a.retry === "number" ? S(a.retry) : "";
-  const reM = a.refresh === true || (refT !== "" && refT !== kg("inv_last_refresh"));
+  const reM = reload || a.refresh === true || (refT !== "" && refT !== kg("inv_last_refresh"));
   const reX = reM || (retT !== "" && retT !== kg("inv_last_retry"));
   const {refresh: _, retry: __, ...retryAt} = a;
   const status: InvestigationStatus = a.status === "archived" ? "archived" : "active";
+  const workflow: InvWorkflowFilter = parseWorkflowFilter(a.workflow);
   const detailId = a.view === "detail" && isS(a.id) && a.id.trim() ? a.id.trim() : U;
   let orgs: OrgInfo[] = [];
   let org: OrgInfo | undefined;
@@ -2033,10 +2465,10 @@ const investigations: Page<InvestigationsAt, AccountPage> = {
   const renderError = (title: Str, msg: Str, allowRetry = false): View => {
    const retryRows = allowRetry ? [Rw([{title: "Retry", detail: "Ask Sentry again", open: {...retryAt, retry: now}}])] : [];
    if (detailId && org) {
-    const up: InvestigationsAt = {view: "overview", org: org.slug, status};
+    const up = mkInvAt(org.slug, status, workflow);
     return Un(up, Cl(orgStale && Q(orgStale), No(title, msg), ...retryRows), {trail: invDetailTrail(org, up)});
    }
-   if (org) return Cl(...invOverviewPicks(orgs, org, status), orgStale && Q(orgStale), No(title, msg), ...retryRows);
+   if (org) return Cl(...invOverviewPicks(orgs, org, status, workflow), orgStale && Q(orgStale), No(title, msg), ...retryRows);
    return retryRows.length ? Cl(No(title, msg), ...retryRows) : No(title, msg);
   };
 
@@ -2051,16 +2483,14 @@ const investigations: Page<InvestigationsAt, AccountPage> = {
     ...(reM && refT ? [["inv_last_refresh", refT] as [Str, Str]] : []),
     ...(reX && retT ? [["inv_last_retry", retT] as [Str, Str]] : []),
    ]);
-   const refN = max(now, +(kg("inv_last_refresh") ?? 0) + 1);
 
    if (detailId) {
-    const up: InvestigationsAt = {view: "overview", org: org.slug, status};
-    const curAt: InvestigationsAt = {view: "detail", org: org.slug, status, id: detailId};
+    const up = mkInvAt(org.slug, status, workflow);
     const detailUrl = api0(org.reg, `organizations/${enc(org.slug)}/notebooks/${enc(detailId)}/`);
-    const cached = await cachedWithTtl<{missing: true} | {missing: false; item: InvestigationDetail}>(
+    const cached = await invCached<{missing: true} | {missing: false; item: InvestigationDetail}>(
      db,
      invDtCacheKey(org.slug, detailId),
-     INV_CACHE_TTL,
+     v => !v.missing && isRunningWorkflow(v.item.workflowStatus) ? INV_RUNNING_TTL : INV_SETTLED_TTL,
      now,
      reX,
      async () => {
@@ -2077,16 +2507,53 @@ const investigations: Page<InvestigationsAt, AccountPage> = {
     );
     const stale = cached.stale ?? orgStale;
     if (cached.v.missing) {
-     return Un(
-      up,
-      Cl(stale && Q(stale), No("Investigation not found", `Investigation #${detailId} wasn't found or Investigations aren't enabled for ${org.slug}.`), invRefRow(curAt, cached.ms, now, refN)),
-      {trail: invDetailTrail(org, up)},
+     return stampUpdated(
+      cached.ms,
+      now,
+      Un(
+       up,
+       Cl(stale && Q(stale), No("Investigation not found", `Investigation #${detailId} wasn't found or Investigations aren't enabled for ${org.slug}.`)),
+       {trail: invDetailTrail(org, up)},
+      ),
      );
     }
-    await persistKv([["inv_org", org.slug]]);
     const item = cached.v.item;
+    const statePairs: [Str, Str][] = [["inv_org", org.slug]];
+    const prevState = parseInvOrgState(kg(invStateKey(org.slug)));
+    if (!cached.stale && prevState) {
+     const needsAck = prevState.rev > (prevState.ackRev ?? 0) || prevState.tone !== U;
+     const needsSeen = item.status === "active" && (!hasOwn(prevState.seen, item.id) || prevState.seen[item.id] !== item.workflowStatus);
+     if (needsAck || needsSeen) {
+      const merged = needsSeen ? mergeInvSeen(prevState, [item]) : {seen: prevState.seen, order: prevState.order};
+      const nextState: InvOrgState = {
+       seen: merged.seen,
+       ...(merged.order ? {order: merged.order} : {}),
+       rev: prevState.rev,
+       ackRev: prevState.rev,
+       ...(prevState.eventRev !== U ? {eventRev: prevState.eventRev} : {}),
+       ...(prevState.top !== U ? {top: prevState.top} : {}),
+       ...(prevState.baselineAtMs !== U ? {baselineAtMs: prevState.baselineAtMs} : {}),
+      };
+      statePairs.push([invStateKey(org.slug), JSON.stringify(nextState)]);
+     }
+    }
+    await persistKv(statePairs);
+    if (!cached.stale && !cached.fromCache && await cachedOverviewNeedsInvalidation(db, org.slug, status, item)) {
+     await db.batch([
+      qS(`${Q_DEL}cache WHERE cache_key=?`, [invOvCacheKey(org.slug, "active")]),
+      qS(`${Q_DEL}cache WHERE cache_key=?`, [invOvCacheKey(org.slug, "archived")]),
+     ]);
+    }
     const invUrl = investigationWebUrl(org, item.id);
     const source = investigationPromptSource(org, item.projectIds);
+    const traceId = extractTraceId(item.blocks);
+    const singleProjectId = item.projectIds.length === 1 ? item.projectIds[0] : U;
+    const overviewProjectId = item.projectIds[0];
+    const tracesDest = traceId
+     ? {page: "traces", at: {view: "trace", org: org.slug, ...(singleProjectId ? {project: singleProjectId} : {}), traceId}}
+     : (overviewProjectId || item.source?.highlightQuery)
+      ? {page: "traces", at: {view: "overview", org: org.slug, ...(overviewProjectId ? {project: overviewProjectId} : {})}}
+      : U;
     const meta = workflowMeta(item.workflowStatus, item.status);
     const rawSourceLabel = formatSourceTrigger(item.source?.type || item.sourceType, item.trigger);
     const sourceLabel = rawSourceLabel || "Manual";
@@ -2129,26 +2596,30 @@ const investigations: Page<InvestigationsAt, AccountPage> = {
     if (contextMdParts.length > 0) contextViews.push(Md(contextMdParts.join("\n\n")));
     const evidence = buildEvidenceMarkdown(item.blocks, displayedSummary);
     const hasBody = Boolean(summaryMd || actionRows.length || hypothesisRows.length || resultRows.length || contextViews.length || evidence.markdown);
-    return Un(
-     up,
-     Cl(
-      Hd(safeSlice(item.title, item.title.length)),
-      Q(headerSubtitle),
-      Bt(
-       Pr("Work on this", buildDetailInvestigationPrompt(org, item, invUrl), {...(source ? {source} : {}), primary: true}),
-       Lk("Sentry", invUrl),
+    return stampUpdated(
+     cached.ms,
+     now,
+     Un(
+      up,
+      Cl(
+       Hd(safeSlice(item.title, item.title.length)),
+       Q(headerSubtitle),
+       Bt(
+        Pr("Work on this", buildDetailInvestigationPrompt(org, item, invUrl), {...(source ? {source} : {}), primary: true}),
+        tracesDest && destButton("View in Traces", tracesDest),
+        Lk("Sentry", invUrl),
+       ),
+       stale && Q(stale),
+       summaryMd && Md(summaryMd),
+       ...section("Suggested actions", actionRows),
+       ...section("Hypotheses", hypothesisRows),
+       ...section("Key findings", resultRows),
+       ...(contextViews.length > 0 ? [Hd("Trigger & context"), ...contextViews] : []),
+       ...sec(`Evidence (${evidence.count} ${evidence.count === 1 ? "block" : "blocks"})`, evidence.markdown ? Md(evidence.markdown) : false),
+       !hasBody && Q("No findings recorded yet."),
       ),
-      stale && Q(stale),
-      summaryMd && Md(summaryMd),
-      ...section("Suggested actions", actionRows),
-      ...section("Hypotheses", hypothesisRows),
-      ...section("Key findings", resultRows),
-      ...(contextViews.length > 0 ? [Hd("Trigger & context"), ...contextViews] : []),
-      ...sec(`Evidence (${evidence.count} ${evidence.count === 1 ? "block" : "blocks"})`, evidence.markdown ? Md(evidence.markdown) : false),
-      !hasBody && Q("No findings recorded yet."),
-      invRefRow(curAt, cached.ms, now, refN),
+      {trail: invDetailTrail(org, up)},
      ),
-     {trail: invDetailTrail(org, up)},
     );
    }
 
@@ -2157,22 +2628,22 @@ const investigations: Page<InvestigationsAt, AccountPage> = {
     ? [org]
     : [org, ...orgs.filter(o => o.slug !== org!.slug)].slice(0, 3);
    let chosenOrg = org;
-   let cached!: {v: {disabled: true} | {disabled: false; items: InvestigationSummary[]}; ms: Num; stale?: Str};
+   let cached!: {v: {disabled: true} | {disabled: false; items: InvestigationSummary[]}; ms: Num; stale?: Str; fromCache: boolean};
    for (let i = 0; i < ovCandidates.length; i += 1) {
     const candidate = ovCandidates[i]!;
     const listUrl = api0(candidate.reg, `organizations/${enc(candidate.slug)}/notebooks/?status=${status}&sort=dateUpdated&per_page=${INV_PAGE_LIMIT}`);
     let forceOv = reX;
     if (!forceOv && status === "active") {
-     const knownGlance = kg(invGlanceKey(candidate.slug));
-     if (knownGlance !== U) {
+     const knownTop = parseInvOrgState(kg(invStateKey(candidate.slug)))?.top;
+     if (knownTop !== U) {
       const cachedOv = await readCachedActiveCursor(db, candidate.slug);
-      if (cachedOv.present && cachedOv.cursor !== knownGlance) forceOv = true;
+      if (cachedOv.present && cachedOv.cursor !== knownTop) forceOv = true;
      }
     }
-    const result = await cachedWithTtl<{disabled: true} | {disabled: false; items: InvestigationSummary[]}>(
+    const result = await invCached<{disabled: true} | {disabled: false; items: InvestigationSummary[]}>(
      db,
      invOvCacheKey(candidate.slug, status),
-     INV_CACHE_TTL,
+     v => !v.disabled && v.items.some(item => isRunningWorkflow(item.workflowStatus)) ? INV_RUNNING_TTL : INV_SETTLED_TTL,
      now,
      forceOv,
      async () => {
@@ -2185,7 +2656,6 @@ const investigations: Page<InvestigationsAt, AccountPage> = {
        throw err;
       }
      },
-     U,
      [invDtPrefix(candidate.slug), invLegacyDtPrefix(candidate.slug)],
     );
     if (i === 0 || !result.v.disabled) {
@@ -2195,48 +2665,86 @@ const investigations: Page<InvestigationsAt, AccountPage> = {
     if (!result.v.disabled) break;
    }
    org = chosenOrg;
-   const curAt: InvestigationsAt = {view: "overview", org: org.slug, status};
    const stale = cached.stale ?? orgStale;
-   const picks = invOverviewPicks(orgs, org, status);
+   const picks = invOverviewPicks(orgs, org, status, workflow);
    if (cached.v.disabled) {
-    return Cl(
-     ...picks,
-     stale && Q(stale),
-     No(`Investigations aren't enabled for ${org.slug}`, "Enable Seer Investigations for this organization in Sentry to see them here."),
-     invRefRow(curAt, cached.ms, now, refN),
+    return stampUpdated(
+     cached.ms,
+     now,
+     Cl(
+      ...picks,
+      stale && Q(stale),
+      No(`Investigations aren't enabled for ${org.slug}`, "Enable Seer Investigations for this organization in Sentry to see them here."),
+     ),
     );
    }
    const items = cached.v.items;
-   await persistKv([
-    ["inv_org", org.slug],
-    ...(status === "active" ? [[invGlanceKey(org.slug), invCursorOf(items[0])] as [Str, Str]] : []),
-   ]);
+   const syncPairs: [Str, Str][] = [["inv_org", org.slug]];
+   const prevState = parseInvOrgState(kg(invStateKey(org.slug)));
+   if (status === "active" && !cached.stale && (!cached.fromCache || !prevState)) {
+    const merged = mergeInvSeen(prevState, items);
+    const baselineAtMs = prevState ? prevState.baselineAtMs : computeBaselineAt(items);
+    const nextState: InvOrgState = {
+     seen: merged.seen,
+     order: merged.order,
+     rev: prevState?.rev ?? 0,
+     ackRev: prevState?.rev ?? 0,
+     ...(prevState?.eventRev !== U ? {eventRev: prevState.eventRev} : {}),
+     top: invCursorOf(items[0]),
+     ...(baselineAtMs !== U ? {baselineAtMs} : {}),
+    };
+    syncPairs.push([invStateKey(org.slug), JSON.stringify(nextState)]);
+   } else if (prevState && (prevState.rev > (prevState.ackRev ?? 0) || prevState.tone !== U)) {
+    const nextState: InvOrgState = {
+     seen: prevState.seen,
+     ...(prevState.order ? {order: prevState.order} : {}),
+     rev: prevState.rev,
+     ackRev: prevState.rev,
+     ...(prevState.eventRev !== U ? {eventRev: prevState.eventRev} : {}),
+     ...(prevState.top !== U ? {top: prevState.top} : {}),
+     ...(prevState.baselineAtMs !== U ? {baselineAtMs: prevState.baselineAtMs} : {}),
+    };
+    syncPairs.push([invStateKey(org.slug), JSON.stringify(nextState)]);
+   }
+   await persistKv(syncPairs);
    if (!items.length) {
     const altStatus: InvestigationStatus = status === "active" ? "archived" : "active";
     const altTitle = status === "active" ? "View archived investigations" : "View active investigations";
     const altDetail = status === "active" ? `Browse archived investigations in ${org.slug}` : `Browse active investigations in ${org.slug}`;
-    return Cl(
-     ...picks,
-     stale && Q(stale),
-     No(status === "active" ? "No active investigations" : "No archived investigations", `No ${status} investigations in ${org.slug}.`),
-     Rw([{title: altTitle, detail: altDetail, open: {view: "overview", org: org.slug, status: altStatus}}]),
-     invRefRow(curAt, cached.ms, now, refN),
+    return stampUpdated(
+     cached.ms,
+     now,
+     Cl(
+      ...picks,
+      stale && Q(stale),
+      No(status === "active" ? "No active investigations" : "No archived investigations", `No ${status} investigations in ${org.slug}.`),
+      Rw([{title: altTitle, detail: altDetail, open: mkInvAt(org.slug, altStatus)}]),
+     ),
     );
    }
 
    const truncated = items.length >= INV_PAGE_LIMIT;
-   const needsInput = items.filter(i => i.workflowStatus === "awaiting_input").length;
-   const running = items.filter(i => i.workflowStatus === "running" || i.workflowStatus === "processing" || i.workflowStatus === "pending").length;
-   const failed = items.filter(i => i.workflowStatus === "failed").length;
-   const stats: Stat[] = [
-    mkS(status === "active" ? "Active" : "Archived", `${grp(items.length)}${truncated ? "+" : ""}`),
-    mkS("Needs input", grp(needsInput), U, needsInput > 0 ? "warn" : U),
-    mkS("Running", grp(running)),
-    ...(failed > 0 ? [mkS("Failed", grp(failed), U, "bad")] : []),
-   ];
+   const filtered = items.filter(item => matchesWorkflowFilter(item, workflow));
+   if (!filtered.length) {
+    const filterLabel = workflow === "awaiting_input" ? "needs input" : workflow;
+    const emptyMsg = truncated
+     ? `No ${status} investigations match this filter in the ${INV_PAGE_LIMIT} most recently updated.`
+     : `No ${status} investigations match this filter in ${org.slug}.`;
+    return stampUpdated(
+     cached.ms,
+     now,
+     Cl(
+      ...picks,
+      stale && Q(stale),
+      No(`No ${filterLabel} investigations`, emptyMsg),
+      Rw([{title: "Show all investigations", detail: `View all ${status} investigations in ${org.slug}`, open: mkInvAt(org.slug, status)}]),
+     ),
+    );
+   }
+
    let primaryId = "";
    let bestUrgency = Infinity;
-   for (const item of items) {
+   for (const item of filtered) {
     if (item.status !== "active") continue;
     const {urgency} = workflowMeta(item.workflowStatus, item.status);
     if (urgency < bestUrgency) {
@@ -2244,33 +2752,41 @@ const investigations: Page<InvestigationsAt, AccountPage> = {
      primaryId = item.id;
     }
    }
-   const listRows: Parameters<typeof Rw>[0] = items.map(item => {
+   const listRows: Parameters<typeof Rw>[0] = filtered.map(item => {
     const meta = workflowMeta(item.workflowStatus, item.status);
     const summaryText = clip(item.summary || item.summaryDescription, 120);
     const origin = formatSourceTrigger(item.sourceType, item.trigger);
-    const age = formatAge(item.dateUpdated, now);
-    const detail = [summaryText, origin, age].filter(Boolean).join(" · ");
+    const detail = [summaryText || (item.workflowStatus === "awaiting_input" ? "Needs input" : ""), origin].filter(Boolean).join(" · ");
+    const age = formatAge(item.dateUpdated, now, true);
     const source = investigationPromptSource(org!, item.projectIds);
     const buttons = item.status === "active"
      ? [Pr("Work on this", buildOverviewInvestigationPrompt(org!, item), {...(source ? {source} : {}), ...(item.id === primaryId ? {primary: true} : {})})]
      : U;
     return {
+     ...(meta.icon ? {icon: meta.icon} : {}),
      ...(meta.tone ? {tone: meta.tone} : {}),
      title: item.title,
      ...(detail ? {detail} : {}),
-     says: meta.label,
-     open: {view: "detail", org: org!.slug, status, id: item.id},
+     ...(age ? {says: age} : {}),
+     open: {view: "detail", org: org!.slug, status, ...(workflow !== "all" ? {workflow} : {}), id: item.id},
      ...(buttons ? {buttons} : {}),
     };
    });
-   return Cl(
-    ...picks,
-    stale && Q(stale),
-    St(stats),
-    Hd(status === "active" ? "Active investigations" : "Archived investigations"),
-    Rw(listRows, {find: "Filter investigations"}),
-    truncated && Q(`Showing the ${INV_PAGE_LIMIT} most recently updated investigations.`),
-    invRefRow(curAt, cached.ms, now, refN),
+   const capNote = truncated
+    ? workflow === "all"
+     ? `Showing the ${INV_PAGE_LIMIT} most recently updated investigations.`
+     : `Filtered from the ${INV_PAGE_LIMIT} most recently updated investigations.`
+    : "";
+   return stampUpdated(
+    cached.ms,
+    now,
+    Cl(
+     ...picks,
+     stale && Q(stale),
+     Hd(status === "active" ? "Active investigations" : "Archived investigations"),
+     Rw(listRows, {find: "Filter investigations"}),
+     capNote && Q(capNote),
+    ),
    );
   } catch (err) {
    const st = (err as Refused | undefined)?.status;
