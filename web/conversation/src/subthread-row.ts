@@ -8,7 +8,6 @@ const MARKS = {
   needsYou: () => dot("needs-you", "Needs you"),
   needsYouAndRuns: () => dot("needs-you is-working", "Needs you, still running"),
   running: () => icon("running"),
-  background: () => icon("background"),
   later: () => icon("later"),
   done: () => icon("done"),
   stopped: () => icon("stopped"),

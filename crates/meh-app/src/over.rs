@@ -195,7 +195,7 @@ pub struct Line {
     pub unread: Option<meh_proto::ui::PageUnread>,
     pub project_icon: Option<ProjectIcon>,
     pub harness: Option<Harness>,
-    pub mark: Option<(State, bool)>,
+    pub mark: Option<State>,
     pub pr: Option<(&'static str, Tone)>,
     pub theme: Option<Theme>,
     pub title: String,
@@ -1363,7 +1363,7 @@ impl Shell {
                     line.can_be_chosen()
                         && line.icon.is_none()
                         && line.harness.is_none()
-                        && line.mark == Some((State::Working, true))
+                        && line.mark == Some(State::Working)
                 })
                 .map(|(at, _)| ElementId::from(("list-row", at)))
                 .collect()
@@ -1589,7 +1589,7 @@ impl Shell {
             && line.icon.is_none()
             && line.project_icon.is_none()
             && line.harness.is_none()
-            && line.mark == Some((State::Working, true)))
+            && line.mark == Some(State::Working))
         .then(|| ElementId::from(("list-row", at)));
         let lead = line
             .project_icon
@@ -1615,8 +1615,8 @@ impl Shell {
                     .map(|harness| ui::agent(harness, &look).into_any_element())
             })
             .or_else(|| {
-                line.mark.map(|(state, is_working)| {
-                    let working = is_working && connected;
+                line.mark.map(|state| {
+                    let working = state == State::Working && connected;
                     match (rings, ring_id.as_ref()) {
                         (Some(group), Some(id)) if working => ui::mark_in_group(
                             state,
@@ -1625,7 +1625,7 @@ impl Shell {
                             &look,
                             cx,
                         ),
-                        _ => ui::mark(state, working, &look, cx),
+                        _ => ui::mark(state, connected, &look, cx),
                     }
                 })
             })

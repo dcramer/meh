@@ -60,7 +60,6 @@ pub struct Row {
     pub title: String,
     pub group: Group,
     pub state: State,
-    pub is_working: bool,
     pub says: &'static str,
     pub asks: Option<String>,
     pub age: String,
@@ -106,7 +105,7 @@ fn needs_by_child(index: &Index, parent: ThreadId) -> BTreeMap<ThreadId, Promote
     let mut needs: BTreeMap<ThreadId, PromotedNeed> = BTreeMap::new();
     let parent_of = |id| index.threads.get(&id)?.summary.parent;
     for (&id, listed) in &index.threads {
-        if listed.status.is != State::NeedsYou || listed.summary.archived.is_some() {
+        if listed.status.state() != State::NeedsYou || listed.summary.archived.is_some() {
             continue;
         }
         let mut child = id;
@@ -153,11 +152,12 @@ pub fn of(index: &Index, parent: ThreadId) -> BTreeMap<ThreadId, Now> {
         .filter(|(_, listed)| listed.summary.parent == Some(parent))
         .map(|(id, listed)| {
             let summary = &listed.summary;
+            let status_state = listed.status.state();
             let (state, asks) = match promoted.get(id) {
-                Some(need) if listed.status.is != State::NeedsYou => {
+                Some(need) if status_state != State::NeedsYou => {
                     (State::NeedsYou, need.asks.clone())
                 }
-                _ => (listed.status.is, asks(index, *id, listed)),
+                _ => (status_state, asks(index, *id, listed)),
             };
             let now = Now {
                 title: summary.title.clone(),
@@ -184,8 +184,9 @@ fn panel_row(
 ) -> (Row, u64) {
     let summary = &listed.summary;
     let has_unsent = unsent.contains(&id);
-    let (group, state, is_working, says, asks, order_ms) = if let Some(need) = promoted {
-        let says = if listed.status.is == State::NeedsYou {
+    let status_state = listed.status.state();
+    let (group, state, says, asks, order_ms) = if let Some(need) = promoted {
+        let says = if status_state == State::NeedsYou {
             sidebar::says(&listed.status)
         } else {
             "needs you"
@@ -193,13 +194,12 @@ fn panel_row(
         (
             Group::NeedsYou,
             State::NeedsYou,
-            false,
             says,
             need.asks.clone(),
             need.since_ms,
         )
     } else if has_unsent {
-        let group = if matches!(listed.status.is, State::Working | State::Later) {
+        let group = if matches!(status_state, State::Working | State::Later) {
             Group::Working
         } else {
             Group::Done
@@ -207,25 +207,22 @@ fn panel_row(
         (
             group,
             State::Failed,
-            false,
             "message not sent",
             None,
             summary.last_active_ms,
         )
-    } else if listed.status.is == State::Working {
+    } else if status_state == State::Working {
         (
             Group::Working,
             State::Working,
-            listed.status.moves(),
             sidebar::says(&listed.status),
             None,
             summary.last_active_ms,
         )
-    } else if listed.status.is == State::Later {
+    } else if status_state == State::Later {
         (
             Group::Working,
             State::Later,
-            false,
             sidebar::says(&listed.status),
             None,
             summary.last_active_ms,
@@ -234,14 +231,7 @@ fn panel_row(
         let failed = listed.status.went == Went::Failed;
         let state = if failed { State::Failed } else { State::Quiet };
         let says = if failed { "failed" } else { "" };
-        (
-            Group::Done,
-            state,
-            false,
-            says,
-            None,
-            summary.last_active_ms,
-        )
+        (Group::Done, state, says, None, summary.last_active_ms)
     };
     let age = if listed.status.is_away {
         "offline".to_owned()
@@ -255,7 +245,6 @@ fn panel_row(
         title: summary.title.clone(),
         group,
         state,
-        is_working,
         says,
         asks,
         age,
@@ -645,9 +634,9 @@ mod tests {
             listed.groups[1]
                 .rows
                 .iter()
-                .map(|r| (r.thread, r.state, r.is_working))
+                .map(|r| (r.thread, r.state))
                 .collect::<Vec<_>>(),
-            vec![(runs, State::Working, true), (waits, State::Later, false)]
+            vec![(runs, State::Working), (waits, State::Later)]
         );
 
         assert_eq!(listed.groups[2].name, "Done");
@@ -728,7 +717,6 @@ mod tests {
         for row in &sec.rows {
             assert_eq!(row.group, Group::Working);
             assert_eq!(row.state, State::Failed);
-            assert!(!row.is_working);
             assert_eq!(row.says, "message not sent");
         }
         let listed = all(&bench.index, parent, &unsent, "", now);

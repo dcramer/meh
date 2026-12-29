@@ -82,17 +82,15 @@ impl Section {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hidden {
     pub state: State,
-    pub is_working: bool,
     pub says: &'static str,
 }
 
 impl Hidden {
     fn most_urgent(rows: &[Row]) -> Option<Self> {
         let marked = rows.iter().filter(|row| row.state != State::Quiet);
-        let row = marked.min_by_key(|row| (row.state, !row.is_working))?;
+        let row = marked.min_by_key(|row| row.state)?;
         Some(Self {
             state: row.state,
-            is_working: row.is_working,
             says: row.says,
         })
     }
@@ -106,7 +104,6 @@ pub struct Row {
     pub project_icon: ProjectIcon,
     pub title: String,
     pub state: State,
-    pub is_working: bool,
     pub says: &'static str,
     pub asks: Option<String>,
     pub active_subthreads: usize,
@@ -123,7 +120,7 @@ pub struct Showing {
 
 impl Showing {
     pub fn state(&self, thread: ThreadId, listed: &Listed) -> State {
-        match listed.status.is {
+        match listed.status.state() {
             State::NeedsYou => State::NeedsYou,
             _ if self.unsent.contains(&thread) => State::Failed,
             state => state,
@@ -259,7 +256,6 @@ fn families(index: &Index, showing: &Showing) -> BTreeMap<ThreadId, Vec<ThreadId
 
 struct Promoted {
     state: State,
-    is_working: bool,
     says: &'static str,
     asks: Option<String>,
 }
@@ -269,10 +265,10 @@ fn promoted(index: &Index, showing: &Showing, thread: ThreadId) -> Option<Promot
     if showing.is_put_away(thread, listed) {
         return None;
     }
-    if listed.status.is == State::NeedsYou {
+    let state = listed.status.state();
+    if state == State::NeedsYou {
         return Some(Promoted {
             state: State::NeedsYou,
-            is_working: listed.status.moves(),
             says: says(&listed.status),
             asks: subthreads::asks(index, thread, listed),
         });
@@ -280,21 +276,18 @@ fn promoted(index: &Index, showing: &Showing, thread: ThreadId) -> Option<Promot
     if showing.unsent.contains(&thread) {
         return Some(Promoted {
             state: State::Failed,
-            is_working: false,
             says: "message not sent",
             asks: None,
         });
     }
-    match listed.status.is {
+    match state {
         State::Working => Some(Promoted {
             state: State::Working,
-            is_working: listed.status.moves(),
             says: says(&listed.status),
             asks: None,
         }),
         State::Later => Some(Promoted {
             state: State::Later,
-            is_working: false,
             says: says(&listed.status),
             asks: None,
         }),
@@ -313,7 +306,7 @@ fn active_subthread_count(index: &Index, showing: &Showing, below: &[ThreadId]) 
                 return false;
             }
             matches!(
-                listed.status.is,
+                listed.status.state(),
                 State::NeedsYou | State::Working | State::Later
             )
         })
@@ -333,12 +326,9 @@ fn family_row(
     let hidden = below
         .iter()
         .filter_map(|id| promoted(index, showing, *id))
-        .min_by_key(|it| (it.state, !it.is_working));
-    if let Some(hidden) =
-        hidden.filter(|it| (it.state, !it.is_working) < (first.state, !first.is_working))
-    {
-        (first.state, first.is_working, first.says) =
-            (hidden.state, hidden.is_working, hidden.says);
+        .min_by_key(|it| it.state);
+    if let Some(hidden) = hidden.filter(|it| it.state < first.state) {
+        (first.state, first.says) = (hidden.state, hidden.says);
         if first.state == State::NeedsYou && first.asks.is_none() {
             first.asks = hidden.asks;
         }
@@ -384,7 +374,6 @@ fn row(
         project_icon,
         title: summary.title.clone(),
         state,
-        is_working: listed.status.moves(),
         says: match showing.unsent.contains(&thread) {
             true => "message not sent",
             false => says(&listed.status),
@@ -444,18 +433,18 @@ pub fn ring_next_ms(elapsed_ms: u64, index: usize, count: usize) -> Option<u64> 
 }
 
 pub(crate) fn says(status: &Status) -> &'static str {
-    match (status.is, status.does, status.went) {
+    match (status.state(), status.does, status.went) {
         (State::NeedsYou, ..) if status.works() && !status.is_away => "needs you, still running",
         (State::NeedsYou, ..) => "needs you",
         _ if status.is_away => "offline",
         (_, Does::Starting, _) => "about to start",
         (_, Does::Background, _) => "running in the background",
-        (_, Does::Turn | Does::HeldUp, _) => "running",
+        (_, Does::Turn, _) => "running",
         (_, Does::InLine, _) => "waiting for another thread",
         (_, Does::Paused | Does::CutOff, _) => "paused",
         (_, _, Went::Failed) if status.is_unread => "failed, unread",
         (_, _, Went::Failed) => "failed",
-        (_, Does::Waits, _) => "waiting",
+        (_, Does::Waits | Does::HeldUp, _) => "waiting",
         (_, _, Went::NeedsAFix) if status.is_unread => "pull request needs a fix, unread",
         (_, _, Went::NeedsAFix) => "pull request needs a fix",
         _ if status.is_unread => "unread",
@@ -472,7 +461,7 @@ fn more_urgent_than_its_pr(status: &Status) -> Option<String> {
         Does::InLine => Some("queued".into()),
         Does::Paused => Some(at().unwrap_or_else(|| "paused".into())),
         Does::CutOff if status.goes_on_ms.is_none() => Some("paused".into()),
-        Does::Waits if status.is == State::Later => at(),
+        Does::Waits if status.state() == State::Later => at(),
         _ => None,
     }
 }
@@ -519,7 +508,7 @@ impl Marks {
         if summary.unread.is_some() {
             return Some(Self::Read);
         }
-        let is_quiet = listed.status.is == State::Quiet && summary.archived.is_none();
+        let is_quiet = listed.status.state() == State::Quiet && summary.archived.is_none();
         is_quiet.then_some(Self::Unread)
     }
 
@@ -851,7 +840,7 @@ pub(crate) mod tests {
                 ["recent", "  Fix race", "  Bump sqlx", "  Retry on 502s"],
             );
             let working = &sections[0].rows[0];
-            assert_eq!((working.state, working.is_working), (State::Working, true));
+            assert_eq!(working.state, State::Working);
             assert_eq!(working.active_subthreads, 1);
             assert_eq!(working.pr.as_ref().map(|pr| pr.each[0].number), Some(482));
         }
@@ -922,17 +911,13 @@ pub(crate) mod tests {
                 .iter()
                 .flat_map(|s| &s.rows)
                 .find(|row| row.title == title);
-            row.map(|row| (row.state, row.is_working, row.says))
-                .unwrap()
+            row.map(|row| (row.state, row.says)).unwrap()
         };
-        assert_eq!(row("Over"), (State::NeedsYou, false, "needs you"));
+        assert_eq!(row("Over"), (State::NeedsYou, "needs you"));
         let still = "needs you, still running";
-        assert_eq!(row("Works on"), (State::NeedsYou, true, still));
-        assert_eq!(row("Held up"), (State::NeedsYou, false, "needs you"));
-        assert_eq!(
-            row("About to start"),
-            (State::Working, true, "about to start")
-        );
+        assert_eq!(row("Works on"), (State::NeedsYou, still));
+        assert_eq!(row("Held up"), (State::NeedsYou, "needs you"));
+        assert_eq!(row("About to start"), (State::Working, "about to start"));
     }
 
     #[test]
@@ -1090,12 +1075,11 @@ pub(crate) mod tests {
         assert_eq!(
             (
                 row.state,
-                row.is_working,
                 row.detail.as_str(),
                 row.asks.as_deref(),
                 row.active_subthreads,
             ),
-            (State::NeedsYou, false, "5m", Some("Ship the migration?"), 2,)
+            (State::NeedsYou, "5m", Some("Ship the migration?"), 2)
         );
 
         bench.index.threads.get_mut(&below).unwrap().changes(|s| {
@@ -1106,12 +1090,11 @@ pub(crate) mod tests {
         assert_eq!(
             (
                 row.state,
-                row.is_working,
                 row.detail.as_str(),
                 row.asks.as_deref(),
                 row.active_subthreads,
             ),
-            (State::Working, true, "", None, 1)
+            (State::Working, "", None, 1)
         );
 
         bench
@@ -1611,28 +1594,32 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn only_an_agent_at_work_flashes_and_not_what_it_left_running() {
+    fn background_work_is_working_while_left_behind_tasks_are_quiet() {
         let mut bench = Bench::new();
-        let mut shown = |change: fn(&mut Summary)| {
+        let mut shown = |is_left: bool, change: fn(&mut Summary)| {
             let thread = bench.thread("t", |s| {
                 s.background = vec![BackgroundTask {
                     id: "b1".into(),
                     subject: "Run the tests".into(),
                     since_ms: Some(60_000),
-                    is_left: false,
+                    is_left,
                     helper: None,
                 }];
                 change(s);
             });
             let row = single_row(&bench.index, &Showing::default(), thread, 0);
-            (row.state, row.is_working, row.detail)
+            (row.state, row.detail)
         };
-        let left = shown(|_| {});
-        assert_eq!(left, (State::Working, false, String::new()));
-        let beside = shown(|s| s.patch("running", true));
-        assert_eq!(beside, (State::Working, true, String::new()));
-        let asks = shown(|s| s.question = Some(QuestionId::made_at(1)));
-        assert_eq!(asks, (State::NeedsYou, false, String::new()));
+        assert_eq!(shown(false, |_| {}), (State::Working, String::new()));
+        assert_eq!(shown(true, |_| {}), (State::Quiet, String::new()));
+        assert_eq!(
+            shown(false, |s| s.patch("running", true)),
+            (State::Working, String::new())
+        );
+        assert_eq!(
+            shown(false, |s| s.question = Some(QuestionId::made_at(1))),
+            (State::NeedsYou, String::new())
+        );
     }
 
     #[test]
@@ -1876,7 +1863,6 @@ pub(crate) mod tests {
                 });
             });
             let row = single_row(&bench.index, &Showing::default(), thread, 0);
-            assert!(!row.is_working, "nothing flashes");
             (row.state, row.says, row.detail)
         };
         let queued = "waiting for another thread";

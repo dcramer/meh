@@ -422,17 +422,12 @@ fn ring_mark_sized(
     .into_any_element()
 }
 
-fn corner_spinner(is_working: bool, colour: Rgba, cx: &App) -> AnyElement {
+fn corner_spinner(is_live: bool, colour: Rgba, cx: &App) -> AnyElement {
     let reduces = cx.reduce_motion();
     canvas(
         |_, _, _| (),
         move |bounds, (), window, cx| {
-            let moves = is_working && !reduces;
-            let elapsed = if moves {
-                motion::ring_elapsed_ms(cx)
-            } else {
-                0
-            };
+            let moves = is_live && !reduces;
             let radius = px(4.0);
             let center = bounds.center();
             let top = center - point(px(0.), radius);
@@ -449,15 +444,18 @@ fn corner_spinner(is_working: bool, colour: Rgba, cx: &App) -> AnyElement {
             track.move_to(top);
             track.arc_to(radii, px(0.), false, true, bottom);
             track.arc_to(radii, px(0.), false, true, top);
+            if !moves {
+                if let Ok(path) = track.build() {
+                    window.paint_path(path, colour.opacity(0.65));
+                }
+                return;
+            }
+            let elapsed = motion::ring_elapsed_ms(cx);
             if let Ok(path) = track.build() {
                 window.paint_path(path, colour.opacity(0.24));
             }
-            let start = if moves {
-                ((elapsed % 1050) as f32 / 1050.0) * std::f32::consts::TAU
-                    - std::f32::consts::FRAC_PI_2
-            } else {
-                -std::f32::consts::FRAC_PI_2
-            };
+            let start = ((elapsed % 1050) as f32 / 1050.0) * std::f32::consts::TAU
+                - std::f32::consts::FRAC_PI_2;
             let end = start + 1.85;
             let r = 4.0_f32;
             let p0 = center + point(px(r * start.cos()), px(r * start.sin()));
@@ -474,7 +472,7 @@ fn corner_spinner(is_working: bool, colour: Rgba, cx: &App) -> AnyElement {
             if let Ok(path) = arc.build() {
                 window.paint_path(path, colour);
             }
-            if moves && !bounds.is_empty() {
+            if !bounds.is_empty() {
                 schedule_ring_frame(33, window, cx);
             }
         },
@@ -486,7 +484,7 @@ fn corner_spinner(is_working: bool, colour: Rgba, cx: &App) -> AnyElement {
 
 pub fn corner_mark(
     state: State,
-    is_working: bool,
+    is_live: bool,
     id: impl Into<SharedString>,
     news: &News,
     look: &Look,
@@ -503,7 +501,7 @@ pub fn corner_mark(
         State::NeedsYou => dot(look.needs_you),
         State::Failed => dot(look.failed),
         State::Unread => dot(look.news),
-        State::Working => corner_spinner(is_working, look.text, cx),
+        State::Working => corner_spinner(is_live, look.text, cx),
         State::Later => ring_mark_sized(
             false,
             true,

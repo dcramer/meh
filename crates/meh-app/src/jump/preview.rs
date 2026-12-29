@@ -108,7 +108,7 @@ fn render_preview(about: Preview, connected: bool, cx: &App) -> Div {
             .near
             .iter()
             .filter(|near| {
-                near.icon.is_none() && near.mark == Some((meh_proto::thread::State::Working, true))
+                near.icon.is_none() && near.mark == Some(meh_proto::thread::State::Working)
             })
             .count()
     } else {
@@ -118,7 +118,7 @@ fn render_preview(about: Preview, connected: bool, cx: &App) -> Div {
     let near = about.near.into_iter().map(|near| {
         let turn = (connected
             && near.icon.is_none()
-            && near.mark == Some((meh_proto::thread::State::Working, true)))
+            && near.mark == Some(meh_proto::thread::State::Working))
         .then(|| {
             let index = working_at;
             working_at += 1;
@@ -205,9 +205,7 @@ fn render_near(
         icon.into_any_element()
     });
     let mark = near.mark;
-    let mark = mark.map(|(state, is_working)| {
-        ui::mark_in_turn(state, is_working && connected, turn, look, cx)
-    });
+    let mark = mark.map(|state| ui::mark_in_turn(state, connected, turn, look, cx));
     let lead = div()
         .flex()
         .flex_none()

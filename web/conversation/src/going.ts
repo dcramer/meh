@@ -11,10 +11,10 @@ import { beside, running } from "./words.ts";
 
 const IS_OPEN = "going";
 
-function markOf({ state, is_working, is_away }: Going): Mark {
+function markOf({ state, is_working }: Going): Mark {
   if (state === "needs_you") return is_working ? "needsYouAndRuns" : "needsYou";
   if (state === "later") return "later";
-  return is_working || is_away ? "running" : "background";
+  return "running";
 }
 
 export class GoingBox {

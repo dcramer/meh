@@ -397,7 +397,7 @@ impl Shell {
         row: &Row,
         group: SharedString,
         grounds: (Rgba, Rgba),
-        is_working: bool,
+        is_live: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (base_ground, hover_ground) = grounds;
@@ -413,7 +413,7 @@ impl Shell {
         );
         let badge = ui::corner_mark(
             row.state,
-            is_working,
+            is_live,
             format!("mark-{}", row.thread),
             &self.news,
             &look,
@@ -469,8 +469,7 @@ impl Shell {
         let is_for_you = row.state.is_for_you();
         let id = SharedString::from(format!("thread-{key}"));
         let own = id.clone();
-        let is_cut_off = self.is_disconnected(cx);
-        let is_working = row.is_working && !is_cut_off;
+        let is_live = !self.is_disconnected(cx);
         let has_menu = self.has_menu_of(thread);
         let well_ground = if is_pinned { look.hover } else { look.rail };
         let hover_bg = if is_pinned {
@@ -490,7 +489,7 @@ impl Shell {
             &row,
             group.clone(),
             (base_ground, hover_ground),
-            is_working,
+            is_live,
             cx,
         );
         let subthreads = (row.active_subthreads > 0).then(|| {

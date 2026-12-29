@@ -255,7 +255,7 @@ enum RestKind {
     Subthread {
         thread: ThreadId,
         title: String,
-        mark: Option<(State, bool)>,
+        mark: Option<State>,
     },
     Item {
         owner: ThreadId,
@@ -305,7 +305,7 @@ struct SubthreadTab {
     unit_idx: usize,
     thread: ThreadId,
     title: String,
-    mark: Option<(State, bool)>,
+    mark: Option<State>,
     active: bool,
     dimmed: bool,
 }
@@ -616,7 +616,7 @@ impl Shell {
                 .unwrap_or_default();
             let root_mark = root_listed.and_then(|listed| {
                 let state = self.showing.state(root, listed);
-                (state != State::Quiet).then_some((state, listed.status.moves()))
+                (state != State::Quiet).then_some(state)
             });
             let empty = meh_client::tabs::Tabs::default();
             let root_tabs = self.tabs_of_thread(root, hub).unwrap_or(&empty);
@@ -631,8 +631,7 @@ impl Shell {
                             .iter()
                             .position(|u| is_same_root_unit(u, &RootUnit::Subthread(*sub)))?;
                         let state = self.showing.state(*sub, listed);
-                        let mark =
-                            (state != State::Quiet).then_some((state, listed.status.moves()));
+                        let mark = (state != State::Quiet).then_some(state);
                         Some(RestEntry {
                             row_tab: row_tab.clone(),
                             unit_idx,
@@ -679,10 +678,11 @@ impl Shell {
         let root_active = current
             .as_ref()
             .is_some_and(|cur| is_same_row_tab(cur, &RowTab::Thread(root)));
+        let connected = !self.is_disconnected(cx);
         let leading = (!root_active)
             .then_some(root_mark)
             .flatten()
-            .map(|(state, is_working)| ui::mark(state, is_working, &look, cx).into_any_element());
+            .map(|state| ui::mark(state, connected, &look, cx).into_any_element());
         let more = root_active.then(|| {
             ui::more("open-thread", &self.spots, &self.holes, cx)
                 .size(px(TAB_MORE))
@@ -914,8 +914,8 @@ impl Shell {
             dimmed,
         } = sub;
         let look = look(cx);
-        let leading = mark
-            .map(|(state, is_working)| ui::mark(state, is_working, &look, cx).into_any_element());
+        let connected = !self.is_disconnected(cx);
+        let leading = mark.map(|state| ui::mark(state, connected, &look, cx).into_any_element());
         let close = div()
             .id(("close-tab", elem_idx))
             .role(Role::Button)
@@ -1126,7 +1126,7 @@ impl Shell {
             Subthread {
                 thread: ThreadId,
                 title: String,
-                mark: Option<(State, bool)>,
+                mark: Option<State>,
             },
             Item {
                 owner: ThreadId,

@@ -174,8 +174,14 @@ impl Status {
         Self {
             is: match does {
                 _ if needs.is_some() => State::NeedsYou,
-                Does::Turn | Does::HeldUp | Does::Background | Does::Starting => State::Working,
-                Does::InLine | Does::Paused | Does::CutOff => State::Later,
+                Does::Turn | Does::Background | Does::Starting if !is_away => State::Working,
+                Does::Turn
+                | Does::HeldUp
+                | Does::Background
+                | Does::Starting
+                | Does::InLine
+                | Does::Paused
+                | Does::CutOff => State::Later,
                 Does::Waits if went != Went::Failed => State::Later,
                 _ if is_unread && went == Went::Failed => State::Failed,
                 _ if is_unread => State::Unread,
@@ -249,8 +255,17 @@ impl Status {
         matches!(self.does, Does::Turn | Does::Background)
     }
 
+    pub fn state(&self) -> State {
+        match self.is {
+            State::Working if self.is_away || self.does == Does::HeldUp => State::Later,
+            state => state,
+        }
+    }
+
     pub fn moves(&self) -> bool {
-        matches!(self.does, Does::Turn | Does::Starting) && !self.is_away
+        (self.state() == State::Working
+            || matches!(self.does, Does::Turn | Does::Background | Does::Starting))
+            && !self.is_away
     }
 
     pub fn is_about_to_start(&self) -> bool {

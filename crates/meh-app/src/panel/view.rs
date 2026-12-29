@@ -420,9 +420,9 @@ fn render_each<H: ViewHost>(
     parts
 }
 
-fn render_mark((state, moves): (State, bool), cx: &App) -> AnyElement {
+fn render_mark(state: State, cx: &App) -> AnyElement {
     let place = div().flex().flex_none().justify_center().w(ui::MARK);
-    let mark = ui::mark(state, moves, &look(cx), cx);
+    let mark = ui::mark(state, state == State::Working, &look(cx), cx);
     place.child(mark).into_any_element()
 }
 

@@ -498,7 +498,8 @@ struct CornerSpinner: View {
                     arc(degrees: degrees)
                 }
             } else {
-                arc(degrees: 0)
+                Circle()
+                    .stroke(look.text.opacity(0.65), lineWidth: 1.75)
             }
         }
         .frame(width: size, height: size)

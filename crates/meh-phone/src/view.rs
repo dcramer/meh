@@ -168,8 +168,8 @@ fn one_found(
             "detail": its.within,
             "age": its.age,
             "archived": its.is_archived,
-            "state": state(its.mark.0),
-            "working": its.mark.1 && connected,
+            "state": state(its.mark),
+            "working": its.mark == State::Working && connected,
         }),
     };
     if let Some(tile) = project_tile {
@@ -335,7 +335,7 @@ pub fn build(board: &Board, ctx: &Context<'_>) -> Value {
                         "title": row.title,
                         "state": state(row.state),
                         "for_you": row.state.is_for_you(),
-                        "working": row.is_working && synced && !disconnected,
+                        "working": row.state == State::Working && synced && !disconnected,
                         "says": row.says,
                         "aloud": thread_aloud(&row),
                         "project": row.project_name,

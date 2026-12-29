@@ -43,7 +43,7 @@ pub enum DragKind {
     },
     Subthread {
         thread: ThreadId,
-        mark: Option<(State, bool)>,
+        mark: Option<State>,
     },
 }
 
@@ -102,7 +102,7 @@ pub struct ActiveTabDrag {
 enum GhostLeading {
     Pr(&'static str, Tone),
     Icon(String),
-    Mark(State, bool),
+    Mark(State),
     None,
 }
 
@@ -126,8 +126,8 @@ impl Render for DragGhost {
                     .text_color(look.quiet)
                     .into_any_element(),
             ),
-            GhostLeading::Mark(state, moves) => {
-                Some(ui::mark(*state, *moves, &look, cx).into_any_element())
+            GhostLeading::Mark(state) => {
+                Some(ui::mark(*state, *state == State::Working, &look, cx).into_any_element())
             }
             GhostLeading::None => None,
         };
@@ -315,7 +315,7 @@ impl Shell {
         &self,
         sub: ThreadId,
         title: String,
-        mark: Option<(State, bool)>,
+        mark: Option<State>,
         window: &Window,
         cx: &App,
     ) -> Option<DraggedTab> {
@@ -348,12 +348,7 @@ impl Shell {
             let leading = match (&drag.kind, drag.pr) {
                 (_, Some((icon, tone))) => GhostLeading::Pr(icon, tone),
                 (DragKind::Tab { tab, .. }, None) => GhostLeading::Icon(tab.icon.clone()),
-                (
-                    DragKind::Subthread {
-                        mark: Some((s, m)), ..
-                    },
-                    None,
-                ) => GhostLeading::Mark(*s, *m),
+                (DragKind::Subthread { mark: Some(s), .. }, None) => GhostLeading::Mark(*s),
                 (DragKind::Subthread { mark: None, .. }, None) => GhostLeading::None,
             };
             let ghost = cx.new(|_| DragGhost {

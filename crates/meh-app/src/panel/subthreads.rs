@@ -93,7 +93,7 @@ impl Shell {
         let working_count = sec
             .rows
             .iter()
-            .filter(|row| row.state == State::Working && row.is_working && connected)
+            .filter(|row| row.state == State::Working && connected)
             .count();
         let mut working_at = 0;
         let mut rows: Vec<AnyElement> = sec
@@ -101,12 +101,11 @@ impl Shell {
             .iter()
             .enumerate()
             .map(|(at, row)| {
-                let turn =
-                    (row.state == State::Working && row.is_working && connected).then(|| {
-                        let turn = (working_at, working_count);
-                        working_at += 1;
-                        turn
-                    });
+                let turn = (row.state == State::Working && connected).then(|| {
+                    let turn = (working_at, working_count);
+                    working_at += 1;
+                    turn
+                });
                 self.render_subthread_row(("subthread", at), row, turn, None, connected, cx)
             })
             .collect();
@@ -178,7 +177,7 @@ impl Shell {
                 is_first: idx == 0,
             });
             for row in group.rows {
-                if connected && row.state == State::Working && row.is_working {
+                if connected && row.state == State::Working {
                     working_ids
                         .push(SharedString::from(format!("all-subthread-{}", row.thread)).into());
                 }
@@ -307,14 +306,13 @@ impl Shell {
             .flatten()
             .filter(|asks| !asks.is_empty());
         let has_asks = asks.is_some();
-        let is_working = row.is_working && connected;
         let id = id.into();
         let mark_el = if let Some(rings) = rings {
             let wave =
-                (row.state == State::Working && is_working).then(|| (id.clone(), rings.clone()));
-            ui::mark_in_group(row.state, is_working, wave, &look, cx)
+                (row.state == State::Working && connected).then(|| (id.clone(), rings.clone()));
+            ui::mark_in_group(row.state, connected, wave, &look, cx)
         } else {
-            ui::mark_in_turn(row.state, is_working, turn, &look, cx)
+            ui::mark_in_turn(row.state, connected, turn, &look, cx)
         };
         let mark = div()
             .w(px(16.))
@@ -359,7 +357,7 @@ impl Shell {
             "" => row.title.clone(),
             says => format!("{}, {says}", row.title),
         };
-        let spot = (rings.is_some() && row.state == State::Working && is_working)
+        let spot = (rings.is_some() && row.state == State::Working && connected)
             .then(|| self.spots.record(id.clone()));
         line(id, label, cx)
             .relative()

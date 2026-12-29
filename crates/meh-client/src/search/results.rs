@@ -45,7 +45,7 @@ pub struct Thread {
     pub within: String,
     pub age: String,
     pub is_archived: bool,
-    pub mark: (State, bool),
+    pub mark: State,
     pub said: Option<Quoted>,
 }
 
@@ -194,7 +194,7 @@ pub(super) fn found_thread(
                 .map_or_else(|| project_name(index, listed.project), |(_, title)| title),
             age: words::age(summary.last_active_ms, now),
             is_archived,
-            mark: (listed.status.is, listed.status.moves()),
+            mark: listed.status.state(),
             said,
         }),
     }

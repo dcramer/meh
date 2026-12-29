@@ -11,7 +11,7 @@ pub enum To {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Leads {
     pub title: String,
-    pub mark: Option<(State, bool)>,
+    pub mark: Option<State>,
     pub to: Option<To>,
 }
 
@@ -21,7 +21,7 @@ pub fn leads_to(index: &Index, row: &Row) -> Leads {
     let title = listed.map(|its| its.summary.title.clone());
     Leads {
         title: title.unwrap_or_else(|| row.title.clone()),
-        mark: listed.map(|its| (its.status.is, its.status.moves())),
+        mark: listed.map(|its| its.status.state()),
         to: match (&row.thread, thread) {
             (Some(_), thread) => thread.map(To::Thread),
             (None, _) => row.open.clone().map(To::View),

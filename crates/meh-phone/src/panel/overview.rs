@@ -435,7 +435,7 @@ fn subthread_rows(all: &[subthreads::Row], is_live: bool) -> Vec<Value> {
                 "title": row.title,
                 "group": row.group.key(),
                 "state": state(row.state),
-                "working": row.is_working && is_live,
+                "working": row.state == meh_proto::thread::State::Working && is_live,
                 "says": row.says,
                 "asks": row.asks,
                 "age": row.age,

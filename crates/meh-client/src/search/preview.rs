@@ -31,7 +31,7 @@ pub struct Preview {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Near {
     pub icon: Option<&'static str>,
-    pub mark: Option<(State, bool)>,
+    pub mark: Option<State>,
     pub name: String,
     pub detail: String,
 }
@@ -181,7 +181,7 @@ fn latest(index: &Index, is_there: impl Fn(&Listed) -> bool, now: u64) -> Vec<Ne
     let latest = threads.into_iter().take(MOST_THREADS);
     let near = latest.map(|(active, _, its)| Near {
         icon: None,
-        mark: Some((its.status.is, its.status.moves())),
+        mark: Some(its.status.state()),
         name: its.summary.title.clone(),
         detail: age(active, now),
     });

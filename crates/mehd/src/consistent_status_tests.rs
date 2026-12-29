@@ -146,10 +146,13 @@ fn all_say(device: Device, changes: &[Change]) -> Says {
         .find(|row| row.thread == solo)
         .unwrap();
     let on_the_page = subthreads::of(&index, parent).remove(&child).unwrap();
-    assert_eq!(
-        (on_the_page.state, on_the_page.is_working),
-        (row.state, row.is_working)
-    );
+    assert_eq!(on_the_page.state, row.state);
+    assert_eq!(on_the_page.is_working, index.threads[&child].status.moves());
+    if on_the_page.state == meh_proto::thread::State::Working {
+        assert!(on_the_page.is_working);
+    } else if on_the_page.state != meh_proto::thread::State::NeedsYou {
+        assert!(!on_the_page.is_working);
+    }
     if let Some(bell) = &bell {
         assert_eq!(bell.state, row.state, "{}: {}", bell.what, row.says);
     }

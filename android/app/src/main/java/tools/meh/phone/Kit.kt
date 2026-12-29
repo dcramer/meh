@@ -409,7 +409,6 @@ fun CornerSpinner(working: Boolean, size: Dp = 9.5.dp) {
     val look = LocalLook.current
     val moves = working && !LocalStill.current && ValueAnimator.areAnimatorsEnabled()
     val elapsed by ringClock(moves)
-    val startAngle = if (moves) ((elapsed % 1050L) / 1050f) * 360f - 90f else -90f
     Spacer(
         Modifier
             .size(size)
@@ -418,20 +417,30 @@ fun CornerSpinner(working: Boolean, size: Dp = 9.5.dp) {
                 val inset = strokePx / 2f
                 val arcSize = androidx.compose.ui.geometry.Size(this.size.width - strokePx, this.size.height - strokePx)
                 val topLeft = androidx.compose.ui.geometry.Offset(inset, inset)
-                drawCircle(
-                    color = look.text.copy(alpha = 0.24f),
-                    radius = (this.size.minDimension - strokePx) / 2f,
-                    style = Stroke(strokePx)
-                )
-                drawArc(
-                    color = look.text,
-                    startAngle = startAngle,
-                    sweepAngle = 105f,
-                    useCenter = false,
-                    topLeft = topLeft,
-                    size = arcSize,
-                    style = Stroke(strokePx, cap = StrokeCap.Round)
-                )
+                val radius = (this.size.minDimension - strokePx) / 2f
+                if (moves) {
+                    val startAngle = ((elapsed % 1050L) / 1050f) * 360f - 90f
+                    drawCircle(
+                        color = look.text.copy(alpha = 0.24f),
+                        radius = radius,
+                        style = Stroke(strokePx)
+                    )
+                    drawArc(
+                        color = look.text,
+                        startAngle = startAngle,
+                        sweepAngle = 105f,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(strokePx, cap = StrokeCap.Round)
+                    )
+                } else {
+                    drawCircle(
+                        color = look.text.copy(alpha = 0.65f),
+                        radius = radius,
+                        style = Stroke(strokePx)
+                    )
+                }
             }
     )
 }

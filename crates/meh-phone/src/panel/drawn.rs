@@ -227,8 +227,8 @@ fn row(row: &Row, around: &Around) -> Value {
     let Leads { title, mark, to } = leads_to(around.index, row);
     let mut said = json!(row);
     said["title"] = json!(title);
-    said["state"] = json!(mark.map(|(state, _)| crate::view::state(state)));
-    said["working"] = json!(mark.is_some_and(|(_, moves)| moves));
+    said["state"] = json!(mark.map(crate::view::state));
+    said["working"] = json!(mark == Some(meh_proto::thread::State::Working));
     let (thread, open) = match to {
         Some(To::Thread(thread)) => (Some(thread), None),
         Some(To::View(open)) => (None, Some(open)),

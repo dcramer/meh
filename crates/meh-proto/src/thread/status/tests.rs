@@ -183,14 +183,59 @@ fn a_thread_held_until_you_write_needs_you_even_once_you_read_it() {
 }
 
 #[test]
-fn what_runs_on_a_device_thats_gone_doesnt_move_and_cant_be_stopped() {
+fn what_runs_on_a_device_thats_gone_is_later_and_cant_be_stopped() {
     for change in [RUNS, DUE, TASK] {
         let (here, away) = (status(HERE, &[change]), status(AWAY, &[change]));
-        assert!(here.can_stop && !here.is_away);
-        assert!(away.is_away && !away.can_stop && !away.moves());
-        assert_eq!((away.is, away.does), (here.is, here.does));
+        assert!(here.is == Working && here.moves() && here.can_stop && !here.is_away);
+        assert!(away.is == GoesOn && away.is_away && !away.can_stop && !away.moves());
+        assert_eq!(away.does, here.does);
     }
     assert!(!status(AWAY, &[UNREAD]).is_away, "that's as true as before");
+}
+
+#[test]
+fn working_always_moves_and_older_away_statuses_map_to_later() {
+    for change in [RUNS, DUE, TASK] {
+        let here = status(HERE, &[change]);
+        assert_eq!(here.is, Working);
+        assert!(here.moves());
+    }
+    let blocked = status(HERE, &[BLOCKED]);
+    assert_eq!(blocked.is, GoesOn);
+    assert!(!blocked.moves());
+
+    let old_away: Status = serde_json::from_value(serde_json::json!({
+        "is": "working", "does": "turn", "is_away": true,
+    }))
+    .unwrap();
+    assert_eq!(old_away.state(), GoesOn);
+    assert!(!old_away.moves());
+
+    let old_held_up: Status = serde_json::from_value(serde_json::json!({
+        "is": "working", "does": "held_up",
+    }))
+    .unwrap();
+    assert_eq!(old_held_up.state(), GoesOn);
+    assert!(!old_held_up.moves());
+
+    let old_background: Status = serde_json::from_value(serde_json::json!({
+        "is": "working", "does": "background",
+    }))
+    .unwrap();
+    assert_eq!(old_background.state(), Working);
+    assert!(old_background.moves());
+
+    let future_working: Status = serde_json::from_value(serde_json::json!({
+        "is": "working", "does": "something_new",
+    }))
+    .unwrap();
+    assert_eq!(future_working.state(), Working);
+    assert!(future_working.moves());
+
+    let asks_in_background = status(HERE, &[TASK, ASKS]);
+    assert_eq!(asks_in_background.is, NeedsYou);
+    assert!(asks_in_background.moves());
+    assert!(!status(AWAY, &[TASK, ASKS]).moves());
 }
 
 #[test]

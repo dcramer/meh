@@ -1893,7 +1893,7 @@ test("unified dock preserves open tasks, focus, five questions, offline marks, s
 
   const delegated = scenes(NOW).delegated!;
   await tab.run(`meh.hear({ tell: "load", thread: ${JSON.stringify(delegated.thread)}, summary: ${JSON.stringify(delegated.summary)}, events: ${JSON.stringify(delegated.events)}, place: null, sending: [], picturesHere: [] }); meh.hear({ tell: "subthreads", thread: ${JSON.stringify(delegated.thread)}, now: ${JSON.stringify(delegated.subthreads)} }); ${frame}`);
-  await now(tab, delegated, "01JTHREADPHONESIZECHECK000", { state: "working", is_working: false, is_away: true });
+  await now(tab, delegated, "01JTHREADPHONESIZECHECK000", { state: "later", is_working: false, is_away: true });
   assert.equal(await tab.run("return document.querySelector('.going .subthread').classList.contains('is-away')"), true);
   assert.match(await tab.run("return document.querySelector('.going .subthread').innerText"), /offline/);
 });
