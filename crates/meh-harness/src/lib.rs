@@ -25,7 +25,7 @@ pub mod timed_command;
 use axum::http::HeaderName;
 use meh_link::{
     release::Version,
-    servers::{CONNECTORS, MEH, SPACES},
+    servers::{MEH, is_built_in_server},
 };
 use meh_proto::{
     content::Block,
@@ -226,9 +226,10 @@ pub fn shows_itself(server: &str, tool: &str) -> bool {
 }
 
 pub fn shown(server: &str, tool: &str) -> String {
-    match server {
-        MEH | CONNECTORS | SPACES => tool.to_owned(),
-        _ => format!("{server}.{tool}"),
+    if is_built_in_server(server) {
+        tool.to_owned()
+    } else {
+        format!("{server}.{tool}")
     }
 }
 
@@ -478,14 +479,18 @@ mod tests {
 
     #[test]
     fn built_in_server_timeline_labels_match_expected_visibility() {
+        use meh_link::servers::{ARTIFACTS, CONNECTORS, SPACES};
+
         assert!(shows_itself(MEH, "user_ask"));
         assert!(!shows_itself(MEH, "skill_load"));
         assert!(!shows_itself(CONNECTORS, "linear_find"));
         assert!(!shows_itself(SPACES, "space_update"));
+        assert!(!shows_itself(ARTIFACTS, "artifact_create"));
 
         assert_eq!(shown(MEH, "skill_load"), "skill_load");
         assert_eq!(shown(CONNECTORS, "linear_find"), "linear_find");
         assert_eq!(shown(SPACES, "space_update"), "space_update");
+        assert_eq!(shown(ARTIFACTS, "artifact_create"), "artifact_create");
         assert_eq!(shown("linear", "find"), "linear.find");
     }
 }

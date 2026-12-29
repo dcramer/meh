@@ -6,11 +6,12 @@ use std::sync::LazyLock;
 pub const AUTHORIZATION: &str = "Authorization";
 const LONGEST_NAME: usize = 40;
 
-pub const MEH: &str = "meh";
-pub const CONNECTORS: &str = "meh_connectors";
-pub const CONNECTORS_BEFORE: &str = "connectors";
-pub const SPACES: &str = "meh_spaces";
-pub const ARTIFACTS: &str = "meh_artifacts";
+pub use meh_mcp_server::built_in::{
+    ARTIFACTS, BUILT_IN_SERVERS, BuiltInServer, BuiltInServerKind, CONNECTORS, CONNECTORS_BEFORE,
+    InProcessServer, MEH, SPACES, built_in_server, in_process_server, in_process_servers,
+    is_built_in_server, is_eager_mcp_server, is_reserved_plain_name, is_reserved_server_name,
+    is_telemetry_built_in_tool, parse_prefixed_tool, reserved_names,
+};
 
 pub fn plain_name(name: &str) -> String {
     let plain = |c: char| match c {
@@ -18,17 +19,19 @@ pub fn plain_name(name: &str) -> String {
         _ => '-',
     };
     let name: String = name.chars().map(plain).collect();
-    match &*name {
-        MEH | CONNECTORS_BEFORE | SPACES | ARTIFACTS => format!("{name}-server"),
-        _ => name,
+    if is_reserved_plain_name(&name) {
+        format!("{name}-server")
+    } else {
+        name
     }
 }
 
 pub fn beside_ours(name: &str) -> String {
     let name = plain_name(name);
-    match &*name {
-        CONNECTORS | SPACES | ARTIFACTS => format!("{name}-server"),
-        _ => name,
+    if is_reserved_server_name(&name) {
+        format!("{name}-server")
+    } else {
+        name
     }
 }
 
@@ -261,13 +264,7 @@ mod tests {
     #[test]
     fn names_are_ones_agents_take() {
         assert_eq!(plain_name("Acme bench.tools"), "Acme-bench-tools");
-        for ours in [
-            "meh",
-            "meh_connectors",
-            "connectors",
-            "meh_spaces",
-            "meh_artifacts",
-        ] {
+        for ours in reserved_names() {
             assert_eq!(beside_ours(ours), format!("{ours}-server"));
         }
         assert_eq!(plain_name("meh_connectors"), "meh_connectors");

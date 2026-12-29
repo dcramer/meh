@@ -95,7 +95,10 @@ impl Meh<'_> {
             .collect();
         let one = |name: &str, args: &[&str]| json!({"name": name, "command": self.program, "args": args, "env": environment});
         let others = self.servers.iter().map(|name| one(name, &["mcp", name]));
-        [one("meh", &["mcp"])].into_iter().chain(others).collect()
+        [one(meh_link::servers::MEH, &["mcp"])]
+            .into_iter()
+            .chain(others)
+            .collect()
     }
 }
 

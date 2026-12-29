@@ -760,6 +760,7 @@ mod tests {
             ("meh", "skill_load", "skill_load"),
             ("meh_connectors", "linear_find", "linear_find"),
             ("meh_spaces", "space_update", "space_update"),
+            ("meh_artifacts", "artifact_create", "artifact_create"),
             ("acme", "ship", "acme.ship"),
         ] {
             let said = called(server, tool).pop();

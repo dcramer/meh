@@ -6248,6 +6248,7 @@ dependencies = [
  "hmac 0.13.0",
  "if-addrs",
  "meh-bundle",
+ "meh-mcp-server",
  "meh-proto",
  "meh-telemetry",
  "meh-testing",
@@ -6374,6 +6375,7 @@ dependencies = [
 name = "meh-telemetry"
 version = "0.0.0"
 dependencies = [
+ "meh-mcp-server",
  "meh-telemetry",
  "meh-testing",
  "meh-version",

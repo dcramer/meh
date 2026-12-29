@@ -8,6 +8,7 @@ const DEFAULT_CONTEXT = 128_000;
 const DEFAULT_MAX_TOKENS = 16_384;
 const APIS = { messages: 'anthropic-messages', responses: 'openai-responses', chat_completions: 'openai-completions', pi_messages: 'pi-messages' };
 export const EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+export const DIRECT_MCP_SERVERS = ['meh', 'meh_spaces'];
 
 export const providerIdOf = (provider) => provider?.id || 'meh';
 
@@ -67,7 +68,7 @@ export const settingsFor = (session, { keeps_in: keepsIn, provider, servers = []
   } else {
     write('models.json', { providers: config ? { meh: config } : {} });
   }
-  const direct = new Set(['meh', 'meh_spaces']);
+  const direct = new Set(DIRECT_MCP_SERVERS);
   const one = ({ name, command, args, environment }) => [
     name,
     { command, args, env: environment, exposure: direct.has(name) ? 'direct' : 'deferred' },

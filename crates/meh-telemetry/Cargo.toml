@@ -13,6 +13,7 @@ workspace = true
 test = ["sentry/test"]
 
 [dependencies]
+meh-mcp-server.workspace = true
 meh-version.workspace = true
 regex.workspace = true
 reqwest.workspace = true

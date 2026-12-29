@@ -46,7 +46,10 @@ fn servers(meh: &Path, others: &[String], environment: &Environment) -> Vec<Serv
         environment: environment.clone().into_iter().collect(),
     };
     let others = others.iter().map(|name| one(name, &["mcp", name]));
-    [one("meh", &["mcp"])].into_iter().chain(others).collect()
+    [one(meh_link::servers::MEH, &["mcp"])]
+        .into_iter()
+        .chain(others)
+        .collect()
 }
 
 async fn opens(

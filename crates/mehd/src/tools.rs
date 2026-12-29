@@ -1508,10 +1508,9 @@ impl HostCall for Arc<Tools> {
             }
             let turn = local_device.worker().traceparent(thread);
             let tool = traced::tool_in(&method, &params);
-            let is_spaces = name == meh_link::servers::SPACES;
-            let is_artifacts = name == meh_link::servers::ARTIFACTS;
+            let in_process = meh_link::servers::in_process_server(&name);
             let span = traced::mcp(
-                if is_spaces || is_artifacts {
+                if in_process.is_some() {
                     "server"
                 } else {
                     "client"
@@ -1520,39 +1519,43 @@ impl HostCall for Arc<Tools> {
                 tool,
                 turn.as_deref(),
             );
-            let answer = if is_spaces {
-                ask_spaces_server(
-                    &local_device,
-                    thread,
-                    context.call_id.as_deref(),
-                    &method,
-                    params,
-                )
-                .instrument(span.clone())
-                .await
-            } else if is_artifacts {
-                ask_artifacts_server(
-                    &local_device,
-                    thread,
-                    context.call_id.as_deref(),
-                    &method,
-                    params,
-                )
-                .instrument(span.clone())
-                .await
-            } else {
-                local_device
-                    .mcp_proxy()
-                    .handle_agent_call(
+            let answer = match in_process {
+                Some(meh_link::servers::InProcessServer::Spaces) => {
+                    ask_spaces_server(
                         &local_device,
                         thread,
                         context.call_id.as_deref(),
-                        &name,
                         &method,
                         params,
                     )
                     .instrument(span.clone())
                     .await
+                }
+                Some(meh_link::servers::InProcessServer::Artifacts) => {
+                    ask_artifacts_server(
+                        &local_device,
+                        thread,
+                        context.call_id.as_deref(),
+                        &method,
+                        params,
+                    )
+                    .instrument(span.clone())
+                    .await
+                }
+                None => {
+                    local_device
+                        .mcp_proxy()
+                        .handle_agent_call(
+                            &local_device,
+                            thread,
+                            context.call_id.as_deref(),
+                            &name,
+                            &method,
+                            params,
+                        )
+                        .instrument(span.clone())
+                        .await
+                }
             };
             let answer = answer.map_err(Refusal::for_whoever_called);
             if let Some(error) = mcp_call_error(&method, &answer) {

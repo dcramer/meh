@@ -1,11 +1,9 @@
 use meh_acp::{Translator, TranslatorConfig, static_mcp_tool_parser};
 use meh_harness::Capabilities;
-use meh_link::servers::{CONNECTORS, MEH, SPACES};
+use meh_link::servers::parse_prefixed_tool;
 use std::path::PathBuf;
 
 pub use meh_acp::SIGN_IN_NEEDED;
-
-const MEHS_SERVERS: [&str; 3] = [CONNECTORS, SPACES, MEH];
 
 pub const CAPABILITIES: Capabilities = Capabilities {
     steer: true,
@@ -19,21 +17,13 @@ pub fn translator(folder: impl Into<PathBuf>) -> Translator {
         folder,
         TranslatorConfig {
             agent_name: "Antigravity".to_owned(),
-            mcp_tool_parser: static_mcp_tool_parser(of_mehs_servers),
+            mcp_tool_parser: static_mcp_tool_parser(parse_prefixed_tool),
             parse_pause_ms: Some(resets_in),
             hide_elicited_tool: Some("ask_question"),
             qualify_mcp_tool_name: false,
             raw_input_path_keys: &["Path"],
         },
     )
-}
-
-fn of_mehs_servers(name: &str) -> Option<(&'static str, &str)> {
-    let name = name.strip_prefix("mcp_")?;
-    MEHS_SERVERS.into_iter().find_map(|server| {
-        let tool = name.strip_prefix(server)?.strip_prefix('_')?;
-        Some((server, tool))
-    })
 }
 
 fn resets_in(error: &str) -> Option<u64> {
@@ -107,14 +97,19 @@ mod tests {
             ("mcp_meh_skill_list", "skill_list"),
             ("mcp_meh_connectors_linear_find", "linear_find"),
             ("mcp_meh_spaces_space_update", "space_update"),
+            ("mcp_meh_artifacts_artifact_create", "artifact_create"),
         ] {
             let found = step(call(json!({}), name));
             assert_eq!(found.subject, subject);
             assert_eq!(found.tool.as_deref(), Some(name));
         }
         assert_eq!(
-            of_mehs_servers("mcp_meh_spaces_space_update"),
-            Some((SPACES, "space_update"))
+            parse_prefixed_tool("mcp_meh_spaces_space_update"),
+            Some((meh_link::servers::SPACES, "space_update"))
+        );
+        assert_eq!(
+            parse_prefixed_tool("mcp_meh_artifacts_artifact_create"),
+            Some((meh_link::servers::ARTIFACTS, "artifact_create"))
         );
         let external = step(call(of("linear"), "call_mcp"));
         assert_eq!(external.subject, "linear.find");
