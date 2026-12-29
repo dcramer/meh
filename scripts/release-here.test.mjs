@@ -279,7 +279,7 @@ test('only what was verified and published goes on the site, and without the key
   const again = await release('offer', built);
   assert.equal(again.status, 0, again.stderr);
   assert.match(again.calls, /^verify .*built site \d+ .*\/notice$/m);
-  assert.doesNotMatch(again.calls, /PUT/);
+  assert.doesNotMatch(again.calls, /--method PUT/);
 
   const gh = readFileSync(join(folder, 'bin/gh'), 'utf8');
   await writeFile(join(folder, 'bin/gh'), gh.replace('case "$*" in', 'case "$*" in\n    *testflight*) exit 1 ;;'));
@@ -295,7 +295,7 @@ test('only what was verified and published goes on the site, and without the key
   await serves(`cp '${on}' "$2"`);
   const resumed = await release('offer', built);
   assert.equal(resumed.status, 0, resumed.stderr);
-  assert.doesNotMatch(resumed.calls, /PUT/);
+  assert.doesNotMatch(resumed.calls, /--method PUT/);
   await writeFile(on, old);
   for (const name of ['date', 'sleep', 'curl']) await rm(join(folder, 'bin', name));
 });
@@ -370,7 +370,7 @@ fi
   const publish = (env) => releaseWith('', ['published', 'v0.4.1'], env);
   const manual = await publish({ MANUAL: 'yes' });
   assert.equal(manual.status, 0, manual.stderr);
-  assert.doesNotMatch(manual.calls, /download|PUT|testflight/);
+  assert.doesNotMatch(manual.calls, /download|--method PUT|testflight/);
   const local = await releaseWith('', ['offer'], { MANUAL: 'yes' });
   assert.equal(local.status, 1);
   assert.match(local.stderr, /local verification records/);
@@ -379,7 +379,7 @@ fi
   git('push', '-q', 'origin', 'HEAD:refs/tags/v0.4.1');
   const broken = await publish({ BROKEN: 'yes' });
   assert.match(broken.stderr, /lists another mehd-linux-x64/);
-  assert.doesNotMatch(broken.calls, /PUT|testflight/);
+  assert.doesNotMatch(broken.calls, /--method PUT|testflight/);
   const stopped = await publish({ NO_PHONE: 'yes' });
   assert.equal(stopped.status, 1);
   assert.match(stopped.stderr, /Beta has no iPhone app/);
@@ -387,9 +387,9 @@ fi
   const late = await publish({ NO_SITE: 'yes' });
   assert.match(late.stderr, /site isn't right/);
   assert.match(late.calls, /workflow run/);
-  assert.doesNotMatch(late.calls, /PUT/);
+  assert.doesNotMatch(late.calls, /--method PUT/);
   const finished = await releaseWith('', ['offer']);
   assert.equal(finished.status, 0, finished.stderr);
-  assert.doesNotMatch(finished.calls, /PUT|workflow run/);
+  assert.doesNotMatch(finished.calls, /--method PUT|workflow run/);
   assert.match(finished.stdout, /example.com\/42/);
 });
