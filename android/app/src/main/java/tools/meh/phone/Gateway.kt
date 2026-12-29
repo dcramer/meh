@@ -771,6 +771,7 @@ data class ReplyTo(
     val snippet: String,
     val isOpenOnly: Boolean,
     val hasSnapshot: Boolean,
+    val snapshotPath: String?,
     val canJump: Boolean
 ) {
     val accessibleLabel: String
@@ -796,6 +797,7 @@ data class ReplyTo(
                 snippet = obj.str("snippet"),
                 isOpenOnly = obj.bool("is_open_only"),
                 hasSnapshot = obj.bool("has_snapshot"),
+                snapshotPath = obj.str("snapshot_path").ifEmpty { null },
                 canJump = obj.optBoolean("can_jump", true)
             )
         }

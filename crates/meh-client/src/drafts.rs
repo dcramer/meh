@@ -154,6 +154,8 @@ struct Going {
     attached: Vec<Attached>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reply_to: Option<ReplyTo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reply_snapshot: Option<Attached>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -167,6 +169,8 @@ pub struct Draft {
     pub attached: Vec<Attached>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<ReplyTo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_snapshot: Option<Attached>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     is_goal: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -191,6 +195,7 @@ impl Draft {
             text: String::new(),
             attached: vec![],
             reply_to: None,
+            reply_snapshot: None,
             is_goal: false,
             going: vec![],
             prompt_source: None,
@@ -212,8 +217,14 @@ impl Draft {
     }
 
     fn files(&self) -> impl Iterator<Item = &Attached> {
-        let going = self.going.iter().flat_map(|part| &part.attached);
-        self.attached.iter().chain(going)
+        let going = self
+            .going
+            .iter()
+            .flat_map(|part| part.attached.iter().chain(part.reply_snapshot.as_ref()));
+        self.attached
+            .iter()
+            .chain(self.reply_snapshot.as_ref())
+            .chain(going)
     }
 
     fn after(&self, sent: &Origin, now_ms: u64) -> Self {
@@ -222,6 +233,7 @@ impl Draft {
             text: sent.stays.clone(),
             attached: self.attached.iter().filter(stays).cloned().collect(),
             reply_to: None,
+            reply_snapshot: None,
             is_goal: self.is_goal && !sent.stays.trim().is_empty(),
             going: self.going.clone(),
             ..Self::new(self.of.clone(), now_ms)
@@ -237,6 +249,7 @@ impl Draft {
             text: text.to_owned(),
             attached: self.attached.iter().filter(went).cloned().collect(),
             reply_to: self.reply_to.clone(),
+            reply_snapshot: self.reply_snapshot.clone(),
         }
     }
 
@@ -245,6 +258,7 @@ impl Draft {
         self.attached.splice(0..0, went.attached);
         if self.reply_to.is_none() {
             self.reply_to = went.reply_to;
+            self.reply_snapshot = went.reply_snapshot;
         }
     }
 }
@@ -390,6 +404,10 @@ impl Drafts {
         self.of(of).and_then(|draft| draft.reply_to.as_ref())
     }
 
+    pub fn reply_snapshot(&self, of: &Of) -> Option<&Attached> {
+        self.of(of).and_then(|draft| draft.reply_snapshot.as_ref())
+    }
+
     pub fn prompt_source(&self, of: &Of) -> Option<&PromptSource> {
         self.of(of).and_then(|draft| draft.prompt_source.as_ref())
     }
@@ -424,8 +442,14 @@ impl Drafts {
             return false;
         }
         draft.changed_ms = now_ms;
-        let had = known.iter().flat_map(|known| ids(&known.attached));
-        let gone = had.filter(|file| !ids(&draft.attached).any(|its| its == *file));
+        let had = known.iter().flat_map(|known| {
+            ids(&known.attached).chain(known.reply_snapshot.as_ref().map(|file| file.id))
+        });
+        let gone = had.filter(|file| {
+            !ids(&draft.attached)
+                .chain(draft.reply_snapshot.as_ref().map(|file| file.id))
+                .any(|its| its == *file)
+        });
         let gone = gone.collect();
         if draft.text.trim().is_empty() && draft.attached.is_empty() {
             (draft.id, draft.back) = (DraftId::made_at(now_ms), None);
@@ -445,7 +469,43 @@ impl Drafts {
     }
 
     pub fn set_reply_to(&mut self, of: &Of, reply_to: Option<ReplyTo>, now_ms: u64) -> bool {
-        self.change(of, now_ms, |draft| draft.reply_to = reply_to)
+        self.set_reply_to_with_snapshot(of, reply_to, None, now_ms)
+    }
+
+    pub fn set_reply_to_with_snapshot(
+        &mut self,
+        of: &Of,
+        reply_to: Option<ReplyTo>,
+        snapshot: Option<Vec<u8>>,
+        now_ms: u64,
+    ) -> bool {
+        let (reply_to, kept_snapshot) = match (reply_to, snapshot) {
+            (Some(mut reply), Some(bytes)) => {
+                match self
+                    .keeper()
+                    .keep("reply-snapshot.png", Brings::Bytes(bytes), now_ms)
+                {
+                    Ok(brought) => {
+                        let file = self.shelf.takes_in(brought);
+                        reply.has_snapshot = file.is_some();
+                        (Some(reply), file)
+                    }
+                    Err(_) => {
+                        reply.has_snapshot = false;
+                        (Some(reply), None)
+                    }
+                }
+            }
+            (Some(mut reply), None) => {
+                reply.has_snapshot = false;
+                (Some(reply), None)
+            }
+            (None, _) => (None, None),
+        };
+        self.change(of, now_ms, |draft| {
+            draft.reply_to = reply_to;
+            draft.reply_snapshot = kept_snapshot;
+        })
     }
 
     pub fn replace_prompt(
@@ -461,6 +521,7 @@ impl Drafts {
             text.clone_into(&mut draft.text);
             draft.attached.clear();
             draft.reply_to = None;
+            draft.reply_snapshot = None;
             draft.prompt_source = source;
             draft.needs_project = needs_project;
         })
@@ -528,7 +589,7 @@ impl Drafts {
             draft.back = Some(back);
             let went = draft.going.extract_if(.., |part| Some(part.draft) == went);
             gone = went
-                .flat_map(|part| part.attached)
+                .flat_map(|part| part.attached.into_iter().chain(part.reply_snapshot))
                 .map(|file| file.id)
                 .filter(|id| !kept_ids.contains(id))
                 .collect();
@@ -586,7 +647,7 @@ impl Drafts {
 
     pub fn written(&self, of: &Of, text: &str, files: &[FileId]) -> Result<Written, String> {
         let text = text.trim();
-        let attached: Vec<_> = self
+        let mut attached: Vec<_> = self
             .attached(of)
             .iter()
             .filter(|file| files.contains(&file.id))
@@ -594,6 +655,14 @@ impl Drafts {
             .collect();
         if attached.len() != files.len() {
             return Err("a file you attached isn't there any more".into());
+        }
+        let mut reply_to = self.reply_to(of).cloned();
+        if let (Some(reply), Some(snapshot)) = (reply_to.as_mut(), self.reply_snapshot(of).cloned())
+        {
+            attached.insert(0, snapshot);
+            reply.has_snapshot = true;
+        } else if let Some(reply) = reply_to.as_mut() {
+            reply.has_snapshot = false;
         }
         Ok(Written {
             content: attachments::with_text([], text),
@@ -604,7 +673,7 @@ impl Drafts {
                 stays: compose::without(text, &draft.text),
                 files: files.to_vec(),
             }),
-            reply_to: self.reply_to(of).cloned(),
+            reply_to,
         })
     }
 
@@ -626,7 +695,10 @@ impl Drafts {
         if !is_kept {
             rest.going.push(draft.goes(&sent));
         }
-        let gone = if is_kept { sent.files } else { vec![] };
+        let mut gone = if is_kept { sent.files } else { vec![] };
+        if is_kept && let Some(snapshot) = &draft.reply_snapshot {
+            gone.push(snapshot.id);
+        }
         self.puts(rest, gone);
     }
 
@@ -649,7 +721,9 @@ impl Drafts {
         let its = self.all.values().filter(|it| it.going.iter().any(is_done));
         for mut draft in its.cloned().collect::<Vec<_>>() {
             let done = draft.going.extract_if(.., |part| is_done(part));
-            let gone = done.flat_map(|part| part.attached).map(|file| file.id);
+            let gone = done
+                .flat_map(|part| part.attached.into_iter().chain(part.reply_snapshot))
+                .map(|file| file.id);
             let gone = gone.collect();
             self.puts(draft, gone);
         }

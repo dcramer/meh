@@ -1272,7 +1272,18 @@ impl AppState {
         reply_to: Option<meh_proto::event::ReplyTo>,
         cx: &mut Context<Self>,
     ) {
-        self.board.set_reply_to(of, reply_to);
+        self.set_reply_to_with_snapshot(of, reply_to, None, cx);
+    }
+
+    pub fn set_reply_to_with_snapshot(
+        &mut self,
+        of: &Of,
+        reply_to: Option<meh_proto::event::ReplyTo>,
+        snapshot: Option<Vec<u8>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.board
+            .set_reply_to_with_snapshot(of, reply_to, snapshot);
         cx.notify();
     }
 

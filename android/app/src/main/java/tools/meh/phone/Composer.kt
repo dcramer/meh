@@ -1,11 +1,14 @@
 package tools.meh.phone
 
 import android.Manifest
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -16,6 +19,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalFocusManager
@@ -23,6 +28,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class Stop(val isOff: Boolean, val act: () -> Unit)
 
@@ -164,6 +172,14 @@ private fun ReplyRow(gateway: Gateway, draft: String) {
     val look = LocalLook.current
     val shape = RoundedCornerShape(Rounded.card)
     val isFile = reply.icon != null
+    val snapshot by produceState<Bitmap?>(null, reply.snapshotPath) {
+        val path = reply.snapshotPath
+        value = if (path != null) {
+            withContext(Dispatchers.IO) {
+                runCatching { ImageDecoder.decodeBitmap(ImageDecoder.createSource(File(path))) }.getOrNull()
+            }
+        } else null
+    }
     Row(
         Modifier.fillMaxWidth().clip(shape).background(look.raise2, shape).padding(start = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -177,7 +193,14 @@ private fun ReplyRow(gateway: Gateway, draft: String) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon("reply", 14.dp, look.faint)
-            if (reply.icon != null) {
+            val preview = snapshot
+            if (preview != null) {
+                Image(
+                    preview.asImageBitmap(), null,
+                    Modifier.size(20.dp).clip(RoundedCornerShape(4.dp)),
+                    contentScale = ContentScale.Crop
+                )
+            } else if (reply.icon != null) {
                 Icon(reply.icon, 13.dp, look.faint)
             }
             Text(

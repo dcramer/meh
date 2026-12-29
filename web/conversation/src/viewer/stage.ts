@@ -42,6 +42,7 @@ export class Stage {
   #size = el("button", { class: "viewer-size", onclick: () => this.#see(isWhole(this.#zoom) ? zoomed(WHOLE, 1 / this.#whole, MIDDLE) : WHOLE) });
   readonly zoom = el("div", { class: "viewer-zoom" }, this.#smaller, this.#size, this.#larger);
   #hands: Hands;
+  #annotating = false;
 
   constructor(host: HTMLElement, does: Does) {
     this.#host = host;
@@ -49,16 +50,21 @@ export class Stage {
     this.#hands = new Hands(this.el, {
       isWhole: () => isWhole(this.#zoom),
       press: (on, at) => {
+        if (this.#annotating) return;
         if (on.closest(".pic")) this.#closer(at);
         else if (!on.closest("p")) does.closes?.();
       },
-      pressTwice: (on, at) => on.closest(".pic") && this.#closer(at),
-      move: (by) => this.#see({ ...this.#zoom, x: this.#zoom.x + by.x, y: this.#zoom.y + by.y }, false),
+      pressTwice: (on, at) => !this.#annotating && on.closest(".pic") && this.#closer(at),
+      move: (by) => {
+        if (this.#annotating) return;
+        this.#see({ ...this.#zoom, x: this.#zoom.x + by.x, y: this.#zoom.y + by.y }, false);
+      },
       pinchBegins: () => (this.#pinched = this.#zoom),
-      pinch: (by, around, moved) => this.#pinch(by, around, moved),
-      swipe: (across) => this.#slide(false, this.#pictures[this.#at - Math.sign(across)] ? across : across * PULLS_BACK),
-      pull: (down) => does.closes && this.#pull(down),
+      pinch: (by, around, moved) => !this.#annotating && this.#pinch(by, around, moved),
+      swipe: (across) => !this.#annotating && this.#slide(false, this.#pictures[this.#at - Math.sign(across)] ? across : across * PULLS_BACK),
+      pull: (down) => !this.#annotating && does.closes && this.#pull(down),
       letGo: ({ go, closes }) => {
+        if (this.#annotating) return;
         if (closes && does.closes) return does.closes();
         this.#pull(0);
         if (go && this.#pictures[this.#at + go]) this.#go(this.#at + go);
@@ -80,6 +86,18 @@ export class Stage {
 
   get at(): number {
     return this.#at;
+  }
+
+  setAnnotating(on: boolean) {
+    this.#annotating = on;
+    this.el.classList.toggle("annotating", on);
+    if (on) this.#hands.forget();
+  }
+
+  currentImage(): HTMLImageElement | null {
+    const cell = this.#cells.get(this.#at);
+    if (!cell) return null;
+    return cell.view.el.querySelector<HTMLImageElement>("img:not(.blur)") ?? cell.view.el.querySelector<HTMLImageElement>("img");
   }
 
   go(to: number) {

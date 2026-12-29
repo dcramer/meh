@@ -1488,6 +1488,16 @@ impl Shell {
         let destination = meh_client::replies::destination(&reply);
         let is_file = shown.icon.is_some();
         let is_open_only = reply.is_open_only;
+        let snapshot_path = (!is_open_only)
+            .then(|| {
+                self.hub
+                    .read(cx)
+                    .drafts()
+                    .reply_snapshot(&Of::Thread(thread))
+                    .and_then(|file| file.path())
+                    .map(std::path::Path::to_path_buf)
+            })
+            .flatten();
         let ambient_target = reply.to.clone();
         let clear_label = if is_open_only {
             "Dismiss file context"
@@ -1509,6 +1519,11 @@ impl Shell {
                     });
                 }
             }));
+        let secondary_icon = if snapshot_path.is_none() {
+            shown.icon
+        } else {
+            None
+        };
         let jump = div()
             .id("reply-to-jump")
             .role(Role::Button)
@@ -1534,7 +1549,16 @@ impl Shell {
             .px(px(4.))
             .py(px(2.))
             .child(ui::icon("reply").size(px(14.)).text_color(look.faint))
-            .when_some(shown.icon, |row, icon_name| {
+            .when_some(snapshot_path, |row, path| {
+                row.child(
+                    img(path)
+                        .size(px(20.))
+                        .flex_none()
+                        .rounded(px(4.))
+                        .object_fit(ObjectFit::Cover),
+                )
+            })
+            .when_some(secondary_icon, |row, icon_name| {
                 row.child(ui::icon(&icon_name).size(px(13.)).text_color(look.faint))
             })
             .child(

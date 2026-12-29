@@ -105,7 +105,11 @@ export class ContextMenu {
         return this.#show(
           [
             line("reply", "Reply", () => {
-              this.#send({ call: "replyTo", replyTo: hit.replyTo });
+              this.#send({
+                call: "replyTo",
+                replyTo: hit.replyTo,
+                ...(hit.snapshot && { snapshot: hit.snapshot }),
+              });
               this.close();
             }),
             ...(hit.copyText ? [this.#copyLine(hit.copyLabel ?? "Copy", () => hit.copyText!)] : []),

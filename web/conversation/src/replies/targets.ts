@@ -9,6 +9,7 @@ export type SourceRef =
 
 export interface ReplyHit {
   replyTo: ReplyTo;
+  snapshot?: string;
   copyText?: string;
   copyLabel?: string;
 }

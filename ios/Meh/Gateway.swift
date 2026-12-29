@@ -12,6 +12,7 @@ struct ReplyTo: Equatable, Sendable {
     let snippet: String
     let isOpenOnly: Bool
     let hasSnapshot: Bool
+    let snapshotPath: String?
     let canJump: Bool
 
     static func from(_ value: Any?) -> ReplyTo? {
@@ -26,6 +27,7 @@ struct ReplyTo: Equatable, Sendable {
             snippet: map["snippet"] as? String ?? "",
             isOpenOnly: map["is_open_only"] as? Bool ?? false,
             hasSnapshot: map["has_snapshot"] as? Bool ?? false,
+            snapshotPath: (map["snapshot_path"] as? String).flatMap { $0.isEmpty ? nil : $0 },
             canJump: map["can_jump"] as? Bool ?? true
         )
     }

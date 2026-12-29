@@ -115,9 +115,11 @@ main:has(> .sending[hidden]) > .log:not(:has(~ :not([hidden]))) > .turn:last-chi
 .words:empty { display: none; }
 .entry.you { display: flex; flex-direction: column; align-items: flex-end; }
 .you .what { position: relative; z-index: 1; color: var(--text); background: var(--raise-2); border-radius: var(--bubble-corner); padding: var(--bubble-over) var(--bubble-side); margin: 0 calc(-1 * var(--bleed)) 0 auto; gap: 8px; width: fit-content; max-width: 80%; }
-.reply-quote { background: var(--raise); color: var(--quiet); font: 400 12.5px/1.4 var(--sans); text-align: left; max-width: 74%; padding: 6px 11px 10px; margin: 0 calc(-1 * var(--bleed)) -6px auto; border-radius: 12px 12px 10px 10px; }
+.reply-quote { display: flex; align-items: center; gap: 7px; background: var(--raise); color: var(--quiet); font: 400 12.5px/1.4 var(--sans); text-align: left; max-width: 74%; padding: 6px 11px 10px; margin: 0 calc(-1 * var(--bleed)) -6px auto; border-radius: 12px 12px 10px 10px; }
 .reply-quote:hover { color: var(--text); background: color-mix(in srgb, var(--raise), var(--text) 5%); }
 .reply-quote > span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.reply-thumb { width: 22px; height: 22px; border-radius: 4px; object-fit: cover; flex: none; }
+.tray-reply .reply-thumb { width: 16px; height: 16px; border-radius: 3px; }
 .reply-landed { border-radius: var(--corner-card); animation: reply-land calc(1100ms * var(--pace)) var(--curve); }
 @keyframes reply-land { 0% { background: color-mix(in srgb, var(--news) 16%, transparent); } 100% { background: transparent; } }
 .you .words { text-wrap: balance; }
@@ -721,6 +723,10 @@ figcaption:has(> .media-line:not(:empty)) .by { display: none; }
 figcaption:has(> .media-line) .about { flex: 0 100000 auto; min-width: 3em; flex-wrap: nowrap; }
 figcaption:has(> .media-line) .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 figcaption:has(> .media-line) .actions { flex: none; }
+.viewer-acts .icon-button[aria-pressed="true"] { background: color-mix(in srgb, var(--news) 18%, transparent); color: var(--news); }
+.viewer-stage.annotating { cursor: crosshair; }
+.annotate-overlay { position: absolute; inset: 0; z-index: 6; touch-action: none; cursor: crosshair; }
+.annotate-box { position: absolute; border: 2px solid var(--news); border-radius: 4px; box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.36); pointer-events: none; }
 .whole { height: 100%; overflow: auto; }
 .whole > .frame { height: 100%; display: flex; flex-direction: column; }
 .whole > .frame > .stage { flex: 1; min-height: 0; }

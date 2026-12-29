@@ -658,3 +658,69 @@ fn reply_to_persists_survives_sending_recovery_and_clears_on_send() {
     let after = open_after(&home, Some(&origin));
     assert_eq!(after.reply_to(&of), None);
 }
+
+#[test]
+fn reply_snapshot_attaches_cleans_up_prepends_and_never_sticks_to_newer_reply() {
+    let home = TestDir::new();
+    let thread = ThreadId::made_at(43);
+    let of = Of::Thread(thread);
+    let area = meh_proto::event::ReplyTo::block(
+        meh_proto::artifact::ArtifactRef { seq: 5, index: 0 },
+        "chart.png".into(),
+        Some(meh_proto::event::ReplyPart::Area {
+            x: 1000,
+            y: 2000,
+            width: 3000,
+            height: 2500,
+        }),
+        String::new(),
+    );
+    let mut drafts = open(&home);
+    assert!(drafts.set_reply_to_with_snapshot(
+        &of,
+        Some(area.clone()),
+        Some(b"\x89PNG-snap-1".to_vec()),
+        NOW + 1,
+    ));
+    assert!(drafts.reply_to(&of).unwrap().has_snapshot);
+    let first_snap = drafts.reply_snapshot(&of).unwrap().clone();
+    assert!(drafts.attached(&of).is_empty());
+
+    let user_file = attach(&mut drafts, &of, "extra.txt", b"hello");
+    let written = drafts.written(&of, "fix this", &[user_file]).unwrap();
+    assert_eq!(written.files.len(), 2);
+    assert_eq!(written.files[0].id, first_snap.id);
+    assert_eq!(written.files[1].id, user_file);
+    assert!(written.reply_to.as_ref().unwrap().has_snapshot);
+
+    drafts.takes(written.origin, false, NOW + 2);
+    assert_eq!(drafts.reply_to(&of), None);
+    assert_eq!(drafts.reply_snapshot(&of), None);
+
+    let newer = meh_proto::event::ReplyTo::message(
+        MessageId::made_at(9),
+        20,
+        "newer message".into(),
+        false,
+    );
+    drafts.set_reply_to(&of, Some(newer.clone()), NOW + 3);
+    crashes(drafts);
+
+    let recovered = open_after(&home, None);
+    assert_eq!(recovered.reply_to(&of), Some(&newer));
+    assert_eq!(recovered.reply_snapshot(&of), None);
+    drop(recovered);
+
+    let mut clean = open(&home);
+    clean.set_reply_to_with_snapshot(&of, Some(area), Some(b"\x89PNG-snap-2".to_vec()), NOW + 4);
+    let snap2_path = clean
+        .reply_snapshot(&of)
+        .unwrap()
+        .path()
+        .unwrap()
+        .to_path_buf();
+    assert!(snap2_path.exists());
+    clean.set_reply_to(&of, None, NOW + 5);
+    clean.flush();
+    assert!(!snap2_path.exists());
+}

@@ -123,11 +123,17 @@ impl MediaView {
                 page,
                 thread,
                 wants,
-            } => cx.emit(CardEvent::PageWants {
-                page: page.clone(),
-                thread: *thread,
-                wants: wants.clone(),
-            }),
+            } => {
+                if let meh_client::conversation::Wants::GalleryAt(at) = wants {
+                    this.gallery_at = *at;
+                    cx.notify();
+                }
+                cx.emit(CardEvent::PageWants {
+                    page: page.clone(),
+                    thread: *thread,
+                    wants: wants.clone(),
+                });
+            }
             BlockViewerEvent::Failed(why) => {
                 this.large = None;
                 this.trouble = Some(sentence(why));

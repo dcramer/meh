@@ -142,6 +142,7 @@ extension String {
 
 private struct ReplyRow: View {
     let draft: String
+    @State private var snapshot: UIImage?
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
@@ -154,7 +155,14 @@ private struct ReplyRow: View {
                 } label: {
                     HStack(spacing: 6) {
                         Icon(name: "reply", size: 14).foregroundStyle(look.faint)
-                        if let icon = reply.icon {
+                        if let snapshot {
+                            Image(uiImage: snapshot)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 20, height: 20)
+                                .clipShape(RoundedRectangle(cornerRadius: 4))
+                                .accessibilityHidden(true)
+                        } else if let icon = reply.icon {
                             Icon(name: icon, size: 13).foregroundStyle(look.faint)
                         }
                         Text(reply.title)
@@ -185,6 +193,13 @@ private struct ReplyRow: View {
             }
             .padding(.leading, 10)
             .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.card))
+            .task(id: reply.snapshotPath) {
+                if let path = reply.snapshotPath {
+                    snapshot = await Thumbnail.of(path)
+                } else {
+                    snapshot = nil
+                }
+            }
         }
     }
 }

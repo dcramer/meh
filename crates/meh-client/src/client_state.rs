@@ -1094,7 +1094,18 @@ impl ClientState {
     }
 
     pub fn set_reply_to(&mut self, of: &Of, reply_to: Option<meh_proto::event::ReplyTo>) -> bool {
-        let is_changed = self.drafts.set_reply_to(of, reply_to, now_ms());
+        self.set_reply_to_with_snapshot(of, reply_to, None)
+    }
+
+    pub fn set_reply_to_with_snapshot(
+        &mut self,
+        of: &Of,
+        reply_to: Option<meh_proto::event::ReplyTo>,
+        snapshot: Option<Vec<u8>>,
+    ) -> bool {
+        let is_changed = self
+            .drafts
+            .set_reply_to_with_snapshot(of, reply_to, snapshot, now_ms());
         self.has_changed |= is_changed;
         self.tells_unsaved_drafts();
         is_changed

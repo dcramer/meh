@@ -221,6 +221,12 @@ pub enum WebviewCall {
     },
     ReplyTo {
         reply_to: ReplyTo,
+        #[serde(default)]
+        #[cfg_attr(test, ts(optional))]
+        snapshot: Option<String>,
+    },
+    GalleryAt {
+        at: usize,
     },
     CopyBlock {
         block: BlockRef,
@@ -389,6 +395,7 @@ impl WebviewCall {
             | Self::Broke { .. }
             | Self::Copy { .. }
             | Self::ReplyTo { .. }
+            | Self::GalleryAt { .. }
             | Self::CopyBlock { .. }
             | Self::SaveBlock { .. }
             | Self::CopyFile { .. }

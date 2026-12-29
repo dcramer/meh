@@ -214,3 +214,212 @@ test("replying to markdown and code files in full-screen Only mode and jumping b
 
   assert.deepEqual(tab.errors, []);
 });
+
+test("image spot right-click, Annotate drag-box with snapshot, gallery sync, and snapshot suppression in reply quotes", async () => {
+  const { tab } = await host.open("replies");
+
+  const tinyPng = await tab.run<string>(`
+    const c = document.createElement("canvas");
+    c.width = 160;
+    c.height = 120;
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = "#335577";
+    ctx.fillRect(0, 0, 160, 120);
+    ctx.fillStyle = "#eeaa44";
+    ctx.fillRect(40, 30, 80, 60);
+    return c.toDataURL("image/png").split(";base64,")[1];
+  `);
+
+  await tab.run(`
+    posted.length = 0;
+    meh.hear({
+      tell: "gallery",
+      thread: "t1",
+      hasExpired: false,
+      at: 0,
+      pictures: [
+        {
+          at: { seq: 15, index: 0 },
+          block: {
+            type: "image",
+            mime: "image/png",
+            name: "first.png",
+            data: { base64: ${JSON.stringify(tinyPng)} },
+            size: { width: 160, height: 120 },
+          },
+        },
+        {
+          at: { seq: 15, index: 1 },
+          block: {
+            type: "image",
+            mime: "image/png",
+            name: "second.png",
+            data: { base64: ${JSON.stringify(tinyPng)} },
+            size: { width: 160, height: 120 },
+          },
+        },
+      ],
+    });
+  `);
+  await tab.until(`
+    const img = document.querySelector(".viewer-cell:not([inert]) .pic img:not(.blur)") ?? document.querySelector(".viewer-cell:not([inert]) .pic img");
+    return !!img && img.complete && img.naturalWidth > 0;
+  `);
+
+  const initialGalleryCalls = await tab.run<Array<{ at: number }>>(
+    `return posted.filter((m) => m.call === "galleryAt")`,
+  );
+  assert.ok(initialGalleryCalls.some((m) => m.at === 0));
+
+  await tab.run(`
+    document.querySelector('button[aria-label="Next image"]').click();
+  `);
+  await tab.until(`
+    const img = document.querySelector(".viewer-cell:not([inert]) .pic img:not(.blur)") ?? document.querySelector(".viewer-cell:not([inert]) .pic img");
+    return posted.some((m) => m.call === "galleryAt" && m.at === 1) && !!img && img.complete && img.naturalWidth > 0;
+  `);
+  const afterNext = await tab.run<Array<{ at: number }>>(
+    `return posted.filter((m) => m.call === "galleryAt")`,
+  );
+  assert.equal(afterNext.at(-1)?.at, 1);
+
+  await tab.run(`
+    posted.length = 0;
+    const img = document.querySelector(".viewer-cell:not([inert]) .pic img:not(.blur)") ?? document.querySelector(".viewer-cell:not([inert]) .pic img");
+    const rect = img.getBoundingClientRect();
+    img.dispatchEvent(new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      clientX: rect.left + rect.width * 0.5,
+      clientY: rect.top + rect.height * 0.5,
+    }));
+    document.querySelector(".menu button").click();
+  `);
+
+  const spotReplies = await tab.run<ReplyCall[]>(`return posted.filter((m) => m.call === "replyTo")`);
+  assert.equal(spotReplies.length, 1);
+  assert.deepEqual(spotReplies[0]!.replyTo.to, { is: "block", at: "15.1", name: "second.png" });
+  assert.equal(spotReplies[0]!.replyTo.part?.is, "spot");
+  if (spotReplies[0]!.replyTo.part?.is === "spot") {
+    assert.ok(Math.abs(spotReplies[0]!.replyTo.part.x - 5000) <= 150);
+    assert.ok(Math.abs(spotReplies[0]!.replyTo.part.y - 5000) <= 150);
+  }
+  assert.ok(typeof spotReplies[0]!.snapshot === "string" && spotReplies[0]!.snapshot.length > 50);
+
+  await tab.run(`
+    posted.length = 0;
+    const annotate = document.querySelector('button[aria-label="Annotate"]');
+    annotate.click();
+    const img = document.querySelector(".viewer-cell:not([inert]) .pic img:not(.blur)") ?? document.querySelector(".viewer-cell:not([inert]) .pic img");
+    const rect = img.getBoundingClientRect();
+    const overlay = document.querySelector(".annotate-overlay");
+    overlay.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 1, clientX: rect.left + rect.width * 0.2, clientY: rect.top + rect.height * 0.25 }));
+    overlay.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, button: 0, pointerId: 1, clientX: rect.left + rect.width * 0.7, clientY: rect.top + rect.height * 0.75 }));
+    overlay.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0, pointerId: 1, clientX: rect.left + rect.width * 0.7, clientY: rect.top + rect.height * 0.75 }));
+  `);
+
+  const areaReplies = await tab.run<ReplyCall[]>(`return posted.filter((m) => m.call === "replyTo")`);
+  assert.equal(areaReplies.length, 1);
+  assert.deepEqual(areaReplies[0]!.replyTo.to, { is: "block", at: "15.1", name: "second.png" });
+  assert.equal(areaReplies[0]!.replyTo.part?.is, "area");
+  assert.equal(areaReplies[0]!.replyTo.has_snapshot, true);
+  assert.ok(typeof areaReplies[0]!.snapshot === "string" && areaReplies[0]!.snapshot.length > 50);
+
+  const { tab: convTab } = await host.open("replies");
+  await convTab.run(`
+    meh.hear({
+      tell: "load",
+      thread: "t-snap",
+      place: null,
+      sending: [],
+      picturesHere: [],
+      summary: {
+        seq: 3,
+        title: "Snapshot reply",
+        profile: "p1",
+        pr: null,
+        away_since_ms: null,
+        cut_off: null,
+        is_about_to_start: false,
+        asks_nothing: false,
+        has_expired: false,
+        goal: null,
+        background: [],
+        waiting: [],
+      },
+      events: [
+        {
+          seq: 1,
+          at_ms: 1797300010000,
+          kind: "user_message",
+          id: "m-snap",
+          device: "d1",
+          queued: false,
+          from: null,
+          reply_to: {
+            to: { is: "block", at: "15.1", name: "second.png" },
+            part: { is: "area", x: 2000, y: 2500, width: 5000, height: 5000 },
+            has_snapshot: true,
+          },
+          content: [
+            {
+              type: "image",
+              mime: "image/png",
+              name: "reply-snapshot.png",
+              data: { base64: ${JSON.stringify(tinyPng)} },
+            },
+            { type: "text", text: "Brighten this area" },
+          ],
+        },
+        {
+          seq: 2,
+          at_ms: 1797300010500,
+          kind: "turn_started",
+        },
+        {
+          seq: 3,
+          at_ms: 1797300011000,
+          kind: "user_message",
+          id: "m-snap-queued",
+          device: "d1",
+          queued: true,
+          from: null,
+          reply_to: {
+            to: { is: "block", at: "15.1", name: "second.png" },
+            part: { is: "spot", x: 5000, y: 5000 },
+            has_snapshot: true,
+          },
+          content: [
+            {
+              type: "image",
+              mime: "image/png",
+              name: "reply-snapshot.png",
+              data: { base64: ${JSON.stringify(tinyPng)} },
+            },
+            { type: "text", text: "And nudge this spot" },
+          ],
+        },
+      ],
+    });
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  `);
+
+  const snapRender = await convTab.run<{ hasThumb: boolean; tileCount: number; label: string; trayThumb: boolean; trayNote: string }>(`
+    const entry = document.querySelector('[data-key="m-snap"]');
+    return {
+      hasThumb: !!entry.querySelector(".reply-quote img.reply-thumb"),
+      tileCount: entry.querySelectorAll(".what .tiles .tile").length,
+      label: entry.querySelector(".reply-quote span")?.textContent?.trim() ?? "",
+      trayThumb: !!document.querySelector(".tray-reply img.reply-thumb"),
+      trayNote: document.querySelector(".tray-note")?.textContent?.trim() ?? "",
+    };
+  `);
+  assert.equal(snapRender.hasThumb, true);
+  assert.equal(snapRender.tileCount, 0);
+  assert.equal(snapRender.label, "second.png · area");
+  assert.equal(snapRender.trayThumb, true);
+  assert.equal(snapRender.trayNote, "");
+
+  assert.deepEqual(tab.errors, []);
+  assert.deepEqual(convTab.errors, []);
+});

@@ -249,15 +249,17 @@ impl Actor {
                 );
             }
             Wants::Copy(text) => self.tell(json!({"heard": "copy", "text": text})),
-            Wants::ReplyTo(reply_to) => {
+            Wants::ReplyTo(reply_to, snapshot) => {
                 let of_draft = Of::Thread(thread);
-                self.board.set_reply_to(&of_draft, Some(reply_to));
+                self.board
+                    .set_reply_to_with_snapshot(&of_draft, Some(reply_to), snapshot);
                 self.tell(crate::drafts::reply_to_from(
                     &self.board,
                     &of_draft,
                     of.is_some(),
                 ));
             }
+            Wants::GalleryAt(_) => {}
             Wants::CopyBlock(block) => self.copy_block(of, block),
             Wants::SaveBlock(block) => self.save_block(of, block),
             Wants::CopyFile(path) => self.copy_file(of, path),

@@ -3,11 +3,13 @@ import { el, iconButton, isNewTab } from "./dom.ts";
 import { galleryItems, nameOf } from "./gallery.ts";
 import type { Picture, Placed } from "./items.ts";
 import type { Send } from "./markdown-view.ts";
+import { ImageAnnotator } from "./replies/image.ts";
 import { Stage, copyAndSave } from "./viewer/stage.ts";
 
 export class Viewer {
   readonly el = el("dialog", { class: "viewer", label: "Image" });
   #stage: Stage;
+  #annotator: ImageAnnotator;
   #name = el("p", { class: "viewer-name" });
   #toPanel: HTMLButtonElement;
   #toTab: HTMLButtonElement | null = null;
@@ -18,6 +20,7 @@ export class Viewer {
   constructor(send: Send, panel: Panel, changed: () => void) {
     this.#panel = panel;
     this.#stage = new Stage(this.el, { shows: (picture) => this.#shows(picture), closes: () => this.close() });
+    this.#annotator = new ImageAnnotator(this.#stage, send, () => this.close());
     this.#changed = changed;
     this.el.tabIndex = -1;
     const openIn = (inTab: boolean) => {
@@ -32,12 +35,13 @@ export class Viewer {
       { class: "viewer-bar" },
       this.#name,
       this.#stage.zoom,
-      el("div", { class: "viewer-acts" }, this.#toPanel, ...copyAndSave(send, this.#stage)),
+      el("div", { class: "viewer-acts" }, this.#annotator.button, this.#toPanel, ...copyAndSave(send, this.#stage)),
       iconButton("close", "Close", () => this.close()),
     );
     this.el.append(bar, this.#stage.el, this.#stage.line, this.#stage.strip.el);
     this.el.addEventListener("close", () => {
       if (this.open) return;
+      this.#annotator.cancel();
       this.#stage.clear();
       if (this.#from?.isConnected) this.#from.focus({ preventScroll: true });
       this.#changed();
@@ -72,15 +76,18 @@ export class Viewer {
   }
 
   close() {
+    if (this.#annotator.cancel()) return;
     this.el.close();
     this.#changed();
   }
 
   key(key: string): boolean {
+    if (key === "Escape" && this.#annotator.cancel()) return true;
     return this.#stage.key(key);
   }
 
   #shows(picture: Picture) {
+    this.#annotator.cancel();
     this.#name.textContent = nameOf(picture) || "Image";
     this.#name.title = typeof picture.by !== "string" && picture.by.action === "read" ? picture.by.subject : this.#name.textContent;
     if (!this.el.contains(document.activeElement) || document.activeElement?.matches(":disabled")) this.el.focus();
@@ -90,17 +97,24 @@ export class Viewer {
 export function drawWholeGallery(pictures: Picture[], at: number, send: Send): { el: HTMLElement; stage: Stage } {
   const all = el("div", { class: "whole-picture" });
   const name = el("p", { class: "viewer-name", hidden: pictures.length < 2 });
+  let reportedAt = -1;
   const stage = new Stage(all, {
     shows: (picture) => {
+      annotator?.cancel();
       const label = nameOf(picture) || "Image";
       name.textContent = label;
       name.title = label;
       all.setAttribute("aria-label", label);
+      if (pictures.length > 1 && stage.at !== reportedAt) {
+        reportedAt = stage.at;
+        send({ call: "galleryAt", at: stage.at });
+      }
     },
   });
+  const annotator = new ImageAnnotator(stage, send);
   all.setAttribute("role", "group");
   all.append(
-    el("div", { class: "viewer-bar" }, name, stage.zoom, el("div", { class: "viewer-acts" }, ...copyAndSave(send, stage))),
+    el("div", { class: "viewer-bar" }, name, stage.zoom, el("div", { class: "viewer-acts" }, annotator.button, ...copyAndSave(send, stage))),
     stage.el,
     stage.line,
     stage.strip.el,

@@ -1,7 +1,7 @@
 import { drawCard } from "./cards/card.ts";
 import { el, icon } from "./dom.ts";
 import { drawFiles, filePictures } from "./files.ts";
-import { Tiles } from "./gallery.ts";
+import { Tiles, src as pictureSrc } from "./gallery.ts";
 import { type ItemView, type ViewContext, drawSender, row } from "./item-view.ts";
 import { type Item, type ItemOf, type Picture, type Placed, answersOf, isFile, isPending, isPicture, textsOf } from "./items.ts";
 import type { Id, ReplyTo } from "./proto.ts";
@@ -84,14 +84,15 @@ export class MessageView implements ItemView {
     return messageReplyTo(this.#messageId, this.#seq, replyOpening(this.#said), false);
   }
 
-  #renderReplyQuote(replyTo: ReplyTo | undefined) {
+  #renderReplyQuote(replyTo: ReplyTo | undefined, snapshotBlock: Placed | undefined) {
     if (this.#whose !== "yours" || !replyTo) {
       this.#quote?.remove();
       this.#quote = null;
       this.#quoteKey = "";
       return;
     }
-    const key = JSON.stringify(replyTo);
+    const thumbUrl = snapshotBlock ? pictureSrc({ ...snapshotBlock, key: "snapshot", by: "" }) : "";
+    const key = JSON.stringify([replyTo, thumbUrl]);
     if (key === this.#quoteKey && this.#quote) return;
     this.#quoteKey = key;
     const snippet = replySummaryText(replyTo);
@@ -106,6 +107,11 @@ export class MessageView implements ItemView {
         : replyTo.to.is === "block" || replyTo.to.is === "file"
           ? `Open ${snippet}`
           : snippet;
+    const thumb = thumbUrl ? el("img", { class: "reply-thumb" }) : null;
+    if (thumb) {
+      thumb.src = thumbUrl;
+      thumb.alt = "";
+    }
     const button = el(
       "button",
       {
@@ -128,6 +134,7 @@ export class MessageView implements ItemView {
           }
         },
       },
+      thumb,
       el("span", {}, snippet),
     );
     if (this.#quote) this.#quote.replaceWith(button);
@@ -149,8 +156,13 @@ export class MessageView implements ItemView {
     const all = textsOf(content);
     const isGoal = this.#whose === "yours" && !answersOf(item) && setsGoal(all[0] ?? "");
     const texts = isGoal ? all.map((text, i) => (i ? text : withoutCommand(text))) : all;
+    const replyTo = what.is === "message" ? what.replyTo : undefined;
+    const hasVerifiedSnapshot =
+      this.#whose === "yours" && !!replyTo?.has_snapshot && content[0]?.block.type === "image";
+    const snapshotBlock = hasVerifiedSnapshot ? content[0] : undefined;
+    const visibleContent = hasVerifiedSnapshot ? content.slice(1) : content;
     this.#isGoal(isGoal);
-    this.#renderReplyQuote(what.is === "message" ? what.replyTo : undefined);
+    this.#renderReplyQuote(replyTo, snapshotBlock);
     this.el.hidden = isPending(item);
     this.#said = this.el.hidden ? "" : texts.join("\n\n");
     const onReply = this.replyTarget() ? () => {
@@ -171,7 +183,7 @@ export class MessageView implements ItemView {
     });
     const device = this.#context.names.devices[answersOf(item)?.device ?? ""];
     this.#when = device ? `${fully(what.at)}, from ${device}` : fully(what.at);
-    this.#attach(content.filter(({ block }) => block.type !== "text"));
+    this.#attach(visibleContent.filter(({ block }) => block.type !== "text"));
   }
 
   #attach(content: Placed[]) {

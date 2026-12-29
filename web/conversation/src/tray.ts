@@ -1,4 +1,5 @@
 import { el, icon, iconButton, name, patch, setIcon } from "./dom.ts";
+import { src as pictureSrc } from "./gallery.ts";
 import { type Send, drawSaid } from "./markdown-view.ts";
 import { slide } from "./motion.ts";
 import type { Goal, Id, Tell } from "./proto.ts";
@@ -409,16 +410,26 @@ class TrayRow {
     this.#text = text;
     this.#unsent = unsent;
     this.#isHeld = held;
+    const hasVerifiedSnapshot = !!replyTo?.has_snapshot && content[0]?.type === "image";
+    const visibleContent = hasVerifiedSnapshot ? content.slice(1) : content;
     if (replyTo) {
       this.#reply.hidden = false;
-      this.#reply.replaceChildren(icon("reply"), el("span", {}, replySummaryText(replyTo)));
+      const thumbUrl = hasVerifiedSnapshot
+        ? pictureSrc({ block: content[0]!, ref: { seq: 0, index: 0 }, key: "snapshot", by: "" })
+        : "";
+      const thumb = thumbUrl ? el("img", { class: "reply-thumb" }) : null;
+      if (thumb) {
+        thumb.src = thumbUrl;
+        thumb.alt = "";
+      }
+      this.#reply.replaceChildren(icon("reply"), ...(thumb ? [thumb] : []), el("span", {}, replySummaryText(replyTo)));
       this.el.classList.add("has-reply");
     } else {
       this.#reply.hidden = true;
       this.#reply.replaceChildren();
       this.el.classList.remove("has-reply");
     }
-    const others = content.filter((block) => block.type !== "text");
+    const others = visibleContent.filter((block) => block.type !== "text");
     const pictures = others.filter((block) => block.type === "image").length;
     const files = others.length - pictures;
     this.#say(this.#sent ?? this.#text);

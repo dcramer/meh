@@ -1751,13 +1751,23 @@ impl Shell {
                 self.escape.forget_to_ask();
                 cx.notify();
             }
-            Wants::ReplyTo(reply_to) => {
+            Wants::ReplyTo(reply_to, snapshot) => {
                 let reply_to = reply_to.clone();
+                let snapshot = snapshot.clone();
                 self.suppressed_ambient = None;
                 self.hub.update(cx, |hub, cx| {
-                    hub.set_reply_to(&meh_client::drafts::Of::Thread(thread), Some(reply_to), cx);
+                    hub.set_reply_to_with_snapshot(
+                        &meh_client::drafts::Of::Thread(thread),
+                        Some(reply_to),
+                        snapshot,
+                        cx,
+                    );
                 });
                 self.composer.focus(window, cx);
+                cx.notify();
+            }
+            Wants::GalleryAt(_) => {
+                self.sync_suppressed_ambient(cx);
                 cx.notify();
             }
         }

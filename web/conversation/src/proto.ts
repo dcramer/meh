@@ -74,7 +74,8 @@ export type Call =
   | { "call": "broke", kind: string, error: string, stack: string }
   | { "call": "askToFix", seq: number }
   | { "call": "copy", text: string }
-  | { "call": "replyTo", replyTo: ReplyTo }
+  | { "call": "replyTo", replyTo: ReplyTo, snapshot?: string }
+  | { "call": "galleryAt", at: number }
   | { "call": "copyBlock", block: BlockRef }
   | { "call": "saveBlock", block: BlockRef }
   | { "call": "copyFile", path: string }

@@ -86,6 +86,20 @@ fn away_since_ms(index: &Index, listed: &Listed) -> Option<u64> {
 
 mod files;
 mod media;
+
+fn decode_reply_snapshot(encoded: &str) -> Option<Vec<u8>> {
+    const MAX_SNAPSHOT_BYTES: usize = 512 * 1024;
+    let raw = encoded
+        .split_once(";base64,")
+        .map_or(encoded, |(_, rest)| rest)
+        .trim();
+    if raw.is_empty() || raw.len() > (MAX_SNAPSHOT_BYTES * 4 / 3) + 16 {
+        return None;
+    }
+    let bytes = crate::blocks::decode(raw)?;
+    (!bytes.is_empty() && bytes.len() <= MAX_SNAPSHOT_BYTES).then_some(bytes)
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -171,7 +185,8 @@ pub enum Wants {
     TurnOn,
     ChangeLimit,
     Copy(String),
-    ReplyTo(meh_proto::event::ReplyTo),
+    ReplyTo(meh_proto::event::ReplyTo, Option<Vec<u8>>),
+    GalleryAt(usize),
     CopyBlock(BlockRef),
     SaveBlock(BlockRef),
     CopyFile(String),
@@ -2644,7 +2659,18 @@ impl<V: View> Conversation<V> {
             WebviewCall::TurnOn => Wants::TurnOn,
             WebviewCall::ChangeLimit => Wants::ChangeLimit,
             WebviewCall::Copy { text } => Wants::Copy(text),
-            WebviewCall::ReplyTo { reply_to } => Wants::ReplyTo(reply_to),
+            WebviewCall::ReplyTo { reply_to, snapshot } => {
+                let bytes = snapshot.as_deref().and_then(decode_reply_snapshot);
+                Wants::ReplyTo(reply_to, bytes)
+            }
+            WebviewCall::GalleryAt { at } => {
+                if let Some((pictures, current)) = &mut self.gallery
+                    && at < pictures.len()
+                {
+                    *current = at;
+                }
+                Wants::GalleryAt(at)
+            }
             WebviewCall::CopyBlock { block } => Wants::CopyBlock(block),
             WebviewCall::SaveBlock { block } => Wants::SaveBlock(block),
             WebviewCall::CopyFile { path } => Wants::CopyFile(path),

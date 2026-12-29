@@ -19,7 +19,7 @@ impl Writing {
         let typed: BTreeMap<_, _> = all().map(|(key, of)| (key, drafts.text(of))).collect();
         let attached: BTreeMap<_, _> = all().map(|(key, of)| (key, files(board, of))).collect();
         let reply_to: BTreeMap<_, _> = all()
-            .filter_map(|(key, of)| Some((key, replies::present(drafts.reply_to(of)?))))
+            .filter_map(|(key, of)| Some((key, presented_reply(board, of)?)))
             .collect();
         json!({
             "heard": "drafts",
@@ -29,6 +29,16 @@ impl Writing {
             "set": self.set,
         })
     }
+}
+
+fn presented_reply(board: &ClientState, of: &Of) -> Option<Value> {
+    let drafts = board.drafts();
+    let reply = drafts.reply_to(of)?;
+    let mut value = serde_json::to_value(replies::present(reply)).ok()?;
+    if let (Some(map), Some(snapshot)) = (value.as_object_mut(), drafts.reply_snapshot(of)) {
+        map.insert("snapshot_path".into(), json!(snapshot.path()));
+    }
+    Some(value)
 }
 
 fn files(board: &ClientState, of: &Of) -> Value {
@@ -46,7 +56,7 @@ pub fn reply_to(board: &ClientState, of: &Of) -> Value {
 }
 
 pub fn reply_to_from(board: &ClientState, of: &Of, from_panel: bool) -> Value {
-    let shown = board.drafts().reply_to(of).map(replies::present);
+    let shown = presented_reply(board, of);
     json!({
         "heard": "reply_to",
         "key": of.key(),
