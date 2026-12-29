@@ -121,6 +121,7 @@ pub fn read(index: &Index, asked: &ReadSkill) -> Result<SkillToReview, ClientErr
     let file = |path: &str, since_last_time| FileToReview {
         path: path.into(),
         since_last_time,
+        ..FileToReview::default()
     };
     let (sheet, script) = match skill.was_on {
         true => (Difference::Changed, Difference::New),
@@ -139,6 +140,7 @@ pub fn read(index: &Index, asked: &ReadSkill) -> Result<SkillToReview, ClientErr
             "---\nname: {}\ndescription: {}\n---\n\n# Before you start\n\nRead `references/checklist.md`, and run `scripts/run.sh` from the project's folder. Stop and ask if it fails.\n",
             skill.name, skill.about
         ),
+        ..SkillToReview::default()
     })
 }
 

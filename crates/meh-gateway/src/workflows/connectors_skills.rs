@@ -11,7 +11,7 @@ use meh_link::shared::ToolOwner;
 pub const PROVIDER: Provider = Provider {
     all: connectors::everyone,
     says,
-    without_secrets: connectors::without_secrets,
+    secrets: connectors::secrets,
     fetch,
 };
 

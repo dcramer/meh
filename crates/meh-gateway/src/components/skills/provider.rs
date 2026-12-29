@@ -1,7 +1,10 @@
 use crate::{Gateway, View};
-use meh_daemon_common::packs::{
-    copy::Copy,
-    listed::{Listed, Version},
+use meh_daemon_common::{
+    mcp::Hidden,
+    packs::{
+        copy::Copy,
+        listed::{Listed, Version},
+    },
 };
 use meh_link::{rpc::RpcError, shared::ToolOwner};
 use std::{fmt, pin::Pin, sync::Arc};
@@ -25,7 +28,7 @@ pub struct Says {
 pub struct Provider {
     pub all: fn(&View) -> Vec<ToolOwner>,
     pub says: fn(&View, ToolOwner) -> Option<Says>,
-    pub without_secrets: fn(&View, ToolOwner, &str) -> String,
+    pub secrets: fn(&View, ToolOwner) -> Hidden,
     pub fetch: fn(Gateway, ToolOwner, String, Version) -> Fetching,
 }
 
@@ -34,7 +37,7 @@ impl Default for Provider {
         Self {
             all: |_| vec![],
             says: |_, _| None,
-            without_secrets: |_, _, text| text.to_owned(),
+            secrets: |_, _| Hidden::default(),
             fetch: |_, _, _, _| {
                 let why = Unhad::IsAnother("its connector was removed".into());
                 Box::pin(std::future::ready(Err(why)))

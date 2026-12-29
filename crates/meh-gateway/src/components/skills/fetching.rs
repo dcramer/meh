@@ -78,7 +78,7 @@ pub(super) fn held_up(view: &mut View) -> HeldUp {
         let why = why.or_else(|| {
             let why = view.work(|work| work.rests_because(&its_key).map(str::to_owned))?;
             Some(match super::whose(from) {
-                Some(whose) => (view.mine::<State>().provider.without_secrets)(view, whose, &why),
+                Some(whose) => (view.mine::<State>().provider.secrets)(view, whose).out_of(&why),
                 None => why,
             })
         });

@@ -568,6 +568,10 @@ pub mod tests {
             let mut all = self.all.lock().unwrap().clone();
             all.extend(self.listed.lock().unwrap().clone());
             let mut its = refunds("skill://refunds");
+            if let Some(sheet) = all.get("skill://refunds/SKILL.md") {
+                its["frontmatter"]["description"] =
+                    json!(crate::packs::frontmatter::whole(sheet).description);
+            }
             its["resources"] = all.iter().map(|(uri, it)| resource(uri, it)).collect();
             its
         }

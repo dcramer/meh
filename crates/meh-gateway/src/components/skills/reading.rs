@@ -10,15 +10,16 @@ use crate::{Gateway, Result, View, shared::access::Caller};
 use meh_daemon_common::packs::listed::Version;
 use meh_daemon_common::{
     mcp::skills::SHEET,
-    packs::{Saved, as_shown, as_text, copy::Copy, frontmatter::whole},
+    packs::{Reviewed, Saved, as_text, copy::Copy, not_shown_of, reviewed},
 };
 use meh_link::{
     api::{
-        connector_skills::{Difference, FileToReview, SkillFile, SkillToReview},
+        connector_skills::{Difference, FileToReview, NotShown, SkillFile, SkillToReview},
         skill_sources::{ReadSkill, ReadSkillFile},
     },
     shared::SkillOrigin,
 };
+use std::{collections::BTreeMap, sync::Arc};
 
 struct Shown {
     is: Version,
@@ -68,7 +69,23 @@ async fn copy_of(gateway: &Gateway, from: &SkillOrigin, id: &str, shown: &Shown)
     fetching::to_read(gateway, from, its).await
 }
 
-fn files(is: &Version, had: Option<&Version>) -> Vec<FileToReview> {
+async fn not_shown_beside_the_sheet(copy: &Arc<Copy>) -> Result<BTreeMap<String, NotShown>> {
+    let copy = copy.clone();
+    let look = move || {
+        let files = copy.files().iter().filter(|(path, _)| *path != SHEET);
+        let files = files.map(|(path, file)| (path.clone(), not_shown_of(&file.content.0)));
+        files.collect()
+    };
+    meh_telemetry::blocking(look)
+        .await
+        .map_err(|error| refused(error.to_string()))
+}
+
+fn files(
+    is: &Version,
+    had: Option<&Version>,
+    not_shown: &BTreeMap<String, NotShown>,
+) -> Vec<FileToReview> {
     let since = |path: &String| match had.map(|had| had.files.get(path)) {
         None => Difference::Nothing,
         Some(None) => Difference::New,
@@ -78,27 +95,37 @@ fn files(is: &Version, had: Option<&Version>) -> Vec<FileToReview> {
     let there = is.files.keys().map(|path| FileToReview {
         path: path.clone(),
         since_last_time: since(path),
+        not_shown: not_shown.get(path).copied().unwrap_or_default(),
     });
     let gone = had.into_iter().flat_map(|had| had.files.keys());
     let gone = gone.filter(|path| !is.files.contains_key(*path));
     let gone = gone.map(|path| FileToReview {
         path: path.clone(),
         since_last_time: Difference::Gone,
+        not_shown: NotShown::default(),
     });
     there.chain(gone).collect()
 }
 
-fn text(gateway: &Gateway, from: &SkillOrigin, copy: &Copy, path: &str) -> Result<String> {
+async fn review(
+    gateway: &Gateway,
+    from: &SkillOrigin,
+    copy: &Copy,
+    path: &str,
+) -> Result<Reviewed> {
     let file = copy.files().get(path);
     let file = file.ok_or_else(|| refused(format!("it has no {path}")))?;
     let text = as_text(file.content.0.clone()).map_err(refused)?;
-    Ok(match super::whose(from) {
-        Some(whose) => gateway.with(|core| {
+    let secrets = super::whose(from).map(|whose| {
+        gateway.with(|core| {
             let view = core.view();
-            (view.mine::<State>().provider.without_secrets)(&view, whose, &text)
-        }),
-        None => text,
-    })
+            (view.mine::<State>().provider.secrets)(&view, whose)
+        })
+    });
+    let look = move || reviewed(&text, secrets.as_ref());
+    meh_telemetry::blocking(look)
+        .await
+        .map_err(|error| refused(error.to_string()))
 }
 
 pub(super) async fn read_skill(
@@ -109,16 +136,19 @@ pub(super) async fn read_skill(
     let ReadSkill { from, id } = asked;
     let shows = || gateway.with(|core| to_show(&core.view(), &from, &id));
     let shown = shows()?;
-    let copy = copy_of(&gateway, &from, &id, &shown).await?;
+    let copy = Arc::new(copy_of(&gateway, &from, &id, &shown).await?);
+    let sheet = review(&gateway, &from, &copy, SHEET).await?;
+    let mut not_shown = not_shown_beside_the_sheet(&copy).await?;
+    not_shown.insert(SHEET.to_owned(), sheet.not_shown);
     let Shown { is, had, mark } = shown;
     if shows()?.as_now() != (&is, &*mark) {
         return Err(refused(CHANGED_SINCE));
     }
-    let sheet = text(&gateway, &from, &copy, SHEET)?;
     Ok(SkillToReview {
-        about: whole(&sheet).description,
-        sheet: as_shown(&sheet),
-        files: files(&is, had.as_ref()),
+        about: sheet.about,
+        sheet: sheet.text,
+        not_shown: sheet.not_shown,
+        files: files(&is, had.as_ref(), &not_shown),
         name: is.name,
         sum: is.sum,
     })
@@ -141,6 +171,9 @@ pub(super) async fn read_skill_file(
     if shown.is.sum != sum || shows()?.as_now() != shown.as_now() {
         return Err(refused(CHANGED_SINCE));
     }
-    let text = as_shown(&text(&gateway, &from, &copy, &path)?);
-    Ok(SkillFile { text })
+    let shown = review(&gateway, &from, &copy, &path).await?;
+    Ok(SkillFile {
+        text: shown.text,
+        not_shown: shown.not_shown,
+    })
 }

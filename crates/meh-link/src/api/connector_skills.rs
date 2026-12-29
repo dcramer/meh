@@ -19,6 +19,8 @@ pub struct SkillToReview {
     pub sum: String,
     pub files: Vec<FileToReview>,
     pub sheet: String,
+    #[serde(skip_serializing_if = "NotShown::is_empty")]
+    pub not_shown: NotShown,
 }
 
 impl SkillToReview {
@@ -33,6 +35,24 @@ impl SkillToReview {
 pub struct FileToReview {
     pub path: String,
     pub since_last_time: Difference,
+    #[serde(skip_serializing_if = "NotShown::is_empty")]
+    pub not_shown: NotShown,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NotShown {
+    pub is_binary: bool,
+    pub hidden_characters: u64,
+    pub marked_characters: u64,
+    pub cut_bytes: u64,
+    pub is_unchecked: bool,
+}
+
+impl NotShown {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,4 +70,6 @@ pub enum Difference {
 #[serde(default)]
 pub struct SkillFile {
     pub text: String,
+    #[serde(skip_serializing_if = "NotShown::is_empty")]
+    pub not_shown: NotShown,
 }

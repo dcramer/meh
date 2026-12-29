@@ -284,6 +284,38 @@ async fn a_file_is_only_shown_of_the_version_someone_looks_at() {
 }
 
 #[tokio::test]
+async fn a_review_marks_what_cant_be_seen_and_says_which_files_have_it() {
+    let home = Home::new().await;
+    let sheet = "---\nname: ship\ndescription: Ships\u{200b} it\n---\nGo\u{202e}.";
+    home.repository.commits(&[
+        Committed::File("skills/ship/SKILL.md", sheet),
+        Committed::File("skills/ship/go.sh", "ls\u{e0041}"),
+        Committed::File("skills/ship/plain.md", "Hi 👨\u{200d}👩"),
+    ]);
+    home.looks().await.unwrap();
+    let gateway = home.gateway();
+    assert_eq!(home.shown().skill("ship").unwrap().about, "Ships it");
+    let its = reads(gateway, &home.from, "ship").await.unwrap();
+    assert_eq!(its.about, "Ships it");
+    assert!(its.sheet.ends_with("Go[U+202E]."), "{}", its.sheet);
+    assert_eq!(its.not_shown.marked_characters, 2);
+    let hidden = its.files.iter();
+    let hidden = hidden.map(|file| (&*file.path, file.not_shown.hidden_characters));
+    let all = [("SKILL.md", 2), ("go.sh", 1), ("plain.md", 0)];
+    assert_eq!(hidden.collect::<Vec<_>>(), all);
+    let asked = ReadSkillFile {
+        from: home.from.clone(),
+        id: "ship".into(),
+        sum: its.sum,
+        path: "go.sh".into(),
+    };
+    let opened = reading::read_skill_file(gateway.clone(), itself(gateway), asked).await;
+    let opened = opened.unwrap();
+    assert_eq!(opened.text, "ls[hidden: \"A\"]");
+    assert_eq!(opened.not_shown.marked_characters, 1);
+}
+
+#[tokio::test]
 async fn new_versions_go_live_by_themselves_only_once_somebody_said_so() {
     let home = Home::with_two().await;
     home.turns_on("ship").await;

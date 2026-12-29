@@ -83,6 +83,7 @@ private fun Shown(read: JSONObject) {
         Text(read.str("title"), Modifier.semantics { heading() }, style = Type.heading, color = look.text)
         Text(read.str("about"), style = Type.control, color = look.quiet)
     }
+    read.strings("notices").forEach { WarningLine(it) }
     SelectionContainer {
         Text(
             read.str("sheet"),
@@ -99,7 +100,9 @@ private fun Shown(read: JSONObject) {
                 horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(file.str("path"), Modifier.weight(1f), style = Type.mono(13.sp), color = look.text)
-                file.str("since").takeIf { it.isNotEmpty() }?.let { Text(it, style = Type.note, color = look.quiet) }
+                for (note in listOf(file.str("since")).filter { it.isNotEmpty() } + file.strings("notes")) {
+                    Text(note, style = Type.note, color = look.quiet)
+                }
             }
         }
     }

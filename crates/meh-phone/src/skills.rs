@@ -1,6 +1,10 @@
 use meh_client::{
     client_state::ClientState,
-    skills::{Menu, Offers, details::since, source},
+    skills::{
+        Menu, Offers,
+        details::{notes, notices, sheet_path, shown_path, since},
+        source,
+    },
 };
 use meh_link::{
     api::{
@@ -80,7 +84,13 @@ fn files(files: &[FileToReview]) -> Vec<Value> {
         [only] if since(only).is_none() => vec![],
         files => {
             let files = files.iter();
-            let files = files.map(|file| json!({"path": file.path, "since": since(file)}));
+            let files = files.map(|file| {
+                json!({
+                    "path": shown_path(&file.path),
+                    "since": since(file),
+                    "notes": notes(file),
+                })
+            });
             files.collect()
         }
     }
@@ -110,6 +120,7 @@ pub fn review(of: &ToReview, is: &SkillToReview) -> Value {
         "about": of.about(),
         "sum": is.sum,
         "sheet": is.sheet.trim_end(),
+        "notices": notices(sheet_path(&is.files), &is.not_shown),
         "files": files(&is.files),
     })
 }
@@ -225,8 +236,10 @@ mod tests {
         assert_eq!(off["review"]["has_changed"], true);
         let of: ToReview = serde_json::from_value(off["review"].clone()).expect("a skill");
         let is = json!({"sum": "a", "sheet": "Sort it.\n", "files": [
-            {"path": "SKILL.md"}, {"path": "a.sh", "since_last_time": "new"},
-        ]});
+            {"path": "SKILL.md", "not_shown": {"hidden_characters": 1}},
+            {"path": "a.sh", "since_last_time": "new"},
+            {"path": "a.png", "not_shown": {"is_binary": true}},
+        ], "not_shown": {"hidden_characters": 1, "marked_characters": 1}});
         let is = serde_json::from_value(is).expect("what's in it");
         assert_eq!(
             review(&of, &is),
@@ -234,7 +247,12 @@ mod tests {
                 "title": "Approve the new version of triage?",
                 "about": "It's from Acme/tickets. Agents do what it says, and run what's in it, without asking.",
                 "sum": "a", "sheet": "Sort it.",
-                "files": [{"path": "SKILL.md", "since": null}, {"path": "a.sh", "since": "New"}],
+                "notices": ["SKILL.md has a character you can't see. It's marked where it is."],
+                "files": [
+                    {"path": "SKILL.md", "since": null, "notes": ["Hidden characters"]},
+                    {"path": "a.sh", "since": "New", "notes": []},
+                    {"path": "a.png", "since": null, "notes": ["Not text"]},
+                ],
             })
         );
         let same = json!({"sum": "a", "sheet": "Sort it.", "files": [{"path": "SKILL.md"}]});

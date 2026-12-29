@@ -522,10 +522,26 @@ struct FailedLine: View {
     let words: String
     @Environment(\.look) private var look
 
+    var body: some View { IconLine(icon: "x", color: look.failed, words: words) }
+}
+
+struct WarningLine: View {
+    let words: String
+    @Environment(\.look) private var look
+
+    var body: some View { IconLine(icon: "triangle-alert", color: look.needsYou, words: words) }
+}
+
+private struct IconLine: View {
+    let icon: String
+    let color: Color
+    let words: String
+    @Environment(\.look) private var look
+
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Icon(name: "x")
-                .foregroundStyle(look.failed)
+            Icon(name: icon)
+                .foregroundStyle(color)
                 .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
             Text(words)
                 .font(.control)

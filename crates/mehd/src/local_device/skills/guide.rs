@@ -55,10 +55,7 @@ impl LocalDevice {
             return Err(CHANGED_SINCE.to_owned());
         }
         let look = move || guide::file(&laid.folder, &asked.path, &asked.file);
-        let text = meh_telemetry::blocking(look)
-            .await
-            .map_err(error_string)??;
-        Ok(SkillFile { text })
+        meh_telemetry::blocking(look).await.map_err(error_string)?
     }
 
     async fn guide_with(&self, project: ProjectId, sum: &str) -> Result<Laid, String> {

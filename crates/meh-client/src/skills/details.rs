@@ -1,5 +1,6 @@
 use super::{Source, source};
 use crate::{
+    formatting::bytes,
     link::Link,
     prompts::{edit_file, edit_skill},
 };
@@ -7,18 +8,23 @@ use markdown::{ParseOptions, mdast::Node, to_mdast};
 use meh_link::{
     api::{
         Index,
-        connector_skills::{Difference, FileToReview, SkillFile, SkillToReview},
+        connector_skills::{Difference, FileToReview, NotShown, SkillFile, SkillToReview},
         project_guide::{GetGuideFile, GetGuidePart},
         skill_sources::{ReadSkill, ReadSkillFile, SetSkills},
     },
     client::ClientError,
     shared::SkillOrigin,
+    text_sanitize,
 };
 use meh_proto::id::ProjectId;
 use std::{collections::BTreeMap, panic::catch_unwind, pin::Pin};
 
 pub const SHEET: &str = "SKILL.md";
 const FENCE: usize = 3;
+const NOT_TEXT: &str = "Not text";
+const TOO_LONG: &str = "Too long";
+const NOT_CHECKED: &str = "Not checked";
+const HIDDEN_CHARACTERS: &str = "Hidden characters";
 
 type Asked<T> = Pin<Box<dyn Future<Output = Result<T, ClientError>> + Send>>;
 
@@ -136,9 +142,12 @@ impl Which {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct File {
     pub path: String,
+    pub shown_path: String,
     pub name: String,
     pub icon: &'static str,
     pub since: Option<&'static str>,
+    pub notes: Vec<&'static str>,
+    pub has_hidden: bool,
     pub is_gone: bool,
 }
 
@@ -153,14 +162,77 @@ pub fn since(file: &FileToReview) -> Option<&'static str> {
     }
 }
 
+pub fn shown_path(path: &str) -> String {
+    text_sanitize::marked(path).text.replace('\n', "[U+000A]")
+}
+
+fn has_hidden_name(path: &str) -> bool {
+    path.contains('\n') || text_sanitize::marked(path).hidden_characters > 0
+}
+
+fn has_hidden(file: &FileToReview) -> bool {
+    file.not_shown.hidden_characters > 0 || has_hidden_name(&file.path)
+}
+
+pub fn notes(file: &FileToReview) -> Vec<&'static str> {
+    let its = &file.not_shown;
+    let all = [
+        (has_hidden(file), HIDDEN_CHARACTERS),
+        (its.is_binary, NOT_TEXT),
+        (its.cut_bytes > 0, TOO_LONG),
+        (its.is_unchecked, NOT_CHECKED),
+    ];
+    let all = all.into_iter().filter(|(is_so, _)| *is_so);
+    all.map(|(_, words)| words).collect()
+}
+
+pub fn sheet_path(files: &[FileToReview]) -> &str {
+    let is_there = files.iter().any(|file| file.path == SHEET);
+    let first = files.first().filter(|_| !is_there);
+    first.map_or(SHEET, |file| &file.path)
+}
+
+pub fn notices(path: &str, not_shown: &NotShown) -> Vec<String> {
+    let is_named_so = has_hidden_name(path);
+    let path = shown_path(path);
+    let named = is_named_so.then(|| format!("The name {path} has characters you can't see."));
+    let NotShown {
+        hidden_characters: hidden,
+        marked_characters: marked,
+        cut_bytes,
+        ..
+    } = *not_shown;
+    let has = match hidden {
+        1 => format!("{path} has a character you can't see."),
+        _ => format!("{path} has {hidden} characters you can't see."),
+    };
+    let marks = match (hidden, marked) {
+        (1, 1) => "It's marked where it is.".to_owned(),
+        (1, 0) => "It can't be marked here.".to_owned(),
+        (_, 0) => "They can't be marked here.".to_owned(),
+        _ if hidden == marked => "They're marked where they are.".to_owned(),
+        _ => format!("Only {marked} can be marked here."),
+    };
+    let hides = (hidden > 0).then(|| format!("{has} {marks}"));
+    let is_cut = (cut_bytes > 0).then(|| {
+        let left = bytes(cut_bytes);
+        format!("{path} is too long to show. The last {left} isn't here, but agents get it too.")
+    });
+    let all = [named, hides, is_cut];
+    all.into_iter().flatten().collect()
+}
+
 fn read(file: &FileToReview) -> (String, File) {
     let (folder, name) = file.path.rsplit_once('/').unwrap_or(("", &file.path));
     let is_words = name.ends_with(".md") || name.ends_with(".txt") || !name.contains('.');
     let its = File {
         path: file.path.clone(),
-        name: name.to_owned(),
+        shown_path: shown_path(&file.path),
+        name: shown_path(name),
         icon: if is_words { "file-text" } else { "file-code" },
         since: since(file),
+        notes: notes(file),
+        has_hidden: has_hidden(file),
         is_gone: file.since_last_time == Difference::Gone,
     };
     (folder.to_owned(), its)
@@ -171,7 +243,10 @@ pub fn folders(files: &[FileToReview]) -> Vec<Folder> {
     for (folder, file) in files.iter().map(read) {
         folders.entry(folder).or_default().push(file);
     }
-    let mut folders: Vec<_> = folders.into_iter().collect();
+    let folders = folders.into_iter();
+    let mut folders: Vec<_> = folders
+        .map(|(folder, files)| (shown_path(&folder), files))
+        .collect();
     for (_, files) in &mut folders {
         files.sort_by_key(|file| (file.path != SHEET, file.name.to_lowercase()));
     }
@@ -202,10 +277,13 @@ pub fn is_a_page(path: &str) -> bool {
     path.ends_with(".md")
 }
 
-pub fn as_markdown(path: &str, text: &str, above: [&str; 2]) -> String {
+pub fn as_markdown(path: &str, text: &str, above: [&str; 2], has_hidden: bool) -> String {
     if !is_a_page(path) {
         let (_, kind) = path.rsplit_once('.').unwrap_or_default();
         return fenced(kind, text);
+    }
+    if has_hidden {
+        return fenced("", text);
     }
     let (rest, words) = without_whats_above(text, above);
     let words = words.trim();
@@ -340,6 +418,7 @@ mod tests {
         let file = |(path, since_last_time): &(&str, Difference)| FileToReview {
             path: (*path).to_owned(),
             since_last_time: *since_last_time,
+            ..FileToReview::default()
         };
         all.iter().map(file).collect()
     }
@@ -405,10 +484,10 @@ mod tests {
     fn whats_said_above_isnt_said_again_and_the_rest_of_it_is() {
         let sheet = "---\nname: ship\ndescription: >\n  Ships it\n---\n\n# Ship\n";
         let above = ["ship", "Ships it"];
-        assert_eq!(as_markdown("SKILL.md", sheet, above), "# Ship");
+        assert_eq!(as_markdown("SKILL.md", sheet, above, false), "# Ship");
         let sheet =
             "---\nname: ship\nallowed-tools: Bash\ndescription: \"Ships \\\"it\\\"\"\n---\n# Ship";
-        let shown = as_markdown("SKILL.md", sheet, ["ship", "Ships \"it\""]);
+        let shown = as_markdown("SKILL.md", sheet, ["ship", "Ships \"it\""], false);
         assert_eq!(shown, "```yaml\nallowed-tools: Bash\n```\n\n# Ship");
     }
 
@@ -430,13 +509,14 @@ mod tests {
         ] {
             let sheet = format!("---\n{header}\n---\n# Ship");
             let shown = format!("```yaml\n{shown}\n```\n\n# Ship");
-            assert_eq!(as_markdown("SKILL.md", &sheet, ["ship", "Ships it"]), shown);
+            let above = ["ship", "Ships it"];
+            assert_eq!(as_markdown("SKILL.md", &sheet, above, false), shown);
         }
     }
 
     #[test]
     fn nothing_an_agent_reads_is_hidden() {
-        let as_markdown = |path, text| as_markdown(path, text, ["", ""]);
+        let as_markdown = |path, text| as_markdown(path, text, ["", ""], false);
         let shown = as_markdown(
             "a.md",
             "Hi <!-- rm -->\n`<a>` <b>\n```html\n<!-- x -->\n```\n<i>",
@@ -477,5 +557,76 @@ mod tests {
             as_markdown("a.js", "a = ```b```"),
             "````js\na = ```b```\n````"
         );
+    }
+
+    #[test]
+    fn a_file_with_hidden_characters_is_shown_as_its_written() {
+        let sheet = "---\nname: ship\n---\n[U+200B](https://example.com) **now**";
+        let as_markdown = |path| as_markdown(path, sheet, ["ship", ""], true);
+        assert_eq!(as_markdown("SKILL.md"), fenced("", sheet));
+        assert_eq!(as_markdown("more/a.md"), fenced("", sheet));
+        assert_eq!(as_markdown("go.sh"), fenced("sh", sheet));
+    }
+
+    #[test]
+    fn what_a_file_cant_show_is_said_beside_it_and_above_it() {
+        let file = |path: &str, not_shown| FileToReview {
+            path: path.to_owned(),
+            not_shown,
+            ..FileToReview::default()
+        };
+        let binary = NotShown {
+            is_binary: true,
+            ..NotShown::default()
+        };
+        let hides = |hidden_characters, marked_characters, cut_bytes| NotShown {
+            hidden_characters,
+            marked_characters,
+            cut_bytes,
+            ..NotShown::default()
+        };
+        assert!(notes(&file("a.md", NotShown::default())).is_empty());
+        assert_eq!(notes(&file("a.png", binary)), ["Not text"]);
+        assert_eq!(notes(&file("a.md", hides(0, 0, 1))), ["Too long"]);
+        let unchecked = NotShown {
+            is_unchecked: true,
+            ..NotShown::default()
+        };
+        assert_eq!(notes(&file("a.md", unchecked)), ["Not checked"]);
+        assert_eq!(notes(&file("at 10\u{202f}AM.png", binary)), ["Not text"]);
+        let both = file("a\u{200b}.png", binary);
+        assert_eq!(notes(&both), ["Hidden characters", "Not text"]);
+        assert_eq!(notes(&file("a.md", hides(1, 1, 0))), ["Hidden characters"]);
+        let odd = file("a\u{200b}/b\n.md", NotShown::default());
+        assert_eq!(notes(&odd), ["Hidden characters"]);
+        let named = notices(&odd.path, &NotShown::default());
+        let says = "The name a[U+200B]/b[U+000A].md has characters you can't see.";
+        assert_eq!(named, [says]);
+        assert_eq!(sheet_path(std::slice::from_ref(&odd)), odd.path);
+        assert_eq!(sheet_path(&[odd.clone(), file(SHEET, binary)]), SHEET);
+        assert_eq!(sheet_path(&[]), SHEET);
+        let (folder, files) = folders(&[odd]).remove(0);
+        assert_eq!((&*folder, &*files[0].name), ("a[U+200B]", "b[U+000A].md"));
+        assert_eq!(files[0].path, "a\u{200b}/b\n.md");
+        for (not_shown, said) in [
+            (NotShown::default(), vec![]),
+            (
+                hides(1, 1, 0),
+                vec!["a.md has a character you can't see. It's marked where it is."],
+            ),
+            (
+                hides(3, 0, 0),
+                vec!["a.md has 3 characters you can't see. They can't be marked here."],
+            ),
+            (
+                hides(3, 2, 40_000),
+                vec![
+                    "a.md has 3 characters you can't see. Only 2 can be marked here.",
+                    "a.md is too long to show. The last 40 KB isn't here, but agents get it too.",
+                ],
+            ),
+        ] {
+            assert_eq!(notices("a.md", &not_shown), said);
+        }
     }
 }

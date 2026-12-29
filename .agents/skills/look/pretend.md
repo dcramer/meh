@@ -53,7 +53,7 @@ code `wrong` is refused, and Agent Platform only knows the project `acme-1`.
   `LOOK_NO_SANDBOXES=1` before `mise look start` makes a device that can't run any.
 - With `--github`, `acme/skills`, `acme/runbooks` and `dana/dotfiles` can be added under Settings > Skills. The last has no
   skills. Two skills of the first change once you sign in to GitHub. `acme/monorepo` is too big, and `acme/slow` takes
-  8 seconds to download.
+  8 seconds to download. The one in `acme/hidden` has files with hidden characters, one that's too long and one that isn't text.
 - `$` and `/` list the skills that are on, and the project's own: `changelog` and `pr-writer`, and in one from `--projects web`
   also `web-style`. Claude opens the one a message starts with, and Codex says which it uses. Both are in the work behind
   the answer.

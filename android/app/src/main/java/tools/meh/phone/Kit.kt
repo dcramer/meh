@@ -484,11 +484,16 @@ fun BesideOrBelow(
 }
 
 @Composable
-fun FailedLine(words: String) {
-    val look = LocalLook.current
+fun FailedLine(words: String) = IconLine("x", LocalLook.current.failed, words)
+
+@Composable
+fun WarningLine(words: String) = IconLine("triangle-alert", LocalLook.current.needsYou, words)
+
+@Composable
+private fun IconLine(icon: String, color: Color, words: String) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Icon("x", color = look.failed, modifier = Modifier.padding(top = 1.dp))
-        Text(words, style = Type.control, color = look.text)
+        Icon(icon, color = color, modifier = Modifier.padding(top = 1.dp))
+        Text(words, style = Type.control, color = LocalLook.current.text)
     }
 }
 

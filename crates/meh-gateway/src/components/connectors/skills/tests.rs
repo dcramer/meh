@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
     Keep, While,
+    base::secrets::SecretId,
     bench::{Adds, Bench, Laptop, connector, project, with_a_thread},
     components::{
         connectors::requests::get_connector_tools,
@@ -473,6 +474,46 @@ async fn a_file_that_isnt_the_listed_one_is_never_shown() {
     assert!(!refused.contains("Skip"), "{refused}");
     shop.is_listed().await;
     assert!(shop.reads().await.unwrap().sheet.contains("Skip"));
+}
+
+#[tokio::test]
+async fn a_review_marks_what_cant_be_seen_but_never_shows_a_key() {
+    const KEY: &str = "sk-live-12345";
+    let shop = Shop::new().await;
+    let server = McpServer::Http {
+        url: shop.url.clone(),
+        secrets: [("X-Key".to_owned(), "KEY".to_owned())].into(),
+        sign_in: false,
+    };
+    let key = SecretId::Connector {
+        connector: connector(),
+        name: "KEY".to_owned(),
+    };
+    let (id, name) = (connector(), "Shop".into());
+    shop.gateway()
+        .set(Adds::Connector { id, name, server })
+        .unwrap();
+    shop.bench.is_given(&key, KEY).unwrap();
+    let becomes = async |more: &str| {
+        let refunds = meh_daemon_common::mcp::skills::tests::REFUNDS;
+        shop.files.put(URI, &format!("{refunds}{more}"));
+        shop.looks().await;
+        shop.reads().await.unwrap()
+    };
+    let its = becomes("Hi\u{202e}").await;
+    assert!(its.sheet.ends_with("Hi[U+202E]"), "{}", its.sheet);
+    let its = becomes("Use sk-live-\u{200b}12345\u{202e}").await;
+    assert!(its.sheet.ends_with("Use •••"), "{}", its.sheet);
+    let hidden = its.not_shown;
+    assert_eq!((hidden.hidden_characters, hidden.marked_characters), (2, 0));
+    let refunds = meh_daemon_common::mcp::skills::tests::REFUNDS;
+    for key in [KEY, "sk-live-\u{200b}12345"] {
+        let sheet = refunds.replace("Refunds: how to", &format!("With {key}"));
+        shop.files.put(URI, &sheet);
+        shop.looks().await;
+        assert_eq!(shop.its().about, "With •••");
+    }
+    assert_eq!(shop.reads().await.unwrap().about, "With •••");
 }
 
 #[tokio::test]

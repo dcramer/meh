@@ -7,9 +7,11 @@ use crate::{
 };
 use gpui_kit::{component::FocusTrapElement as _, prelude::FluentBuilder as _, *};
 use meh_client::actions::InWords as _;
-use meh_client::skills::details::{File, SHEET, Which, as_markdown, folders, is_a_page, leads_to};
+use meh_client::skills::details::{
+    File, SHEET, Which, as_markdown, folders, is_a_page, leads_to, notices, sheet_path,
+};
 use meh_link::api::{
-    connector_skills::SkillToReview,
+    connector_skills::{NotShown, SkillToReview},
     skill_sources::{SetSkills, SkillIsNow, SourceSkill},
 };
 use std::collections::BTreeMap;
@@ -23,13 +25,28 @@ const FILES: Pixels = px(210.);
 const BESIDE_THE_BAR: Pixels = px(14.);
 const IN_A_THREAD: &str = "Edit in a thread";
 
+struct Text {
+    markdown: SharedString,
+    notices: Vec<String>,
+}
+
+impl Text {
+    fn of(path: &str, text: &str, above: [&str; 2], not_shown: &NotShown) -> Self {
+        let has_hidden = not_shown.hidden_characters > 0;
+        Self {
+            markdown: as_markdown(path, text, above, has_hidden).into(),
+            notices: notices(path, not_shown),
+        }
+    }
+}
+
 pub struct SkillDialog {
     opened: usize,
     of: Which,
     once_its_on: Option<Then>,
     whole: Option<SkillToReview>,
     open: String,
-    texts: BTreeMap<String, Result<SharedString, String>>,
+    texts: BTreeMap<String, Result<Text, String>>,
     files: ScrollHandle,
     text: ScrollHandle,
     waits: bool,
@@ -105,7 +122,9 @@ impl Shell {
         let name = of.name().to_owned();
         let asked = cx.background_spawn(async move {
             let whole = asked.await?;
-            let text = as_markdown(SHEET, &whole.sheet, [&name, &whole.about]);
+            let above = [&*name, &*whole.about];
+            let path = sheet_path(&whole.files);
+            let text = Text::of(path, &whole.sheet, above, &whole.not_shown);
             Ok((text, whole))
         });
         let listed = of.listed(&self.hub.read(cx).index);
@@ -130,7 +149,7 @@ impl Shell {
             };
             match read {
                 Ok((text, whole)) => {
-                    dialog.texts.insert(SHEET.to_owned(), Ok(text.into()));
+                    dialog.texts.insert(SHEET.to_owned(), Ok(text));
                     dialog.whole = Some(whole);
                 }
                 Err(why) => {
@@ -168,11 +187,11 @@ impl Shell {
         let (name, about) = (dialog.of.name().to_owned(), whole.about.clone());
         let asked = cx.background_spawn(async move {
             let file = asked.await?;
-            Ok(as_markdown(&its, &file.text, [&name, &about]))
+            Ok(Text::of(&its, &file.text, [&name, &about], &file.not_shown))
         });
         self.ask_either(asked, window, cx, move |shell, read, _, _| {
             if let Some(dialog) = shell.skill_dialog(opened) {
-                dialog.texts.insert(path, read.map(SharedString::from));
+                dialog.texts.insert(path, read);
             }
         });
     }
@@ -379,11 +398,28 @@ impl Shell {
                 .flex_none()
                 .into_any_element()
         });
+        let others = file.notes.iter().skip(usize::from(file.has_hidden));
+        let others: Vec<_> = others
+            .map(|words| {
+                let words = ui::quiet(*words, cx).text_size(px(12.)).flex_none();
+                words.into_any_element()
+            })
+            .collect();
+        let warning = file.has_hidden.then(|| {
+            ui::icon("triangle-alert")
+                .size(px(14.))
+                .flex_none()
+                .text_color(look.needs_you)
+        });
+        let says = [&*file.shown_path]
+            .into_iter()
+            .chain(file.notes.iter().copied());
+        let says: Vec<_> = says.collect();
         let colour = if is_open { look.text } else { look.quiet };
         let row = div()
             .id(SharedString::from(format!("file-{}", file.path)))
             .role(Role::Button)
-            .named(file.path.clone())
+            .named(says.join(", "))
             .w_full()
             .h(px(30.))
             .px(px(10.))
@@ -400,7 +436,9 @@ impl Shell {
             .child(ui::icon(file.icon).size(px(14.)).text_color(colour))
             .child(div().flex_1().min_w_0().truncate().child(file.name))
             .children(since)
-            .tooltip(ui::tip(file.path.clone(), &self.holes));
+            .children(others)
+            .children(warning)
+            .tooltip(ui::tip(says.join("\n"), &self.holes));
         if file.is_gone {
             return row
                 .opacity(0.5)
@@ -424,7 +462,7 @@ impl Shell {
         let shown = match dialog.texts.get(&dialog.open) {
             None => ui::busy("Reading", cx),
             Some(Err(why)) => ui::quiet(ui::sentence(why), cx).into_any_element(),
-            Some(Ok(text)) if text.is_empty() => {
+            Some(Ok(text)) if text.markdown.is_empty() => {
                 ui::quiet("There's nothing in it", cx).into_any_element()
             }
             Some(Ok(text)) => {
@@ -434,14 +472,36 @@ impl Shell {
                 };
                 let id = SharedString::from(format!("skill-text-{}", dialog.open));
                 let under_code = is_a_page(&dialog.open).then(|| faint_ground(&look));
-                ui::markdown(id, text.clone(), heading_size, under_code, cx, follow)
+                ui::markdown(
+                    id,
+                    text.markdown.clone(),
+                    heading_size,
+                    under_code,
+                    cx,
+                    follow,
+                )
             }
         };
+        let read = dialog.texts.get(&dialog.open);
+        let notices = read.and_then(|read| read.as_ref().ok());
+        let notices = notices.into_iter().flat_map(|text| &text.notices);
+        let notices = notices.map(|words| {
+            let icon = ui::icon("triangle-alert").text_color(look.needs_you);
+            div()
+                .flex()
+                .gap(px(8.))
+                .child(icon.flex_none().mt(px(2.)))
+                .child(div().flex_1().min_w_0().child(words.clone()))
+        });
         let shown = div()
             .flex_none()
             .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
             .pr(BESIDE_THE_BAR)
             .py(px(4.))
+            .children(notices)
             .child(shown)
             .into_any_element();
         scrolling_in("skill-text", [shown], &dialog.text)

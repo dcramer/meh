@@ -5,12 +5,14 @@ private struct Reviewed: Codable {
     let about: String
     let sum: String
     let sheet: String
+    let notices: [String]
     let files: [ReviewedFile]
 }
 
 private struct ReviewedFile: Codable {
     let path: String
     let since: String?
+    let notes: [String]
 }
 
 struct SkillReview: View {
@@ -61,6 +63,7 @@ struct SkillReview: View {
                 .accessibilityAddTraits(.isHeader)
             Text(read.about).font(.control).foregroundStyle(look.quiet)
         }
+        ForEach(read.notices, id: \.self) { words in WarningLine(words: words) }
         Text(read.sheet)
             .font(.mono(13))
             .foregroundStyle(look.text)
@@ -71,14 +74,14 @@ struct SkillReview: View {
             .named("What it says")
         if !read.files.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                ForEach(read.files, id: \.path) { file in
+                ForEach(Array(read.files.enumerated()), id: \.offset) { _, file in
                     HStack(spacing: 12) {
                         Text(file.path)
                             .font(.mono(13))
                             .foregroundStyle(look.text)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        if let since = file.since {
-                            Text(since).font(.note).foregroundStyle(look.quiet)
+                        ForEach([file.since].compactMap { $0 } + file.notes, id: \.self) { note in
+                            Text(note).font(.note).foregroundStyle(look.quiet)
                         }
                     }
                     .accessibilityElement(children: .combine)

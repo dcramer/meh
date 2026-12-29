@@ -6,13 +6,17 @@ use crate::{
     adapter::skills::{BY_ITSELF, InAProject, called, in_a_project, leads_inside},
     harness::on_device,
 };
-use meh_daemon_common::{
-    formatting::truncate,
-    packs::{NOT_TEXT, as_shown, as_text, frontmatter::whole, stays_inside},
+use meh_daemon_common::formatting::truncate;
+use meh_daemon_common::packs::{
+    MOST_BYTES, NOT_TEXT, Reviewed, as_text, frontmatter::whole, not_shown_of, reviewed,
+    stays_inside,
 };
-use meh_link::api::{
-    connector_skills::{FileToReview, SkillToReview},
-    project_guide::{GuideSkill, Instructions},
+use meh_link::{
+    api::{
+        connector_skills::{FileToReview, NotShown, SkillFile, SkillToReview},
+        project_guide::{GuideSkill, Instructions},
+    },
+    text_sanitize,
 };
 use meh_proto::profile::Harness;
 use std::{
@@ -91,7 +95,11 @@ fn skills(folder: &Path) -> Vec<GuideSkill> {
         .map(
             |InAProject {
                  path, name, about, ..
-             }| GuideSkill { path, name, about },
+             }| GuideSkill {
+                path,
+                name,
+                about: text_sanitize::on_one_line(&about),
+            },
         )
         .collect()
 }
@@ -108,42 +116,84 @@ pub fn skills_for(agent: Harness, folder: &Path) -> Vec<InAProject> {
 pub fn part(folder: &Path, sum: String, path: &str) -> Result<SkillToReview, String> {
     let name = path.rsplit('/').next().unwrap_or(path).to_owned();
     if is_instructions(path.as_bytes()) {
-        let sheet = as_shown(&text(folder, path)?);
+        let sheet = review(folder, path)?;
         return Ok(SkillToReview {
             name: path.to_owned(),
             sum,
-            sheet,
+            sheet: sheet.text,
+            not_shown: sheet.not_shown,
             files: vec![FileToReview {
                 path: name,
+                not_shown: sheet.not_shown,
                 ..FileToReview::default()
             }],
             ..SkillToReview::default()
         });
     }
-    let sheet = text(folder, &format!("{}/{SKILL}", a_skill(path)?))?;
+    let sheet = review(folder, &format!("{}/{SKILL}", a_skill(path)?))?;
     let skill = place(folder, path).ok_or(NOT_THERE)?;
     let mut files = files_in(&skill, true, MOST_FILES);
     files.sort();
+    let mut left = MOST_BYTES;
     let files = files.into_iter().map(|path| FileToReview {
+        not_shown: not_shown_in(&skill, &path, &mut left),
         path,
         ..FileToReview::default()
     });
-    let its = whole(&sheet);
+    let its = whole(&text(folder, &format!("{path}/{SKILL}"))?);
     Ok(SkillToReview {
         name: called(&name, &its).unwrap_or(name),
-        about: its.description,
+        about: sheet.about,
         sum,
         files: files.collect(),
-        sheet: as_shown(&sheet),
+        sheet: sheet.text,
+        not_shown: sheet.not_shown,
     })
 }
 
-pub fn file(folder: &Path, path: &str, file: &str) -> Result<String, String> {
+pub fn file(folder: &Path, path: &str, file: &str) -> Result<SkillFile, String> {
     if !stays_inside(file) {
         return Err(NOT_THERE.to_owned());
     }
     let its = format!("{}/{file}", a_skill(path)?);
-    Ok(as_shown(&text(folder, &its)?))
+    let Reviewed {
+        text, not_shown, ..
+    } = review(folder, &its)?;
+    Ok(SkillFile { text, not_shown })
+}
+
+fn review(folder: &Path, path: &str) -> Result<Reviewed, String> {
+    let text = as_text(content(folder, path)?)?;
+    Ok(reviewed(&text, None))
+}
+
+fn not_shown_in(skill: &Path, path: &str, left: &mut u64) -> NotShown {
+    let unchecked = NotShown {
+        is_unchecked: true,
+        ..NotShown::default()
+    };
+    let Ok((mut start, size)) = start_of(skill, path, LARGEST_FILE.min(*left)) else {
+        return unchecked;
+    };
+    let read = start.len() as u64;
+    *left -= read;
+    if read < size && read < LARGEST_FILE {
+        return unchecked;
+    }
+    if read == size {
+        return not_shown_of(&start);
+    }
+    if let Err(error) = std::str::from_utf8(&start)
+        && error.error_len().is_none()
+    {
+        start.truncate(error.valid_up_to());
+    }
+    let its = not_shown_of(&start);
+    NotShown {
+        marked_characters: 0,
+        cut_bytes: if its.is_binary { 0 } else { size },
+        ..its
+    }
 }
 
 fn a_skill(path: &str) -> Result<&str, String> {
@@ -160,15 +210,26 @@ fn place(folder: &Path, path: &str) -> Option<PathBuf> {
 }
 
 fn text(folder: &Path, path: &str) -> Result<String, String> {
+    as_text(content(folder, path)?)
+}
+
+fn content(folder: &Path, path: &str) -> Result<Vec<u8>, String> {
+    let (content, size) = start_of(folder, path, LARGEST_FILE)?;
+    match content.len() as u64 == size {
+        true => Ok(content),
+        false => Err(TOO_LARGE.to_owned()),
+    }
+}
+
+fn start_of(folder: &Path, path: &str, most: u64) -> Result<(Vec<u8>, u64), String> {
     let place = place(folder, path).filter(|place| place.is_file());
     let file = File::open(place.ok_or(NOT_THERE)?).map_err(|_| NOT_THERE)?;
-    let mut content = vec![];
-    let read = file.take(LARGEST_FILE + 1).read_to_end(&mut content);
-    read.map_err(|_| NOT_TEXT)?;
-    if content.len() as u64 > LARGEST_FILE {
-        return Err(TOO_LARGE.to_owned());
-    }
-    as_text(content)
+    let size = file.metadata().map_err(|_| NOT_THERE)?.len();
+    let mut start = vec![];
+    let read = file.take(most).read_to_end(&mut start);
+    let read = read.map_err(|_| NOT_TEXT)? as u64;
+    let size = if read < most { read } else { size.max(read) };
+    Ok((start, size))
 }
 
 fn files_in(folder: &Path, goes_deep: bool, most: usize) -> Vec<String> {
@@ -314,7 +375,7 @@ mod tests {
         let its = part(&folder, "sum".to_owned(), ship).unwrap();
         assert_eq!((&*its.name, &*its.about), ("ship", "Ships it."));
         assert!(its.files.iter().any(|file| file.path == "scripts/go.sh"));
-        assert_eq!(file(&folder, ship, "scripts/go.sh").unwrap(), "ls\n");
+        assert_eq!(file(&folder, ship, "scripts/go.sh").unwrap().text, "ls\n");
         let its = part(&folder, "sum".to_owned(), "AGENTS.md").unwrap();
         assert_eq!(its.files.len(), 1);
         assert!(its.sheet.starts_with("# Api"));
@@ -327,5 +388,47 @@ mod tests {
             assert!(file(&folder, skill, path).is_err(), "{skill} {path}");
         }
         assert!(part(&folder, "sum".to_owned(), "key").is_err());
+    }
+
+    #[test]
+    fn what_a_skill_cant_show_is_said() {
+        let folder = a_repository();
+        let ship = ".agents/skills/ship";
+        let sheet = "---\nname: ship\ndescription: Ships\u{200b} it.\n---\n# Ship\u{202e}\n";
+        put(&folder, &format!("{ship}/SKILL.md"), sheet);
+        put(&folder, &format!("{ship}/scripts/go.sh"), "l\u{200b}s\n");
+        write(folder.join(ship).join("logo.png"), [0xff, 0xd8]).unwrap();
+        let large = LARGEST_FILE as usize;
+        put(
+            &folder,
+            &format!("{ship}/large.md"),
+            &format!("x{}", "é".repeat(large)),
+        );
+        write(folder.join(ship).join("large.png"), vec![0xff; large + 1]).unwrap();
+        let its = part(&folder, "sum".to_owned(), ship).unwrap();
+        assert_eq!(its.about, "Ships it.");
+        assert!(its.sheet.ends_with("# Ship[U+202E]\n"), "{}", its.sheet);
+        assert_eq!(its.not_shown.marked_characters, 2);
+        let hides = |path: &str| {
+            let file = its.files.iter().find(|file| file.path == path);
+            let its = file.unwrap().not_shown;
+            (its.is_binary, its.hidden_characters)
+        };
+        assert_eq!(hides("logo.png"), (true, 0));
+        assert_eq!(hides("scripts/go.sh"), (false, 1));
+        assert_eq!(hides("SKILL.md"), (false, 2));
+        assert_eq!(hides("docs/AGENTS.md"), (false, 0));
+        assert_eq!(hides("large.png"), (true, 0));
+        assert_eq!(hides("large.md"), (false, 0));
+        let large = its.files.iter().find(|file| file.path == "large.md");
+        let size = 2 * LARGEST_FILE + 1;
+        assert_eq!(large.unwrap().not_shown.cut_bytes, size);
+        let skill = folder.join(ship);
+        let mut left = 3;
+        assert!(not_shown_in(&skill, "scripts/go.sh", &mut left).is_unchecked);
+        assert!(not_shown_in(&skill, "logo.png", &mut left).is_unchecked);
+        let opened = file(&folder, ship, "scripts/go.sh").unwrap();
+        assert_eq!(opened.text, "l[U+200B]s\n");
+        assert_eq!(opened.not_shown.marked_characters, 1);
     }
 }

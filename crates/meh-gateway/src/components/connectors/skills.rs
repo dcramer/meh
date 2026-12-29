@@ -5,7 +5,7 @@ use super::{State, keys, serving, trying, was_removed};
 use crate::{Gateway, GatewayError, Result, Step, View, shared::sign_ins};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use meh_daemon_common::{
-    mcp::skills::NotWhole,
+    mcp::{Hidden, skills::NotWhole},
     packs::{
         copy::{Copy, Sum, sum_of_all},
         is_a_name,
@@ -188,8 +188,8 @@ pub fn has_skills(view: &View, whose: ToolOwner) -> Option<HasSkills> {
     })
 }
 
-pub fn without_secrets(view: &View, whose: ToolOwner, text: &str) -> String {
-    serving::hidden(view, whose).out_of(text)
+pub fn secrets(view: &View, whose: ToolOwner) -> Hidden {
+    serving::hidden(view, whose)
 }
 
 fn that_have_it(view: &View, connector: ConnectorId) -> Vec<DeviceId> {

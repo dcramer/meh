@@ -3,6 +3,7 @@ use meh_daemon_common::packs::{frontmatter::shortened, listed::Version};
 use meh_link::{
     api::skill_sources::{Review, SkillIsNow, SkillSource, SourceSkill, ToReview},
     shared::SkillOrigin,
+    text_sanitize,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -39,7 +40,7 @@ impl Source {
         SourceSkill {
             id: id.to_owned(),
             name: shown.name,
-            about: shortened(&shown.about),
+            about: shortened(&text_sanitize::on_one_line(&shown.about)),
             is: match () {
                 () if self.is_on(id) => SkillIsNow::On,
                 () if coming.is_some() || is_asleep => SkillIsNow::Coming,

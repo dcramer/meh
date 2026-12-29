@@ -39,7 +39,7 @@ pub use requested::{add, listed_for_agents, names_a_known_one};
 pub use requests::routes;
 pub use service_proxy::proxy_request;
 pub use serving::{ask, looks_up_a_skill, runs_there, serve, until_its_listed};
-pub use skills::{HasSkills, copy_of_a_skill, everyone, has_skills, without_secrets};
+pub use skills::{HasSkills, copy_of_a_skill, everyone, has_skills, secrets};
 pub use state::{cleaned, show_each};
 pub use store::{
     FROM_SETTINGS, LEARNED, SERVICES, TOOLS, WHO_LISTED_THEM, WITHOUT_CALLS,
