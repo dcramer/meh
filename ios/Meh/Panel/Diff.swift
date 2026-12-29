@@ -16,6 +16,7 @@ struct Diff: Equatable, Sendable {
     }
 
     let lines: [Line]
+    let digits: Int
 
     init(_ text: String) {
         var lines: [Line] = []
@@ -46,6 +47,7 @@ struct Diff: Equatable, Sendable {
             }
         }
         self.lines = lines
+        self.digits = String(lines.compactMap(\.number).max() ?? 0).count
     }
 }
 
@@ -73,13 +75,13 @@ struct DiffLines: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(look.raise)
             case .added:
-                CodeLine(number: line.number, sign: "+", text: line.text, colour: look.text, accent: look.added)
+                CodeLine(number: line.number, sign: "+", text: line.text, colour: look.text, accent: look.added, digits: diff.digits)
                     .background(look.addedRow)
             case .removed:
-                CodeLine(number: line.number, sign: "−", text: line.text, colour: look.text, accent: look.removed)
+                CodeLine(number: line.number, sign: "−", text: line.text, colour: look.text, accent: look.removed, digits: diff.digits)
                     .background(look.removedRow)
             case .context:
-                CodeLine(number: line.number, sign: "", text: line.text, colour: look.code)
+                CodeLine(number: line.number, sign: "", text: line.text, colour: look.code, digits: diff.digits)
             }
         }
     }
@@ -88,17 +90,19 @@ struct DiffLines: View {
 struct CodeLine: View {
     static let size: CGFloat = 12.5
     private static let numbers: CGFloat = 34
-    private static let digit: CGFloat = 6.6
+    private static let digit: CGFloat = 7
 
     let number: Int?
     let sign: String?
     let text: String
     let colour: Color
     var accent: Color? = nil
+    var digits: Int = 0
     @Environment(\.look) private var look
     @Environment(\.textScale) private var scale
 
-    private var digits: CGFloat { scale.holds(CGFloat(String(number ?? 0).count) * Self.digit) + 8 }
+    private var count: Int { max(digits, String(number ?? 0).count) }
+    private var column: CGFloat { scale.holds(CGFloat(count) * Self.digit) + 12 }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 0) {
@@ -106,8 +110,9 @@ struct CodeLine: View {
                 .font(.mono(11))
                 .foregroundStyle(accent ?? look.faint)
                 .lineLimit(1)
+                .padding(.leading, 4)
                 .padding(.trailing, 8)
-                .frame(width: max(Self.numbers, digits), alignment: .trailing)
+                .frame(width: max(Self.numbers, column), alignment: .trailing)
                 .accessibilityHidden(true)
             if let sign {
                 Text(sign)

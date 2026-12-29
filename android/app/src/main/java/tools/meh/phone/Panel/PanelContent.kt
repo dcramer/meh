@@ -102,6 +102,7 @@ fun PanelContent(on: OnPanel, node: JSONObject, step: Step? = null, unfolds: (Li
         "file" -> PanelFile(on, node)
         "code" -> {
             val lines = remember(node) { node.str("text").lines() }
+            val digits = remember(lines) { maxOf(lines.size, 1).toString().length }
             val target = node.optInt("line")
             val list = rememberLazyListState()
             LaunchedEffect(target) {
@@ -111,7 +112,7 @@ fun PanelContent(on: OnPanel, node: JSONObject, step: Step? = null, unfolds: (Li
             }
             LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(vertical = 8.dp)) {
                 items(lines.size) { index ->
-                    CodeLine(index + 1, lines[index], if (target == index + 1) look.raise2 else look.ink)
+                    CodeLine(index + 1, lines[index], if (target == index + 1) look.raise2 else look.ink, digits = digits)
                 }
             }
         }

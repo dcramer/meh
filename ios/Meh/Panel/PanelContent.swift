@@ -318,10 +318,12 @@ private struct CodeLines: View {
     let targetLine: Int?
     @Environment(\.look) private var look
 
+    private var digits: Int { String(max(lines.count, 1)).count }
+
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(1..<lines.count + 1, id: \.self) { number in
-                CodeLine(number: number, sign: nil, text: lines[number - 1], colour: look.code)
+                CodeLine(number: number, sign: nil, text: lines[number - 1], colour: look.code, digits: digits)
                     .background(targetLine == number ? look.raise2 : .clear)
             }
         }

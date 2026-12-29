@@ -55,6 +55,7 @@ fun LazyListScope.diffLines(lines: List<DiffLine>, ground: Color) {
             )
         }
     }
+    val digits = lines.maxOfOrNull { it.number ?: 0 }?.toString()?.length ?: 1
     items(lines) { line ->
         val look = LocalLook.current
         when {
@@ -63,9 +64,9 @@ fun LazyListScope.diffLines(lines: List<DiffLine>, ground: Color) {
                 Modifier.fillMaxWidth().background(look.raise).padding(horizontal = 12.dp, vertical = 4.dp),
                 style = Type.mono(11.5.sp), color = look.faint, maxLines = 1, overflow = TextOverflow.Ellipsis
             )
-            line.sign == "+" -> CodeLine(line.number, line.text, look.addedRow, line.sign, look.text, look.added)
-            line.sign == "−" -> CodeLine(line.number, line.text, look.removedRow, line.sign, look.text, look.removed)
-            else -> CodeLine(line.number, line.text, ground, line.sign, look.code)
+            line.sign == "+" -> CodeLine(line.number, line.text, look.addedRow, line.sign, look.text, look.added, digits)
+            line.sign == "−" -> CodeLine(line.number, line.text, look.removedRow, line.sign, look.text, look.removed, digits)
+            else -> CodeLine(line.number, line.text, ground, line.sign, look.code, digits = digits)
         }
     }
 }
@@ -77,10 +78,11 @@ fun CodeLine(
     ground: Color,
     sign: String? = null,
     color: Color = LocalLook.current.code,
-    accent: Color? = null
+    accent: Color? = null,
+    digits: Int = number.toString().length
 ) {
     val label = number.toString()
-    val width = maxOf(34.dp, (label.length * 7).dp.grown + 8.dp)
+    val width = maxOf(34.dp, (maxOf(digits, label.length) * 7).dp.grown + 12.dp)
     val style = Type.mono(12.5.sp)
     Row(
         Modifier.fillMaxWidth()
@@ -93,7 +95,8 @@ fun CodeLine(
             .padding(start = if (sign != null) 3.dp else 0.dp, end = 10.dp)
     ) {
         Text(
-            label, Modifier.width(width).padding(top = 2.dp, bottom = 2.dp, end = 8.dp).alignByBaseline().clearAndSetSemantics {},
+            label,
+            Modifier.width(width).padding(start = 4.dp, top = 2.dp, bottom = 2.dp, end = 8.dp).alignByBaseline().clearAndSetSemantics {},
             style = Type.mono(11.sp), maxLines = 1, color = accent ?: LocalLook.current.faint, textAlign = TextAlign.End
         )
         if (sign != null) {
