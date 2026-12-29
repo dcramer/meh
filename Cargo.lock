@@ -6327,6 +6327,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "meh-spaces"
+version = "0.0.0"
+dependencies = [
+ "meh-link",
+ "meh-proto",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "meh-speech"
 version = "0.0.0"
 dependencies = [
@@ -6438,6 +6449,7 @@ dependencies = [
  "meh-mac-room",
  "meh-proto",
  "meh-screens",
+ "meh-spaces",
  "meh-telemetry",
  "meh-testing",
  "meh-thread",

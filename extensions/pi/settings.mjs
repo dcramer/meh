@@ -67,7 +67,11 @@ export const settingsFor = (session, { keeps_in: keepsIn, provider, servers = []
   } else {
     write('models.json', { providers: config ? { meh: config } : {} });
   }
-  const one = ({ name, command, args, environment }) => [name, { command, args, env: environment, exposure: name === 'meh' ? 'direct' : 'deferred' }];
+  const direct = new Set(['meh', 'meh_spaces']);
+  const one = ({ name, command, args, environment }) => [
+    name,
+    { command, args, env: environment, exposure: direct.has(name) ? 'direct' : 'deferred' },
+  ];
   write('mcp.json', { mcpServers: Object.fromEntries(servers.map(one)) });
   write('settings.json', { enableInstallTelemetry: false });
   return at;

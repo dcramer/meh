@@ -1028,3 +1028,245 @@ async fn a_space_lists_searches_looks_up_and_adopts_standalone_chats_and_spaces(
     );
     let _ = work_made;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn meh_spaces_mcp_server_is_only_registered_on_space_threads_and_updates_end_to_end() {
+    use meh_link::servers::SPACES;
+    use mehd::runner::{CallContext, HostCall as _};
+
+    let s = Spaces::new().await;
+    let app = &s.remote.app;
+    let local_device = &s.remote.local_device;
+    let worker = local_device.worker();
+
+    let space_thread = s.says(s.message("Plan Launch")).await;
+
+    let own_chat = *s
+        .remote
+        .net
+        .gateway
+        .index()
+        .state
+        .chats
+        .iter()
+        .find(|(_, its)| its.group.is_none())
+        .unwrap()
+        .0;
+
+    let start_thread = async |target: ThreadTarget, title: &str| {
+        let start = StartThread {
+            on: Where::Computer {
+                id: s.remote.worker,
+            },
+            target,
+            profile: s.remote.profile,
+            title: Some(title.into()),
+            ..s.remote.new_thread("Hello")
+        };
+        let id = start.id;
+        app.ask(start).await.unwrap();
+        settled(worker).await;
+        id
+    };
+
+    let project_thread = start_thread(s.remote.project.into(), "Project work").await;
+    let chat_thread = start_thread(own_chat.into(), "Chat work").await;
+
+    assert!(
+        local_device
+            .mcp_servers(space_thread)
+            .contains(&SPACES.to_owned())
+    );
+    assert!(
+        !local_device
+            .mcp_servers(project_thread)
+            .contains(&SPACES.to_owned())
+    );
+    assert!(
+        !local_device
+            .mcp_servers(chat_thread)
+            .contains(&SPACES.to_owned())
+    );
+
+    let tools = Tools::new();
+    tools.connect(local_device.clone());
+    assert!(tools.servers(space_thread).contains(&SPACES.to_owned()));
+    assert!(!tools.servers(project_thread).contains(&SPACES.to_owned()));
+    assert!(!tools.servers(chat_thread).contains(&SPACES.to_owned()));
+
+    for non_space in [project_thread, chat_thread] {
+        let err = soon(tools.ask_server(
+            non_space,
+            CallContext::default(),
+            SPACES.to_owned(),
+            "tools/list".to_owned(),
+            json!({}),
+        ))
+        .await
+        .unwrap_err();
+        assert!(err.message.contains("only available in a Space"), "{err:?}");
+    }
+
+    let hello = soon(tools.ask_server(
+        space_thread,
+        CallContext::default(),
+        SPACES.to_owned(),
+        "initialize".to_owned(),
+        json!({"protocolVersion": "2025-11-25"}),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(hello["serverInfo"]["name"], SPACES);
+    assert_eq!(hello["instructions"], meh_spaces::INSTRUCTIONS);
+
+    let listed = soon(tools.ask_server(
+        space_thread,
+        CallContext::default(),
+        SPACES.to_owned(),
+        "tools/list".to_owned(),
+        json!({}),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(listed["tools"][0]["name"], "space_update");
+    assert!(listed["tools"][0].get("_meta").is_none());
+
+    let claude_profile = ProfileId::made_at(77);
+    app.ask(AddProfile {
+        id: claude_profile,
+        group: None,
+        from: ProfileSource::Key {
+            device: s.remote.worker,
+            harness: Harness::ClaudeCode,
+            key: Hidden("sk-good-4f2a".into()),
+        },
+    })
+    .await
+    .unwrap();
+    meh_testing::until(
+        async || {
+            let has_state = local_device.state().profiles.contains_key(&claude_profile);
+            let index = s.remote.net.gateway.index();
+            let signed_in = index
+                .workers
+                .get(&s.remote.worker)
+                .is_some_and(|info| info.agents.profiles.contains(&claude_profile));
+            has_state && signed_in
+        },
+        |ready| *ready,
+    )
+    .await;
+    let claude_space = SpaceId::made_at(9);
+    let claude_made = app
+        .ask(CreateSpace {
+            id: claude_space,
+            name: "Claude Space".into(),
+            owner_device_id: s.remote.worker,
+            group: None,
+            linked_projects: Default::default(),
+            icon: None,
+            brief: None,
+        })
+        .await
+        .unwrap();
+    app.ask(SendToSpace {
+        space: claude_space,
+        id: MessageId::made_at(77),
+        content: vec![Block::text("Hi")],
+        profile: Some(claude_profile),
+        choice: Some(ModelChoice {
+            model: "m".into(),
+            effort: None,
+        }),
+        seen: None,
+        reply_to: None,
+    })
+    .await
+    .unwrap();
+    settled(worker).await;
+    let claude_listed = soon(tools.ask_server(
+        claude_made.thread_id,
+        CallContext::default(),
+        SPACES.to_owned(),
+        "tools/list".to_owned(),
+        json!({}),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(
+        claude_listed["tools"][0]["_meta"],
+        json!({"anthropic/alwaysLoad": true})
+    );
+
+    let call_id = "call-space-update-1".to_owned();
+    let result = soon(tools.ask_server(
+        space_thread,
+        CallContext {
+            call_id: Some(call_id.clone()),
+            ..CallContext::default()
+        },
+        SPACES.to_owned(),
+        "tools/call".to_owned(),
+        json!({
+            "name": "space_update",
+            "arguments": {
+                "name": "Q3 Launch",
+                "brief": "Ship the v2 API on Friday.",
+                "unlink_projects": ["api"],
+                "icon": {"tint": 4, "glyph": "rocket"},
+            },
+        }),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(result["isError"], false, "{result}");
+    let body: Value = serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(body["updated"], true);
+    assert_eq!(body["name"], "Q3 Launch");
+    assert_eq!(body["linked_projects"], json!([]));
+    assert_eq!(body["brief_updated"], true);
+    assert_eq!(body["agents_md_updated"], true);
+    assert_eq!(body["icon"], json!({"tint": 4, "glyph": "rocket"}));
+
+    let agents = fs::read_to_string(s.at("AGENTS.md")).unwrap();
+    assert!(agents.contains("# Q3 Launch"), "{agents}");
+    assert!(agents.contains("Ship the v2 API on Friday."), "{agents}");
+    assert!(!agents.contains("## Linked projects"), "{agents}");
+
+    assert_eq!(worker.summary(space_thread).unwrap().title, "Q3 Launch");
+    let gateway_space = &s.remote.net.gateway.index().spaces[&s.space];
+    assert_eq!(gateway_space.name, "Q3 Launch");
+    assert!(gateway_space.linked_projects.is_empty());
+    assert_eq!(
+        gateway_space.icon.as_ref().and_then(|i| i.glyph.as_deref()),
+        Some("rocket")
+    );
+    let rev_after = gateway_space.inputs_rev;
+    assert!(rev_after > 1);
+
+    let replayed = soon(tools.ask_server(
+        space_thread,
+        CallContext {
+            call_id: Some(call_id),
+            replayed: true,
+            ..CallContext::default()
+        },
+        SPACES.to_owned(),
+        "tools/call".to_owned(),
+        json!({
+            "name": "space_update",
+            "arguments": {"name": "Should Not Run"},
+        }),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(replayed, result);
+    assert_eq!(
+        s.remote.net.gateway.index().spaces[&s.space].name,
+        "Q3 Launch"
+    );
+    assert_eq!(
+        s.remote.net.gateway.index().spaces[&s.space].inputs_rev,
+        rev_after
+    );
+}

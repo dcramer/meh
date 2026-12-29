@@ -1196,3 +1196,179 @@ async fn startup_backfills_a_chat_room_for_an_existing_space_group() {
         .expect("opening the gateway backfills missing chat rooms for existing spaces");
     assert_ne!(backfilled, before);
 }
+
+#[tokio::test]
+async fn an_agent_in_a_space_updates_only_its_own_space_with_same_group_projects() {
+    use meh_link::api::spaces::{SpaceIconChange, UpdatedSpace};
+
+    let office = Office::with_a_space_that_began().await;
+    let web = ProjectId::made_at(2);
+    let work_project = ProjectId::made_at(3);
+    office
+        .bench
+        .edits(|state| {
+            state.projects.insert(
+                web,
+                Project {
+                    name: "web".into(),
+                    ..Project::default()
+                },
+            );
+            state.projects.insert(
+                work_project,
+                Project {
+                    name: "secret".into(),
+                    group: Some("Work".into()),
+                    ..Project::default()
+                },
+            );
+        })
+        .unwrap();
+
+    let space_thread = office.is().thread_id;
+    let child_thread = office.has_a_child();
+    let base = || worker_rpc::UpdateSpace {
+        space: office.space,
+        thread: space_thread,
+        name: None,
+        brief: None,
+        link_projects: BTreeSet::new(),
+        unlink_projects: BTreeSet::new(),
+        icon: None,
+    };
+
+    let refused = office
+        .asks(
+            office.far.id,
+            worker_rpc::UpdateSpace {
+                name: Some("Hijacked".into()),
+                ..base()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(refused.words.contains("on another device"), "{refused}");
+
+    for wrong_thread in [child_thread, ThreadId::made_at(999)] {
+        let refused = office
+            .asks(
+                office.near.id,
+                worker_rpc::UpdateSpace {
+                    thread: wrong_thread,
+                    name: Some("Hijacked".into()),
+                    ..base()
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            refused.words.contains("only a space's own thread"),
+            "{refused}"
+        );
+    }
+
+    let refused = office
+        .asks(
+            office.near.id,
+            worker_rpc::UpdateSpace {
+                link_projects: [work_project].into(),
+                ..base()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        refused.words.contains("isn't in the space's group"),
+        "{refused}"
+    );
+
+    assert!(office.asks(office.near.id, base()).await.is_err());
+    assert!(
+        office
+            .asks(
+                office.near.id,
+                worker_rpc::UpdateSpace {
+                    link_projects: [web].into(),
+                    unlink_projects: [web].into(),
+                    ..base()
+                },
+            )
+            .await
+            .is_err()
+    );
+
+    let updated_val = office
+        .asks(
+            office.near.id,
+            worker_rpc::UpdateSpace {
+                name: Some("Q3 Launch".into()),
+                brief: Some("Ship v2 on Friday".into()),
+                link_projects: [web].into(),
+                unlink_projects: [office.api].into(),
+                icon: Some(SpaceIconChange::Set {
+                    icon: SpaceIconOverride {
+                        base: ProjectIconOverride {
+                            tint: Some(2),
+                            label: Some("ql".into()),
+                            image: None,
+                        },
+                        glyph: Some("rocket".into()),
+                    },
+                }),
+                ..base()
+            },
+        )
+        .await
+        .unwrap();
+    let updated: UpdatedSpace = serde_json::from_value(updated_val).unwrap();
+    assert_eq!(updated.summary.name, "Q3 Launch");
+    assert_eq!(updated.summary.linked_projects, [web].into());
+    assert_eq!(updated.inputs.brief, "Ship v2 on Friday");
+    assert_eq!(updated.inputs.inputs_rev, updated.summary.inputs_rev);
+    assert!(updated.summary.inputs_rev > 1);
+    assert_eq!(
+        updated.summary.icon,
+        Some(SpaceIconOverride {
+            base: ProjectIconOverride {
+                tint: Some(2),
+                label: Some("QL".into()),
+                image: None,
+            },
+            glyph: Some("rocket".into()),
+        })
+    );
+    assert_eq!(
+        office.gateway.index().state.spaces[&office.space].name,
+        "Q3 Launch"
+    );
+
+    let rev_before = updated.summary.inputs_rev;
+    let reset_val = office
+        .asks(
+            office.near.id,
+            worker_rpc::UpdateSpace {
+                icon: Some(SpaceIconChange::Reset),
+                ..base()
+            },
+        )
+        .await
+        .unwrap();
+    let reset: UpdatedSpace = serde_json::from_value(reset_val).unwrap();
+    assert_eq!(reset.summary.icon, None);
+    assert_eq!(reset.summary.inputs_rev, rev_before);
+
+    office.works();
+    office.gateway.unlink(office.near.id, office.near.link);
+    soon(office.deletes(false)).await.unwrap().unwrap();
+    let refused = office
+        .asks(
+            office.near.id,
+            worker_rpc::UpdateSpace {
+                name: Some("Too late".into()),
+                ..base()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(refused.words.contains("being deleted"), "{refused}");
+}

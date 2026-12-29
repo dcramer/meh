@@ -759,6 +759,7 @@ mod tests {
         for (server, tool, subject) in [
             ("meh", "skill_load", "skill_load"),
             ("meh_connectors", "linear_find", "linear_find"),
+            ("meh_spaces", "space_update", "space_update"),
             ("acme", "ship", "acme.ship"),
         ] {
             let said = called(server, tool).pop();

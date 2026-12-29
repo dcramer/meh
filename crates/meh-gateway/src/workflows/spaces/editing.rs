@@ -1,16 +1,19 @@
-use crate::{Gateway, Keep, Result, Step, components::spaces, shared::access::Caller};
+use crate::{Gateway, Keep, Result, Step, While, components::spaces, shared::access::Caller};
 use meh_daemon_common::icon_drawing::draw_upload;
 use meh_link::{
     api::{
         Scope, SpaceSummary,
         spaces::{
-            SetSpaceIcon, SpaceChange, SpaceIconOverride, UpdateSpace, valid_group, valid_name,
+            SetSpaceIcon, SpaceChange, SpaceIconChange, SpaceIconOverride, SpaceInputs,
+            UpdateSpace, UpdatedSpace, valid_group, valid_links, valid_name,
         },
+        worker_rpc,
     },
     icons::Icon,
     rpc::RpcError,
     shared::{ProjectIconOverride, State as Settings},
 };
+use meh_proto::id::DeviceId;
 
 fn new_icon(
     before: Option<&SpaceIconOverride>,
@@ -88,6 +91,101 @@ pub(super) async fn update_space(
                 })?;
             }
             Ok(next)
+        })
+    })
+}
+
+pub fn update_space_for_agent(
+    gateway: &Gateway,
+    device: DeviceId,
+    asked: worker_rpc::UpdateSpace,
+) -> Result<UpdatedSpace> {
+    let worker_rpc::UpdateSpace {
+        space,
+        thread,
+        name,
+        brief,
+        link_projects,
+        unlink_projects,
+        icon,
+    } = asked;
+    let has_links = !link_projects.is_empty() || !unlink_projects.is_empty();
+    if name.is_none() && brief.is_none() && !has_links && icon.is_none() {
+        return Err(RpcError::from("provide at least one field to update").into());
+    }
+    if !link_projects.is_disjoint(&unlink_projects) {
+        return Err(
+            RpcError::from("can't both link and unlink the same project in one call").into(),
+        );
+    }
+    gateway.with(|core| {
+        let before = spaces::find_editable(&core.view(), space)?;
+        if !before.is_its_thread(thread, device) {
+            return Err(RpcError::from("only a space's own thread can update that space").into());
+        }
+        core.save_by(Some(device), While::ItsTheGateway, Keep::ForSure, |step| {
+            let mut next = before.clone();
+            if let Some(name) = name {
+                let checked = valid_name(&name)?;
+                if checked != next.name {
+                    let words = apply(
+                        step.settings(),
+                        &mut next,
+                        SpaceChange::Name { name: checked },
+                    )?;
+                    step.log(words);
+                }
+            }
+            if let Some(icon) = icon {
+                let icon = match icon {
+                    SpaceIconChange::Set { icon } => Some(icon),
+                    SpaceIconChange::Reset => None,
+                };
+                let words = apply(step.settings(), &mut next, SpaceChange::Icon { icon })?;
+                step.log(words);
+            }
+            if has_links {
+                valid_links(step.settings(), next.group.as_ref(), &link_projects)?;
+                let mut linked_projects = next.linked_projects.clone();
+                linked_projects.extend(link_projects);
+                for id in &unlink_projects {
+                    linked_projects.remove(id);
+                }
+                if linked_projects != next.linked_projects {
+                    let change = SpaceChange::LinkedProjects { linked_projects };
+                    let words = apply(step.settings(), &mut next, change)?;
+                    step.log(words);
+                }
+            }
+            let brief_changed = match brief {
+                Some(brief) => {
+                    let changed = spaces::store_brief(step, space, &brief)?;
+                    if changed {
+                        step.log(format!("changed the brief of the space {}", next.name));
+                    }
+                    changed
+                }
+                None => false,
+            };
+            let mut next = spaces::edit(step, space, &before, next)?;
+            if brief_changed && next.inputs_rev == before.inputs_rev {
+                next.inputs_rev += 1;
+                spaces::put(step, space, &next)?;
+            }
+            if has_image(&before) && !has_image(&next) {
+                spaces::set_icon(step, space, None)?;
+            }
+            let brief = spaces::brief(step.tx(), space)?;
+            let inputs = SpaceInputs {
+                name: next.name.clone(),
+                linked_projects: next.linked_projects.clone(),
+                brief,
+                inputs_rev: next.inputs_rev,
+            };
+            Ok(UpdatedSpace {
+                summary: next,
+                inputs,
+            })
         })
     })
 }

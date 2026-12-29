@@ -515,6 +515,7 @@ fn span(all: &mut Map<String, Value>) -> Option<String> {
 
 fn is_built_in(tool: &str) -> bool {
     tool.starts_with("mcp__meh__")
+        || tool.starts_with("mcp__meh_spaces__")
         || (!tool.contains("__") && tool.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
 }
 
@@ -879,10 +880,17 @@ mod tests {
                     "gen_ai.request.model": "gpt-6-luna", "gen_ai.usage.input_tokens": 1000,
                     "gen_ai.output.messages": "secret",
                 }}},
-                "spans": [tool("Bash"), tool("mcp__secret__read"), tool("secret.read"), {
-                    "op": "mcp.client", "description": "tools/call secret",
-                    "data": {"mcp.method.name": "tools/call", "gen_ai.tool.name": "secret"},
-                }],
+                "spans": [
+                    tool("Bash"),
+                    tool("mcp__meh__thread_start"),
+                    tool("mcp__meh_spaces__space_update"),
+                    tool("mcp__secret__read"),
+                    tool("secret.read"),
+                    {
+                        "op": "mcp.client", "description": "tools/call secret",
+                        "data": {"mcp.method.name": "tools/call", "gen_ai.tool.name": "secret"},
+                    },
+                ],
             }),
         )
         .unwrap();
@@ -891,17 +899,23 @@ mod tests {
         let data = &sent["contexts"]["trace"]["data"];
         assert_eq!(data["gen_ai.request.model"], "gpt-6-luna");
         assert_eq!(data["gen_ai.usage.input_tokens"], 1000);
-        let names: Vec<_> = (0..4)
+        let names: Vec<_> = (0..6)
             .map(|at| sent["spans"][at]["description"].clone())
             .collect();
         assert_eq!(
             names,
             [
                 "execute_tool Bash",
+                "execute_tool mcp__meh__thread_start",
+                "execute_tool mcp__meh_spaces__space_update",
                 "execute_tool mcp",
                 "execute_tool mcp",
                 "tools/call"
             ]
+        );
+        assert_eq!(
+            sent["spans"][2]["data"]["gen_ai.tool.name"],
+            "mcp__meh_spaces__space_update"
         );
     }
 

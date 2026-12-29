@@ -1,11 +1,11 @@
 use meh_acp::{Translator, TranslatorConfig, static_mcp_tool_parser};
 use meh_harness::Capabilities;
-use meh_link::servers::{CONNECTORS, MEH};
+use meh_link::servers::{CONNECTORS, MEH, SPACES};
 use std::path::PathBuf;
 
 pub use meh_acp::SIGN_IN_NEEDED;
 
-const MEHS_SERVERS: [&str; 2] = [CONNECTORS, MEH];
+const MEHS_SERVERS: [&str; 3] = [CONNECTORS, SPACES, MEH];
 
 pub const CAPABILITIES: Capabilities = Capabilities {
     steer: true,
@@ -106,11 +106,16 @@ mod tests {
         for (name, subject) in [
             ("mcp_meh_skill_list", "skill_list"),
             ("mcp_meh_connectors_linear_find", "linear_find"),
+            ("mcp_meh_spaces_space_update", "space_update"),
         ] {
             let found = step(call(json!({}), name));
             assert_eq!(found.subject, subject);
             assert_eq!(found.tool.as_deref(), Some(name));
         }
+        assert_eq!(
+            of_mehs_servers("mcp_meh_spaces_space_update"),
+            Some((SPACES, "space_update"))
+        );
         let external = step(call(of("linear"), "call_mcp"));
         assert_eq!(external.subject, "linear.find");
         assert_eq!(external.tool.as_deref(), Some("call_mcp"));

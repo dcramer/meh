@@ -154,6 +154,7 @@ pub async fn answers(agent: &AgentGateway, what: WorkerRequest) -> RpcResult {
         WorkerRequest::SpaceMemory(memory) => answer_now(memory, |its| {
             agent.take_space_memory(its.space, its.snapshot)
         }),
+        WorkerRequest::UpdateSpace(asked) => answer_now(asked, |its| agent.update_space(its)),
         WorkerRequest::Measured(measured) => {
             answer_now(measured, |its| agent.record_measurements(&its))
         }

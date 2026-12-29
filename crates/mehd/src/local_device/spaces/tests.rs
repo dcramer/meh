@@ -280,3 +280,35 @@ async fn an_order_with_all_spaces_replaces_what_each_was_told() {
     bench.device.prepare_space(bench.space).unwrap();
     assert!(!bench.agents_md().contains("## Brief"));
 }
+
+#[tokio::test]
+async fn apply_newer_space_inputs_ignores_stale_revisions_and_keeps_newer_title() {
+    let bench = Bench::new().await;
+    let thread = bench.starts().await;
+    let newer = SpaceInputs {
+        name: "Newer launch".into(),
+        ..inputs("Newer brief", 3)
+    };
+    bench
+        .device
+        .use_space_inputs([(bench.space, newer)].into())
+        .await
+        .unwrap();
+    let stale = SpaceInputs {
+        name: "Stale launch".into(),
+        ..inputs("Stale brief", 2)
+    };
+    let applied = bench
+        .device
+        .apply_newer_space_inputs(bench.space, stale)
+        .await
+        .unwrap();
+    assert!(!applied);
+    assert_eq!(
+        bench.device.worker().summary(thread).unwrap().title,
+        "Newer launch"
+    );
+    let prepared = bench.device.prepare_space(bench.space).unwrap();
+    assert_eq!(prepared.inputs_rev, 3);
+    assert!(bench.agents_md().contains("Newer brief"));
+}

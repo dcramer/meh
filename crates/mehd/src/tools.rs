@@ -1180,6 +1180,77 @@ fn failure_problem(error: RpcError) -> CliError {
     }
 }
 
+struct SpaceToolHost {
+    local_device: LocalDevice,
+    thread: ThreadId,
+    space: meh_proto::id::SpaceId,
+}
+
+impl meh_spaces::SpaceHost for SpaceToolHost {
+    fn tool_meta(&self) -> Option<Map<String, Value>> {
+        let summary = self.local_device.worker().summary(self.thread).ok()?;
+        let harness = self
+            .local_device
+            .state()
+            .profiles
+            .get(&summary.profile)
+            .map(|profile| profile.harness)
+            .or_else(|| self.local_device.catalog().harness(summary.profile))?;
+        crate::harness::on_device(harness).tool_meta(meh_harness::ToolLoading::Eager)
+    }
+
+    fn group_projects(&self) -> Result<Vec<worker_rpc::ProjectBeside>, String> {
+        let state = self.local_device.state();
+        Ok(placement::all_beside(
+            &state,
+            ThreadTarget::Space(self.space),
+        ))
+    }
+
+    fn update_space<'a>(
+        &'a self,
+        patch: meh_spaces::SpaceUpdatePatch,
+    ) -> meh_spaces::Work<'a, Result<meh_spaces::SpaceUpdateOutcome, String>> {
+        Box::pin(
+            self.local_device
+                .update_space_from_agent(self.space, self.thread, patch),
+        )
+    }
+}
+
+async fn ask_spaces_server(
+    local_device: &LocalDevice,
+    thread: ThreadId,
+    call_id: Option<&str>,
+    method: &str,
+    params: Value,
+) -> Result<Value, Refusal> {
+    let space = local_device
+        .worker()
+        .is_space(thread)
+        .then(|| local_device.worker().target(thread).ok())
+        .flatten()
+        .and_then(|target| target.space());
+    let Some(space) = space else {
+        return Err(Refusal::from("meh_spaces is only available in a Space"));
+    };
+    let host = SpaceToolHost {
+        local_device: local_device.clone(),
+        thread,
+        space,
+    };
+    let answer = meh_spaces::handle_request(&host, method, params)
+        .await
+        .map_err(|error| Refusal {
+            code: error.code,
+            ..Refusal::from(error.message)
+        })?;
+    if method == "tools/call" && answer["isError"] != true {
+        save_tool_result(local_device, thread, call_id, &answer).await;
+    }
+    Ok(answer)
+}
+
 impl HostCall for Arc<Tools> {
     fn elicit(&self, request: meh_link::api::gateway_rpc::Elicit) -> Work<Value> {
         let device = self.local_device().cloned();
@@ -1225,16 +1296,37 @@ impl HostCall for Arc<Tools> {
             }
             let turn = local_device.worker().traceparent(thread);
             let tool = traced::tool_in(&method, &params);
-            let span = traced::mcp("client", &method, tool, turn.as_deref());
-            let ask = local_device.mcp_proxy().handle_agent_call(
-                &local_device,
-                thread,
-                context.call_id.as_deref(),
-                &name,
+            let is_spaces = name == meh_link::servers::SPACES;
+            let span = traced::mcp(
+                if is_spaces { "server" } else { "client" },
                 &method,
-                params,
+                tool,
+                turn.as_deref(),
             );
-            let answer = ask.instrument(span.clone()).await;
+            let answer = if is_spaces {
+                ask_spaces_server(
+                    &local_device,
+                    thread,
+                    context.call_id.as_deref(),
+                    &method,
+                    params,
+                )
+                .instrument(span.clone())
+                .await
+            } else {
+                local_device
+                    .mcp_proxy()
+                    .handle_agent_call(
+                        &local_device,
+                        thread,
+                        context.call_id.as_deref(),
+                        &name,
+                        &method,
+                        params,
+                    )
+                    .instrument(span.clone())
+                    .await
+            };
             let answer = answer.map_err(Refusal::for_whoever_called);
             if let Some(error) = mcp_call_error(&method, &answer) {
                 meh_telemetry::failed(&span, &error);

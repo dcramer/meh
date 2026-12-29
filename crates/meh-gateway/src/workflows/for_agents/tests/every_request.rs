@@ -13,7 +13,7 @@ use meh_link::{
         Finished, GatewayEnvelope, GatewayRequest, Report, StartThread, SuggestionAct,
         ThreadCommand, ThreadRequest, WorkerInfo, WorkerRequest, gateway_rpc,
         mismatches::{Mismatch, NumberedMismatch, Was},
-        spaces::SpaceMemorySnapshot,
+        spaces::{SpaceIconChange, SpaceIconOverride, SpaceMemorySnapshot},
         thread_rpc,
         threads::{SearchThreads, UsePanel},
         usage::{Ended, TurnUsed},
@@ -421,7 +421,22 @@ fn next(last: Option<&WorkerRequest>, project: ProjectId, by: DeviceId) -> Vec<W
             },
         }
         .into(),
-        Some(WorkerRequest::SpaceMemory(_)) => return vec![],
+        Some(WorkerRequest::SpaceMemory(_)) => worker_rpc::UpdateSpace {
+            space: space(),
+            thread: owned_by(by).thread_id,
+            name: None,
+            brief: Some("Ship on Fridays".into()),
+            link_projects: [project].into(),
+            unlink_projects: Default::default(),
+            icon: Some(SpaceIconChange::Set {
+                icon: SpaceIconOverride {
+                    glyph: Some("rocket".into()),
+                    ..SpaceIconOverride::default()
+                },
+            }),
+        }
+        .into(),
+        Some(WorkerRequest::UpdateSpace(_)) => return vec![],
     };
     vec![one]
 }

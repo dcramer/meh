@@ -1206,6 +1206,7 @@ mod tests {
         for (name, subject) in [
             ("mcp__meh__skill_load", "skill_load"),
             ("mcp__meh_connectors__linear_find", "linear_find"),
+            ("mcp__meh_spaces__space_update", "space_update"),
             ("mcp__acme__ship", "acme.ship"),
         ] {
             assert_eq!(called(name).as_deref(), Some(subject));

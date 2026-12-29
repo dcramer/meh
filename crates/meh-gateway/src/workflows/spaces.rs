@@ -9,6 +9,7 @@ mod messages;
 mod tests;
 
 pub use deleting::deletes_there;
+pub use editing::update_space_for_agent;
 pub use memory::takes_snapshot;
 
 use crate::{GatewayError, Result, View, components::spaces, shared::api::Routes, shared::devices};

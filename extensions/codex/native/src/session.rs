@@ -332,11 +332,13 @@ impl Meh<'_> {
         let mut mehs_own = one(vec!["mcp"]);
         mehs_own["omit_tools_from"] = json!(["deferred"]);
         let mut servers = Map::from_iter([("meh".to_owned(), mehs_own)]);
-        servers.extend(
-            self.servers
-                .iter()
-                .map(|name| (name.clone(), one(vec!["mcp", name]))),
-        );
+        servers.extend(self.servers.iter().map(|name| {
+            let mut server = one(vec!["mcp", name]);
+            if name == meh_link::servers::SPACES {
+                server["omit_tools_from"] = json!(["deferred"]);
+            }
+            (name.clone(), server)
+        }));
         json!({"mcp_servers": servers})
     }
 
@@ -1932,5 +1934,31 @@ mod tests {
         assert_eq!(instead_of(&[], json!({})), json!({"mcp_servers": {}}));
         assert_eq!(server_name("docs_meh"), "docs");
         assert_eq!(server_name("meh"), "meh");
+    }
+
+    #[test]
+    fn meh_and_meh_spaces_are_omitted_from_deferred_tools() {
+        let meh = Meh {
+            program: Path::new("/opt/meh/mehd"),
+            environment: Environment::new(),
+            servers: vec![
+                meh_link::servers::SPACES.to_owned(),
+                meh_link::servers::CONNECTORS.to_owned(),
+                "docs".to_owned(),
+            ],
+        };
+        let config = meh.config();
+        let servers = &config["mcp_servers"];
+        assert_eq!(servers["meh"]["omit_tools_from"], json!(["deferred"]));
+        assert_eq!(
+            servers[meh_link::servers::SPACES]["omit_tools_from"],
+            json!(["deferred"])
+        );
+        assert!(
+            servers[meh_link::servers::CONNECTORS]
+                .get("omit_tools_from")
+                .is_none()
+        );
+        assert!(servers["docs"].get("omit_tools_from").is_none());
     }
 }

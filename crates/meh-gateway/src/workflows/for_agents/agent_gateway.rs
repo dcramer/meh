@@ -9,7 +9,7 @@ use crate::{
     shared::api::{LINKS_AGAIN_WITHIN, comes_back, where_it_runs},
     workflows::{
         notifications, permissions, reports, settings_areas,
-        spaces::takes_snapshot,
+        spaces::{takes_snapshot, update_space_for_agent},
         threads::{
             GIVES_UP_AFTER, Sent, adopt_thread, passes, searches_in_group, send_or_queue, starts,
             stays_open_at_the_gateway, waits_for_a_check,
@@ -26,7 +26,7 @@ use meh_link::{
         files::{About, GetEnclosed},
         gateway_rpc,
         permissions::PermissionAnswer,
-        spaces::SpaceMemorySnapshot,
+        spaces::{SpaceMemorySnapshot, UpdatedSpace},
         threads::SearchThreads,
         worker_rpc,
     },
@@ -336,6 +336,10 @@ impl AgentGateway {
 
     pub fn take_space_memory(&self, space: SpaceId, its: SpaceMemorySnapshot) -> Result<()> {
         takes_snapshot(&self.gateway, self.device, space, its)
+    }
+
+    pub fn update_space(&self, asked: worker_rpc::UpdateSpace) -> Result<UpdatedSpace> {
+        update_space_for_agent(&self.gateway, self.device, asked)
     }
 
     pub fn record_measurements(&self, its: &worker_rpc::Measured) -> Result<()> {

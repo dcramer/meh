@@ -179,6 +179,20 @@ pub enum SpaceChange {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "change", rename_all = "snake_case")]
+pub enum SpaceIconChange {
+    Set { icon: SpaceIconOverride },
+    Reset,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdatedSpace {
+    pub summary: SpaceSummary,
+    #[serde(default)]
+    pub inputs: SpaceInputs,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateSpace {
     pub space: SpaceId,
     pub changes: Vec<SpaceChange>,

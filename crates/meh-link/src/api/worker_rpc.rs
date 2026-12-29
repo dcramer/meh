@@ -153,6 +153,20 @@ requests! {
             space: SpaceId,
             snapshot: super::spaces::SpaceMemorySnapshot,
         } => ();
+        UpdateSpace {
+            space: SpaceId,
+            thread: ThreadId,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            name: Option<String>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            brief: Option<String>,
+            #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+            link_projects: BTreeSet<ProjectId>,
+            #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+            unlink_projects: BTreeSet<ProjectId>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            icon: Option<super::spaces::SpaceIconChange>,
+        } => super::spaces::UpdatedSpace;
         Describe;
         Commits;
         Finished;

@@ -192,6 +192,116 @@ impl LocalDevice {
         })
     }
 
+    pub(super) async fn apply_newer_space_inputs(
+        &self,
+        space: SpaceId,
+        inputs: SpaceInputs,
+    ) -> Result<bool, WorkerError> {
+        let name = inputs.name.clone();
+        let names = self.known_project_names(&inputs.linked_projects);
+        let applied = self.change_known_spaces(|known| {
+            let its = known.entry(space).or_default();
+            if inputs.inputs_rev < its.inputs.inputs_rev {
+                return false;
+            }
+            its.inputs = inputs;
+            its.project_names.extend(names);
+            true
+        })?;
+        if applied {
+            for thread in self.threads_of_space(space)? {
+                if self.worker().summary(thread)?.title != name {
+                    self.worker().rename(thread, name.clone()).await?;
+                }
+            }
+            self.0.spaces.memory_changed.send_replace(());
+        }
+        Ok(applied)
+    }
+
+    pub(crate) async fn update_space_from_agent(
+        &self,
+        space: SpaceId,
+        thread: ThreadId,
+        patch: meh_spaces::SpaceUpdatePatch,
+    ) -> Result<meh_spaces::SpaceUpdateOutcome, String> {
+        let before_rev = {
+            let known = self.0.spaces.known.lock().unwrap();
+            known.get(&space).map(|its| its.inputs.inputs_rev)
+        };
+        let asked = worker_rpc::UpdateSpace {
+            space,
+            thread,
+            name: patch.name,
+            brief: patch.brief,
+            link_projects: patch.link_projects,
+            unlink_projects: patch.unlink_projects,
+            icon: patch.icon,
+        };
+        let updated = self
+            .ask(asked)
+            .await
+            .map_err(crate::panels::extension::not_from_the_gateway)
+            .map_err(error_string)?;
+        let rev_bumped = before_rev != Some(updated.inputs.inputs_rev);
+        let linked_projects: Vec<String> = {
+            let state = self.state();
+            updated
+                .summary
+                .linked_projects
+                .iter()
+                .map(|id| state.project_name(*id).to_string())
+                .collect()
+        };
+        let mut agents_md_updated = false;
+        let mut note = None;
+        match self.apply_newer_space_inputs(space, updated.inputs).await {
+            Ok(applied) if rev_bumped && applied => {
+                let local_device = self.clone();
+                let prepared =
+                    meh_telemetry::blocking(move || local_device.prepare_space(space)).await;
+                match prepared.map_err(error_string).and_then(|res| res) {
+                    Ok(prepared) => {
+                        agents_md_updated = true;
+                        if prepared.are_overridden {
+                            note = Some(
+                                "AGENTS.override.md exists in this folder and may override \
+                                 AGENTS.md."
+                                    .to_owned(),
+                            );
+                        }
+                    }
+                    Err(error) => {
+                        tracing::warn!(
+                            "exception.message" = %error,
+                            "couldn't refresh AGENTS.md after space_update"
+                        );
+                        note = Some(format!(
+                            "Saved on gateway, but couldn't refresh AGENTS.md locally: {error}"
+                        ));
+                    }
+                }
+            }
+            Ok(_) => {}
+            Err(error) => {
+                tracing::warn!(
+                    "exception.message" = %error,
+                    "couldn't cache space inputs after space_update"
+                );
+                note = Some(format!(
+                    "Saved on gateway, but couldn't refresh local Space cache: {error}"
+                ));
+            }
+        }
+        Ok(meh_spaces::SpaceUpdateOutcome {
+            space,
+            summary: updated.summary,
+            linked_projects,
+            agents_md_updated,
+            note,
+        })
+    }
+
     pub(super) async fn create_space_folder(
         &self,
         space: SpaceId,

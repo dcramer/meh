@@ -12,6 +12,8 @@ use meh_proto::{
 const NOT_FOR_IT: &str = "this device isn't for that project";
 const NOT_ITS_OWN: &str = "a device can only speak for its own threads";
 const NOT_ITS_SPACE: &str = "that space is on another device";
+const NOT_A_SPACE_THREAD: &str = "only a space's own thread can update that space";
+const SPACE_DELETING: &str = "that space is being deleted";
 const NOT_BESIDE: &str =
     "a thread can only start others in its project, or outside a sandbox in one of the same group";
 const NOT_BELOW: &str = "an agent can only do that to threads below its own";
@@ -137,6 +139,23 @@ impl Rights<'_> {
         )
     }
 
+    fn may_update_space(&self, asked: &worker_rpc::UpdateSpace) -> Result<()> {
+        self.may_have_space(asked.space)?;
+        let space = &self.index.spaces[&asked.space];
+        only_if(!space.deleting, SPACE_DELETING)?;
+        let is_space_thread = space.thread_id == asked.thread
+            && self.index.threads.get(&asked.thread).is_none_or(|listed| {
+                listed.worker == self.device && listed.target == ThreadTarget::Space(asked.space)
+            });
+        only_if(is_space_thread, NOT_A_SPACE_THREAD)?;
+        meh_link::api::spaces::valid_links(
+            &self.index.state,
+            space.group.as_ref(),
+            &asked.link_projects,
+        )
+        .map_err(|why| GatewayError::Worker(why.to_string().into()))
+    }
+
     fn may_ask(&self, what: &WorkerRequest) -> Result<()> {
         match what {
             WorkerRequest::Computers(its) => self.may_have(its.target),
@@ -183,6 +202,7 @@ impl Rights<'_> {
                 self.may_reach(news.parent)
             }
             WorkerRequest::SpaceMemory(its) => self.may_have_space(its.space),
+            WorkerRequest::UpdateSpace(its) => self.may_update_space(its),
             WorkerRequest::Pr(_)
             | WorkerRequest::OpenPr(_)
             | WorkerRequest::ChangePr(_)

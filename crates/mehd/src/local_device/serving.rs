@@ -12,7 +12,7 @@ use meh_daemon_common::{
 use meh_link::{
     api::{ConnectorUse, ConnectorsThere, Lent, gateway_rpc::CopyOfSkill, tools::ConnectorTools},
     rpc::RpcError,
-    servers::CONNECTORS,
+    servers::{CONNECTORS, SPACES},
 };
 use meh_proto::id::{ConnectorId, ThreadId};
 use std::{collections::BTreeSet, sync::Arc};
@@ -45,6 +45,7 @@ impl LocalDevice {
     }
 
     pub fn mcp_servers(&self, thread: ThreadId) -> Vec<String> {
+        let space = self.0.worker.is_space(thread).then(|| SPACES.to_owned());
         let all = self
             .servers(thread)
             .into_iter()
@@ -54,7 +55,11 @@ impl LocalDevice {
                 ServerSource::Connector(_) | ServerSource::Service { .. } => CONNECTORS.to_owned(),
             });
         let mut seen = BTreeSet::new();
-        all.filter(|name| seen.insert(name.clone())).collect()
+        space
+            .into_iter()
+            .chain(all)
+            .filter(|name| seen.insert(name.clone()))
+            .collect()
     }
 
     pub fn mcp_server(
