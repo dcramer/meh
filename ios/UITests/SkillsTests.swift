@@ -102,6 +102,44 @@ final class SkillsTests: PhoneTests {
         phone.clear()
     }
 
+    func testTheReviewShowsWhatIsMissingOnlyWhenItNeedsTo() {
+        for look in ["light", "dark"] {
+            let phone = Phone(paired: true, look: look, mock: "typical")
+            phone.openThread("Add unit conversions to calc")
+            func review(_ name: String) {
+                _ = typing(" $\(name)", in: phone)
+                phone.shown(phone.named("acme-skills:\(name)"), name).tap()
+                let reviews = phone.app.scrollViews.containing(.staticText, identifier: "What it says")
+                let scroll = phone.rests(reviews.firstMatch, "the review")
+                if scroll.frame.minY > phone.window.height * 0.4 {
+                    let handle = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02))
+                    let top = phone.app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1))
+                    handle.press(forDuration: 0.05, thenDragTo: top)
+                }
+                phone.shown(phone.text(saying: "Turn on \(name)?"), "the review title")
+                phone.shown(phone.named("What it says"), "the skill")
+                phone.shoot("review-\(name)-\(look)")
+            }
+
+            review("look-closely")
+            phone.shown(phone.text(saying: "marked where it is"), "the hidden character warning")
+            phone.shown(phone.text(saying: "The last 12 KB"), "the size of the missing part")
+            XCTAssertTrue(phone.named("What it says").label.contains("[U+202E]"))
+            for (path, note) in [("SKILL.md", "Hidden characters"), ("logo.png", "Not text"), ("long.md", "Too long")] {
+                let row = NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", path, note)
+                phone.shown(phone.app.staticTexts.matching(row).firstMatch, "\(note) beside \(path)")
+            }
+            phone.tap("Cancel")
+            phone.gone(phone.named("What it says"), "the first review")
+            review("write-docs")
+            phone.shown(phone.app.staticTexts["scripts/run.sh"].firstMatch, "the plain skill's script")
+            XCTAssertFalse(phone.text(saying: "marked where it is").exists)
+            XCTAssertFalse(phone.text(saying: "too long to show").exists)
+            XCTAssertFalse(phone.text(saying: "Not text").exists)
+            phone.app.terminate()
+        }
+    }
+
     func testTheListGoesWhenNothingMatchesOrTheCursorLeaves() throws {
         try needsKeys()
         let phone = Phone(paired: true)

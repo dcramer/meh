@@ -2,7 +2,7 @@ use super::ClientError;
 use meh_link::{
     api::{
         Index, OffSkill, SkillsThere,
-        connector_skills::{Difference, FileToReview, SkillToReview},
+        connector_skills::{Difference, FileToReview, NotShown, SkillToReview},
         skill_sources::{ReadSkill, SetSkills, SkillIsNow, SkillSource, SourceSkill},
     },
     shared::SkillOrigin,
@@ -50,6 +50,11 @@ pub fn source(repository: &str) -> SkillSource {
             skill(
                 "write-docs",
                 "Write a page for a new feature",
+                SkillIsNow::Off,
+            ),
+            skill(
+                "look-closely",
+                "Check a document before publishing",
                 SkillIsNow::Off,
             ),
         ],
@@ -118,6 +123,46 @@ pub fn read(index: &Index, asked: &ReadSkill) -> Result<SkillToReview, ClientErr
     let source = index.skill_source(&asked.from);
     let skill = source.and_then(|source| source.skill(&asked.id));
     let skill = skill.ok_or_else(super::unavailable)?;
+    let review = SkillToReview {
+        name: skill.name.clone(),
+        about: skill.about.clone(),
+        sum: skill.sum.clone().unwrap_or_default(),
+        ..SkillToReview::default()
+    };
+    if skill.id == "look-closely" {
+        let file = |path: &str, not_shown| FileToReview {
+            path: path.into(),
+            not_shown,
+            ..FileToReview::default()
+        };
+        let binary = NotShown {
+            is_binary: true,
+            ..NotShown::default()
+        };
+        let long = NotShown {
+            cut_bytes: 18_000,
+            ..NotShown::default()
+        };
+        let not_shown = NotShown {
+            hidden_characters: 1,
+            marked_characters: 1,
+            cut_bytes: 12_000,
+            ..NotShown::default()
+        };
+        return Ok(SkillToReview {
+            sheet: format!(
+                "---\nname: {}\ndescription: {}\n---\n\nRead the draft.[U+202E] Then check…",
+                skill.name, skill.about
+            ),
+            not_shown,
+            files: vec![
+                file("SKILL.md", not_shown),
+                file("references/logo.png", binary),
+                file("references/long.md", long),
+            ],
+            ..review
+        });
+    }
     let file = |path: &str, since_last_time| FileToReview {
         path: path.into(),
         since_last_time,
@@ -128,9 +173,6 @@ pub fn read(index: &Index, asked: &ReadSkill) -> Result<SkillToReview, ClientErr
         false => (Difference::default(), Difference::default()),
     };
     Ok(SkillToReview {
-        name: skill.name.clone(),
-        about: skill.about.clone(),
-        sum: skill.sum.clone().unwrap_or_default(),
         files: vec![
             file("SKILL.md", sheet),
             file("references/checklist.md", Difference::default()),
@@ -140,7 +182,7 @@ pub fn read(index: &Index, asked: &ReadSkill) -> Result<SkillToReview, ClientErr
             "---\nname: {}\ndescription: {}\n---\n\n# Before you start\n\nRead `references/checklist.md`, and run `scripts/run.sh` from the project's folder. Stop and ask if it fails.\n",
             skill.name, skill.about
         ),
-        ..SkillToReview::default()
+        ..review
     })
 }
 
