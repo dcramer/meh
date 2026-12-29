@@ -778,8 +778,77 @@ async fn a_name_that_may_lead_elsewhere_than_their_extensions_adds_nothing() {
         assert_eq!(library.group().is_some(), is_added, "{known_id:?}: {heard}");
         let known = library.known();
         assert_eq!((known.id, known.github_id), (before.id, before.github_id));
-        assert_eq!(known.commit == before.commit, !is_added);
         assert_eq!(known.source == before.source, !is_added || source == by_git);
+    }
+}
+
+#[tokio::test]
+async fn the_same_commit_doesnt_make_another_private_one_theirs() {
+    let library = Library::unlisted(&["a"]).await;
+    library
+        .repository
+        .is_only_readable_with(&[("x-access-token", "gho-1")]);
+    library.office.bench.is_in_github("dana", 1, u64::MAX);
+    let theirs = KnownRepository {
+        id: 99,
+        github_id: Some(99),
+        name: "Acme/skills".to_owned(),
+        commit: library.repository.there().commit.clone(),
+        source: Some(CredentialSource::SignIn),
+        ..KnownRepository::default()
+    };
+    library.is_known_by_extensions(&theirs);
+    let id = library.wants_and_is_asked(json!({"from": ITS})).await;
+    library.office.works();
+    library.says_yes(id, &[]);
+    let (_, heard) = library.hears(id).await;
+    assert!(
+        heard.contains("nother repository may have that name"),
+        "{heard}"
+    );
+}
+
+#[tokio::test]
+async fn a_yes_to_public_skills_leaves_whats_known_about_the_repository() {
+    let library = Library::unlisted(&["a"]).await;
+    let first = library.repository.there().commit.clone();
+    let by_git = KnownRepository {
+        id: 1 << 52,
+        name: "Acme/skills".to_owned(),
+        commit: first,
+        source: Some(CredentialSource::CredentialHelper),
+        ..KnownRepository::default()
+    };
+    let is_newer = KnownRepository {
+        id: 7,
+        github_id: Some(7),
+        name: "Acme/better".to_owned(),
+        commit: "2".repeat(40),
+        source: Some(CredentialSource::SignIn),
+        unproven_commit: Some("3".repeat(40)),
+    };
+    for known in [by_git, is_newer] {
+        let kept = library.office.gateway.with(|core| {
+            core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+                step.edit(|state| {
+                    let all = &mut state.extension_repositories;
+                    all.insert(ITS.to_owned(), Default::default());
+                    Ok(())
+                })?;
+                repositories::keep(step, ITS, &known)?;
+                let now = KnownRepository {
+                    id: 7,
+                    github_id: Some(7),
+                    name: "Acme/skills".to_owned(),
+                    commit: "1".to_owned(),
+                    source: Some(CredentialSource::Anonymous),
+                    unproven_commit: None,
+                };
+                repositories::keep_access(step, ITS, &now)
+            })
+        });
+        kept.unwrap();
+        assert_eq!(library.known(), known);
     }
 }
 

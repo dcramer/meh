@@ -229,6 +229,30 @@ impl GitHub {
         }
     }
 
+    pub async fn names_another(
+        &self,
+        listed: &str,
+        known: &KnownRepository,
+        sign_in: SignInUse,
+    ) -> error::Result<bool> {
+        let Some(id) = known.github_id else {
+            return Ok(false);
+        };
+        let head = RemoteHead {
+            name: known.name.clone(),
+            commit: known.commit.clone(),
+            source: known.source.unwrap_or(Anonymous),
+        };
+        let may_sign_in = sources(sign_in, listed, &head.name).contains(&SignIn);
+        let path = format!("/repos/{}", head.name);
+        match self.about(&path, &head, may_sign_in).await {
+            Ok(about) => Ok(about.id != id),
+            Err(Error::NotFound(_) | Error::SignedOut(_) | Error::Refused(_)) => Ok(false),
+            Err(_) if !self.is_signed_in() => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
     pub async fn look(
         &self,
         listed: &str,

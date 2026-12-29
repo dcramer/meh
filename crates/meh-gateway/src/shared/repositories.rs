@@ -191,10 +191,11 @@ pub fn may_be_another(db: &Connection, listed: &str, now: &KnownRepository) -> S
 pub fn keep_access(step: &Step, listed: &str, now: &KnownRepository) -> Result<()> {
     let known = match stored(step.tx(), listed)? {
         Some(before) => KnownRepository {
-            id: if before.id == 0 { now.id } else { before.id },
-            github_id: now.github_id.or(before.github_id),
-            source: now.source.or(before.source),
-            ..now.clone()
+            source: match now.source {
+                None | Some(CredentialSource::Anonymous) => before.source,
+                signs_in => signs_in,
+            },
+            ..before
         },
         None => now.clone(),
     };

@@ -164,6 +164,10 @@ impl GitHub {
                     return Ok(Visit::MayBeAnother);
                 }
             };
+            let was_known = before.github_id.is_some();
+            if was_known && self.names_another(repository, &known, sign_in).await? {
+                return Ok(Visit::MayBeAnother);
+            }
             let source = known.source.unwrap_or(CredentialSource::Anonymous);
             let is_allowed = sources(sign_in, repository, &known.name).contains(&source);
             if !is_allowed {
