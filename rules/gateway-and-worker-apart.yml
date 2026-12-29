@@ -40,9 +40,12 @@ message: >-
   A worker may run where no gateway is, so it uses nothing of it. It asks through its link, and reports what it knows. What
   both sides say goes in meh-daemon-common, such as thread_validation.rs.
 files:
-  - 'crates/mehd/src/{adapter,agent_socket,cli,commands,connector_cache,doctor,git,git_proxy,habitat,harness,install,local_device,mcp_proxy,names,open_files,panels,program_lookup,proxied,repository,runner,search_path,service,subthread_notifications,system_load,terminal,tools,traced,worker}.rs'
-  - 'crates/mehd/src/{adapter,agent_socket,cli,commands,connector_cache,doctor,git,git_proxy,habitat,harness,install,local_device,mcp_proxy,names,open_files,panels,program_lookup,proxied,repository,runner,search_path,service,subthread_notifications,system_load,terminal,tools,traced,worker}/**'
-ignores: ['**/tests.rs', '**/tests/**']
+  - 'crates/mehd/src/**'
+ignores:
+  - '**/tests.rs'
+  - '**/tests/**'
+  - 'crates/mehd/src/{lib,main,daemon,gateway_client,gateway_server,gateway_transfer,link,steps,store,consistent_status_tests,permission_end_to_end_tests,simulation,test_worker}.rs'
+  - 'crates/mehd/src/{daemon,gateway_client,gateway_server,gateway_transfer,simulation,store}/**'
 rule:
   kind: identifier
   regex: '^meh_gateway$'

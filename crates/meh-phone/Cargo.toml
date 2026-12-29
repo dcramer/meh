@@ -9,6 +9,11 @@ publish = false
 [lints]
 workspace = true
 
+[[bin]]
+name = "meh-phone-seed"
+path = "src/bin/meh-phone-seed.rs"
+test = false
+
 [dependencies]
 meh-client.workspace = true
 meh-client-mock.workspace = true

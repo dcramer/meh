@@ -9,6 +9,11 @@ publish = false
 [lints]
 workspace = true
 
+[[bin]]
+name = "meh-verify"
+path = "src/bin/meh-verify.rs"
+test = false
+
 [features]
 test = []
 

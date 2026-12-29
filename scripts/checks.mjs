@@ -73,6 +73,7 @@ export function whatAMacLinks(dependencies, folder, files) {
 const TOUCHES_A_HARNESS = [
   /^agents\//,
   /^scripts\/(agents-for-tests\.sh|commands-for-tests\.mjs)$/,
+  /^crates\/meh-acp\/src\//,
   /^crates\/meh-harness\/src\//,
   /^crates\/meh-daemon-common\/src\/(http_stream|mcp)(\.rs$|\/)/,
   /^crates\/meh-gateway\/src\/components\/connectors\/service_proxy(\.rs$|\/)/,
@@ -213,29 +214,73 @@ const together = async (jobs) => {
 };
 
 const FULL_FORMAT = /(^|\/)Cargo\.toml$|^rust-toolchain\.toml$|^\.?rustfmt\.toml$/;
+const FULL_RULES = /^sgconfig\.yml$|^rules\//;
+const CONVERSATION_CHECK = /^(web\/conversation\/|crates\/meh-pages\/(view|shown)\.html$|crates\/meh-extensions\/meh\.d\.ts$|crates\/meh-proto\/(src|tests)\/cards\.json$|scripts\/(pages|packages)\.sh$|scripts\/packages-to-install\.mjs$|scripts\/extension-icons\.mjs$)/;
+const EXTENSION_TYPES_CHECK = /^(crates\/meh-extensions\/(tsconfig.*\.json|meh\.d\.ts|thread_activity\.d\.ts|types\.test\.ts|starter\/|examples\/|api\/)|extensions\/.*\.ts$|web\/conversation\/package(-lock)?\.json$)/;
+const EXTENSION_ICONS_CHECK = /^(scripts\/extension-icons\.mjs$|web\/conversation\/src\/frame\/icons\.ts$|Cargo\.lock$)/;
+const SITE_CHECK = /^(web\/site\/|DESIGN\.md$|brand\/|ios\/(Meh\/Typography\.swift|project\.yml)$|crates\/meh-app\/src\/(theme|motion)\.rs$|crates\/meh-client\/src\/empty_states\.rs$|web\/conversation\/dev\/looks\.ts$|scripts\/package\.sh$)/;
+const LICENSES_CHECK = /(^|\/)(Cargo\.(toml|lock)|package(-lock)?\.json|Package\.resolved|build\.gradle(\.kts)?|libs\.versions\.toml|.*\.lockfile)$|^ios\/project\.yml$|^crates\/meh-client\/assets\/licenses\.json$|^scripts\/licenses\//;
+const ALL_SCRIPTS_CHECK = /^(scripts\/|agents\/|\.githooks\/|\.github\/|mise\.(toml|lock)$|rust-toolchain\.toml$|Cargo\.(toml|lock)$|rules\/|sgconfig\.yml$|release-notes\/)/;
+const MISE_TASK_CHECK = /(^\.node-version$|\.(md|sh|mjs|rs|swift)$)/;
+const NODE_LINE_CHECK = /(^\.node-version$|^web\/(conversation|site)\/package\.json$)/;
 
-export function formatCommand(changes, hasFile = (file) => lstatSync(resolve(root, file), { throwIfNoEntry: false })?.isFile() ?? false) {
+const isRegularFile = (file) => lstatSync(resolve(root, file), { throwIfNoEntry: false })?.isFile() ?? false;
+
+export function formatCommand(changes, hasFile = isRegularFile) {
   if (!changes || changes.some((file) => FULL_FORMAT.test(file))) return ['cargo', 'fmt', '--all', '--check'];
   const rust = changes.filter((file) => file.endsWith('.rs') && hasFile(file));
   if (!rust.length) return null;
   return ['rustfmt', '--edition', '2024', '--check', '--config', 'skip_children=true', '--', ...rust];
 }
 
-const quickChecks = (changes) => {
-  const format = formatCommand(changes);
+export function rulesCommand(changes, hasFile = isRegularFile) {
+  const base = ['web/conversation/node_modules/.bin/ast-grep', 'scan', '--no-ignore', 'hidden'];
+  if (!changes || changes.some((file) => FULL_RULES.test(file))) return base;
+  const files = changes.filter((file) => hasFile(file));
+  if (!files.length) return null;
+  return [...base, '--', ...files];
+}
+
+export function scriptTestsFor(changes) {
+  if (!changes || changes.some((file) => ALL_SCRIPTS_CHECK.test(file))) {
+    return ['scripts/**/*.test.mjs', 'agents/claude.test.mjs'];
+  }
+  const tests = ['scripts/docs.test.mjs'];
+  if (changes.some((file) => MISE_TASK_CHECK.test(file))) tests.push('scripts/mise.test.mjs');
+  if (changes.some((file) => NODE_LINE_CHECK.test(file))) tests.push('scripts/node.test.mjs');
+  if (changes.some((file) => /^(crates|extensions)\//.test(file))) tests.push('scripts/checks.test.mjs');
+  if (changes.some((file) => /^(crates\/meh-extensions\/|extensions\/)/.test(file))) tests.push('scripts/interface.test.mjs');
+  if (changes.some((file) => /^crates\/meh-extensions\//.test(file))) tests.push('scripts/asserts.test.mjs');
+  if (changes.some((file) => /^(ios\/|android\/|crates\/meh-phone\/)/.test(file))) tests.push('scripts/phone-asks.test.mjs');
+  if (changes.some((file) => /^(ios\/|android\/)/.test(file))) tests.push('scripts/phone-icons.test.mjs');
+  if (changes.some((file) => /^ios\/project\.yml$/.test(file))) tests.push('scripts/mac-release.test.mjs');
+  return tests;
+}
+
+export function quickCheckSpecs(changes, hasFile = isRegularFile) {
+  const any = (pattern) => !changes || changes.some((file) => pattern.test(file));
+  const hasDeleted = changes ? changes.some((file) => !hasFile(file)) : false;
+  const format = formatCommand(changes, hasFile);
+  const rules = rulesCommand(changes, hasFile);
+  const scripts = scriptTestsFor(changes);
+  const checkSite = hasDeleted || any(SITE_CHECK);
   return [
-    ...(format ? [run('format', format)] : []),
-    run('rules for code', ['web/conversation/node_modules/.bin/ast-grep', 'scan', '--no-ignore', 'hidden']),
-    run('conversation types', ['npm', '--prefix', 'web/conversation', 'run', 'check']),
-    run('extension types', ['web/conversation/node_modules/.bin/tsc', '-p', 'crates/meh-extensions']),
-    run('extension sandbox types', ['web/conversation/node_modules/.bin/tsc', '-p', 'crates/meh-extensions/tsconfig.main.json']),
-    run('extension icons', ['node', 'scripts/extension-icons.mjs', '--check']),
-    run('conversation', ['npm', '--prefix', 'web/conversation', 'test']),
-    run('site', ['npm', '--prefix', 'web/site', 'test']),
-    run('scripts', ['node', '--test', 'scripts/**/*.test.mjs', 'agents/claude.test.mjs']),
-    run('licenses', ['node', 'scripts/licenses/licenses.mjs', '--check']),
+    ...(format ? [['format', format]] : []),
+    ...(rules ? [['rules for code', rules]] : []),
+    ...(any(CONVERSATION_CHECK) ? [['conversation types', ['npm', '--prefix', 'web/conversation', 'run', 'check']]] : []),
+    ...(any(EXTENSION_TYPES_CHECK) ? [
+      ['extension types', ['web/conversation/node_modules/.bin/tsc', '-p', 'crates/meh-extensions']],
+      ['extension sandbox types', ['web/conversation/node_modules/.bin/tsc', '-p', 'crates/meh-extensions/tsconfig.main.json']],
+    ] : []),
+    ...(any(EXTENSION_ICONS_CHECK) ? [['extension icons', ['node', 'scripts/extension-icons.mjs', '--check']]] : []),
+    ...(any(CONVERSATION_CHECK) ? [['conversation', ['npm', '--prefix', 'web/conversation', 'test']]] : []),
+    ...(checkSite ? [['site', ['npm', '--prefix', 'web/site', 'test']]] : []),
+    ['scripts', ['node', '--test', ...scripts]],
+    ...(any(LICENSES_CHECK) ? [['licenses', ['node', 'scripts/licenses/licenses.mjs', '--check']]] : []),
   ];
-};
+}
+
+const quickChecks = (changes) => quickCheckSpecs(changes).map(([name, command]) => run(name, command));
 
 async function testExtension(name) {
   const said = await run(`the extension ${name}`, ['node', '--test', `extensions/${name}/test/*.test.mjs`]);

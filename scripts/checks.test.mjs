@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import test from 'node:test';
-import { andWhatUsesThem, changedBy, compilesAndroid, cratesHere, extensionsToTest, folderOf, formatCommand, inTree, LINT, lintedForAMac, linksForAMac, touchesAHarness, whatAMacLinks } from './checks.mjs';
+import { andWhatUsesThem, changedBy, compilesAndroid, cratesHere, extensionsToTest, folderOf, formatCommand, inTree, LINT, lintedForAMac, linksForAMac, quickCheckSpecs, rulesCommand, scriptTestsFor, touchesAHarness, whatAMacLinks } from './checks.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const crates = cratesHere();
@@ -52,6 +52,33 @@ test('staged format checks only staged Rust files unless build configuration cha
     formatCommand(['README.md', 'crates/meh-version/src/lib.rs'], always),
     ['rustfmt', '--edition', '2024', '--check', '--config', 'skip_children=true', '--', 'crates/meh-version/src/lib.rs'],
   );
+});
+
+test('staged quick checks scope rules, types, site, licenses, and script tests to what changed', () => {
+  const always = () => true;
+  const names = (changes, hasFile = always) => quickCheckSpecs(changes, hasFile).map(([name]) => name);
+  assert.deepEqual(rulesCommand(['docs/architecture.md'], always), ['web/conversation/node_modules/.bin/ast-grep', 'scan', '--no-ignore', 'hidden', '--', 'docs/architecture.md']);
+  assert.deepEqual(rulesCommand(['rules/no-comments.yml'], always), ['web/conversation/node_modules/.bin/ast-grep', 'scan', '--no-ignore', 'hidden']);
+  assert.deepEqual(names(['docs/architecture.md']), ['rules for code', 'scripts']);
+  assert.deepEqual(scriptTestsFor(['docs/architecture.md']), ['scripts/docs.test.mjs', 'scripts/mise.test.mjs']);
+  assert.deepEqual(names(['crates/mehd/src/daemon.rs']), ['format', 'rules for code', 'scripts']);
+  assert.deepEqual(scriptTestsFor(['crates/mehd/src/daemon.rs']), ['scripts/docs.test.mjs', 'scripts/mise.test.mjs', 'scripts/checks.test.mjs']);
+  assert.deepEqual(names(['android/app/src/main/java/tools/meh/phone/Shell.kt']), ['rules for code', 'scripts']);
+  assert.deepEqual(scriptTestsFor(['android/app/src/main/java/tools/meh/phone/Shell.kt']), ['scripts/docs.test.mjs', 'scripts/phone-asks.test.mjs', 'scripts/phone-icons.test.mjs']);
+  assert.deepEqual(scriptTestsFor(['ios/Meh/ThreadScreen.swift']), ['scripts/docs.test.mjs', 'scripts/mise.test.mjs', 'scripts/phone-asks.test.mjs', 'scripts/phone-icons.test.mjs']);
+  assert.deepEqual(scriptTestsFor(['.node-version']), ['scripts/docs.test.mjs', 'scripts/mise.test.mjs', 'scripts/node.test.mjs']);
+  assert.deepEqual(scriptTestsFor(['ios/project.yml']), ['scripts/docs.test.mjs', 'scripts/phone-asks.test.mjs', 'scripts/phone-icons.test.mjs', 'scripts/mac-release.test.mjs']);
+  for (const file of ['crates/meh-pages/view.html', 'crates/meh-pages/shown.html', 'crates/meh-extensions/meh.d.ts', 'crates/meh-proto/tests/cards.json']) {
+    assert.ok(names([file]).includes('conversation'), file);
+  }
+  for (const file of ['web/site/src/pages/index.astro', 'DESIGN.md', 'brand/ios/icon.png', 'ios/Meh/Typography.swift', 'crates/meh-app/src/motion.rs', 'crates/meh-app/src/theme.rs', 'crates/meh-client/src/empty_states.rs', 'scripts/package.sh']) {
+    assert.ok(names([file]).includes('site'), file);
+  }
+  assert.ok(names(['crates/mehd/src/deleted.rs'], () => false).includes('site'), 'deletions check site code links');
+  assert.deepEqual(names(['extensions/sentry/tools.meh/main.ts']), ['rules for code', 'extension types', 'extension sandbox types', 'scripts']);
+  assert.deepEqual(names(['ios/project.yml']), ['rules for code', 'site', 'scripts', 'licenses']);
+  assert.equal(names(undefined).length, 10);
+  assert.deepEqual(scriptTestsFor(['scripts/checks.mjs']), ['scripts/**/*.test.mjs', 'agents/claude.test.mjs']);
 });
 
 test('agents lint with what the checks do, so nothing is linted twice', () => {
@@ -119,7 +146,7 @@ test('mehd is linked for a Mac again only when what it links differs, whichever 
 });
 
 test('the real agents run when what meh does with them changes, or nobody says what did', () => {
-  for (const file of ['agents/claude.mjs', 'crates/mehd/src/adapter.rs', 'crates/mehd/src/adapter/agents.rs', 'crates/mehd/src/harness/adapted.rs', 'crates/meh-harness/src/rpc.rs', 'extensions/codex/native/src/session.rs', 'crates/mehd/src/worker/actor/session_probe.rs', 'crates/mehd/src/worker/actor/idle.rs', 'crates/meh-gateway/src/components/connectors/service_proxy.rs', 'crates/meh-daemon-common/src/mcp.rs', 'crates/mehd/tests/all/harness/mind.rs', 'crates/mehd/tests/all/adapted.rs', 'extensions/pi/session.mjs']) {
+  for (const file of ['agents/claude.mjs', 'crates/meh-acp/src/lib.rs', 'crates/mehd/src/adapter.rs', 'crates/mehd/src/adapter/agents.rs', 'crates/mehd/src/harness/adapted.rs', 'crates/meh-harness/src/rpc.rs', 'extensions/codex/native/src/session.rs', 'crates/mehd/src/worker/actor/session_probe.rs', 'crates/mehd/src/worker/actor/idle.rs', 'crates/meh-gateway/src/components/connectors/service_proxy.rs', 'crates/meh-daemon-common/src/mcp.rs', 'crates/mehd/tests/all/harness/mind.rs', 'crates/mehd/tests/all/adapted.rs', 'extensions/pi/session.mjs']) {
     assert.ok(existsSync(join(root, file)) && touchesAHarness(['README.md', file]), file);
   }
   assert.ok(touchesAHarness(undefined));

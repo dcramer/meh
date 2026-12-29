@@ -9,6 +9,11 @@ publish = false
 [lints]
 workspace = true
 
+[[bin]]
+name = "mehd"
+path = "src/main.rs"
+test = false
+
 [dependencies]
 meh-bundle.workspace = true
 meh-acp.workspace = true
