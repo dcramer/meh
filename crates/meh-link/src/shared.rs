@@ -106,15 +106,28 @@ impl State {
     }
 
     fn ensure_chat_rooms(&mut self, now_ms: u64) {
-        let groups: BTreeSet<_> = self.profiles.values().map(|it| it.group.clone()).collect();
-        let have_one: BTreeSet<_> = self.chats.values().map(|it| it.group.clone()).collect();
-        for group in groups.difference(&have_one).cloned() {
-            let room = ChatRoom {
-                group,
-                ..ChatRoom::default()
-            };
-            self.chats.insert(ChatId::made_at(now_ms), room);
+        let groups: BTreeSet<_> = self
+            .profiles
+            .values()
+            .map(|it| it.group.clone())
+            .chain(self.spaces.values().map(|it| it.group.clone()))
+            .collect();
+        for group in groups {
+            self.ensure_chat_room(group, now_ms);
         }
+    }
+
+    pub fn ensure_chat_room(&mut self, group: Option<String>, now_ms: u64) -> ChatId {
+        if let Some(id) = self.chat_in(&group) {
+            return id;
+        }
+        let id = ChatId::made_at(now_ms);
+        let room = ChatRoom {
+            group,
+            ..ChatRoom::default()
+        };
+        self.chats.insert(id, room);
+        id
     }
 
     pub fn repositories_for(&self, device: DeviceId) -> Vec<String> {
@@ -162,10 +175,18 @@ impl State {
         self.project_of(target).is_some_and(|it| it.is_folder)
     }
 
-    pub fn chat_of(&self, profile: ProfileId) -> Option<ChatId> {
-        let group = &self.profiles.get(&profile)?.group;
+    pub fn chat_in(&self, group: &Option<String>) -> Option<ChatId> {
         let mut chats = self.chats.iter();
         chats.find(|(_, it)| it.group == *group).map(|(id, _)| *id)
+    }
+
+    pub fn chat_for(&self, target: impl Into<ThreadTarget>) -> Option<ChatId> {
+        self.chat_in(self.group_of(target)?)
+    }
+
+    pub fn chat_of(&self, profile: ProfileId) -> Option<ChatId> {
+        let group = &self.profiles.get(&profile)?.group;
+        self.chat_in(group)
     }
 
     pub fn project_at(&self, remote: &str) -> Option<ProjectId> {

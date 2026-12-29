@@ -63,6 +63,14 @@ pub fn settle(core: &mut Core) {
         extensions::put_in(step)?;
         extensions::forget_what_acts_while_off(step)?;
         sign_ins::forget(step)?;
+        if step
+            .settings()
+            .spaces
+            .values()
+            .any(|its| step.settings().chat_in(&its.group).is_none())
+        {
+            step.edit(|_| Ok(()))?;
+        }
         forget_files_without_request(step.tx())?;
         exports::forget(step)
     });

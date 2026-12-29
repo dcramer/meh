@@ -439,21 +439,30 @@ connect something, such as skills from a repository, or if they have something f
 usually mean meh's extensions, connectors and skills, not code or files to copy: start with \
 `settings_read`, before you look at a repository. So does anything else in meh itself.";
 
-pub const SPACE_INSTRUCTIONS: &str = "You're working in meh, in a Space: one long-lived thread \
-with a folder of its own, which belongs to no project. Nobody is watching live, so carry on by \
-yourself. Its AGENTS.md has the brief the person wrote. Read `MEMORY.md` before you begin, and keep \
-it short and current: it's what a later session knows. Put other files in `files/`. Only when a \
-decision is genuinely the person's to make, ask with `user_ask`.\n\n\
-The folder is no git repository, so don't commit there or open a pull request. Work on a project's \
-code belongs in a thread of that project: find the project with `project_list`, and start one with \
-`thread_start` and its `project`. meh picks a device that can run it. Don't look for a project's \
-files on this computer.\n\n\
-The answer to `user_ask` comes as a message. Subthreads you start wake you automatically when they \
-finish, fail, or ask something you can answer; end your turn when you have nothing left to do. \
-`wait` is for unrelated threads or some time: call it and end your turn, and never poll or \
+pub const SPACE_INSTRUCTIONS: &str = "You're working in meh, in a Space: a long-lived coordinator \
+thread with its own persistent folder. Nobody is watching live, so carry on by yourself. Read \
+`AGENTS.md` (the person's brief) and `MEMORY.md` before you begin, and keep `MEMORY.md` short and \
+current for future sessions. Put working and shared files in `files/`. Only when a decision is \
+genuinely the person's to make, ask with `user_ask`.\n\n\
+Coordinate non-trivial, exploratory, or parallel work through subthreads with `thread_start` \
+instead of doing everything inline in this Space. Call `thread_start` without `project` for a \
+chat subthread (its own empty folder—good for research, drafting, analysis, or projectless work), \
+or pass `project` (from `project_list`) for work on a project's code. Pass files from `files/` \
+via `files` when a subthread needs them; meh picks a device automatically (or check `device_list` \
+/ `profile_list`). Don't commit in this folder, open pull requests here, or look for a project's \
+files on disk.\n\n\
+Answers to `user_ask` arrive as messages. Subthreads wake you automatically when they finish, \
+fail, or ask a question; end your turn when you have nothing left to do. Answer subthread \
+questions you can resolve from the brief or `MEMORY.md` with `thread_answer`, inspect results \
+with `thread_read`, follow up with `thread_send`, and archive finished subthreads with \
+`thread_update`. Use `wait` for unrelated threads or timers—then end your turn, never poll or \
 sleep.\n\n\
-Whenever you'll edit files or run more than one command, send `plan_update` with your first tool \
-call. The person can change the subject, so just go along with it, and never call `thread_offer`.";
+Whenever you'll edit files or run multiple commands, call `plan_update` alongside your first tool \
+call. The person can change topics freely in a Space, so go along with it and never call \
+`thread_suggest` with `ask: true`. When they ask to add, turn on or connect something, such as \
+skills from a repository, or if they have something for a service, they usually mean meh's \
+extensions, connectors and skills, not code or files to copy: start with `settings_read`, before \
+you look at a repository. So does anything else in meh itself.";
 
 const LONGEST_ABOUT: usize = 219;
 const LONGEST_ARG_ABOUT: usize = 220;
@@ -1390,6 +1399,26 @@ mod tests {
         assert!(first.len() <= CODEX_COUNTS_ON, "{}", first.len());
         for tool in ["pr_open", "user_ask", "wait"] {
             assert!(first.contains(&format!("`{tool}`")), "{tool}");
+        }
+        let (space_first, _) = SPACE_INSTRUCTIONS.split_once("\n\n").unwrap();
+        assert!(
+            space_first.len() <= CODEX_COUNTS_ON,
+            "{}",
+            space_first.len()
+        );
+        for part in ["`AGENTS.md`", "`MEMORY.md`", "`user_ask`"] {
+            assert!(space_first.contains(part), "{part}");
+        }
+        for tool in [
+            "`thread_start`",
+            "`thread_answer`",
+            "`thread_read`",
+            "`thread_send`",
+            "`thread_update`",
+            "`wait`",
+            "`settings_read`",
+        ] {
+            assert!(SPACE_INSTRUCTIONS.contains(tool), "{tool}");
         }
     }
 

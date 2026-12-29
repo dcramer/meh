@@ -105,6 +105,13 @@ async fn makes(
         spaces::keep_folder(step, space)?;
         spaces::put(step, space, planned)?;
         spaces::store_brief(step, space, &brief)?;
+        if step.settings().chat_in(&planned.group).is_none() {
+            let at_ms = step.now_ms();
+            step.edit(|state| {
+                state.ensure_chat_room(planned.group.clone(), at_ms);
+                Ok(())
+            })?;
+        }
         step.log(format!("made the space {}", planned.name));
         Ok(())
     };

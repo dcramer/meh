@@ -39,7 +39,7 @@ use meh_link::{
         threads::MOST_LEVELS_BELOW,
         worker_rpc::{self, KnownComputer},
     },
-    placement::{self, SAY_WHICH_PROJECT},
+    placement,
     rpc::{RpcError, RpcErrorKind},
     shared::Where,
 };
@@ -395,13 +395,23 @@ impl Tools {
             }
             _ => worker.target(thread).map_err(error_string)?,
         };
-        let needs_a_project = matches!(
+        let uses_chats_without_a_project = matches!(
             name,
             "thread_start" | "thread_search" | "profile_list" | "device_list"
         );
-        if needs_a_project && target.space().is_some() {
-            return Err(CliError::refused(SAY_WHICH_PROJECT).hint("project_list, to see them"));
-        }
+        let target = if uses_chats_without_a_project && target.space().is_some() {
+            match local_device.state().chat_for(target) {
+                Some(chat) => chat.into(),
+                None => {
+                    return Err(CliError::refused(
+                        "this space has no chat room yet, so pass a project or update the gateway",
+                    )
+                    .hint("project_list, to see projects"));
+                }
+            }
+        } else {
+            target
+        };
         name_threads(local_device, thread, target, &mut arguments).await?;
         match name {
             "thread_start" => start(local_device, thread, target, read(arguments)?, call_id).await,
@@ -648,8 +658,8 @@ impl Tools {
                         worker.brings_commits(which, thread).await,
                     );
                     let said = describe(local_device, which, limit, at, text_offset).await?;
-                    let other_project =
-                        is_other_project.then(|| projects::short_name(local_device, listed.target));
+                    let other_project = (is_other_project && listed.target.project().is_some())
+                        .then(|| projects::short_name(local_device, listed.target));
                     merge_thread_read(said, other_project, None, None, None, caller_is_parent)
                 } else {
                     let what = gateway_rpc::Describe {
@@ -660,8 +670,8 @@ impl Tools {
                     };
                     let said = local_device.ask(what).await?;
                     let device = Some(local_device.device_name(&listed));
-                    let other_project =
-                        is_other_project.then(|| projects::short_name(local_device, listed.target));
+                    let other_project = (is_other_project && listed.target.project().is_some())
+                        .then(|| projects::short_name(local_device, listed.target));
                     let (fetched_branch, fetch_error) = if is_other_project {
                         (None, None)
                     } else {
@@ -1354,17 +1364,40 @@ async fn name_threads(
     }
     let known = everyone(local_device, own, target).await?;
     let is_own = local_device.worker().target(own).map_err(error_string)? == target;
+    let mut chats: Option<Everyone> = None;
     for value in names {
         let wanted = value.as_str().unwrap_or_default();
-        let found = names::find(&known.all, wanted).or_else(|problem| match problem.exit {
-            ExitCode::Usage => names::find(known.in_project(), wanted).map_err(|_| problem),
-            _ => Err(problem),
-        });
+        let find_in = |known: &Everyone| {
+            names::find(&known.all, wanted)
+                .or_else(|problem| match problem.exit {
+                    ExitCode::Usage => names::find(known.in_project(), wanted).map_err(|_| problem),
+                    _ => Err(problem),
+                })
+                .map(|found| found.id)
+        };
+        let found = match find_in(&known) {
+            Ok(found) => Ok(found),
+            Err(problem) if problem.exit != ExitCode::Usage && target.space().is_some() => {
+                if chats.is_none()
+                    && let Some(chat) = local_device.state().chat_for(target)
+                {
+                    chats = Some(everyone(local_device, own, chat.into()).await?);
+                }
+                match chats.as_ref().map(find_in) {
+                    Some(Ok(found)) => Ok(found),
+                    Some(Err(chat_problem)) if chat_problem.exit == ExitCode::Usage => {
+                        Err(chat_problem)
+                    }
+                    _ => Err(problem),
+                }
+            }
+            Err(problem) => Err(problem),
+        };
         let found = found.map_err(|problem| match &known.why_not_all {
             Some(why) if problem.exit != ExitCode::Usage => why.clone().into(),
             _ => without_saying_if_another_project_has_it(problem, wanted, is_own),
         });
-        *value = json!(found?.id);
+        *value = json!(found?);
     }
     Ok(())
 }
@@ -1891,7 +1924,7 @@ async fn start(
         "title": title,
         "auto_wake": true,
     });
-    if is_in_another {
+    if is_in_another && target.project().is_some() {
         reply["project"] = json!(projects::short_name(local_device, target));
     }
     if let Some(computer) = computer
@@ -2339,7 +2372,7 @@ async fn list(
             thread: names::name(&all, thread),
             title: &thread.summary().title,
             state: state(&thread.listed),
-            project: (thread.listed.target != target)
+            project: (thread.listed.target != target && thread.listed.target.project().is_some())
                 .then(|| projects::short_name(local_device, thread.listed.target)),
             device: (thread.listed.worker != local_device.own())
                 .then_some(thread.computer.as_str()),

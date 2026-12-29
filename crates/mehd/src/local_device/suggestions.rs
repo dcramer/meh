@@ -7,7 +7,7 @@ use meh_daemon_common::{formatting::error_string, thread_validation::ThreadValid
 use meh_link::{
     api::{StartThread, SuggestionAct, ancestors, threads::MOST_LEVELS_BELOW, worker_rpc},
     habitat::{HabitatKind, Wanted},
-    placement::{self, SAY_WHICH_PROJECT},
+    placement,
     rpc::RpcError,
     shared::Where,
 };
@@ -126,7 +126,11 @@ impl LocalDevice {
                 ));
             }
             Some(other) => other.id.into(),
-            None if its_own.space().is_some() => return Err(SAY_WHICH_PROJECT.to_owned()),
+            None if its_own.space().is_some() => self
+                .state()
+                .chat_for(its_own)
+                .ok_or_else(|| "this space has no chat room yet".to_owned())?
+                .into(),
             None => its_own,
         };
         if task.subthread {
@@ -228,9 +232,13 @@ impl LocalDevice {
             .planned_start(thread, &key, person)
             .await
             .map_err(error_string)?;
+        let on = match its_own {
+            ThreadTarget::Space(_) => Where::Anywhere,
+            ThreadTarget::Project(_) | ThreadTarget::Chat(_) => Where::Computer { id: self.own() },
+        };
         let new = StartThread {
             id,
-            on: Where::Computer { id: self.own() },
+            on,
             target,
             profile: own.profile,
             choice: own.choice,

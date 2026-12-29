@@ -274,8 +274,6 @@ async fn an_agent_in_a_space_works_through_threads_of_projects() {
         start.as_object_mut().unwrap().extend(more);
         start
     };
-    let refused = uses("thread_start", start(json!({}))).await;
-    assert!(refused.contains("project_list"), "{refused}");
     let started = uses("thread_start", start(json!({"project": "api"}))).await;
     let started: Value = serde_json::from_str(&started).unwrap();
     assert_eq!(started["title"], "Test", "{started}");
@@ -288,4 +286,224 @@ async fn an_agent_in_a_space_works_through_threads_of_projects() {
     meh_testing::until(index, has_child).await;
     let hears = async || s.told();
     meh_testing::until(hears, |told| told.contains("SubthreadFinished")).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_projectless_space_coordinates_work_through_chat_subthreads() {
+    let remote = remote().await;
+    remote.net.works();
+    remote.ready().await;
+    tokio::spawn(remote.local_device.clone().follow());
+    tokio::spawn(remote.local_device.clone().bring_facts_to_threads());
+    tokio::spawn(
+        remote
+            .local_device
+            .clone()
+            .deliver_subthread_notifications(),
+    );
+    let enable = Change::Advanced {
+        limit: LimitChange::Spaces(true),
+        from: None,
+    };
+    change(&remote.app, [Asks::Set(enable)]).await;
+    let space = SpaceId::made_at(2);
+    let made = remote
+        .app
+        .ask(CreateSpace {
+            id: space,
+            name: "Home".into(),
+            owner_device_id: remote.worker,
+            group: Some("Personal".into()),
+            linked_projects: Default::default(),
+            icon: None,
+            brief: Some("Keep the house running.".into()),
+        })
+        .await
+        .unwrap();
+    let personal_chat = remote
+        .net
+        .gateway
+        .index()
+        .state
+        .chat_in(&Some("Personal".into()))
+        .expect("a space's group gets a chat room");
+    let spaces_dir = remote.net.dir.join("gpu-01/spaces").join(space.to_string());
+    let agents = fs::read_to_string(spaces_dir.join("AGENTS.md")).unwrap();
+    assert!(agents.contains("without `project`"), "{agents}");
+    assert!(!agents.contains("## Linked projects"), "{agents}");
+    assert!(agents.contains("Keep the house running."), "{agents}");
+
+    let first = SendToSpace {
+        space,
+        id: MessageId::made_at(1),
+        content: vec![Block::text("Plan renovations")],
+        profile: Some(remote.profile),
+        choice: Some(ModelChoice {
+            model: "m".into(),
+            effort: None,
+        }),
+        seen: None,
+    };
+    let thread = remote.app.ask(first).await.unwrap().thread;
+    assert_eq!(thread, made.thread_id);
+    let worker = remote.local_device.worker();
+    settled(worker).await;
+    let is_ready = async || {
+        let index = remote.net.gateway.index();
+        let has_thread = index.threads.contains_key(&thread);
+        let has_chat = remote.local_device.state().chat_for(space) == Some(personal_chat);
+        let takes_chat = index
+            .workers
+            .get(&remote.worker)
+            .is_some_and(|info| info.takes_chat(personal_chat));
+        has_thread && has_chat && takes_chat
+    };
+    meh_testing::until(is_ready, |ready| *ready).await;
+
+    fs::write(spaces_dir.join("files/notes.txt"), "Roof quote").unwrap();
+
+    let tools = Tools::new();
+    tools.connect(remote.local_device.clone());
+    let uses = async |name: &'static str, arguments: Value| {
+        let used = soon(tools.run(thread, name, arguments)).await;
+        used.unwrap_or_else(|problem| problem.to_string())
+    };
+
+    let profiles: Value = serde_json::from_str(&uses("profile_list", json!({})).await).unwrap();
+    assert!(
+        !profiles["profiles"].as_array().unwrap().is_empty(),
+        "{profiles}"
+    );
+    let devices: Value = serde_json::from_str(&uses("device_list", json!({})).await).unwrap();
+    assert!(
+        !devices["devices"].as_array().unwrap().is_empty(),
+        "{devices}"
+    );
+
+    let started = uses(
+        "thread_start",
+        json!({
+            "prompt": "Research roofing contractors",
+            "title": "Research roofers",
+            "files": ["files/notes.txt"],
+        }),
+    )
+    .await;
+    let started: Value = serde_json::from_str(&started).unwrap();
+    assert_eq!(started["title"], "Research roofers", "{started}");
+    assert!(started.get("project").is_none(), "{started}");
+    let child: ThreadId = started["id"].as_str().unwrap().parse().unwrap();
+
+    let index = async || remote.net.gateway.index();
+    let has_child = |index: &Index| {
+        index.threads.get(&child).is_some_and(|its| {
+            its.summary.parent == Some(thread) && its.target == personal_chat.into()
+        })
+    };
+    meh_testing::until(index, has_child).await;
+    let hears = async || told(&remote.local_device, thread);
+    meh_testing::until(hears, |told| told.contains("SubthreadFinished")).await;
+
+    let listed: Value = serde_json::from_str(&uses("thread_list", json!({})).await).unwrap();
+    let rows = listed["threads"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{listed}");
+    assert_eq!(rows[0]["title"], "Research roofers", "{listed}");
+    assert!(rows[0].get("project").is_none(), "{listed}");
+
+    let read: Value =
+        serde_json::from_str(&uses("thread_read", json!({"thread": rows[0]["thread"]})).await)
+            .unwrap();
+    assert_eq!(read["title"], "Research roofers", "{read}");
+    assert!(read.get("project").is_none(), "{read}");
+
+    let found: Value =
+        serde_json::from_str(&uses("thread_search", json!({"words": "roofing"})).await).unwrap();
+    assert!(found.get("project").is_none(), "{found}");
+    let matches = found["matches"].as_array().unwrap();
+    assert_eq!(matches.len(), 1, "{found}");
+
+    let suggested: Value = serde_json::from_str(
+        &uses(
+            "thread_suggest",
+            json!({
+                "title": "Compare quotes",
+                "prompt": "Compare the roofing quotes",
+                "why": "Needs a side-by-side breakdown.",
+                "subthread": true,
+            }),
+        )
+        .await,
+    )
+    .unwrap();
+    assert_eq!(suggested["suggested"], true, "{suggested}");
+    assert!(suggested.get("project").is_none(), "{suggested}");
+
+    let suggestion = worker.suggestions(thread).unwrap()[0].id;
+    remote
+        .app
+        .ask(ActOnSuggestion {
+            thread,
+            suggestion,
+            act: SuggestionAct::Start,
+        })
+        .await
+        .unwrap();
+    let EventKind::SuggestionOver {
+        end:
+            SuggestionEnd::Started {
+                thread: from_suggestion,
+                subthread: true,
+            },
+        ..
+    } = worker.how_it_ended(thread, suggestion).unwrap().unwrap()
+    else {
+        panic!("expected started subthread from suggestion");
+    };
+    let index = async || remote.net.gateway.index();
+    let has_suggested = |index: &Index| {
+        index.threads.get(&from_suggestion).is_some_and(|its| {
+            its.summary.parent == Some(thread) && its.target == personal_chat.into()
+        })
+    };
+    meh_testing::until(index, has_suggested).await;
+
+    let standalone = ThreadId::made_at(99);
+    remote
+        .app
+        .ask(StartThread {
+            id: standalone,
+            on: Where::Computer { id: remote.worker },
+            target: personal_chat.into(),
+            profile: remote.profile,
+            choice: ModelChoice {
+                model: "m".into(),
+                effort: None,
+            },
+            content: vec![Block::text("Check gutter cleaning options")],
+            parent: None,
+            sender: None,
+            title: Some("Gutter cleaning".into()),
+            notes: Default::default(),
+            message: None,
+            may_wait: false,
+            habitat: None,
+            prompt_source: None,
+        })
+        .await
+        .unwrap();
+    settled(worker).await;
+    let index = async || remote.net.gateway.index();
+    let has_standalone = |index: &Index| index.threads.contains_key(&standalone);
+    meh_testing::until(index, has_standalone).await;
+
+    let found_other: Value =
+        serde_json::from_str(&uses("thread_search", json!({"words": "gutter"})).await).unwrap();
+    let other_matches = found_other["matches"].as_array().unwrap();
+    assert_eq!(other_matches.len(), 1, "{found_other}");
+    let read_other: Value = serde_json::from_str(
+        &uses("thread_read", json!({"thread": other_matches[0]["thread"]})).await,
+    )
+    .unwrap();
+    assert_eq!(read_other["title"], "Gutter cleaning", "{read_other}");
+    assert!(read_other.get("project").is_none(), "{read_other}");
 }

@@ -21,7 +21,7 @@ use meh_link::{
 };
 use meh_proto::{
     event::ModelChoice,
-    id::{DeviceId, ProfileId, ProjectId, ThreadId},
+    id::{ChatId, DeviceId, ProfileId, ProjectId, ThreadId},
     profile::{Account, Harness},
     thread::{Needs, ThreadTarget},
 };
@@ -283,8 +283,25 @@ fn usual_profile(index: &Index, target: ThreadTarget, on: Option<&Where>) -> Opt
 }
 
 pub fn targets(state: &State) -> impl Iterator<Item = ThreadTarget> {
+    let has_profile = |id: &ChatId| {
+        state
+            .profiles_on()
+            .any(|(profile, _)| state.chat_of(*profile) == Some(*id))
+    };
     let projects = state.projects.keys().copied().map(ThreadTarget::Project);
-    projects.chain(state.chats.keys().copied().map(ThreadTarget::Chat))
+    let with_profile = state
+        .chats
+        .keys()
+        .copied()
+        .filter(move |id| has_profile(id))
+        .map(ThreadTarget::Chat);
+    let without_profile = state
+        .chats
+        .keys()
+        .copied()
+        .filter(move |id| !has_profile(id))
+        .map(ThreadTarget::Chat);
+    projects.chain(with_profile).chain(without_profile)
 }
 
 pub fn likely_target(
@@ -999,6 +1016,33 @@ mod tests {
         assert_eq!(likely_target([a, b], None), Some(a));
         assert_eq!(likely_target([a, b], Some(b)), Some(b));
         assert_eq!(likely_target([b], None), Some(b));
+
+        let mut state = State::default();
+        let space_only = ChatId::made_at(1);
+        let with_profile = ChatId::made_at(2);
+        state.chats.insert(
+            space_only,
+            meh_link::shared::ChatRoom {
+                group: Some("Personal".into()),
+                ..Default::default()
+            },
+        );
+        state
+            .chats
+            .insert(with_profile, meh_link::shared::ChatRoom::default());
+        state.profiles.insert(
+            ProfileId::made_at(1),
+            meh_link::shared::Profile {
+                name: "Codex".into(),
+                harness: Harness::Codex,
+                account: Account::key("sk-1234"),
+                group: None,
+            },
+        );
+        assert_eq!(
+            likely_target(targets(&state), None),
+            Some(with_profile.into())
+        );
     }
 
     fn add_computer(bench: &mut Bench, name: &str, info: WorkerInfo) -> DeviceId {

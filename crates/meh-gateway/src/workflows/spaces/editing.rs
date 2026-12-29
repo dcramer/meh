@@ -80,6 +80,13 @@ pub(super) async fn update_space(
             if has_image(&before) && !has_image(&next) {
                 spaces::set_icon(step, space, None)?;
             }
+            if step.settings().chat_in(&next.group).is_none() {
+                let at_ms = step.now_ms();
+                step.edit(|state| {
+                    state.ensure_chat_room(next.group.clone(), at_ms);
+                    Ok(())
+                })?;
+            }
             Ok(next)
         })
     })

@@ -92,7 +92,8 @@ pub async fn search(
     let truncated = matches.len() > limit || device_capped;
     matches.truncate(limit);
     let is_own = local_device.worker().target(own).map_err(error_string)? == target;
-    let other_project = (!is_own).then(|| projects::short_name(local_device, target));
+    let other_project =
+        (!is_own && target.project().is_some()).then(|| projects::short_name(local_device, target));
     let devices = local_device.state().devices;
     let unsearched_devices: Vec<String> = found
         .no_answer

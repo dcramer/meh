@@ -82,7 +82,7 @@ impl Rights<'_> {
         let parent = parent.and_then(|parent| self.index.threads.get(&parent));
         let state = &self.index.state;
         let is_beside = parent.is_none_or(|parent| {
-            let is_beside = || placement::is_beside(state, parent.target, start.target);
+            let is_beside = || placement::may_start_below(state, parent.target, start.target);
             parent.target == start.target || !parent.summary.is_sandboxed && is_beside()
         });
         let sender = start.sender.as_ref();

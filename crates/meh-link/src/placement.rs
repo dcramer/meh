@@ -1116,6 +1116,16 @@ pub fn is_beside(
     other.project().is_some() && shares_a_group(state, own, other)
 }
 
+pub fn may_start_below(
+    state: &State,
+    own: impl Into<ThreadTarget>,
+    other: impl Into<ThreadTarget>,
+) -> bool {
+    let (own, other) = (own.into(), other.into());
+    is_beside(state, own, other)
+        || (own.space().is_some() && other.is_chat() && shares_a_group(state, own, other))
+}
+
 pub fn all_beside(state: &State, own: impl Into<ThreadTarget>) -> Vec<ProjectBeside> {
     let own = own.into();
     let its = state.projects.iter();
@@ -2304,6 +2314,28 @@ mod tests {
         assert!(may_reach(state, space.into(), notes.into()));
         assert!(!may_reach(state, space.into(), others.into()));
         assert!(!is_beside(state, notes, space), "it's no project");
+
+        let default_chat = ChatId::made_at(1004);
+        let work_chat = ChatId::made_at(1005);
+        bench
+            .index
+            .state
+            .chats
+            .insert(default_chat, ChatRoom::default());
+        bench.index.state.chats.insert(
+            work_chat,
+            ChatRoom {
+                group: Some("Work".into()),
+                ..ChatRoom::default()
+            },
+        );
+        let state = &bench.index.state;
+        assert!(may_start_below(state, space, notes));
+        assert!(!may_start_below(state, space, others));
+        assert!(may_start_below(state, space, default_chat));
+        assert!(!may_start_below(state, space, work_chat));
+        assert!(!may_start_below(state, notes, default_chat));
+        assert!(!may_start_below(state, space, space));
     }
 
     #[test]

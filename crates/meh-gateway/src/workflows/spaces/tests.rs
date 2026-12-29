@@ -1108,3 +1108,61 @@ async fn an_icon_you_gave_a_space_is_there_until_you_take_it_away() {
     assert_eq!(its.icon, None);
     assert!(!png(&office.gateway) && !png(&office.bench.opened_again()));
 }
+
+#[tokio::test]
+async fn moving_a_space_to_a_group_ensures_that_group_has_a_chat_room() {
+    let office = Office::with_a_space().await;
+    let group = Some("Personal".to_owned());
+    assert!(office.gateway.index().state.chat_in(&group).is_none());
+    let change = SpaceChange::Group {
+        group: group.clone(),
+    };
+    office.updates(change).await.unwrap();
+    let chat = office
+        .gateway
+        .index()
+        .state
+        .chat_in(&group)
+        .expect("moving a space ensures a chat room for its group");
+    assert_eq!(
+        office.bench.opened_again().index().state.chat_in(&group),
+        Some(chat)
+    );
+}
+
+#[tokio::test]
+async fn startup_backfills_a_chat_room_for_an_existing_space_group() {
+    let office = Office::with_a_space().await;
+    let group = Some("Personal".to_owned());
+    office
+        .updates(SpaceChange::Group {
+            group: group.clone(),
+        })
+        .await
+        .unwrap();
+    let before = office.gateway.index().state.chat_in(&group).unwrap();
+    let deleted = office
+        .gateway
+        .with(|core| {
+            core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+                let deleted = step
+                    .tx()
+                    .execute(
+                        "DELETE FROM settings WHERE kind = 'chat' AND id = ?1",
+                        [before.to_string()],
+                    )
+                    .map_err(crate::StoreError::from)?;
+                Ok(deleted)
+            })
+        })
+        .unwrap();
+    assert_eq!(deleted, 1);
+
+    let reopened = office.bench.opened_again();
+    let backfilled = reopened
+        .index()
+        .state
+        .chat_in(&group)
+        .expect("opening the gateway backfills missing chat rooms for existing spaces");
+    assert_ne!(backfilled, before);
+}

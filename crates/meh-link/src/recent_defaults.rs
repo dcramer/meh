@@ -63,7 +63,10 @@ pub fn chats(index: &Index, picked: Option<ProfileId>) -> Option<ChatId> {
         });
         state.chat_of(*ready?)
     };
-    last.or_else(ready).or(Some(first))
+    let any_with_profile = || state.profiles_on().find_map(|(id, _)| state.chat_of(*id));
+    last.or_else(ready)
+        .or_else(any_with_profile)
+        .or(Some(first))
 }
 
 pub fn each<T: PartialEq>(index: &Index, of: impl Fn(&Listed) -> T) -> Vec<T> {
@@ -200,5 +203,29 @@ mod tests {
             Some(a),
             "that one is for others now"
         );
+    }
+
+    #[test]
+    fn chats_prefers_a_room_that_has_a_profile_over_a_space_only_group_room() {
+        let mut bench = Bench {
+            index: Index::default(),
+            next: 0,
+        };
+        let space_only = ChatId::made_at(1);
+        let default_chat = ChatId::made_at(2);
+        bench.index.state.chats.insert(
+            space_only,
+            crate::shared::ChatRoom {
+                group: Some("Personal".into()),
+                ..Default::default()
+            },
+        );
+        bench
+            .index
+            .state
+            .chats
+            .insert(default_chat, crate::shared::ChatRoom::default());
+        bench.profile(1);
+        assert_eq!(chats(&bench.index, None), Some(default_chat));
     }
 }
