@@ -47,6 +47,16 @@ pub fn handles(name: &str) -> bool {
 pub struct SpaceContents {
     briefs: BTreeMap<SpaceId, String>,
     memories: BTreeMap<SpaceId, (String, u64)>,
+    icons: BTreeMap<SpaceId, (String, Vec<u8>)>,
+}
+
+impl SpaceContents {
+    pub(super) fn icon(&self, sum: &str) -> Option<Vec<u8>> {
+        self.icons
+            .values()
+            .find(|(kept, _)| kept == sum)
+            .map(|(_, bytes)| bytes.clone())
+    }
 }
 
 pub struct Made {
@@ -316,6 +326,13 @@ impl Mock {
                         }
                     }
                 }
+                let has_image = its
+                    .icon
+                    .as_ref()
+                    .is_some_and(|icon| icon.base.image.is_some());
+                if !has_image {
+                    world.spaces.icons.remove(&space);
+                }
                 its.inputs_rev += 1;
                 world.says_space(space, Some(its.clone()));
                 reply(&its)
@@ -323,18 +340,14 @@ impl Mock {
             SetSpaceIcon::NAME => {
                 let SetSpaceIcon { space, bytes } = parse(body)?;
                 let mut its = world.space(space)?;
+                let sum = sum_of(&bytes.0);
                 let icon = Icon {
-                    sum: sum_of(&bytes.0),
+                    sum: sum.clone(),
                     fades_on_dark: false,
                     fades_on_light: false,
                 };
-                its.icon = Some(SpaceIconOverride {
-                    base: ProjectIconOverride {
-                        image: Some(icon.clone()),
-                        ..ProjectIconOverride::default()
-                    },
-                    glyph: None,
-                });
+                world.spaces.icons.insert(space, (sum, bytes.0));
+                its.icon = Some(SpaceIconOverride::from_image(icon.clone()));
                 world.says_space(space, Some(its));
                 reply(&icon)
             }
@@ -364,6 +377,7 @@ impl Mock {
                     }
                 }
                 world.deletes(its.thread_id);
+                world.spaces.icons.remove(&asked.space);
                 world.says_space(asked.space, None);
                 reply(&())
             }

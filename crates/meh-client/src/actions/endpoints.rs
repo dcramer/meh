@@ -10,7 +10,7 @@ use crate::{
 };
 use meh_link::{
     api::{
-        Endpoint, Hidden, Index,
+        Endpoint, Hidden, Index, SpaceSummary,
         agents::InstallAgent,
         connectors::{
             AddConnector, FinishSignIn, SetConnectorKey, SignOut, StartSignIn, TryConnector,
@@ -32,7 +32,7 @@ use meh_link::{
         skills::CheckSkills,
         spaces::{
             CreateSpace, DeleteSpace, GetSpaceBrief, GetSpaceMemory, PutSpaceBrief, PutSpaceMemory,
-            SetSpaceIcon, UpdateSpace,
+            SetSpaceIcon, SpaceIconOverride, UpdateSpace,
         },
         threads::{DeleteThreads, ExpireThreads, LeftAlone, ListArchived},
         updates::{
@@ -54,6 +54,7 @@ macro_rules! acts {
         $(, replaces $replaced:expr)?
         $(, makes old $($old:ident)and+)?
         $(, answers $answered:expr)?
+        $(, updates space $space_id:expr => |$answer:ident| $space_summary:expr)?
         $(, again within $within:expr)?
         $(, while away: $away:expr)?;)*) => {
         $(
@@ -81,6 +82,17 @@ macro_rules! acts {
                 $(fn shows(&self, answer: &Self::Answer, index: &Index, queries: &Queries) {
                     let $it = self;
                     queries.shows_now(&$answered, answer.clone(), Who::CantSay, index);
+                })?
+
+                $(fn space_id(&self) -> Option<SpaceId> {
+                    let $it = self;
+                    Some($space_id)
+                }
+
+                fn space_update(&self, $answer: &Self::Answer, $index: &Index) -> Option<SpaceSummary> {
+                    let $it = self;
+                    let _ = ($it, $index);
+                    $space_summary
                 })?
 
                 $(fn begins_while_away(&self) -> bool {
@@ -159,6 +171,7 @@ acts! {
         same by it;
     CreateSpace: |it, index| "create that space",
         same by it.id,
+        updates space it.id => |summary| Some(summary.clone()),
         again within FOR_A_DROP;
     CheckSkills: |it, index| "check for updates",
         same by it.repository;
@@ -198,7 +211,12 @@ acts! {
     };
     SetSource: |it, index| "change that";
     SetSpaceIcon: |it, index| "change that icon",
-        replaces it.space;
+        replaces it.space,
+        updates space it.space => |icon| {
+            let mut summary = index.spaces.get(&it.space)?.clone();
+            summary.icon = Some(SpaceIconOverride::from_image(icon.clone()));
+            Some(summary)
+        };
     SetUpExtension: |it, index| "set up that extension";
     SignInToAgent: |it, index| format!("sign in to {}", it.harness.name());
     SignOut: |it, index| format!("sign out of {}", named(index, it.connector)),
@@ -216,6 +234,7 @@ acts! {
     UpdateCommand: |it, index| format!("update {}", it.command),
         same by it;
     UpdateSpace: |it, index| format!("change {}", space_named(index, it.space)),
+        updates space it.space => |summary| Some(summary.clone()),
         again within FOR_A_DROP;
     UseCloneFolder: |it, index| change_it_on(index, it.device),
         replaces it.device;
@@ -273,6 +292,14 @@ impl<A: Act> Act for Said<A> {
 
     fn shows(&self, answer: &A::Answer, index: &Index, queries: &Queries) {
         self.act.shows(answer, index, queries);
+    }
+
+    fn space_id(&self) -> Option<SpaceId> {
+        self.act.space_id()
+    }
+
+    fn space_update(&self, answer: &A::Answer, index: &Index) -> Option<SpaceSummary> {
+        self.act.space_update(answer, index)
     }
 
     fn didnt(&self, answer: &A::Answer) -> Option<Didnt> {

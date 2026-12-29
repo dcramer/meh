@@ -56,6 +56,16 @@ pub struct SpaceIconOverride {
 }
 
 impl SpaceIconOverride {
+    pub fn from_image(image: Icon) -> Self {
+        Self {
+            base: ProjectIconOverride {
+                image: Some(image),
+                ..ProjectIconOverride::default()
+            },
+            glyph: None,
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.base.is_empty() && self.glyph.is_none()
     }

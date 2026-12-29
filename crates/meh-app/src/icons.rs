@@ -35,6 +35,24 @@ pub struct Picture {
 pub struct Icons {
     here: HashMap<String, Picture>,
     coming: BTreeSet<String>,
+    generation: u64,
+    rev: u64,
+}
+
+impl Icons {
+    pub fn reset_in_flight(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.coming.clear();
+    }
+
+    pub fn rev(&self) -> u64 {
+        self.rev
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn mark_in_flight_for_test(&mut self, sum: &str) {
+        self.coming.insert(sum.to_owned());
+    }
 }
 
 impl Picture {
@@ -60,15 +78,16 @@ impl AppState {
         self.icons.here.get(sum).cloned()
     }
 
+    pub fn icons_rev(&self) -> u64 {
+        self.icons.rev()
+    }
+
     pub fn look_for_icons(&mut self, cx: &mut Context<Self>) {
         self.board.says(LookForIcons {});
         self.bring_icons(cx);
     }
 
-    pub fn bring_icons(&mut self, cx: &mut Context<Self>) {
-        let Some(link) = self.link.clone() else {
-            return;
-        };
+    fn wanted_icons(&self) -> HashMap<String, Icon> {
         let project_icons = self
             .index
             .state
@@ -83,22 +102,35 @@ impl AppState {
             .filter_map(|(_, space)| space.icon.as_ref()?.base.image.as_ref());
         let icons = self.index.icons.values();
         let icons = icons.chain(project_icons).chain(space_icons);
-        let wanted: HashMap<_, _> = icons.map(|it| (it.sum.clone(), it.clone())).collect();
-        let gone = self
+        icons.map(|it| (it.sum.clone(), it.clone())).collect()
+    }
+
+    pub fn bring_icons(&mut self, cx: &mut Context<Self>) {
+        let Some(link) = self.link.clone() else {
+            return;
+        };
+        let wanted = self.wanted_icons();
+        let gone: Vec<_> = self
             .icons
             .here
-            .extract_if(|sum, _| !wanted.contains_key(sum));
-        for (_, picture) in gone.collect::<Vec<_>>() {
+            .extract_if(|sum, _| !wanted.contains_key(sum))
+            .collect();
+        if !gone.is_empty() {
+            self.icons.rev = self.icons.rev.wrapping_add(1);
+        }
+        for (_, picture) in gone {
             cx.drop_image(picture.image, None);
         }
+        self.icons.coming.retain(|sum| wanted.contains_key(sum));
+        let generation = self.icons.generation;
         for (sum, icon) in wanted {
             if !self.icons.here.contains_key(&sum) && self.icons.coming.insert(sum) {
-                self.bring_icon(&link, icon, cx);
+                self.bring_icon(&link, icon, generation, cx);
             }
         }
     }
 
-    fn bring_icon(&self, link: &Link, is: Icon, cx: &Context<Self>) {
+    fn bring_icon(&self, link: &Link, is: Icon, generation: u64, cx: &Context<Self>) {
         let asked = self.copies.icon(link, is.sum.clone());
         let renderer = cx.svg_renderer();
         let bringing = cx.background_spawn(async move {
@@ -109,18 +141,37 @@ impl AppState {
         cx.spawn(async move |hub, cx| {
             let image = bringing.await;
             let _ = hub.update(cx, |hub, cx| {
+                if hub.icons.generation != generation {
+                    if let Ok(image) = image {
+                        cx.drop_image(image, None);
+                    }
+                    return;
+                }
                 hub.icons.coming.remove(&is.sum);
                 let Ok(image) = image else { return };
+                if hub.icons.here.contains_key(&is.sum) || !hub.wanted_icons().contains_key(&is.sum)
+                {
+                    cx.drop_image(image, None);
+                    return;
+                }
                 let came = Instant::now();
                 let picture = Picture { image, is, came };
                 hub.icons.here.insert(picture.is.sum.clone(), picture);
+                hub.icons.rev = hub.icons.rev.wrapping_add(1);
                 cx.notify();
             });
         })
         .detach();
     }
 
-    pub fn forget_icons(&mut self) {
-        self.icons = Icons::default();
+    pub fn forget_icons(&mut self, cx: &mut Context<Self>) {
+        let had_any = !self.icons.here.is_empty();
+        for (_, picture) in self.icons.here.drain() {
+            cx.drop_image(picture.image, None);
+        }
+        if had_any {
+            self.icons.rev = self.icons.rev.wrapping_add(1);
+        }
+        self.icons.reset_in_flight();
     }
 }

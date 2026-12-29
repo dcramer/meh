@@ -7,16 +7,19 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) struct ProjectIcons {
     loaded: BTreeMap<String, Vec<u8>>,
     in_flight: BTreeSet<String>,
+    generation: u64,
 }
 
 impl ProjectIcons {
     pub(super) fn clear(&mut self) {
         self.loaded.clear();
         self.in_flight.clear();
+        self.generation = self.generation.wrapping_add(1);
     }
 
     pub(super) fn reset_in_flight(&mut self) {
         self.in_flight.clear();
+        self.generation = self.generation.wrapping_add(1);
     }
 }
 
@@ -80,6 +83,7 @@ impl Actor {
         let Some(link) = self.board.link.clone() else {
             return;
         };
+        let generation = self.project_icons.generation;
         for sum in wanted {
             if self.project_icons.loaded.contains_key(&sum)
                 || !self.project_icons.in_flight.insert(sum.clone())
@@ -90,15 +94,24 @@ impl Actor {
             let done = self.done.clone();
             self.runtime.spawn(async move {
                 let png = asked.await.ok();
-                let _ = done.send(Done::ProjectIcon(sum, png));
+                let _ = done.send(Done::ProjectIcon(generation, sum, png));
             });
         }
     }
 
-    pub(super) fn finished_project_icon(&mut self, sum: String, png: Option<Vec<u8>>) {
+    pub(super) fn finished_project_icon(
+        &mut self,
+        generation: u64,
+        sum: String,
+        png: Option<Vec<u8>>,
+    ) {
+        if self.project_icons.generation != generation {
+            return;
+        }
         self.project_icons.in_flight.remove(&sum);
         let wanted = self.wanted_project_icon_sums();
         if let Some(png) = png
+            && !self.project_icons.loaded.contains_key(&sum)
             && wanted.contains(&sum)
         {
             let added = BTreeMap::from([(sum.clone(), png.clone())]);

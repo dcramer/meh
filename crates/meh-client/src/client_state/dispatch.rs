@@ -5,7 +5,7 @@ use crate::actions::{
 use crate::live_sessions::{LiveSessions, Writers};
 use meh_link::{
     api::{
-        Endpoint, ErrorCode,
+        Endpoint, ErrorCode, News,
         profiles::{EndAgentSignIn, SendAgentSignInCode},
     },
     client::ClientError,
@@ -23,12 +23,13 @@ pub type Acted = Box<dyn FnOnce(&mut ClientState) -> Vec<Notice> + Send>;
 
 type Answered<A> = Result<<A as Act>::Answer, ClientError>;
 
-struct Ends<A: Act>(Option<(Began<A>, UnboundedSender<Happened>)>);
+struct Ends<A: Act>(Option<(Began<A>, Option<u64>, UnboundedSender<Happened>)>);
 
 impl<A: Act> Ends<A> {
     fn with(&mut self, answer: Answered<A>, is_unsure: bool) {
-        if let Some((began, happens)) = self.0.take() {
-            let ends: Acted = Box::new(move |board| board.acted(began, answer, is_unsure));
+        if let Some((began, started_space_seq, happens)) = self.0.take() {
+            let ends: Acted =
+                Box::new(move |board| board.acted(began, started_space_seq, answer, is_unsure));
             let _ = happens.send(Happened(What::Acted(ends)));
         }
     }
@@ -59,6 +60,7 @@ impl ClientState {
         };
         self.acts.stops_what_it_replaces(&act);
         self.has_changed = true;
+        let started_space_seq = act.space_id().map(|space| self.space_seq(space));
         let happens = self.happens.clone();
         self.acts.begins(act, tells, |began| {
             let (name, number) = (began.name.clone(), began.number);
@@ -68,7 +70,7 @@ impl ClientState {
                 let _ = opens.send(Happened(What::OpensPage(Which { name, number }, url)));
             });
             let act = began.act.clone();
-            let mut ends = Ends(Some((began, happens)));
+            let mut ends = Ends(Some((began, started_space_seq, happens)));
             let going = async move {
                 let answer = act.go(goes.clone()).await;
                 ends.with(answer, goes.is_unsure());
@@ -171,6 +173,7 @@ impl ClientState {
     fn acted<A: Act>(
         &mut self,
         began: Began<A>,
+        started_space_seq: Option<u64>,
         answer: Answered<A>,
         is_unsure: bool,
     ) -> Vec<Notice> {
@@ -210,6 +213,21 @@ impl ClientState {
                     one.ends(Err(not_done));
                 }
                 None => {
+                    if let Some(space) = act.space_id()
+                        && started_space_seq == Some(self.space_seq(space))
+                        && let Some(summary) = act.space_update(&answer, &self.index)
+                    {
+                        self.bump_space_seq(space);
+                        self.index.beneath(|index| {
+                            index.apply(News::Space {
+                                space,
+                                summary: Some(Box::new(summary)),
+                            });
+                        });
+                        self.show_unstarted();
+                        self.keeps_index_soon();
+                        notices.push(Notice::SpacesChanged);
+                    }
                     if let Some(said) = act.said() {
                         self.has_said(said);
                     }

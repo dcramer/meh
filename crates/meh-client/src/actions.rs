@@ -5,11 +5,11 @@ use crate::{
     query::Queries,
 };
 use meh_link::{
-    api::{Endpoint, ErrorCode, Index},
+    api::{Endpoint, ErrorCode, Index, SpaceSummary},
     client::ClientError,
     icons,
 };
-use meh_proto::id::ThreadId;
+use meh_proto::id::{SpaceId, ThreadId};
 use std::{
     any::Any,
     collections::BTreeMap,
@@ -71,6 +71,14 @@ pub trait Act: Send + Sync + 'static {
     fn makes_old(&self, _: &Queries) {}
 
     fn shows(&self, _: &Self::Answer, _: &Index, _: &Queries) {}
+
+    fn space_id(&self) -> Option<SpaceId> {
+        None
+    }
+
+    fn space_update(&self, _: &Self::Answer, _: &Index) -> Option<SpaceSummary> {
+        None
+    }
 
     fn didnt(&self, _: &Self::Answer) -> Option<Didnt> {
         None

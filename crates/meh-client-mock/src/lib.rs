@@ -43,6 +43,7 @@ use meh_link::{
         family,
         files::GetFile,
         flags::FlagEntry,
+        icons::GetIcon,
         members::TurnScope,
         notifications::{
             ClearNotifications, FinishedUpdate, ListNotifications, Notification, NotificationPage,
@@ -1295,13 +1296,22 @@ impl Fake for Mock {
         })
     }
 
-    fn file(&self, name: &'static str, _: Value) -> BoxFuture<Result<File, ClientError>> {
-        let is_drawn = name == GetDrawing::NAME;
-        let drawing = is_drawn.then(|| File {
-            mime: "image/png".to_owned(),
-            bytes: Bytes(keys::DRAWING.to_vec()),
-        });
-        Box::pin(async { drawing.ok_or_else(unavailable) })
+    fn file(&self, name: &'static str, body: Value) -> BoxFuture<Result<File, ClientError>> {
+        let found = match name {
+            GetDrawing::NAME => Some(File {
+                mime: "image/png".to_owned(),
+                bytes: Bytes(keys::DRAWING.to_vec()),
+            }),
+            GetIcon::NAME => parse::<GetIcon>(body)
+                .ok()
+                .and_then(|asked| self.lock().spaces.icon(&asked.sum))
+                .map(|bytes| File {
+                    mime: "image/png".to_owned(),
+                    bytes: Bytes(bytes),
+                }),
+            _ => None,
+        };
+        Box::pin(async { found.ok_or_else(unavailable) })
     }
 
     fn passed(&self, name: &'static str, body: Value) -> Result<Pretends, ClientError> {

@@ -14,7 +14,7 @@ use meh_link::{
     },
     icons::Icon,
     rpc::RpcError,
-    shared::{ProjectIconOverride, State as Settings},
+    shared::State as Settings,
 };
 use meh_proto::id::DeviceId;
 
@@ -211,12 +211,8 @@ pub(super) async fn set_space_icon(
     gateway.with(|core| {
         let before = spaces::find_editable(&core.view(), space)?;
         core.act(&caller, Keep::ForSure, |step| {
-            let base = ProjectIconOverride {
-                image: Some(icon.clone()),
-                ..ProjectIconOverride::default()
-            };
             let next = SpaceSummary {
-                icon: Some(SpaceIconOverride { base, glyph: None }),
+                icon: Some(SpaceIconOverride::from_image(icon.clone())),
                 ..before.clone()
             };
             spaces::set_icon(step, space, Some(drawn))?;

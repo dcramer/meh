@@ -40,6 +40,7 @@ struct Existing {
     saved: SpaceSummary,
     seen: SpaceSummary,
     seen_before_saving: SpaceSummary,
+    icons_rev: u64,
     is_saving: bool,
     next_image: Option<Vec<u8>>,
 }
@@ -103,6 +104,7 @@ impl SpaceForm {
             saved: its.clone(),
             seen: its.clone(),
             seen_before_saving: its.clone(),
+            icons_rev: around.0.read(cx).icons_rev(),
             is_saving: false,
             next_image: None,
         };
@@ -234,7 +236,9 @@ impl SpaceForm {
 
     fn follows(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let hub = self.hub.clone();
-        let index = &hub.read(cx).index;
+        let hub_read = hub.read(cx);
+        let icons_rev = hub_read.icons_rev();
+        let index = &hub_read.index;
         let Some(existing) = &mut self.existing else {
             self.its.follows(index);
             return cx.notify();
@@ -242,12 +246,19 @@ impl SpaceForm {
         let Some(now) = index.spaces.get(&self.its.id) else {
             return;
         };
+        let icons_changed = existing.icons_rev != icons_rev;
+        existing.icons_rev = icons_rev;
         if existing.seen == *now {
+            if icons_changed {
+                cx.notify();
+            }
             return;
         }
         existing.seen = now.clone();
         if !existing.is_saving {
             self.merges_what_was_seen(window, cx);
+        } else if icons_changed {
+            cx.notify();
         }
     }
 
@@ -309,7 +320,12 @@ impl SpaceForm {
             self.name
                 .update(cx, |field, cx| field.set_value(name, window, cx));
         }
-        if its.icon.base.label != self.its.icon.base.label && !is_typing(&self.letters, window, cx)
+        let clears_letters = its.icon.base.label.is_none()
+            && its.icon.base.image.is_some()
+            && !self.letters.read(cx).value().is_empty();
+        if clears_letters
+            || (its.icon.base.label != self.its.icon.base.label
+                && !is_typing(&self.letters, window, cx))
         {
             let label = its.icon.base.label.clone().unwrap_or_default();
             self.letters
@@ -492,6 +508,7 @@ impl SpaceForm {
             existing.next_image = Some(bytes);
             return;
         }
+        let sent = self.its.clone();
         self.begins_saving();
         let sets = SetSpaceIcon {
             space: self.its.id,
@@ -503,6 +520,16 @@ impl SpaceForm {
             let ended = doing.ended().await;
             let heard = form.update_in(cx, |form, window, cx| {
                 form.is_uploading = false;
+                if let Some(Ok(icon)) = &ended
+                    && let Some(existing) = &mut form.existing
+                {
+                    let now = SpaceSummary {
+                        icon: Some(SpaceIconOverride::from_image((**icon).clone())),
+                        ..existing.seen.clone()
+                    };
+                    existing.seen_before_saving = existing.seen.clone();
+                    form.merges(&sent, now, window, cx);
+                }
                 form.ends_saving(window, cx);
                 if let Some(Err(why)) = ended {
                     form.trouble = Some(why.words());
@@ -937,6 +964,205 @@ mod window_tests {
             assert_eq!(leaves(cx), ("Home lab".to_owned(), true));
             until(cx, "your name", |cx| is_named("Home lab", cx)).await;
             assert_eq!(leaves(cx), ("Home lab".to_owned(), false));
+        });
+    }
+
+    fn png_bytes(rgba: [u8; 4]) -> Vec<u8> {
+        let img = image::RgbaImage::from_fn(16, 16, |x, y| {
+            let color = if (4..12).contains(&x) && (4..12).contains(&y) {
+                rgba
+            } else {
+                [0, 0, 0, 0]
+            };
+            image::Rgba(color)
+        });
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::from(img)
+            .write_to(&mut out, image::ImageFormat::Png)
+            .unwrap();
+        out.into_inner()
+    }
+
+    #[test]
+    fn icon_edits_and_image_uploads_update_sidebar_and_form_immediately() {
+        let name = "spaces::form::window_tests::icon_edits_and_image_uploads_update_sidebar_and_form_immediately";
+        runs_in_a_window(name, Scenario::Spaces, async |shell, window, cx| {
+            let hub = cx.update(|cx| shell.read(cx).hub.clone());
+            let (space, its) = cx.update(|cx| {
+                let spaces = &hub.read(cx).index.spaces;
+                let home = spaces.iter().find(|(_, its)| its.name == "Home").unwrap();
+                (*home.0, home.1.clone())
+            });
+            let form = window
+                .update(cx, |_, window, cx| {
+                    cx.new(|cx| {
+                        let around = (hub.clone(), Spots::default(), Holes::default());
+                        SpaceForm::to_change(space, &its, around, window, cx)
+                    })
+                })
+                .unwrap();
+
+            let notifications = std::rc::Rc::new(std::cell::Cell::new(0usize));
+            let count = notifications.clone();
+            let _watch = cx.update(|cx| cx.observe(&form, move |_, _| count.set(count.get() + 1)));
+
+            let sidebar_icon = |cx: &mut App| {
+                shell.update(cx, |shell, cx| {
+                    shell
+                        .listed(cx)
+                        .into_iter()
+                        .flat_map(|section| section.rows)
+                        .find_map(|row| row.space.filter(|s| s.id == space).map(|s| s.icon))
+                        .expect("Home space is in the sidebar")
+                })
+            };
+
+            window
+                .update(cx, |_, window, cx| {
+                    form.update(cx, |form, cx| {
+                        form.picks(
+                            |icon| {
+                                icon.base.tint = Some(4);
+                                icon.glyph = Some("rocket".into());
+                            },
+                            window,
+                            cx,
+                        );
+                    });
+                })
+                .unwrap();
+            until(cx, "sidebar tint and glyph", |cx| {
+                let icon = sidebar_icon(cx);
+                (icon.tint == 4 && icon.glyph == Some("rocket")).then_some(())
+            })
+            .await;
+
+            window
+                .update(cx, |_, window, cx| {
+                    form.update(cx, |form, cx| {
+                        form.letters.update(cx, |field, cx| {
+                            field.set_value("hl".to_owned(), window, cx);
+                        });
+                        form.typed_letters(cx);
+                        form.letters_done(window, cx);
+                    });
+                })
+                .unwrap();
+            until(cx, "sidebar monogram", |cx| {
+                let icon = sidebar_icon(cx);
+                (icon.glyph.is_none() && icon.label == "HL").then_some(())
+            })
+            .await;
+
+            let red = png_bytes([220, 40, 30, 255]);
+            let red_sum = meh_link::icons::sum_of(&red);
+            window
+                .update(cx, |_, window, cx| {
+                    form.update(cx, |form, cx| {
+                        form.letters.update(cx, |field, cx| {
+                            field.focus(window, cx);
+                            field.set_value("XY".to_owned(), window, cx);
+                        });
+                        form.typed_letters(cx);
+                        form.takes_an_image(red.clone(), window, cx);
+                    });
+                })
+                .unwrap();
+            until(cx, "first uploaded image in sidebar and icon cache", |cx| {
+                let icon = sidebar_icon(cx);
+                let has_sum = icon.image.as_ref().is_some_and(|img| img.sum == red_sum);
+                let loaded = hub.read(cx).icon_by_sum(&red_sum).is_some();
+                let form_settled = form
+                    .read(cx)
+                    .its
+                    .icon
+                    .base
+                    .image
+                    .as_ref()
+                    .is_some_and(|img| img.sum == red_sum)
+                    && form.read(cx).letters.read(cx).value().is_empty();
+                (has_sum && loaded && form_settled).then_some(())
+            })
+            .await;
+            draws(2, window, cx).await;
+
+            let blue = png_bytes([30, 100, 220, 255]);
+            let blue_sum = meh_link::icons::sum_of(&blue);
+            assert_ne!(red_sum, blue_sum);
+            let before_notify = notifications.get();
+            window
+                .update(cx, |_, window, cx| {
+                    form.update(cx, |form, cx| {
+                        form.letters.update(cx, |field, cx| {
+                            field.focus(window, cx);
+                            field.set_value("42".to_owned(), window, cx);
+                        });
+                        form.typed_letters(cx);
+                        form.takes_an_image(blue.clone(), window, cx);
+                    });
+                })
+                .unwrap();
+            until(
+                cx,
+                "replaced image in sidebar and old image evicted",
+                |cx| {
+                    let icon = sidebar_icon(cx);
+                    let has_blue = icon.image.as_ref().is_some_and(|img| img.sum == blue_sum);
+                    let blue_loaded = hub.read(cx).icon_by_sum(&blue_sum).is_some();
+                    let red_evicted = hub.read(cx).icon_by_sum(&red_sum).is_none();
+                    let letters_cleared = form.read(cx).letters.read(cx).value().is_empty();
+                    (has_blue && blue_loaded && red_evicted && letters_cleared).then_some(())
+                },
+            )
+            .await;
+            assert!(
+                notifications.get() > before_notify,
+                "SpaceForm must be notified when the new image finishes loading"
+            );
+            let settled_notify = notifications.get();
+            cx.update(|cx| hub.update(cx, |_, cx| cx.notify()));
+            assert_eq!(
+                notifications.get(),
+                settled_notify,
+                "SpaceForm must not re-render on unrelated hub notifications"
+            );
+            draws(2, window, cx).await;
+
+            let before_reload_notify = notifications.get();
+            cx.update(|cx| {
+                hub.update(cx, |hub, cx| {
+                    hub.forget_icons(cx);
+                    hub.icons.mark_in_flight_for_test(&blue_sum);
+                    let index = Box::new(hub.index.clone());
+                    hub.told(
+                        meh_client::link::Told::News(meh_link::api::News::All { index }),
+                        cx,
+                    );
+                });
+            });
+            until(cx, "icon reloads after News::All resets in-flight", |cx| {
+                hub.read(cx).icon_by_sum(&blue_sum).map(|_| ())
+            })
+            .await;
+            assert!(
+                notifications.get() > before_reload_notify,
+                "SpaceForm must re-render when icon cache reloads even when SpaceSummary is unchanged"
+            );
+
+            window
+                .update(cx, |_, window, cx| {
+                    form.update(cx, |form, cx| {
+                        form.picks(|icon| *icon = SpaceIconOverride::default(), window, cx);
+                    });
+                })
+                .unwrap();
+            until(cx, "reset icon in sidebar and icon cache cleared", |cx| {
+                let icon = sidebar_icon(cx);
+                let cleared = icon.image.is_none() && icon.glyph.is_none();
+                let blue_evicted = hub.read(cx).icon_by_sum(&blue_sum).is_none();
+                (cleared && blue_evicted).then_some(())
+            })
+            .await;
         });
     }
 }

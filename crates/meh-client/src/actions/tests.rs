@@ -484,3 +484,190 @@ async fn a_code_isnt_sent_once_its_sign_in_ends() {
     assert!(board.is_doing(|its: &SendAgentSignInCode| its.run == Some(8)));
     drop(others);
 }
+
+#[tokio::test]
+async fn space_updates_and_icon_uploads_apply_immediately_without_clobbering_newer_news() {
+    use meh_link::{
+        api::{
+            News,
+            spaces::{SetSpaceIcon, SpaceChange, SpaceIconOverride, UpdateSpace},
+        },
+        icons::Icon,
+        pairing::Bytes,
+        shared::ProjectIconOverride,
+    };
+
+    let says = Arc::<Says>::default();
+    let (mut board, mut happened) = ClientState::new(Stores::memory());
+    board.connects(says.link());
+    board.reaches();
+
+    let space = SpaceId::made_at(10);
+    let initial = crate::space_icon::tests::space(1, "Home");
+    let mut index = Index::default();
+    index.state.advanced.spaces = true;
+    index.spaces.insert(space, initial.clone());
+    board.hears(News::All {
+        index: Box::new(index),
+    });
+
+    let tinted = SpaceIconOverride {
+        base: ProjectIconOverride {
+            tint: Some(3),
+            ..ProjectIconOverride::default()
+        },
+        glyph: Some("rocket".into()),
+    };
+    let updated = SpaceSummary {
+        icon: Some(tinted.clone()),
+        ..initial.clone()
+    };
+    says.will_say(Ok(serde_json::to_value(&updated).unwrap()));
+    let doing = board.does(UpdateSpace {
+        space,
+        changes: vec![SpaceChange::Icon {
+            icon: Some(tinted.clone()),
+        }],
+    });
+    let mut notices = vec![];
+    while board.is_doing(|_: &UpdateSpace| true) {
+        let it = happened.recv().await.unwrap();
+        notices.extend(board.happened(it));
+    }
+    assert_eq!(doing.ended().await, Some(Ok(Arc::new(updated.clone()))));
+    assert!(notices.contains(&Notice::SpacesChanged));
+    assert_eq!(board.index.spaces[&space].icon.as_ref(), Some(&tinted));
+
+    let uploaded = Icon {
+        sum: "sum-red".into(),
+        fades_on_dark: false,
+        fades_on_light: true,
+    };
+    says.will_say(Ok(serde_json::to_value(&uploaded).unwrap()));
+    let doing = board.does(SetSpaceIcon {
+        space,
+        bytes: Bytes(vec![1, 2, 3]),
+    });
+    let mut notices = vec![];
+    while board.is_doing(|_: &SetSpaceIcon| true) {
+        let it = happened.recv().await.unwrap();
+        notices.extend(board.happened(it));
+    }
+    assert_eq!(doing.ended().await, Some(Ok(Arc::new(uploaded.clone()))));
+    assert!(notices.contains(&Notice::SpacesChanged));
+    assert_eq!(
+        board.index.spaces[&space]
+            .icon
+            .as_ref()
+            .and_then(|it| it.base.image.as_ref()),
+        Some(&uploaded)
+    );
+    assert_eq!(
+        board.index.spaces[&space]
+            .icon
+            .as_ref()
+            .and_then(|it| it.glyph.as_deref()),
+        None
+    );
+
+    says.holds(<UpdateSpace as Endpoint>::NAME);
+    let stale_reply = SpaceSummary {
+        icon: Some(SpaceIconOverride {
+            base: ProjectIconOverride {
+                tint: Some(1),
+                ..ProjectIconOverride::default()
+            },
+            glyph: None,
+        }),
+        ..initial.clone()
+    };
+    let doing = board.does(UpdateSpace {
+        space,
+        changes: vec![SpaceChange::Icon {
+            icon: stale_reply.icon.clone(),
+        }],
+    });
+    let newer = SpaceSummary {
+        icon: Some(SpaceIconOverride {
+            base: ProjectIconOverride {
+                tint: Some(5),
+                ..ProjectIconOverride::default()
+            },
+            glyph: Some("sparkles".into()),
+        }),
+        ..initial
+    };
+    board.hears(News::Space {
+        space,
+        summary: Some(Box::new(newer.clone())),
+    });
+    says.will_say_to(
+        <UpdateSpace as Endpoint>::NAME,
+        Ok(serde_json::to_value(&stale_reply).unwrap()),
+    );
+    let mut notices = vec![];
+    while board.is_doing(|_: &UpdateSpace| true) {
+        let it = happened.recv().await.unwrap();
+        notices.extend(board.happened(it));
+    }
+    assert_eq!(doing.ended().await, Some(Ok(Arc::new(stale_reply))));
+    assert!(
+        !notices.contains(&Notice::SpacesChanged),
+        "stale reply should not emit SpacesChanged"
+    );
+    assert_eq!(board.index.spaces[&space], newer);
+
+    says.holds(<UpdateSpace as Endpoint>::NAME);
+    says.holds(<SetSpaceIcon as Endpoint>::NAME);
+    let rename = SpaceSummary {
+        name: "Lab".into(),
+        ..newer.clone()
+    };
+    let renaming = board.does(UpdateSpace {
+        space,
+        changes: vec![SpaceChange::Name { name: "Lab".into() }],
+    });
+    let uploading = board.does(SetSpaceIcon {
+        space,
+        bytes: Bytes(vec![4, 5, 6]),
+    });
+    let blue = Icon {
+        sum: "sum-blue".into(),
+        fades_on_dark: false,
+        fades_on_light: false,
+    };
+    says.will_say_to(
+        <SetSpaceIcon as Endpoint>::NAME,
+        Ok(serde_json::to_value(&blue).unwrap()),
+    );
+    let mut notices = vec![];
+    while board.is_doing(|_: &SetSpaceIcon| true) {
+        let it = happened.recv().await.unwrap();
+        notices.extend(board.happened(it));
+    }
+    assert_eq!(uploading.ended().await, Some(Ok(Arc::new(blue.clone()))));
+    assert!(notices.contains(&Notice::SpacesChanged));
+    assert_eq!(
+        board.index.spaces[&space].icon,
+        Some(SpaceIconOverride::from_image(blue.clone()))
+    );
+
+    says.will_say_to(
+        <UpdateSpace as Endpoint>::NAME,
+        Ok(serde_json::to_value(&rename).unwrap()),
+    );
+    let mut notices = vec![];
+    while board.is_doing(|_: &UpdateSpace| true) {
+        let it = happened.recv().await.unwrap();
+        notices.extend(board.happened(it));
+    }
+    assert_eq!(renaming.ended().await, Some(Ok(Arc::new(rename))));
+    assert!(
+        !notices.contains(&Notice::SpacesChanged),
+        "overlapping reply must not clobber already-applied local space act"
+    );
+    assert_eq!(
+        board.index.spaces[&space].icon,
+        Some(SpaceIconOverride::from_image(blue))
+    );
+}

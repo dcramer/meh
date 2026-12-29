@@ -157,7 +157,7 @@ enum Done {
     SignInChecked(u64, Result<Option<String>, ClientError>),
     Went(u64, Went),
     Attached(Option<u64>, Of, u64, Result<drafts::Arrived, String>),
-    ProjectIcon(String, Option<Vec<u8>>),
+    ProjectIcon(u64, String, Option<Vec<u8>>),
     Waited,
 }
 
@@ -614,6 +614,10 @@ impl Actor {
                     if self.page.thread() == Some(thread) && !self.you.is_covered() => {}
                 Notice::NotSent(_, Problem { what, why, .. }) => self.toast_failed(&what, &why),
                 Notice::SettingsAreBack => {}
+                Notice::SpacesChanged => {
+                    self.follow_diagnostics();
+                    self.bring_project_icons();
+                }
                 Notice::Opens(url) => self.tell(json!({"heard": "sign_in_page", "url": url})),
                 Notice::Drawings(drawings) => {
                     let drawings = drawings.iter();
@@ -877,7 +881,9 @@ impl Actor {
                 self.html.settle(request, details);
             }
             Done::PictureFailed(thread, path) => self.panel.picture_failed(thread, path),
-            Done::ProjectIcon(sum, png) => self.finished_project_icon(sum, png),
+            Done::ProjectIcon(generation, sum, png) => {
+                self.finished_project_icon(generation, sum, png)
+            }
             Done::Waited => self.dirty = true,
             Done::KeptBlock(generation, _) if generation != self.gateway_generation => {}
             Done::KeptBlock(_, Ok(path)) => {

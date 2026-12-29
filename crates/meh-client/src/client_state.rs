@@ -51,7 +51,7 @@ use meh_proto::{
 };
 use serde::Serialize;
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     io,
     path::Path,
     sync::{Arc, atomic::AtomicU64},
@@ -151,6 +151,9 @@ pub struct ClientState {
     gateways: Arc<AtomicU64>,
     writers: Writers,
     waits: Waits,
+    news_seq: u64,
+    all_news_seq: u64,
+    space_news_seq: BTreeMap<SpaceId, u64>,
 }
 
 pub struct Happened(What);
@@ -204,6 +207,7 @@ pub enum Notice {
     Answered(Answer),
     NotAnswered(Answer, Problem),
     SettingsAreBack,
+    SpacesChanged,
     Drawings(Pictures),
     Opens(String),
 }
@@ -293,6 +297,9 @@ impl ClientState {
             gateways: Arc::default(),
             writers: Writers::default(),
             waits: Waits::default(),
+            news_seq: 0,
+            all_news_seq: 0,
+            space_news_seq: BTreeMap::new(),
         };
         (board, happened)
     }
@@ -878,6 +885,14 @@ impl ClientState {
         news.projects_to_chats(self.index.saved());
         let is_state = matches!(news, News::State { .. });
         let is_whole = matches!(news, News::All { .. });
+        if is_whole {
+            self.news_seq += 1;
+            self.all_news_seq = self.news_seq;
+            self.space_news_seq.clear();
+        } else if let News::Space { space, .. } = &news {
+            self.news_seq += 1;
+            self.space_news_seq.insert(*space, self.news_seq);
+        }
         let is_deleted = match news {
             News::ThreadGone { thread }
             | News::NotOnTheList {
@@ -1017,6 +1032,21 @@ impl ClientState {
         self.forgets_what_it_knew();
         self.stopping.clear();
         self.leaves_what_its_doing();
+        self.news_seq += 1;
+        self.all_news_seq = self.news_seq;
+        self.space_news_seq.clear();
+    }
+
+    pub(super) fn space_seq(&self, space: SpaceId) -> u64 {
+        self.space_news_seq
+            .get(&space)
+            .copied()
+            .unwrap_or(self.all_news_seq)
+    }
+
+    pub(super) fn bump_space_seq(&mut self, space: SpaceId) {
+        self.news_seq += 1;
+        self.space_news_seq.insert(space, self.news_seq);
     }
 
     pub fn has_changed(&mut self) -> bool {

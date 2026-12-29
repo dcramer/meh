@@ -54,6 +54,7 @@ use std::collections::BTreeSet;
 use tokio::task::JoinHandle;
 
 const RED_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4" fill="#dc281e"/></svg>"##;
+const BLUE_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4" fill="#1e64dc"/></svg>"##;
 
 struct Office {
     bench: Bench,
@@ -1137,6 +1138,109 @@ async fn an_icon_you_gave_a_space_is_there_until_you_take_it_away() {
     let its = office.updates(icon_change(None)).await.unwrap();
     assert_eq!(its.icon, None);
     assert!(!png(&office.gateway) && !png(&office.bench.opened_again()));
+}
+
+#[tokio::test]
+async fn space_icon_changes_broadcast_news_and_serve_latest_png() {
+    use meh_link::api::News;
+    let office = Office::with_a_space().await;
+    let (_, mut news) = office.gateway.with(|core| core.view().follow());
+    let next_space_news = |news: &mut tokio::sync::broadcast::Receiver<_>| {
+        let mut last = None;
+        while let Ok((_, event)) = news.try_recv() {
+            if let News::Space {
+                space,
+                summary: Some(summary),
+            } = event
+                && space == office.space
+            {
+                last = Some(*summary);
+            }
+        }
+        last.expect("expected News::Space broadcast")
+    };
+    let png = |sum: &str| {
+        office
+            .gateway
+            .with(|core| super::spaces::icon_png(&core.view(), sum))
+    };
+
+    let first = set_space_icon(
+        office.gateway.clone(),
+        office.someone(),
+        SetSpaceIcon {
+            space: office.space,
+            bytes: Bytes(RED_SVG.to_vec()),
+        },
+    )
+    .await
+    .unwrap();
+    let seen = next_space_news(&mut news);
+    assert_eq!(
+        seen.icon.as_ref().and_then(|it| it.base.image.as_ref()),
+        Some(&first)
+    );
+    assert!(png(&first.sum).is_some());
+
+    let second = set_space_icon(
+        office.gateway.clone(),
+        office.someone(),
+        SetSpaceIcon {
+            space: office.space,
+            bytes: Bytes(BLUE_SVG.to_vec()),
+        },
+    )
+    .await
+    .unwrap();
+    assert_ne!(first.sum, second.sum);
+    let seen = next_space_news(&mut news);
+    assert_eq!(
+        seen.icon.as_ref().and_then(|it| it.base.image.as_ref()),
+        Some(&second)
+    );
+    assert!(png(&second.sum).is_some());
+    assert!(png(&first.sum).is_none());
+
+    let tinted = SpaceIconOverride {
+        base: ProjectIconOverride {
+            tint: Some(3),
+            ..ProjectIconOverride::default()
+        },
+        glyph: Some("rocket".into()),
+    };
+    office
+        .updates(SpaceChange::Icon {
+            icon: Some(tinted.clone()),
+        })
+        .await
+        .unwrap();
+    let seen = next_space_news(&mut news);
+    assert_eq!(seen.icon.as_ref(), Some(&tinted));
+    assert!(png(&second.sum).is_none());
+
+    let monogram = SpaceIconOverride {
+        base: ProjectIconOverride {
+            label: Some("HL".into()),
+            tint: Some(4),
+            image: None,
+        },
+        glyph: None,
+    };
+    office
+        .updates(SpaceChange::Icon {
+            icon: Some(monogram.clone()),
+        })
+        .await
+        .unwrap();
+    let seen = next_space_news(&mut news);
+    assert_eq!(seen.icon.as_ref(), Some(&monogram));
+
+    office
+        .updates(SpaceChange::Icon { icon: None })
+        .await
+        .unwrap();
+    let seen = next_space_news(&mut news);
+    assert_eq!(seen.icon, None);
 }
 
 #[tokio::test]

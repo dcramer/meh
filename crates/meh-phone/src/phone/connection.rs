@@ -92,7 +92,7 @@ impl Actor {
         }
     }
 
-    fn follow_diagnostics(&self) {
+    pub(super) fn follow_diagnostics(&self) {
         if self.mock.is_some() {
             return;
         }

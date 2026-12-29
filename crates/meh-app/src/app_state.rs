@@ -490,7 +490,7 @@ impl AppState {
         cx.emit(AppStateEvent::Left(initiator));
         self.clear_delivered_notifications(cx);
         self.board.forgets();
-        self.forget_copies();
+        self.forget_copies(cx);
         self.arriving.clear();
         self.untold.clear();
         self.awake_for.clear();
@@ -572,6 +572,7 @@ impl AppState {
             }
         };
         self.follow_link(link, cx);
+        self.icons.reset_in_flight();
         self.bring_icons(cx);
         if in_wsl.is_some() {
             self.start_gateway(cx);
@@ -714,6 +715,7 @@ impl AppState {
                 if is_back {
                     cx.emit(AppStateEvent::Back);
                     self.say_what_rings();
+                    self.icons.reset_in_flight();
                 }
                 self.updates.follow(&self.board.index);
                 self.learn_addresses(cx);
@@ -772,9 +774,9 @@ impl AppState {
         }
     }
 
-    fn forget_copies(&mut self) {
+    fn forget_copies(&mut self, cx: &mut Context<Self>) {
         self.copies.forget();
-        self.forget_icons();
+        self.forget_icons(cx);
     }
 
     pub fn takes_back(&mut self, message: MessageId, cx: &mut Context<Self>) -> Option<FilledIn> {
@@ -1307,6 +1309,10 @@ impl AppState {
                 Notice::SettingsAreBack => {
                     self.follow_settings(cx);
                     self.clear_answered(cx);
+                }
+                Notice::SpacesChanged => {
+                    self.follow_diagnostics(cx);
+                    self.bring_icons(cx);
                 }
             }
         }
