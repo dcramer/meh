@@ -1,4 +1,3 @@
-#[path = "outbox/atlas.rs"]
 mod atlas;
 
 use atlas::{ASKS, Atlas, TAKES_LONG};

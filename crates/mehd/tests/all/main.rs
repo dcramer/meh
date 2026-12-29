@@ -9,6 +9,7 @@ mod kept;
 mod known_folders;
 mod moving;
 mod news;
+mod outbox;
 mod place;
 mod real_github;
 #[cfg(target_os = "linux")]
