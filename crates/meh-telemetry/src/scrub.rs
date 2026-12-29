@@ -516,6 +516,7 @@ fn span(all: &mut Map<String, Value>) -> Option<String> {
 fn is_built_in(tool: &str) -> bool {
     tool.starts_with("mcp__meh__")
         || tool.starts_with("mcp__meh_spaces__")
+        || tool.starts_with("mcp__meh_artifacts__")
         || (!tool.contains("__") && tool.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
 }
 

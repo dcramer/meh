@@ -1,5 +1,6 @@
 mod accounts;
 mod archiving;
+mod artifacts;
 mod checkouts;
 pub(crate) mod clones;
 mod commands;

@@ -127,6 +127,22 @@ pub async fn check(
         .collect())
 }
 
+pub async fn check_artifact_bundle(
+    files: std::collections::BTreeMap<String, Vec<u8>>,
+    state: Value,
+    width: Option<u32>,
+    is_dark: bool,
+) -> cli_error::Result<(String, Vec<String>)> {
+    let page = chrome::ArtifactBundlePage {
+        files,
+        state,
+        width: width.unwrap_or(CONVERSATION).clamp(NARROWEST, WIDEST),
+        is_dark,
+    };
+    let drawn = page.draw().await?;
+    Ok((about(&drawn), drawn.pictures))
+}
+
 fn about(drawn: &Drawn) -> String {
     let Drawn {
         width,

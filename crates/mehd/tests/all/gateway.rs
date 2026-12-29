@@ -89,6 +89,7 @@ use tokio::{
 mod access;
 mod adding;
 mod ages;
+mod artifacts;
 mod builds;
 mod chats;
 mod commanding;

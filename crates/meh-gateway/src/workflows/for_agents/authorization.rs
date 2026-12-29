@@ -238,6 +238,14 @@ impl Rights<'_> {
             }
             ThreadTarget::Chat(_) => {}
         }
+        for ancestor in self.above(thread) {
+            if let Some(anc) = self.index.threads.get(&ancestor)
+                && let ThreadTarget::Space(space) = anc.target
+                && self.may_access_space(thread, space).is_ok()
+            {
+                scopes.insert(LivingArtifactScope::Space(space));
+            }
+        }
         scopes
     }
 
@@ -284,11 +292,9 @@ impl Rights<'_> {
                 .threads
                 .get(&owner)
                 .is_some_and(|t| t.target == ThreadTarget::Project(project)),
-            (LivingArtifactScope::Thread(owner), LivingArtifactScope::Space(space)) => self
-                .index
-                .threads
-                .get(&owner)
-                .is_some_and(|t| t.target == ThreadTarget::Space(space)),
+            (LivingArtifactScope::Thread(owner), LivingArtifactScope::Space(space)) => {
+                self.may_access_space(owner, space).is_ok()
+            }
             (LivingArtifactScope::Space(space), LivingArtifactScope::Project(project)) => self
                 .index
                 .spaces

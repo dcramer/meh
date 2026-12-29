@@ -130,7 +130,7 @@ impl Remote {
     pub(super) async fn serves(&self, thread: ThreadId, is_on: bool) {
         meh_testing::until(
             async || self.local_device.mcp_servers(thread),
-            |all| (*all == ["toy"]) == is_on,
+            |all| all.iter().any(|name| name == "toy") == is_on,
         )
         .await;
     }
@@ -1208,7 +1208,10 @@ async fn a_tried_server_starts_only_once_somebody_at_the_app_agreed_to_exactly_t
     let code = format!("require('fs').writeFileSync({ran:?}, '');");
     std::fs::write(trial.folder.join("toy.mjs"), code).unwrap();
     assert!(trial.who().await.is_err());
-    assert_eq!(remote.local_device.mcp_servers(thread), [""; 0]);
+    assert_eq!(
+        remote.local_device.mcp_servers(thread),
+        [meh_link::servers::ARTIFACTS]
+    );
     trial.writes(&package(include_str!("toy.mjs")));
 
     let mark = trial.in_the_app().await.package().unwrap().mark();
@@ -1225,12 +1228,18 @@ async fn a_tried_server_starts_only_once_somebody_at_the_app_agreed_to_exactly_t
     assert!(!ran.exists());
 
     trial.agrees().await;
-    assert_eq!(remote.local_device.mcp_servers(thread), ["toy"]);
+    assert_eq!(
+        remote.local_device.mcp_servers(thread),
+        [meh_link::servers::ARTIFACTS, "toy"]
+    );
     trial.who().await.unwrap();
     let said = trial.says_it_works().await;
     assert!(said.contains("They agreed to its tools"), "{said}");
     let other = remote.start("Two").await;
-    assert_eq!(remote.local_device.mcp_servers(other), [""; 0]);
+    assert_eq!(
+        remote.local_device.mcp_servers(other),
+        [meh_link::servers::ARTIFACTS]
+    );
     assert!(remote.calls(other, "who", Value::Null).await.is_err());
 }
 
@@ -1290,7 +1299,10 @@ async fn a_tried_server_ends_with_the_trial_or_the_thread() {
     let first = trial.who().await.unwrap();
     remote.app.ask(StopTrial { thread }).await.unwrap();
     trial.stops(&first).await;
-    assert_eq!(remote.local_device.mcp_servers(thread), [""; 0]);
+    assert_eq!(
+        remote.local_device.mcp_servers(thread),
+        [meh_link::servers::ARTIFACTS]
+    );
     let mark = package(include_str!("toy.mjs")).mark();
     let why = trial.agrees_as(&remote.app, mark).await.unwrap_err();
     assert!(why.contains("nobody is trying it"), "{why}");
@@ -1302,7 +1314,10 @@ async fn a_tried_server_ends_with_the_trial_or_the_thread() {
     remote.app.ask(ArchiveThread { thread }).await.unwrap();
     trial.stops(&second).await;
     remote.app.ask(RestoreThread { thread }).await.unwrap();
-    assert_eq!(remote.local_device.mcp_servers(thread), [""; 0]);
+    assert_eq!(
+        remote.local_device.mcp_servers(thread),
+        [meh_link::servers::ARTIFACTS]
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

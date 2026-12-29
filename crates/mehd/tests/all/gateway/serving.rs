@@ -324,7 +324,10 @@ fn text(answer: &Value) -> &str {
 async fn an_agent_has_the_gateways_services_and_the_devices_commands_as_one_server() {
     let bench = Bench::new().await;
     let thread = bench.remote.start("One").await;
-    assert_eq!(bench.remote.local_device.mcp_servers(thread), [CONNECTORS]);
+    assert_eq!(
+        bench.remote.local_device.mcp_servers(thread),
+        [meh_link::servers::ARTIFACTS, CONNECTORS]
+    );
     let hello = bench.ask(thread, "initialize", json!({})).await.unwrap();
     let said = "tracker_, notes_: each tool's name starts with its connector's. \
                 Notes: Look first. Tracker: Ask for a board.\n\n\

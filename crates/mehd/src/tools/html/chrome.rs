@@ -27,6 +27,10 @@ use tokio::{
 const BEFORE: &str = include_str!("../../../../meh-pages/shown.html");
 const LOOKS: &str = include_str!("../../../../meh-pages/looks.json");
 const ADDRESS: &str = "http://page.meh.localhost/";
+const ARTIFACT_ORIGIN: &str = "http://artifact.meh.localhost/";
+const ARTIFACT_CHECK_CSP: &str = "default-src 'self'; script-src 'self' 'unsafe-inline'; \
+    style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; \
+    connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'self'";
 pub const DRAWS_WITHIN: Duration = Duration::from_secs(20);
 const AT_ONCE: usize = 2;
 const FIRST_HEIGHT: u32 = 240;
@@ -78,6 +82,104 @@ pub struct Page {
     pub html: String,
     pub width: u32,
     pub is_dark: bool,
+}
+
+pub struct ArtifactBundlePage {
+    pub files: BTreeMap<String, Vec<u8>>,
+    pub state: Value,
+    pub width: u32,
+    pub is_dark: bool,
+}
+
+impl ArtifactBundlePage {
+    pub async fn draw(&self) -> cli_error::Result<Drawn> {
+        let program = installed().await.ok_or_else(no_chrome)?;
+        within_chrome(&program, DRAWS_WITHIN, async |chrome| {
+            chrome.draw_artifact_bundle(self).await
+        })
+        .await
+    }
+
+    fn look(&self) -> &Value {
+        &LOOK["looks"][if self.is_dark { "dark" } else { "light" }]
+    }
+}
+
+fn artifact_asset_url(rel: &str) -> Result<String, String> {
+    let mut url = url::Url::parse(ARTIFACT_ORIGIN).map_err(error_string)?;
+    {
+        let mut segments = url
+            .path_segments_mut()
+            .map_err(|()| "invalid artifact base URL".to_owned())?;
+        segments.clear();
+        segments.extend(rel.split('/'));
+    }
+    Ok(url.into())
+}
+
+fn artifact_bridge_script(state: &Value, look: &Value) -> String {
+    let safe_json = |value: &Value| {
+        serde_json::to_string(value)
+            .unwrap_or_else(|_| "{}".to_owned())
+            .replace("</", "<\\/")
+    };
+    let state_json = safe_json(state);
+    let theme_json = safe_json(look);
+    format!(
+        "<script>(function(){{\
+        let _state={state_json};\
+        const _listeners=new Set();\
+        const _bad=new Set(['__proto__','constructor','prototype']);\
+        function _clone(v){{return JSON.parse(JSON.stringify(v));}}\
+        function _apply(ops){{\
+          let next=_clone(_state&&typeof _state==='object'&&!Array.isArray(_state)?_state:{{}});\
+          for(const op of Array.isArray(ops)?ops:[]){left}\
+            if(!op||typeof op!=='object')continue;\
+            if(op.op==='replace_root'&&op.value&&typeof op.value==='object'&&!Array.isArray(op.value)){{next=_clone(op.value);continue;}}\
+            const path=Array.isArray(op.path)?op.path:[];\
+            if(path.some(k=>typeof k!=='string'||_bad.has(k)))continue;\
+            if(op.op==='merge'&&op.value&&typeof op.value==='object'&&!Array.isArray(op.value)){{if(!path.length){{Object.assign(next,_clone(op.value));continue;}}}}\
+            if(!path.length)continue;\
+            let cur=next;\
+            for(let i=0;i<path.length-1;i++){{if(!cur[path[i]]||typeof cur[path[i]]!=='object'||Array.isArray(cur[path[i]]))cur[path[i]]={{}};cur=cur[path[i]];}}\
+            const leaf=path[path.length-1];\
+            if(op.op==='set')cur[leaf]=_clone(op.value);\
+            else if(op.op==='delete')delete cur[leaf];\
+            else if(op.op==='merge'&&op.value&&typeof op.value==='object'&&!Array.isArray(op.value))cur[leaf]=Object.assign({{}},cur[leaf]&&typeof cur[leaf]==='object'&&!Array.isArray(cur[leaf])?cur[leaf]:{{}},_clone(op.value));\
+          {right}\
+          _state=next;\
+          for(const fn of _listeners){{try{{fn(_clone(_state));}}catch(_e){{}}}}\
+          return _clone(_state);\
+        }}\
+        window.meh=Object.freeze({{\
+          state:Object.freeze({{\
+            get:()=>_clone(_state),\
+            mutate:(ops)=>Promise.resolve(_apply(ops)),\
+            onChange:(fn)=>{{if(typeof fn==='function')_listeners.add(fn);return()=>_listeners.delete(fn);}}\
+          }}),\
+          send:()=>Promise.resolve({{sent:false,preview:true}}),\
+          copy:()=>Promise.resolve(),\
+          download:()=>Promise.resolve(),\
+          theme:{theme_json},\
+          platform:'desktop'\
+        }});\
+        }})();</script>",
+        left = "{",
+        right = "}"
+    )
+}
+
+fn binary_answer(mime: &str, bytes: &[u8]) -> Value {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let header = |name: &str, value: &str| json!({"name": name, "value": value});
+    json!({
+        "responseCode": 200,
+        "responseHeaders": [
+            header("Content-Type", mime),
+            header("X-Content-Type-Options", "nosniff"),
+        ],
+        "body": STANDARD.encode(bytes),
+    })
 }
 
 pub struct Drawn {
@@ -160,6 +262,7 @@ pub async fn within_chrome<T>(
         waits_for: "Chrome to get ready",
         session: None,
         pages: BTreeMap::new(),
+        assets: BTreeMap::new(),
         is_loaded: false,
         said: vec![],
     };
@@ -236,6 +339,7 @@ pub struct Chrome {
     pub waits_for: &'static str,
     session: Option<String>,
     pages: BTreeMap<String, Value>,
+    assets: BTreeMap<String, Value>,
     is_loaded: bool,
     pub said: Vec<String>,
 }
@@ -280,7 +384,66 @@ impl Chrome {
         Ok(target)
     }
 
+    async fn draw_artifact_bundle(&mut self, bundle: &ArtifactBundlePage) -> Result<Drawn, String> {
+        let look = bundle.look();
+        let index_bytes = bundle
+            .files
+            .get(meh_proto::living_artifact::INDEX_HTML)
+            .ok_or_else(|| "artifact bundle is missing index.html".to_owned())?;
+        let index_html = String::from_utf8_lossy(index_bytes);
+        let bridge = artifact_bridge_script(&bundle.state, look);
+        let combined = format!("{BEFORE}{bridge}{index_html}");
+        let mut address = url::Url::parse(ARTIFACT_ORIGIN).map_err(error_string)?;
+        address.set_fragment(Some(&encoded(&look.to_string())));
+        let mut assets = BTreeMap::new();
+        for (rel, bytes) in &bundle.files {
+            if rel == meh_proto::living_artifact::INDEX_HTML {
+                continue;
+            }
+            let asset_url = artifact_asset_url(rel)?;
+            let mime = meh_proto::living_artifact::guess_mime(rel);
+            assets.insert(asset_url, binary_answer(mime, bytes));
+        }
+        self.assets = assets;
+        let pages = BTreeMap::from([(
+            ARTIFACT_ORIGIN.to_owned(),
+            answers(ARTIFACT_CHECK_CSP, &combined),
+        )]);
+        let sized = ((bundle.width, FIRST_HEIGHT), bundle.is_dark);
+        self.opens(address.as_str(), pages, sized).await?;
+        self.waits_for = "its fonts and its first frame";
+        let card = &look["colours"]["raise"];
+        self.evaluate(&format!("({ON_ITS_CARD})({card})")).await?;
+        self.evaluate(IS_DRAWN).await?;
+        self.waits_for = "its size";
+        let size = self.evaluate(SIZE).await?;
+        let of = |at: usize| u32::try_from(size[at].as_u64().unwrap_or_default());
+        let (content_width, height) = (
+            of(0).map_err(error_string)?,
+            of(1).map_err(error_string)?.max(1),
+        );
+        let pictured = height.min(PICTURE_HEIGHT * MOST_PICTURES);
+        self.waits_for = "a frame at its full height";
+        self.resize(bundle.width, pictured).await?;
+        self.evaluate(IS_DRAWN).await?;
+        self.waits_for = "its pictures";
+        let mut pictures = vec![];
+        for top in (0..pictured).step_by(PICTURE_HEIGHT as usize) {
+            let tall = PICTURE_HEIGHT.min(pictured - top);
+            pictures.push(self.pictures((top, bundle.width, tall)).await?);
+        }
+        Ok(Drawn {
+            width: bundle.width,
+            height,
+            content_width,
+            pictured,
+            pictures,
+            said: std::mem::take(&mut self.said),
+        })
+    }
+
     async fn draw(&mut self, page: &Page) -> Result<Drawn, String> {
+        self.assets.clear();
         let look = page.look();
         let mut address = url::Url::parse(ADDRESS).map_err(error_string)?;
         address.set_fragment(Some(&encoded(&look.to_string())));
@@ -416,10 +579,14 @@ impl Chrome {
     async fn answer(&mut self, paused: &Value) -> Result<(), String> {
         let id = &paused["requestId"];
         let url = paused["request"]["url"].as_str().unwrap_or_default();
+        let clean_url = url.split(['?', '#']).next().unwrap_or(url);
         let is_a_page = paused["resourceType"] == "Document";
-        if let Some(mut page) = self.pages.remove(url).filter(|_| is_a_page) {
+        if let Some(mut page) = self.pages.remove(clean_url).filter(|_| is_a_page) {
             page["requestId"] = id.clone();
             self.send("Fetch.fulfillRequest", page).await?;
+        } else if let Some(mut asset) = self.assets.get(clean_url).cloned() {
+            asset["requestId"] = id.clone();
+            self.send("Fetch.fulfillRequest", asset).await?;
         } else {
             let refused = json!({"requestId": id, "errorReason": "BlockedByClient"});
             self.send("Fetch.failRequest", refused).await?;
@@ -462,6 +629,18 @@ mod tests {
             panic!("{:?}", *BROWSERS);
         };
         assert!(!chrome.programs().is_empty() && !chrome.apps().is_empty());
+    }
+
+    #[test]
+    fn artifact_asset_url_percent_encodes_spaces_and_unicode_segments() {
+        assert_eq!(
+            artifact_asset_url("lib/my chart.js").unwrap(),
+            "http://artifact.meh.localhost/lib/my%20chart.js"
+        );
+        assert_eq!(
+            artifact_asset_url("café.css").unwrap(),
+            "http://artifact.meh.localhost/caf%C3%A9.css"
+        );
     }
 
     #[test]

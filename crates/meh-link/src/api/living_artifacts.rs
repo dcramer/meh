@@ -132,6 +132,15 @@ pub struct FollowLivingArtifact {
 
 endpoint!(FollowLivingArtifact: GET "/v2/living-artifacts/{artifact}/events" (artifact), Read => Live<LivingArtifactEvent>);
 
+fn deserialize_optional_nullable_string<'de, D>(
+    deserializer: D,
+) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer).map(Some)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum ManageArtifactAction {
@@ -152,7 +161,11 @@ pub enum ManageArtifactAction {
     },
     Rename {
         name: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_optional_nullable_string"
+        )]
         icon: Option<Option<String>>,
     },
 }
@@ -314,6 +327,42 @@ mod tests {
         assert_eq!(
             decoded.resolved_scope().unwrap(),
             Some(LivingArtifactScope::Thread(thread))
+        );
+    }
+
+    #[test]
+    fn rename_action_distinguishes_omitted_icon_from_explicit_null() {
+        let omitted: ManageArtifactAction =
+            serde_json::from_str(r#"{"action":"rename","name":"A"}"#).unwrap();
+        assert_eq!(
+            omitted,
+            ManageArtifactAction::Rename {
+                name: "A".into(),
+                icon: None,
+            }
+        );
+
+        let cleared: ManageArtifactAction =
+            serde_json::from_str(r#"{"action":"rename","name":"A","icon":null}"#).unwrap();
+        assert_eq!(
+            cleared,
+            ManageArtifactAction::Rename {
+                name: "A".into(),
+                icon: Some(None),
+            }
+        );
+        let round_tripped: ManageArtifactAction =
+            serde_json::from_str(&serde_json::to_string(&cleared).unwrap()).unwrap();
+        assert_eq!(round_tripped, cleared);
+
+        let set: ManageArtifactAction =
+            serde_json::from_str(r#"{"action":"rename","name":"A","icon":"chart"}"#).unwrap();
+        assert_eq!(
+            set,
+            ManageArtifactAction::Rename {
+                name: "A".into(),
+                icon: Some(Some("chart".into())),
+            }
         );
     }
 }

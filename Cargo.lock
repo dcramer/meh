@@ -5961,6 +5961,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "meh-artifacts"
+version = "0.0.0"
+dependencies = [
+ "base64 0.23.1",
+ "meh-link",
+ "meh-mcp-server",
+ "meh-proto",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "meh-bundle"
 version = "0.0.0"
 dependencies = [
@@ -6265,6 +6278,13 @@ name = "meh-mac-room"
 version = "0.0.0"
 
 [[package]]
+name = "meh-mcp-server"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "meh-pages"
 version = "0.0.0"
 dependencies = [
@@ -6332,6 +6352,7 @@ name = "meh-spaces"
 version = "0.0.0"
 dependencies = [
  "meh-link",
+ "meh-mcp-server",
  "meh-proto",
  "serde",
  "serde_json",
@@ -6438,6 +6459,7 @@ dependencies = [
  "libc",
  "mdns-sd",
  "meh-acp",
+ "meh-artifacts",
  "meh-bundle",
  "meh-cards",
  "meh-client",

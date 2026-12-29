@@ -10,6 +10,7 @@ pub const MEH: &str = "meh";
 pub const CONNECTORS: &str = "meh_connectors";
 pub const CONNECTORS_BEFORE: &str = "connectors";
 pub const SPACES: &str = "meh_spaces";
+pub const ARTIFACTS: &str = "meh_artifacts";
 
 pub fn plain_name(name: &str) -> String {
     let plain = |c: char| match c {
@@ -18,7 +19,7 @@ pub fn plain_name(name: &str) -> String {
     };
     let name: String = name.chars().map(plain).collect();
     match &*name {
-        MEH | CONNECTORS_BEFORE | SPACES => format!("{name}-server"),
+        MEH | CONNECTORS_BEFORE | SPACES | ARTIFACTS => format!("{name}-server"),
         _ => name,
     }
 }
@@ -26,7 +27,7 @@ pub fn plain_name(name: &str) -> String {
 pub fn beside_ours(name: &str) -> String {
     let name = plain_name(name);
     match &*name {
-        CONNECTORS | SPACES => format!("{name}-server"),
+        CONNECTORS | SPACES | ARTIFACTS => format!("{name}-server"),
         _ => name,
     }
 }
@@ -260,11 +261,18 @@ mod tests {
     #[test]
     fn names_are_ones_agents_take() {
         assert_eq!(plain_name("Acme bench.tools"), "Acme-bench-tools");
-        for ours in ["meh", "meh_connectors", "connectors", "meh_spaces"] {
+        for ours in [
+            "meh",
+            "meh_connectors",
+            "connectors",
+            "meh_spaces",
+            "meh_artifacts",
+        ] {
             assert_eq!(beside_ours(ours), format!("{ours}-server"));
         }
         assert_eq!(plain_name("meh_connectors"), "meh_connectors");
         assert_eq!(plain_name("meh_spaces"), "meh_spaces-server");
+        assert_eq!(plain_name("meh_artifacts"), "meh_artifacts-server");
         assert_eq!(as_agents_know("Acme bench"), as_agents_know("acme-Bench"));
     }
 

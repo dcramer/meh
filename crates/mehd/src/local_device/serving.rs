@@ -12,7 +12,7 @@ use meh_daemon_common::{
 use meh_link::{
     api::{ConnectorUse, ConnectorsThere, Lent, gateway_rpc::CopyOfSkill, tools::ConnectorTools},
     rpc::RpcError,
-    servers::{CONNECTORS, SPACES},
+    servers::{ARTIFACTS, CONNECTORS, SPACES},
 };
 use meh_proto::id::{ConnectorId, ThreadId};
 use std::{collections::BTreeSet, sync::Arc};
@@ -46,6 +46,12 @@ impl LocalDevice {
 
     pub fn mcp_servers(&self, thread: ThreadId) -> Vec<String> {
         let space = self.space_for(thread).map(|_| SPACES.to_owned());
+        let artifacts = self
+            .0
+            .worker
+            .target(thread)
+            .is_ok()
+            .then(|| ARTIFACTS.to_owned());
         let all = self
             .servers(thread)
             .into_iter()
@@ -57,6 +63,7 @@ impl LocalDevice {
         let mut seen = BTreeSet::new();
         space
             .into_iter()
+            .chain(artifacts)
             .chain(all)
             .filter(|name| seen.insert(name.clone()))
             .collect()

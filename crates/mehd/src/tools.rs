@@ -1246,6 +1246,196 @@ impl meh_spaces::SpaceHost for SpaceToolHost {
     }
 }
 
+struct ArtifactToolHost {
+    local_device: LocalDevice,
+    thread: ThreadId,
+    resolved_space: Option<meh_proto::id::SpaceId>,
+    call_id: Option<String>,
+}
+
+impl meh_artifacts::ArtifactHost for ArtifactToolHost {
+    fn thread(&self) -> ThreadId {
+        self.thread
+    }
+
+    fn call_id(&self) -> Option<&str> {
+        self.call_id.as_deref()
+    }
+
+    fn tool_meta(&self, eager: bool) -> Option<Map<String, Value>> {
+        if !eager {
+            return None;
+        }
+        let summary = self.local_device.worker().summary(self.thread).ok()?;
+        let harness = self
+            .local_device
+            .state()
+            .profiles
+            .get(&summary.profile)
+            .map(|profile| profile.harness)
+            .or_else(|| self.local_device.catalog().harness(summary.profile))?;
+        crate::harness::on_device(harness).tool_meta(meh_harness::ToolLoading::Eager)
+    }
+
+    fn resolve_scope(
+        &self,
+        scope: Option<&str>,
+        scope_id: Option<&str>,
+    ) -> Result<meh_proto::living_artifact::LivingArtifactScope, String> {
+        self.local_device
+            .resolve_artifact_scope(self.thread, self.resolved_space, scope, scope_id)
+    }
+
+    fn read_source_files<'a>(
+        &'a self,
+        source_path: String,
+    ) -> meh_artifacts::Work<
+        'a,
+        Result<std::collections::BTreeMap<String, meh_link::pairing::Bytes>, String>,
+    > {
+        Box::pin(async move {
+            self.local_device
+                .snapshot_artifact_source(self.thread, &source_path)
+                .await
+        })
+    }
+
+    fn create_artifact<'a>(
+        &'a self,
+        req: meh_link::api::living_artifacts::CreateLivingArtifactRequest,
+    ) -> meh_artifacts::Work<
+        'a,
+        Result<meh_link::api::living_artifacts::CreateLivingArtifactReply, String>,
+    > {
+        Box::pin(self.local_device.create_artifact_from_agent(req))
+    }
+
+    fn edit_artifact<'a>(
+        &'a self,
+        req: meh_link::api::living_artifacts::EditLivingArtifactRequest,
+    ) -> meh_artifacts::Work<
+        'a,
+        Result<meh_link::api::living_artifacts::EditLivingArtifactReply, String>,
+    > {
+        Box::pin(self.local_device.edit_artifact_from_agent(req))
+    }
+
+    fn read_artifact<'a>(
+        &'a self,
+        req: meh_link::api::living_artifacts::WorkerReadLivingArtifactRequest,
+    ) -> meh_artifacts::Work<
+        'a,
+        Result<meh_link::api::living_artifacts::WorkerReadLivingArtifactReply, String>,
+    > {
+        Box::pin(self.local_device.read_artifact_from_agent(req))
+    }
+
+    fn mutate_state<'a>(
+        &'a self,
+        req: meh_link::api::living_artifacts::WorkerMutateLivingArtifactStateRequest,
+    ) -> meh_artifacts::Work<'a, Result<meh_proto::living_artifact::StateMutationOutcome, String>>
+    {
+        Box::pin(self.local_device.mutate_artifact_state_from_agent(req))
+    }
+
+    fn list_artifacts<'a>(
+        &'a self,
+        req: meh_link::api::living_artifacts::WorkerListLivingArtifactsRequest,
+    ) -> meh_artifacts::Work<
+        'a,
+        Result<meh_link::api::living_artifacts::ListLivingArtifactsReply, String>,
+    > {
+        Box::pin(self.local_device.list_artifacts_from_agent(req))
+    }
+
+    fn manage_artifact<'a>(
+        &'a self,
+        req: meh_link::api::living_artifacts::WorkerManageLivingArtifactRequest,
+    ) -> meh_artifacts::Work<'a, Result<meh_proto::living_artifact::LivingArtifactSummary, String>>
+    {
+        Box::pin(self.local_device.manage_artifact_from_agent(req))
+    }
+
+    fn check_artifact<'a>(
+        &'a self,
+        req: meh_artifacts::CheckArtifactRequest,
+    ) -> meh_artifacts::Work<'a, Result<meh_artifacts::CheckArtifactReply, String>> {
+        Box::pin(async move {
+            let manifest_reply = self
+                .local_device
+                .read_artifact_from_agent(
+                    meh_link::api::living_artifacts::WorkerReadLivingArtifactRequest {
+                        thread: self.thread,
+                        artifact: req.artifact,
+                        version: req.version,
+                        include_files: vec![],
+                        include_state: true,
+                        include_diagnostics: false,
+                    },
+                )
+                .await?;
+            let paths: Vec<String> = manifest_reply.version.files.keys().cloned().collect();
+            let full_reply = self
+                .local_device
+                .read_artifact_from_agent(
+                    meh_link::api::living_artifacts::WorkerReadLivingArtifactRequest {
+                        thread: self.thread,
+                        artifact: req.artifact,
+                        version: Some(manifest_reply.version.version),
+                        include_files: paths,
+                        include_state: false,
+                        include_diagnostics: false,
+                    },
+                )
+                .await?;
+            let files: std::collections::BTreeMap<String, Vec<u8>> = full_reply
+                .files
+                .into_iter()
+                .map(|(k, v)| (k, v.0))
+                .collect();
+            let state = manifest_reply.state.unwrap_or_else(|| json!({}));
+            let is_dark = matches!(req.theme, meh_artifacts::CheckTheme::Dark);
+            let (report_json, pictures_png_base64) =
+                html::check_artifact_bundle(files, state, req.width, is_dark)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            Ok(meh_artifacts::CheckArtifactReply {
+                report_json,
+                pictures_png_base64,
+            })
+        })
+    }
+}
+
+async fn ask_artifacts_server(
+    local_device: &LocalDevice,
+    thread: ThreadId,
+    call_id: Option<&str>,
+    method: &str,
+    params: Value,
+) -> Result<Value, Refusal> {
+    if local_device.worker().target(thread).is_err() {
+        return Err(Refusal::from("meh_artifacts requires an active thread"));
+    }
+    let resolved_space = local_device.resolve_space_for(thread).await;
+    let host = ArtifactToolHost {
+        local_device: local_device.clone(),
+        thread,
+        resolved_space,
+        call_id: call_id.map(str::to_owned),
+    };
+    let answer = meh_artifacts::handle_request(&host, method, params)
+        .await
+        .map_err(|error| Refusal {
+            code: error.code,
+            ..Refusal::from(error.message)
+        })?;
+    if method == "tools/call" && answer["isError"] != true {
+        save_tool_result(local_device, thread, call_id, &answer).await;
+    }
+    Ok(answer)
+}
+
 async fn ask_spaces_server(
     local_device: &LocalDevice,
     thread: ThreadId,
@@ -1319,14 +1509,29 @@ impl HostCall for Arc<Tools> {
             let turn = local_device.worker().traceparent(thread);
             let tool = traced::tool_in(&method, &params);
             let is_spaces = name == meh_link::servers::SPACES;
+            let is_artifacts = name == meh_link::servers::ARTIFACTS;
             let span = traced::mcp(
-                if is_spaces { "server" } else { "client" },
+                if is_spaces || is_artifacts {
+                    "server"
+                } else {
+                    "client"
+                },
                 &method,
                 tool,
                 turn.as_deref(),
             );
             let answer = if is_spaces {
                 ask_spaces_server(
+                    &local_device,
+                    thread,
+                    context.call_id.as_deref(),
+                    &method,
+                    params,
+                )
+                .instrument(span.clone())
+                .await
+            } else if is_artifacts {
+                ask_artifacts_server(
                     &local_device,
                     thread,
                     context.call_id.as_deref(),

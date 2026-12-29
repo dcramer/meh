@@ -2,7 +2,7 @@
 resolver = "3"
 members = ["crates/*", "extensions/*/native"]
 exclude = ["crates/meh-extensions/engine"]
-default-members = ["crates/meh-acp", "crates/meh-bundle", "crates/meh-cards", "crates/meh-client", "crates/meh-client-mock", "crates/meh-daemon-common", "crates/meh-desktop", "crates/meh-extension-db", "crates/meh-extensions", "crates/meh-gateway", "crates/meh-harness", "crates/meh-link", "crates/meh-proto", "crates/meh-screens", "crates/meh-spaces", "crates/meh-telemetry", "crates/meh-testing", "crates/meh-thread", "crates/meh-version", "crates/meh-video", "crates/mehd", "extensions/antigravity/native", "extensions/claude/native", "extensions/codex/native"]
+default-members = ["crates/meh-acp", "crates/meh-artifacts", "crates/meh-bundle", "crates/meh-cards", "crates/meh-client", "crates/meh-client-mock", "crates/meh-daemon-common", "crates/meh-desktop", "crates/meh-extension-db", "crates/meh-extensions", "crates/meh-gateway", "crates/meh-harness", "crates/meh-link", "crates/meh-mcp-server", "crates/meh-proto", "crates/meh-screens", "crates/meh-spaces", "crates/meh-telemetry", "crates/meh-testing", "crates/meh-thread", "crates/meh-version", "crates/meh-video", "crates/mehd", "extensions/antigravity/native", "extensions/claude/native", "extensions/codex/native"]
 
 [workspace.package]
 version = "0.0.0"
@@ -76,6 +76,7 @@ opt-level = 1
 [workspace.dependencies]
 meh-acp = { path = "crates/meh-acp" }
 meh-app-web = { path = "crates/meh-app-web" }
+meh-artifacts = { path = "crates/meh-artifacts" }
 meh-bundle = { path = "crates/meh-bundle" }
 meh-cards = { path = "crates/meh-cards" }
 meh-antigravity = { path = "extensions/antigravity/native" }
@@ -87,6 +88,7 @@ meh-extensions = { path = "crates/meh-extensions" }
 meh-gateway = { path = "crates/meh-gateway" }
 meh-link = { path = "crates/meh-link" }
 meh-mac-room = { path = "crates/meh-mac-room" }
+meh-mcp-server = { path = "crates/meh-mcp-server" }
 meh-pages = { path = "crates/meh-pages" }
 meh-proto = { path = "crates/meh-proto" }
 meh-screens = { path = "crates/meh-screens" }

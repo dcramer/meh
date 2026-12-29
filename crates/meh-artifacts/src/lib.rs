@@ -1,0 +1,168 @@
+mod artifact_check;
+mod artifact_create;
+mod artifact_edit;
+mod artifact_list;
+mod artifact_manage;
+mod artifact_read;
+mod artifact_state;
+mod mcp;
+
+pub use artifact_check::TOOL_NAME as ARTIFACT_CHECK_TOOL;
+pub use artifact_create::TOOL_NAME as ARTIFACT_CREATE_TOOL;
+pub use artifact_edit::TOOL_NAME as ARTIFACT_EDIT_TOOL;
+pub use artifact_list::TOOL_NAME as ARTIFACT_LIST_TOOL;
+pub use artifact_manage::TOOL_NAME as ARTIFACT_MANAGE_TOOL;
+pub use artifact_read::TOOL_NAME as ARTIFACT_READ_TOOL;
+pub use artifact_state::TOOL_NAME as ARTIFACT_STATE_TOOL;
+pub use mcp::{McpError, handle_request, tools_list};
+
+use meh_link::{
+    api::living_artifacts::{
+        CreateLivingArtifactReply, CreateLivingArtifactRequest, EditLivingArtifactReply,
+        EditLivingArtifactRequest, ListLivingArtifactsReply, WorkerListLivingArtifactsRequest,
+        WorkerManageLivingArtifactRequest, WorkerMutateLivingArtifactStateRequest,
+        WorkerReadLivingArtifactReply, WorkerReadLivingArtifactRequest,
+    },
+    pairing::Bytes,
+};
+use meh_proto::{
+    id::{LivingArtifactId, ThreadId},
+    living_artifact::{LivingArtifactScope, LivingArtifactSummary, StateMutationOutcome},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::{collections::BTreeMap, future::Future, pin::Pin};
+
+pub const SERVER_NAME: &str = meh_link::servers::ARTIFACTS;
+
+const INSTRUCTIONS: &str = "Artifact tools in meh. Artifacts are interactive HTML/JS/CSS apps and \
+dashboards stored on the gateway with persistent shared JSON state.\n\n\
+Runtime bridge (`window.meh`): `meh.state.get()` returns the current state object, \
+`meh.state.mutate(ops)` applies optimistic state patches, `meh.state.onChange(fn)` subscribes to \
+live updates, `meh.send(text, { context })` sends a user-initiated message back to the thread, \
+`meh.copy(text)` copies text, `meh.download(name, data, mime)` saves a file, and `meh.theme` / \
+`meh.platform` expose theme colors and platform.\n\n\
+Multi-file bundles support co-located relative imports (`./app.js`, `./styles.css`) inside the \
+artifact without accessing local files. Workflow: build with `artifact_create` (from `html`, \
+inline `files`, or a workspace `source_path`), verify layout and console output with \
+`artifact_check`, update code with `artifact_edit` (targeted `old`/`new` edits or file updates), \
+and patch live state with `artifact_state`. Use `artifact_read`, `artifact_list`, and \
+`artifact_manage` to inspect, search, promote across scopes, archive, or restore versions.";
+
+pub fn instructions() -> &'static str {
+    INSTRUCTIONS
+}
+
+pub type Work<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckTheme {
+    #[default]
+    Dark,
+    Light,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckArtifactRequest {
+    pub artifact: LivingArtifactId,
+    pub version: Option<u64>,
+    pub width: Option<u32>,
+    pub theme: CheckTheme,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckArtifactReply {
+    pub report_json: String,
+    pub pictures_png_base64: Vec<String>,
+}
+
+pub trait ArtifactHost: Send + Sync {
+    fn thread(&self) -> ThreadId;
+
+    fn call_id(&self) -> Option<&str> {
+        None
+    }
+
+    fn tool_meta(&self, _eager: bool) -> Option<Map<String, Value>> {
+        None
+    }
+
+    fn resolve_scope(
+        &self,
+        scope: Option<&str>,
+        scope_id: Option<&str>,
+    ) -> Result<LivingArtifactScope, String>;
+
+    fn read_source_files<'a>(
+        &'a self,
+        source_path: String,
+    ) -> Work<'a, Result<BTreeMap<String, Bytes>, String>>;
+
+    fn create_artifact<'a>(
+        &'a self,
+        req: CreateLivingArtifactRequest,
+    ) -> Work<'a, Result<CreateLivingArtifactReply, String>>;
+
+    fn edit_artifact<'a>(
+        &'a self,
+        req: EditLivingArtifactRequest,
+    ) -> Work<'a, Result<EditLivingArtifactReply, String>>;
+
+    fn read_artifact<'a>(
+        &'a self,
+        req: WorkerReadLivingArtifactRequest,
+    ) -> Work<'a, Result<WorkerReadLivingArtifactReply, String>>;
+
+    fn mutate_state<'a>(
+        &'a self,
+        req: WorkerMutateLivingArtifactStateRequest,
+    ) -> Work<'a, Result<StateMutationOutcome, String>>;
+
+    fn list_artifacts<'a>(
+        &'a self,
+        req: WorkerListLivingArtifactsRequest,
+    ) -> Work<'a, Result<ListLivingArtifactsReply, String>>;
+
+    fn manage_artifact<'a>(
+        &'a self,
+        req: WorkerManageLivingArtifactRequest,
+    ) -> Work<'a, Result<LivingArtifactSummary, String>>;
+
+    fn check_artifact<'a>(
+        &'a self,
+        req: CheckArtifactRequest,
+    ) -> Work<'a, Result<CheckArtifactReply, String>>;
+}
+
+pub(crate) fn parse_artifact_id(raw: &str) -> Result<LivingArtifactId, String> {
+    raw.trim()
+        .parse::<LivingArtifactId>()
+        .map_err(|e| format!("invalid artifact id '{raw}': {e}"))
+}
+
+pub(crate) fn state_op_schema() -> Value {
+    serde_json::json!({
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+            "op": {
+                "type": "string",
+                "enum": ["set", "delete", "merge", "replace_root"],
+                "description": "State mutation operation",
+            },
+            "path": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Object key path (required for set, delete, and merge)",
+            },
+            "value": {
+                "description": "JSON value (for set) or JSON object (for merge and replace_root)",
+            },
+        },
+        "required": ["op"],
+    })
+}
+
+#[cfg(test)]
+mod tests;

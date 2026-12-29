@@ -332,10 +332,9 @@ async fn a_thread_anywhere_has_the_skills_that_were_approved_and_changes_wait() 
     let stand_in = std::fs::read_to_string(stand_in).unwrap();
     assert!(stand_in.contains("description: \"Ships it"), "{stand_in}");
     assert!(stand_in.contains(r#"{"skill":"acme/skills:ship"}"#));
-    let none: [&str; 0] = [];
     assert_eq!(
         remote.local_device.mcp_servers(thread),
-        none,
+        [meh_link::servers::ARTIFACTS],
         "no connector is on"
     );
     let said = loads(&remote.local_device, thread, "ship").await.unwrap();

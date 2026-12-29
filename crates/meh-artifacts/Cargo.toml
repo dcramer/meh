@@ -1,0 +1,21 @@
+[package]
+name = "meh-artifacts"
+description = "Built-in MCP server for interactive Artifacts in meh"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+base64.workspace = true
+meh-link.workspace = true
+meh-mcp-server.workspace = true
+meh-proto.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
