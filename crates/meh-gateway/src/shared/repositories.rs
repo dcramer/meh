@@ -250,6 +250,24 @@ pub fn accept_unproven(step: &Step, listed: &str) -> Result<bool> {
     Ok(true)
 }
 
+pub fn accept_manual_add(
+    step: &mut Step,
+    repository: &str,
+    was_listed: bool,
+    before_sign_in: SignInUse,
+    may_accept_unproven: bool,
+) -> Result<bool> {
+    let is_allowed_more = was_listed && before_sign_in != step.settings().sign_in_use(repository);
+    let is_accepted = match may_accept_unproven {
+        true => accept_unproven(step, repository)?,
+        false => false,
+    };
+    if is_accepted {
+        step.log(format!("went on with the repository {repository}"));
+    }
+    Ok(is_accepted || is_allowed_more)
+}
+
 pub fn look_again(view: &mut View, listed: &str) {
     view.github().looks().forget(listed);
     let both = [Reader::Skills, Reader::Extensions];
@@ -260,21 +278,29 @@ pub fn github_changed(view: &View) {
     view.github().looks().forget_all();
 }
 
-fn failed(error: LookError, (listed, sign_in): (&str, SignInUse), looked_ms: u64) -> Failed {
+fn failed(
+    error: LookError,
+    (listed, sign_in, is_extension_repo): (&str, SignInUse, bool),
+    looked_ms: u64,
+) -> Failed {
+    let where_to_add = match is_extension_repo {
+        true => "Settings > Extensions",
+        false => "Settings > Skills",
+    };
     let why = match error {
         LookError::Error(Error::NotFound(_)) if sign_in != SignInUse::Always => format!(
             "{listed} can't be read any more with what you allowed for it. To use your sign-in \
-             for it, add it again under Settings > Extensions"
+             for it, add {listed} again under {where_to_add}"
         ),
         LookError::Moved(to) => format!(
             "{listed} leads to {to} now, and you allowed your sign-in only for {listed}. If \
-             that's right, add {listed} again under Settings > Extensions"
+             that's right, add {listed} again under {where_to_add}"
         ),
         LookError::Error(error) => return error.into(),
         LookError::AnotherRepository(name) => format!("another repository is called {name} now"),
         LookError::Unproven { name, .. } => format!(
             "{name} may be another repository than before, so nothing from it was updated. If it's \
-             the right one, add it again under Settings > Extensions"
+             the right one, add {listed} again under {where_to_add}"
         ),
     };
     Failed {
@@ -346,11 +372,18 @@ pub async fn look(
     reader: Reader,
     last_read: LastRead,
 ) -> std::result::Result<Head, Failed> {
-    let (last, asked_ms, sign_in) = gateway.with(|core| {
+    let (last, asked_ms, sign_in, is_extension_repo) = gateway.with(|core| {
         let mut view = core.view();
         let asked_ms = view.work(|work| work.asked_ms(&reader.key(listed)));
-        let sign_in = view.index().state.sign_in_use(listed);
-        (view.github().looks().of(listed), asked_ms, sign_in)
+        let state = &view.index().state;
+        let sign_in = state.sign_in_use(listed);
+        let is_extension_repo = state.extension_repositories.contains_key(listed);
+        (
+            view.github().looks().of(listed),
+            asked_ms,
+            sign_in,
+            is_extension_repo,
+        )
     });
     let mut last = last.lock().await;
     let shared = last
@@ -374,11 +407,16 @@ pub async fn look(
             (said, began_ms)
         }
     };
-    let known = said.map_err(|error| failed(error, (listed, sign_in), looked_ms))?;
+    let known =
+        said.map_err(|error| failed(error, (listed, sign_in, is_extension_repo), looked_ms))?;
     let before = github_id(last_read.id);
     if before.is_some() && known.github_id.is_some_and(|now| Some(now) != before) {
         let another = LookError::AnotherRepository(known.name);
-        return Err(failed(another, (listed, sign_in), looked_ms));
+        return Err(failed(
+            another,
+            (listed, sign_in, is_extension_repo),
+            looked_ms,
+        ));
     }
     let source = known.source.unwrap_or(CredentialSource::Anonymous);
     let source = gateway.with(|core| {
@@ -395,4 +433,46 @@ pub async fn look(
         commit: known.commit,
         looked_ms,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_points_to_where_the_repository_is_listed() {
+        let moved = || LookError::Moved("other/repo".into());
+        let unproven = || LookError::Unproven {
+            name: "other/repo".into(),
+            commit: "abc".into(),
+        };
+        let skills_moved = failed(moved(), ("acme/skills", SignInUse::ForThisName, false), 1);
+        assert!(
+            skills_moved
+                .why
+                .words
+                .contains("add acme/skills again under Settings > Skills")
+        );
+        let skills_unproven = failed(unproven(), ("acme/skills", SignInUse::Never, false), 1);
+        assert!(
+            skills_unproven
+                .why
+                .words
+                .contains("add acme/skills again under Settings > Skills")
+        );
+        let ext_moved = failed(moved(), ("acme/tools", SignInUse::ForThisName, true), 1);
+        assert!(
+            ext_moved
+                .why
+                .words
+                .contains("add acme/tools again under Settings > Extensions")
+        );
+        let ext_unproven = failed(unproven(), ("acme/tools", SignInUse::Never, true), 1);
+        assert!(
+            ext_unproven
+                .why
+                .words
+                .contains("add acme/tools again under Settings > Extensions")
+        );
+    }
 }

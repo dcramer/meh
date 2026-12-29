@@ -305,3 +305,93 @@ async fn a_phone_that_manages_can_change_speech_words() {
             .is_err()
     );
 }
+
+#[tokio::test]
+async fn confirming_skills_accepts_unproven_commit_but_replayed_add_does_not() {
+    let its = Office::new();
+    let repo = "acme/skills";
+    its.changes([Change::AddSkills {
+        repository: repo.into(),
+        group: None,
+    }])
+    .await
+    .unwrap();
+    its.bench
+        .edits(|state| {
+            state.skills.get_mut(repo).unwrap().sign_in = meh_link::shared::SignInUse::ForThisName;
+        })
+        .unwrap();
+    let unproven = crate::shared::github::KnownRepository {
+        id: 1,
+        github_id: None,
+        name: repo.into(),
+        commit: "old".into(),
+        source: Some(meh_daemon_common::git_credentials::CredentialSource::Anonymous),
+        unproven_commit: Some("new".into()),
+    };
+    its.bench
+        .gateway
+        .with(|core| {
+            core.save(crate::While::ItsTheGateway, Keep::ForSure, |step| {
+                repositories::keep(step, repo, &unproven)
+            })
+        })
+        .unwrap();
+
+    its.changes([Change::AddSkills {
+        repository: repo.into(),
+        group: None,
+    }])
+    .await
+    .unwrap();
+    let after_replay = its
+        .bench
+        .gateway
+        .with(|core| repositories::known_as(&core.view(), repo))
+        .unwrap()
+        .unwrap();
+    assert_eq!(after_replay.unproven_commit.as_deref(), Some("new"));
+    assert_eq!(after_replay.commit, "old");
+
+    let missing = Change::Name {
+        of: Named::Project(ProjectId::made_at(9)),
+        name: "web".into(),
+    };
+    assert!(
+        its.changes([
+            Change::ConfirmSkills {
+                repository: repo.into(),
+                group: None,
+            },
+            missing,
+        ])
+        .await
+        .is_err()
+    );
+    let after_failed_batch = its
+        .bench
+        .gateway
+        .with(|core| repositories::known_as(&core.view(), repo))
+        .unwrap()
+        .unwrap();
+    assert_eq!(after_failed_batch.unproven_commit.as_deref(), Some("new"));
+
+    its.changes([Change::ConfirmSkills {
+        repository: repo.into(),
+        group: None,
+    }])
+    .await
+    .unwrap();
+    let after_confirm = its
+        .bench
+        .gateway
+        .with(|core| repositories::known_as(&core.view(), repo))
+        .unwrap()
+        .unwrap();
+    assert_eq!(after_confirm.unproven_commit, None);
+    assert_eq!(after_confirm.commit, "new");
+    assert_eq!(
+        its.state().sign_in_use(repo),
+        meh_link::shared::SignInUse::Always
+    );
+}

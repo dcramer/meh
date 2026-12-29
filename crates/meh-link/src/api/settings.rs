@@ -191,6 +191,11 @@ pub enum Change {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         group: Option<String>,
     },
+    ConfirmSkills {
+        repository: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        group: Option<String>,
+    },
     RemoveSkills {
         repository: String,
     },
@@ -483,7 +488,7 @@ impl Setting for Change {
                 }
                 state.agents_wanted.insert(extension.clone());
             }
-            Self::AddSkills { repository, group } => {
+            Self::AddSkills { repository, group } | Self::ConfirmSkills { repository, group } => {
                 if state.skills.contains_key(repository) {
                     state.allows_sign_in(repository, SignInUse::Always);
                     return Ok(());
@@ -643,7 +648,9 @@ impl Setting for Change {
                 let agent = extension::name_of(extension);
                 format!("had the agent {agent} installed")
             }
-            Self::AddSkills { repository, .. } => format!("added the skills of {repository}"),
+            Self::AddSkills { repository, .. } | Self::ConfirmSkills { repository, .. } => {
+                format!("added the skills of {repository}")
+            }
             Self::RemoveSkills { repository } => format!("removed the skills of {repository}"),
             Self::KeyAgent { key, agent, on, .. } => {
                 let (agent, key) = (agent.name(), state.key_name(*key));

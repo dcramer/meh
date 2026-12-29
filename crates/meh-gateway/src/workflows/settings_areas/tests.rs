@@ -40,7 +40,8 @@ fn needs(change: &Change) -> Needs {
         | Change::ProjectHabitat { .. }
         | Change::DeviceHabitat { .. }
         | Change::KeyAgent { .. }
-        | Change::KeyModels { .. } => Needs::ThePerson,
+        | Change::KeyModels { .. }
+        | Change::ConfirmSkills { .. } => Needs::ThePerson,
         Change::FromAnOlderApp {} => Needs::Nothing,
     }
 }

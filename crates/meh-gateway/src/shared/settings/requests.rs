@@ -3,15 +3,16 @@ mod tests;
 
 use crate::{
     Gateway, Keep, Result,
-    shared::{access::Caller, api::Routes},
+    shared::{access::Caller, api::Routes, repositories},
 };
 use meh_link::{
     api::{
         Endpoint,
-        settings::{ChangeSettings, SetHeardAs, SetWord},
+        settings::{Change, ChangeSettings, SetHeardAs, SetWord},
     },
     shared::setting::Setting,
 };
+use std::collections::BTreeSet;
 
 pub fn routes() -> Routes {
     Routes::default()
@@ -27,10 +28,34 @@ pub async fn change_settings(
 ) -> Result<()> {
     asked.check()?;
     gateway.with(|core| {
-        core.act(&caller, Keep::ForSure, |step| {
-            let mut changes = asked.changes.iter();
-            changes.try_for_each(|change| step.set(change))
-        })
+        let to_look = core.act(&caller, Keep::ForSure, |step| {
+            let mut to_look = BTreeSet::new();
+            for change in &asked.changes {
+                match change {
+                    Change::AddSkills { repository, .. }
+                    | Change::ConfirmSkills { repository, .. } => {
+                        let was_listed =
+                            repositories::all_listed(step.settings()).contains(repository);
+                        let before = step.settings().sign_in_use(repository);
+                        step.set(change)?;
+                        let may_accept = matches!(change, Change::ConfirmSkills { .. });
+                        if repositories::accept_manual_add(
+                            step, repository, was_listed, before, may_accept,
+                        )? {
+                            to_look.insert(repository.clone());
+                        }
+                    }
+                    _ => step.set(change)?,
+                }
+            }
+            let listed = repositories::all_listed(step.settings());
+            to_look.retain(|repository| listed.contains(repository));
+            Ok(to_look)
+        })?;
+        for repository in &to_look {
+            repositories::look_again(&mut core.view(), repository);
+        }
+        Ok(())
     })
 }
 

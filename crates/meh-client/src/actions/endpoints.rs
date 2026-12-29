@@ -27,6 +27,7 @@ use meh_link::{
             StartChatGptSignIn,
         },
         projects::{AddProject, StartProject, UseProjectFolder},
+        settings::ChangeSettings,
         skill_sources::{SetSkills, SetSource},
         skills::CheckSkills,
         spaces::{
@@ -151,6 +152,7 @@ acts! {
     AddRepository: |it, index| format!("add {}", it.repository),
         same by it.repository,
         makes old GetExtensions;
+    ChangeSettings: |it, index| "save those settings";
     CheckAgent: |it, index| "check for updates",
         same by it.agent;
     CheckExtension: |it, index| format!("check {}", index.state.device_name(it.device)),

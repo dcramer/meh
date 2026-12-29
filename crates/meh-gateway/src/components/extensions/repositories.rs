@@ -448,12 +448,7 @@ pub fn add_listed(step: &mut Step, asked: &AddRepository) -> Result<bool> {
     let is_listed = all_listed(step.settings()).contains(repository);
     let before = step.settings().sign_in_use(repository);
     step.set(asked)?;
-    let is_allowed_more = is_listed && before != step.settings().sign_in_use(repository);
-    let is_accepted = shared_repositories::accept_unproven(step, repository)?;
-    if is_accepted {
-        step.log(format!("went on with the repository {repository}"));
-    }
-    Ok(is_accepted || is_allowed_more)
+    shared_repositories::accept_manual_add(step, repository, is_listed, before, true)
 }
 
 pub fn has_skills(state: &State, id: u64) -> bool {
