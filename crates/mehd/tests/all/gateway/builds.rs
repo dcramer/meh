@@ -231,10 +231,8 @@ impl Fake {
                     WorkerCommand::TakePart(part) => {
                         let (build, bytes) = coming.as_mut().unwrap();
                         assert_eq!(part.at, bytes.len() as u64);
-                        match part.packed {
-                            true => bytes.extend(unpack(&part.bytes.0).unwrap()),
-                            false => bytes.extend(part.bytes.0),
-                        }
+                        assert!(part.packed);
+                        bytes.extend(unpack(&part.bytes.0).unwrap());
                         let is_whole = bytes.len() as u64 == build.size;
                         if is_whole {
                             let (build, bytes) = coming.take().unwrap();
@@ -818,26 +816,14 @@ async fn a_build_thats_damaged_on_disk_is_brought_again() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_older_worker_gets_parts_it_can_read() {
+async fn a_worker_without_a_build_is_sent_none() {
     let group = Handed::new().await;
-    let worker = Fake::joins(&group.net, "gpu-01", LINUX, OLD).await;
-    worker
-        .info
-        .lock()
-        .unwrap()
-        .update
-        .build
-        .as_mut()
-        .unwrap()
-        .unpacks = false;
-    worker.is_on(How::Works);
     let silent = Fake::joins(&group.net, "gpu-02", LINUX, OLD).await;
     silent.info.lock().unwrap().update.build = None;
     silent.is_on(How::Works);
     give(&group.app, &[&new(LINUX, NEW, PART + 1)]).await;
     group.own.gets(&[NEW]).await;
     group.own.restarts_as_new();
-    worker.gets(&[NEW]).await;
     group.is_done().await;
     assert!(silent.versions().is_empty(), "it can't take one");
 }

@@ -1,6 +1,6 @@
 use super::*;
 use crate::test_harness::{Bench, Worker};
-use meh_link::api::worker_rpc;
+use meh_link::{api::worker_rpc, rpc::RpcError};
 
 fn watch() -> gateway_rpc::Watch {
     gateway_rpc::Watch {

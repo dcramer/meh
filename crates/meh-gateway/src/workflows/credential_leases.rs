@@ -2,10 +2,7 @@ use super::threads::starts_what_waits;
 use crate::{View, components::agents, shared::sign_ins};
 use meh_daemon_common::{
     native_agents::uses_adapter,
-    secrets::{
-        account_name, connector_secrets, is_chatgpt, is_provider_key, key_of, profile_key,
-        provider_key,
-    },
+    secrets::{connector_secrets, is_chatgpt, is_provider_key, key_of, provider_key},
 };
 use meh_link::{
     api::{Lent, News, gateway_rpc::Lend},
@@ -14,7 +11,7 @@ use meh_link::{
 };
 use meh_proto::{
     id::{DeviceId, ProfileId},
-    profile::{Account, Harness},
+    profile::Harness,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -104,31 +101,12 @@ fn has_a_use_for(view: &View, worker: DeviceId, profiles: &Its) -> Lend {
     });
     let offers = offers.collect();
     let all = keys.chain(theirs);
-    let mut lent: BTreeMap<_, _> = all.filter_map(held).collect();
-    lent.extend(as_older_ones_look_for_them(view, profiles));
+    let lent: BTreeMap<_, _> = all.filter_map(held).collect();
     Lend {
         lent: Lent(lent),
         signed_in_ms: signed_in_ms.collect(),
         offers,
     }
-}
-
-fn as_older_ones_look_for_them(view: &View, its: &Its) -> BTreeMap<String, String> {
-    let name = |profile: &Profile| {
-        let has_a_key = matches!(profile.account, Account::ApiKey { .. });
-        account_name(profile).filter(|_| has_a_key)
-    };
-    let names: BTreeSet<_> = its.iter().filter_map(|(_, its)| name(its)).collect();
-    let the_key = |of: String| {
-        let all = view.index().state.profiles.iter();
-        let mut all = all.filter(|(_, its)| name(its).as_ref() == Some(&of));
-        let (first, _) = all.next()?;
-        let first = view.secrets().called(&profile_key(*first))?;
-        let is_the_only_one =
-            all.all(|(id, _)| view.secrets().called(&profile_key(*id)) == Some(first));
-        is_the_only_one.then(|| (of, first.reveal().to_owned()))
-    };
-    names.into_iter().filter_map(the_key).collect()
 }
 
 #[cfg(test)]
@@ -150,7 +128,7 @@ mod tests {
     use meh_proto::{
         extension::{API, InstalledExtension, SINCE_AGENTS, SINCE_PI_MESSAGES},
         id::{KeyId, ProjectId, ThreadId},
-        profile::Harness,
+        profile::{Account, Harness},
     };
 
     fn lends(gateway: &Gateway, to: DeviceId) -> Lend {
@@ -405,63 +383,5 @@ mod tests {
         let _older = gateway.links_as(gateway.id(), before_added_agents);
         let lent = lends(gateway, gateway.id());
         assert!(lent.lent.0.is_empty() && lent.offers.is_empty());
-    }
-
-    #[test]
-    fn an_older_device_is_only_lent_a_key_it_cant_take_for_another() {
-        let bench = Bench::new();
-        let gateway = &bench.gateway;
-        let harness = Harness::Codex;
-        let adds = |at, key: &str| {
-            let profile = ProfileId::made_at(at);
-            let account = Account::key(key);
-            let add = Adds::Profile {
-                id: profile,
-                harness,
-                account,
-            };
-            gateway.set(add).unwrap();
-            bench.is_given(&SecretId::Key { profile }, key).unwrap();
-            profile_key(profile)
-        };
-        let lent = || lends(gateway, gateway.id()).lent.0;
-        let older = "codex-key-4f2a";
-        let first = adds(1, "sk-one-4f2a");
-        let shared = adds(2, "sk-one-4f2a");
-        for name in [&*first, &shared, older] {
-            assert_eq!(lent()[name], "sk-one-4f2a", "{name}");
-        }
-        let second = adds(3, "sk-two-4f2a");
-        assert_eq!(lent()[&second], "sk-two-4f2a");
-        assert_eq!(lent()[&first], "sk-one-4f2a");
-        assert!(!lent().contains_key(older));
-    }
-
-    #[test]
-    fn an_older_device_isnt_lent_one_it_would_take_for_a_profile_of_another_group() {
-        let bench = Bench::new();
-        let gateway = &bench.gateway;
-        let harness = Harness::Codex;
-        for (at, group, key) in [(1, "work", "sk-one-4f2a"), (2, "home", "sk-two-4f2a")] {
-            let id = ProfileId::made_at(at);
-            let account = Account::key(key);
-            let add = Adds::Profile {
-                id,
-                harness,
-                account,
-            };
-            gateway.set(add).unwrap();
-            let into = |state: &mut meh_link::shared::State| {
-                let its = state.profiles.get_mut(&id).unwrap();
-                its.group = Some(group.to_owned());
-                let own = state.devices.get_mut(&gateway.id()).unwrap();
-                own.group = Some("work".to_owned());
-            };
-            bench.edits(into).unwrap();
-            let its = SecretId::Key { profile: id };
-            bench.is_given(&its, key).unwrap();
-        }
-        let lent = lends(gateway, gateway.id()).lent.0;
-        assert_eq!(lent.into_values().collect::<Vec<_>>(), ["sk-one-4f2a"]);
     }
 }

@@ -232,10 +232,8 @@ fn install(db: &Connection) -> Result<Uuid> {
 pub fn delete_unfinished_copies(home: &Home) {
     rollback::delete_partial_backups(home);
     database_copy::delete_all(home);
-    for name in ["gateway.copy", "gateway.with", "gateway.new", "secrets.new"] {
-        let file = home.0.join(name);
-        private::beside(&file).for_each(|file| remove_or_report(&file));
-        remove_or_report(&file);
+    for name in ["gateway.new", "secrets.new"] {
+        remove_or_report(&home.0.join(name));
     }
 }
 

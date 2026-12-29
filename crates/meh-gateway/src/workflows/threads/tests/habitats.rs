@@ -1,12 +1,10 @@
 use super::super::{start_thread, waits_for_a_check};
 use super::*;
-use crate::shared::api::ToThread;
 use meh_link::{
-    api::{SuggestionAct, WorkerRequest, threads::ActOnSuggestion, worker_rpc},
+    api::{WorkerRequest, worker_rpc},
     habitat::{HabitatKind, HabitatsThere, Sandboxes},
     hardware::Hardware,
 };
-use meh_proto::id::SuggestionId;
 
 fn starts_in(kind: HabitatKind) -> impl Fn(&GatewayRequest) -> bool {
     move |what| {
@@ -171,30 +169,6 @@ async fn a_thread_starts_as_the_app_showed_it_or_in_what_was_picked_since() {
         let _starting = tokio::spawn(asked);
         home.near.is_asked(starts_in(HabitatKind::Sandbox)).await;
     }
-}
-
-#[tokio::test]
-async fn a_device_that_knows_no_sandboxes_splits_off_nothing_that_needs_one() {
-    let home = Home::new();
-    home.lists();
-    uses_sandboxes(&home);
-    let splits_off = || {
-        let asked = ActOnSuggestion {
-            thread: home.start.id,
-            suggestion: SuggestionId::made_at(1),
-            act: SuggestionAct::Start,
-        };
-        relayed::<_, ToThread>(home.gateway.clone(), home.someone(), asked)
-    };
-    says(&home, &home.near, None);
-    let refused = splits_off().await.unwrap_err();
-    assert_eq!(refused.to_string(), "gpu-2 has to update to run sandboxes");
-    says(&home, &home.near, Sandboxes::Ready);
-    let asked = tokio::spawn(splits_off());
-    let mut near = home.near;
-    near.is_asked(|what| matches!(what, GatewayRequest::Thread(_)))
-        .await;
-    asked.abort();
 }
 
 #[test]

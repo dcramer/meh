@@ -2,7 +2,7 @@ use super::LocalDevice;
 use meh_daemon_common::{
     mcp::{Refusal, Token},
     mcp_servers::{ServerConfig, ServerSecrets},
-    secrets::{account_name, is_chatgpt, is_profile_key, is_provider_key, key_of},
+    secrets::{is_chatgpt, is_provider_key, key_of},
 };
 use meh_link::{
     api::{Lent, gateway_rpc::Lend},
@@ -71,15 +71,7 @@ fn is_agent_token_key(name: &str) -> bool {
 impl LocalDevice {
     pub(super) fn lent_key_for_profile(&self, id: ProfileId, profile: &Profile) -> Option<String> {
         let lent = &self.0.lent_keys.0.lock().unwrap().lent.0;
-        let by_an_older_gateway = || {
-            let mut names = lent.keys();
-            let is_one = !names.any(|name| is_profile_key(name));
-            is_one.then(|| account_name(profile)).flatten()
-        };
-        let mut names = key_of(id, profile).into_iter();
-        let name = names.find(|name| lent.contains_key(name));
-        let name = name.or_else(by_an_older_gateway)?;
-        lent.get(&name).cloned()
+        lent.get(&key_of(id, profile)?).cloned()
     }
 
     pub(super) fn lent_model_offers(

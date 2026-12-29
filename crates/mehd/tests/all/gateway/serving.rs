@@ -813,8 +813,7 @@ async fn a_service_is_tried_by_the_gateway_and_a_command_on_each_device() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_device_that_has_to_update_misses_the_services_and_another_only_asks_for_its_own_threads()
-{
+async fn orders_carry_no_keys_and_a_device_only_asks_for_its_own_threads() {
     let bench = Bench::new().await;
     let thread = bench.remote.start("One").await;
     let old = bench.remote.net.join("old-01", DeviceKind::Computer).await;
@@ -836,7 +835,6 @@ async fn a_device_that_has_to_update_misses_the_services_and_another_only_asks_f
         all.map(|its| its["name"].as_str().unwrap().to_owned())
             .collect::<Vec<_>>()
     };
-    assert_eq!(names(given("/link/orders").await), ["Notes"]);
     let updated = "/link/orders?asks_for_tools=true";
     assert_eq!(names(given(updated).await), ["Tracker", "Notes"]);
 

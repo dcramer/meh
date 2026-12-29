@@ -38,9 +38,6 @@ pub fn tell_settings(view: &mut View, workers: Vec<DeviceId>) {
         extensions::without_newer_for(view, &mut state, its.knows_extensions);
         extensions::show_what_needs_newer_meh(view, worker);
         extensions::only_the_chosen(&mut state, view.index(), worker);
-        if !its.asks_for_tools {
-            connectors::without_services(&mut state);
-        }
         state.runs_on.clear();
         if !its.knows_mixed_choices {
             state.spell_out_where_its_used();

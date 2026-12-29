@@ -984,7 +984,7 @@ mod tests {
     }
 
     #[test]
-    fn each_profile_gets_its_own_key_also_from_an_older_gateway() {
+    fn each_profile_gets_its_own_key() {
         let folder = meh_testing::TestDir::new();
         let local_device = test_worker::local_device(&folder);
         let harness = Harness::Codex;
@@ -1007,17 +1007,13 @@ mod tests {
                 .sign_in(&State::default(), &[], id, profile)?
                 .api_key
         };
-        let older = || key_name(harness, "4f2a");
         let own = |id: ProfileId| format!("key/{id}");
-
-        lends(&[(older(), "sk-one-4f2a")]);
-        assert_eq!(has(one, &first).as_deref(), Some("sk-one-4f2a"));
 
         lends(&[(own(one), "sk-one-4f2a"), (own(two), "sk-two-4f2a")]);
         assert_eq!(has(one, &first).as_deref(), Some("sk-one-4f2a"));
         assert_eq!(has(two, &second).as_deref(), Some("sk-two-4f2a"));
 
-        lends(&[(own(one), "sk-one-4f2a"), (older(), "sk-one-4f2a")]);
+        lends(&[(own(one), "sk-one-4f2a")]);
         assert_eq!(has(two, &second), None, "it's another one's");
     }
 

@@ -12,15 +12,10 @@ use super::{
 };
 use crate::now_ms;
 use meh_link::{
-    api::{
-        GatewayEnvelope, GatewayRequest, Index, Report, SuggestionAct, There, ThreadCommand,
-        ThreadRequest, WorkerCommand, gateway_rpc, mcp,
-    },
-    habitat,
-    rpc::{RpcError, RpcErrorKind, RpcRequest, RpcResult, read},
+    api::{GatewayEnvelope, GatewayRequest, Report, There, WorkerCommand, gateway_rpc, mcp},
+    rpc::{RpcErrorKind, RpcRequest, RpcResult, read},
 };
 use meh_proto::{
-    event::Offer,
     id::{DeviceId, ThreadId},
     thread::{Summary, ThreadTarget},
 };
@@ -261,33 +256,6 @@ impl Core {
     }
 }
 
-fn starts_one_in_the_wrong_place(
-    index: &Index,
-    on: DeviceId,
-    what: &GatewayRequest,
-) -> Option<RpcError> {
-    let GatewayRequest::Thread(gateway_rpc::Thread {
-        thread,
-        command: ThreadRequest::ThreadCommand(command),
-        ..
-    }) = what
-    else {
-        return None;
-    };
-    let splits_off = match command {
-        ThreadCommand::Answer { answer, .. } => Offer::starts_new(answer),
-        ThreadCommand::Suggestion { act, .. } => *act == SuggestionAct::Start,
-        _ => false,
-    };
-    let its = index.threads.get(thread).filter(|_| splits_off)?;
-    let target = Some(its.target).filter(|its| its.space().is_none())?;
-    let kind = index.split_off_from(*thread).on(&index.state, target, on);
-    let its = index.workers.get(&on);
-    let says_nothing = its.is_none_or(|its| its.habitats.sandboxes.is_none());
-    let why = habitat::suits_device(index, kind, on).err();
-    why.filter(|_| says_nothing).map(RpcError::from)
-}
-
 impl Gateway {
     pub fn link(&self, worker: DeviceId) -> (u64, Orders) {
         self.links_as(worker, mcp::Links::OURS)
@@ -474,9 +442,6 @@ impl Gateway {
         };
         let sent = {
             let mut core = self.core();
-            if let Some(why) = starts_one_in_the_wrong_place(&core.index, device, &what) {
-                return Reached::Answered(Err(why.into()));
-            }
             core.ask_from(place, device, by, what)
         };
         let Ok(wait) = sent else {

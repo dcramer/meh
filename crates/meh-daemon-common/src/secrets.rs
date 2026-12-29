@@ -32,10 +32,6 @@ pub fn provider_key(key: KeyId) -> String {
     format!("{PROVIDER_KEYS}{key}")
 }
 
-pub fn is_profile_key(name: &str) -> bool {
-    name.starts_with("key/")
-}
-
 pub fn is_provider_key(name: &str) -> bool {
     name.starts_with(PROVIDER_KEYS)
 }

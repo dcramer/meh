@@ -4,7 +4,6 @@ mod connecting;
 mod discovery;
 pub mod icons;
 mod keys;
-mod legacy_compat;
 mod presets;
 mod probe;
 mod public_address;
@@ -34,7 +33,6 @@ pub use add_server::AddServer;
 #[cfg(test)]
 pub use discovery::get_offers;
 pub use icons::icon_png;
-pub use legacy_compat::without_services;
 pub use probe::looks_for_skills_now;
 pub use requested::{add, listed_for_agents, names_a_known_one};
 pub use requests::routes;

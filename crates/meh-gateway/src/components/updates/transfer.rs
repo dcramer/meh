@@ -187,12 +187,6 @@ async fn send_parts(gateway: &Gateway, handing: &Handing) -> Ended {
         forget_file(gateway, build);
         return Ended::Stopped;
     }
-    let is_packed = gateway.with(|core| {
-        let view = core.view();
-        let info = view.index().workers.get(id);
-        let running = info.and_then(|info| info.update.build.as_ref());
-        running.is_some_and(|running| running.unpacks)
-    });
     let begin = worker_commands::TakeBuild {
         build: build.clone(),
     };
@@ -213,15 +207,14 @@ async fn send_parts(gateway: &Gateway, handing: &Handing) -> Ended {
             return Ended::Refused(error.to_string());
         }
         let size = bytes.len() as u64;
-        let bytes = match is_packed.then(|| pack(&bytes)) {
-            None => bytes,
-            Some(Ok(packed)) => packed,
-            Some(Err(error)) => return Ended::Refused(error.to_string()),
+        let bytes = match pack(&bytes) {
+            Ok(packed) => packed,
+            Err(error) => return Ended::Refused(error.to_string()),
         };
         let take = worker_commands::TakePart {
             at,
             bytes: Bytes(bytes),
-            packed: is_packed,
+            packed: true,
         };
         if let Err(error) = tells(gateway, *id, take).await {
             return how(error);
