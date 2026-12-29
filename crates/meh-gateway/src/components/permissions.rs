@@ -45,13 +45,18 @@ fn waiting_in(step: &Step, thread: ThreadId) -> Result<Option<StoredRequest>> {
     Ok(None)
 }
 
-pub fn opens(step: &mut Step, action: &AnyAction, new: &StoredRequest) -> Result<()> {
+pub fn opens(
+    step: &mut Step,
+    action: &AnyAction,
+    new: &StoredRequest,
+    is_readable: fn(&StoredRequest) -> bool,
+) -> Result<()> {
     let all = permissions::of_thread(step.tx(), new.thread())?;
     if let Some(why) = permissions::why_cant_ask(&all, action) {
         return Err(refused(why));
     }
     for mut its in all {
-        if its.state() == PermissionState::Waiting {
+        if its.state() == PermissionState::Waiting && is_readable(&its) {
             its.is_replaced();
             its.save(step)?;
         }
@@ -59,8 +64,16 @@ pub fn opens(step: &mut Step, action: &AnyAction, new: &StoredRequest) -> Result
     new.save(step)
 }
 
-fn changes_each(step: &mut Step, thread: ThreadId, change: fn(&mut StoredRequest)) -> Result<()> {
+fn changes_each(
+    step: &mut Step,
+    thread: ThreadId,
+    is_readable: fn(&StoredRequest) -> bool,
+    change: fn(&mut StoredRequest),
+) -> Result<()> {
     for before in permissions::of_thread(step.tx(), thread)? {
+        if !is_readable(&before) {
+            continue;
+        }
         let mut its = before.clone();
         change(&mut its);
         if its != before {
@@ -70,12 +83,20 @@ fn changes_each(step: &mut Step, thread: ThreadId, change: fn(&mut StoredRequest
     Ok(())
 }
 
-pub fn is_answered(step: &mut Step, thread: ThreadId) -> Result<()> {
-    changes_each(step, thread, StoredRequest::is_answered)
+pub fn is_answered(
+    step: &mut Step,
+    thread: ThreadId,
+    is_readable: fn(&StoredRequest) -> bool,
+) -> Result<()> {
+    changes_each(step, thread, is_readable, StoredRequest::is_answered)
 }
 
-pub fn is_refused(step: &mut Step, thread: ThreadId) -> Result<()> {
-    is_answered(step, thread)?;
+pub fn is_refused(
+    step: &mut Step,
+    thread: ThreadId,
+    is_readable: fn(&StoredRequest) -> bool,
+) -> Result<()> {
+    is_answered(step, thread, is_readable)?;
     Ok(permissions::refuse_messages(step.tx(), thread)?)
 }
 
@@ -90,12 +111,17 @@ pub fn message_arrives(step: &mut Step, thread: ThreadId, message: MessageId) ->
     Ok(permissions::add_message(step.tx(), thread, message)?)
 }
 
-pub fn message_is_accepted(step: &mut Step, thread: ThreadId, message: MessageId) -> Result<()> {
+pub fn message_is_accepted(
+    step: &mut Step,
+    thread: ThreadId,
+    message: MessageId,
+    is_readable: fn(&StoredRequest) -> bool,
+) -> Result<()> {
     if permissions::can_lift(step.tx(), thread, message)? != Some(true) {
         return Ok(());
     }
     permissions::may_look_again(step, thread)?;
-    changes_each(step, thread, StoredRequest::may_be_asked_again)?;
+    changes_each(step, thread, is_readable, StoredRequest::may_be_asked_again)?;
     Ok(permissions::has_lifted(step.tx(), thread, message)?)
 }
 

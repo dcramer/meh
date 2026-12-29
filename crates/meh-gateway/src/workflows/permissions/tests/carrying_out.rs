@@ -311,6 +311,69 @@ async fn a_request_this_version_cant_read_is_kept_and_nothing_goes_around_it() {
 }
 
 #[tokio::test]
+async fn an_unreadable_waiting_request_is_not_mutated_by_messages_but_can_be_declined() {
+    let newer: [(&str, ChangesRow); 2] = [
+        ("unknown action", |row| {
+            row["action"] = json!("future_action")
+        }),
+        ("unknown values", |row| {
+            row["values"] = json!({"machine": 1})
+        }),
+    ];
+    for (what, change) in newer {
+        let mut office = Office::new();
+        let id = office.asked("1", "Den").await;
+        office.changes_row(id, change);
+        let raw = |office: &Office| -> String {
+            office
+                .gateway
+                .with(|core| {
+                    core.view().read(|db| {
+                        Ok(db.query_row(
+                            "SELECT request FROM permissions WHERE id = ?1",
+                            [id.to_string()],
+                            |row| row.get(0),
+                        )?)
+                    })
+                })
+                .unwrap()
+        };
+        let before_raw = raw(&office);
+        office.restarts();
+        office.works();
+        let shown = office.shown(id).unwrap();
+        assert_eq!(shown.state, PermissionState::Unknown, "{what}");
+        assert_eq!(shown.says, "This needs a newer meh on your gateway.");
+
+        let msg = meh_proto::id::MessageId::made_at(42);
+        office
+            .gateway
+            .with(|core| crate::workflows::permissions::message_arrives(core, office.thread, msg))
+            .unwrap();
+        office
+            .gateway
+            .with(|core| {
+                crate::workflows::permissions::message_is_delivered(core, office.thread, msg)
+            })
+            .unwrap();
+
+        assert_eq!(raw(&office), before_raw, "{what} row bytes stayed intact");
+        assert_eq!(
+            office.shown(id),
+            Some(shown),
+            "{what} stayed Unknown after a message"
+        );
+
+        office.says_no(id).unwrap();
+        assert_eq!(
+            office.shown(id).map(|its| its.state),
+            Some(PermissionState::Declined),
+            "{what} can still be declined"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_damaged_request_is_over_and_blocks_nothing() {
     let mut office = Office::new();
     let id = office.asked("1", "Den").await;

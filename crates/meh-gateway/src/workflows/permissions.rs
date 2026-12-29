@@ -15,8 +15,6 @@ pub use changes::change_called;
 pub use delivery::delivers_there;
 pub use request::ask;
 
-pub use crate::components::permissions::message_is_accepted;
-
 use crate::{
     Core, Gateway, GatewayError, Keep, Result, Step, View, While,
     components::{
@@ -211,8 +209,8 @@ async fn approve_permission(
         let title = approved.title().to_owned();
         core.act(&caller, Keep::ForSure, |step| {
             match asked.leaves_out.is_empty() {
-                true => requests::is_answered(step, request.thread())?,
-                false => requests::is_refused(step, request.thread())?,
+                true => requests::is_answered(step, request.thread(), is_readable)?,
+                false => requests::is_refused(step, request.thread(), is_readable)?,
             }
             (kind.is_answered)(step, &request, &shown)?;
             approved.save(step)?;
@@ -246,7 +244,7 @@ pub(super) async fn decline_permission(
         let shown = kind.map(|kind| shown_skills(kind, &view, &request));
         request.is_declined();
         core.act(&caller, Keep::ForSure, |step| {
-            requests::is_refused(step, request.thread())?;
+            requests::is_refused(step, request.thread(), is_readable)?;
             if let Some((kind, shown)) = kind.zip(shown) {
                 (kind.is_answered)(step, &request, &shown)?;
             }
@@ -260,9 +258,17 @@ pub(super) async fn decline_permission(
     })
 }
 
+fn is_readable(request: &StoredRequest) -> bool {
+    !is_unreadable(request)
+}
+
+pub fn message_is_accepted(step: &mut Step, thread: ThreadId, message: MessageId) -> Result<()> {
+    requests::message_is_accepted(step, thread, message, is_readable)
+}
+
 fn opened(core: &mut Core, action: &permissions::AnyAction, new: &StoredRequest) -> Result<()> {
     core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-        opens(step, action, new)?;
+        opens(step, action, new, is_readable)?;
         is_told(step, new, None)
     })?;
     follow(&mut core.view());
@@ -290,7 +296,7 @@ pub fn asks_the_same_again(
 
 pub fn message_is_delivered(core: &mut Core, thread: ThreadId, message: MessageId) -> Result<()> {
     core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-        requests::message_is_accepted(step, thread, message)
+        message_is_accepted(step, thread, message)
     })
 }
 
@@ -323,7 +329,7 @@ pub fn show(view: &mut View) {
         }
     };
     for its in &all {
-        if its.state() == PermissionState::Approved {
+        if its.state() == PermissionState::Approved && !is_unreadable(its) {
             carries_out(view, its.id());
         }
         let is_shown = its.is_listed() && view.index().threads.contains_key(&its.thread());
