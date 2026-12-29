@@ -557,7 +557,12 @@ impl Mock {
             CountExpiring::NAME => {
                 let asked: CountExpiring = parse(body)?;
                 let now_ms = world.clock_ms;
-                let all = world.index.threads.values().map(|its| &its.summary);
+                let all = world
+                    .index
+                    .threads
+                    .values()
+                    .filter(|its| its.target.space().is_none())
+                    .map(|its| &its.summary);
                 let deletes = asked.expired_days != asked.from_expired_days;
                 let ages = all.filter(|its| its.has_expired() == deletes);
                 let ages = ages.filter_map(|its| {

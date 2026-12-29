@@ -21,10 +21,7 @@ pub async fn list_archived(
             PutAwayAs::Expired => BTreeMap::new(),
         };
         let mut all = archived(view.index(), &sizes, &asked);
-        let knows_spaces = asked.knows_spaces;
-        let threads = &mut all.threads;
-        threads.retain(|its| its.target.is_shown_if(knows_spaces));
-        legacy_chats::reply_as_known(asked.knows_chats, threads);
+        legacy_chats::reply_as_known(asked.knows_chats, &mut all.threads);
         Ok(all)
     })
 }
