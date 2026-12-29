@@ -75,6 +75,7 @@ opt-level = 1
 
 [workspace.dependencies]
 meh-acp = { path = "crates/meh-acp" }
+meh-app-web = { path = "crates/meh-app-web" }
 meh-bundle = { path = "crates/meh-bundle" }
 meh-cards = { path = "crates/meh-cards" }
 meh-antigravity = { path = "extensions/antigravity/native" }

@@ -17,18 +17,20 @@ mod accessibility;
 #[path = "web/clip_rects.rs"]
 mod clip_rects;
 #[path = "web/crashes.rs"]
-mod crashes;
+pub mod crashes;
 #[cfg(target_os = "macos")]
 #[path = "web/hit_test_view.rs"]
-mod hit_test_view;
+pub mod hit_test_view;
 #[cfg_attr(target_os = "linux", path = "web/linux.rs")]
 #[cfg_attr(target_os = "macos", path = "web/mac.rs")]
 #[cfg_attr(windows, path = "web/windows.rs")]
 mod native;
 
-pub use native::{copied_in_a_page, start};
 #[cfg(target_os = "linux")]
-pub use native::{pastes_with_middle_click, selected_in_a_page};
+pub use native::{
+    Cutter, build, on_unused_key, pastes_with_middle_click, selected_in_a_page, zoom,
+};
+pub use native::{copied_in_a_page, start};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Shape {
@@ -38,7 +40,7 @@ struct Shape {
     holes: Vec<(i32, i32, u32, u32)>,
 }
 
-struct Parent(RawWindowHandle);
+pub struct Parent(pub RawWindowHandle);
 
 impl HasWindowHandle for Parent {
     fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {

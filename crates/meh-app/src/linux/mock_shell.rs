@@ -3,11 +3,12 @@ use crate::{
     app_state::{AppState, MockLaunch, hub},
     keys,
     shell::{At, Shell},
-    theme, web,
+    theme,
     zoom::{self, Zoom},
 };
 use futures_channel::oneshot;
 use gpui_kit::{base::Root, *};
+use meh_app_web::web;
 use meh_client::mock::{Pacing, Scenario};
 use meh_testing::{TestDir, blocks_until};
 use std::{

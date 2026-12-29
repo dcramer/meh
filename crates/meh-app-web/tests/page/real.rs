@@ -1,22 +1,11 @@
-#[cfg(target_os = "macos")]
-#[path = "../../src/web/accessibility.rs"]
-mod accessibility;
-#[cfg(target_os = "macos")]
-#[path = "../../src/web/clip_rects.rs"]
-#[expect(dead_code, reason = "the app has the rest")]
-mod clip_rects;
-#[path = "../../src/web/crashes.rs"]
-mod crashes;
-#[cfg(target_os = "macos")]
-#[path = "../../src/web/hit_test_view.rs"]
-mod hit_test_view;
-#[path = "../../src/webview_sandbox.rs"]
-#[expect(dead_code, unused_imports, reason = "the app has the rest")]
-mod webview_sandbox;
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 #[cfg_attr(target_os = "macos", path = "mac.rs")]
 mod window;
 
+use meh_app_web::{
+    web::crashes,
+    webview_sandbox::{self, Reaches},
+};
 use meh_proto::content::frame::{Hosts, policy};
 use std::{
     cell::RefCell,
@@ -29,7 +18,6 @@ use std::{
     task::{Context, Poll, Waker},
     time::{Duration, Instant},
 };
-use webview_sandbox::Reaches;
 use window::{NeverShown, close, crashes_now, never_shown, turns};
 use wry::{WebView, http::Response};
 

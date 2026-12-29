@@ -270,7 +270,7 @@ async function lintForWindows(crates) {
   else console.log('skipped clippy for Windows, since nothing its app is built from changed');
 }
 
-const ONLY_A_MAC_BUILDS = [APP, 'meh-phone', 'meh-speech'];
+const ONLY_A_MAC_BUILDS = [APP, 'meh-app-web', 'meh-phone', 'meh-speech'];
 export const lintedForAMac = (crates) => [...crates].filter((name) => !ONLY_A_MAC_BUILDS.includes(name));
 
 async function lintForAMac(crates) {

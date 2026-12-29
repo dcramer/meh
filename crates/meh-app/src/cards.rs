@@ -7,9 +7,10 @@ pub(crate) mod terminal;
 
 use crate::{
     app_state::AppState, html_page::Frame, page::Page, panel::Region, screen::Screen, shell::Shell,
-    ui, ui_inspector::InPage, web::Web,
+    ui, ui_inspector::InPage,
 };
 use gpui_kit::*;
+use meh_app_web::web::Web;
 use meh_client::{
     cards::{Card, CardId},
     conversation::Wants,

@@ -51,6 +51,8 @@ pub mod mock_shell;
 #[cfg(test)]
 pub mod screen;
 #[cfg(test)]
+mod web_tests;
+#[cfg(test)]
 mod tests {
     use super::{icon, what_pages_need};
 

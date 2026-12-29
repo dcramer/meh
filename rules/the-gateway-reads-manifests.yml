@@ -6,6 +6,7 @@ message: >-
   lacks something, add it to ExtensionSummary in meh-link/src/shared/extension_summary.rs. The three agents in meh are read there too.
 files:
   - 'crates/meh-app/src/**'
+  - 'crates/meh-app-web/src/**'
   - 'crates/meh-client/src/**'
   - 'crates/meh-desktop/src/**'
   - 'crates/meh-phone/src/**'

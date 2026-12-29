@@ -7,6 +7,7 @@ message: >-
   you need, add it there: "wrong if two clients answered differently" in docs/architecture.md.
 files:
   - 'crates/meh-app/src/**'
+  - 'crates/meh-app-web/src/**'
   - 'crates/meh-client/src/**'
   - 'crates/meh-desktop/src/**'
   - 'crates/meh-phone/src/**'

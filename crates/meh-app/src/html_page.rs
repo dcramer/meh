@@ -2,10 +2,9 @@ use crate::{
     page::{Closed, InWindow, Serve, WebMessage, its_frame, its_page, missing, origin},
     panel::Region,
     ui_inspector::InPage,
-    web::Web,
-    webview_sandbox::Reaches,
 };
 use gpui_kit::*;
+use meh_app_web::{web::Web, webview_sandbox::Reaches};
 use meh_client::html_page::{Page, PageAction, PageHost, PageKey, PageLocation, PageServer};
 use meh_link::api::views::Looked;
 use meh_proto::extension::PageId;

@@ -1,9 +1,10 @@
 use super::{CardEvent, HEAVY_BYTES, OpenCard, OpenCardArgs, RenderCardCtx, WebSurface, watch};
-use crate::{app_state::AppState, panel::Region, shell::Shell, ui, web::Web, webview_sandbox};
+use crate::{app_state::AppState, panel::Region, shell::Shell, ui};
 use gpui_kit::{
     component::input::{InputEvent, InputState},
     *,
 };
+use meh_app_web::{web::Web, webview_sandbox};
 use meh_client::{
     live_sessions::LiveSessions,
     load_trace::{LoadTrace, Screen},

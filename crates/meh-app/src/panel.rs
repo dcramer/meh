@@ -33,10 +33,10 @@ use crate::{
     titlebar,
     ui::{self, sentence},
     ui_inspector::InPage,
-    web::Web,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use meh_app_web::web::Web;
 use meh_client::{
     cards::{CardId, MOST_LOADED, MOST_OPEN},
     link::needs_a_newer_mehd,

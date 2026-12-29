@@ -1,8 +1,8 @@
-use super::hit_test_view::Holder;
 use accesskit::{
     ActionHandler, ActionRequest, ActivationHandler, Node, NodeId, Role, Tree, TreeId, TreeUpdate,
 };
 use accesskit_macos::SubclassingAdapter;
+use meh_app_web::web::hit_test_view::Holder;
 use objc2::{MainThreadMarker, MainThreadOnly, msg_send, rc::Retained};
 use objc2_app_kit::{NSApplication, NSBackingStoreType, NSView, NSWindow, NSWindowStyleMask};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};

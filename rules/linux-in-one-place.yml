@@ -4,7 +4,7 @@ severity: error
 message: >-
   GTK and X11 are only for a part's own Linux file, such as web/linux.rs beside web/mac.rs and web/windows.rs. Give all
   three the same function, and call that from the shared file without a cfg.
-files: ['crates/meh-app/**']
+files: ['crates/meh-app/**', 'crates/meh-app-web/**']
 ignores: ['**/linux.rs', '**/linux/**']
 rule:
   any:
@@ -18,7 +18,7 @@ severity: error
 message: >-
   Everything the app opens gets its environment, such as the browser for a link. Tell GPUI, GTK or the program itself
   instead. Only what WebKit takes no other way is set, in linux.rs.
-files: ['crates/meh-app/**']
+files: ['crates/meh-app/**', 'crates/meh-app-web/**']
 ignores: ['crates/meh-app/src/linux.rs']
 rule:
   kind: identifier

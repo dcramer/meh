@@ -152,6 +152,7 @@ mod tests {
     #[test]
     fn an_older_webkit_is_asked_for_nothing_it_lacks() {
         type Any = unsafe extern "C" fn();
+        std::hint::black_box(webkit_web_view_get_settings as *const ());
         assert!(unsafe { found::<Any>(c"webkit_web_view_get_settings") }.is_some());
         assert!(unsafe { found::<Any>(c"webkit_from_a_later_day") }.is_none());
     }

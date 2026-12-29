@@ -1,10 +1,9 @@
-use crate::{
-    app_state::AppState,
-    ui_inspector::InPage,
+use crate::{app_state::AppState, ui_inspector::InPage};
+use gpui_kit::*;
+use meh_app_web::{
     web::Web,
     webview_sandbox::{self, Reaches},
 };
-use gpui_kit::*;
 use meh_client::{
     client_state::ClientState,
     conversation::{Around, Conversation, Framed, Own, Serves, View, Wants},

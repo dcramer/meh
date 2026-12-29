@@ -1,4 +1,3 @@
-use super::{super::Parent, build, on_unused_key, start, zoom};
 use crate::{
     linux::screen::{Ends, runs_on, screen},
     zoom::Zoom,
@@ -8,6 +7,7 @@ use gtk::{
     gdk::{SELECTION_CLIPBOARD, SELECTION_PRIMARY},
     gdk_pixbuf::{Colorspace, Pixbuf},
 };
+use meh_app_web::web::{Parent, build, on_unused_key, start, zoom};
 use meh_testing::{TestDir, blocks_until, write_stub_script};
 use raw_window_handle::{RawWindowHandle, XcbWindowHandle};
 use std::{
@@ -29,7 +29,7 @@ use x11rb::{
     wrapper::ConnectionExt as _,
 };
 
-const ITS_NAME: &str = "web::native::tests::a_page_fits_in_with_gpui_and_the_desktop";
+const ITS_NAME: &str = "linux::web_tests::a_page_fits_in_with_gpui_and_the_desktop";
 const TELLS: &str = "MEH_TEST_TELLS";
 const PAGE: &str = "<script>
     const tell = () => window.ipc.postMessage(`the page is ${innerWidth} wide`);

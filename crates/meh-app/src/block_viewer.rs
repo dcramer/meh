@@ -3,9 +3,9 @@ use crate::{
     page::{Page, PageEvent},
     panel::Region,
     ui,
-    web::Web,
 };
 use gpui_kit::*;
+use meh_app_web::web::Web;
 use meh_client::{
     conversation::{Waiting, Wants},
     link::Link,

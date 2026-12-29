@@ -1,7 +1,7 @@
 use super::{Zoom, passed_on, window::Zoomed};
-use crate::web;
 use futures_channel::oneshot;
 use gpui_kit::*;
+use meh_app_web::web;
 use smallvec::SmallVec;
 use std::{
     ffi::OsString,

@@ -6,6 +6,7 @@ message: >-
   doesn't say what you need, add it to Status: "wrong if two clients answered differently" in docs/architecture.md.
 files:
   - 'crates/meh-app/src/**'
+  - 'crates/meh-app-web/src/**'
   - 'crates/meh-client/src/**'
   - 'crates/meh-desktop/src/**'
   - 'crates/meh-link/src/placement.rs'

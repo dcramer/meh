@@ -64,8 +64,6 @@ mod ui_inspector;
 mod unsent;
 mod update_ring;
 mod updates;
-mod web;
-mod webview_sandbox;
 mod zoom;
 
 use gpui_kit::*;
@@ -218,7 +216,7 @@ fn start(
             return Ok(());
         }
     }
-    web::start(cx)?;
+    meh_app_web::web::start(cx)?;
     cx.bind_keys(keys::bindings());
     let (hub, initial_at) = match parse_mock() {
         Some((launch, at)) => (app_state::AppState::start_mock(launch, cx)?, at),
@@ -333,7 +331,7 @@ fn main() {
     #[cfg(target_os = "linux")]
     linux::let_pages_draw();
     #[cfg(windows)]
-    webview_sandbox::folder::tidy();
+    meh_app_web::webview_sandbox::folder::tidy();
     #[cfg(windows)]
     if let Some(home) = std::env::home_dir() {
         let _ = std::env::set_current_dir(home);
