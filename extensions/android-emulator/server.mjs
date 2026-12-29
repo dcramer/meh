@@ -52,7 +52,7 @@ const API_VERSIONS = {
 
 const TAG_ORDER = ["google_apis", "google_apis_playstore", "default", "google_atd"];
 
-const { PLUGIN_DATA: data, MEH_CACHE: cache, MEH_SCREEN, MEH_FOR, MEH_CHECK, MEH_CLEAN_UP, MEH_WORKTREE_NAME: worktree } = process.env;
+const { PLUGIN_DATA: data, MEH_SCREEN, MEH_FOR, MEH_CLEAN_UP, MEH_WORKTREE_NAME: worktree } = process.env;
 const known = join(data, "phones.json");
 const avdHome = join(data, "avd");
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -219,16 +219,6 @@ if (MEH_FOR === "check") {
   process.exit();
 }
 
-if (MEH_CHECK) {
-  let isReady = false;
-  try {
-    systems();
-    isReady = true;
-  } catch {}
-  writeFileSync(join(cache, "tags"), isReady ? "ready\n" : "");
-  process.exit();
-}
-
 const phones = () => (existsSync(known) ? JSON.parse(readFileSync(known, "utf8")) : {});
 
 const adbRun = async (adbPath, serial, args, options = {}) => {
@@ -370,7 +360,6 @@ let shown = "[]";
 const screen = connect(MEH_SCREEN);
 const show = (its) => screen.write(`${JSON.stringify(its)}\n`);
 screen.on("error", () => {});
-const showsIfItWorks = (works) => MEH_FOR && show(works);
 const choices = (all) => Object.entries(all).map(([id, name]) => ({ id, name }));
 const PRESSES = [
   { id: "back", name: "Back in the emulator", icon: "arrow-left" },
@@ -1143,11 +1132,10 @@ const starts = async (wanted) => {
   try {
     envInfo = systems();
   } catch (error) {
-    if (error.lack) showsIfItWorks(error.lack);
+    if (error.lack) show(error.lack);
     throw error;
   }
-  showsIfItWorks({ ready: true });
-  if (!MEH_FOR) writeFileSync(join(cache, "tags"), "ready\n");
+  show({ ready: true });
   const model = picks(wanted);
   if (phone?.name === model.name) return;
   await closes();

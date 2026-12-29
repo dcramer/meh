@@ -240,7 +240,7 @@ const tests = () => {
     MEH_ANDROID_KVM: kvm,
     PATH: `${join(sdk, "platform-tools")}:${join(sdk, "emulator")}:${process.env.PATH}`,
     PLUGIN_DATA: join(folder, "data"),
-    MEH_CACHE: cache,
+    MEH_FOR: "run",
     MEH_SCREEN: join(folder, "screen"),
     MEH_WORKTREE_NAME: "fix-login",
   };
@@ -308,9 +308,6 @@ const tests = () => {
     assert.equal(check({ ANDROID_HOME: emptySdk, ANDROID_SDK_ROOT: emptySdk }).missing, "an Android system image");
     rmSync(join(emptySdk, "platform-tools/adb"));
     assert.equal(check({ ANDROID_HOME: emptySdk, ANDROID_SDK_ROOT: emptySdk, PATH: "/nonexistent" }).missing, "Android platform-tools");
-
-    assert.equal(alone({ MEH_CHECK: "1", PLUGIN_DATA: cache }).status, 0);
-    assert.equal(readFileSync(join(cache, "tags"), "utf8").trim(), "ready");
   });
 
   test("listing tools starts nothing and requires open first", async () => {

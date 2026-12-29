@@ -45,7 +45,7 @@ const IDB = {
   sha256: "0c6712efea15926e163160bce2295c02a01dd26b2e488089536e2f18028c4c3a",
 };
 
-const { PLUGIN_DATA: data, MEH_CACHE: cache, MEH_SCREEN, MEH_FOR, MEH_CHECK, MEH_CLEAN_UP, MEH_WORKTREE_NAME: worktree = "" } = process.env;
+const { PLUGIN_DATA: data, MEH_CACHE: cache, MEH_SCREEN, MEH_FOR, MEH_CLEAN_UP, MEH_WORKTREE_NAME: worktree = "" } = process.env;
 const known = join(data, "phones.json");
 const devicesFolder = join(homedir(), "Library/Developer/CoreSimulator/Devices");
 const idb = join(cache, `idb-${IDB.version}`);
@@ -122,15 +122,6 @@ if (MEH_FOR === "check") {
   process.exit();
 }
 
-if (MEH_CHECK) {
-  const isReady = await systems().then(
-    () => true,
-    () => false,
-  );
-  writeFileSync(join(cache, "tags"), isReady ? "ready\n" : "");
-  process.exit();
-}
-
 const phones = () => (existsSync(known) ? JSON.parse(readFileSync(known, "utf8")) : {});
 
 const socketFolder = (id) => join(tmpdir(), `meh-ios-${id.slice(0, 8)}`);
@@ -162,7 +153,6 @@ let shown = "[]";
 const screen = connect(MEH_SCREEN);
 const show = (its) => screen.write(`${JSON.stringify(its)}\n`);
 screen.on("error", () => {});
-const showsIfItWorks = (works) => MEH_FOR && show(works);
 const choices = (all) => Object.entries(all).map(([id, name]) => ({ id, name }));
 const PRESSES = [
   { id: "home", name: "Home", icon: "house" },
@@ -921,11 +911,10 @@ const waitsForIcons = async (its) => {
 
 const starts = async (wanted) => {
   const all = await systems().catch((error) => {
-    if (error.lack) showsIfItWorks(error.lack);
+    if (error.lack) show(error.lack);
     throw error;
   });
-  showsIfItWorks({ ready: true });
-  if (!MEH_FOR) writeFileSync(join(cache, "tags"), "ready\n");
+  show({ ready: true });
   const { system, type } = picks(all, wanted);
   if (phone?.name === type.name) return;
   await closes();

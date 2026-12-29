@@ -317,6 +317,7 @@ const tests = () => {
     PATH: `${join(folder, "bin")}:${process.env.PATH}`,
     PLUGIN_DATA: join(folder, "data"),
     MEH_CACHE: cache,
+    MEH_FOR: "run",
     MEH_SCREEN: join(folder, "screen"),
     MEH_WORKTREE_NAME: "fix-login",
   };
@@ -352,19 +353,6 @@ const tests = () => {
   const states = () => devicesIn(folder).map(({ name, state }) => `${name}: ${state}`);
   const alone = (what, more = {}) => spawnSync(process.execPath, [server], { env: { ...env, [what]: "1", ...more }, cwd: folder, encoding: "utf8" });
 
-  test("it only says a Mac is ready with Xcode and an iOS", () => {
-    const tags = () => {
-      assert.equal(alone("MEH_CHECK", { PLUGIN_DATA: cache }).status, 0);
-      return readFileSync(join(cache, "tags"), "utf8").trim();
-    };
-    assert.equal(tags(), "ready");
-    for (const lacks of ["no-xcode", "no-ios"]) {
-      writeFileSync(join(folder, lacks), "");
-      assert.equal(tags(), "", lacks);
-      rmSync(join(folder, lacks));
-    }
-  });
-
   test("a check says what this Mac lacks", () => {
     const checks = (lack, more = { MEH_XCODE: join(folder, "none") }) => {
       if (lack) writeFileSync(join(folder, lack), "");
@@ -399,7 +387,7 @@ const tests = () => {
     rmSync(join(folder, "icons-at"));
     assert.match(text, /^iPhone 17 Pro with iOS 27.3 is on. Its screen is 402 by 874 points.*-destination 'generic\/platform=iOS Simulator' ARCHS=\w+, then give run the \.app/s);
     assert.deepEqual(states(), ["iPhone 17 Pro (meh, fix-login): Booted"]);
-    const seen = said.map(({ open: [{ buttons, ...its }] }) => ({ ...its, buttons: buttons.map(({ id }) => id).join() }));
+    const seen = said.filter((it) => it.open).map(({ open: [{ buttons, ...its }] }) => ({ ...its, buttons: buttons.map(({ id }) => id).join() }));
     const its = { id: "ID-0", title: "iPhone 17 Pro", about: "iOS 27.3", video: true, points: true, hovers: true, touch: true };
     const isOn = { ...its, buttons: "home,lock,rotate,more" };
     assert.deepEqual(seen, [{ ...its, buttons: "" }, isOn, { ...isOn, used: 1 }, { ...isOn, used: 2 }]);
