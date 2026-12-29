@@ -200,6 +200,7 @@ mod tests {
             device: Some(DeviceId::made_at(1)),
             queued: false,
             from: None,
+            reply_to: None,
         };
         for comes_back in [EventKind::Restored, said] {
             let restored = [archived(DAY), (20 * DAY, comes_back)];

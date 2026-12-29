@@ -327,6 +327,8 @@ pub struct SendToSpace {
     pub choice: Option<ModelChoice>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<meh_proto::event::ReplyTo>,
 }
 
 endpoint!(SendToSpace: POST "/v2/spaces/{space}/messages" (space), Operate => SentToSpace {

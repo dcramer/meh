@@ -2,7 +2,7 @@ import { placesFor } from "./remote-host.ts";
 import { type IconName, el, icon } from "./dom.ts";
 import { linkAt } from "./links.ts";
 import type { Send } from "./markdown-view.ts";
-import { messageAt } from "./message-view.ts";
+import { type MessageView, messageAt } from "./message-view.ts";
 import { open } from "./motion.ts";
 
 const HAS_ITS_OWN_MENU = "a, img, input, textarea";
@@ -52,6 +52,24 @@ export class ContextMenu {
   #asked(event: MouseEvent) {
     const at = event.target as Element;
     if (this.el.contains(at)) return event.preventDefault();
+    const message = messageAt(at);
+    const selected = message && !at.closest(HAS_ITS_OWN_MENU) ? selectionIn(message) : "";
+    if (selected && message) {
+      const target = message.replyTarget(selected);
+      if (!target) return;
+      event.preventDefault();
+      return this.#show(
+        [
+          line("reply", "Reply", () => {
+            this.#send({ call: "replyTo", ...target });
+            this.close();
+          }),
+          this.#copyLine("Copy", () => selected),
+          this.#copyLine("Copy message", () => message.said),
+        ],
+        event,
+      );
+    }
     if (this.#hadSelection) return;
     const url = this.#hasMouse() ? linkAt(at) : null;
     if (url) {
@@ -59,10 +77,24 @@ export class ContextMenu {
       return this.#show(this.#linkLines(url), event);
     }
     if (at.closest(HAS_ITS_OWN_MENU)) return;
-    const message = messageAt(at);
     if (message?.said || this.#hasMouse()) event.preventDefault();
     if (!message?.said) return this.close();
-    this.#show([this.#copyLine("Copy message", () => message.said), el("div", { class: "when" }, message.when)], event);
+    const target = message.replyTarget();
+    this.#show(
+      [
+        ...(target
+          ? [
+              line("reply", "Reply", () => {
+                this.#send({ call: "replyTo", ...target });
+                this.close();
+              }),
+            ]
+          : []),
+        this.#copyLine("Copy message", () => message.said),
+        el("div", { class: "when" }, message.when),
+      ],
+      event,
+    );
   }
 
   #pressed(event: KeyboardEvent) {
@@ -120,4 +152,12 @@ function line(name: IconName, says: string, act: () => void): HTMLButtonElement 
   const button = el("button", { onclick: act }, icon(name), says);
   button.setAttribute("role", "menuitem");
   return button;
+}
+
+function selectionIn(message: MessageView): string {
+  const selection = getSelection();
+  if (!selection || selection.isCollapsed || selection.rangeCount === 0) return "";
+  const range = selection.getRangeAt(0);
+  if (!message.el.contains(range.commonAncestorContainer)) return "";
+  return selection.toString().trim();
 }

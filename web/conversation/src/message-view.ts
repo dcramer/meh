@@ -4,6 +4,7 @@ import { drawFiles, filePictures } from "./files.ts";
 import { Tiles } from "./gallery.ts";
 import { type ItemView, type ViewContext, drawSender, row } from "./item-view.ts";
 import { type Item, type ItemOf, type Picture, type Placed, answersOf, isFile, isPending, isPicture, textsOf } from "./items.ts";
+import type { Id, ReplyTo } from "./proto.ts";
 import { MarkdownView, drawSaid } from "./markdown-view.ts";
 import { Stamp } from "./message-meta.ts";
 import { fully } from "./time.ts";
@@ -12,6 +13,59 @@ import { asks, setsGoal, withoutCommand } from "./formatters.ts";
 const SHORT = { chars: 300, lines: 6 };
 const HIDES_AT_LEAST = { yours: 2, theirs: 60 };
 const NOT_WORDS = ".md > :not(p, ul, ol, blockquote, h2, h3, h4, h5, h6)";
+const REPLY_OPENING_LIMIT = 400;
+const REPLY_SELECTION_LIMIT = 2000;
+
+function clampChars(text: string, limit: number): string {
+  const trimmed = text.trim();
+  const chars = [...trimmed];
+  if (chars.length <= limit) return trimmed;
+  const prefix = chars.slice(0, limit).join("");
+  const lastSpace = prefix.search(/\s[^\s]*$/);
+  const cut = lastSpace >= Math.floor(limit / 2) ? prefix.slice(0, lastSpace) : prefix;
+  return `${cut.trimEnd()}…`;
+}
+
+function plainOpening(text: string): string {
+  const prose: string[] = [];
+  let inCode = false;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line.startsWith("```") || line.startsWith("~~~")) {
+      inCode = !inCode;
+      continue;
+    }
+    if (inCode || !line || line.startsWith("|")) continue;
+    const cleaned = line
+      .replace(/^[#>]+\s+/, "")
+      .replace(/^(?:\d+[.)]|[-*+])\s+/, "")
+      .replace(/\[([^\[\]]+)\]\([^)]+\)/g, "$1")
+      .replace(/\*\*/g, "")
+      .replace(/`/g, "")
+      .trim();
+    if (cleaned) prose.push(cleaned);
+  }
+  if (prose.length) return prose.join(" ");
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith("```") && !line.startsWith("~~~"))
+    .join("\n");
+}
+
+export const replyOpening = (text: string): string => clampChars(plainOpening(text), REPLY_OPENING_LIMIT);
+export const replySelection = (text: string): string => clampChars(text, REPLY_SELECTION_LIMIT);
+export const replySnippet = (text: string): string => text.trim().replace(/\s+/g, " ");
+export function replyHighlightWords(reply: ReplyTo): string[] {
+  if (!reply.is_selection) return [];
+  const lines = reply.excerpt.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  if (reply.excerpt.endsWith("…") && lines.length) {
+    const trimmed = lines.at(-1)!.replace(/…+$/, "").trimEnd();
+    if (trimmed) lines[lines.length - 1] = trimmed;
+    else lines.pop();
+  }
+  return lines;
+}
 
 const views = new WeakMap<Element, MessageView>();
 
@@ -37,6 +91,10 @@ export class MessageView implements ItemView {
   #when = "";
   #whose: "yours" | "theirs" | "agents";
   #more: HTMLElement | null = null;
+  #messageId: Id | undefined;
+  #seq = 0;
+  #quote: HTMLButtonElement | null = null;
+  #quoteKey = "";
 
   constructor(item: ItemOf<"message" | "said" | "reply">, context: ViewContext) {
     this.#context = context;
@@ -61,6 +119,51 @@ export class MessageView implements ItemView {
     return this.#when;
   }
 
+  replyTarget(selectedText?: string): ReplyTo | null {
+    if (!this.#messageId || this.#seq <= 0 || !this.#said) return null;
+    const selected = selectedText?.trim();
+    if (selected) {
+      return {
+        message: this.#messageId,
+        seq: this.#seq,
+        excerpt: replySelection(selected),
+        is_selection: true,
+      };
+    }
+    return {
+      message: this.#messageId,
+      seq: this.#seq,
+      excerpt: replyOpening(this.#said),
+      is_selection: false,
+    };
+  }
+
+  #renderReplyQuote(replyTo: ReplyTo | undefined) {
+    if (this.#whose !== "yours" || !replyTo) {
+      this.#quote?.remove();
+      this.#quote = null;
+      this.#quoteKey = "";
+      return;
+    }
+    const key = `${replyTo.message}:${replyTo.seq}:${replyTo.is_selection}:${replyTo.excerpt}`;
+    if (key === this.#quoteKey && this.#quote) return;
+    this.#quoteKey = key;
+    const snippet = replySnippet(replyTo.excerpt);
+    const button = el(
+      "button",
+      {
+        class: "reply-quote",
+        title: "Jump to message",
+        label: `Replying to: ${snippet}`,
+        onclick: () => this.#context.jumpTo(replyTo.seq, replyHighlightWords(replyTo)),
+      },
+      el("span", {}, snippet),
+    );
+    if (this.#quote) this.#quote.replaceWith(button);
+    else this.#what.before(button);
+    this.#quote = button;
+  }
+
   #isGoal(is: boolean) {
     if (is === (this.#goal !== null)) return;
     this.#goal?.remove();
@@ -70,13 +173,20 @@ export class MessageView implements ItemView {
 
   update(item: Item) {
     const { content, ...what } = item as ItemOf<"message" | "said" | "reply">;
+    this.#messageId = what.messageId;
+    this.#seq = what.seq;
     const all = textsOf(content);
     const isGoal = this.#whose === "yours" && !answersOf(item) && setsGoal(all[0] ?? "");
     const texts = isGoal ? all.map((text, i) => (i ? text : withoutCommand(text))) : all;
     this.#isGoal(isGoal);
+    this.#renderReplyQuote(what.is === "message" ? what.replyTo : undefined);
     this.el.hidden = isPending(item);
     this.#said = this.el.hidden ? "" : texts.join("\n\n");
-    this.#stamp?.show(what.at, this.#said);
+    const onReply = this.replyTarget() ? () => {
+      const target = this.replyTarget();
+      if (target) this.#context.send({ call: "replyTo", ...target });
+    } : undefined;
+    this.#stamp?.show(what.at, this.#said, onReply);
     const plain = what.is === "message" && what.from === "you";
     const linkFiles = this.#whose !== "theirs";
     const { opened, keep } = this.#context;

@@ -1467,6 +1467,7 @@ fn held(thread: ThreadId, id: MessageId, text: &str) -> HeldMessage {
         paused_there: BTreeSet::new(),
         is_reworded: false,
         was_an_answer: false,
+        reply_to: None,
     }
 }
 

@@ -302,6 +302,7 @@ fn threads(db: &Connection, its: &Those) {
         why: None,
         is_reworded: false,
         was_an_answer: false,
+        reply_to: None,
     };
     add(
         db,

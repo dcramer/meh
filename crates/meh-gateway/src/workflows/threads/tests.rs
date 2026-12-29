@@ -165,6 +165,7 @@ impl Home {
         info.threads.tells_of_each = !self.is_older;
         info.threads.starts_in_others = !self.is_older;
         info.threads.sets_parents = !self.is_older;
+        info.threads.knows_replies = !self.is_older;
         info.agents.profiles.insert(self.start.profile);
         info.agents.installed = vec![Harness::Codex.name().into()];
         if has_checkout {
@@ -202,6 +203,7 @@ impl Home {
             from: None,
             asked_by: None,
             seen,
+            reply_to: None,
         };
         tokio::spawn(async move {
             let sends = sends(&gateway, by.as_ref(), thread, &sent, None);
@@ -270,6 +272,7 @@ impl Home {
             id: *WRITTEN,
             content: vec![Block::text("Look again")],
             seen,
+            reply_to: None,
         };
         send_message(self.gateway.clone(), self.someone(), asked)
     }
@@ -303,6 +306,7 @@ fn say(id: MessageId, seen: Option<u64>) -> ThreadCommand {
         from: None,
         seen,
         saw: Default::default(),
+        reply_to: None,
     }
 }
 
@@ -370,6 +374,7 @@ async fn files_only_go_to_a_device_that_takes_them() {
         from: None,
         asked_by: None,
         seen: None,
+        reply_to: None,
     };
     let told = send_or_queue(&home.gateway, None, its, said, parcel());
     assert_eq!(kind(told.await), RpcErrorKind::TooOld);
@@ -574,6 +579,7 @@ async fn what_waited_for_an_older_device_goes_unless_it_came_or_the_thread_moved
         device: Some(writer),
         queued: false,
         from: None,
+        reply_to: None,
     };
     let archived = EventKind::archived(Archived::ByHand);
     for (since, goes) in [

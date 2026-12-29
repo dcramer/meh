@@ -6,15 +6,22 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 class Stop(val isOff: Boolean, val act: () -> Unit)
@@ -93,6 +100,7 @@ fun Composer(
             Modifier.onGloballyPositioned { box = it.boundsInWindow() },
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            ReplyRow(gateway, draft)
             AttachedRow(gateway, draft)
             Row(verticalAlignment = Alignment.Bottom) {
                 if (!speech.isOff) {
@@ -147,5 +155,37 @@ fun Composer(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ReplyRow(gateway: Gateway, draft: String) {
+    val reply = gateway.replyTo[draft] ?: return
+    val look = LocalLook.current
+    val shape = RoundedCornerShape(Rounded.card)
+    Row(
+        Modifier.fillMaxWidth().clip(shape).background(look.raise2, shape).padding(start = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            Modifier.weight(1f).press { gateway.jumpTo(draft, reply.seq, reply.words) }.semantics(mergeDescendants = true) {
+                contentDescription = "Replying to ${reply.snippet}"
+            },
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon("reply", 14.dp, look.faint)
+            Text("Replying to", style = Type.note, color = look.faint, maxLines = 1)
+            Text(
+                reply.snippet,
+                Modifier.weight(1f),
+                style = Type.control,
+                color = look.quiet,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        IconButton("x", "Cancel reply") { gateway.clearReply(draft) }
     }
 }

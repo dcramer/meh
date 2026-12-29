@@ -33,6 +33,7 @@ fn next_for(thread: ThreadId) -> SendMessage {
         id: MessageId::made_at(1),
         content: vec![Block::text(NEXT)],
         seen: None,
+        reply_to: None,
     }
 }
 

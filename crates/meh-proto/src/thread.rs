@@ -948,6 +948,7 @@ mod tests {
             device: None,
             queued: false,
             from: None,
+            reply_to: None,
         };
         let waits = EventKind::Note {
             text: "It waits for you.".into(),
@@ -1115,6 +1116,7 @@ mod tests {
             device,
             queued: false,
             from: None,
+            reply_to: None,
         };
         let failed = || TurnEnd::Failed { error: "no".into() };
         for (end, is_unread) in [
@@ -1193,6 +1195,7 @@ mod tests {
             device,
             queued,
             from: None,
+            reply_to: None,
         };
         let person = Some(DeviceId::made_at(1));
         assert_eq!(asked().push(finished(TurnEnd::Interrupted)), Mark::Idle);
@@ -1574,6 +1577,7 @@ mod tests {
             device: None,
             queued: false,
             from: None,
+            reply_to: None,
         };
         let asked = |blocks| EventKind::Asked {
             id: question,

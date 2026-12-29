@@ -96,6 +96,7 @@ fn next_command(last: Option<&ThreadCommand>) -> Option<ThreadCommand> {
             from: Some(from()),
             seen: None,
             saw: Default::default(),
+            reply_to: None,
         },
         Some(To::Send { .. }) => To::Edit {
             message,

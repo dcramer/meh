@@ -8,6 +8,7 @@ import { GoalRow } from "./tray/goal.ts";
 import { ReasonLine } from "./tray/status-banner.ts";
 import { Sheet, type Summary } from "./tray/sheet.ts";
 import { type Move, type Queued, type Unsent, moved, textOf } from "./turns.ts";
+import { replySnippet } from "./message-view.ts";
 import { type Reason, asks, waitingFor } from "./formatters.ts";
 
 export type Does = "running" | "paused" | "starting" | "idle";
@@ -295,6 +296,7 @@ class TrayRow {
   #send: Send;
   #gone: () => void;
   #changed: () => void;
+  #reply = el("p", { class: "tray-reply", hidden: true });
   #said = el("p", { class: "tray-said" });
   #note = el("p", { class: "tray-note" });
   #waits = el("p", { class: "tray-note tray-waits" });
@@ -339,7 +341,7 @@ class TrayRow {
     const { answers } = message;
     this.#buttons = answers ? [this.#now] : [this.#now, this.#again, this.#edit, this.#delete];
     if (answers) this.#note.append(...drawSaid(asks(answers.question), send));
-    const words = el("div", { class: "tray-words" }, this.#said, this.#waits, this.#note, this.#paused);
+    const words = el("div", { class: "tray-words" }, this.#reply, this.#said, this.#waits, this.#note, this.#paused);
     words.addEventListener("click", (event) => {
       if (this.isEditing || (event.target instanceof Element && event.target.closest("a, button, textarea"))) return;
       pick();
@@ -399,14 +401,23 @@ class TrayRow {
     if (label) name(this.#now, label);
   }
 
-  show({ content, seq, unsent, held = false }: Queued) {
+  show({ content, seq, unsent, held = false, replyTo }: Queued) {
     const text = textOf(content);
-    const now = JSON.stringify([seq, text, unsent, held]);
+    const now = JSON.stringify([seq, text, unsent, held, replyTo]);
     if (now === this.#shown) return;
     this.#shown = now;
     this.#text = text;
     this.#unsent = unsent;
     this.#isHeld = held;
+    if (replyTo) {
+      this.#reply.hidden = false;
+      this.#reply.replaceChildren(icon("reply"), el("span", {}, replySnippet(replyTo.excerpt)));
+      this.el.classList.add("has-reply");
+    } else {
+      this.#reply.hidden = true;
+      this.#reply.replaceChildren();
+      this.el.classList.remove("has-reply");
+    }
     const others = content.filter((block) => block.type !== "text");
     const pictures = others.filter((block) => block.type === "image").length;
     const files = others.length - pictures;

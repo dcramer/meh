@@ -454,6 +454,7 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
             device: Some(app_id),
             queued: false,
             from: None,
+            reply_to: None,
         },
     );
     q_log.push(
@@ -471,6 +472,7 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
                 thread: ThreadId::made_at(now.saturating_sub(50 * MINUTE)),
                 title: "Build the session fix".into(),
             }),
+            reply_to: None,
         },
     );
     q_log.push(now.saturating_sub(40 * MINUTE), EventKind::TurnStarted);
@@ -550,6 +552,7 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
             device: Some(app_id),
             queued: false,
             from: None,
+            reply_to: None,
         },
     );
     work_log.push(now.saturating_sub(16 * MINUTE), EventKind::TurnStarted);
@@ -623,6 +626,7 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
             device: Some(app_id),
             queued: false,
             from: None,
+            reply_to: None,
         },
         EventKind::TurnStarted,
         EventKind::AgentMessage {
@@ -693,6 +697,7 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
             device: Some(app_id),
             queued: false,
             from: None,
+            reply_to: None,
         },
     );
     pr_log.push(
@@ -832,6 +837,7 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
             device: Some(app_id),
             queued: false,
             from: None,
+            reply_to: None,
         },
     );
     fail_log.push(now.saturating_sub(53 * MINUTE), EventKind::TurnStarted);
@@ -906,6 +912,7 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
             device: Some(app_id),
             queued: false,
             from: None,
+            reply_to: None,
         },
     );
     parent_log.push(
@@ -1011,6 +1018,7 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
             device: Some(gateway_id),
             queued: false,
             from: None,
+            reply_to: None,
         },
     );
     child_log.push(
@@ -1060,6 +1068,7 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
             device: Some(app_id),
             queued: false,
             from: None,
+            reply_to: None,
         },
     );
     offline_log.push(
@@ -1130,6 +1139,7 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
                     device: Some(app_id),
                     queued: false,
                     from: None,
+                    reply_to: None,
                 },
             );
             long_log.push(at + 1000, EventKind::TurnStarted);

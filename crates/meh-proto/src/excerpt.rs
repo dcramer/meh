@@ -6,6 +6,8 @@ use crate::{
 
 const MOST: usize = 160;
 const MOST_OF_A_QUESTION: usize = 1200;
+pub const REPLY_EXCERPT_LIMIT: usize = 400;
+pub const REPLY_SELECTION_LIMIT: usize = 2_000;
 
 pub fn given(title: &str) -> Option<&str> {
     Some(title.trim()).filter(|title| !title.is_empty())
@@ -82,6 +84,64 @@ pub fn asked(content: &[Block]) -> String {
     let words = texts.collect::<Vec<_>>().join(" ");
     let words: Vec<_> = words.split_whitespace().collect();
     short(&words.join(" "))
+}
+
+pub fn reply_opening(content: &[Block]) -> Option<(String, bool)> {
+    let joined: Vec<_> = content
+        .iter()
+        .filter_map(|block| match block {
+            Block::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    let raw = joined.join("\n\n");
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let prose: Vec<_> = paragraphs(raw)
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect();
+    let cleaned = if prose.is_empty() {
+        raw.lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with("```") && !line.starts_with("~~~"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    } else {
+        prose.join(" ")
+    };
+    let cleaned = cleaned.trim();
+    if cleaned.is_empty() {
+        return None;
+    }
+    let (excerpt, cut) = clamp_chars(cleaned, REPLY_EXCERPT_LIMIT);
+    let raw_longer = raw.chars().count() > REPLY_EXCERPT_LIMIT;
+    Some((excerpt, cut || raw_longer))
+}
+
+pub fn reply_selection(text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let (excerpt, _) = clamp_chars(trimmed, REPLY_SELECTION_LIMIT);
+    Some(excerpt)
+}
+
+fn clamp_chars(text: &str, max: usize) -> (String, bool) {
+    let mut indices = text.char_indices();
+    let Some((cut_at, _)) = indices.nth(max) else {
+        return (text.to_owned(), false);
+    };
+    let prefix = &text[..cut_at];
+    let trimmed = prefix
+        .rsplit_once(|c: char| c.is_whitespace())
+        .filter(|(head, _)| head.chars().count() >= max / 2)
+        .map_or(prefix, |(head, _)| head)
+        .trim_end();
+    (format!("{trimmed}…"), true)
 }
 
 pub fn result(step: &Step) -> Option<String> {
@@ -354,5 +414,38 @@ mod tests {
         );
         let long = title("Two concurrent requests can both see an expired token and refresh");
         assert_eq!(long, "Two concurrent requests can both see an expired…");
+    }
+
+    #[test]
+    fn reply_opening_clamps_long_text_and_falls_back_for_code_only_messages() {
+        assert_eq!(reply_opening(&[]), None);
+        assert_eq!(reply_opening(&[Block::text("   \n  ")]), None);
+        let short = reply_opening(&[Block::text("Short **answer** with `code`.")]).unwrap();
+        assert_eq!(short, ("Short answer with code.".to_owned(), false));
+
+        let long_text = "word ".repeat(120);
+        let (excerpt, cut) = reply_opening(&[Block::text(&long_text)]).unwrap();
+        assert!(cut);
+        assert!(excerpt.ends_with('…'));
+        assert!(excerpt.chars().count() <= REPLY_EXCERPT_LIMIT + 1);
+
+        let code_only = "```rust\nfn main() {\n    println!(\"hi\");\n}\n```";
+        let (excerpt, cut) = reply_opening(&[Block::text(code_only)]).unwrap();
+        assert!(!cut);
+        assert!(excerpt.contains("fn main()"));
+        assert!(!excerpt.contains("```"));
+    }
+
+    #[test]
+    fn reply_selection_trims_and_clamps_at_selection_limit() {
+        assert_eq!(reply_selection("   \n\t "), None);
+        assert_eq!(
+            reply_selection("  line one\nline two  ").as_deref(),
+            Some("line one\nline two")
+        );
+        let long = "a ".repeat(1500);
+        let clamped = reply_selection(&long).unwrap();
+        assert!(clamped.ends_with('…'));
+        assert!(clamped.chars().count() <= REPLY_SELECTION_LIMIT + 1);
     }
 }

@@ -404,7 +404,13 @@ impl Mock {
         }));
     }
 
-    fn says(&self, thread: ThreadId, content: Vec<Block>, id: Option<MessageId>) {
+    fn says(
+        &self,
+        thread: ThreadId,
+        content: Vec<Block>,
+        id: Option<MessageId>,
+        reply_to: Option<meh_proto::event::ReplyTo>,
+    ) {
         let text = words(&content);
         let message = EventKind::UserMessage {
             id: id.unwrap_or_else(|| MessageId::made_at(self.now())),
@@ -412,6 +418,7 @@ impl Mock {
             device: Some(self.0.paired.device),
             queued: false,
             from: None,
+            reply_to,
         };
         self.append_event(thread, message);
         if self.scenario() == Scenario::Permissions && text == "Go offline" {
@@ -895,7 +902,7 @@ impl Mock {
                 let ClickInPanel { action, .. } = parse(body)?;
                 let did = match views::says(&action) {
                     Some(text) => {
-                        self.says(thread, vec![Block::text(text)], None);
+                        self.says(thread, vec![Block::text(text)], None, None);
                         Did::DONE
                     }
                     None => Did::Changed,
@@ -951,9 +958,14 @@ impl Mock {
                 })
             }
             SendMessage::NAME => {
-                let SendMessage { id, content, .. } = parse(body)?;
+                let SendMessage {
+                    id,
+                    content,
+                    reply_to,
+                    ..
+                } = parse(body)?;
                 let goal = goal::set_by(&content).map(str::to_owned);
-                self.says(thread, content, Some(id));
+                self.says(thread, content, Some(id), reply_to);
                 if let Some(text) = goal {
                     self.append_event(thread, EventKind::GoalSet { id, text });
                 }
@@ -1195,6 +1207,7 @@ impl Mock {
                 device: Some(self.0.paired.device),
                 queued: false,
                 from: start.sender,
+                reply_to: None,
             },
         );
         let listed = log.listed();

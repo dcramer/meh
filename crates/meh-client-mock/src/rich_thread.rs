@@ -96,6 +96,7 @@ pub fn events(app: DeviceId, start_ms: u64) -> Vec<(u64, EventKind)> {
                 device: Some(app),
                 queued: false,
                 from: None,
+                reply_to: None,
             },
         );
         then(0, EventKind::TurnStarted);

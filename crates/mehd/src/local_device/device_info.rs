@@ -66,6 +66,7 @@ impl DeviceInfo {
                 pauses_goals: true,
                 tells_of_each: true,
                 knows_chats: true,
+                knows_replies: true,
                 ..ThreadsThere::default()
             },
             spaces: SpacesThere {

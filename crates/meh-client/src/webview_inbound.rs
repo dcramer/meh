@@ -9,7 +9,7 @@ use meh_link::api::{
 };
 use meh_proto::{
     content::{Block, reworded},
-    event::{Event, EventKind},
+    event::{Event, EventKind, ReplyTo},
     id::{
         EditId, MessageId, PermissionId, QuestionId, SecretRequestId, SuggestionId, ThreadId,
         WaitId,
@@ -219,6 +219,10 @@ pub enum WebviewCall {
     Copy {
         text: String,
     },
+    ReplyTo {
+        #[serde(flatten)]
+        reply_to: ReplyTo,
+    },
     CopyBlock {
         block: BlockRef,
     },
@@ -385,6 +389,7 @@ impl WebviewCall {
             | Self::ChangeLimit
             | Self::Broke { .. }
             | Self::Copy { .. }
+            | Self::ReplyTo { .. }
             | Self::CopyBlock { .. }
             | Self::SaveBlock { .. }
             | Self::CopyFile { .. }
@@ -626,6 +631,7 @@ mod tests {
             device: None,
             queued: true,
             from: None,
+            reply_to: None,
         }
     }
 

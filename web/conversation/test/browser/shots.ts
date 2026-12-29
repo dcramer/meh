@@ -151,6 +151,7 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "models-coming-phone", scene: "models", height: 800, platform: "mobile", do: COMING_IN_3D },
   { name: "folded", scene: "folded", height: 760 },
   { name: "folded-open", scene: "folded", height: 1000, do: `document.querySelectorAll(".details > button").forEach((b) => b.click())` },
+  { name: "replies", scene: "replies", height: 820, inset: 96, joined: true },
   { name: "failure", scene: "failure", height: 560 },
   { name: "queue", scene: "queue", height: 900, inset: 96, joined: true },
   { name: "queue-phone", scene: "queue", height: 660, inset: 8, platform: "mobile" },

@@ -5,6 +5,52 @@ import Observation
 import Synchronization
 import UIKit
 
+struct ReplyTo: Equatable, Sendable {
+    let message: String
+    let seq: UInt64
+    let excerpt: String
+    let isSelection: Bool
+
+    static func from(_ value: Any?) -> ReplyTo? {
+        guard let map = value as? [String: Any],
+            let message = map["message"] as? String,
+            let seq = (map["seq"] as? NSNumber)?.uint64Value,
+            let excerpt = map["excerpt"] as? String,
+            !message.isEmpty,
+            !excerpt.isEmpty,
+            seq > 0
+        else { return nil }
+        return ReplyTo(
+            message: message,
+            seq: seq,
+            excerpt: excerpt,
+            isSelection: map["is_selection"] as? Bool ?? false
+        )
+    }
+
+    var snippet: String {
+        excerpt.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    var words: [String] {
+        guard isSelection else { return [] }
+        var lines = excerpt
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        if excerpt.hasSuffix("…"), let last = lines.last {
+            let trimmed = last.replacingOccurrences(of: "…+$", with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty {
+                lines.removeLast()
+            } else {
+                lines[lines.count - 1] = trimmed
+            }
+        }
+        return lines
+    }
+}
+
 enum RowState: String, Codable, Sendable {
     case needsYou = "needs_you"
     case failed
@@ -488,6 +534,7 @@ final class Gateway {
     var drafts: [String: String] = [:]
     var draftCursorAtStart: [String: Int] = [:]
     private(set) var attached: [String: [Attached]] = [:]
+    private(set) var replyTo: [String: ReplyTo] = [:]
     private var arriving: [String: Int] = [:]
     var dragged = 0
     var touched = 0
@@ -856,6 +903,15 @@ final class Gateway {
         speech.talks(in: key) ? speech.talk?.sends == nil : !isEmpty(key) && !isArriving(key)
     }
 
+    func clearReply(in key: String) {
+        replyTo.removeValue(forKey: key)
+        tell(["ask": "clear_reply", "key": key])
+    }
+
+    func jumpTo(thread: String, seq: UInt64, words: [String]) {
+        tell(["ask": "jump_to", "thread": thread, "seq": seq, "words": words])
+    }
+
     func keepDrafts() {
         saving?.cancel()
         saving = nil
@@ -1016,6 +1072,7 @@ final class Gateway {
             draftCursorAtStart = [:]
             drafts = said["drafts"] as? [String: String] ?? [:]
             attached = (said["attached"] as? [String: Any] ?? [:]).mapValues(Attached.all)
+            replyTo = (said["reply_to"] as? [String: Any] ?? [:]).compactMapValues(ReplyTo.from)
         case "replace_draft":
             guard let key = said["key"] as? String else { return }
             drafts[key] = said["text"] as? String ?? ""
@@ -1033,6 +1090,14 @@ final class Gateway {
         case "attached":
             guard let key = said["key"] as? String else { return }
             attached[key] = Attached.all(said["attached"])
+        case "reply_to":
+            guard let key = said["key"] as? String else { return }
+            if let next = ReplyTo.from(said["reply_to"]) {
+                replyTo[key] = next
+                typesIn = key
+            } else {
+                replyTo.removeValue(forKey: key)
+            }
         case "toasts":
             toasts = Self.read(ToastsHeard.self, from: data)?.toasts ?? []
         case "skills": skillsHeard += 1
@@ -1108,6 +1173,7 @@ final class Gateway {
         unpinnedPagesUnread = nil
         newNeedsProject = false
         draftCursorAtStart = [:]
+        replyTo = [:]
         sections = []
         threads = [:]
         start = nil

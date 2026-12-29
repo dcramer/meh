@@ -16,7 +16,7 @@ use meh_link::{
 };
 use meh_proto::{
     content::{Block, reworded, words},
-    event::Sender,
+    event::{ReplyTo, Sender},
     id::{BlobId, DeviceId, EditId, MessageId, ThreadId},
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -33,6 +33,7 @@ pub struct NewQueuedMessage {
     pub files: Vec<ExtractedBlob>,
     pub seen: Option<u64>,
     pub saw_earlier: bool,
+    pub reply_to: Option<ReplyTo>,
 }
 
 fn messages_for(index: &Index, thread: ThreadId) -> &[HeldMessage] {
@@ -217,6 +218,7 @@ fn push_message(
         why: None,
         is_reworded: false,
         was_an_answer: false,
+        reply_to: input.reply_to,
     })
 }
 
@@ -323,6 +325,7 @@ pub(super) fn retain_refused_answer(
         files: vec![],
         seen: Some(latest_seq(step.index(), thread)),
         saw_earlier: false,
+        reply_to: None,
     };
     let now_ms = step.now_ms();
     update_queue(step, thread, |messages| {

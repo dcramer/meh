@@ -33,6 +33,7 @@ export interface ViewContext {
   openWhole(ref: BlockRef, inTab?: boolean): void;
   openGallery(items: GalleryItem[], at: number, inTab?: boolean): void;
   look(pictures: Picture[], at: number, from: HTMLElement): void;
+  jumpTo(seq: number, words: string[]): void;
 }
 
 export interface ItemView {

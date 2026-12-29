@@ -249,6 +249,11 @@ impl Actor {
                 );
             }
             Wants::Copy(text) => self.tell(json!({"heard": "copy", "text": text})),
+            Wants::ReplyTo(reply_to) => {
+                let of = Of::Thread(thread);
+                self.board.set_reply_to(&of, Some(reply_to));
+                self.tell(crate::drafts::reply_to(&self.board, &of));
+            }
             Wants::CopyBlock(block) => self.copy_block(of, block),
             Wants::SaveBlock(block) => self.save_block(of, block),
             Wants::CopyFile(path) => self.copy_file(of, path),
@@ -428,7 +433,7 @@ impl Actor {
         let of = Of::Thread(thread);
         let is_command =
             goal::is_command(text) || self.offers.names_a_command(&Whose::Thread { thread }, text);
-        if files.is_empty() && asks && !is_command {
+        if files.is_empty() && self.board.drafts().reply_to(&of).is_none() && asks && !is_command {
             let replied = self.page.reply(&self.board, text);
             self.you.is_written_in(thread);
             return self.reply(id, replied.map(|()| Value::Null));

@@ -1737,6 +1737,7 @@ mod tests {
                         device: None,
                         queued: true,
                         from: None,
+                        reply_to: None,
                     },
                 });
             } else if seq == 490 {

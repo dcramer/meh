@@ -5,7 +5,7 @@ use super::{
 use crate::rpc::{RpcRequest, requests};
 use meh_proto::{
     content::Block,
-    event::{EventKind, ModelChoice, Sender, WaitEnd},
+    event::{EventKind, ModelChoice, ReplyTo, Sender, WaitEnd},
     excerpt,
     extension::Tried,
     folder::{Look, Place, Seen, Watched},
@@ -32,6 +32,8 @@ pub enum ThreadCommand {
         seen: Option<u64>,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
         saw: BTreeSet<MessageId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reply_to: Option<ReplyTo>,
     },
     Edit {
         message: MessageId,

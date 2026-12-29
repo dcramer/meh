@@ -271,6 +271,17 @@ pub enum TurnEnd {
     Failed { error: String },
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+pub struct ReplyTo {
+    pub message: MessageId,
+    pub seq: u64,
+    pub excerpt: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "typescript", ts(optional, as = "Option<bool>"))]
+    pub is_selection: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 pub struct Sender {
@@ -291,6 +302,22 @@ impl Sender {
             false => String::new(),
         };
         format!("From the thread \"{title}\" in {place}, not the person.{answers}\n\n{message}")
+    }
+
+    pub fn strip_introduction<'a>(&self, text: &'a str) -> &'a str {
+        let title = &self.title;
+        let plain = format!("From the thread \"{title}\", not the person:\n\n");
+        if let Some(rest) = text.strip_prefix(&plain) {
+            return rest;
+        }
+        let placed = format!("From the thread \"{title}\" in ");
+        if text.starts_with(&placed)
+            && let Some((head, rest)) = text.split_once("\n\n")
+            && head.contains(", not the person.")
+        {
+            return rest;
+        }
+        text
     }
 }
 
@@ -895,6 +922,9 @@ pub enum EventKind {
         queued: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         from: Option<Sender>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "typescript", ts(optional))]
+        reply_to: Option<ReplyTo>,
     },
     Delivered {
         messages: Vec<MessageId>,
@@ -1524,6 +1554,7 @@ mod tests {
                 device: None,
                 queued: true,
                 from: None,
+                reply_to: None,
             }
             .apply_to_live_status(&mut status)
         );
@@ -1573,5 +1604,35 @@ mod tests {
         status = Some(thinking);
         assert!(EventKind::TurnStarted.apply_to_live_status(&mut status));
         assert_eq!(status, None);
+    }
+
+    #[test]
+    fn reply_to_round_trips_and_older_user_messages_without_it_still_read() {
+        let older = r#"{"kind":"user_message","id":"00000000000000000000000001","content":[{"type":"text","text":"hi"}],"device":null}"#;
+        let parsed: EventKind = serde_json::from_str(older).unwrap();
+        assert!(matches!(
+            parsed,
+            EventKind::UserMessage { reply_to: None, .. }
+        ));
+        let serialized = serde_json::to_value(&parsed).unwrap();
+        assert!(serialized.get("reply_to").is_none());
+
+        let reply = ReplyTo {
+            message: MessageId::made_at(2),
+            seq: 9,
+            excerpt: "quoted".into(),
+            is_selection: true,
+        };
+        let with_reply = EventKind::UserMessage {
+            id: MessageId::made_at(3),
+            content: vec![Block::text("answer")],
+            device: None,
+            queued: false,
+            from: None,
+            reply_to: Some(reply.clone()),
+        };
+        let json = serde_json::to_string(&with_reply).unwrap();
+        let back: EventKind = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, with_reply);
     }
 }

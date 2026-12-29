@@ -118,6 +118,9 @@ impl Shell {
             self.select_tab(None, window, cx);
             return true;
         }
+        if self.clear_reply_to(cx) {
+            return true;
+        }
         if self.is_side_brief() {
             self.close_side(window, cx);
             return true;

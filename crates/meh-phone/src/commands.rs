@@ -134,6 +134,13 @@ pub enum Ask {
         of: Option<PageOf>,
     },
     CopyMessage,
+    ReplyToMessage,
+    JumpTo {
+        thread: ThreadId,
+        seq: u64,
+        #[serde(default)]
+        words: Vec<String>,
+    },
     Dismiss,
     OpenLink {
         url: String,
@@ -216,6 +223,9 @@ pub enum Ask {
     Detach {
         key: String,
         file: FileId,
+    },
+    ClearReply {
+        key: String,
     },
     Skills {
         #[serde(default)]
@@ -402,6 +412,7 @@ impl Ask {
                 | Self::Draft { .. }
                 | Self::Attach { .. }
                 | Self::Detach { .. }
+                | Self::ClearReply { .. }
         )
     }
 
@@ -430,6 +441,7 @@ impl Ask {
                 | Self::WriteNote { .. }
                 | Self::Attach { .. }
                 | Self::Detach { .. }
+                | Self::ClearReply { .. }
         )
     }
 
@@ -456,6 +468,7 @@ impl Ask {
             | Self::WriteNote { .. }
             | Self::Attach { .. }
             | Self::Detach { .. }
+            | Self::ClearReply { .. }
             | Self::Look(_)
             | Self::LookAway
             | Self::List(_)
@@ -519,6 +532,8 @@ impl Ask {
             | Self::AnswerHtmlConfirmation { .. }
             | Self::ClearNotifications { .. }
             | Self::CopyMessage
+            | Self::ReplyToMessage
+            | Self::JumpTo { .. }
             | Self::Dismiss
             | Self::Watch { .. }
             | Self::UseScreen { .. }

@@ -162,6 +162,7 @@ impl Story {
                     id,
                     content: vec![Block::text(first)],
                     seen: None,
+                    reply_to: None,
                 };
                 tokio::spawn(send_message(gateway, caller, asked))
             }

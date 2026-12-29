@@ -230,6 +230,7 @@ pub struct Said {
     pub from: Option<Sender>,
     pub seen: Option<ClientCursor>,
     pub settles_new_task: bool,
+    pub reply_to: Option<meh_proto::event::ReplyTo>,
 }
 
 impl Said {
@@ -241,6 +242,7 @@ impl Said {
             from: None,
             seen: None,
             settles_new_task: false,
+            reply_to: None,
         }
     }
 }
@@ -267,6 +269,7 @@ enum Command {
         from: Option<Sender>,
         seen: Option<ClientCursor>,
         settles_new_task: bool,
+        reply_to: Option<meh_proto::event::ReplyTo>,
         traceparent: Option<String>,
     },
     Edit {
@@ -1309,6 +1312,7 @@ impl Worker {
                     from: new.sender,
                     seen: None,
                     settles_new_task: false,
+                    reply_to: None,
                     traceparent: meh_telemetry::here(),
                 };
                 self.ask(thread, first).await?;
@@ -1371,6 +1375,7 @@ impl Worker {
             device: new.device,
             queued: false,
             from: new.sender.filter(|_| new.device.is_none()),
+            reply_to: None,
         };
         let first = [kind].into_iter().chain(noted(new.notes));
         let first = first.chain(new.not_fetched.map(didnt_fetch)).chain([said]);
@@ -1430,6 +1435,7 @@ impl Worker {
             from,
             seen,
             settles_new_task,
+            reply_to,
         } = said;
         self.shared.media.describe(&mut content).await;
         let command = Command::Send {
@@ -1439,6 +1445,7 @@ impl Worker {
             from: from.filter(|_| device.is_none()),
             seen,
             settles_new_task,
+            reply_to: reply_to.filter(|_| device.is_some()),
             traceparent: meh_telemetry::here(),
         };
         self.ask(thread, command).await

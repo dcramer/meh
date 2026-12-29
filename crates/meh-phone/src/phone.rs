@@ -1143,6 +1143,12 @@ impl Actor {
                     self.tell(crate::drafts::attached(&self.board, &of));
                 }
             }
+            Ask::ClearReply { key } => {
+                if let Some(of) = Of::keyed(&key) {
+                    self.board.set_reply_to(&of, None);
+                    self.tell(crate::drafts::reply_to(&self.board, &of));
+                }
+            }
             Ask::InFront => {
                 if self.you.comes_to_front(now_ms()) {
                     self.news = None;
@@ -1241,6 +1247,8 @@ impl Actor {
                 attaching_new,
             } => self.open_prompt_from_view(text, source, attaching_new),
             Ask::CopyMessage => self.page.copy_message(),
+            Ask::ReplyToMessage => self.page.reply_to_message(),
+            Ask::JumpTo { thread, seq, words } => self.page.find(thread, seq, words),
             Ask::Dismiss => self.page.dismiss(),
             Ask::Say {
                 thread,

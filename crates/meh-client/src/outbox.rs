@@ -19,7 +19,7 @@ use meh_link::{
 use meh_proto::{
     command,
     content::{Block, Card, Data, Looks, texts},
-    event::{Event, EventKind, ModelChoice, Sender},
+    event::{Event, EventKind, ModelChoice, ReplyTo, Sender},
     excerpt,
     id::{DeviceId, DraftId, EditId, MessageId, ProfileId, SpaceId, ThreadId},
     thread::{Needs, Status, Summary},
@@ -150,6 +150,8 @@ pub struct Unsent {
     owed: Option<Owed>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     origin: Option<Origin>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<ReplyTo>,
     #[serde(skip)]
     now: Now,
 }
@@ -260,6 +262,9 @@ pub struct Row {
     pub not_sent: Option<String>,
     pub held: bool,
     pub from: Option<Sender>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub reply_to: Option<ReplyTo>,
     #[serde(skip)]
     pub version: u32,
 }
@@ -578,6 +583,7 @@ impl Outbox {
             reworded_by: None,
             owed: None,
             origin: None,
+            reply_to: None,
             now: Now::default(),
         };
         let starts = |unsent: &Unsent| unsent.starts().map(|start| start.id);
@@ -608,6 +614,7 @@ impl Outbox {
             content,
             files,
             origin,
+            reply_to,
         }: Written,
         queued: bool,
         now_ms: u64,
@@ -626,6 +633,7 @@ impl Outbox {
             reworded_by: None,
             owed: None,
             origin,
+            reply_to,
             now: Now {
                 is_new: true,
                 queued,
@@ -949,6 +957,7 @@ impl Outbox {
                 id: unsent.id,
                 to: unsent.to.clone(),
                 content: Arc::clone(&unsent.content),
+                reply_to: unsent.reply_to.clone(),
                 has_waited: !unsent.now.is_new || age > SENT_AT_ONCE_MS,
                 is_reworded: unsent.is_reworded,
                 reworded_by: unsent.reworded_by,
@@ -1262,6 +1271,7 @@ impl Outbox {
                     not_sent: message.not_sent.clone(),
                     held: !message.edits.is_empty(),
                     from: message.from.clone(),
+                    reply_to: message.reply_to.clone(),
                     version: held_version(message),
                 });
             }
@@ -1297,6 +1307,7 @@ impl Outbox {
                 not_sent: unsent.not_sent.as_ref().map(NotSent::why),
                 held: unsent.is_held(),
                 from: None,
+                reply_to: unsent.reply_to.clone(),
                 version: unsent.now.version,
             }
         }));
@@ -1454,6 +1465,7 @@ fn held_version(message: &HeldMessage) -> u32 {
     }
     message.edits.hash(&mut hasher);
     message.not_sent.hash(&mut hasher);
+    message.reply_to.hash(&mut hasher);
     hasher.finish() as u32
 }
 

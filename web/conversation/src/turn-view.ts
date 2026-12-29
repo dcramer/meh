@@ -8,7 +8,7 @@ import { PermissionView } from "./permission-view.ts";
 import { type Ask, type Item, type ItemOf, type Stretch, type Turn, answersOf, isAsk, isDoingSomething, isMade, isPending, lead, picturesIn, runningNow, stretches, textsOf } from "./items.ts";
 import { linked } from "./links.ts";
 import { drawSaid } from "./markdown-view.ts";
-import { MessageView } from "./message-view.ts";
+import { MessageView, replyOpening } from "./message-view.ts";
 import { arrive } from "./motion.ts";
 import { drawMade } from "./artifact-chip.ts";
 import { prIcon } from "./pr-view.ts";
@@ -364,15 +364,21 @@ const isAnswered = (item: Item) => item.is === "question" && item.state === "ans
 
 class AnswerStamp {
   readonly el: HTMLElement;
+  #send: ViewContext["send"];
   #stamp: Stamp;
 
   constructor(send: ViewContext["send"]) {
+    this.#send = send;
     this.#stamp = new Stamp(send);
     this.el = el("div", { class: "entry stamped" }, this.#stamp.el);
   }
 
-  show({ at, content }: NonNullable<Stretch["answer"]>) {
-    this.#stamp.show(at, textsOf(content).join("\n\n"));
+  show({ at, content, messageId, seq }: NonNullable<Stretch["answer"]>) {
+    const said = textsOf(content).join("\n\n");
+    const onReply = messageId && seq > 0 && said
+      ? () => this.#send({ call: "replyTo", message: messageId, seq, excerpt: replyOpening(said), is_selection: false })
+      : undefined;
+    this.#stamp.show(at, said, onReply);
   }
 }
 
@@ -492,7 +498,9 @@ class NowLine {
 
 export function guess(turn: Turn, width: number): number {
   const across = Math.max(20, width / 7.4);
-  const quoted = (item: Item) => 20 * Math.ceil(words.asks(answersOf(item)?.question ?? "").length / across);
+  const quoted = (item: Item) =>
+    20 * Math.ceil(words.asks(answersOf(item)?.question ?? "").length / across) +
+    (item.is === "message" && item.replyTo ? 34 : 0);
   const text = (item: Item) =>
     "content" in item ? item.content.reduce((sum, { block }) => {
       if (block.type !== "text") return sum + 260;

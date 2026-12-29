@@ -210,6 +210,10 @@ const context: ViewContext = {
   openWhole,
   openGallery,
   look: (pictures, at, from) => viewer.look(pictures, at, from),
+  jumpTo: (seq, words) => {
+    wanted = { seq, words, isReply: true };
+    goToWanted();
+  },
 };
 const conversation = new Conversation(context);
 const onItsWay = new SendingView(context);
@@ -557,7 +561,7 @@ function drawAside() {
   const late = sending.filter((message) => waitsInTray(message) && !message.from).map(inTray);
   drawReason();
   tray.aims(summary!.goal);
-  const now = `${asideRev} ${[...sentNow.keys()]} ${does} ${isInATurn} ${agent} ${late.map(({ id, unsent, held, content }) => JSON.stringify([id, unsent, held, content]))} ${JSON.stringify([background, waitingFor])}`;
+  const now = `${asideRev} ${[...sentNow.keys()]} ${does} ${isInATurn} ${agent} ${late.map(({ id, unsent, held, content, replyTo }) => JSON.stringify([id, unsent, held, content, replyTo]))} ${JSON.stringify([background, waitingFor])}`;
   if (now === drawnAside) return;
   drawnAside = now;
   tray.update([...queue, ...late], agent, does);
@@ -779,14 +783,28 @@ function openAt(place: Place | null | undefined) {
   showWays();
 }
 
-let wanted: { seq: number; words: string[]; isAway?: boolean } | null = null;
+let wanted: { seq: number; words: string[]; isAway?: boolean; isReply?: boolean } | null = null;
 
 let pointedOut: { spot: Spot; words: string[] } | null = null;
+
+let landedNode: HTMLElement | null = null;
+
+function pulseLanded(node: HTMLElement) {
+  landedNode?.classList.remove("reply-landed");
+  landedNode = node;
+  void node.offsetWidth;
+  node.classList.add("reply-landed");
+  node.addEventListener("animationend", () => {
+    node.classList.remove("reply-landed");
+    if (landedNode === node) landedNode = null;
+  }, { once: true });
+}
 
 function pointAgain(): HTMLElement | null {
   if (!pointedOut) return null;
   const { spot, words } = pointedOut;
-  const line = lineWith(conversation.reveal(spot), words);
+  const revealed = conversation.reveal(spot);
+  const line = words.length ? lineWith(revealed, words) : revealed;
   openAround(line);
   pointOut(line, words);
   return line;
@@ -801,10 +819,12 @@ function goToWanted() {
   if (inStrip) return;
   const event = wanted && log.at(wanted.seq);
   if (!wanted || !event) {
-    if (wanted && wanted.seq < log.first) maybeNeedOlder();
+    if (wanted && wanted.seq <= 0) wanted = null;
+    else if (wanted && wanted.seq < log.first) maybeNeedOlder();
+    else if (wanted && summary && wanted.seq <= summary.seq && log.missingAfter === null) wanted = null;
     return;
   }
-  const { words } = wanted;
+  const { words, isReply } = wanted;
   if (event.kind === "skipped" && !wanted.isAway) {
     const asked = wanted;
     return wholeTurns.bring(event.seq, (came) => {
@@ -815,9 +835,11 @@ function goToWanted() {
   }
   wanted = null;
   const spot = turns.spot(event);
-  if (!spot) return;
+  if (!spot || (isReply && !spot.item)) return;
   pointedOut = { spot, words };
-  scroll.goTo(pointAgain()!, box.clientHeight / 4);
+  const target = pointAgain()!;
+  scroll.goTo(target, box.clientHeight / 4);
+  if (!words.length) pulseLanded(target);
   fill();
   showWays();
 }
@@ -1118,6 +1140,22 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
   copyMessage() {
     const said = messageNear(getSelection()?.anchorNode?.parentElement ?? document.activeElement)?.said;
     if (said) send({ call: "copy", text: said });
+  },
+  replyToMessage() {
+    const selection = getSelection();
+    const anchor = selection?.anchorNode instanceof Element ? selection.anchorNode : selection?.anchorNode?.parentElement ?? document.activeElement;
+    const message = messageNear(anchor);
+    if (!message) return;
+    let selected = "";
+    if (selection && !selection.isCollapsed && selection.rangeCount > 0) {
+      const range = selection.getRangeAt(0);
+      if (!message.el.contains(range.commonAncestorContainer)) return;
+      selected = selection.toString().trim();
+    }
+    const target = message.replyTarget(selected || undefined);
+    if (!target) return;
+    selection?.removeAllRanges();
+    send({ call: "replyTo", ...target });
   },
   find({ seq, words }) {
     wanted = { seq, words };

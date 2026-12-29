@@ -523,6 +523,7 @@ async fn a_message_to_a_thread_deleted_while_it_went_isnt_kept() {
         id: id(10),
         content: vec![Block::text("Too late")],
         seen: None,
+        reply_to: None,
     };
     let who = queue.who(queue.laptop());
     let sending = tokio::spawn(send_message(queue.home.gateway.clone(), who, asked));
@@ -714,6 +715,7 @@ async fn new_threads_past_the_limit_are_refused_and_leave_nothing_behind() {
             files: vec![],
             seen: None,
             saw_earlier: false,
+            reply_to: None,
         };
         let core = &mut queue.home.gateway.core();
         core.save(While::ItsTheGateway, Keep::Soon, |step| {

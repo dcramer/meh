@@ -74,6 +74,7 @@ export type Call =
   | { "call": "broke", kind: string, error: string, stack: string }
   | { "call": "askToFix", seq: number }
   | { "call": "copy", text: string }
+  | { "call": "replyTo", message: Id, seq: number, excerpt: string, is_selection?: boolean }
   | { "call": "copyBlock", block: BlockRef }
   | { "call": "saveBlock", block: BlockRef }
   | { "call": "copyFile", path: string }
@@ -127,7 +128,7 @@ export type Event = { seq: number, at_ms: number } & EventKind;
 export type EventKind =
   | { "kind": "created", title: string, profile: Id, choice: ModelChoice, parent?: Id, is_sandboxed?: boolean }
   | { "kind": "renamed", title: string }
-  | { "kind": "user_message", id: Id, content: Array<Block>, device: Id | null, queued?: boolean, from?: Sender }
+  | { "kind": "user_message", id: Id, content: Array<Block>, device: Id | null, queued?: boolean, from?: Sender, reply_to?: ReplyTo }
   | { "kind": "delivered", messages: Array<Id>, answers?: Array<Id> }
   | { "kind": "message_edited", id: Id, content: Array<Block> }
   | { "kind": "message_removed", id: Id }
@@ -386,6 +387,8 @@ export type PullRequestsDrawn = {
   is_many: boolean;
 };
 
+export type ReplyTo = { message: Id, seq: number, excerpt: string, is_selection?: boolean };
+
 export type ResourceOrigin = { server: string, leads?: string, uri: string };
 
 export type Response = {
@@ -418,6 +421,7 @@ export type Sending = {
   not_sent: string | null;
   held: boolean;
   from: Sender | null;
+  reply_to?: ReplyTo;
 };
 
 export type Size = { width: number, height: number };
@@ -526,6 +530,7 @@ export type Tell =
   | { "tell": "sendNow" }
   | { "tell": "latest" }
   | { "tell": "copyMessage" }
+  | { "tell": "replyToMessage" }
   | { "tell": "dismiss" }
   | { "tell": "secretTold", request: Id, error: string | null }
   | { "tell": "frame", id: number, address: string | null }

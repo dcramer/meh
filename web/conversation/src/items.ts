@@ -1,5 +1,5 @@
 import { kindOf } from "./cards/mime.ts";
-import type { BesideBlock, Block, BlockRef, CutOff, Delivered, Id, ModelChoice, Made, PermissionRow, PlanItem, PullRequest, Sender, Step, SubthreadEnd, SubthreadNow, Suggestion, Widget } from "./proto.ts";
+import type { BesideBlock, Block, BlockRef, CutOff, Delivered, Id, ModelChoice, Made, PermissionRow, PlanItem, PullRequest, ReplyTo, Sender, Step, SubthreadEnd, SubthreadNow, Suggestion, Widget } from "./proto.ts";
 import { PR } from "./pr-status.ts";
 import { parse } from "./markdown.ts";
 
@@ -13,9 +13,9 @@ export type Suggested = Suggestion & { started: Id | null };
 export type Picture = Placed & { key: string; by: Step | string; path?: string };
 
 export type Item = { key: string; at: number; rev: number; workedMs: number } & (
-  | { is: "message"; from: "you" | "thread"; sender?: Sender; isTask?: boolean; content: Placed[]; answers?: Answers }
-  | { is: "said"; content: Placed[]; live: boolean }
-  | { is: "reply"; content: Placed[] }
+  | { is: "message"; from: "you" | "thread"; sender?: Sender; isTask?: boolean; content: Placed[]; answers?: Answers; messageId?: Id; seq: number; replyTo?: ReplyTo }
+  | { is: "said"; content: Placed[]; live: boolean; messageId: Id; seq: number }
+  | { is: "reply"; content: Placed[]; messageId: Id; seq: number }
   | { is: "steps"; helper: string | null; name: string; steps: PlacedStep[] }
   | { is: "widgets"; entries: PlacedWidget[] }
   | { is: "plan"; items: PlanItem[] }

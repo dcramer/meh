@@ -1608,6 +1608,7 @@ async fn a_thread_an_older_mehd_held_for_its_turns_waits_until_a_person_writes()
         from: Some(from.clone()),
         settles_new_task: false,
         traceparent: None,
+        reply_to: None,
     };
     bench.worker.ask(thread, send()).await.unwrap();
     let told = format!("\"Another\" wrote to it. {}", waits_for_you());
@@ -3421,6 +3422,7 @@ async fn a_new_session_knows_the_others_and_what_is_still_open() {
         device: None,
         queued: true,
         from: Some(from),
+        reply_to: None,
     };
     let step = running_step("a helper's");
     let helper = EventKind::Step(Step {

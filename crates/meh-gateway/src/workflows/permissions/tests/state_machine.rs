@@ -651,6 +651,7 @@ async fn what_another_agent_or_a_device_says_doesnt_lift_a_no() {
             from: Some(from),
             seen: None,
             saw: Default::default(),
+            reply_to: None,
         },
         parcel: None,
     };
@@ -874,6 +875,7 @@ async fn only_messages_a_request_can_depend_on_are_noted_and_only_the_last() {
         id: MessageId::made_at(2),
         content: vec![Block::text("Hi")],
         seen: None,
+        reply_to: None,
     };
     let sent = send_message(office.gateway.clone(), office.who(office.phone), asked);
     soon(sent).await.unwrap_err();
@@ -906,6 +908,7 @@ async fn a_message_queued_before_a_no_doesnt_lift_it_however_long_its_files_take
         id: MessageId::made_at(5),
         content: vec![picture],
         seen: None,
+        reply_to: None,
     };
     let sent = send_message(office.gateway.clone(), office.who(office.phone), asked);
     let mut sent = std::pin::pin!(sent);
@@ -1121,6 +1124,7 @@ impl Office {
             id,
             content: vec![Block::text(words)],
             seen: None,
+            reply_to: None,
         };
         send_message(self.gateway.clone(), self.who(self.phone), asked)
     }

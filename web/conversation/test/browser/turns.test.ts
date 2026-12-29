@@ -2436,24 +2436,28 @@ test("your bubble is as wide as its longest line, whichever way it goes, or as a
   assert.ok(box! >= table! && box! > 120, `${table} in ${box}`);
 });
 
-test("a right-click on a message copies all of it, and says when it came", async () => {
+test("a right-click on a message offers reply, copies all of it, and says when it came", async () => {
   const { tab } = await host.open("finished", { edit: asksInFortyLines });
   await tab.run(`document.querySelector('.scroll').scrollTop = 0; ${atRest}`);
   const isOpen = "return !document.querySelector('.menu').hidden";
   await tab.rightClick(".you .words");
-  assert.match(await tab.run("return document.querySelector('.menu').innerText.replace(/\\s+/g, ' ')"), /^Copy message .*\d:\d\d/);
+  assert.match(await tab.run("return document.querySelector('.menu').innerText.replace(/\\s+/g, ' ')"), /^Reply Copy message .*\d:\d\d/);
   assert.equal((await calls(tab)).some((call) => call.call === "closable" && call.on), true);
   await tab.run("meh.hear({ tell: 'dismiss' })");
   assert.equal(await tab.run(isOpen), false);
   await tab.rightClick(".you .words");
-  await tab.run("document.querySelector('.menu button').click()");
+  await tab.run(choose("Copy message"));
   assert.deepEqual((await calls(tab)).flatMap((call) => (call.call === "copy" ? [call.text] : [])), [lines]);
   await tab.until("return document.querySelector('.menu').hidden");
 });
 
-test("a right-click on what you selected gets the system's own menu", async () => {
+test("a right-click on selected text inside a message offers reply and copy, while multi-message selection gets the system menu", async () => {
   const { tab } = await host.open("finished");
   await tab.run("getSelection().selectAllChildren(document.querySelector('.agent .words'))");
+  await tab.rightClick(".agent .words");
+  assert.deepEqual(await tab.run(linesOfMenu), ["Reply", "Copy", "Copy message"]);
+  await tab.run("meh.hear({ tell: 'dismiss' })");
+  await tab.run("const r = document.createRange(); r.setStartBefore(document.querySelector('.you .words')); r.setEndAfter(document.querySelector('.agent .words')); const s = getSelection(); s.removeAllRanges(); s.addRange(r);");
   await tab.rightClick(".agent .words");
   assert.equal(await tab.run("return document.querySelector('.menu').hidden"), true);
 });

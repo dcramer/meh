@@ -51,6 +51,7 @@ fn written(by: DeviceId, text: String, seen: u64) -> Result<NewQueuedMessage> {
         files: vec![],
         seen: Some(seen),
         saw_earlier: true,
+        reply_to: None,
     })
 }
 

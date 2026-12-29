@@ -198,6 +198,7 @@ async fn words_that_came_too_late_stay_and_hold_up_nothing() {
         id: id(10),
         content: vec![Block::text("Go on")],
         seen: None,
+        reply_to: None,
     };
     let sending = send_message(queue.home.gateway.clone(), queue.who(laptop), next);
     let sending = tokio::spawn(sending);

@@ -266,6 +266,7 @@ pub enum WebviewMessage<'a> {
     SendNow,
     Latest,
     CopyMessage,
+    ReplyToMessage,
     Dismiss,
     SecretTold {
         request: SecretRequestId,

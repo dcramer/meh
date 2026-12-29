@@ -10,6 +10,7 @@ use meh_link::{
 };
 use meh_proto::{
     content::Block,
+    event::ReplyTo,
     id::{EditId, MessageId, ThreadId},
 };
 use std::sync::Arc;
@@ -32,6 +33,7 @@ pub struct Errand {
     pub id: MessageId,
     pub(super) to: To,
     pub(super) content: Arc<Vec<Block>>,
+    pub(super) reply_to: Option<ReplyTo>,
     pub(super) has_waited: bool,
     pub(super) is_reworded: bool,
     pub(super) reworded_by: Option<EditId>,
@@ -137,6 +139,7 @@ impl Errand {
                     id: self.id,
                     content: (*self.content).clone(),
                     seen: self.seen(),
+                    reply_to: self.reply_to.clone(),
                 };
                 link.set(message).await
             }
@@ -153,6 +156,7 @@ impl Errand {
                     profile: *profile,
                     choice: choice.clone(),
                     seen: self.seen(),
+                    reply_to: self.reply_to.clone(),
                 };
                 link.set(message).await.map(drop)
             }

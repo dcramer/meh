@@ -2,7 +2,7 @@ pub mod migration_backfill;
 pub mod migration_v1;
 mod queue;
 
-pub use queue::{Known, follow};
+pub use queue::{Known, ReplyAuthor, ReplyTarget, follow};
 
 use super::{
     Local, Result, SavedOutcome, Store, StoreError, read_local, read_summary, retention_queries,
@@ -12,7 +12,7 @@ use meh_daemon_common::target_columns;
 use meh_link::api::Finished;
 use meh_proto::{
     content::{Block, texts},
-    event::{CutOff, Event, EventKind, Offer, Sender, Wait},
+    event::{CutOff, Event, EventKind, Offer, ReplyTo, Sender, Wait},
     id::{MessageId, PermissionId, QuestionId, SecretRequestId, ThreadId},
     thread::{Summary, ThreadTarget, WaitsForYou},
 };
@@ -61,6 +61,8 @@ pub enum Body {
         from: Option<Sender>,
         #[serde(default)]
         queued: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reply_to: Option<ReplyTo>,
     },
     Answer {
         question: QuestionId,
@@ -1606,5 +1608,93 @@ mod tests {
                 .names(thread, &["/tmp/prefixed.txt".to_owned()])
                 .unwrap()
         );
+    }
+
+    #[test]
+    fn reply_target_resolves_agent_person_other_thread_edited_and_removed_messages() {
+        use super::super::tests::with_thread;
+        use meh_proto::id::DeviceId;
+
+        let mut store = super::super::Store::in_memory().unwrap();
+        let (thread, _) = with_thread(&mut store);
+        let agent_id = MessageId::made_at(10);
+        let agent_seq = store
+            .append(
+                thread,
+                10,
+                EventKind::AgentMessage {
+                    id: agent_id,
+                    content: vec![Block::text("Initial response")],
+                },
+            )
+            .unwrap()
+            .0
+            .seq;
+        let found = store.reply_target(thread, agent_id).unwrap().unwrap();
+        assert_eq!(found.seq, agent_seq);
+        assert_eq!(found.author, ReplyAuthor::Agent);
+        assert_eq!(found.content, vec![Block::text("Initial response")]);
+
+        let person_id = MessageId::made_at(11);
+        let person_seq = store
+            .append(
+                thread,
+                11,
+                EventKind::UserMessage {
+                    id: person_id,
+                    content: vec![Block::text("Before edit")],
+                    device: Some(DeviceId::made_at(1)),
+                    queued: true,
+                    from: None,
+                    reply_to: None,
+                },
+            )
+            .unwrap()
+            .0
+            .seq;
+        store
+            .append(
+                thread,
+                12,
+                EventKind::MessageEdited {
+                    id: person_id,
+                    content: vec![Block::text("After edit")],
+                },
+            )
+            .unwrap();
+        let edited = store.reply_target(thread, person_id).unwrap().unwrap();
+        assert_eq!(edited.seq, person_seq);
+        assert_eq!(edited.author, ReplyAuthor::Person);
+        assert_eq!(edited.content, vec![Block::text("After edit")]);
+
+        store
+            .append(thread, 13, EventKind::MessageRemoved { id: person_id })
+            .unwrap();
+        assert_eq!(store.reply_target(thread, person_id).unwrap(), None);
+
+        let from_other = MessageId::made_at(14);
+        let sender = Sender {
+            thread: ThreadId::made_at(99),
+            title: "Build".into(),
+        };
+        store
+            .append(
+                thread,
+                14,
+                EventKind::UserMessage {
+                    id: from_other,
+                    content: vec![Block::text(
+                        "From the thread \"Build\", not the person:\n\nArtifacts ready.",
+                    )],
+                    device: None,
+                    queued: false,
+                    from: Some(sender),
+                    reply_to: None,
+                },
+            )
+            .unwrap();
+        let other = store.reply_target(thread, from_other).unwrap().unwrap();
+        assert_eq!(other.author, ReplyAuthor::Thread("Build".into()));
+        assert_eq!(other.content, vec![Block::text("Artifacts ready.")]);
     }
 }

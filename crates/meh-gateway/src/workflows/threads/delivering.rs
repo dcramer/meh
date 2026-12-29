@@ -1,5 +1,8 @@
 use super::{
-    sending::{GIVES_UP_AFTER, can_run_goal_command, hears_once, is_restarting, knows_edits},
+    sending::{
+        GIVES_UP_AFTER, can_run_goal_command, can_send_reply, hears_once, is_restarting,
+        knows_edits,
+    },
     starting::{can_start, starts_it},
     worker_reports::asks_again,
 };
@@ -161,8 +164,10 @@ fn next(
     let is_older = |archived_at_ms| its.at_ms <= archived_at_ms;
     let was_archived_since =
         summary.archived.is_some() && summary.archived_at_ms.is_none_or(is_older);
-    let can_run =
-        |its: &HeldMessage| can_run_goal_command(view.index(), on, &its.content, its.from.as_ref());
+    let can_run = |its: &HeldMessage| {
+        can_run_goal_command(view.index(), on, &its.content, its.from.as_ref())
+            .and_then(|()| can_send_reply(view.index(), on, its.reply_to.as_ref()))
+    };
     let attached = match threads::load_attachments(&view, &its) {
         _ if its.from.is_some() && was_archived_since => Err(NotSent::Archived),
         Some(_) if let Err(why) = can_run(&its) => Err(NotSent::Refused(why.words)),
@@ -250,6 +255,7 @@ impl Goes {
             from: its.from.clone(),
             seen: its.by.and(its.seen),
             saw: its.saw.clone(),
+            reply_to: its.reply_to.clone(),
         };
         tells(gateway, self.at(), by, send).await
     }

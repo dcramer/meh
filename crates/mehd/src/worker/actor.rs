@@ -44,7 +44,8 @@ use meh_link::api::{Hidden, ThreadCommand};
 use meh_proto::{
     content::{Block, reworded, words},
     event::{
-        Archived, CutOff, Event, EventKind, SETUP_STEP, SecretRequest, Sender, StepStatus, TurnEnd,
+        Archived, CutOff, Event, EventKind, ReplyTo, SETUP_STEP, SecretRequest, Sender, StepStatus,
+        TurnEnd,
     },
     excerpt,
     id::{DeviceId, EditId, MessageId, QuestionId, SecretRequestId, ThreadId},
@@ -579,6 +580,7 @@ impl Actor {
                 from,
                 seen,
                 settles_new_task,
+                reply_to,
                 traceparent,
             } => {
                 if let Some(action) = parse_goal_action(&content, device.is_some())? {
@@ -587,7 +589,15 @@ impl Actor {
                 }
                 validate_message(&content, device.is_some())?;
                 self.is_in_time(device, seen, true)?;
-                self.hear(id, content, device, from, settles_new_task, traceparent)?;
+                self.hear(
+                    id,
+                    content,
+                    device,
+                    from,
+                    settles_new_task,
+                    reply_to,
+                    traceparent,
+                )?;
             }
             Command::Edit {
                 message,
@@ -963,6 +973,34 @@ impl Actor {
         })
     }
 
+    fn resolve_reply_to(&self, reply_to: Option<ReplyTo>) -> Option<ReplyTo> {
+        let reply_to = reply_to?;
+        let target = self
+            .shared
+            .store
+            .with(|store| store.reply_target(self.thread, reply_to.message))
+            .ok()
+            .flatten()?;
+        let excerpt = if reply_to.is_selection {
+            excerpt::reply_selection(&reply_to.excerpt)?
+        } else {
+            excerpt::reply_opening(&target.content)
+                .map(|(text, _)| text)
+                .or_else(|| target.content.first().map(Block::name))
+                .or_else(|| excerpt::reply_selection(&reply_to.excerpt))?
+        };
+        Some(ReplyTo {
+            message: reply_to.message,
+            seq: target.seq,
+            excerpt,
+            is_selection: reply_to.is_selection,
+        })
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "forwards every field of Command::Send"
+    )]
     fn hear(
         &mut self,
         id: Option<MessageId>,
@@ -970,10 +1008,14 @@ impl Actor {
         device: Option<DeviceId>,
         from: Option<Sender>,
         settles_new_task: bool,
+        reply_to: Option<ReplyTo>,
         traceparent: Option<String>,
     ) -> Result<()> {
         let id = id.unwrap_or_else(|| MessageId::made_at(now_ms()));
         let from_a_person = device.is_some();
+        let reply_to = from_a_person
+            .then(|| self.resolve_reply_to(reply_to))
+            .flatten();
         let needs_sign_in = self.summary.sign_in.is_some();
         let mut local = self.next_local();
         let held = local.edits.pause(id);
@@ -988,6 +1030,7 @@ impl Actor {
             queued: held
                 || self.is_queued(ItemKind::Message { from_a_person }, resumes, &mut local),
             from,
+            reply_to,
         };
         if let Some(keeps_what_runs) = self.goes_now.remove(&id)
             && self.is_at_work()

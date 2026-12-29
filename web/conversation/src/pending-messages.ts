@@ -32,7 +32,11 @@ export class SendingView {
     }
     this.el.hidden = !all.length;
     for (const message of all) {
-      if (this.#views.has(message.id)) continue;
+      const existing = this.#views.get(message.id);
+      if (existing) {
+        existing.update(itemOf(message));
+        continue;
+      }
       const view = new MessageView(itemOf(message), this.#context);
       this.#views.set(message.id, view);
       arrive(view.el);
@@ -57,24 +61,27 @@ export class SendingView {
   }
 }
 
-const whose = ({ from, content }: Sending) => ({
+const whose = ({ from, content, reply_to }: Sending) => ({
   from: from ? "thread" : "you",
   ...(from && { sender: from }),
+  ...(reply_to && { replyTo: reply_to }),
   content: withoutIntroduction(content, from ?? undefined),
 }) as const;
 
-export type SentNow = Pick<Queued, "id" | "from" | "sender" | "content" | "seq"> & { at_ms: number };
+export type SentNow = Pick<Queued, "id" | "from" | "sender" | "content" | "seq" | "replyTo"> & { at_ms: number };
 
 const itsWords = (message: Sending): SentNow => ({ id: message.id, at_ms: message.at_ms, seq: 0, ...whose(message) });
 
-const itemOf = ({ id, from, sender, content, seq, at_ms }: SentNow): ItemOf<"message"> => ({
+const itemOf = ({ id, from, sender, content, seq, at_ms, replyTo }: SentNow): ItemOf<"message"> => ({
   key: `sending ${id}`,
   from,
   ...(sender && { sender }),
+  ...(replyTo && { replyTo }),
   at: at_ms,
   rev: 0,
   is: "message",
   workedMs: 0,
+  seq,
   content: content.map((block, index) => ({ block, ref: { seq, index } })),
 });
 

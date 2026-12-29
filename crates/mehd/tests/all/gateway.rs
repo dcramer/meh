@@ -880,6 +880,7 @@ impl Remote {
             id: MessageId::made_at(1),
             content: vec![Block::text(text)],
             seen: None,
+            reply_to: None,
         };
         self.app.ask(message.clone()).await?;
         self.app.ask(message).await

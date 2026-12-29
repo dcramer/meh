@@ -734,6 +734,7 @@ mod tests {
             device: Some(DeviceId::made_at(1)),
             queued: false,
             from: None,
+            reply_to: None,
         }
     }
 
@@ -849,6 +850,7 @@ mod tests {
             device: None,
             queued: false,
             from: None,
+            reply_to: None,
         };
         let over = EventKind::WaitOver {
             id: WaitId::made_at(1),

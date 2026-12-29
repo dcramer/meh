@@ -281,6 +281,7 @@ async fn starts_or_waits(
                 files,
                 seen: Some(0),
                 saw_earlier: true,
+                reply_to: None,
             };
             gateway.with(|core| waits(core, start, message, written))?;
             Ok(None)

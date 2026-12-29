@@ -69,6 +69,7 @@ impl Spaces {
                 effort: None,
             }),
             seen: None,
+            reply_to: None,
         }
     }
 
@@ -343,6 +344,7 @@ async fn a_projectless_space_coordinates_work_through_chat_subthreads() {
             effort: None,
         }),
         seen: None,
+        reply_to: None,
     };
     let thread = remote.app.ask(first).await.unwrap().thread;
     assert_eq!(thread, made.thread_id);
@@ -553,6 +555,7 @@ async fn a_space_sends_files_to_a_remote_chat_subthread() {
             effort: None,
         }),
         seen: None,
+        reply_to: None,
     };
     let thread = remote.app.ask(first).await.unwrap().thread;
     settled(remote.local_device.worker()).await;
@@ -647,6 +650,7 @@ async fn a_space_lists_searches_looks_up_and_adopts_standalone_chats_and_spaces(
             effort: None,
         }),
         seen: None,
+        reply_to: None,
     })
     .await
     .unwrap();

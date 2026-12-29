@@ -463,6 +463,7 @@ mod tests {
             device: Some(device),
             queued: false,
             from: None,
+            reply_to: None,
         };
         vec![
             (10, EventKind::TurnStarted),

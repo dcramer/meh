@@ -418,6 +418,7 @@ async fn a_suggested_subthread_starts_below_its_parent_and_keeps_limits() {
             id: MessageId::made_at(1),
             content: vec![Block::text("Also split off docs as a subthread")],
             seen: None,
+            reply_to: None,
         })
         .await
         .unwrap();

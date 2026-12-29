@@ -41,6 +41,7 @@ struct Composer: View {
                 YourWords(words: words, most: most, correct: correct).padding(.bottom, 14)
             }
             VStack(alignment: .leading, spacing: 8) {
+                ReplyRow(draft: draft)
                 AttachedRow(draft: draft)
                 HStack(alignment: .bottom, spacing: 8) {
                     left
@@ -137,4 +138,40 @@ struct Composer: View {
 
 extension String {
     var isBlank: Bool { allSatisfy(\.isWhitespace) }
+}
+
+private struct ReplyRow: View {
+    let draft: String
+    @Environment(Gateway.self) private var gateway
+    @Environment(\.look) private var look
+
+    var body: some View {
+        if let reply = gateway.replyTo[draft] {
+            HStack(spacing: 6) {
+                Button {
+                    gateway.jumpTo(thread: draft, seq: reply.seq, words: reply.words)
+                } label: {
+                    HStack(spacing: 6) {
+                        Icon(name: "reply", size: 14).foregroundStyle(look.faint)
+                        Text("Replying to")
+                            .font(.note)
+                            .foregroundStyle(look.faint)
+                            .fixedSize()
+                        Text(reply.snippet)
+                            .font(.control)
+                            .foregroundStyle(look.quiet)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Replying to \(reply.snippet)")
+                IconButton(icon: "x", name: "Cancel reply") { gateway.clearReply(in: draft) }
+            }
+            .padding(.leading, 10)
+            .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.card))
+        }
+    }
 }

@@ -53,6 +53,7 @@ async fn main() -> Result<()> {
                     text: (*words).into(),
                 }],
                 seen: None,
+                reply_to: None,
             };
             link.tell(message).await?;
         }

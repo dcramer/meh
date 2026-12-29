@@ -513,6 +513,7 @@ mod tests {
                 paused_there: Default::default(),
                 is_reworded: false,
                 was_an_answer: false,
+                reply_to: None,
             }],
         );
         let found = content_of(thread, id, &outbox, &index).unwrap();

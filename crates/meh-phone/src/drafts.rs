@@ -18,10 +18,14 @@ impl Writing {
         let all = || drafts.iter().filter_map(|(of, _)| Some((of.key()?, of)));
         let typed: BTreeMap<_, _> = all().map(|(key, of)| (key, drafts.text(of))).collect();
         let attached: BTreeMap<_, _> = all().map(|(key, of)| (key, files(board, of))).collect();
+        let reply_to: BTreeMap<_, _> = all()
+            .filter_map(|(key, of)| Some((key, drafts.reply_to(of)?)))
+            .collect();
         json!({
             "heard": "drafts",
             "drafts": typed,
             "attached": attached,
+            "reply_to": reply_to,
             "set": self.set,
         })
     }
@@ -37,16 +41,20 @@ pub fn attached(board: &ClientState, of: &Of) -> Value {
     json!({"heard": "attached", "key": of.key(), "attached": files(board, of)})
 }
 
+pub fn reply_to(board: &ClientState, of: &Of) -> Value {
+    json!({"heard": "reply_to", "key": of.key(), "reply_to": board.drafts().reply_to(of)})
+}
+
 pub fn back(of: &Of, words: &str) -> Value {
     json!({"heard": "put_back", "key": of.key(), "words": words})
 }
 
-pub fn taken(board: &ClientState, of: &Of, words: &str) -> [Value; 2] {
+pub fn taken(board: &ClientState, of: &Of, words: &str) -> [Value; 3] {
     let take = json!({"heard": "take", "key": of.key(), "words": words});
-    [take, attached(board, of)]
+    [take, attached(board, of), reply_to(board, of)]
 }
 
-pub fn replaced(board: &ClientState, of: &Of, text: &str) -> [Value; 2] {
+pub fn replaced(board: &ClientState, of: &Of, text: &str) -> [Value; 3] {
     let draft = json!({"heard": "replace_draft", "key": of.key(), "text": text});
-    [draft, attached(board, of)]
+    [draft, attached(board, of), reply_to(board, of)]
 }

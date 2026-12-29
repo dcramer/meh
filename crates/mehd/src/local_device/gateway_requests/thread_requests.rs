@@ -142,6 +142,7 @@ impl LocalDevice {
                 from,
                 seen,
                 saw,
+                reply_to,
             } => {
                 let state = self.state();
                 if !self.runs_threads(&state) && !worker.knows(thread, id)? {
@@ -162,6 +163,7 @@ impl LocalDevice {
                         messages: saw,
                     }),
                     settles_new_task: false,
+                    reply_to,
                 };
                 worker.hear(thread, said).await?;
                 if device.is_none() {

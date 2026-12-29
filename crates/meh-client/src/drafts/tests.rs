@@ -611,3 +611,50 @@ fn prompt_source_and_needs_project_live_on_shared_new_draft_and_discard_removes_
     assert_eq!(reopened.prompt_source(&Of::New), None);
     assert!(!reopened.needs_project());
 }
+
+#[test]
+fn reply_to_persists_survives_sending_recovery_and_clears_on_send() {
+    let home = TestDir::new();
+    let thread = ThreadId::made_at(42);
+    let of = Of::Thread(thread);
+    let reply = meh_proto::event::ReplyTo {
+        message: MessageId::made_at(7),
+        seq: 11,
+        excerpt: "quoted snippet".into(),
+        is_selection: true,
+    };
+    let mut drafts = open(&home);
+    assert!(drafts.set_reply_to(&of, Some(reply.clone()), NOW + 1));
+    assert_eq!(drafts.reply_to(&of), Some(&reply));
+    drafts.flush();
+    drop(drafts);
+
+    let mut reopened = open(&home);
+    assert_eq!(reopened.reply_to(&of), Some(&reply));
+    reopened.types(&of, "My follow-up", NOW + 2);
+
+    let written = reopened.written(&of, "My follow-up", &[]).unwrap();
+    assert_eq!(written.reply_to, Some(reply.clone()));
+    let origin = written.origin.clone().unwrap();
+    reopened.takes(written.origin, false, NOW + 3);
+    assert_eq!(reopened.reply_to(&of), None);
+    assert_eq!(reopened.text(&of), "");
+    crashes(reopened);
+
+    let recovered = open_after(&home, None);
+    assert_eq!(recovered.text(&of), "My follow-up");
+    assert_eq!(recovered.reply_to(&of), Some(&reply));
+    drop(recovered);
+
+    let mut sent = open(&home);
+    sent.types(&of, "Sent it", NOW + 4);
+    sent.set_reply_to(&of, Some(reply.clone()), NOW + 5);
+    let written = sent.written(&of, "Sent it", &[]).unwrap();
+    sent.takes(written.origin, true, NOW + 6);
+    assert_eq!(sent.reply_to(&of), None);
+    sent.flush();
+    drop(sent);
+
+    let after = open_after(&home, Some(&origin));
+    assert_eq!(after.reply_to(&of), None);
+}

@@ -518,6 +518,7 @@ impl Tools {
                         from,
                         seen: None,
                         saw: Default::default(),
+                        reply_to: None,
                     };
                     let asked = worker_rpc::Thread {
                         thread: to,
@@ -684,11 +685,14 @@ impl Tools {
                 let own_target = worker.target(thread).map_err(error_string)?;
                 let is_other_project = listed.target != own_target;
                 let caller_is_parent = listed.summary.parent == Some(thread);
+                let is_self = which == thread;
                 let said = if listed.worker == local_device.own() {
-                    log_error(
-                        "couldn't bring a thread's commits to another",
-                        worker.brings_commits(which, thread).await,
-                    );
+                    if !is_self {
+                        log_error(
+                            "couldn't bring a thread's commits to another",
+                            worker.brings_commits(which, thread).await,
+                        );
+                    }
                     let said = describe(local_device, which, limit, at, text_offset).await?;
                     let other_target =
                         is_other_project.then(|| projects::label(local_device, listed.target));
@@ -724,14 +728,16 @@ impl Tools {
                         caller_is_parent,
                     )
                 };
-                let read = EventKind::ThreadRead {
-                    thread: which,
-                    title: listed.summary.title,
-                };
-                worker
-                    .record_tool(thread, read, saved_call(call_id, &said))
-                    .await
-                    .map_err(error_string)?;
+                if !is_self {
+                    let read = EventKind::ThreadRead {
+                        thread: which,
+                        title: listed.summary.title,
+                    };
+                    worker
+                        .record_tool(thread, read, saved_call(call_id, &said))
+                        .await
+                        .map_err(error_string)?;
+                }
                 Ok(said)
             }
             "thread_search" => {
@@ -2326,24 +2332,40 @@ fn described(
     let summary = worker.summary(thread).map_err(error_string)?;
     let target = worker.target(thread).map_err(error_string)?;
     let listed = local_device.list_thread(thread, target, summary);
-    let mut raw_messages = vec![];
+    let mut raw_messages: Vec<(u64, (&'static str, String), Option<MessageId>)> = vec![];
     let mut after = 0;
     loop {
         let page = worker.after(thread, after, 500).map_err(error_string)?;
         let Some(last) = page.last() else { break };
         after = last.seq;
         for event in page {
-            let (role, content) = match event.kind {
-                EventKind::UserMessage { content, .. } => ("user", content),
+            match event.kind {
+                EventKind::UserMessage { id, content, .. } => {
+                    let text = texts(&content).collect::<Vec<_>>().join("\n");
+                    raw_messages.push((event.seq, ("user", text), Some(id)));
+                }
+                EventKind::MessageEdited { id, content } => {
+                    if let Some((_, (_, text), _)) =
+                        raw_messages.iter_mut().find(|(_, _, its)| *its == Some(id))
+                    {
+                        *text = texts(&content).collect::<Vec<_>>().join("\n");
+                    }
+                }
+                EventKind::MessageRemoved { id } => {
+                    raw_messages.retain(|(_, _, its)| *its != Some(id));
+                }
                 EventKind::AgentMessage { content, .. } | EventKind::Replied { content, .. } => {
-                    ("assistant", content)
+                    let text = texts(&content).collect::<Vec<_>>().join("\n");
+                    raw_messages.push((event.seq, ("assistant", text), None));
                 }
                 _ => continue,
-            };
-            let text = texts(&content).collect::<Vec<_>>().join("\n");
-            raw_messages.push((event.seq, (role, text)));
+            }
         }
     }
+    let raw_messages: Vec<_> = raw_messages
+        .into_iter()
+        .map(|(seq, msg, _)| (seq, msg))
+        .collect();
     let total_messages = raw_messages.len();
     let (messages, messages_omitted_for_size) =
         budget_messages(around(&raw_messages, at, limit), at, text_offset);

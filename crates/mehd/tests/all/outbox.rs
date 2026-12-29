@@ -267,6 +267,7 @@ fn sent_from_another_device(atlas: &Atlas, thread: ThreadId, text: &str) {
         id,
         content: vec![Block::text(text)],
         seen: None,
+        reply_to: None,
     });
 }
 
@@ -467,6 +468,7 @@ fn a_message_far_down_the_log_is_known_to_have_arrived() {
         id,
         content: vec![Block::text("Now the tests")],
         seen: None,
+        reply_to: None,
     });
     atlas.is_back();
     app.has_nothing_left();

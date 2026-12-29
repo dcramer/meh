@@ -1747,6 +1747,14 @@ impl Shell {
                 self.escape.forget_to_ask();
                 cx.notify();
             }
+            Wants::ReplyTo(reply_to) => {
+                let reply_to = reply_to.clone();
+                self.hub.update(cx, |hub, cx| {
+                    hub.set_reply_to(&meh_client::drafts::Of::Thread(thread), Some(reply_to), cx);
+                });
+                self.composer.focus(window, cx);
+                cx.notify();
+            }
         }
     }
 

@@ -188,6 +188,7 @@ mod tests {
             device: Some(DeviceId::made_at(1)),
             queued,
             from: None,
+            reply_to: None,
         }
     }
 
@@ -300,6 +301,7 @@ mod tests {
             not_sent: None,
             held: false,
             from: None,
+            reply_to: None,
             version: 0,
         };
         let asking = SendTrace::message(thread, own);

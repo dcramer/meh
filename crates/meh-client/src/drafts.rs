@@ -2,6 +2,7 @@ use crate::{attachments, compose};
 use meh_link::shared::PromptSource;
 use meh_proto::{
     content::{Block, Size},
+    event::ReplyTo,
     goal,
     id::{DraftId, FileId, MessageId, QuestionId, ThreadId},
 };
@@ -151,6 +152,8 @@ struct Going {
     draft: DraftId,
     text: String,
     attached: Vec<Attached>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reply_to: Option<ReplyTo>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -162,6 +165,8 @@ pub struct Draft {
     changed_ms: u64,
     pub text: String,
     pub attached: Vec<Attached>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<ReplyTo>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     is_goal: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -185,6 +190,7 @@ impl Draft {
             changed_ms: now_ms,
             text: String::new(),
             attached: vec![],
+            reply_to: None,
             is_goal: false,
             going: vec![],
             prompt_source: None,
@@ -193,11 +199,15 @@ impl Draft {
     }
 
     fn is_worth_keeping(&self) -> bool {
-        !self.text.trim().is_empty() || !self.attached.is_empty() || !self.going.is_empty()
+        !self.text.trim().is_empty()
+            || !self.attached.is_empty()
+            || self.reply_to.is_some()
+            || !self.going.is_empty()
     }
 
     fn is_untouched(&self) -> bool {
-        let has_nothing = self.text.is_empty() && self.attached.is_empty();
+        let has_nothing =
+            self.text.is_empty() && self.attached.is_empty() && self.reply_to.is_none();
         has_nothing && self.going.is_empty()
     }
 
@@ -211,6 +221,7 @@ impl Draft {
         Self {
             text: sent.stays.clone(),
             attached: self.attached.iter().filter(stays).cloned().collect(),
+            reply_to: None,
             is_goal: self.is_goal && !sent.stays.trim().is_empty(),
             going: self.going.clone(),
             ..Self::new(self.of.clone(), now_ms)
@@ -225,12 +236,16 @@ impl Draft {
             draft: self.id,
             text: text.to_owned(),
             attached: self.attached.iter().filter(went).cloned().collect(),
+            reply_to: self.reply_to.clone(),
         }
     }
 
     fn joins(&mut self, went: Going) {
         self.text = compose::above(&went.text, &self.text);
         self.attached.splice(0..0, went.attached);
+        if self.reply_to.is_none() {
+            self.reply_to = went.reply_to;
+        }
     }
 }
 
@@ -269,6 +284,7 @@ pub struct Written {
     pub content: Vec<Block>,
     pub files: Vec<Attached>,
     pub origin: Option<Origin>,
+    pub reply_to: Option<ReplyTo>,
 }
 
 impl From<Vec<Block>> for Written {
@@ -277,6 +293,7 @@ impl From<Vec<Block>> for Written {
             content,
             files: vec![],
             origin: None,
+            reply_to: None,
         }
     }
 }
@@ -369,6 +386,10 @@ impl Drafts {
         self.of(of).map_or(&[], |draft| &draft.attached)
     }
 
+    pub fn reply_to(&self, of: &Of) -> Option<&ReplyTo> {
+        self.of(of).and_then(|draft| draft.reply_to.as_ref())
+    }
+
     pub fn prompt_source(&self, of: &Of) -> Option<&PromptSource> {
         self.of(of).and_then(|draft| draft.prompt_source.as_ref())
     }
@@ -423,6 +444,10 @@ impl Drafts {
         self.change(of, now_ms, |draft| text.clone_into(&mut draft.text))
     }
 
+    pub fn set_reply_to(&mut self, of: &Of, reply_to: Option<ReplyTo>, now_ms: u64) -> bool {
+        self.change(of, now_ms, |draft| draft.reply_to = reply_to)
+    }
+
     pub fn replace_prompt(
         &mut self,
         text: &str,
@@ -435,6 +460,7 @@ impl Drafts {
             draft.back = None;
             text.clone_into(&mut draft.text);
             draft.attached.clear();
+            draft.reply_to = None;
             draft.prompt_source = source;
             draft.needs_project = needs_project;
         })
@@ -578,6 +604,7 @@ impl Drafts {
                 stays: compose::without(text, &draft.text),
                 files: files.to_vec(),
             }),
+            reply_to: self.reply_to(of).cloned(),
         })
     }
 
@@ -587,6 +614,7 @@ impl Drafts {
             content: attachments::with_text(things, text),
             files: vec![],
             origin: self.typed(&Of::note(thread), text),
+            reply_to: None,
         }
     }
 

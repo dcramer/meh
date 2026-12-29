@@ -109,6 +109,7 @@ impl AgentGateway {
             from,
             asked_by: Some(*device),
             seen: None,
+            reply_to: None,
         };
         send_or_queue(gateway, None, thread, sent, parcel).await
     }

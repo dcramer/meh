@@ -485,6 +485,7 @@ fn told() -> Vec<Vec<Event>> {
         device: Some(self::id(1)),
         queued: false,
         from: None,
+        reply_to: None,
     };
     let step = |id: &str, status, files: &[(&str, u32)], result| {
         let file = |(path, added): &(&str, u32)| FileChange {
@@ -697,6 +698,7 @@ fn tells() -> String {
             thread,
             title: "text".into(),
         }),
+        reply_to: None,
         version: 1,
     };
     let (row, content) = (&row, &content[..]);
@@ -906,6 +908,7 @@ fn tells() -> String {
         WebviewMessage::SendNow,
         WebviewMessage::Latest,
         WebviewMessage::CopyMessage,
+        WebviewMessage::ReplyToMessage,
         WebviewMessage::Dismiss,
         WebviewMessage::SecretTold {
             request: id(1),

@@ -93,6 +93,7 @@ async fn a_phone_reads_starts_and_answers_threads() {
         id,
         content,
         seen: None,
+        reply_to: None,
     };
     phone.ask(send).await.unwrap();
     settled(remote.local_device.worker()).await;

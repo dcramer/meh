@@ -544,7 +544,8 @@ impl Shell {
         };
         let is_goal = goal::is_command(&text) || self.names_a_command(&text);
         let asks = listed.summary.question.is_some();
-        let is_answer = asks && !is_goal && self.attached(cx).is_empty();
+        let is_answer =
+            asks && !is_goal && self.attached(cx).is_empty() && self.reply_to(cx).is_none();
         let target = listed.target;
         if is_answer {
             let replied = self.page.update(cx, |page, cx| {
@@ -682,7 +683,7 @@ impl Shell {
     }
 
     fn number_typed(&self, cx: &App) -> Option<usize> {
-        if !self.attached(cx).is_empty() {
+        if !self.attached(cx).is_empty() || self.reply_to(cx).is_some() {
             return None;
         }
         let value = self.composer.field.read(cx).value();
@@ -1236,6 +1237,7 @@ impl Shell {
                 |box_| box_.bg(look.raise_3),
             )
             .p(px(11.))
+            .children(self.render_reply_to(cx))
             .children(self.render_attached(cx))
             .child(
                 div()
@@ -1405,6 +1407,115 @@ impl Shell {
                     .children(notice.map(|notice| notice.px(px(0.)).py(px(0.)))),
             )
             .children(peek)
+    }
+
+    fn reply_to(&self, cx: &App) -> Option<meh_proto::event::ReplyTo> {
+        let of = draft_of(self.at)?;
+        self.hub.read(cx).drafts().reply_to(&of).cloned()
+    }
+
+    pub fn clear_reply_to(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(of) = draft_of(self.at) else {
+            return false;
+        };
+        if self.hub.read(cx).drafts().reply_to(&of).is_none() {
+            return false;
+        }
+        self.hub
+            .update(cx, |hub, cx| hub.set_reply_to(&of, None, cx));
+        true
+    }
+
+    fn render_reply_to(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let At::Thread(thread) = self.at else {
+            return None;
+        };
+        let reply = self.reply_to(cx)?;
+        let look = look(cx);
+        let snippet: String = reply
+            .excerpt
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let seq = reply.seq;
+        let words: Vec<String> = if reply.is_selection {
+            let mut lines: Vec<String> = reply
+                .excerpt
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .map(str::to_owned)
+                .collect();
+            if reply.excerpt.ends_with('…')
+                && let Some(last) = lines.last_mut()
+            {
+                let trimmed = last.trim_end_matches('…').trim_end().to_owned();
+                if trimmed.is_empty() {
+                    lines.pop();
+                } else {
+                    *last = trimmed;
+                }
+            }
+            lines
+        } else {
+            vec![]
+        };
+        let clear = ui::icon_button("clear-reply", "x", "Cancel reply", &self.holes, cx)
+            .size(px(22.))
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                shell.hub.update(cx, |hub, cx| {
+                    hub.set_reply_to(&Of::Thread(thread), None, cx)
+                });
+            }));
+        let jump = div()
+            .id("reply-to-jump")
+            .role(Role::Button)
+            .named("Replying to")
+            .tab_index(0)
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .gap(px(6.))
+            .cursor_pointer()
+            .rounded(px(6.))
+            .px(px(4.))
+            .py(px(2.))
+            .hover(|style| style.bg(look.raise_3))
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                shell.go_and_find(thread, seq, words.clone(), window, cx);
+            }))
+            .child(ui::icon("reply").size(px(14.)).text_color(look.faint))
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(px(12.))
+                    .text_color(look.faint)
+                    .child("Replying to"),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(13.))
+                    .text_color(look.quiet)
+                    .child(snippet),
+            );
+        Some(
+            div()
+                .id("reply-strip")
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .px(px(6.))
+                .py(px(4.))
+                .rounded(px(8.))
+                .bg(look.raise_2)
+                .child(jump)
+                .child(clear)
+                .into_any_element(),
+        )
     }
 
     fn render_attached(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

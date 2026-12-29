@@ -65,6 +65,7 @@ async fn delivers(
         from: None,
         asked_by: None,
         seen: asked.seen,
+        reply_to: asked.reply_to,
     };
     send_or_queue(gateway, Some(caller), thread, sent, None).await?;
     Ok(SentToSpace { thread })

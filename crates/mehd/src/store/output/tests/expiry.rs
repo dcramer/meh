@@ -30,6 +30,7 @@ fn a_message(content: Vec<Block>) -> EventKind {
         device: Some(DeviceId::made_at(1)),
         queued: false,
         from: None,
+        reply_to: None,
     }
 }
 

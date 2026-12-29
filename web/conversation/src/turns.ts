@@ -1,4 +1,4 @@
-import type { BackgroundTask, BesideBlock, Block, Event, EventKind, FileChange, GoalEnd, Id, Live, Made, PermissionEnd, PermissionRow, PullRequest, ScreenRef, Sender, Sending, Step, SubthreadNow, Wait, Widget } from "./proto.ts";
+import type { BackgroundTask, BesideBlock, Block, Event, EventKind, FileChange, GoalEnd, Id, Live, Made, PermissionEnd, PermissionRow, PullRequest, ReplyTo, ScreenRef, Sender, Sending, Step, SubthreadNow, Wait, Widget } from "./proto.ts";
 import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Going, type Result, type Turn, isDone, isFile, isGoing, isNews, isPage, isPicture, isPinnedResult, isRunning, isSamePr, lastWords, lastingName, needsFix, shownPathOf, standsAlone, withItsOwn } from "./items.ts";
 import { introduction, isOutsidePath } from "./formatters.ts";
 import { date } from "./time.ts";
@@ -11,9 +11,17 @@ export interface Queued {
   sender?: Sender;
   content: Block[];
   seq: number;
+  originSeq?: number;
   held?: boolean;
   unsent?: Unsent;
   answers?: Answers;
+  replyTo?: ReplyTo;
+}
+
+function sameReply(a: ReplyTo | undefined, b: ReplyTo | undefined): boolean {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return a.message === b.message && a.seq === b.seq && a.is_selection === b.is_selection;
 }
 
 export interface Spot {
@@ -72,7 +80,7 @@ const PERMISSION_MARKS: Partial<Record<PermissionEnd, "done" | "close">> = { don
 export class Turns {
   readonly all: Turn[] = [];
   readonly queue: Queued[] = [];
-  readonly #heard = new Map<Id, { text: string; at: number; isYours: boolean }>();
+  readonly #heard = new Map<Id, { text: string; at: number; isYours: boolean; replyTo?: ReplyTo }>();
   readonly #sent = new Set<Id>();
   readonly #arrivedAs = new Map<Id, Id>();
   #isTold = false;
@@ -134,14 +142,15 @@ export class Turns {
     return !this.#heard.has(message.id) && !this.#hasAnotherId(message);
   }
 
-  #hasAnotherId({ id, at_ms, content, waits_for: who, not_sent }: Sending): boolean {
+  #hasAnotherId({ id, at_ms, content, waits_for: who, not_sent, reply_to }: Sending): boolean {
     if (this.#arrivedAs.has(id)) return true;
     if (who !== null || not_sent !== null) return false;
     const taken = new Set(this.#arrivedAs.values());
     const text = textOf(content);
+    const replyTo = reply_to ?? undefined;
     for (const [other, heard] of this.#heard) {
       const isFree = heard.isYours && !this.#sent.has(other) && !taken.has(other);
-      if (!isFree || heard.text !== text || heard.at < at_ms - CLOCKS_DIFFER_MS) continue;
+      if (!isFree || heard.text !== text || !sameReply(heard.replyTo, replyTo) || heard.at < at_ms - CLOCKS_DIFFER_MS) continue;
       this.#arrivedAs.set(id, other);
       return true;
     }
@@ -271,10 +280,11 @@ export class Turns {
         break;
       case "user_message": {
         const { id, device, from: sender } = event;
+        const replyTo = event.reply_to ?? undefined;
         if (device !== null && !event.queued) this.#dropQuestions();
-        this.#heard.set(id, { text: textOf(event.content), at, isYours: device !== null });
+        this.#heard.set(id, { text: textOf(event.content), at, isYours: device !== null, ...(replyTo && { replyTo }) });
         this.#isTold ||= device !== null;
-        const message: Queued = { id, from: device === null ? "thread" : "you", ...(sender && { sender }), content: withoutIntroduction(event.content, sender), seq };
+        const message: Queued = { id, from: device === null ? "thread" : "you", ...(sender && { sender }), content: withoutIntroduction(event.content, sender), seq, originSeq: seq, ...(replyTo && { replyTo }) };
         if (event.queued) {
           this.queue.push(message);
           this.asideRev++;
@@ -313,13 +323,13 @@ export class Turns {
         const content = place(event.content, seq);
         const { turn, item } = this.#said(event.id) ?? {};
         if (turn && item) {
-          Object.assign(item, { content, at, workedMs: workedAt(turn, at), live: false });
+          Object.assign(item, { content, at, workedMs: workedAt(turn, at), live: false, seq });
           this.#touch(turn, item);
-        } else this.#say({ key: event.id, is: "said", content, live: false }, at);
+        } else this.#say({ key: event.id, is: "said", content, live: false, messageId: event.id, seq }, at);
         break;
       }
       case "replied": {
-        const { turn, item } = this.#say({ key: event.id, is: "reply", content: place(event.content, seq) }, at);
+        const { turn, item } = this.#say({ key: event.id, is: "reply", content: place(event.content, seq), messageId: event.id, seq }, at);
         this.#startClock(turn, at);
         turn.answer = item;
         this.news++;
@@ -600,7 +610,7 @@ export class Turns {
     if (!known) {
       const block: Block = { type: "text", text: live.append };
       const content = [{ block, ref: { seq: 0, index: 0 } }];
-      this.#say({ key: live.message, is: "said", content, live: true }, at);
+      this.#say({ key: live.message, is: "said", content, live: true, messageId: live.message, seq: 0 }, at);
     } else if (known.live) {
       const block = known.content[0]!.block as Extract<Block, { type: "text" }>;
       block.text += live.append;
@@ -712,11 +722,12 @@ export class Turns {
     const turn = this.#taking(messages[0]!.seq);
     const beginsIt = turn.begun && turn.items.length === turn.leadCount;
     if (turn.begun && !beginsIt && messages.some(({ from }) => from === "you")) turn.answer = null;
-    for (const { id, from, sender, content, seq, answers } of messages) {
+    for (const { id, from, sender, content, seq, originSeq, answers, replyTo } of messages) {
       const isTask = this.#awaitsTask && from === "thread";
       this.#awaitsTask = false;
       const key = answers ? `answer ${id}` : id;
-      this.#say({ key, is: "message", from, ...(sender && { sender }), ...(isTask && { isTask }), content: place(content, seq), answers }, at, turn);
+      const messageId = answers ? undefined : id;
+      this.#say({ key, is: "message", from, ...(sender && { sender }), ...(isTask && { isTask }), content: place(content, seq), answers, ...(messageId && { messageId }), seq: originSeq ?? seq, ...(replyTo && { replyTo }) }, at, turn);
     }
     if (messages.some(({ answers }) => answers)) this.#startClock(turn, at);
     if (beginsIt) turn.leadCount = turn.items.length;

@@ -359,6 +359,7 @@ async fn a_device_that_keeps_no_goals_never_gets_the_command() {
             id: MessageId::made_at(7),
             content: vec![Block::text(text)],
             seen: None,
+            reply_to: None,
         };
         send_message(home.gateway.clone(), home.someone(), asked)
     };
@@ -726,6 +727,7 @@ async fn a_goal_command_that_cant_work_is_refused_before_anything_starts() {
         id: MessageId::made_at(7),
         content: vec![Block::text("/goal clear")],
         seen: None,
+        reply_to: None,
     };
     let sent = send_message(home.gateway.clone(), home.someone(), asked);
     let start = StartThread {
@@ -741,6 +743,77 @@ async fn a_goal_command_that_cant_work_is_refused_before_anything_starts() {
     }
     let index = home.gateway.index();
     assert!(index.starting.is_empty() && index.held_messages.is_empty());
+    let is_told = |what: &GatewayRequest| matches!(what, GatewayRequest::Thread(_));
+    assert!(home.near.wasnt_asked(is_told));
+}
+
+#[tokio::test]
+async fn a_device_that_does_not_know_replies_refuses_reply_to_messages() {
+    let mut home = Home::new();
+    home.is_older = true;
+    home.says_hello(&home.near, true);
+    home.has(&home.near, &[(home.start.id, home.its())]);
+    home.works();
+    let reply = meh_proto::event::ReplyTo {
+        message: MessageId::made_at(2),
+        seq: 3,
+        excerpt: "Earlier message".into(),
+        is_selection: false,
+    };
+    let asked = SendMessage {
+        thread: home.start.id,
+        id: MessageId::made_at(7),
+        content: vec![Block::text("Follow up")],
+        seen: None,
+        reply_to: Some(reply),
+    };
+    let refused = at_once(send_message(home.gateway.clone(), home.someone(), asked));
+    let Err(GatewayError::Worker(why)) = refused else {
+        panic!("{refused:?}");
+    };
+    assert_eq!(why.kind, RpcErrorKind::TooOld);
+    let is_told = |what: &GatewayRequest| matches!(what, GatewayRequest::Thread(_));
+    assert!(home.near.wasnt_asked(is_told));
+}
+
+#[tokio::test]
+async fn a_queued_reply_is_refused_when_an_older_worker_comes_back() {
+    let mut home = Home::new();
+    home.has(&home.near, &[(home.start.id, home.its())]);
+    home.works();
+    home.is_off();
+    let reply = meh_proto::event::ReplyTo {
+        message: MessageId::made_at(2),
+        seq: 3,
+        excerpt: "Earlier message".into(),
+        is_selection: false,
+    };
+    let asked = SendMessage {
+        thread: home.start.id,
+        id: MessageId::made_at(8),
+        content: vec![Block::text("Queued follow up")],
+        seen: None,
+        reply_to: Some(reply),
+    };
+    send_message(home.gateway.clone(), home.someone(), asked)
+        .await
+        .unwrap();
+    home.near.comes_back(&home.gateway);
+    let mut info = home.gateway.index().workers[&home.near.id].clone();
+    info.online = true;
+    info.threads.knows_replies = false;
+    let its = BTreeMap::from([(home.start.id, (home.project(), home.its()))]);
+    home.near.reports(&home.gateway, hello(info, its));
+    let why_not = || {
+        home.gateway
+            .index()
+            .held_messages
+            .get(&home.start.id)
+            .and_then(|all| all.first())
+            .and_then(|held| held.not_sent.clone())
+    };
+    meh_testing::until(async || why_not(), |why| why.is_some()).await;
+    assert!(why_not().unwrap().contains("needs an update"));
     let is_told = |what: &GatewayRequest| matches!(what, GatewayRequest::Thread(_));
     assert!(home.near.wasnt_asked(is_told));
 }

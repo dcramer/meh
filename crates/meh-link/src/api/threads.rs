@@ -107,6 +107,8 @@ pub struct ThreadsThere {
     pub pauses_goals: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub knows_chats: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub knows_replies: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -624,6 +626,8 @@ pub struct HeldMessage {
     pub is_reworded: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub was_an_answer: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<meh_proto::event::ReplyTo>,
 }
 
 impl HeldMessage {
@@ -670,14 +674,16 @@ pub struct SendMessage {
     pub content: Vec<Block>,
     #[serde(default)]
     pub seen: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<meh_proto::event::ReplyTo>,
 }
 
 asks_a_thread!(
     SendMessage: POST "/v2/threads/{thread}/messages" (thread), Operate => (),
     ThreadCommand: |it| {
         let (id, from) = (Some(it.id), None);
-        let (content, seen) = (it.content, it.seen);
-        ThreadCommand::Send { id, content, from, seen, saw: BTreeSet::new() }
+        let (content, seen, reply_to) = (it.content, it.seen, it.reply_to);
+        ThreadCommand::Send { id, content, from, seen, saw: BTreeSet::new(), reply_to }
     },
     at most WITH_FILES
 );

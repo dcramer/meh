@@ -1266,6 +1266,16 @@ impl AppState {
         cx.notify();
     }
 
+    pub fn set_reply_to(
+        &mut self,
+        of: &Of,
+        reply_to: Option<meh_proto::event::ReplyTo>,
+        cx: &mut Context<Self>,
+    ) {
+        self.board.set_reply_to(of, reply_to);
+        cx.notify();
+    }
+
     pub fn try_again(&mut self, change: Change, cx: &mut Context<Self>) {
         self.board.try_again(change);
         cx.notify();

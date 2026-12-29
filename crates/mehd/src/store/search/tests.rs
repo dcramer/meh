@@ -74,6 +74,7 @@ fn asks(id: MessageId, text: &str) -> EventKind {
         device: None,
         queued: false,
         from: None,
+        reply_to: None,
     }
 }
 
@@ -607,6 +608,7 @@ fn who_said_it_is_the_same_for_old_threads_and_new_ones() {
         device: None,
         queued: false,
         from: Some(sender),
+        reply_to: None,
     };
     let asked = EventKind::Asked {
         id: QuestionId::made_at(1),

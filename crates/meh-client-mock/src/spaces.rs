@@ -173,6 +173,7 @@ fn said(id: MessageId, says: &str) -> EventKind {
         device: None,
         queued: false,
         from: None,
+        reply_to: None,
     }
 }
 
@@ -394,7 +395,7 @@ impl Mock {
                     world.says_space(asked.space, Some(its));
                 }
                 drop(world);
-                self.says(thread, asked.content, Some(asked.id));
+                self.says(thread, asked.content, Some(asked.id), asked.reply_to);
                 reply(&SentToSpace { thread })
             }
             _ => reply(&()),

@@ -61,6 +61,7 @@ pub(super) fn send(at: u64, words: &str, seen: Option<u64>) -> ThreadCommand {
         from: None,
         seen,
         saw: BTreeSet::new(),
+        reply_to: None,
     }
 }
 
@@ -158,6 +159,7 @@ impl Queue {
             id: id(at),
             content: vec![Block::text(words)],
             seen,
+            reply_to: None,
         };
         let sent = send_message(self.home.gateway.clone(), self.who(by), asked);
         soon(sent).await.unwrap();
@@ -193,6 +195,7 @@ impl Queue {
             files: vec![],
             seen: None,
             saw_earlier: false,
+            reply_to: None,
         };
         let thread = self.home.start.id;
         let core = &mut self.home.gateway.core();
@@ -448,6 +451,7 @@ async fn a_replaced_devices_messages_go_as_the_new_ones() {
         files: vec![],
         seen: Some(5),
         saw_earlier: true,
+        reply_to: None,
     };
     let saves = |does: &mut dyn FnMut(&mut Step) -> Result<()>| {
         let gateway = &queue.home.gateway;
@@ -747,6 +751,7 @@ async fn a_message_removed_before_its_first_request_gives_up_stays_removed() {
         id: id(10),
         content: vec![Block::text("First")],
         seen: None,
+        reply_to: None,
     };
     let sending = send_message(queue.home.gateway.clone(), queue.who(laptop), asked);
     let sending = tokio::spawn(sending);
@@ -761,6 +766,7 @@ async fn a_message_removed_before_its_first_request_gives_up_stays_removed() {
         files: vec![],
         seen: Some(5),
         saw_earlier: true,
+        reply_to: None,
     };
     let queued = gateway.with(|core| {
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
@@ -994,6 +1000,7 @@ async fn files_are_refused_while_the_device_is_off_and_reopen_nothing() {
         from: Some(parent()),
         asked_by: Some(queue.home.far.id),
         seen: None,
+        reply_to: None,
     };
     let parcel = FileBundle {
         id: ParcelId::made_at(1),
@@ -1042,6 +1049,7 @@ impl Queue {
             id: id(at),
             content: vec![big(), Block::text(words)],
             seen: None,
+            reply_to: None,
         };
         let sent = send_message(self.home.gateway.clone(), self.who(by), asked);
         soon(sent).await.unwrap();

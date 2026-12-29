@@ -3,8 +3,8 @@ use crate::{adapter::Launch, store::Local};
 use meh_proto::{
     content::Block,
     event::{
-        EventKind, OtherProject, PlanStatus, SETUP_STEP, SecretRequest, Step, StepKind, StepStatus,
-        TurnEnd,
+        EventKind, OtherProject, PlanStatus, ReplyTo, SETUP_STEP, SecretRequest, Step, StepKind,
+        StepStatus, TurnEnd,
     },
     goal::GoalEnd,
     id::{MessageId, QuestionId},
@@ -34,13 +34,19 @@ struct Entry {
     heard: Option<Heard>,
     who: String,
     what: String,
+    reply_to: Option<ReplyTo>,
 }
 
 impl Entry {
     fn text(&self) -> String {
+        let reply = self.reply_to.as_ref().map(|reply| {
+            let short = cut(reply.excerpt.trim(), LONGEST_DONE);
+            format!(" (in reply to \"{short}\")")
+        });
+        let reply = reply.as_deref().unwrap_or("");
         match self.what.as_str() {
-            "" => self.who.clone(),
-            what => format!("{}: {what}", self.who),
+            "" => format!("{}{reply}", self.who),
+            what => format!("{}{reply}: {what}", self.who),
         }
     }
 }
@@ -70,6 +76,7 @@ impl Record {
             heard: None,
             who: who.into(),
             what: cut(&words(content), LONGEST_SAID),
+            reply_to: None,
         });
         let last = self.entries.len() - 1;
         &mut self.entries[last]
@@ -85,6 +92,7 @@ impl Record {
                 heard: None,
                 who,
                 what,
+                reply_to: None,
             });
         }
     }
@@ -216,6 +224,7 @@ impl Actor {
                 content,
                 device,
                 from,
+                reply_to,
                 ..
             } => {
                 let is_from_a_thread = device.is_none();
@@ -226,12 +235,22 @@ impl Actor {
                     }
                     None => "The person".to_owned(),
                 };
-                record.said(seq, who, &content).heard = Some(Heard::Message(id));
+                let entry = record.said(seq, who, &content);
+                entry.heard = Some(Heard::Message(id));
+                entry.reply_to = reply_to;
             }
             EventKind::MessageEdited { id, content } => {
-                let mut entries = record.entries.iter_mut();
-                if let Some(entry) = entries.find(|entry| entry.heard == Some(Heard::Message(id))) {
-                    entry.what = cut(&words(&content), LONGEST_SAID);
+                for entry in &mut record.entries {
+                    if entry.heard == Some(Heard::Message(id)) {
+                        entry.what = cut(&words(&content), LONGEST_SAID);
+                    }
+                    if let Some(reply) = &mut entry.reply_to
+                        && reply.message == id
+                        && !reply.is_selection
+                        && let Some((opening, _)) = meh_proto::excerpt::reply_opening(&content)
+                    {
+                        reply.excerpt = opening;
+                    }
                 }
             }
             EventKind::Delivered { messages, answers } => {
@@ -248,6 +267,15 @@ impl Actor {
                 record
                     .entries
                     .retain(|entry| entry.heard != Some(Heard::Message(id)));
+                for entry in &mut record.entries {
+                    if entry
+                        .reply_to
+                        .as_ref()
+                        .is_some_and(|reply| reply.message == id)
+                    {
+                        entry.reply_to = None;
+                    }
+                }
             }
             EventKind::AgentMessage { content, .. } | EventKind::Replied { content, .. } => {
                 record.said(seq, "You", &content);

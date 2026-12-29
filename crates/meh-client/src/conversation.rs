@@ -178,6 +178,7 @@ pub enum Wants {
     TurnOn,
     ChangeLimit,
     Copy(String),
+    ReplyTo(meh_proto::event::ReplyTo),
     CopyBlock(BlockRef),
     SaveBlock(BlockRef),
     CopyFile(String),
@@ -2528,6 +2529,7 @@ impl<V: View> Conversation<V> {
             WebviewCall::TurnOn => Wants::TurnOn,
             WebviewCall::ChangeLimit => Wants::ChangeLimit,
             WebviewCall::Copy { text } => Wants::Copy(text),
+            WebviewCall::ReplyTo { reply_to } => Wants::ReplyTo(reply_to),
             WebviewCall::CopyBlock { block } => Wants::CopyBlock(block),
             WebviewCall::SaveBlock { block } => Wants::SaveBlock(block),
             WebviewCall::CopyFile { path } => Wants::CopyFile(path),
@@ -2788,6 +2790,10 @@ impl<V: View> Conversation<V> {
 
     pub fn copy_message(&self) {
         self.tell(&WebviewMessage::CopyMessage);
+    }
+
+    pub fn reply_to_message(&self) {
+        self.tell(&WebviewMessage::ReplyToMessage);
     }
 
     pub fn latest(&self) {

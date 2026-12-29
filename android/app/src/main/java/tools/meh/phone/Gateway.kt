@@ -176,6 +176,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     val drafts = mutableStateMapOf<String, String>()
     val draftCursorAtStart = mutableStateMapOf<String, Int>()
     val attached = mutableStateMapOf<String, List<JSONObject>>()
+    val replyTo = mutableStateMapOf<String, ReplyTo>()
     private val arriving = mutableStateMapOf<String, Int>()
     var loaded by mutableStateOf(false)
     val runPages = mutableMapOf<String, (String) -> Unit>()
@@ -512,6 +513,15 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         type(key, if (typed.isBlank()) words else "$typed\n\n$words")
     }
 
+    fun clearReply(key: String) {
+        replyTo.remove(key)
+        ask("clear_reply", "key" to key)
+    }
+
+    fun jumpTo(thread: String, seq: Long, words: List<String>) {
+        ask("jump_to", "thread" to thread, "seq" to seq, "words" to JSONArray(words))
+    }
+
     fun keepDrafts() {
         saving?.cancel()
         for (key in unsaved) ask("draft", "key" to key, "text" to drafts[key].orEmpty(), "set" to draftsSet)
@@ -659,6 +669,13 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
                 val files = event.obj("attached") ?: return
                 attached.clear()
                 for (id in files.keys()) attached[id] = files.rows(id)
+                replyTo.clear()
+                val replies = event.obj("reply_to")
+                if (replies != null) {
+                    for (id in replies.keys()) {
+                        ReplyTo.from(replies.optJSONObject(id))?.let { replyTo[id] = it }
+                    }
+                }
             }
             "replace_draft" -> {
                 drafts[key] = event.str("text")
@@ -684,6 +701,15 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
                 }
             }
             "attached" -> attached[key] = event.rows("attached")
+            "reply_to" -> {
+                val next = ReplyTo.from(event.optJSONObject("reply_to"))
+                if (next != null) {
+                    replyTo[key] = next
+                    typesIn = key
+                } else {
+                    replyTo.remove(key)
+                }
+            }
         }
     }
 
@@ -726,5 +752,43 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         draftCursorAtStart.clear()
         drafts.clear()
         attached.clear()
+        replyTo.clear()
+    }
+}
+
+data class ReplyTo(
+    val message: String,
+    val seq: Long,
+    val excerpt: String,
+    val isSelection: Boolean
+) {
+    val snippet: String
+        get() = excerpt.trim().replace(Regex("\\s+"), " ")
+
+    val words: List<String>
+        get() {
+            if (!isSelection) return emptyList()
+            val lines = excerpt.lines().map { it.trim() }.filter { it.isNotEmpty() }.toMutableList()
+            if (excerpt.endsWith("…") && lines.isNotEmpty()) {
+                val trimmed = lines.last().trimEnd('…').trimEnd()
+                if (trimmed.isEmpty()) lines.removeAt(lines.lastIndex) else lines[lines.lastIndex] = trimmed
+            }
+            return lines
+        }
+
+    companion object {
+        fun from(obj: JSONObject?): ReplyTo? {
+            if (obj == null) return null
+            val message = obj.optString("message", "")
+            val excerpt = obj.optString("excerpt", "")
+            val seq = obj.optLong("seq", 0L)
+            if (message.isEmpty() || excerpt.isEmpty() || seq <= 0L) return null
+            return ReplyTo(
+                message = message,
+                seq = seq,
+                excerpt = excerpt,
+                isSelection = obj.optBoolean("is_selection", false)
+            )
+        }
     }
 }

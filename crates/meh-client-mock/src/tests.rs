@@ -320,6 +320,7 @@ async fn a_message_about_a_secret_makes_the_agent_ask_for_one_and_go_on() {
             id: MessageId::made_at(n),
             content: vec![Block::text("Give me a secret")],
             seen: None,
+            reply_to: None,
         };
         link.tell(message).await.unwrap();
         let listed = async || now().await.threads[&thread].clone();
@@ -571,6 +572,7 @@ async fn a_permission_stays_online_until_you_ask_to_go_offline() {
         id: MessageId::made_at(1),
         content: vec![Block::text("Go offline")],
         seen: None,
+        reply_to: None,
     })
     .await
     .unwrap();

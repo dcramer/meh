@@ -1093,6 +1093,13 @@ impl ClientState {
         is_changed
     }
 
+    pub fn set_reply_to(&mut self, of: &Of, reply_to: Option<meh_proto::event::ReplyTo>) -> bool {
+        let is_changed = self.drafts.set_reply_to(of, reply_to, now_ms());
+        self.has_changed |= is_changed;
+        self.tells_unsaved_drafts();
+        is_changed
+    }
+
     pub fn replace_prompt(
         &mut self,
         text: &str,

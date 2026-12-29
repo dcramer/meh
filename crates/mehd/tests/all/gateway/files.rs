@@ -213,6 +213,7 @@ async fn what_cant_go_is_said_and_nothing_is_sent() {
         }),
         seen: None,
         saw: Default::default(),
+        reply_to: None,
     };
     let sent = office.own.ask(worker_rpc::Thread {
         thread: child,

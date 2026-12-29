@@ -374,6 +374,7 @@ pub(super) fn threads(
                 device: Some(app),
                 queued: false,
                 from: None,
+                reply_to: None,
             },
             EventKind::TurnStarted,
             EventKind::AgentMessage {

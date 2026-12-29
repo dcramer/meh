@@ -225,6 +225,7 @@ async fn a_device_that_restarts_gets_what_waits_once_its_back() {
         id: next,
         content: vec![Block::text("And this")],
         seen: None,
+        reply_to: None,
     };
     let sent = send_message(home.gateway.clone(), home.someone(), asked);
     sent.await.unwrap();

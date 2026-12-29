@@ -35,7 +35,7 @@ use meh_link::{
 };
 use meh_proto::{
     content::Block,
-    event::{Event, EventKind, Sender},
+    event::{Event, EventKind, ReplyTo, Sender},
     goal::{self, GoalCommand},
     id::{DeviceId, MessageId, ThreadId},
     ui::Shown,
@@ -115,6 +115,23 @@ pub fn can_run_goal_command(
     let name = index.state.device_name(device);
     let why = format!("{name} needs an update before it can {what}");
     Err(RpcError::new(RpcErrorKind::Other, why))
+}
+
+pub(super) fn can_send_reply(
+    index: &Index,
+    device: DeviceId,
+    reply_to: Option<&ReplyTo>,
+) -> std::result::Result<(), RpcError> {
+    if reply_to.is_none() {
+        return Ok(());
+    }
+    let can = index.workers.get(&device).map(|info| &info.threads);
+    if can.is_none_or(|can| can.knows_replies) {
+        return Ok(());
+    }
+    let name = index.state.device_name(device);
+    let why = format!("{name} needs an update before it can reply to a message");
+    Err(RpcError::new(RpcErrorKind::TooOld, why))
 }
 
 fn can_act_on_goal(
@@ -323,6 +340,7 @@ pub struct Sent {
     pub from: Option<Sender>,
     pub asked_by: Option<DeviceId>,
     pub seen: Option<u64>,
+    pub reply_to: Option<ReplyTo>,
 }
 
 impl Sent {
@@ -333,6 +351,7 @@ impl Sent {
             from: self.from.clone(),
             seen: self.seen,
             saw: BTreeSet::new(),
+            reply_to: self.reply_to.clone(),
         }
     }
 }
@@ -373,6 +392,7 @@ fn goes(
     is_up_to_date(&view.index().state, to)?;
     may_go_on(&view, thread)?;
     may_get(view.index(), to, parcel)?;
+    can_send_reply(view.index(), to, sent.reply_to.as_ref())?;
     can_run_goal_command(view.index(), to, &sent.content, sent.from.as_ref())?;
     can_act_on_goal(view.index(), thread, &sent.content, sent.from.as_ref())?;
     let is_away = !view.has_said_hello(to);
@@ -416,6 +436,7 @@ pub async fn send_message(gateway: Gateway, caller: Caller, asked: SendMessage) 
         from: None,
         asked_by: None,
         seen: asked.seen,
+        reply_to: asked.reply_to,
     };
     let answer = send_or_queue(&gateway, Some(&caller), asked.thread, sent, None);
     answer.await.map(drop)
@@ -483,6 +504,7 @@ pub async fn send_or_queue(
             files,
             seen: by.map(|_| sent.seen.unwrap_or(goes.latest_seq)),
             saw_earlier: by.is_some() && (sent.seen.is_none() || goes.is_starting),
+            reply_to: sent.reply_to,
         };
         let enqueue = |step: &mut Step| threads::enqueue_message(step, thread, sent.id, written);
         match by {

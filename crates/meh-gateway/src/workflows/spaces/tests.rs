@@ -280,6 +280,7 @@ impl Office {
                 effort: None,
             }),
             seen: None,
+            reply_to: None,
         }
     }
 

@@ -126,6 +126,7 @@ async fn a_thread_on_an_outdated_device_takes_no_messages() {
         id: MessageId::made_at(1),
         content: vec![Block::text("more")],
         seen: None,
+        reply_to: None,
     };
     let sent = old.group.app.ask(more).await;
     let Err(ClientError::Refused { code, message }) = sent else {
