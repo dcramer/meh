@@ -15,6 +15,7 @@ pub mod goal;
 pub mod hlc;
 pub mod id;
 pub mod json_lines;
+pub mod media;
 pub mod pr;
 pub mod pr_card_view;
 pub mod profile;

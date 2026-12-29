@@ -1,10 +1,11 @@
 mod preview_cache;
 mod priority_queue;
+mod video;
 
 use crate::blob_extraction::{decode_inline, exceeds_inline_limit};
 use meh_cards::{Preview, compress_textures, make};
 use meh_link::{
-    api::threads::Version,
+    api::{files::VideoPart, threads::Version},
     icons::sum_of,
     rpc::{RpcError, RpcErrorKind},
 };
@@ -19,10 +20,12 @@ use priority_queue::{For, Line};
 use std::{
     collections::VecDeque,
     mem::replace,
+    path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 use tokio::time::{Instant, timeout_at};
+pub use video::StreamPart;
 
 const A_MESSAGE_WAITS: Duration = Duration::from_secs(2);
 const MOST_UNSAVED: usize = 32;
@@ -81,6 +84,7 @@ pub struct Media {
     lightens: Line,
     kept: Previews,
     unsaved: Mutex<VecDeque<(String, Kept)>>,
+    videos: video::VideoStreams,
 }
 
 impl Default for Media {
@@ -90,6 +94,7 @@ impl Default for Media {
             lightens: Line::default(),
             kept: Previews::none(),
             unsaved: Mutex::default(),
+            videos: video::VideoStreams::new(),
         }
     }
 }
@@ -293,6 +298,31 @@ impl Media {
 
     pub fn tidy(&self, is_there: impl Fn(ThreadId, BlobId) -> bool) {
         self.kept.tidies(is_there);
+    }
+
+    pub async fn video_file(
+        &self,
+        key: String,
+        path: PathBuf,
+        is_temp_copy: bool,
+        size: u64,
+        mime: String,
+        part: VideoPart,
+    ) -> Result<StreamPart, RpcError> {
+        self.videos
+            .serve_file(key, path, is_temp_copy, size, mime, part)
+            .await
+    }
+
+    pub async fn video_bytes(
+        &self,
+        key: String,
+        bytes: Vec<u8>,
+        size: u64,
+        mime: String,
+        part: VideoPart,
+    ) -> Result<StreamPart, RpcError> {
+        self.videos.serve_bytes(key, bytes, size, mime, part).await
     }
 }
 

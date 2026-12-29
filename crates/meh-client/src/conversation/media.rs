@@ -1,5 +1,8 @@
-use super::{NotShown, files::percent_decode};
-use crate::{files::Linked, link::Link};
+use super::{
+    NotShown,
+    files::{parse_url, percent_decode},
+};
+use crate::{files::Linked, link::Link, thread_cache::Which};
 use meh_link::{
     api::{
         files::{GetFile, GetVideo, UNKNOWN_KIND, VideoPart, VideoSource},
@@ -10,9 +13,14 @@ use meh_link::{
 use meh_proto::{
     cards,
     id::{BlobId, ThreadId},
+    media::VideoInfo,
 };
+use std::time::Instant;
 
 pub const VIDEO: &str = "/video/";
+pub const PREVIEW: &str = "/preview/";
+pub const LIGHT: &str = "/light/";
+pub const ORIGINAL: &str = "/blob/";
 pub const RANGE_CHUNK_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_VIDEO_PART_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_OLD_WORKER_SKIP: u64 = 20 * 1024 * 1024;
@@ -49,6 +57,34 @@ pub enum VideoRequest {
         blob: BlobId,
         part: String,
     },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MediaRoute {
+    Video(VideoRequest),
+    File(Linked),
+    Preview(Which),
+    Light(Which),
+    Blob(Which),
+}
+
+pub fn parse_route(path: &str) -> Option<MediaRoute> {
+    if let Some(video) = parse_video_url(path) {
+        return Some(MediaRoute::Video(video));
+    }
+    if let Some(linked) = parse_url(path) {
+        return Some(MediaRoute::File(linked));
+    }
+    if let Some(which) = path.strip_prefix(PREVIEW).and_then(Which::read) {
+        return Some(MediaRoute::Preview(which));
+    }
+    if let Some(which) = path.strip_prefix(LIGHT).and_then(Which::read) {
+        return Some(MediaRoute::Light(which.light()));
+    }
+    if let Some(which) = path.strip_prefix(ORIGINAL).and_then(Which::read) {
+        return Some(MediaRoute::Blob(which));
+    }
+    None
 }
 
 pub fn parse_video_url(path: &str) -> Option<VideoRequest> {
@@ -165,6 +201,20 @@ pub fn slice_bytes(
     })
 }
 
+fn inject_initial_bps(bytes: Vec<u8>, estimated_bps: Option<u64>) -> Vec<u8> {
+    let Some(bps) = estimated_bps.filter(|bps| *bps > 0) else {
+        return bytes;
+    };
+    let Ok(mut info) = serde_json::from_slice::<VideoInfo>(&bytes) else {
+        return bytes;
+    };
+    if info.initial_bps.is_none() {
+        info.initial_bps = Some(bps);
+        return serde_json::to_vec(&info).unwrap_or(bytes);
+    }
+    bytes
+}
+
 pub async fn fetch_video_part(
     link: &Link,
     thread: ThreadId,
@@ -172,6 +222,12 @@ pub async fn fetch_video_part(
     part: String,
     range_header: Option<String>,
 ) -> Result<ServedMedia, NotShown> {
+    let parsed_part = VideoPart::parse(&part);
+    let is_info = matches!(parsed_part, Some(VideoPart::Info));
+    let measure_bandwidth = matches!(
+        parsed_part,
+        Some(VideoPart::Init { .. } | VideoPart::Segment { .. })
+    );
     let (blob, file_link) = match source {
         VideoSource::Attached { blob } => (Some(blob), None),
         VideoSource::Linked { link } => (None, Some(link)),
@@ -183,6 +239,7 @@ pub async fn fetch_video_part(
         part,
     };
     let mut coming = link.passed(&asked).await.map_err(NotShown::from)?;
+    let started = Instant::now();
     let about = coming.about().clone();
     if about.left() > MAX_VIDEO_PART_BYTES {
         return Err(NotShown::NotNow);
@@ -197,10 +254,20 @@ pub async fn fetch_video_part(
     if bytes.len() as u64 != about.left() {
         return Err(NotShown::NotNow);
     }
+    if measure_bandwidth {
+        link.bandwidth()
+            .record(thread, bytes.len() as u64, started.elapsed());
+    }
+    if is_info {
+        bytes = inject_initial_bps(bytes, link.bandwidth().estimated_bps(thread));
+    }
     slice_bytes(about.mime, bytes, range_header.as_deref())
 }
 
 async fn read_range_from_stream(
+    link: &Link,
+    thread: ThreadId,
+    started: Instant,
     mut coming: crate::link::Passing,
     fallback_mime: &str,
     range: ByteRange,
@@ -222,11 +289,13 @@ async fn read_range_from_stream(
     if skip > MAX_OLD_WORKER_SKIP {
         return Err(NotShown::NotNow);
     }
+    let mut received = 0_u64;
     let mut out = Vec::with_capacity(wanted_len);
     while out.len() < wanted_len {
         let Some(more) = coming.more().await.map_err(NotShown::from)? else {
             break;
         };
+        received = received.saturating_add(more.len() as u64);
         let slice = if skip > 0 {
             if skip >= more.len() as u64 {
                 skip -= more.len() as u64;
@@ -244,6 +313,7 @@ async fn read_range_from_stream(
     if out.is_empty() {
         return Err(NotShown::NotNow);
     }
+    link.bandwidth().record(thread, received, started.elapsed());
     let actual_end = start + out.len() as u64 - 1;
     Ok(ServedMedia {
         status: 206,
@@ -273,16 +343,18 @@ pub async fn fetch_file_range(
     let Some(range) = parse_http_range(range_header) else {
         return fetch_whole_file(link, linked).await;
     };
+    let thread = linked.thread;
     let fallback_mime = cards::mime_of(&linked.path).unwrap_or(UNKNOWN_KIND);
     let (from, len) = initial_request_bounds(range);
     let asked = GetFile {
-        thread: linked.thread,
+        thread,
         link: linked.path.clone(),
         from,
         mark: String::new(),
         len: Some(len),
     };
     let coming = link.passed(&asked).await.map_err(NotShown::from)?;
+    let started = Instant::now();
     let about = coming.about().clone();
     let Some((start, end)) = resolve_bounds(range, about.size, Some(RANGE_CHUNK_BYTES)) else {
         return Err(NotShown::RangeNotSatisfiable);
@@ -290,33 +362,53 @@ pub async fn fetch_file_range(
     if about.from == 0 && start > 0 && !about.mark.is_empty() && about.len.is_none() {
         drop(coming);
         let resumed = GetFile {
-            thread: linked.thread,
+            thread,
             link: linked.path,
             from: start,
             mark: about.mark,
             len: Some(end - start + 1),
         };
         let coming = link.passed(&resumed).await.map_err(NotShown::from)?;
-        return read_range_from_stream(coming, fallback_mime, ByteRange::FromTo(start, end)).await;
+        let started = Instant::now();
+        return read_range_from_stream(
+            link,
+            thread,
+            started,
+            coming,
+            fallback_mime,
+            ByteRange::FromTo(start, end),
+        )
+        .await;
     }
     if let ByteRange::Suffix(_) = range {
         drop(coming);
         let asked = GetFile {
-            thread: linked.thread,
+            thread,
             link: linked.path,
             from: start,
             mark: about.mark,
             len: Some(end - start + 1),
         };
         let coming = link.passed(&asked).await.map_err(NotShown::from)?;
-        return read_range_from_stream(coming, fallback_mime, ByteRange::FromTo(start, end)).await;
+        let started = Instant::now();
+        return read_range_from_stream(
+            link,
+            thread,
+            started,
+            coming,
+            fallback_mime,
+            ByteRange::FromTo(start, end),
+        )
+        .await;
     }
-    read_range_from_stream(coming, fallback_mime, range).await
+    read_range_from_stream(link, thread, started, coming, fallback_mime, range).await
 }
 
 async fn fetch_whole_file(link: &Link, linked: Linked) -> Result<ServedMedia, NotShown> {
+    let thread = linked.thread;
     let fallback_mime = cards::mime_of(&linked.path).unwrap_or(UNKNOWN_KIND);
     let mut coming = link.passed(&linked.asked()).await.map_err(NotShown::from)?;
+    let started = Instant::now();
     let about = coming.about().clone();
     if about.left() > crate::files::LARGEST_VIEWED {
         return Err(NotShown::NotNow);
@@ -329,6 +421,8 @@ async fn fetch_whole_file(link: &Link, linked: Linked) -> Result<ServedMedia, No
     while let Some(more) = coming.more().await.map_err(NotShown::from)? {
         bytes.extend(more);
     }
+    link.bandwidth()
+        .record(thread, bytes.len() as u64, started.elapsed());
     Ok(ServedMedia::ok(mime, bytes))
 }
 
@@ -353,6 +447,7 @@ pub async fn fetch_blob_range(
         .passed(&asked)
         .await
         .map_err(|e: ClientError| NotShown::from(e))?;
+    let started = Instant::now();
     let about = coming.about().clone();
     let Some((start, end)) = resolve_bounds(range, about.size, Some(RANGE_CHUNK_BYTES)) else {
         return Err(NotShown::RangeNotSatisfiable);
@@ -367,7 +462,16 @@ pub async fn fetch_blob_range(
             len: Some(end - start + 1),
         };
         let coming = link.passed(&resumed).await.map_err(NotShown::from)?;
-        return read_range_from_stream(coming, UNKNOWN_KIND, ByteRange::FromTo(start, end)).await;
+        let started = Instant::now();
+        return read_range_from_stream(
+            link,
+            thread,
+            started,
+            coming,
+            UNKNOWN_KIND,
+            ByteRange::FromTo(start, end),
+        )
+        .await;
     }
     if let ByteRange::Suffix(_) = range {
         drop(coming);
@@ -379,9 +483,18 @@ pub async fn fetch_blob_range(
             len: Some(end - start + 1),
         };
         let coming = link.passed(&asked).await.map_err(NotShown::from)?;
-        return read_range_from_stream(coming, UNKNOWN_KIND, ByteRange::FromTo(start, end)).await;
+        let started = Instant::now();
+        return read_range_from_stream(
+            link,
+            thread,
+            started,
+            coming,
+            UNKNOWN_KIND,
+            ByteRange::FromTo(start, end),
+        )
+        .await;
     }
-    read_range_from_stream(coming, UNKNOWN_KIND, range).await
+    read_range_from_stream(link, thread, started, coming, UNKNOWN_KIND, range).await
 }
 
 async fn fetch_whole_blob(
@@ -397,6 +510,7 @@ async fn fetch_whole_blob(
         len: None,
     };
     let mut coming = link.passed(&asked).await.map_err(NotShown::from)?;
+    let started = Instant::now();
     let about = coming.about().clone();
     if about.left() > crate::files::LARGEST_VIEWED {
         return Err(NotShown::NotNow);
@@ -405,6 +519,8 @@ async fn fetch_whole_blob(
     while let Some(more) = coming.more().await.map_err(NotShown::from)? {
         bytes.extend(more);
     }
+    link.bandwidth()
+        .record(thread, bytes.len() as u64, started.elapsed());
     Ok(ServedMedia::ok(about.mime, bytes))
 }
 
@@ -413,34 +529,63 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_video_file_and_blob_urls() {
+    fn parses_all_media_routes_and_rejects_traversal() {
         let thread = ThreadId::made_at(7);
         let blob = BlobId::made_at(9);
         let file_url = format!("/video/file/{thread}/%2Ftmp%2Fmy%20clip.mp4/v/720p/seg-0.m4s");
         assert_eq!(
-            parse_video_url(&file_url),
-            Some(VideoRequest::File {
+            parse_route(&file_url),
+            Some(MediaRoute::Video(VideoRequest::File {
                 linked: Linked {
                     thread,
                     path: "/tmp/my clip.mp4".into(),
                 },
                 part: "v/720p/seg-0.m4s".into(),
-            })
+            }))
         );
         let blob_url = format!("/video/blob/{thread}/{blob}/info.json");
         assert_eq!(
-            parse_video_url(&blob_url),
-            Some(VideoRequest::Blob {
+            parse_route(&blob_url),
+            Some(MediaRoute::Video(VideoRequest::Blob {
                 thread,
                 blob,
                 part: "info.json".into(),
-            })
+            }))
         );
+        assert!(matches!(
+            parse_route(&format!("/file/{thread}/a.mp3")),
+            Some(MediaRoute::File(_))
+        ));
+        assert!(matches!(
+            parse_route(&format!("/preview/{thread}/{blob}")),
+            Some(MediaRoute::Preview(_))
+        ));
+        assert!(matches!(
+            parse_route(&format!("/light/{thread}/{blob}")),
+            Some(MediaRoute::Light(_))
+        ));
+        assert!(matches!(
+            parse_route(&format!("/blob/{thread}/{blob}")),
+            Some(MediaRoute::Blob(_))
+        ));
         assert_eq!(
-            parse_video_url(&format!("/video/file/{thread}/a.mp4/../secret")),
+            parse_route(&format!("/video/file/{thread}/a.mp4/../secret")),
             None
         );
-        assert_eq!(parse_video_url("/file/x/y"), None);
+    }
+
+    #[test]
+    fn injects_initial_bps_into_info_json() {
+        let info = VideoInfo::range_only(123, "video/mp4".into());
+        let raw = serde_json::to_vec(&info).unwrap();
+        let out = inject_initial_bps(raw, Some(4_500_000));
+        let parsed: VideoInfo = serde_json::from_slice(&out).unwrap();
+        assert_eq!(parsed.initial_bps, Some(4_500_000));
+
+        let with_null = br#"{"mode":"range","duration":0,"width":0,"height":0,"has_audio":false,"segment_duration":4,"segments":0,"variants":[],"size":0,"mime":"video/mp4","initial_bps":null}"#.to_vec();
+        let out = inject_initial_bps(with_null, Some(2_000_000));
+        let parsed: VideoInfo = serde_json::from_slice(&out).unwrap();
+        assert_eq!(parsed.initial_bps, Some(2_000_000));
     }
 
     #[test]

@@ -44,7 +44,6 @@ mod starting;
 mod suggestions;
 mod tags;
 mod usage;
-mod video_stream;
 pub mod waits;
 
 pub use crate::mcp_proxy::ServerTarget;
@@ -144,7 +143,6 @@ struct Inner {
     receiving: Mutex<KeyedLock<(ThreadId, ParcelId)>>,
     starting_below: Mutex<KeyedLock<ThreadId>>,
     spaces: spaces::SpacesHere,
-    videos: video_stream::VideoCache,
 }
 
 struct Held {
@@ -271,7 +269,6 @@ impl LocalDevice {
             receiving: Mutex::default(),
             starting_below: Mutex::default(),
             spaces,
-            videos: video_stream::VideoCache::new(),
         };
         let local_device = Self(Arc::new(inner));
         let weak = Arc::downgrade(&local_device.0);

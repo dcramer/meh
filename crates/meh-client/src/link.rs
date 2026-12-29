@@ -1,4 +1,4 @@
-use crate::{query::Reads, thread_cache::TURNS_AT_FIRST};
+use crate::{bandwidth::LinkBandwidth, query::Reads, thread_cache::TURNS_AT_FIRST};
 use meh_link::{
     api::{
         Endpoint, ErrorCode, Index, News, OnScreen, ThreadNews,
@@ -191,6 +191,7 @@ impl Passing {
 #[derive(Clone)]
 pub struct Link {
     pub(crate) chats: legacy_chats::ChatProtocol,
+    bandwidth: LinkBandwidth,
     peer: Peer,
     runtime: Handle,
 }
@@ -307,6 +308,7 @@ impl Link {
         let _guard = runtime.enter();
         Ok(Self {
             chats: Default::default(),
+            bandwidth: LinkBandwidth::default(),
             peer: Peer::Remote(Client::new(paired, key)?),
             runtime,
         })
@@ -315,9 +317,14 @@ impl Link {
     pub fn fake(fake: Arc<dyn Fake>, runtime: Handle) -> Self {
         Self {
             chats: Default::default(),
+            bandwidth: LinkBandwidth::default(),
             peer: Peer::Fake(fake),
             runtime,
         }
+    }
+
+    pub fn bandwidth(&self) -> &LinkBandwidth {
+        &self.bandwidth
     }
 
     pub fn paired(&self) -> &Paired {

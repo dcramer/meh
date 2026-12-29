@@ -62,6 +62,7 @@
       "webm": "video/webm"
     },
     "has_preview": false,
+    "is_streamed": true,
     "is_copied": false
   },
   {

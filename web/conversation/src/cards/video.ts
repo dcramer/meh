@@ -1,8 +1,9 @@
 import { el, icon } from "../dom.ts";
 import { whenSeen } from "../image-loader.ts";
 import { address, blobUrl, redraw, videoBlobUrl, wasCleared } from "../media-store.ts";
+import { formatDuration } from "../media/abr.ts";
+import { type VideoInfo, VideoStream, fetchVideoInfo } from "../media/stream.ts";
 import type { Component, Files } from "./component.ts";
-import { type VideoInfo, VideoStream, fetchVideoInfo, formatDuration } from "./video-hls.ts";
 
 const CLEARED = 410;
 
@@ -100,6 +101,7 @@ function renderVideo(block: Files, name: string, isWhole: boolean, line: HTMLEle
             stream.retryFromCurrentTime();
           } else {
             started = false;
+            info = null;
             infoReady = null;
             void beginPlayback(true);
           }

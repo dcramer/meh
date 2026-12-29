@@ -85,12 +85,12 @@ fn away_since_ms(index: &Index, listed: &Listed) -> Option<u64> {
 }
 
 mod files;
+mod media;
 #[cfg(test)]
 mod tests;
-mod video;
 
-use files::{LinkedFiles, file_uri, parse_url, shown_path, wait_for};
-pub use video::ServedMedia;
+use files::{LinkedFiles, file_uri, shown_path, wait_for};
+pub use media::ServedMedia;
 
 const DRAW: &str = "draw";
 const GONE: &str = "it isn't there anymore";
@@ -106,15 +106,6 @@ const STALLS_AFTER: Duration = Duration::from_secs(5);
 const MOST_SECONDS: f64 = 3600.;
 const TELLS_EVERY: Duration = Duration::from_millis(100);
 const BRINGS_AT_ONCE: usize = 8;
-const PREVIEW: &str = "/preview/";
-const LIGHT: &str = "/light/";
-const ORIGINAL: &str = "/blob/";
-
-fn file_at(path: &str) -> Option<Which> {
-    let light = || Which::read(path.strip_prefix(LIGHT)?).map(Which::light);
-    let original = path.strip_prefix(ORIGINAL).and_then(Which::read);
-    original.or_else(light)
-}
 
 pub trait View {
     fn run(&self, script: &str);
@@ -335,106 +326,98 @@ impl Serves {
         then: impl FnOnce(Result<ServedMedia, NotShown>) + Send + 'static,
     ) {
         let range = range.map(str::to_owned);
-        if let Some(req) = video::parse_video_url(path) {
-            let asked = {
-                let open = self.lock();
-                match req {
-                    video::VideoRequest::File { linked, part } => {
-                        let is_its = open.thread == Some(linked.thread);
-                        open.link.clone().filter(|_| is_its).map(|link| {
-                            (
-                                link,
-                                linked.thread,
-                                meh_link::api::files::VideoSource::Linked { link: linked.path },
-                                part,
-                            )
-                        })
-                    }
-                    video::VideoRequest::Blob { thread, blob, part } => {
-                        if let Some(source) = open.sending.blob(blob) {
-                            let mime = source.mime().to_owned();
-                            drop(open);
-                            if part == "info.json" {
-                                let info = serde_json::json!({
-                                    "mode": "range",
-                                    "duration": 0.0,
-                                    "width": 0,
-                                    "height": 0,
-                                    "has_audio": false,
-                                    "segment_duration": 4.0,
-                                    "segments": 0,
-                                    "variants": [],
-                                    "size": 0,
-                                    "mime": mime,
-                                });
-                                return then(Ok(ServedMedia::ok(
-                                    "application/json".to_owned(),
-                                    info.to_string().into_bytes(),
-                                )));
-                            }
-                            return then(Err(NotShown::NoPreview));
-                        }
-                        let is_its = open.thread == Some(thread);
-                        let source = match open.files.by_id(blob) {
-                            Some(linked) => {
-                                meh_link::api::files::VideoSource::Linked { link: linked.path }
-                            }
-                            None => meh_link::api::files::VideoSource::Attached { blob },
-                        };
-                        open.link
-                            .clone()
-                            .filter(|_| is_its)
-                            .map(|link| (link, thread, source, part))
-                    }
-                }
-            };
-            let Some((link, thread, source, part)) = asked else {
-                return then(Err(NotShown::NotNow));
-            };
-            link.clone().spawn(async move {
-                then(video::fetch_video_part(&link, thread, source, part, range).await);
-            });
-            return;
-        }
-        if let Some(linked) = parse_url(path) {
-            if let Some(range) = range {
+        let Some(route) = media::parse_route(path) else {
+            return then(Err(NotShown::NotNow));
+        };
+        let (which, is_preview) = match route {
+            media::MediaRoute::Video(req) => {
                 let asked = {
                     let open = self.lock();
-                    let is_its = open.thread == Some(linked.thread);
-                    open.link.clone().filter(|_| is_its)
+                    match req {
+                        media::VideoRequest::File { linked, part } => {
+                            let is_its = open.thread == Some(linked.thread);
+                            open.link.clone().filter(|_| is_its).map(|link| {
+                                (
+                                    link,
+                                    linked.thread,
+                                    meh_link::api::files::VideoSource::Linked { link: linked.path },
+                                    part,
+                                )
+                            })
+                        }
+                        media::VideoRequest::Blob { thread, blob, part } => {
+                            if let Some(source) = open.sending.blob(blob) {
+                                let mime = source.mime().to_owned();
+                                drop(open);
+                                if part == "info.json" {
+                                    let info = meh_proto::media::VideoInfo::range_only(0, mime);
+                                    let bytes = serde_json::to_vec(&info).unwrap_or_default();
+                                    return then(Ok(ServedMedia::ok(
+                                        "application/json".to_owned(),
+                                        bytes,
+                                    )));
+                                }
+                                return then(Err(NotShown::NoPreview));
+                            }
+                            let is_its = open.thread == Some(thread);
+                            let source = match open.files.by_id(blob) {
+                                Some(linked) => {
+                                    meh_link::api::files::VideoSource::Linked { link: linked.path }
+                                }
+                                None => meh_link::api::files::VideoSource::Attached { blob },
+                            };
+                            open.link
+                                .clone()
+                                .filter(|_| is_its)
+                                .map(|link| (link, thread, source, part))
+                        }
+                    }
                 };
-                let Some(link) = asked else {
+                let Some((link, thread, source, part)) = asked else {
                     return then(Err(NotShown::NotNow));
                 };
                 link.clone().spawn(async move {
-                    then(video::fetch_file_range(&link, linked, &range).await);
+                    then(media::fetch_video_part(&link, thread, source, part, range).await);
                 });
                 return;
             }
-            let asked = {
-                let mut open = self.lock();
-                let is_its = open.thread == Some(linked.thread);
-                let link = open.link.clone().filter(|_| is_its);
-                link.map(|link| {
-                    let rx = open.files.hold(&link, linked, false);
-                    (link, rx)
-                })
-            };
-            let Some((link, rx)) = asked else {
-                return then(Err(NotShown::NotNow));
-            };
-            link.spawn(async move {
-                let asked = wait_for(rx)
-                    .await
-                    .map(|it| ServedMedia::ok(it.mime, it.bytes));
-                then(asked.map_err(NotShown::from));
-            });
-            return;
-        }
-        let preview = path.strip_prefix(PREVIEW).and_then(Which::read);
-        let is_preview = preview.is_some();
-        let Some(which) = preview.or_else(|| file_at(path)) else {
-            return then(Err(NotShown::NotNow));
+            media::MediaRoute::File(linked) => {
+                if let Some(range) = range {
+                    let asked = {
+                        let open = self.lock();
+                        let is_its = open.thread == Some(linked.thread);
+                        open.link.clone().filter(|_| is_its)
+                    };
+                    let Some(link) = asked else {
+                        return then(Err(NotShown::NotNow));
+                    };
+                    link.clone().spawn(async move {
+                        then(media::fetch_file_range(&link, linked, &range).await);
+                    });
+                    return;
+                }
+                let asked = {
+                    let mut open = self.lock();
+                    let is_its = open.thread == Some(linked.thread);
+                    let link = open.link.clone().filter(|_| is_its);
+                    link.map(|link| {
+                        let rx = open.files.hold(&link, linked, false);
+                        (link, rx)
+                    })
+                };
+                let Some((link, rx)) = asked else {
+                    return then(Err(NotShown::NotNow));
+                };
+                link.spawn(async move {
+                    let asked = wait_for(rx)
+                        .await
+                        .map(|it| ServedMedia::ok(it.mime, it.bytes));
+                    then(asked.map_err(NotShown::from));
+                });
+                return;
+            }
+            media::MediaRoute::Preview(which) => (which, true),
+            media::MediaRoute::Light(which) | media::MediaRoute::Blob(which) => (which, false),
         };
         enum AskedMedia {
             Blob(Link, Asked<Picture>),
@@ -452,7 +435,7 @@ impl Serves {
                 }
                 if let Some((mime, bytes)) = source.in_memory() {
                     drop(open);
-                    return then(video::slice_bytes(mime, bytes, range.as_deref()));
+                    return then(media::slice_bytes(mime, bytes, range.as_deref()));
                 }
                 let is_its = open.thread == Some(which.thread);
                 let link = open.link.clone().filter(|_| is_its);
@@ -475,13 +458,13 @@ impl Serves {
                     link.spawn(async move {
                         match meh_telemetry::blocking(read).await {
                             Ok(Ok((mime, bytes))) => {
-                                then(video::slice_bytes(mime, bytes, range.as_deref()))
+                                then(media::slice_bytes(mime, bytes, range.as_deref()))
                             }
                             Ok(Err(Some(err))) => then(Err(err)),
                             Ok(Err(None)) | Err(_) if which.mark.is_some() => {
                                 if !is_preview && let Some(range) = range {
                                     then(
-                                        video::fetch_blob_range(
+                                        media::fetch_blob_range(
                                             &fetch_link,
                                             which.thread,
                                             which.blob,
@@ -505,7 +488,7 @@ impl Serves {
                 } else {
                     std::thread::spawn(move || match read() {
                         Ok((mime, bytes)) => {
-                            then(video::slice_bytes(mime, bytes, range.as_deref()))
+                            then(media::slice_bytes(mime, bytes, range.as_deref()))
                         }
                         Err(Some(err)) => then(Err(err)),
                         Err(None) => then(Err(NotShown::NotNow)),
@@ -559,7 +542,7 @@ impl Serves {
             }
             Some(AskedMedia::BlobRange(link, thread, blob, range)) => {
                 link.clone().spawn(async move {
-                    then(video::fetch_blob_range(&link, thread, blob, &range).await);
+                    then(media::fetch_blob_range(&link, thread, blob, &range).await);
                 });
             }
             Some(AskedMedia::File(link, rx)) => {
@@ -572,7 +555,7 @@ impl Serves {
             }
             Some(AskedMedia::FileRange(link, linked, range)) => {
                 link.clone().spawn(async move {
-                    then(video::fetch_file_range(&link, linked, &range).await);
+                    then(media::fetch_file_range(&link, linked, &range).await);
                 });
             }
         }
@@ -2692,25 +2675,29 @@ impl<V: View> Conversation<V> {
             Blob(crate::thread_cache::Holds),
             File(tokio::sync::watch::Receiver<Now>),
         }
-        let feed = if let Some(linked) = parse_url(&file).filter(|it| it.thread == of) {
-            MediaFeed::File(self.lock().files.hold(link, linked, again))
-        } else {
-            let which = file_at(&file).filter(|which| which.thread == of);
-            let Some(which) = which else {
+        let feed = match media::parse_route(&file) {
+            Some(media::MediaRoute::File(linked)) if linked.thread == of => {
+                MediaFeed::File(self.lock().files.hold(link, linked, again))
+            }
+            Some(media::MediaRoute::Light(which) | media::MediaRoute::Blob(which))
+                if which.thread == of =>
+            {
+                if self.lock().sending.blob(which.blob).is_some() {
+                    let (file, comes) = (&file, &Comes::Here);
+                    return self.tell(&WebviewMessage::Media { file, comes });
+                }
+                let linked = self.lock().files.by_id(which.blob);
+                match linked {
+                    Some(linked) => MediaFeed::File(self.lock().files.hold(link, linked, again)),
+                    None => MediaFeed::Blob(match again {
+                        true => self.serves.copies.holds_again(link, which),
+                        false => self.serves.copies.hold(link, which),
+                    }),
+                }
+            }
+            _ => {
                 let (file, comes) = (&file, &Comes::Failed);
                 return self.tell(&WebviewMessage::Media { file, comes });
-            };
-            if self.lock().sending.blob(which.blob).is_some() {
-                let (file, comes) = (&file, &Comes::Here);
-                return self.tell(&WebviewMessage::Media { file, comes });
-            }
-            let linked = self.lock().files.by_id(which.blob);
-            match linked {
-                Some(linked) => MediaFeed::File(self.lock().files.hold(link, linked, again)),
-                None => MediaFeed::Blob(match again {
-                    true => self.serves.copies.holds_again(link, which),
-                    false => self.serves.copies.hold(link, which),
-                }),
             }
         };
         let mail = self.mail();

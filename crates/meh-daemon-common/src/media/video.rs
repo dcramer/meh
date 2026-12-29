@@ -1,11 +1,13 @@
-use crate::timed_command::answer_within;
-use meh_daemon_common::temp_dir::TempDir;
+use crate::{temp_dir::TempDir, timed_command::answer_within};
+use meh_cards::video::{
+    Probed, SEGMENT_SECS, VideoInfo, info_from_probe, parse_ffprobe, render_master_playlist,
+    render_vod_playlist,
+};
 use meh_link::{
     api::files::VideoPart,
     icons,
     rpc::{RpcError, RpcErrorKind},
 };
-use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, VecDeque},
     fs,
@@ -19,7 +21,6 @@ use tokio::{
     time::{Instant, sleep},
 };
 
-pub const SEGMENT_SECS: u32 = 4;
 const MAX_CACHED_VIDEOS: usize = 8;
 const MAX_CACHE_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_CONCURRENT_ENCODES: usize = 2;
@@ -29,39 +30,7 @@ const ENCODE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const SEGMENT_WAIT_TIMEOUT: Duration = Duration::from_secs(15);
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Rung {
-    pub id: String,
-    pub label: String,
-    pub width: u32,
-    pub height: u32,
-    pub bandwidth: u64,
-    pub codecs: String,
-    #[serde(skip)]
-    video_bps: u64,
-    #[serde(skip)]
-    audio_bps: u64,
-    #[serde(skip)]
-    profile: &'static str,
-    #[serde(skip)]
-    level: &'static str,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct VideoInfo {
-    pub mode: String,
-    pub duration: f64,
-    pub width: u32,
-    pub height: u32,
-    pub has_audio: bool,
-    pub segment_duration: f64,
-    pub segments: u32,
-    pub variants: Vec<Rung>,
-    pub size: u64,
-    pub mime: String,
-}
-
-pub struct VideoPartBytes {
+pub struct StreamPart {
     pub name: String,
     pub mime: String,
     pub bytes: Vec<u8>,
@@ -101,222 +70,6 @@ fn tools() -> Option<&'static Tools> {
             })
         })
         .as_ref()
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct Probed {
-    duration: f64,
-    width: u32,
-    height: u32,
-    has_audio: bool,
-}
-
-fn even(n: u32) -> u32 {
-    (n.max(2)) & !1
-}
-
-fn fit_box(width: u32, height: u32, max_w: u32, max_h: u32) -> (u32, u32) {
-    let scale = (f64::from(max_w) / f64::from(width))
-        .min(f64::from(max_h) / f64::from(height))
-        .min(1.0);
-    let w = even((f64::from(width) * scale).round() as u32);
-    let h = even((f64::from(height) * scale).round() as u32);
-    (w.max(2), h.max(2))
-}
-
-pub fn build_ladder(width: u32, height: u32, has_audio: bool) -> Vec<Rung> {
-    if width == 0 || height == 0 {
-        return vec![];
-    }
-    let audio_codec = if has_audio { ",mp4a.40.2" } else { "" };
-    let make_rung = |id: &str,
-                     max_w: u32,
-                     max_h: u32,
-                     video_bps: u64,
-                     audio_bps: u64,
-                     profile: &'static str,
-                     level: &'static str,
-                     avc: &str| {
-        let (w, h) = fit_box(width, height, max_w, max_h);
-        let audio = if has_audio { audio_bps } else { 0 };
-        Rung {
-            id: id.to_owned(),
-            label: format!("{h}p"),
-            width: w,
-            height: h,
-            bandwidth: video_bps + audio,
-            codecs: format!("{avc}{audio_codec}"),
-            video_bps,
-            audio_bps: audio,
-            profile,
-            level,
-        }
-    };
-
-    let mut rungs = Vec::new();
-    if height > 420 && width > 420 {
-        rungs.push(make_rung(
-            "360p",
-            640,
-            360,
-            800_000,
-            96_000,
-            "main",
-            "3.0",
-            "avc1.4d401e",
-        ));
-    }
-    if height > 540 && width > 540 {
-        rungs.push(make_rung(
-            "480p",
-            854,
-            480,
-            1_500_000,
-            128_000,
-            "main",
-            "3.1",
-            "avc1.4d401f",
-        ));
-    }
-    if height > 840 && width > 840 {
-        rungs.push(make_rung(
-            "720p",
-            1280,
-            720,
-            3_200_000,
-            128_000,
-            "high",
-            "3.1",
-            "avc1.64001f",
-        ));
-    }
-    let (top_w, top_h) = fit_box(width, height, 1920, 1080);
-    let (v_bps, a_bps, profile, level, avc) = if top_h > 720 {
-        (6_000_000, 128_000, "high", "4.2", "avc1.64002a")
-    } else if top_h > 480 {
-        (3_200_000, 128_000, "high", "3.1", "avc1.64001f")
-    } else if top_h > 360 {
-        (1_500_000, 128_000, "main", "3.1", "avc1.4d401f")
-    } else {
-        (800_000, 96_000, "main", "3.0", "avc1.4d401e")
-    };
-    rungs.push(make_rung(
-        "source", top_w, top_h, v_bps, a_bps, profile, level, avc,
-    ));
-    rungs
-}
-
-fn segment_count(duration: f64) -> u32 {
-    if !duration.is_finite() || duration <= 0.0 {
-        return 0;
-    }
-    ((duration / f64::from(SEGMENT_SECS)).ceil() as u32).max(1)
-}
-
-pub fn render_master_playlist(variants: &[Rung]) -> String {
-    let mut out = String::from("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n");
-    for rung in variants {
-        out.push_str(&format!(
-            "#EXT-X-STREAM-INF:BANDWIDTH={},RESOLUTION={}x{},CODECS=\"{}\"\nv/{}/index.m3u8\n",
-            rung.bandwidth, rung.width, rung.height, rung.codecs, rung.id
-        ));
-    }
-    out
-}
-
-pub fn render_vod_playlist(duration: f64) -> String {
-    let count = segment_count(duration);
-    let mut out = format!(
-        "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:{SEGMENT_SECS}\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-MAP:URI=\"init.mp4\"\n"
-    );
-    for i in 0..count {
-        let start = f64::from(i) * f64::from(SEGMENT_SECS);
-        let seg_dur = (duration - start).clamp(0.1, f64::from(SEGMENT_SECS));
-        out.push_str(&format!("#EXTINF:{seg_dur:.6},\nseg-{i}.m4s\n"));
-    }
-    out.push_str("#EXT-X-ENDLIST\n");
-    out
-}
-
-#[derive(Deserialize)]
-struct FfprobeOutput {
-    #[serde(default)]
-    streams: Vec<FfprobeStream>,
-    format: Option<FfprobeFormat>,
-}
-
-#[derive(Deserialize)]
-struct FfprobeFormat {
-    duration: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct FfprobeStream {
-    codec_type: Option<String>,
-    width: Option<u32>,
-    height: Option<u32>,
-    duration: Option<String>,
-    channels: Option<u32>,
-    #[serde(default)]
-    tags: HashMap<String, String>,
-    #[serde(default)]
-    side_data_list: Vec<FfprobeSideData>,
-}
-
-#[derive(Deserialize)]
-struct FfprobeSideData {
-    rotation: Option<i32>,
-}
-
-fn is_rotated_90(stream: &FfprobeStream) -> bool {
-    let tag = stream
-        .tags
-        .get("rotate")
-        .and_then(|v| v.trim().parse::<i32>().ok());
-    let side = stream.side_data_list.iter().find_map(|s| s.rotation);
-    let deg = side.or(tag).unwrap_or(0).rem_euclid(360);
-    deg == 90 || deg == 270
-}
-
-fn parse_ffprobe(json: &[u8]) -> Option<Probed> {
-    let parsed: FfprobeOutput = serde_json::from_slice(json).ok()?;
-    let video = parsed
-        .streams
-        .iter()
-        .find(|s| s.codec_type.as_deref() == Some("video"))?;
-    let mut width = video.width?;
-    let mut height = video.height?;
-    if width == 0 || height == 0 {
-        return None;
-    }
-    if is_rotated_90(video) {
-        std::mem::swap(&mut width, &mut height);
-    }
-    let duration = video
-        .duration
-        .as_deref()
-        .and_then(|d| d.parse::<f64>().ok())
-        .filter(|d| d.is_finite() && *d > 0.0)
-        .or_else(|| {
-            parsed
-                .format
-                .as_ref()?
-                .duration
-                .as_deref()?
-                .parse::<f64>()
-                .ok()
-                .filter(|d| d.is_finite() && *d > 0.0)
-        })?;
-    let has_audio = parsed
-        .streams
-        .iter()
-        .any(|s| s.codec_type.as_deref() == Some("audio") && s.channels.unwrap_or(1) > 0);
-    Some(Probed {
-        duration,
-        width,
-        height,
-        has_audio,
-    })
 }
 
 async fn run_ffprobe(ffprobe: &Path, input: &Path) -> Option<Probed> {
@@ -389,15 +142,15 @@ enum SourceInput {
 }
 
 #[derive(Clone)]
-pub struct VideoCache(Arc<Mutex<Inner>>);
+pub struct VideoStreams(Arc<Mutex<Inner>>);
 
-impl Default for VideoCache {
+impl Default for VideoStreams {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl VideoCache {
+impl VideoStreams {
     pub fn new() -> Self {
         Self(Arc::new(Mutex::new(Inner {
             root: None,
@@ -468,7 +221,7 @@ impl VideoCache {
         size: u64,
         mime: String,
         part: VideoPart,
-    ) -> Result<VideoPartBytes, RpcError> {
+    ) -> Result<StreamPart, RpcError> {
         self.serve(
             key,
             SourceInput::Path {
@@ -489,7 +242,7 @@ impl VideoCache {
         size: u64,
         mime: String,
         part: VideoPart,
-    ) -> Result<VideoPartBytes, RpcError> {
+    ) -> Result<StreamPart, RpcError> {
         self.serve(key, SourceInput::Bytes(bytes), size, mime, part)
             .await
     }
@@ -501,7 +254,7 @@ impl VideoCache {
         size: u64,
         mime: String,
         part: VideoPart,
-    ) -> Result<VideoPartBytes, RpcError> {
+    ) -> Result<StreamPart, RpcError> {
         let entry = self.get_or_init(&key, source, size, mime).await?;
         let permits = self.0.lock().unwrap().encode_permits.clone();
         match part {
@@ -509,7 +262,7 @@ impl VideoCache {
                 let info = entry.lock().await.info.clone();
                 let bytes = serde_json::to_vec(&info)
                     .map_err(|e| RpcError::new(RpcErrorKind::Other, e.to_string()))?;
-                Ok(VideoPartBytes {
+                Ok(StreamPart {
                     name: "info.json".to_owned(),
                     mime: "application/json".to_owned(),
                     bytes,
@@ -518,7 +271,7 @@ impl VideoCache {
             VideoPart::Poster => {
                 let mut guard = entry.lock().await;
                 if let Some(poster) = &guard.poster {
-                    return Ok(VideoPartBytes {
+                    return Ok(StreamPart {
                         name: "poster.jpg".to_owned(),
                         mime: "image/jpeg".to_owned(),
                         bytes: poster.clone(),
@@ -580,7 +333,7 @@ impl VideoCache {
                 };
                 guard.approx_bytes = guard.approx_bytes.saturating_add(bytes.len() as u64);
                 guard.poster = Some(bytes.clone());
-                Ok(VideoPartBytes {
+                Ok(StreamPart {
                     name: "poster.jpg".to_owned(),
                     mime: "image/jpeg".to_owned(),
                     bytes,
@@ -595,7 +348,7 @@ impl VideoCache {
                     ));
                 }
                 let playlist = render_master_playlist(&info.variants);
-                Ok(VideoPartBytes {
+                Ok(StreamPart {
                     name: "master.m3u8".to_owned(),
                     mime: "application/vnd.apple.mpegurl".to_owned(),
                     bytes: playlist.into_bytes(),
@@ -607,7 +360,7 @@ impl VideoCache {
                 if matches!(*job.state.borrow(), JobState::Done)
                     && let Ok(bytes) = tokio::fs::read(&real).await
                 {
-                    return Ok(VideoPartBytes {
+                    return Ok(StreamPart {
                         name: "index.m3u8".to_owned(),
                         mime: "application/vnd.apple.mpegurl".to_owned(),
                         bytes,
@@ -621,7 +374,7 @@ impl VideoCache {
                 } else {
                     render_vod_playlist(duration).into_bytes()
                 };
-                Ok(VideoPartBytes {
+                Ok(StreamPart {
                     name: "index.m3u8".to_owned(),
                     mime: "application/vnd.apple.mpegurl".to_owned(),
                     bytes,
@@ -630,7 +383,7 @@ impl VideoCache {
             VideoPart::Init { rung } => {
                 let (job, _, _) = start_or_get_rung(&entry, &rung, permits).await?;
                 let bytes = wait_for_file(&job, "init.mp4").await?;
-                Ok(VideoPartBytes {
+                Ok(StreamPart {
                     name: "init.mp4".to_owned(),
                     mime: "video/mp4".to_owned(),
                     bytes,
@@ -646,7 +399,7 @@ impl VideoCache {
                 }
                 let name = format!("seg-{index}.m4s");
                 let bytes = wait_for_file(&job, &name).await?;
-                Ok(VideoPartBytes {
+                Ok(StreamPart {
                     name,
                     mime: "video/iso.segment".to_owned(),
                     bytes,
@@ -737,41 +490,7 @@ impl VideoCache {
             Some(tools) => run_ffprobe(&tools.ffprobe, &input_path).await,
             None => None,
         };
-        let info = match probed {
-            Some(p) => {
-                let variants = build_ladder(p.width, p.height, p.has_audio);
-                let segments = segment_count(p.duration);
-                let mode = if !variants.is_empty() && segments > 0 {
-                    "hls"
-                } else {
-                    "range"
-                };
-                VideoInfo {
-                    mode: mode.to_owned(),
-                    duration: p.duration,
-                    width: p.width,
-                    height: p.height,
-                    has_audio: p.has_audio,
-                    segment_duration: f64::from(SEGMENT_SECS),
-                    segments,
-                    variants,
-                    size,
-                    mime,
-                }
-            }
-            None => VideoInfo {
-                mode: "range".to_owned(),
-                duration: 0.0,
-                width: 0,
-                height: 0,
-                has_audio: false,
-                segment_duration: f64::from(SEGMENT_SECS),
-                segments: 0,
-                variants: vec![],
-                size,
-                mime,
-            },
-        };
+        let info = info_from_probe(probed, size, mime);
 
         let entry = Arc::new(tokio::sync::Mutex::new(CachedVideo {
             dir,
@@ -997,92 +716,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ladder_scales_within_level_bounds_and_keeps_even_dimensions() {
-        let hd = build_ladder(1920, 1080, true);
-        let ids: Vec<_> = hd.iter().map(|r| r.id.as_str()).collect();
-        assert_eq!(ids, vec!["360p", "480p", "720p", "source"]);
-        assert_eq!(hd[0].width, 640);
-        assert_eq!(hd[0].height, 360);
-        assert_eq!(hd[3].width, 1920);
-        assert_eq!(hd[3].height, 1080);
-        assert!(hd[0].codecs.contains("mp4a.40.2"));
-
-        let ultrawide = build_ladder(3840, 1080, false);
-        assert!(ultrawide.last().unwrap().width <= 1920);
-        assert!(ultrawide.last().unwrap().height <= 1080);
-        assert_eq!(ultrawide.last().unwrap().width % 2, 0);
-        assert_eq!(ultrawide.last().unwrap().height % 2, 0);
-
-        let small_silent = build_ladder(480, 360, false);
-        assert_eq!(small_silent.len(), 1);
-        assert_eq!(small_silent[0].id, "source");
-        assert!(!small_silent[0].codecs.contains("mp4a"));
-
-        let four_k = build_ladder(3840, 2160, false);
-        assert_eq!(four_k.last().unwrap().height, 1080);
-        assert_eq!(four_k.last().unwrap().width, 1920);
-    }
-
-    #[test]
-    fn master_and_vod_playlists_are_valid_hls_v7() {
-        let rungs = build_ladder(1280, 720, true);
-        let master = render_master_playlist(&rungs);
-        assert!(master.contains("#EXT-X-VERSION:7"));
-        assert!(master.contains("v/360p/index.m3u8"));
-        assert!(master.contains("v/source/index.m3u8"));
-
-        let vod = render_vod_playlist(10.0);
-        assert!(vod.contains("#EXT-X-MAP:URI=\"init.mp4\""));
-        assert!(vod.contains("seg-0.m4s"));
-        assert!(vod.contains("seg-1.m4s"));
-        assert!(vod.contains("seg-2.m4s"));
-        assert!(!vod.contains("seg-3.m4s"));
-        assert!(vod.contains("#EXT-X-ENDLIST"));
-    }
-
-    #[test]
-    fn ffprobe_parser_handles_rotation_and_silent_streams() {
-        let raw = br#"{
-            "streams": [
-                {
-                    "codec_type": "video",
-                    "width": 1920,
-                    "height": 1080,
-                    "duration": "12.5",
-                    "side_data_list": [{ "rotation": -90 }]
-                }
-            ]
-        }"#;
-        let probed = parse_ffprobe(raw).unwrap();
-        assert_eq!(probed.width, 1080);
-        assert_eq!(probed.height, 1920);
-        assert!(!probed.has_audio);
-        assert!((probed.duration - 12.5).abs() < 1e-6);
-    }
-
-    #[test]
     fn eviction_skips_in_use_entries_and_enforces_byte_budget() {
-        let cache = VideoCache::new();
+        let cache = VideoStreams::new();
         let mut inner = cache.0.lock().unwrap();
-        let root = VideoCache::ensure_root(&mut inner).unwrap();
+        let root = VideoStreams::ensure_root(&mut inner).unwrap();
         let make_entry = |name: &str, bytes: u64| {
             let dir = root.join(name);
             fs::create_dir_all(&dir).unwrap();
             Arc::new(tokio::sync::Mutex::new(CachedVideo {
                 dir,
                 input: PathBuf::new(),
-                info: VideoInfo {
-                    mode: "range".into(),
-                    duration: 0.0,
-                    width: 0,
-                    height: 0,
-                    has_audio: false,
-                    segment_duration: 4.0,
-                    segments: 0,
-                    variants: vec![],
-                    size: bytes,
-                    mime: "video/mp4".into(),
-                },
+                info: info_from_probe(None, bytes, "video/mp4".into()),
                 poster: None,
                 jobs: HashMap::new(),
                 approx_bytes: bytes,
@@ -1099,7 +743,7 @@ mod tests {
         inner.entries.insert("newest".into(), newest);
         inner.order.push_back("newest".into());
 
-        let evicted = VideoCache::evict_idle(&mut inner, "newest");
+        let evicted = VideoStreams::evict_idle(&mut inner, "newest");
         assert!(inner.entries.contains_key("busy"));
         assert!(!inner.entries.contains_key("idle"));
         assert_eq!(evicted.len(), 1);

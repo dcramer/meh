@@ -1,6 +1,7 @@
 pub mod card_meta;
 mod images;
 mod model;
+pub mod video;
 
 pub use images::detect_image_mime;
 use meh_proto::cards::Kind;

@@ -1,3 +1,4 @@
+use meh_proto::media::HEADROOM;
 use std::{
     collections::{VecDeque, vec_deque::Drain},
     time::Duration,
@@ -14,7 +15,6 @@ const LEAST_LATE: Duration = Duration::from_millis(12);
 const LATE_BY: f64 = 0.15;
 const TRIES_AGAIN_AFTER: Duration = Duration::from_secs(1);
 const TRIES_AGAIN_BY: Duration = Duration::from_secs(8);
-const LEAVES_FREE: f64 = 0.8;
 const HEAVIER_AFTER: Duration = Duration::from_secs(4);
 const HEAVIER_BY: Duration = Duration::from_secs(60);
 const ANYTHING_FITS: f64 = 8. * 1024. * 1024.;
@@ -248,7 +248,7 @@ impl RateControl {
             self.room = self.room.saturating_sub(less).max(newest.bytes);
             self.more.was_wrong(now);
             let gets = self.gets(now).or(self.fits).unwrap_or(self.speed());
-            self.fits = Some(gets * LEAVES_FREE);
+            self.fits = Some(gets * HEADROOM);
             match std::mem::take(&mut self.got_heavier) {
                 true => self.heavier.was_wrong(now),
                 false => self.heavier.again = self.heavier.again.max(now + HEAVIER_AFTER),

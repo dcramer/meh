@@ -1237,6 +1237,10 @@ impl Worker {
             .look_up(|reads| reads.used_after(number, limit))?)
     }
 
+    pub fn media(&self) -> &Arc<Media> {
+        &self.shared.media
+    }
+
     pub async fn version(&self, thread: ThreadId, blob: BlobId, version: Version) -> Result<Found> {
         let store = &self.shared.store;
         if !store.with(|store| store.has_blob(blob, thread))? {

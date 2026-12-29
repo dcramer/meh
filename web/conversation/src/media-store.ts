@@ -2,6 +2,7 @@ import { whyNot } from "./remote-host.ts";
 import { type IconName, el, icon } from "./dom.ts";
 import { isWords } from "./cards/mime.ts";
 import { target } from "./markdown.ts";
+import { resetSessionBandwidth } from "./media/abr.ts";
 import type { Block, Data, Id } from "./proto.ts";
 
 const PASTED = "file:///pasted.txt";
@@ -17,6 +18,7 @@ export const fileUrl = (path: string) => `/file/${thread}/${encodeURIComponent(p
 export const videoBlobUrl = (id: string) => `/video/blob/${thread}/${encodeURIComponent(id)}`;
 
 export function setThread(next: Id) {
+  if (thread !== next) resetSessionBandwidth();
   thread = next;
   waiting.clear();
 }

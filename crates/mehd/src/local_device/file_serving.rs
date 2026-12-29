@@ -166,9 +166,9 @@ impl LocalDevice {
                 .map_err(error_string)?;
                 let key = format!("file:{thread}:{link}:{mark}");
                 let served = self
-                    .0
-                    .videos
-                    .serve_file(key, path, is_copy, size, mime, part)
+                    .worker()
+                    .media()
+                    .video_file(key, path, is_copy, size, mime, part)
                     .await?;
                 drop(exported);
                 Ok(Outgoing::in_memory(served.name, served.mime, served.bytes))
@@ -180,9 +180,9 @@ impl LocalDevice {
                 let mark = icons::sum_of(&bytes);
                 let key = format!("blob:{thread}:{blob}:{mark}");
                 let served = self
-                    .0
-                    .videos
-                    .serve_bytes(key, bytes, size, mime, part)
+                    .worker()
+                    .media()
+                    .video_bytes(key, bytes, size, mime, part)
                     .await?;
                 Ok(Outgoing::in_memory(served.name, served.mime, served.bytes))
             }

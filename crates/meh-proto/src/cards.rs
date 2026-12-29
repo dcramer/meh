@@ -34,6 +34,8 @@ struct Listed {
     #[serde(default)]
     files: BTreeMap<String, String>,
     has_preview: bool,
+    #[serde(default)]
+    is_streamed: bool,
 }
 
 pub fn plain(mime: &str) -> String {
@@ -116,6 +118,10 @@ impl Kind {
     pub fn has_preview(self) -> bool {
         self.listed().has_preview
     }
+
+    pub fn is_streamed(self) -> bool {
+        self.listed().is_streamed
+    }
 }
 
 #[cfg(test)]
@@ -144,6 +150,10 @@ mod tests {
         }
         assert!(Kind::Picture.has_preview() && Kind::Model.has_preview());
         assert!(!Kind::Video.has_preview() && !Kind::Html.has_preview());
+        assert!(Kind::Video.is_streamed());
+        assert!(
+            !Kind::Sound.is_streamed() && !Kind::Picture.is_streamed() && !Kind::File.is_streamed()
+        );
     }
 
     #[test]

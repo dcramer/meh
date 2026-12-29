@@ -14,6 +14,7 @@ use meh_proto::{
 use std::{
     collections::{HashMap, VecDeque},
     sync::Arc,
+    time::Instant,
 };
 use tokio::sync::watch;
 
@@ -150,6 +151,7 @@ async fn fetch(
     tx: &watch::Sender<Now>,
 ) -> Result<Picture, ClientError> {
     let mut coming = link.passed(&linked.asked()).await?;
+    let started = Instant::now();
     let about = coming.about().clone();
     let mime = match about.mime.as_str() {
         "" | UNKNOWN_KIND => cards::mime_of(&linked.path)
@@ -176,6 +178,8 @@ async fn fetch(
     if bytes.len() as u64 != about.left() {
         return Err(ClientError::Lost);
     }
+    link.bandwidth()
+        .record(linked.thread, bytes.len() as u64, started.elapsed());
     Ok(Picture { mime, bytes })
 }
 

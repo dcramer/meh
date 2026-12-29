@@ -8,6 +8,7 @@ pub mod agents;
 pub mod answers;
 pub mod archived;
 pub mod attachments;
+pub mod bandwidth;
 pub mod billing_options;
 pub mod blocks;
 pub mod cards;

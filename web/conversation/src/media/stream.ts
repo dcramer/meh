@@ -1,11 +1,4 @@
-export interface VideoVariant {
-  id: string;
-  label: string;
-  width: number;
-  height: number;
-  bandwidth: number;
-  codecs: string;
-}
+import { AbrPicker, type StreamVariant } from "./abr.ts";
 
 export interface VideoInfo {
   mode: "hls" | "range";
@@ -15,116 +8,23 @@ export interface VideoInfo {
   has_audio: boolean;
   segment_duration: number;
   segments: number;
-  variants: VideoVariant[];
+  variants: StreamVariant[];
   size: number;
   mime: string;
+  initial_bps?: number;
 }
 
 export interface VideoCallbacks {
-  onQuality?(active: VideoVariant, isAuto: boolean): void;
+  onQuality?(active: StreamVariant, isAuto: boolean): void;
   onCleared?(): void;
   onError?(message: string): void;
 }
 
-const SAFETY_FACTOR = 0.8;
-const STEP_UP_HYSTERESIS = 1.3;
-const EWMA_UP = 0.25;
-const EWMA_DOWN = 0.65;
-const START_BANDWIDTH_CAP = 2_000_000;
 const BUFFER_AHEAD_SECS = 12;
 const BUFFER_BEHIND_SECS = 30;
 const CLEARED_STATUS = 410;
 
-export class AbrPicker {
-  #ewmaBps: number | null = null;
-  #currentIndex: number;
-  #manualId: string | null = null;
-
-  constructor(variants: readonly VideoVariant[]) {
-    this.#currentIndex = initialRungIndex(variants);
-  }
-
-  get bandwidthBps(): number | null {
-    return this.#ewmaBps;
-  }
-
-  get manualId(): string | null {
-    return this.#manualId;
-  }
-
-  setManual(id: string | null, variants: readonly VideoVariant[]) {
-    this.#manualId = id;
-    if (id !== null) {
-      const idx = variants.findIndex((v) => v.id === id);
-      if (idx >= 0) this.#currentIndex = idx;
-    }
-  }
-
-  record(bytes: number, elapsedMs: number) {
-    if (bytes <= 0 || elapsedMs <= 0) return;
-    const bps = (bytes * 8 * 1000) / Math.max(elapsedMs, 1);
-    if (this.#ewmaBps === null) {
-      this.#ewmaBps = bps;
-    } else {
-      const alpha = bps < this.#ewmaBps ? EWMA_DOWN : EWMA_UP;
-      this.#ewmaBps = alpha * bps + (1 - alpha) * this.#ewmaBps;
-    }
-  }
-
-  pick(variants: readonly VideoVariant[]): VideoVariant {
-    if (this.#manualId !== null) {
-      const fixed = variants.find((v) => v.id === this.#manualId);
-      if (fixed) return fixed;
-    }
-    const idx = Math.max(0, Math.min(this.#currentIndex, variants.length - 1));
-    if (this.#ewmaBps === null || variants.length <= 1) {
-      this.#currentIndex = idx;
-      return variants[idx]!;
-    }
-    const budget = this.#ewmaBps * SAFETY_FACTOR;
-    const current = variants[idx]!;
-
-    if (current.bandwidth > budget) {
-      let next = 0;
-      for (let i = variants.length - 1; i >= 0; i--) {
-        if (variants[i]!.bandwidth <= budget) {
-          next = i;
-          break;
-        }
-      }
-      this.#currentIndex = next;
-      return variants[next]!;
-    }
-
-    let best = idx;
-    for (let i = idx + 1; i < variants.length; i++) {
-      if (variants[i]!.bandwidth * STEP_UP_HYSTERESIS <= budget) best = i;
-    }
-    this.#currentIndex = best;
-    return variants[best]!;
-  }
-}
-
-export function initialRungIndex(variants: readonly VideoVariant[]): number {
-  if (variants.length <= 1) return 0;
-  let picked = 0;
-  for (let i = 0; i < variants.length; i++) {
-    if (variants[i]!.bandwidth <= START_BANDWIDTH_CAP) picked = i;
-  }
-  return picked;
-}
-
-export function formatDuration(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds <= 0) return "";
-  const total = Math.round(seconds);
-  const hrs = Math.floor(total / 3600);
-  const mins = Math.floor((total % 3600) / 60);
-  const secs = total % 60;
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return hrs > 0 ? `${hrs}:${pad(mins)}:${pad(secs)}` : `${mins}:${pad(secs)}`;
-}
-
-function xhrBytes(url: string, signal?: AbortSignal): Promise<{ status: number; buffer: ArrayBuffer | null }> {
+export function xhrBytes(url: string, signal?: AbortSignal): Promise<{ status: number; buffer: ArrayBuffer | null }> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new DOMException("Aborted", "AbortError"));
     const xhr = new XMLHttpRequest();
@@ -183,8 +83,8 @@ export class VideoStream {
   readonly #initCache = new Map<string, ArrayBuffer>();
   readonly #loaded = new Set<number>();
 
-  #supportedVariants: VideoVariant[] = [];
-  #picker: AbrPicker;
+  #supportedVariants: StreamVariant[] = [];
+  #picker: AbrPicker | null = null;
   #ms: MediaSource | null = null;
   #sb: SourceBuffer | null = null;
   #objectUrl: string | null = null;
@@ -211,14 +111,13 @@ export class VideoStream {
     this.#info = info;
     this.#supportedVariants = info?.variants ? [...info.variants] : [];
     this.#callbacks = callbacks;
-    this.#picker = new AbrPicker(this.#supportedVariants);
   }
 
   get mode(): "mse" | "native-hls" | "range" {
     return this.#mode;
   }
 
-  get variants(): readonly VideoVariant[] {
+  get variants(): readonly StreamVariant[] {
     return this.#supportedVariants;
   }
 
@@ -238,7 +137,7 @@ export class VideoStream {
   }
 
   setQuality(id: string | null) {
-    if (this.#destroyed || this.#mode !== "mse" || !this.#info) return;
+    if (this.#destroyed || this.#mode !== "mse" || !this.#info || !this.#picker) return;
     this.#picker.setManual(id, this.#supportedVariants);
     const chosen = this.#picker.pick(this.#supportedVariants);
     this.#callbacks.onQuality?.(chosen, id === null);
@@ -308,7 +207,7 @@ export class VideoStream {
     const supported = info.variants.filter((v) => found.ctor.isTypeSupported(`video/mp4; codecs="${v.codecs}"`));
     if (supported.length === 0) return false;
     this.#supportedVariants = supported;
-    this.#picker = new AbrPicker(supported);
+    this.#picker = new AbrPicker(supported, info.initial_bps);
 
     const first = this.#picker.pick(supported);
     const mime = `video/mp4; codecs="${first.codecs}"`;
@@ -336,7 +235,7 @@ export class VideoStream {
         }
         this.#video.addEventListener("timeupdate", this.#onTimeUpdate);
         this.#video.addEventListener("seeking", this.#onSeeking);
-        this.#callbacks.onQuality?.(first, this.#picker.manualId === null);
+        this.#callbacks.onQuality?.(first, this.#picker?.manualId === null);
         void this.#pump();
       },
       { once: true },
@@ -449,8 +348,10 @@ export class VideoStream {
       const controller = new AbortController();
       this.#abort = controller;
       const segIndex = this.#nextSegment;
-      const variant = this.#picker.pick(this.#supportedVariants);
-      this.#callbacks.onQuality?.(variant, this.#picker.manualId === null);
+      const picker = this.#picker;
+      if (!picker) return;
+      const variant = picker.pick(this.#supportedVariants);
+      this.#callbacks.onQuality?.(variant, picker.manualId === null);
 
       try {
         await this.#evictOld(gen);
@@ -494,7 +395,7 @@ export class VideoStream {
         const elapsed = performance.now() - t0;
         if (this.#destroyed || gen !== this.#generation) return;
 
-        this.#picker.record(segBuf.byteLength, elapsed);
+        picker.record(segBuf.byteLength, elapsed);
         await this.#appendBuffer(segBuf, gen);
         if (this.#destroyed || gen !== this.#generation) return;
 
