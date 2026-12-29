@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 mod account;
 mod agent;
-mod brings;
+mod capabilities;
 mod check;
 mod command;
 mod database;
@@ -14,10 +14,11 @@ mod folder;
 mod git;
 mod github;
 mod id;
-mod kept;
-mod notes;
+mod installed;
+mod manifest_compat;
+mod metadata;
+mod model;
 mod npm;
-mod offered;
 mod options;
 mod package;
 mod page;
@@ -29,12 +30,11 @@ mod schema;
 mod scopes;
 mod server;
 mod settings;
-mod spelling;
 
 pub use account::{Account, Who, is_within, name_in, saved_with_a_sign_in};
 pub(crate) use agent::may_be_an_agents;
 pub use agent::{Agent, Installed, Local, PROTOCOL, SignIn};
-pub use brings::{Brings, Tools};
+pub use capabilities::{ExtensionCapabilities, ToolServer};
 pub use check::{Answer, Checked, Fix, Lack, Works};
 pub use command::{Command, Commands, Download, FilledIn, Packed};
 pub use database::{
@@ -51,10 +51,10 @@ pub use id::{
     ExtensionId, NotAPage, NotAnExtension, PageId, is_from_an_extension, is_name, is_own, name_of,
     own_id, ready_tag, tags_which,
 };
-pub use kept::{GitSource, Kept, Origin};
-pub use notes::{Notes, fits, fits_a_project, has_room, may_note};
+pub use installed::{GitSource, InstalledExtension, Origin};
+pub use metadata::{ExtensionMetadata, fits, fits_a_project, has_room, may_note};
+pub use model::{OfferedModel, version_in};
 pub use npm::{AtNpm, NpmPackage};
-pub use offered::{OfferedModel, version_in};
 pub use options::{Choice, Options};
 pub use package::{Package, PageSource, ToFetch};
 pub use page::{MAX_PAGES, Page, PageOf};
@@ -62,14 +62,14 @@ pub use panel::Panel;
 pub use program::{Program, Runs, Server, Service, in_root};
 pub use provider::{Api, Credit, Limits, Place, Provider};
 pub use scopes::{Reads, Scopes, scopes_in};
-pub use server::{AroundServer, FoundPrograms, Needed, Needs, PROGRAMS, RunsOn, lacking};
+pub use server::{AroundServer, FoundPrograms, Needs, PROGRAMS, RequiredProgram, RunsOn, lacking};
 pub use settings::{Exports, Settings};
 
 use account::WithCommands;
+use manifest_compat::{Manifest, NormalizedManifest};
+pub use manifest_compat::{ONE_SHAPE, as_written, display};
 #[cfg(feature = "schema")]
 pub use schema::schema;
-use spelling::{Manifest, Spelled};
-pub use spelling::{ONE_SHAPE, as_written, display};
 
 pub const MANIFEST: &str = "plugin.json";
 pub const CODE: &str = "tools.meh/main.ts";
@@ -194,10 +194,10 @@ impl Named {
     }
 }
 
-impl TryFrom<Spelled> for Ours {
+impl TryFrom<NormalizedManifest> for Ours {
     type Error = String;
 
-    fn try_from(Spelled { ours, mistake }: Spelled) -> Result<Self, String> {
+    fn try_from(NormalizedManifest { ours, mistake }: NormalizedManifest) -> Result<Self, String> {
         let is_newer = ours["api"].as_u64() > Some(API.into());
         let said = with_its_place(ours);
         let Said {
@@ -270,7 +270,7 @@ impl TryFrom<Spelled> for Ours {
 
 impl Ours {
     pub fn read(block: Value) -> Result<Self, String> {
-        spelling::read_block(block)?.try_into()
+        manifest_compat::read_block(block)?.try_into()
     }
 
     pub fn shown_as(&self) -> &Named {
@@ -649,7 +649,7 @@ mod tests {
         assert_eq!(it.can_be_yours(), Ok(()));
         let ours = ours_in(&it.manifest).unwrap();
         assert_eq!((&*ours.shown_as().name, ours.needs_code()), ("Acme", false));
-        let kept = Kept::without_files(&it);
+        let kept = InstalledExtension::without_files(&it);
         assert_eq!(kept.service.as_ref().unwrap().url, at);
         assert!(kept.account().is_some());
 
@@ -773,7 +773,7 @@ mod tests {
             "pages": {"board": {"name": "Board", "icon": "box"}},
         }));
         assert_eq!(only_named.can_be_yours(), Ok(()));
-        let kept = Kept::without_files(&only_named);
+        let kept = InstalledExtension::without_files(&only_named);
         assert_eq!(kept.name().as_deref(), Some("Board"));
         assert_eq!(kept.icon().as_deref(), Some("box"));
 

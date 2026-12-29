@@ -23,7 +23,7 @@ use meh_link::{
     shared::State,
 };
 use meh_proto::{
-    extension::{GitSource, Kept, Origin, Package, name_of, ours_in},
+    extension::{GitSource, InstalledExtension, Origin, Package, name_of, ours_in},
     formatting,
     id::ThreadId,
 };
@@ -74,7 +74,7 @@ fn replacement_warning(settings: &State, replaced: &[String]) -> String {
 
 fn build_asked(
     settings: &State,
-    (id, kept): (&str, &Kept),
+    (id, kept): (&str, &InstalledExtension),
     permissions: &RequestedPermissions,
     diff_against_installed: bool,
 ) -> Asked {
@@ -514,7 +514,7 @@ fn trial_run_warning() -> String {
     format!("Only in this thread. {}", trust_warning("let it"))
 }
 
-fn keep_extension_description(kept: &Kept) -> String {
+fn keep_extension_description(kept: &InstalledExtension) -> String {
     let ours = ours_in(&kept.manifest).ok();
     let page_only = ours.as_ref().filter(|ours| ours.panel.is_none());
     let scope = if page_only.is_some_and(|ours| ours.has_any_project_page()) {
@@ -540,7 +540,7 @@ pub fn trial_prompts(
     view: &View,
     asker: &Asker,
     thread: ThreadId,
-    (id, kept): (&str, &Kept),
+    (id, kept): (&str, &InstalledExtension),
 ) -> TrialPrompts {
     let settings = &view.index().state;
     let summary = ExtensionSummary::from_kept(id, kept);
@@ -671,12 +671,12 @@ mod tests {
     #[test]
     fn program_extensions_include_trust_warning() {
         let mut package = toy("Toy", API);
-        let text = keep_extension_description(&Kept::without_files(&package));
+        let text = keep_extension_description(&InstalledExtension::without_files(&package));
         assert!(!text.contains("trust"), "{text}");
         let servers = json!({"mcpServers": {"toy": {"command": "node", "args": ["a.mjs"]}}});
         let servers = servers.to_string().into();
         package.files.insert("mcp.json".to_owned(), servers);
-        let text = keep_extension_description(&Kept::without_files(&package));
+        let text = keep_extension_description(&InstalledExtension::without_files(&package));
         assert!(text.contains("only keep it if you trust"), "{text}");
         let text = trial_run_warning();
         assert!(text.contains("only let it if you trust"), "{text}");
@@ -687,7 +687,7 @@ mod tests {
         let with = |ours: Value| {
             let extensions = json!({"tools.meh": ours});
             let manifest = json!({"name": "toy", "description": "A toy", "extensions": extensions});
-            Kept::without_files(&Package::new(manifest.to_string(), ""))
+            InstalledExtension::without_files(&Package::new(manifest.to_string(), ""))
         };
         let mut page = json!({"name": "States", "icon": "columns-3"});
         let project_page = with(json!({"api": API, "page": page}));

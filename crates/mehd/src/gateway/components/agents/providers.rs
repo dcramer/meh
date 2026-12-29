@@ -38,7 +38,7 @@ use meh_link::{
     shared::{Profile, State as Settings},
 };
 use meh_proto::{
-    extension::{Api, Kept, OfferedModel, Place, Provider},
+    extension::{Api, InstalledExtension, OfferedModel, Place, Provider},
     id::{KeyId, ProfileId},
     profile::{Account, Harness, Model},
 };
@@ -91,7 +91,7 @@ fn job(key: KeyId) -> Key {
 fn provider_of(settings: &Settings, id: &str) -> Result<(Provider, String)> {
     let name = settings.provider_name(id);
     let kept = settings.extensions.get(id);
-    let provider = kept.and_then(Kept::provider);
+    let provider = kept.and_then(InstalledExtension::provider);
     let provider = provider.ok_or_else(|| refused(format!("{name} has no models")))?;
     match settings.has_on(id) {
         true => Ok((provider, name)),
@@ -525,7 +525,7 @@ fn that_may_use(settings: &Settings, key: KeyId) -> BTreeSet<Harness> {
     }
 }
 
-fn runs(agent: &Kept, model: &ListedModel) -> bool {
+fn runs(agent: &InstalledExtension, model: &ListedModel) -> bool {
     agent.runs(&model.apis, model.maker.as_deref())
 }
 

@@ -21,7 +21,7 @@ use meh_link::{
     shared::{self, shares},
 };
 use meh_proto::{
-    extension::{Kept, Origin, Package, is_own, name_of, own_id},
+    extension::{InstalledExtension, Origin, Package, is_own, name_of, own_id},
     id::ProjectId,
     skills::repository_of,
 };
@@ -93,7 +93,7 @@ pub(super) fn is_visible(settings: &shared::State, project: ProjectId, listed: &
         || skills.is_some_and(|its| shares(&group, &its.group))
 }
 
-fn origin_name(state: &State, kept: &Kept) -> String {
+fn origin_name(state: &State, kept: &InstalledExtension) -> String {
     match (&kept.source, kept.origin()) {
         (Some(source), _) => {
             let mut catalogs = state.catalogs.values();

@@ -1,7 +1,7 @@
 use crate::{find::is_many, words};
 use meh_proto::{
     event::{PrState, PrStatus, PullRequest},
-    pr::drawn::{Drawn, Tone, icon, tone},
+    pr::display::{PrDisplay, Tone, icon, tone},
     thread::Summary,
 };
 use serde::Serialize;
@@ -15,7 +15,7 @@ pub struct Together {
     pub tone: Tone,
     pub words: String,
     pub says: String,
-    pub each: Vec<Drawn>,
+    pub each: Vec<PrDisplay>,
     pub is_many: bool,
 }
 
@@ -24,12 +24,12 @@ impl Together {
         let all: Vec<_> = summary.pull_requests().collect();
         match all.as_slice() {
             [] => None,
-            [one] => Some(Self::one(Drawn::from(*one))),
+            [one] => Some(Self::one(PrDisplay::from(*one))),
             _ => Some(Self::several(all)),
         }
     }
 
-    fn one(pr: Drawn) -> Self {
+    fn one(pr: PrDisplay) -> Self {
         Self {
             icon: pr.icon,
             tone: pr.tone,
@@ -66,7 +66,7 @@ impl Together {
             words: all.len().to_string(),
             says: format!("{}, {how}", words::count(all.len() as u64, "pull request")),
             is_many: is_many(all.len()),
-            each: all.into_iter().map(Drawn::from).collect(),
+            each: all.into_iter().map(PrDisplay::from).collect(),
         }
     }
 
@@ -74,7 +74,7 @@ impl Together {
         self.each.len() > 1
     }
 
-    pub fn at_a_glance(&self) -> (&[Drawn], Option<String>) {
+    pub fn at_a_glance(&self) -> (&[PrDisplay], Option<String>) {
         let few = self.each.len().min(AT_A_GLANCE);
         let (first, rest) = self.each.split_at(few);
         let open = rest.iter().filter(|pr| pr.is_open).count();
@@ -91,7 +91,7 @@ impl Together {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_proto::pr::drawn::samples::every;
+    use meh_proto::pr::display::samples::every;
 
     #[test]
     fn several_are_their_total_and_only_red_or_merged_when_thats_true() {

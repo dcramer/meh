@@ -3,7 +3,7 @@ mod tests;
 
 use crate::gateway::{Result, Step, components::extensions};
 use meh_link::shared::State;
-use meh_proto::{extension::Kept, profile::Harness};
+use meh_proto::{extension::InstalledExtension, profile::Harness};
 
 pub fn fit(step: &mut Step) -> Result<()> {
     let (before, now) = (&step.index().state, step.settings());
@@ -32,7 +32,7 @@ fn lost_its_last_profile(before: &State, now: &State, id: &str) -> bool {
         state
             .extensions
             .get(id)
-            .and_then(|kept: &Kept| kept.agent(id))
+            .and_then(|kept: &InstalledExtension| kept.agent(id))
     };
     let Some(agent) = agent(before) else {
         return false;

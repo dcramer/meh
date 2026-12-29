@@ -8,7 +8,7 @@ use meh_link::{
     shared::Profile,
 };
 use meh_proto::{
-    extension::{Kept, Package},
+    extension::{InstalledExtension, Package},
     id::{DeviceId, KeyId, ProfileId},
     profile::{Account, Harness, Model},
 };
@@ -56,7 +56,7 @@ fn pretend() -> Pretend {
 pub(super) fn provider(index: &mut Index) {
     for (id, its) in pretend().extensions {
         let manifest = json!({"name": id, "extensions": {"tools.meh": its}}).to_string();
-        let kept = Kept::without_files(&Package::new(manifest, ""));
+        let kept = InstalledExtension::without_files(&Package::new(manifest, ""));
         index.state.extensions.insert(id, kept);
     }
     let drawing = (PROVIDER.to_owned(), sum_of(DRAWING));

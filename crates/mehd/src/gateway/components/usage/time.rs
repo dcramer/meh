@@ -4,7 +4,7 @@ use meh_link::api::{
 };
 use meh_proto::{
     id::ThreadId,
-    thread::{Does, UnderWay},
+    thread::{ActiveTurn, Does},
 };
 
 const TOO_SHORT_TO_COUNT_MS: u64 = 1000;
@@ -13,7 +13,7 @@ const TOO_SHORT_TO_COUNT_MS: u64 = 1000;
 pub struct Past {
     pub thread: ThreadId,
     pub ended_ms: u64,
-    pub turn: UnderWay,
+    pub turn: ActiveTurn,
 }
 
 struct Spans {
@@ -29,7 +29,7 @@ impl Spans {
         }
     }
 
-    fn add_turn(&mut self, turn: &UnderWay, ended_ms: u64) {
+    fn add_turn(&mut self, turn: &ActiveTurn, ended_ms: u64) {
         let mut from_ms = turn.began_ms;
         for rest in &turn.rests {
             let to_ms = rest.to_ms.unwrap_or(ended_ms);

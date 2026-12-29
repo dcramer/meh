@@ -3,7 +3,7 @@ use meh_proto::{
     event::{ModelChoice, TurnEnd, Usage},
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
     quota::Reading,
-    thread::Rest,
+    thread::TurnPause,
     usage_totals::UsageTotals,
 };
 use serde::{Deserialize, Serialize};
@@ -28,7 +28,7 @@ pub struct TurnUsed {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub by_itself: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub rests: Vec<Rest>,
+    pub rests: Vec<TurnPause>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pull_request: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

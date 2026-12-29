@@ -15,7 +15,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{find::is_many, views::what_opens, words};
 use meh_proto::{
-    pr::{Size as PrSize, drawn::Drawn},
+    pr::{Size as PrSize, display::PrDisplay},
     ui::{CheckRow, Gate, PrGroup, PullRequestView, Said, Standing},
 };
 
@@ -156,7 +156,7 @@ impl PanelView {
             let rows = group
                 .rows
                 .iter()
-                .map(|row| (Drawn::from(&row.is), &row.open));
+                .map(|row| (PrDisplay::from(&row.is), &row.open));
             let rows: Vec<_> = rows.filter(|(pr, _)| pr.is_called(&words)).collect();
             if rows.is_empty() {
                 continue;
@@ -224,7 +224,7 @@ impl PanelView {
         cx: &mut Context<Self>,
     ) -> Div {
         let look = look(cx);
-        let drawn = Drawn::from(&its.is);
+        let drawn = PrDisplay::from(&its.is);
         let url = drawn.url.clone();
         let on_github = ui::icon_button(
             "on-github",

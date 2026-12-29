@@ -19,7 +19,7 @@ use crate::{
     },
 };
 use meh_proto::{
-    extension::{ExtensionId, Kept, Package},
+    extension::{ExtensionId, InstalledExtension, Package},
     profile::{Account, Harness},
 };
 use serde_json::json;
@@ -646,7 +646,7 @@ fn an_option_is_on_only_while_its_extension_has_it_and_is_on() {
     let manifest = json!({"extensions": {"tools.meh": {
         "api": 16, "options": {"auto_fix": {"name": "Auto-fix pull requests"}},
     }}});
-    let kept = Kept::without_files(&Package::new(manifest.to_string(), ""));
+    let kept = InstalledExtension::without_files(&Package::new(manifest.to_string(), ""));
     all.state.extensions.insert(GITHUB.to_owned(), kept);
     let turned = |option: &str, on| TurnOption {
         extension: GITHUB.parse().unwrap(),
@@ -698,7 +698,7 @@ fn one_that_ships_with_meh_leaves_only_its_files_when_its_removed() {
     let project = all.project;
     let id: ExtensionId = "sentry".parse().unwrap();
     let extension = || "sentry".to_owned();
-    let mut kept = Kept::without_files(&Package::new("{}", "a"));
+    let mut kept = InstalledExtension::without_files(&Package::new("{}", "a"));
     kept.installation = Some("0-0".to_owned());
     all.state.extensions.insert(extension(), kept.clone());
     let to_shop = json!({"label": "shop", "dsn": "https://a@acme.dev/1", "since_ms": 1});
@@ -917,7 +917,7 @@ fn prompt_project_is_validated_capped_and_cleared_when_its_context_changes() {
         },
     );
     let extension: ExtensionId = "sentry".parse().unwrap();
-    let mut kept = Kept::without_files(&Package::new("{}", "a"));
+    let mut kept = InstalledExtension::without_files(&Package::new("{}", "a"));
     kept.installation = Some("1-0".into());
     all.state.extensions.insert("sentry".into(), kept);
 

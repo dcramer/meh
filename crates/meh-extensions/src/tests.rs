@@ -15,8 +15,8 @@ pub(super) fn thread() -> Thread {
         is_chat: false,
         pull_request: None,
         github: None,
-        notes: Notes::new(),
-        choices: Notes::new(),
+        notes: ExtensionMetadata::new(),
+        choices: ExtensionMetadata::new(),
     }
 }
 

@@ -350,7 +350,7 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_proto::extension::{Kept, Package};
+    use meh_proto::extension::{InstalledExtension, Package};
     use std::prelude::v1::test;
 
     #[test]
@@ -387,7 +387,7 @@ mod tests {
     fn one_you_removed_is_gone_before_the_gateway_says_so() {
         let mut state = State::default();
         for id in ["graph", "own:toy"] {
-            let kept = Kept::without_files(&Package::new("{}", ""));
+            let kept = InstalledExtension::without_files(&Package::new("{}", ""));
             state.extensions.insert(id.to_owned(), kept);
         }
         let row = |id: &str, opens| Listed {

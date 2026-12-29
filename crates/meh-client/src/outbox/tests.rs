@@ -14,7 +14,7 @@ use meh_link::{
 use meh_proto::{
     content::{Data, Looks},
     event::ModelChoice,
-    extension::Notes,
+    extension::ExtensionMetadata,
     id::ProfileId,
     profile::{Account, Harness},
     thread::State,
@@ -114,7 +114,7 @@ impl Trial {
             parent: None,
             sender: None,
             title: None,
-            notes: Notes::new(),
+            notes: ExtensionMetadata::new(),
             message: None,
             may_wait: false,
             habitat: None,
@@ -1026,7 +1026,7 @@ fn a_new_thread_shows_the_title_and_notes_it_was_given() {
     let To::NewThread(start) = &mut trial.outbox.all[0].to else {
         panic!()
     };
-    let notes: Notes = [("issues".to_owned(), serde_json::json!(62))].into();
+    let notes: ExtensionMetadata = [("issues".to_owned(), serde_json::json!(62))].into();
     (start.title, start.notes) = (Some("A race".into()), notes.clone());
     assert!(!trial.row(thread).goes_back, "a new one wouldn't have them");
     let id = trial.outbox.all[0].id;

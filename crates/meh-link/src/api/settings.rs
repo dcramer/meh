@@ -15,7 +15,7 @@ use crate::{
     },
 };
 use meh_proto::{
-    extension::{self, Kept, Needs, fits_a_project},
+    extension::{self, InstalledExtension, Needs, fits_a_project},
     formatting,
     id::{ConnectorId, DeviceId, KeyId, ProfileId, ProjectId},
     profile::Harness,
@@ -447,7 +447,8 @@ impl Setting for Change {
             } => runs_on.clone().choose(state, extension, from)?,
             Self::WantAgent { extension } => {
                 let kept = state.extensions.get(extension);
-                let is_one = kept.is_some_and(Kept::is_an_agent) && state.has_on(extension);
+                let is_one =
+                    kept.is_some_and(InstalledExtension::is_an_agent) && state.has_on(extension);
                 if !is_one {
                     return Err(CantSet::Gone("agent"));
                 }

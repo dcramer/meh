@@ -805,7 +805,7 @@ mod tests {
     };
     use meh_link::{api::order::Lend, shared::ProviderKey};
     use meh_proto::{
-        extension::{Kept, Package},
+        extension::{InstalledExtension, Package},
         id::KeyId,
     };
     use serde_json::{Value, json};
@@ -1053,7 +1053,7 @@ mod tests {
             "models": place("models"), "check": place("key"),
         }});
         let manifest = json!({"name": "acme", "extensions": {"tools.meh": its}}).to_string();
-        let kept = Kept::without_files(&Package::new(manifest, ""));
+        let kept = InstalledExtension::without_files(&Package::new(manifest, ""));
         let mut state = State::default();
         state.extensions.insert("acme".to_owned(), kept);
         let key = KeyId::made_at(1);
@@ -1104,7 +1104,7 @@ mod tests {
         let pi = Harness::added("pi").unwrap();
         let kept = |id: &str, manifest: &str| {
             let package = Package::new(manifest.to_owned(), "");
-            (id.to_owned(), Kept::without_files(&package))
+            (id.to_owned(), InstalledExtension::without_files(&package))
         };
         let mut state = State::default();
         state.extensions.extend([
@@ -1147,7 +1147,7 @@ mod tests {
         let mut state = State::default();
         for id in ["pi", "codex"] {
             let package = Package::new(meh_bundle::manifest(id).to_owned(), "");
-            let kept = Kept::without_files(&package);
+            let kept = InstalledExtension::without_files(&package);
             state.extensions.insert(id.to_owned(), kept);
         }
         let both = [Harness::Codex, pi];
@@ -1194,7 +1194,7 @@ mod tests {
         let pi = Harness::added("pi").unwrap();
         let mut state = State::default();
         let package = Package::new(meh_bundle::manifest("pi").to_owned(), "");
-        let kept = Kept::without_files(&package);
+        let kept = InstalledExtension::without_files(&package);
         state.extensions.insert("pi".to_owned(), kept);
         state.agents_wanted.insert("pi".to_owned());
         local_device.set_state(state.clone());

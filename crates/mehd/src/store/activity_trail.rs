@@ -1,12 +1,12 @@
 use super::{Reads, Result, StoreError, exists};
-use meh_proto::{event::Event, id::ThreadId, thread::Trail};
+use meh_proto::{event::Event, id::ThreadId, thread::ActivityLog};
 use rusqlite::{OptionalExtension, params};
 
 const INITIAL_TURN_WINDOW: i64 = 200;
 const EVENT_BATCH_SIZE: i64 = 200;
 
 impl Reads<'_> {
-    pub fn advance_trail(&self, thread: ThreadId, trail: &mut Trail) -> Result<()> {
+    pub fn advance_trail(&self, thread: ThreadId, trail: &mut ActivityLog) -> Result<()> {
         let _snapshot = self.db.unchecked_transaction()?;
         if !exists(self.db, thread)? {
             return Err(StoreError::NoThread);
@@ -77,11 +77,11 @@ mod tests {
         for at in 0..turns {
             append_turn(&mut store, thread, &format!("ask {at}"));
         }
-        let mut trail = Trail::default();
+        let mut trail = ActivityLog::default();
         store.reads().advance_trail(thread, &mut trail).unwrap();
         let seq = store.summary(thread).unwrap().unwrap().seq;
         assert_eq!(trail.seq, seq);
-        let last = |trail: &Trail| trail.asks.last().unwrap().text.clone();
+        let last = |trail: &ActivityLog| trail.asks.last().unwrap().text.clone();
         assert_eq!(last(&trail), format!("ask {}", turns - 1));
         let before = trail.asks[1..].to_vec();
         append_turn(&mut store, thread, "and this");

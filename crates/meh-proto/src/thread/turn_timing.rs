@@ -2,8 +2,8 @@ use crate::event::{Event, EventKind};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-pub struct Rest {
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "Rest"))]
+pub struct TurnPause {
     pub from_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to_ms: Option<u64>,
@@ -12,20 +12,20 @@ pub struct Rest {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "UnderWay"))]
 #[serde(default)]
-pub struct UnderWay {
+pub struct ActiveTurn {
     pub began_ms: u64,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub by_itself: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub rests: Vec<Rest>,
+    pub rests: Vec<TurnPause>,
 }
 
-impl UnderWay {
+impl ActiveTurn {
     fn rest(&mut self, from_ms: u64, for_you: bool) {
         if self.rests.last().is_none_or(|last| last.to_ms.is_some()) {
-            self.rests.push(Rest {
+            self.rests.push(TurnPause {
                 from_ms,
                 to_ms: None,
                 for_you,
@@ -47,16 +47,16 @@ impl UnderWay {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "Pace"))]
 #[serde(default)]
-pub struct Pace {
+pub struct TurnTiming {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub turn: Option<UnderWay>,
+    pub turn: Option<ActiveTurn>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     you_wrote: bool,
 }
 
-impl Pace {
+impl TurnTiming {
     pub fn is_plain(&self) -> bool {
         *self == Self::default()
     }
@@ -66,7 +66,7 @@ impl Pace {
         match (&event.kind, &mut self.turn) {
             (EventKind::TurnStarted, Some(turn)) => turn.go_on(at_ms),
             (EventKind::TurnStarted, None) => {
-                self.turn = Some(UnderWay {
+                self.turn = Some(ActiveTurn {
                     began_ms: at_ms,
                     by_itself: !std::mem::take(&mut self.you_wrote),
                     rests: vec![],
@@ -109,8 +109,8 @@ mod tests {
         id::{DeviceId, MessageId, QuestionId, ThreadId},
     };
 
-    fn after(events: impl IntoIterator<Item = (u64, EventKind)>) -> Pace {
-        let mut pace = Pace::default();
+    fn after(events: impl IntoIterator<Item = (u64, EventKind)>) -> TurnTiming {
+        let mut pace = TurnTiming::default();
         for (seq, (at_ms, kind)) in (1..).zip(events) {
             pace.follow(&Event { seq, at_ms, kind });
         }
@@ -169,7 +169,7 @@ mod tests {
         }
     }
 
-    fn rests(pace: &Pace) -> Vec<(u64, Option<u64>, bool)> {
+    fn rests(pace: &TurnTiming) -> Vec<(u64, Option<u64>, bool)> {
         let all = pace.turn.iter().flat_map(|turn| &turn.rests);
         all.map(|rest| (rest.from_ms, rest.to_ms, rest.for_you))
             .collect()

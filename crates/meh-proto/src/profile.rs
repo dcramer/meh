@@ -1,13 +1,13 @@
-mod added;
+mod auth_methods;
 mod built_in;
-mod ways;
+mod custom_harness;
 
 use crate::id::KeyId;
-use added::Added;
+pub(crate) use auth_methods::Way;
+pub use auth_methods::{AuthMethods, BillingKind, OAuthFlow, OAuthSite, SandboxAuth};
+use custom_harness::CustomHarness;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 use std::{fmt, str::FromStr};
-pub(crate) use ways::Way;
-pub use ways::{Ends, InASandbox, PaidBy, Site, Ways};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(type = "string"))]
@@ -15,7 +15,7 @@ pub enum Harness {
     ClaudeCode,
     Codex,
     Antigravity,
-    Added(Added),
+    Added(CustomHarness),
 }
 
 impl Serialize for Harness {
@@ -98,7 +98,7 @@ impl Harness {
 
     pub fn added(id: &str) -> Option<Self> {
         let is_in_meh = Self::IN_MEH.iter().any(|of| of.slug() == id);
-        let added = Added::of(id).filter(|_| !is_in_meh);
+        let added = CustomHarness::of(id).filter(|_| !is_in_meh);
         added.map(Self::Added)
     }
 

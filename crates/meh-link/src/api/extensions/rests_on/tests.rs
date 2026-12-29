@@ -12,7 +12,7 @@ use crate::{
     shared::{Profile, SignedIn, UsedIn},
 };
 use meh_proto::{
-    extension::{ExtensionId, Kept, Package},
+    extension::{ExtensionId, InstalledExtension, Package},
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     profile::{Account, Harness},
 };
@@ -25,9 +25,9 @@ const ACME: &str = "own:acme";
 
 type Named<'a> = (&'a str, &'a dyn Fn(&mut Index));
 
-fn kept(ours: serde_json::Value) -> Kept {
+fn kept(ours: serde_json::Value) -> InstalledExtension {
     let manifest = json!({"name": "toy", "extensions": {"tools.meh": ours}});
-    Kept::without_files(&Package::new(manifest.to_string(), ""))
+    InstalledExtension::without_files(&Package::new(manifest.to_string(), ""))
 }
 
 fn only_in_chats() -> UsedIn {
@@ -211,7 +211,7 @@ fn what_every_page_and_the_list_could_name_marks_all_of_them() {
 fn a_first_device_marks_the_list_with_only_the_agents_in_meh() {
     let mut index = Index::default();
     for of in Harness::IN_MEH {
-        let kept = Kept::without_files(&meh_bundle::package(of.slug()));
+        let kept = InstalledExtension::without_files(&meh_bundle::package(of.slug()));
         index.state.extensions.insert(of.slug().to_owned(), kept);
     }
     index.state = std::mem::take(&mut index.state).with_facts();
@@ -307,7 +307,7 @@ fn a_working_thread_only_marks_its_own_agent() {
         group: None,
     };
     index.state.profiles.insert(profile, its);
-    let kept = Kept::without_files(&meh_bundle::package("claude"));
+    let kept = InstalledExtension::without_files(&meh_bundle::package("claude"));
     index.state.extension_facts = None;
     index.state.extensions.insert("claude".to_owned(), kept);
     index.state = std::mem::take(&mut index.state).with_facts();

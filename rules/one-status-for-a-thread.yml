@@ -24,7 +24,7 @@ rule:
     - kind: field_identifier
       regex: '^(goes_on_at_ms|goes_on_by_itself|goes_on_when_told|your_message_goes_out_at_ms)$'
     - kind: identifier
-      regex: '^(OnItsDevice|PausedBy)$'
+      regex: '^(OnItsDevice|PauseReason)$'
     - kind: type_identifier
-      regex: '^(OnItsDevice|PausedBy)$'
+      regex: '^(OnItsDevice|PauseReason)$'
     - pattern: Status::of($$$)

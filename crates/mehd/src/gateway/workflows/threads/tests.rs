@@ -49,7 +49,7 @@ use meh_proto::{
     event::{Archived, Event, EventKind, Live, ModelChoice},
     id::{DeviceId, EditId, MessageId, ParcelId, ProfileId, ProjectId, ThreadId},
     profile::{Account, Harness},
-    thread::{Summary, Trail},
+    thread::{ActivityLog, Summary},
 };
 use meh_testing::soon;
 use rusqlite::Connection;
@@ -1191,11 +1191,11 @@ async fn a_trail_is_there_when_its_device_is_off_and_asked_for_only_when_its_old
         let (gateway, caller) = (home.gateway.clone(), home.someone());
         tokio::spawn(threads::read_trail(gateway, caller, ReadTrail { thread }))
     };
-    let trail = |seq| Trail {
+    let trail = |seq| ActivityLog {
         seq,
-        made_by: Trail::MADE_BY,
+        made_by: ActivityLog::MADE_BY,
         answer: Some(format!("answer {seq}")),
-        ..Trail::default()
+        ..ActivityLog::default()
     };
     let asks = |what: &What| matches!(what, What::Trail(_));
     let newer = reads(&home);
@@ -1209,8 +1209,8 @@ async fn a_trail_is_there_when_its_device_is_off_and_asked_for_only_when_its_old
     let left = |by: &Worker, seq| leaves(by, trail(seq));
     leaves(
         &home.near,
-        Trail {
-            made_by: Trail::MADE_BY - 1,
+        ActivityLog {
+            made_by: ActivityLog::MADE_BY - 1,
             ..trail(1)
         },
     );
@@ -1501,10 +1501,10 @@ async fn a_trail_left_while_the_gateway_was_away_is_asked_for_once_its_back() {
     home.near.reports(&home.gateway, hello(9));
     let asks = |what: &What| matches!(what, What::Trail(_));
     let order = home.near.is_asked(asks).await;
-    let trail = Trail {
+    let trail = ActivityLog {
         seq: 9,
-        made_by: Trail::MADE_BY,
-        ..Trail::default()
+        made_by: ActivityLog::MADE_BY,
+        ..ActivityLog::default()
     };
     home.near.answers(&home.gateway, order, &trail);
     let kept = async || {

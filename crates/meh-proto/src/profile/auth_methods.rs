@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum PaidBy {
+pub enum BillingKind {
     Subscription,
     Plan,
     Key,
@@ -13,7 +13,7 @@ pub enum PaidBy {
     AgentPlatform,
 }
 
-impl PaidBy {
+impl BillingKind {
     pub fn of(account: &Account) -> Option<Self> {
         match account {
             Account::ApiKey { .. } => Some(Self::Key),
@@ -35,23 +35,23 @@ impl PaidBy {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum InASandbox {
+pub enum SandboxAuth {
     ThroughMeh,
     SignsInApart,
     CantRun,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Site {
+pub struct OAuthSite {
     pub name: String,
     pub hosts: Vec<String>,
-    pub ends: Ends,
+    pub ends: OAuthFlow,
     pub refuses_with: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Ends {
+pub enum OAuthFlow {
     WithACodeToPaste { asked_for_with: String },
     WithACodeToEnterThere,
 }
@@ -64,18 +64,18 @@ pub(crate) struct Way {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Ways {
+pub struct AuthMethods {
     #[serde(deserialize_with = "lenient_de::if_known")]
-    pub site: Option<Site>,
+    pub site: Option<OAuthSite>,
     #[serde(deserialize_with = "lenient_de::those_known")]
-    pub signs_in_with: Vec<PaidBy>,
+    pub signs_in_with: Vec<BillingKind>,
     pub(crate) takes_its_makers_key: bool,
     pub(crate) gets_keys_through_meh: bool,
     pub(crate) signs_in_apart: bool,
     pub(crate) set_up_there: BTreeMap<String, Way>,
 }
 
-impl Default for Ways {
+impl Default for AuthMethods {
     fn default() -> Self {
         Self {
             site: None,
@@ -88,7 +88,7 @@ impl Default for Ways {
     }
 }
 
-impl Ways {
+impl AuthMethods {
     pub fn as_built(of: Harness) -> Option<Self> {
         Agent::built_in(of).map(Agent::ways_it_says)
     }
@@ -106,27 +106,29 @@ impl Ways {
             Account::Provider { .. } => true,
             Account::ApiKey { .. } => self.takes_its_makers_key,
             Account::Subscription { .. } => self.site.is_some(),
-            Account::ChatGpt { .. } => self.signs_in_with.contains(&PaidBy::Plan),
-            Account::AgentPlatform { .. } => self.signs_in_with.contains(&PaidBy::AgentPlatform),
+            Account::ChatGpt { .. } => self.signs_in_with.contains(&BillingKind::Plan),
+            Account::AgentPlatform { .. } => {
+                self.signs_in_with.contains(&BillingKind::AgentPlatform)
+            }
             Account::OnDevice { .. } => !self.set_up_there.is_empty(),
         }
     }
 
-    pub fn in_a_sandbox(&self, account: &Account) -> InASandbox {
+    pub fn in_a_sandbox(&self, account: &Account) -> SandboxAuth {
         match account {
-            _ if !self.takes(account) => InASandbox::CantRun,
+            _ if !self.takes(account) => SandboxAuth::CantRun,
             Account::ApiKey { .. } | Account::Provider { .. } | Account::ChatGpt { .. }
                 if self.gets_keys_through_meh =>
             {
-                InASandbox::ThroughMeh
+                SandboxAuth::ThroughMeh
             }
-            Account::Subscription { .. } if self.signs_in_apart => InASandbox::SignsInApart,
+            Account::Subscription { .. } if self.signs_in_apart => SandboxAuth::SignsInApart,
             Account::ApiKey { .. }
             | Account::Provider { .. }
             | Account::ChatGpt { .. }
             | Account::Subscription { .. }
             | Account::AgentPlatform { .. }
-            | Account::OnDevice { .. } => InASandbox::CantRun,
+            | Account::OnDevice { .. } => SandboxAuth::CantRun,
         }
     }
 
@@ -155,7 +157,7 @@ mod tests {
 
     #[test]
     fn a_plans_token_is_the_only_way_on_a_device_that_isnt_billed() {
-        let claude = Ways::as_built(Harness::ClaudeCode).unwrap();
+        let claude = AuthMethods::as_built(Harness::ClaudeCode).unwrap();
         let is_billed = |way: &str| claude.pays_per_use(&Account::on_device(way));
         assert!(is_billed("ANTHROPIC_API_KEY"));
         assert!(is_billed("bedrock"));
@@ -164,7 +166,7 @@ mod tests {
 
     #[test]
     fn a_way_to_pay_has_its_name_or_its_variables() {
-        let said = |of, way: &str| Ways::as_built(of).unwrap().name_of(way);
+        let said = |of, way: &str| AuthMethods::as_built(of).unwrap().name_of(way);
         let claude = |way: &str| said(Harness::ClaudeCode, way);
         assert_eq!(claude("bedrock"), "Amazon Bedrock");
         assert_eq!(said(Harness::Codex, "apiKey"), "Codex's own API key");
@@ -175,17 +177,17 @@ mod tests {
 
     #[test]
     fn an_agent_that_says_nothing_only_takes_keys_of_providers() {
-        let none = Ways::default();
+        let none = AuthMethods::default();
         let provider = Account::Provider {
             key: crate::id::KeyId::made_at(1),
             provider: "acme".to_owned(),
             ends: "1234".to_owned(),
         };
         assert!(none.takes(&provider));
-        assert_eq!(none.in_a_sandbox(&provider), InASandbox::ThroughMeh);
+        assert_eq!(none.in_a_sandbox(&provider), SandboxAuth::ThroughMeh);
         for account in [Account::key("sk-1234"), Account::on_device("bedrock")] {
             assert!(!none.takes(&account), "{account:?}");
-            assert_eq!(none.in_a_sandbox(&account), InASandbox::CantRun);
+            assert_eq!(none.in_a_sandbox(&account), SandboxAuth::CantRun);
         }
     }
 }

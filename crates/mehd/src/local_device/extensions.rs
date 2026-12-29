@@ -20,8 +20,8 @@ use crate::{
 };
 use meh_proto::{
     extension::{
-        Checked, Needed, Ours, PROGRAMS, Package, SERVERS, Server, ToFetch, Works, in_root,
-        lacking, name_of, ours_in,
+        Checked, Ours, PROGRAMS, Package, RequiredProgram, SERVERS, Server, ToFetch, Works,
+        in_root, lacking, name_of, ours_in,
     },
     hlc::Stamp,
     id::ThreadId,
@@ -63,7 +63,7 @@ pub struct Ready {
     pub data: PathBuf,
     pub cache: PathBuf,
     pub node: PathBuf,
-    pub programs: Vec<Needed>,
+    pub programs: Vec<RequiredProgram>,
     pub opens: Option<PathBuf>,
 }
 

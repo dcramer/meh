@@ -754,7 +754,7 @@ mod tests {
     };
     use meh_proto::{
         event::Archived,
-        extension::{Kept, Package, Works},
+        extension::{InstalledExtension, Package, Works},
         goal::Goal,
         id::{KeyId, MessageId},
         profile::Account,
@@ -818,7 +818,7 @@ mod tests {
         let ours =
             json!({"api": 11, "name": "iPhone", "icon": "smartphone", "server": {"check": true}});
         let manifest = json!({"name": "phone", "extensions": {"tools.meh": ours}});
-        let kept = Kept::without_files(&Package::new(manifest.to_string(), ""));
+        let kept = InstalledExtension::without_files(&Package::new(manifest.to_string(), ""));
         bench.index.state.extensions.insert(phone.clone(), kept);
         let mut add = |name: &str, tags: &[&str], works| {
             let there = ExtensionThere {
@@ -1566,7 +1566,7 @@ mod tests {
         assert!(said(&bench).1.is_some());
 
         let id = agent.slug().to_owned();
-        let kept = Kept::without_files(&Package::new("{}", ""));
+        let kept = InstalledExtension::without_files(&Package::new("{}", ""));
         bench.index.state.extensions.insert(id.clone(), kept);
         bench.index.state.agents_wanted.insert(id);
         assert!(said(&bench).1.is_some(), "it never gets the key");

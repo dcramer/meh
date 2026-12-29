@@ -16,9 +16,9 @@ ignores:
 rule:
   any:
     - kind: use_declaration
-      regex: '\bextension::(\{[^}]*)?\b(Agent|Kept|Ours|Package|as_written|display|is_experimental|ours_in)\b'
+      regex: '\bextension::(\{[^}]*)?\b(Agent|InstalledExtension|Ours|Package|as_written|display|is_experimental|ours_in)\b'
     - kind: scoped_identifier
-      regex: '\b(extension::(Agent|Kept|Package|as_written|display|is_experimental|ours_in)|Ways::as_built)$'
+      regex: '\b(extension::(Agent|InstalledExtension|Package|as_written|display|is_experimental|ours_in)|AuthMethods::as_built)$'
     - kind: scoped_identifier
       regex: '^meh_bundle::'
     - kind: macro_invocation

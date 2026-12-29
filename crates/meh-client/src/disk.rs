@@ -206,7 +206,7 @@ mod tests {
     };
     use meh_proto::{
         event::Archived,
-        extension::{Kept, Package},
+        extension::{InstalledExtension, Package},
         id::ThreadId,
     };
     use meh_testing::PatchSummary as _;
@@ -230,7 +230,7 @@ mod tests {
     fn with_extensions(mut index: Index) -> Index {
         for (id, name) in [("a", "A"), ("b", "B"), ("phone", "Phone")] {
             let manifest = json!({"extensions": {"tools.meh": {"api": 11, "name": name}}});
-            let kept = Kept::without_files(&Package::new(manifest.to_string(), ""));
+            let kept = InstalledExtension::without_files(&Package::new(manifest.to_string(), ""));
             index.state.extensions.insert(id.to_owned(), kept);
         }
         index

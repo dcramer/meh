@@ -11,7 +11,7 @@ use meh_link::api::{HeldAnswer, HeldMessage, Listed, Starting};
 use meh_proto::{
     content::{Block, INLINE_LIMIT},
     id::{BlobId, DeviceId, MessageId, ThreadId},
-    thread::Trail,
+    thread::ActivityLog,
 };
 use rusqlite::{Connection, OptionalExtension as _, Transaction, params};
 use serde_json::Value;
@@ -228,7 +228,7 @@ pub fn kept_starting(db: &Connection) -> Stored<BTreeMap<ThreadId, Starting>> {
     load_all(db, ValueKind::Starting)
 }
 
-pub fn put_trail(tx: &Tx, thread: ThreadId, trail: &Trail) -> Stored<bool> {
+pub fn put_trail(tx: &Tx, thread: ThreadId, trail: &ActivityLog) -> Stored<bool> {
     let put = "INSERT INTO trails (thread, trail) VALUES (?1, ?2)
                ON CONFLICT (thread) DO UPDATE SET trail = excluded.trail
                WHERE coalesce(json_extract(excluded.trail, '$.seq'), 0)
@@ -236,7 +236,7 @@ pub fn put_trail(tx: &Tx, thread: ThreadId, trail: &Trail) -> Stored<bool> {
     Ok(tx.execute(put, [thread.to_string(), json(trail)])? > 0)
 }
 
-pub fn trail(db: &Connection, thread: ThreadId) -> Stored<Option<Trail>> {
+pub fn trail(db: &Connection, thread: ThreadId) -> Stored<Option<ActivityLog>> {
     let its = "SELECT trail FROM trails WHERE thread = ?1";
     let read = |(trail,): (String,)| parse(&trail);
     let kept: Vec<_> = those_read(db, "trails", its, [thread.to_string()], read)?;

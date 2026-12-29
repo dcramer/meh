@@ -2,7 +2,7 @@ use crate::shared::State;
 use meh_proto::{
     extension::display,
     formatting,
-    profile::{Harness, PaidBy, Site},
+    profile::{BillingKind, Harness, OAuthSite},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -50,7 +50,7 @@ pub struct OwnPlan {
 }
 
 impl Shown {
-    pub fn way(&self, by: PaidBy) -> Way {
+    pub fn way(&self, by: BillingKind) -> Way {
         self.ways.get(by.name()).cloned().unwrap_or_default()
     }
 }
@@ -59,7 +59,7 @@ pub fn shown(state: &State, of: Harness) -> Shown {
     state.about_agent(of).words
 }
 
-pub fn shown_with(state: &State, of: Harness, site: Option<Site>) -> Shown {
+pub fn shown_with(state: &State, of: Harness, site: Option<OAuthSite>) -> Shown {
     let as_built = match of.built_in_manifest() {
         Some(manifest) => agent_in(manifest),
         None => by_its_site(site.clone()),
@@ -75,18 +75,18 @@ pub fn shown_with(state: &State, of: Harness, site: Option<Site>) -> Shown {
     shown.unwrap_or_default()
 }
 
-fn signs_in_at(site: &Site) -> String {
+fn signs_in_at(site: &OAuthSite) -> String {
     let at = formatting::all(&site.hosts);
     format!("Sign in to {at} on each device")
 }
 
-fn by_its_site(site: Option<Site>) -> Value {
+fn by_its_site(site: Option<OAuthSite>) -> Value {
     let Some(site) = site else {
         return json!({});
     };
     let name = &site.name;
     json!({
-        "ways": {PaidBy::Subscription.name(): {"name": name}},
+        "ways": {BillingKind::Subscription.name(): {"name": name}},
         "accounts": {"nameless": format!("{name} account")},
         "own_plan": {
             "name": format!("{name} account"),
@@ -119,11 +119,11 @@ fn says_over(all: &mut Value, newer: Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_proto::extension::{Kept, Package};
+    use meh_proto::extension::{InstalledExtension, Package};
 
     fn told(id: &str, display: Value) -> State {
         let its = json!({"extensions": {"tools.meh": {"api": 11, "display": display}}}).to_string();
-        let kept = Kept::without_files(&Package::new(its, ""));
+        let kept = InstalledExtension::without_files(&Package::new(its, ""));
         let mut state = State::default();
         state.extensions.insert(id.to_owned(), kept);
         state
@@ -172,7 +172,7 @@ mod tests {
         }
         let newer = json!({"agent": {"ways": {"plan": {"detail": "Any plan"}}, "sparkles": 3}});
         let newer = told("codex", newer);
-        let way = shown(&newer, Harness::Codex).way(PaidBy::Plan);
+        let way = shown(&newer, Harness::Codex).way(BillingKind::Plan);
         assert_eq!((&*way.name, &*way.detail), ("ChatGPT", "Any plan"));
         assert_eq!(shown(&State::default(), Harness::Codex), as_built);
         let somebodys = told("own:codex", json!({"agent": {"key": {"from": "Me"}}}));
@@ -188,7 +188,7 @@ mod tests {
                 "login_args": ["login"], "logout_args": ["logout"], "single_account": true}});
             let its = json!({"extensions": {
                 "tools.meh": {"api": 11, "agent": agent, "display": display}}});
-            let kept = Kept::without_files(&Package::new(its.to_string(), ""));
+            let kept = InstalledExtension::without_files(&Package::new(its.to_string(), ""));
             let mut state = State::default();
             state.extensions.insert("acme".to_owned(), kept);
             state
@@ -196,8 +196,8 @@ mod tests {
         let shown_for = |display: Value| shown(&state(display), acme);
         let usual = shown_for(json!({}));
         let offered = state(json!({})).ways(acme).signs_in_with;
-        assert_eq!(offered, vec![PaidBy::Subscription]);
-        assert_eq!(usual.way(PaidBy::Subscription).name, "Acme");
+        assert_eq!(offered, vec![BillingKind::Subscription]);
+        assert_eq!(usual.way(BillingKind::Subscription).name, "Acme");
         assert_eq!(
             usual.own_plan.signs_in,
             "Sign in to acme.dev on each device"
@@ -205,7 +205,7 @@ mod tests {
         let own = shown_for(json!({"agent": {"maker": "Acme Inc",
             "own_plan": {"name": "Acme Pro", "signs_in": "Nothing to see here"},
             "ways": {"subscription": {"detail": "Pro or Team"}}}}));
-        let way = own.way(PaidBy::Subscription);
+        let way = own.way(BillingKind::Subscription);
         assert_eq!(
             (&*own.maker, &*way.name, &*way.detail),
             ("Acme Inc", "Acme", "Pro or Team")

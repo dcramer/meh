@@ -28,7 +28,10 @@ async fn a_finished_threads_worktree_makes_room_and_comes_back_with_its_work() {
     );
     assert!(!folder.exists());
     let summary = worker.summary(thread).unwrap();
-    assert_eq!((summary.archived, summary.now().doing), (None, Doing::Over));
+    assert_eq!(
+        (summary.archived, summary.now().doing),
+        (None, Activity::Over)
+    );
     let local = worker.local(thread).unwrap();
     let is_empty = habitat::has_nothing_saved(&local.repo, &local.worktree);
     assert!(!is_empty.unwrap(), "it isn't archived as an empty one");

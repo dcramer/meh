@@ -29,7 +29,7 @@ pub trait Panel: Sync {
     }
     fn act<'a>(&'a self, context: Context<'a>, action: Value) -> Reply<'a, Shown, Failure>;
     fn read<'a>(&'a self, context: Context<'a>) -> Reply<'a, String, Failure> {
-        Box::pin(async move { Ok(self.act(context, Value::Null).await?.view.in_words()) })
+        Box::pin(async move { Ok(self.act(context, Value::Null).await?.view.to_plain_text()) })
     }
 }
 

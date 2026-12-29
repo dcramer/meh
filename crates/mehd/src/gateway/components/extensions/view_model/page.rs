@@ -18,7 +18,7 @@ use meh_link::{
     stops::what_turning_off_stops,
 };
 use meh_proto::{
-    extension::{ExtensionId, Kept, is_own, ours_in},
+    extension::{ExtensionId, InstalledExtension, is_own, ours_in},
     formatting,
     id::{ConnectorId, DeviceId},
 };
@@ -89,7 +89,7 @@ impl ExtensionViewModel {
         })
     }
 
-    fn extension_options(&self, kept: &Kept) -> Vec<Choice> {
+    fn extension_options(&self, kept: &InstalledExtension) -> Vec<Choice> {
         let all = kept.options().into_iter().filter(|_| self.can_manage);
         let all = all.map(|(option, info)| Choice {
             option,
@@ -121,7 +121,12 @@ impl ExtensionViewModel {
         }
     }
 
-    fn provided_items(&self, id: ExtensionId, kept: &Kept, service: &ServiceStatus) -> Vec<Gets> {
+    fn provided_items(
+        &self,
+        id: ExtensionId,
+        kept: &InstalledExtension,
+        service: &ServiceStatus,
+    ) -> Vec<Gets> {
         let state = &self.index.state;
         let tools = kept.service.as_ref().map(|svc| {
             let server = format!("The MCP server {}, at {}", quoted(&svc.name), svc.host());
@@ -186,7 +191,7 @@ fn update_command_button(command: String) -> Button {
 fn tools_scope_label(
     state: &State,
     id: ExtensionId,
-    kept: &Kept,
+    kept: &InstalledExtension,
     service: &ServiceStatus,
 ) -> &'static str {
     match kept.needs_its_account() && service.sign_in_prompt.is_some() {
@@ -288,7 +293,8 @@ mod tests {
         let mut index = Index::default();
         let warn = |index: &Index, id: &str| removal_warning(index, id.parse().unwrap(), 1);
         let mut install = |id: &str, manifest: &str, release: Option<&str>| {
-            let mut kept = Kept::without_files(&Package::new(manifest.to_owned(), ""));
+            let mut kept =
+                InstalledExtension::without_files(&Package::new(manifest.to_owned(), ""));
             kept.release = release.map(str::to_owned);
             index.state.extensions.insert(id.to_owned(), kept);
         };
@@ -342,7 +348,7 @@ mod tests {
             let servers = servers.to_string().into();
             package.files.insert("mcp.json".to_owned(), servers);
         }
-        let mut kept = Kept::without_files(&package);
+        let mut kept = InstalledExtension::without_files(&package);
         kept.on_since_ms = on_since_ms;
         index.state.extensions.insert(id.to_owned(), kept);
         id.parse().unwrap()

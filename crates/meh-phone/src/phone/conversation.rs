@@ -31,7 +31,7 @@ use meh_link::{
 };
 use meh_proto::{
     artifact::ArtifactRef,
-    extension::Notes,
+    extension::ExtensionMetadata,
     goal,
     id::{FileId, MessageId, ProjectId, ThreadId},
 };
@@ -447,7 +447,7 @@ impl Actor {
             parent: None,
             sender: None,
             title: None,
-            notes: Notes::new(),
+            notes: ExtensionMetadata::new(),
             message: None,
             may_wait: false,
             habitat: None,

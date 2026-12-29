@@ -13,7 +13,7 @@ use meh_link::api::{
 };
 use meh_link::words::sentence;
 use meh_proto::{
-    extension::{ExtensionId, Kept, own_id},
+    extension::{ExtensionId, InstalledExtension, own_id},
     formatting,
 };
 use std::collections::BTreeSet;
@@ -79,7 +79,11 @@ impl ExtensionViewModel {
         })
     }
 
-    pub(super) fn update_blocked_reason(&self, id: ExtensionId, kept: &Kept) -> Option<String> {
+    pub(super) fn update_blocked_reason(
+        &self,
+        id: ExtensionId,
+        kept: &InstalledExtension,
+    ) -> Option<String> {
         let source = kept.source.as_ref()?;
         let mut catalogs = self.catalogs.iter();
         let (repository, catalog) = catalogs.find(|(_, catalog)| catalog.id == source.id)?;

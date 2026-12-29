@@ -33,7 +33,8 @@ use meh_link::{
 };
 use meh_proto::{
     extension::{
-        API, Brings, ExtensionId, Kept, Ours, Runs, SINCE_PI_MESSAGES, as_written, ours_in, own_id,
+        API, ExtensionCapabilities, ExtensionId, InstalledExtension, Ours, Runs, SINCE_PI_MESSAGES,
+        as_written, ours_in, own_id,
     },
     id::{ClickId, ProjectId},
     profile::Harness,
@@ -171,7 +172,7 @@ impl Office {
         self.asks(ExtensionFrom::Tried { package }).await
     }
 
-    fn kept(&self) -> Option<Kept> {
+    fn kept(&self) -> Option<InstalledExtension> {
         let index = self.bench.gateway.index();
         index.state.extensions.get(TOY).cloned()
     }
@@ -254,9 +255,9 @@ async fn an_offer_is_added_as_it_was_shown_and_only_once() {
         icon: "box".into(),
         about: "A toy".into(),
         site: Some("https://toy.dev".into()),
-        brings: Brings {
+        brings: ExtensionCapabilities {
             panel: true,
-            ..Brings::default()
+            ..ExtensionCapabilities::default()
         },
         ours: json!({"api": 11, "panel": {"name": "Toy", "icon": "box"}, "scopes": {"say": true}}),
         to_older: InPieces::default(),
@@ -517,7 +518,7 @@ fn whats_newer_and_wants_more_is_judged_by_release_and_contents() {
     let old = toy(&say, "1");
     let is = |had: Package, offered: &Package| {
         let mark = had.mark();
-        let kept = [(TOY.to_owned(), Kept::without_files(&had))].into();
+        let kept = [(TOY.to_owned(), InstalledExtension::without_files(&had))].into();
         let state = State {
             packages: [(mark, Loaded::of(had))].into(),
             offered: vec![],
@@ -745,7 +746,7 @@ async fn an_older_device_and_app_keep_all_that_ours_bring() {
     }
     let now = gateway.index().state;
     assert_eq!(now.extensions.len(), meh_bundle::names().count());
-    let brings = |kept: &Kept| {
+    let brings = |kept: &InstalledExtension| {
         let mut ours = ours_in(&kept.manifest).unwrap();
         ours.commands.retain(|_, its| its.downloads().is_some());
         let drawn = ours.drawn_parts();
@@ -905,7 +906,7 @@ async fn a_device_that_isnt_chosen_gets_the_view_and_never_the_program() {
             order.state.has_on(TOY) == is_on
                 && order.state.shows(TOY)
                 && its
-                    .and_then(Kept::package)
+                    .and_then(InstalledExtension::package)
                     .is_some_and(|its| !its.code.is_empty() && its.files.is_empty() != has_files)
         }
     };
@@ -998,7 +999,7 @@ fn another_command_is_more_than_it_had() {
     let before = reaching("https://mcp.toy.dev/mcp", "org:read");
     let [one, two] = ["1.2.3", "1.2.4"].map(|version| with_a_command(before.clone(), version));
     let allows = |had: &Package, new: &Package| {
-        let [had, new] = [had, new].map(Kept::without_files);
+        let [had, new] = [had, new].map(InstalledExtension::without_files);
         RequestedPermissions::allows_update(TOY, &had, &new)
     };
     assert!(allows(&one, &one) && allows(&one, &before));
@@ -1110,14 +1111,14 @@ impl Shipping {
         follow(&mut core.view());
     }
 
-    fn kept(&self) -> Option<Kept> {
+    fn kept(&self) -> Option<InstalledExtension> {
         let state = self.bench.gateway.index().state;
         state.extensions.get(SENTRY).cloned()
     }
 
-    async fn is_kept_as(&self, is_it: impl Fn(&Kept) -> bool) -> Kept {
+    async fn is_kept_as(&self, is_it: impl Fn(&InstalledExtension) -> bool) -> InstalledExtension {
         let kept = async || self.kept();
-        let is_it = |kept: &Option<Kept>| kept.as_ref().is_some_and(&is_it);
+        let is_it = |kept: &Option<InstalledExtension>| kept.as_ref().is_some_and(&is_it);
         meh_testing::until(kept, is_it).await.unwrap()
     }
 }
@@ -1259,7 +1260,7 @@ fn a_device_that_doesnt_know_commands_never_hears_of_gh() {
     let mut all = shipped_with("c1").into_iter();
     let github = all.find(|offer| offer.id == GITHUB).unwrap().package;
     let hears = |knows: u32| {
-        let kept = Kept::without_files(&github).with_files_of(&github);
+        let kept = InstalledExtension::without_files(&github).with_files_of(&github);
         let mut state = shared::State::default();
         state.extensions.insert(GITHUB.to_owned(), kept);
         without_newer(&mut state, knows);
@@ -1275,7 +1276,7 @@ fn a_device_or_app_from_before_agents_and_providers_never_hears_of_theirs() {
         let mut state = shared::State::default();
         for offer in shipped_with("c1") {
             state.extensions_off.insert(offer.id.clone());
-            let kept = Kept::without_files(&offer.package);
+            let kept = InstalledExtension::without_files(&offer.package);
             state.extensions.insert(offer.id, kept);
         }
         without_newer(&mut state, knows);
@@ -1292,7 +1293,7 @@ fn a_device_from_before_a_kind_of_api_keeps_an_agent_that_speaks_others_too() {
     let hears = |knows: u32| {
         let mut state = shared::State::default();
         for offer in shipped_with("c1") {
-            let kept = Kept::without_files(&offer.package);
+            let kept = InstalledExtension::without_files(&offer.package);
             let kept = kept.with_files_of(&offer.package);
             state.extensions.insert(offer.id, kept);
         }
@@ -1410,7 +1411,7 @@ async fn the_program_of_one_kept_before_it_was_told_is_filled_in() {
     let mut before = json!(had);
     assert_eq!(before["has_program"], json!(true), "0.2.0 reads it");
     before.as_object_mut().unwrap().remove("program");
-    let before: Kept = serde_json::from_value(before).unwrap();
+    let before: InstalledExtension = serde_json::from_value(before).unwrap();
     its.bench
         .gateway
         .core()
@@ -1425,7 +1426,7 @@ async fn the_program_of_one_kept_before_it_was_told_is_filled_in() {
     assert!(now.program.is_none() && now.runs_a_program());
     drop(tokio::spawn(its.bench.gateway.clone().works()));
     follow(&mut its.bench.gateway.core().view());
-    let is_back = |now: &Option<Kept>| now.as_ref() == Some(&had);
+    let is_back = |now: &Option<InstalledExtension>| now.as_ref() == Some(&had);
     meh_testing::until(async || kept(), is_back).await;
 }
 

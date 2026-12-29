@@ -414,7 +414,7 @@ mod tests {
         pairing::{DeviceKind, Introduction},
         shared::{For, McpServer, Project},
     };
-    use meh_proto::extension::{Kept, Package};
+    use meh_proto::extension::{InstalledExtension, Package};
     use serde_json::json;
     use std::collections::BTreeMap;
 
@@ -866,7 +866,7 @@ mod tests {
         let servers = servers.to_string().into();
         package.files.insert("mcp.json".to_owned(), servers);
         let (mut index, id) = (Index::default(), "own:acme");
-        let kept = Kept::without_files(&package);
+        let kept = InstalledExtension::without_files(&package);
         index.state.extensions.insert(id.to_owned(), kept);
         (index, Whose::Extension(id.parse().unwrap()))
     }

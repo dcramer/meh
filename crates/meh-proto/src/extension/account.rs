@@ -1,4 +1,4 @@
-use super::{Commands, Service, spelling::account_once_saved, with_its_place};
+use super::{Commands, Service, manifest_compat::account_once_saved, with_its_place};
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};

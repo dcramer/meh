@@ -1,4 +1,4 @@
-use meh_proto::thread::{Doing, Later, Summary, WaitsForYou};
+use meh_proto::thread::{Activity, IdleReason, Summary, WaitsForYou};
 use std::fmt;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,18 +39,18 @@ pub fn archive_blocker(summary: &Summary) -> Option<ArchiveBlocker> {
         return Some(ArchiveBlocker::NeedsThePerson);
     }
     match now.doing {
-        Doing::Working(_) | Doing::Starting => Some(ArchiveBlocker::Works),
-        Doing::Later(Later::Paused(pause)) if !pause.goes_on => {
+        Activity::Working(_) | Activity::Starting => Some(ArchiveBlocker::Works),
+        Activity::Later(IdleReason::Paused(pause)) if !pause.goes_on => {
             Some(ArchiveBlocker::NeedsThePerson)
         }
-        Doing::Later(_) => Some(ArchiveBlocker::Waits),
-        Doing::Over => {
+        Activity::Later(_) => Some(ArchiveBlocker::Waits),
+        Activity::Over => {
             let is_held = summary
                 .waits_for_you
                 .is_some_and(WaitsForYou::needs_a_person);
             (is_held || !summary.is_over()).then_some(ArchiveBlocker::NeedsThePerson)
         }
-        Doing::Archived => None,
+        Activity::Archived => None,
     }
 }
 

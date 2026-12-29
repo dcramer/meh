@@ -9,7 +9,7 @@ use meh_client::{
     cards::CardId,
     tabs::{Key, RootUnit, Tab, insert_index, is_same_key, is_same_root_unit, root_of},
 };
-use meh_proto::{id::ThreadId, pr::drawn::Tone, thread::State};
+use meh_proto::{id::ThreadId, pr::display::Tone, thread::State};
 use serde_json::Value;
 
 use std::{cell::RefCell, rc::Rc};

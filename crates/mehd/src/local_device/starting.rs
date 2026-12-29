@@ -16,7 +16,7 @@ use meh_link::{
     shared::{Project, shares},
 };
 use meh_proto::{
-    extension::{Notes, may_note},
+    extension::{ExtensionMetadata, may_note},
     id::{DeviceId, ProfileId, ThreadId},
 };
 use std::path::{Path, PathBuf};
@@ -83,7 +83,7 @@ impl LocalDevice {
             .get(&start.project)
             .ok_or("no such project")?;
         for (by, note) in &start.notes {
-            may_note(&Notes::new(), by, note)?;
+            may_note(&ExtensionMetadata::new(), by, note)?;
         }
         let profile = state.profile(start.profile)?;
         if let Some(group) = &profile.group

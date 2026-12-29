@@ -19,7 +19,7 @@ use meh_proto::{
         ThreadId, WaitId,
     },
     pr::PrDetail,
-    thread::{Summary, Trail},
+    thread::{ActivityLog, Summary},
     ui::{Shown, Tab},
     widget::Widget,
 };
@@ -319,7 +319,7 @@ pub struct ReadTrail {
     pub thread: ThreadId,
 }
 
-endpoint!(ReadTrail: GET "/v2/threads/{thread}/trail" (thread), Read => Trail);
+endpoint!(ReadTrail: GET "/v2/threads/{thread}/trail" (thread), Read => ActivityLog);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListThings {

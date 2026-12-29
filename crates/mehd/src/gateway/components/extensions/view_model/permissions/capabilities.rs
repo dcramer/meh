@@ -1,15 +1,15 @@
 use super::{AgentCapabilities, append_detail, permission_line};
 use meh_link::{agent_words::shown_with, api::permissions::Line, shared::State};
 use meh_proto::{
-    extension::{Brings, Needs, Tools},
-    profile::{Harness, Site},
+    extension::{ExtensionCapabilities, Needs, ToolServer},
+    profile::{Harness, OAuthSite},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Capability {
     Agent,
     Provider,
-    Plan(Harness, Option<Site>),
+    Plan(Harness, Option<OAuthSite>),
     Tools {
         server: String,
         location: ServerLocation,
@@ -44,8 +44,8 @@ impl Capability {
             .then_some(Self::Plan(*harness, ways.site.clone()))
     }
 
-    pub fn from_brings(brings: Brings, platform: Option<Needs>) -> Vec<Self> {
-        let Brings {
+    pub fn from_brings(brings: ExtensionCapabilities, platform: Option<Needs>) -> Vec<Self> {
+        let ExtensionCapabilities {
             agent,
             provider,
             tools,
@@ -54,7 +54,7 @@ impl Capability {
             page,
             page_of_account,
         } = brings;
-        let tools = tools.map(|Tools { server, host }| Self::Tools {
+        let tools = tools.map(|ToolServer { server, host }| Self::Tools {
             server,
             location: match (host, platform) {
                 (Some(host), _) => ServerLocation::RemoteHost(host),
@@ -113,7 +113,7 @@ mod tests {
 
     #[test]
     fn capabilities_render_rows_with_tool_locations() {
-        let describe = |brings: &Brings, platform| {
+        let describe = |brings: &ExtensionCapabilities, platform| {
             let all = Capability::from_brings(brings.clone(), platform).into_iter();
             let all = all.map(|item| item.to_line(&State::default()));
             all.map(|item| match item.more {
@@ -124,9 +124,9 @@ mod tests {
         };
         let tools = |host| {
             let server = "phone".to_owned();
-            Some(Tools { server, host })
+            Some(ToolServer { server, host })
         };
-        let all = Brings {
+        let all = ExtensionCapabilities {
             agent: true,
             provider: true,
             tools: tools(None),
@@ -149,8 +149,8 @@ mod tests {
         );
         assert!(describe(&all, None)[2].ends_with("on your devices"));
         let tools = tools(Some("mcp.sentry.dev".to_owned()));
-        let remote = Brings { tools, ..all };
+        let remote = ExtensionCapabilities { tools, ..all };
         assert!(describe(&remote, Some(Needs::Mac))[2].ends_with("phone, at mcp.sentry.dev"));
-        assert!(describe(&Brings::default(), None).is_empty());
+        assert!(describe(&ExtensionCapabilities::default(), None).is_empty());
     }
 }

@@ -1,5 +1,5 @@
 use super::{Api, AtNpm, Provider, is_name, npm::Inside};
-use crate::profile::{Harness, Ways};
+use crate::profile::{AuthMethods, Harness};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
@@ -102,10 +102,10 @@ impl Agent {
         }
     }
 
-    pub fn ways(&self) -> Ways {
+    pub fn ways(&self) -> AuthMethods {
         let in_meh = self.in_meh.as_ref();
         let of = in_meh.and_then(|slug| self.harness(slug));
-        of.and_then(Ways::as_built)
+        of.and_then(AuthMethods::as_built)
             .unwrap_or_else(|| self.ways_it_says())
     }
 
@@ -220,7 +220,7 @@ pub(crate) fn may_be_an_agents(id: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extension::{API, Kept, Package};
+    use crate::extension::{API, InstalledExtension, Package};
     use serde_json::json;
 
     fn brings(agent: &Value) -> Package {
@@ -238,7 +238,7 @@ mod tests {
         assert!(why.contains("come with meh"), "{why}");
         let why = ours("clippy").is_all_known().unwrap_err();
         assert!(why.contains("no such agent"), "{why}");
-        let kept = Kept::without_files(&codex);
+        let kept = InstalledExtension::without_files(&codex);
         assert_eq!(kept.agent("codex"), Some(Harness::Codex));
         assert!(!kept.runs_a_program());
     }
@@ -280,7 +280,7 @@ mod tests {
             refused(field, value);
         }
 
-        let kept = Kept::without_files(&acme);
+        let kept = InstalledExtension::without_files(&acme);
         assert_eq!(kept.agent("acme"), Harness::added("acme"));
         assert!(kept.agent_with_an_adapter().is_some());
     }

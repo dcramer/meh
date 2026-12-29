@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
-    extension::{API, Kept, Package},
-    profile::{Account, Harness, InASandbox},
+    extension::{API, InstalledExtension, Package},
+    profile::{Account, Harness, SandboxAuth},
 };
 use serde_json::{Value, json};
 
@@ -40,7 +40,7 @@ fn with(at: &str, its: Value) -> Result<(), String> {
 fn it_says_who_signs_in_where_and_how_thats_billed() {
     let acme = package(&agent());
     assert_eq!(acme.is_all_known(), Ok(()));
-    let kept = Kept::without_files(&acme).with_files_of(&acme);
+    let kept = InstalledExtension::without_files(&acme).with_files_of(&acme);
     let its = kept.agent_with_an_adapter().unwrap();
     let ways = its.ways();
     let site = ways.site.clone().unwrap();
@@ -108,7 +108,7 @@ fn each_account_needs_a_folder_unless_theres_only_one() {
     assert!(package(&agent).is_all_known().is_err(), "out has none");
     agent["sign_in"]["logout_args"] = json!(["logout", "--in=${FOLDER}"]);
     assert_eq!(package(&agent).is_all_known(), Ok(()));
-    let its = Kept::without_files(&package(&agent));
+    let its = InstalledExtension::without_files(&package(&agent));
     let its = its.agent_with_an_adapter().unwrap().sign_in.unwrap();
     assert_eq!(its.login("/a b"), ["login", "--in=/a b"]);
     agent["sign_in"] = json!({"at": agent["sign_in"]["at"], "login_args": ["login"],
@@ -184,7 +184,9 @@ fn what_it_leaves_out_is_missed() {
 
 #[test]
 fn no_site_of_ours_can_be_given_as_someone_elses() {
-    let ours = Harness::IN_MEH.into_iter().filter_map(Ways::as_built);
+    let ours = Harness::IN_MEH
+        .into_iter()
+        .filter_map(AuthMethods::as_built);
     for host in ours.flat_map(|its| its.site.unwrap().hosts) {
         let is_everyones = host == "accounts.google.com";
         assert_ne!(is_one_of_ours(&host), is_everyones, "{host}");
@@ -199,17 +201,17 @@ fn a_plan_works_in_a_sandbox_if_its_sign_in_is_one_file() {
         organization: None,
     };
     let in_a_sandbox = |package: &Package| {
-        let kept = Kept::without_files(package).with_files_of(package);
+        let kept = InstalledExtension::without_files(package).with_files_of(package);
         let ways = kept.agent_with_an_adapter().unwrap().ways();
         ways.in_a_sandbox(&person)
     };
     let without = package(&agent());
-    assert_eq!(in_a_sandbox(&without), InASandbox::CantRun);
+    assert_eq!(in_a_sandbox(&without), SandboxAuth::CantRun);
     let mut its = agent();
     its["sign_in"]["sandbox_file"] = json!("auth.json");
     let acme = package(&its);
     assert_eq!(acme.is_all_known(), Ok(()));
-    assert_eq!(in_a_sandbox(&acme), InASandbox::SignsInApart);
+    assert_eq!(in_a_sandbox(&acme), SandboxAuth::SignsInApart);
 
     for odd in ["", ".", "..", "a/auth.json", "/auth.json", "../auth.json"] {
         assert!(with("/sign_in/sandbox_file", json!(odd)).is_err(), "{odd}");
@@ -257,11 +259,11 @@ fn any_agent_can_say_that_it_doesnt_run_in_a_sandbox() {
     its["speaks"] = json!(["messages"]);
     let acme = package(&its);
     assert_eq!(acme.is_all_known(), Ok(()));
-    let ways = Kept::without_files(&acme).agent_with_an_adapter();
+    let ways = InstalledExtension::without_files(&acme).agent_with_an_adapter();
     let ways = ways.unwrap().ways();
     let key = Account::at_provider("acme", crate::id::KeyId::made_at(1), "sk-1234");
     assert!(ways.takes(&key));
-    assert_eq!(ways.in_a_sandbox(&key), InASandbox::CantRun);
+    assert_eq!(ways.in_a_sandbox(&key), SandboxAuth::CantRun);
     its["sign_in"]["sandbox_file"] = json!("auth.json");
     assert!(package(&its).is_all_known().is_err(), "it says both");
 }

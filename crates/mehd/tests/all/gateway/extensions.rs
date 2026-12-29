@@ -10,7 +10,7 @@ use meh_link::{
     client::Stream,
 };
 use meh_proto::{
-    extension::{CODE, Fix, InFolder, Kept, MANIFEST, Package, SERVERS, Works},
+    extension::{CODE, Fix, InFolder, InstalledExtension, MANIFEST, Package, SERVERS, Works},
     ui::View,
 };
 use mehd::{
@@ -400,7 +400,7 @@ async fn one_on_the_device_gets_paths_from_the_worktree_and_is_no_part_of_it() {
         ..kept.package().unwrap()
     };
     let (installation, on_since_ms) = (kept.installation.take(), kept.on_since_ms);
-    *kept = Kept::without_files(&its).with_files_of(&its);
+    *kept = InstalledExtension::without_files(&its).with_files_of(&its);
     (kept.installation, kept.on_since_ms) = (installation, on_since_ms);
     let (session, _reports) = remote.local_device.open(None).await;
     let order = json!({"id": 1, "device": null, "what": "state", "state": state});
@@ -460,7 +460,7 @@ async fn an_agent_reads_that_a_folder_is_gone_as_the_person_sees_it() {
     worker.archive(thread, Archived::ByHand).await.unwrap();
     let removed = worker.clean(thread, None, OnUnsaved::Save).await;
     assert_eq!(removed.unwrap(), Cleanup::Removed);
-    let gone = View::no_folder().in_words();
+    let gone = View::no_folder().to_plain_text();
     for panel in ["Terminal", "Files", "Changes"] {
         let read = panel_read(&remote, thread, panel).await;
         let parsed: Value = serde_json::from_str(read[0]["text"].as_str().unwrap()).unwrap();
@@ -706,7 +706,7 @@ impl Remote {
                     continue;
                 };
                 let (installation, on_since_ms) = (kept.installation.take(), kept.on_since_ms);
-                *kept = Kept::without_files(&package);
+                *kept = InstalledExtension::without_files(&package);
                 (kept.installation, kept.on_since_ms) = (installation, on_since_ms);
             }
             state

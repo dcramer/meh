@@ -1,4 +1,6 @@
-use super::{Doing, Later, Mark, Need, PausedBy, Summary, WaitsForYou, Work};
+use super::{
+    ActiveWork, Activity, IdleReason, Mark, PauseReason, Summary, UserAction, WaitsForYou,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(
@@ -121,36 +123,38 @@ impl Status {
         let is_open = summary.archived.is_none();
         let held = summary.waits_for_you.filter(|_| is_open);
         let needs = match now.needs {
-            Some(Need::SignIn) => Some(Needs::SignIn),
-            Some(Need::Answer) => Some(Needs::Answer),
-            Some(Need::Goal) => Some(Needs::Message),
+            Some(UserAction::SignIn) => Some(Needs::SignIn),
+            Some(UserAction::Answer) => Some(Needs::Answer),
+            Some(UserAction::Goal) => Some(Needs::Message),
             None => held
                 .filter(|why| why.is_news_to_you())
                 .map(|_| Needs::Message),
         };
         let takes_a_place = matches!(
             now.doing,
-            Doing::Starting
-                | Doing::Over
-                | Doing::Working(Work::Background)
-                | Doing::Later(Later::Waiting { .. } | Later::WakeUp { .. })
-        ) || (now.doing == Doing::Later(Later::AfterYou)
-            && now.needs == Some(Need::Answer));
+            Activity::Starting
+                | Activity::Over
+                | Activity::Working(ActiveWork::Background)
+                | Activity::Later(IdleReason::Waiting { .. } | IdleReason::WakeUp { .. })
+        ) || (now.doing == Activity::Later(IdleReason::AfterYou)
+            && now.needs == Some(UserAction::Answer));
         let is_paused = summary.pause().is_some();
-        let is_signed_out = now.needs == Some(Need::SignIn);
+        let is_signed_out = now.needs == Some(UserAction::SignIn);
         let is_in_line = there.is_in_line && takes_a_place && !is_paused && !is_signed_out;
         let does = match now.doing {
             _ if is_in_line => Does::InLine,
-            Doing::Working(Work::Turn) => Does::Turn,
-            Doing::Working(Work::HeldUp) => Does::HeldUp,
-            Doing::Working(Work::Background) => Does::Background,
-            Doing::Starting if summary.goes_on => Does::Turn,
-            Doing::Starting => Does::Starting,
-            Doing::Later(Later::Paused(pause)) if pause.why == PausedBy::CutOff => Does::CutOff,
-            Doing::Later(Later::Paused(_)) => Does::Paused,
-            Doing::Later(Later::Waiting { .. } | Later::WakeUp { .. }) => Does::Waits,
-            Doing::Later(Later::AfterYou) | Doing::Over => Does::Nothing,
-            Doing::Archived => Does::Archived,
+            Activity::Working(ActiveWork::Turn) => Does::Turn,
+            Activity::Working(ActiveWork::HeldUp) => Does::HeldUp,
+            Activity::Working(ActiveWork::Background) => Does::Background,
+            Activity::Starting if summary.goes_on => Does::Turn,
+            Activity::Starting => Does::Starting,
+            Activity::Later(IdleReason::Paused(pause)) if pause.why == PauseReason::CutOff => {
+                Does::CutOff
+            }
+            Activity::Later(IdleReason::Paused(_)) => Does::Paused,
+            Activity::Later(IdleReason::Waiting { .. } | IdleReason::WakeUp { .. }) => Does::Waits,
+            Activity::Later(IdleReason::AfterYou) | Activity::Over => Does::Nothing,
+            Activity::Archived => Does::Archived,
         };
         let is_unread = summary.is_unread() && needs.is_none() && !is_in_line;
         let went = match mark {
@@ -181,7 +185,9 @@ impl Status {
             went,
             needs,
             needs_since_ms: needs.map(|_| {
-                let stuck = summary.stuck().filter(|_| now.needs == Some(Need::Goal));
+                let stuck = summary
+                    .stuck()
+                    .filter(|_| now.needs == Some(UserAction::Goal));
                 let since = stuck
                     .map(|stuck| stuck.since_ms)
                     .or(summary.waiting_since_ms);
@@ -194,8 +200,12 @@ impl Status {
             can_stop: !there.is_away && (runs || (is_open && has_left_something)),
             goes_on_ms: match now.doing {
                 _ if is_in_line => None,
-                Doing::Later(Later::Paused(pause)) => pause.goes_on.then_some(pause.until_ms),
-                Doing::Later(Later::Waiting { first_ms } | Later::WakeUp { first_ms }) => first_ms,
+                Activity::Later(IdleReason::Paused(pause)) => {
+                    pause.goes_on.then_some(pause.until_ms)
+                }
+                Activity::Later(
+                    IdleReason::Waiting { first_ms } | IdleReason::WakeUp { first_ms },
+                ) => first_ms,
                 _ => None,
             },
             your_message_goes_out_ms: summary.your_message_goes_out_at_ms(),

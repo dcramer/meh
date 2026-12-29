@@ -15,7 +15,7 @@ use meh_link::{
 use meh_proto::{
     content::Block,
     event::{EventKind, Offer, Suggestion, SuggestionEnd},
-    extension::Notes,
+    extension::ExtensionMetadata,
     id::{DeviceId, QuestionId, SuggestionId, ThreadId},
 };
 use std::{fmt::Display, str::FromStr};
@@ -152,7 +152,7 @@ impl LocalDevice {
             parent: None,
             sender: None,
             title: Some(task.title),
-            notes: Notes::new(),
+            notes: ExtensionMetadata::new(),
             message: None,
             may_wait: false,
             habitat: Some(habitat),
@@ -237,7 +237,7 @@ impl LocalDevice {
             parent: Some(thread),
             sender: None,
             title: Some(task.title),
-            notes: Notes::new(),
+            notes: ExtensionMetadata::new(),
             message: None,
             may_wait: false,
             habitat: None,

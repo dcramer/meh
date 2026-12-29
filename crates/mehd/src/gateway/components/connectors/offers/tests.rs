@@ -4,7 +4,7 @@ use meh_link::{
     shared::{Connector, For, Project, UsedIn},
 };
 use meh_proto::{
-    extension::{Kept, Package},
+    extension::{InstalledExtension, Package},
     id::ConnectorId,
     profile::Harness,
 };
@@ -710,7 +710,7 @@ fn what_an_extension_brings_isnt_offered_again_unless_its_off() {
     index
         .state
         .extensions
-        .insert(id.clone(), Kept::without_files(&package));
+        .insert(id.clone(), InstalledExtension::without_files(&package));
     let there = ["https://mcp.acme.dev/mcp", "https://mcp.acme.dev/other"];
     let there = there.map(|url| own(url, typed(url)));
     let seen = |index: &Index| found(&see(index, &there)).len();

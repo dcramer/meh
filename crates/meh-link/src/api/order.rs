@@ -159,7 +159,7 @@ requests! {
             tools: BTreeMap<String, Vec<String>>,
             limit: usize,
         } => WidgetStepsReply;
-        Trail { thread: ThreadId } => thread::Trail;
+        Trail { thread: ThreadId } => thread::ActivityLog;
         Things {
             thread: ThreadId,
             #[serde(default, skip_serializing_if = "String::is_empty")]

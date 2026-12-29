@@ -16,7 +16,7 @@ use id_aliases::IdAliases;
 use meh_extension_db::{ExtensionDb, MigrationStep, RenderBudget};
 use meh_proto::{
     extension::{Migration, Package, PageId, TEST},
-    ui::pick::Then,
+    ui::select::SelectAction,
 };
 use mock_host::{Effects, MockFixture, MockHost, MockResponses, PendingRequest};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -465,8 +465,8 @@ impl TestRunner {
                         .map_err(|_| names.back(&why))
                 });
                 match taken? {
-                    Then::Opens(opens) => return Ok(json!(Said::Opens { opens })),
-                    Then::Does(action) => self.starts(of, dbs, |part, _, host| {
+                    SelectAction::Opens(opens) => return Ok(json!(Said::Opens { opens })),
+                    SelectAction::Does(action) => self.starts(of, dbs, |part, _, host| {
                         Box::pin(self.clicks(part, host, action))
                     })?,
                 }

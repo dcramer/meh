@@ -30,9 +30,9 @@ use meh_proto::{
         Awaited, BackgroundTask, Blocked, Checks, PlanItem, PlanStatus, PrState, PrStatus,
         PullRequest, Sender, Step, StepKind, StepStatus, SubthreadEnd, Suggestion, TurnEnd, WakeUp,
     },
-    extension::Notes,
+    extension::ExtensionMetadata,
     profile::Harness,
-    thread::{Doing, Mark},
+    thread::{Activity, Mark},
 };
 use meh_testing::passes;
 use meh_thread::{ArchiveBlocker, Other, PrNews, StaleReason};
@@ -894,7 +894,7 @@ impl Bench {
             sender: None,
             content: vec![Block::text(text)],
             device: None,
-            notes: Notes::new(),
+            notes: ExtensionMetadata::new(),
             not_fetched: None,
         }
     }

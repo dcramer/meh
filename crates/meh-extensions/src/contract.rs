@@ -190,7 +190,7 @@ fn is_fit_to_show(drawn: &Result<Drawn, String>) {
     let sent = serde_json::to_string(view).unwrap();
     let read: View = serde_json::from_str(&sent).unwrap();
     assert_eq!(read, *view, "a client reads another one");
-    let _ = view.in_words();
+    let _ = view.to_plain_text();
 }
 
 #[test]

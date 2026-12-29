@@ -7,7 +7,7 @@ use crate::{
 use StepStatus::{Done, Failed, Running};
 
 #[derive(Default)]
-struct Log(Trail);
+struct Log(ActivityLog);
 
 impl Log {
     fn at(&mut self, minute: u64, kind: EventKind) -> &mut Self {
@@ -197,7 +197,7 @@ fn a_turn_nobody_asked_for_carries_on_with_the_last_thing() {
 
 #[test]
 fn a_plan_names_what_the_steps_are_for_and_going_back_to_one_adds_to_it() {
-    use PlanStatus::{Doing, Done as Did, Pending};
+    use PlanStatus::{Doing, Done as StepEntry, Pending};
     let mut log = Log::default();
     log.at(1, asks(1, "Fix it", false))
         .at(1, EventKind::TurnStarted)
@@ -207,7 +207,7 @@ fn a_plan_names_what_the_steps_are_for_and_going_back_to_one_adds_to_it() {
         .at(2, step("a", None, Done))
         .at(3, says("Found it."))
         .at(3, step("b", None, Done))
-        .at(4, plans(&[("Find it", Did), ("Fix it", Doing)]))
+        .at(4, plans(&[("Find it", StepEntry), ("Fix it", Doing)]))
         .at(4, step("c", None, Done))
         .at(5, plans(&[("Find it", Doing), ("Fix it", Pending)]))
         .at(5, step("d", None, Running));
@@ -326,7 +326,7 @@ fn a_helper_goes_on_after_the_turn_only_while_something_runs_behind_it() {
     log.at(6, tasks(&[]));
     assert!(!is_going(&log));
     let worked = |to| Span {
-        is: Spent::Working,
+        is: ActivityKind::Working,
         from_ms: 60_000,
         to_ms: Some(to),
     };
@@ -364,7 +364,10 @@ fn starting_a_subthread_is_a_part_and_it_knows_when_it_waited_for_you() {
     let minute = 60_000;
     assert_eq!(
         spans,
-        [(Spent::Working, Some(5 * minute)), (Spent::Asking, None)]
+        [
+            (ActivityKind::Working, Some(5 * minute)),
+            (ActivityKind::Asking, None)
+        ]
     );
 }
 
@@ -404,11 +407,11 @@ fn it_goes_over_the_wire_as_it_was() {
     log.at(1, asks(1, "Fix it", false))
         .at(1, step("a", None, Done));
     let json = serde_json::to_string(&log.0).unwrap();
-    let mut read: Trail = serde_json::from_str(&json).unwrap();
+    let mut read: ActivityLog = serde_json::from_str(&json).unwrap();
     read.now = log.0.now.clone();
     assert_eq!(read, log.0);
     assert_eq!(
-        serde_json::from_str::<Trail>("{}").unwrap(),
-        Trail::default()
+        serde_json::from_str::<ActivityLog>("{}").unwrap(),
+        ActivityLog::default()
     );
 }

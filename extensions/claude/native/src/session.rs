@@ -18,7 +18,7 @@ use meh_proto::{
     content::{Block, Data},
     event::ModelChoice,
     id::{QuestionId, ThreadId},
-    profile::{Account, Harness, Model, Ways},
+    profile::{Account, AuthMethods, Harness, Model},
     skills::Skill,
 };
 use serde_json::{Value, json};
@@ -489,7 +489,7 @@ fn pays_instead(account: &Value, sign_in: &SignInSpec) -> Option<String> {
 }
 
 fn paid_by_another(way: &str) -> String {
-    let way = Ways::as_built(Harness::ClaudeCode)
+    let way = AuthMethods::as_built(Harness::ClaudeCode)
         .unwrap_or_default()
         .name_of(way);
     format!(

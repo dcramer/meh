@@ -8,7 +8,10 @@ use crate::{build::hex, shared::State};
 use graph_rows::with_rows_for_graphs;
 use meh_proto::{
     compat_serde::lenient_de,
-    extension::{API, ExtensionId, Kept, Named, Ours, PageId, PageOf as ManifestPageOf, ours_in},
+    extension::{
+        API, ExtensionId, InstalledExtension, Named, Ours, PageId, PageOf as ManifestPageOf,
+        ours_in,
+    },
     id::{ClickId, ProjectId, ThreadId},
     pr::PULL_REQUEST_PANEL,
     ui::{Around, MEHS_PANELS, TERMINAL_PANEL, Tab, View, that_is_there},
@@ -73,7 +76,13 @@ pub struct Place {
 }
 
 impl State {
-    fn answers_in(&self, id: &str, kept: &Kept, inside: Inside, page: Option<PageId>) -> String {
+    fn answers_in(
+        &self,
+        id: &str,
+        kept: &InstalledExtension,
+        inside: Inside,
+        page: Option<PageId>,
+    ) -> String {
         let its = id.parse::<ExtensionId>().ok();
         let sign_in = its.and_then(|id| self.drawn_for(id));
         let to = its.and_then(|id| self.destinations.get(&id));
@@ -196,7 +205,7 @@ pub struct BeingTried {
     #[serde(default)]
     pub since: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub is: Option<Kept>,
+    pub is: Option<InstalledExtension>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -567,7 +576,7 @@ mod tests {
         for (id, ours) in all {
             let name = id.trim_start_matches("own:");
             let manifest = json!({"name": name, "extensions": {"tools.meh": ours}});
-            let kept = Kept::without_files(&Package::new(manifest.to_string(), ""));
+            let kept = InstalledExtension::without_files(&Package::new(manifest.to_string(), ""));
             state.extensions.insert((*id).to_owned(), kept);
         }
         state
@@ -665,7 +674,7 @@ mod tests {
         )]);
         let from = |state: &State| state.views(&BTreeMap::new())[0].from.clone();
         let mut had = vec![from(&state)];
-        let changes: [fn(&mut Kept); 3] = [
+        let changes: [fn(&mut InstalledExtension); 3] = [
             |kept| kept.mark.push('2'),
             |kept| kept.installation = Some("other".to_owned()),
             |kept| kept.on_since_ms += 1,

@@ -33,7 +33,7 @@ use meh_client::usage::EachDayKept;
 use meh_client::{search::Quoted, sidebar::Place};
 use meh_link::{api::permissions::Question, client::ClientError, find::score};
 use meh_proto::{
-    extension::ExtensionId, id::ThreadId, pr::drawn::Tone, profile::Harness, thread::State,
+    extension::ExtensionId, id::ThreadId, pr::display::Tone, profile::Harness, thread::State,
 };
 use permission::Review;
 use std::{

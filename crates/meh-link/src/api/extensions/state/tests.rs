@@ -6,7 +6,7 @@ use crate::{
     shared::{Device, setting::Setting},
 };
 use meh_proto::{
-    extension::{Kept, Package},
+    extension::{InstalledExtension, Package},
     id::{ProfileId, ProjectId},
 };
 use serde_json::json;
@@ -32,7 +32,7 @@ impl Bench {
         let files = &mut package.files;
         files.insert("mcp.json".to_owned(), server.to_string().into());
         let mut index = Index::default();
-        let kept = Kept::without_files(&package);
+        let kept = InstalledExtension::without_files(&package);
         index.state.extensions.insert(PHONE.to_owned(), kept);
         Self { index }
     }

@@ -22,13 +22,13 @@ const A_MOMENT_MS: u64 = 30_000;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Trail {
+pub struct ActivityLog {
     pub seq: u64,
     pub made_by: u32,
     #[serde(skip_serializing_if = "is_usual")]
     pub earlier: u32,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub asks: Vec<Ask>,
+    pub asks: Vec<PromptEntry>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub plan: Vec<PlanItem>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -36,11 +36,11 @@ pub struct Trail {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub answer: Option<String>,
     #[serde(skip)]
-    pub now: Now,
+    pub now: ActiveLog,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Now {
+pub struct ActiveLog {
     is_running: bool,
     question: Option<QuestionId>,
     secret: Option<SecretRequestId>,
@@ -52,7 +52,7 @@ pub struct Now {
     turn: Option<Turn>,
 }
 
-impl Now {
+impl ActiveLog {
     fn asks_nothing(&mut self) {
         (self.question, self.secret) = (None, None);
     }
@@ -68,7 +68,7 @@ struct Turn {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Ask {
+pub struct PromptEntry {
     pub id: u64,
     pub text: String,
     pub from_ms: u64,
@@ -77,12 +77,12 @@ pub struct Ask {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub failed: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub parts: Vec<Part>,
+    pub parts: Vec<WorkSegment>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Part {
+pub struct WorkSegment {
     pub id: u64,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub what: String,
@@ -92,15 +92,15 @@ pub struct Part {
     #[serde(skip_serializing_if = "is_usual")]
     pub earlier: u32,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub steps: Vec<Did>,
+    pub steps: Vec<StepEntry>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<FileChange>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub helpers: Vec<Helper>,
+    pub helpers: Vec<SubagentEntry>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Did {
+pub struct StepEntry {
     pub id: String,
     pub kind: StepKind,
     pub what: String,
@@ -117,7 +117,7 @@ pub struct Did {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Helper {
+pub struct SubagentEntry {
     pub id: String,
     pub what: String,
     pub from_ms: u64,
@@ -128,14 +128,14 @@ pub struct Helper {
     #[serde(skip_serializing_if = "is_usual")]
     pub earlier: u32,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub steps: Vec<Did>,
+    pub steps: Vec<StepEntry>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub found: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Spent {
+pub enum ActivityKind {
     Working,
     #[serde(other)]
     Asking,
@@ -143,13 +143,13 @@ pub enum Spent {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Span {
-    pub is: Spent,
+    pub is: ActivityKind,
     pub from_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to_ms: Option<u64>,
 }
 
-impl Did {
+impl StepEntry {
     fn starts(step: &Step, at_ms: u64) -> Self {
         Self {
             id: step.id.clone(),
@@ -173,15 +173,15 @@ impl Did {
     }
 }
 
-impl Helper {
+impl SubagentEntry {
     pub fn is_going(&self) -> bool {
         self.to_ms.is_none() || self.steps.iter().any(|did| did.to_ms.is_none())
     }
 }
 
-impl Part {
+impl WorkSegment {
     fn sees_more_of(&mut self, step: &Step, at_ms: u64) -> bool {
-        let is_it = |did: &&mut Did| did.id == step.id;
+        let is_it = |did: &&mut StepEntry| did.id == step.id;
         let of_helpers = self.helpers.iter_mut().flat_map(|it| &mut it.steps);
         let Some(did) = self.steps.iter_mut().chain(of_helpers).find(is_it) else {
             return false;
@@ -192,8 +192,8 @@ impl Part {
     }
 
     pub fn is_going(&self) -> bool {
-        let is_open = |did: &Did| did.to_ms.is_none();
-        self.steps.iter().any(is_open) || self.helpers.iter().any(Helper::is_going)
+        let is_open = |did: &StepEntry| did.to_ms.is_none();
+        self.steps.iter().any(is_open) || self.helpers.iter().any(SubagentEntry::is_going)
     }
 
     pub fn goes_on(&mut self, with: &Self) {
@@ -212,7 +212,7 @@ impl Part {
     }
 }
 
-impl Trail {
+impl ActivityLog {
     pub const MADE_BY: u32 = 2;
 
     pub fn is_whole(&self, seq: u64) -> bool {
@@ -367,16 +367,16 @@ impl Trail {
     }
 
     fn begins(&mut self, id: u64, text: String, at_ms: u64) {
-        self.asks.push(Ask {
+        self.asks.push(PromptEntry {
             id,
             text,
             from_ms: at_ms,
-            ..Ask::default()
+            ..PromptEntry::default()
         });
         keep_the_last(&mut self.asks, ASKS, |_| true);
     }
 
-    fn ask(&mut self, seq: u64, at_ms: u64) -> &mut Ask {
+    fn ask(&mut self, seq: u64, at_ms: u64) -> &mut PromptEntry {
         if self.asks.is_empty() {
             self.begins(seq, String::new(), at_ms);
         }
@@ -384,7 +384,7 @@ impl Trail {
         &mut self.asks[last]
     }
 
-    fn part(&mut self, seq: u64, at_ms: u64) -> &mut Part {
+    fn part(&mut self, seq: u64, at_ms: u64) -> &mut WorkSegment {
         let doing = self.plan.iter().find(|it| it.status == PlanStatus::Doing);
         let doing = doing.and_then(|it| excerpt::line(&it.text));
         let is_new = std::mem::take(&mut self.now.is_new);
@@ -396,11 +396,11 @@ impl Trail {
             None => ask.parts.len().checked_sub(1).filter(|_| !is_new),
         };
         let at = known.unwrap_or_else(|| {
-            ask.parts.push(Part {
+            ask.parts.push(WorkSegment {
                 id: seq,
                 what: doing.unwrap_or(says),
                 from_ms: at_ms,
-                ..Part::default()
+                ..WorkSegment::default()
             });
             ask.parts.len() - 1
         });
@@ -427,7 +427,7 @@ impl Trail {
         if is_known {
             return;
         }
-        let mut did = Did::starts(step, at_ms);
+        let mut did = StepEntry::starts(step, at_ms);
         did.is_now(step, at_ms);
         if let Some(of) = &step.helper {
             let helper = self.helper(of, seq, at_ms);
@@ -441,18 +441,18 @@ impl Trail {
         part.earlier += keep_the_last(&mut part.steps, STEPS, is_over);
     }
 
-    fn parts_mut(&mut self) -> impl Iterator<Item = &mut Part> {
+    fn parts_mut(&mut self) -> impl Iterator<Item = &mut WorkSegment> {
         self.asks.iter_mut().rev().flat_map(|ask| &mut ask.parts)
     }
 
-    fn helpers_mut(&mut self) -> impl Iterator<Item = &mut Helper> {
+    fn helpers_mut(&mut self) -> impl Iterator<Item = &mut SubagentEntry> {
         self.parts_mut().flat_map(|part| &mut part.helpers)
     }
 
-    fn helper(&mut self, of: &str, seq: u64, at_ms: u64) -> &mut Helper {
+    fn helper(&mut self, of: &str, seq: u64, at_ms: u64) -> &mut SubagentEntry {
         let place = self.asks.iter().enumerate().rev().find_map(|(ask, its)| {
             its.parts.iter().enumerate().find_map(|(part, its)| {
-                let is_it = |helper: &Helper| helper.id == of;
+                let is_it = |helper: &SubagentEntry| helper.id == of;
                 let at = its.helpers.iter().position(is_it)?;
                 Some((ask, part, at))
             })
@@ -474,14 +474,14 @@ impl Trail {
             }
         }
         let (did, part) = began.unzip();
-        let helper = Helper {
+        let helper = SubagentEntry {
             id: of.to_owned(),
             what: did
                 .as_ref()
                 .map_or_else(String::new, |did| did.what.clone()),
             from_ms: did.as_ref().map_or(at_ms, |did| did.from_ms),
             to_ms: did.and_then(|did| did.to_ms),
-            ..Helper::default()
+            ..SubagentEntry::default()
         };
         let id = part.unwrap_or_else(|| self.part(seq, at_ms).id);
         let part = self.parts_mut().find(|part| part.id == id);
@@ -493,7 +493,7 @@ impl Trail {
 
     fn stops(&mut self, at_ms: u64) {
         let behind = std::mem::take(&mut self.now.behind);
-        let is_over = |helper: &&mut Helper| {
+        let is_over = |helper: &&mut SubagentEntry| {
             let mut going = behind.iter().filter_map(|task| task.helper.as_ref());
             !going.any(|it| *it == helper.id)
         };
@@ -513,8 +513,8 @@ impl Trail {
     fn spends(&mut self, at_ms: u64) {
         let is_working = self.now.is_running || !self.now.behind.is_empty();
         let now = match self.now.question.is_some() || self.now.secret.is_some() {
-            true => Some(Spent::Asking),
-            false => is_working.then_some(Spent::Working),
+            true => Some(ActivityKind::Asking),
+            false => is_working.then_some(ActivityKind::Working),
         };
         let last = self.spans.last_mut();
         if let Some(open) = last.filter(|span| span.to_ms.is_none()) {
@@ -541,7 +541,7 @@ impl Trail {
     }
 
     fn lets_old_parts_go(&mut self) {
-        let its = |part: &Part| 1 + part.helpers.len();
+        let its = |part: &WorkSegment| 1 + part.helpers.len();
         let all: usize = self.asks.iter().flat_map(|ask| &ask.parts).map(its).sum();
         let mut too_many = all.saturating_sub(PARTS_AND_HELPERS);
         for ask in &mut self.asks {
@@ -579,12 +579,12 @@ impl Trail {
     }
 }
 
-fn kept(part: &Part) -> usize {
+fn kept(part: &WorkSegment) -> usize {
     let of_helpers = part.helpers.iter().map(|it| it.steps.len());
     part.steps.len() + of_helpers.sum::<usize>()
 }
 
-fn is_over(did: &Did) -> bool {
+fn is_over(did: &StepEntry) -> bool {
     did.to_ms.is_some()
 }
 

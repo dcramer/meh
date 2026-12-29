@@ -9,7 +9,7 @@ use meh_link::{
     pairing::DeviceKind,
     shared::{Device, setting::Setting as _},
 };
-use meh_proto::extension::{Kept, Package, Runs};
+use meh_proto::extension::{InstalledExtension, Package, Runs};
 use serde_json::json;
 
 const PHONE: &str = "own:phone";
@@ -45,7 +45,7 @@ impl Bench {
     fn with_devices(needs: Option<&str>, devices: &[(&str, &str, &[&str])]) -> Self {
         let mut bench = Self::new();
         let package = Package::new(r#"{"name": "phone"}"#, "");
-        let mut kept = Kept::without_files(&package);
+        let mut kept = InstalledExtension::without_files(&package);
         kept.program = Some(Runs {
             name: "phone".to_owned(),
             command: "node".to_owned(),

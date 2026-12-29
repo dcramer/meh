@@ -12,7 +12,7 @@ fn shorten(text: &mut String, longest: usize) {
 }
 
 impl Summary {
-    pub fn in_short(mut self) -> Self {
+    pub fn truncate(mut self) -> Self {
         shorten(&mut self.title, LONGEST_TITLE);
         shorten(&mut self.asked, LONGEST_TEXT);
         let texts = [
@@ -105,16 +105,16 @@ mod tests {
             wake_ups: vec![wake_up; 200],
             ..summary()
         };
-        let its = its.in_short();
+        let its = its.truncate();
         let size = serde_json::to_string(&its).unwrap().len();
         assert!(size < 2 * 1024 * 1024, "{size}");
         assert!(its.title.ends_with("é…"));
-        assert_eq!(its.clone().in_short().background.len(), MOST);
+        assert_eq!(its.clone().truncate().background.len(), MOST);
     }
 
     #[test]
     fn a_usual_thread_stays_as_it_is() {
         let its = summary();
-        assert_eq!(its.clone().in_short(), its);
+        assert_eq!(its.clone().truncate(), its);
     }
 }

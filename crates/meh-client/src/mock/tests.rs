@@ -19,7 +19,7 @@ use meh_link::{
 };
 use meh_proto::{
     event::{PermissionEnd, SecretRequest},
-    extension::Notes,
+    extension::ExtensionMetadata,
     id::ProfileId,
     thread::Needs,
     ui::View,
@@ -161,7 +161,7 @@ async fn board_drives_a_mock_gateway_for_pin_rename_start_and_answer() {
             parent: None,
             sender: None,
             title: Some("Quick summary".into()),
-            notes: Notes::new(),
+            notes: ExtensionMetadata::new(),
             message: None,
             may_wait: false,
             habitat: None,

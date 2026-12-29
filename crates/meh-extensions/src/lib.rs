@@ -12,8 +12,8 @@ use meh_proto::{
     content::{Block, Data},
     event::{PullRequest, Step, StepStatus},
     extension::{
-        self, API, Migration, Notes, Ours, Package, PageId, PageOf, PageSource, Program,
-        SINCE_PAGES, Service, VIEW, VIEW_CODE, ours_in,
+        self, API, ExtensionMetadata, Migration, Ours, Package, PageId, PageOf, PageSource,
+        Program, SINCE_PAGES, Service, VIEW, VIEW_CODE, ours_in,
     },
     folder::Look,
     id::{ProjectId, ThreadId},
@@ -388,9 +388,9 @@ pub struct Thread {
     pub pull_request: Option<PullRequest>,
     pub github: Option<GitHub>,
     #[serde(skip)]
-    pub notes: Notes,
+    pub notes: ExtensionMetadata,
     #[serde(skip)]
-    pub choices: Notes,
+    pub choices: ExtensionMetadata,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]

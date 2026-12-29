@@ -51,7 +51,7 @@ impl Place {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_proto::extension::{Kept, Package};
+    use meh_proto::extension::{InstalledExtension, Package};
     use serde_json::json;
 
     #[test]
@@ -61,7 +61,7 @@ mod tests {
                 "client": client, "hosts": {"acme.dev": "Bearer"}});
             let ours = json!({"api": 11, "account": account});
             let manifest = json!({"extensions": {"tools.meh": ours}}).to_string();
-            let kept = Kept::without_files(&Package::new(manifest, ""));
+            let kept = InstalledExtension::without_files(&Package::new(manifest, ""));
             let mut settings = State::default();
             settings.extensions.insert(id.to_owned(), kept);
             Place::of(&settings, Whose::Extension(id.parse().unwrap())).unwrap()

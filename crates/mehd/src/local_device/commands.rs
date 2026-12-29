@@ -493,7 +493,7 @@ mod tests {
         pairing::DeviceKind,
         shared::{Device, Project, SignedIn, UsedIn},
     };
-    use meh_proto::extension::{Kept, Package};
+    use meh_proto::extension::{InstalledExtension, Package};
     use meh_proto::id::ProjectId;
     use serde_json::{Map, json};
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -567,7 +567,7 @@ mod tests {
             let ours = json!({"api": 11, "name": id, "account": account});
             let name = id.trim_start_matches("own:");
             let manifest = json!({"name": name, "extensions": {"tools.meh": ours}});
-            let kept = Kept::without_files(&Package::new(manifest.to_string(), ""));
+            let kept = InstalledExtension::without_files(&Package::new(manifest.to_string(), ""));
             state.extensions.insert(id.to_owned(), kept);
         }
         let signed_in = json!({"since_ms": 1});

@@ -15,7 +15,9 @@ use meh_link::{
     },
     find::{titles, with_those_above},
 };
-use meh_proto::{compact_events::Turn, id::ThreadId, step_summary::summarize_steps, thread::Trail};
+use meh_proto::{
+    compact_events::Turn, id::ThreadId, step_summary::summarize_steps, thread::ActivityLog,
+};
 use std::{
     collections::BTreeMap,
     ops::Bound::{Excluded, Unbounded},
@@ -100,7 +102,7 @@ pub async fn read_turn(gateway: Gateway, caller: Caller, asked: ReadTurn) -> Res
     Ok(turn.ok_or_else(gone)?)
 }
 
-pub fn keeps_trail(step: &mut Step, thread: ThreadId, trail: &Trail) -> Result<()> {
+pub fn keeps_trail(step: &mut Step, thread: ThreadId, trail: &ActivityLog) -> Result<()> {
     if store::put_trail(step.tx(), thread, trail)? {
         let seq = trail.seq;
         step.change(move |state: &mut State| state.trails.saved(thread, seq));
@@ -120,7 +122,7 @@ pub fn drop_old_trails(step: &mut Step) -> Result<bool> {
     Ok(old.len() == TRAILS_DROPPED_AT_ONCE)
 }
 
-pub async fn read_trail(gateway: Gateway, caller: Caller, asked: ReadTrail) -> Result<Trail> {
+pub async fn read_trail(gateway: Gateway, caller: Caller, asked: ReadTrail) -> Result<ActivityLog> {
     let thread = asked.thread;
     let (kept, newest) = gateway.with(|core| {
         let view = core.view();

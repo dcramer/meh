@@ -2693,14 +2693,14 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_proto::extension::Kept;
+    use meh_proto::extension::InstalledExtension;
     use std::prelude::v1::test;
 
     #[test]
     fn the_pages_of_an_extension_are_there_until_its_removed() {
         let mut index = Index::default();
         for name in ["files", "sentry"] {
-            let kept = Kept::without_files(&meh_bundle::package(name));
+            let kept = InstalledExtension::without_files(&meh_bundle::package(name));
             index.state.extensions.insert(name.to_owned(), kept);
         }
         let id = |id: &str| id.parse::<ExtensionId>().unwrap();

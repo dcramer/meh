@@ -5,7 +5,7 @@ use super::{
     },
     Agent,
 };
-use crate::profile::{self, Ends, Harness, PaidBy, Site, Ways};
+use crate::profile::{self, AuthMethods, BillingKind, Harness, OAuthFlow, OAuthSite};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -74,7 +74,7 @@ const BEGIN_WHAT_MEANS_MORE: [&str; 19] = [
 pub struct SignIn {
     at: At,
     #[serde(default)]
-    ways: Option<Vec<PaidBy>>,
+    ways: Option<Vec<BillingKind>>,
     #[serde(default)]
     login_args: Vec<String>,
     #[serde(default)]
@@ -200,13 +200,15 @@ impl At {
         }
     }
 
-    fn site(&self) -> Site {
-        Site {
+    fn site(&self) -> OAuthSite {
+        OAuthSite {
             name: self.name.clone(),
             hosts: self.hosts.clone(),
             ends: match self.code.clone() {
-                Code::PasteWhenAsked(asked_for_with) => Ends::WithACodeToPaste { asked_for_with },
-                Code::ShownThere => Ends::WithACodeToEnterThere,
+                Code::PasteWhenAsked(asked_for_with) => {
+                    OAuthFlow::WithACodeToPaste { asked_for_with }
+                }
+                Code::ShownThere => OAuthFlow::WithACodeToEnterThere,
             },
             refuses_with: self.refuses_with.clone(),
         }
@@ -241,7 +243,7 @@ impl SignIn {
             return Err(format!("{what} is only for one with an adapter"));
         }
         let mut ways = self.ways.iter().flatten();
-        if ways.any(|its| *its == PaidBy::Key) {
+        if ways.any(|its| *its == BillingKind::Key) {
             return Err("ways can't have key, which isn't a sign-in".to_owned());
         }
         self.is_a_file_for_sandboxes()
@@ -361,17 +363,17 @@ impl Agent {
         }
     }
 
-    pub(crate) fn ways_it_says(&self) -> Ways {
+    pub(crate) fn ways_it_says(&self) -> AuthMethods {
         let there = self.local.iter().flat_map(|its| &its.accounts);
         let there = there.map(|(way, its)| {
             let (name, is_on_a_plan) = (its.name.clone(), its.on_a_plan);
             (way.clone(), profile::Way { name, is_on_a_plan })
         });
         let ways = self.sign_in.as_ref().map(|its| {
-            let one = || vec![PaidBy::Subscription];
+            let one = || vec![BillingKind::Subscription];
             its.ways.clone().unwrap_or_else(one)
         });
-        Ways {
+        AuthMethods {
             site: self.sign_in.as_ref().map(|its| its.at.site()),
             signs_in_with: ways.unwrap_or_default(),
             takes_its_makers_key: self.in_meh.is_some(),

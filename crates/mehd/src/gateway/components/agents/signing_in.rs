@@ -28,7 +28,7 @@ use meh_link::{
 };
 use meh_proto::{
     id::{DeviceId, ProfileId},
-    profile::{Harness, Site},
+    profile::{Harness, OAuthSite},
 };
 use reading::{PlainText, asks_again, find_complaint, is_about_the_code, read};
 use std::{collections::BTreeMap, time::Duration};
@@ -70,7 +70,7 @@ struct Run {
     caller: Caller,
     group: Option<String>,
     is: Asked,
-    site: Site,
+    site: OAuthSite,
     mark: Option<String>,
     has_begun: bool,
     is_over: bool,
@@ -133,7 +133,7 @@ struct Ours {
     profile: ProfileId,
     group: Option<String>,
     is: Asked,
-    site: Site,
+    site: OAuthSite,
     mark: Option<String>,
     mark_on: MarkOn,
     terminal: Option<u64>,
@@ -171,7 +171,7 @@ impl Heard {
         self.at = self.at.max(end);
     }
 
-    fn closed(&self, site: &Site) -> Closed {
+    fn closed(&self, site: &OAuthSite) -> Closed {
         let since = self.since_the_code.as_ref();
         let shown = since.unwrap_or(&self.all).shown();
         let complaint = find_complaint(site, shown);

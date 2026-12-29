@@ -18,7 +18,7 @@ use meh_proto::{
 
 pub use clicks::{ClickIn, Clicks, SharedDid};
 pub use leads::{Leads, To, leads_to};
-pub use meh_proto::ui::pick::{Line, Pick, Then};
+pub use meh_proto::ui::select::{SelectAction, SelectControl, SelectOption};
 
 pub const FILE: &str = "file";
 pub const CHANGE: &str = "change";

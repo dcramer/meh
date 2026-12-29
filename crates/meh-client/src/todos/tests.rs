@@ -13,7 +13,7 @@ use meh_link::{
     shared::{Connector, Device, McpServer, Profile, Skills, SkillsFrom, UsedIn},
 };
 use meh_proto::{
-    extension::{ExtensionId, Kept, Package},
+    extension::{ExtensionId, InstalledExtension, Package},
     id::{ConnectorId, KeyId},
     profile::Account,
     thread::State,
@@ -143,7 +143,7 @@ impl Home {
     }
 
     fn has_extension(&mut self, name: &str) -> What {
-        let kept = Kept::without_files(&Package::new("{}", ""));
+        let kept = InstalledExtension::without_files(&Package::new("{}", ""));
         self.index.state.extensions.insert(name.into(), kept);
         let extension: ExtensionId = name.parse().unwrap();
         What::Extension { extension }

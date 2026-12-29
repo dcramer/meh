@@ -9,7 +9,7 @@ use meh_link::{
 use meh_proto::{
     content::Block,
     event::ModelChoice,
-    extension::Notes,
+    extension::ExtensionMetadata,
     formatting,
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
 };
@@ -34,7 +34,7 @@ pub struct Errand {
     pub does: String,
     pub jobs: Vec<Job>,
     pub is_done: String,
-    pub notes: Notes,
+    pub notes: ExtensionMetadata,
 }
 
 #[derive(Clone, Debug, PartialEq)]

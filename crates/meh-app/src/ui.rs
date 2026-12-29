@@ -25,7 +25,7 @@ use meh_client::{
         ring_turn,
     },
 };
-use meh_proto::{pr::drawn::Tone, profile::Harness, thread::State};
+use meh_proto::{pr::display::Tone, profile::Harness, thread::State};
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeSet, HashMap},

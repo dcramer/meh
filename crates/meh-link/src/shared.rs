@@ -25,7 +25,7 @@ pub use asked_skill::{AskedFor, AskedSkill, AskedSkills, SkillsFrom, SourceMark}
 pub use facts::{AccountFacts, AgentFacts, Facts, ProviderFacts, SignsIn, Tools};
 use meh_proto::{
     compat_serde::{PreserveUnknown, lenient_de},
-    extension::{ExtensionId, Kept, Notes},
+    extension::{ExtensionId, ExtensionMetadata, InstalledExtension},
     hlc::Stamp,
     id::{ConnectorId, DeviceId, KeyId, ProfileId, ProjectId},
     profile::{Account, Harness},
@@ -599,8 +599,8 @@ pub struct Project {
     pub limits: Limits,
     #[serde(default)]
     pub connectors: BTreeSet<ConnectorId>,
-    #[serde(default, skip_serializing_if = "Notes::is_empty")]
-    pub choices: Notes,
+    #[serde(default, skip_serializing_if = "ExtensionMetadata::is_empty")]
+    pub choices: ExtensionMetadata,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub habitat: Option<HabitatKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -769,7 +769,7 @@ pub struct State {
         deserialize_with = "lenient_de::known",
         skip_serializing_if = "BTreeMap::is_empty"
     )]
-    pub extensions: BTreeMap<String, Kept>,
+    pub extensions: BTreeMap<String, InstalledExtension>,
     #[serde(
         default,
         deserialize_with = "facts::said",

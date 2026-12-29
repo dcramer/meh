@@ -37,7 +37,7 @@ use meh_link::{
 };
 use meh_proto::{
     event::ModelChoice,
-    extension::Notes,
+    extension::ExtensionMetadata,
     goal,
     id::{DeviceId, FileId, ProfileId, ProjectId, QuestionId, ThreadId},
 };
@@ -725,7 +725,7 @@ impl Shell {
             parent: None,
             sender: None,
             title: None,
-            notes: Notes::new(),
+            notes: ExtensionMetadata::new(),
             message: None,
             may_wait: false,
             habitat: None,

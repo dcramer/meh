@@ -23,7 +23,10 @@ use meh_link::api::{
     views::{BeingTried, KeepTried, LookAtPanel, Saw, TriedTab, mark_of},
 };
 use meh_proto::{
-    extension::{self, InFolder, Kept, Package, PageId, PageOf, Reported, TEST, own_id, shortened},
+    extension::{
+        self, InFolder, InstalledExtension, Package, PageId, PageOf, Reported, TEST, own_id,
+        shortened,
+    },
     folder::{Found as InIt, Look, Watched},
     id::ThreadId,
     ui::{Tab, View as Drawn},
@@ -401,7 +404,10 @@ async fn runs_beside(
         glance: glance.map(line),
         ..Tab::default()
     };
-    let kept = it.as_ref().and(shown).map(Kept::without_files);
+    let kept = it
+        .as_ref()
+        .and(shown)
+        .map(InstalledExtension::without_files);
     let prompts = kept.as_ref().filter(|_| drew.is_ok()).map(|kept| {
         let of = (extension.as_str(), kept);
         gateway.with(|core| trial_prompts(&core.view(), asker, its.thread, of))
@@ -415,7 +421,7 @@ async fn runs_beside(
         }),
         icon_of_screens: kept
             .as_ref()
-            .and_then(Kept::icon_of_screens)
+            .and_then(InstalledExtension::icon_of_screens)
             .unwrap_or_default(),
         extension,
         since: its.trial.since,
@@ -517,7 +523,7 @@ pub async fn reads_panel(
         supports_prompt: false,
     };
     match reads_a_panel(gateway, worker, asked).await?.is {
-        Saw::View(view) => Ok(Drawn::in_words(&view)),
+        Saw::View(view) => Ok(Drawn::to_plain_text(&view)),
         Saw::Failed(why) => Err(refused(why)),
     }
 }
@@ -558,7 +564,10 @@ pub async fn keep_tried(
         if !is_same || !is_its {
             return Err(refused(CHANGED));
         }
-        let of = (was.extension.as_str(), &Kept::without_files(&package));
+        let of = (
+            was.extension.as_str(),
+            &InstalledExtension::without_files(&package),
+        );
         let outcome = core.act(&caller, Keep::ForSure, |step| {
             extensions::keep_tried(step, package.clone(), agrees_to.as_deref())
         })?;

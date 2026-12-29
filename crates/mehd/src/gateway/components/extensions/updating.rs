@@ -19,7 +19,7 @@ use meh_link::{
     release::Version,
     shared::{self, Whose},
 };
-use meh_proto::extension::{API, Kept};
+use meh_proto::extension::{API, InstalledExtension};
 use std::time::Duration;
 
 const AGAIN: Duration = Duration::from_secs(60 * 60);
@@ -67,7 +67,10 @@ fn to_put_in(state: &State, settings: &shared::State, own: Version) -> Vec<Offer
     state.shipped.iter().filter(is_due).cloned().collect()
 }
 
-fn without_their_server(state: &State, settings: &shared::State) -> Vec<(String, Kept)> {
+fn without_their_server(
+    state: &State,
+    settings: &shared::State,
+) -> Vec<(String, InstalledExtension)> {
     let servers = settings.extensions.iter().filter_map(|(id, kept)| {
         let now = state.packages.get(&kept.mark)?.kept.clone();
         (!kept.has_the_server_of(&now)).then(|| (id.clone(), now))

@@ -426,7 +426,7 @@ fn is_variable(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extension::{API, Kept, Package};
+    use crate::extension::{API, InstalledExtension, Package};
     use serde_json::{Value, json};
 
     fn said() -> Value {
@@ -705,7 +705,10 @@ mod tests {
                 "client": "1", "hosts": {"acme.dev": "Bearer"}, "commands": {name: said}});
             let its = json!({"api": API, "name": "Acme", "account": account});
             let its = Package::new(json!({"extensions": {"tools.meh": its}}).to_string(), "");
-            let named: Vec<_> = Kept::without_files(&its).commands().into_keys().collect();
+            let named: Vec<_> = InstalledExtension::without_files(&its)
+                .commands()
+                .into_keys()
+                .collect();
             its.can_be_yours().map(|()| named)
         };
         let its = with_git_of("acme", "acme.dev").unwrap();

@@ -362,7 +362,7 @@ fn is_a_value(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extension::{API, Kept, Package};
+    use crate::extension::{API, InstalledExtension, Package};
     use serde_json::{Value, json};
 
     fn said() -> Value {
@@ -533,7 +533,7 @@ mod tests {
             why.contains("provider") && why.contains("come with meh"),
             "{why}"
         );
-        let kept = Kept::without_files(&acme);
+        let kept = InstalledExtension::without_files(&acme);
         assert!(kept.provider().is_some() && !kept.runs_a_program() && !kept.is_an_agent());
     }
 }

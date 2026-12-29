@@ -7,7 +7,7 @@ use meh_client::{
     },
     find::is_many,
     views::{
-        CHANGE, FILE, Leads, Pick, Then, To, leads_to,
+        CHANGE, FILE, Leads, SelectAction, SelectControl, To, leads_to,
         numbers::{chart_layout, last_said, placed},
         unfolding_rows,
     },
@@ -62,7 +62,7 @@ pub struct Around<'a> {
     index: &'a Index,
     pictures: Option<Pictures<'a>>,
     brings: ToBring,
-    on_top: Vec<Pick>,
+    on_top: Vec<SelectControl>,
     picked: Option<&'a Value>,
 }
 
@@ -77,7 +77,7 @@ impl<'a> Around<'a> {
             index,
             pictures,
             brings: to_bring(view),
-            on_top: view.on_top().iter().filter_map(Pick::of).collect(),
+            on_top: view.on_top().iter().filter_map(SelectControl::of).collect(),
             picked,
         }
     }
@@ -170,7 +170,7 @@ fn picks_that_open(view: &View, around: &Around) -> Vec<Value> {
         let all = children.iter().map(|part| picks_that_open(part, around));
         return all.flatten().collect();
     }
-    let mut its = Pick::of(view).map(|its| pick(&its, around));
+    let mut its = SelectControl::of(view).map(|its| pick(&its, around));
     let lines = its.as_mut().and_then(|its| its["lines"].as_array_mut());
     if let Some(lines) = lines {
         lines.retain(|line| !line["opens"].is_null());
@@ -198,13 +198,13 @@ pub fn threads_of(view: &View, index: &Index) -> Vec<Leads> {
     }
 }
 
-fn pick(its: &Pick, around: &Around) -> Value {
+fn pick(its: &SelectControl, around: &Around) -> Value {
     let picked = around.picked.and_then(|at| its.that_opens(at));
     let chosen = picked.unwrap_or(its.chosen.as_ref());
     let lines = its.lines(chosen).into_iter().map(|line| {
         let (opens, does) = match line.then {
-            Then::Opens(at) => (Some(text_of(&at.unwrap_or_default())), None),
-            Then::Does(action) => (None, Some(text_of(&action))),
+            SelectAction::Opens(at) => (Some(text_of(&at.unwrap_or_default())), None),
+            SelectAction::Does(action) => (None, Some(text_of(&action))),
         };
         json!({
             "name": line.label,
@@ -275,7 +275,7 @@ fn drawn(view: &View, around: &Around) -> Value {
             let mark = pictures.mark(path);
             json!({"view": "picture", "path": path, "name": name, "mark": mark})
         }
-        View::Pick { .. } => json!(Pick::of(view).map(|its| pick(&its, around))),
+        View::Pick { .. } => json!(SelectControl::of(view).map(|its| pick(&its, around))),
         View::Rows { rows, find } => {
             let rows = rows.iter().map(|its| row(its, around));
             json!({"view": "rows", "rows": rows.collect::<Vec<_>>(), "find": find})

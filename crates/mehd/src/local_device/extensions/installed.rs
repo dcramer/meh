@@ -533,7 +533,7 @@ impl LocalDevice {
 #[cfg(test)]
 pub(in crate::local_device) mod tests {
     use super::*;
-    use meh_proto::extension::{Fix, Kept, Lack};
+    use meh_proto::extension::{Fix, InstalledExtension, Lack};
     use serde_json::json;
 
     pub fn state_with_an_unchecked_extension() -> State {
@@ -544,7 +544,7 @@ pub(in crate::local_device) mod tests {
         let mut package = Package::new(manifest.to_string(), "");
         let servers = json!({"mcpServers": {"toy": {"command": "toy"}}}).to_string();
         package.files.insert("mcp.json".to_owned(), servers.into());
-        let its = Kept::without_files(&package).with_files_of(&package);
+        let its = InstalledExtension::without_files(&package).with_files_of(&package);
         let mut state = State::default();
         state.extensions.insert("own:toy".to_owned(), its);
         state

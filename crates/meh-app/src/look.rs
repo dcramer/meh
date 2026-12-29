@@ -1,7 +1,7 @@
 use crate::engraving::Sky;
 use gpui_kit::{component::Theme as Component, *};
 use meh_client::look::{self, Colour, Colours, Engraved, Syntax, Theme};
-use meh_proto::pr::drawn::Tone;
+use meh_proto::pr::display::Tone;
 use std::ops::Deref;
 
 #[derive(Clone, Copy)]

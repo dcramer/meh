@@ -47,7 +47,7 @@ use meh_link::{
     place, shared,
 };
 use meh_proto::{
-    extension::{API, Kept, Migration, Package, ours_in},
+    extension::{API, InstalledExtension, Migration, Package, ours_in},
     id::DeviceId,
 };
 use offers::Offer;
@@ -66,7 +66,7 @@ pub struct State {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Loaded {
     package: Package,
-    kept: Kept,
+    kept: InstalledExtension,
     migrations: Vec<Migration>,
 }
 
@@ -77,7 +77,7 @@ impl Loaded {
             release: None,
             ..package
         };
-        let kept = Kept::without_files(&package);
+        let kept = InstalledExtension::without_files(&package);
         let package = match package.can_be_sent_whole() && package.migrations.is_empty() {
             true => package,
             false => package.to_be_fetched(),
@@ -169,7 +169,7 @@ pub fn as_known_to_a_client(view: &View, state: &mut shared::State, knows: u32) 
 }
 
 fn known_to(knows: u32, package: &Package) -> Option<Package> {
-    let kept = Kept::without_files(package);
+    let kept = InstalledExtension::without_files(package);
     let is_somebodys = !package.code.is_empty() && package.is_in_the_old_shape();
     if kept.is_known_to(knows) || is_somebodys {
         return None;
@@ -201,7 +201,11 @@ fn full_package(view: &View, mark: &str) -> Option<Package> {
     view.read(|db| store::package(db, mark)).ok().flatten()
 }
 
-fn newest_if_gone<'a>(view: &'a View, id: &str, kept: &mut Kept) -> Option<&'a Package> {
+fn newest_if_gone<'a>(
+    view: &'a View,
+    id: &str,
+    kept: &mut InstalledExtension,
+) -> Option<&'a Package> {
     let packages = &view.mine::<State>().packages;
     if !packages.contains_key(&kept.mark)
         && let Some(newer) = view.index().state.extensions.get(id)
@@ -211,7 +215,7 @@ fn newest_if_gone<'a>(view: &'a View, id: &str, kept: &mut Kept) -> Option<&'a P
     packages.get(&kept.mark).map(|loaded| &loaded.package)
 }
 
-fn full_newest_if_gone(view: &View, id: &str, kept: &mut Kept) -> Option<Package> {
+fn full_newest_if_gone(view: &View, id: &str, kept: &mut InstalledExtension) -> Option<Package> {
     let packages = &view.mine::<State>().packages;
     if !packages.contains_key(&kept.mark)
         && let Some(newer) = view.index().state.extensions.get(id)
@@ -221,7 +225,7 @@ fn full_newest_if_gone(view: &View, id: &str, kept: &mut Kept) -> Option<Package
     full_package(view, &kept.mark)
 }
 
-fn as_a_device_knows_it(kept: &Kept, knows: u32) -> Option<Kept> {
+fn as_a_device_knows_it(kept: &InstalledExtension, knows: u32) -> Option<InstalledExtension> {
     match kept.is_known_to(knows) {
         true => Some(kept.clone()),
         false => kept.as_known_to(knows),
@@ -300,7 +304,7 @@ pub fn show_what_needs_newer_meh(view: &mut View, worker: DeviceId) {
 }
 
 pub fn only_the_chosen(state: &mut shared::State, index: &Index, worker: DeviceId) {
-    let had_it = |id: &str, kept: &Kept| {
+    let had_it = |id: &str, kept: &InstalledExtension| {
         let info = index.workers.get(&worker);
         let all = info.and_then(|info| info.extensions.checked.as_ref());
         let its = all.and_then(|all| all.get(id));
@@ -314,8 +318,9 @@ pub fn only_the_chosen(state: &mut shared::State, index: &Index, worker: DeviceI
         .collect();
     for id in not_chosen {
         state.agents_wanted.remove(&id);
-        let checks =
-            |kept: &Kept| ours_in(&kept.manifest).is_ok_and(|ours| ours.server.has_to_be_checked());
+        let checks = |kept: &InstalledExtension| {
+            ours_in(&kept.manifest).is_ok_and(|ours| ours.server.has_to_be_checked())
+        };
         if let Some(kept) = state.extensions.get_mut(&id)
             && !(has_threads && (had_it(&id, kept) || !checks(kept)))
         {

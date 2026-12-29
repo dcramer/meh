@@ -10,7 +10,7 @@ use crate::{
     },
     migrate::Failure,
 };
-use meh_proto::extension::{Kept, Package};
+use meh_proto::extension::{InstalledExtension, Package};
 use rusqlite::{Connection, OptionalExtension as _, Transaction};
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -39,7 +39,10 @@ pub fn packages_of_their_own(tx: &Transaction) -> Result<(), Failure> {
         put(tx, &package.mark(), &package)?;
         let sql = "UPDATE settings SET json = json_set(json, '$.package', json(?2))
              WHERE kind = 'extension' AND id = ?1";
-        tx.execute(sql, [id, json(&Kept::without_files(&package))])?;
+        tx.execute(
+            sql,
+            [id, json(&InstalledExtension::without_files(&package))],
+        )?;
     }
     Ok(())
 }

@@ -477,7 +477,7 @@ mod tests {
         pairing::DeviceKind,
         push::PushKeyPair,
     };
-    use meh_proto::extension::{ExtensionId, Kept, Package};
+    use meh_proto::extension::{ExtensionId, InstalledExtension, Package};
     use meh_proto::{
         event::{Event, EventKind},
         id::{ConnectorId, PermissionId, ProfileId, ProjectId, QuestionId},
@@ -797,7 +797,7 @@ mod tests {
     fn an_extension_that_needs_a_sign_in_is_called_by_its_name() {
         let mut index = Index::default();
         let kept = json!({"extensions": {"tools.meh": {"api": 11, "name": "GitHub"}}});
-        let kept = Kept::without_files(&Package::new(kept.to_string(), ""));
+        let kept = InstalledExtension::without_files(&Package::new(kept.to_string(), ""));
         index.state.extensions.insert("github".to_owned(), kept);
         let id: ExtensionId = "github".parse().unwrap();
         let to = SignInTo::Connector {

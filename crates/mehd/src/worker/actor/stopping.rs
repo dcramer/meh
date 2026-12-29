@@ -15,7 +15,7 @@ use meh_link::api::ThreadCommand;
 use meh_proto::{
     event::{Archived, EventKind, NotePermission, Sender},
     formatting,
-    thread::{Stored, WaitsForYou},
+    thread::{PersistedFlags, WaitsForYou},
 };
 use meh_thread::{ArchiveBlocker, Hold, archive_blocker, now_waits_for_you};
 
@@ -184,7 +184,7 @@ impl Actor {
 
     pub(super) fn ends_with(&self, hold: &Hold, by: Option<Sender>) -> Change {
         let archives = hold.archives().map(|why| EventKind::Archived { why, by });
-        let Stored {
+        let PersistedFlags {
             running, goes_on, ..
         } = self.summary.as_stored();
         let ends_a_turn = archives.is_none() || running || goes_on;

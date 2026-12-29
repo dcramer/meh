@@ -1,6 +1,6 @@
-mod words;
+mod path_filter;
 
-pub use words::Words;
+pub use path_filter::PathQuery;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

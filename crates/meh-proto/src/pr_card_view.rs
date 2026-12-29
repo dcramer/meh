@@ -2,7 +2,7 @@ use crate::{
     event::PullRequest,
     pr::{
         PrCard, Size,
-        drawn::{Drawn, Tone},
+        display::{PrDisplay, Tone},
         lasting_name,
     },
     remote::parts_of_a_link,
@@ -38,7 +38,7 @@ impl PrCardView {
         }
         let now = card.map_or_else(|| pr.clone(), |card| card.is_now(pr));
         let link = card.map_or(&pr.url, |card| &card.url);
-        let its = Drawn::from(&now);
+        let its = PrDisplay::from(&now);
         let its_own = lasting_name(&pr.node, &pr.url).into_owned();
         let mut names = vec![its_own, pr.url.clone(), link.clone()];
         names.retain(|name| !name.is_empty());

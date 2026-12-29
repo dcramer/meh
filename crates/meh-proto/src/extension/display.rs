@@ -1,4 +1,4 @@
-use super::spelling::display;
+use super::manifest_compat::display;
 
 pub fn is_experimental(manifest: &str) -> bool {
     display(manifest)["experimental"] == true

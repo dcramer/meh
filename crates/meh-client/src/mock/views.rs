@@ -5,7 +5,7 @@ use meh_link::api::{
     views::{Inside, LookAtPanel, Looked, Panels, Saw},
 };
 use meh_proto::{
-    extension::{Kept, Package},
+    extension::{InstalledExtension, Package},
     folder::{Entry, File, Found, Look},
     formatting,
     ui::{Around, Button, Glance, Icon, Row, Search, Step, Tab, View},
@@ -62,7 +62,7 @@ pub fn adds(index: &mut Index) {
 }
 
 fn keeps(index: &mut Index, id: &str, manifest: &Value) {
-    let kept = Kept::without_files(&Package::new(manifest.to_string(), ""));
+    let kept = InstalledExtension::without_files(&Package::new(manifest.to_string(), ""));
     index.state.extensions.insert(id.to_owned(), kept);
 }
 

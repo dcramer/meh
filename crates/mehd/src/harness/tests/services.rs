@@ -3,7 +3,7 @@ use axum::http::Method;
 use meh_proto::{
     extension::{Agent, Api, Provider},
     id::KeyId,
-    profile::{Account, Harness, InASandbox, Ways},
+    profile::{Account, AuthMethods, Harness, SandboxAuth},
 };
 use serde_json::json;
 
@@ -187,12 +187,14 @@ fn the_apps_and_the_device_agree_on_which_accounts_can_be_in_a_sandbox() {
     for of in Harness::IN_MEH.into_iter().chain([added]) {
         for account in &accounts {
             let says = match Described::default().gets_to_its_models(of, account, Some(&provider)) {
-                Some(GetsToItsModels::Itself { .. }) => InASandbox::SignsInApart,
-                Some(GetsToItsModels::ThroughMeh { .. }) => InASandbox::ThroughMeh,
-                None => InASandbox::CantRun,
+                Some(GetsToItsModels::Itself { .. }) => SandboxAuth::SignsInApart,
+                Some(GetsToItsModels::ThroughMeh { .. }) => SandboxAuth::ThroughMeh,
+                None => SandboxAuth::CantRun,
             };
             assert_eq!(
-                Ways::as_built(of).unwrap_or_default().in_a_sandbox(account),
+                AuthMethods::as_built(of)
+                    .unwrap_or_default()
+                    .in_a_sandbox(account),
                 says,
                 "{of:?} with {account:?}"
             );
@@ -214,7 +216,7 @@ fn the_apps_and_the_device_agree_on_which_accounts_can_be_in_a_sandbox() {
         let described = Described::by_extensions([(added, agent)]);
         for account in accounts.iter().filter(|account| ways.takes(account)) {
             let models = described.gets_to_its_models(added, account, Some(&provider));
-            let is_there = ways.in_a_sandbox(account) != InASandbox::CantRun;
+            let is_there = ways.in_a_sandbox(account) != SandboxAuth::CantRun;
             assert_eq!(models.is_some(), is_there, "{its} with {account:?}");
         }
     }

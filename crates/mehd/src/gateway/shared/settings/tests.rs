@@ -124,9 +124,11 @@ fn some_of_each(state: &mut State) {
     let heard_as = ["Kramer".to_owned()].into();
     state.words.insert("Cramer".into(), Word { heard_as });
     state.extensions_off.insert("own:off".into());
-    let package = extension::Kept::without_files(&extension::Package::new("{}", "code"));
+    let package =
+        extension::InstalledExtension::without_files(&extension::Package::new("{}", "code"));
     state.extensions.insert("own:off".into(), package);
-    let package = extension::Kept::without_files(&extension::Package::new("{}", "agent"));
+    let package =
+        extension::InstalledExtension::without_files(&extension::Package::new("{}", "agent"));
     state.extensions.insert("own:agent".into(), package);
     state.agents_wanted.insert("own:agent".into());
     state.extensions_gone.insert("own:gone".into(), stamp);

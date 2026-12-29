@@ -10,7 +10,7 @@ const GONE: &str = "tags";
 const OLD_SCOPES: &str = "may";
 const IN_A_PANEL: [&str; 4] = ["name", "icon", "opens", "draws"];
 const IN_SCREENS: [&str; 2] = ["name", "icon"];
-const AS_AN_OLDER_ENGINE_LOADS_IT: &str = include_str!("spelling/older.js");
+const AS_AN_OLDER_ENGINE_LOADS_IT: &str = include_str!("manifest_compat/older.js");
 
 enum Said {
     Alike,
@@ -192,7 +192,7 @@ impl Moved {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Spelled {
+pub struct NormalizedManifest {
     pub ours: Value,
     pub mistake: Option<String>,
 }
@@ -218,7 +218,7 @@ fn leaves_out_what_says_nothing(ours: &mut Value) {
     }
 }
 
-fn renewed(mut ours: Value, display: Option<Value>) -> Spelled {
+fn renewed(mut ours: Value, display: Option<Value>) -> NormalizedManifest {
     let mut mistakes = vec![];
     if let Some(its) = ours.as_object_mut() {
         its.retain(|name, value| name != GONE && !value.is_null());
@@ -243,7 +243,7 @@ fn renewed(mut ours: Value, display: Option<Value>) -> Spelled {
         its.insert("display".to_owned(), display);
     }
     let mistake = mistakes.into_iter().next();
-    Spelled { ours, mistake }
+    NormalizedManifest { ours, mistake }
 }
 
 fn is_only_new(ours: &mut Value, display: Option<&Value>) -> Result<(), String> {
@@ -263,11 +263,11 @@ fn is_only_new(ours: &mut Value, display: Option<&Value>) -> Result<(), String> 
     Ok(())
 }
 
-pub fn read_block(ours: Value) -> Result<Spelled, String> {
+pub fn read_block(ours: Value) -> Result<NormalizedManifest, String> {
     read_both(ours, None)
 }
 
-fn read_both(mut ours: Value, display: Option<Value>) -> Result<Spelled, String> {
+fn read_both(mut ours: Value, display: Option<Value>) -> Result<NormalizedManifest, String> {
     let api = ours["api"].as_u64().unwrap_or_default();
     if api < ONE_SHAPE.into() {
         return Ok(renewed(ours, display));
@@ -276,12 +276,12 @@ fn read_both(mut ours: Value, display: Option<Value>) -> Result<Spelled, String>
         is_only_new(&mut ours, display.as_ref())?;
     }
     let mistake = None;
-    Ok(Spelled { ours, mistake })
+    Ok(NormalizedManifest { ours, mistake })
 }
 
 pub struct Manifest {
     whole: Value,
-    pub said: Spelled,
+    pub said: NormalizedManifest,
 }
 
 impl Manifest {

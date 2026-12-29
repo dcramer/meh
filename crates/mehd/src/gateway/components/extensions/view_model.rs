@@ -39,7 +39,8 @@ use meh_link::{
 };
 use meh_proto::{
     extension::{
-        ExtensionId, Kept, Needs, Ours, is_experimental, is_own, name_of, ours_in, shortened,
+        ExtensionId, InstalledExtension, Needs, Ours, is_experimental, is_own, name_of, ours_in,
+        shortened,
     },
     formatting,
     profile::Harness,
@@ -137,7 +138,7 @@ struct ExtensionSummary {
 }
 
 impl ExtensionSummary {
-    fn from_kept(id: &str, kept: &Kept) -> Self {
+    fn from_kept(id: &str, kept: &InstalledExtension) -> Self {
         let manifest: Value = serde_json::from_str(&kept.manifest).unwrap_or_default();
         let ours = ours_in(&kept.manifest);
         Self {
@@ -174,7 +175,7 @@ impl ExtensionSummary {
     }
 }
 
-pub(super) fn display_name(id: &str, kept: &Kept) -> String {
+pub(super) fn display_name(id: &str, kept: &InstalledExtension) -> String {
     let name = kept.name().unwrap_or_else(|| name_of(id).to_owned());
     truncate_single_line(&name, MAX_NAME_LEN)
 }
@@ -200,7 +201,7 @@ fn button(label: &str, name: String, does: Does) -> Button {
 
 struct OfferEntry {
     summary: ExtensionSummary,
-    kept: Kept,
+    kept: InstalledExtension,
     offer: Offer,
     yours: Yours,
     files_changed: Option<usize>,

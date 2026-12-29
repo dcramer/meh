@@ -54,7 +54,7 @@ impl Bench {
         script.starting + usize::from(runs)
     }
 
-    fn doing(&self, thread: ThreadId) -> Doing {
+    fn doing(&self, thread: ThreadId) -> Activity {
         self.worker.summary(thread).unwrap().now().doing
     }
 }
@@ -64,7 +64,7 @@ async fn stopping_an_agent_that_starts_ends_it_and_keeps_the_message() {
     for meanwhile in Meanwhile::ALL {
         let mut bench = Bench::new();
         let thread = bench.thread_that_starts().await;
-        assert_eq!(bench.doing(thread), Doing::Starting);
+        assert_eq!(bench.doing(thread), Activity::Starting);
         bench.at_that_moment(meanwhile);
         meh_testing::soon(bench.worker.stop_turn(thread)).await.ok();
         bench.is_settled().await;
@@ -101,7 +101,7 @@ async fn archiving_a_thread_whose_agent_starts_ends_it_and_keeps_the_message() {
         meh_testing::soon(archived).await.unwrap();
         bench.is_settled().await;
         assert_eq!(bench.agents_left(), 0, "{meanwhile:?}");
-        assert_eq!(bench.doing(thread), Doing::Archived, "{meanwhile:?}");
+        assert_eq!(bench.doing(thread), Activity::Archived, "{meanwhile:?}");
         bench.starts_at_once();
         bench.worker.restore(thread).await.unwrap();
         bench.is_settled().await;
@@ -147,7 +147,7 @@ async fn what_comes_while_an_agent_starts_goes_with_what_it_starts_for() {
     let thread = bench.thread_that_starts().await;
     meh_testing::soon(bench.say_as_a_person(thread, "two")).await;
     meh_testing::soon(bench.tell(thread, "three")).await;
-    assert_eq!(bench.doing(thread), Doing::Starting);
+    assert_eq!(bench.doing(thread), Activity::Starting);
     bench.starts_slowly().notify_one();
     bench.started().await;
     bench.is_settled().await;
@@ -194,7 +194,7 @@ async fn an_agent_with_nothing_left_to_hear_stops_starting_and_gives_its_place_b
         let summary = bench.worker.summary(thread).unwrap();
         assert_eq!(
             (summary.now().doing, summary.now().failed),
-            (Doing::Over, false)
+            (Activity::Over, false)
         );
         bench.starts_at_once();
         bench.setup.script = None;
@@ -234,7 +234,7 @@ async fn stopping_after_setup_while_the_agent_starts_ends_the_turn() {
         .unwrap();
     bench.is_settled().await;
     let summary = bench.worker.summary(thread).unwrap();
-    assert_eq!(summary.now().doing, Doing::Over);
+    assert_eq!(summary.now().doing, Activity::Over);
     assert_eq!(summary.waits_for_you, Some(YouStoppedIt));
     assert_eq!(bench.agents_left(), 0);
     bench.starts_at_once();
@@ -280,7 +280,7 @@ async fn an_agent_that_began_to_start_before_someone_signed_in_starts_again() {
     bench.worker.signed_in(BTreeSet::from([bench.profile]));
     bench.at_that_moment(Meanwhile::NeedsASignIn);
     bench.is_starting(2).await;
-    assert_eq!(bench.doing(thread), Doing::Starting);
+    assert_eq!(bench.doing(thread), Activity::Starting);
     bench.at_that_moment(Meanwhile::Succeeds);
     bench.started().await;
     assert_eq!(bench.fake.heard(), ["send one"]);

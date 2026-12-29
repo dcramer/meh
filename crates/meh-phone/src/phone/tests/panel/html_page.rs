@@ -326,7 +326,7 @@ fn open_account_page(extension: &str, looked: &Looked) -> TestPage {
     its.says.holds("StartThread");
     let mut index = Box::new((*its.bench.actor.board.index).clone());
     let package = meh_proto::extension::Package::new("{}", "a");
-    let mut kept = meh_proto::extension::Kept::without_files(&package);
+    let mut kept = meh_proto::extension::InstalledExtension::without_files(&package);
     kept.installation = Some("1-0".into());
     index.state.extension_facts = None;
     index.state.extensions.insert(extension.to_owned(), kept);

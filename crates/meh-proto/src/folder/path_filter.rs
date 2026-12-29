@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 
-pub struct Words(Vec<String>);
+pub struct PathQuery(Vec<String>);
 
-impl Words {
+impl PathQuery {
     pub const MOST_FOUND: usize = 50;
 
     pub fn of(typed: &str) -> Self {

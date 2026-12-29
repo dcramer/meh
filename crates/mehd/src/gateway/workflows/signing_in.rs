@@ -19,7 +19,7 @@ mod tests {
     use crate::gateway::bench::{Bench, Laptop, Worker, hello};
     use meh_link::api::{Scope, What, WorkerCommand, WorkerInfo, mcp::Links};
     use meh_proto::{
-        extension::{API, Kept, ONE_SHAPE, Package},
+        extension::{API, InstalledExtension, ONE_SHAPE, Package},
         id::ProfileId,
         profile::Harness,
     };
@@ -79,7 +79,7 @@ mod tests {
                     _ => {}
                 }
             };
-            let has: Kept = sent.expect("it was told what's on");
+            let has: InstalledExtension = sent.expect("it was told what's on");
             assert_eq!(begins.mark, Some(has.package().unwrap().mark()));
             assert_eq!(has.mark == package.mark(), knows_extensions == API);
         }

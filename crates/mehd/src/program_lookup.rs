@@ -1,5 +1,5 @@
 use crate::{home::home_folder, search_path::found_in, timed_command::answer_within};
-use meh_proto::extension::{FoundPrograms, Needed};
+use meh_proto::extension::{FoundPrograms, RequiredProgram};
 use std::{
     path::{Path, PathBuf},
     process::Command,
@@ -20,7 +20,7 @@ fn find_macos_app(app: &str) -> Option<PathBuf> {
     all.find(|program| program.is_file())
 }
 
-fn find_program(needed: &Needed, path: &str) -> Option<PathBuf> {
+fn find_program(needed: &RequiredProgram, path: &str) -> Option<PathBuf> {
     let mut programs = needed.programs().iter();
     let in_path = programs.find_map(|name| found_in(path, name));
     let is_mac = cfg!(target_os = "macos");
@@ -30,14 +30,14 @@ fn find_program(needed: &Needed, path: &str) -> Option<PathBuf> {
     })
 }
 
-pub fn find_programs(needed: &[Needed], path: &str) -> FoundPrograms {
+pub fn find_programs(needed: &[RequiredProgram], path: &str) -> FoundPrograms {
     let found = needed
         .iter()
         .filter_map(|it| Some((it.key().to_owned(), find_program(it, path)?)));
     found.collect()
 }
 
-async fn meets_version(needed: &Needed, program: &Path, path: &str) -> bool {
+async fn meets_version(needed: &RequiredProgram, program: &Path, path: &str) -> bool {
     if !needed.has_a_version() {
         return true;
     }
@@ -49,10 +49,10 @@ async fn meets_version(needed: &Needed, program: &Path, path: &str) -> bool {
 }
 
 pub async fn unmet_requirements<'a>(
-    needed: &'a [Needed],
+    needed: &'a [RequiredProgram],
     found: &FoundPrograms,
     path: &str,
-) -> Vec<&'a Needed> {
+) -> Vec<&'a RequiredProgram> {
     let mut missing = vec![];
     for it in needed {
         let ok = match found.get(it.key()) {
@@ -88,7 +88,7 @@ mod tests {
     use serde_json::json;
     use std::{fs, os::unix::fs::symlink};
 
-    fn needs(version: &str) -> Vec<Needed> {
+    fn needs(version: &str) -> Vec<RequiredProgram> {
         let from = "https://acme.dev";
         let toy = json!({"program": ["toy-stable", "toy"], "version": version, "from": from});
         let uv = json!({"program": "wheel-of-a-toy", "from": from});

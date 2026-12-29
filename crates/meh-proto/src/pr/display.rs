@@ -18,7 +18,7 @@ pub enum Tone {
     derive(ts_rs::TS),
     ts(rename = "PullRequestDrawn")
 )]
-pub struct Drawn {
+pub struct PrDisplay {
     pub number: u64,
     pub title: String,
     pub is_open: bool,
@@ -29,7 +29,7 @@ pub struct Drawn {
     pub says: String,
 }
 
-impl Drawn {
+impl PrDisplay {
     pub fn is_called(&self, words: &str) -> bool {
         let name = format!("#{} {}", self.number, self.title).to_lowercase();
         let words = words.to_lowercase();
@@ -37,7 +37,7 @@ impl Drawn {
     }
 }
 
-impl From<&PullRequest> for Drawn {
+impl From<&PullRequest> for PrDisplay {
     fn from(pr: &PullRequest) -> Self {
         Self {
             number: pr.number,
@@ -168,7 +168,7 @@ mod tests {
     #[test]
     fn a_draft_looks_like_one_unless_it_has_conflicts() {
         let drafts = every().into_iter().filter(|pr| pr.state == PrState::Draft);
-        let drawn: Vec<_> = drafts.map(|pr| Drawn::from(&pr)).collect();
+        let drawn: Vec<_> = drafts.map(|pr| PrDisplay::from(&pr)).collect();
         let icons: Vec<_> = drawn.iter().map(|it| it.icon).collect();
         let draft = "git-pull-request-draft";
         assert_eq!(icons, [draft, draft, "git-merge-conflict"]);
@@ -179,7 +179,7 @@ mod tests {
     #[test]
     fn it_says_where_to_open_it() {
         for pr in every() {
-            let drawn = serde_json::to_value(Drawn::from(&pr)).unwrap();
+            let drawn = serde_json::to_value(PrDisplay::from(&pr)).unwrap();
             assert_eq!(drawn["url"], "https://example.com/482");
         }
     }

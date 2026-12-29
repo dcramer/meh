@@ -10,8 +10,8 @@ use meh_link::{
 };
 use meh_proto::{
     event::{FileChange, PullRequest},
-    extension::{Notes, TEST, fits, fits_a_project},
-    folder::{Entry, Look, Words},
+    extension::{ExtensionMetadata, TEST, fits, fits_a_project},
+    folder::{Entry, Look, PathQuery},
     id::{ProjectId, ThreadId},
 };
 use serde::{Deserialize, Deserializer, Serialize};
@@ -213,7 +213,7 @@ impl MockThread {
                 "checks": "none", "changes_requested": false});
             serde_json::from_value::<PullRequest>(its).map_err(|why| format!("pull_request: {why}"))
         });
-        let saved = |its: &Option<Value>| -> Notes {
+        let saved = |its: &Option<Value>| -> ExtensionMetadata {
             let its = its.iter().filter(|its| !its.is_null());
             its.map(|its| (extension.to_owned(), its.clone())).collect()
         };
@@ -240,7 +240,7 @@ impl MockThread {
             Look::Read { path } => self.reads(path),
             Look::List { path } => self.lists(path),
             Look::Search { words } => {
-                let words = Words::of(words);
+                let words = PathQuery::of(words);
                 let all = self.those_there()?.map(String::as_str);
                 let all = all.filter(|_| !words.is_empty());
                 Some(Ok(json!(words.best(all, |_| true))))

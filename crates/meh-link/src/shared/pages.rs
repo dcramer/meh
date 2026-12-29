@@ -65,7 +65,7 @@ mod tests {
         shared::{Project, SignedIn, setting::CantSet},
     };
     use meh_proto::{
-        extension::{Kept, Package},
+        extension::{InstalledExtension, Package},
         id::ProjectId,
     };
     use serde_json::json;
@@ -85,7 +85,7 @@ mod tests {
             ours["account"] = account;
         }
         let manifest = json!({"name": name, "extensions": {"tools.meh": ours}}).to_string();
-        let mut kept = Kept::without_files(&Package::new(manifest, ""));
+        let mut kept = InstalledExtension::without_files(&Package::new(manifest, ""));
         kept.on_since_ms = on_since_ms;
         state.extensions.insert(name.to_owned(), kept);
     }
@@ -201,7 +201,7 @@ mod tests {
             }}
         })
         .to_string();
-        let kept = Kept::without_files(&Package::new(manifest, ""));
+        let kept = InstalledExtension::without_files(&Package::new(manifest, ""));
         state.extensions.insert("sentry".to_owned(), kept);
         signs_in(&mut state, "sentry");
         state.settle(1);
@@ -282,7 +282,7 @@ mod tests {
             }}
         })
         .to_string();
-        let kept = Kept::without_files(&Package::new(manifest, ""));
+        let kept = InstalledExtension::without_files(&Package::new(manifest, ""));
         state.extensions.insert("sentry".to_owned(), kept);
         signs_in(&mut state, "sentry");
         state.settle(1);
@@ -336,7 +336,7 @@ mod tests {
             }}
         })
         .to_string();
-        let kept = Kept::without_files(&Package::new(manifest, ""));
+        let kept = InstalledExtension::without_files(&Package::new(manifest, ""));
         state.extensions.insert("sentry".to_owned(), kept);
         state.only_facts();
         assert!(state.extensions.is_empty());

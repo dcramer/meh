@@ -80,7 +80,7 @@ fn settings_that_write_need_settings_and_an_older_meh_gets_them_without() {
             "{said}"
         );
     }
-    let kept = Kept::without_files(&its(3, true)).with_files_of(&its(3, true));
+    let kept = InstalledExtension::without_files(&its(3, true)).with_files_of(&its(3, true));
     let older = kept.as_known_to(2).unwrap();
     let settings = ours_in(&older.manifest).unwrap().settings;
     assert!(settings.is_some_and(|its| !its.writes));
@@ -111,7 +111,7 @@ fn an_older_meh_gets_one_without_its_options_and_each_needs_a_name() {
     }
     let package = its(16, auto_fix());
     assert_eq!(package.is_all_known(), Ok(()));
-    let kept = Kept::without_files(&package).with_files_of(&package);
+    let kept = InstalledExtension::without_files(&package).with_files_of(&package);
     assert_eq!(kept.options()["auto_fix"].name, "Auto-fix");
     let older = kept.as_known_to(15).unwrap();
     assert!(older.is_known_to(15) && older.options().is_empty());
@@ -138,7 +138,7 @@ fn a_page_of_an_account_needs_a_newer_meh() {
 fn an_older_meh_gets_no_page_of_an_account_but_every_other_one() {
     let older = |also: Value| {
         let its = with_a_page_of_its_account(also);
-        let kept = Kept::without_files(&its).with_files_of(&its);
+        let kept = InstalledExtension::without_files(&its).with_files_of(&its);
         kept.as_known_to(2)
     };
     assert_eq!(older(json!({})), None, "nothing is left of it");
@@ -163,7 +163,7 @@ fn one_that_says_which_programs_it_needs_is_for_a_newer_meh() {
     assert_eq!(its.is_all_known(), Ok(()));
     let why = needs_uv(SINCE_PROGRAMS - 1).is_all_known();
     assert!(why.unwrap_err().contains(r#""api": 6"#));
-    let kept = Kept::without_files(&its).with_files_of(&its);
+    let kept = InstalledExtension::without_files(&its).with_files_of(&its);
     assert!(kept.as_known_to(SINCE_PROGRAMS).is_some());
     assert!(kept.as_known_to(SINCE_PROGRAMS - 1).is_none());
 }
@@ -181,7 +181,7 @@ fn one_that_runs_on_the_device_is_for_a_newer_meh() {
     assert!(its.is_all_known().is_ok() && its.runs_on_the_device());
     let why = on_device(3).is_all_known().unwrap_err();
     assert!(why.contains(r#""api": 4"#), "{why}");
-    let kept = Kept::without_files(&its).with_files_of(&its);
+    let kept = InstalledExtension::without_files(&its).with_files_of(&its);
     assert_eq!(kept.as_known_to(4).unwrap().package(), Some(its));
 }
 
@@ -221,7 +221,7 @@ fn an_older_meh_gets_one_without_its_command_and_keeps_the_rest() {
     let server = json!({"type": "http", "url": "https://mcp.acme.dev/mcp"});
     let servers = json!({"mcpServers": {"acme": server}}).to_string();
     package.files.insert(SERVERS.to_owned(), servers.into());
-    let mut kept = Kept::without_files(&package).with_files_of(&package);
+    let mut kept = InstalledExtension::without_files(&package).with_files_of(&package);
     kept.installation = Some("one".to_owned());
     assert_eq!(kept.commands().keys().collect::<Vec<_>>(), ["acme"]);
     let older = kept.as_known_to(2).unwrap();
@@ -245,13 +245,13 @@ fn an_older_meh_gets_one_without_its_command_and_keeps_the_rest() {
     let mut both = package.clone();
     both.manifest = json!({"extensions": {"tools.meh": its}}).to_string().into();
     assert_eq!(both.is_all_known(), Ok(()));
-    let both = Kept::without_files(&both).with_files_of(&both);
+    let both = InstalledExtension::without_files(&both).with_files_of(&both);
     for (api, has) in [(API, 3), (14, 2), (13, 1), (3, 1), (2, 0)] {
         assert_eq!(both.as_known_to(api).unwrap().commands().len(), has);
     }
 
     let only_a_command = Package::new(package.manifest.clone(), "");
-    let kept = Kept::without_files(&only_a_command).with_files_of(&only_a_command);
+    let kept = InstalledExtension::without_files(&only_a_command).with_files_of(&only_a_command);
     assert_eq!(kept.as_known_to(2), None, "nothing is left of it");
 
     let mut its = with_a_command();
@@ -261,7 +261,7 @@ fn an_older_meh_gets_one_without_its_command_and_keeps_the_rest() {
     its["account"]["commands"]["acme"] =
         json!({"github": "acme/cli", "since": "1.2.3", "file": {"linux-x64": "acme"}});
     let its = Package::new(json!({"extensions": {"tools.meh": its}}).to_string(), "");
-    let kept = Kept::without_files(&its).with_files_of(&its);
+    let kept = InstalledExtension::without_files(&its).with_files_of(&its);
     let older = kept.as_known_to(14).unwrap();
     assert!(
         older.commands().is_empty(),
@@ -280,7 +280,7 @@ fn one_that_brings_an_agent_is_for_a_newer_meh() {
     assert_eq!(codex.is_all_known(), Ok(()));
     let why = brings(4).is_all_known().unwrap_err();
     assert!(why.contains(r#""api": 5"#), "{why}");
-    let kept = Kept::without_files(&codex).with_files_of(&codex);
+    let kept = InstalledExtension::without_files(&codex).with_files_of(&codex);
     assert_eq!(kept.agent("codex"), Some(Harness::Codex));
     assert_eq!(kept.as_known_to(4), None);
     assert_eq!(
@@ -315,7 +315,7 @@ fn an_older_meh_doesnt_get_one_that_brings_an_agent_with_an_adapter() {
             "without {needed}"
         );
     }
-    let kept = Kept::without_files(&acme).with_files_of(&acme);
+    let kept = InstalledExtension::without_files(&acme).with_files_of(&acme);
     assert_eq!(kept.as_known_to(6), None);
     assert_eq!(
         kept.as_known_to(7).unwrap().agent("acme"),
@@ -336,7 +336,7 @@ fn one_that_brings_a_provider_is_for_a_newer_meh() {
     assert_eq!(acme.is_all_known(), Ok(()));
     let why = brings(4).is_all_known().unwrap_err();
     assert!(why.contains(r#""api": 5"#), "{why}");
-    let kept = Kept::without_files(&acme).with_files_of(&acme);
+    let kept = InstalledExtension::without_files(&acme).with_files_of(&acme);
     assert_eq!(kept.as_known_to(4), None);
     assert_eq!(kept.as_known_to(5).unwrap().provider(), kept.provider());
 }
@@ -374,7 +374,7 @@ fn an_older_meh_gets_an_agent_without_the_kinds_of_api_it_doesnt_know() {
         let manifest = json!({"name": "acme", "extensions": {"tools.meh": ours}});
         let package = Package::new(manifest.to_string(), "");
         let known = package.is_all_known();
-        let kept = Kept::without_files(&package).with_files_of(&package);
+        let kept = InstalledExtension::without_files(&package).with_files_of(&package);
         (kept, known)
     };
     let older = SINCE_PI_MESSAGES - 1;
@@ -386,7 +386,7 @@ fn an_older_meh_gets_an_agent_without_the_kinds_of_api_it_doesnt_know() {
     let for_older = its.as_known_to(older).unwrap();
     assert!(for_older.is_known_to(older));
     assert_ne!(for_older.mark, its.mark);
-    let spoken = |kept: &Kept| -> Vec<Api> {
+    let spoken = |kept: &InstalledExtension| -> Vec<Api> {
         let agent = kept.agent_with_an_adapter().unwrap();
         agent.all_it_speaks().collect()
     };
@@ -399,9 +399,9 @@ fn an_older_meh_gets_an_agent_without_the_kinds_of_api_it_doesnt_know() {
         let manifest = json!({"name": "acme", "extensions": {"tools.meh": ours}});
         let package = Package::new(manifest.to_string(), "");
         assert_eq!(package.is_all_known(), Ok(()));
-        Kept::without_files(&package).with_files_of(&package)
+        InstalledExtension::without_files(&package).with_files_of(&package)
     };
-    let called = |its: &Kept| {
+    let called = |its: &InstalledExtension| {
         [
             its.name(),
             its.provider_name(),
@@ -419,7 +419,7 @@ fn an_older_meh_gets_an_agent_without_the_kinds_of_api_it_doesnt_know() {
     later["api"] = json!(API + 1);
     later["provider"]["thinks"] = json!(true);
     let manifest = json!({"extensions": {"tools.meh": later}}).to_string();
-    let later = Kept::without_files(&Package::new(manifest, ""));
+    let later = InstalledExtension::without_files(&Package::new(manifest, ""));
     assert_eq!(later.provider(), None);
     assert_eq!(called(&later), called(&its));
     let for_older = its.as_known_to(older).unwrap();
@@ -513,7 +513,7 @@ fn an_older_meh_doesnt_get_one_that_signs_in_or_speaks_a_newer_protocol() {
     for agent in [one_that_signs_in(), only_newer] {
         let acme = an_agent(9, &agent);
         assert_eq!(acme.is_all_known(), Ok(()));
-        let kept = Kept::without_files(&acme).with_files_of(&acme);
+        let kept = InstalledExtension::without_files(&acme).with_files_of(&acme);
         assert_eq!(kept.as_known_to(8), None);
         assert!(kept.as_known_to(9).is_some());
     }
@@ -530,7 +530,9 @@ fn an_older_meh_isnt_sent_a_field_it_doesnt_know_in_any_spelling() {
     its.insert("speaks".to_owned(), json!(["messages"]));
     let to_an_older_one = |agent: &Value| {
         let its = an_agent(9, agent);
-        Kept::without_files(&its).with_files_of(&its).as_known_to(8)
+        InstalledExtension::without_files(&its)
+            .with_files_of(&its)
+            .as_known_to(8)
     };
     assert!(to_an_older_one(&keys_only).is_some());
     for (field, empty) in [
@@ -553,7 +555,9 @@ fn an_older_meh_only_gets_an_agent_that_runs_in_a_sandbox() {
             "program": {"version": "1.2.0", "get": program}});
         let its = an_agent(11, &its);
         assert_eq!(its.is_all_known(), Ok(()));
-        Kept::without_files(&its).with_files_of(&its).as_known_to(8)
+        InstalledExtension::without_files(&its)
+            .with_files_of(&its)
+            .as_known_to(8)
     };
     let older = to_an_older_one(true).unwrap();
     assert!(older.agent_with_an_adapter().is_some());
@@ -569,6 +573,6 @@ fn one_that_signs_in_for_sandboxes_is_for_a_newer_meh() {
     assert_eq!(acme.is_all_known(), Ok(()));
     let refused = an_agent(9, &its).is_all_known().unwrap_err();
     assert!(refused.contains(r#""api": 10"#), "{refused}");
-    let kept = Kept::without_files(&acme).with_files_of(&acme);
+    let kept = InstalledExtension::without_files(&acme).with_files_of(&acme);
     assert_eq!(kept.as_known_to(9), None);
 }

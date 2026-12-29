@@ -65,7 +65,7 @@ fn a_pull_request(state: PrState, checks: Checks) -> PullRequest {
 }
 
 type Change = (&'static str, fn(&mut Summary));
-type Row = (&'static [Change], Option<Need>, Doing, bool, Mark);
+type Row = (&'static [Change], Option<UserAction>, Activity, bool, Mark);
 
 const RUNS: Change = ("runs", |it| it.running = true);
 const BLOCKED: Change = ("held up", |it| {
@@ -103,15 +103,15 @@ fn with(changes: &[Change]) -> Summary {
 
 #[test]
 fn every_state_and_what_comes_before_what() {
-    use super::Later::{AfterYou, Paused, Waiting, WakeUp};
-    use Doing::{Archived, Later, Over, Starting, Working};
+    use super::IdleReason::{AfterYou, Paused, Waiting, WakeUp};
+    use ActiveWork::{Background, HeldUp, Turn};
+    use Activity::{Archived, Later, Over, Starting, Working};
     use Mark::{Done, Failed, Idle, NeedsYou, Running};
-    use Need::{Answer, SignIn};
-    use Work::{Background, HeldUp, Turn};
+    use UserAction::{Answer, SignIn};
     let pause = |goes_on| {
         Later(Paused(Pause {
             until_ms: 5,
-            why: PausedBy::Limit,
+            why: PauseReason::Limit,
             goes_on,
         }))
     };
@@ -284,13 +284,13 @@ fn no_fields_together_say_what_cant_be() {
         let mut summary = with(&some);
         let (now, goes_on) = (summary.now(), summary.goes_on_by_itself());
         let needs_you = now.needs.is_some();
-        let is_over = matches!(now.doing, Doing::Over | Doing::Archived);
+        let is_over = matches!(now.doing, Activity::Over | Activity::Archived);
         assert!(!(needs_you && is_over), "{names:?}: it needs you");
         assert!(!(goes_on && is_over), "{names:?}: more comes");
         assert!(goes_on || !now.is_in_a_turn() || needs_you, "{names:?}");
         assert_eq!(needs_you, summary.mark() == Mark::NeedsYou, "{names:?}");
         if summary.archived.is_some() {
-            assert_eq!(now.doing, Doing::Archived, "{names:?}");
+            assert_eq!(now.doing, Activity::Archived, "{names:?}");
             assert!(!now.is_running(), "{names:?}");
         } else {
             assert_eq!(now.is_in_a_turn(), summary.running, "{names:?}");
@@ -298,7 +298,7 @@ fn no_fields_together_say_what_cant_be() {
             assert_eq!(now.is_running(), has_work, "{names:?}: updates wait");
         }
         summary.unread = Some(1);
-        let is_quiet = !needs_you && !now.is_running() && now.doing != Doing::Starting;
+        let is_quiet = !needs_you && !now.is_running() && now.doing != Activity::Starting;
         assert!(!summary.is_unread() || is_quiet, "{names:?}");
         summary.pr = None;
         assert_eq!(summary.now(), now, "{names:?}: a pull request isn't work");
@@ -317,23 +317,32 @@ fn a_pause_says_why_and_whether_your_message_waits_for_it() {
         (pause.why, pause.goes_on, goes_out)
     };
     let cut_off = Some(CutOff::Meh);
-    assert_eq!(paused(true, false, None), (PausedBy::Limit, true, Some(5)));
-    assert_eq!(paused(false, false, None), (PausedBy::Limit, false, None));
-    let without = PausedBy::LimitWithoutATime;
+    assert_eq!(
+        paused(true, false, None),
+        (PauseReason::Limit, true, Some(5))
+    );
+    assert_eq!(
+        paused(false, false, None),
+        (PauseReason::Limit, false, None)
+    );
+    let without = PauseReason::LimitWithoutATime;
     assert_eq!(paused(true, true, None), (without, true, None));
-    assert_eq!(paused(true, false, cut_off), (PausedBy::CutOff, true, None));
+    assert_eq!(
+        paused(true, false, cut_off),
+        (PauseReason::CutOff, true, None)
+    );
     assert_eq!(
         paused(false, true, cut_off),
-        (PausedBy::CutOff, false, None)
+        (PauseReason::CutOff, false, None)
     );
 }
 
 #[test]
 fn an_older_mehd_and_an_older_app_say_it_with_the_same_fields() {
     let old = from_today(json!({"running": true, "due": true}));
-    assert_eq!(old.now().doing, Doing::Working(Work::Turn));
+    assert_eq!(old.now().doing, Activity::Working(ActiveWork::Turn));
     let due = from_today(json!({"due": true}));
-    assert_eq!(due.now().doing, Doing::Starting);
+    assert_eq!(due.now().doing, Activity::Starting);
 
     let new = with(&[DUE, WAITS, PLANS, FAILED, BLOCKED, LIMIT]);
     let sent = serde_json::to_value(&new).unwrap();

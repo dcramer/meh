@@ -191,7 +191,7 @@ mod tests {
         board::Stores,
         mock::{Mock, Pacing, Scenario},
     };
-    use meh_proto::extension::{Kept, Package};
+    use meh_proto::extension::{InstalledExtension, Package};
 
     async fn board() -> Board {
         let mock = Mock::new(Scenario::Typical, Pacing::Instant);
@@ -255,7 +255,7 @@ mod tests {
         assert_eq!(limits_of(&board.index, key, 0), None);
 
         let manifest = meh_bundle::manifest("opencode-go");
-        let plan = Kept::without_files(&Package::new(manifest, ""));
+        let plan = InstalledExtension::without_files(&Package::new(manifest, ""));
         board.index.beneath(|its| {
             its.state.extensions.insert("openrouter".to_owned(), plan);
         });

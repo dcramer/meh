@@ -19,7 +19,7 @@ use meh_link::{
     shared::State as Settings,
 };
 use meh_proto::{
-    extension::{Kept, Limits},
+    extension::{InstalledExtension, Limits},
     id::{KeyId, ProfileId},
     quota::{Reading, window_minutes},
 };
@@ -53,7 +53,7 @@ fn has_limits(settings: &Settings, key: KeyId) -> bool {
     let id = its.and_then(|(_, its)| its.account.provider());
     let id = id.filter(|id| settings.has_on(id));
     let kept = id.and_then(|id| settings.extensions.get(id));
-    let provider = kept.and_then(Kept::provider);
+    let provider = kept.and_then(InstalledExtension::provider);
     provider.is_some_and(|provider| provider.limits.is_some())
 }
 

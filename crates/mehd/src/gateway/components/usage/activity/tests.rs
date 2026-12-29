@@ -8,7 +8,7 @@ use meh_link::api::{
 };
 use meh_proto::{
     event::{ModelChoice, Usage},
-    thread::Rest,
+    thread::TurnPause,
     usage_totals::UsageTotals,
 };
 use meh_testing::TestDir;
@@ -99,7 +99,7 @@ fn a_turn_of_two_models_counts_its_work_once_and_each_models_tokens() {
         by_model: by_model.into(),
     };
     let rested = TurnUsed {
-        rests: vec![Rest {
+        rests: vec![TurnPause {
             from_ms: HOUR - 900,
             to_ms: Some(HOUR - 500),
             for_you: true,

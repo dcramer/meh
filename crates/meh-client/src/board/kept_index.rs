@@ -21,7 +21,7 @@ mod tests {
     use crate::mock::{Mock, Pacing, Scenario};
     use meh_link::api::profiles::{AgentSignIn, AgentSignInIs};
     use meh_proto::{
-        extension::Kept,
+        extension::InstalledExtension,
         id::{DeviceId, ProfileId},
         profile::Harness,
     };
@@ -29,7 +29,7 @@ mod tests {
     #[test]
     fn what_an_older_app_kept_is_read_without_its_manifests() {
         let mut index = Index::default();
-        let kept = Kept::without_files(&meh_bundle::package("sentry"));
+        let kept = InstalledExtension::without_files(&meh_bundle::package("sentry"));
         index.state.extensions.insert("sentry".to_owned(), kept);
         let expected = index.state.clone().with_facts().extension_facts;
         let local = LocalStore::memory();

@@ -7,7 +7,7 @@ use crate::{
     },
 };
 use meh_proto::{
-    extension::{Account, ExtensionId, Kept},
+    extension::{Account, ExtensionId, InstalledExtension},
     id::ClickId,
 };
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HOST, HeaderName};
@@ -208,7 +208,7 @@ impl Setting for Picked {
     fn apply(&self, state: &mut State, now_ms: u64) -> Result<(), CantSet> {
         let id = self.extension;
         let kept = state.extensions.get(id.as_str());
-        let account = kept.and_then(Kept::account);
+        let account = kept.and_then(InstalledExtension::account);
         let account = account.ok_or(CantSet::Gone("extension"))?;
         Self::is_at(&self.dsn, &self.label, &account)?;
         let mut picked = shared::Destination {

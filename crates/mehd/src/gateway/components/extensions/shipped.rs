@@ -1,7 +1,7 @@
 use super::offers::Offer;
 pub use crate::gateway::shared::sign_ins::App;
 use crate::gateway::shared::sign_ins::{BuiltIn, WithASecret};
-use meh_proto::{extension::Kept, profile::Harness};
+use meh_proto::{extension::InstalledExtension, profile::Harness};
 
 pub(super) const IN_OLDER_ONES: [&str; 2] = ["changes", "files"];
 
@@ -35,7 +35,7 @@ impl Apps {
     pub fn with_a_secret(&self) -> BuiltIn {
         let github = github(self);
         let id = github.id.parse().expect("a test reads what ships");
-        let account = Kept::without_files(&github.package).account();
+        let account = InstalledExtension::without_files(&github.package).account();
         let account = account.expect("a test reads what ships");
         let its = WithASecret {
             app: self.github.clone(),
@@ -101,10 +101,18 @@ mod tests {
             sentry: "c1".into(),
             github: App::read("c1 hush"),
         };
-        let account = |offer: &Offer| Kept::without_files(&offer.package).account().unwrap();
+        let account = |offer: &Offer| {
+            InstalledExtension::without_files(&offer.package)
+                .account()
+                .unwrap()
+        };
         let with_one = |apps| {
             let all = all(apps).into_iter();
-            all.filter(|it| Kept::without_files(&it.package).account().is_some())
+            all.filter(|it| {
+                InstalledExtension::without_files(&it.package)
+                    .account()
+                    .is_some()
+            })
         };
         let both = with_one(&apps).zip(with_one(&Apps::default()));
         let both = both.map(|(with, without)| {
@@ -133,7 +141,7 @@ mod tests {
     fn every_agent_has_an_extension_that_is_named_and_drawn_like_it() {
         let all = all(&Apps::default()).into_iter();
         let agents = all.filter_map(|offer| {
-            let kept = Kept::without_files(&offer.package);
+            let kept = InstalledExtension::without_files(&offer.package);
             let agent = kept.agent(&offer.id)?;
             offer.package.is_all_known().unwrap();
             assert!(offer.package.fits());
@@ -153,7 +161,7 @@ mod tests {
 
     #[test]
     fn a_provider_is_only_text_and_some_agent_can_use_it() {
-        let kept = |offer: &Offer| Kept::without_files(&offer.package);
+        let kept = |offer: &Offer| InstalledExtension::without_files(&offer.package);
         let all = all(&Apps::default());
         let agents = all
             .iter()
@@ -179,7 +187,9 @@ mod tests {
     #[test]
     fn githubs_token_goes_to_its_three_hosts_and_says_who_you_are() {
         let github = github(&Apps::default());
-        let it: Account = Kept::without_files(&github.package).account().unwrap();
+        let it: Account = InstalledExtension::without_files(&github.package)
+            .account()
+            .unwrap();
         assert_eq!(it.signs_in_at(), "github.com");
         assert_eq!(it.word_for("github.com"), Some("Basic x-access-token"));
         let also: Vec<_> = it.also_used_at().collect();

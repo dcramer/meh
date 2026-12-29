@@ -90,7 +90,7 @@ use meh_proto::{
         Archived, Event, EventKind, Live, ModelChoice, PullRequest, Sender, SubthreadEnd, TurnEnd,
         Usage,
     },
-    extension::Notes,
+    extension::ExtensionMetadata,
     id::{
         ConnectorId, DeviceId, MessageId, PermissionId, ProfileId, ProjectId, QuestionId, ThreadId,
     },
@@ -98,7 +98,7 @@ use meh_proto::{
     profile::{Account, Harness, Model},
     quota::Reading,
     skills::Skill,
-    thread::{OnItsDevice, Status, Summary, Trail, WaitsForYou},
+    thread::{ActivityLog, OnItsDevice, Status, Summary, WaitsForYou},
     ui::{PageKey, PageUnread},
 };
 use serde::{Deserialize, Serialize};
@@ -464,7 +464,7 @@ impl Listed {
         Self {
             worker,
             project,
-            summary: summary.in_short(),
+            summary: summary.truncate(),
             there: There::default(),
             status: Status::default(),
             whats_new: Some(WhatsNew::default()),
@@ -1018,8 +1018,8 @@ pub struct StartThread {
     pub sender: Option<Sender>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    #[serde(default, skip_serializing_if = "Notes::is_empty")]
-    pub notes: Notes,
+    #[serde(default, skip_serializing_if = "ExtensionMetadata::is_empty")]
+    pub notes: ExtensionMetadata,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<MessageId>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1346,7 +1346,7 @@ pub enum Report {
     },
     Trail {
         thread: ThreadId,
-        trail: Box<Trail>,
+        trail: Box<ActivityLog>,
     },
     Event {
         thread: ThreadId,

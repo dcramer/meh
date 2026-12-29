@@ -502,7 +502,7 @@ mod tests {
         },
         shared::{Destination, Export},
     };
-    use meh_proto::extension::{Kept, Package};
+    use meh_proto::extension::{InstalledExtension, Package};
     use serde_json::json;
     use std::prelude::v1::test;
 
@@ -700,7 +700,7 @@ mod tests {
             },
         });
         let manifest = json!({"name": "acme", "extensions": {"tools.meh": ours}});
-        let kept = Kept::without_files(&Package::new(manifest.to_string(), ""));
+        let kept = InstalledExtension::without_files(&Package::new(manifest.to_string(), ""));
         let mut index = Index::default();
         index.state.extensions.insert("acme".into(), kept);
         let state = ConnectorState {

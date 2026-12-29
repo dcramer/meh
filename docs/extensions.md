@@ -32,7 +32,7 @@ keeps an extension's **account**, calls its **server at an address**, passes on 
   adds it trusts it with that.
 - **Scopes are all or nothing, in meh's words.** One that this meh doesn't know stops it from loading.
 - **A manifest has one shape inside meh.** Since `"api": 11` each part has one field with everything about it. Only
-  `crates/meh-proto/src/extension/spelling.rs` knows the names from before. Somebody's own extension with those is never rewritten, so its mark stays. An app or a
+  `crates/meh-proto/src/extension/manifest_compat.rs` knows the names from before. Somebody's own extension with those is never rewritten, so its mark stays. An app or a
   device that doesn't know the new shape gets the old names, a line in front of the code, and a mark of exactly that. An offer
   always has its real mark.
 - **Adding one is the only decision it needs.** It's then on every device where it works. Someone can choose devices or tags

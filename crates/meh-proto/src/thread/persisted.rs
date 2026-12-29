@@ -2,7 +2,7 @@ use super::{ApplyError, Summary, WaitsForYou};
 use crate::event::{CutOff, Event};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Stored {
+pub struct PersistedFlags {
     pub running: bool,
     pub due: bool,
     pub goes_on: bool,
@@ -11,8 +11,8 @@ pub struct Stored {
 }
 
 impl Summary {
-    pub fn as_stored(&self) -> Stored {
-        Stored {
+    pub fn as_stored(&self) -> PersistedFlags {
+        PersistedFlags {
             running: self.running,
             due: self.due,
             goes_on: self.goes_on,

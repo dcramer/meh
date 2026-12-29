@@ -1,7 +1,7 @@
 use super::*;
 use meh_link::{api::provider_keys::ListedModel, shared::setting::Setting as _};
 use meh_proto::{
-    extension::{Kept, Package},
+    extension::{InstalledExtension, Package},
     profile::Account,
 };
 use serde_json::{Value, json};
@@ -11,7 +11,7 @@ const NOW: u64 = 1_797_300_000_000;
 
 fn extension(state: &mut State, id: &str, its: Value) {
     let manifest = json!({"name": id, "extensions": {"tools.meh": its}}).to_string();
-    let kept = Kept::without_files(&Package::new(manifest, ""));
+    let kept = InstalledExtension::without_files(&Package::new(manifest, ""));
     state.extensions.insert(id.to_owned(), kept);
 }
 
@@ -108,7 +108,7 @@ fn a_provider_says_which_agents_can_use_it_and_if_you_have_one() {
 #[test]
 fn a_provider_that_an_agent_brings_goes_by_its_own_name() {
     let mut state = State::default();
-    let kept = Kept::without_files(&meh_bundle::package("pi"));
+    let kept = InstalledExtension::without_files(&meh_bundle::package("pi"));
     state.extensions.insert("pi".to_owned(), kept);
     let pi = Harness::added("pi").unwrap();
     let its = &providers(&state)[0];

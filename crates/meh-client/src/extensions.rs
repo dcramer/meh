@@ -219,7 +219,7 @@ mod tests {
     };
     use meh_proto::{
         event::Archived,
-        extension::{Fix, Kept, Package, Runs, Works},
+        extension::{Fix, InstalledExtension, Package, Runs, Works},
         id::DeviceId,
     };
 
@@ -233,7 +233,7 @@ mod tests {
     fn with(all: &[(&str, Works, Check)]) -> Index {
         let mut index = Index::default();
         let manifest = r#"{"extensions": {"tools.meh": {"api": 11, "server": {"check": true}}}}"#;
-        let mut kept = Kept::without_files(&Package::new(manifest, ""));
+        let mut kept = InstalledExtension::without_files(&Package::new(manifest, ""));
         kept.program = Some(Runs {
             name: "phone".to_owned(),
             command: "node server.mjs".to_owned(),
@@ -340,7 +340,7 @@ mod tests {
         let chats = bench.index.state.chats().next();
         assert_eq!(shown(&bench.index, chats, Some(web)), [of(web)]);
 
-        let kept = Kept::without_files(&Package::new("{}", ""));
+        let kept = InstalledExtension::without_files(&Package::new("{}", ""));
         let state = &mut bench.index.state;
         state.extensions.insert("errors".to_owned(), kept);
         state.accounts.insert(errors, SignedIn::default());
@@ -366,7 +366,7 @@ mod tests {
             "gamma".parse().unwrap(),
             "delta".parse().unwrap(),
         );
-        let kept = Kept::without_files(&Package::new("{}", ""));
+        let kept = InstalledExtension::without_files(&Package::new("{}", ""));
         for ext in [a, b, c, d] {
             bench
                 .index

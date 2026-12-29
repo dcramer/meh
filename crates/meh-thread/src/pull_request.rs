@@ -4,7 +4,7 @@ use meh_proto::{
     id::WaitId,
     pr::{FIND_OUT_WHY, ONLY_ITS_OWN, PrDetail, PrId, RESOLVE},
     remote::is_on_github,
-    thread::{Doing, Later, Summary},
+    thread::{Activity, IdleReason, Summary},
 };
 use serde::{Deserialize, Serialize};
 
@@ -347,10 +347,10 @@ pub fn has_to_be_looked_for(summary: &Summary, pr: &PullRequest) -> Option<Vec<W
 
 fn waits_for_something(summary: &Summary) -> bool {
     let now = summary.now();
-    matches!(now.doing, Doing::Later(Later::Waiting { .. })) && !now.failed
+    matches!(now.doing, Activity::Later(IdleReason::Waiting { .. })) && !now.failed
 }
 
 fn is_at_rest(summary: &Summary) -> bool {
     let now = summary.now();
-    now.doing == Doing::Over && !now.failed
+    now.doing == Activity::Over && !now.failed
 }

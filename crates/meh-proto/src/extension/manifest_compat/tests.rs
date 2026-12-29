@@ -1,5 +1,5 @@
 use super::*;
-use crate::extension::{Kept, Ours, Package, ours_in, scopes_in};
+use crate::extension::{InstalledExtension, Ours, Package, ours_in, scopes_in};
 use rand::{RngExt, SeedableRng, rngs::StdRng};
 use serde_json::json;
 
@@ -170,7 +170,7 @@ fn without_empty_parts(mut ours: Value) -> Value {
     ours
 }
 
-fn read(text: &str) -> Spelled {
+fn read(text: &str) -> NormalizedManifest {
     Manifest::read(text).unwrap().said
 }
 
@@ -303,7 +303,7 @@ fn an_older_meh_gets_the_old_spelling_and_a_mark_of_that() {
         "server": {"platform": "mac"}, "display": {"experimental": true}});
     let code = "export default extension({ panel: { render: () => null } });";
     let package = Package::new(manifest(&ours), code);
-    let kept = Kept::without_files(&package).with_files_of(&package);
+    let kept = InstalledExtension::without_files(&package).with_files_of(&package);
     let same = kept.as_known_to(ONE_SHAPE).unwrap();
     assert_eq!(
         (same.package(), &same.mark),

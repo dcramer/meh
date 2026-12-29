@@ -1,7 +1,7 @@
 use crate::gateway::components::extensions::view_model::RequestedPermissions;
 use meh_harness::fuzz_helpers as odd;
 use meh_link::shared::State;
-use meh_proto::extension::{API, Kept, Package, Place, ours_in};
+use meh_proto::extension::{API, InstalledExtension, Package, Place, ours_in};
 use rand::seq::IndexedRandom;
 use serde_json::{Value, json};
 
@@ -20,7 +20,7 @@ fn is_where_it_says(url: &str, host: &str) {
     assert_eq!((its.port(), its.fragment()), (None, None), "{url}");
 }
 
-fn leads_where_it_says(kept: &Kept) {
+fn leads_where_it_says(kept: &InstalledExtension) {
     let ours = ours_in(&kept.manifest).unwrap();
     let account = ours.account.iter().flat_map(|its| its.hosts());
     let provider = ours.provider.iter().flat_map(|its| its.hosts());
@@ -55,7 +55,7 @@ fn whatever_a_manifest_says_an_older_one_never_wants_more() {
             manifest,
             ..package
         };
-        let kept = Kept::without_files(&package);
+        let kept = InstalledExtension::without_files(&package);
         let permissions = RequestedPermissions::from_kept("toy", &kept);
         let _never_panics = permissions
             .as_ref()

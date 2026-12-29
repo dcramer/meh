@@ -1081,7 +1081,7 @@ mod tests {
         keys::DeviceKey,
         shared::{For, McpServer, Profile, UsedIn},
     };
-    use meh_proto::extension::{API, Fix, Kept, Package};
+    use meh_proto::extension::{API, Fix, InstalledExtension, Package};
     use meh_proto::{event::ModelChoice, id::ThreadId, profile::Model, thread::Summary};
     use meh_testing::PatchSummary as _;
     use serde_json::json;
@@ -1564,7 +1564,7 @@ mod tests {
 
         let its = json!({"api": API, "agent": {"in_meh": Harness::Codex.slug(), "speaks": ["responses"]}});
         let manifest = json!({"extensions": {"tools.meh": its}}).to_string();
-        let kept = Kept::without_files(&Package::new(manifest, ""));
+        let kept = InstalledExtension::without_files(&Package::new(manifest, ""));
         let state = &mut bench.index.state;
         state
             .extensions
@@ -1797,7 +1797,7 @@ mod tests {
         assert!(!is_missing(&bench).may_be_later());
 
         let codex = Harness::Codex.slug().to_owned();
-        let kept = Kept::without_files(&Package::new("{}", ""));
+        let kept = InstalledExtension::without_files(&Package::new("{}", ""));
         let state = &mut bench.index.state;
         state.extensions.insert(codex.clone(), kept);
         state.agents_wanted.insert(codex);
@@ -1933,7 +1933,7 @@ mod tests {
         let mut bench = Bench::new();
         let (mac, old) = (bench.computer("mac", &[]), bench.computer("old", &[]));
         let id = "own:phone";
-        let kept = Kept::without_files(&Package::new("{}", ""));
+        let kept = InstalledExtension::without_files(&Package::new("{}", ""));
         bench.index.state.extensions.insert(id.to_owned(), kept);
         let ready = "phone:ready".to_owned();
         for device in [mac, old] {

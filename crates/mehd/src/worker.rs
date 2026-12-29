@@ -51,7 +51,7 @@ use meh_proto::{
         StepMcp, SuggestionEnd, Usage, Wait,
     },
     excerpt,
-    extension::Notes,
+    extension::ExtensionMetadata,
     goal::GoalEnd,
     id::{
         BlobId, DeviceId, EditId, MessageId, PermissionId, ProfileId, ProjectId, QuestionId,
@@ -212,7 +212,7 @@ pub struct NewThread {
     pub content: Vec<Block>,
     pub device: Option<DeviceId>,
     pub setup: Setup,
-    pub notes: Notes,
+    pub notes: ExtensionMetadata,
     pub not_fetched: Option<String>,
 }
 
@@ -2043,7 +2043,7 @@ fn didnt_fetch(why: String) -> EventKind {
     }
 }
 
-fn noted(notes: Notes) -> impl Iterator<Item = EventKind> {
+fn noted(notes: ExtensionMetadata) -> impl Iterator<Item = EventKind> {
     let notes = notes.into_iter();
     notes.map(|(by, note)| EventKind::Noted { by, note })
 }

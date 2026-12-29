@@ -26,8 +26,12 @@ impl Names {
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct Needed {
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    schemars(rename = "Needed")
+)]
+pub struct RequiredProgram {
     program: Names,
     #[serde(default)]
     app: Option<Names>,
@@ -64,7 +68,7 @@ fn any(names: &[String]) -> String {
     }
 }
 
-impl Needed {
+impl RequiredProgram {
     pub fn key(&self) -> &str {
         self.program.all().first().map_or("", String::as_str)
     }
@@ -144,14 +148,14 @@ impl Needed {
     }
 }
 
-pub fn are_fine(needed: &[Needed]) -> Result<(), String> {
+pub fn are_fine(needed: &[RequiredProgram]) -> Result<(), String> {
     if needed.len() > MOST {
         return Err(format!("at most {MOST}"));
     }
-    needed.iter().try_for_each(Needed::is_fine)
+    needed.iter().try_for_each(RequiredProgram::is_fine)
 }
 
-pub fn lacking(needed: &[&Needed]) -> Works {
+pub fn lacking(needed: &[&RequiredProgram]) -> Works {
     let words: Vec<_> = needed.iter().map(|it| it.words()).collect();
     let how: Vec<_> = needed.iter().map(|it| it.how()).collect();
     Works::Missing {
@@ -168,11 +172,11 @@ mod tests {
     use super::*;
     use serde_json::{Value, json};
 
-    fn needed(it: Value) -> Needed {
+    fn needed(it: Value) -> RequiredProgram {
         serde_json::from_value(it).unwrap()
     }
 
-    fn blender() -> Needed {
+    fn blender() -> RequiredProgram {
         needed(json!({
             "program": "blender", "app": "Blender", "name": "Blender", "version": "5.2",
             "from": "https://www.blender.org/download/",

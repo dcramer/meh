@@ -13,7 +13,7 @@ use meh_link::{
 };
 use meh_proto::{
     id::ProfileId,
-    profile::{Harness, InASandbox},
+    profile::{Harness, SandboxAuth},
 };
 use std::{
     collections::BTreeSet,
@@ -30,7 +30,7 @@ const LOOKS_AGAIN: Duration = Duration::from_secs(60);
 
 pub(super) fn signs_in_apart(state: &State, profile: &Profile) -> bool {
     let ways = state.ways(profile.harness);
-    ways.in_a_sandbox(&profile.account) == InASandbox::SignsInApart
+    ways.in_a_sandbox(&profile.account) == SandboxAuth::SignsInApart
 }
 
 fn is_whose(profile: &Profile, folder: &Path) -> bool {

@@ -9,10 +9,10 @@ use crate::{
 use meh_proto::{
     compat_serde::lenient_de,
     extension::{
-        API, Agent, ExtensionId, Kept, Needs, Ours, PageId, Provider, is_experimental, name_of,
-        ours_in,
+        API, Agent, ExtensionId, InstalledExtension, Needs, Ours, PageId, Provider,
+        is_experimental, name_of, ours_in,
     },
-    profile::{Harness, Ways},
+    profile::{AuthMethods, Harness},
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use std::{
@@ -53,7 +53,7 @@ pub struct AgentFacts {
     #[serde(default)]
     pub name: String,
     #[serde(default)]
-    pub ways: Ways,
+    pub ways: AuthMethods,
     #[serde(default)]
     pub words: Shown,
     #[serde(default)]
@@ -105,7 +105,7 @@ pub(super) fn said<'de, D: Deserializer<'de>>(
 }
 
 impl Facts {
-    fn of(state: &State, id: &str, kept: &Kept) -> Self {
+    fn of(state: &State, id: &str, kept: &InstalledExtension) -> Self {
         let ours = ours_in(&kept.manifest).ok();
         let ours = ours.as_ref();
         let account = ours.and_then(|ours| ours.account.as_ref());
@@ -191,7 +191,12 @@ fn that_speak_with(state: &State, provider: &Provider) -> Vec<Harness> {
 }
 
 impl ProviderFacts {
-    fn of(state: &State, id: &str, kept: &Kept, says: Option<&Provider>) -> Option<Self> {
+    fn of(
+        state: &State,
+        id: &str,
+        kept: &InstalledExtension,
+        says: Option<&Provider>,
+    ) -> Option<Self> {
         let (name, icon) = (kept.provider_name(), kept.provider_icon());
         let has_its_own = name != kept.name() || icon != kept.icon();
         (says.is_some() || has_its_own).then(|| Self {
@@ -225,7 +230,7 @@ impl AgentFacts {
         Self {
             is,
             name: is.name().to_owned(),
-            ways: Ways::default(),
+            ways: AuthMethods::default(),
             words: Shown::default(),
             makers: BTreeSet::new(),
         }
@@ -322,7 +327,7 @@ impl State {
         }
     }
 
-    pub(crate) fn keep_extension(&mut self, id: &str, kept: Kept) {
+    pub(crate) fn keep_extension(&mut self, id: &str, kept: InstalledExtension) {
         let its = self.extension_facts.is_some();
         let its = its.then(|| Facts::of(self, id, &kept));
         match (&mut self.extension_facts, its) {

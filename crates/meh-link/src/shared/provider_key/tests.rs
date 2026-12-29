@@ -7,7 +7,7 @@ use crate::{
     shared::setting::Setting,
 };
 use meh_proto::{
-    extension::{Kept, Package},
+    extension::{InstalledExtension, Package},
     profile::Account,
 };
 use serde_json::{Value, json};
@@ -16,7 +16,7 @@ const PROVIDER: &str = "acme";
 
 fn extension(state: &mut State, id: &str, its: Value) {
     let manifest = json!({"name": id, "extensions": {"tools.meh": its}}).to_string();
-    let kept = Kept::without_files(&Package::new(manifest, ""));
+    let kept = InstalledExtension::without_files(&Package::new(manifest, ""));
     state.extensions.insert(id.to_owned(), kept);
 }
 

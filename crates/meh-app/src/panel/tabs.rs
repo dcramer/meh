@@ -863,13 +863,13 @@ fn is_gone(index: &Index, tried: &Tried, there: Option<&Panels>, id: &str) -> bo
 mod tests {
     use super::*;
     use meh_link::api::views::Place;
-    use meh_proto::extension::{Kept, Package};
+    use meh_proto::extension::{InstalledExtension, Package};
     use std::prelude::v1::test;
 
     fn index(there: &[&str], kept: &[&str]) -> Index {
         let mut index = Index::default();
         for id in kept {
-            let kept = Kept::without_files(&Package::new("{}", ""));
+            let kept = InstalledExtension::without_files(&Package::new("{}", ""));
             index.state.extensions.insert((*id).to_owned(), kept);
         }
         let places = there.iter().map(|id| Place {

@@ -12,7 +12,7 @@ use meh_link::{
 };
 use meh_proto::{
     id::{DeviceId, ThreadId},
-    thread::Trail,
+    thread::ActivityLog,
 };
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use tokio::{sync::watch, time::Instant};
@@ -106,7 +106,7 @@ impl Drop for OpenPage {
 pub async fn load_trails(
     gateway: &Gateway,
     threads: &[ThreadId],
-) -> Result<BTreeMap<ThreadId, Arc<Trail>>> {
+) -> Result<BTreeMap<ThreadId, Arc<ActivityLog>>> {
     let texts = threads.iter().map(|thread| {
         let text = gateway.with(|core| core.view().read(|db| store::trail_json(db, *thread)))?;
         Ok(text.map(|text| (*thread, text)))
@@ -114,7 +114,10 @@ pub async fn load_trails(
     let texts: Vec<_> = texts.filter_map(Result::transpose).collect::<Result<_>>()?;
     let parse_all = move || {
         let all = texts.into_iter().filter_map(|(thread, text)| {
-            let trail = log_error("couldn't read the trail of a thread", parse::<Trail>(&text));
+            let trail = log_error(
+                "couldn't read the trail of a thread",
+                parse::<ActivityLog>(&text),
+            );
             Some((thread, Arc::new(trail?)))
         });
         all.collect()
@@ -125,7 +128,7 @@ pub async fn load_trails(
 
 pub fn refresh_trails(
     gateway: &Gateway,
-    trails: &BTreeMap<ThreadId, Arc<Trail>>,
+    trails: &BTreeMap<ThreadId, Arc<ActivityLog>>,
     threads: &[ThreadId],
 ) {
     gateway.with(|core| {

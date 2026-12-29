@@ -3,11 +3,11 @@ use super::{
     Runs, SINCE_ACCOUNT_PAGES, SINCE_ACCOUNTS, SINCE_COMMANDS, SINCE_DATABASE, SINCE_FILES,
     SINCE_HTML, SINCE_NAMED_PROVIDERS, SINCE_NPM, SINCE_OPTIONS, SINCE_PAGES,
     SINCE_PROGRAMS_OF_OURS, SINCE_WHOLE_FOLDERS, SINCE_WIDGETS, SINCE_WRITES, Service, ToFetch,
-    ours_in,
-    spelling::{
-        Manifest, ONE_SHAPE, Spelled, as_an_older_engine_loads_it, as_written, first_that_says,
-        its_provider_says,
+    manifest_compat::{
+        Manifest, NormalizedManifest, ONE_SHAPE, as_an_older_engine_loads_it, as_written,
+        first_that_says, its_provider_says,
     },
+    ours_in,
 };
 use crate::profile::Harness;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -18,7 +18,7 @@ use std::{
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Kept {
+pub struct InstalledExtension {
     #[serde(deserialize_with = "with_its_agents_name")]
     pub manifest: Arc<str>,
     #[serde(default)]
@@ -85,7 +85,11 @@ fn names_its_agent(manifest: &str) {
     }
 }
 
-fn leaves_out_what_is_newer(said: &mut Spelled, api: u32, drop_html: bool) -> Option<()> {
+fn leaves_out_what_is_newer(
+    said: &mut NormalizedManifest,
+    api: u32,
+    drop_html: bool,
+) -> Option<()> {
     let ours = Ours::try_from(said.clone()).ok()?;
     let is_newer = |kind: &Api| !kind.is_known_to(api);
     let newer: Vec<_> = ours.kinds_of_api().filter(is_newer).collect();
@@ -172,7 +176,7 @@ fn is_zero(it: &u64) -> bool {
     *it == 0
 }
 
-impl Kept {
+impl InstalledExtension {
     pub fn without_files(package: &Package) -> Self {
         names_its_agent(&package.manifest);
         let program = package.program().ok().flatten().map(Runs::from);
@@ -474,7 +478,7 @@ mod tests {
             release: Some("0.1.0".into()),
             ..Package::new("{}", "code")
         };
-        let kept = Kept::without_files(&package);
+        let kept = InstalledExtension::without_files(&package);
         let shown = json!({"manifest": "{}", "mark": package.mark(), "release": "0.1.0"});
         assert_eq!(serde_json::to_value(&kept).unwrap(), shown);
         assert_eq!(kept.package(), None);
@@ -482,10 +486,10 @@ mod tests {
         let filled = serde_json::to_value(kept.with_files_of(&package)).unwrap();
         let read_by_older: Package = serde_json::from_value(filled.clone()).unwrap();
         assert_eq!(read_by_older, package);
-        let read: Kept = serde_json::from_value(filled).unwrap();
+        let read: InstalledExtension = serde_json::from_value(filled).unwrap();
         assert_eq!(read.package(), Some(package.clone()));
         let from_older = serde_json::to_value(&package).unwrap();
-        let from_older: Kept = serde_json::from_value(from_older).unwrap();
+        let from_older: InstalledExtension = serde_json::from_value(from_older).unwrap();
         assert_eq!(from_older.package(), Some(package));
         assert!(from_older.mark.is_empty());
     }
@@ -497,7 +501,7 @@ mod tests {
             let servers = json!({"mcpServers": {"toy": server}}).to_string();
             package.files.insert(SERVERS.to_owned(), servers.into());
             package.files.insert("a.mjs".to_owned(), "".into());
-            Kept::without_files(&package)
+            InstalledExtension::without_files(&package)
         };
         let its = kept(json!({"command": "node", "args": ["${PLUGIN_ROOT}/a.mjs", "a b"]}));
         let is = Runs {
@@ -549,7 +553,7 @@ mod tests {
         assert_eq!(full.is_all_known(), Ok(()));
         assert!(!full.can_be_sent_whole());
 
-        let kept = Kept::without_files(&full).with_files_of(&full);
+        let kept = InstalledExtension::without_files(&full).with_files_of(&full);
         assert!(
             !serde_json::to_string(&kept)
                 .unwrap()
@@ -577,7 +581,7 @@ mod tests {
             migrations: vec![big_migration],
             ..Package::new(manifest, "")
         };
-        let kept_huge = Kept::without_files(&huge).with_files_of(&huge);
+        let kept_huge = InstalledExtension::without_files(&huge).with_files_of(&huge);
         assert_eq!(kept_huge.as_known_to(17), None);
         let projected18 = kept_huge.as_known_to(18).unwrap();
         assert!(projected18.is_known_to(18));
@@ -619,7 +623,7 @@ mod tests {
         .to_string();
         let full = Package::new(manifest, "export default {};");
         assert_eq!(full.is_all_known(), Ok(()));
-        let kept = Kept::without_files(&full).with_files_of(&full);
+        let kept = InstalledExtension::without_files(&full).with_files_of(&full);
 
         let downgraded = kept.as_known_to(18).unwrap();
         assert!(downgraded.is_known_to(18));
@@ -666,7 +670,7 @@ mod tests {
             ..Package::new(manifest, "export default {};")
         };
         assert_eq!(full.is_all_known(), Ok(()));
-        let kept = Kept::without_files(&full).with_files_of(&full);
+        let kept = InstalledExtension::without_files(&full).with_files_of(&full);
 
         let api17 = kept.as_known_to(17).unwrap();
         assert!(api17.is_known_to(17));
@@ -706,7 +710,7 @@ mod tests {
             ..Package::new(manifest, "export default {};")
         };
         assert_eq!(full.is_all_known(), Ok(()));
-        let kept = Kept::without_files(&full).with_files_of(&full);
+        let kept = InstalledExtension::without_files(&full).with_files_of(&full);
         assert!(kept.package_known_to(17).is_none());
         assert!(kept.as_known_to(17).is_none());
     }
@@ -745,7 +749,7 @@ mod tests {
                 .into(),
         );
         assert_eq!(full.is_all_known(), Ok(()));
-        let kept = Kept::without_files(&full).with_files_of(&full);
+        let kept = InstalledExtension::without_files(&full).with_files_of(&full);
 
         let api19 = kept.as_known_to(19).unwrap();
         assert!(api19.is_known_to(19));

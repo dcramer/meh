@@ -6,7 +6,7 @@ use serde_json::{Value, from_value, json};
 fn with_all() -> State {
     let mut state = State::default();
     let all = meh_bundle::names().map(|name| {
-        let kept = Kept::without_files(&meh_bundle::package(name));
+        let kept = InstalledExtension::without_files(&meh_bundle::package(name));
         (name.to_owned(), kept)
     });
     state.extensions.extend(all);
@@ -76,7 +76,7 @@ fn what_cant_be_read_loses_nothing_that_meh_or_the_rest_of_it_says() {
         let its = json!({"api": 99, "name": "Pi", "icon": "pi", "display": display,
             "agent": {"in": "the future"}, "provider": provider});
         let manifest = json!({"name": "pi", "extensions": {"tools.meh": its}}).to_string();
-        Kept::without_files(&Package::new(manifest, ""))
+        InstalledExtension::without_files(&Package::new(manifest, ""))
     };
     let display = json!({"agent": {"maker": "Somebody"}});
     for of in Harness::IN_MEH {
@@ -129,7 +129,7 @@ fn what_a_newer_gateway_says_is_read_as_far_as_its_known() {
 #[test]
 fn whats_removed_or_turned_off_ahead_is_gone_from_the_facts() {
     let mut app = with_all();
-    let toy = Kept::without_files(&meh_bundle::package("graph"));
+    let toy = InstalledExtension::without_files(&meh_bundle::package("graph"));
     app.only_facts();
     app.keep_extension("own:toy", toy);
     assert!(app.has_on("own:toy") && app.extensions.is_empty());

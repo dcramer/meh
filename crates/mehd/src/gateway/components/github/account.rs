@@ -22,7 +22,7 @@ use meh_link::{
     },
     shared::{GITHUB, State},
 };
-use meh_proto::extension::Kept;
+use meh_proto::extension::InstalledExtension;
 
 pub(super) fn is_used(view: &mut View) {
     let settings = &view.index().state;
@@ -50,7 +50,7 @@ fn why_not(view: &View) -> Error {
 
 fn can_sign_in(settings: &State) -> bool {
     let kept = settings.extensions.get(GITHUB);
-    let account = kept.and_then(Kept::account);
+    let account = kept.and_then(InstalledExtension::account);
     account.is_some_and(|account| account.can_sign_in())
 }
 

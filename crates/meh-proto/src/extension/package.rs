@@ -337,7 +337,7 @@ impl Package {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extension::Kept;
+    use crate::extension::InstalledExtension;
     use serde_json::json;
 
     #[test]
@@ -394,7 +394,7 @@ mod tests {
         assert_eq!(later.mark(), whole.mark());
         assert_eq!(later.program(), whole.program());
         assert!(later.can_be_yours().is_err());
-        let kept = Kept::without_files(&whole).with_files_of(&later);
+        let kept = InstalledExtension::without_files(&whole).with_files_of(&later);
         assert_eq!((kept.package(), kept.as_known_to(17)), (Some(later), None));
         let mut without_files = whole.clone();
         without_files.files.retain(|path, _| path == SERVERS);

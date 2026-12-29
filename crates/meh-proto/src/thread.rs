@@ -1,15 +1,17 @@
-mod now;
-mod pace;
-mod short;
+mod activity_log;
+mod persisted;
+mod state;
 mod status;
-mod stored;
-mod trail;
+mod truncate;
+mod turn_timing;
 
-pub use now::{Doing, Later, Need, Now, Pause, PausedBy, Work};
-pub use pace::{Pace, Rest, UnderWay};
+pub use activity_log::{
+    ActivityKind, ActivityLog, PromptEntry, Span, StepEntry, SubagentEntry, WorkSegment,
+};
+pub use persisted::PersistedFlags;
+pub use state::{ActiveWork, Activity, IdleReason, Pause, PauseReason, ThreadState, UserAction};
 pub use status::{AsksPermission, Does, Needs, OnItsDevice, State, Status, Went};
-pub use stored::Stored;
-pub use trail::{Ask, Did, Helper, Part, Span, Spent, Trail};
+pub use turn_timing::{ActiveTurn, TurnPause, TurnTiming};
 
 use crate::{
     compat_serde::lenient_de,
@@ -18,7 +20,7 @@ use crate::{
         PullRequest, SecretRequest, StepStatus, TurnEnd, Usage, Wait, WakeUp,
     },
     excerpt,
-    extension::Notes,
+    extension::ExtensionMetadata,
     goal::{Goal, GoalEnd, Stuck, StuckBy},
     id::{MessageId, PermissionId, ProfileId, QuestionId, SecretRequestId, ThreadId},
     pr::PrId,
@@ -163,11 +165,11 @@ pub struct Summary {
     shown_unread: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trying: Option<Trying>,
-    #[serde(default, skip_serializing_if = "Notes::is_empty")]
+    #[serde(default, skip_serializing_if = "ExtensionMetadata::is_empty")]
     #[cfg_attr(feature = "typescript", ts(type = "unknown"))]
-    pub notes: Notes,
-    #[serde(default, skip_serializing_if = "Pace::is_plain")]
-    pub pace: Pace,
+    pub notes: ExtensionMetadata,
+    #[serde(default, skip_serializing_if = "TurnTiming::is_plain")]
+    pub pace: TurnTiming,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goal: Option<Goal>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -249,11 +251,11 @@ impl Summary {
             background: vec![],
             last_shown: None,
             trying: None,
-            notes: Notes::new(),
+            notes: ExtensionMetadata::new(),
             unread: None,
             unread_because: None,
             shown_unread: None,
-            pace: Pace::default(),
+            pace: TurnTiming::default(),
             goal: None,
             permission: None,
         })
@@ -952,9 +954,9 @@ mod tests {
         for ends in [waits, finished(TurnEnd::Interrupted)] {
             let mut log = Log::new();
             log.push(from_a_thread());
-            assert_eq!(log.0.now().doing, Doing::Starting);
+            assert_eq!(log.0.now().doing, Activity::Starting);
             log.push(ends);
-            assert_eq!(log.0.now().doing, Doing::Over);
+            assert_eq!(log.0.now().doing, Activity::Over);
         }
     }
 
@@ -1463,7 +1465,7 @@ mod tests {
 
     #[test]
     fn archiving_stops_what_runs_or_is_about_to() {
-        let is_about_to_start = |log: &Log| log.0.now().doing == Doing::Starting;
+        let is_about_to_start = |log: &Log| log.0.now().doing == Activity::Starting;
         let is_busy = |log: &Log| Status::of(&log.0, OnItsDevice::default()).is_busy();
         let mut log = Log::new();
         assert!(!is_busy(&log));

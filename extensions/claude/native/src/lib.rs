@@ -572,7 +572,7 @@ impl LiveHarness for Live {
 #[cfg(test)]
 mod tests {
     use super::{OTHER_WAYS_IN, has_another_way_in, settings_file};
-    use meh_proto::profile::{Account, Harness, Ways};
+    use meh_proto::profile::{Account, AuthMethods, Harness};
 
     #[test]
     fn a_plan_has_the_organization_claude_code_keeps_for_its_address() {
@@ -609,7 +609,7 @@ mod tests {
         let list = list.split_once(']').unwrap().0;
         let kept_out: BTreeSet<_> = list.split('\'').skip(1).step_by(2).collect();
         let token = super::PLAN_TOKEN;
-        let ways = Ways::as_built(Harness::ClaudeCode).unwrap();
+        let ways = AuthMethods::as_built(Harness::ClaudeCode).unwrap();
         assert!(!ways.pays_per_use(&Account::on_device(token)));
         assert!(sidecar.contains(&format!("env.{token} = ''")));
         let ways = OTHER_WAYS_IN.into_iter().filter(|way| *way != token);

@@ -657,13 +657,13 @@ pub(crate) mod tests {
         },
         shared::Project,
     };
-    use meh_proto::pr::drawn::Tone;
+    use meh_proto::pr::display::Tone;
     use meh_proto::{
         event::{
             Archived, Awaited, BackgroundTask, Checks, CutOff, PrState, PrStatus, PullRequest,
             Wait, WakeUp,
         },
-        extension::{Kept, Package},
+        extension::{InstalledExtension, Package},
         id::{DeviceId, PermissionId, ProfileId, QuestionId, WaitId},
         profile::Harness,
         thread::Summary,
@@ -710,7 +710,7 @@ pub(crate) mod tests {
             let its =
                 json!({"api": 11, "agent": {"in_meh": agent.slug(), "speaks": ["responses"]}});
             let manifest = json!({"extensions": {"tools.meh": its}}).to_string();
-            let kept = Kept::without_files(&Package::new(manifest, ""));
+            let kept = InstalledExtension::without_files(&Package::new(manifest, ""));
             let state = &mut self.index.state;
             state.extensions.insert(agent.slug().to_owned(), kept);
             state.extensions_off.insert(agent.slug().to_owned());

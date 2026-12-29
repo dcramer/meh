@@ -46,7 +46,7 @@ use meh_proto::{
     content::{Block, texts},
     event::{EventKind, FileChange, ModelChoice, SecretRequest, Sender},
     excerpt,
-    extension::Notes,
+    extension::ExtensionMetadata,
     goal::{Goal, GoalEnd},
     id::{DeviceId, MessageId, ProjectId, QuestionId, ThreadId},
     profile::Harness,
@@ -1858,7 +1858,7 @@ async fn start(
             title: own.title,
         }),
         title: start.title,
-        notes: Notes::new(),
+        notes: ExtensionMetadata::new(),
         message: None,
         may_wait: false,
         habitat: None,
@@ -2663,7 +2663,7 @@ mod tests {
             content: vec![Block::text("Start")],
             device: None,
             setup: meh_link::shared::Setup::default(),
-            notes: Notes::new(),
+            notes: ExtensionMetadata::new(),
             not_fetched: None,
         }
     }

@@ -9,7 +9,9 @@ use meh_link::api::{
 use meh_proto::{
     event::{self, Awaited, PlanStatus, StepKind},
     id::ThreadId,
-    thread::{Did, Does, Helper, Needs, Part, Span, State, Summary, Trail, Went},
+    thread::{
+        ActivityLog, Does, Needs, Span, State, StepEntry, SubagentEntry, Summary, Went, WorkSegment,
+    },
 };
 use serde::Serialize;
 use serde_json::json;
@@ -113,12 +115,12 @@ pub fn select_threads(index: &Index, nodes: &[ThreadNode]) -> (Vec<ThreadNode>, 
 }
 
 struct Group<'a> {
-    part: Cow<'a, Part>,
+    part: Cow<'a, WorkSegment>,
     prompt: &'a str,
     has_failed: bool,
 }
 
-fn groups(trail: &Trail) -> Vec<Group<'_>> {
+fn groups(trail: &ActivityLog) -> Vec<Group<'_>> {
     let mut all: Vec<Group> = vec![];
     for ask in &trail.asks {
         for part in &ask.parts {
@@ -165,7 +167,7 @@ impl Group<'_> {
     }
 }
 
-fn subagent_state(helper: &Helper) -> RunState {
+fn subagent_state(helper: &SubagentEntry) -> RunState {
     match (helper.is_going(), helper.failed) {
         (true, _) => RunState::Running,
         (false, true) => RunState::Failed,
@@ -173,7 +175,7 @@ fn subagent_state(helper: &Helper) -> RunState {
     }
 }
 
-fn subagent_ended_ms(helper: &Helper) -> Option<u64> {
+fn subagent_ended_ms(helper: &SubagentEntry) -> Option<u64> {
     let is_running = subagent_state(helper) == RunState::Running;
     helper.to_ms.filter(|_| !is_running)
 }
@@ -182,7 +184,7 @@ fn non_empty(text: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.to_owned())
 }
 
-fn step_counts(steps: &[Did]) -> Vec<StepCount> {
+fn step_counts(steps: &[StepEntry]) -> Vec<StepCount> {
     let all = KINDS.into_iter().filter_map(|kind| {
         let mut matching = steps.iter().filter(|step| step.kind == kind);
         let count = match kind {
@@ -225,7 +227,7 @@ fn activity_group(group: &Group) -> ActivityGroup {
     }
 }
 
-fn activity_subagent(helper: &Helper) -> Subagent {
+fn activity_subagent(helper: &SubagentEntry) -> Subagent {
     let state = subagent_state(helper);
     let current = helper.steps.last().filter(|_| state == RunState::Running);
     Subagent {
@@ -259,7 +261,7 @@ fn problem(listed: &Listed, max_chars: usize) -> Option<String> {
     said.map(|said| truncate(said, max_chars))
 }
 
-fn answer(trail: &Trail, max_chars: usize) -> Option<String> {
+fn answer(trail: &ActivityLog, max_chars: usize) -> Option<String> {
     let answer = trail.answer.as_ref();
     answer.map(|answer| truncate(answer, max_chars))
 }
@@ -430,7 +432,7 @@ pub fn revision<'a>(
     all.finish()
 }
 
-fn with_trail(activity: ThreadActivity, trail: &Trail, threads: usize) -> ThreadActivity {
+fn with_trail(activity: ThreadActivity, trail: &ActivityLog, threads: usize) -> ThreadActivity {
     let is_unfinished = activity.ended_ms.is_none();
     ThreadActivity {
         answer: answer(trail, MAX_SUMMARY_CHARS).filter(|_| !is_unfinished),
@@ -492,7 +494,10 @@ fn candidates(groups: &[Vec<Group>]) -> Vec<Candidate> {
     all
 }
 
-pub fn overview(heads: ActivityHeads, trails: &BTreeMap<ThreadId, Arc<Trail>>) -> ThreadActivities {
+pub fn overview(
+    heads: ActivityHeads,
+    trails: &BTreeMap<ThreadId, Arc<ActivityLog>>,
+) -> ThreadActivities {
     let ActivityHeads { items, mut omitted } = heads;
     let trail = |thread: &ThreadId| trails.get(thread).map(|trail| &**trail);
     let count = items.len().max(1);
@@ -556,7 +561,11 @@ pub fn overview(heads: ActivityHeads, trails: &BTreeMap<ThreadId, Arc<Trail>>) -
     ThreadActivities { items, omitted }
 }
 
-pub fn thread_details(listed: &Listed, thread: ThreadId, trail: Option<&Trail>) -> ThreadDetails {
+pub fn thread_details(
+    listed: &Listed,
+    thread: ThreadId,
+    trail: Option<&ActivityLog>,
+) -> ThreadDetails {
     let summary = &listed.summary;
     let prompt = trail.and_then(|trail| trail.asks.last());
     let plan = trail.map(|trail| trail.plan.iter().take(MAX_PLAN_ITEMS));

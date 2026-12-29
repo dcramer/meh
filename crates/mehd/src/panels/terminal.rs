@@ -61,7 +61,7 @@ impl Panel for Terminal {
         Box::pin(async move {
             let local = context.local_device.worker().local(context.thread);
             if local.map_err(error_string)?.removed {
-                return Ok(View::no_folder().in_words());
+                return Ok(View::no_folder().to_plain_text());
             }
             let id = thread_terminal_id(context.thread);
             let replay = context.local_device.runtime().replay_terminal(&id).await?;

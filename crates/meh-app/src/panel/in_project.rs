@@ -12,7 +12,7 @@ use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
     extensions::Pages,
     query::{LiveQuery, Shows},
-    views::{Pick, place},
+    views::{SelectControl, place},
 };
 use meh_link::api::views::{Inside, LookAtPage, Looked, PageOf, Saw};
 use meh_proto::{
@@ -534,7 +534,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Vec<Stateful<Div>> {
         let picks = view.map(View::on_top).unwrap_or_default().iter();
-        let picks: Vec<_> = picks.filter_map(Pick::of).enumerate().collect();
+        let picks: Vec<_> = picks.filter_map(SelectControl::of).enumerate().collect();
         picks
             .into_iter()
             .map(|(number, pick)| {

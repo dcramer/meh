@@ -5,7 +5,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::{borrow::Cow, fmt, str::FromStr};
 
-pub mod drawn;
+pub mod display;
 
 pub const PULL_REQUEST_PANEL: &str = "pull_request";
 pub const ONLY_ITS_OWN: &str =

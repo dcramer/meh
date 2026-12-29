@@ -8,10 +8,11 @@ use meh_link::{
 };
 use meh_proto::{
     extension::{
-        Account, Agent, Command, Commands, Kept, Provider, Reads, Scopes, name_of, ours_in,
+        Account, Agent, Command, Commands, InstalledExtension, Provider, Reads, Scopes, name_of,
+        ours_in,
     },
     formatting,
-    profile::{Harness, Site, Ways},
+    profile::{AuthMethods, Harness, OAuthSite},
 };
 
 const RUN_PROGRAM_LABEL: &str = "Run a program on your devices";
@@ -40,7 +41,7 @@ impl ProviderHosts {
 #[derive(Clone, Debug, PartialEq)]
 struct AgentCapabilities {
     harness: Harness,
-    ways: Ways,
+    ways: AuthMethods,
     uses_keys: bool,
 }
 
@@ -68,7 +69,7 @@ pub struct RequestedPermissions {
 }
 
 impl RequestedPermissions {
-    pub fn from_kept(id: &str, kept: &Kept) -> Option<Self> {
+    pub fn from_kept(id: &str, kept: &InstalledExtension) -> Option<Self> {
         let ours = ours_in(&kept.manifest).ok()?;
         let agent = ours.agent.as_ref();
         let agent = agent.and_then(|agent| AgentCapabilities::from_agent(agent, id));
@@ -98,7 +99,11 @@ impl RequestedPermissions {
         })
     }
 
-    pub fn allows_update(id: &str, current: &Kept, next: &Kept) -> bool {
+    pub fn allows_update(
+        id: &str,
+        current: &InstalledExtension,
+        next: &InstalledExtension,
+    ) -> bool {
         let has_no_server = !next.runs_a_program() && next.service.is_none();
         let permissions_within = match (Self::from_kept(id, next), Self::from_kept(id, current)) {
             (Some(next), Some(current)) => next.is_within(&current),
@@ -107,7 +112,7 @@ impl RequestedPermissions {
         (has_no_server || next.has_the_server_of(current)) && permissions_within
     }
 
-    pub fn covers_agent(&self, kept: &Kept) -> bool {
+    pub fn covers_agent(&self, kept: &InstalledExtension) -> bool {
         self.agent.is_some() || !kept.brings().agent
     }
 
@@ -141,7 +146,7 @@ impl RequestedPermissions {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Permission {
     RunsOnDevices,
-    AgentSignIn(Harness, Option<Site>),
+    AgentSignIn(Harness, Option<OAuthSite>),
     UsesKeys,
     SendsKeys { provider: String, host: String },
     AccountSignIn(Account),
@@ -349,7 +354,7 @@ fn mark_new<T: PartialEq>(
 mod tests {
     use super::*;
     use meh_link::api::permissions::ICONS;
-    use meh_proto::extension::{API, Brings, Package, Tools};
+    use meh_proto::extension::{API, ExtensionCapabilities, Package, ToolServer};
     use serde_json::{Value, json};
     use std::collections::BTreeMap;
 
@@ -513,7 +518,8 @@ mod tests {
             let mut pkg = Package::new(manifest.to_string(), "");
             pkg.files
                 .insert("mcp.json".to_owned(), server.to_string().into());
-            RequestedPermissions::from_kept("toy", &Kept::without_files(&pkg)).unwrap()
+            RequestedPermissions::from_kept("toy", &InstalledExtension::without_files(&pkg))
+                .unwrap()
         };
         let endpoint = |host: &str| json!({"url": format!("https://{host}/v1")});
         let provider = |host: &str| json!({"apis": {"messages": endpoint(host)}, "models": endpoint("acme.dev"), "check": endpoint("acme.dev")});
@@ -568,10 +574,10 @@ mod tests {
             ]
         );
         let server = "toy".to_owned();
-        let brings = Brings {
+        let brings = ExtensionCapabilities {
             agent: false,
             provider: false,
-            tools: Some(Tools { server, host: None }),
+            tools: Some(ToolServer { server, host: None }),
             screens: true,
             panel: true,
             page: true,
@@ -628,7 +634,7 @@ mod tests {
     #[test]
     fn agents_and_providers_describe_key_usage() {
         let read = |name: &str| {
-            let kept = Kept::without_files(&meh_bundle::package(name));
+            let kept = InstalledExtension::without_files(&meh_bundle::package(name));
             describe(&RequestedPermissions::from_kept(name, &kept).unwrap())
         };
         let rows = |all: &[Line]| {
@@ -647,7 +653,7 @@ mod tests {
 
         let ours = json!({"api": API, "agent": {"thinks": true}});
         let later = json!({"name": "codex", "extensions": {"tools.meh": ours}});
-        let later = Kept::without_files(&Package::new(later.to_string(), ""));
+        let later = InstalledExtension::without_files(&Package::new(later.to_string(), ""));
         assert_eq!(RequestedPermissions::from_kept("codex", &later), None);
     }
 
@@ -662,7 +668,8 @@ mod tests {
                 let files = &mut package.files;
                 files.insert("mcp.json".to_owned(), server.to_string().into());
             }
-            RequestedPermissions::from_kept("own:toy", &Kept::without_files(&package)).unwrap()
+            RequestedPermissions::from_kept("own:toy", &InstalledExtension::without_files(&package))
+                .unwrap()
         };
         let (host, no_scopes) = (json!("host"), json!({}));
         assert!(build(host.clone(), no_scopes.clone(), true).is_program_only());
@@ -677,10 +684,12 @@ mod tests {
 
     #[test]
     fn legacy_gateway_program_without_command_field_still_lists_program_permission() {
-        let mut kept = json!(Kept::without_files(&meh_bundle::package("browser")));
+        let mut kept = json!(InstalledExtension::without_files(&meh_bundle::package(
+            "browser"
+        )));
         let removed = kept.as_object_mut().unwrap().remove("program");
         assert!(removed.is_some());
-        let kept: Kept = serde_json::from_value(kept).unwrap();
+        let kept: InstalledExtension = serde_json::from_value(kept).unwrap();
         let permissions = RequestedPermissions::from_kept("browser", &kept).unwrap();
         let rows = format_all(&permissions);
         assert!(
@@ -695,10 +704,10 @@ mod tests {
             agent: None,
             provider: None,
             capabilities: Capability::from_brings(
-                Brings {
+                ExtensionCapabilities {
                     screens,
                     panel: true,
-                    ..Brings::default()
+                    ..ExtensionCapabilities::default()
                 },
                 None,
             ),

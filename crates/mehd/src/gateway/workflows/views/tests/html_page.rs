@@ -11,7 +11,7 @@ use meh_link::api::{
 use meh_proto::{
     extension::{self, CODE, MANIFEST, VIEW, VIEW_CODE},
     id::ClickId,
-    thread::{Ask, Part, Trail},
+    thread::{ActivityLog, PromptEntry, WorkSegment},
 };
 use std::slice::from_ref;
 
@@ -34,22 +34,22 @@ fn drawn(change: impl FnOnce(&mut Value), draws: &str) -> Package {
     }
 }
 
-fn trail(seq: u64, what: &str) -> Trail {
-    let part = Part {
+fn trail(seq: u64, what: &str) -> ActivityLog {
+    let part = WorkSegment {
         what: what.to_owned(),
         to_ms: Some(1),
-        ..Part::default()
+        ..WorkSegment::default()
     };
-    let ask = Ask {
+    let ask = PromptEntry {
         text: "Make it work".to_owned(),
         parts: vec![part],
-        ..Ask::default()
+        ..PromptEntry::default()
     };
-    Trail {
+    ActivityLog {
         seq,
-        made_by: Trail::MADE_BY,
+        made_by: ActivityLog::MADE_BY,
         asks: vec![ask],
-        ..Trail::default()
+        ..ActivityLog::default()
     }
 }
 
@@ -87,7 +87,7 @@ impl Desk {
         thread
     }
 
-    fn saves(&self, thread: ThreadId, trail: &Trail) {
+    fn saves(&self, thread: ThreadId, trail: &ActivityLog) {
         let mut core = self.gateway.core();
         core.save(While::ItsTheGateway, Keep::Soon, |step| {
             keeps_trail(step, thread, trail)
@@ -95,7 +95,7 @@ impl Desk {
         .unwrap();
     }
 
-    fn did(&self, thread: ThreadId, trail: Trail) {
+    fn did(&self, thread: ThreadId, trail: ActivityLog) {
         self.there.lock().unwrap().trails.insert(thread, trail);
     }
 

@@ -9,7 +9,7 @@ use meh_link::{
     pairing::DeviceKind,
     shared::{Device as Paired, setting::Setting as _},
 };
-use meh_proto::extension::{Fix, Kept, Lack, Package, Works};
+use meh_proto::extension::{Fix, InstalledExtension, Lack, Package, Works};
 use serde_json::{Value, json};
 
 const PHONE: &str = "own:phone";
@@ -52,7 +52,7 @@ impl Bench {
         let files = &mut package.files;
         files.insert("mcp.json".to_owned(), server.to_string().into());
         let mut index = Index::default();
-        let kept = Kept::without_files(&package);
+        let kept = InstalledExtension::without_files(&package);
         index.state.extensions.insert(PHONE.to_owned(), kept);
         for (at, (name, system, works)) in devices.iter().enumerate() {
             let id = DeviceId::made_at(at as u64 + 1);

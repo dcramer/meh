@@ -35,9 +35,9 @@ use meh_link::{
 use meh_proto::{
     content::{Block, Data, Looks},
     event::{EventKind, ModelChoice},
-    extension::Notes,
+    extension::ExtensionMetadata,
     id::{FileId, MessageId, QuestionId, ThreadId},
-    thread::Doing,
+    thread::Activity,
 };
 use std::{
     cell::RefCell,
@@ -197,7 +197,7 @@ impl<'a> App<'a> {
 
     fn has_finished(&self, thread: ThreadId) -> bool {
         let listed = self.index.threads.get(&thread);
-        listed.is_some_and(|it| !is_starting(it) && it.summary.now().doing == Doing::Over)
+        listed.is_some_and(|it| !is_starting(it) && it.summary.now().doing == Activity::Over)
     }
 
     fn put_away(&mut self, told: &ToThread) {
@@ -219,7 +219,7 @@ fn start(atlas: &Atlas, text: &str) -> StartThread {
         parent: None,
         sender: None,
         title: None,
-        notes: Notes::new(),
+        notes: ExtensionMetadata::new(),
         message: None,
         may_wait: false,
         habitat: None,

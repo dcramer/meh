@@ -29,7 +29,9 @@ use meh_link::{
     release::Version,
     shared::{self, ExtensionRepository, SignInUse, setting::CantSet},
 };
-use meh_proto::extension::{GitSource, Kept, Origin, Package, is_name, ours_in, own_id};
+use meh_proto::extension::{
+    GitSource, InstalledExtension, Origin, Package, is_name, ours_in, own_id,
+};
 use reading::{Reading, RunsSql, Unreadable, read};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -99,7 +101,12 @@ impl Catalog {
         usable.all(|its| state.packages.contains_key(&its.mark))
     }
 
-    pub(super) fn is_outdated_by(&self, kept: &Kept, extension: &str, mark: &str) -> bool {
+    pub(super) fn is_outdated_by(
+        &self,
+        kept: &InstalledExtension,
+        extension: &str,
+        mark: &str,
+    ) -> bool {
         let is_newer = self.installed_newer.contains_key(extension);
         is_newer && kept.origin() == Origin::Repository(self.id) && kept.mark != mark
     }
@@ -164,8 +171,9 @@ pub fn offers(state: &State, settings: &shared::State) -> Vec<Offer> {
         .collect()
 }
 
-fn needs_a_review(offer: &Offer, had: &Kept) -> bool {
-    let may_say = |kept: &Kept| ours_in(&kept.manifest).is_ok_and(|ours| ours.scopes.say);
+fn needs_a_review(offer: &Offer, had: &InstalledExtension) -> bool {
+    let may_say =
+        |kept: &InstalledExtension| ours_in(&kept.manifest).is_ok_and(|ours| ours.scopes.say);
     offer.kept.runs_a_program()
         || may_say(&offer.kept)
         || !RequestedPermissions::allows_update(&offer.id, had, &offer.kept)
@@ -429,7 +437,7 @@ pub struct ToList {
 
 impl ToList {
     pub fn with_one(source: &GitSource, has_skills: bool, package: &Package) -> Result<Self> {
-        let kept = Kept::without_files(package);
+        let kept = InstalledExtension::without_files(package);
         let name = package.name().map_err(|why| refused(&why))?;
         let entry = Entry {
             folder: source.folder.clone(),

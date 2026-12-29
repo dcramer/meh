@@ -1,20 +1,20 @@
-use meh_proto::profile::{Ends, Site};
+use meh_proto::profile::{OAuthFlow, OAuthSite};
 
-fn owns(site: &Site, link: &str) -> bool {
+fn owns(site: &OAuthSite, link: &str) -> bool {
     let rest = link.strip_prefix("https://").unwrap_or_default();
     let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
     site.hosts.iter().any(|its| its == host)
 }
 
-pub(super) fn read(site: &Site, shown: &str) -> Option<(String, Option<String>)> {
+pub(super) fn read(site: &OAuthSite, shown: &str) -> Option<(String, Option<String>)> {
     let links = shown.match_indices("https://");
     let mut links = links.filter_map(|(at, _)| shown[at..].split_whitespace().next());
     let page = links.find(|link| owns(site, link))?.to_owned();
     match &site.ends {
-        Ends::WithACodeToPaste { asked_for_with } => {
+        OAuthFlow::WithACodeToPaste { asked_for_with } => {
             shown.contains(&**asked_for_with).then_some((page, None))
         }
-        Ends::WithACodeToEnterThere => find_code(shown).map(|code| (page, Some(code))),
+        OAuthFlow::WithACodeToEnterThere => find_code(shown).map(|code| (page, Some(code))),
     }
 }
 
@@ -32,13 +32,13 @@ fn find_code(text: &str) -> Option<String> {
 
 const ANY_PROGRAM_SAYS: [&str; 2] = ["error: ", "failed to "];
 
-fn where_it_complains(site: &Site, text: &str) -> Option<usize> {
+fn where_it_complains(site: &OAuthSite, text: &str) -> Option<usize> {
     let starts = site.refuses_with.iter().map(String::as_str);
     let starts = starts.chain(ANY_PROGRAM_SAYS);
     starts.filter_map(|start| text.rfind(start)).max()
 }
 
-pub(super) fn find_complaint(site: &Site, text: &str) -> Option<String> {
+pub(super) fn find_complaint(site: &OAuthSite, text: &str) -> Option<String> {
     let at = where_it_complains(site, text)?;
     let said = text[at..].split_whitespace().collect::<Vec<_>>().join(" ");
     let its = site.refuses_with.iter().filter(|its| its.ends_with(": "));
@@ -46,8 +46,8 @@ pub(super) fn find_complaint(site: &Site, text: &str) -> Option<String> {
     Some(bare.unwrap_or(&said).to_owned())
 }
 
-pub(super) fn asks_again(site: &Site, text: &str) -> bool {
-    let Ends::WithACodeToPaste { asked_for_with } = &site.ends else {
+pub(super) fn asks_again(site: &OAuthSite, text: &str) -> bool {
+    let OAuthFlow::WithACodeToPaste { asked_for_with } = &site.ends else {
         return false;
     };
     where_it_complains(site, text).is_some_and(|at| text[at..].contains(&**asked_for_with))
@@ -163,8 +163,8 @@ impl PlainText {
 mod tests {
     use super::*;
 
-    fn site(host: &str, ends: Ends, refuses_with: &str) -> Site {
-        Site {
+    fn site(host: &str, ends: OAuthFlow, refuses_with: &str) -> OAuthSite {
+        OAuthSite {
             name: "Example".to_owned(),
             hosts: vec![host.to_owned()],
             ends,
@@ -172,14 +172,14 @@ mod tests {
         }
     }
 
-    fn paste_site() -> Site {
+    fn paste_site() -> OAuthSite {
         let asked_for_with = "Paste code".to_owned();
-        let ends = Ends::WithACodeToPaste { asked_for_with };
+        let ends = OAuthFlow::WithACodeToPaste { asked_for_with };
         site("auth.example.com", ends, "Couldn't log in: ")
     }
 
-    fn device_site() -> Site {
-        let ends = Ends::WithACodeToEnterThere;
+    fn device_site() -> OAuthSite {
+        let ends = OAuthFlow::WithACodeToEnterThere;
         site("device.example.com", ends, "Error logging in")
     }
 

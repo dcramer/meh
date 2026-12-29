@@ -9,7 +9,7 @@ use meh_link::{
 };
 use meh_proto::{
     content::Block,
-    extension::{Fix, Kept, Package, Works},
+    extension::{Fix, InstalledExtension, Package, Works},
     id::{ProfileId, ProjectId},
     profile::{Account, Harness},
 };
@@ -88,7 +88,8 @@ impl Home {
             let server = json!({"mcpServers": {"toy": {"command": "node"}}});
             let files = &mut package.files;
             files.insert("mcp.json".to_owned(), server.to_string().into());
-            state.extensions = [(TOY.to_owned(), Kept::without_files(&package))].into();
+            state.extensions =
+                [(TOY.to_owned(), InstalledExtension::without_files(&package))].into();
         });
         added.unwrap();
         for worker in &workers {

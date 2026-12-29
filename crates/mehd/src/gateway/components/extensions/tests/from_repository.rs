@@ -242,7 +242,7 @@ impl Home {
         assert_eq!(self.presses(&button).await.unwrap(), None);
     }
 
-    fn kept(&self, extension: &str) -> Option<Kept> {
+    fn kept(&self, extension: &str) -> Option<InstalledExtension> {
         let state = self.gateway().index().state;
         let kept = state.extensions.get(extension).cloned();
         kept.filter(|_| state.has_on(extension))
@@ -799,7 +799,7 @@ async fn one_of_your_own_with_that_name_is_replaced_only_after_a_question() {
     assert_eq!(asks.text, says);
     assert_eq!(home.presses(&button).await.unwrap(), None);
     let thread = ThreadId::made_at(1);
-    let another = Kept::without_files(&mine);
+    let another = InstalledExtension::without_files(&mine);
     let caller = Asker::Client(home.caller());
     let of = (TOY, &another);
     let prompts = (home.gateway()).with(|core| trial_prompts(&core.view(), &caller, thread, of));

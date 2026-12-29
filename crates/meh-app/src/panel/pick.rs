@@ -8,12 +8,12 @@ use crate::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use meh_client::views::{Pick, Then};
+use meh_client::views::{SelectAction, SelectControl};
 use serde_json::Value;
 
 pub(crate) fn render_pick<H: ViewHost>(
     host: &H,
-    its: Pick,
+    its: SelectControl,
     key: String,
     cx: &App,
 ) -> Stateful<Div> {
@@ -25,7 +25,7 @@ pub(crate) fn render_pick<H: ViewHost>(
 
 pub(crate) fn render_select<H: ViewHost>(
     host: &H,
-    its: Pick,
+    its: SelectControl,
     key: String,
     cx: &App,
 ) -> Stateful<Div> {
@@ -47,7 +47,12 @@ pub(crate) fn render_select<H: ViewHost>(
 }
 
 impl Shell {
-    pub fn render_select(&self, its: Pick, key: String, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub fn render_select(
+        &self,
+        its: SelectControl,
+        key: String,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let picked = self.picked_in_view(&key);
         let is_slow = picked.is_some() && self.is_slow_in_view();
         let chosen = picked.unwrap_or(its.chosen.as_ref()).cloned();
@@ -87,7 +92,7 @@ impl Shell {
     pub(super) fn picks(
         &mut self,
         value: Option<Value>,
-        then: Then,
+        then: SelectAction,
         key: &str,
         clicked: &Clicked,
         window: &mut Window,
@@ -96,14 +101,14 @@ impl Shell {
         if self.at.draws_in_an_account() {
             self.shows_as_picked(key, value, cx);
         } else if matches!(self.at, crate::shell::At::Extension(..))
-            && let Then::Opens(at) = then
+            && let SelectAction::Opens(at) = then
         {
             self.look_in_page_picked(at.unwrap_or_default(), key, value, window, cx);
             return;
         }
         match then {
-            Then::Does(action) => self.acts(action, None, clicked, window, cx),
-            Then::Opens(at) => drop(self.look_at(at, clicked, window, cx)),
+            SelectAction::Does(action) => self.acts(action, None, clicked, window, cx),
+            SelectAction::Opens(at) => drop(self.look_at(at, clicked, window, cx)),
         }
     }
 }

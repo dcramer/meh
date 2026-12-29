@@ -11,7 +11,7 @@ use meh_proto::{
     compact_events::Turn,
     compat_serde::lenient,
     event::{Archived, Event, EventKind, samples::every_kind},
-    extension::Kept,
+    extension::InstalledExtension,
     id::{KeyId, MessageId, ThreadId},
     profile::Harness,
 };
@@ -116,7 +116,7 @@ fn facts_of_all() -> Value {
     let brings = |name| {
         (
             String::from(name),
-            Kept::without_files(&meh_bundle::package(name)),
+            InstalledExtension::without_files(&meh_bundle::package(name)),
         )
     };
     let all = ["pi", "ios-simulator", "openrouter", "sentry"].map(brings);

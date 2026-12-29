@@ -17,7 +17,7 @@ use meh_proto::{
     event::Usage,
     id::{DeviceId, ProfileId, ThreadId},
     quota::Reading,
-    thread::UnderWay,
+    thread::ActiveTurn,
 };
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params, types::ValueRef};
 use std::{
@@ -288,7 +288,7 @@ impl Book {
                     Ok(Past {
                         thread: id(row, 0)?,
                         ended_ms: count(row, 2)?,
-                        turn: UnderWay {
+                        turn: ActiveTurn {
                             began_ms: count(row, 1)?,
                             by_itself: row.get(3)?,
                             rests: db::parse(&row.get::<_, String>(4)?)?,
@@ -465,7 +465,7 @@ mod tests {
     use meh_proto::{
         event::ModelChoice,
         id::{ProjectId, ThreadId},
-        thread::Rest,
+        thread::TurnPause,
         usage_totals::UsageTotals,
     };
     use meh_testing::TestDir;
@@ -634,7 +634,7 @@ mod tests {
     #[test]
     fn a_turn_keeps_when_it_rested_once_for_all_its_models() {
         let bench = Bench::new();
-        let rests = vec![Rest {
+        let rests = vec![TurnPause {
             from_ms: 3,
             to_ms: Some(5),
             for_you: true,
@@ -656,7 +656,7 @@ mod tests {
         let expected = Past {
             thread: bench.its.0,
             ended_ms: 10,
-            turn: UnderWay {
+            turn: ActiveTurn {
                 began_ms: 9,
                 by_itself: true,
                 rests,

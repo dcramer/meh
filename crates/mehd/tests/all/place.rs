@@ -16,7 +16,7 @@ use meh_link::{
 use meh_proto::{
     content::Block,
     event::{Event, EventKind, ModelChoice},
-    extension::Notes,
+    extension::ExtensionMetadata,
     id::{ProfileId, ProjectId, QuestionId, ThreadId},
     profile::{Account, Harness},
     system::System,
@@ -292,7 +292,7 @@ impl Place {
             parent: None,
             sender: None,
             title: Some(title.into()),
-            notes: Notes::new(),
+            notes: ExtensionMetadata::new(),
             message: None,
             may_wait: false,
             habitat: None,

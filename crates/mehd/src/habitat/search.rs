@@ -1,5 +1,5 @@
 use crate::{formatting::error_string, git::git_within};
-use meh_proto::folder::Words;
+use meh_proto::folder::PathQuery;
 use std::{
     collections::VecDeque,
     fs,
@@ -11,7 +11,7 @@ const MOST_LOOKED_THROUGH: usize = 200_000;
 const LISTS_WITHIN: Duration = Duration::from_secs(10);
 
 pub(super) fn in_worktree(root: &Path, words: &str) -> Result<Vec<String>, String> {
-    let words = Words::of(words);
+    let words = PathQuery::of(words);
     if words.is_empty() {
         return Ok(vec![]);
     }
@@ -29,7 +29,7 @@ pub(super) fn in_worktree(root: &Path, words: &str) -> Result<Vec<String>, Strin
 }
 
 pub(super) fn in_folder(root: &Path, words: &str) -> Vec<String> {
-    let words = Words::of(words);
+    let words = PathQuery::of(words);
     if words.is_empty() {
         return vec![];
     }
@@ -67,7 +67,7 @@ fn files_in(root: &Path, until: Instant) -> Vec<String> {
     files
 }
 
-fn best<'a>(root: &Path, all: impl Iterator<Item = &'a str>, words: &Words) -> Vec<String> {
+fn best<'a>(root: &Path, all: impl Iterator<Item = &'a str>, words: &PathQuery) -> Vec<String> {
     words.best(all, |path| root.join(path).is_file())
 }
 
@@ -142,12 +142,12 @@ mod tests {
 
     #[test]
     fn it_finds_no_more_than_it_can_show_and_never_leaves_the_folder() {
-        let files: Vec<_> = (0..Words::MOST_FOUND + 5)
+        let files: Vec<_> = (0..PathQuery::MOST_FOUND + 5)
             .map(|n| format!("{n}.rs"))
             .collect();
         let files: Vec<_> = files.iter().map(String::as_str).collect();
         let folder = holds(&files);
-        assert_eq!(in_folder(&folder, "rs").len(), Words::MOST_FOUND);
+        assert_eq!(in_folder(&folder, "rs").len(), PathQuery::MOST_FOUND);
         let away = holds(&["secret.txt"]);
         std::os::unix::fs::symlink(&*away, folder.join("link")).unwrap();
         assert_eq!(in_folder(&folder, "secret"), [""; 0]);

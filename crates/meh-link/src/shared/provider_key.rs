@@ -7,7 +7,7 @@ use super::{
 };
 use meh_proto::{
     id::{KeyId, ProfileId},
-    profile::{Account, Harness, Ways},
+    profile::{Account, AuthMethods, Harness},
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, fmt};
@@ -169,7 +169,7 @@ impl State {
         its.for_each(|its| its.account = account.clone());
     }
 
-    pub fn ways(&self, of: Harness) -> Ways {
+    pub fn ways(&self, of: Harness) -> AuthMethods {
         self.about_agent(of).ways
     }
 

@@ -27,7 +27,7 @@ use meh_proto::{
     cached::Cached as KnownAt,
     content::{Block, texts},
     event::{EventKind, ModelChoice, SubthreadEnd, TurnEnd, Usage},
-    extension::Kept,
+    extension::InstalledExtension,
     id::{DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId, WaitId},
     pr::PrDetail,
     profile::Harness,
@@ -335,7 +335,7 @@ impl FakeGitHub {
 const LOOKS_EVERY_MS: u64 = 4 * 60_000;
 
 fn fixes_pull_requests(before: State) -> State {
-    let kept = Kept::without_files(&meh_bundle::package(GITHUB));
+    let kept = InstalledExtension::without_files(&meh_bundle::package(GITHUB));
     let options = [AUTO_FIX.to_owned()].into();
     State {
         extensions: [(GITHUB.to_owned(), kept)].into(),

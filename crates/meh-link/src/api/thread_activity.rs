@@ -1,7 +1,7 @@
 use meh_proto::{
     event::{self, FileChange, PrState, PrStatus, StepKind},
     id::ThreadId,
-    thread::{Did, Needs, Span, Spent, State},
+    thread::{ActivityKind, Needs, Span, State, StepEntry},
 };
 use serde::{Deserialize, Serialize};
 
@@ -210,8 +210,8 @@ impl From<&Span> for Interval {
     fn from(span: &Span) -> Self {
         Self {
             state: match span.is {
-                Spent::Working => IntervalState::Working,
-                Spent::Asking => IntervalState::Asking,
+                ActivityKind::Working => IntervalState::Working,
+                ActivityKind::Asking => IntervalState::Asking,
             },
             started_ms: span.from_ms,
             ended_ms: span.to_ms,
@@ -289,8 +289,8 @@ pub struct StepSummary {
     pub description: Option<String>,
 }
 
-impl From<&Did> for StepSummary {
-    fn from(step: &Did) -> Self {
+impl From<&StepEntry> for StepSummary {
+    fn from(step: &StepEntry) -> Self {
         Self {
             kind: step.kind,
             target: step.what.clone(),
@@ -328,8 +328,8 @@ pub struct ActivityStep {
     pub result: Option<String>,
 }
 
-impl From<&Did> for ActivityStep {
-    fn from(step: &Did) -> Self {
+impl From<&StepEntry> for ActivityStep {
+    fn from(step: &StepEntry) -> Self {
         Self {
             id: step.id.clone(),
             kind: step.kind,

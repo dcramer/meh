@@ -5,7 +5,8 @@ use meh_link::{
     shared,
 };
 use meh_proto::extension::{
-    GitSource, Kept, ONE_SHAPE, Origin, Package, as_written, is_experimental, ours_in, own_id,
+    GitSource, InstalledExtension, ONE_SHAPE, Origin, Package, as_written, is_experimental,
+    ours_in, own_id,
 };
 use serde::Deserialize as _;
 use serde_json::Value;
@@ -22,7 +23,7 @@ pub(super) struct Offer {
     pub(super) id: String,
     pub(super) mark: String,
     pub(super) package: Package,
-    pub(super) kept: Kept,
+    pub(super) kept: InstalledExtension,
     pub(super) source: Option<GitSource>,
 }
 
@@ -39,7 +40,7 @@ impl Offer {
         Self {
             id,
             mark: package.mark(),
-            kept: Kept::without_files(&package),
+            kept: InstalledExtension::without_files(&package),
             package,
             source: None,
         }

@@ -17,7 +17,7 @@ use crate::{
 use meh_link::api::{Index, Listed, There, ThreadNews, extensions::has_stopped, for_worker, order};
 use meh_proto::{
     id::{DeviceId, ProjectId, ThreadId},
-    thread::{Summary, Trail},
+    thread::{ActivityLog, Summary},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -37,7 +37,7 @@ pub fn left_a_trail(
     core: &mut Core,
     worker: DeviceId,
     thread: ThreadId,
-    trail: &Trail,
+    trail: &ActivityLog,
 ) -> Result<()> {
     if is_elsewhere(core, thread, worker) || !core.view().is_listed(thread) {
         return Ok(());

@@ -1,12 +1,12 @@
-use super::{Kept, Package, Server, Service, ours_in};
+use super::{InstalledExtension, Package, Server, Service, ours_in};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Brings {
+pub struct ExtensionCapabilities {
     pub agent: bool,
     pub provider: bool,
-    pub tools: Option<Tools>,
+    pub tools: Option<ToolServer>,
     pub screens: bool,
     pub panel: bool,
     pub page: bool,
@@ -15,20 +15,20 @@ pub struct Brings {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Tools {
+pub struct ToolServer {
     pub server: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
 }
 
-impl Brings {
+impl ExtensionCapabilities {
     pub fn is_nothing(&self) -> bool {
         *self == Self::default()
     }
 }
 
-impl Brings {
-    fn of(manifest: &str, tools: Option<Tools>) -> Self {
+impl ExtensionCapabilities {
+    fn of(manifest: &str, tools: Option<ToolServer>) -> Self {
         let Ok(ours) = ours_in(manifest) else {
             return Self {
                 tools,
@@ -47,7 +47,7 @@ impl Brings {
     }
 }
 
-impl Tools {
+impl ToolServer {
     fn at(service: Service) -> Self {
         Self {
             host: Some(service.host().to_owned()),
@@ -61,21 +61,21 @@ impl Tools {
 }
 
 impl Package {
-    pub fn brings(&self) -> Brings {
+    pub fn brings(&self) -> ExtensionCapabilities {
         let server = self.server().ok().flatten();
         let tools = server.map(|server| match server {
-            Server::Program(it) => Tools::of_a_program(it.name),
-            Server::Service(it) => Tools::at(it),
+            Server::Program(it) => ToolServer::of_a_program(it.name),
+            Server::Service(it) => ToolServer::at(it),
         });
-        Brings::of(&self.manifest, tools)
+        ExtensionCapabilities::of(&self.manifest, tools)
     }
 }
 
-impl Kept {
-    pub fn brings(&self) -> Brings {
-        let service = self.service.clone().map(Tools::at);
-        let program = || Some(Tools::of_a_program(self.program.clone()?.name));
-        Brings::of(&self.manifest, service.or_else(program))
+impl InstalledExtension {
+    pub fn brings(&self) -> ExtensionCapabilities {
+        let service = self.service.clone().map(ToolServer::at);
+        let program = || Some(ToolServer::of_a_program(self.program.clone()?.name));
+        ExtensionCapabilities::of(&self.manifest, service.or_else(program))
     }
 }
 
@@ -98,28 +98,31 @@ mod tests {
         it.files
             .insert(SERVERS.to_owned(), servers.to_string().into());
         let server = "toy".to_owned();
-        let all = Brings {
+        let all = ExtensionCapabilities {
             agent: false,
             provider: false,
-            tools: Some(Tools { server, host: None }),
+            tools: Some(ToolServer { server, host: None }),
             screens: true,
             panel: false,
             page: false,
             page_of_account: false,
         };
         assert_eq!(it.brings(), all);
-        assert_eq!(Kept::without_files(&it).brings(), all);
+        assert_eq!(InstalledExtension::without_files(&it).brings(), all);
         let service = json!({"type": "http", "url": "https://mcp.acme.dev/mcp"});
         let servers = json!({"mcpServers": {"acme": service}}).to_string();
         it.files.insert(SERVERS.to_owned(), servers.into());
         let host = it.brings().tools.and_then(|its| its.host);
         assert_eq!(host.as_deref(), Some("mcp.acme.dev"));
-        assert_eq!(Kept::without_files(&it).brings(), it.brings());
+        assert_eq!(InstalledExtension::without_files(&it).brings(), it.brings());
         assert!(its(json!({"api": API, "panel": part})).brings().panel);
         assert!(its(json!({"api": API, "page": part})).brings().page);
         let page = json!({"name": "Toy", "of": "account"});
         let brings = its(json!({"api": API, "page": page})).brings();
         assert!(brings.page_of_account && !brings.page);
-        assert_eq!(Package::new("{", "").brings(), Brings::default());
+        assert_eq!(
+            Package::new("{", "").brings(),
+            ExtensionCapabilities::default()
+        );
     }
 }

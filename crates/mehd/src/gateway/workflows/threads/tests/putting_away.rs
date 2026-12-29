@@ -708,7 +708,8 @@ async fn a_trail_goes_once_apps_no_longer_list_its_thread() {
     let read = tokio::spawn(read);
     let asks = |what: &What| matches!(what, What::Trail(_));
     let order = home.near.is_asked(asks).await;
-    home.near.answers(&home.gateway, order, &Trail::default());
+    home.near
+        .answers(&home.gateway, order, &ActivityLog::default());
     soon(read).await.unwrap().unwrap();
     assert_eq!(kept(), 1, "it's restored, and someone read it");
 }

@@ -2,7 +2,7 @@ use super::{Choice, View};
 use serde_json::{Value, json};
 
 #[derive(Clone)]
-pub struct Pick {
+pub struct SelectControl {
     pub label: String,
     pub choices: Vec<Choice>,
     pub chosen: Option<Value>,
@@ -13,21 +13,21 @@ pub struct Pick {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum Then {
+pub enum SelectAction {
     Opens(Option<Value>),
     Does(Value),
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Line {
+pub struct SelectOption {
     pub label: String,
     pub icon: Option<&'static str>,
     pub is_on: bool,
     pub value: Option<Value>,
-    pub then: Then,
+    pub then: SelectAction,
 }
 
-impl Pick {
+impl SelectControl {
     pub fn of(view: &View) -> Option<Self> {
         let View::Pick {
             label,
@@ -60,29 +60,29 @@ impl Pick {
             .unwrap_or_else(|| "Choose".to_owned())
     }
 
-    pub fn lines(&self, chosen: Option<&Value>) -> Vec<Line> {
-        let line = |label: &str, value: Option<&Value>, then: Then| Line {
+    pub fn lines(&self, chosen: Option<&Value>) -> Vec<SelectOption> {
+        let line = |label: &str, value: Option<&Value>, then: SelectAction| SelectOption {
             label: label.to_owned(),
             icon: None,
             is_on: value == chosen,
             value: value.cloned(),
             then,
         };
-        let opens = |value: &Value| Then::Opens(Some(value.clone()));
-        let create = self.create.iter().map(|its| Line {
+        let opens = |value: &Value| SelectAction::Opens(Some(value.clone()));
+        let create = self.create.iter().map(|its| SelectOption {
             icon: Some("plus"),
             ..line(&its.label, Some(&its.value), opens(&its.value))
         });
         let none = self.none.iter().map(|none| {
             let then = match &self.does {
-                Some(does) => Then::Does(json!({"does": does})),
-                None => Then::Opens(None),
+                Some(does) => SelectAction::Does(json!({"does": does})),
+                None => SelectAction::Opens(None),
             };
             line(none, None, then)
         });
         let choices = self.choices.iter().map(|its| {
             let then = match &self.does {
-                Some(does) => Then::Does(json!({"does": does, "about": its})),
+                Some(does) => SelectAction::Does(json!({"does": does, "about": its})),
                 None => opens(&its.value),
             };
             line(&its.label, Some(&its.value), then)
@@ -105,12 +105,12 @@ impl Pick {
 mod tests {
     use super::*;
 
-    fn projects(none: Option<&str>) -> Pick {
+    fn projects(none: Option<&str>) -> SelectControl {
         let choice = |label: &str, value: Value| Choice {
             label: label.to_owned(),
             value,
         };
-        Pick::of(&View::Pick {
+        SelectControl::of(&View::Pick {
             label: "Send your threads to".to_owned(),
             choices: vec![
                 choice("shop", json!({"project": "1"})),
@@ -137,7 +137,7 @@ mod tests {
 
     #[test]
     fn choosing_none_comes_first_so_its_never_out_of_sight() {
-        let labels = |its: Pick| {
+        let labels = |its: SelectControl| {
             let all = its.lines(None).into_iter();
             all.map(|line| (line.label, line.value.is_some())).collect()
         };
@@ -156,17 +156,17 @@ mod tests {
             label: "New project".to_owned(),
             value: json!({"creates_in": "acme"}),
         };
-        let its = Pick {
+        let its = SelectControl {
             create: Some(create.clone()),
             ..projects(Some("Off"))
         };
         let all = its.lines(Some(&create.value));
-        let expected = Line {
+        let expected = SelectOption {
             label: "New project".to_owned(),
             icon: Some("plus"),
             is_on: true,
             value: Some(create.value.clone()),
-            then: Then::Opens(Some(create.value.clone())),
+            then: SelectAction::Opens(Some(create.value.clone())),
         };
         assert_eq!(all[0], expected);
         assert_eq!((&*all[1].label, all[1].is_on), ("Off", false));
@@ -177,7 +177,7 @@ mod tests {
     #[test]
     fn a_line_acts_or_opens_something_and_that_can_be_the_start() {
         let acts = projects(Some("Off"));
-        let then = |its: &Pick| -> Vec<_> {
+        let then = |its: &SelectControl| -> Vec<_> {
             let lines = its.lines(None).into_iter();
             lines.map(|line| line.then).collect()
         };
@@ -185,16 +185,16 @@ mod tests {
         assert_eq!(
             then(&acts)[..2],
             [
-                Then::Does(json!({"does": "send"})),
-                Then::Does(json!({"does": "send", "about": about})),
+                SelectAction::Does(json!({"does": "send"})),
+                SelectAction::Does(json!({"does": "send", "about": about})),
             ]
         );
-        let looks = Pick { does: None, ..acts };
+        let looks = SelectControl { does: None, ..acts };
         assert_eq!(
             then(&looks)[..2],
             [
-                Then::Opens(None),
-                Then::Opens(Some(json!({"project": "1"})))
+                SelectAction::Opens(None),
+                SelectAction::Opens(Some(json!({"project": "1"})))
             ],
             "none is nothing to open, not a null"
         );
@@ -205,7 +205,7 @@ mod tests {
         let acts = projects(Some("Off"));
         assert_eq!(acts.that_opens(&desk), None, "it acts");
         assert_eq!(acts.that_opens(&Value::Null), None, "it acts");
-        let creates = Pick {
+        let creates = SelectControl {
             create: Some(Choice {
                 label: "New project".to_owned(),
                 value: json!("new"),

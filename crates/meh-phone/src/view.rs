@@ -476,7 +476,7 @@ mod tests {
     use meh_link::api::{Listed, States, WorkerInfo, profiles::ProfileState, views::Inside};
     use meh_proto::{
         event::PrStatus,
-        extension::{Kept, Package},
+        extension::{InstalledExtension, Package},
         id::{ProjectId, ThreadId},
         profile::Harness,
     };
@@ -776,7 +776,7 @@ mod tests {
             "circle-check",
             "book-open",
         ];
-        let pull_requests = PrStatus::ALL.map(meh_proto::pr::drawn::icon);
+        let pull_requests = PrStatus::ALL.map(meh_proto::pr::display::icon);
         let agents: Vec<String> = Harness::IN_MEH
             .into_iter()
             .map(meh_client::harness::agent_icon)
@@ -798,7 +798,7 @@ mod tests {
         let mut state = meh_link::shared::State::default();
         for name in meh_bundle::names() {
             let package = Package::new(meh_bundle::manifest(name), "");
-            let kept = Kept::without_files(&package);
+            let kept = InstalledExtension::without_files(&package);
             state.extensions.insert(name.to_owned(), kept);
         }
         let places = state.views(&BTreeMap::new());
@@ -890,7 +890,7 @@ mod tests {
             }
         })
         .to_string();
-        let kept = Kept::without_files(&Package::new(manifest, ""));
+        let kept = InstalledExtension::without_files(&Package::new(manifest, ""));
         let ext_id: meh_proto::extension::ExtensionId = "board".parse().unwrap();
         index.state.extensions.insert("board".to_owned(), kept);
         index.state.pages_pinned.insert(ext_id, true);

@@ -41,7 +41,7 @@ use meh_proto::{
     },
     pr::{
         PrCard, Size,
-        drawn::{Drawn, Tone, icon, samples::every as every_pull_request, tone},
+        display::{PrDisplay, Tone, icon, samples::every as every_pull_request, tone},
     },
     pr_card_view::PrCardView,
     thread::{Needs, State},
@@ -299,7 +299,7 @@ fn asked_for_changes() -> Option<PullRequest> {
 
 fn pulls() -> String {
     let lines = every_pull_request().into_iter().map(|pr| {
-        let sample = serde_json::to_string(&(&pr, Drawn::from(&pr))).unwrap();
+        let sample = serde_json::to_string(&(&pr, PrDisplay::from(&pr))).unwrap();
         format!("  {sample},\n")
     });
     let lines = lines.collect::<String>();

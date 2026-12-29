@@ -4,7 +4,7 @@ use crate::{keys, usage::windows};
 use meh_client::{
     agents::{self, Act, Behind},
     compose, devices,
-    harness::{PaidBy, agent_icon, limits_seen_elsewhere},
+    harness::{BillingKind, agent_icon, limits_seen_elsewhere},
     limits,
     paying::{self, KeyFrom},
     provider_keys, sign_ins,
@@ -127,7 +127,7 @@ fn profile_view(index: &Index, id: ProfileId, profile: &Profile) -> Value {
     let now = meh_client::now_ms();
     let state = &index.state;
     let key = profile.account.provider_key();
-    let method = PaidBy::of(&profile.account);
+    let method = BillingKind::of(&profile.account);
     let devices = match key {
         Some(_) => vec![],
         None => devices_for(index, id, profile, method.is_some()),
@@ -179,7 +179,7 @@ fn profile_view(index: &Index, id: ProfileId, profile: &Profile) -> Value {
         "can_sign_in_again": matches!(profile.account, Account::ChatGpt { .. }),
         "sign_in_method": match key {
             Some(_) => Some(PROVIDER),
-            None => method.map(PaidBy::name),
+            None => method.map(BillingKind::name),
         },
         "devices": devices,
         "devices_say": crate::devices::share_of(signed_in, devices.len(), "signed in"),
@@ -255,7 +255,7 @@ pub fn signs_in_where(index: &Index, id: ProfileId) -> Option<DeviceId> {
     if profile.account.provider_key().is_some() {
         return None;
     }
-    let has_a_method = PaidBy::of(&profile.account).is_some();
+    let has_a_method = BillingKind::of(&profile.account).is_some();
     let devices = devices_for(index, id, profile, has_a_method);
     signs_in_on(index, &devices, &profile.account).map(|device| device.id)
 }
@@ -336,7 +336,7 @@ fn remove_summary(index: &Index, id: ProfileId, profile: &Profile) -> String {
 mod tests {
     use super::*;
     use meh_link::{api::WorkerInfo, habitat::Sandboxes, keys::DeviceKey, shared::Device};
-    use meh_proto::{extension::Kept, quota::Reading};
+    use meh_proto::{extension::InstalledExtension, quota::Reading};
 
     #[test]
     fn profile_lists_devices_with_sign_in_state() {
@@ -530,7 +530,7 @@ mod tests {
     #[test]
     fn an_added_agent_has_no_page_or_key_of_its_own() {
         let mut state = State::default();
-        let kept = Kept::without_files(&meh_bundle::package("pi"));
+        let kept = InstalledExtension::without_files(&meh_bundle::package("pi"));
         state.extensions.insert("pi".to_owned(), kept);
         let agents = agent_choices(&state);
         let pi = agents.iter().find(|its| its["harness"] == "pi").unwrap();

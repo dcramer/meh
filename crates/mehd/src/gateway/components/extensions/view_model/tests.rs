@@ -27,7 +27,7 @@ fn offer(id: &str, ours: &Value) -> Offer {
     Offer {
         id: id.to_owned(),
         mark: "2".to_owned(),
-        kept: Kept::without_files(&package),
+        kept: InstalledExtension::without_files(&package),
         package,
         source: None,
     }
@@ -39,7 +39,7 @@ fn running(offer: Offer) -> Offer {
     let servers = servers.to_string().into();
     package.files.insert("mcp.json".to_owned(), servers);
     Offer {
-        kept: Kept::without_files(&package),
+        kept: InstalledExtension::without_files(&package),
         package,
         ..offer
     }
@@ -49,7 +49,7 @@ fn view_model(index: &Index, offers: Vec<(Offer, Yours)>) -> ExtensionViewModel 
     ExtensionViewModel::with_offers(index.all_shown_of_extensions(), offers, vec![], true)
 }
 
-fn keeps(index: &mut Index, id: &str, kept: Kept) {
+fn keeps(index: &mut Index, id: &str, kept: InstalledExtension) {
     index.state.extensions.insert(id.to_owned(), kept);
 }
 
@@ -106,7 +106,7 @@ fn an_update_is_shown_until_you_have_it_and_if_it_can_be_said_what_it_wants() {
     let older = Yours::Older { wants_more: true };
     let shows = |scopes: Value, api: u32, yours| {
         let mut index = Index::default();
-        let kept = Kept::without_files(&Package::new("{}", ""));
+        let kept = InstalledExtension::without_files(&Package::new("{}", ""));
         keeps(&mut index, "own:toy", kept);
         let offer = offer("own:toy", &json!({"api": api, "scopes": scopes}));
         let list = view_model(&index, vec![(offer, yours)]).list();
@@ -126,7 +126,7 @@ fn updating_all_asks_once_for_those_that_want_more() {
     let mut index = Index::default();
     let ids = ["own:one", "own:two", "own:three", "own:four"];
     for id in ids {
-        let kept = Kept::without_files(&Package::new("{}", ""));
+        let kept = InstalledExtension::without_files(&Package::new("{}", ""));
         keeps(&mut index, id, kept);
     }
     let update = |id: &str, wants_more| {
@@ -205,7 +205,7 @@ fn whats_recommended_is_in_the_gateways_order_and_can_run_somewhere() {
     };
     assert!(its.rows.iter().all(|row| adds(row) == Some((1, None))));
 
-    let kept = Kept::without_files(&of("own:phone", None).0.package);
+    let kept = InstalledExtension::without_files(&of("own:phone", None).0.package);
     keeps(&mut index, "own:phone", kept);
     let rows = starts(&index).rows;
     assert_eq!(rows[2].id, "own:phone", "it stays where it was");
@@ -271,7 +271,7 @@ fn one_that_doesnt_work_is_still_known_by_its_name_and_says_what_it_needs() {
             Compatibility::NeedsNewerMeh,
         ),
     ] {
-        let summary = ExtensionSummary::from_kept(id, &Kept::without_files(&package));
+        let summary = ExtensionSummary::from_kept(id, &InstalledExtension::without_files(&package));
         assert_eq!(
             (&*summary.name, summary.compatibility),
             (name, compatibility),
@@ -297,7 +297,7 @@ async fn busy() -> Index {
     let mut index = mock.link(Handle::current()).index().await.unwrap();
     index.state.extensions.clear();
     for name in meh_bundle::names() {
-        let kept = Kept::without_files(&meh_bundle::package(name));
+        let kept = InstalledExtension::without_files(&meh_bundle::package(name));
         keeps(&mut index, name, kept);
     }
     let agents: Vec<_> = index.state.agents().collect();

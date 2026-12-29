@@ -5,8 +5,8 @@ use crate::gateway::shared::{
 };
 use meh_extensions::Extension;
 use meh_proto::extension::{
-    Brought, Kept, MANIFEST, MOST_FILES, Package, READ_FIRST, SERVERS, SINCE_DATABASE, as_written,
-    is_migration_path, is_name, package_of, too_big, too_many_files,
+    Brought, InstalledExtension, MANIFEST, MOST_FILES, Package, READ_FIRST, SERVERS,
+    SINCE_DATABASE, as_written, is_migration_path, is_name, package_of, too_big, too_many_files,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -186,7 +186,7 @@ impl Folder {
         };
         let usable = read.and_then(|package| {
             entry.name = package.name()?;
-            let kept = Kept::without_files(&package);
+            let kept = InstalledExtension::without_files(&package);
             entry.icon = kept.icon().filter(|icon| is_name(icon));
             entry.needs_a_newer_meh = kept.needs_a_newer_meh();
             if let Some(title) = kept.name() {

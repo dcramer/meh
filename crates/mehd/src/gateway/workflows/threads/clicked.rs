@@ -26,7 +26,7 @@ use meh_link::{
 };
 use meh_proto::{
     content::Block,
-    extension::{Notes, fits, may_note, name_of},
+    extension::{ExtensionMetadata, fits, may_note, name_of},
     id::{DeviceId, MessageId, ThreadId},
 };
 use serde_json::Value;
@@ -55,7 +55,12 @@ fn written(by: DeviceId, text: String, seen: u64) -> Result<NewQueuedMessage> {
     })
 }
 
-fn starts_like(view: &View, thread: ThreadId, title: String, notes: Notes) -> Result<StartThread> {
+fn starts_like(
+    view: &View,
+    thread: ThreadId,
+    title: String,
+    notes: ExtensionMetadata,
+) -> Result<StartThread> {
     let index = view.index();
     let listed = &index.threads[&thread];
     let on = Where::Computer { id: listed.worker };

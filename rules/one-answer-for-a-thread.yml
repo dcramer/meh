@@ -5,7 +5,7 @@ message: >-
   What a thread is doing is worked out in one place. Ask Summary::now(). Only a thread's worker and its store use
   the fields it's worked out from.
 ignores:
-  - 'crates/meh-proto/src/thread/stored.rs'
+  - 'crates/meh-proto/src/thread/persisted.rs'
   - 'crates/mehd/src/store.rs'
   - 'crates/mehd/src/store/**'
   - 'crates/mehd/src/worker/**'

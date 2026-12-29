@@ -39,7 +39,7 @@ use meh_proto::{
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
     pr::PULL_REQUEST_PANEL,
     profile::{Account, Harness},
-    thread::Trail,
+    thread::ActivityLog,
     ui::{Shown, TERMINAL_PANEL, Tab, View},
 };
 use serde_json::{Value, json};
@@ -58,7 +58,7 @@ type Meanwhile = (fn(&Look) -> bool, Box<dyn FnOnce() + Send>);
 #[derive(Default)]
 struct There {
     files: BTreeMap<String, String>,
-    trails: BTreeMap<ThreadId, Trail>,
+    trails: BTreeMap<ThreadId, ActivityLog>,
     acted: Vec<Value>,
     looked: Vec<Look>,
     is_gone: bool,
@@ -310,7 +310,7 @@ impl Desk {
 
 fn says(looked: Looked) -> String {
     match looked.is {
-        Saw::View(view) => view.in_words(),
+        Saw::View(view) => view.to_plain_text(),
         Saw::Failed(why) => format!("failed: {why}"),
     }
 }
@@ -397,7 +397,7 @@ async fn a_panel_reads_the_threads_files_and_as_of_is_of_what_it_read() {
     assert_ne!(changed.as_of, first.as_of);
     assert_eq!(changed.from, first.from);
     desk.there.lock().unwrap().is_gone = true;
-    assert_eq!(desk.says().await, View::no_folder().in_words());
+    assert_eq!(desk.says().await, View::no_folder().to_plain_text());
 }
 
 #[tokio::test(flavor = "multi_thread")]

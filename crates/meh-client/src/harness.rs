@@ -1,6 +1,6 @@
 pub use meh_link::agent_words::{Key, OwnPlan, Shown, Way, shown};
 use meh_proto::profile::{Account, Harness};
-pub use meh_proto::profile::{Ends, PaidBy, Site};
+pub use meh_proto::profile::{BillingKind, OAuthFlow, OAuthSite};
 
 pub struct SeenElsewhere {
     pub on: &'static str,

@@ -148,7 +148,7 @@ mod tests {
         pairing::DeviceKind,
     };
     use meh_proto::{
-        extension::{API, Kept, SINCE_AGENTS, SINCE_PI_MESSAGES},
+        extension::{API, InstalledExtension, SINCE_AGENTS, SINCE_PI_MESSAGES},
         id::{KeyId, ProjectId, ThreadId},
         profile::Harness,
     };
@@ -337,7 +337,7 @@ mod tests {
             bench.is_given(&SecretId::Provider { key }, secret).unwrap();
         }
         let kept = ["pi", "openrouter"].map(|name| {
-            let its = Kept::without_files(&meh_bundle::package(name));
+            let its = InstalledExtension::without_files(&meh_bundle::package(name));
             (name.to_owned(), its)
         });
         bench.edits(|state| state.extensions.extend(kept)).unwrap();

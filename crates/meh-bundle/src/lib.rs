@@ -1,5 +1,6 @@
 use meh_proto::extension::{
-    CODE, Kept, Package, PageSource, VIEW, VIEW_CODE, collect_migrations, is_migration_path,
+    CODE, InstalledExtension, Package, PageSource, VIEW, VIEW_CODE, collect_migrations,
+    is_migration_path,
 };
 use std::collections::BTreeMap;
 
@@ -84,7 +85,7 @@ pub fn package(name: &str) -> Package {
 
 pub fn drawings() -> BTreeMap<String, &'static str> {
     let drawn = ALL.iter().flat_map(|folder| {
-        let icon = Kept::without_files(&Package::new(folder.manifest, "")).icon();
+        let icon = InstalledExtension::without_files(&Package::new(folder.manifest, "")).icon();
         let all = folder.drawings.iter();
         all.filter_map(move |(file, svg)| match *file {
             ITS_ICON => Some((icon.clone()?, *svg)),
@@ -164,7 +165,7 @@ mod tests {
             let package = package(name);
             let is_drawing = |file: &String| file.ends_with(".svg");
             assert!(!package.files.keys().any(is_drawing), "{name}");
-            let kept = Kept::without_files(&package);
+            let kept = InstalledExtension::without_files(&package);
             if let Some(icon) = kept.provider().and_then(|_| kept.provider_icon()) {
                 assert!(drawings.contains_key(&icon), "{name}");
             }

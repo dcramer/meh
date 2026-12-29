@@ -22,7 +22,7 @@ use meh_link::{
 };
 use meh_proto::{
     content::Block,
-    extension::{Notes, own_id},
+    extension::{ExtensionMetadata, own_id},
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
 };
 use serde_json::json;
@@ -224,7 +224,7 @@ async fn start(link: &Link, project: ProjectId, title: &str, words: &str) -> Res
         parent: None,
         sender: None,
         title: Some(title.into()),
-        notes: Notes::new(),
+        notes: ExtensionMetadata::new(),
         message: None,
         may_wait: false,
         habitat: None,

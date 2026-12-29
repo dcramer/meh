@@ -44,7 +44,7 @@ use meh_client::{
     opening::Opening,
     outbox::is_starting,
     query::{Fresh, LiveQueries, LiveQuery, Shows},
-    views::{Clicks, FILE, Pick, Then, To, needs_a_newer_gateway, what_opens},
+    views::{Clicks, FILE, SelectAction, SelectControl, To, needs_a_newer_gateway, what_opens},
 };
 use meh_link::api::views::{ClickInPanel, LookAtPanel, Looked, Saw};
 use meh_proto::{
@@ -1349,7 +1349,7 @@ impl ViewHost for PanelViewHost<'_> {
     fn on_pick_menu(
         &self,
         id: SharedString,
-        its: Pick,
+        its: SelectControl,
         _key: String,
         chosen: Option<Value>,
         clicked: Clicked,
@@ -1378,7 +1378,7 @@ impl ViewHost for PanelViewHost<'_> {
                             run: Rc::new(move |window, cx| {
                                 let (then, clicked) = (then.clone(), clicked.clone());
                                 entity.update(cx, |this, cx| match then {
-                                    Then::Does(action) => {
+                                    SelectAction::Does(action) => {
                                         this.act_with_confirm(
                                             PanelAct {
                                                 action,
@@ -1391,7 +1391,7 @@ impl ViewHost for PanelViewHost<'_> {
                                             cx,
                                         );
                                     }
-                                    Then::Opens(at) => {
+                                    SelectAction::Opens(at) => {
                                         this.show_tool(at.unwrap_or_default(), window, cx);
                                     }
                                 });

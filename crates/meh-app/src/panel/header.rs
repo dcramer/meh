@@ -2,7 +2,7 @@ use crate::{look::look, shell::Shell, tab_drag::DragFrom, ui};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::tabs::{Key, is_same_key};
-use meh_proto::pr::{PULL_REQUEST_PANEL, drawn::Tone};
+use meh_proto::pr::{PULL_REQUEST_PANEL, display::Tone};
 
 impl Shell {
     pub(super) fn render_panel_header(

@@ -21,7 +21,7 @@ use meh_client::{
 };
 use meh_link::api::threads::StopTask;
 use meh_proto::{
-    pr::{PULL_REQUEST_PANEL, PrId, drawn::Drawn},
+    pr::{PULL_REQUEST_PANEL, PrId, display::PrDisplay},
     thread::State,
     ui::{Button, Does},
 };
@@ -52,7 +52,7 @@ impl Up {
     }
 }
 
-fn is_about(next: &Button, pr: &Drawn, leading: Option<&str>) -> bool {
+fn is_about(next: &Button, pr: &PrDisplay, leading: Option<&str>) -> bool {
     let named = match &next.does {
         Does::Action(action) => action.get("pr").map(PrId::deserialize),
         Does::Link(_) | Does::Prompt(_) => None,
@@ -375,7 +375,7 @@ impl Shell {
 
     fn drag_for_pull_request(
         &self,
-        pr: &Drawn,
+        pr: &PrDisplay,
         is_leading: bool,
         has_several: bool,
         window: &Window,
@@ -520,7 +520,7 @@ impl Shell {
 
     fn render_leading(
         &self,
-        pr: &Drawn,
+        pr: &PrDisplay,
         next: Option<Button>,
         has_several: bool,
         window: &Window,
@@ -648,7 +648,11 @@ impl Shell {
     }
 }
 
-pub(crate) fn render_pull_request_row(pr: &Drawn, holes: &ui::Holes, cx: &App) -> Stateful<Div> {
+pub(crate) fn render_pull_request_row(
+    pr: &PrDisplay,
+    holes: &ui::Holes,
+    cx: &App,
+) -> Stateful<Div> {
     let look = look(cx);
     let id = |of: &str| SharedString::from(format!("{of}-{}", pr.url));
     line(id("pull-request"), format!("{}, {}", pr.title, pr.says), cx)

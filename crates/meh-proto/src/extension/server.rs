@@ -1,6 +1,6 @@
-mod needed;
+mod requires;
 
-pub use needed::{FoundPrograms, Needed, PROGRAMS, lacking};
+pub use requires::{FoundPrograms, PROGRAMS, RequiredProgram, lacking};
 
 use super::Named;
 use serde::{Deserialize, Serialize};
@@ -25,7 +25,7 @@ pub enum RunsOn {
 #[cfg_attr(feature = "schema", schemars(rename = "Server"))]
 pub struct AroundServer {
     pub platform: Option<Needs>,
-    pub requires: Vec<Needed>,
+    pub requires: Vec<RequiredProgram>,
     pub check: bool,
     pub screens: Option<Named>,
     #[cfg_attr(feature = "schema", schemars(skip))]
@@ -38,7 +38,7 @@ impl AroundServer {
     }
 
     pub(super) fn is_all_known(&self) -> Result<(), String> {
-        needed::are_fine(&self.requires).map_err(|why| format!("requires: {why}"))
+        requires::are_fine(&self.requires).map_err(|why| format!("requires: {why}"))
     }
 }
 
@@ -71,7 +71,9 @@ impl Needs {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extension::{API, Kept, Package, SERVERS, ours_in, ready_tag, tags_which};
+    use crate::extension::{
+        API, InstalledExtension, Package, SERVERS, ours_in, ready_tag, tags_which,
+    };
     use serde_json::{Value, json};
 
     fn package(server: &Value) -> Package {
@@ -126,7 +128,7 @@ mod tests {
             "{why}"
         );
         assert!(said(&json!({"runs_on": "moon"})).is_err());
-        let kept = Kept::without_files(&its).with_files_of(&its);
+        let kept = InstalledExtension::without_files(&its).with_files_of(&its);
         assert_eq!(kept.as_known_to(3), None);
     }
 }

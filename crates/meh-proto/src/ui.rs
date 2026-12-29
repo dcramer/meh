@@ -1,9 +1,9 @@
 pub mod html_page;
-mod in_words;
-pub mod pick;
+mod plain_text;
 mod pull_request;
 #[cfg(feature = "schema")]
 mod schema;
+pub mod select;
 
 pub use self::pull_request::{CheckRow, Gate, PrGroup, PrRow, PullRequestView, Said, Standing};
 #[cfg(feature = "schema")]

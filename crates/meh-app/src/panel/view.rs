@@ -15,7 +15,7 @@ use crate::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{component::input::InputState, *};
 use meh_client::{
-    views::{Leads, Pick, To, leads_to},
+    views::{Leads, SelectControl, To, leads_to},
     words,
 };
 use meh_link::find;
@@ -145,7 +145,7 @@ pub(crate) fn render_view<H: ViewHost>(
             typed::render_typed(host, typed, &key, window, cx).into_any_element()
         }
         View::Pick { .. } => {
-            let pick = Pick::of(view).map(|pick| pick::render_pick(host, pick, key, cx));
+            let pick = SelectControl::of(view).map(|pick| pick::render_pick(host, pick, key, cx));
             group(pick)
         }
         View::Bars {
@@ -268,7 +268,7 @@ fn render_as_a_row<H: ViewHost>(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<Stateful<Div>> {
-    if let Some(pick) = Pick::of(view) {
+    if let Some(pick) = SelectControl::of(view) {
         return Some(pick::render_pick(host, pick, key.to_owned(), cx));
     }
     let View::Buttons { buttons } = view else {

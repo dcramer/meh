@@ -4,7 +4,7 @@ use meh_link::api::thread_activity::{ActivityGroup, IntervalState, MergeStatus};
 use meh_proto::{
     event::{Archived, Awaited, Checks, FileChange, PrState, PrStatus, PullRequest, Wait},
     id::{DeviceId, ProfileId, ProjectId, QuestionId, WaitId},
-    thread::{Ask, Spent, Status},
+    thread::{ActivityKind, PromptEntry, Status},
 };
 
 fn id(at: usize) -> ThreadId {
@@ -38,8 +38,8 @@ fn node(thread: usize, parent: impl Into<Option<usize>>) -> ThreadNode {
     }
 }
 
-fn step(name: usize, kind: StepKind, what: &str, to_ms: Option<u64>) -> Did {
-    Did {
+fn step(name: usize, kind: StepKind, what: &str, to_ms: Option<u64>) -> StepEntry {
+    StepEntry {
         id: name.to_string(),
         kind,
         what: what.to_owned(),
@@ -51,32 +51,32 @@ fn step(name: usize, kind: StepKind, what: &str, to_ms: Option<u64>) -> Did {
     }
 }
 
-fn part(at: u64, what: &str) -> Part {
-    Part {
+fn part(at: u64, what: &str) -> WorkSegment {
+    WorkSegment {
         id: at,
         what: what.to_owned(),
         from_ms: at,
         to_ms: Some(at + 1),
-        ..Part::default()
+        ..WorkSegment::default()
     }
 }
 
-fn trail(parts: Vec<Part>) -> Trail {
-    let ask = Ask {
+fn trail(parts: Vec<WorkSegment>) -> ActivityLog {
+    let ask = PromptEntry {
         text: "Make it work".to_owned(),
         parts,
-        ..Ask::default()
+        ..PromptEntry::default()
     };
-    Trail {
+    ActivityLog {
         asks: vec![ask],
-        ..Trail::default()
+        ..ActivityLog::default()
     }
 }
 
 fn overview_of(
     index: &Index,
     nodes: &[ThreadNode],
-    trails: Vec<(usize, Trail)>,
+    trails: Vec<(usize, ActivityLog)>,
 ) -> ThreadActivities {
     let trails = trails.into_iter();
     let trails = trails
@@ -85,7 +85,7 @@ fn overview_of(
     overview(ActivityHeads::of(index, nodes), &trails)
 }
 
-fn one(listed: Listed, trail: Trail) -> ThreadActivity {
+fn one(listed: Listed, trail: ActivityLog) -> ThreadActivity {
     let index = index([(1, listed)]);
     let mut activities = overview_of(&index, &[node(1, None)], vec![(1, trail)]);
     activities.items.remove(0)
@@ -97,9 +97,9 @@ fn words(long: usize, at: usize) -> String {
     all.chars().take(long).collect()
 }
 
-fn full(at: usize, (asks, parts, steps): (usize, usize, usize), long: usize) -> Trail {
+fn full(at: usize, (asks, parts, steps): (usize, usize, usize), long: usize) -> ActivityLog {
     let base = 1_766_600_000_000 + at as u64 * 1000;
-    let did = |name: usize| Did {
+    let did = |name: usize| StepEntry {
         about: Some(words(long / 2, name)),
         from_ms: base + name as u64 * 1000,
         result: Some(words(long / 2, name)),
@@ -115,7 +115,7 @@ fn full(at: usize, (asks, parts, steps): (usize, usize, usize), long: usize) -> 
         added: 120,
         removed: 40,
     };
-    let part = |name: usize| Part {
+    let part = |name: usize| WorkSegment {
         from_ms: base + name as u64 * 1000,
         to_ms: Some(base + name as u64 * 1000 + 900),
         earlier: 3,
@@ -123,22 +123,22 @@ fn full(at: usize, (asks, parts, steps): (usize, usize, usize), long: usize) -> 
         files: (0..6).map(file).collect(),
         ..part(name as u64 * 7, &words(long, name))
     };
-    let ask = |ask: usize| Ask {
+    let ask = |ask: usize| PromptEntry {
         id: ask as u64,
         text: words(long, ask),
         parts: (ask..parts).step_by(asks).map(part).collect(),
-        ..Ask::default()
+        ..PromptEntry::default()
     };
     let span = |span: u64| Span {
-        is: Spent::Working,
+        is: ActivityKind::Working,
         from_ms: base + span * 60_000,
         to_ms: Some(base + span * 60_000 + 20_000),
     };
-    Trail {
+    ActivityLog {
         asks: (0..asks).map(ask).collect(),
         spans: (0..48).map(span).collect(),
         answer: Some(words(long, at)),
-        ..Trail::default()
+        ..ActivityLog::default()
     }
 }
 
@@ -252,7 +252,7 @@ fn a_part_says_what_was_done_in_it_and_how_much_isnt_there() {
         added: 1,
         removed: 0,
     };
-    let whole = Part {
+    let whole = WorkSegment {
         earlier: 7,
         steps,
         files: (0..5).map(file).collect(),
@@ -310,9 +310,9 @@ fn spans_that_are_joined_still_say_what_it_does_now() {
         to_ms,
     };
     let mut all: Vec<_> = (0..9)
-        .map(|at| span(at, Spent::Working, Some(at * 100 + 50)))
+        .map(|at| span(at, ActivityKind::Working, Some(at * 100 + 50)))
         .collect();
-    all.push(span(9, Spent::Asking, None));
+    all.push(span(9, ActivityKind::Asking, None));
     let few = merge_intervals(&all, 3);
     assert_eq!(few.len(), 3);
     assert_eq!(
@@ -394,7 +394,7 @@ fn the_most_urgent_pull_requests_come_first_and_the_rest_are_counted() {
     let open = (1..=6).map(|number| pr(number, PrState::Open, Checks::Passing));
     let fails = pr(7, PrState::Open, Checks::Failing);
     its.summary.other_prs = open.chain([fails]).collect();
-    let work = one(its, Trail::default());
+    let work = one(its, ActivityLog::default());
     let numbers: Vec<_> = work.pull_requests.iter().map(|pr| pr.number).collect();
     assert_eq!(numbers, [7, 6, 5, 4, 3]);
     assert_eq!(work.pull_requests[0].status, MergeStatus::ChecksFailed);
@@ -459,7 +459,7 @@ fn a_revision_is_another_once_anything_that_nodes_is_different() {
 fn long_texts_are_cut_and_one_that_is_too_large_leaves_the_others() {
     let long = "a".repeat(ThreadActivities::MAX_BYTES);
     let mut huge = part(5, "Read the log");
-    huge.steps = vec![Did {
+    huge.steps = vec![StepEntry {
         result: Some(long.clone()),
         ..step(5, StepKind::Run, "tail", Some(6))
     }];

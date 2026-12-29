@@ -7,7 +7,7 @@ use meh_link::{
 use meh_proto::{
     event::{Archived, PrState},
     id::ThreadId,
-    thread::{Doing, Later, Summary},
+    thread::{Activity, IdleReason, Summary},
 };
 use std::collections::BTreeMap;
 
@@ -57,7 +57,7 @@ fn stale(summary: &Summary, kept_ms: u64, now_ms: u64) -> bool {
 
 fn keeps_its_family(summary: &Summary) -> bool {
     let now = summary.now();
-    let wakes_up = matches!(now.doing, Doing::Later(Later::WakeUp { .. }));
+    let wakes_up = matches!(now.doing, Activity::Later(IdleReason::WakeUp { .. }));
     let is_kept = (summary.pinned || summary.restored) && summary.archived.is_none();
     let has_open = summary.archived.is_none() && summary.open_pull_requests().next().is_some();
     is_kept || has_open || now.is_running() || wakes_up || summary.goes_on_by_itself()

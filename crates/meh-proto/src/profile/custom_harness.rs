@@ -7,7 +7,7 @@ use std::{
 const MOST: usize = 1_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Added(&'static str);
+pub struct CustomHarness(&'static str);
 
 static NAMES: Mutex<BTreeMap<&'static str, &'static str>> = Mutex::new(BTreeMap::new());
 
@@ -19,7 +19,7 @@ fn for_good(text: &str) -> &'static str {
     Box::leak(Box::from(text))
 }
 
-impl Added {
+impl CustomHarness {
     pub(super) fn of(id: &str) -> Option<Self> {
         let mut names = names();
         if let Some((id, _)) = names.get_key_value(id) {

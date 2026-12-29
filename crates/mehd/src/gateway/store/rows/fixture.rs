@@ -177,7 +177,7 @@ fn settings(db: &Connection, its: &Those) {
     let connector = connector(its);
     let skills = Skills::default();
     let package = package(its);
-    let extension = json!({"package": extension::Kept::without_files(&package)});
+    let extension = json!({"package": extension::InstalledExtension::without_files(&package)});
     let gone = json!({"gone": {"ms": 1, "count": 0, "device": its.device}});
     for (kind, id, json) in [
         ("device", its.device.to_string(), json!(device)),
@@ -249,7 +249,7 @@ fn is_on(its: &Those) -> String {
 fn connectors(db: &Connection, its: &Those) {
     let connector = connector(its);
     let mut state = State::default();
-    let kept = extension::Kept::without_files(&package(its));
+    let kept = extension::InstalledExtension::without_files(&package(its));
     state.extensions.insert(is_on(its), kept);
     let of_extension = ServerConfig::from_service(&state, is_on(its).parse().unwrap()).unwrap();
     for serving in [

@@ -391,7 +391,7 @@ mod tests {
         pairing::DeviceKind,
         shared::{Device, Skills, SkillsFrom},
     };
-    use meh_proto::extension::{Kept, Package};
+    use meh_proto::extension::{InstalledExtension, Package};
 
     const NOW: u64 = 1_790_000_000_000;
     const SKILLS: &str = "acme/skills";
@@ -452,7 +452,7 @@ mod tests {
                 release: release.map(str::to_owned),
                 ..Package::new("{}", code)
             };
-            let kept = Kept::without_files(&package);
+            let kept = InstalledExtension::without_files(&package);
             self.index.state.extensions.insert("own:toy".into(), kept);
         }
 
@@ -781,7 +781,7 @@ mod tests {
     fn one_thats_asked_for_installs_and_only_a_device_seen_at_it_is_done() {
         let mut group = Group::new();
         let package = Package::new(meh_bundle::manifest("codex"), "");
-        let kept = Kept::without_files(&package);
+        let kept = InstalledExtension::without_files(&package);
         let state = &mut group.index.state;
         state.extensions.insert("codex".to_owned(), kept);
         let agent = Harness::Codex;

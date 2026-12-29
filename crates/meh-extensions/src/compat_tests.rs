@@ -43,7 +43,7 @@ fn thread() -> Thread {
 }
 
 fn as_sent_to_0_2_0(package: &Package) -> Package {
-    let kept = extension::Kept::without_files(package).with_files_of(package);
+    let kept = extension::InstalledExtension::without_files(package).with_files_of(package);
     let older = kept.as_known_to(KNOWN_TO_0_2_0).unwrap();
     assert!(
         extension::ours_in(&older.manifest)
@@ -312,7 +312,7 @@ async fn ours_draw_the_same_in_an_older_engine() {
         let package = meh_bundle::package(name);
         if package.code.is_empty()
             || package.view.is_some()
-            || extension::Kept::without_files(&package)
+            || extension::InstalledExtension::without_files(&package)
                 .with_files_of(&package)
                 .as_known_to(KNOWN_TO_0_2_0)
                 .is_none()
@@ -368,7 +368,7 @@ async fn bundled_sentry_downgrades_cleanly_to_api_8_17_18_and_19() {
     };
     let its = signed_in();
     let package = meh_bundle::package("sentry");
-    let kept = extension::Kept::without_files(&package).with_files_of(&package);
+    let kept = extension::InstalledExtension::without_files(&package).with_files_of(&package);
     let current = Extension::read(&package).unwrap();
 
     let shown = async |it: &Extension| {

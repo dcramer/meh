@@ -672,7 +672,7 @@ mod tests {
     use super::*;
     use meh_link::shared::SignedIn;
     use meh_proto::{
-        extension::{Kept, Package},
+        extension::{InstalledExtension, Package},
         pr::{Check, MergeMethod, Merging, Queued},
         ui::Does,
     };
@@ -685,7 +685,7 @@ mod tests {
                 "hosts": {"github.com": "Bearer"}});
             let ours = json!({"api": 11, "account": account});
             let manifest = json!({"extensions": {"tools.meh": ours}}).to_string();
-            let kept = Kept::without_files(&Package::new(manifest, ""));
+            let kept = InstalledExtension::without_files(&Package::new(manifest, ""));
             let mut settings = State::default();
             settings.extensions.insert(GITHUB.to_owned(), kept);
             let its = its.map(|its| (GITHUB.parse().unwrap(), its));

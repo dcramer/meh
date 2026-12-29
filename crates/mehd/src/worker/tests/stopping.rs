@@ -373,12 +373,12 @@ async fn while_the_session_is_asked_a_second_interrupt_changes_nothing_and_a_sto
         let is_asked = async || !bench.fake.0.lock().unwrap().asked.is_empty();
         meh_testing::until(is_asked, |asked| *asked).await;
         let doing = || bench.worker.summary(thread).unwrap().now().doing;
-        assert_eq!(doing(), Doing::Starting);
+        assert_eq!(doing(), Activity::Starting);
         if stops {
             bench.worker.stop_turn(thread).await.unwrap();
         } else {
             bench.worker.interrupt(thread, vec![], false).await.unwrap();
-            assert_eq!(doing(), Doing::Starting);
+            assert_eq!(doing(), Activity::Starting);
         }
         bench.fake.0.lock().unwrap().answers_after = None;
         answers.notify_one();

@@ -3,7 +3,7 @@ use meh_link::api::Listed;
 use meh_proto::{
     event::{Event, EventKind},
     id::{DeviceId, ProfileId, ProjectId, QuestionId},
-    thread::Rest,
+    thread::TurnPause,
 };
 use std::sync::LazyLock;
 
@@ -11,11 +11,11 @@ const S: u64 = 1000;
 static TOP: LazyLock<ThreadId> = LazyLock::new(|| ThreadId::made_at(0));
 static BELOW: LazyLock<ThreadId> = LazyLock::new(|| ThreadId::made_at(5 * S));
 
-fn past(thread: ThreadId, began: u64, ended: u64, by_itself: bool, rests: &[Rest]) -> Past {
+fn past(thread: ThreadId, began: u64, ended: u64, by_itself: bool, rests: &[TurnPause]) -> Past {
     Past {
         thread,
         ended_ms: ended * S,
-        turn: UnderWay {
+        turn: ActiveTurn {
             began_ms: began * S,
             by_itself,
             rests: rests.to_vec(),
@@ -23,8 +23,8 @@ fn past(thread: ThreadId, began: u64, ended: u64, by_itself: bool, rests: &[Rest
     }
 }
 
-fn rest(from: u64, to: u64, for_you: bool) -> Rest {
-    Rest {
+fn rest(from: u64, to: u64, for_you: bool) -> TurnPause {
+    TurnPause {
         from_ms: from * S,
         to_ms: Some(to * S),
         for_you,

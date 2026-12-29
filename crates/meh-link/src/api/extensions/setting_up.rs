@@ -1,6 +1,6 @@
 use super::{SettingUp, SetupIs};
 use crate::api::{Index, Listed, News, ancestors};
-use meh_proto::{extension::Notes, id::DeviceId};
+use meh_proto::{extension::ExtensionMetadata, id::DeviceId};
 use serde::{Deserialize, Serialize};
 use serde_json::to_value;
 use std::{
@@ -19,7 +19,7 @@ pub struct SetsUp {
 }
 
 impl SetsUp {
-    pub fn notes(&self) -> Notes {
+    pub fn notes(&self) -> ExtensionMetadata {
         let note = to_value(self).expect("what's set up always serializes");
         [(NOTE.to_owned(), note)].into()
     }

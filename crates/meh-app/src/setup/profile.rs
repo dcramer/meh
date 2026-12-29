@@ -16,7 +16,7 @@ use meh_client::acts::NotDone;
 use meh_client::{
     board::Board,
     door::Door,
-    harness::{CHATGPT, PaidBy, shown},
+    harness::{BillingKind, CHATGPT, shown},
     now_ms,
     paying::{self, KeyFrom},
     provider_keys::{
@@ -74,7 +74,7 @@ struct Tried {
 #[derive(Clone, PartialEq)]
 enum How {
     Here(SignedInAccount),
-    Signing(PaidBy),
+    Signing(BillingKind),
 }
 
 #[derive(Clone)]
@@ -178,7 +178,7 @@ impl Adding {
         Self {
             worker,
             harness,
-            how: How::Signing(PaidBy::Subscription),
+            how: How::Signing(BillingKind::Subscription),
             here: board.shows(GetAccounts { device: worker }),
             here_on: worker,
             new: ProfileId::made_at(now_ms()),
@@ -304,7 +304,7 @@ impl Shell {
         if shared.account.provider_key().is_some() {
             return self.ask_for_another_key(profile, window, cx);
         }
-        let Some(how) = PaidBy::of(&shared.account) else {
+        let Some(how) = BillingKind::of(&shared.account) else {
             return self.look_on_device(worker, (profile, shared), window, cx);
         };
         self.add_profile_on(worker, window, cx);
@@ -344,20 +344,20 @@ impl Shell {
         let is_known = hub.index.workers.contains_key(&worker);
         let has_it = !is_known || hub.index.device(worker).presence(harness) == Presence::Here;
         let Some(adding) = self.adding() else { return };
-        if !has_it && adding.how != How::Signing(PaidBy::Subscription) {
+        if !has_it && adding.how != How::Signing(BillingKind::Subscription) {
             return self.install_agent(window, cx);
         }
         if let How::Here(account) = adding.how.clone() {
             self.found_account(account, window, cx);
             return cx.notify();
         }
-        if adding.how == How::Signing(PaidBy::Plan) {
+        if adding.how == How::Signing(BillingKind::Plan) {
             return self.continue_with_chatgpt(window, cx);
         }
-        if adding.how == How::Signing(PaidBy::AgentPlatform) {
+        if adding.how == How::Signing(BillingKind::AgentPlatform) {
             return self.ask_for_a_cloud(window, cx);
         }
-        if adding.how == How::Signing(PaidBy::Key) {
+        if adding.how == How::Signing(BillingKind::Key) {
             adding.goes_to(Stage::Key);
             let starts = shown(&self.hub.read(cx).index.state, harness).key.starts;
             let field = secret_field(starts, window, cx);
@@ -851,7 +851,7 @@ impl Shell {
                 (title, content)
             }
             Stage::Handoff(handoff) => (sign_in, self.render_handoff(handoff, cx)),
-            Stage::Checking if adding.how == How::Signing(PaidBy::Plan) => {
+            Stage::Checking if adding.how == How::Signing(BillingKind::Plan) => {
                 let checking = busy("Checking what your plan has", cx);
                 (
                     "Sign in to ChatGPT".into(),
@@ -1041,7 +1041,7 @@ impl Shell {
         let Some(adding) = self.adding() else { return };
         let its = match from {
             KeyFrom::Maker(agent, _) => {
-                (adding.how, adding.harness) = (How::Signing(PaidBy::Key), agent);
+                (adding.how, adding.harness) = (How::Signing(BillingKind::Key), agent);
                 adding.worker = device.unwrap_or(adding.worker);
                 return self.begin(window, cx);
             }

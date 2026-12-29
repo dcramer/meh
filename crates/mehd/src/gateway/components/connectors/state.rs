@@ -20,7 +20,7 @@ use meh_link::{
     shared::{GITHUB, McpServer, State as Settings, Whose},
 };
 use meh_proto::{
-    extension::{ExtensionId, Kept},
+    extension::{ExtensionId, InstalledExtension},
     id::{ConnectorId, DeviceId},
 };
 use std::{
@@ -223,7 +223,7 @@ impl<'a> Known<'a> {
 
     fn can_with_its_account(&self, id: ExtensionId, way_in: &WayIn, was_refused: bool) -> Vec<Act> {
         let kept = self.index.state.extensions.get(id.as_str());
-        let account = kept.and_then(Kept::account);
+        let account = kept.and_then(InstalledExtension::account);
         let may_sign_in = account.is_some_and(|account| account.can_sign_in());
         let signs_in = match way_in {
             WayIn::NotSignedIn | WayIn::SignedOut | WayIn::Expired { .. } => may_sign_in,

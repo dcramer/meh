@@ -7,7 +7,7 @@ use crate::{
 };
 use meh_proto::{
     content::frame::{Hosts, policy},
-    extension::{Needed, ours_in},
+    extension::{RequiredProgram, ours_in},
 };
 use serde_json::{Value, json};
 use std::{
@@ -69,7 +69,7 @@ const SIZE: &str = "(() => { const root = document.documentElement; \
     return [root.scrollWidth, Math.ceil(Math.max(root.getBoundingClientRect().height, below))]; })()";
 
 static DRAWING: Semaphore = Semaphore::const_new(AT_ONCE);
-static BROWSERS: LazyLock<Vec<Needed>> = LazyLock::new(|| {
+static BROWSERS: LazyLock<Vec<RequiredProgram>> = LazyLock::new(|| {
     ours_in(meh_bundle::manifest("browser")).map_or_else(|_| vec![], |ours| ours.server.requires)
 });
 pub static LOOK: LazyLock<Value> =

@@ -13,7 +13,7 @@ use meh_link::{
 use meh_proto::{
     content::Block,
     event::{EventKind, ModelChoice, TurnEnd},
-    extension::{Kept, Package},
+    extension::{InstalledExtension, Package},
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
     profile::{Account, Harness, Organization},
     thread::Summary,
@@ -183,7 +183,7 @@ impl Device {
     }
 
     async fn knows_of(&self, package: &Package, harness: Harness, profile: Option<Account>) {
-        let kept = Kept::without_files(package).with_files_of(package);
+        let kept = InstalledExtension::without_files(package).with_files_of(package);
         let mut state = State::default();
         state.extensions.insert(ACME.to_owned(), kept);
         if let Some(account) = profile {

@@ -8,7 +8,7 @@ use crate::{
     shared::{McpServer, setting::Setting},
 };
 use Which::{Chats, Group, In, Projects};
-use meh_proto::extension::{ExtensionId, Kept, Package};
+use meh_proto::extension::{ExtensionId, InstalledExtension, Package};
 use serde_json::{Value, json};
 
 const WEB: &str = "web";
@@ -545,7 +545,7 @@ fn extension(all: &mut All, id: &str, server: Value) -> ExtensionId {
     let mut package = Package::new(manifest.to_string(), "");
     let servers = json!({"mcpServers": server}).to_string();
     package.files.insert("mcp.json".to_owned(), servers.into());
-    let kept = Kept::without_files(&package);
+    let kept = InstalledExtension::without_files(&package);
     all.state.extensions.insert(id.to_owned(), kept);
     id.parse().unwrap()
 }
@@ -561,7 +561,7 @@ fn one_with_only_a_command_is_off_in_every_group_until_its_turned_on_there() {
     });
     let ours = json!({"api": 11, "name": "Acme", "account": account});
     let manifest = json!({"name": "acme", "extensions": {"tools.meh": ours}});
-    let kept = Kept::without_files(&Package::new(manifest.to_string(), ""));
+    let kept = InstalledExtension::without_files(&Package::new(manifest.to_string(), ""));
     all.state.extensions.insert("own:acme".to_owned(), kept);
     let id: ExtensionId = "own:acme".parse().unwrap();
     let has = |all: &All| {

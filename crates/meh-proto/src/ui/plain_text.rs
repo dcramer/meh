@@ -7,9 +7,9 @@ use crate::event::PullRequest;
 const DEEPEST: u32 = 20;
 
 impl View {
-    pub fn in_words(&self) -> String {
+    pub fn to_plain_text(&self) -> String {
         match self {
-            Self::Column { children } => lines(children.iter().map(Self::in_words)),
+            Self::Column { children } => lines(children.iter().map(Self::to_plain_text)),
             Self::Heading { text } => format!("\n## {text}"),
             Self::Text { text } | Self::Quiet { text } | Self::Markdown { text } => text.clone(),
             Self::Facts { rows, .. } => {
@@ -96,7 +96,7 @@ impl View {
 }
 
 impl Around {
-    pub fn in_words(&self) -> String {
+    pub fn to_plain_text(&self) -> String {
         let steps = self.trail.iter().map(|step| step.label.as_str());
         let search = self.search.as_ref().map(|its| match its.typed.is_empty() {
             true => format!("[{}]", its.label),
@@ -318,7 +318,9 @@ mod tests {
     use serde_json::json;
 
     fn words(view: serde_json::Value) -> String {
-        serde_json::from_value::<View>(view).unwrap().in_words()
+        serde_json::from_value::<View>(view)
+            .unwrap()
+            .to_plain_text()
     }
 
     #[test]

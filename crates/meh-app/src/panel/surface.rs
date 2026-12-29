@@ -11,7 +11,7 @@ use gpui_kit::{
 };
 use meh_client::{
     drafts::{Of, Posted},
-    views::{Pick, To},
+    views::{SelectControl, To},
 };
 use meh_proto::ui::{PromptTarget, html_page::sanitize_prompt};
 use serde_json::Value;
@@ -72,7 +72,7 @@ pub(crate) trait ViewHost {
     fn on_pick_menu(
         &self,
         id: SharedString,
-        its: Pick,
+        its: SelectControl,
         key: String,
         chosen: Option<Value>,
         clicked: Clicked,
@@ -241,7 +241,7 @@ impl ViewHost for ShellViewHost<'_> {
     fn on_pick_menu(
         &self,
         id: SharedString,
-        its: Pick,
+        its: SelectControl,
         key: String,
         chosen: Option<Value>,
         clicked: Clicked,

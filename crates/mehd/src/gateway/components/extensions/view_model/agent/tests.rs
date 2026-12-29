@@ -12,7 +12,7 @@ use meh_link::{
     shared::Device as Paired,
 };
 use meh_proto::{
-    extension::Kept,
+    extension::InstalledExtension,
     id::KeyId,
     profile::{Account, Model},
 };
@@ -60,7 +60,7 @@ impl Group {
     fn new(names: &[&str]) -> Self {
         let mut index = Index::default();
         for id in [PI, "codex", "claude", "openrouter", "opencode-go"] {
-            let kept = Kept::without_files(&meh_bundle::package(id));
+            let kept = InstalledExtension::without_files(&meh_bundle::package(id));
             index.state.extensions.insert(id.to_owned(), kept);
         }
         let mut group = Self { index };

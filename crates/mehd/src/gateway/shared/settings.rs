@@ -24,7 +24,7 @@ use meh_link::{
 };
 use meh_proto::{
     compat_serde,
-    extension::{ExtensionId, Kept},
+    extension::{ExtensionId, InstalledExtension},
     hlc::Stamp,
     id::{ConnectorId, DeviceId, KeyId, ProfileId, ProjectId},
     profile,
@@ -164,7 +164,7 @@ struct Extension {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     off: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    package: Option<Kept>,
+    package: Option<InstalledExtension>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     gone: Option<Stamp>,
 }

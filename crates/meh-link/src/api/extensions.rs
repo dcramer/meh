@@ -21,8 +21,8 @@ use crate::shared::{
 };
 use meh_proto::{
     extension::{
-        self, API, Brings, ExtensionId, GitSource, Kept, Package, PageId, Works, is_own, ours_in,
-        own_id,
+        self, API, ExtensionCapabilities, ExtensionId, GitSource, InstalledExtension, Package,
+        PageId, Works, is_own, ours_in, own_id,
     },
     id::{ClickId, DeviceId, ProfileId, ThreadId},
 };
@@ -63,7 +63,7 @@ pub struct OfferedExtension {
     pub icon: String,
     pub about: String,
     pub site: Option<String>,
-    pub brings: Brings,
+    pub brings: ExtensionCapabilities,
     #[serde(skip_serializing_if = "Value::is_null")]
     pub ours: Value,
     #[serde(flatten, skip_serializing_if = "InPieces::is_nothing")]
@@ -434,7 +434,7 @@ impl Setting for KeepExtension {
         if !is_there {
             state.runs_on.remove(&self.extension);
         }
-        let mut kept = Kept::without_files(&self.package);
+        let mut kept = InstalledExtension::without_files(&self.package);
         (kept.installation, kept.on_since_ms) = (installation, on_since_ms);
         kept.source.clone_from(&self.source);
         let is_on = state.has_on(&self.extension);

@@ -8,7 +8,7 @@ use meh_link::api::usage::TurnUsed;
 use meh_proto::{
     event::{Event, EventKind, ModelChoice},
     id::{ProfileId, ProjectId, ThreadId},
-    thread::{Pace, Summary, UnderWay},
+    thread::{ActiveTurn, Summary, TurnTiming},
 };
 use meh_telemetry::Uuid;
 use rusqlite::{Connection, Transaction, params};
@@ -46,7 +46,7 @@ pub fn note(
     db: &Connection,
     thread: ThreadId,
     summary: &Summary,
-    under_way: Option<UnderWay>,
+    under_way: Option<ActiveTurn>,
     event: &Event,
     says_when_blocked: bool,
 ) -> Result<()> {
@@ -85,15 +85,15 @@ impl Its {
     fn turn(
         &self,
         choice: &ModelChoice,
-        under_way: Option<UnderWay>,
+        under_way: Option<ActiveTurn>,
         event: &Event,
     ) -> Option<TurnUsed> {
         let EventKind::TurnFinished { end, usage, .. } = &event.kind else {
             return None;
         };
-        let mut under_way = under_way.unwrap_or(UnderWay {
+        let mut under_way = under_way.unwrap_or(ActiveTurn {
             began_ms: event.at_ms,
-            ..UnderWay::default()
+            ..ActiveTurn::default()
         });
         under_way.go_on(event.at_ms);
         Some(TurnUsed {
@@ -164,9 +164,9 @@ fn turns_from_before(tx: &Transaction) -> Result<Vec<TurnUsed>> {
             EventKind::ModelChanged { choice: new } => *choice = new.clone(),
             EventKind::TurnStarted => *began_ms = began_ms.or(Some(event.at_ms)),
             _ => {
-                let under_way = began_ms.take().map(|began_ms| UnderWay {
+                let under_way = began_ms.take().map(|began_ms| ActiveTurn {
                     began_ms,
-                    ..UnderWay::default()
+                    ..ActiveTurn::default()
                 });
                 found.extend(its.turn(choice, under_way, &event));
             }
@@ -201,7 +201,7 @@ pub fn learn_when_each_rested(tx: &Transaction) -> std::result::Result<(), Failu
              'paused', 'sign_in_needed', 'turn_started', 'turn_finished', 'archived'), 0)
          ORDER BY thread, seq",
     )?;
-    let mut paces: BTreeMap<String, Pace> = BTreeMap::new();
+    let mut paces: BTreeMap<String, TurnTiming> = BTreeMap::new();
     let mut rows = query.query([])?;
     while let Some(row) = rows.next()? {
         let (thread, body): (String, String) = (row.get(0)?, row.get(1)?);
@@ -289,7 +289,7 @@ mod tests {
     use meh_proto::{
         event::{TurnEnd, Usage},
         id::{DeviceId, MessageId, QuestionId},
-        thread::Rest,
+        thread::TurnPause,
     };
 
     fn changed(model: &str) -> EventKind {
@@ -492,7 +492,7 @@ mod tests {
 
     #[test]
     fn a_turn_says_when_it_rested_also_one_from_before_that_was_kept() {
-        let rest = |from_ms, to_ms| Rest {
+        let rest = |from_ms, to_ms| TurnPause {
             from_ms,
             to_ms,
             for_you: true,

@@ -14,7 +14,7 @@ use meh_link::{
 use meh_proto::{
     content::Block,
     event::ModelChoice,
-    extension::Notes,
+    extension::ExtensionMetadata,
     id::{DeviceId, MessageId, ProfileId, ProjectId, ThreadId},
 };
 use std::{error::Error, fs, path::Path, time::Duration};
@@ -131,7 +131,7 @@ async fn start(link: &Link, device: &str, repository: &str, words: &str) -> Resu
         parent: None,
         sender: None,
         title: None,
-        notes: Notes::new(),
+        notes: ExtensionMetadata::new(),
         message: None,
         may_wait: false,
         habitat: None,

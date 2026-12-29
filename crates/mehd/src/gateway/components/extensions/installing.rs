@@ -27,7 +27,7 @@ use meh_link::{
     shared::{self, ExtensionRepository, SignInUse, Whose},
 };
 use meh_proto::{
-    extension::{GitSource, Kept, Origin, Package, name_of},
+    extension::{GitSource, InstalledExtension, Origin, Package, name_of},
     formatting::capital,
     id::ProjectId,
 };
@@ -75,7 +75,7 @@ pub enum ToInstall {
 
 fn has_it(settings: &shared::State, extension: &str, package: &str, origin: Origin) -> bool {
     let kept = settings.extensions.get(extension);
-    let is_it = |kept: &Kept| kept.mark == package && kept.origin() == origin;
+    let is_it = |kept: &InstalledExtension| kept.mark == package && kept.origin() == origin;
     settings.has_on(extension) && kept.is_some_and(is_it)
 }
 
@@ -87,7 +87,7 @@ fn have_it(settings: &shared::State, extension: &str) -> Moot {
     let kept = settings.extensions.get(extension);
     Moot::Done(Outcome {
         says: HAVE_IT.to_owned(),
-        renews_agent: kept.is_some_and(Kept::brings_tools),
+        renews_agent: kept.is_some_and(InstalledExtension::brings_tools),
         awaits: None,
     })
 }
@@ -127,7 +127,7 @@ fn is_on(step: &Step, extension: &str, name: &str, by: Option<AskedBy>) -> Outco
     let kept = step.settings().extensions.get(extension);
     let missing = whats_missing(step.index(), step.settings(), extension, by);
     let has_it = by.is_none_or(|by| has_it_there(step.index(), step.settings(), by, extension));
-    let renews_agent = has_it && kept.is_some_and(Kept::brings_tools);
+    let renews_agent = has_it && kept.is_some_and(InstalledExtension::brings_tools);
     let whose = extension.parse().ok().map(Whose::Extension);
     let awaits = whose.filter(|_| renews_agent && missing == Some(NEEDS_SIGN_IN));
     Outcome {
@@ -147,8 +147,8 @@ pub fn is_there(view: &View, by: AskedBy, extension: &str, says: String) -> Outc
     let index = view.index();
     let settings = &index.state;
     let kept = settings.extensions.get(extension);
-    let renews_agent =
-        has_it_there(index, settings, by, extension) && kept.is_some_and(Kept::brings_tools);
+    let renews_agent = has_it_there(index, settings, by, extension)
+        && kept.is_some_and(InstalledExtension::brings_tools);
     let missing = whats_missing(index, settings, extension, Some(by));
     let whose = extension.parse().ok().map(Whose::Extension);
     let awaits = whose.filter(|_| renews_agent && missing == Some(NEEDS_SIGN_IN));
@@ -383,7 +383,10 @@ impl GuardedAction for InstallExtension {
         };
         let package = package.filter(|package| package.mark() == action.package);
         let package = package.ok_or_else(|| refused(ISNT_THERE))?;
-        let name = display_name(&action.extension, &Kept::without_files(&package));
+        let name = display_name(
+            &action.extension,
+            &InstalledExtension::without_files(&package),
+        );
         if has_it(
             step.settings(),
             &action.extension,

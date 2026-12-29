@@ -3,7 +3,7 @@ use meh_proto::{
     event::{AutoTrack, Awaited, Checks, EventKind, Wait, WaitEnd},
     formatting,
     id::{QuestionId, ThreadId, WaitId},
-    thread::{Doing, Mark, Summary, WaitsForYou},
+    thread::{Activity, Mark, Summary, WaitsForYou},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -41,7 +41,7 @@ impl Other {
     pub fn there_with(summary: &Summary, only_the_person: Option<bool>, is: String) -> Self {
         let now = summary.now();
         let goes_on = summary.goes_on_by_itself();
-        let is_active = matches!(now.doing, Doing::Working(_) | Doing::Starting);
+        let is_active = matches!(now.doing, Activity::Working(_) | Activity::Starting);
         let waits_for_you = summary.waits_for_you;
         let needs_you = summary.mark() == Mark::NeedsYou
             || (summary.pause().is_some() && !goes_on)

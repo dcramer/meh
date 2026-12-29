@@ -5,7 +5,7 @@ use crate::{
 use meh_proto::{
     compat_serde::lenient_de,
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
-    profile::{Account, Harness, InASandbox},
+    profile::{Account, Harness, SandboxAuth},
     thread::Needs,
 };
 use serde::{Deserialize, Serialize};
@@ -165,7 +165,7 @@ impl Index {
         };
         let has = |kind| is_signed_in_on(self, kind, device, profile);
         let could = self.state.ways(its.harness).in_a_sandbox(&its.account)
-            == InASandbox::SignsInApart
+            == SandboxAuth::SignsInApart
             && matches!(
                 info.habitats.sandboxes,
                 Some(Sandboxes::Ready | Sandboxes::Checking)
@@ -255,7 +255,7 @@ pub fn suits_agent(
     account: &Account,
 ) -> Result<(), String> {
     let is_in_one = kind == HabitatKind::Sandbox;
-    match is_in_one && state.ways(of).in_a_sandbox(account) == InASandbox::CantRun {
+    match is_in_one && state.ways(of).in_a_sandbox(account) == SandboxAuth::CantRun {
         true => Err(format!(
             "{} can't run in a sandbox with this account yet",
             of.name()
@@ -307,7 +307,7 @@ pub fn is_signed_in(
     (id, of, account): (ProfileId, Harness, &Account),
 ) -> bool {
     let has_its_own = kind == HabitatKind::Sandbox
-        && state.ways(of).in_a_sandbox(account) == InASandbox::SignsInApart;
+        && state.ways(of).in_a_sandbox(account) == SandboxAuth::SignsInApart;
     match has_its_own {
         true => info.habitats.signed_in_for_sandboxes.contains(&id),
         false => info.agents.profiles.contains(&id),
