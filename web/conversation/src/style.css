@@ -723,10 +723,13 @@ figcaption:has(> .media-line:not(:empty)) .by { display: none; }
 figcaption:has(> .media-line) .about { flex: 0 100000 auto; min-width: 3em; flex-wrap: nowrap; }
 figcaption:has(> .media-line) .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 figcaption:has(> .media-line) .actions { flex: none; }
-.viewer-acts .icon-button[aria-pressed="true"] { background: color-mix(in srgb, var(--news) 18%, transparent); color: var(--news); }
+.viewer-acts .icon-button[aria-pressed="true"], .frame-annotate[aria-pressed="true"] { background: color-mix(in srgb, var(--news) 18%, transparent); color: var(--news); }
 .viewer-stage.annotating { cursor: crosshair; }
 .annotate-overlay { position: absolute; inset: 0; z-index: 6; touch-action: none; cursor: crosshair; }
 .annotate-box { position: absolute; border: 2px solid var(--news); border-radius: 4px; box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.36); pointer-events: none; }
+.annotate-hover { position: absolute; border: 2px solid var(--news); border-radius: 4px; background: color-mix(in srgb, var(--news) 10%, transparent); pointer-events: none; }
+.frame-annotate { position: absolute; top: 8px; right: 8px; z-index: 7; background: color-mix(in srgb, var(--raise) 88%, transparent); backdrop-filter: blur(6px); }
+.frame:not(.live).viewed > .frame-annotate, .frame:not(:has(iframe)) > .frame-annotate, .frame.cut > .frame-annotate { display: none; }
 .whole { height: 100%; overflow: auto; }
 .whole > .frame { height: 100%; display: flex; flex-direction: column; }
 .whole > .frame > .stage { flex: 1; min-height: 0; }

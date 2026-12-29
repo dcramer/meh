@@ -53,3 +53,6 @@ Leave none out:
 - **The page itself never goes anywhere.** A frame can't leave meh: the page's policy names no other place.
 - **Only the page's own frame is listened to,** and what comes without the page's token is dropped, because on WebKit a frame
   can post to the same channel.
+- **Annotating an embedded HTML or 3D frame is parent-mediated.** The trusted parent owns the `Annotate` toggle, overlay,
+  block identity, and sending `replyTo`; the guest only answers one-shot hit-test requests matching a parent-generated request ID,
+  and all returned labels, rects, and excerpts are clamped before use. Unsolicited guest messages are ignored.

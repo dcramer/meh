@@ -47,11 +47,14 @@ const ask = <T>(method: string, params: object) =>
     tell({ id: asked, method, params });
   });
 
+let currentShown: Shown | null = null;
+
 async function show(file: ArrayBuffer, name: string, isWhole: boolean) {
   const drawer = Shown.drawer();
   if (!drawer) return say("This device can't draw 3D here. Save the file to open it elsewhere.");
   try {
     const shown = await Shown.of(file, drawer, { isWhole });
+    currentShown = shown;
     shown.canvas.setAttribute("role", "img");
     shown.canvas.setAttribute("aria-label", name);
     document.body.append(shown.canvas, ...(shown.moves ? [drawPlay(shown)] : []));
@@ -83,6 +86,14 @@ addEventListener("message", ({ source, data }) => {
   if (method === "ui/resource-teardown") tell({ id, result: {} });
   if (method === "ui/notifications/host-context-changed") wear(root, (params as Context).look);
   if (method === "ui/notifications/tool-result") void given(params as Parameters<typeof given>[0]);
+  if ((method === "meh/reply-pick" || method === "meh/reply-hover") && typeof id === "string") {
+    const { x, y } = (params ?? {}) as { x?: number; y?: number };
+    const result =
+      currentShown && typeof x === "number" && typeof y === "number"
+        ? currentShown.pick(x, y, method === "meh/reply-pick")
+        : null;
+    tell({ id, result });
+  }
 });
 
 addEventListener("DOMContentLoaded", async () => {

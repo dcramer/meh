@@ -1,4 +1,4 @@
-import { AnimationMixer, Box3, DirectionalLight, NeutralToneMapping, PMREMGenerator, PerspectiveCamera, Scene, Sphere, Timer, Vector3, WebGLRenderer } from "three";
+import { AnimationMixer, Box3, DirectionalLight, NeutralToneMapping, type Object3D, PMREMGenerator, PerspectiveCamera, Raycaster, Scene, Sphere, Timer, Vector2, Vector3, WebGLRenderer } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { type GLTF, GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -14,11 +14,21 @@ const SHARPEST = 2;
 
 Object.assign(globalThis, { createImageBitmap: undefined });
 
+export interface ModelPickResult {
+  name?: string;
+  node?: number;
+  point?: [number, number, number];
+  snapshot?: string;
+}
+
 export class Shown {
   readonly moves: boolean;
   isPlaying = false;
   #drawer: WebGLRenderer;
   #scene = new Scene();
+  #model: Object3D;
+  #nodeIndex = new WeakMap<Object3D, number>();
+  #raycaster = new Raycaster();
   #camera = new PerspectiveCamera(SEES_DEGREES);
   #controls: OrbitControls;
   #ball: Sphere;
@@ -40,6 +50,11 @@ export class Shown {
 
   private constructor({ scene, animations }: GLTF, drawer: WebGLRenderer, isWhole: boolean) {
     this.#drawer = drawer;
+    this.#model = scene;
+    let nodeCounter = 0;
+    scene.traverse((obj) => {
+      this.#nodeIndex.set(obj, nodeCounter++);
+    });
     drawer.toneMapping = NeutralToneMapping;
     this.#scene.environment = new PMREMGenerator(drawer).fromScene(new RoomEnvironment(), 0.04).texture;
     this.#scene.environmentIntensity = ROOM_IS_LIT;
@@ -87,6 +102,71 @@ export class Shown {
     this.isPlaying = !this.isPlaying;
     this.#timer.reset();
     this.#drawer.setAnimationLoop(this.isPlaying ? () => this.#step() : null);
+  }
+
+  pick(x: number, y: number, withSnapshot: boolean): ModelPickResult | null {
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const ndc = new Vector2((x / rect.width) * 2 - 1, -(y / rect.height) * 2 + 1);
+    this.#raycaster.setFromCamera(ndc, this.#camera);
+    const hits = this.#raycaster.intersectObjects(this.#model.children, true);
+    const first = hits[0];
+    const snapshot = withSnapshot ? this.#captureSnapshot(x, y, rect.width, rect.height) : undefined;
+    if (!first) return snapshot ? { snapshot } : null;
+    let named: Object3D | null = first.object;
+    while (named && !named.name && named !== this.#model) named = named.parent;
+    const target = named && named.name ? named : first.object;
+    const node = this.#nodeIndex.get(target);
+    const point: [number, number, number] = [
+      Math.round(first.point.x * 1000),
+      Math.round(first.point.y * 1000),
+      Math.round(first.point.z * 1000),
+    ];
+    return {
+      ...(target.name && { name: target.name }),
+      ...(node !== undefined && { node }),
+      point,
+      ...(snapshot && { snapshot }),
+    };
+  }
+
+  #captureSnapshot(x: number, y: number, cssWidth: number, cssHeight: number): string | undefined {
+    this.#draw();
+    const src = this.canvas;
+    if (!src.width || !src.height) return undefined;
+    const scale = Math.min(1, 960 / Math.max(src.width, src.height));
+    const width = Math.max(1, Math.round(src.width * scale));
+    const height = Math.max(1, Math.round(src.height * scale));
+    const out = document.createElement("canvas");
+    out.width = width;
+    out.height = height;
+    const ctx = out.getContext("2d");
+    if (!ctx) return undefined;
+    try {
+      ctx.drawImage(src, 0, 0, width, height);
+      const px = Math.max(0, Math.min(width, (x / cssWidth) * width));
+      const py = Math.max(0, Math.min(height, (y / cssHeight) * height));
+      const accent = getComputedStyle(document.documentElement).getPropertyValue("--news").trim() || "#e07a5f";
+      ctx.strokeStyle = "rgba(0, 0, 0, 0.55)";
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(px, py, 12, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(px, py, 12, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.arc(px, py, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+      const url = out.toDataURL("image/png");
+      const raw = url.split(";base64,")[1];
+      return raw && raw.length <= 450_000 ? raw : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   #step() {

@@ -1,5 +1,7 @@
 import { el } from "../dom.ts";
 import type { FrameOf } from "../proto.ts";
+import { FrameAnnotator } from "../replies/frame-pick.ts";
+import { sourceFromIts } from "../replies/targets.ts";
 import type { Component, Files, Its } from "./component.ts";
 import { type Need, TALLEST_IN_THREAD, Framed, fileOf } from "./iframe-card.ts";
 import { keyOf } from "./iframe-registry.ts";
@@ -13,6 +15,7 @@ class HtmlFrame extends Framed {
   protected readonly page: FrameOf;
   #needs: Need[];
   #cover: HTMLButtonElement;
+  #annotator: FrameAnnotator;
 
   constructor(block: Files, its: Its) {
     super(its, { isViewed: false, preview: null });
@@ -23,6 +26,17 @@ class HtmlFrame extends Framed {
     this.#cover.tabIndex = -1;
     this.#cover.setAttribute("aria-hidden", "true");
     this.el.append(this.#cover);
+    this.#annotator = new FrameAnnotator(
+      {
+        el: this.el,
+        stage: this.stage,
+        send: its.send,
+        source: sourceFromIts(its),
+        frameElement: () => this.frame,
+        postToFrame: (message) => this.post(message),
+      },
+      "html",
+    );
   }
 
   protected override hash(): string {
@@ -41,7 +55,13 @@ class HtmlFrame extends Framed {
     return false;
   }
 
+  protected override fails(...how: Parameters<Framed["fails"]>) {
+    this.#annotator.reset();
+    super.fails(...how);
+  }
+
   protected receive(data: unknown) {
+    if (this.#annotator.acceptResponse(data)) return;
     const { method, params } = (data ?? {}) as { method?: unknown; params?: { height?: unknown; isUsed?: unknown } };
     const { frames, isWhole, ref } = this.its;
     const height = params?.height;

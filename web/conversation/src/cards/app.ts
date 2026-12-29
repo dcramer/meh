@@ -3,6 +3,8 @@ import { asDataUrl } from "../image-loader.ts";
 import { el } from "../dom.ts";
 import { target } from "../markdown.ts";
 import type { Block, Data, FrameOf, MediaIs } from "../proto.ts";
+import { FrameAnnotator } from "../replies/frame-pick.ts";
+import { sourceFromIts } from "../replies/targets.ts";
 import type { Component, Its } from "./component.ts";
 import { type Need, type Preview, TALLEST_IN_THREAD, Framed, fileOf, previewIn } from "./iframe-card.ts";
 import { type AppMethod, keyOf } from "./iframe-registry.ts";
@@ -39,6 +41,7 @@ export class AppFrame extends Framed {
   #calls = 0;
   #isReady = false;
   #knowsCards = false;
+  #annotator: FrameAnnotator | null = null;
 
   constructor(its: Its, speaks: Speaks, preview: Preview | null = null) {
     super(its, { isViewed: speaks.isOurs || !!preview, preview });
@@ -48,6 +51,19 @@ export class AppFrame extends Framed {
     this.#speaks = speaks;
     this.#preview = preview;
     this.el.append(this.#ask);
+    if (speaks.page.is === "model") {
+      this.#annotator = new FrameAnnotator(
+        {
+          el: this.el,
+          stage: this.stage,
+          send: its.send,
+          source: sourceFromIts(its),
+          frameElement: () => this.frame,
+          postToFrame: (message) => this.post(message),
+        },
+        "model",
+      );
+    }
   }
 
   get #around() {
@@ -78,6 +94,7 @@ export class AppFrame extends Framed {
   protected override fails(...how: Parameters<Framed["fails"]>) {
     this.#isReady = false;
     this.#knowsCards = false;
+    this.#annotator?.reset();
     this.#settle?.(false);
     super.fails(...how);
   }
@@ -105,6 +122,7 @@ export class AppFrame extends Framed {
 
   protected receive(data: unknown) {
     if (typeof data !== "object" || data === null) return;
+    if (this.#annotator?.acceptResponse(data)) return;
     const { id, method, params } = data as Message;
     if (method === undefined) {
       if (id === "teardown") this.left();

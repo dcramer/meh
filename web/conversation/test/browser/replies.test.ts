@@ -423,3 +423,80 @@ test("image spot right-click, Annotate drag-box with snapshot, gallery sync, and
   assert.deepEqual(tab.errors, []);
   assert.deepEqual(convTab.errors, []);
 });
+
+test("HTML frame annotate is parent-mediated, ignores forged guest posts, and 3D model picks meshes", async () => {
+  const { tab: htmlTab } = await host.open("everything", { height: 2400 });
+
+  await htmlTab.run(`
+    const frame = document.querySelector(".frame:not(.viewed)");
+    frame.scrollIntoView({ block: "center" });
+  `);
+  await htmlTab.until("return !!document.querySelector('.frame:not(.viewed) iframe')");
+  await htmlTab.untilInFrame("return document.readyState === 'complete' && !!document.querySelector('h3')");
+
+  await htmlTab.run(`posted.length = 0;`);
+  await htmlTab.inFrame(`
+    parent.postMessage({ jsonrpc: "2.0", id: "meh-pick-999-forged", result: { label: "Forged", tag: "div", excerpt: "evil" } }, "*");
+    parent.postMessage({ call: "replyTo", replyTo: { to: { is: "file", path: "/etc/passwd" } } }, "*");
+  `);
+  await htmlTab.run(`await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));`);
+  const forgedReplies = await htmlTab.run<ReplyCall[]>(`return posted.filter((m) => m.call === "replyTo")`);
+  assert.equal(forgedReplies.length, 0);
+
+  const headingPoint = await htmlTab.inFrame<{ x: number; y: number }>(`
+    const r = document.querySelector("h3").getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  `);
+
+  await htmlTab.run(`
+    const frame = document.querySelector(".frame:not(.viewed)");
+    const annotate = frame.querySelector("button.frame-annotate");
+    annotate.click();
+    const iframe = frame.querySelector("iframe");
+    const rect = iframe.getBoundingClientRect();
+    const overlay = frame.querySelector(".annotate-overlay");
+    overlay.dispatchEvent(new MouseEvent("click", {
+      bubbles: true,
+      cancelable: true,
+      clientX: rect.left + ${headingPoint.x},
+      clientY: rect.top + ${headingPoint.y},
+    }));
+  `);
+  await htmlTab.until(`return posted.some((m) => m.call === "replyTo")`);
+  const htmlReplies = await htmlTab.run<ReplyCall[]>(`return posted.filter((m) => m.call === "replyTo")`);
+  assert.equal(htmlReplies.length, 1);
+  assert.equal(htmlReplies[0]!.replyTo.to.is, "block");
+  assert.deepEqual(htmlReplies[0]!.replyTo.part, { is: "element", label: "A page the agent made", tag: "h3" });
+  assert.equal(htmlReplies[0]!.replyTo.excerpt, "A page the agent made");
+
+  const { tab: modelTab } = await host.open("boards", { height: 1600 });
+  await modelTab.run(`
+    posted.length = 0;
+    const modelCard = [...document.querySelectorAll(".frame.viewed")].at(-1);
+    modelCard.querySelector(".opens-viewer").click();
+  `);
+  await modelTab.until(`return [...document.querySelectorAll(".frame.viewed")].at(-1)?.classList.contains("live")`);
+  await modelTab.run(`
+    const modelCard = [...document.querySelectorAll(".frame.viewed")].at(-1);
+    modelCard.querySelector("button.frame-annotate").click();
+    const overlay = modelCard.querySelector(".annotate-overlay");
+    const rect = overlay.getBoundingClientRect();
+    overlay.dispatchEvent(new MouseEvent("click", {
+      bubbles: true,
+      cancelable: true,
+      clientX: rect.left + rect.width * 0.5,
+      clientY: rect.top + rect.height * 0.5,
+    }));
+  `);
+  await modelTab.until(`return posted.some((m) => m.call === "replyTo")`);
+  const modelReplies = await modelTab.run<ReplyCall[]>(`return posted.filter((m) => m.call === "replyTo")`);
+  assert.equal(modelReplies.length, 1);
+  assert.equal(modelReplies[0]!.replyTo.to.is, "block");
+  assert.ok(
+    modelReplies[0]!.replyTo.part === undefined || modelReplies[0]!.replyTo.part.is === "mesh",
+    `expected mesh or whole model reply, got ${JSON.stringify(modelReplies[0]!.replyTo)}`,
+  );
+
+  assert.deepEqual(htmlTab.errors, []);
+  assert.deepEqual(modelTab.errors, []);
+});
