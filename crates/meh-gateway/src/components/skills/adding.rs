@@ -45,7 +45,6 @@ const IS_ANOTHER: &str = "another repository may have that name now";
 const ANOTHER_ACCOUNT: &str = "it was read with another account than the one that's signed in now, so nobody knows if this \
      one may have it";
 const ISNT_LISTED: &str = "that repository isn't in their skills any more";
-const CHANGED_MEANWHILE: &str = "one of them was turned on or off meanwhile";
 const CONNECTOR_IS_GONE: &str = "that connector isn't used in this project any more";
 const CONNECTOR_CHANGED: &str = "that connector, its sign-in or its key changed since";
 const HAS_NO_FILES: &str = "its files aren't there any more. Ask for it again";
@@ -114,18 +113,13 @@ impl RequestedRepository {
     }
 }
 
-pub type Requested = BTreeSet<(SkillOrigin, String)>;
-
-pub(super) fn requested(db: &Connection) -> Stored<Requested> {
+pub(super) fn requested(db: &Connection) -> Stored<Vec<AddSkills>> {
     let open = permissions::open(db)?.into_iter().filter(|its| {
         let may_go_on = [PermissionState::Waiting, PermissionState::Approved];
         its.action() == AddSkills::NAME && may_go_on.contains(&its.state())
     });
     let actions = open.filter_map(|its| serde_json::from_value(its.values().clone()).ok());
-    let ids = actions.flat_map(|AddSkills { from, skills, .. }| {
-        skills.into_keys().map(move |id| (from.clone(), id))
-    });
-    Ok(ids.collect())
+    Ok(actions.collect())
 }
 
 pub struct PreparedSkills {
@@ -351,11 +345,7 @@ impl AddSkills {
         };
         is_its_account(repository.mark(github), &self.mark)?;
         let settings = &view.index().state;
-        let is_allowed = repository.is_public
-            || settings.has_source(&self.from)
-            || settings
-                .extension_repositories
-                .contains_key(&self.from.to_string());
+        let is_allowed = repository.is_public || settings.has_source(&self.from);
         if !is_allowed {
             return Err(Moot::Gone(ISNT_LISTED.to_owned()));
         }
@@ -385,6 +375,20 @@ impl AddSkills {
             },
             is_another,
         })
+    }
+
+    pub(super) fn asks_about(&self, github: &GitHub, source: &Source) -> BTreeSet<&str> {
+        let is_from_there = match (&self.repository, &source.at) {
+            (Some(repository), Some(at)) => {
+                repository.is_same_as(at) && at.mark(github).as_ref() == Some(&source.mark)
+            }
+            (Some(_), None) => false,
+            (None, _) => source.mark == self.mark,
+        };
+        match is_from_there {
+            true => self.to_turn_on(Some(source)).into_keys().collect(),
+            false => BTreeSet::new(),
+        }
     }
 
     fn states(&self, source: Option<&Source>) -> BTreeMap<&str, SkillIsNow> {
@@ -541,7 +545,7 @@ impl AddSkills {
         })?;
         let known = self.repository.as_ref().map(RequestedRepository::last_read);
         known.map_or(Ok(()), |its| {
-            repositories::keep_first(step, repository, &its.into())
+            repositories::keep_access(step, repository, &its.into())
         })
     }
 
@@ -586,9 +590,9 @@ impl GuardedAction for AddSkills {
         *self == other
     }
 
-    fn is_answered(&self, step: &mut Step) -> Result<()> {
+    fn is_answered(&self, step: &mut Step, shown: &BTreeSet<String>) -> Result<()> {
         step.edit(|state| {
-            for id in self.skills.keys() {
+            for id in shown {
                 state.has_answered_for_skill(&self.from, id);
             }
             Ok(())
@@ -695,10 +699,10 @@ impl GuardedAction for AddSkills {
 
     async fn prepare(look: &Look, approval: &Approval<Self>) -> Result<Self::Prepared> {
         let action = approval.action();
-        let (root, now) = look.view(|view| {
+        let (root, now) = look.as_approved(approval, |view| {
             let root = view.mine::<State>().copies.root().to_owned();
             (root, action.now(view))
-        });
+        })?;
         let Now {
             to_turn_on,
             is_another,
@@ -746,10 +750,6 @@ impl GuardedAction for AddSkills {
             });
         }
         let state = step.mine::<State>();
-        let to_turn_on = action.to_turn_on(source_in(&state.sources, &action.from));
-        if !to_turn_on.keys().copied().eq(ready.keys()) {
-            return Err(refused(CHANGED_MEANWHILE));
-        }
         if !state.copies.has_room_for(ready.values()) {
             return Err(refused(NO_ROOM));
         }
@@ -765,6 +765,12 @@ impl GuardedAction for AddSkills {
                 renews_agent: false,
                 awaits: None,
             });
+        }
+        let known = action.repository.as_ref().map(|its| its.last_read().into());
+        if let Some(known) = &known
+            && repositories::is_another(step, &action.from.to_string(), known)?
+        {
+            return Err(refused(IS_ANOTHER));
         }
         action.lists_its_repository(step)?;
         let ids: BTreeSet<_> = ready.keys().cloned().collect();

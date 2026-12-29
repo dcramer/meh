@@ -16,7 +16,7 @@ use crate::{
     shared::{
         error,
         github::Visited,
-        permissions::{AnyAction, AskedBy, Leads, Look, Outcome},
+        permissions::{AnyAction, AskedBy, Leads, Look, Outcome, sentence},
         repositories::source_of,
     },
 };
@@ -276,6 +276,12 @@ impl<'a> Offered<'a> {
             ))));
         }
         let mut note = vec![];
+        if !names.is_empty()
+            && (!on.is_empty() || !coming.is_empty())
+            && let Leads::IsDone(its) = self.says_what_is_on(&on, &coming)
+        {
+            note.push(sentence(&its.says));
+        }
         if !unusable.is_empty() {
             let names = listed_names(self.names(unusable));
             note.push(format!(
@@ -293,6 +299,16 @@ impl<'a> Offered<'a> {
             skills: versions.collect(),
             note: note.join(" "),
         })
+    }
+}
+
+impl RequestedRepository {
+    fn at_commit_of(self, skills: &BTreeMap<String, Version>) -> Self {
+        let read = skills.values().find_map(|its| its.commit.clone());
+        Self {
+            commit: read.unwrap_or(self.commit),
+            ..self
+        }
     }
 }
 
@@ -410,7 +426,7 @@ impl SkillsWanted {
         let from = from.filter(|its| !its.is_empty());
         let mut place = from.map(|its| place_of(view, by, its)).transpose()?;
         let sources: BTreeSet<_> = names.iter().map(|its| its.source).collect();
-        if place.is_none() && sources.len() > 1 {
+        if place.is_none() && sources.len() > 1 && sources.contains(&None) {
             return Err(refused(ONE_PLACE_AT_A_TIME));
         }
         for source in sources.into_iter().flatten() {
@@ -496,7 +512,7 @@ fn in_listed(view: &View, its: &VisibleSource, names: &[&str]) -> Result<SkillsF
             from: from.clone(),
             called,
             mark: source.mark.clone(),
-            repository,
+            repository: repository.map(|its| its.at_commit_of(&skills)),
             skills,
             note,
             copies: BTreeMap::new(),

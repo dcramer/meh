@@ -29,6 +29,7 @@ use tokio::time::timeout;
 const LONGEST_WITH_SKILLS: Duration = Duration::from_secs(45);
 const ASKED_BEFORE_AN_UPDATE: &str = "meh was updated since it was asked. Ask again";
 const PROJECT_IS_GONE: &str = "the project it was asked in is gone";
+const IS_ANOTHER: &str = "another repository has that name now than the one in their extensions, so nothing was added. They can remove that one under Settings > Extensions";
 const NEEDS_A_SIGN_IN: &str = "It can't be seen without a sign-in, so it's private or it isn't there. meh would use what git on the gateway's computer has, or GitHub's sign-in in meh.";
 const ISNT_SEEN: &str = "It can't be read from here, neither with git on the gateway's computer nor with GitHub's sign-in in meh, so nothing was added. The name may be wrong or an old one, or an account that can see it has to sign in to GitHub under Settings > Extensions";
 
@@ -175,6 +176,9 @@ impl LookForRepository {
                 on_one_line(why)
             )));
         }
+        if repositories::is_another(step, repository, &known)? {
+            return Ok(only_says(IS_ANOTHER.to_owned()));
+        }
         let project = self
             .asked_in
             .and_then(|its| step.settings().projects.get(&its));
@@ -187,15 +191,15 @@ impl LookForRepository {
             state.allows_sign_in(repository, SignInUse::ForThisName);
             Ok(())
         })?;
-        repositories::keep_first(step, repository, &known)?;
-        let Some(skills) = skills else {
+        repositories::keep_access(step, repository, &known)?;
+        let names = skills.as_ref().map(SkillsRead::names);
+        let is_kept = skills.map_or(Ok(false), |its| its.keep(step))?;
+        let Some(names) = names.filter(|_| is_kept) else {
             return Ok(only_says(format!(
                 "{repository} is one of their skill sources now, but its skills couldn't be read \
                  yet. Ask for skills_add again in a minute"
             )));
         };
-        let names = skills.names();
-        skills.keep(step)?;
         Ok(only_says(format!(
             "{repository} is one of their skill sources now, with all of its skills off. It has \
              {names}. Ask for skills_add again with the ones they want"
@@ -261,8 +265,11 @@ impl GuardedAction for LookForRepository {
     async fn prepare(look: &Look, approval: &Approval<Self>) -> Result<Looked> {
         let action = approval.action();
         let repository = &action.repository;
+        let is_listed = look.as_approved(approval, |view| {
+            action.skills_group(&view.index().state).is_some()
+        })?;
         if action.for_skills {
-            if look.settings(|settings| action.skills_group(settings).is_some()) {
+            if is_listed {
                 return Ok(Looked::HasItElsewhere);
             }
             let reads = async |visited: Visited| {

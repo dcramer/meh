@@ -169,10 +169,23 @@ pub fn keep(step: &Step, listed: &str, known: &KnownRepository) -> Result<()> {
     Ok(())
 }
 
-pub fn keep_first(step: &Step, listed: &str, known: &KnownRepository) -> Result<()> {
-    match stored(step.tx(), listed)? {
-        Some(_) => Ok(()),
-        None => keep(step, listed, known),
+pub fn is_another(step: &Step, listed: &str, now: &KnownRepository) -> Result<bool> {
+    let before = stored(step.tx(), listed)?.and_then(|its| its.github_id);
+    let both = before.zip(now.github_id);
+    Ok(both.is_some_and(|(before, now)| before != now))
+}
+
+pub fn keep_access(step: &Step, listed: &str, now: &KnownRepository) -> Result<()> {
+    let before = stored(step.tx(), listed)?;
+    let is_proven = |its: &KnownRepository| {
+        its.id == now.id || (its.github_id.is_some() && its.github_id == now.github_id)
+    };
+    match before {
+        Some(before) if !is_proven(&before) => {
+            let source = now.source;
+            keep(step, listed, &KnownRepository { source, ..before })
+        }
+        _ => keep(step, listed, now),
     }
 }
 

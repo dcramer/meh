@@ -365,7 +365,7 @@ impl SkillsRead {
         listed_names(listed.map(|its| on_one_line(&its.name)))
     }
 
-    pub fn keep(self, step: &mut Step) -> Result<()> {
+    pub fn keep(self, step: &mut Step) -> Result<bool> {
         let source = step.mine::<State>().sources.get(&self.from);
         let now = source.and_then(|its| its.at.as_ref());
         let is_another = now.is_some_and(|its| its.id != self.head.id);
@@ -373,13 +373,14 @@ impl SkillsRead {
         let github = &step.index().github;
         let mark = model::mark(self.head.id, self.head.needs_sign_in(), github);
         if has_changed || !is_there(step, &self.from) || mark.as_ref() != Some(&self.mark) {
-            return Ok(());
+            return Ok(false);
         }
         let kept = self.found.map(|(listed, copies)| {
             let kept = copies.into_iter().filter_map(stays_if_possible);
             (listed, kept.collect())
         });
-        keeps_look(step, &self.from, self.mark, self.head, (kept, self.refused))
+        keeps_look(step, &self.from, self.mark, self.head, (kept, self.refused))?;
+        Ok(true)
     }
 }
 

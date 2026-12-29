@@ -58,7 +58,7 @@ pub struct State {
     held_up: fetching::HeldUp,
     last_sent_skills: BTreeMap<DeviceId, Vec<GivenSkill>>,
     device_skills: device_skills::DeviceSkillCache,
-    requested: adding::Requested,
+    requested: Vec<AddSkills>,
     brought: reported::Brought,
 }
 
@@ -154,8 +154,12 @@ fn shown(
     }: &State,
 ) -> Vec<SkillSource> {
     let mut wanted: BTreeMap<_, view_model::WantedSince> = BTreeMap::new();
-    let is_asked =
-        |from: &SkillOrigin, id: &str| requested.contains(&(from.clone(), id.to_owned()));
+    let is_asked = |from: &SkillOrigin, id: &str| {
+        let mut requested = requested.iter().filter(|its| its.from() == from);
+        let source = all.get(from);
+        source
+            .is_some_and(|source| requested.any(|its| its.asks_about(github, source).contains(id)))
+    };
     let all_wanted = settings.wanted_skills();
     for (from, id, asked) in all_wanted.filter(|(from, id, _)| !is_asked(from, id)) {
         let its = wanted.entry(from).or_default();

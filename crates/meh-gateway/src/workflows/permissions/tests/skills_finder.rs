@@ -1,5 +1,9 @@
 use super::{skills_add::Library, *};
-use crate::components::skills::tests::{comes, given, turns};
+use crate::{
+    components::skills::tests::{comes, given, turns},
+    shared::{github::KnownRepository, repositories},
+};
+use meh_daemon_common::git_credentials::CredentialSource;
 use meh_link::{
     api::{
         settings::Change as Setting,
@@ -635,4 +639,132 @@ async fn a_private_one_they_remove_while_it_waits_isnt_added_again() {
     let (_, heard) = library.hears(id).await;
     assert!(heard.contains("isn't in their skills any more"), "{heard}");
     assert_eq!(library.group(), None);
+}
+
+#[tokio::test]
+async fn a_yes_that_only_says_its_there_never_reads_a_repository() {
+    let library = Library::with(&["a"]).await;
+    library.is_for_another_group();
+    library.is_private();
+    let id = library.wants_and_is_asked(json!({"from": ITS})).await;
+    assert_eq!(library.says(id).title, "Say that you have acme/skills?");
+    library.says_yes(id, &[]);
+    library.repository.requests();
+    let removed = Setting::RemoveSkills {
+        repository: ITS.to_owned(),
+    };
+    library.office.gateway.set(removed).unwrap();
+    library.office.works();
+    let trouble = library.waits_again(id).await;
+    assert!(trouble.contains("changed since you said yes"), "{trouble}");
+    assert_eq!(library.repository.requests(), (0, 0));
+    assert_eq!(library.group(), None);
+}
+
+#[tokio::test]
+async fn the_question_names_the_commit_its_skills_are_from() {
+    let library = Library::with(&["a"]).await;
+    let first = library.repository.there().commit[..7].to_owned();
+    let many: Vec<_> = (0..1001).map(|at| format!("s{at}")).collect();
+    let many: Vec<_> = many.iter().map(String::as_str).collect();
+    library.push(&many, "1");
+    let looked = crate::components::skills::look(library.office.gateway.clone(), ITS.to_owned());
+    assert!(looked.await.is_err(), "it has too many now");
+    let id = library.wants_and_is_asked(json!({"skills": ["a"]})).await;
+    let source = library.says(id).source.unwrap();
+    assert_eq!(source.words, format!("Acme/skills at {first}"));
+}
+
+#[tokio::test]
+async fn a_request_for_another_repository_of_that_name_leaves_the_bell_alone() {
+    let library = Library::with(&["a", "b"]).await;
+    library.loads("acme/skills:a").await;
+    library.is_for_another_group();
+    library.repository.there().id = 8;
+    let id = library.wants_and_is_asked(json!({"from": ITS})).await;
+    let text = library.says(id).text;
+    assert!(text.contains("this may be another one"), "{text}");
+    assert_eq!(library.in_the_bell(), ["a"]);
+    library.says_yes(id, &[]);
+    library.office.works();
+    library.hears(id).await;
+    assert_eq!(library.in_the_bell(), ["a"]);
+}
+
+#[tokio::test]
+async fn a_private_one_thats_only_an_extension_source_now_isnt_added_again() {
+    let library = Library::unlisted(&["a"]).await;
+    library.is_private();
+    library.office.works();
+    let id = library.wants_and_is_asked(json!({"from": ITS})).await;
+    library.says_yes(id, &[]);
+    library.hears(id).await;
+    library.office.edits(|state| {
+        let all = &mut state.extension_repositories;
+        all.insert(ITS.to_owned(), Default::default());
+    });
+    let id = library.wants_and_is_asked(json!({"from": ITS})).await;
+    let removed = Setting::RemoveSkills {
+        repository: ITS.to_owned(),
+    };
+    library.office.gateway.set(removed).unwrap();
+    let (_, heard) = library.hears(id).await;
+    assert!(heard.contains("isn't in their skills any more"), "{heard}");
+    assert_eq!(library.group(), None);
+}
+
+#[tokio::test]
+async fn a_name_that_leads_elsewhere_than_their_extensions_adds_nothing() {
+    for (known_id, is_added) in [(99, false), (7, true)] {
+        let library = Library::unlisted(&["a"]).await;
+        library
+            .repository
+            .is_only_readable_with(&[("x-access-token", "gho-1")]);
+        let gateway = &library.office.gateway;
+        library.office.bench.is_in_github("dana", 1, u64::MAX);
+        library.office.works();
+        library.office.edits(|state| {
+            let all = &mut state.extension_repositories;
+            all.insert(ITS.to_owned(), Default::default());
+        });
+        let known = KnownRepository {
+            id: known_id,
+            github_id: Some(known_id),
+            name: "Acme/skills".to_owned(),
+            source: Some(CredentialSource::Anonymous),
+            ..KnownRepository::default()
+        };
+        let kept = gateway.with(|core| {
+            core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+                repositories::keep(step, ITS, &known)
+            })
+        });
+        kept.unwrap();
+        let id = library.wants_and_is_asked(json!({"from": ITS})).await;
+        library.says_yes(id, &[]);
+        let (_, heard) = library.hears(id).await;
+        assert_eq!(
+            heard.contains("nother repository has that name"),
+            !is_added,
+            "{heard}"
+        );
+        assert_eq!(library.group().is_some(), is_added);
+        let source = gateway.with(|core| repositories::source_of(&core.view(), ITS, "Acme/skills"));
+        let is_public = source.unwrap() == Some(CredentialSource::Anonymous);
+        assert_eq!(is_public, !is_added);
+    }
+}
+
+#[tokio::test]
+async fn the_agent_hears_at_once_which_of_them_are_on_already() {
+    let library = Library::with(&["a", "b"]).await;
+    library.turns_on("a").await;
+    let answer = library.wants(json!({"skills": ["Acme/skills:a", "acme-skills:b"]}));
+    let said = answer.await.unwrap().for_the_agent;
+    let on = "It's on: acme/skills:a. Get what you need with skill_load.";
+    assert!(said.ends_with(on), "{said}");
+    assert!(
+        said.contains("What for: Turn on b from Acme/skills."),
+        "{said}"
+    );
 }

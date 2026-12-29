@@ -5,7 +5,9 @@ use crate::{
     Gateway, Result, View,
     base::work::{Did, Next},
     components::threads::schedule_job,
-    shared::permissions::{Applied, GuardedAction, Look, Moot, approved, one},
+    shared::permissions::{
+        Applied, CHANGED_SINCE_THE_YES, GuardedAction, Look, Moot, approved, no_longer_applies, one,
+    },
 };
 use meh_link::{
     api::background_jobs::{JobKey, JobKind},
@@ -18,7 +20,6 @@ use tokio::time::timeout;
 const ALL_THAT_WAIT: &str = "waiting";
 const PREPARES_WITHIN: Duration = Duration::from_secs(5 * 60);
 const TOOK_TOO_LONG: &str = "it took too long";
-const CHANGED_SINCE: &str = "something it depends on changed since you said yes";
 
 pub enum CarriedOut {
     Done,
@@ -27,8 +28,20 @@ pub enum CarriedOut {
 }
 
 pub async fn carry_out<A: GuardedAction>(gateway: Gateway, id: PermissionId) -> Result<CarriedOut> {
-    let Some(approval) = gateway.with(|core| approved::<A>(&core.view(), id))? else {
-        return Ok(CarriedOut::Done);
+    let approval = gateway.with(|core| {
+        let view = core.view();
+        let Some(approval) = approved::<A>(&view, id)? else {
+            return Ok(Err(CarriedOut::Done));
+        };
+        Result::Ok(match no_longer_applies(&view, &approval)? {
+            None | Some(Applied::Done(_)) => Ok(approval),
+            Some(Applied::Moot(moot)) => Err(CarriedOut::IsMoot(moot)),
+            Some(Applied::Changed) => Err(CarriedOut::WaitsAgain(CHANGED_SINCE_THE_YES.to_owned())),
+        })
+    })?;
+    let approval = match approval {
+        Ok(approval) => approval,
+        Err(ended) => return Ok(ended),
     };
     let look = Look::new(gateway.clone());
     let prepares = async {
@@ -50,7 +63,7 @@ pub async fn carry_out<A: GuardedAction>(gateway: Gateway, id: PermissionId) -> 
         Ok(match applied {
             Ok(Applied::Done(_)) => CarriedOut::Done,
             Ok(Applied::Moot(moot)) => CarriedOut::IsMoot(moot),
-            Ok(Applied::Changed) => CarriedOut::WaitsAgain(CHANGED_SINCE.to_owned()),
+            Ok(Applied::Changed) => CarriedOut::WaitsAgain(CHANGED_SINCE_THE_YES.to_owned()),
             Err(error) => CarriedOut::WaitsAgain(error.to_string()),
         })
     })

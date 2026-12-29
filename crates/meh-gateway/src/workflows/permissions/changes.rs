@@ -32,7 +32,7 @@ use serde::{
     de::{DeserializeOwned, Error, MapAccess, SeqAccess, Visitor},
 };
 use serde_json::{Map, Value};
-use std::{fmt, pin::Pin, sync::LazyLock};
+use std::{collections::BTreeSet, fmt, pin::Pin, sync::LazyLock};
 
 const LONGEST: usize = 16 * 1024;
 const UNSEEN: &str = "a value has characters that can't be seen";
@@ -45,7 +45,7 @@ pub struct ActionKind {
     pub scopes: &'static [Scope],
     pub reads: fn(&Value) -> bool,
     pub prompt: fn(&Value, &View) -> Result<std::result::Result<Prompt, Moot>>,
-    pub is_answered: fn(&mut Step, &StoredRequest) -> Result<()>,
+    pub is_answered: fn(&mut Step, &StoredRequest, &BTreeSet<String>) -> Result<()>,
     pub question:
         fn(&View, &StoredRequest) -> Result<std::result::Result<PermissionQuestion, Moot>>,
     pub approve: fn(&View, &Caller, &StoredRequest, &ApprovePermission) -> Result<Approved>,

@@ -502,7 +502,7 @@ async fn a_disk_that_fails_at_any_write_turns_on_nothing() {
 }
 
 #[tokio::test]
-async fn one_thats_turned_on_and_off_while_its_prepared_isnt_left_out_silently() {
+async fn nothing_is_prepared_while_the_question_would_be_another() {
     let library = Library::with(&["a", "b"]).await;
     let id = library.asked("1", &["a", "b"]).await;
     library.says_yes(id, &[]);
@@ -511,20 +511,42 @@ async fn one_thats_turned_on_and_off_while_its_prepared_isnt_left_out_silently()
         let approval = gateway.with(|core| approved::<AddSkills>(&core.view(), id));
         approval.unwrap().unwrap()
     };
-    let sum = library.shown().skill("a").unwrap().sum.clone().unwrap();
+    let sum = library.sum_now("a");
     let turned = skills::tests::turns(gateway, &library.from, "a", Some(&sum));
     turned.await.unwrap();
     skills::tests::comes(gateway, &library.from).await;
     let look = Look::new(gateway.clone());
-    let ready = AddSkills::prepare(&look, &approval()).await.unwrap();
+    let why = AddSkills::prepare(&look, &approval()).await.map(drop);
+    let why = why.unwrap_err().to_string();
+    assert!(why.contains("changed since you said yes"), "{why}");
     let turned = skills::tests::turns(gateway, &library.from, "a", None);
     turned.await.unwrap();
-    assert_eq!(library.on(), [""; 0]);
-    let approval = approval();
-    let applied = gateway.with(|core| core.apply_approved(approval, ready));
-    let why = applied.map(drop).unwrap_err().to_string();
-    assert!(why.contains("turned on or off meanwhile"), "{why}");
-    assert_eq!((library.on(), library.files()), (vec![], 2));
+    let (approval, ready) = (approval(), AddSkills::prepare(&look, &approval()).await);
+    let applied = gateway.with(|core| core.apply_approved(approval, ready.unwrap()));
+    applied.map(drop).unwrap();
+    assert_eq!(library.on(), ["a", "b"]);
+}
+
+#[tokio::test]
+async fn an_answer_to_the_question_before_a_failure_doesnt_pass_for_the_one_after() {
+    let library = Library::with(&["a", "b"]).await;
+    let id = library.asked("1", &["a", "b"]).await;
+    let first = library.office.question(id).unwrap();
+    let copies = library.office.gateway.folder().join("skills/copies");
+    let _ = fs::remove_dir(&copies);
+    fs::write(&copies, "in its way").unwrap();
+    library.office.works();
+    library.says_yes(id, &["b"]);
+    library.waits_again(id).await;
+    fs::remove_file(copies).unwrap();
+    library.says_yes(id, &[]);
+    library.hears(id).await;
+    let late = library.says_yes_without(id, &first, &[]);
+    let why = late.unwrap_err().to_string();
+    assert!(why.contains("not for the same ones"), "{why}");
+    let repeated = library.says_yes_without(id, &first, &["b"]);
+    assert_eq!(repeated.unwrap(), None);
+    assert_eq!(library.on(), ["a"]);
 }
 
 #[tokio::test]
@@ -542,7 +564,7 @@ async fn a_second_yes_to_other_skills_hears_that_it_doesnt_count() {
         for other in [&[][..], &["a"]] {
             let why = library.says_yes_without(id, &looked, other);
             let why = why.unwrap_err().to_string();
-            assert!(why.contains("not to the same ones"), "{why}");
+            assert!(why.contains("not for the same ones"), "{why}");
         }
     }
     assert_eq!(library.on(), ["a"]);

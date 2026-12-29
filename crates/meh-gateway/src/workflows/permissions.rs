@@ -31,7 +31,7 @@ use crate::{
         threads::Turned,
     },
 };
-use changes::{handler_of, is_unreadable};
+use changes::{ActionKind, handler_of, is_unreadable};
 use delivery::delivers;
 use execute::carries_out;
 use meh_link::{
@@ -48,11 +48,12 @@ use meh_link::{
 use meh_proto::id::{DeviceId, MessageId, PermissionId, ThreadId};
 use requested_skills::{read_requested_skill, read_requested_skill_file};
 use signed_in::follow_sign_ins;
+use std::collections::BTreeSet;
 
 const NEWER: &str = "This needs a newer meh on your gateway";
 const CHANGED: &str = "This changed since you looked at it";
 const ANSWERED_DIFFERENTLY: &str =
-    "somebody said yes already, but not to the same ones. That answer counts";
+    "this was answered already, but not for the same ones. That answer counts";
 const IS_BEING_DONE: &str = "somebody said yes already, and it's being done";
 
 pub fn routes() -> Routes {
@@ -162,6 +163,12 @@ async fn get_permission(
     })
 }
 
+fn shown_skills(kind: &ActionKind, view: &View, request: &StoredRequest) -> BTreeSet<String> {
+    let question = (kind.question)(view, request).ok().and_then(|its| its.ok());
+    let skills = question.map(|its| its.question.skills).unwrap_or_default();
+    skills.into_iter().map(|its| its.id).collect()
+}
+
 async fn approve_permission(
     gateway: Gateway,
     caller: Caller,
@@ -174,7 +181,7 @@ async fn approve_permission(
             _ if is_unreadable(&request) => return Err(refused(NEWER)),
             PermissionState::Waiting => {}
             PermissionState::Approved | PermissionState::Done => {
-                if !request.was_answered_without(&asked.leaves_out) {
+                if !request.has_accepted(&asked) {
                     return Err(refused(ANSWERED_DIFFERENTLY));
                 }
                 return Ok(ApprovalAnswer::default());
@@ -184,6 +191,7 @@ async fn approve_permission(
             }
         }
         let kind = handler_of(&request).ok_or_else(|| refused(NEWER))?;
+        let shown = shown_skills(kind, &view, &request);
         let approved = match (kind.approve)(&view, &caller, &request, &asked)? {
             Approved::Is(approved) => approved,
             Approved::Changed(now) => {
@@ -206,7 +214,7 @@ async fn approve_permission(
                 true => requests::is_answered(step, request.thread())?,
                 false => requests::is_refused(step, request.thread())?,
             }
-            (kind.is_answered)(step, &request)?;
+            (kind.is_answered)(step, &request, &shown)?;
             approved.save(step)?;
             notifications::permission_changed(step, request.thread(), request.id(), None, None)?;
             step.log_anyway(format!("let {agent} do this from {by}: {title}"));
@@ -235,11 +243,12 @@ pub(super) async fn decline_permission(
         }
         let (agent, by) = who(&view, &request, caller.device());
         let kind = handler_of(&request);
+        let shown = kind.map(|kind| shown_skills(kind, &view, &request));
         request.is_declined();
         core.act(&caller, Keep::ForSure, |step| {
             requests::is_refused(step, request.thread())?;
-            if let Some(kind) = kind {
-                (kind.is_answered)(step, &request)?;
+            if let Some((kind, shown)) = kind.zip(shown) {
+                (kind.is_answered)(step, &request, &shown)?;
             }
             save(step, &request)?;
             let title = request.title();

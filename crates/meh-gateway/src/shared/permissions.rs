@@ -46,6 +46,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
+pub const CHANGED_SINCE_THE_YES: &str = "something it depends on changed since you said yes";
 const NOTHING_TO_LEAVE_OUT: &str = "nothing of this can be left out";
 const LEAVES_ALL_OUT: &str = "that leaves everything out. Say no instead";
 const ISNT_IN_IT: &str = "what you left out isn't in this question";
@@ -66,7 +67,7 @@ pub trait GuardedAction: Serialize + DeserializeOwned + Send + Sync + 'static {
         None
     }
 
-    fn is_answered(&self, _: &mut Step) -> Result<()> {
+    fn is_answered(&self, _: &mut Step, _shown: &BTreeSet<String>) -> Result<()> {
         Ok(())
     }
 
@@ -259,8 +260,12 @@ fn action_of<A: GuardedAction>(request: &StoredRequest) -> Result<A> {
     Ok(action.ok_or(CantSet::Gone("request"))?)
 }
 
-pub fn is_answered<A: GuardedAction>(step: &mut Step, request: &StoredRequest) -> Result<()> {
-    action_of::<A>(request)?.is_answered(step)
+pub fn is_answered<A: GuardedAction>(
+    step: &mut Step,
+    request: &StoredRequest,
+    shown: &BTreeSet<String>,
+) -> Result<()> {
+    action_of::<A>(request)?.is_answered(step, shown)
 }
 
 pub fn question<A: GuardedAction>(
@@ -314,7 +319,7 @@ pub fn approve<A: GuardedAction>(
     }
     if asked.leaves_out.is_empty() {
         return Ok(Approved::Is(
-            approved.with_approval(&approval, (hash, &asked.leaves_out)),
+            approved.with_approval(&approval, (hash, asked)),
         ));
     }
     let action = narrowed(approval.action(), &now.question, &asked.leaves_out)?;
@@ -327,7 +332,7 @@ pub fn approve<A: GuardedAction>(
     approved.is_now(&prompt);
     approved.leaves_some_out();
     Ok(Approved::Is(
-        approved.with_approval(&approval, (hash, &asked.leaves_out)),
+        approved.with_approval(&approval, (hash, asked)),
     ))
 }
 
@@ -408,6 +413,20 @@ pub struct Look {
 impl Look {
     pub fn new(gateway: Gateway) -> Self {
         Self { gateway }
+    }
+
+    pub fn as_approved<A: GuardedAction, T>(
+        &self,
+        approval: &Approval<A>,
+        reads: impl FnOnce(&View) -> T,
+    ) -> Result<T> {
+        self.gateway.with(|core| {
+            let view = core.view();
+            match no_longer_applies(&view, approval)? {
+                None => Ok(reads(&view)),
+                Some(_) => Err(RpcError::from(CHANGED_SINCE_THE_YES).into()),
+            }
+        })
     }
 
     pub fn settings<T>(&self, reads: impl FnOnce(&State) -> T) -> T {

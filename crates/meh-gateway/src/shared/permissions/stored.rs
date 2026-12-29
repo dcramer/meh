@@ -8,7 +8,7 @@ use crate::{
 };
 use meh_link::api::{
     News,
-    permissions::{PermissionOutcome, PermissionRequest, PermissionState},
+    permissions::{ApprovePermission, PermissionOutcome, PermissionRequest, PermissionState},
 };
 use meh_proto::{
     event::PermissionEnd,
@@ -109,11 +109,17 @@ struct Row {
     is_replaced: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     leaves_some_out: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    answered_without: Option<BTreeSet<String>>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    accepted: BTreeSet<AcceptedAnswer>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     refuses_the_rest: bool,
     progress: Progress,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+struct AcceptedAnswer {
+    hash: String,
+    leaves_out: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -175,7 +181,7 @@ impl StoredRequest {
             is_unanswered: true,
             is_replaced: false,
             leaves_some_out: false,
-            answered_without: None,
+            accepted: BTreeSet::new(),
             refuses_the_rest: false,
             progress: Progress::Waiting,
         });
@@ -210,7 +216,7 @@ impl StoredRequest {
             is_unanswered: false,
             is_replaced: false,
             leaves_some_out: false,
-            answered_without: None,
+            accepted: BTreeSet::new(),
             refuses_the_rest: false,
             progress: Progress::Ended {
                 outcome,
@@ -306,9 +312,9 @@ impl StoredRequest {
         self.0.refuses_the_rest = true;
     }
 
-    pub fn was_answered_without(&self, leaves_out: &BTreeSet<String>) -> bool {
-        let its = self.0.answered_without.as_ref();
-        its.is_none_or(|its| its == leaves_out)
+    pub fn has_accepted(&self, asked: &ApprovePermission) -> bool {
+        let is_for_all = asked.leaves_out.is_empty() && !self.0.leaves_some_out;
+        is_for_all || self.0.accepted.contains(&AcceptedAnswer::of(asked))
     }
 
     pub fn refuses_the_rest(&self) -> bool {
@@ -465,10 +471,10 @@ impl StoredRequest {
     pub(super) fn with_approval<A: GuardedAction>(
         mut self,
         approval: &Approval<A>,
-        (hash, without): (String, &BTreeSet<String>),
+        (hash, asked): (String, &ApprovePermission),
     ) -> ApprovedRequest {
         let by = approval.by;
-        self.0.answered_without = Some(without.clone());
+        self.0.accepted.insert(AcceptedAnswer::of(asked));
         self.0.values = serde_json::json!(approval.action());
         self.0.trouble = None;
         self.0.is_unanswered = false;
@@ -562,6 +568,15 @@ impl StoredRequest {
     }
 }
 
+impl AcceptedAnswer {
+    fn of(asked: &ApprovePermission) -> Self {
+        Self {
+            hash: asked.hash.clone(),
+            leaves_out: asked.leaves_out.clone(),
+        }
+    }
+}
+
 impl ApprovedRequest {
     #[cfg(test)]
     pub fn id(&self) -> PermissionId {
@@ -647,7 +662,7 @@ fn read(kept: Kept) -> StoredRequest {
                 is_unanswered: false,
                 is_replaced: false,
                 leaves_some_out: false,
-                answered_without: None,
+                accepted: BTreeSet::new(),
                 refuses_the_rest: false,
                 progress,
             })
