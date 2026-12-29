@@ -390,6 +390,7 @@ fn worked(at_ms: u64) -> ConnectorUse {
     ConnectorUse {
         worked_ms: Some(at_ms),
         looked_ms: at_ms,
+        server: command(&[]).mark(),
         tools: vec!["find".into()],
         ..ConnectorUse::default()
     }

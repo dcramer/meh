@@ -61,14 +61,3 @@ fn what_could_be_added_is_asked_for_whoever_would_get_it() {
     let by_an_older_app = read::<GetOffers>(&[], "", &[]).unwrap();
     assert_eq!(by_an_older_app, GetOffers::default());
 }
-
-#[test]
-fn an_older_gateways_offer_is_still_for_its_group() {
-    let read = |its: serde_json::Value| {
-        let offer: crate::api::connectors::Offer = serde_json::from_value(its).unwrap();
-        offer.is_for
-    };
-    let work = LegacyScope::Group("Work".into());
-    assert_eq!(read(serde_json::json!({"group": "Work"})), Some(work));
-    assert_eq!(read(serde_json::json!({"group": null})), None);
-}

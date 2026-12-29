@@ -181,7 +181,6 @@ pub fn forget_where_its_not_chosen(state: &State, id: DeviceId, info: &mut Worke
     let all = state.extension_ids();
     let all = all.filter(|its| !is_chosen_as(state, Some(info), its, id));
     for extension in all.cloned().collect::<Vec<_>>() {
-        info.tags.remove(&ready_tag(&extension));
         let its = info.extensions.checked.as_mut();
         if let Some(there) = its.and_then(|all| all.get_mut(&extension)) {
             *there = ExtensionThere {
@@ -215,11 +214,7 @@ pub(crate) fn own_tags(index: &Index, id: DeviceId) -> BTreeSet<String> {
     let Some(info) = index.workers.get(&id) else {
         return BTreeSet::new();
     };
-    let is_older = info.extensions.checked.is_none();
-    let hidden = not_chosen(index, id);
-    let hidden: BTreeSet<_> = hidden.iter().map(|its| ready_tag(its)).collect();
-    let own = info.tags.iter();
-    let own = own.filter(|tag| !is_from_an_extension(tag) || (is_older && !hidden.contains(*tag)));
+    let own = info.tags.iter().filter(|tag| !is_from_an_extension(tag));
     let ready = checked(index, id).filter(|(_, its)| its.works.is_ready());
     let ready = ready.map(|(id, _)| ready_tag(id));
     own.cloned().chain(ready).collect()
@@ -334,7 +329,7 @@ fn can_have_project(index: &Index, id: DeviceId, project: ProjectId) -> Result<(
         .workers
         .get(&id)
         .is_some_and(|info| info.projects.has.contains(&project));
-    if has || shared.remote.is_some() {
+    if has || shared.remote.is_some() || shared.is_for_chats {
         return Ok(());
     }
     let device = index
@@ -425,8 +420,7 @@ pub fn looked_at_the_tools(
     let server = its.server.mark();
     let uses = index.workers.iter().filter_map(|(worker, info)| {
         let its = info.connectors.used.get(&connector)?;
-        let is_of_this_server = its.server.is_empty() || its.server == server;
-        (its.looked_ms > 0 && is_of_this_server).then_some((*worker, its))
+        (its.looked_ms > 0 && its.server == server).then_some((*worker, its))
     });
     let (get_it, others): (Vec<_>, Vec<_>) = uses.partition(|(worker, _)| gets_it(*worker));
     let mut looked = if get_it.is_empty() { others } else { get_it };
@@ -2117,10 +2111,9 @@ mod tests {
         };
         let (what, fix) = ("Xcode".to_owned(), Fix::default());
         let missing = Works::Missing { what, fix };
-        assert_eq!(says(&mut bench, None, missing.clone()), [old]);
-        assert_eq!(says(&mut bench, None, Works::READY), [mac, old]);
-        assert_eq!(says(&mut bench, Some("1-0"), Works::READY), [old]);
-        bench.index.workers.remove(&old);
+        assert_eq!(says(&mut bench, None, missing.clone()), []);
+        assert_eq!(says(&mut bench, None, Works::READY), [mac]);
+        assert_eq!(says(&mut bench, Some("1-0"), Works::READY), []);
         assert!(says(&mut bench, None, missing).is_empty());
         let why = why_none_has(&bench.index, "phone:ready");
         assert_eq!(why, "No device is tagged phone:ready: mac needs Xcode");
@@ -2164,11 +2157,7 @@ mod tests {
         assert_eq!(looks(first, 0, String::new()), []);
         assert_eq!(looks(other, 90, now.mark()), [other], "nobody else has");
         assert_eq!(looks(first, 5, now.mark()), [first]);
-        assert_eq!(
-            looks(second, 7, String::new()),
-            [second, first],
-            "an older meh"
-        );
+        assert_eq!(looks(second, 7, String::new()), [first]);
         let before = at("https://mcp.sentry.dev/old").mark();
         assert_eq!(looks(second, 8, before), [first]);
     }

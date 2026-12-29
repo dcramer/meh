@@ -172,7 +172,7 @@ mod tests {
 
     impl Worker {
         fn has(&self, gateway: &Gateway, described: &str, looked_ms: u64) {
-            self.has_from("", gateway, described, looked_ms);
+            self.has_from(&at("notes").mark(), gateway, described, looked_ms);
         }
 
         fn has_from(&self, server: &str, gateway: &Gateway, described: &str, looked_ms: u64) {
@@ -189,6 +189,7 @@ mod tests {
             let its = ConnectorUse {
                 looked_ms,
                 described: described.into(),
+                server: at("notes").mark(),
                 lacks_its_program: true,
                 ..ConnectorUse::default()
             };

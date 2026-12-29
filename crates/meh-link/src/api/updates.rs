@@ -95,21 +95,8 @@ impl NewVersion {
     }
 
     pub fn brings(&self, build: &Build) -> bool {
-        !self.has_stopped() && self.is(build)
+        !self.has_stopped() && self.sum == build.sum
     }
-
-    fn is(&self, build: &Build) -> bool {
-        match self.sum.is_empty() {
-            true => without_commit(&self.version) == without_commit(&build.version),
-            false => self.sum == build.sum,
-        }
-    }
-}
-
-fn without_commit(version: &str) -> &str {
-    version
-        .split_once('+')
-        .map_or(version, |(version, _)| version)
 }
 
 const MOST_BUILDS: usize = 256 * 1024 + 2 * LARGEST_LIST;

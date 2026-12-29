@@ -153,24 +153,6 @@ fn one_that_isnt_chosen_has_no_tag_and_never_warns() {
 }
 
 #[test]
-fn an_older_workers_own_tag_goes_too() {
-    let mut bench = Bench::checked();
-    let id = bench.device("atlas", Works::READY, Check::Over);
-    let info = bench.index.workers.get_mut(&id).unwrap();
-    info.extensions.checked = None;
-    info.tags.insert("phone:ready".to_owned());
-    assert!(bench.tags(id));
-    let state = bench.state();
-    assert_eq!(
-        state.is_on(id),
-        &ExtensionOn::READY,
-        "its tag is all it says"
-    );
-    bench.tick(id, false);
-    assert!(!bench.tags(id));
-}
-
-#[test]
 fn a_menu_left_open_undoes_nobodys_choice() {
     let mut bench = Bench::checked();
     let [first, second] = ["atlas", "forge"].map(|it| bench.device(it, Works::READY, Check::Over));
@@ -222,7 +204,6 @@ fn nothing_is_kept_of_a_check_where_its_not_chosen() {
     let mut bench = Bench::checked();
     let id = bench.device("atlas", Works::READY, Check::Over);
     let mut info = bench.index.workers[&id].clone();
-    info.tags.insert("phone:ready".to_owned());
     let before = info.clone();
     placement::forget_where_its_not_chosen(&bench.index.state, id, &mut info);
     assert_eq!(info, before);
@@ -230,7 +211,6 @@ fn nothing_is_kept_of_a_check_where_its_not_chosen() {
     placement::forget_where_its_not_chosen(&bench.index.state, id, &mut info);
     let there = &info.extensions.checked.as_ref().unwrap()[PHONE];
     assert_eq!(there, &ExtensionThere::default());
-    assert!(info.tags.is_empty());
 }
 
 #[test]

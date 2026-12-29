@@ -7,9 +7,7 @@ use serde::{Deserialize, Serialize};
 pub const PATH: &str = "/mcp";
 const ORDERS: &str = "/link/orders";
 
-const FIRST_API: u32 = 1;
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Links {
     pub asks_for_tools: bool,
@@ -17,18 +15,6 @@ pub struct Links {
     pub knows_mixed_choices: bool,
     pub asks_for_views: bool,
     pub knows_chats: bool,
-}
-
-impl Default for Links {
-    fn default() -> Self {
-        Self {
-            asks_for_tools: false,
-            knows_extensions: FIRST_API,
-            knows_mixed_choices: false,
-            asks_for_views: false,
-            knows_chats: false,
-        }
-    }
 }
 
 impl Links {

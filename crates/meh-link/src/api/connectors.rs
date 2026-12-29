@@ -240,7 +240,6 @@ pub struct Offer {
     pub needs: Needs,
     pub has_a_key: bool,
     pub places: Vec<Place>,
-    #[serde(alias = "group")]
     pub is_for: Option<LegacyScope>,
     pub ask_first: Option<Agree>,
 }

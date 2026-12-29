@@ -1194,28 +1194,10 @@ pub struct Unstarted {
     pub has_repositories: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct MadeProject {
     pub path: String,
     pub is_folder: bool,
-}
-
-impl Serialize for MadeProject {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct Full<'a> {
-            path: &'a str,
-            is_folder: bool,
-        }
-        match self.is_folder {
-            false => serializer.serialize_str(&self.path),
-            true => Full {
-                path: &self.path,
-                is_folder: true,
-            }
-            .serialize(serializer),
-        }
-    }
 }
 
 impl<'de> Deserialize<'de> for MadeProject {
@@ -1588,9 +1570,6 @@ mod tests {
             sum: sum.into(),
             ..NewVersion::default()
         };
-        assert!(new("").brings(&build("0.4.4+abc", "a")));
-        assert!(!new("").brings(&build("0.4.3", "a")));
-        assert!(!new("").brings(&build("0.4.5", "a")));
         assert!(new("a").brings(&build("0.4.4", "a")));
         assert!(!new("a").brings(&build("0.4.4", "another of that number")));
 
@@ -1607,17 +1586,15 @@ mod tests {
             assert!(!new.brings(&build("0.4.3", "b")));
         }
 
-        for sum in ["", "a"] {
-            let had_no_room = NewVersion {
-                again_ms: Some(2),
-                ..failed(Some(1), new(sum))
-            };
-            assert!(had_no_room.went_wrong());
-            assert!(!had_no_room.went_back(), "it can still work");
-            assert!(had_no_room.brings(&build("0.4.4", "a")), "it tries itself");
-            let why = "0.4.4 is out. no network. It'll try again within a day.";
-            assert_eq!(says(&had_no_room, true).as_deref(), Some(why));
-        }
+        let had_no_room = NewVersion {
+            again_ms: Some(2),
+            ..failed(Some(1), new("a"))
+        };
+        assert!(had_no_room.went_wrong());
+        assert!(!had_no_room.went_back(), "it can still work");
+        assert!(had_no_room.brings(&build("0.4.4", "a")), "it tries itself");
+        let why = "0.4.4 is out. no network. It'll try again within a day.";
+        assert_eq!(says(&had_no_room, true).as_deref(), Some(why));
     }
 
     #[test]

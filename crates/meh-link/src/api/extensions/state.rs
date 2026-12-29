@@ -6,7 +6,7 @@ use crate::{
 };
 use meh_proto::{
     compat_serde::if_known,
-    extension::{Fix, Lack, Works, ready_tag},
+    extension::{Fix, Lack, Works},
     id::{DeviceId, ThreadId},
     thread,
 };
@@ -203,9 +203,6 @@ fn on_device(
     let there = all.find(|(its, _)| *its == id);
     let is_fetched = there.is_none_or(|(_, its)| its.check == Check::Over);
     if is_fetched && !facts.has_to_be_checked {
-        return ExtensionOn::READY.into();
-    }
-    if info.extensions.checked.is_none() && info.tags.contains(&ready_tag(id)) {
         return ExtensionOn::READY.into();
     }
     there.map_or_else(OnDevice::default, |(_, there)| OnDevice {
