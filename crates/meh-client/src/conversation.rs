@@ -103,7 +103,7 @@ fn decode_reply_snapshot(encoded: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests;
 
-use files::{LinkedFiles, file_uri, shown_path, wait_for};
+use files::{FileMeta, FileUpdate, LinkedFiles, check_for_update, file_uri, shown_path, wait_for};
 pub use media::ServedMedia;
 
 const DRAW: &str = "draw";
@@ -224,6 +224,10 @@ enum What {
     Turn(u64, Option<Turn>),
     TurnLocal(u64, Turn),
     Media(String, Comes),
+    FileRefreshed {
+        path: String,
+        result: Result<FileUpdate, ClientError>,
+    },
     Only(BlockRef, Result<EventList, ClientError>),
     Gallery(Vec<GalleryItem>, usize, Result<Vec<Event>, ClientError>),
     AppAnswered(AppCall, Result<Value, ClientError>),
@@ -693,6 +697,8 @@ pub struct Conversation<V> {
     asked_before: Option<(u64, Option<u64>)>,
     brings_older: Option<Following<()>>,
     brings_media: VecDeque<(String, Following<()>)>,
+    refresh_files: BTreeMap<String, Following<()>>,
+    refresh_again: BTreeMap<String, bool>,
     setup: Option<Setup>,
     workers_here: BTreeSet<DeviceId>,
     inset: (f32, bool),
@@ -807,6 +813,8 @@ impl<V: View> Conversation<V> {
             asked_before: None,
             brings_older: None,
             brings_media: VecDeque::new(),
+            refresh_files: BTreeMap::new(),
+            refresh_again: BTreeMap::new(),
             setup: None,
             workers_here: BTreeSet::new(),
             inset: (0., false),
@@ -1434,6 +1442,8 @@ impl<V: View> Conversation<V> {
         self.only = None;
         self.only_file = None;
         self.gallery = None;
+        self.refresh_files.clear();
+        self.refresh_again.clear();
         self.serve(link, thread, None);
         self.opens(|| LoadTrace::of(Screen::Block));
         if let Some(event) = known {
@@ -1460,6 +1470,8 @@ impl<V: View> Conversation<V> {
         self.only = None;
         self.only_file = None;
         self.gallery = None;
+        self.refresh_files.clear();
+        self.refresh_again.clear();
         self.serve(link, thread, None);
         self.opens(|| LoadTrace::of(Screen::Block));
         let linked = Linked {
@@ -1467,7 +1479,9 @@ impl<V: View> Conversation<V> {
             path: path.clone(),
         };
         let id = self.lock().files.register(linked, Some(mime.clone()));
-        let text = Kind::of_file(&mime, &path, false).is_text();
+        let kind = Kind::of_file(&mime, &path, false);
+        let text = kind.is_text();
+        let is_streamed = kind.is_streamed();
         let block = Block::Resource {
             uri: file_uri(&path),
             mime,
@@ -1491,8 +1505,11 @@ impl<V: View> Conversation<V> {
         };
         self.lock().only = vec![event];
         self.only = Some((at, block));
-        self.only_file = Some(path);
+        self.only_file = Some(path.clone());
         self.load();
+        if is_streamed {
+            self.refresh_one(path, true);
+        }
     }
 
     pub fn open_gallery(
@@ -1506,6 +1523,8 @@ impl<V: View> Conversation<V> {
         self.only = None;
         self.only_file = None;
         self.gallery = None;
+        self.refresh_files.clear();
+        self.refresh_again.clear();
         self.serve(link, thread, None);
         self.opens(|| LoadTrace::of(Screen::Block));
         let mut missing: Vec<u64> = items
@@ -1610,12 +1629,21 @@ impl<V: View> Conversation<V> {
     }
 
     pub fn show_at(&mut self, at: usize) {
-        if let Some((pictures, current)) = &mut self.gallery
+        let shown = if let Some((pictures, current)) = &mut self.gallery
             && !pictures.is_empty()
         {
             let at = at.min(pictures.len() - 1);
             *current = at;
+            let next_file = pictures.get(at).and_then(|entry| entry.path.clone());
+            Some((at, next_file))
+        } else {
+            None
+        };
+        if let Some((at, next_file)) = shown {
             self.tell(&WebviewMessage::ShowAt { at });
+            if let Some(path) = next_file {
+                self.refresh_one(path, false);
+            }
         }
     }
 
@@ -1629,6 +1657,12 @@ impl<V: View> Conversation<V> {
     }
 
     pub fn look_at_file(&self, path: String, mime: String, size: u64) {
+        if let Some(thread) = self.thread() {
+            self.lock().files.invalidate(&Linked {
+                thread,
+                path: path.clone(),
+            });
+        }
         let block = Block::ResourceLink {
             uri: file_uri(&path),
             name: crate::files::name_of(&path),
@@ -1657,6 +1691,181 @@ impl<V: View> Conversation<V> {
         self.lock().only = vec![event];
         self.only = Some((at, block));
         self.load();
+    }
+
+    pub fn refresh_file(&mut self) {
+        if let Some(path) = self.only_file.clone() {
+            let mime = self
+                .known_file_mime(&path)
+                .or_else(|| cards::mime_of(&path).map(str::to_owned))
+                .unwrap_or_else(|| "application/octet-stream".to_owned());
+            let is_streamed = Kind::of_file(&mime, &path, false).is_streamed();
+            self.refresh_one(path, is_streamed);
+        } else if let Some((pictures, at)) = &self.gallery
+            && let Some(path) = pictures.get(*at).and_then(|entry| entry.path.clone())
+        {
+            self.refresh_one(path, false);
+        }
+    }
+
+    fn refresh_one(&mut self, path: String, is_streamed: bool) {
+        let Some((link, thread)) = self.link().zip(self.thread()) else {
+            return;
+        };
+        if self.refresh_files.contains_key(&path) {
+            self.refresh_again.insert(path, is_streamed);
+            return;
+        }
+        let linked = Linked {
+            thread,
+            path: path.clone(),
+        };
+        let (in_flight, prev, is_failed) = {
+            let open = self.lock();
+            (
+                open.files.in_flight(&linked),
+                open.files.meta_of(&linked),
+                open.files.is_failed(&linked),
+            )
+        };
+        if !is_streamed && in_flight.is_none() && prev.is_none() && !is_failed {
+            return;
+        }
+        let serves = self.serves.clone();
+        let mail = self.mail();
+        let asked = link.clone();
+        let checked_path = path.clone();
+        let work = link.following(|_| async move {
+            let prev = match in_flight {
+                Some(rx) => {
+                    let _ = wait_for(rx).await;
+                    serves.lock().files.meta_of(&linked)
+                }
+                None => prev,
+            };
+            let result = check_for_update(&asked, &linked, prev.as_ref(), is_streamed).await;
+            mail.send(What::FileRefreshed {
+                path: checked_path,
+                result,
+            });
+        });
+        self.refresh_files.insert(path, work);
+    }
+
+    fn apply_file_refresh(&mut self, path: String, result: Result<FileUpdate, ClientError>) {
+        self.refresh_files.remove(&path);
+        let run_again = self.refresh_again.remove(&path);
+        let Ok(update) = result else {
+            if let Some(is_streamed) = run_again {
+                self.refresh_one(path, is_streamed);
+            }
+            return;
+        };
+        let Some(thread) = self.thread() else {
+            return;
+        };
+        let linked = Linked {
+            thread,
+            path: path.clone(),
+        };
+        match update {
+            FileUpdate::Unchanged { mark, meta } => {
+                let mut open = self.lock();
+                if let Some(meta) = meta {
+                    open.files.set_known_meta(&linked, meta);
+                } else if let Some(mark) = mark {
+                    open.files.update_mark(&linked, mark);
+                }
+            }
+            FileUpdate::Changed {
+                mime,
+                size,
+                mark,
+                content_hash,
+                bytes,
+            } => {
+                let is_only = self.only_file.as_deref() == Some(path.as_str());
+                let in_gallery = self.gallery.as_ref().is_some_and(|(pictures, _)| {
+                    pictures
+                        .iter()
+                        .any(|entry| entry.path.as_deref() == Some(path.as_str()))
+                });
+                if !is_only && !in_gallery {
+                    return;
+                }
+                let mut open = self.lock();
+                match bytes {
+                    Some(bytes) => {
+                        open.files
+                            .replace(linked.clone(), mime.clone(), bytes, mark, content_hash);
+                    }
+                    None => {
+                        open.files.invalidate(&linked);
+                        open.files.set_known_meta(
+                            &linked,
+                            FileMeta {
+                                mark,
+                                size,
+                                content_hash,
+                            },
+                        );
+                    }
+                }
+                let id = open.files.fresh_id(linked, Some(mime.clone()));
+                if is_only {
+                    let text = Kind::of_file(&mime, &path, false).is_text();
+                    let block = Block::Resource {
+                        uri: file_uri(&path),
+                        mime,
+                        data: Data::Blob {
+                            id,
+                            bytes: size,
+                            text,
+                        },
+                        looks: Looks::default(),
+                        card: None,
+                    };
+                    let at = BlockRef { seq: 0, index: 0 };
+                    let event = Event {
+                        seq: 0,
+                        at_ms: 0,
+                        kind: EventKind::Shown {
+                            by: String::new(),
+                            content: vec![block.clone()],
+                            title: None,
+                        },
+                    };
+                    open.only = vec![event];
+                    drop(open);
+                    self.only = Some((at, block));
+                    self.load();
+                } else {
+                    drop(open);
+                    if let Some((pictures, _)) = &mut self.gallery {
+                        for entry in pictures
+                            .iter_mut()
+                            .filter(|entry| entry.path.as_deref() == Some(path.as_str()))
+                        {
+                            entry.block = Block::Resource {
+                                uri: file_uri(&path),
+                                mime: mime.clone(),
+                                data: Data::Blob {
+                                    id,
+                                    bytes: size,
+                                    text: false,
+                                },
+                                looks: Looks::default(),
+                                card: None,
+                            };
+                        }
+                        self.load();
+                    }
+                }
+            }
+        }
+        if let Some(is_streamed) = run_again {
+            self.refresh_one(path, is_streamed);
+        }
     }
 
     fn shows_a_thread(&self) -> bool {
@@ -1788,6 +1997,8 @@ impl<V: View> Conversation<V> {
         drop(self.stops_opening());
         (self.finds, self.asked_before, self.brings_older) = (None, None, None);
         self.brings_media.clear();
+        self.refresh_files.clear();
+        self.refresh_again.clear();
         (self.listed, self.away_since_ms, self.told) = (None, None, None);
         self.cut_off = None;
         self.shown = false;
@@ -1958,6 +2169,9 @@ impl<V: View> Conversation<V> {
             What::Media(file, comes) => {
                 let (file, comes) = (&file, &comes);
                 self.tell(&WebviewMessage::Media { file, comes });
+            }
+            What::FileRefreshed { path, result } => {
+                self.apply_file_refresh(path, result);
             }
             What::Settled(about, ended, edit) => {
                 self.keeps_edit(about, ended, edit);
@@ -2669,10 +2883,17 @@ impl<V: View> Conversation<V> {
                 Wants::ReplyTo(reply_to, bytes)
             }
             WebviewCall::GalleryAt { at } => {
-                if let Some((pictures, current)) = &mut self.gallery
+                let next_file = if let Some((pictures, current)) = &mut self.gallery
                     && at < pictures.len()
+                    && *current != at
                 {
                     *current = at;
+                    pictures.get(at).and_then(|entry| entry.path.clone())
+                } else {
+                    None
+                };
+                if let Some(path) = next_file {
+                    self.refresh_one(path, false);
                 }
                 Wants::GalleryAt(at)
             }

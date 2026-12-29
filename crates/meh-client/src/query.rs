@@ -32,6 +32,7 @@ use std::{
 };
 use tokio::sync::oneshot;
 
+pub use endpoints::{USED_AT_MOST_EVERY_MS, thread_version};
 pub use ownership::Who;
 
 mod endpoints;

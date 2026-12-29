@@ -140,6 +140,10 @@ impl BlockViewer {
         self.page.update(cx, |page, _| page.show_at(at));
     }
 
+    pub fn refresh_file(&self, cx: &mut Context<Self>) {
+        self.page.update(cx, |page, _| page.refresh_file());
+    }
+
     pub fn set_on_panel(&self, on_panel: bool, cx: &mut Context<Self>) {
         self.page
             .update(cx, |page, cx| page.set_on_panel(on_panel, cx));

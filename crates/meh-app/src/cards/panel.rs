@@ -175,6 +175,7 @@ impl PanelView {
             }
         })
         .detach();
+        cx.on_release(|this, cx| this.clear_files(cx)).detach();
         let saved: SavedPanel = args
             .saved
             .and_then(|value| serde_json::from_value(value).ok())
@@ -444,6 +445,14 @@ impl PanelView {
         cx.notify();
     }
 
+    fn clear_files(&mut self, cx: &mut App) {
+        for (_, entry) in std::mem::take(&mut self.files) {
+            if let Ok(image) = entry {
+                image.release_asset(cx);
+            }
+        }
+    }
+
     fn follow_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(View::File { path }) = self.view()
             && let Some((_, mime)) = files::viewed_kind(path)
@@ -479,16 +488,28 @@ impl PanelView {
                 });
                 let changed = cx.observe(&large, |_, _, cx| cx.notify());
                 self.file_view = Some((path, large, [events, changed]));
+            } else if let Some((_, large, _)) = &self.file_view {
+                large.update(cx, |large, cx| large.refresh_file(cx));
             }
-            self.files.clear();
+            self.clear_files(cx);
             self.files_to_come.clear();
             return;
         }
         self.file_view = None;
         let ToBring { pictures, others } = self.view().map(to_bring).unwrap_or_default();
-        self.files.retain(|path, _| pictures.contains(path));
+        let removed: Vec<_> = self
+            .files
+            .extract_if(.., |path, _| !pictures.contains(path))
+            .collect();
+        for (_, entry) in removed {
+            if let Ok(image) = entry {
+                image.release_asset(cx);
+            }
+        }
         for (path, why) in others {
-            self.files.insert(path, Err(why.to_owned()));
+            if let Some(Ok(old)) = self.files.insert(path, Err(why.to_owned())) {
+                old.release_asset(cx);
+            }
         }
         self.files_to_come = pictures;
         for _ in 0..MOST_PICTURES_AT_ONCE {
@@ -529,7 +550,12 @@ impl PanelView {
                         Ok(Arc::new(Image::from_bytes(format, bytes)))
                     });
                 match picture {
-                    Ok(picture) => drop(this.files.insert(path, Ok(picture))),
+                    Ok(picture) => {
+                        picture.claim_asset(cx);
+                        if let Some(Ok(old)) = this.files.insert(path, Ok(picture)) {
+                            old.release_asset(cx);
+                        }
+                    }
                     Err(why) => cant_show(&mut this.files, path, sentence(&why)),
                 }
                 this.bring_the_next(window, cx);

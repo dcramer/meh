@@ -932,7 +932,7 @@ impl LocalDevice {
         &self,
         thread: ThreadId,
         path: &str,
-    ) -> Result<Option<File>, RpcError> {
+    ) -> Result<Option<(File, Option<String>)>, RpcError> {
         let linked = self.linked(thread, path).await?;
         if linked.is == Is::InTheFolder {
             return Ok(None);
@@ -940,10 +940,21 @@ impl LocalDevice {
         Ok(Some(
             match self.take(thread, &linked, LARGEST_SHOWN).await? {
                 Ok(exported) => {
-                    let read = meh_telemetry::blocking(move || read_file(exported.path()));
+                    let read = meh_telemetry::blocking(move || {
+                        let file = read_file(exported.path())?;
+                        let stamp = (!matches!(file, File::Text(_)))
+                            .then(|| {
+                                crate::habitat::file_stamp(exported.path(), exported.is_copy())
+                            })
+                            .flatten();
+                        Ok::<_, String>((file, stamp))
+                    });
                     read.await.map_err(error_string)??
                 }
-                Err(ExportError::IsTooBig { .. }) => File::TooBig(true),
+                Err(ExportError::IsTooBig { bytes, .. }) => (
+                    File::TooBig(true),
+                    Some(meh_link::api::views::mark_of(&bytes)),
+                ),
                 Err(why) => return Err(why_not(why)),
             },
         ))

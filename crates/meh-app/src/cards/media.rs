@@ -11,11 +11,13 @@ use meh_client::{
     blocks,
     files::{self, Linked},
     html_frames,
+    query::{USED_AT_MOST_EVERY_MS, Version, thread_version},
     tabs::Key,
     webview_inbound::{BlockRef, GalleryItem},
 };
 use meh_proto::{artifact::ArtifactRef, cards::Kind, event::ReplyTo, id::ThreadId};
 use serde_json::{Value, json};
+use std::time::{Duration, Instant};
 
 struct MediaView {
     thread: ThreadId,
@@ -29,6 +31,10 @@ struct MediaView {
     trouble: Option<String>,
     gallery_at: usize,
     in_tab: bool,
+    is_shown: bool,
+    seen_version: Option<Version>,
+    last_refresh_at: Option<Instant>,
+    pending_refresh: Option<Task<()>>,
     _watching: Vec<Subscription>,
 }
 
@@ -42,6 +48,10 @@ impl MediaView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        cx.observe_in(&args.hub, window, |this, _, window, cx| {
+            this.follow_thread(window, cx);
+        })
+        .detach();
         let saved_at = args
             .saved
             .as_ref()
@@ -56,6 +66,7 @@ impl MediaView {
         let gallery_at = initial_at.or(saved_at).unwrap_or(0);
         let title = args.tab.map(|tab| tab.name.clone()).unwrap_or_default();
         let mime_hint = args.tab.and_then(|tab| tab.mime.clone());
+        let seen_version = Some(thread_version(&args.hub.read(cx).index, thread));
         let mut view = Self {
             thread,
             key,
@@ -68,10 +79,89 @@ impl MediaView {
             trouble: None,
             gallery_at,
             in_tab: args.in_tab,
+            is_shown: false,
+            seen_version,
+            last_refresh_at: None,
+            pending_refresh: None,
             _watching: vec![],
         };
         view.ensure_loaded(window, cx);
         view
+    }
+
+    fn is_live_file(&self) -> bool {
+        is_live_file_key(&self.key)
+    }
+
+    fn shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.is_shown = true;
+        self.ensure_loaded(window, cx);
+        self.follow_thread(window, cx);
+    }
+
+    fn hidden(&mut self) {
+        self.is_shown = false;
+        self.pending_refresh = None;
+    }
+
+    fn reconnected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_live_file() {
+            if self.is_shown {
+                self.ensure_loaded(window, cx);
+            }
+            return;
+        }
+        self.seen_version = None;
+        self.last_refresh_at = None;
+        self.pending_refresh = None;
+        if self.is_shown {
+            self.ensure_loaded(window, cx);
+            self.follow_thread(window, cx);
+        }
+    }
+
+    fn follow_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_shown || !self.is_live_file() {
+            return;
+        }
+        let version = thread_version(&self.hub.read(cx).index, self.thread);
+        if self.seen_version.as_ref() == Some(&version) {
+            return;
+        }
+        if self
+            .large
+            .as_ref()
+            .is_none_or(|large| large.read(cx).is_retryable(cx))
+        {
+            self.ensure_loaded(window, cx);
+            if self.large.is_some() {
+                self.seen_version = Some(version);
+            }
+            return;
+        }
+        let min_interval = Duration::from_millis(USED_AT_MOST_EVERY_MS);
+        if let Some(last) = self.last_refresh_at {
+            let elapsed = last.elapsed();
+            if elapsed < min_interval {
+                if self.pending_refresh.is_none() {
+                    let wait = min_interval.saturating_sub(elapsed);
+                    self.pending_refresh = Some(cx.spawn_in(window, async move |this, cx| {
+                        cx.background_executor().timer(wait).await;
+                        let _ = this.update_in(cx, |this, window, cx| {
+                            this.pending_refresh = None;
+                            this.follow_thread(window, cx);
+                        });
+                    }));
+                }
+                return;
+            }
+        }
+        self.pending_refresh = None;
+        self.seen_version = Some(version);
+        self.last_refresh_at = Some(Instant::now());
+        if let Some(large) = &self.large {
+            large.update(cx, |large, cx| large.refresh_file(cx));
+        }
     }
 
     fn ensure_loaded(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -327,8 +417,16 @@ impl OpenCard for MediaCard {
     }
 
     fn shown(&mut self, window: &mut Window, cx: &mut App) {
+        self.entity.update(cx, |view, cx| view.shown(window, cx));
+    }
+
+    fn hidden(&mut self, _window: &mut Window, cx: &mut App) {
+        self.entity.update(cx, |view, _| view.hidden());
+    }
+
+    fn reconnected(&mut self, window: &mut Window, cx: &mut App) {
         self.entity
-            .update(cx, |view, cx| view.ensure_loaded(window, cx));
+            .update(cx, |view, cx| view.reconnected(window, cx));
     }
 
     fn set_in_tab(&mut self, in_tab: bool, cx: &mut App) {
@@ -449,5 +547,184 @@ impl OpenCard for MediaCard {
             self.entity
                 .update(cx, |view, cx| view.show_at(index as usize, cx));
         }
+    }
+}
+
+fn is_live_file_key(key: &Key) -> bool {
+    match key {
+        Key::File(_) | Key::Picture(_) => true,
+        Key::Gallery(items) => items
+            .iter()
+            .any(|item| matches!(item, GalleryItem::File { .. })),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::prelude::v1::test;
+
+    #[test]
+    fn live_file_keys_include_disk_files_and_exclude_shown_block_snapshots() {
+        assert!(is_live_file_key(&Key::File("report.md".into())));
+        assert!(is_live_file_key(&Key::Picture("icon.png".into())));
+        assert!(is_live_file_key(&Key::Gallery(vec![GalleryItem::File {
+            path: "a.png".into(),
+            mime: Some("image/png".into()),
+            bytes: Some(10),
+        }])));
+        assert!(!is_live_file_key(&Key::Block { seq: 4, index: 0 }));
+        assert!(!is_live_file_key(&Key::Gallery(vec![GalleryItem::Block {
+            at: BlockRef { seq: 4, index: 0 },
+        }])));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn open_file_tab_throttles_refreshes_on_thread_seq_and_ignores_block_snapshots() {
+        use crate::{
+            linux::mock_shell::{runs_in_a_window, until},
+            shell::Shell,
+        };
+        use meh_client_mock::Scenario;
+        use meh_link::api::spaces::SendToSpace;
+        use meh_proto::{content::Block, id::MessageId};
+
+        let name = "cards::media::tests::open_file_tab_throttles_refreshes_on_thread_seq_and_ignores_block_snapshots";
+        runs_in_a_window(
+            name,
+            Scenario::Spaces,
+            async |shell: Entity<Shell>, window: AnyWindowHandle, cx: &mut AsyncApp| {
+                let (hub, main_page, holes, spots, space, thread, link) = cx.update(|cx| {
+                    let shell = shell.read(cx);
+                    let hub = shell.hub.clone();
+                    let read = hub.read(cx);
+                    let (&space, its) = read
+                        .index
+                        .spaces
+                        .iter()
+                        .find(|(_, its)| its.name == "Home")
+                        .unwrap();
+                    (
+                        hub.clone(),
+                        shell.page.clone(),
+                        shell.holes.clone(),
+                        shell.spots.clone(),
+                        space,
+                        its.thread_id,
+                        read.link.clone().unwrap(),
+                    )
+                });
+
+                let open_media = |key: Key, cx: &mut AsyncApp| {
+                    window
+                        .update(cx, |_, window, cx| {
+                            cx.new(|cx| {
+                                let args = OpenCardArgs {
+                                    hub: hub.clone(),
+                                    main_page: main_page.clone(),
+                                    holes: holes.clone(),
+                                    spots: spots.clone(),
+                                    tab: None,
+                                    file_meta: None,
+                                    on_screen: &[],
+                                    total_things: 0,
+                                    saved: None,
+                                    initial_at: None,
+                                    quiet: false,
+                                    in_tab: true,
+                                };
+                                let mut view = MediaView::new(thread, key, args, window, cx);
+                                view.shown(window, cx);
+                                view
+                            })
+                        })
+                        .unwrap()
+                };
+
+                let file_view = open_media(Key::File("/home/dana/.meh/files/notes.md".into()), cx);
+                let block_view = open_media(Key::Block { seq: 1, index: 0 }, cx);
+
+                link.tell(SendToSpace {
+                    id: MessageId::made_at(meh_client::now_ms()),
+                    space,
+                    content: vec![Block::text("First update")],
+                    profile: None,
+                    choice: None,
+                    seen: None,
+                    reply_to: None,
+                })
+                .await
+                .unwrap();
+
+                let first_seq = until(cx, "file tab refreshes on first seq advance", |cx| {
+                    let file = file_view.read(cx);
+                    file.last_refresh_at
+                        .is_some()
+                        .then(|| file.seen_version.clone())
+                })
+                .await;
+                cx.update(|cx| {
+                    let block = block_view.read(cx);
+                    assert!(
+                        block.last_refresh_at.is_none(),
+                        "file_show block snapshot must not poll on thread.seq"
+                    );
+                });
+
+                link.tell(SendToSpace {
+                    id: MessageId::made_at(meh_client::now_ms() + 1),
+                    space,
+                    content: vec![Block::text("Second update")],
+                    profile: None,
+                    choice: None,
+                    seen: None,
+                    reply_to: None,
+                })
+                .await
+                .unwrap();
+
+                until(cx, "throttled advance schedules trailing refresh", |cx| {
+                    file_view.read(cx).pending_refresh.is_some().then_some(())
+                })
+                .await;
+                cx.update(|cx| {
+                    assert_eq!(
+                        file_view.read(cx).seen_version,
+                        first_seq,
+                        "throttled advance must keep seen_version behind until timer fires"
+                    );
+                });
+
+                cx.update(|cx| {
+                    file_view.update(cx, |view, _| view.hidden());
+                    assert!(file_view.read(cx).pending_refresh.is_none());
+                });
+
+                window
+                    .update(cx, |_, window, cx| {
+                        file_view.update(cx, |view, cx| view.reconnected(window, cx));
+                    })
+                    .unwrap();
+                cx.update(|cx| {
+                    assert!(
+                        file_view.read(cx).seen_version.is_none(),
+                        "reconnecting while hidden must invalidate seen_version for next show"
+                    );
+                });
+                window
+                    .update(cx, |_, window, cx| {
+                        file_view.update(cx, |view, cx| view.shown(window, cx));
+                    })
+                    .unwrap();
+                cx.update(|cx| {
+                    assert!(
+                        file_view.read(cx).seen_version.is_some(),
+                        "showing after hidden reconnect must refresh immediately"
+                    );
+                });
+            },
+        );
     }
 }

@@ -15,6 +15,7 @@ use meh_link::{
     },
     client::ClientError,
     icons::{Icon, sum_of},
+    pairing::Bytes,
     shared::ProjectIconOverride,
 };
 use meh_proto::{
@@ -48,6 +49,7 @@ pub struct SpaceContents {
     briefs: BTreeMap<SpaceId, String>,
     memories: BTreeMap<SpaceId, (String, u64)>,
     icons: BTreeMap<SpaceId, (String, Vec<u8>)>,
+    files: BTreeMap<(SpaceId, String), (Vec<u8>, u64)>,
 }
 
 impl SpaceContents {
@@ -123,6 +125,12 @@ pub fn threads(
     contents
         .briefs
         .insert(old, "What's still on the old laptop.".to_owned());
+    for space_id in [home, launch, pantry] {
+        contents.files.insert(
+            (space_id, "shopping.md".to_owned()),
+            (b"# Shopping\n\n- Milk\n- Coffee\n".to_vec(), now),
+        );
+    }
 
     let starts = |id: SpaceId, its: &SpaceSummary, says: &str| {
         let choice = choice.clone();
@@ -251,19 +259,50 @@ impl Mock {
             GetSpaceBrief::NAME => reply(&world.brief(parse::<GetSpaceBrief>(body)?.space)?),
             GetSpaceMemory::NAME => reply(&world.memory(parse::<GetSpaceMemory>(body)?.space)?),
             GetSpaceFiles::NAME => {
-                let its = world.space(parse::<GetSpaceFiles>(body)?.space)?;
+                let asked: GetSpaceFiles = parse(body)?;
+                let its = world.space(asked.space)?;
                 let info = world.index.workers.get(&its.owner_device_id);
                 if its.unavailable || info.is_none_or(|info| !info.online) {
                     let why = "its device is offline";
                     return Err(refused(ErrorCode::Offline, why));
                 }
-                let entries = vec![SpaceEntry {
-                    name: "shopping.md".into(),
-                    is_folder: false,
-                    bytes: 412,
-                    changed_ms: world.clock_ms,
-                }];
-                reply(&SpaceFiles::Folder { entries })
+                if asked.path.is_empty() {
+                    let entries = world
+                        .spaces
+                        .files
+                        .iter()
+                        .filter(|((space, _), _)| *space == asked.space)
+                        .map(|((_, name), (bytes, changed_ms))| SpaceEntry {
+                            name: name.clone(),
+                            is_folder: false,
+                            bytes: bytes.len() as u64,
+                            changed_ms: *changed_ms,
+                        })
+                        .collect();
+                    return reply(&SpaceFiles::Folder { entries });
+                }
+                let Some((bytes, _)) = world.spaces.files.get(&(asked.space, asked.path.clone()))
+                else {
+                    return Err(refused(ErrorCode::Refused, "there's no file at that path"));
+                };
+                let mime = meh_proto::cards::mime_of(&asked.path)
+                    .unwrap_or("application/octet-stream")
+                    .to_owned();
+                reply(&SpaceFiles::File {
+                    mime,
+                    content_hash: sum_of(bytes),
+                    bytes: Bytes(bytes.clone()),
+                })
+            }
+            meh_link::api::spaces::PutSpaceFile::NAME => {
+                let asked: meh_link::api::spaces::PutSpaceFile = parse(body)?;
+                let _ = world.space(asked.space)?;
+                let now = world.clock_ms;
+                world
+                    .spaces
+                    .files
+                    .insert((asked.space, asked.path), (asked.bytes.0, now));
+                reply(&())
             }
             PutSpaceBrief::NAME => {
                 let asked: PutSpaceBrief = parse(body)?;

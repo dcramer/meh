@@ -2020,3 +2020,414 @@ async fn load_append_and_older_forward_widget_metadata_to_page() {
         Some("MEH-9")
     );
 }
+
+#[tokio::test]
+async fn refresh_file_updates_open_markdown_image_and_gallery_with_fresh_blob_ids() {
+    use crate::link::{Fake, Pretends, Since, Told};
+    use meh_link::{
+        api::{
+            Endpoint as _, Frame,
+            endpoint::File as EndpointFile,
+            files::{About, GetFile},
+            screen::FollowScreen,
+            terminals::TerminalNews,
+            threads::SearchThreads,
+        },
+        client::Paired,
+        pairing::Bytes,
+        search::Results,
+    };
+
+    #[derive(Clone)]
+    struct DiskEntry {
+        mime: String,
+        bytes: Vec<u8>,
+        mark: String,
+    }
+
+    struct DiskGateway {
+        paired: Paired,
+        files: Arc<Mutex<BTreeMap<String, DiskEntry>>>,
+        requests: Arc<Mutex<Vec<GetFile>>>,
+    }
+
+    impl Fake for DiskGateway {
+        fn paired(&self) -> &Paired {
+            &self.paired
+        }
+
+        fn ask(
+            &self,
+            _: &'static str,
+            _: Value,
+        ) -> crate::link::BoxFuture<Result<Value, ClientError>> {
+            Box::pin(async { Err(ClientError::Lost) })
+        }
+
+        fn file(
+            &self,
+            _: &'static str,
+            _: Value,
+        ) -> crate::link::BoxFuture<Result<EndpointFile, ClientError>> {
+            unreachable!()
+        }
+
+        fn passed(&self, name: &'static str, body: Value) -> Result<Pretends, ClientError> {
+            assert_eq!(name, GetFile::NAME);
+            let asked: GetFile = serde_json::from_value(body).unwrap();
+            self.requests.lock().unwrap().push(asked.clone());
+            let entry = self
+                .files
+                .lock()
+                .unwrap()
+                .get(&asked.link)
+                .cloned()
+                .ok_or_else(|| ClientError::GaveUp("that file is gone".into()))?;
+            let size = entry.bytes.len() as u64;
+            let same = !asked.mark.is_empty() && asked.mark == entry.mark && asked.from <= size;
+            let from = if same { asked.from } else { 0 };
+            let avail = size.saturating_sub(from);
+            let len = asked.len.map(|l| l.min(avail));
+            let end = from + len.unwrap_or(avail);
+            let tail = entry.bytes[from as usize..end as usize].to_vec();
+            let parts = if tail.is_empty() { vec![] } else { vec![tail] };
+            Ok(Pretends {
+                about: About {
+                    name: asked.link,
+                    mime: entry.mime,
+                    size,
+                    mark: entry.mark,
+                    from,
+                    len,
+                    is_original: false,
+                },
+                parts: parts.into_iter(),
+                each_takes: Duration::ZERO,
+            })
+        }
+
+        fn follow(&self) -> UnboundedReceiver<Told> {
+            unreachable!()
+        }
+
+        fn follow_thread(&self, _: ThreadId, _: Since) -> UnboundedReceiver<ThreadNews> {
+            let (_tx, rx) = unbounded_channel();
+            rx
+        }
+
+        fn frame(&self, _: &FollowScreen) -> Option<Frame> {
+            None
+        }
+
+        fn search(&self, _: &SearchThreads) -> UnboundedReceiver<Result<Results, ClientError>> {
+            unreachable!()
+        }
+
+        fn follow_terminal(&self, _: DeviceId, _: &str) -> UnboundedReceiver<TerminalNews> {
+            unreachable!()
+        }
+    }
+
+    let files = Arc::new(Mutex::new(BTreeMap::from([
+        (
+            "notes.md".to_owned(),
+            DiskEntry {
+                mime: "text/markdown".into(),
+                bytes: b"# Draft v1".to_vec(),
+                mark: "m1".into(),
+            },
+        ),
+        (
+            "icon.png".to_owned(),
+            DiskEntry {
+                mime: "image/png".into(),
+                bytes: b"\x89PNG\r\n\x1a\nAAAA".to_vec(),
+                mark: "img1".into(),
+            },
+        ),
+        (
+            "shot.png".to_owned(),
+            DiskEntry {
+                mime: "image/png".into(),
+                bytes: b"\x89PNG\r\n\x1a\n1111".to_vec(),
+                mark: "shot1".into(),
+            },
+        ),
+    ])));
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let gateway = Arc::new(DiskGateway {
+        paired: Paired {
+            device: DeviceId::made_at(1),
+            gateway: DeviceId::made_at(2),
+            gateway_key: DeviceKey::generate().public(),
+            gateway_name: "atlas".into(),
+            addresses: vec![],
+            certificate: Bytes(vec![]),
+        },
+        files: files.clone(),
+        requests: requests.clone(),
+    });
+    let link = Link::fake(gateway, tokio::runtime::Handle::current());
+
+    let mut threads = Threads::new();
+    let thread = threads.thread("a", |_| {});
+    let mut bench = bench(threads);
+    bench.ready();
+
+    let serve_blob = |page: &Conversation<Page>, id: &str| {
+        let path = format!("/blob/{thread}/{id}");
+        let serves = page.serves().clone();
+        async move {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            serves.media(&path, move |found| {
+                let _ = tx.send(found);
+            });
+            meh_testing::soon(rx).await.unwrap().unwrap()
+        }
+    };
+
+    bench
+        .page
+        .open_file(&link, thread, "notes.md".into(), "text/markdown".into(), 10);
+    let only = bench.told("only");
+    assert_eq!(only.len(), 1);
+    let id1 = only[0]["block"]["data"]["blob"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let served = serve_blob(&bench.page, &id1).await;
+    assert_eq!(served.1, b"# Draft v1");
+
+    requests.lock().unwrap().clear();
+    bench.page.refresh_file();
+    let came = meh_testing::soon(bench.came.recv()).await.unwrap();
+    bench.page.came(came, &bench.board);
+    assert!(
+        bench.told("only").is_empty(),
+        "unchanged file must not reload"
+    );
+    let req = requests.lock().unwrap().pop().unwrap();
+    assert_eq!((req.from, req.mark.as_str()), (10, "m1"));
+
+    files.lock().unwrap().insert(
+        "notes.md".into(),
+        DiskEntry {
+            mime: "text/markdown".into(),
+            bytes: b"# Updated v2".to_vec(),
+            mark: "m2".into(),
+        },
+    );
+    bench.page.refresh_file();
+    let came = meh_testing::soon(bench.came.recv()).await.unwrap();
+    bench.page.came(came, &bench.board);
+    let reloaded = bench.told("only");
+    assert_eq!(reloaded.len(), 1, "changed markdown file must reload");
+    let id2 = reloaded[0]["block"]["data"]["blob"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_ne!(id2, id1, "changed file must get a fresh BlobId");
+    let served = serve_blob(&bench.page, &id2).await;
+    assert_eq!(served.1, b"# Updated v2");
+
+    files.lock().unwrap().get_mut("notes.md").unwrap().mark = "m3".into();
+    bench.page.refresh_file();
+    let came = meh_testing::soon(bench.came.recv()).await.unwrap();
+    bench.page.came(came, &bench.board);
+    assert!(
+        bench.told("only").is_empty(),
+        "identical bytes with new mtime must not reload"
+    );
+    requests.lock().unwrap().clear();
+    bench.page.refresh_file();
+    let came = meh_testing::soon(bench.came.recv()).await.unwrap();
+    bench.page.came(came, &bench.board);
+    assert_eq!(requests.lock().unwrap().pop().unwrap().mark, "m3");
+
+    bench
+        .page
+        .open_file(&link, thread, "icon.png".into(), "image/png".into(), 12);
+    let only = bench.told("only");
+    let img_id1 = only[0]["block"]["data"]["blob"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        serve_blob(&bench.page, &img_id1).await.1,
+        b"\x89PNG\r\n\x1a\nAAAA"
+    );
+
+    files.lock().unwrap().insert(
+        "icon.png".into(),
+        DiskEntry {
+            mime: "image/png".into(),
+            bytes: b"\x89PNG\r\n\x1a\nBBBB".to_vec(),
+            mark: "img2".into(),
+        },
+    );
+    bench.page.refresh_file();
+    let came = meh_testing::soon(bench.came.recv()).await.unwrap();
+    bench.page.came(came, &bench.board);
+    let reloaded = bench.told("only");
+    assert_eq!(reloaded.len(), 1);
+    let img_id2 = reloaded[0]["block"]["data"]["blob"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_ne!(
+        img_id2, img_id1,
+        "overwritten image must get a fresh BlobId"
+    );
+    assert_eq!(
+        serve_blob(&bench.page, &img_id2).await.1,
+        b"\x89PNG\r\n\x1a\nBBBB"
+    );
+
+    files.lock().unwrap().insert(
+        "shot-b.png".into(),
+        DiskEntry {
+            mime: "image/png".into(),
+            bytes: b"\x89PNG\r\n\x1a\nAAAA".to_vec(),
+            mark: "shotb1".into(),
+        },
+    );
+    bench.page.open_gallery(
+        &link,
+        thread,
+        vec![
+            GalleryItem::File {
+                path: "shot.png".into(),
+                mime: Some("image/png".into()),
+                bytes: Some(12),
+            },
+            GalleryItem::File {
+                path: "shot-b.png".into(),
+                mime: Some("image/png".into()),
+                bytes: Some(12),
+            },
+        ],
+        0,
+        vec![],
+    );
+    let gallery = bench.told("gallery");
+    let shot_id1 = gallery[0]["pictures"][0]["block"]["data"]["blob"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let shot_b_id1 = gallery[0]["pictures"][1]["block"]["data"]["blob"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        serve_blob(&bench.page, &shot_id1).await.1,
+        b"\x89PNG\r\n\x1a\n1111"
+    );
+    assert_eq!(
+        serve_blob(&bench.page, &shot_b_id1).await.1,
+        b"\x89PNG\r\n\x1a\nAAAA"
+    );
+
+    files.lock().unwrap().insert(
+        "shot.png".into(),
+        DiskEntry {
+            mime: "image/png".into(),
+            bytes: b"\x89PNG\r\n\x1a\n2222".to_vec(),
+            mark: "shot2".into(),
+        },
+    );
+    files.lock().unwrap().insert(
+        "shot-b.png".into(),
+        DiskEntry {
+            mime: "image/png".into(),
+            bytes: b"\x89PNG\r\n\x1a\nBBBB".to_vec(),
+            mark: "shotb2".into(),
+        },
+    );
+    bench.page.refresh_file();
+    let came = meh_testing::soon(bench.came.recv()).await.unwrap();
+    bench.page.came(came, &bench.board);
+    let gallery = bench.told("gallery");
+    assert_eq!(gallery.len(), 1);
+    let shot_id2 = gallery[0]["pictures"][0]["block"]["data"]["blob"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_ne!(shot_id2, shot_id1);
+    assert_eq!(
+        serve_blob(&bench.page, &shot_id2).await.1,
+        b"\x89PNG\r\n\x1a\n2222"
+    );
+    assert_eq!(
+        serve_blob(&bench.page, &shot_id1).await.1,
+        b"\x89PNG\r\n\x1a\n2222",
+        "retired BlobId still resolves locally for in-flight webview requests"
+    );
+
+    assert_eq!(
+        bench.says(json!({"call": "galleryAt", "at": 1})),
+        Some(Wants::GalleryAt(1))
+    );
+    let came = meh_testing::soon(bench.came.recv()).await.unwrap();
+    bench.page.came(came, &bench.board);
+    let gallery = bench.told("gallery");
+    assert_eq!(
+        gallery.len(),
+        1,
+        "navigating via galleryAt must refresh the newly selected slide"
+    );
+    let shot_b_id2 = gallery[0]["pictures"][1]["block"]["data"]["blob"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_ne!(shot_b_id2, shot_b_id1);
+    assert_eq!(
+        serve_blob(&bench.page, &shot_b_id2).await.1,
+        b"\x89PNG\r\n\x1a\nBBBB"
+    );
+
+    files.lock().unwrap().insert(
+        "clip.mp4".into(),
+        DiskEntry {
+            mime: "video/mp4".into(),
+            bytes: vec![1, 2, 3, 4],
+            mark: "vid1".into(),
+        },
+    );
+    bench
+        .page
+        .open_file(&link, thread, "clip.mp4".into(), "video/mp4".into(), 4);
+    let only = bench.told("only");
+    let vid_id1 = only[0]["block"]["data"]["blob"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let probe = meh_testing::soon(bench.came.recv()).await.unwrap();
+    bench.page.came(probe, &bench.board);
+    assert!(
+        bench.told("only").is_empty(),
+        "initial streamed metadata probe must not trigger a reload"
+    );
+
+    files.lock().unwrap().insert(
+        "clip.mp4".into(),
+        DiskEntry {
+            mime: "video/mp4".into(),
+            bytes: vec![9, 8, 7, 6, 5],
+            mark: "vid2".into(),
+        },
+    );
+    bench.page.refresh_file();
+    let came = meh_testing::soon(bench.came.recv()).await.unwrap();
+    bench.page.came(came, &bench.board);
+    let reloaded = bench.told("only");
+    assert_eq!(
+        reloaded.len(),
+        1,
+        "first overwrite of streamed video must reload"
+    );
+    let vid_id2 = reloaded[0]["block"]["data"]["blob"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_ne!(vid_id2, vid_id1);
+}

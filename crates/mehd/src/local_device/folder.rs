@@ -1,9 +1,9 @@
 use super::LocalDevice;
-use crate::habitat::{Question, is_external_spelling};
+use crate::habitat::{LivesIn, Question, is_external_spelling};
 use meh_daemon_common::formatting::error_string;
 use meh_link::{
     api::views::mark_of,
-    rpc::{RpcErrorKind, RpcResult},
+    rpc::{RpcError, RpcErrorKind},
 };
 use meh_proto::{
     folder::{Found, Look, Seen, Watched},
@@ -20,34 +20,57 @@ const ANSWERS_WITHIN: Duration = Duration::from_secs(25);
 impl LocalDevice {
     pub async fn look_in_folder(&self, thread: ThreadId, look: Look) -> Result<Seen, String> {
         let local = self.worker().local(thread).map_err(error_string)?;
-        let found = match self.looks_elsewhere(thread, &look).await {
-            Some(Err(why)) if local.removed && why.kind == RpcErrorKind::Gone => Found::Gone,
-            Some(found) => found.map_or_else(|why| Found::Failed(why.words), Found::Answer),
-            None if local.removed => Found::Gone,
+        let (found, mut extra_stamp) = match self.looks_elsewhere(thread, &look).await {
+            Some(Err(why)) if local.removed && why.kind == RpcErrorKind::Gone => {
+                (Found::Gone, None)
+            }
+            Some(Ok((answer, extra))) => (Found::Answer(answer), extra),
+            Some(Err(why)) => (Found::Failed(why.words), None),
+            None if local.removed => (Found::Gone, None),
             None => {
                 let habitat = self.worker().habitat_of(thread, &local);
-                let found = habitat.ask(Question::Folder(look)).await;
-                found.map_or_else(|error| Found::Failed(error_string(error)), Found::Answer)
+                let found = habitat.ask(Question::Folder(look.clone())).await;
+                let found =
+                    found.map_or_else(|error| Found::Failed(error_string(error)), Found::Answer);
+                (found, None)
             }
         };
-        Ok(Seen {
-            stamp: mark_of(&found),
-            found,
-        })
+        if extra_stamp.is_none()
+            && !local.removed
+            && let Look::Read { path } = &look
+            && let Found::Answer(value) = &found
+            && value.get("text").is_none()
+        {
+            let habitat = self.worker().habitat_of(thread, &local);
+            extra_stamp = habitat
+                .ask(Question::FileStamp { path: path.clone() })
+                .await
+                .ok()
+                .and_then(|value| value.as_str().map(str::to_owned));
+        }
+        let stamp = match extra_stamp {
+            Some(extra) => mark_of(&(&found, extra)),
+            None => mark_of(&found),
+        };
+        Ok(Seen { stamp, found })
     }
 
-    async fn looks_elsewhere(&self, thread: ThreadId, look: &Look) -> Option<RpcResult> {
+    async fn looks_elsewhere(
+        &self,
+        thread: ThreadId,
+        look: &Look,
+    ) -> Option<Result<(Value, Option<String>), RpcError>> {
         match look {
             Look::Find { link } => {
                 let found = self.finds(thread, link).await;
-                Some(found.map(|place| json!(place)))
+                Some(found.map(|place| (json!(place), None)))
             }
             Look::List { path } | Look::Read { path } if is_external_spelling(path) => {
                 let is_listed = matches!(look, Look::List { .. });
                 let read = self.reads_elsewhere(thread, path).await.transpose()?;
-                Some(read.map(|file| match is_listed {
-                    true => Value::Null,
-                    false => json!(file),
+                Some(read.map(|(file, stamp)| match is_listed {
+                    true => (Value::Null, None),
+                    false => (json!(file), stamp),
                 }))
             }
             Look::List { path } | Look::Read { path } | Look::Diff { path } => {
@@ -55,7 +78,7 @@ impl LocalDevice {
                 if local.removed {
                     return None;
                 }
-                if matches!(local.lives_in, crate::habitat::LivesIn::Sandbox(_)) {
+                if matches!(local.lives_in, LivesIn::Sandbox(_)) {
                     return None;
                 }
                 let habitat = self.worker().habitat_of(thread, &local);
@@ -117,5 +140,37 @@ mod tests {
             assert!(busy <= 0.051, "{among}: {busy}");
         }
         assert_eq!(rest(Duration::from_micros(50), 200), EVERY);
+    }
+
+    #[test]
+    fn file_stamp_changes_when_binary_file_is_overwritten_in_place() {
+        let dir = meh_testing::TestDir::new();
+        let path = dir.join("icon.png");
+        let copy_path = dir.join("icon-copy.png");
+        let first = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x01aaaa";
+        let second = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x01bbbb";
+        assert_eq!(first.len(), second.len());
+
+        std::fs::write(&path, first).unwrap();
+        std::fs::write(&copy_path, first).unwrap();
+        let first_stamp = crate::habitat::file_stamp(&path, false).expect("stamp for binary file");
+        let copy_a = crate::habitat::file_stamp(&path, true).expect("copy stamp a");
+        let copy_b = crate::habitat::file_stamp(&copy_path, true).expect("copy stamp b");
+        assert_eq!(
+            copy_a, copy_b,
+            "temp copies with identical bytes must share the same copy stamp"
+        );
+
+        std::fs::write(&path, second).unwrap();
+        let second_stamp = crate::habitat::file_stamp(&path, false).expect("stamp after overwrite");
+        let copy_c = crate::habitat::file_stamp(&path, true).expect("copy stamp after overwrite");
+        assert_ne!(
+            first_stamp, second_stamp,
+            "same-size binary overwrite must produce a distinct watch stamp"
+        );
+        assert_ne!(
+            copy_a, copy_c,
+            "same-size binary overwrite must produce a distinct copy stamp"
+        );
     }
 }

@@ -5,6 +5,7 @@ use super::{
 use crate::{git::GitError, worker::WorkerError};
 use meh_cards::{detect_image_mime, is_one};
 use meh_daemon_common::formatting::error_string;
+use meh_link::{api::views::mark_of, icons::sum_of};
 use meh_proto::{
     cards::mime_of,
     content::MODEL,
@@ -15,15 +16,51 @@ use serde_json::{Value, json};
 use std::{
     fs,
     io::Read as _,
+    os::unix::fs::MetadataExt as _,
     path::{Component, Path, PathBuf},
 };
 
 pub const LARGEST_SHOWN: u64 = 512 * 1024;
 
+pub fn file_stamp(path: &Path, is_copy: bool) -> Option<String> {
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    if is_copy {
+        if meta.len() <= LARGEST_SHOWN
+            && let Ok(bytes) = fs::read(path)
+        {
+            return Some(sum_of(&bytes));
+        }
+        return Some(mark_of(&meta.len()));
+    }
+    let meta_stamp = (
+        meta.dev(),
+        meta.ino(),
+        meta.size(),
+        meta.mtime(),
+        meta.mtime_nsec(),
+    );
+    if meta.len() <= LARGEST_SHOWN
+        && let Ok(bytes) = fs::read(path)
+    {
+        return Some(mark_of(&(meta_stamp, sum_of(&bytes))));
+    }
+    Some(mark_of(&meta_stamp))
+}
+
+fn file_stamp_in(root: &Path, path: &str) -> Result<Option<String>, String> {
+    Ok(file_stamp(&there(root, path)?, false))
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "question", content = "about", rename_all = "snake_case")]
 pub enum Question {
     Folder(Look),
+    FileStamp {
+        path: String,
+    },
     LastWorkedIn,
     IsUntouched,
     CommitAll {
@@ -40,6 +77,9 @@ impl Question {
     pub(super) fn answer(&self, tree: &Worktree) -> Result<Value, WorkerError> {
         Ok(match self {
             Self::Folder(look) => look_in(tree, look).map_err(WorkerError::Agent)?,
+            Self::FileStamp { path } => {
+                json!(file_stamp_in(&tree.path, path).map_err(WorkerError::Agent)?)
+            }
             Self::LastWorkedIn => json!(worktree::last_worked_in_ms(tree)?),
             Self::IsUntouched => json!(is_untouched(tree)?),
             Self::CheckedOut => json!(worktree::commit_and_branch(tree)),
@@ -53,6 +93,9 @@ impl Question {
     pub(super) fn answer_in_folder(&self, root: &Path) -> Result<Value, WorkerError> {
         Ok(match self {
             Self::Folder(look) => look_in_folder(root, look).map_err(WorkerError::Agent)?,
+            Self::FileStamp { path } => {
+                json!(file_stamp_in(root, path).map_err(WorkerError::Agent)?)
+            }
             Self::LastWorkedIn => json!(0_u64),
             Self::IsUntouched => json!(false),
             Self::CheckedOut => json!(Option::<(String, Option<String>)>::None),

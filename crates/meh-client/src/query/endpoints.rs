@@ -49,7 +49,7 @@ use meh_link::{
 use meh_proto::id::{SpaceId, ThreadId};
 use serde::Serialize;
 
-const USED_AT_MOST_EVERY_MS: u64 = 3_000;
+pub const USED_AT_MOST_EVERY_MS: u64 = 3_000;
 
 macro_rules! known {
     ($($request:ident: |$it:ident, $index:ident| $version:expr
@@ -110,14 +110,18 @@ fn with_those_below(index: &Index, thread: ThreadId) -> Vec<(ThreadId, Option<u6
     all.map(|it| (it, seq(index, it))).collect()
 }
 
+pub fn thread_version(index: &Index, thread: ThreadId) -> Version {
+    Version::newest_of(with_those_below(index, thread))
+}
+
 fn folder_of(index: &Index, space: SpaceId) -> impl Serialize {
     let its = index.spaces.get(&space);
     let is_there = its.map(|its| {
         let is_online = index.device(its.owner_device_id).is_online();
         (its.unavailable, is_online)
     });
-    let seq = its.and_then(|its| seq(index, its.thread_id));
-    (is_there, seq)
+    let seqs = its.map(|its| with_those_below(index, its.thread_id));
+    (is_there, seqs)
 }
 
 fn repositories(index: &Index) -> impl Serialize {
@@ -250,6 +254,7 @@ reads!(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sidebar::tests::Bench;
     use meh_proto::id::DeviceId;
 
     #[test]
@@ -266,5 +271,39 @@ mod tests {
         };
         assert_eq!(load.key(), format!(r#"{{"device":"{device}"}}"#));
         assert!(!page.key().contains("knows_spaces"), "{}", page.key());
+    }
+
+    #[test]
+    fn space_files_and_thread_versions_advance_on_thread_and_subthread_seq() {
+        let mut bench = Bench::new();
+        let (space, thread) = bench.space("Home");
+        let child = bench.thread("Subtask", |s| s.parent = Some(thread));
+
+        let files = GetSpaceFiles {
+            space,
+            path: "notes.md".into(),
+        };
+        assert_eq!(files.at_most_every_ms(), USED_AT_MOST_EVERY_MS);
+
+        let v0 = files.version(&bench.index);
+        let tv0 = thread_version(&bench.index, thread);
+
+        bench.index.threads.get_mut(&thread).unwrap().summary.seq += 1;
+        let v1 = files.version(&bench.index);
+        let tv1 = thread_version(&bench.index, thread);
+        assert_ne!(
+            v1, v0,
+            "GetSpaceFiles version must advance on space thread.seq"
+        );
+        assert_ne!(tv1, tv0, "thread_version must advance on thread.seq");
+
+        bench.index.threads.get_mut(&child).unwrap().summary.seq += 1;
+        let v2 = files.version(&bench.index);
+        let tv2 = thread_version(&bench.index, thread);
+        assert_ne!(
+            v2, v1,
+            "GetSpaceFiles version must advance on subthread seq"
+        );
+        assert_ne!(tv2, tv1, "thread_version must advance on subthread seq");
     }
 }

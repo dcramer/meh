@@ -100,7 +100,7 @@ impl OpenCard for SpaceCard {
     fn hidden(&mut self, _: &mut Window, cx: &mut App) {
         match &self.view {
             View::Document(view) => view.update(cx, |view, _| view.hidden()),
-            View::Files(view) => view.update(cx, |view, _| view.hidden()),
+            View::Files(view) => view.update(cx, FilesView::hidden),
             View::Settings { .. } => {}
         }
     }

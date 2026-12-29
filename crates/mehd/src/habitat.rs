@@ -24,8 +24,8 @@ use meh_proto::{
     event::FileChange, folder::Look as InFolder, id::ThreadId, remote::github_repository,
 };
 pub use question::{
-    LARGEST_SHOWN, Question, cant_show, in_wsl, is_external_spelling, is_home_path, read_file,
-    resolve_in_folder, sniff_mime, sniff_mime_of, within, without_line,
+    LARGEST_SHOWN, Question, cant_show, file_stamp, in_wsl, is_external_spelling, is_home_path,
+    read_file, resolve_in_folder, sniff_mime, sniff_mime_of, within, without_line,
 };
 pub use sandbox::{NewSandbox, SandboxInstance};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
