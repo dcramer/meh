@@ -25,9 +25,9 @@ impl Actor {
         let index = &self.board.index;
         let projects = index.state.projects.values();
         let projects = projects.filter_map(|project| project.icon.as_ref());
-        let spaces = index.spaces.values();
-        let spaces = spaces.filter(|_| index.state.advanced.spaces);
-        let spaces = spaces.filter_map(|space| Some(&space.icon.as_ref()?.base));
+        let spaces = index.spaces.iter();
+        let spaces = spaces.filter(|(id, _)| meh_client::spaces::is_shown(index, (**id).into()));
+        let spaces = spaces.filter_map(|(_, space)| Some(&space.icon.as_ref()?.base));
         let images = projects
             .chain(spaces)
             .filter_map(|icon| icon.image.as_ref());

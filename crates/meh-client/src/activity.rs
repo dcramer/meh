@@ -856,15 +856,23 @@ fn raw_rows(
                 only(&|next| next.model = Some(part.id.clone()))
             })
         }
-        By::Thread => sorted_parts(
-            &found.threads,
-            measure,
-            "Deleted thread",
-            |part| match part.name {
+        By::Thread => {
+            let shown: Vec<_> = found
+                .threads
+                .iter()
+                .filter(|part| {
+                    index
+                        .threads
+                        .get(&part.id)
+                        .is_none_or(|listed| crate::spaces::is_shown(index, listed.target))
+                })
+                .cloned()
+                .collect();
+            sorted_parts(&shown, measure, "Deleted thread", |part| match part.name {
                 Some(_) => Opens::Thread(part.id),
                 None => Opens::Nothing,
-            },
-        ),
+            })
+        }
     }
 }
 

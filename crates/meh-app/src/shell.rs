@@ -167,7 +167,7 @@ impl At {
     fn is_disabled_space(self, index: &Index) -> bool {
         self.thread()
             .and_then(|id| index.threads.get(&id))
-            .is_some_and(|listed| !listed.target.is_shown_if(index.state.advanced.spaces))
+            .is_some_and(|listed| meh_client::spaces::is_hidden(index, listed.target))
     }
 
     fn is_in(self, index: &Index) -> bool {

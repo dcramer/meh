@@ -432,3 +432,68 @@ fn an_answer_is_old_once_a_thread_moved() {
     assert_ne!(below_one, below_other);
     assert_ne!(below_one, top_level);
 }
+
+#[test]
+fn hidden_space_threads_are_left_out_of_thread_breakdown() {
+    let mut bench = crate::sidebar::tests::Bench::new();
+    let regular = bench.thread("Regular", |_| ());
+    let space = meh_proto::id::SpaceId::made_at(7);
+    let space_thread = ThreadId::made_at(8);
+    let summary = meh_testing::thread_summary("Home", ProfileId::made_at(1), 1);
+    bench.index.threads.insert(
+        space_thread,
+        meh_link::api::Listed::new(bench.worker, space, summary),
+    );
+    bench.index.spaces.insert(
+        space,
+        meh_link::api::SpaceSummary {
+            thread_id: space_thread,
+            owner_device_id: bench.worker,
+            name: "Home".into(),
+            group: None,
+            icon: None,
+            linked_projects: Default::default(),
+            inputs_rev: 1,
+            has_begun: true,
+            unavailable: false,
+            deleting: false,
+        },
+    );
+    let found = Activity {
+        has_bounds: true,
+        all: amounts(110, 0),
+        threads: vec![
+            Part {
+                id: space_thread,
+                name: Some("Home".into()),
+                amounts: amounts(100, 0),
+            },
+            Part {
+                id: regular,
+                name: Some("Regular".into()),
+                amounts: amounts(10, 0),
+            },
+        ],
+        ..Activity::default()
+    };
+    let names = |index: &Index| {
+        breakdown(
+            &found,
+            &Asked::default(),
+            index,
+            By::Thread,
+            Measure::Tokens,
+            false,
+            "",
+        )
+        .rows
+        .into_iter()
+        .map(|row| row.name)
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(names(&bench.index), ["Regular"]);
+    bench.index.state.advanced.spaces = true;
+    assert_eq!(names(&bench.index), ["Home", "Regular"]);
+    bench.index.spaces.get_mut(&space).unwrap().deleting = true;
+    assert_eq!(names(&bench.index), ["Regular"]);
+}

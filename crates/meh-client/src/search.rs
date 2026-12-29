@@ -242,7 +242,7 @@ impl Looking {
         let mut said: Vec<_> = hits
             .filter_map(|hit| {
                 let listed = self.knows(index).get(hit.thread)?;
-                if crate::sidebar::is_in_a_hidden_space(index, listed.target) {
+                if crate::spaces::is_hidden(index, listed.target) {
                     return None;
                 }
                 let line = Quoted::of(index, listed, &hit.best, now);

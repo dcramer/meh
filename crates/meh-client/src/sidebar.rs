@@ -146,7 +146,7 @@ pub fn top_of(index: &Index, showing: &Showing, thread: ThreadId) -> Option<Thre
     let shows = |id: &ThreadId| {
         let listed = index.threads.get(id);
         listed.is_some_and(|listed| {
-            !showing.is_put_away(*id, listed) && !is_in_a_hidden_space(index, listed.target)
+            !showing.is_put_away(*id, listed) && crate::spaces::is_shown(index, listed.target)
         })
     };
     once(thread)
@@ -156,12 +156,6 @@ pub fn top_of(index: &Index, showing: &Showing, thread: ThreadId) -> Option<Thre
 }
 
 const UNAVAILABLE: &str = "unavailable";
-
-pub fn is_in_a_hidden_space(index: &Index, target: ThreadTarget) -> bool {
-    target.space().is_some_and(|id| {
-        !index.state.advanced.spaces || index.spaces.get(&id).is_none_or(|its| its.deleting)
-    })
-}
 
 struct Icons {
     projects: BTreeMap<ProjectId, ProjectIcon>,
@@ -514,7 +508,7 @@ fn more_urgent_than_its_pr(status: &Status) -> Option<String> {
 pub fn waiting(index: &Index) -> Vec<ThreadId> {
     let threads = index.threads.iter();
     let mut waiting: Vec<_> = threads
-        .filter(|(_, listed)| !is_in_a_hidden_space(index, listed.target))
+        .filter(|(_, listed)| crate::spaces::is_shown(index, listed.target))
         .filter_map(|(&id, listed)| Some((listed.status.needs_since_ms?, id)))
         .collect();
     waiting.sort();
@@ -524,7 +518,7 @@ pub fn waiting(index: &Index) -> Vec<ThreadId> {
 pub fn unread(index: &Index) -> Vec<ThreadId> {
     let threads = index.threads.iter();
     let mut unread: Vec<_> = threads
-        .filter(|(_, listed)| !is_in_a_hidden_space(index, listed.target))
+        .filter(|(_, listed)| crate::spaces::is_shown(index, listed.target))
         .filter(|(_, listed)| listed.summary.archived.is_none() && listed.status.is_unread)
         .map(|(&id, listed)| (listed.summary.last_active_ms, id))
         .collect();

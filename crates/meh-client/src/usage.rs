@@ -128,9 +128,11 @@ pub fn used(index: &Index, kept: &UsageKept, id: ProfileId, now: u64) -> Used {
         *day += tokens;
         all += tokens;
         counted.push(its);
-        let project = || project_name(index, its.target);
-        let thread = by_thread.entry(its.thread);
-        thread.or_insert_with(|| (0, project())).0 += tokens;
+        if crate::spaces::is_shown(index, its.target) {
+            let project = || project_name(index, its.target);
+            let thread = by_thread.entry(its.thread);
+            thread.or_insert_with(|| (0, project())).0 += tokens;
+        }
     }
     let mut heaviest: Vec<_> = by_thread
         .into_iter()
@@ -488,5 +490,56 @@ mod tests {
         assert_eq!(days.len() as u64, DAYS_KEPT);
         assert!(days.is_sorted_by(|one, next| one < next));
         assert_eq!(days.last(), Some(&formatting::start_of_day(NOW)));
+    }
+
+    #[test]
+    fn hidden_space_threads_stay_in_totals_but_not_heaviest() {
+        let (mut bench, id) = bench(Account::Subscription {
+            email: None,
+            plan: None,
+            organization: None,
+        });
+        let space = meh_proto::id::SpaceId::made_at(7);
+        let space_thread = ThreadId::made_at(8);
+        let mut summary = meh_testing::thread_summary("Home", id, 1);
+        summary.profile = id;
+        bench.index.threads.insert(
+            space_thread,
+            meh_link::api::Listed::new(bench.worker, space, summary),
+        );
+        bench.index.spaces.insert(
+            space,
+            meh_link::api::SpaceSummary {
+                thread_id: space_thread,
+                owner_device_id: bench.worker,
+                name: "Home".into(),
+                group: None,
+                icon: None,
+                linked_projects: Default::default(),
+                inputs_rev: 1,
+                has_begun: true,
+                unavailable: false,
+                deleting: false,
+            },
+        );
+        let regular = bench.thread("Regular", |_| {});
+        let mut space_used = on_a_day(&bench, id, space_thread, NOW, 100);
+        space_used.target = space.into();
+        let kept = whole(&[space_used, on_a_day(&bench, id, regular, NOW, 10)]);
+
+        let off = used(&bench.index, &kept, id, NOW);
+        assert_eq!(off.tokens, 110);
+        let ids: Vec<_> = off.heaviest.iter().map(|it| it.thread).collect();
+        assert_eq!(ids, [regular]);
+
+        bench.index.state.advanced.spaces = true;
+        let on = used(&bench.index, &kept, id, NOW);
+        let ids: Vec<_> = on.heaviest.iter().map(|it| it.thread).collect();
+        assert_eq!(ids, [space_thread, regular]);
+
+        bench.index.spaces.get_mut(&space).unwrap().deleting = true;
+        let deleting = used(&bench.index, &kept, id, NOW);
+        let ids: Vec<_> = deleting.heaviest.iter().map(|it| it.thread).collect();
+        assert_eq!(ids, [regular]);
     }
 }

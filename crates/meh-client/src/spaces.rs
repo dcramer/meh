@@ -14,13 +14,26 @@ use meh_link::{
     },
     placement,
 };
-use meh_proto::id::{DeviceId, ProjectId, SpaceId, ThreadId};
+use meh_proto::{
+    id::{DeviceId, ProjectId, SpaceId, ThreadId},
+    thread::ThreadTarget,
+};
 use std::{collections::BTreeSet, sync::Arc};
 
 pub const MEMORY_FILE: &str = "MEMORY.md";
 pub const AGENT_IS_WORKING: &str = "Agent is working — save once the turn finishes";
 pub const BRIEF_HINT: &str = "What this space is for, and anything its agent should always know.";
 pub const NO_DEVICE: &str = "No device that can have a space is online.";
+
+pub fn is_hidden(index: &Index, target: ThreadTarget) -> bool {
+    target.space().is_some_and(|id| {
+        !index.state.advanced.spaces || index.spaces.get(&id).is_none_or(|its| its.deleting)
+    })
+}
+
+pub fn is_shown(index: &Index, target: ThreadTarget) -> bool {
+    !is_hidden(index, target)
+}
 
 pub fn of_thread(index: &Index, thread: ThreadId) -> Option<(SpaceId, &SpaceSummary)> {
     let space = index.threads.get(&thread)?.target.space()?;

@@ -5,7 +5,6 @@ use meh_client::{
     formatting::{ago, bytes, sentence},
     now_ms,
     query::{Fresh, LiveQuery, Shows},
-    sidebar::is_in_a_hidden_space,
     spaces::{self, MEMORY_FILE, Memory, file_within, files_in_order, linked_names},
     tabs::SpacePanel,
 };
@@ -70,7 +69,7 @@ impl SpaceView {
 pub fn shown_space(index: &Index, thread: ThreadId) -> Option<(SpaceId, &SpaceSummary)> {
     let target = index.threads.get(&thread)?.target;
     let found = spaces::of_thread(index, thread);
-    found.filter(|_| !is_in_a_hidden_space(index, target))
+    found.filter(|_| spaces::is_shown(index, target))
 }
 
 pub fn panel_rows(its: &SpaceSummary) -> Vec<Value> {

@@ -1,8 +1,4 @@
-use crate::{
-    client_state::ClientState,
-    drafts::Of,
-    sidebar::{is_archived, is_in_a_hidden_space},
-};
+use crate::{client_state::ClientState, drafts::Of, sidebar::is_archived, spaces};
 use meh_link::api::{Index, LastHere};
 use meh_proto::{
     id::{DeviceId, ThreadId},
@@ -43,7 +39,7 @@ fn place(index: &Index, own: DeviceId, left: Left, open: Option<ThreadId>) -> Op
     let elsewhere = index.last_here.filter(is_since);
     let last = elsewhere.map(|last| last.thread).or(open)?;
     let listed = index.threads.get(&last)?;
-    if is_in_a_hidden_space(index, listed.target) {
+    if spaces::is_hidden(index, listed.target) {
         return None;
     }
     let summary = &listed.summary;

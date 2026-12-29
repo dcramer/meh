@@ -302,7 +302,7 @@ pub fn root_of(index: &Index, thread: ThreadId) -> ThreadId {
             index
                 .threads
                 .get(id)
-                .is_some_and(|it| it.target.is_shown_if(index.state.advanced.spaces))
+                .is_some_and(|it| crate::spaces::is_shown(index, it.target))
         })
         .last()
         .unwrap_or(thread)

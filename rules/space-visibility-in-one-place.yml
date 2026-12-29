@@ -1,0 +1,22 @@
+id: space-visibility-in-one-place
+language: rust
+severity: error
+message: >-
+  A Space can be hidden because Spaces are off, missing from the index, or being deleted. Ask
+  meh_client::spaces::is_shown or is_hidden instead of ThreadTarget::is_shown_if, which is only for
+  gateway protocol compatibility.
+files:
+  - 'crates/meh-app/src/**'
+  - 'crates/meh-app-web/src/**'
+  - 'crates/meh-client/src/**'
+  - 'crates/meh-desktop/src/**'
+  - 'crates/meh-phone/src/**'
+rule:
+  kind: call_expression
+  has:
+    field: function
+    kind: field_expression
+    has:
+      field: field
+      kind: field_identifier
+      regex: '^is_shown_if$'

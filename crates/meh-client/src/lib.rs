@@ -153,9 +153,8 @@ impl<'a> Named<'a> {
     }
 
     pub fn shown(self, thread: ThreadId) -> Option<&'a Listed> {
-        let has_spaces = self.index.state.advanced.spaces;
-        let listed = self.get(thread);
-        listed.filter(|listed| listed.target.is_shown_if(has_spaces))
+        self.get(thread)
+            .filter(|listed| spaces::is_shown(self.index, listed.target))
     }
 
     pub fn all(self) -> impl Iterator<Item = (ThreadId, &'a Listed)> {

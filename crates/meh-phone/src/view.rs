@@ -14,8 +14,7 @@ use meh_client::{
     project_icon::{self, ProjectIcon},
     project_name,
     pull_request::Together,
-    questions, search,
-    sidebar::{self, is_in_a_hidden_space},
+    questions, search, sidebar,
     space_icon::{self, SpaceIcon},
     spaces,
     system::{System, device_icon},
@@ -414,7 +413,7 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
     let icons = Icons::of(index);
     let is_hidden = |id: &ThreadId| {
         let listed = index.threads.get(id);
-        listed.is_some_and(|listed| is_in_a_hidden_space(index, listed.target))
+        listed.is_some_and(|listed| spaces::is_hidden(index, listed.target))
     };
     let can_open: BTreeSet<_> = index.state.once_for_each_key().map(|(id, _)| *id).collect();
     let threads: serde_json::Map<String, Value> = index

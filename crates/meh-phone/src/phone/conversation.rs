@@ -339,7 +339,7 @@ impl Actor {
     pub(super) fn leaves_a_hidden_space(&mut self) {
         let index = &self.board.index;
         let open = self.page.thread().and_then(|open| index.threads.get(&open));
-        if open.is_none_or(|open| open.target.is_shown_if(index.state.advanced.spaces)) {
+        if open.is_none_or(|open| meh_client::spaces::is_shown(index, open.target)) {
             return;
         }
         self.page.close();
