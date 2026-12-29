@@ -19,6 +19,13 @@ use meh_proto::id::SpaceId;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+pub(crate) fn entry_icon_and_size(entry: &SpaceEntry) -> (&'static str, String) {
+    match entry.is_folder {
+        true => ("folder", String::new()),
+        false => ("file-text", formatting::bytes(entry.bytes)),
+    }
+}
+
 fn files_note(index: &Index, space: SpaceId, is_up_to_date: bool, is: Fresh) -> Option<String> {
     if matches!(is, Fresh::Failed(_))
         && let Some(note) = offline_files_note(index, space, is_up_to_date)
@@ -87,6 +94,19 @@ impl FilesView {
         }
     }
 
+    pub(super) fn open_path(&mut self, path: String, cx: &mut Context<Self>) {
+        if self.path == path && self.live.is_some() {
+            return;
+        }
+        self.path = path;
+        self.scroll.set_offset(point(px(0.), px(0.)));
+        if self.live.is_some() {
+            self.shown(cx);
+        } else {
+            cx.notify();
+        }
+    }
+
     fn goes_to(&mut self, path: String, cx: &mut Context<Self>) {
         self.path = path;
         self.scroll.set_offset(point(px(0.), px(0.)));
@@ -110,10 +130,7 @@ impl FilesView {
     fn render_entry(&self, entry: &SpaceEntry, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
         let path = file_within(&self.path, &entry.name);
-        let (icon, about) = match entry.is_folder {
-            true => ("folder", String::new()),
-            false => ("file-text", formatting::bytes(entry.bytes)),
-        };
+        let (icon, about) = entry_icon_and_size(entry);
         overview::line(
             SharedString::from(format!("space-file-{path}")),
             entry.name.clone(),

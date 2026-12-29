@@ -1,6 +1,7 @@
 use crate::{
     drafts::Of,
     formatting::{ago, count},
+    project_icon::{self, ProjectIcon},
     query::{Fresh, LiveQuery, Shows},
     tabs::SpacePanel,
 };
@@ -23,6 +24,7 @@ use meh_proto::{
 use std::{collections::BTreeSet, sync::Arc};
 
 pub const MEMORY_FILE: &str = "MEMORY.md";
+pub const MOST_FILES_IN_OVERVIEW: usize = 5;
 pub const AGENT_IS_WORKING: &str = "Agent is working — save once the turn finishes";
 pub const BRIEF_HINT: &str = "What this space is for, and anything its agent should always know.";
 pub const NO_DEVICE: &str = "No device that can have a space is online.";
@@ -48,11 +50,28 @@ pub fn unavailable(index: &Index, thread: ThreadId) -> Option<String> {
 }
 
 pub fn panels(its: &SpaceSummary) -> Vec<SpacePanel> {
-    let files = (!its.has_begun && !its.unavailable).then_some(SpacePanel::Files);
+    let files = (!its.unavailable).then_some(SpacePanel::Files);
     [SpacePanel::Brief, SpacePanel::Memory]
         .into_iter()
         .chain(files)
         .collect()
+}
+
+pub fn linked_projects(index: &Index, its: &SpaceSummary) -> Vec<(ProjectId, String, ProjectIcon)> {
+    let mut icons = project_icon::all(&index.state.projects);
+    let mut projects: Vec<_> = its
+        .linked_projects
+        .iter()
+        .filter_map(|id| {
+            let project = index.state.projects.get(id)?;
+            let icon = icons
+                .remove(id)
+                .unwrap_or_else(|| ProjectIcon::for_project(project));
+            Some((*id, project.name.clone(), icon))
+        })
+        .collect();
+    projects.sort_by_key(|(_, name, _)| name.to_lowercase());
+    projects
 }
 
 pub fn linked_names(index: &Index, its: &SpaceSummary) -> Vec<String> {
@@ -780,7 +799,7 @@ mod tests {
     }
 
     #[test]
-    fn space_panels_omit_settings_and_include_files_only_before_begun() {
+    fn space_panels_omit_settings_and_include_files_while_available() {
         let mut bench = Bench::new();
         let (space, _) = bench.space("Home");
         let mut summary = bench.index.spaces[&space].clone();
@@ -793,13 +812,38 @@ mod tests {
         summary.has_begun = true;
         assert_eq!(
             panels(&summary),
-            vec![SpacePanel::Brief, SpacePanel::Memory]
+            vec![SpacePanel::Brief, SpacePanel::Memory, SpacePanel::Files]
         );
         summary.has_begun = false;
         summary.unavailable = true;
         assert_eq!(
             panels(&summary),
             vec![SpacePanel::Brief, SpacePanel::Memory]
+        );
+    }
+
+    #[test]
+    fn linked_projects_returns_sorted_ids_names_and_disambiguated_icons() {
+        let mut bench = Bench::new();
+        let metrics = bench.another_project("metrics");
+        let meh = bench.another_project("meh");
+        let missing = ProjectId::made_at(999);
+        let (space, _) = bench.space("Launch");
+        let summary = bench.index.spaces.get_mut(&space).unwrap();
+        summary.linked_projects = [metrics, meh, missing].into();
+        let summary = summary.clone();
+        let linked = linked_projects(&bench.index, &summary);
+        let expected_icons = project_icon::all(&bench.index.state.projects);
+        assert_eq!(
+            linked,
+            vec![
+                (meh, "meh".to_owned(), expected_icons[&meh].clone()),
+                (
+                    metrics,
+                    "metrics".to_owned(),
+                    expected_icons[&metrics].clone()
+                ),
+            ]
         );
     }
 }

@@ -470,8 +470,94 @@ fn overview_follows_space_documents_and_opens_settings_from_menu_path() {
         its.does(cx, |shell, _, _| {
             assert!(shell.side.space_brief.all().next().is_none());
             assert!(shell.side.space_memory.all().next().is_none());
+            assert!(shell.side.space_files.all().next().is_none());
             assert!(shell.side.space_brief_preview.is_none());
             assert!(shell.side.space_memory_preview.is_none());
+        });
+    });
+}
+
+#[test]
+fn space_overview_follows_files_opens_entries_and_navigates_linked_projects() {
+    let name =
+        "spaces::tests::space_overview_follows_files_opens_entries_and_navigates_linked_projects";
+    runs_in_a_window(name, Scenario::Spaces, async |shell, window, cx| {
+        let its = Its { shell, window };
+        let (launch_space, launch_thread) = its.opens("Launch", cx).await;
+        its.does(cx, |shell, window, cx| shell.show_side(window, cx));
+        its.waits("space files preview on overview", cx, |shell, _| {
+            shell
+                .side
+                .space_files
+                .all()
+                .next()
+                .and_then(|live| live.now().here().cloned())
+                .is_some()
+        })
+        .await;
+        let first_project = its.does(cx, |shell, _, cx| {
+            let index = &shell.hub.read(cx).index;
+            let launch = &index.spaces[&launch_space];
+            assert!(launch.has_begun);
+            assert!(spaces::panels(launch).contains(&SpacePanel::Files));
+            let linked = spaces::linked_projects(index, launch);
+            assert_eq!(linked.len(), 2);
+            linked[0].0
+        });
+        its.does(cx, |shell, window, cx| {
+            shell.open_space_files(Some("shopping.md".into()), false, window, cx);
+        });
+        draws(2, window, cx).await;
+        its.does(cx, |shell, window, cx| {
+            let key = shell
+                .side
+                .tabs
+                .at
+                .clone()
+                .or_else(|| shell.side.tabs.main_at.clone());
+            assert_eq!(key, Some(Key::Space(SpacePanel::Files)));
+            let card_id =
+                meh_client::cards::CardId::new(launch_thread, Key::Space(SpacePanel::Files));
+            let state = shell.cards.get(&card_id).unwrap().state(cx);
+            assert_eq!(state, serde_json::json!({ "path": "shopping.md" }));
+            shell.open_space_files(Some(String::new()), false, window, cx);
+        });
+        draws(2, window, cx).await;
+        its.does(cx, |shell, window, cx| {
+            let card_id =
+                meh_client::cards::CardId::new(launch_thread, Key::Space(SpacePanel::Files));
+            let state = shell.cards.get(&card_id).unwrap().state(cx);
+            assert_eq!(state, serde_json::Value::Null);
+            shell.go(At::Project(first_project), window, cx);
+        });
+        draws(2, window, cx).await;
+        its.does(cx, |shell, _, _| {
+            assert_eq!(shell.at, At::Project(first_project));
+            assert!(shell.side.space_files.all().next().is_none());
+        });
+
+        let project_thread = its.does(cx, |shell, _, cx| {
+            *shell
+                .hub
+                .read(cx)
+                .index
+                .threads
+                .iter()
+                .find(|(_, listed)| {
+                    listed.target.space().is_none() && listed.summary.parent.is_none()
+                })
+                .unwrap()
+                .0
+        });
+        its.does(cx, |shell, window, cx| {
+            shell.go(At::Thread(project_thread), window, cx);
+            shell.show_side(window, cx);
+        });
+        draws(2, window, cx).await;
+        its.does(cx, |shell, _, _| {
+            assert!(shell.side.space_brief.all().next().is_none());
+            assert!(shell.side.space_memory.all().next().is_none());
+            assert!(shell.side.space_files.all().next().is_none());
         });
     });
 }

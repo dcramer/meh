@@ -16,6 +16,8 @@ use std::{
 };
 
 pub const MOST_IN_OVERVIEW: usize = 5;
+pub const MOST_DONE_IN_SPACE_OVERVIEW: usize = 3;
+pub const MOST_DONE_WHEN_IDLE_IN_SPACE_OVERVIEW: usize = 5;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(rename = "SubthreadNow"))]
@@ -71,6 +73,13 @@ pub struct Row {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Section {
     pub rows: Vec<Row>,
+    pub total: usize,
+    pub all: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SpaceSection {
+    pub groups: Vec<Grouped>,
     pub total: usize,
     pub all: Option<String>,
 }
@@ -312,6 +321,79 @@ pub fn section(
     rows.shrink_to_fit();
     let all = (total > rows.len()).then(|| format!("All {total}"));
     Some(Section { rows, total, all })
+}
+
+pub fn space_section(
+    index: &Index,
+    parent: ThreadId,
+    unsent: &BTreeSet<ThreadId>,
+    now: u64,
+) -> Option<SpaceSection> {
+    if !index.threads.contains_key(&parent) {
+        return None;
+    }
+    let promoted = needs_by_child(index, parent);
+    let mut total = 0;
+    let mut needs = vec![];
+    let mut working = vec![];
+    let mut done = vec![];
+    for (&id, listed) in &index.threads {
+        if listed.summary.parent != Some(parent) {
+            continue;
+        }
+        total += 1;
+        let (row, order_ms) = panel_row(id, listed, promoted.get(&id), unsent, now);
+        match row.group {
+            Group::NeedsYou => needs.push((row, order_ms)),
+            Group::Working => working.push((row, order_ms)),
+            Group::Done if listed.summary.archived.is_none() => done.push((row, order_ms)),
+            Group::Done => {}
+        }
+    }
+    if total == 0 {
+        return None;
+    }
+    sort_needs_you(&mut needs);
+    sort_working(&mut working);
+    sort_done(&mut done);
+    let needs_rows: Vec<_> = needs
+        .into_iter()
+        .take(MOST_IN_OVERVIEW)
+        .map(|(row, _)| row)
+        .collect();
+    let working_cap = MOST_IN_OVERVIEW.saturating_sub(needs_rows.len());
+    let working_rows: Vec<_> = working
+        .into_iter()
+        .take(working_cap)
+        .map(|(row, _)| row)
+        .collect();
+    let active_shown = needs_rows.len() + working_rows.len();
+    let done_cap = if active_shown == 0 {
+        MOST_DONE_WHEN_IDLE_IN_SPACE_OVERVIEW
+    } else {
+        MOST_DONE_IN_SPACE_OVERVIEW
+    };
+    let done_rows: Vec<_> = done
+        .into_iter()
+        .take(done_cap)
+        .map(|(row, _)| row)
+        .collect();
+    let groups: Vec<_> = [
+        (Group::NeedsYou, needs_rows),
+        (Group::Working, working_rows),
+        (Group::Done, done_rows),
+    ]
+    .into_iter()
+    .filter(|(_, rows)| !rows.is_empty())
+    .map(|(group, rows)| Grouped {
+        group,
+        name: group.name(),
+        rows,
+    })
+    .collect();
+    let shown: usize = groups.iter().map(|group| group.rows.len()).sum();
+    let all = (total > shown).then(|| format!("All {total}"));
+    Some(SpaceSection { groups, total, all })
 }
 
 pub fn all(
@@ -772,5 +854,141 @@ mod tests {
         assert_eq!(found.groups.len(), 1);
         assert_eq!(found.groups[0].rows.len(), 1);
         assert_eq!(found.groups[0].rows[0].title, "Done 120");
+    }
+
+    #[test]
+    fn space_section_shows_recent_non_archived_done_when_idle_and_groups_active() {
+        let mut bench = Bench::new();
+        let now = 200 * 60_000;
+        let unsent = BTreeSet::new();
+        let (_, space_thread) = bench.space("Launch");
+        assert_eq!(
+            space_section(&bench.index, space_thread, &unsent, now),
+            None
+        );
+
+        let archived_only = bench.thread("Archived old", |s| {
+            s.parent = Some(space_thread);
+            s.archived = Some(meh_proto::event::Archived::ByHand);
+            s.last_active_ms = now - 60_000;
+        });
+        let sec = space_section(&bench.index, space_thread, &unsent, now).unwrap();
+        assert!(sec.groups.is_empty());
+        assert_eq!(sec.total, 1);
+        assert_eq!(sec.all.as_deref(), Some("All 1"));
+
+        let mut done_ids = vec![];
+        for i in 0..6u64 {
+            let id = bench.thread(&format!("Done {i}"), |s| {
+                s.parent = Some(space_thread);
+                if i == 1 {
+                    s.patch("failed", true);
+                }
+                s.last_active_ms = now - (i + 2) * 60_000;
+            });
+            done_ids.push(id);
+        }
+        let idle = space_section(&bench.index, space_thread, &unsent, now).unwrap();
+        assert_eq!(idle.total, 7);
+        assert_eq!(idle.groups.len(), 1);
+        assert_eq!(idle.groups[0].group, Group::Done);
+        assert_eq!(idle.groups[0].name, "Done");
+        assert_eq!(
+            idle.groups[0]
+                .rows
+                .iter()
+                .map(|r| r.thread)
+                .collect::<Vec<_>>(),
+            done_ids[..MOST_DONE_WHEN_IDLE_IN_SPACE_OVERVIEW]
+        );
+        assert_eq!(idle.groups[0].rows[1].state, State::Failed);
+        assert!(
+            !idle.groups[0]
+                .rows
+                .iter()
+                .any(|r| r.thread == archived_only)
+        );
+        assert_eq!(idle.all.as_deref(), Some("All 7"));
+
+        let flat = section(&bench.index, space_thread, &unsent, now).unwrap();
+        assert!(flat.rows.is_empty());
+        assert_eq!(flat.all.as_deref(), Some("All 7"));
+
+        let ask = bench.thread("Pick copy", |s| {
+            s.parent = Some(space_thread);
+            s.question = Some(QuestionId::made_at(1));
+            s.said = Some("Short or long?".into());
+            s.waiting_since_ms = Some(now - 2 * 60_000);
+            s.last_active_ms = now - 2 * 60_000;
+        });
+        let run = bench.thread("Build hero", |s| {
+            s.parent = Some(space_thread);
+            s.patch("running", true);
+            s.last_active_ms = now - 60_000;
+        });
+        let active = space_section(&bench.index, space_thread, &unsent, now).unwrap();
+        assert_eq!(active.total, 9);
+        assert_eq!(
+            active
+                .groups
+                .iter()
+                .map(|g| (g.group, g.name, g.rows.len()))
+                .collect::<Vec<_>>(),
+            vec![
+                (Group::NeedsYou, "Needs you", 1),
+                (Group::Working, "Working", 1),
+                (Group::Done, "Done", MOST_DONE_IN_SPACE_OVERVIEW),
+            ]
+        );
+        assert_eq!(active.groups[0].rows[0].thread, ask);
+        assert_eq!(active.groups[1].rows[0].thread, run);
+        assert_eq!(
+            active.groups[2]
+                .rows
+                .iter()
+                .map(|r| r.thread)
+                .collect::<Vec<_>>(),
+            done_ids[..MOST_DONE_IN_SPACE_OVERVIEW]
+        );
+        assert_eq!(active.all.as_deref(), Some("All 9"));
+    }
+
+    #[test]
+    fn space_section_omits_all_link_when_every_subthread_is_shown() {
+        let mut bench = Bench::new();
+        let now = 30 * 60_000;
+        let (_, space_thread) = bench.space("Home");
+        let a = bench.thread("First", |s| {
+            s.parent = Some(space_thread);
+            s.last_active_ms = now - 60_000;
+        });
+        let b = bench.thread("Second", |s| {
+            s.parent = Some(space_thread);
+            s.last_active_ms = now - 120_000;
+        });
+        let sec = space_section(&bench.index, space_thread, &BTreeSet::new(), now).unwrap();
+        assert_eq!(sec.total, 2);
+        assert_eq!(sec.all, None);
+        assert_eq!(sec.groups.len(), 1);
+        assert_eq!(sec.groups[0].rows[0].thread, a);
+        assert_eq!(sec.groups[0].rows[1].thread, b);
+
+        let archived_parent = bench.thread("Archived parent", |s| {
+            s.parent = Some(space_thread);
+            s.archived = Some(meh_proto::event::Archived::ByHand);
+        });
+        bench.thread("Restored grandchild", |s| {
+            s.parent = Some(archived_parent);
+            s.question = Some(QuestionId::made_at(2));
+            s.said = Some("Continue?".into());
+            s.waiting_since_ms = Some(now - 30_000);
+        });
+        let sec = space_section(&bench.index, space_thread, &BTreeSet::new(), now).unwrap();
+        assert_eq!(sec.total, 3);
+        assert_eq!(sec.all, None);
+        assert_eq!(sec.groups[0].group, Group::NeedsYou);
+        assert_eq!(sec.groups[0].rows[0].thread, archived_parent);
+        assert_eq!(sec.groups[1].group, Group::Done);
+        assert_eq!(sec.groups[1].rows.len(), 2);
     }
 }

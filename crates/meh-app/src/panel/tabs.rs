@@ -286,6 +286,22 @@ impl Shell {
         );
     }
 
+    pub(crate) fn open_space_files(
+        &mut self,
+        path: Option<String>,
+        in_tab: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mode = if in_tab {
+            SplitOpen::Zoomed
+        } else {
+            SplitOpen::Preview
+        };
+        let at = path.map(|path| json!({ "path": path }));
+        self.open_split_tab_at(Tab::space(SpacePanel::Files), at, mode, window, cx);
+    }
+
     fn open_split_tab_at(
         &mut self,
         tab: Tab,

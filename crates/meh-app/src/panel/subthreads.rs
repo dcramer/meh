@@ -84,11 +84,13 @@ impl Shell {
     }
 
     pub(super) fn render_subthreads(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.space_shown(cx).is_some() {
+            return self.render_space_subthreads(cx);
+        }
         let thread = self.side.thread?;
         let hub = self.hub.read(cx);
         let unsent = hub.not_sent();
         let sec = subthreads::section(&hub.index, thread, &unsent, now_ms())?;
-        let look = look(cx);
         let connected = !self.is_disconnected(cx);
         let working_count = sec
             .rows
@@ -110,33 +112,87 @@ impl Shell {
             })
             .collect();
         if let Some(says) = sec.all {
-            rows.push(
-                line("all-subthreads", says.clone(), cx)
-                    .items_center()
-                    .gap(px(10.))
-                    .h(px(32.))
-                    .child(
-                        div()
-                            .w(px(16.))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(ui::icon("list").size(px(14.)).text_color(look.quiet)),
-                    )
-                    .child(quietly(says, &look))
-                    .child(
-                        ui::icon("chevron-right")
-                            .size(px(14.))
-                            .text_color(look.faint),
-                    )
-                    .on_click(
-                        cx.listener(|shell, _, window, cx| shell.open_all_subthreads(window, cx)),
-                    )
-                    .into_any_element(),
-            );
+            rows.push(self.render_all_subthreads_row(says, cx));
         }
         Some(section(ui::label("Subthreads", cx), rows))
+    }
+
+    fn render_space_subthreads(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let thread = self.side.thread?;
+        let sec = {
+            let hub = self.hub.read(cx);
+            let unsent = hub.not_sent();
+            subthreads::space_section(&hub.index, thread, &unsent, now_ms())?
+        };
+        let look = look(cx);
+        let connected = !self.is_disconnected(cx);
+        let working_count = sec
+            .groups
+            .iter()
+            .flat_map(|group| &group.rows)
+            .filter(|row| row.state == State::Working && connected)
+            .count();
+        let mut working_at = 0;
+        let mut row_at: usize = 0;
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for (group_idx, group) in sec.groups.iter().enumerate() {
+            rows.push(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .pt(if group_idx == 0 { px(4.) } else { px(10.) })
+                    .pb(px(2.))
+                    .px(px(BESIDE_A_ROW))
+                    .child(note(group.name.to_owned(), &look).font_weight(FontWeight::MEDIUM))
+                    .into_any_element(),
+            );
+            for row in &group.rows {
+                let turn = (row.state == State::Working && connected).then(|| {
+                    let turn = (working_at, working_count);
+                    working_at += 1;
+                    turn
+                });
+                rows.push(self.render_subthread_row(
+                    ("subthread", row_at),
+                    row,
+                    turn,
+                    None,
+                    connected,
+                    cx,
+                ));
+                row_at += 1;
+            }
+        }
+        if let Some(says) = sec.all {
+            rows.push(self.render_all_subthreads_row(says, cx));
+        }
+        Some(section(ui::label("Subthreads", cx), rows))
+    }
+
+    fn render_all_subthreads_row(&self, says: String, cx: &mut Context<Self>) -> AnyElement {
+        let look = look(cx);
+        line("all-subthreads", says.clone(), cx)
+            .items_center()
+            .gap(px(10.))
+            .h(px(32.))
+            .child(
+                div()
+                    .w(px(16.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(ui::icon("list").size(px(14.)).text_color(look.quiet)),
+            )
+            .child(quietly(says, &look))
+            .child(
+                ui::icon("chevron-right")
+                    .size(px(14.))
+                    .text_color(look.faint),
+            )
+            .on_click(cx.listener(|shell, _, window, cx| shell.open_all_subthreads(window, cx)))
+            .into_any_element()
     }
 
     pub(super) fn render_all_subthreads(

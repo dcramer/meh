@@ -1,6 +1,7 @@
 mod document;
 mod files;
 
+pub(crate) use self::files::entry_icon_and_size;
 use self::{document::DocumentView, files::FilesView};
 use super::{OpenCard, OpenCardArgs, RenderCardCtx, watch};
 use crate::{panel::AROUND, shell::Shell, spaces::SpaceForm, ui};
@@ -58,7 +59,12 @@ impl SpaceCard {
             SpacePanel::Brief => document(Document::Brief, window, cx),
             SpacePanel::Memory => document(Document::Memory, window, cx),
             SpacePanel::Files => {
-                let view = cx.new(|cx| FilesView::new(space, hub, saved.as_ref(), cx));
+                let initial = initial_at
+                    .as_ref()
+                    .and_then(|at| at.get("path")?.as_str())
+                    .map(|path| serde_json::json!({ "path": path }));
+                let view = cx
+                    .new(|cx| FilesView::new(space, hub, initial.as_ref().or(saved.as_ref()), cx));
                 (watch(&view, window, cx), View::Files(view))
             }
             SpacePanel::Settings => {
@@ -117,10 +123,18 @@ impl OpenCard for SpaceCard {
     }
 
     fn open_at(&mut self, at: Value, window: &mut Window, cx: &mut App) {
-        if let View::Document(view) = &self.view
-            && let Some(edit) = at.get("edit").and_then(Value::as_bool)
-        {
-            view.update(cx, |view, cx| view.set_editing(edit, window, cx));
+        match &self.view {
+            View::Document(view) => {
+                if let Some(edit) = at.get("edit").and_then(Value::as_bool) {
+                    view.update(cx, |view, cx| view.set_editing(edit, window, cx));
+                }
+            }
+            View::Files(view) => {
+                if let Some(path) = at.get("path").and_then(Value::as_str) {
+                    view.update(cx, |view, cx| view.open_path(path.to_owned(), cx));
+                }
+            }
+            View::Settings { .. } => {}
         }
     }
 

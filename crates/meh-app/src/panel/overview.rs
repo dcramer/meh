@@ -5,8 +5,10 @@ use self::tasks::Up;
 pub(crate) use self::tasks::render_pull_request_row;
 use super::MarkdownPreview;
 use crate::{
+    cards::space::entry_icon_and_size,
+    icon_tiles,
     overlays::{Kind, Line},
-    shell::Shell,
+    shell::{At, Shell},
     tab_drag::DragFrom,
     theme::{AppTheme, MONO, button_ground, button_pointed_at, look},
     ui::{self, Ring as _, Weight},
@@ -14,21 +16,21 @@ use crate::{
 };
 use gpui_kit::{component::text::TextViewState, prelude::FluentBuilder as _, *};
 use meh_client::{
-    formatting,
+    formatting, now_ms,
     overview::{self, Buttons, NOTHING_YET, Row, icon_or_puzzle},
     query::{LiveQuery, Shows},
     spaces::{self, Document, Edited, Memory},
     tabs::{Key, SpacePanel, Tab, is_same_key, read_url},
-    views::CHANGE,
+    views::{CHANGE, FILE},
 };
-use meh_link::api::SpaceSummary;
+use meh_link::api::{SpaceSummary, spaces::SpaceFiles};
 use meh_proto::{
     artifact::Artifact,
     id::SpaceId,
     pr::PULL_REQUEST_PANEL,
     ui::{Glance, Tab as Plugin},
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::fmt::Display;
 
 pub(crate) const BESIDE_A_ROW: f32 = 8.;
@@ -67,9 +69,17 @@ impl Shell {
         let new_items = self.side_news(cx);
         let up = self.what_is_up(cx);
         let changes = self.that_opens(CHANGE, cx);
+        let space = self.space_shown(cx);
+        let is_a_space = space.is_some();
+        let space_has_files_panel = space.as_ref().is_some_and(|(_, its)| !its.unavailable);
         let space_docs = self.render_space_documents(window, cx);
-        let (say, tools) = self.without_a_place(changes.as_ref());
-        let tools = self.render_buttons(&tools, &new_items, window, cx);
+        let (space_files, show_files_button) = self.render_space_files(window, cx);
+        let space_projects = self.render_space_projects(cx);
+        let hidden_file_tool = space_has_files_panel
+            .then(|| self.that_opens(FILE, cx))
+            .flatten();
+        let (say, tools) = self.without_a_place(changes.as_ref(), hidden_file_tool.as_ref());
+        let tools = self.render_buttons(&tools, &new_items, show_files_button, window, cx);
         let say: Vec<_> = say
             .into_iter()
             .map(|it| {
@@ -87,7 +97,6 @@ impl Shell {
             && made.is_none()
             && say.is_empty();
         let trouble = self.side_trouble(cx);
-        let is_a_space = self.space_shown(cx).is_some();
         let is_empty =
             is_empty && !is_a_space && trouble.is_none() && self.newest_things().here().is_some();
         let is_heard = self.has_heard_of_panels(cx);
@@ -101,19 +110,34 @@ impl Shell {
             .gap(px(18.))
             .px(px(16.))
             .pb(px(18.))
-            .children(space_docs)
-            .children(only_its_own)
-            .when(is_heard, |body| {
-                body.children(tools)
-                    .children(work)
-                    .children(running)
-                    .children(subthreads)
-                    .children(made)
-                    .when(!say.is_empty(), |body| body.child(list(say)))
-                    .when(is_empty, |body| {
-                        let nothing = ui::quiet(NOTHING_YET, cx);
-                        body.child(nothing.py(px(36.)).flex().justify_center())
+            .map(|body| {
+                if is_a_space {
+                    body.children(space_docs)
+                        .children(subthreads)
+                        .children(space_files)
+                        .children(space_projects)
+                        .children(only_its_own)
+                        .when(is_heard, |body| {
+                            body.children(work)
+                                .children(running)
+                                .children(made)
+                                .when(!say.is_empty(), |body| body.child(list(say)))
+                                .children(tools)
+                        })
+                } else {
+                    body.when(is_heard, |body| {
+                        body.children(tools)
+                            .children(work)
+                            .children(running)
+                            .children(subthreads)
+                            .children(made)
+                            .when(!say.is_empty(), |body| body.child(list(say)))
+                            .when(is_empty, |body| {
+                                let nothing = ui::quiet(NOTHING_YET, cx);
+                                body.child(nothing.py(px(36.)).flex().justify_center())
+                            })
                     })
+                }
             })
             .children(trouble.map(|trouble| ui::quiet(trouble, cx)));
         div()
@@ -125,12 +149,17 @@ impl Shell {
             .into_any_element()
     }
 
-    fn without_a_place(&self, changes: Option<&String>) -> (Vec<&Plugin>, Vec<&Plugin>) {
+    fn without_a_place(
+        &self,
+        changes: Option<&String>,
+        hidden_file_tool: Option<&String>,
+    ) -> (Vec<&Plugin>, Vec<&Plugin>) {
         let has_a_place = |plugin: &&Plugin| {
             plugin.below
                 || plugin.id == PULL_REQUEST_PANEL
                 || plugin.url.is_some()
                 || Some(&plugin.id) == changes
+                || Some(&plugin.id) == hidden_file_tool
         };
         let others = self.side.there.tabs.iter().filter(|it| !has_a_place(it));
         others.partition(|it| it.glance.is_some())
@@ -140,6 +169,7 @@ impl Shell {
         &self,
         tools: &[&Plugin],
         new_items: &[Tab],
+        show_files_button: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
@@ -149,7 +179,7 @@ impl Shell {
             !panels.iter().any(|shown| shown.id == tool.id)
                 && has_new_key(new_items, &Key::Tool(tool.id.clone()))
         });
-        let mut its = self.render_space_buttons(window, cx);
+        let mut its = self.render_space_buttons(show_files_button, window, cx);
         its.extend(panels.into_iter().map(|it| {
             let is_new = has_new_key(new_items, &Key::Tool(it.id.clone()));
             self.render_tool_button(it, is_new, window, cx)
@@ -447,12 +477,166 @@ impl Shell {
             .into_any_element()
     }
 
-    fn render_space_buttons(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let panels = self.space_shown(cx).map(|(_, its)| spaces::panels(&its));
-        let panels = panels
+    fn render_space_files(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> (Option<AnyElement>, bool) {
+        let Some((_, its)) = self.space_shown(cx) else {
+            return (None, false);
+        };
+        if its.unavailable {
+            return (None, false);
+        }
+        let now_query = self.side.space_files.all().next().map(LiveQuery::now);
+        let entries = match &now_query {
+            Some(Shows::Here { answer, .. }) => match &**answer {
+                SpaceFiles::Folder { entries } => entries,
+                SpaceFiles::File { .. } => return (None, true),
+            },
+            Some(Shows::Not { .. }) => return (None, true),
+            _ => return (None, false),
+        };
+        if entries.is_empty() {
+            return (None, true);
+        }
+        let look = look(cx);
+        let now = now_ms();
+        let ordered = spaces::files_in_order(entries);
+        let total = ordered.len();
+        let mut rows: Vec<AnyElement> = ordered
             .into_iter()
-            .flatten()
-            .filter(|panel| !matches!(panel, SpacePanel::Brief | SpacePanel::Memory));
+            .take(spaces::MOST_FILES_IN_OVERVIEW)
+            .enumerate()
+            .map(|(at, entry)| {
+                let (icon, about) = entry_icon_and_size(entry);
+                let when = formatting::ago(entry.changed_ms, now);
+                let path = entry.name.clone();
+                let drag = self.make_dragged_tab(
+                    Tab::space(SpacePanel::Files),
+                    DragFrom::Overview,
+                    Some(json!({ "path": path })),
+                    Some(entry.name.clone()),
+                    window,
+                    cx,
+                );
+                line(("space-file", at), entry.name.clone(), cx)
+                    .items_center()
+                    .h(px(32.))
+                    .child(ui::icon(icon).text_color(look.quiet))
+                    .child(name(entry.name.clone()))
+                    .child(quietly(about, &look))
+                    .child(note(when, &look))
+                    .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
+                        shell.open_space_files(
+                            Some(path.clone()),
+                            event.modifiers().secondary(cx),
+                            window,
+                            cx,
+                        );
+                    }))
+                    .when_some(drag, |row, drag| {
+                        row.on_drag(drag, self.tab_drag_constructor(cx))
+                    })
+                    .into_any_element()
+            })
+            .collect();
+        if total > spaces::MOST_FILES_IN_OVERVIEW {
+            let says = format!("All {total}");
+            let drag = self.make_dragged_tab(
+                Tab::space(SpacePanel::Files),
+                DragFrom::Overview,
+                Some(json!({ "path": "" })),
+                None,
+                window,
+                cx,
+            );
+            rows.push(
+                line("all-space-files", says.clone(), cx)
+                    .items_center()
+                    .h(px(32.))
+                    .child(ui::icon("list").text_color(look.quiet))
+                    .child(quietly(says, &look))
+                    .child(ui::icon("chevron-right").text_color(look.faint))
+                    .on_click(cx.listener(|shell, event: &ClickEvent, window, cx| {
+                        shell.open_space_files(
+                            Some(String::new()),
+                            event.modifiers().secondary(cx),
+                            window,
+                            cx,
+                        );
+                    }))
+                    .when_some(drag, |row, drag| {
+                        row.on_drag(drag, self.tab_drag_constructor(cx))
+                    })
+                    .into_any_element(),
+            );
+        }
+        (Some(section(ui::label("Files", cx), rows)), false)
+    }
+
+    fn render_space_projects(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (_, its) = self.space_shown(cx)?;
+        let projects = {
+            let hub = self.hub.read(cx);
+            spaces::linked_projects(&hub.index, &its)
+        };
+        if projects.is_empty() {
+            return None;
+        }
+        let look = look(cx);
+        let chips: Vec<AnyElement> = projects
+            .into_iter()
+            .map(|(id, name, icon)| {
+                let tile = icon_tiles::project_tile_sized(&icon, px(15.), self.hub.read(cx), cx);
+                div()
+                    .id(SharedString::from(format!("space-project-{id}")))
+                    .role(Role::Link)
+                    .named(format!("Project: {name}"))
+                    .tab_index(0)
+                    .flex()
+                    .min_w_0()
+                    .items_center()
+                    .gap(px(7.))
+                    .h(px(28.))
+                    .px(px(8.))
+                    .rounded(px(6.))
+                    .bg(button_ground(&look))
+                    .text_size(ui::CONTROL)
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(button_pointed_at(&look)))
+                    .ring(look.focus)
+                    .child(tile)
+                    .child(div().min_w_0().truncate().child(name))
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        shell.go(At::Project(id), window, cx);
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(ui::label("Projects", cx))
+                .child(div().flex().flex_wrap().gap(px(6.)).children(chips))
+                .into_any_element(),
+        )
+    }
+
+    fn render_space_buttons(
+        &self,
+        show_files_button: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let panels = self.space_shown(cx).map(|(_, its)| spaces::panels(&its));
+        let panels = panels.into_iter().flatten().filter(|panel| match panel {
+            SpacePanel::Brief | SpacePanel::Memory => false,
+            SpacePanel::Files => show_files_button,
+            SpacePanel::Settings => true,
+        });
         let buttons = panels.map(|panel| {
             let tab = Tab::space(panel);
             let name = panel.name();
@@ -474,7 +658,12 @@ impl Shell {
 
     pub fn panel_lines(&self, cx: &App) -> Vec<Line> {
         let changes = self.that_opens(CHANGE, cx);
-        let (_, tools) = self.without_a_place(changes.as_ref());
+        let hidden_file_tool = self
+            .space_shown(cx)
+            .is_some_and(|(_, its)| !its.unavailable)
+            .then(|| self.that_opens(FILE, cx))
+            .flatten();
+        let (_, tools) = self.without_a_place(changes.as_ref(), hidden_file_tool.as_ref());
         let lines = tools.into_iter().map(|its| {
             let id = its.id.clone();
             Line {
