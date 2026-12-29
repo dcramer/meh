@@ -879,6 +879,7 @@ private struct RowView: View {
         .buttonStyle(.plain)
         .contextMenu { ThreadMenu(thread: row.thread) }
         .accessibilityLabel(row.aloud)
+        .accessibilityAddTraits(isOpen ? .isSelected : [])
         .named(row.title)
         .padding(.top, Size.betweenThreads)
     }
