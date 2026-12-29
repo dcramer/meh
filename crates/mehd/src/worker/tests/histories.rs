@@ -17,18 +17,22 @@ type Prepare = Arc<dyn Fn(&mut Store) + Send + Sync>;
 pub(super) struct History {
     database: PathBuf,
     prepare: Prepare,
-    _keeps_it: Store,
     pub(super) fake: Fake,
     pub(super) worker: Worker,
     pub(super) thread: ThreadId,
     said: Vec<String>,
+    _folder: Option<meh_testing::TestDir>,
 }
 
 impl History {
     fn new() -> Self {
         let thread = ThreadId::made_at(1);
-        let database = PathBuf::from(format!("file:{thread}?mode=memory&cache=shared"));
-        Self::kept_in(thread, database, Arc::new(|_| {}))
+        let folder = meh_testing::TestDir::new();
+        let database = folder.join("threads.db");
+        Self {
+            _folder: Some(folder),
+            ..Self::kept_in(thread, database, Arc::new(|_| {}))
+        }
     }
 
     pub(super) fn kept_in(thread: ThreadId, database: PathBuf, prepare: Prepare) -> Self {
@@ -39,6 +43,7 @@ impl History {
         store
             .create(thread, project, 1, vec![created], &local)
             .unwrap();
+        drop(store);
         let fake = Fake::default();
         let mut script = fake.0.lock().unwrap();
         (script.steerable, script.steers_at_once) = (true, true);
@@ -47,10 +52,10 @@ impl History {
             worker: Self::start(&database, &fake, &prepare),
             database,
             prepare,
-            _keeps_it: store,
             fake,
             thread,
             said: vec![],
+            _folder: None,
         }
     }
 
