@@ -766,10 +766,16 @@ fn what_you_remove_never_comes_back_from_a_full_disk() {
     let id = trial.say(thread, "Between us");
     trial.outbox.flush();
     trial.only(WRITTEN);
-    let file = format!("{id}.new");
-    fs::create_dir(folder(&trial.home).join(&file)).unwrap();
+    let pid = std::process::id();
+    let mut blocked: Vec<_> = (0..64)
+        .map(|seq| format!(".{id}.json.{pid}.{seq}.new"))
+        .collect();
+    blocked.sort();
+    for name in &blocked {
+        fs::create_dir(folder(&trial.home).join(name)).unwrap();
+    }
     trial.outbox.remove(id, WRITTEN);
-    assert_eq!(trial.files(), [file]);
+    assert_eq!(trial.files(), blocked);
     assert_eq!(trial.outbox.couldnt_keep(), None);
 }
 
