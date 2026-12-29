@@ -13,6 +13,8 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -145,12 +147,14 @@ internal fun Setting(
     isFaint: Boolean = false,
     isEmphasized: Boolean = false,
     tag: String = "",
+    aloud: String = "",
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
     open: () -> Unit
 ) {
     val look = LocalLook.current
-    Box(Modifier.press(action = open)) {
+    val spoken = if (aloud.isEmpty()) Modifier else Modifier.clearAndSetSemantics { contentDescription = aloud }
+    Box(Modifier.press(action = open).then(spoken)) {
         Panel {
             Row(
                 Modifier.fillMaxWidth(),

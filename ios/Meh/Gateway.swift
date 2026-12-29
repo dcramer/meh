@@ -240,6 +240,7 @@ struct ProfileInfo: Codable, Identifiable, Equatable, Sendable {
     let limits: ProfileLimits?
     let agentUpdate: AgentUpdateInfo?
     let hasUpdate: Bool
+    let aloud: String
 }
 
 struct AgentChoice: Codable, Identifiable, Equatable, Sendable {

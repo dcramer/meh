@@ -52,6 +52,7 @@ internal fun ProfilesScreen(gateway: Gateway, back: () -> Unit, open: (String) -
                 Setting(
                     profile.str("name"), profile.str("says"),
                     isEmphasized = profile.bool("is_low"), tag = profile.str("group"),
+                    aloud = profile.str("aloud"),
                     leading = { Icon(profile.str("icon"), 22.dp, look.code) },
                     trailing = {
                         if (profile.bool("needs_you")) StateMark("needs_you")

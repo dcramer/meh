@@ -157,7 +157,23 @@ fn profile_view(index: &Index, id: ProfileId, profile: &Profile) -> Value {
     };
     let is_its_agents = key.is_none();
     let agent_update = is_its_agents.then(|| agent_update_view(index, profile.harness, now));
-    let has_update = is_its_agents && agents::mark(index, profile.harness, now).is_some();
+    let update_mark = is_its_agents
+        .then(|| agents::mark(index, profile.harness, now))
+        .flatten();
+    let has_update = update_mark.is_some();
+    let needs_you = needs.is_some() || lacks_a_model;
+    let mark_aloud = match (needs.is_some(), lacks_a_model, update_mark) {
+        (true, _, _) => None,
+        (false, true, _) => Some(provider_keys::no_model_is_on(state, id)),
+        (false, false, Some((_, words))) => Some(words),
+        (false, false, None) => None,
+    };
+    let aloud = profile_aloud(
+        &profile.name,
+        profile.group.as_deref(),
+        &says,
+        mark_aloud.as_deref(),
+    );
     json!({
         "id": id,
         "name": profile.name,
@@ -172,7 +188,7 @@ fn profile_view(index: &Index, id: ProfileId, profile: &Profile) -> Value {
         "needs": needs,
         "says": says,
         "is_low": left.is_low && needs.is_none(),
-        "needs_you": needs.is_some() || lacks_a_model,
+        "needs_you": needs_you,
         "sign_in_button": can_sign_in.then(|| sign_ins::button(&profile.account)),
         "sign_in_on": sign_in_on.map(|device| device.id),
         "is_shared": profile.account.is_shared(),
@@ -187,7 +203,17 @@ fn profile_view(index: &Index, id: ProfileId, profile: &Profile) -> Value {
         "limits": limits_of(index, id, profile, now),
         "agent_update": agent_update.flatten(),
         "has_update": has_update,
+        "aloud": aloud,
     })
+}
+
+fn profile_aloud(name: &str, group: Option<&str>, says: &str, mark: Option<&str>) -> String {
+    [Some(name), group, Some(says), mark]
+        .into_iter()
+        .flatten()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn limits_of(index: &Index, id: ProfileId, profile: &Profile, now: u64) -> Option<Value> {
@@ -499,6 +525,8 @@ mod tests {
 
         let all = list(&index);
         assert_eq!(all[0]["has_update"], json!(true));
+        assert_eq!(all[0]["needs_you"], json!(true));
+        assert_eq!(all[0]["aloud"], json!("Claude, Not signed in"));
         let update = &all[0]["agent_update"];
         assert_eq!(update["name"], "Claude Code");
         assert_eq!(update["title"], "2.2.0 is out");
@@ -513,17 +541,61 @@ mod tests {
             .get_mut(&worker)
             .unwrap()
             .agents
+            .profiles
+            .insert(profile);
+        let all = list(&index);
+        assert_eq!(all[0]["needs_you"], json!(false));
+        assert_eq!(
+            all[0]["aloud"],
+            json!("Claude, Subscription, Claude Code 2.2.0 is out")
+        );
+
+        index.state.profiles.get_mut(&profile).unwrap().group = Some("Work".into());
+        assert_eq!(
+            list(&index)[0]["aloud"],
+            json!("Claude, Work, Subscription, Claude Code 2.2.0 is out")
+        );
+
+        index.state.profiles.get_mut(&profile).unwrap().group = None;
+        index
+            .workers
+            .get_mut(&worker)
+            .unwrap()
+            .agents
             .versions
             .get_mut(Harness::ClaudeCode.name())
             .unwrap()
             .version = "2.2.0".into();
         let all = list(&index);
         assert_eq!(all[0]["has_update"], json!(false));
+        assert_eq!(all[0]["aloud"], json!("Claude, Subscription"));
         assert_eq!(all[0]["agent_update"]["title"], "2.2.0");
         assert_eq!(all[0]["agent_update"]["act"], "check");
         assert_eq!(
             all[0]["agent_update"]["behind"].as_array().unwrap().len(),
             0
+        );
+    }
+
+    #[test]
+    fn profile_aloud_says_when_a_provider_key_needs_models() {
+        use meh_proto::id::KeyId;
+
+        let mut index = Index::default();
+        let (id, key) = (ProfileId::made_at(1), KeyId::made_at(1));
+        let profile = Profile {
+            name: "OpenRouter".into(),
+            harness: Harness::ClaudeCode,
+            account: Account::at_provider("openrouter", key, "sk-or-1234"),
+            group: None,
+        };
+        index.state.add_key(key, vec![(id, profile)]).unwrap();
+
+        let all = list(&index);
+        assert_eq!(all[0]["needs_you"], json!(true));
+        assert_eq!(
+            all[0]["aloud"],
+            json!("OpenRouter, Billed per use, No model is on")
         );
     }
 

@@ -460,7 +460,6 @@ private struct ProfileRow: View {
                     } else if profile.hasUpdate {
                         Icon(name: "arrow-up", size: 14)
                             .foregroundStyle(look.quiet)
-                            .accessibilityLabel("Update available")
                     }
                     Icon(name: "chevron-right", size: 14)
                         .foregroundStyle(look.quiet)
@@ -468,6 +467,7 @@ private struct ProfileRow: View {
             }
         }
         .buttonStyle(Press())
+        .accessibilityLabel(profile.aloud)
         .named(profile.name)
     }
 }
