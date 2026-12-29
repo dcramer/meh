@@ -291,9 +291,11 @@ async function lintForAMac(crates) {
 
 async function buildTests(crates) {
   await run('clippy', LINT.split(' '), REFUSES_WARNINGS);
-  await lintForWindows(crates);
-  await lintForAMac(crates);
-  await run('tests built', [...NEXTEST, '--no-run']);
+  await together([
+    run('tests built', [...NEXTEST, '--no-run']),
+    lintForWindows(crates),
+    lintForAMac(crates),
+  ]);
 }
 
 async function compileAndroid() {
