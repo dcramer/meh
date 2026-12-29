@@ -1,7 +1,7 @@
 use crate::{
     Gateway, GatewayError, Keep, Result, View, While,
     components::{
-        connectors, exports, github, skills, spaces,
+        connectors, exports, github, skills,
         threads::{self, has_heard_from_all},
         usage,
     },
@@ -26,7 +26,7 @@ use meh_link::{
         files::{About, GetEnclosed},
         gateway_rpc,
         permissions::PermissionAnswer,
-        spaces::{SpaceInputs, SpaceMemorySnapshot},
+        spaces::SpaceMemorySnapshot,
         threads::SearchThreads,
         worker_rpc,
     },
@@ -331,13 +331,6 @@ impl AgentGateway {
     pub fn record_mismatches(&self, its: worker_rpc::Mismatches) -> Result<u64> {
         let Self { gateway, device } = self;
         gateway.with(|core| notifications::found_on(core, *device, its))
-    }
-
-    pub fn space_inputs(&self, space: SpaceId) -> Result<SpaceInputs> {
-        self.gateway.with(|core| {
-            let view = core.view();
-            spaces::inputs(&view, space, &spaces::find(&view, space)?)
-        })
     }
 
     pub fn take_space_memory(&self, space: SpaceId, its: SpaceMemorySnapshot) -> Result<()> {

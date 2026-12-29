@@ -151,9 +151,6 @@ pub async fn answers(agent: &AgentGateway, what: WorkerRequest) -> RpcResult {
         WorkerRequest::GitHubToken(token) => answer_now(token, |_| fine(())),
         WorkerRequest::TurnsUsed(used) => answer_now(used, |its| agent.record_turns(&its)),
         WorkerRequest::Mismatches(found) => answer_now(found, |its| agent.record_mismatches(its)),
-        WorkerRequest::SpaceInputs(inputs) => {
-            answer_now(inputs, |its| agent.space_inputs(its.space))
-        }
         WorkerRequest::SpaceMemory(memory) => answer_now(memory, |its| {
             agent.take_space_memory(its.space, its.snapshot)
         }),

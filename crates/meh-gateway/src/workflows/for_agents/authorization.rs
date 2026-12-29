@@ -182,7 +182,6 @@ impl Rights<'_> {
                 }
                 self.may_reach(news.parent)
             }
-            WorkerRequest::SpaceInputs(its) => self.may_have_space(its.space),
             WorkerRequest::SpaceMemory(its) => self.may_have_space(its.space),
             WorkerRequest::Pr(_)
             | WorkerRequest::OpenPr(_)

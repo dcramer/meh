@@ -149,7 +149,6 @@ requests! {
             #[serde(default)]
             about: String,
         } => String;
-        SpaceInputs { space: SpaceId } => super::spaces::SpaceInputs;
         SpaceMemory {
             space: SpaceId,
             snapshot: super::spaces::SpaceMemorySnapshot,

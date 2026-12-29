@@ -410,8 +410,7 @@ fn next(last: Option<&WorkerRequest>, project: ProjectId, by: DeviceId) -> Vec<W
             },
         }
         .into(),
-        Some(WorkerRequest::Finished(_)) => worker_rpc::SpaceInputs { space: space() }.into(),
-        Some(WorkerRequest::SpaceInputs(_)) => worker_rpc::SpaceMemory {
+        Some(WorkerRequest::Finished(_)) => worker_rpc::SpaceMemory {
             space: space(),
             snapshot: SpaceMemorySnapshot {
                 text: "Ship on Fridays".into(),

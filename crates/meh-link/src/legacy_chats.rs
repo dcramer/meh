@@ -340,7 +340,6 @@ impl Retarget for WorkerRequest {
             | Self::TryExtension(_)
             | Self::ReadPanel(_)
             | Self::Permission(_)
-            | Self::SpaceInputs(_)
             | Self::SpaceMemory(_)
             | Self::Describe(_)
             | Self::Commits(_)
