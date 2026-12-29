@@ -31,6 +31,7 @@ const LONGEST_WITH_SKILLS: Duration = Duration::from_secs(45);
 const ASKED_BEFORE_AN_UPDATE: &str = "meh was updated since it was asked. Ask again";
 const PROJECT_IS_GONE: &str = "the project it was asked in is gone";
 const MAY_BE_ANOTHER: &str = "another repository may have that name now than the one in their extensions, so nothing was added. If it's the right one, they can add it under Settings > Skills, or sign in to GitHub in meh with an account that can see it";
+const MAY_BE_ANOTHER_EXTENSION: &str = "another repository may have that name now than the one in their extensions, so nothing was updated. If it's the right one, they can add it again under Settings > Extensions";
 const NEEDS_A_SIGN_IN: &str = "It can't be seen without a sign-in, so it's private or it isn't there. meh would use what git on the gateway's computer has, or GitHub's sign-in in meh.";
 const ISNT_SEEN: &str = "It can't be read from here, neither with git on the gateway's computer nor with GitHub's sign-in in meh, so nothing was added. The name may be wrong or an old one, or an account that can see it has to sign in to GitHub under Settings > Extensions";
 
@@ -167,6 +168,14 @@ impl LookForRepository {
         })
     }
 
+    fn cant_replace_extension(settings: &State, repository: &str) -> Outcome {
+        let says = match settings.extension_repositories.contains_key(repository) {
+            true => MAY_BE_ANOTHER_EXTENSION,
+            false => ISNT_SEEN,
+        };
+        only_says(says.to_owned())
+    }
+
     fn keeps_skills(
         self,
         step: &mut Step,
@@ -276,6 +285,8 @@ impl GuardedAction for LookForRepository {
             let is_listed = action.skills_group(&view.index().state).is_some();
             (is_listed, repositories::known_as(view, repository))
         })?;
+        let before = before?.filter(|its| its.name.eq_ignore_ascii_case(repository));
+        let before = before.unwrap_or_default();
         if action.for_skills {
             if is_listed {
                 return Ok(Looked::HasItElsewhere);
@@ -286,15 +297,12 @@ impl GuardedAction for LookForRepository {
                 let skills = timeout(left, reads).await.ok().flatten();
                 Ok((visited.known.clone(), skills))
             };
-            let before = before?.filter(|its| its.name.eq_ignore_ascii_case(repository));
-            let before = before.unwrap_or_default();
             let read = look.read_repository_with_sign_in(approval, before, reads);
             let read = read.await?;
             return Ok(Looked::AtSkills(read));
         }
         let reads = async |visited| read_both(look, repository, visited).await;
-        let unknown = KnownRepository::default();
-        let read = look.read_repository_with_sign_in(approval, unknown, reads);
+        let read = look.read_repository_with_sign_in(approval, before, reads);
         let read = read.await?;
         Ok(Looked::AtBoth(read))
     }
@@ -322,17 +330,18 @@ impl GuardedAction for LookForRepository {
             ..
         } = action;
         let Visit::Read(found) = found else {
-            return Ok(Outcome {
-                says: ISNT_SEEN.to_owned(),
-                renews_agent: false,
-                awaits: None,
+            return Ok(match found {
+                Visit::MayBeAnother => Self::cant_replace_extension(step.settings(), &repository),
+                _ => only_says(ISNT_SEEN.to_owned()),
             });
         };
         let RepositoryRead { extensions, skills } = found;
         let (usable, unusable) = (extensions.names(true), extensions.names(false));
         let refused = extensions.refused.clone();
         let with = (SignInUse::ForThisName, asked_in);
-        list_repository(step, &repository, with, extensions)?;
+        if !list_repository(step, &repository, with, extensions)? {
+            return Ok(Self::cant_replace_extension(step.settings(), &repository));
+        }
         if let Some(skills) = skills {
             skills.keep(step)?;
         }

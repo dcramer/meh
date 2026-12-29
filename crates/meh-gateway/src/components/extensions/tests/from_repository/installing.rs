@@ -18,8 +18,9 @@ use crate::shared::permissions::{
 };
 use crate::{
     GatewayError,
-    shared::{access::Moving, github::KnownRepository},
+    shared::{access::Moving, github::KnownRepository, repositories as shared_repositories},
 };
+use meh_daemon_common::git_credentials::CredentialSource;
 use meh_link::{
     api::{extensions::AddFromRepository, members::RemoveDevice},
     shared::{ChatRoom, ProjectScope, SignInUse, Skills},
@@ -666,17 +667,217 @@ async fn what_was_found_with_a_yes_replaces_an_older_list_of_the_same_repository
             packages: BTreeMap::new(),
             refused: refused.map(str::to_owned),
         };
-        home.changes(|step| repositories::list(step, ITS, (SignInUse::Never, None), its));
+        let mut listed = false;
+        home.changes(|step| {
+            listed = repositories::list(step, ITS, (SignInUse::Never, None), its)?;
+            Ok(())
+        });
         home.gateway().with(|core| {
             let view = core.view();
             let its = &view.mine::<State>().catalogs[ITS];
             let refused = its.refused.as_ref().map(|its| its.commit.clone());
-            (its.id, its.commit.clone(), its.entries.len(), refused)
+            (
+                listed,
+                its.id,
+                its.commit.clone(),
+                its.entries.len(),
+                refused,
+            )
         })
     };
     let (id, commit) = (before.id, before.commit.clone());
-    assert_eq!(lists(999, "newer", None), (id, commit.clone(), 1, None));
+    assert_eq!(
+        lists(999, "newer", None),
+        (false, id, commit.clone(), 1, None)
+    );
     let refused = lists(id, "broken", Some("it has over 100 extensions"));
-    assert_eq!(refused, (id, commit, 1, Some("broken".to_owned())));
-    assert_eq!(lists(id, "newer", None), (id, "newer".to_owned(), 0, None));
+    assert_eq!(refused, (true, id, commit, 1, Some("broken".to_owned())));
+    assert_eq!(
+        lists(id, "newer", None),
+        (true, id, "newer".to_owned(), 0, None)
+    );
+}
+
+#[tokio::test]
+async fn a_list_mismatch_leaves_settings_kept_and_catalog_untouched() {
+    let home = Home::with(Folder::new().panel("toy", "1")).await;
+    let skills_only = KnownRepository {
+        id: 42,
+        github_id: Some(42),
+        name: "acme/other".to_owned(),
+        commit: "aaa".to_owned(),
+        source: Some(CredentialSource::SignIn),
+        unproven_commit: None,
+    };
+    let repo = "acme/other";
+    home.changes(|step| {
+        step.edit(|state| {
+            state.skills.insert(
+                repo.to_owned(),
+                Skills {
+                    sign_in: SignInUse::Never,
+                    ..Skills::default()
+                },
+            );
+            Ok(())
+        })?;
+        shared_repositories::keep(step, repo, &skills_only)
+    });
+    let incoming = ToList {
+        known: KnownRepository {
+            id: 99,
+            github_id: Some(99),
+            name: repo.to_owned(),
+            commit: "bbb".to_owned(),
+            source: Some(CredentialSource::SignIn),
+            unproven_commit: None,
+        },
+        has_skills: false,
+        entries: vec![],
+        packages: BTreeMap::new(),
+        refused: None,
+    };
+    let mut listed = true;
+    home.changes(|step| {
+        listed = repositories::list(step, repo, (SignInUse::ForThisName, None), incoming)?;
+        Ok(())
+    });
+    assert!(!listed);
+    home.gateway().with(|core| {
+        let view = core.view();
+        assert!(!view.index().state.extension_repositories.contains_key(repo));
+        assert_eq!(view.index().state.sign_in_use(repo), SignInUse::Never);
+        assert!(!view.mine::<State>().catalogs.contains_key(repo));
+        assert_eq!(
+            shared_repositories::known_as(&view, repo).unwrap(),
+            Some(skills_only)
+        );
+    });
+}
+
+#[tokio::test]
+async fn a_list_keeps_sticky_id_and_merges_kept_on_fresh_read() {
+    const LOCAL: u64 = (1 << 52) | 11;
+    let home = Home::with(Folder::new().panel("toy", "1")).await;
+    let commit = home
+        .gateway()
+        .with(|core| core.view().mine::<State>().catalogs[ITS].commit.clone());
+    home.changes(|step| {
+        step.change(|state: &mut State| {
+            let catalog = state.catalogs.get_mut(ITS).unwrap();
+            Arc::make_mut(catalog).id = LOCAL;
+        });
+        shared_repositories::keep(
+            step,
+            ITS,
+            &KnownRepository {
+                id: LOCAL,
+                github_id: None,
+                name: "Acme/tools".to_owned(),
+                commit: commit.clone(),
+                source: Some(CredentialSource::CredentialHelper),
+                unproven_commit: Some("stale".to_owned()),
+            },
+        )
+    });
+    let same_commit = ToList {
+        known: KnownRepository {
+            id: 42,
+            github_id: Some(42),
+            name: "Acme/tools".to_owned(),
+            commit: commit.clone(),
+            source: Some(CredentialSource::Anonymous),
+            unproven_commit: None,
+        },
+        has_skills: false,
+        entries: vec![],
+        packages: BTreeMap::new(),
+        refused: None,
+    };
+    let mut listed = false;
+    home.changes(|step| {
+        listed = repositories::list(step, ITS, (SignInUse::ForThisName, None), same_commit)?;
+        Ok(())
+    });
+    assert!(listed);
+    let after_same = home.gateway().with(|core| {
+        shared_repositories::known_as(&core.view(), ITS)
+            .unwrap()
+            .unwrap()
+    });
+    assert_eq!(after_same.id, LOCAL);
+    assert_eq!(after_same.github_id, Some(42));
+    assert_eq!(after_same.commit, commit);
+    assert_eq!(after_same.source, Some(CredentialSource::CredentialHelper));
+    assert_eq!(after_same.unproven_commit, None);
+
+    let newer = ToList {
+        known: KnownRepository {
+            id: 42,
+            github_id: Some(42),
+            name: "Acme/tools".to_owned(),
+            commit: "newer".to_owned(),
+            source: Some(CredentialSource::Anonymous),
+            unproven_commit: None,
+        },
+        has_skills: false,
+        entries: vec![],
+        packages: BTreeMap::new(),
+        refused: None,
+    };
+    let mut listed = false;
+    home.changes(|step| {
+        listed = repositories::list(step, ITS, (SignInUse::ForThisName, None), newer)?;
+        Ok(())
+    });
+    assert!(listed);
+    let after_newer = home.gateway().with(|core| {
+        let view = core.view();
+        (
+            view.mine::<State>().catalogs[ITS].id,
+            view.mine::<State>().catalogs[ITS].commit.clone(),
+            shared_repositories::known_as(&view, ITS).unwrap().unwrap(),
+        )
+    });
+    assert_eq!(after_newer.0, LOCAL);
+    assert_eq!(after_newer.1, "newer");
+    assert_eq!(after_newer.2.id, LOCAL);
+    assert_eq!(after_newer.2.github_id, Some(42));
+    assert_eq!(after_newer.2.commit, "newer");
+    assert_eq!(
+        after_newer.2.source,
+        Some(CredentialSource::CredentialHelper)
+    );
+
+    let synthetic = ToList {
+        known: KnownRepository {
+            id: LOCAL,
+            github_id: None,
+            name: "Acme/tools".to_owned(),
+            commit: "synthetic".to_owned(),
+            source: None,
+            unproven_commit: None,
+        },
+        has_skills: false,
+        entries: vec![],
+        packages: BTreeMap::new(),
+        refused: None,
+    };
+    let mut listed = false;
+    home.changes(|step| {
+        listed = repositories::list(step, ITS, (SignInUse::Never, None), synthetic)?;
+        Ok(())
+    });
+    assert!(listed);
+    let after_synthetic = home.gateway().with(|core| {
+        shared_repositories::known_as(&core.view(), ITS)
+            .unwrap()
+            .unwrap()
+    });
+    assert_eq!(after_synthetic.commit, "newer");
+    assert_eq!(after_synthetic.github_id, Some(42));
+    assert_eq!(
+        after_synthetic.source,
+        Some(CredentialSource::CredentialHelper)
+    );
 }

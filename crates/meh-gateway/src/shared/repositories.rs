@@ -161,9 +161,9 @@ pub fn known_ids(view: &View) -> Result<BTreeSet<u64>> {
     Ok(known.into_iter().flatten().map(|its| its.id).collect())
 }
 
-pub fn is_same(step: &Step, listed: &str, now: &KnownRepository) -> Result<bool> {
-    let before = stored(step.tx(), listed)?.and_then(|its| its.github_id);
-    Ok(before.is_some() && before == now.github_id)
+pub fn is_same_content(one_id: u64, one_commit: &str, other_id: u64, other_commit: &str) -> bool {
+    let are_known = github_id(one_id).is_some() && github_id(other_id).is_some();
+    one_id == other_id || (!are_known && !one_commit.is_empty() && one_commit == other_commit)
 }
 
 pub fn keep(step: &Step, listed: &str, known: &KnownRepository) -> Result<()> {
@@ -189,8 +189,57 @@ pub fn known_as(view: &View, listed: &str) -> Result<Option<KnownRepository>> {
 }
 
 pub fn may_be_another(db: &Connection, listed: &str, now: &KnownRepository) -> Stored<bool> {
-    let before = stored(db, listed)?;
-    Ok(before.is_some_and(|before| before.may_be_another(now)))
+    may_be_another_than(db, listed, None, now)
+}
+
+pub fn may_be_another_than(
+    db: &Connection,
+    listed: &str,
+    fallback: Option<&LastRead>,
+    now: &KnownRepository,
+) -> Stored<bool> {
+    let stored = stored(db, listed)?;
+    let fallback_known = fallback.map(|its| KnownRepository::from(its.clone()));
+    match (stored, fallback_known) {
+        (Some(mut known), fallback) => {
+            if known.github_id.is_none() {
+                known.github_id = fallback.as_ref().and_then(|its| its.github_id);
+            }
+            let conflicts_with_fallback = fallback.is_some_and(|its| {
+                its.github_id.is_some()
+                    && its.github_id != known.github_id
+                    && its.may_be_another(now)
+            });
+            Ok(known.may_be_another(now) || conflicts_with_fallback)
+        }
+        (None, Some(known)) => Ok(known.may_be_another(now)),
+        (None, None) => Ok(false),
+    }
+}
+
+pub fn keep_listed(step: &Step, listed: &str, now: &KnownRepository) -> Result<()> {
+    let known = match stored(step.tx(), listed)? {
+        None => now.clone(),
+        Some(before) if now.source.is_none() => KnownRepository {
+            github_id: before.github_id.or(now.github_id),
+            ..before
+        },
+        Some(before) => KnownRepository {
+            id: match before.id {
+                0 => now.id,
+                id => id,
+            },
+            github_id: before.github_id.or(now.github_id),
+            name: now.name.clone(),
+            commit: now.commit.clone(),
+            source: match now.source {
+                None | Some(CredentialSource::Anonymous) => before.source.or(now.source),
+                signs_in => signs_in,
+            },
+            unproven_commit: None,
+        },
+    };
+    keep(step, listed, &known)
 }
 
 pub fn keep_access(step: &Step, listed: &str, now: &KnownRepository) -> Result<()> {

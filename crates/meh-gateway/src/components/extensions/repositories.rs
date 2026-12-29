@@ -114,6 +114,15 @@ impl Catalog {
         refused.unwrap_or(&self.commit)
     }
 
+    fn last_read(&self) -> LastRead {
+        LastRead {
+            id: self.id,
+            name: self.name.clone(),
+            commit: self.last_commit().clone(),
+            needed_sign_in: false,
+        }
+    }
+
     fn has_its_packages(&self, state: &State) -> bool {
         let mut usable = self.entries.iter().filter(|its| !its.mark.is_empty());
         usable.all(|its| state.packages.contains_key(&its.mark))
@@ -292,12 +301,7 @@ pub(super) async fn look(gateway: Gateway, repository: String) -> Did {
         let has_its_packages = known.has_its_packages(state);
         (view.github().clone(), known, has_its_packages)
     });
-    let last_read = LastRead {
-        id: known.id,
-        name: known.name.clone(),
-        commit: known.last_commit().clone(),
-        needed_sign_in: false,
-    };
+    let last_read = known.last_read();
     let reader = Reader::Extensions;
     let head = shared_repositories::look(&gateway, &repository, reader, last_read).await?;
     let looked_ms = head.looked_ms;
@@ -540,7 +544,7 @@ pub fn list(
     repository: &str,
     (sign_in, asked_in): (SignInUse, Option<ProjectId>),
     its: ToList,
-) -> Result<()> {
+) -> Result<bool> {
     let ToList {
         known,
         has_skills,
@@ -551,20 +555,22 @@ pub fn list(
     let listing = skills_listing(step.mine(), step.settings(), repository, asked_in);
     let listing = listing.map_err(|_| refused(PROJECT_IS_GONE))?;
     let skills_group = listing.and_then(|its| its.group);
-    lists(step, repository, sign_in)?;
     let before = step.mine::<State>().catalogs.get(repository).cloned();
     let before = before.as_deref();
-    let is_same = |its: &Catalog| {
-        shared_repositories::is_same(step, repository, &known).map(|is| is || its.id == known.id)
-    };
-    if !before.map_or(Ok(true), is_same)? || before.is_some_and(|its| its.commit == known.commit) {
-        return Ok(());
+    let fallback = before.map(Catalog::last_read);
+    if shared_repositories::may_be_another_than(step.tx(), repository, fallback.as_ref(), &known)? {
+        return Ok(false);
+    }
+    lists(step, repository, sign_in)?;
+    if before.is_some_and(|its| its.commit == known.commit) {
+        shared_repositories::keep_listed(step, repository, &known)?;
+        return Ok(true);
     }
     for (mark, package) in &packages {
         super::storage::put_package(step, mark, package)?;
     }
     let has_its_skills = has_skills && add_its_skills(step, repository, skills_group.clone())?;
-    shared_repositories::keep(step, repository, &known)?;
+    shared_repositories::keep_listed(step, repository, &known)?;
     let (commit, entries, refused) = match unreadable {
         Some(why) => {
             let commit = known.commit;
@@ -588,7 +594,8 @@ pub fn list(
     if let Some(before) = before {
         catalog.carry_over(before);
     }
-    put(step, repository, catalog)
+    put(step, repository, catalog)?;
+    Ok(true)
 }
 
 pub fn is_installed(step: &mut Step, (id, extension): (u64, &str), asked_ms: u64) -> Result<()> {

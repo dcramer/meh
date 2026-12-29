@@ -210,9 +210,15 @@ impl InstallExtension {
         if all.any(|its| its.id == self.source.id) {
             return Some(self.clone());
         }
-        let are_known = |id| github_id(id).is_some() && github_id(self.source.id).is_some();
         let mut same = self.of_that_name(state);
-        let same = same.find(|(_, its)| its.commit == self.source.commit && !are_known(its.id));
+        let same = same.find(|(_, its)| {
+            crate::shared::repositories::is_same_content(
+                self.source.id,
+                &self.source.commit,
+                its.id,
+                &its.commit,
+            )
+        });
         let mut its = self.clone();
         if let Some((_, same)) = same {
             its.source.id = same.id;
@@ -461,7 +467,8 @@ fn list_its_repository(
     if listed_as.is_empty() {
         let its = ToList::with_one(&action.source, action.has_skills, package)?;
         let with = (SignInUse::Never, action.asked_in);
-        return repositories::list(step, &action.repository(), with, its);
+        repositories::list(step, &action.repository(), with, its)?;
+        return Ok(());
     }
     if action.is_listed(step.mine(), step.settings()) {
         return Ok(());

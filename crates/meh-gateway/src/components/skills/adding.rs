@@ -100,8 +100,7 @@ impl RequestedRepository {
     }
 
     fn is_same_as(&self, at: &AtGitHub) -> bool {
-        let are_known = github_id(self.id).is_some() && github_id(at.id).is_some();
-        self.id == at.id || (!are_known && self.commit == at.commit)
+        repositories::is_same_content(self.id, &self.commit, at.id, &at.commit)
     }
 
     fn shown(&self) -> From {

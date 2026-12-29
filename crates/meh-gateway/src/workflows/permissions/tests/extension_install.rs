@@ -1436,3 +1436,48 @@ async fn a_look_that_took_long_leaves_the_skills_for_later() {
         assert_eq!(read.skills.is_some(), has_skills, "{took}");
     }
 }
+
+#[tokio::test]
+async fn an_extension_look_at_another_groups_skills_repo_does_not_leak_it_or_add_it() {
+    let shop = Shop::with(toy_and_ship()).await;
+    shop.needs_a_sign_in(true);
+    let kept = crate::shared::github::KnownRepository {
+        id: 99,
+        github_id: Some(99),
+        name: "Acme/tools".to_owned(),
+        commit: "old".to_owned(),
+        source: Some(meh_daemon_common::git_credentials::CredentialSource::SignIn),
+        unproven_commit: None,
+    };
+    shop.office
+        .gateway
+        .with(|core| {
+            core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+                step.edit(|state| {
+                    state.skills.insert(
+                        PUBLIC.to_owned(),
+                        meh_link::shared::Skills {
+                            group: Some("secret-group".to_owned()),
+                            sign_in: SignInUse::Never,
+                            ..Default::default()
+                        },
+                    );
+                    Ok(())
+                })?;
+                crate::shared::repositories::keep(step, PUBLIC, &kept)
+            })
+        })
+        .unwrap();
+    let id = shop.asked_for_toy("1").await;
+    let heard = shop.says_yes_and_hears(id).await;
+    assert!(heard.contains("can't be read from here"), "{heard}");
+    assert!(!heard.contains("in their extensions"), "{heard}");
+    assert!(!heard.contains("secret-group"), "{heard}");
+    assert!(!shop.lists_repository());
+    let stored = shop
+        .office
+        .gateway
+        .with(|core| crate::shared::repositories::known_as(&core.view(), PUBLIC))
+        .unwrap();
+    assert_eq!(stored, Some(kept));
+}
