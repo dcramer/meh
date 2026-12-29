@@ -345,6 +345,27 @@ impl Shell {
         );
     }
 
+    pub fn submit_new_device(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some((_, new)) = self.adds_a_device() else {
+            return false;
+        };
+        match &new.view {
+            View::Failed(failed) => {
+                let (host, leaves) = (failed.host.clone(), failed.next == Next::Leave);
+                self.reach_again(host, leaves, window, cx);
+                true
+            }
+            View::Systems => {
+                if !new.ticked.is_empty() {
+                    let all = new.ticked.iter().cloned().map(Pick::Wsl).collect();
+                    self.add_from_here(all, window, cx);
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub fn new_device_next(&mut self, typed: String, window: &mut Window, cx: &mut Context<Self>) {
         let is_shut_in = self.hub.read(cx).is_shut_in();
         if let Some(setup) = &mut self.setup {

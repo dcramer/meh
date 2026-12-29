@@ -18,6 +18,7 @@ mod ssh_connect;
 mod welcome;
 
 use crate::{
+    SubmitDialog,
     app_state::{AppState, Status},
     mascot::Mascot,
     overlays::Then,
@@ -785,6 +786,52 @@ impl Shell {
         cx.notify();
     }
 
+    pub fn submit_setup_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .setup
+            .as_ref()
+            .is_some_and(|setup| setup.reaching.is_some())
+        {
+            return self.submit_reaching(cx);
+        }
+        if self
+            .setup
+            .as_ref()
+            .is_some_and(|setup| setup.switch_to.is_some())
+        {
+            return self.switch_gateway(window, cx);
+        }
+        let Some(setup) = &self.setup else { return };
+        if setup.waiting {
+            return;
+        }
+        if self.is_server_list_open() {
+            self.close_servers(cx);
+        }
+        let Some(setup) = &self.setup else { return };
+        let can_move = matches!(&setup.step, Step::Bring(bring) if bring.can_move());
+        let is_computer = matches!(setup.step, Step::Computer(_));
+        let is_profile = matches!(setup.step, Step::Profile(_));
+        let asks_if_same = matches!(setup.step, Step::Joined { worker, .. } if !setup.is_a_copy
+            && self
+                .hub
+                .read(cx)
+                .index
+                .workers
+                .get(&worker)
+                .is_some_and(|info| info.was.is_some()));
+        if can_move {
+            return self.move_everything(cx);
+        }
+        if asks_if_same
+            || (is_computer && self.submit_new_device(window, cx))
+            || (is_profile && self.submit_installing_agent(window, cx))
+        {
+            return;
+        }
+        self.setup_next(window, cx);
+    }
+
     pub fn setup_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(setup) = &mut self.setup else { return };
         if setup.waiting {
@@ -1411,8 +1458,12 @@ impl Shell {
         let most = size.height - top - px(24.);
         let dialog = ui::popup(cx)
             .focus_trap("setup-dialog", &self.focus)
+            .key_context("Dialog")
             .role(Role::Dialog)
             .aria_label(title.clone())
+            .on_action(cx.listener(|shell, _: &SubmitDialog, window, cx| {
+                shell.submit_setup_dialog(window, cx);
+            }))
             .w(TO_ADD_A_PROFILE.width.min(size.width - px(40.)))
             .max_h(most)
             .when(keeps_its_size, |dialog| {

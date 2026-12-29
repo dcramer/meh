@@ -115,6 +115,7 @@ actions!(
         GoIn,
         GoOut,
         Confirm,
+        SubmitDialog,
         Complete,
         Talk
     ]

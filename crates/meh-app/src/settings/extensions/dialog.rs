@@ -1,5 +1,6 @@
 use super::runs_on::IN_A_DIALOG;
 use crate::{
+    SubmitDialog,
     overlays::{centred, dialog_body, dialog_trouble, tallest_dialog},
     question::DrawnQuestion,
     setup::{TO_ADD_A_PROFILE, top_of_a_setup},
@@ -185,6 +186,14 @@ impl Shell {
         self.fields.extensions.dialog.is_some()
     }
 
+    pub fn extension_dialog_focus(&self) -> Option<FocusHandle> {
+        self.fields
+            .extensions
+            .dialog
+            .as_ref()
+            .map(|it| it.focus.clone())
+    }
+
     pub fn focus_extension_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let dialog = self.fields.extensions.dialog.as_ref();
         dialog.inspect(|it| it.focus.focus(window, cx)).is_some()
@@ -352,6 +361,21 @@ impl Shell {
         });
     }
 
+    fn submit_extension_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let foot = self
+            .fields
+            .extensions
+            .dialog
+            .as_ref()
+            .map(|dialog| self.foot_of(dialog));
+        match foot {
+            Some(Foot::Add { .. }) => self.adds_it(window, cx),
+            Some(Foot::SetUp { .. }) => self.sets_it_up(window, cx),
+            Some(Foot::Done) => drop(self.close_extension_dialog(window, cx)),
+            Some(Foot::Later) | None => {}
+        }
+    }
+
     fn foot_of(&self, dialog: &Dialog) -> Foot {
         let page = self.known_page(dialog.id);
         let is_starting = match dialog.step {
@@ -454,8 +478,12 @@ impl Shell {
         let most = tallest_dialog(top, size.height).max(height);
         let box_ = ui::popup(cx)
             .focus_trap("extension-dialog", &dialog.focus)
+            .key_context("Dialog")
             .role(Role::Dialog)
             .aria_label(title.clone())
+            .on_action(cx.listener(|shell, _: &SubmitDialog, window, cx| {
+                shell.submit_extension_dialog(window, cx);
+            }))
             .w(width)
             .min_h(height)
             .max_h(most)
@@ -488,12 +516,7 @@ impl Shell {
                     return;
                 }
                 cx.stop_propagation();
-                match dialog.map(|dialog| shell.foot_of(dialog)) {
-                    Some(Foot::Add { .. }) => shell.adds_it(window, cx),
-                    Some(Foot::SetUp { .. }) => shell.sets_it_up(window, cx),
-                    Some(Foot::Done) => drop(shell.close_extension_dialog(window, cx)),
-                    Some(Foot::Later) | None => {}
-                }
+                shell.submit_extension_dialog(window, cx);
             }))
             .on_mouse_down_out(cx.listener(|shell, _, window, cx| {
                 if shell.over.is_none() {

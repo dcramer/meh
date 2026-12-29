@@ -334,6 +334,25 @@ impl Shell {
         ui::icon(&icon).size(px(16.)).text_color(look(cx).text)
     }
 
+    pub fn submit_installing_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let is_devices = matches!(
+            self.setup.as_ref().map(|setup| &setup.step),
+            Some(Step::Profile(adding)) if matches!(adding.stage, Stage::Devices)
+        );
+        if !is_devices {
+            return false;
+        }
+        let id = self
+            .page_of_its_agent()
+            .and_then(|page| page.agent.as_ref()?.starts_with);
+        if let Some(id) = id {
+            self.close_setup(window, cx);
+            self.new_thread_with(id, window, cx);
+            return true;
+        }
+        false
+    }
+
     pub(super) fn render_where_it_installs(
         &self,
         cx: &mut Context<Self>,

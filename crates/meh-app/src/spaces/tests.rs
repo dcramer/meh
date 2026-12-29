@@ -74,6 +74,25 @@ impl Its {
         (space, its.thread_id)
     }
 
+    async fn presses(&self, key: &'static str, cx: &mut AsyncApp) {
+        let keystroke = Keystroke::parse(key).unwrap();
+        let past = std::time::Instant::now()
+            .checked_sub(std::time::Duration::from_secs(1))
+            .unwrap();
+        self.does(cx, |shell, _, _| {
+            shell.prompt_enter_guard.release_enter(past);
+        });
+        let input = PlatformInput::KeyDown(KeyDownEvent {
+            keystroke,
+            is_held: false,
+            prefer_character_input: false,
+        });
+        self.window
+            .update(cx, |_, window, cx| window.dispatch_event(input, cx))
+            .unwrap();
+        draws(2, self.window, cx).await;
+    }
+
     async fn draws_every_panel(&self, cx: &mut AsyncApp) {
         for panel in [
             SpacePanel::Brief,
@@ -240,5 +259,105 @@ fn a_space_is_made_begun_and_deleted_from_the_window() {
             let threads = &shell.hub.read(cx).index.threads;
             assert!(below.iter().all(|id| threads.contains_key(id)));
         });
+    });
+}
+
+#[test]
+fn ctrl_enter_submits_dialogs() {
+    let name = "spaces::tests::ctrl_enter_submits_dialogs";
+    runs_in_a_window(name, Scenario::Spaces, async |shell, window, cx| {
+        let its = Its { shell, window };
+
+        its.does(cx, |shell, window, cx| shell.new_space(window, cx));
+        draws(2, window, cx).await;
+        its.does(cx, |shell, window, cx| {
+            let Some(Step::Space(creating)) = shell.setup.as_ref().map(|setup| &setup.step) else {
+                panic!("new space dialog is open");
+            };
+            let form = creating.form.clone();
+            form.update(cx, |form, cx| {
+                form.types("Workshop", "Line one", window, cx);
+                form.focus_brief(window, cx);
+            });
+        });
+        draws(2, window, cx).await;
+
+        its.presses("enter", cx).await;
+        its.does(cx, |shell, _, cx| {
+            let Some(Step::Space(creating)) = shell.setup.as_ref().map(|setup| &setup.step) else {
+                panic!("plain enter in brief must not submit new space");
+            };
+            assert!(creating.form.read(cx).brief_value(cx).contains('\n'));
+        });
+
+        its.presses("ctrl-enter", cx).await;
+        its.waits("new space created with ctrl-enter", cx, |shell, cx| {
+            shell.setup.is_none()
+                && named(shell, "Workshop", cx)
+                    .is_some_and(|(_, summary)| shell.at == At::Thread(summary.thread_id))
+        })
+        .await;
+
+        let (workshop, _) = its.does(cx, |shell, _, cx| named(shell, "Workshop", cx).unwrap());
+        its.does(cx, |shell, window, cx| {
+            shell.rename_space(workshop, "Workshop", window, cx);
+        });
+        draws(2, window, cx).await;
+        its.does(cx, |shell, window, cx| {
+            let Some(Overlay::Dialog(dialog)) = &shell.over else {
+                panic!("rename dialog is open");
+            };
+            let field = dialog.field.clone().unwrap();
+            field.update(cx, |field, cx| {
+                field.set_value("Studio".to_owned(), window, cx);
+                field.focus(window, cx);
+            });
+        });
+        draws(2, window, cx).await;
+        its.presses("ctrl-enter", cx).await;
+        its.waits("renamed space with ctrl-enter", cx, |shell, cx| {
+            shell.over.is_none() && named(shell, "Studio", cx).is_some()
+        })
+        .await;
+
+        its.does(cx, |shell, window, cx| {
+            shell.delete_space(workshop, window, cx);
+        });
+        draws(2, window, cx).await;
+        its.presses("enter", cx).await;
+        its.does(cx, |shell, _, _| {
+            assert!(
+                matches!(shell.over, Some(Overlay::Dialog(_))),
+                "plain enter must not confirm removal"
+            );
+        });
+        its.presses("ctrl-enter", cx).await;
+        its.waits("deleted space with ctrl-enter", cx, |shell, cx| {
+            shell.over.is_none() && named(shell, "Studio", cx).is_none()
+        })
+        .await;
+
+        its.does(cx, |shell, window, cx| {
+            shell.new_space(window, cx);
+            let Some(Step::Space(creating)) = shell.setup.as_ref().map(|setup| &setup.step) else {
+                panic!("new space dialog is open");
+            };
+            let form = creating.form.clone();
+            form.update(cx, |form, cx| form.types("Attic", "", window, cx));
+            let unmounted = cx.focus_handle();
+            unmounted.focus(window, cx);
+        });
+        draws(2, window, cx).await;
+        its.presses("ctrl-enter", cx).await;
+        its.waits(
+            "new space submitted after unmounted focus recovered",
+            cx,
+            |shell, cx| {
+                shell.setup.is_none()
+                    && named(shell, "Attic", cx)
+                        .is_some_and(|(_, summary)| shell.at == At::Thread(summary.thread_id))
+            },
+        )
+        .await;
     });
 }

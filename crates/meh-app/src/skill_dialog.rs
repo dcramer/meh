@@ -1,4 +1,5 @@
 use crate::{
+    SubmitDialog,
     overlays::{
         Dialog, Overlay, Then, centred, confirmation::Confirmation, confirmation_says, dialog_body,
         scroll_bar,
@@ -460,9 +461,12 @@ impl Shell {
         };
         let box_ = ui::popup(cx)
             .focus_trap("over", &self.list_focus)
-            .key_context("List")
+            .key_context("List Dialog")
             .role(Role::Dialog)
             .aria_label(dialog.of.name().to_owned())
+            .on_action(cx.listener(|shell, _: &SubmitDialog, window, cx| {
+                shell.submit_overlay_dialog(window, cx);
+            }))
             .w(WIDTH.min(seen.width - BESIDE))
             .h(TALL.min(seen.height - ABOVE - BELOW))
             .p(px(18.))

@@ -105,7 +105,7 @@ impl Shell {
         cx.notify();
     }
 
-    fn switch_gateway(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn switch_gateway(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let to = self.setup.as_mut().and_then(|setup| setup.switch_to.take());
         let Some(SwitchTo {
             addresses, code, ..
@@ -256,6 +256,20 @@ impl Shell {
             reaching.last_asked = Some(question.words.clone());
             reaching.answer = answer;
             reaching.asks = Some(question);
+        }
+    }
+
+    pub fn submit_reaching(&mut self, cx: &mut Context<Self>) {
+        let kind = self
+            .setup
+            .as_ref()
+            .and_then(|setup| setup.reaching.as_ref())
+            .and_then(|reaching| reaching.asks.as_ref())
+            .map(|question| &question.kind);
+        match kind {
+            Some(Kind::Secret) => self.answer_ssh_typed(cx),
+            Some(Kind::Trust { .. } | Kind::YesOrNo) => self.answer_ssh("yes".into(), cx),
+            Some(Kind::Notice) | None => {}
         }
     }
 

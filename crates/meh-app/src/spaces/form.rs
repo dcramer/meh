@@ -197,6 +197,16 @@ impl SpaceForm {
         self.typed_name(cx);
     }
 
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn focus_brief(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.brief.update(cx, |field, cx| field.focus(window, cx));
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn brief_value(&self, cx: &App) -> String {
+        self.brief.read(cx).value().to_string()
+    }
+
     pub fn focus_name(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.name.update(cx, |field, cx| field.focus(window, cx));
     }

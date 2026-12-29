@@ -3,8 +3,8 @@ use crate::CloseWindow;
 use crate::{
     ActualSize, ClearTerminal, CloseTabOrWindow, Complete, Confirm, Dismiss, Down, FindFile,
     FullScreen, GoIn, GoOut, Jump, MoveTab, NewThread, NextTab, NextThread, NextWaiting, OpenNth,
-    OpenSettings, Pick, PreviousTab, PreviousThread, Quit, ShowKeys, Talk, ThreadAbove,
-    ThreadBelow, ToggleSidePanel, ToggleSidebar, ToggleTerminal, Up, ZoomIn, ZoomOut,
+    OpenSettings, Pick, PreviousTab, PreviousThread, Quit, ShowKeys, SubmitDialog, Talk,
+    ThreadAbove, ThreadBelow, ToggleSidePanel, ToggleSidebar, ToggleTerminal, Up, ZoomIn, ZoomOut,
 };
 #[cfg(target_os = "macos")]
 use crate::{CloseAll, Dictate, Hide, HideOthers, Minimize, MinimizeAll, ShowEmoji};
@@ -164,6 +164,10 @@ macro_rules! shortcuts {
                 all.push(KeyBinding::new("down", Down, Some(context)));
                 all.push(KeyBinding::new("enter", Confirm, Some(context)));
             }
+            for context in ["Dialog", "Dialog > Input"] {
+                all.push(KeyBinding::new(pressed!(main "enter"), SubmitDialog, Some(context)));
+            }
+            all.push(KeyBinding::new(pressed!(main "enter"), NoAction, Some("Terminal")));
             all.push(KeyBinding::new("down", Down, Some("Servers > Input")));
             all.push(KeyBinding::new("tab", Complete, Some("Naming > Input")));
             for context in ["Menu", "Searched > Input"] {
@@ -590,6 +594,30 @@ mod tests {
             for keys in ALSO_NEXT_TAB {
                 assert_eq!(runs(keys, inside)[0], "meh::NextTab", "{keys} {inside:?}");
             }
+        }
+    }
+
+    #[test]
+    fn a_dialog_submits_with_ctrl_or_cmd_enter_even_from_an_input() {
+        let submit = pressed!(main "enter");
+        for inside in [
+            &["Root", "Shell", "Dialog"][..],
+            &["Root", "Shell", "Dialog", "Input"],
+            &["Root", "Shell", "List Dialog"],
+            &["Root", "Shell", "List Dialog", "Input"],
+        ] {
+            assert_eq!(runs(submit, inside)[0], "meh::SubmitDialog", "{inside:?}");
+        }
+        assert_eq!(
+            runs("enter", &["Root", "Shell", "List Dialog", "Input"])[0],
+            "meh::Confirm"
+        );
+        assert_eq!(
+            runs(submit, &["Root", "Shell", "Dialog", "Terminal"]),
+            [""; 0]
+        );
+        for outside in [&["Root", "Shell"][..], &["Root", "Shell", "Input"]] {
+            assert_eq!(runs(submit, outside), [""; 0], "{outside:?}");
         }
     }
 

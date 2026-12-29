@@ -2,7 +2,7 @@ pub mod confirmation;
 mod permission;
 
 use crate::{
-    icon_tiles, keys, notifications,
+    SubmitDialog, icon_tiles, keys, notifications,
     picker::{self, Picking},
     question::DrawnQuestion,
     quick_open::{self, Search},
@@ -1141,6 +1141,19 @@ impl Shell {
         }
     }
 
+    pub(crate) fn submit_overlay_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_confirming() && self.blocks_prompt_enter() {
+            return;
+        }
+        match &self.over {
+            Some(Overlay::Dialog(_)) => self.agree(window, cx),
+            Some(Overlay::Skill(_)) if self.open_skill_asks() => {
+                self.turn_open_skill_on(window, cx);
+            }
+            _ => {}
+        }
+    }
+
     pub(crate) fn agree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Overlay::Dialog(dialog)) = &self.over else {
             return;
@@ -1863,9 +1876,12 @@ impl Shell {
         let body: Vec<_> = text.into_iter().chain(details).collect();
         let box_ = ui::popup(cx)
             .focus_trap("over", &self.list_focus)
-            .key_context("List")
+            .key_context("List Dialog")
             .role(Role::Dialog)
             .aria_label(dialog.title.clone())
+            .on_action(cx.listener(|shell, _: &SubmitDialog, window, cx| {
+                shell.submit_overlay_dialog(window, cx);
+            }))
             .w(width)
             .p(px(18.))
             .gap(px(8.))

@@ -2585,6 +2585,7 @@ impl Render for Shell {
         let place = {
             let (region, holes) = (self.region.clone(), self.holes.clone());
             let (page, under) = (self.page.clone(), self.under.clone());
+            let shell_weak = cx.weak_entity();
             let can_join = self.can_join;
             let strip_on = self.has_active_tab();
             let webs = self
@@ -2594,6 +2595,7 @@ impl Render for Shell {
             let webs: Vec<_> = webs.collect();
             move |_: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
                 window.defer(cx, move |window, cx| {
+                    let _ = shell_weak.update(cx, |shell, cx| shell.keep_dialog_focus(window, cx));
                     let holes = holes.0.borrow();
                     let (scale, zoom) = (window.scale_factor(), zoom::zoom(cx));
                     page.update(cx, |page, _| {
@@ -2853,6 +2855,24 @@ pub fn logo_with_face(asleep: bool, cx: &App) -> Div {
 }
 
 impl Shell {
+    fn keep_dialog_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.over.is_some() {
+            return;
+        }
+        if let Some(focus) = self.extension_dialog_focus() {
+            if focus.is_rendered(window) && !focus.contains_focused(window, cx) {
+                focus.focus(window, cx);
+            }
+            return;
+        }
+        if self.setup.as_ref().is_some_and(Setup::is_dialog)
+            && self.focus.is_rendered(window)
+            && !self.focus.contains_focused(window, cx)
+        {
+            self.focus.focus(window, cx);
+        }
+    }
+
     pub fn show_jump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.setup.is_none() {
             self.show_list(Kind::Jump, window, cx);

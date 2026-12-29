@@ -50,6 +50,16 @@ enum Doing {
     Letting,
 }
 
+impl Bring {
+    pub fn can_move(&self) -> bool {
+        self.doing == Doing::Nothing
+            && matches!(
+                (&self.has, self.asks),
+                (None, Asks::WhatToUse) | (_, Asks::ToReplace)
+            )
+    }
+}
+
 impl Shell {
     pub fn is_connected(&self, cx: &App) -> bool {
         let hub = self.hub.read(cx);
@@ -277,7 +287,7 @@ impl Shell {
         self.switch_to(there, key, wsl, cx);
     }
 
-    fn move_everything(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn move_everything(&mut self, cx: &mut Context<Self>) {
         let Some(link) = self.link(cx) else {
             return self.setup_failed("This app isn't connected to your gateway.".into(), cx);
         };
@@ -527,5 +537,46 @@ impl Shell {
                 .into_any_element(),
         );
         (title, content)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meh_proto::id::DeviceId;
+    use std::prelude::v1::test;
+
+    fn bring(has: Option<&str>, asks: Asks, doing: Doing) -> Bring {
+        let key = DeviceKey::generate();
+        Bring {
+            there: Paired {
+                gateway: DeviceId::made_at(1),
+                gateway_key: key.public(),
+                gateway_name: "atlas".into(),
+                device: DeviceId::made_at(2),
+                addresses: vec![],
+                certificate: meh_link::pairing::Bytes(vec![]),
+            },
+            key,
+            wsl: None,
+            has: has.map(str::to_owned),
+            asks,
+            doing,
+            updating: None,
+        }
+    }
+
+    #[test]
+    fn bring_only_moves_on_the_final_confirmation_screen() {
+        assert!(!bring(None, Asks::WhatItsFor, Doing::Nothing).can_move());
+        assert!(!bring(None, Asks::AboutOld, Doing::Nothing).can_move());
+        assert!(bring(None, Asks::WhatToUse, Doing::Nothing).can_move());
+        assert!(bring(None, Asks::ToReplace, Doing::Nothing).can_move());
+        assert!(!bring(Some("2 projects"), Asks::WhatItsFor, Doing::Nothing).can_move());
+        assert!(!bring(Some("2 projects"), Asks::WhatToUse, Doing::Nothing).can_move());
+        assert!(!bring(Some("2 projects"), Asks::AboutOld, Doing::Nothing).can_move());
+        assert!(bring(Some("2 projects"), Asks::ToReplace, Doing::Nothing).can_move());
+        assert!(!bring(None, Asks::WhatToUse, Doing::Moving).can_move());
+        assert!(!bring(Some("2 projects"), Asks::ToReplace, Doing::Joining).can_move());
     }
 }

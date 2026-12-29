@@ -253,12 +253,48 @@ macro_rules! in_both_dialogs {
 in_both_dialogs!(
     only_a_second_look_says_yes_to_a_changed_request,
     a_held_enter_and_a_click_beside_it_do_nothing_yet,
+    ctrl_enter_respects_reading_time_and_held_repeat,
     a_page_opens_the_dialog_and_answers_nothing,
     no_link_opens_the_dialog_or_answers,
     an_answer_from_elsewhere_takes_the_yes_away,
     what_it_cant_draw_gets_no_yes,
     without_the_gateway_theres_no_yes_until_its_back,
 );
+
+fn ctrl_enter_respects_reading_time_and_held_repeat(name: &str, shows: Shows) {
+    runs(name, shows, async |its, _, cx| {
+        let permission = its.reviews("Postgres", cx).await;
+        its.shows("Add Postgres?", cx).await;
+        let stage = |cx: &mut AsyncApp| its.row(permission, cx).map(|row| row.stage);
+        let ctrl_enter = |is_held| {
+            PlatformInput::KeyDown(KeyDownEvent {
+                keystroke: Keystroke::parse("ctrl-enter").unwrap(),
+                is_held,
+                prefer_character_input: false,
+            })
+        };
+
+        its.is_reading_it(cx);
+        its.does(cx, |shell, _, _| {
+            shell
+                .prompt_enter_guard
+                .release_enter(Instant::now().checked_sub(READ).unwrap());
+        });
+        its.is_sent(ctrl_enter(false), cx).await;
+        assert_eq!(stage(cx), Some(PermissionStage::Waiting), "it's too soon");
+        assert!(its.is_asking(cx));
+
+        its.has_read_it(cx);
+        its.is_sent(ctrl_enter(true), cx).await;
+        assert_eq!(stage(cx), Some(PermissionStage::Waiting), "it's held");
+        assert!(its.is_asking(cx));
+
+        its.presses("ctrl-enter", cx).await;
+        its.waits("it closes", cx, |shell, _| shell.over.is_none())
+            .await;
+        assert_ne!(stage(cx), Some(PermissionStage::Waiting));
+    });
+}
 
 fn a_held_enter_and_a_click_beside_it_do_nothing_yet(name: &str, shows: Shows) {
     runs(name, shows, async |its, _, cx| {
