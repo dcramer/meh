@@ -19,7 +19,7 @@ test("the design's colours are the app's", () => {
 });
 
 test("the iPhone app's type is the design's", () => {
-  const swift = read("ios/Meh/Type.swift");
+  const swift = read("ios/Meh/Typography.swift");
   const size = (name) => Number(swift.match(new RegExp(`static let ${name}: CGFloat = (\\d+)`))[1]);
   for (const name of ["title", "body", "control", "note"]) assert.equal(`${size(name)}px`, design.typography[name].fontSize, name);
   const fonts = [...read("crates/meh-app/src/theme.rs").matchAll(/fonts\/([\w-]+\.ttf)/g)].map(([, file]) => file);

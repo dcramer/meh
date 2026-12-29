@@ -10,9 +10,9 @@ rule:
 id: android-device-kind-in-one-place
 language: kotlin
 severity: error
-message: Whether Android is on a tablet or a phone is decided once in Kit.kt. Ask deviceKind() instead of reading smallestScreenWidthDp directly.
+message: Whether Android is on a tablet or a phone is decided once in UiPrimitives.kt. Ask deviceKind() instead of reading smallestScreenWidthDp directly.
 files: ['android/app/src/**']
-ignores: ['android/app/src/main/java/tools/meh/phone/Kit.kt']
+ignores: ['android/app/src/main/java/tools/meh/phone/UiPrimitives.kt']
 rule:
   kind: simple_identifier
   regex: '^smallestScreenWidthDp$'

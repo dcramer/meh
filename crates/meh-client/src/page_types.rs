@@ -66,7 +66,7 @@ const SAMPLES: &str = "../../web/conversation/test/from-rust.ts";
 const COLUMN_FOR_THE_PAGE: &str = "../../web/conversation/src/column.css";
 const COLUMN_FOR_SWIFT: &str = "../../ios/Meh/Column.swift";
 const CORNERS_FOR_THE_PAGE: &str = "../../web/conversation/src/corners.css";
-const CORNERS_FOR_SWIFT: &str = "../../ios/Meh/Rounded.swift";
+const CORNERS_FOR_SWIFT: &str = "../../ios/Meh/CornerRadius.swift";
 const TOKENS_FOR_EXTENSIONS: &str = "../../web/conversation/src/frame/tokens.css";
 const FOR_AN_EXTENSION: &str = "../meh-extensions/thread_activity.d.ts";
 const WIDTH: usize = 100;
@@ -1304,5 +1304,5 @@ fn the_page_and_the_mobile_apps_are_as_round() {
     is_up_to_date(CORNERS_FOR_THE_PAGE, &corners_for_the_page());
     is_up_to_date(TOKENS_FOR_EXTENSIONS, &tokens_for_extensions());
     is_up_to_date(CORNERS_FOR_SWIFT, &corners_for_swift());
-    kotlin_is_up_to_date("Rounded.kt", &corners_for_kotlin());
+    kotlin_is_up_to_date("CornerRadius.kt", &corners_for_kotlin());
 }
