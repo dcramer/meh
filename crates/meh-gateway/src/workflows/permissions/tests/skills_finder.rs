@@ -898,8 +898,9 @@ async fn a_signed_skills_look_allows_the_sign_in_only_for_that_name() {
         library.office.bench.is_in_github("dana", 1, u64::MAX);
         if had_extensions {
             library.office.edits(|state| {
-                let mut its = meh_link::shared::ExtensionRepository::default();
-                its.sign_in = SignInUse::Never;
+                let its = meh_link::shared::ExtensionRepository {
+                    sign_in: SignInUse::Never,
+                };
                 state.extension_repositories.insert(ITS.to_owned(), its);
             });
         }
