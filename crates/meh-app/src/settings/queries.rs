@@ -4,7 +4,6 @@ use crate::{
 };
 use gpui_kit::{App, Context};
 use meh_client::{
-    activity::Asked,
     connectors::{OffersFor, page_of, tools_of},
     provider_keys,
     query::{LiveQueries, LiveQuery, Shows},
@@ -13,7 +12,6 @@ use meh_client::{
 };
 use meh_link::{
     api::{
-        activity::Activity,
         connectors::{ConnectorPage, GetConnector, Offers},
         devices::GetLoad,
         extensions::{
@@ -38,7 +36,6 @@ use std::sync::Arc;
 #[derive(Default)]
 pub struct Shown {
     usage: LiveQueries<EachDayKept>,
-    activity: Option<LiveQuery<Asked>>,
     loads: LiveQueries<GetLoad>,
     archived: Option<LiveQuery<ListArchived>>,
     guides: LiveQueries<GetProjectGuide>,
@@ -109,13 +106,6 @@ impl Shell {
         let index = &board.index;
         let shown = &mut self.fields.shown;
         shown.usage.are(board, shows_usage.then_some(EachDayKept));
-        let asked = &self.fields.activity.asked;
-        match &mut shown.activity {
-            shown if at != At::Activity => *shown = None,
-            Some(shown) if shown.of() == asked => {}
-            Some(shown) => shown.turns_to(asked.clone()),
-            none => *none = Some(board.shows(asked.clone())),
-        }
         shown.loads.are(
             board,
             device.map(|device| GetLoad {
@@ -170,11 +160,6 @@ impl Shell {
         let fresh: Vec<_> = [list.is()].into_iter().chain(page).collect();
         self.fields.extensions.follow(&fresh);
         self.follow_notifications(cx);
-    }
-
-    pub fn activity_shown(&self) -> Shows<Activity> {
-        let shown = self.fields.shown.activity.as_ref();
-        shown.map_or(Shows::NotYet { is_slow: false }, LiveQuery::now)
     }
 
     pub(super) fn usage_kept(&self) -> Shows<UsageKept> {

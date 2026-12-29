@@ -104,9 +104,7 @@ impl Its {
     }
 
     fn typed(&self, cx: &mut AsyncApp) -> String {
-        self.does(cx, |shell, _, cx| {
-            shell.composer.field.read(cx).value().to_string()
-        })
+        self.does(cx, |shell, _, cx| shell.composer.value(cx).to_string())
     }
 }
 
@@ -370,7 +368,7 @@ fn forwarded_enter_does_not_replace_selected_text_with_newline() {
                 let At::Thread(thread) = shell.at else {
                     panic!("a thread is open");
                 };
-                shell.composer.field.update(cx, |field, cx| {
+                shell.composer.field_for_test().update(cx, |field, cx| {
                     field.set_value("Here's the clay.".to_owned(), window, cx);
                     field.set_selected_range(0.."Here's the clay.".len(), cx);
                 });
@@ -387,14 +385,14 @@ fn forwarded_enter_does_not_replace_selected_text_with_newline() {
                     rows.len(),
                     1,
                     "selected text should submit instead of becoming \\n; field={:?}",
-                    shell.composer.field.read(cx).value()
+                    shell.composer.value(cx)
                 );
                 let unsent = board.outbox().get(rows[0].id).unwrap();
                 assert_eq!(
                     texts(&unsent.content).collect::<Vec<_>>(),
                     vec!["Here's the clay."]
                 );
-                assert_eq!(shell.composer.field.read(cx).value().as_str(), "");
+                assert_eq!(shell.composer.value(cx).as_str(), "");
             });
             its.conversation_sends("لا", false, cx).await;
             assert_eq!(its.typed(cx), "لا");

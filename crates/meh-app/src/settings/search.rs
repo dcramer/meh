@@ -66,25 +66,6 @@ impl Shell {
         self.search_field(page.name(), words.into(), true, window, cx)
     }
 
-    pub(crate) fn search_box(
-        &mut self,
-        what: &'static str,
-        words: SharedString,
-        focus: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Search {
-        let search = self.search_field(what, words, false, window, cx);
-        if focus && let Some(field) = self.fields.searches.get(what) {
-            field.update(cx, |field, cx| field.focus(window, cx));
-        }
-        search
-    }
-
-    pub(crate) fn clear_search(&mut self, what: &'static str) {
-        self.fields.searches.remove(what);
-    }
-
     fn search_field(
         &mut self,
         what: &'static str,

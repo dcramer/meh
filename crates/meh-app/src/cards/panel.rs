@@ -1008,10 +1008,9 @@ impl PanelView {
         let Some(field) = field.filter(|_| !self.is_waits(cx)) else {
             return;
         };
-        if field.read(cx).is_composing() {
+        let Some(text) = crate::draft_field::input_text_for_submit(&field, cx) else {
             return;
-        }
-        let text = field.read(cx).value();
+        };
         let draft = typed.draft_in(Some(self.thread), Some(&self.panel));
         let drafts = self.hub.read(cx).drafts();
         let said = draft.as_ref().and_then(|of| drafts.says(of, &text));
@@ -1482,14 +1481,10 @@ impl ViewHost for PanelViewHost<'_> {
                     });
                 }
                 if matches!(event, InputEvent::Change) {
-                    let state = field.read(cx);
                     if let Some(draft) = draft.as_ref() {
-                        if !state.is_composing() {
-                            let text = state.value();
-                            hub.update(cx, |hub, cx| hub.types(draft, &text, cx));
-                        }
+                        crate::draft_field::sync_input_to_draft(&field, draft, &hub, cx);
                     } else {
-                        let is_dirty = state.value().as_str() != typed.initial.as_str();
+                        let is_dirty = field.read(cx).value().as_str() != typed.initial.as_str();
                         let key = its.clone();
                         let _ = entity.update(cx, |this, _| {
                             if is_dirty {

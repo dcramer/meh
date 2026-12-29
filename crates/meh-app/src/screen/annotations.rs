@@ -184,7 +184,9 @@ impl Screen {
                          cx: &mut Context<Self>| match event {
                 InputEvent::PressEnter { .. } => screen.says_it(cx),
                 InputEvent::Change => {
-                    cx.emit(Did::Wrote(field.read(cx).value().to_string()));
+                    if let Some(value) = crate::draft_field::input_text_for_submit(field, cx) {
+                        cx.emit(Did::Wrote(value.to_string()));
+                    }
                     cx.notify();
                 }
                 _ => {}
@@ -200,11 +202,10 @@ impl Screen {
         let (Some(note), Some(field)) = (&self.note, &self.field) else {
             return;
         };
-        let field = field.read(cx);
-        if field.is_composing() {
+        let Some(value) = crate::draft_field::input_text_for_submit(field, cx) else {
             return;
-        }
-        let text = field.value().trim().to_owned();
+        };
+        let text = value.trim().to_owned();
         if text.is_empty() {
             return;
         }

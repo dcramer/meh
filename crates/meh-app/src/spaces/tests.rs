@@ -231,7 +231,7 @@ fn a_space_is_made_begun_and_deleted_from_the_window() {
             });
             shell
                 .composer
-                .field
+                .field_for_test()
                 .update(cx, |field, cx| field.set_value("Plan the beds", window, cx));
             shell.send(window, cx);
         });
@@ -1062,16 +1062,13 @@ fn promote_to_space_menu_prefill_and_seeded_draft() {
             assert!(shell.space_to_start(cx).is_some(), "space is still unbegun");
             let of = Of::Thread(summary.thread_id);
             assert_eq!(shell.hub.read(cx).drafts().text(&of), expected_draft);
-            assert_eq!(
-                shell.composer.field.read(cx).value().as_str(),
-                expected_draft
-            );
+            assert_eq!(shell.composer.value(cx).as_str(), expected_draft);
             assert!(shell.composer.is_focused(window, cx));
 
             let edited = format!("{expected_draft} Focus on edge cases.");
             shell
                 .composer
-                .field
+                .field_for_test()
                 .update(cx, |field, cx| field.set_value(edited.clone(), window, cx));
             shell.composer_changed(cx);
             assert_eq!(shell.hub.read(cx).drafts().text(&of), edited);
@@ -1105,10 +1102,7 @@ fn promote_to_space_menu_prefill_and_seeded_draft() {
             );
             let of = Of::Thread(summary.thread_id);
             assert_eq!(shell.hub.read(cx).drafts().text(&of), expected_chat_draft);
-            assert_eq!(
-                shell.composer.field.read(cx).value().as_str(),
-                expected_chat_draft
-            );
+            assert_eq!(shell.composer.value(cx).as_str(), expected_chat_draft);
             assert!(shell.composer.is_focused(window, cx));
         });
     });

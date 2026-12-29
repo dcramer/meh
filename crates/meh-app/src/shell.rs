@@ -8,6 +8,7 @@ use crate::{
     GoOut, Jump, Minimize, MoveTab, NewThread, NextTab, NextThread, NextWaiting, OpenNth,
     OpenSettings, Pick, PreviousTab, PreviousThread, ShowKeys, Talk as TalkAction, ThreadAbove,
     ThreadBelow, ToggleSidePanel, ToggleSidebar, ToggleTerminal, Up, ZoomWindow,
+    activity::{ActivityEvent, ActivityView},
     app_state::{AppState, AppStateEvent, Status, hub},
     cards::OpenCard,
     composer::{Composer, PromptEnterGuard, is_plain_enter},
@@ -231,6 +232,7 @@ pub struct Shell {
     pub cards: Cards<Box<dyn OpenCard>>,
     pub in_projects: InProjects,
     pub html: Entity<HtmlView>,
+    activity: Entity<ActivityView>,
     pub held: Option<WeakEntity<Held>>,
     pub(crate) tab_drag: Option<ActiveTabDrag>,
     pub(crate) tab_drag_row: Region,
@@ -522,12 +524,21 @@ impl Shell {
                 }
             }),
         );
+        let holes = Holes::default();
+        let activity = cx.new(|cx| ActivityView::new(hub.clone(), holes.clone(), cx));
+        watching.push(cx.subscribe_in(
+            &activity,
+            window,
+            |shell, _, event, window, cx| match event {
+                ActivityEvent::OpenThread(thread) => shell.go(At::Thread(*thread), window, cx),
+            },
+        ));
         let composer = Composer::new(window, cx);
         let mut shell = Self {
             hub,
             page,
             page_failed: None,
-            holes: Holes::default(),
+            holes,
             spots: Spots::default(),
             room: Rc::default(),
             away: Rc::default(),
@@ -550,6 +561,7 @@ impl Shell {
             cards: Cards::new(),
             in_projects: InProjects::default(),
             html,
+            activity,
             held: None,
             tab_drag: None,
             tab_drag_row: Rc::default(),
@@ -1072,6 +1084,24 @@ impl Shell {
         self.go_with_focus(at, TabFocus::Restore, window, cx);
     }
 
+    pub fn show_activity(
+        &mut self,
+        asked: meh_client::activity::Asked,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.hub.read(cx).shut_out().is_some() {
+            return;
+        }
+        self.activity.update(cx, |view, cx| view.prepare(asked, cx));
+        self.go(At::Activity, window, cx);
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn activity_for_test(&self) -> &Entity<ActivityView> {
+        &self.activity
+    }
+
     pub(crate) fn go_to_conversation(
         &mut self,
         thread: ThreadId,
@@ -1285,6 +1315,7 @@ impl Shell {
         self.kept.folded.clear();
         self.kept.other_threads_open = false;
         self.fields = Fields::default();
+        self.activity.update(cx, |view, cx| view.reset(cx));
         self.in_projects = InProjects::default();
         self.page.update(cx, |page, _| page.close());
         self.tab_row_root = None;
@@ -1413,6 +1444,8 @@ impl Shell {
         });
         self.fill_composer(window, cx);
         self.fields = std::mem::take(&mut self.fields).start_over();
+        self.activity
+            .update(cx, |view, cx| view.set_active(at == At::Activity, cx));
         self.arrive_at_settings(window, cx);
         self.side_opened_at(focus, window, cx);
         if let (At::Thread(thread), Some((tab, in_tab))) = (at, open_in_tab) {
@@ -2323,7 +2356,7 @@ impl Shell {
             At::New(_) => (div().into_any_element(), true),
             At::Licenses => (self.render_licenses(), false),
             At::Notifications => (self.render_notifications(cx), false),
-            At::Activity => (self.render_activity(window, cx), false),
+            At::Activity => (self.activity.clone().into_any_element(), false),
             At::Extension(project, id, page) => {
                 (self.render_in_project(project, id, page, window, cx), false)
             }

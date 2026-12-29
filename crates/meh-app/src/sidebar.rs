@@ -242,6 +242,15 @@ impl Shell {
             .into_any_element()
     }
 
+    fn render_activity_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let look = look(cx);
+        ui::icon_button("activity", "chart-column", "Activity", &self.holes, cx)
+            .when(self.at == At::Activity, |button| button.bg(look.pick))
+            .on_click(cx.listener(|shell, _, window, cx| {
+                shell.show_activity(meh_client::activity::Asked::default(), window, cx);
+            }))
+    }
+
     fn render_trouble_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let status = self.connection_status(cx)?;
         let right = status.unsent.or(status.since).unwrap_or_default();

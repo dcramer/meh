@@ -30,7 +30,7 @@ impl Shell {
     }
 
     fn being_typed(&self, cx: &App) -> Option<Left> {
-        let field = self.composer.field.read(cx);
+        let field = self.composer.field().read(cx);
         let text = field.value();
         let of = self.whose_skills()?;
         let offers = &self.composer.skills.offers;
@@ -39,14 +39,14 @@ impl Shell {
     }
 
     fn skill_menu(&self, cx: &App) -> Option<Menu> {
-        let field = self.composer.field.read(cx);
+        let field = self.composer.field().read(cx);
         let offers = &self.composer.skills.offers;
         offers.menu(&self.whose_skills()?, &field.value(), field.cursor())
     }
 
     pub fn why_no_skills(&self, cx: &App) -> Option<String> {
         let of = self.whose_skills()?;
-        let field = self.composer.field.read(cx);
+        let field = self.composer.field().read(cx);
         being_named(&field.value(), field.cursor())?;
         self.composer.skills.offers.why_none(&of)
     }
@@ -112,7 +112,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.composer.skills.left = self.being_typed(cx);
-        self.composer.field.update(cx, |field, cx| {
+        self.composer.field().update(cx, |field, cx| {
             field.set_selected_range(place, cx);
             field.replace(written.to_owned(), window, cx);
         });
@@ -189,7 +189,7 @@ impl Shell {
 
     fn show_skills(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.follow_what_you_type(cx);
-        let is_typing = self.composer.field.focus_handle(cx).is_focused(window);
+        let is_typing = self.composer.is_focused(window, cx);
         let may_open = self.over.is_none()
             && self.setup.is_none()
             && self.composer.skills.left.is_none()

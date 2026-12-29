@@ -59,8 +59,8 @@ impl Shell {
             return self.cant(why, cx);
         }
         self.focus_main(window, cx);
-        let field = self.composer.field.read(cx);
-        let written = TranscriptBuffer::over(field.selected_range(), &field.value());
+        let written =
+            TranscriptBuffer::over(self.composer.selected_range(cx), &self.composer.value(cx));
         let hears = cx.subscribe_in(&speech, window, |shell, _, event, window, cx| {
             shell.heard(event, window, cx);
         });
@@ -134,21 +134,8 @@ impl Shell {
         }
         let Some(talk) = &mut self.talk else { return };
         if draft_of(self.at).as_ref() == Some(&talk.draft) {
-            let field = self.composer.field.clone();
-            field.update(cx, |field, cx| {
-                let selected = field.selected_range();
-                let edit = talk
-                    .written
-                    .write(said, &words, &field.value(), selected.end);
-                if edit.replace.is_empty() && edit.with.is_empty() {
-                    return;
-                }
-                field.set_selected_range(edit.replace.clone(), cx);
-                field.replace(edit.with.clone(), window, cx);
-                if let Some(selected) = edit.moves(selected) {
-                    field.set_selected_range(selected, cx);
-                }
-            });
+            self.composer
+                .apply_transcript(&mut talk.written, said, &words, window, cx);
             return self.composer_changed(cx);
         }
         self.hub.update(cx, |hub, cx| {

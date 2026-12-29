@@ -28,7 +28,6 @@ mod vocabulary;
 mod warnings;
 
 use crate::{
-    activity,
     app_state::AppState,
     notifications::AllNotifications,
     panel::{InputsInView, ItsView},
@@ -71,7 +70,6 @@ pub struct Fields {
     pub licenses: Option<Entity<licenses::LicenseList>>,
     pub notifications: Option<AllNotifications>,
     adds_word: vocabulary::Adds,
-    pub activity: activity::View,
     pub connectors: connectors::State,
     pub extensions: extensions::Shown,
     pub project_icons: BTreeMap<meh_proto::id::ProjectId, ProjectIconWork>,
@@ -101,7 +99,6 @@ struct Held {
 impl Fields {
     pub fn start_over(self) -> Self {
         Self {
-            activity: self.activity,
             connectors: self.connectors.start_over(),
             extensions: self.extensions.start_over(),
             meter: self.meter,

@@ -62,6 +62,26 @@ drops of 30 seconds. Only what has to be live may stop: a terminal, a screen, a 
 
 What doesn't do this yet is in [#476](https://github.com/dcramer/meh/issues/476).
 
+## Where code goes in the desktop app
+
+The desktop app in `crates/meh-app` is built on GPUI, where each window has a root `Shell` in `meh-app/src/shell.rs`. `Shell` owns window-level coordination: navigation, tabs and splits, global key routing, overlays, toasts, and wiring events between views. Feature state does not belong on `Shell`.
+
+### Standalone views over `impl Shell`
+
+A new top-level screen is its own GPUI `Entity` implementing `Render`, like `ActivityView` in `meh-app/src/activity.rs`. It holds `hub: Entity<AppState>`, observes `hub` directly, keeps its own `LiveQuery`, input entities, and transient UI state private, and talks back to `Shell` through a narrow `EventEmitter` enum. Side cards in `meh-app/src/cards/panel.rs` and `meh-app/src/cards/screen.rs` follow a related boundary as entities implementing `OpenCard`, rendered through `render_body` and emitting `CardEvent`.
+
+This costs a small amount of wiring in `Shell::new` and a lifecycle hook when the view enters, leaves, or switches gateways. In return, the view can be understood, tested, and changed without reading or mutating the rest of the window. Older screens in `meh-app/src/settings.rs` and `meh-app/src/setup.rs` still attach methods directly to `Shell` and share `settings::Fields`; don't copy that pattern for new screens, and extract an older screen into an `Entity` view when you rework it.
+
+### Draft-backed text inputs
+
+Text inputs that save a draft to `ClientState` go through `meh-app/src/draft_field.rs` instead of duplicating `TextareaState` or `InputState` sync logic in each view. Multiline draft fields use `DraftTextarea`, which bundles the `TextareaState` with its last reconciled text and composition state, pauses draft writes during IME composition, and reconciles edits on change and before sending. Single-line draft inputs use `sync_input_from_draft`, `sync_input_to_draft`, and `input_text_for_submit`.
+
+Keeping draft reconciliation and IME guards in one helper reduces the chance of a stale editor dropping draft text or saving mid-composition text. Direct widget access through `DraftTextarea::field()` is for rendering and editor operations like inserting a skill or dictation edit, where the caller still triggers draft sync afterward. Space documents in `meh-app/src/cards/space/document.rs` are the exception: they edit a server-backed document checked by a content hash rather than a `ClientState` draft.
+
+### Splitting large modules
+
+When a UI module outgrows a single file, keep its core struct and shared helpers in the root file and split responsibilities into focused submodules in a folder of the same name. `meh-app/src/composer.rs` shows this file layout, with sending and attachments in `meh-app/src/composer/send.rs`, rendering in `meh-app/src/composer/render.rs`, and tests beside them. The composer itself is still an older `impl Shell` component rather than a standalone `Entity`, though its `TextareaState` stays behind `DraftTextarea` and `Composer` methods so modules outside `composer/` don't reach into the widget directly.
+
 ## Where code goes in the gateway
 
 Into one of these folders in `meh-gateway/src`. Each uses only itself and what's below it:

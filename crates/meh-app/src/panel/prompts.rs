@@ -146,12 +146,7 @@ pub(crate) fn render_typed<H: ViewHost>(
     };
     if let Some(draft) = &draft {
         let hub = host.hub();
-        let text = hub.read(cx).drafts().text(draft).to_owned();
-        field.update(cx, |field, cx| {
-            if !field.is_composing() && *field.value() != *text {
-                field.set_value(text, window, cx);
-            }
-        });
+        crate::draft_field::sync_input_from_draft(&field, draft, &hub, window, cx);
     }
     let fields = host.inputs_in_view();
     fields.retain(|key, _| !key.starts_with(&place));
@@ -188,11 +183,7 @@ pub(crate) fn render_typed<H: ViewHost>(
 
 impl Shell {
     pub(super) fn hub_types(&self, of: &Of, field: &Entity<InputState>, cx: &mut Context<Self>) {
-        let field = field.read(cx);
-        if !field.is_composing() {
-            let text = field.value();
-            self.hub.update(cx, |hub, cx| hub.types(of, &text, cx));
-        }
+        crate::draft_field::sync_input_to_draft(field, of, &self.hub, cx);
     }
 
     pub(super) fn send_typed(
@@ -207,10 +198,9 @@ impl Shell {
         let Some(field) = field.filter(|_| !self.waits_in_view(cx)) else {
             return;
         };
-        if field.read(cx).is_composing() {
+        let Some(text) = crate::draft_field::input_text_for_submit(&field, cx) else {
             return;
-        }
-        let text = field.read(cx).value();
+        };
         let action = match typed.sends.takes(&text) {
             Ok(action) => action,
             Err(why) if why.is_empty() => return,

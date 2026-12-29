@@ -1,111 +1,183 @@
 use crate::{
+    app_state::AppState,
     rows::{segment, segments},
     settings::page::centred,
-    shell::{At, Shell},
     theme::{look, mix},
-    ui::{self, Lit as _, Ring as _, busy, heading},
-    ui_inspector::Named as _,
+    ui::{self, Holes, Lit as _, Ring as _, busy, heading},
+    ui_inspector::{self, Named as _},
 };
-use gpui_kit::{prelude::FluentBuilder as _, *};
+use gpui_kit::{
+    component::input::{InputEvent, InputState},
+    prelude::FluentBuilder as _,
+    *,
+};
 use meh_client::{
     activity::{
         Asked, By, Chart, Coverage, Fact, FilterChip, FilterKind, Granularity, Measure, Opens,
         Range, Row, TokenPart, TokenTone, agent_facts, beside, breakdown, chart, coverage,
         estimated_cost, headline, is_unknown, measure_tooltip, token_parts,
     },
-    query::Shows,
+    query::{LiveQuery, Shows},
 };
 use meh_link::api::activity::Activity;
+use meh_proto::id::ThreadId;
 
 const CHART: f32 = 140.;
 const ROW: f32 = 30.;
 const NARROW: usize = 28;
 const MEASURE: Pixels = px(120.);
-const ACTIVITY_SEARCH: &str = "activity-breakdown";
 
-#[derive(Default)]
-pub struct View {
-    pub asked: Asked,
+pub enum ActivityEvent {
+    OpenThread(ThreadId),
+}
+
+pub struct ActivityView {
+    hub: Entity<AppState>,
+    holes: Holes,
+    asked: Asked,
+    query: Option<LiveQuery<Asked>>,
+    active: bool,
     measure: Measure,
     by: By,
     hovered_bar: Option<usize>,
     expanded: bool,
     focus_search: bool,
+    search: Option<Entity<InputState>>,
     coverage_open: bool,
+    _watching: Subscription,
 }
 
-impl Shell {
-    pub fn render_activity_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let look = look(cx);
-        ui::icon_button("activity", "chart-column", "Activity", &self.holes, cx)
-            .when(self.at == At::Activity, |button| button.bg(look.pick))
-            .on_click(cx.listener(|shell, _, window, cx| {
-                shell.show_activity(Asked::default(), window, cx);
-            }))
+impl EventEmitter<ActivityEvent> for ActivityView {}
+
+impl ActivityView {
+    pub fn new(hub: Entity<AppState>, holes: Holes, cx: &mut Context<Self>) -> Self {
+        let watching = cx.observe(&hub, |view, _, cx| {
+            view.sync_query(cx);
+            cx.notify();
+        });
+        Self {
+            hub,
+            holes,
+            asked: Asked::default(),
+            query: None,
+            active: false,
+            measure: Measure::default(),
+            by: By::default(),
+            hovered_bar: None,
+            expanded: false,
+            focus_search: false,
+            search: None,
+            coverage_open: false,
+            _watching: watching,
+        }
     }
 
-    pub fn show_activity(&mut self, asked: Asked, window: &mut Window, cx: &mut Context<Self>) {
-        self.fields.activity.asked = Asked {
-            range: self.fields.activity.asked.range,
+    pub fn prepare(&mut self, asked: Asked, cx: &mut Context<Self>) {
+        self.asked = Asked {
+            range: self.asked.range,
             ..asked
         };
-        self.fields.activity.hovered_bar = None;
-        self.fields.activity.expanded = false;
-        self.fields.activity.focus_search = false;
-        self.clear_search(ACTIVITY_SEARCH);
-        self.go(At::Activity, window, cx);
-        self.follow_whats_shown(cx);
+        self.hovered_bar = None;
+        self.expanded = false;
+        self.focus_search = false;
+        self.search = None;
+        if self.active {
+            self.sync_query(cx);
+        }
         cx.notify();
     }
 
-    fn asks_for(&mut self, change: impl FnOnce(&mut View), cx: &mut Context<Self>) {
-        change(&mut self.fields.activity);
-        self.follow_whats_shown(cx);
+    pub fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
+        if self.active == active && (!active || self.query.is_some()) {
+            return;
+        }
+        self.active = active;
+        if !active {
+            self.hovered_bar = None;
+            self.focus_search = false;
+            self.search = None;
+        }
+        self.sync_query(cx);
         cx.notify();
     }
 
-    pub fn render_activity(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let shown = self.activity_shown();
-        let content = match &shown {
-            Shows::Here { answer, .. } | Shows::Before { answer, .. } => {
-                let is_old = matches!(shown, Shows::Before { is_slow: true, .. });
-                let found = self.render_what_was_done(answer, window, cx);
-                found.when(is_old, |found| found.opacity(ui::OLD))
-            }
-            Shows::Not { why } => div().child(ui::quiet(why.clone(), cx)),
-            Shows::NotYet { is_slow } => {
-                div().when(*is_slow, |page| page.child(busy("Asking your gateway", cx)))
-            }
-        };
-        let page = div()
-            .flex()
-            .flex_col()
-            .gap(px(20.))
-            .pb(px(40.))
-            .child(self.render_activity_head(cx))
-            .child(content);
-        div()
-            .id("activity-page")
-            .size_full()
-            .overflow_y_scroll()
-            .text_color(look(cx).text)
-            .text_size(ui::CONTROL)
-            .font_features(ui::even_digits())
-            .child(centred(page))
-            .into_any_element()
+    pub fn reset(&mut self, cx: &mut Context<Self>) {
+        self.asked = Asked::default();
+        self.query = None;
+        self.active = false;
+        self.measure = Measure::default();
+        self.by = By::default();
+        self.hovered_bar = None;
+        self.expanded = false;
+        self.focus_search = false;
+        self.search = None;
+        self.coverage_open = false;
+        cx.notify();
     }
 
-    fn render_activity_head(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let asked = &self.fields.activity.asked;
-        let chips = asked.chips(&self.hub.read(cx).index);
-        let shown = self.activity_shown();
+    fn sync_query(&mut self, cx: &App) {
+        if !self.active {
+            self.query = None;
+            return;
+        }
+        let board = &self.hub.read(cx).board;
+        match &mut self.query {
+            Some(shown) if shown.of() == &self.asked => {}
+            Some(shown) => shown.turns_to(self.asked.clone()),
+            none => *none = Some(board.shows(self.asked.clone())),
+        }
+    }
+
+    fn shown(&self) -> Shows<Activity> {
+        self.query
+            .as_ref()
+            .map_or(Shows::NotYet { is_slow: false }, LiveQuery::now)
+    }
+
+    fn asks_for(&mut self, change: impl FnOnce(&mut Self), cx: &mut Context<Self>) {
+        change(self);
+        self.sync_query(cx);
+        cx.notify();
+    }
+
+    fn search_box(
+        &mut self,
+        words: SharedString,
+        focus: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Option<AnyElement>, String) {
+        let field = self.search.get_or_insert_with(|| {
+            let field = cx.new(|cx| InputState::new(window, cx).placeholder(words.clone()));
+            cx.subscribe(&field, |_, _, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            })
+            .detach();
+            field
+        });
+        if focus {
+            field.update(cx, |field, cx| field.focus(window, cx));
+        }
+        let typed = field.read(cx).value().trim().to_owned();
+        let input = ui::input(field).cleanable().aria_label(words.clone());
+        (
+            Some(ui_inspector::field(words, input).into_any_element()),
+            typed,
+        )
+    }
+
+    fn render_head(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let chips = self.asked.chips(&self.hub.read(cx).index);
+        let shown = self.shown();
         let why_old = shown.here().and_then(|_| shown.why_not());
         let why_old = why_old.map(|why| ui::quiet(why, cx).whitespace_nowrap());
-        let range = asked.range;
+        let range = self.asked.range;
         let ranges = Range::ALL.map(|it| {
             segment(("range", it as usize), it.name(), it == range, cx).on_click(cx.listener(
-                move |shell, _, _, cx| {
-                    shell.asks_for(
+                move |view, _, _, cx| {
+                    view.asks_for(
                         |view| {
                             view.asked.set_range(it);
                             view.hovered_bar = None;
@@ -153,10 +225,10 @@ impl Shell {
             let kind = chip.kind;
             let remove =
                 ui::icon_button(("chip-clear", at), "x", chip.clear_label, &self.holes, cx)
-                    .on_click(cx.listener(move |shell, _, _, cx| {
-                        shell.clear_search(ACTIVITY_SEARCH);
-                        shell.asks_for(
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.asks_for(
                             |view| {
+                                view.search = None;
                                 match kind {
                                     FilterKind::Time => view.asked.clear_time(),
                                     FilterKind::By(by) => {
@@ -200,10 +272,10 @@ impl Shell {
                 .hover(|style| style.bg(look.raise).text_color(look.text))
                 .ring(look.focus)
                 .child("Clear all")
-                .on_click(cx.listener(|shell, _, _, cx| {
-                    shell.clear_search(ACTIVITY_SEARCH);
-                    shell.asks_for(
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.asks_for(
                         |view| {
+                            view.search = None;
                             view.asked.clear_filters();
                             view.by = By::Project;
                             view.hovered_bar = None;
@@ -230,8 +302,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Div {
         let now = meh_client::now_ms();
-        let view = &self.fields.activity;
-        let built_chart = chart(found, &view.asked, view.measure, now);
+        let built_chart = chart(found, &self.asked, self.measure, now);
         let facts = div()
             .flex()
             .gap(px(36.))
@@ -255,7 +326,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let look = look(cx);
-        let chosen = self.fields.activity.measure;
+        let chosen = self.measure;
         let each = Measure::ALL.map(|measure| {
             let on = measure == chosen;
             let tip = measure_tooltip(found, measure);
@@ -287,8 +358,8 @@ impl Shell {
                         .text_size(px(12.))
                         .truncate(),
                 )
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    shell.asks_for(
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    view.asks_for(
                         |view| {
                             view.measure = measure;
                             view.hovered_bar = None;
@@ -307,18 +378,17 @@ impl Shell {
 
     fn render_chart(&self, built: Chart, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let look = look(cx);
-        let view = &self.fields.activity;
-        let hovered = view
+        let hovered = self
             .hovered_bar
             .and_then(|at| built.bars.get(at))
             .map(|bar| bar.readout.clone());
         let readout = hovered.unwrap_or_else(|| built.description.clone());
-        let gran_toggle = (view.asked.range == Range::Week).then(|| {
-            let active = view.asked.granularity;
+        let gran_toggle = (self.asked.range == Range::Week).then(|| {
+            let active = self.asked.granularity;
             let items = Granularity::ALL.map(|it| {
                 segment(("granularity", it as usize), it.name(), it == active, cx).on_click(
-                    cx.listener(move |shell, _, _, cx| {
-                        shell.asks_for(
+                    cx.listener(move |view, _, _, cx| {
+                        view.asks_for(
                             |view| {
                                 view.asked.set_granularity(it);
                                 view.hovered_bar = None;
@@ -400,16 +470,16 @@ impl Shell {
                 .tooltip(ui::tip(bar.readout.clone(), &self.holes))
                 .children(label)
                 .child(rect)
-                .on_hover(cx.listener(move |shell, over: &bool, _, cx| {
+                .on_hover(cx.listener(move |view, over: &bool, _, cx| {
                     let next = if *over {
                         Some(at)
-                    } else if shell.fields.activity.hovered_bar == Some(at) {
+                    } else if view.hovered_bar == Some(at) {
                         None
                     } else {
                         return;
                     };
-                    if shell.fields.activity.hovered_bar != next {
-                        shell.fields.activity.hovered_bar = next;
+                    if view.hovered_bar != next {
+                        view.hovered_bar = next;
                         cx.notify();
                     }
                 }));
@@ -420,9 +490,9 @@ impl Shell {
                 .named(bar.readout)
                 .when(!dense, |el| el.tab_index(0).ring(look.focus))
                 .cursor_pointer()
-                .on_click(cx.listener(move |shell, _, _, cx| {
+                .on_click(cx.listener(move |view, _, _, cx| {
                     let bar = clicked.clone();
-                    shell.asks_for(
+                    view.asks_for(
                         |view| {
                             view.asked.toggle_bar(&bar);
                             view.hovered_bar = None;
@@ -528,16 +598,13 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let (chosen, measure, expanded, focus_search) = {
-            let view = &mut self.fields.activity;
-            let focus = std::mem::take(&mut view.focus_search);
-            (view.by, view.measure, view.expanded, focus)
-        };
+        let focus_search = std::mem::take(&mut self.focus_search);
+        let (chosen, measure, expanded) = (self.by, self.measure, self.expanded);
         let pre = {
             let hub = self.hub.read(cx);
             breakdown(
                 found,
-                &self.fields.activity.asked,
+                &self.asked,
                 &hub.index,
                 chosen,
                 measure,
@@ -546,37 +613,32 @@ impl Shell {
             )
         };
         let search_placeholder = format!("Search {}", chosen.plural());
-        let search = if expanded && pre.can_search {
-            self.search_box(
-                ACTIVITY_SEARCH,
-                search_placeholder.into(),
-                focus_search,
-                window,
-                cx,
-            )
+        let (search_field, typed) = if expanded && pre.can_search {
+            self.search_box(search_placeholder.into(), focus_search, window, cx)
         } else {
-            Default::default()
+            (None, String::new())
         };
-        let shown = if search.is_on() {
+        let searching = !typed.is_empty();
+        let shown = if searching {
             let hub = self.hub.read(cx);
             breakdown(
                 found,
-                &self.fields.activity.asked,
+                &self.asked,
                 &hub.index,
                 chosen,
                 measure,
                 expanded,
-                &search.typed,
+                &typed,
             )
         } else {
             pre
         };
         let by = By::ALL.map(|by| {
             segment(("by", by as usize), by.name(), by == chosen, cx).on_click(cx.listener(
-                move |shell, _, _, cx| {
-                    shell.clear_search(ACTIVITY_SEARCH);
-                    shell.asks_for(
+                move |view, _, _, cx| {
+                    view.asks_for(
                         |view| {
+                            view.search = None;
                             view.by = by;
                             view.expanded = false;
                             view.focus_search = false;
@@ -589,7 +651,7 @@ impl Shell {
 
         let is_empty = shown.rows.is_empty();
         let has_percent = shown.rows.iter().any(|row| row.percent.is_some());
-        let nothing = if search.is_on() {
+        let nothing = if searching {
             "No matches"
         } else if is_unknown(found, measure) {
             "Not counted yet"
@@ -622,13 +684,13 @@ impl Shell {
                 .hover(|style| style.text_color(look.text))
                 .ring(look.focus)
                 .child(label)
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    let next = !shell.fields.activity.expanded;
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    let next = !view.expanded;
                     if !next {
-                        shell.clear_search(ACTIVITY_SEARCH);
+                        view.search = None;
                     }
-                    shell.fields.activity.expanded = next;
-                    shell.fields.activity.focus_search = next && should_focus;
+                    view.expanded = next;
+                    view.focus_search = next && should_focus;
                     cx.notify();
                 }))
         });
@@ -637,7 +699,7 @@ impl Shell {
             .summary
             .map(|words| ui::quiet(words, cx).text_size(px(13.)));
 
-        let footer = (!is_empty || search.is_on() || expanded).then(|| {
+        let footer = (!is_empty || searching || expanded).then(|| {
             div()
                 .flex()
                 .items_center()
@@ -663,7 +725,7 @@ impl Shell {
                     .child(segments(by, cx)),
             )
             .children(summary)
-            .children(search.field)
+            .children(search_field)
             .child(div().mx(px(-8.)).children(rows).when(is_empty, |all| {
                 all.child(ui::quiet(nothing, cx).px(px(8.)).py(px(7.)))
             }))
@@ -727,14 +789,14 @@ impl Shell {
             Opens::Nothing => {
                 return line.into_any_element();
             }
-            Opens::Thread(thread) => line.on_click(cx.listener(move |shell, _, window, cx| {
-                shell.go(At::Thread(thread), window, cx);
+            Opens::Thread(thread) => line.on_click(cx.listener(move |_, _, _, cx| {
+                cx.emit(ActivityEvent::OpenThread(thread));
             })),
-            Opens::Only(asked, pivot) => line.on_click(cx.listener(move |shell, _, _, cx| {
+            Opens::Only(asked, pivot) => line.on_click(cx.listener(move |view, _, _, cx| {
                 let asked = (*asked).clone();
-                shell.clear_search(ACTIVITY_SEARCH);
-                shell.asks_for(
+                view.asks_for(
                     |view| {
+                        view.search = None;
                         view.asked = asked;
                         view.by = pivot;
                         view.expanded = false;
@@ -744,9 +806,9 @@ impl Shell {
                     cx,
                 );
             })),
-            Opens::Expand => line.on_click(cx.listener(|shell, _, _, cx| {
-                shell.fields.activity.expanded = true;
-                shell.fields.activity.focus_search = true;
+            Opens::Expand => line.on_click(cx.listener(|view, _, _, cx| {
+                view.expanded = true;
+                view.focus_search = true;
                 cx.notify();
             })),
         };
@@ -848,7 +910,7 @@ impl Shell {
 
     fn render_coverage(&self, cov: Coverage, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let look = look(cx);
-        let open = self.fields.activity.coverage_open;
+        let open = self.coverage_open;
         let toggle = div()
             .id("activity-coverage")
             .role(Role::Button)
@@ -875,8 +937,8 @@ impl Shell {
                             .text_color(look.quiet),
                     ),
             )
-            .on_click(cx.listener(|shell, _, _, cx| {
-                shell.fields.activity.coverage_open = !shell.fields.activity.coverage_open;
+            .on_click(cx.listener(|view, _, _, cx| {
+                view.coverage_open = !view.coverage_open;
                 cx.notify();
             }));
         let details = open.then(|| {
@@ -904,6 +966,38 @@ impl Shell {
             .py(px(10.))
             .child(toggle)
             .children(details)
+    }
+}
+
+impl Render for ActivityView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let shown = self.shown();
+        let content = match &shown {
+            Shows::Here { answer, .. } | Shows::Before { answer, .. } => {
+                let is_old = matches!(shown, Shows::Before { is_slow: true, .. });
+                let found = self.render_what_was_done(answer, window, cx);
+                found.when(is_old, |found| found.opacity(ui::OLD))
+            }
+            Shows::Not { why } => div().child(ui::quiet(why.clone(), cx)),
+            Shows::NotYet { is_slow } => {
+                div().when(*is_slow, |page| page.child(busy("Asking your gateway", cx)))
+            }
+        };
+        let page = div()
+            .flex()
+            .flex_col()
+            .gap(px(20.))
+            .pb(px(40.))
+            .child(self.render_head(cx))
+            .child(content);
+        div()
+            .id("activity-page")
+            .size_full()
+            .overflow_y_scroll()
+            .text_color(look(cx).text)
+            .text_size(ui::CONTROL)
+            .font_features(ui::even_digits())
+            .child(centred(page))
     }
 }
 
@@ -940,4 +1034,100 @@ fn render_agent_facts(facts: Vec<Fact>, cx: &App) -> impl IntoElement + use<> {
         .min_w_0()
         .child(title("Agents").mb(px(6.)))
         .children(rows)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use crate::{
+        linux::mock_shell::{draws, runs_in_a_window},
+        shell::At,
+    };
+    use meh_client_mock::Scenario;
+    use std::prelude::v1::test;
+
+    #[test]
+    fn activity_view_lifecycle_and_thread_navigation() {
+        const NAME: &str = "activity::tests::activity_view_lifecycle_and_thread_navigation";
+        runs_in_a_window(NAME, Scenario::default(), async |shell, window, cx| {
+            draws(2, window, cx).await;
+            let thread = window
+                .update(cx, |_, _, cx| match shell.read(cx).at {
+                    At::Thread(thread) => thread,
+                    _ => panic!("expected an open thread"),
+                })
+                .unwrap();
+
+            window
+                .update(cx, |_, window, cx| {
+                    shell.update(cx, |shell, cx| {
+                        let activity = shell.activity_for_test().clone();
+                        assert!(!activity.read(cx).active);
+                        assert!(activity.read(cx).query.is_none());
+
+                        shell.show_activity(Asked::default(), window, cx);
+                        assert_eq!(shell.at, At::Activity);
+                        assert!(activity.read(cx).active);
+                        assert!(activity.read(cx).query.is_some());
+                    });
+                })
+                .unwrap();
+            draws(2, window, cx).await;
+
+            window
+                .update(cx, |_, window, cx| {
+                    shell.update(cx, |shell, cx| {
+                        let activity = shell.activity_for_test().clone();
+                        activity.update(cx, |view, cx| {
+                            view.asks_for(|view| view.asked.set_range(Range::Month), cx);
+                        });
+                        assert_eq!(activity.read(cx).asked.range, Range::Month);
+
+                        shell.go(At::Thread(thread), window, cx);
+                        assert_eq!(shell.at, At::Thread(thread));
+                        assert!(!activity.read(cx).active);
+                        assert!(activity.read(cx).query.is_none());
+                        assert_eq!(activity.read(cx).asked.range, Range::Month);
+
+                        shell.go(At::Activity, window, cx);
+                        assert_eq!(shell.at, At::Activity);
+                        assert!(activity.read(cx).active);
+                        assert!(activity.read(cx).query.is_some());
+                        assert_eq!(activity.read(cx).asked.range, Range::Month);
+
+                        let filtered = Asked {
+                            model: Some("opus".into()),
+                            ..Asked::default()
+                        };
+                        shell.show_activity(filtered, window, cx);
+                        assert_eq!(shell.at, At::Activity);
+                        assert_eq!(activity.read(cx).asked.model.as_deref(), Some("opus"));
+                        assert_eq!(activity.read(cx).asked.range, Range::Month);
+                        assert!(activity.read(cx).query.is_some());
+
+                        activity.update(cx, |_, cx| {
+                            cx.emit(ActivityEvent::OpenThread(thread));
+                        });
+                    });
+                })
+                .unwrap();
+            draws(2, window, cx).await;
+
+            window
+                .update(cx, |_, window, cx| {
+                    shell.update(cx, |shell, cx| {
+                        let activity = shell.activity_for_test().clone();
+                        assert_eq!(shell.at, At::Thread(thread));
+                        assert!(!activity.read(cx).active);
+                        assert!(activity.read(cx).query.is_none());
+
+                        shell.leave_for_switch(window, cx);
+                        assert_eq!(activity.read(cx).asked.range, Range::default());
+                        assert!(!activity.read(cx).active);
+                        assert!(activity.read(cx).query.is_none());
+                    });
+                })
+                .unwrap();
+        });
+    }
 }
