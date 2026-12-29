@@ -48,7 +48,7 @@ pub enum SpaceFolderError {
     Unsafe(String),
     #[error("a file can have {} MB at most", MAX_FILE_BYTES / 1024 / 1024)]
     TooLarge,
-    #[error("the memory can have {} KB at most", MAX_MEMORY_BYTES / 1024)]
+    #[error("the memory can have {} MB at most", MAX_MEMORY_BYTES / 1024 / 1024)]
     MemoryTooLarge,
     #[error("{TOO_LARGE_TO_EDIT}")]
     TooLargeToEdit,

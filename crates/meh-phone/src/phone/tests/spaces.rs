@@ -598,12 +598,29 @@ fn an_empty_space_has_files_you_can_look_through_but_not_change() {
 #[test]
 fn files_on_a_device_thats_offline_name_that_device() {
     let mut its = visit();
-    let owner = its.space("Pantry");
-    let owner = its.index.threads[&owner].worker;
+    let pantry = its.space("Pantry");
+    let owner = its.index.threads[&pantry].worker;
     let device = its.index.state.device_name(owner);
     let away = its.looks("Pantry", FILES, None);
     let why = format!("{device} is offline. Its files show once it's back.");
     assert_eq!(away["trouble"], meh_client::formatting::sentence(&why));
+
+    its.heard.clear();
+    its.bench
+        .actor
+        .told(Told::Offline("The gateway is offline.".to_owned()));
+    its.draws();
+    let cut_off = its
+        .heard
+        .iter()
+        .find(|said| said["heard"] == "look" && said["panel"] == FILES)
+        .expect("updated panel trouble once gateway is offline");
+    assert_ne!(
+        cut_off["trouble"],
+        meh_client::formatting::sentence(&why),
+        "{cut_off}"
+    );
+    let _ = pantry;
 }
 
 #[test]

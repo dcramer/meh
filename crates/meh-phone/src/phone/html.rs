@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 
 impl Actor {
     pub(super) fn sync_html(&mut self) {
-        if let Some((at, why)) = self.panel.failed_html_step(&self.board.index) {
+        if let Some((at, why)) = self.panel.failed_html_step(&self.board) {
             self.html.open_failed(at.as_ref(), &sentence(&why));
         }
         if self.board.link.is_none() || self.board.has_lost_its_gateway() {
@@ -26,7 +26,7 @@ impl Actor {
         } else if let Some(why) = self.panel.failed_html_refresh() {
             self.html.refresh_failed(&sentence(&why));
         }
-        let visible = self.panel.visible_page(&self.board.index);
+        let visible = self.panel.visible_page(&self.board);
         let closed = self.html.sync(visible, &self.board, &self.look);
         self.panel.html_problem = self.html.problem();
         self.tell_each(closed);

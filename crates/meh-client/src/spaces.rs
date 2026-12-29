@@ -6,7 +6,9 @@ use crate::{
 };
 use meh_link::{
     api::{
-        Index, SpaceSummary, WorkerInfo, family,
+        Index, SpaceSummary, WorkerInfo,
+        devices::DeviceIs,
+        family,
         spaces::{
             CreateSpace, GetSpaceMemory, MAX_BRIEF_BYTES, MAX_MEMORY_BYTES, SPACES_OFF,
             SpaceChange, SpaceEntry, SpaceIconOverride, SpaceMemory, can_link, valid_name,
@@ -278,6 +280,23 @@ pub fn why_unavailable(index: &Index, its: &SpaceSummary) -> Option<String> {
             its.name
         ),
     })
+}
+
+pub fn offline_files_note(index: &Index, space: SpaceId, is_up_to_date: bool) -> Option<String> {
+    let its = index.spaces.get(&space)?;
+    let is_offline = is_up_to_date && index.device(its.owner_device_id).is == DeviceIs::Offline;
+    is_offline.then(|| {
+        let device = index.state.device_name(its.owner_device_id);
+        format!("{device} is offline. Its files show once it's back.")
+    })
+}
+
+pub fn can_archive(index: &Index, its: &SpaceSummary) -> bool {
+    its.has_begun
+        && index
+            .threads
+            .get(&its.thread_id)
+            .is_some_and(|listed| !crate::outbox::is_starting(listed))
 }
 
 pub fn has_an_unsettled_turn(index: &Index, its: &SpaceSummary) -> bool {
@@ -707,5 +726,55 @@ mod tests {
         assert_eq!(read, edited);
         assert!(read.is_behind("def"));
         assert_eq!(Edited::read(""), None);
+    }
+
+    #[test]
+    fn offline_files_note_names_the_device_only_when_gateway_is_up_to_date() {
+        let mut bench = Bench::new();
+        device(&mut bench, "atlas", None);
+        let (space, _) = bench.space("Home");
+        bench.device_is(|info| info.online = false);
+        assert_eq!(offline_files_note(&bench.index, space, false), None);
+        assert_eq!(
+            offline_files_note(&bench.index, space, true).as_deref(),
+            Some("atlas is offline. Its files show once it's back.")
+        );
+        bench.device_is(|info| info.online = true);
+        assert_eq!(offline_files_note(&bench.index, space, true), None);
+    }
+
+    #[test]
+    fn can_archive_needs_a_begun_real_thread() {
+        let mut bench = Bench::new();
+        device(&mut bench, "atlas", None);
+        let (space, thread) = bench.space("Home");
+        let can = |bench: &Bench| can_archive(&bench.index, &bench.index.spaces[&space]);
+        assert!(can(&bench));
+        bench.index.threads.get_mut(&thread).unwrap().summary.seq = 0;
+        assert!(!can(&bench));
+        bench.index.threads.get_mut(&thread).unwrap().summary.seq = 2;
+        bench.index.spaces.get_mut(&space).unwrap().has_begun = false;
+        assert!(!can(&bench));
+    }
+
+    #[test]
+    fn why_cant_write_to_distinguishes_deleting_and_removed_owner() {
+        let mut bench = Bench::new();
+        device(&mut bench, "atlas", None);
+        let (space, thread) = bench.space("Home");
+        bench.index.spaces.get_mut(&space).unwrap().deleting = true;
+        assert_eq!(
+            crate::outbox::why_cant_write_to(&bench.index, thread).as_deref(),
+            Some("That space is being deleted")
+        );
+        let its = bench.index.spaces.get_mut(&space).unwrap();
+        its.deleting = false;
+        its.unavailable = true;
+        let owner = its.owner_device_id;
+        bench.index.state.devices.remove(&owner);
+        assert_eq!(
+            crate::outbox::why_cant_write_to(&bench.index, thread).as_deref(),
+            Some("Home isn't available. The device its folder was on was removed.")
+        );
     }
 }

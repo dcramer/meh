@@ -9,7 +9,6 @@ use meh_client::{
     id_across_versions, limits,
     notifications::{self, History, Line, Security},
     now_ms,
-    outbox::is_starting,
     overview::icon_or_puzzle,
     project_icon::{self, ProjectIcon},
     project_name,
@@ -221,7 +220,7 @@ fn thread_aloud(row: &sidebar::Row) -> String {
 
 const EMPTY_SPACE_PROMPT: &str = "What should we work on?";
 
-fn space(board: &ClientState, thread: ThreadId, listed: &Listed, now: u64) -> Option<Value> {
+fn space(board: &ClientState, thread: ThreadId, now: u64) -> Option<Value> {
     let index = &*board.index;
     let (id, its) = shown_space(index, thread)?;
     let start = board.space_start(thread);
@@ -231,7 +230,7 @@ fn space(board: &ClientState, thread: ThreadId, listed: &Listed, now: u64) -> Op
     Some(json!({
         "where": spaces::where_it_is(index, its),
         "unavailable": spaces::why_unavailable(index, its),
-        "has_begun": !is_starting(listed),
+        "has_begun": spaces::can_archive(index, its),
         "picks_its_model": start.is_some(),
         "notice": notice,
     }))
@@ -442,7 +441,7 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
                     "project_name": project_name(index, listed.target),
                     "project_icon": meh_client::icon_within(index, *id),
                     "project_tile": icons.tile(listed.target),
-                    "space": space(board, *id, listed, now),
+                    "space": space(board, *id, now),
                     "worker": listed.worker,
                     "worker_name": compose::name(index, listed.worker),
                     "worker_icon": icon(index, listed.worker),

@@ -1564,9 +1564,10 @@ pub fn why_cant_write_to(index: &Index, thread: ThreadId) -> Option<String> {
     let listed = index.threads.get(&thread)?;
     let space = listed.target.space().and_then(|id| index.spaces.get(&id));
     if let Some(its) = space {
-        let device = index.state.device_name(its.owner_device_id);
-        let gone = || format!("{}'s folder isn't on {device} anymore", its.name);
-        return (its.unavailable || its.deleting).then(gone);
+        if its.deleting {
+            return Some("That space is being deleted".to_owned());
+        }
+        return crate::spaces::why_unavailable(index, its);
     }
     let waits_on_the_gateway = index.starting.contains_key(&thread);
     let is_too_early = is_starting(listed) && !waits_on_the_gateway;

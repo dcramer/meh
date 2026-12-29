@@ -157,27 +157,29 @@ impl SpaceReader {
         }
     }
 
-    pub fn now(&self, index: &Index) -> Shows<Looked> {
+    pub fn now(&self, index: &Index, is_up_to_date: bool) -> Shows<Looked> {
         match &self.query {
             Query::Brief(brief) => drawn(brief.now(), draw_brief),
             Query::Memory(memory) => draw_memory(Memory::now(index, memory)),
             Query::Files(files) => {
                 let path = &files.of().path;
-                let shown = drawn(files.now(), |files, note| draw_files(path, files, note));
-                match (shown, self.offline_device(index)) {
-                    (Shows::Not { .. }, Some(device)) => Shows::Not {
-                        why: format!("{device} is offline. Its files show once it's back."),
+                let offline = || spaces::offline_files_note(index, self.space, is_up_to_date);
+                let shown = match files.now() {
+                    Shows::Not { why } => Shows::Not {
+                        why: offline().unwrap_or(why),
                     },
-                    (shown, _) => shown,
-                }
+                    Shows::Here {
+                        answer,
+                        is: Fresh::Failed(why),
+                    } => Shows::Here {
+                        answer,
+                        is: Fresh::Failed(offline().unwrap_or(why)),
+                    },
+                    shown => shown,
+                };
+                drawn(shown, |files, note| draw_files(path, files, note))
             }
         }
-    }
-
-    fn offline_device(&self, index: &Index) -> Option<String> {
-        let owner = index.spaces.get(&self.space)?.owner_device_id;
-        let is_offline = !index.device(owner).is_online();
-        is_offline.then(|| index.state.device_name(owner))
     }
 
     pub fn picture(&self, path: &str) -> Option<Vec<u8>> {

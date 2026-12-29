@@ -433,7 +433,7 @@ impl Panel {
         });
     }
 
-    pub fn visible_page(&mut self, index: &Index) -> Visible {
+    pub fn visible_page(&mut self, board: &ClientState) -> Visible {
         let Some(on) = self.on.as_ref().filter(|_| !self.is_old) else {
             return Visible::Nothing;
         };
@@ -441,7 +441,7 @@ impl Panel {
         if !self.is_held {
             return Visible::Loading(place);
         }
-        match self.step.now(index) {
+        match self.step.now(board) {
             Now::Here(looked) if looked.page.is_some() => Visible::Page(Source {
                 place,
                 at,
@@ -465,19 +465,19 @@ impl Panel {
         self.step.why_failed()
     }
 
-    pub fn failed_html_step(&mut self, index: &Index) -> Option<(Option<Value>, String)> {
+    pub fn failed_html_step(&mut self, board: &ClientState) -> Option<(Option<Value>, String)> {
         let opening = self.opening.as_mut().filter(|its| !its.is_told)?;
-        let Now::Failed { why, .. } = opening.step.now(index) else {
+        let Now::Failed { why, .. } = opening.step.now(board) else {
             return None;
         };
         let opening = self.opening.take()?;
         Some((opening.at, why))
     }
 
-    fn opened_html_step(&mut self, index: &Index) -> Option<Value> {
+    fn opened_html_step(&mut self, board: &ClientState) -> Option<Value> {
         let on = self.on.as_ref()?;
         let opening = self.opening.as_mut().filter(|its| !its.is_told)?;
-        let Now::Here(_) = opening.step.now(index) else {
+        let Now::Here(_) = opening.step.now(board) else {
             return None;
         };
         opening.is_told = true;
@@ -577,9 +577,10 @@ impl Panel {
         }
     }
 
-    fn told_on(&mut self, index: &Index) -> Option<Told> {
+    fn told_on(&mut self, board: &ClientState) -> Option<Told> {
+        let index = &board.index;
         let typed = self.on.as_ref()?.typed.clone();
-        let page = Told::on_a_step(self.step.now(index));
+        let page = Told::on_a_step(self.step.now(board));
         let fills_the_page = page.view().is_some_and(serialize::fills_the_page);
         let search = self.step.here().filter(|_| !fills_the_page);
         let search = search.and_then(|its| its.around.search.clone());
@@ -669,10 +670,10 @@ impl Panel {
             (self.told, self.told_unfolded, self.is_old) = (None, BTreeMap::new(), true);
             return news;
         }
-        news.extend(self.opened_html_step(index));
+        news.extend(self.opened_html_step(board));
         let page = match why_none {
             Some(why) => Some(Told::cant(why)),
-            None => self.told_on(index),
+            None => self.told_on(board),
         };
         let Some(on) = &self.on else {
             return news;

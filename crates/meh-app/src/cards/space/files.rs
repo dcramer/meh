@@ -9,11 +9,10 @@ use gpui_kit::*;
 use meh_client::{
     formatting,
     query::{Fresh, LiveQuery, Shows},
-    spaces::{file_parent, file_within, files_in_order},
+    spaces::{file_parent, file_within, files_in_order, offline_files_note},
 };
 use meh_link::api::{
     Index,
-    devices::DeviceIs,
     spaces::{GetSpaceFiles, SpaceEntry, SpaceFiles},
 };
 use meh_proto::id::SpaceId;
@@ -22,14 +21,9 @@ use std::sync::Arc;
 
 fn files_note(index: &Index, space: SpaceId, is_up_to_date: bool, is: Fresh) -> Option<String> {
     if matches!(is, Fresh::Failed(_))
-        && is_up_to_date
-        && let Some(its) = index.spaces.get(&space)
-        && index.device(its.owner_device_id).is == DeviceIs::Offline
+        && let Some(note) = offline_files_note(index, space, is_up_to_date)
     {
-        let device = index.state.device_name(its.owner_device_id);
-        return Some(format!(
-            "{device} is offline. Its files show once it's back."
-        ));
+        return Some(note);
     }
     super::document::query_note(is)
 }

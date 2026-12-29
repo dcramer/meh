@@ -156,7 +156,7 @@ impl Shell {
             .by_key('u')
         });
         let is_archived = listed.is_some_and(|listed| listed.summary.archived.is_some());
-        let can_archive = its.has_begun && listed.is_some();
+        let can_archive = spaces::can_archive(index, its);
         let asks = questions::before_archiving(index, thread).is_some();
         let opens = (self.at != At::Thread(thread)).then(|| {
             Line::new("Open", move |shell: &mut Self, window, cx| {

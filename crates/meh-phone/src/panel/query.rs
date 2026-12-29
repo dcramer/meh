@@ -139,9 +139,9 @@ impl Look {
         }
     }
 
-    fn now(&self, index: &Index) -> Shows<Looked> {
+    fn now(&self, board: &ClientState) -> Shows<Looked> {
         match self {
-            Self::Space(look) => look.now(index),
+            Self::Space(look) => look.now(&board.index, board.is_up_to_date()),
             Self::Panel(look) => look.now(),
             Self::Page(look) => look.now(),
         }
@@ -278,11 +278,11 @@ impl Step {
         }
     }
 
-    pub fn now(&mut self, index: &Index) -> Now {
+    pub fn now(&mut self, board: &ClientState) -> Now {
         let Some(look) = &self.look else {
             return Now::NotYet { is_slow: false };
         };
-        let (at, now) = (look.at().cloned(), look.now(index));
+        let (at, now) = (look.at().cloned(), look.now(board));
         let (is_slow, was_failed) = match now {
             Shows::Here { answer, is } => match &answer.is {
                 Saw::View(_) => {
