@@ -412,30 +412,6 @@ fn what_an_older_version_gave_up_on_stays_yours_to_send() {
 }
 
 #[test]
-fn what_was_taken_over_as_yours_goes_only_once_you_send_it() {
-    let mut trial = Trial::new();
-    let (thread, id) = (trial.thread(), MessageId::made_at(WRITTEN));
-    let before = Before {
-        gateway: trial.gateway(),
-        id,
-        at_ms: WRITTEN,
-        to: To::Thread { thread, seen: 4 },
-        content: said("Go on"),
-        is_yours_to_send: true,
-    };
-    trial.outbox.take_over(before).unwrap();
-    trial.reopen();
-    assert!(trial.next(WRITTEN + MINUTE).is_empty());
-    assert_eq!(
-        trial.row(thread).not_sent.as_deref(),
-        Some("An older version of meh didn't send it.")
-    );
-    trial.outbox.send_now(id, &trial.bench.index, WRITTEN);
-    trial.reopen();
-    assert_eq!(trial.only(WRITTEN).id, id);
-}
-
-#[test]
 fn what_wasnt_sent_stays_until_you_say_what_to_do() {
     let mut trial = Trial::new();
     let thread = trial.thread();

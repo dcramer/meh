@@ -8,7 +8,7 @@ use meh_client::{
     drafts::{Brings, Of, Written, Wrote},
     link::{Following, Link, Told},
     now_ms,
-    outbox::{self, Before, Gone, Notice, Outbox, Outcome, To, is_starting},
+    outbox::{self, Gone, Notice, Outbox, Outcome, is_starting},
     query::{Fresh, Shows},
     queue,
     reconnect::Connected,
@@ -916,60 +916,6 @@ fn a_board_sends_what_was_written_offline_and_says_what_wasnt_sent() {
     assert_eq!((*its, &*problem.why), (thread, "This thread was archived."));
     assert_eq!(problem.what, "Couldn't send your message to “First”");
     assert_eq!(atlas.told(thread).len(), 3);
-}
-
-#[test]
-fn what_another_outbox_left_is_taken_over_and_never_sent_twice() {
-    let atlas = Atlas::new();
-    let (mut app, thread) = with_a_thread(&atlas);
-    let seen = app.index.threads[&thread].summary.seq;
-    let arrived = app.say(thread, "Now the tests");
-    app.has_nothing_left();
-    let App {
-        link,
-        home,
-        outbox: previous,
-        ..
-    } = app;
-    drop(previous);
-    let gateway = link.paired().gateway;
-    let [never_went, came_back] = [1, 2].map(|_| MessageId::made_at(now_ms()));
-    let mut outbox = Outbox::open(outbox::folder(&home));
-    for (id, text, is_yours_to_send) in [
-        (arrived, "Now the tests", false),
-        (never_went, "And the docs", false),
-        (came_back, "And the site", true),
-    ] {
-        let before = Before {
-            gateway,
-            id,
-            at_ms: now_ms(),
-            to: To::Thread { thread, seen },
-            content: vec![Block::text(text)],
-            is_yours_to_send,
-        };
-        outbox.take_over(before).unwrap();
-    }
-    let stores = Stores {
-        outbox,
-        ..Stores::open(&home).unwrap()
-    };
-    let mut driven = Driven::open_with(&atlas, link, stores);
-    driven.until("only one is left", |it| {
-        let rows = it.board.unsent(thread);
-        rows.len() == 1 && rows[0].not_sent.is_some()
-    });
-    assert_eq!(
-        atlas.told(thread),
-        ["First", "Now the tests", "And the docs"]
-    );
-    let send = WebviewCall::SendNow { message: came_back };
-    assert_eq!(
-        driven.board.change_unsent(&send, None),
-        Some(Changed::Stays)
-    );
-    driven.until("it arrives", |_| atlas.told(thread).len() == 4);
-    assert_eq!(atlas.told(thread)[3], "And the site");
 }
 
 fn at_a_board(atlas: &Atlas) -> Driven<'_> {

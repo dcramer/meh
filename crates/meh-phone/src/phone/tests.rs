@@ -819,31 +819,6 @@ fn the_sidebar_isnt_built_again_just_because_something_waits() {
 }
 
 #[test]
-fn what_an_older_app_left_waiting_is_taken_over_once() {
-    let mut bench = bench();
-    let thread = bench.thread(None);
-    let gateway = bench.gateway();
-    let outgoing = json!({"thread": thread, "message": MessageId::made_at(5), "text": "One"});
-    let old = json!({"typed": {"new": "Then this"}, "outbox": [outgoing]});
-    std::fs::remove_dir_all(drafts::folder(&bench.home)).ok();
-    let file = draft_migration::file(&bench.home);
-    std::fs::write(&file, old.to_string()).expect("the old file");
-    let folder = outbox::folder(&bench.home);
-    let waits = |home: &Path| {
-        let stores = paired::stores_in(home).expect("the stores");
-        (stores.outbox.waiting(gateway), file.exists())
-    };
-    let waiting = waits(&bench.home);
-    assert_eq!(waiting, (0, true), "it doesn't say for which gateway");
-    let link = bench.actor.board.link.clone().expect("a link");
-    bench.actor.save(link.paired());
-    assert_eq!(waits(&bench.home), (1, false));
-    assert_eq!(bench.on_disk("new").as_deref(), Some("Then this"));
-    Outbox::open(folder).forget_all();
-    assert_eq!(waits(&bench.home).0, 0, "it's taken over only once");
-}
-
-#[test]
 fn it_keeps_the_gateways_answer_about_reports_until_it_forgets_the_gateway() {
     let mut bench = bench();
     let kept = bench.home.join("diagnostics.json");

@@ -4,7 +4,6 @@ use meh_client::{
     drafts::{self, Of},
     formatting::capital,
     now_ms,
-    outbox::Outbox,
     reachability::nobody_answers_at,
 };
 use meh_link::{
@@ -21,7 +20,7 @@ use std::{
 const LOCAL_BYTES: u64 = 100_000_000;
 
 pub fn stores_in(home: &Path) -> io::Result<Stores> {
-    let stores = Stores::open_after(home, |outbox| older_drafts(home, outbox))?;
+    let stores = Stores::open_after(home, |_| older_drafts(home))?;
     if drafts::folder(home).exists() {
         let _ = std::fs::remove_file(draft_migration::file(home));
     }
@@ -29,14 +28,9 @@ pub fn stores_in(home: &Path) -> io::Result<Stores> {
     Ok(stores)
 }
 
-fn older_drafts(home: &Path, outbox: &mut Outbox) -> Result<Vec<(Of, String)>, String> {
+fn older_drafts(home: &Path) -> Result<Vec<(Of, String)>, String> {
     let file = draft_migration::file(home);
-    let mut older = OlderDrafts::load(&file).map_err(|error| error.to_string())?;
-    if older.waits_for_a_gateway() {
-        let paired = kept_in(home).ok_or("this phone isn't paired")?;
-        older.hand_over(outbox, paired.gateway)?;
-        older.save(&file).map_err(|error| error.to_string())?;
-    }
+    let older = OlderDrafts::load(&file).map_err(|error| error.to_string())?;
     Ok(older.typed())
 }
 

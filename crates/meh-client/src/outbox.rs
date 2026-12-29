@@ -300,15 +300,6 @@ pub enum Gone {
     Gateway,
 }
 
-pub struct Before {
-    pub gateway: DeviceId,
-    pub id: MessageId,
-    pub at_ms: u64,
-    pub to: To,
-    pub content: Vec<Block>,
-    pub is_yours_to_send: bool,
-}
-
 pub struct Outbox {
     shelf: Shelf,
     shelf_generation: u64,
@@ -557,43 +548,6 @@ impl Outbox {
         }
         let to = To::NewThread(Box::new(start));
         self.add(gateway, to, written, false, now_ms)
-    }
-
-    pub fn take_over(&mut self, before: Before) -> Result<(), String> {
-        let mut unsent = Unsent {
-            id: before.id,
-            gateway: before.gateway,
-            at_ms: before.at_ms,
-            to: before.to,
-            content: Arc::new(before.content),
-            may_be_there: true,
-            is_reworded: false,
-            not_sent: before.is_yours_to_send.then_some(NotSent::LeftOver),
-            edits: BTreeSet::new(),
-            reworded_by: None,
-            owed: None,
-            origin: None,
-            reply_to: None,
-            now: Now::default(),
-        };
-        let starts = |unsent: &Unsent| unsent.starts().map(|start| start.id);
-        let is_known = |known: &Unsent| {
-            let is_same_start = starts(known).is_some() && starts(known) == starts(&unsent);
-            known.id == unsent.id || is_same_start
-        };
-        if self.all.iter().any(is_known) {
-            return Ok(());
-        }
-        self.shelf.keep_now(&unsent).map_err(|error| {
-            tracing::warn!(
-                "exception.message" = %error,
-                "couldn't keep an unsent message"
-            );
-            error.to_string()
-        })?;
-        unsent.now.is_kept = true;
-        self.all.push(unsent);
-        Ok(())
     }
 
     fn add(

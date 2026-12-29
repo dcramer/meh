@@ -55,10 +55,6 @@ enum Job {
         save_gen: u64,
         snapshot: Unsent,
     },
-    KeepNow {
-        snapshot: Unsent,
-        reply: Sender<io::Result<()>>,
-    },
     Forget {
         id: MessageId,
     },
@@ -238,10 +234,6 @@ fn work(
                 });
                 notify(&wake);
             }
-            Job::KeepNow { snapshot, reply } => {
-                let result = write_unsent(&folder, &snapshot);
-                let _ = reply.send(result);
-            }
             Job::Forget { id } => forget_file(&file_of(&folder, id)),
             Job::ForgetAllBut { kept } => {
                 let kept: BTreeSet<_> = kept.into_iter().map(|id| file_of(&folder, id)).collect();
@@ -377,22 +369,6 @@ impl Shelf {
             save_gen,
             snapshot,
         })
-    }
-
-    pub fn keep_now(&self, unsent: &Unsent) -> io::Result<()> {
-        let Some(disk) = &self.0 else {
-            return Ok(());
-        };
-        let (tx, rx) = channel();
-        if self.send(Job::KeepNow {
-            snapshot: unsent.clone(),
-            reply: tx,
-        }) {
-            rx.recv()
-                .map_err(|_| io::Error::other("the outbox writer stopped"))?
-        } else {
-            write_unsent(&disk.folder, unsent)
-        }
     }
 
     pub fn forget(&self, id: MessageId) {
