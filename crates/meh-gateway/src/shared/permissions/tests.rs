@@ -27,8 +27,8 @@ impl GuardedAction for Rename {
         self.name.to_lowercase()
     }
 
-    fn prompt(&self, _: &View) -> std::result::Result<Prompt, Moot> {
-        Ok(Prompt {
+    fn prompt(&self, _: &View) -> Result<std::result::Result<Prompt, Moot>> {
+        Ok(Ok(Prompt {
             title: format!("Rename it to {}", self.name),
             doing: format!("Renaming it to {}", self.name),
             done: format!("You renamed it to {}", self.name),
@@ -38,7 +38,7 @@ impl GuardedAction for Rename {
                 ..Question::default()
             },
             basis: String::new(),
-        })
+        }))
     }
 
     async fn prepare(look: &Look, approval: &Approval<Self>) -> Result<String> {
@@ -68,7 +68,7 @@ fn rename() -> Rename {
 }
 
 fn asked(view: &View) -> StoredRequest {
-    let prompt = rename().prompt(view).unwrap();
+    let prompt = rename().prompt(view).unwrap().unwrap();
     let asked = Asked {
         id: PermissionId::made_at(1),
         thread: ThreadId::made_at(1),
@@ -300,8 +300,8 @@ fn a_yes_comes_only_from_a_row_that_says_so_for_that_action() {
             self.name.clone()
         }
 
-        fn prompt(&self, _: &View) -> std::result::Result<Prompt, Moot> {
-            Err(Moot::Gone(String::new()))
+        fn prompt(&self, _: &View) -> Result<std::result::Result<Prompt, Moot>> {
+            Ok(Err(Moot::Gone(String::new())))
         }
 
         async fn prepare(_: &Look, _: &Approval<Self>) -> Result<()> {

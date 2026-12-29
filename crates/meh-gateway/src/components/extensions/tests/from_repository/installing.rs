@@ -49,7 +49,9 @@ impl Home {
     }
 
     fn prompts(&self, action: &InstallExtension) -> std::result::Result<Prompt, Moot> {
-        self.gateway().with(|core| action.prompt(&core.view()))
+        self.gateway()
+            .with(|core| action.prompt(&core.view()))
+            .unwrap()
     }
 
     fn approves(&self, by: &Caller, action: InstallExtension) -> Approval<InstallExtension> {

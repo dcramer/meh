@@ -323,9 +323,8 @@ impl InstallExtension {
         })
     }
 
-    pub fn package_in_request(&self, view: &View) -> Option<Package> {
-        let kept = view.read(|db| package_of_a_request(db, &self.package));
-        kept.ok().flatten()
+    pub fn package_in_request(&self, view: &View) -> Result<Option<Package>> {
+        view.read(|db| package_of_a_request(db, &self.package))
     }
 }
 
@@ -346,22 +345,27 @@ impl GuardedAction for InstallExtension {
         *self == other
     }
 
-    fn prompt(&self, view: &View) -> std::result::Result<Prompt, Moot> {
+    fn prompt(&self, view: &View) -> Result<std::result::Result<Prompt, Moot>> {
         let (state, settings) = (view.mine::<State>(), &view.index().state);
-        let its = self.as_listed(state, settings);
-        let its = its.ok_or_else(|| Moot::Gone(IS_ANOTHER.to_owned()))?;
+        let Some(its) = self.as_listed(state, settings) else {
+            return Ok(Err(Moot::Gone(IS_ANOTHER.to_owned())));
+        };
         let is_hidden = is_hidden_there(settings, its.asked_in, &its.extension);
         let is_there = has_it(settings, &its.extension, &its.package, its.origin());
         if is_there && !is_hidden {
-            return Err(have_it(settings, &its.extension));
+            return Ok(Err(have_it(settings, &its.extension)));
         }
-        let skills = its.skills_listing(state, settings)?;
-        let asks = install_prompt(view, &its);
-        let (name, question) = asks.ok_or_else(|| {
-            let is_there = its.package_in_request(view).is_some();
-            Moot::Gone(if is_there { CANT_BE_USED } else { ISNT_THERE }.to_owned())
-        })?;
-        let mut question = question;
+        let skills = match its.skills_listing(state, settings) {
+            Ok(skills) => skills,
+            Err(moot) => return Ok(Err(moot)),
+        };
+        let asks = install_prompt(view, &its)?;
+        let Some((name, mut question)) = asks else {
+            let is_there = its.package_in_request(view)?.is_some();
+            return Ok(Err(Moot::Gone(
+                if is_there { CANT_BE_USED } else { ISNT_THERE }.to_owned(),
+            )));
+        };
         if is_hidden && !is_there {
             question.text = format!("{} {NOT_USED_THERE}", question.text);
         }
@@ -372,7 +376,12 @@ impl GuardedAction for InstallExtension {
             source.detail = format!("{}. {listing}", source.detail);
         }
         let basis = its.basis(state, settings, skills.as_ref());
-        Ok(Verbs::of(&question, is_hidden).prompt(&name, &its.source.repository, question, basis))
+        Ok(Ok(Verbs::of(&question, is_hidden).prompt(
+            &name,
+            &its.source.repository,
+            question,
+            basis,
+        )))
     }
 
     async fn prepare(look: &Look, approval: &Approval<Self>) -> Result<CheckedPackage> {
@@ -479,20 +488,24 @@ impl GuardedAction for InstallOffered {
         self.extension.clone()
     }
 
-    fn prompt(&self, view: &View) -> std::result::Result<Prompt, Moot> {
+    fn prompt(&self, view: &View) -> Result<std::result::Result<Prompt, Moot>> {
         let settings = &view.index().state;
         let is_hidden = is_hidden_there(settings, self.asked_in, &self.extension);
         let is_there = has_it(settings, &self.extension, &self.package, Origin::Meh);
         if is_there && !is_hidden {
-            return Err(have_it(settings, &self.extension));
+            return Ok(Err(have_it(settings, &self.extension)));
         }
         let asks = offered_prompt(view, &self.extension, &self.package);
-        let (name, mut question) = asks.ok_or_else(|| Moot::Gone(ISNT_OFFERED.to_owned()))?;
+        let Some((name, mut question)) = asks else {
+            return Ok(Err(Moot::Gone(ISNT_OFFERED.to_owned())));
+        };
         if is_hidden && !is_there {
             question.text = format!("{} {NOT_USED_THERE}", question.text);
         }
         let basis = approval_digest(settings, &self.extension, &self.package);
-        Ok(Verbs::of(&question, is_hidden).prompt(&name, "meh", question, basis))
+        Ok(Ok(
+            Verbs::of(&question, is_hidden).prompt(&name, "meh", question, basis)
+        ))
     }
 
     async fn prepare(_: &Look, _: &Approval<Self>) -> Result<()> {

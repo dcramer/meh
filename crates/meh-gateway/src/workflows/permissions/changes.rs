@@ -72,7 +72,7 @@ impl ActionKind {
             reads: |values| serde_json::from_value::<A>(values.clone()).is_ok(),
             prompt: |values, view| {
                 let action = serde_json::from_value::<A>(values.clone());
-                Ok(action.map_err(|error| unreadable(&error))?.prompt(view))
+                action.map_err(|error| unreadable(&error))?.prompt(view)
             },
             is_answered: is_answered::<A>,
             question: question::<A>,

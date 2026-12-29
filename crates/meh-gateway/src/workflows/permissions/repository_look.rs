@@ -218,7 +218,7 @@ impl GuardedAction for LookForRepository {
         self.repository.clone()
     }
 
-    fn prompt(&self, view: &View) -> std::result::Result<Prompt, Moot> {
+    fn prompt(&self, view: &View) -> Result<std::result::Result<Prompt, Moot>> {
         let Self {
             repository,
             asked_in,
@@ -226,22 +226,27 @@ impl GuardedAction for LookForRepository {
         } = self;
         let settings = &view.index().state;
         if *for_skills {
-            return self.asks_for_skills(settings);
+            return Ok(self.asks_for_skills(settings));
         }
         let is_listed = settings.extension_repositories.contains_key(repository);
         if is_listed && settings.sign_in_use(repository) != SignInUse::Never {
-            return Err(Moot::Done(Outcome {
+            return Ok(Err(Moot::Done(Outcome {
                 says: format!("their repositories have {repository} already"),
                 renews_agent: false,
                 awaits: None,
-            }));
+            })));
         }
-        let asked_in = asked_in.ok_or_else(|| Moot::Gone(ASKED_BEFORE_AN_UPDATE.to_owned()))?;
-        let listing = skills_listing(view.mine(), settings, repository, Some(asked_in))?;
+        let Some(asked_in) = asked_in else {
+            return Ok(Err(Moot::Gone(ASKED_BEFORE_AN_UPDATE.to_owned())));
+        };
+        let listing = match skills_listing(view.mine(), settings, repository, Some(*asked_in)) {
+            Ok(listing) => listing,
+            Err(moot) => return Ok(Err(moot)),
+        };
         let skills = listing.as_ref().map_or_else(String::new, |its| {
             format!(" Its skills are listed too {}, all off.", its.whose())
         });
-        Ok(Prompt {
+        Ok(Ok(Prompt {
             title: format!("Look for {repository} with your git sign-in"),
             doing: format!("Looking for {repository}"),
             done: format!("You let meh look for {repository}"),
@@ -256,7 +261,7 @@ impl GuardedAction for LookForRepository {
                 ..Question::default()
             },
             basis: json!(listing).to_string(),
-        })
+        }))
     }
 
     async fn why_not(_: &Look, approval: &Approval<Self>) -> Result<Option<String>> {

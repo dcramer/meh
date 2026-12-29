@@ -298,35 +298,42 @@ impl ExtensionViewModel {
 }
 
 impl OfferEntry {
-    fn from_a_request(view: &View, wanted: &InstallExtension) -> Option<Self> {
+    fn from_a_request(view: &View, wanted: &InstallExtension) -> crate::Result<Option<Self>> {
         let InstallExtension {
             extension,
             package: mark,
             source,
             ..
         } = wanted;
-        let package = wanted.package_in_request(view)?;
-        let name = package.name().ok()?;
+        let Some(package) = wanted.package_in_request(view)? else {
+            return Ok(None);
+        };
+        let Ok(name) = package.name() else {
+            return Ok(None);
+        };
         let loaded = Loaded::of(package.clone());
         let offer = Offer::from_repository(&name, mark, &loaded, source.clone());
         if offer.id != *extension {
-            return None;
+            return Ok(None);
         }
         let settings = &view.index().state;
         let yours = repositories::yours(settings, &offer);
         let had = settings.extensions.get(extension);
         let had = had.and_then(|had| full_package(view, &had.mark));
         let is_update = matches!(yours, Yours::Older { .. });
-        Some(Self {
+        Ok(Some(Self {
             files_changed: had
                 .filter(|_| is_update)
                 .and_then(|had| count_changed_files(&had, &package)),
             ..Self::new(offer, yours)
-        })
+        }))
     }
 }
 
-pub fn install_prompt(view: &View, wanted: &InstallExtension) -> Option<(String, Question)> {
+pub fn install_prompt(
+    view: &View,
+    wanted: &InstallExtension,
+) -> crate::Result<Option<(String, Question)>> {
     let InstallExtension {
         extension,
         package,
@@ -338,22 +345,36 @@ pub fn install_prompt(view: &View, wanted: &InstallExtension) -> Option<(String,
         let offer = &entry.offer;
         (&offer.id, &offer.mark, offer.repository()) == (extension, package, Some(source.id))
     };
-    let mut entry = match OfferEntry::from_a_request(view, wanted) {
+    let mut entry = match OfferEntry::from_a_request(view, wanted)? {
         Some(entry) => entry,
         None => {
-            let at = model.offered.iter().position(matches_request)?;
+            let Some(at) = model.offered.iter().position(matches_request) else {
+                return Ok(None);
+            };
             model.offered.swap_remove(at)
         }
     };
     entry.offer.source = Some(source.clone());
-    entry.requested_permissions()?;
+    if entry.requested_permissions().is_none() {
+        return Ok(None);
+    }
     let question = match entry.yours {
         Yours::Older { .. } => model.update_prompt(&entry),
-        Yours::Nothing | Yours::Own => model.install_button(&entry)?.asks?,
-        Yours::Current => model.already_there(&entry)?,
-        Yours::Unknown => return None,
+        Yours::Nothing | Yours::Own => {
+            let Some(question) = model.install_button(&entry).and_then(|button| button.asks) else {
+                return Ok(None);
+            };
+            question
+        }
+        Yours::Current => {
+            let Some(question) = model.already_there(&entry) else {
+                return Ok(None);
+            };
+            question
+        }
+        Yours::Unknown => return Ok(None),
     };
-    Some((entry.summary.name, cleaned(question)))
+    Ok(Some((entry.summary.name, cleaned(question))))
 }
 
 pub fn offered_prompt(view: &View, extension: &str, mark: &str) -> Option<(String, Question)> {

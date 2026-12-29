@@ -64,11 +64,11 @@ impl GuardedAction for AddServer {
         .to_owned()
     }
 
-    fn prompt(&self, view: &View) -> std::result::Result<Prompt, Moot> {
-        match self {
+    fn prompt(&self, view: &View) -> Result<std::result::Result<Prompt, Moot>> {
+        Ok(match self {
             Self::Request { address, project } => requested::prompt(view, address, *project),
             Self::Hand(_) => Err(Moot::Gone(ONLY_IN_SETTINGS.to_owned())),
-        }
+        })
     }
 
     async fn why_not(look: &Look, approval: &Approval<Self>) -> Result<Option<String>> {

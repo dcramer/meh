@@ -102,17 +102,18 @@ impl GuardedAction for RenameDevice {
         self.device.to_string()
     }
 
-    fn prompt(&self, view: &View) -> std::result::Result<Prompt, Moot> {
-        let device = view.index().state.devices.get(&self.device);
-        let device = device.ok_or_else(|| Moot::Gone(TOO_LATE.to_owned()))?;
+    fn prompt(&self, view: &View) -> Result<std::result::Result<Prompt, Moot>> {
+        let Some(device) = view.index().state.devices.get(&self.device) else {
+            return Ok(Err(Moot::Gone(TOO_LATE.to_owned())));
+        };
         if device.name == self.name {
-            return Err(Moot::Done(Outcome {
+            return Ok(Err(Moot::Done(Outcome {
                 says: format!("it's called {} already", self.name),
                 renews_agent: self.renews_agent(),
                 awaits: None,
-            }));
+            })));
         }
-        Ok(Prompt {
+        Ok(Ok(Prompt {
             title: format!("Rename {} to {}", device.name, self.name),
             doing: format!("Renaming {} to {}", device.name, self.name),
             done: format!("You renamed {} to {}", device.name, self.name),
@@ -123,7 +124,7 @@ impl GuardedAction for RenameDevice {
                 ..Question::default()
             },
             basis: json!(device.tags).to_string(),
-        })
+        }))
     }
 
     async fn prepare(_: &Look, approval: &Approval<Self>) -> Result<()> {

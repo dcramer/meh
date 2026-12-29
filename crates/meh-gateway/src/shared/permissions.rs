@@ -71,7 +71,7 @@ pub trait GuardedAction: Serialize + DeserializeOwned + Send + Sync + 'static {
         Ok(())
     }
 
-    fn prompt(&self, view: &View) -> std::result::Result<Prompt, Moot>;
+    fn prompt(&self, view: &View) -> Result<std::result::Result<Prompt, Moot>>;
 
     fn why_not(
         _: &Look,
@@ -273,7 +273,7 @@ pub fn question<A: GuardedAction>(
     request: &StoredRequest,
 ) -> Result<std::result::Result<PermissionQuestion, Moot>> {
     let action = action_of::<A>(request)?;
-    let prompt = action.prompt(view);
+    let prompt = action.prompt(view)?;
     Ok(prompt.map(|its| shown(view, request, &action, its)))
 }
 
@@ -303,7 +303,7 @@ pub fn approve<A: GuardedAction>(
     }
     let approval = checked(view, caller, action_of::<A>(request)?, Some(request.id()))?;
     let action = approval.action();
-    let prompt = match action.prompt(view) {
+    let prompt = match action.prompt(view)? {
         Ok(prompt) => prompt,
         Err(moot) => return Ok(Approved::Moot(moot)),
     };
@@ -324,7 +324,7 @@ pub fn approve<A: GuardedAction>(
     }
     let action = narrowed(approval.action(), &now.question, &asked.leaves_out)?;
     let approval = Approval { action, ..approval };
-    let prompt = match approval.action().prompt(view) {
+    let prompt = match approval.action().prompt(view)? {
         Ok(prompt) => prompt,
         Err(moot) => return Ok(Approved::Moot(moot)),
     };
@@ -375,7 +375,7 @@ pub fn no_longer_applies<A: GuardedAction>(
         return Ok(None);
     };
     let request = view.read(|db| one(db, id))?;
-    Ok(match approval.action.prompt(view) {
+    Ok(match approval.action.prompt(view)? {
         Err(moot) => Some(Applied::Moot(moot)),
         Ok(now) => {
             let is_same = request.is_some_and(|its| {

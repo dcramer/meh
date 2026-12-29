@@ -361,7 +361,11 @@ impl AddSkills {
         })
     }
 
-    fn is_from_there(&self, view: &View, source: Option<&Source>) -> std::result::Result<(), Moot> {
+    fn is_from_there(
+        &self,
+        view: &View,
+        source: Option<&Source>,
+    ) -> Result<std::result::Result<(), Moot>> {
         let github = &view.index().github;
         let is_its_account = |now: Option<String>, mark: &String| match now.as_ref() == Some(mark) {
             true => Ok(()),
@@ -369,43 +373,50 @@ impl AddSkills {
         };
         let Some(repository) = &self.repository else {
             let now = mark_now(view, &self.from, source.unwrap_or(&Source::default()));
-            return match now.as_ref() == Some(&self.mark) {
+            return Ok(match now.as_ref() == Some(&self.mark) {
                 true => Ok(()),
                 false => Err(Moot::Gone(CONNECTOR_CHANGED.to_owned())),
-            };
+            });
         };
-        is_its_account(repository.mark(github), &self.mark)?;
+        if let Err(moot) = is_its_account(repository.mark(github), &self.mark) {
+            return Ok(Err(moot));
+        }
         let settings = &view.index().state;
         let is_allowed = repository.is_public || settings.has_source(&self.from);
         if !is_allowed {
-            return Err(Moot::Gone(ISNT_LISTED.to_owned()));
+            return Ok(Err(Moot::Gone(ISNT_LISTED.to_owned())));
         }
         let Some((source, at)) = source.and_then(|its| Some((its, its.at.as_ref()?))) else {
             let (listed, now) = (self.from.to_string(), repository.last_read().into());
-            let may_be_another = view.read(|db| repositories::may_be_another(db, &listed, &now));
-            return match may_be_another {
-                Ok(false) => Ok(()),
-                Ok(true) if github_id(repository.id).is_none() => {
+            let may_be_another = view.read(|db| repositories::may_be_another(db, &listed, &now))?;
+            return Ok(match may_be_another {
+                false => Ok(()),
+                true if github_id(repository.id).is_none() => {
                     Err(Moot::Gone(CANT_TELL_YET.to_owned()))
                 }
-                _ => Err(Moot::Gone(MAY_BE_ANOTHER.to_owned())),
-            };
+                true => Err(Moot::Gone(MAY_BE_ANOTHER.to_owned())),
+            });
         };
         if !repository.is_same_as(at) {
-            return Err(Moot::Gone(IS_ANOTHER.to_owned()));
+            return Ok(Err(Moot::Gone(IS_ANOTHER.to_owned())));
         }
-        is_its_account(at.mark(github), &source.mark)
+        Ok(is_its_account(at.mark(github), &source.mark))
     }
 
-    fn now(&self, view: &View) -> std::result::Result<Now<'_>, Moot> {
+    fn now(&self, view: &View) -> Result<std::result::Result<Now<'_>, Moot>> {
         let source = source_in(&view.mine::<State>().sources, &self.from);
-        let there = self.where_its_used(&view.index().state)?;
-        let is_from_there = self.is_from_there(view, source);
-        if there.is_used_there {
-            is_from_there.clone()?;
+        let there = match self.where_its_used(&view.index().state) {
+            Ok(there) => there,
+            Err(moot) => return Ok(Err(moot)),
+        };
+        let is_from_there = self.is_from_there(view, source)?;
+        if there.is_used_there
+            && let Err(moot) = is_from_there
+        {
+            return Ok(Err(moot));
         }
         let is_another = is_from_there.is_err();
-        Ok(Now {
+        Ok(Ok(Now {
             there,
             states: self.states(source),
             to_turn_on: match is_another {
@@ -413,7 +424,7 @@ impl AddSkills {
                 false => self.to_turn_on(source),
             },
             is_another,
-        })
+        }))
     }
 
     pub(super) fn asks_about(&self, github: &GitHub, source: &Source) -> BTreeSet<&str> {
@@ -644,10 +655,13 @@ impl GuardedAction for AddSkills {
         Some(its)
     }
 
-    fn prompt(&self, view: &View) -> std::result::Result<Prompt, Moot> {
+    fn prompt(&self, view: &View) -> Result<std::result::Result<Prompt, Moot>> {
         let settings = &view.index().state;
         let source = source_in(&view.mine::<State>().sources, &self.from);
-        let now = self.now(view)?;
+        let now = match self.now(view)? {
+            Ok(now) => now,
+            Err(moot) => return Ok(Err(moot)),
+        };
         let Now {
             there,
             states,
@@ -657,14 +671,14 @@ impl GuardedAction for AddSkills {
         if there.is_used_there && to_turn_on.is_empty() {
             let coming = states.iter().filter(|(_, is)| **is == SkillIsNow::Coming);
             let coming = coming.map(|(id, _)| *id).collect();
-            return Err(Moot::Done(Outcome {
+            return Ok(Err(Moot::Done(Outcome {
                 says: self.says((settings, source), &coming, true),
                 renews_agent: false,
                 awaits: None,
-            }));
+            })));
         }
         if let Some(taken) = self.name_in_use(source).filter(|_| there.is_used_there) {
-            return Err(Moot::Gone(would_replace(&taken)));
+            return Ok(Err(Moot::Gone(would_replace(&taken))));
         }
         let none = Source::default();
         let its_name = || name(settings, &self.from, source.unwrap_or(&none));
@@ -721,7 +735,7 @@ impl GuardedAction for AddSkills {
                 format!("You turned on {what} from {from}"),
             ),
         };
-        Ok(Prompt {
+        Ok(Ok(Prompt {
             title: format!("Turn on {asked} from {from}"),
             doing,
             done,
@@ -737,7 +751,7 @@ impl GuardedAction for AddSkills {
                 now.is_another
             ])
             .to_string(),
-        })
+        }))
     }
 
     async fn prepare(look: &Look, approval: &Approval<Self>) -> Result<Self::Prepared> {
@@ -750,7 +764,7 @@ impl GuardedAction for AddSkills {
             to_turn_on,
             is_another,
             ..
-        } = now.map_err(|moot| {
+        } = now?.map_err(|moot| {
             let (Moot::Done(Outcome { says: why, .. }) | Moot::Gone(why)) = moot;
             refused(why)
         })?;
