@@ -366,9 +366,8 @@ fn has_looked(
                 }
                 if reading.has_skills && !catalog.had_skills {
                     let group = catalog.skills_group.clone();
-                    add_its_skills(step, repository, group)?;
+                    catalog.had_skills = add_its_skills(step, repository, group)?;
                 }
-                catalog.had_skills |= reading.has_skills;
                 catalog.entries = reading.entries;
             }
             put(step, repository, catalog)?;
@@ -379,11 +378,13 @@ fn has_looked(
     })
 }
 
-fn add_its_skills(step: &mut Step, repository: &str, group: Option<String>) -> Result<()> {
+fn add_its_skills(step: &mut Step, repository: &str, group: Option<String>) -> Result<bool> {
     let settings = step.settings();
-    let is_for_both = settings.extension_repositories.contains_key(repository);
-    if !is_for_both || settings.skills.contains_key(repository) {
-        return Ok(());
+    if settings.skills.contains_key(repository) {
+        return Ok(true);
+    }
+    if !settings.extension_repositories.contains_key(repository) {
+        return Ok(false);
     }
     let sign_in = settings.sign_in_use(repository);
     let adds = Change::AddSkills {
@@ -400,9 +401,9 @@ fn add_its_skills(step: &mut Step, repository: &str, group: Option<String>) -> R
     match added {
         Err(GatewayError::CantSet(why)) => {
             tracing::warn!("exception.message" = %why, "couldn't add a repository's skills");
-            Ok(())
+            Ok(false)
         }
-        set => set,
+        set => set.map(|()| true),
     }
 }
 
@@ -557,15 +558,13 @@ pub fn list(
     for (mark, package) in &packages {
         super::keeping::put_package(step, mark, package)?;
     }
-    if has_skills {
-        add_its_skills(step, repository, skills_group.clone())?;
-    }
+    let has_its_skills = has_skills && add_its_skills(step, repository, skills_group.clone())?;
     shared_repositories::keep(step, repository, &known)?;
     let mut catalog = Catalog {
         id: before.map_or(known.id, |its| its.id),
         name: known.name,
         commit: known.commit,
-        had_skills: has_skills || before.is_some_and(|its| its.had_skills),
+        had_skills: has_its_skills || before.is_some_and(|its| its.had_skills),
         skills_group,
         entries,
         ..Catalog::default()

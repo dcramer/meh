@@ -366,6 +366,29 @@ async fn a_repository_you_have_for_skills_lists_its_extensions_too() {
 }
 
 #[tokio::test]
+async fn skills_that_had_no_room_are_listed_once_there_is_some() {
+    let home = Home::new().await;
+    let filled = home.bench.edits(|state| {
+        for one in 0..500 {
+            let name = format!("acme/skills-{one}");
+            state.skills.insert(name, Default::default());
+        }
+    });
+    filled.unwrap();
+    home.adds_the_repository();
+    let has_them = || home.gateway().index().state.skills.contains_key(ITS);
+    home.pushes(Folder::new().panel("toy", "1").skill("ship"))
+        .await;
+    assert!(!has_them());
+    home.bench
+        .edits(|state| drop(state.skills.remove("acme/skills-1")))
+        .unwrap();
+    home.pushes(Folder::new().panel("toy", "2").skill("ship"))
+        .await;
+    assert!(has_them());
+}
+
+#[tokio::test]
 async fn a_push_changes_only_the_one_it_changed_and_a_program_waits() {
     let first = Folder::new().panel("box", "1").program("toy", "1");
     let home = Home::with(first).await;
