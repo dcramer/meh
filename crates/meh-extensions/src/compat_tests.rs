@@ -168,7 +168,10 @@ async fn code_in_the_old_shape_works_as_it_did() {
     let (said, clicked) = clicks(&it, "both", json!("after")).await;
     assert_eq!(clicked, Ok(()));
     assert_eq!(said, what_both_says());
-    let drawn = it.page(&project(), None, Value::Null, fine).await.unwrap();
+    let drawn = it
+        .page(&project(), None, Value::Null, false, fine)
+        .await
+        .unwrap();
     assert_eq!(text(drawn.view), "Hi calc");
     let at = Some(json!("a"));
     let drawn = it.settings(&signed_in(), at, fine).await.unwrap();
@@ -256,7 +259,10 @@ async fn code_in_the_new_shape_works_in_an_older_engine_too() {
         }
         let (_, clicked) = clicks("gone", Value::Null).await;
         assert!(clicked.unwrap_err().contains("no action called gone"));
-        let drawn = it.page(&project(), None, json!("b"), fine).await.unwrap();
+        let drawn = it
+            .page(&project(), None, json!("b"), false, fine)
+            .await
+            .unwrap();
         assert_eq!(text(drawn.view), "Hey calc b");
         for (at, says) in [
             (None, "Yo true undefined"),
@@ -329,12 +335,15 @@ async fn ours_draw_the_same_in_an_older_engine() {
                 all.push(format!("{:?} {:?}", panel.view, panel.around.up));
             }
             if is.page_of_a_project().is_some() {
-                let page = it.page(&project, None, Value::Null, empty).await.unwrap();
+                let page = it
+                    .page(&project, None, Value::Null, false, empty)
+                    .await
+                    .unwrap();
                 all.push(format!("{page:?}"));
             }
             if is.page_of_its_account().is_some() {
                 let page = it
-                    .page_of_account(&its, None, Value::Null, empty)
+                    .page_of_account(&its, None, Value::Null, false, empty)
                     .await
                     .unwrap();
                 all.push(format!("{page:?}"));
@@ -373,7 +382,7 @@ async fn bundled_sentry_downgrades_cleanly_to_api_8_17_18_and_19() {
 
     let shown = async |it: &Extension| {
         let page = it
-            .page_of_account(&its, None, Value::Null, empty)
+            .page_of_account(&its, None, Value::Null, false, empty)
             .await
             .unwrap();
         let settings = it.settings(&its, None, empty).await.unwrap();
@@ -456,7 +465,7 @@ async fn an_account_page_draws_the_same_in_an_older_engine() {
     let its = signed_in();
     let shown = async |it: &Extension| {
         let page = it
-            .page_of_account(&its, None, json!("a"), empty)
+            .page_of_account(&its, None, json!("a"), false, empty)
             .await
             .unwrap();
         let settings = it.settings(&its, Some(json!("b")), empty).await.unwrap();
@@ -583,7 +592,7 @@ async fn sentry_traces_handles_budget_exhaustion_and_retry_reuses_cached_metadat
 
     let first_budget = Arc::new(AtomicUsize::new(0));
     let render1 = ext
-        .page_of_account(&its, Some(traces), Value::Null, |ask| {
+        .page_of_account(&its, Some(traces), Value::Null, false, |ask| {
             let db = Arc::clone(&db);
             let used = Arc::clone(&first_budget);
             async move {
@@ -635,7 +644,7 @@ async fn sentry_traces_handles_budget_exhaustion_and_retry_reuses_cached_metadat
     let retry_reqs = Arc::new(AtomicUsize::new(0));
     let meta_hits = Arc::new(AtomicUsize::new(0));
     let render2 = ext
-        .page_of_account(&its, Some(traces), retry_at, |ask| {
+        .page_of_account(&its, Some(traces), retry_at, false, |ask| {
             let db = Arc::clone(&db);
             let reqs = Arc::clone(&retry_reqs);
             let meta = Arc::clone(&meta_hits);
@@ -698,7 +707,7 @@ async fn sentry_traces_handles_budget_exhaustion_and_retry_reuses_cached_metadat
 
     let db_meta_fail = Arc::new(Mutex::new(ExtensionDb::open_memory(&steps).unwrap()));
     let meta_fail = ext
-        .page_of_account(&its, Some(traces), Value::Null, |ask| {
+        .page_of_account(&its, Some(traces), Value::Null, false, |ask| {
             let db = Arc::clone(&db_meta_fail);
             async move {
                 match ask {
@@ -722,7 +731,7 @@ async fn sentry_traces_handles_budget_exhaustion_and_retry_reuses_cached_metadat
     let db_cum = Arc::new(Mutex::new(ExtensionDb::open_memory(&steps).unwrap()));
     let cum_reqs = Arc::new(AtomicUsize::new(0));
     let cum1 = ext
-        .page_of_account(&its, Some(traces), Value::Null, |ask| {
+        .page_of_account(&its, Some(traces), Value::Null, false, |ask| {
             let db = Arc::clone(&db_cum);
             let used = Arc::clone(&cum_reqs);
             async move {
@@ -767,7 +776,7 @@ async fn sentry_traces_handles_budget_exhaustion_and_retry_reuses_cached_metadat
 
     let cum_org_proj_hits = Arc::new(AtomicUsize::new(0));
     let cum2 = ext
-        .page_of_account(&its, Some(traces), cum_retry, |ask| {
+        .page_of_account(&its, Some(traces), cum_retry, false, |ask| {
             let db = Arc::clone(&db_cum);
             let hits = Arc::clone(&cum_org_proj_hits);
             async move {

@@ -258,6 +258,12 @@ pub fn user_id(view: &View, whose: ToolOwner) -> Option<String> {
     session.user_id.filter(|_| is_its)
 }
 
+pub fn user_name(view: &View, whose: ToolOwner) -> Option<String> {
+    let (_, session) = held(view.secrets(), whose)?;
+    let is_its = is_its(&view.index().state, whose, &session);
+    session.name.filter(|_| is_its)
+}
+
 pub fn identity_in_step(
     step: &mut Step,
     whose: ToolOwner,

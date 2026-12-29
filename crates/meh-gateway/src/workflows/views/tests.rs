@@ -602,6 +602,8 @@ async fn a_page_and_settings_know_the_account_and_nothing_of_the_one_before() {
             at: None,
             page_hash: None,
             supports_prompt: false,
+            supports_destination: false,
+            reload: false,
         };
         meh_testing::soon(look_at_page(acme.gateway.clone(), acme.caller(), asked)).await
     };
@@ -732,6 +734,8 @@ export default extension<AccountPage | Project>({
             at: None,
             page_hash: None,
             supports_prompt: false,
+            supports_destination: false,
+            reload: false,
         };
         let err = meh_testing::soon(look_at_page(acme.gateway.clone(), acme.caller(), asked))
             .await
@@ -750,6 +754,8 @@ export default extension<AccountPage | Project>({
             at: None,
             page_hash: None,
             supports_prompt: false,
+            supports_destination: false,
+            reload: false,
         },
     ))
     .await
@@ -767,6 +773,8 @@ export default extension<AccountPage | Project>({
             at: None,
             page_hash: None,
             supports_prompt: false,
+            supports_destination: false,
+            reload: false,
         },
     ))
     .await
@@ -781,6 +789,8 @@ export default extension<AccountPage | Project>({
             at: None,
             page_hash: None,
             supports_prompt: false,
+            supports_destination: false,
+            reload: false,
         },
     ))
     .await
@@ -915,6 +925,8 @@ async fn older_clients_without_prompt_support_can_deserialize_api_19_views() {
             at: None,
             page_hash: None,
             supports_prompt: false,
+            supports_destination: false,
+            reload: false,
         },
     ))
     .await
@@ -936,6 +948,8 @@ async fn older_clients_without_prompt_support_can_deserialize_api_19_views() {
             at: None,
             page_hash: None,
             supports_prompt: true,
+            supports_destination: false,
+            reload: false,
         },
     ))
     .await
@@ -944,4 +958,353 @@ async fn older_clients_without_prompt_support_can_deserialize_api_19_views() {
         panic!("expected new page view");
     };
     assert!(new_page_view.has_prompts());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn page_reload_passes_option_excludes_as_of_rate_limits_and_strips_destination_for_old_clients()
+ {
+    let (acme, _bench) = Acme::opens().await;
+    let project_id = ProjectId::made_at(77);
+    acme.gateway.set(project(project_id, "shop")).unwrap();
+    let manifest = json!({
+        "name": "acme",
+        "description": "Acme",
+        "extensions": {"tools.meh": {
+            "api": 20,
+            "name": "Acme",
+            "icon": "box",
+            "account": {
+                "authorize": "https://acme.dev/authorize",
+                "token": "https://acme.dev/token",
+                "client": "c",
+                "hosts": {"acme.dev": "Bearer"},
+            },
+            "page": {"name": "Issues", "of": "account"},
+            "pages": {
+                "traces": {"name": "Traces", "of": "account"},
+                "board": {"name": "Board", "of": "project"},
+            },
+        }}
+    })
+    .to_string();
+    let code = r#"import { extension, ui, type AccountPage, type Project } from "meh";
+export default extension<AccountPage | Project>({
+  page: {
+    render(_its: AccountPage, _at, options) {
+      return ui.updated(
+        1700000000000,
+        ui.column(
+          ui.text(`issues:${Boolean(options?.reload)}`),
+          ui.rows([{
+            title: "Open trace",
+            destination: { page: "traces", at: { id: "t1" } },
+            buttons: [
+              ui.destination("Go", { page: "traces", at: { id: "t1" } }),
+              ui.link("Docs", "https://acme.dev"),
+            ],
+          }]),
+          ui.buttons(
+            ui.destination("All traces", { page: "traces" }),
+            ui.link("More", "https://acme.dev/more"),
+          ),
+        ),
+      );
+    },
+  },
+  pages: {
+    traces: {
+      render(_its: AccountPage, _at, options) {
+        return ui.text(`traces:${Boolean(options?.reload)}`);
+      },
+    },
+    board: {
+      render(project: Project, _at, options) {
+        return ui.text(`board:${project.name}:${Boolean(options?.reload)}`);
+      },
+    },
+  },
+});"#;
+    acme.keeps(Package::new(manifest, code));
+    acme.signs_in().await;
+
+    let extension = acme.id.as_str().to_owned();
+    let traces: meh_proto::extension::PageId = "traces".parse().unwrap();
+    let board: meh_proto::extension::PageId = "board".parse().unwrap();
+
+    let normal = meh_testing::soon(look_at_page(
+        acme.gateway.clone(),
+        acme.caller(),
+        LookAtPage {
+            extension: extension.clone(),
+            page: None,
+            of: PageOf::Account,
+            at: None,
+            page_hash: None,
+            supports_prompt: true,
+            supports_destination: true,
+            reload: false,
+        },
+    ))
+    .await
+    .unwrap();
+    assert_eq!(normal.around.updated_ms, Some(1_700_000_000_000));
+    let Saw::View(normal_view) = &normal.is else {
+        panic!("expected view");
+    };
+    assert_eq!(normal_view.destinations().len(), 3);
+    assert!(normal_view.to_plain_text().contains("issues:false"));
+
+    let forced = meh_testing::soon(look_at_page(
+        acme.gateway.clone(),
+        acme.caller(),
+        LookAtPage {
+            extension: extension.clone(),
+            page: None,
+            of: PageOf::Account,
+            at: None,
+            page_hash: None,
+            supports_prompt: true,
+            supports_destination: true,
+            reload: true,
+        },
+    ))
+    .await
+    .unwrap();
+    assert_eq!(
+        forced.as_of, normal.as_of,
+        "reload must not pollute as_of or query identity"
+    );
+    let Saw::View(forced_view) = &forced.is else {
+        panic!("expected view");
+    };
+    assert!(forced_view.to_plain_text().contains("issues:true"));
+
+    let throttled = meh_testing::soon(look_at_page(
+        acme.gateway.clone(),
+        acme.caller(),
+        LookAtPage {
+            extension: extension.clone(),
+            page: None,
+            of: PageOf::Account,
+            at: None,
+            page_hash: None,
+            supports_prompt: true,
+            supports_destination: true,
+            reload: true,
+        },
+    ))
+    .await
+    .unwrap();
+    let Saw::View(throttled_view) = &throttled.is else {
+        panic!("expected view");
+    };
+    assert!(
+        throttled_view.to_plain_text().contains("issues:false"),
+        "rapid reload within 2s must be downgraded to reload: false"
+    );
+
+    let named_forced = meh_testing::soon(look_at_page(
+        acme.gateway.clone(),
+        acme.caller(),
+        LookAtPage {
+            extension: extension.clone(),
+            page: Some(traces),
+            of: PageOf::Account,
+            at: None,
+            page_hash: None,
+            supports_prompt: true,
+            supports_destination: true,
+            reload: true,
+        },
+    ))
+    .await
+    .unwrap();
+    assert_eq!(says(named_forced), "traces:true");
+
+    let project_forced = meh_testing::soon(look_at_page(
+        acme.gateway.clone(),
+        acme.caller(),
+        LookAtPage {
+            extension: extension.clone(),
+            page: Some(board),
+            of: PageOf::Project {
+                project: project_id,
+            },
+            at: None,
+            page_hash: None,
+            supports_prompt: true,
+            supports_destination: true,
+            reload: true,
+        },
+    ))
+    .await
+    .unwrap();
+    assert_eq!(says(project_forced), "board:shop:true");
+
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    #[expect(dead_code, reason = "deserialization shape check")]
+    enum OldDoes {
+        Action(Value),
+        Link(String),
+        Prompt(Value),
+    }
+    #[derive(serde::Deserialize)]
+    struct OldButton {
+        #[serde(flatten)]
+        does: OldDoes,
+    }
+    #[derive(Default, serde::Deserialize)]
+    #[serde(default)]
+    struct OldRow {
+        buttons: Vec<OldButton>,
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(tag = "view", rename_all = "snake_case")]
+    enum OldView {
+        Column {
+            children: Vec<OldView>,
+        },
+        Rows {
+            rows: Vec<OldRow>,
+        },
+        Buttons {
+            buttons: Vec<OldButton>,
+        },
+        #[serde(other)]
+        Other,
+    }
+
+    let old_client = meh_testing::soon(look_at_page(
+        acme.gateway.clone(),
+        acme.caller(),
+        LookAtPage {
+            extension,
+            page: None,
+            of: PageOf::Account,
+            at: None,
+            page_hash: None,
+            supports_prompt: true,
+            supports_destination: false,
+            reload: false,
+        },
+    ))
+    .await
+    .unwrap();
+    let Saw::View(old_view) = old_client.is else {
+        panic!("expected view");
+    };
+    let parsed: OldView = serde_json::from_value(serde_json::to_value(&old_view).unwrap()).unwrap();
+    let OldView::Column { children } = parsed else {
+        panic!("expected column");
+    };
+    let OldView::Rows { rows } = &children[1] else {
+        panic!("expected rows");
+    };
+    assert_eq!(rows[0].buttons.len(), 1);
+    assert!(matches!(rows[0].buttons[0].does, OldDoes::Link(_)));
+    let OldView::Buttons { buttons } = &children[2] else {
+        panic!("expected buttons");
+    };
+    assert_eq!(buttons.len(), 1);
+    assert!(matches!(buttons[0].does, OldDoes::Link(_)));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn failed_reload_render_rolls_back_rate_limit_so_immediate_retry_reloads() {
+    let (acme, _bench) = Acme::opens().await;
+    let manifest = json!({
+        "name": "acme",
+        "description": "Acme",
+        "extensions": {"tools.meh": {
+            "api": 20,
+            "name": "Acme",
+            "icon": "box",
+            "account": {
+                "authorize": "https://acme.dev/authorize",
+                "token": "https://acme.dev/token",
+                "client": "c",
+                "hosts": {"acme.dev": "Bearer"},
+            },
+            "page": {"name": "Issues", "of": "account"},
+        }}
+    })
+    .to_string();
+    let code = r#"import { extension, ui, type AccountPage } from "meh";
+export default extension<AccountPage>({
+  page: {
+    async render(its: AccountPage, _at, options) {
+      if (options?.reload) {
+        const res = await its.get<{ ok: boolean }>("https://acme.dev/refresh");
+        return ui.text(`reloaded:${res.ok}`);
+      }
+      return ui.text("cached");
+    },
+  },
+});"#;
+    acme.keeps(Package::new(manifest, code));
+    acme.signs_in().await;
+    let extension = acme.id.as_str().to_owned();
+
+    let missing: meh_proto::extension::PageId = "nope".parse().unwrap();
+    assert!(
+        meh_testing::soon(look_at_page(
+            acme.gateway.clone(),
+            acme.caller(),
+            LookAtPage {
+                extension: extension.clone(),
+                page: Some(missing),
+                of: PageOf::Account,
+                at: None,
+                page_hash: None,
+                supports_prompt: false,
+                supports_destination: false,
+                reload: true,
+            },
+        ))
+        .await
+        .is_err()
+    );
+
+    acme.says("https://acme.dev/refresh", 500, None, json!({"err": 1}));
+    let failed = meh_testing::soon(look_at_page(
+        acme.gateway.clone(),
+        acme.caller(),
+        LookAtPage {
+            extension: extension.clone(),
+            page: None,
+            of: PageOf::Account,
+            at: None,
+            page_hash: None,
+            supports_prompt: false,
+            supports_destination: false,
+            reload: true,
+        },
+    ))
+    .await
+    .unwrap();
+    assert!(matches!(failed.is, Saw::Failed(_)), "{failed:?}");
+
+    acme.says("https://acme.dev/refresh", 200, None, json!({"ok": true}));
+    let retried = meh_testing::soon(look_at_page(
+        acme.gateway.clone(),
+        acme.caller(),
+        LookAtPage {
+            extension,
+            page: None,
+            of: PageOf::Account,
+            at: None,
+            page_hash: None,
+            supports_prompt: false,
+            supports_destination: false,
+            reload: true,
+        },
+    ))
+    .await
+    .unwrap();
+    assert_eq!(
+        says(retried),
+        "reloaded:true",
+        "immediate retry after failed reload must still run with reload: true"
+    );
 }

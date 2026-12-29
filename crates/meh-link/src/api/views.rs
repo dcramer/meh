@@ -285,6 +285,14 @@ pub struct LookAtPage {
     pub page_hash: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub supports_prompt: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub supports_destination: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub reload: bool,
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 
 endpoint!(

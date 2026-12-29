@@ -1,6 +1,7 @@
 use crate::{
     Call, Drawn, Extension,
     api::{examples, frozen, package, within},
+    has_nested_updated_ms,
     test_runner::{Part, TestRunner},
 };
 use compat::breaking_changes;
@@ -496,7 +497,7 @@ fn what_the_schema_cant_say_or_leaves_out_is_only_this() {
     }
 }
 
-fn examples_draw() -> (Extension, Vec<Value>) {
+fn examples_draw() -> (Extension, Vec<(Call, Value)>) {
     let its = frozen().join(API.to_string()).join("examples/every-part");
     let test = fs::read_to_string(its.join(TEST)).unwrap();
     let package = package(&its);
@@ -523,8 +524,19 @@ fn examples_draw() -> (Extension, Vec<Value>) {
     ];
     let drew = all
         .iter()
-        .map(|(part, but, steps)| runner.sample(*part, None, but, steps).unwrap().data);
-    let drew = drew.collect();
+        .map(|(part, but, steps)| {
+            let call = match part {
+                Part::Page => Call::Page {
+                    page: None,
+                    at: Value::Null,
+                    reload: false,
+                },
+                Part::Panel => Call::Panel { at: Value::Null },
+                Part::Settings => Call::Settings { at: None },
+            };
+            (call, runner.sample(*part, None, but, steps).unwrap().data)
+        })
+        .collect();
     (Extension::own(&package).unwrap(), drew)
 }
 
@@ -533,19 +545,26 @@ fn a_schema_and_the_gateway_take_and_refuse_the_same_views() {
     let schema = now(VIEW);
     let its = checks(&schema);
     let (it, drew) = examples_draw();
-    let gateway_takes = |view: &Value| {
+    let gateway_takes_in = |call: &Call, view: &Value| {
+        if has_nested_updated_ms(view) {
+            return Err(
+                "ui.updated only works on the top-level view, not inside a column".to_owned(),
+            );
+        }
         let drawn: Drawn = serde_json::from_value(view.clone()).map_err(|why| why.to_string())?;
-        it.may_be_drawn(&Call::Panel { at: Value::Null }, &drawn)
+        it.may_be_drawn(call, &drawn)
     };
+    let gateway_takes = |view: &Value| gateway_takes_in(&Call::Panel { at: Value::Null }, view);
     let mut odd = Vec::new();
-    for one in &drew {
+    for (call, one) in &drew {
         let refused = its.validate(one).err().map(|why| why.to_string());
-        if let Some(why) = gateway_takes(one).err().or(refused) {
+        if let Some(why) = gateway_takes_in(call, one).err().or(refused) {
             odd.push(format!("{why}, and it's fine: {one}"));
         }
     }
     assert!(odd.is_empty(), "\n{}", odd.join("\n"));
-    is_all_used(&schema, &drew);
+    let drew_values: Vec<_> = drew.into_iter().map(|(_, one)| one).collect();
+    is_all_used(&schema, &drew_values);
 
     let button = json!({"label": "Go", "action": {"does": "goes"}});
     let row = |its: Value| json!({"view": "rows", "rows": [its]});
@@ -572,6 +591,16 @@ fn a_schema_and_the_gateway_take_and_refuse_the_same_views() {
         row(json!({"title": "a", "indent": -1})),
         row(json!({"title": "a", "trend": [{"value": 1}]})),
         row(json!({"title": "a", "open": {"at": 1}, "thread": "t_1"})),
+        row(json!({"title": "a", "destination": {"page": "board"}, "open": {"at": 1}})),
+        row(json!({"title": "a", "destination": {"page": "board"}, "thread": "t_1"})),
+        row(json!({"title": "a", "destination": {"page": ""}})),
+        row(json!({"title": "a", "timing": {"start_ms": -1, "duration_ms": 10}})),
+        row(json!({"title": "a", "timing": {"start_ms": 0, "duration_ms": -1}})),
+        json!({"view": "rows", "rows": [{"title": "a", "timing": {"start_ms": 0, "duration_ms": 10}}]}),
+        json!({"view": "rows", "total_ms": 0, "rows": [{"title": "a"}]}),
+        json!({"view": "rows", "total_ms": -5, "rows": [{"title": "a"}]}),
+        around(json!({"updated_ms": -1})),
+        json!({"view": "column", "children": [around(json!({"updated_ms": 1000}))]}),
         row(json!({"title": "a", "buttons": [changed(&button, "/ask", json!({"label": "Name"}))]})),
         json!({"view": "buttons", "buttons": [{"label": "Go"}]}),
         json!({"view": "buttons", "buttons": [{"action": {"does": "goes"}}]}),

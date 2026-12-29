@@ -275,7 +275,7 @@ async fn it_shows_only_files_that_it_may_read_and_only_beside_a_thread() {
             None => assert!(drawn.is_ok(), "{at}: {drawn:?}"),
             Some(why) => assert!(drawn.unwrap_err().contains(why), "{at}"),
         }
-        let on_a_page = it.page(&project(), None, at.clone(), nothing).await;
+        let on_a_page = it.page(&project(), None, at.clone(), false, nothing).await;
         assert!(on_a_page.unwrap_err().contains("only a panel"), "{at}");
     }
 }
@@ -305,15 +305,15 @@ async fn a_search_is_for_a_panel_that_knows_its_api() {
     }
     let project = project();
     let page = with(11, search)
-        .page(&project, None, Value::Null, nothing)
+        .page(&project, None, Value::Null, false, nothing)
         .await;
     assert!(page.unwrap_err().contains("only a panel"));
     let page_trail_old = with(18, trail)
-        .page(&project, None, Value::Null, nothing)
+        .page(&project, None, Value::Null, false, nothing)
         .await;
     assert!(page_trail_old.unwrap_err().contains("need \"api\": 19"));
     let page_trail = with(19, trail)
-        .page(&project, None, Value::Null, nothing)
+        .page(&project, None, Value::Null, false, nothing)
         .await
         .unwrap();
     assert_eq!(page_trail.view, text("Hi"));
@@ -321,13 +321,13 @@ async fn a_search_is_for_a_panel_that_knows_its_api() {
     let prompt_view = "ui.buttons(ui.prompt(\"Investigate\", \"Check CALC-4\", { source: \"acme/api\", primary: true }))";
     assert!(
         with(18, prompt_view)
-            .page(&project, None, Value::Null, nothing)
+            .page(&project, None, Value::Null, false, nothing)
             .await
             .unwrap_err()
             .contains("need \"api\": 19")
     );
     let prompt_page = with(19, prompt_view)
-        .page(&project, None, Value::Null, nothing)
+        .page(&project, None, Value::Null, false, nothing)
         .await;
     assert!(prompt_page.is_ok(), "{prompt_page:?}");
     let nan_chart =
@@ -387,7 +387,7 @@ async fn a_page_knows_its_project_and_lists_threads_only_if_it_may() {
     let draw = async |scopes: Value, code: &str| {
         let none = async |_| Ok(json!([]));
         let it = with_a_page(&scopes, code);
-        it.page(&project(), None, json!("b"), none)
+        it.page(&project(), None, json!("b"), false, none)
             .await
             .map(|it| it.view)
     };
@@ -404,7 +404,7 @@ async fn a_page_knows_its_project_and_lists_threads_only_if_it_may() {
 async fn a_page_has_no_actions_and_has_to_be_there() {
     let draw = async |code: &str| {
         let it = with_a_page(&json!({}), code);
-        let drawn = it.page(&project(), None, Value::Null, nothing).await;
+        let drawn = it.page(&project(), None, Value::Null, false, nothing).await;
         drawn.map(|it| it.view).unwrap_err()
     };
     let acts =
@@ -1122,6 +1122,7 @@ async fn settings_and_its_other_views_know_nothing_of_each_other() {
         let page = Call::PageOfAccount {
             page: None,
             at: Value::Null,
+            reload: false,
         };
         ![settings, click, page].iter().any(|call| ask.is_for(call))
     };
@@ -1150,7 +1151,11 @@ async fn settings_and_its_other_views_know_nothing_of_each_other() {
     for other in [
         Call::Glance,
         Call::Panel { at: at.clone() },
-        Call::Page { page: None, at },
+        Call::Page {
+            page: None,
+            at,
+            reload: false,
+        },
     ] {
         assert!(!get.is_for(&other) && !sends.is_for(&other), "{other:?}");
         assert!(!posts.is_for(&other), "{other:?}");
@@ -1158,6 +1163,7 @@ async fn settings_and_its_other_views_know_nothing_of_each_other() {
     let page = Call::PageOfAccount {
         page: None,
         at: Value::Null,
+        reload: false,
     };
     for view in [Call::Settings { at: None }, page] {
         assert!(get.is_for(&view));
@@ -1200,19 +1206,19 @@ async fn a_page_of_an_account_reads_it_and_knows_no_project() {
     };
     let host = |_| async { answers(200, json!({"name": "Dana"})) };
     let drawn = it
-        .page_of_account(&who, None, json!("a"), host)
+        .page_of_account(&who, None, json!("a"), false, host)
         .await
         .unwrap();
     assert_eq!(drawn.view, text("account,sends_to,get,db,7,a,Dana"));
     assert_eq!(drawn.around.up, Some(json!(1)));
     let why = it
-        .page(&project(), None, Value::Null, host)
+        .page(&project(), None, Value::Null, false, host)
         .await
         .unwrap_err();
     assert!(why.contains("no page of a project"), "{why}");
     let of_a_project = with_a_page(&json!({}), "page: { render: () => ui.text(\"\") }");
     let why = of_a_project
-        .page_of_account(&who, None, Value::Null, host)
+        .page_of_account(&who, None, Value::Null, false, host)
         .await;
     assert!(why.unwrap_err().contains("no page of an account"));
 }
@@ -1230,7 +1236,7 @@ async fn a_page_of_an_account_has_an_engine_of_its_own_and_only_shows() {
     let who = signed_in();
     it.settings(&who, None, nothing).await.unwrap();
     let draw = async |at: Value| {
-        let drawn = it.page_of_account(&who, None, at, nothing).await;
+        let drawn = it.page_of_account(&who, None, at, false, nothing).await;
         drawn.map(|drawn| drawn.view)
     };
     assert_eq!(draw(Value::Null).await, Ok(text("nothing")));
@@ -1245,7 +1251,7 @@ async fn a_page_of_an_account_has_an_engine_of_its_own_and_only_shows() {
         ..it
     };
     let drawn = tried
-        .page_of_account(&who, None, Value::Null, nothing)
+        .page_of_account(&who, None, Value::Null, false, nothing)
         .await;
     assert!(drawn.is_err(), "nobody agreed to it");
 }
@@ -1268,7 +1274,9 @@ async fn nothing_it_remembers_of_an_account_reaches_another() {
         ..signed_in()
     };
     let page = async |who: &InAccount| {
-        let drawn = it.page_of_account(who, None, Value::Null, nothing).await;
+        let drawn = it
+            .page_of_account(who, None, Value::Null, false, nothing)
+            .await;
         drawn.unwrap().view
     };
     assert_eq!(page(&dana).await, text("nothing"));
@@ -1291,7 +1299,7 @@ async fn nothing_it_remembers_of_an_account_reaches_another() {
         answer.notified().await;
         answers(200, Value::Null)
     };
-    let late = it.page_of_account(&dana, None, json!(1), host);
+    let late = it.page_of_account(&dana, None, json!(1), false, host);
     let meanwhile = async {
         asked.notified().await;
         assert_eq!(page(&theirs("robin")).await, text("nothing"));
@@ -1338,7 +1346,7 @@ async fn a_view_can_show_numbers_and_threads() {
         },
     ];
     let drawn = it
-        .page_of_account(&signed_in(), None, Value::Null, nothing)
+        .page_of_account(&signed_in(), None, Value::Null, false, nothing)
         .await;
     assert_eq!(drawn.unwrap().view, View::Column { children });
 }
@@ -1394,28 +1402,28 @@ export default extension<AccountPage | Project>({
     let traces: extension::PageId = "traces".parse().unwrap();
     let board: extension::PageId = "board".parse().unwrap();
     let default_view = it
-        .page_of_account(&signed_in(), None, json!("a"), nothing)
+        .page_of_account(&signed_in(), None, json!("a"), false, nothing)
         .await
         .unwrap();
     assert_eq!(default_view.view, text("default:a"));
     let traces_view = it
-        .page_of_account(&signed_in(), Some(traces), json!("b"), nothing)
+        .page_of_account(&signed_in(), Some(traces), json!("b"), false, nothing)
         .await
         .unwrap();
     assert_eq!(traces_view.view, text("traces:b"));
     let board_view = it
-        .page(&project(), Some(board), json!("c"), nothing)
+        .page(&project(), Some(board), json!("c"), false, nothing)
         .await
         .unwrap();
     assert_eq!(board_view.view, text("board:calc:c"));
 
     let wrong = it
-        .page(&project(), Some(traces), Value::Null, nothing)
+        .page(&project(), Some(traces), Value::Null, false, nothing)
         .await
         .unwrap_err();
     assert!(wrong.contains("no page of a project"), "{wrong}");
     let wrong = it
-        .page_of_account(&signed_in(), Some(board), Value::Null, nothing)
+        .page_of_account(&signed_in(), Some(board), Value::Null, false, nothing)
         .await
         .unwrap_err();
     assert!(wrong.contains("no page of an account"), "{wrong}");
@@ -1890,4 +1898,281 @@ test("renders a widget", async () => {
     let ran = runner.tests().unwrap();
     assert_eq!(ran.len(), 1);
     assert_eq!(ran[0].failed, None, "{ran:?}");
+}
+
+#[tokio::test]
+async fn api_20_updated_destination_timing_and_reload_rules() {
+    let manifest = json!({
+        "name": "multi",
+        "description": "Multi",
+        "extensions": {"tools.meh": {
+            "api": 20,
+            "name": "Multi",
+            "icon": "box",
+            "account": {
+                "authorize": "https://acme.dev/a",
+                "token": "https://acme.dev/t",
+                "client": "1",
+                "hosts": {"acme.dev": "Bearer"},
+            },
+            "panel": {"name": "Panel", "icon": "box"},
+            "page": {"name": "Issues", "of": "account"},
+            "pages": {
+                "traces": {"name": "Traces", "of": "account"},
+                "board": {"name": "Board", "of": "project"},
+                "backlog": {"name": "Backlog", "of": "project"},
+            },
+            "settings": {},
+        }}
+    })
+    .to_string();
+
+    let code = r#"import { extension, ui, type AccountPage, type Project } from "meh";
+export default extension<AccountPage | Project>({
+  panel: {
+    render(_thread, at) {
+      if (at === "dest_row") return ui.rows([{ title: "Bad", destination: { page: "traces" } }]);
+      if (at === "dest_btn") return ui.buttons(ui.destination("Bad", { page: "traces" }));
+      if (at === "updated_under") return ui.updated(100, ui.under({ a: 1 }, ui.text("ok"), { trail: [{ label: "Root" }] }));
+      if (at === "under_updated") return ui.under({ a: 1 }, ui.updated(200, ui.text("ok")), { trail: [{ label: "Root" }] });
+      if (at === "nested_updated") return ui.column(ui.updated(300, ui.text("bad")) as never);
+      if (at === "raw_nested_updated") return { view: "column", children: [{ view: "text", text: "bad", updated_ms: 300 }] } as never;
+      if (at === "neg_ms") return ui.updated(-1, ui.text("bad"));
+      if (at === "float_ms") return ui.updated(1.5, ui.text("bad"));
+      if (at === "nan_ms") return ui.updated(Number.NaN, ui.text("bad"));
+      if (at === "timing_ok") return ui.rows([{ title: "span", timing: { start_ms: 0, duration_ms: 150 } }], { total_ms: 100 });
+      if (at === "timing_nan") return ui.rows([{ title: "span", timing: { start_ms: Number.NaN, duration_ms: 10 } }], { total_ms: 100 });
+      if (at === "timing_no_total") return ui.rows([{ title: "span", timing: { start_ms: 0, duration_ms: 10 } }]);
+      if (at === "total_zero") return ui.rows([{ title: "span" }], { total_ms: 0 });
+      return ui.text("ok");
+    },
+  },
+  page: {
+    render(_its: AccountPage, at, options) {
+      if (at === "to_traces") return ui.column(
+        ui.rows([{ title: "Trace", destination: { page: "traces", at: { id: "t1" } } }]),
+        ui.buttons(ui.destination("Go", { page: "traces", at: { id: "t2" } })),
+      );
+      if (at === "to_primary") return ui.buttons(ui.destination("Home", { at: { p: 1 } }));
+      if (at === "cross_project") return ui.rows([{ title: "Bad", destination: { page: "board" } }]);
+      if (at === "cross_project_btn") return ui.buttons(ui.destination("Bad", { page: "board" }));
+      if (at === "missing_page") return ui.buttons(ui.destination("Bad", { page: "nope" }));
+      return ui.text(`issues:${Boolean(options?.reload)}`);
+    },
+  },
+  pages: {
+    traces: {
+      render(_its: AccountPage, _at, options) {
+        return ui.text(`traces:${Boolean(options?.reload)}`);
+      },
+    },
+    board: {
+      render(_project: Project, at, options) {
+        if (at === "to_backlog") return ui.rows([{ title: "Backlog", destination: { page: "backlog", at: { f: 1 } } }]);
+        if (at === "cross_account") return ui.rows([{ title: "Bad", destination: { page: "traces" } }]);
+        if (at === "cross_primary_account") return ui.buttons(ui.destination("Bad", { at: null }));
+        return ui.text(`board:${Boolean(options?.reload)}`);
+      },
+    },
+    backlog: {
+      render(_project: Project, _at, options) {
+        return ui.text(`backlog:${Boolean(options?.reload)}`);
+      },
+    },
+  },
+  settings: {
+    render(_its, at) {
+      if (at === "updated") return ui.updated(100, ui.text("bad")) as never;
+      if (at === "dest") return ui.buttons(ui.destination("Bad", { page: "traces" }));
+      return ui.text("settings");
+    },
+  },
+});"#;
+    let it = Extension::own(&Package::new(manifest, code)).unwrap();
+    let traces: extension::PageId = "traces".parse().unwrap();
+    let board: extension::PageId = "board".parse().unwrap();
+
+    let u1 = it
+        .panel(&thread(), json!("updated_under"), nothing)
+        .await
+        .unwrap();
+    assert_eq!(u1.around.updated_ms, Some(100));
+    assert_eq!(u1.around.up, Some(json!({"a": 1})));
+    assert_eq!(u1.around.trail.len(), 1);
+    let u2 = it
+        .panel(&thread(), json!("under_updated"), nothing)
+        .await
+        .unwrap();
+    assert_eq!(u2.around.updated_ms, Some(200));
+    assert_eq!(u2.around.up, Some(json!({"a": 1})));
+    assert_eq!(u2.around.trail.len(), 1);
+
+    for bad in [
+        "nested_updated",
+        "raw_nested_updated",
+        "neg_ms",
+        "float_ms",
+        "nan_ms",
+        "timing_nan",
+        "timing_no_total",
+        "total_zero",
+        "dest_row",
+        "dest_btn",
+    ] {
+        assert!(
+            it.panel(&thread(), json!(bad), nothing).await.is_err(),
+            "panel {bad} must fail"
+        );
+    }
+    assert!(
+        it.panel(&thread(), json!("timing_ok"), nothing)
+            .await
+            .is_ok()
+    );
+
+    assert!(
+        it.settings(&signed_in(), Some(json!("updated")), nothing)
+            .await
+            .is_err()
+    );
+    assert!(
+        it.settings(&signed_in(), Some(json!("dest")), nothing)
+            .await
+            .is_err()
+    );
+
+    assert!(
+        it.page_of_account(&signed_in(), None, json!("to_traces"), false, nothing)
+            .await
+            .is_ok()
+    );
+    assert!(
+        it.page_of_account(&signed_in(), None, json!("to_primary"), false, nothing)
+            .await
+            .is_ok()
+    );
+    for bad in ["cross_project", "cross_project_btn", "missing_page"] {
+        assert!(
+            it.page_of_account(&signed_in(), None, json!(bad), false, nothing)
+                .await
+                .is_err(),
+            "account page {bad} must fail"
+        );
+    }
+
+    assert!(
+        it.page(&project(), Some(board), json!("to_backlog"), false, nothing)
+            .await
+            .is_ok()
+    );
+    for bad in ["cross_account", "cross_primary_account"] {
+        assert!(
+            it.page(&project(), Some(board), json!(bad), false, nothing)
+                .await
+                .is_err(),
+            "project page {bad} must fail"
+        );
+    }
+
+    assert_eq!(
+        it.page_of_account(&signed_in(), None, Value::Null, true, nothing)
+            .await
+            .unwrap()
+            .view,
+        text("issues:true")
+    );
+    assert_eq!(
+        it.page_of_account(&signed_in(), Some(traces), Value::Null, true, nothing)
+            .await
+            .unwrap()
+            .view,
+        text("traces:true")
+    );
+    assert_eq!(
+        it.page(&project(), Some(board), Value::Null, true, nothing)
+            .await
+            .unwrap()
+            .view,
+        text("board:true")
+    );
+
+    let no_primary_manifest = json!({
+        "name": "noprimary",
+        "description": "No primary page",
+        "extensions": {"tools.meh": {
+            "api": 20,
+            "name": "NoPrimary",
+            "icon": "box",
+            "pages": {
+                "board": {"name": "Board", "of": "project"},
+            },
+        }}
+    })
+    .to_string();
+    let no_primary_code = r#"import { extension, ui } from "meh";
+export default extension({
+  pages: {
+    board: { render: () => ui.buttons(ui.destination("Primary", { at: null })) },
+  },
+});"#;
+    let no_primary = Extension::own(&Package::new(no_primary_manifest, no_primary_code)).unwrap();
+    assert!(
+        no_primary
+            .page(&project(), Some(board), Value::Null, false, nothing)
+            .await
+            .is_err(),
+        "destination with page: None must fail when primary page is not declared"
+    );
+
+    let with_api = |api: u32, body: &str| {
+        let manifest = json!({
+            "name": "gated",
+            "description": "Gated",
+            "extensions": {"tools.meh": {
+                "api": api,
+                "name": "Gated",
+                "icon": "box",
+                "page": {"name": "Home", "of": "project"},
+                "pages": {
+                    "board": {"name": "Board", "of": "project"},
+                },
+            }}
+        })
+        .to_string();
+        let code = format!(
+            "import {{ extension, ui }} from \"meh\";\nexport default extension({{ page: {{ render: () => {body} }}, pages: {{ board: {{ render: () => ui.text(\"b\") }} }} }});"
+        );
+        Extension::own(&Package::new(manifest, code)).unwrap()
+    };
+    for (name, body) in [
+        ("updated", "ui.updated(1700000000000, ui.text(\"ok\"))"),
+        (
+            "timing",
+            "ui.rows([{ title: \"span\", timing: { start_ms: 0, duration_ms: 10 } }], { total_ms: 100 })",
+        ),
+        (
+            "row_destination",
+            "ui.rows([{ title: \"Board\", destination: { page: \"board\" } }])",
+        ),
+        (
+            "button_destination",
+            "ui.buttons(ui.destination(\"Board\", { page: \"board\" }))",
+        ),
+    ] {
+        let err = with_api(19, body)
+            .page(&project(), None, Value::Null, false, nothing)
+            .await
+            .unwrap_err();
+        assert!(
+            err.contains("need \"api\": 20"),
+            "{name} on api 19 should require api 20, got: {err}"
+        );
+        assert!(
+            with_api(20, body)
+                .page(&project(), None, Value::Null, false, nothing)
+                .await
+                .is_ok(),
+            "{name} on api 20 must succeed"
+        );
+    }
 }

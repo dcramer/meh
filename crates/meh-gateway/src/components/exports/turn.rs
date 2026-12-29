@@ -37,6 +37,7 @@ pub(super) struct About {
     pub(super) project: Option<String>,
     pub(super) title: String,
     pub(super) user_id: Option<String>,
+    pub(super) user_name: Option<String>,
 }
 
 #[derive(Default)]
@@ -650,10 +651,15 @@ impl Turn {
 
     fn root_span(&mut self, error: Option<&'static str>, ended_ms: u64) -> Span {
         let About {
-            used, agent, title, ..
+            used,
+            agent,
+            title,
+            user_name,
+            ..
         } = self.about.clone();
         let mut span = self.span(ROOT, "invoke_agent", agent, self.first_ms);
         (span.parent, span.end_ms) = (None, ended_ms);
+        span.says_if("user.name", user_name);
         span.says("gen_ai.request.model", used.choice.model);
         span.says_if(EFFORT, used.choice.effort);
         span.says("gen_ai.agent.invocation.root", Said::Is(true));

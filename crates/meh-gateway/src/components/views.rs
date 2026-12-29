@@ -21,7 +21,7 @@ use crate::{
 };
 use meh_daemon_common::keyed_lock::KeyedLock;
 use meh_extensions::Extension;
-use meh_link::api::views::{Did, mark_of};
+use meh_link::api::views::{Did, PageOf, mark_of};
 use meh_proto::{
     extension::{ExtensionId, Package, PageId},
     folder::Watched,
@@ -52,6 +52,7 @@ const MOST_RECEIPTS: usize = 4096;
 const KEPT_FOR_MS: u64 = 60 * 60 * 1000;
 const MAX_ACTIONS: usize = 30;
 const ACTIONS_WINDOW_MS: u64 = 60 * 1000;
+const MIN_RELOAD_INTERVAL_MS: u64 = 2_000;
 const MAX_CACHED_WIDGET_EXTENSIONS: usize = 32;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -241,6 +242,7 @@ pub struct State {
     watches: BTreeMap<(ThreadId, String), Weak<Watch>>,
     trials: BTreeMap<ThreadId, Trial>,
     actions: BTreeMap<(String, ThreadId), VecDeque<u64>>,
+    page_reloads: HashMap<(String, Option<PageId>, PageOf), u64>,
     reads: u64,
     known: HashMap<String, Arc<RestsOn>>,
     oldest: VecDeque<String>,
@@ -267,6 +269,7 @@ impl Default for State {
             watches: BTreeMap::new(),
             trials: BTreeMap::new(),
             actions: BTreeMap::new(),
+            page_reloads: HashMap::new(),
             reads: 0,
             known: HashMap::new(),
             oldest: VecDeque::new(),
@@ -322,6 +325,37 @@ pub fn trial(view: &View, thread: ThreadId) -> Option<Trial> {
     let trying = view.index().threads.get(&thread)?.summary.trying.as_ref()?;
     let is_it = (&trying.folder, trying.since) == (&its.folder, its.since);
     is_it.then(|| its.clone())
+}
+
+pub fn allow_page_reload(
+    view: &mut View,
+    extension: &str,
+    page: Option<PageId>,
+    of: PageOf,
+    now_ms: u64,
+) -> Option<u64> {
+    let reloads = &mut view.mine_mut::<State>().page_reloads;
+    reloads.retain(|_, at| now_ms >= *at && now_ms - *at < MIN_RELOAD_INTERVAL_MS);
+    let key = (extension.to_owned(), page, of);
+    if reloads.contains_key(&key) || reloads.len() >= MOST_KNOWN {
+        return None;
+    }
+    reloads.insert(key, now_ms);
+    Some(now_ms)
+}
+
+pub fn revert_page_reload(
+    view: &mut View,
+    extension: &str,
+    page: Option<PageId>,
+    of: PageOf,
+    admitted_ms: u64,
+) {
+    let reloads = &mut view.mine_mut::<State>().page_reloads;
+    let key = (extension.to_owned(), page, of);
+    if reloads.get(&key) == Some(&admitted_ms) {
+        reloads.remove(&key);
+    }
 }
 
 pub fn begins_action(view: &mut View, (extension, thread): (&str, ThreadId), now_ms: u64) -> bool {
@@ -526,5 +560,84 @@ mod tests {
             (MOST_KNOWN, MOST_KNOWN)
         );
         assert!(!state.known.contains_key("1") && state.known.contains_key("2"));
+    }
+
+    #[test]
+    fn page_reload_enforces_two_second_minimum_interval_per_page_and_scope() {
+        let bench = Bench::new();
+        let traces: PageId = "traces".parse().unwrap();
+        let proj_a = meh_proto::id::ProjectId::made_at(1);
+        let proj_b = meh_proto::id::ProjectId::made_at(2);
+        let allow = |ext: &str, page: Option<PageId>, of: PageOf, at_ms: u64| {
+            bench
+                .gateway
+                .with(|core| allow_page_reload(&mut core.view(), ext, page, of, at_ms))
+        };
+
+        assert_eq!(allow("sentry", None, PageOf::Account, 10_000), Some(10_000));
+        assert_eq!(allow("sentry", None, PageOf::Account, 10_500), None);
+        assert_eq!(allow("sentry", None, PageOf::Account, 11_999), None);
+        assert_eq!(
+            allow("sentry", Some(traces), PageOf::Account, 10_500),
+            Some(10_500)
+        );
+        assert_eq!(
+            allow("sentry", None, PageOf::Project { project: proj_a }, 10_500),
+            Some(10_500)
+        );
+        assert_eq!(
+            allow("sentry", None, PageOf::Project { project: proj_b }, 10_500),
+            Some(10_500)
+        );
+        assert_eq!(allow("sentry", None, PageOf::Account, 12_000), Some(12_000));
+        assert_eq!(allow("sentry", None, PageOf::Account, 13_999), None);
+        assert_eq!(allow("sentry", None, PageOf::Account, 14_000), Some(14_000));
+
+        bench.gateway.with(|core| {
+            revert_page_reload(&mut core.view(), "sentry", None, PageOf::Account, 12_000);
+        });
+        assert_eq!(
+            allow("sentry", None, PageOf::Account, 14_100),
+            None,
+            "reverting a stale admission timestamp must not clear a newer admission"
+        );
+        bench.gateway.with(|core| {
+            revert_page_reload(&mut core.view(), "sentry", None, PageOf::Account, 14_000);
+        });
+        assert_eq!(
+            allow("sentry", None, PageOf::Account, 14_100),
+            Some(14_100),
+            "reverting the matching admission timestamp allows an immediate retry"
+        );
+    }
+
+    #[test]
+    fn page_reload_evicts_only_the_oldest_entry_at_capacity() {
+        let bench = Bench::new();
+        let allow = |idx: usize, at_ms: u64| {
+            let ext = format!("ext-{idx}");
+            bench.gateway.with(|core| {
+                allow_page_reload(&mut core.view(), &ext, None, PageOf::Account, at_ms)
+            })
+        };
+        let base = 100_000;
+        for idx in 0..MOST_KNOWN {
+            assert_eq!(allow(idx, base + idx as u64), Some(base + idx as u64));
+        }
+        assert_eq!(
+            allow(MOST_KNOWN, base + MOST_KNOWN as u64),
+            None,
+            "capacity must decline new reloads while all active cooldowns are still live"
+        );
+        assert_eq!(
+            allow(0, base + MOST_KNOWN as u64),
+            None,
+            "oldest active entry must remain rate-limited until its 2s window expires"
+        );
+        assert_eq!(
+            allow(MOST_KNOWN, base + MIN_RELOAD_INTERVAL_MS),
+            Some(base + MIN_RELOAD_INTERVAL_MS),
+            "once the oldest cooldown expires, capacity frees up for new admissions"
+        );
     }
 }

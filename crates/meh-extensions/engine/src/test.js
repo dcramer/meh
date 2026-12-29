@@ -275,13 +275,14 @@
     return { given: rest, db_id: id };
   };
 
-  const draws = async (part, rawGiven, at, stack, effects = NOTHING, inheritedDb = undefined, page = undefined) => {
+  const draws = async (part, rawGiven, at, stack, effects = NOTHING, inheritedDb = undefined, page = undefined, reload = false) => {
     const { given, db_id } = inheritedDb !== undefined ? { given: rawGiven, db_id: inheritedDb } : extractDb(rawGiven, stack);
-    const drew = await asks({ does: "draws", part, page, at, db: db_id }, given, stack);
+    const drew = await asks({ does: "draws", part, page, at, db: db_id, reload: Boolean(reload) }, given, stack);
     return tried({ part, page, given, at, effects, db_id, ...drew });
   };
 
-  const rowsIn = ({ view, rows, children = [] }) => (view === "rows" ? rows : children.flatMap(rowsIn));
+  const rowsIn = ({ view, rows, total_ms, children = [] }) =>
+    view === "rows" ? rows.map((row) => ({ row, total_ms })) : children.flatMap(rowsIn);
 
   const tried = (its) => {
     const { part, page, given, at, text, data, rows, effects, requests, names, db_id } = its;
@@ -299,12 +300,13 @@
       effects,
       requests: words(requests),
       row(title, which) {
-        const all = rowsIn(data).map((row, at) => ({ row, text: rows[at], title: words(row.title) }));
+        const all = rowsIn(data).map(({ row, total_ms }, at) => ({ row, total_ms, text: rows[at], title: words(row.title) }));
         const those = all.filter((it) => it.title === title);
         if (!those.length) fail(`there's no row called ${shown(title)}, only ${shown(all.map(({ title }) => title))}`);
         if (those.length > 1 && which === undefined) fail(`${those.length} rows are called ${shown(title)}: say which with row(${shown(title)}, 0)`);
         const it = those[which ?? 0] ?? fail(`only ${those.length} rows are called ${shown(title)}, and the first is 0`);
-        return tried({ ...its, text: it.text, data: { view: "rows", rows: [it.row] }, rows: [it.text] });
+        const rowData = it.total_ms === undefined ? { view: "rows", rows: [it.row] } : { view: "rows", rows: [it.row], total_ms: it.total_ms };
+        return tried({ ...its, text: it.text, data: rowData, rows: [it.text] });
       },
       open: (title) => steps({ open: title }),
       back: () => steps("back"),
@@ -331,7 +333,7 @@
   };
   const render = {
     panel: renders("panel"),
-    page: ({ at, page, ...given }) => waits(draws("page", given, at, place(), NOTHING, undefined, page)),
+    page: ({ at, page, reload, ...given }) => waits(draws("page", given, at, place(), NOTHING, undefined, page, Boolean(reload))),
     settings: (given) => waits(draws("settings", given, undefined, place())),
     glance: (given) => waits(glances(given, place())),
     widget: (step) => waits(widgets(step, place())),

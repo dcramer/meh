@@ -50,6 +50,7 @@ struct Known {
     granted: usize,
     who: Option<&'static str>,
     user_id: Option<&'static str>,
+    user_name: Option<String>,
     lasts_s: u64,
     renews: bool,
 }
@@ -75,7 +76,7 @@ impl Service {
             let token = format!("access-{}", known.granted);
             let refresh = known.renews.then(|| format!("refresh-{}", known.granted));
             let granted = json!({"access_token": token, "expires_in": known.lasts_s,
-                "refresh_token": refresh, "user": {"id": known.user_id, "email": known.who}});
+                "refresh_token": refresh, "user": {"id": known.user_id, "email": known.who, "name": known.user_name}});
             return Json(granted).into_response();
         }
         let asked = Asked {
@@ -139,6 +140,7 @@ impl Acme {
             granted: 0,
             who: None,
             user_id: None,
+            user_name: None,
             lasts_s: 9999,
             renews: false,
         };
@@ -199,6 +201,10 @@ impl Acme {
 
     pub fn has_user_id(&self, id: Option<&'static str>) {
         self.service.known.lock().unwrap().user_id = id;
+    }
+
+    pub fn has_user_name(&self, name: Option<&str>) {
+        self.service.known.lock().unwrap().user_name = name.map(str::to_owned);
     }
 
     pub fn renews(&self) {

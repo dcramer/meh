@@ -178,7 +178,7 @@ fn changed(log: &ThreadLog, at: &Value) -> Option<View> {
     if rows.is_empty() {
         return Some(View::nothing("No changes yet"));
     }
-    let rows = View::Rows { rows, find: None };
+    let rows = View::rows(rows);
     let opens = Button::new("Open a pull request", json!({"does": "open"})).primary();
     let buttons = vec![opens];
     let children = match log.summary.pr {
@@ -284,6 +284,7 @@ fn files(log: &ThreadLog, project: &str, at: &Value) -> (Option<View>, Around) {
             false => vec![],
         },
         search: Some(search),
+        ..Around::default()
     };
     let Some(entries) = list else {
         let read = found(log, &Look::Read { path: path.clone() });

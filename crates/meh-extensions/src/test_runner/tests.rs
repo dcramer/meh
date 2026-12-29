@@ -1001,3 +1001,83 @@ test("renders default and named pages", async () => {
         "{report:?}"
     );
 }
+
+#[test]
+fn render_page_passes_reload_option_in_meh_test() {
+    let manifest = json!({
+        "name": "reloader",
+        "description": "Reloader",
+        "extensions": {"tools.meh": {
+            "api": 20,
+            "name": "Reloader",
+            "icon": "box",
+            "page": {"name": "Board", "of": "project"},
+        }}
+    })
+    .to_string();
+    let main = r#"import { extension, ui } from "meh";
+export default extension({
+  page: {
+    render(project, _at, options) {
+      return ui.updated(1700000000000, ui.text(`${project.name}:${Boolean(options?.reload)}`));
+    },
+  },
+});"#;
+    let test_code = r#"import { assert, render, test } from "meh/test";
+test("passes reload flag to page.render", async () => {
+  const normal = await render.page({ project: { name: "shop" } });
+  assert.equal(normal.text, "shop:false");
+  assert.equal(normal.data.updated_ms, 1700000000000);
+  const forced = await render.page({ project: { name: "shop" }, reload: true });
+  assert.equal(forced.text, "shop:true");
+});"#;
+    let runner = TestRunner::of(&Package::new(manifest, main), test_code).unwrap();
+    let ran = runner.tests().unwrap();
+    assert_eq!(ran.len(), 1);
+    assert_eq!(ran[0].failed, None, "{ran:?}");
+}
+
+#[test]
+fn rendered_row_preserves_total_ms_in_meh_test() {
+    let manifest = json!({
+        "name": "waterfall",
+        "description": "Waterfall",
+        "extensions": {"tools.meh": {
+            "api": 20,
+            "name": "Waterfall",
+            "icon": "box",
+            "page": {"name": "Traces", "of": "project"},
+        }}
+    })
+    .to_string();
+    let main = r#"import { extension, ui } from "meh";
+export default extension({
+  page: {
+    render(_project, at) {
+      if (at) return ui.text(`opened:${JSON.stringify(at)}`);
+      return ui.column(
+        ui.rows([
+          { title: "one", timing: { start_ms: 0, duration_ms: 50 }, open: { span: 1 } },
+          { title: "two", timing: { start_ms: 50, duration_ms: 150 }, open: { span: 2 } },
+        ], { total_ms: 250 }),
+        ui.rows([{ title: "plain" }]),
+      );
+    },
+  },
+});"#;
+    let test_code = r#"import { assert, render, test } from "meh/test";
+test("row() preserves total_ms for timed rows and omits it for untimed rows", async () => {
+  const page = await render.page({ project: { name: "shop" } });
+  const two = page.row("two");
+  assert.equal(two.data.total_ms, 250);
+  assert.deepEqual(two.data.rows[0].timing, { start_ms: 50, duration_ms: 150 });
+  const opened = await two.open("two");
+  assert.equal(opened.text, '[Back]\nopened:{"span":2}');
+  const plain = page.row("plain");
+  assert.equal("total_ms" in plain.data, false);
+});"#;
+    let runner = TestRunner::of(&Package::new(manifest, main), test_code).unwrap();
+    let ran = runner.tests().unwrap();
+    assert_eq!(ran.len(), 1);
+    assert_eq!(ran[0].failed, None, "{ran:?}");
+}

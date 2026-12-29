@@ -1,41 +1,60 @@
 use super::{
-    Around, Html, PromptTarget, View,
+    Around, Html, PageDestination, PromptTarget, View,
     html_page::{MAX_PROMPT_CHARS, MAX_SOURCE_LEN},
 };
 use crate::schema::{also, written};
 use serde_json::{Value, json};
 
 const THREAD: &str = "^[0-7][0-9A-HJKMNP-TV-Z]{25}$";
+const PAGE_ID: &str = "^[a-z0-9-]{1,40}$";
 
 pub fn schema() -> Value {
     let mut all = written::<View>("What an extension draws", |generator| {
         let _ = generator.subschema_for::<PromptTarget>();
+        let _ = generator.subschema_for::<PageDestination>();
         generator.subschema_for::<Around>()
     });
     let is_there =
         |field: &str, its: Value| json!({"required": [field], "properties": {field: its}});
     let both = json!({"allOf": [is_there("thread", json!({"type": "string"})),
         is_there("open", json!({"not": {"type": "null"}}))]});
+    let destination_exclusive = json!({"allOf": [{
+        "if": is_there("destination", json!({"type": "object"})),
+        "then": {"properties": {"open": {"type": "null"}, "thread": {"type": "null"}}},
+    }]});
     let no_ask = json!({"properties": {"ask": {"type": "null"}}});
     let button = json!({"$ref": "#/definitions/Button"});
     let action = json!({"type": "object", "additionalProperties": false, "required": ["does"],
         "properties": {"does": {"type": "string"}, "about": true}});
     let prompt = json!({"$ref": "#/definitions/PromptTarget"});
+    let destination = json!({"$ref": "#/definitions/PageDestination"});
     let non_blank = json!({"minLength": 1, "pattern": "\\S"});
     for (at, more) in [
         ("Row", json!({"not": both})),
+        ("Row", destination_exclusive),
         (
             "Row/properties/buttons",
             json!({"items": {"allOf": [button, no_ask]}}),
         ),
         (
             "Button/properties",
-            json!({"action": action, "link": {"type": "string"}, "prompt": prompt}),
+            json!({"action": action, "link": {"type": "string"}, "prompt": prompt, "destination": destination}),
         ),
         (
             "Button",
-            json!({"oneOf": [{"required": ["action"]}, {"required": ["link"]}, {"required": ["prompt"]}]}),
+            json!({"oneOf": [
+                {"required": ["action"]},
+                {"required": ["link"]},
+                {"required": ["prompt"]},
+                {"required": ["destination"]},
+            ]}),
         ),
+        (
+            "PageDestination/properties/page",
+            json!({"pattern": PAGE_ID}),
+        ),
+        ("RowTiming/properties/start_ms", json!({"minimum": 0.0})),
+        ("RowTiming/properties/duration_ms", json!({"minimum": 0.0})),
         (
             "PromptTarget/properties/text",
             json!({"minLength": 1, "maxLength": MAX_PROMPT_CHARS, "pattern": "\\S"}),
@@ -81,9 +100,34 @@ pub fn schema() -> Value {
         .and_then(Value::as_array_mut);
     for its in kinds.into_iter().flatten() {
         if its["properties"]["view"]["const"] == "column" {
-            let nothing_around = json!({"properties": {"up": false, "trail": false, "search": false, "data": false}});
+            let nothing_around = json!({"properties": {"up": false, "trail": false, "search": false, "updated_ms": false, "data": false}});
             let child = json!({"allOf": [{"$ref": "#/definitions/View"}, nothing_around]});
             also(its, "/properties/children", json!({"items": child}));
+        }
+        if its["properties"]["view"]["const"] == "rows" {
+            also(
+                its,
+                "/properties/total_ms",
+                json!({"exclusiveMinimum": 0.0}),
+            );
+            also(
+                its,
+                "",
+                json!({"allOf": [{
+                    "if": {
+                        "required": ["rows"],
+                        "properties": {
+                            "rows": {
+                                "contains": {
+                                    "required": ["timing"],
+                                    "properties": {"timing": {"type": "object"}},
+                                }
+                            }
+                        }
+                    },
+                    "then": {"required": ["total_ms"], "properties": {"total_ms": {"type": "number"}}},
+                }]}),
+            );
         }
         if its["properties"]["view"]["const"] == "table" {
             let wide = |many: u32| {

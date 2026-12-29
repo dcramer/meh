@@ -405,6 +405,8 @@ async fn one_wait_has_whats_on_the_screen_and_marks_whats_different_old() {
         at: None,
         page_hash: None,
         supports_prompt: false,
+        supports_destination: false,
+        reload: false,
     };
     let page = bench.board.shows(page);
     let settings = LookAtSettings {
@@ -463,6 +465,8 @@ async fn whats_in_an_account_is_read_when_its_opened_and_not_waited_for() {
         at: None,
         page_hash: None,
         supports_prompt: false,
+        supports_destination: false,
+        reload: false,
     };
     let page = bench.board.shows(page);
     bench.says("LookAtPage", looked("Page", "a"));
@@ -809,4 +813,66 @@ async fn queued_named_pin_waits_for_fresh_capabilities_before_sending() {
         "downgraded gateway must never receive queued named pin"
     );
     assert!(bench.board.has_an_older_gateway());
+}
+
+#[tokio::test]
+async fn look_at_page_keeps_supports_destination_false_and_excludes_reload_from_key_and_watch() {
+    use crate::query::Query;
+    let project = ProjectId::made_at(9);
+    let normal = LookAtPage {
+        extension: "own:toy".into(),
+        page: None,
+        of: PageOf::Project { project },
+        at: Some(json!({"id": 1})),
+        page_hash: None,
+        supports_prompt: false,
+        supports_destination: false,
+        reload: false,
+    };
+    let forced = LookAtPage {
+        reload: true,
+        ..normal.clone()
+    };
+    assert_eq!(
+        normal.key(),
+        forced.key(),
+        "reload must not be part of client query key"
+    );
+    let sample = looked("Page", "a");
+    assert_eq!(
+        normal.on_screen(&sample),
+        forced.on_screen(&sample),
+        "reload must not be part of client watch identity"
+    );
+    let watch = serde_json::to_value(forced.on_screen(&sample).unwrap()).unwrap();
+    assert!(
+        watch.get("reload").is_none(),
+        "watch must not serialize reload: {watch}"
+    );
+
+    let mut bench = Bench::new();
+    let _shown = bench.board.shows(LookAtPage {
+        extension: "own:toy".into(),
+        page: None,
+        of: PageOf::Account,
+        at: None,
+        page_hash: None,
+        supports_prompt: false,
+        supports_destination: false,
+        reload: true,
+    });
+    bench.settles().await;
+    let asked = bench.asked("LookAtPage");
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].get("supports_prompt"), Some(&json!(true)));
+    assert_eq!(
+        asked[0].get("supports_destination"),
+        None,
+        "supports_destination must stay false until clients wire navigation"
+    );
+    assert_eq!(
+        asked[0].get("reload"),
+        None,
+        "live queries must not persistently send reload: true"
+    );
 }

@@ -237,7 +237,10 @@ impl TestRunner {
         });
         self.it.forgets();
         let host = host();
-        let drew = ends(host.clone(), Box::pin(self.draws(part, page, host, None)));
+        let drew = ends(
+            host.clone(),
+            Box::pin(self.draws(part, page, host, None, false)),
+        );
         match (glanced.flatten().map(|why| format!("glance: {why}")), drew) {
             (None, None) => Ok(()),
             (Some(why), None) | (None, Some(why)) => Err(why),

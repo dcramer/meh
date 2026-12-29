@@ -296,9 +296,16 @@ impl Widget {
                         code: clean_code,
                     });
                 }
-                View::Rows { rows, find } => {
+                View::Rows {
+                    rows,
+                    find,
+                    total_ms,
+                } => {
                     if find.is_some() {
                         return Err("a widget's ui.rows can't have find".to_owned());
+                    }
+                    if total_ms.is_some() {
+                        return Err("a widget's ui.rows can't have total_ms".to_owned());
                     }
                     if rows.is_empty() || rows.len() > MAX_WIDGET_ROWS {
                         return Err(format!(
@@ -323,13 +330,17 @@ impl Widget {
                         indent,
                         open,
                         thread,
+                        destination,
                         trend,
                         says,
+                        timing,
                         buttons,
                     } in rows
                     {
                         if open.is_some()
                             || thread.is_some()
+                            || destination.is_some()
+                            || timing.is_some()
                             || buttons.len() > 1
                             || counts.is_some()
                             || !trend.is_empty()
@@ -400,7 +411,8 @@ impl Widget {
                     }
                     let Does::Link(url) = does else {
                         return Err(
-                            "a widget can only have ui.link, not actions or prompts".to_owned()
+                            "a widget can only have ui.link, not actions, prompts or destinations"
+                                .to_owned(),
                         );
                     };
                     check_required(&label, "link label", MAX_WIDGET_LABEL_CHARS)?;
@@ -539,7 +551,7 @@ fn flatten(view: View, depth: usize, out: &mut Vec<View>) -> Result<(), String> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::{Html, PromptTarget};
+    use crate::ui::{Html, PageDestination, PromptTarget, RowTiming};
     use serde_json::json;
 
     #[test]
@@ -579,6 +591,7 @@ mod tests {
                         ..Row::default()
                     }],
                     find: None,
+                    total_ms: None,
                 },
                 View::Quiet {
                     text: "Last seen 2m ago".to_owned(),
@@ -700,6 +713,7 @@ mod tests {
                     ..Row::default()
                 }],
                 find: None,
+                total_ms: None,
             },
             View::Rows {
                 rows: vec![Row {
@@ -708,6 +722,7 @@ mod tests {
                     ..Row::default()
                 }],
                 find: None,
+                total_ms: None,
             },
             View::Rows {
                 rows: vec![Row {
@@ -715,6 +730,51 @@ mod tests {
                     ..Row::default()
                 }],
                 find: Some("Search".to_owned()),
+                total_ms: None,
+            },
+            View::Buttons {
+                buttons: vec![Button {
+                    label: "Traces".to_owned(),
+                    does: Does::Destination(PageDestination {
+                        page: Some("traces".parse().unwrap()),
+                        at: json!(null),
+                    }),
+                    primary: false,
+                    confirm: None,
+                    ask: None,
+                }],
+            },
+            View::Rows {
+                rows: vec![Row {
+                    title: "a".to_owned(),
+                    destination: Some(PageDestination {
+                        page: None,
+                        at: json!(null),
+                    }),
+                    ..Row::default()
+                }],
+                find: None,
+                total_ms: None,
+            },
+            View::Rows {
+                rows: vec![Row {
+                    title: "a".to_owned(),
+                    timing: Some(RowTiming {
+                        start_ms: 0.0,
+                        duration_ms: 10.0,
+                    }),
+                    ..Row::default()
+                }],
+                find: None,
+                total_ms: Some(100.0),
+            },
+            View::Rows {
+                rows: vec![Row {
+                    title: "a".to_owned(),
+                    ..Row::default()
+                }],
+                find: None,
+                total_ms: Some(100.0),
             },
             View::Rows {
                 rows: vec![Row {
@@ -729,6 +789,7 @@ mod tests {
                     ..Row::default()
                 }],
                 find: None,
+                total_ms: None,
             },
             View::Rows {
                 rows: vec![Row {
@@ -743,6 +804,7 @@ mod tests {
                     ..Row::default()
                 }],
                 find: None,
+                total_ms: None,
             },
             View::Heading {
                 text: "Only a heading".to_owned(),

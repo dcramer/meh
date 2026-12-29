@@ -455,6 +455,8 @@ async fn sample_html_pages_are_about_threads_that_open() {
             at: None,
             page_hash: None,
             supports_prompt: false,
+            supports_destination: false,
+            reload: false,
         };
         assert!(link.ask(its).await.unwrap().page.is_some(), "{extension}");
     }

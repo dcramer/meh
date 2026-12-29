@@ -53,6 +53,8 @@ pub enum View {
         rows: Vec<Row>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         find: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        total_ms: Option<f64>,
     },
     Graph {
         boxes: Vec<GraphBox>,
@@ -296,6 +298,22 @@ pub enum Icon {
     Unknown,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct PageDestination {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<PageId>,
+    #[serde(default)]
+    pub at: Value,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct RowTiming {
+    pub start_ms: f64,
+    pub duration_ms: f64,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -312,10 +330,14 @@ pub struct Row {
     pub open: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thread: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub destination: Option<PageDestination>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub trend: Vec<Point>,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub says: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timing: Option<RowTiming>,
     pub buttons: Vec<Button>,
 }
 
@@ -390,6 +412,7 @@ pub enum Does {
     Action(Value),
     Link(String),
     Prompt(PromptTarget),
+    Destination(PageDestination),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -443,6 +466,8 @@ pub struct Around {
     pub trail: Vec<Step>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub search: Option<Search>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_ms: Option<u64>,
 }
 
 impl View {
@@ -470,7 +495,11 @@ impl View {
 
     pub fn mistake(&self) -> Option<&'static str> {
         const ASKS: &str = "a button can only ask for text in ui.buttons";
-        const OPENS_TWO: &str = "a row has either thread or open, not both";
+        const OPENS_TWO: &str = "a row can only have one of thread, open, or destination";
+        const TOTAL_MS: &str = "ui.rows total_ms must be a finite number greater than 0";
+        const ROW_TIMING: &str =
+            "each row timing needs finite non-negative start_ms and duration_ms";
+        const TIMING_NEEDS_TOTAL: &str = "ui.rows with row timing needs a positive total_ms";
         const COLUMNS: &str = "ui.table takes 2 to 5 columns, with as many in each row";
         const IS_WHOLE: &str = "ui.html fills the view, so it can't be in a column";
         const STATS: &str = "ui.stats takes 1 to 6 stats, each with a label and a value";
@@ -482,15 +511,39 @@ impl View {
         let asks = |button: &Button| button.ask.is_some();
         let button_mistake = |button: &Button| match &button.does {
             Does::Prompt(prompt) => prompt.mistake(),
-            Does::Action(_) | Does::Link(_) => None,
+            Does::Action(_) | Does::Link(_) | Does::Destination(_) => None,
         };
         match self {
             Self::Column { children } if children.iter().any(Self::is_html) => Some(IS_WHOLE),
             Self::Html(its) => its.mistake(),
             Self::Column { children } => children.iter().find_map(Self::mistake),
             Self::Buttons { buttons } => buttons.iter().find_map(button_mistake),
-            Self::Rows { rows, .. } => {
-                let opens_two = |row: &Row| row.thread.is_some() && row.open.is_some();
+            Self::Rows { rows, total_ms, .. } => {
+                if let Some(total) = total_ms
+                    && (!total.is_finite() || *total <= 0.0)
+                {
+                    return Some(TOTAL_MS);
+                }
+                let bad_timing = |row: &Row| {
+                    row.timing.as_ref().is_some_and(|its| {
+                        !its.start_ms.is_finite()
+                            || its.start_ms < 0.0
+                            || !its.duration_ms.is_finite()
+                            || its.duration_ms < 0.0
+                    })
+                };
+                if rows.iter().any(bad_timing) {
+                    return Some(ROW_TIMING);
+                }
+                if rows.iter().any(|row| row.timing.is_some()) && total_ms.is_none() {
+                    return Some(TIMING_NEEDS_TOTAL);
+                }
+                let opens_two = |row: &Row| {
+                    usize::from(row.thread.is_some())
+                        + usize::from(row.open.is_some())
+                        + usize::from(row.destination.is_some())
+                        > 1
+                };
                 let asks = rows.iter().flat_map(|row| &row.buttons).any(asks);
                 let button = rows
                     .iter()
@@ -663,6 +716,56 @@ impl View {
         }
     }
 
+    pub fn has_timing(&self) -> bool {
+        match self {
+            Self::Column { children } => children.iter().any(Self::has_timing),
+            Self::Rows { rows, total_ms, .. } => {
+                total_ms.is_some() || rows.iter().any(|row| row.timing.is_some())
+            }
+            _ => false,
+        }
+    }
+
+    pub fn destinations(&self) -> Vec<&PageDestination> {
+        fn of_button(button: &Button) -> Option<&PageDestination> {
+            match &button.does {
+                Does::Destination(dest) => Some(dest),
+                Does::Action(_) | Does::Link(_) | Does::Prompt(_) => None,
+            }
+        }
+        match self {
+            Self::Column { children } => children.iter().flat_map(Self::destinations).collect(),
+            Self::Buttons { buttons } => buttons.iter().filter_map(of_button).collect(),
+            Self::Nothing { button, .. } => button.iter().filter_map(of_button).collect(),
+            Self::Rows { rows, .. } => rows
+                .iter()
+                .flat_map(|row| {
+                    row.destination
+                        .iter()
+                        .chain(row.buttons.iter().filter_map(of_button))
+                })
+                .collect(),
+            _ => vec![],
+        }
+    }
+
+    pub fn strip_destinations(&mut self) {
+        let keep = |button: &Button| !matches!(button.does, Does::Destination(_));
+        match self {
+            Self::Column { children } => children.iter_mut().for_each(Self::strip_destinations),
+            Self::Buttons { buttons } => buttons.retain(keep),
+            Self::Nothing { button, .. } => {
+                button.take_if(|button| !keep(button));
+            }
+            Self::Rows { rows, .. } => {
+                for row in rows {
+                    row.buttons.retain(keep);
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub fn strip_prompts(&mut self) {
         let keep = |button: &Button| !matches!(button.does, Does::Prompt(_));
         match self {
@@ -681,7 +784,11 @@ impl View {
     }
 
     pub fn rows(rows: Vec<Row>) -> Self {
-        Self::Rows { rows, find: None }
+        Self::Rows {
+            rows,
+            find: None,
+            total_ms: None,
+        }
     }
 
     pub fn nothing(title: impl Into<String>) -> Self {
@@ -1348,5 +1455,169 @@ mod tests {
         ] {
             assert!(bad.parse::<PageKey>().is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn destination_timing_and_updated_ms_validate_and_strip() {
+        let traces: PageId = "traces".parse().unwrap();
+        let dest = PageDestination {
+            page: Some(traces),
+            at: json!({"id": "abc"}),
+        };
+        let encoded = serde_json::to_value(&dest).unwrap();
+        assert_eq!(encoded, json!({"page": "traces", "at": {"id": "abc"}}));
+        assert_eq!(
+            serde_json::from_value::<PageDestination>(json!({"at": 1})).unwrap(),
+            PageDestination {
+                page: None,
+                at: json!(1)
+            }
+        );
+        assert!(serde_json::from_value::<PageDestination>(json!({"page": ""})).is_err());
+
+        let bad_row_open = View::rows(vec![Row {
+            title: "Both".into(),
+            open: Some(json!(1)),
+            destination: Some(dest.clone()),
+            ..Row::default()
+        }]);
+        assert!(bad_row_open.mistake().is_some());
+        let bad_row_thread = View::rows(vec![Row {
+            title: "Both".into(),
+            thread: Some("t1".into()),
+            destination: Some(dest.clone()),
+            ..Row::default()
+        }]);
+        assert!(bad_row_thread.mistake().is_some());
+
+        let mut view = View::Column {
+            children: vec![
+                View::rows(vec![Row {
+                    title: "Trace".into(),
+                    destination: Some(dest.clone()),
+                    buttons: vec![
+                        Button {
+                            label: "Go".into(),
+                            does: Does::Destination(dest.clone()),
+                            primary: false,
+                            confirm: None,
+                            ask: None,
+                        },
+                        Button::link("Docs", "https://acme.dev"),
+                    ],
+                    ..Row::default()
+                }]),
+                View::Buttons {
+                    buttons: vec![
+                        Button {
+                            label: "All".into(),
+                            does: Does::Destination(PageDestination {
+                                page: None,
+                                at: Value::Null,
+                            }),
+                            primary: true,
+                            confirm: None,
+                            ask: None,
+                        },
+                        Button::link("More", "https://acme.dev/more"),
+                    ],
+                },
+            ],
+        };
+        assert_eq!(view.mistake(), None);
+        assert_eq!(view.destinations().len(), 3);
+        view.strip_destinations();
+        assert_eq!(view.destinations().len(), 1);
+
+        let good_waterfall = View::Rows {
+            rows: vec![
+                Row {
+                    title: "root".into(),
+                    timing: Some(RowTiming {
+                        start_ms: 0.0,
+                        duration_ms: 120.5,
+                    }),
+                    ..Row::default()
+                },
+                Row {
+                    title: "skewed".into(),
+                    timing: Some(RowTiming {
+                        start_ms: 90.0,
+                        duration_ms: 50.0,
+                    }),
+                    ..Row::default()
+                },
+            ],
+            find: None,
+            total_ms: Some(120.5),
+        };
+        assert_eq!(good_waterfall.mistake(), None);
+
+        for bad in [
+            View::Rows {
+                rows: vec![Row {
+                    title: "no total".into(),
+                    timing: Some(RowTiming {
+                        start_ms: 0.0,
+                        duration_ms: 10.0,
+                    }),
+                    ..Row::default()
+                }],
+                find: None,
+                total_ms: None,
+            },
+            View::Rows {
+                rows: vec![Row {
+                    title: "zero total".into(),
+                    ..Row::default()
+                }],
+                find: None,
+                total_ms: Some(0.0),
+            },
+            View::Rows {
+                rows: vec![Row {
+                    title: "nan total".into(),
+                    ..Row::default()
+                }],
+                find: None,
+                total_ms: Some(f64::NAN),
+            },
+            View::Rows {
+                rows: vec![Row {
+                    title: "neg start".into(),
+                    timing: Some(RowTiming {
+                        start_ms: -1.0,
+                        duration_ms: 5.0,
+                    }),
+                    ..Row::default()
+                }],
+                find: None,
+                total_ms: Some(10.0),
+            },
+            View::Rows {
+                rows: vec![Row {
+                    title: "inf dur".into(),
+                    timing: Some(RowTiming {
+                        start_ms: 0.0,
+                        duration_ms: f64::INFINITY,
+                    }),
+                    ..Row::default()
+                }],
+                find: None,
+                total_ms: Some(10.0),
+            },
+        ] {
+            assert!(bad.mistake().is_some(), "{bad:?}");
+        }
+
+        let around = Around {
+            updated_ms: Some(1_700_000_000_000),
+            ..Around::default()
+        };
+        assert_eq!(
+            serde_json::from_value::<Around>(serde_json::to_value(&around).unwrap()).unwrap(),
+            around
+        );
+        assert_eq!(serde_json::to_value(Around::default()).unwrap(), json!({}));
     }
 }

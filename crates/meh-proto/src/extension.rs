@@ -110,6 +110,7 @@ pub const SINCE_DATABASE: u32 = 19;
 pub const SINCE_PAGES: u32 = 19;
 pub const SINCE_UI_KIT: u32 = 19;
 pub const SINCE_WIDGETS: u32 = 20;
+const SINCE_PAGE_PRIMITIVES: u32 = 20;
 pub const MAX_WIDGETS: usize = 32;
 pub const MAX_WIDGET_TOOL_NAME: usize = 128;
 
@@ -389,6 +390,13 @@ impl Ours {
     pub fn check_ui_kit_api(&self, what: &str) -> Result<(), String> {
         match self.api < SINCE_UI_KIT {
             true => Err(needs_api(what, SINCE_UI_KIT)),
+            false => Ok(()),
+        }
+    }
+
+    pub fn check_page_primitives_api(&self, what: &str) -> Result<(), String> {
+        match self.api < SINCE_PAGE_PRIMITIVES {
+            true => Err(needs_api(what, SINCE_PAGE_PRIMITIVES)),
             false => Ok(()),
         }
     }

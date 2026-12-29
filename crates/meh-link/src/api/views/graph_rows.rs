@@ -68,7 +68,14 @@ mod tests {
         else {
             panic!("not a column")
         };
-        let [View::Rows { rows, find: None }] = &children[..] else {
+        let [
+            View::Rows {
+                rows,
+                find: None,
+                total_ms: None,
+            },
+        ] = &children[..]
+        else {
             panic!("{children:?}")
         };
         let rows = rows.iter().map(|row| (row.title.clone(), row.indent));

@@ -89,6 +89,8 @@ enum Tries {
         of: Given,
         #[serde(default, deserialize_with = "that_is_there")]
         at: Option<Value>,
+        #[serde(default)]
+        reload: bool,
     },
     Steps {
         #[serde(flatten)]
@@ -435,10 +437,10 @@ impl TestRunner {
                 going.host.knows(answers);
                 going
             }
-            Tries::Draws { of, at } => {
+            Tries::Draws { of, at, reload } => {
                 let at = at.map(|at| IdAliases::of(&mut of.given.clone()).known(at));
                 self.starts(of, dbs, |part, page, host| {
-                    Box::pin(self.draws(part, page, host, at))
+                    Box::pin(self.draws(part, page, host, at, reload))
                 })?
             }
             Tries::Runs { of, action } => {
@@ -520,6 +522,7 @@ impl TestRunner {
         page: Option<PageId>,
         host: Arc<MockHost<'_>>,
         at: Option<Value>,
+        reload: bool,
     ) -> Result<Said, String> {
         let from_the_start = at.clone().unwrap_or_default();
         let its_at = from_the_start.clone();
@@ -530,10 +533,12 @@ impl TestRunner {
             (Part::Page, mock_host::ResolvedFixture::Project(_)) => Call::Page {
                 page,
                 at: from_the_start,
+                reload,
             },
             (Part::Page, _) => Call::PageOfAccount {
                 page,
                 at: from_the_start,
+                reload,
             },
         };
         let of = self.whose(&known);

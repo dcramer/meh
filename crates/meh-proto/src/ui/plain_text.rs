@@ -15,7 +15,7 @@ impl View {
             Self::Facts { rows, .. } => {
                 lines(rows.iter().map(|(name, value)| format!("{name}: {value}")))
             }
-            Self::Rows { rows, .. } => lines(rows.iter().map(row)),
+            Self::Rows { rows, total_ms, .. } => lines(rows.iter().map(|its| row(its, *total_ms))),
             Self::Graph { boxes } => lines(boxes.iter().map(|it| in_a_graph(it, boxes))),
             Self::Diff { path, text } => format!("{path}\n{text}"),
             Self::File { path } => path.clone(),
@@ -230,8 +230,15 @@ fn chart(
     )
 }
 
-fn row(row: &Row) -> String {
+fn row(row: &Row, total_ms: Option<f64>) -> String {
     let counts = row.counts.map(|(more, less)| format!("+{more} -{less}"));
+    let timing = row.timing.as_ref().map(|its| match total_ms {
+        Some(total) => format!(
+            "{} ms at +{} ms of {} ms",
+            its.duration_ms, its.start_ms, total
+        ),
+        None => format!("{} ms at +{} ms", its.duration_ms, its.start_ms),
+    });
     let thread = row.thread.as_ref().map(|id| format!("thread {id}"));
     let about = [
         row.icon.map(icon).unwrap_or_default().to_owned(),
@@ -239,6 +246,7 @@ fn row(row: &Row) -> String {
         row.detail.clone(),
         row.says.clone(),
         counts.unwrap_or_default(),
+        timing.unwrap_or_default(),
         thread.unwrap_or_default(),
     ];
     let first = format!("- {}", beside(&row.title, &about));
@@ -375,5 +383,20 @@ mod tests {
     fn what_a_newer_meh_draws_says_so() {
         let newer = words(json!({"view": "hologram"}));
         assert!(newer.contains("doesn't know"));
+    }
+
+    #[test]
+    fn row_timing_is_represented_in_words() {
+        let waterfall = json!({
+            "view": "rows",
+            "total_ms": 500,
+            "rows": [
+                {"title": "db.query", "detail": "SELECT 1", "timing": {"start_ms": 10, "duration_ms": 120}}
+            ]
+        });
+        assert_eq!(
+            words(waterfall),
+            "- db.query (SELECT 1, 120 ms at +10 ms of 500 ms)"
+        );
     }
 }

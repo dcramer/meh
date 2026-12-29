@@ -325,7 +325,7 @@ async fn runs_all(
     let (glance, panel) = match said {
         Err(why) => (None, Err(format!("glance: {why}"))),
         Ok(glance) => {
-            let Ran { said, trail } = beside.draws(Of::Thread(its.thread), None).await?;
+            let Ran { said, trail } = beside.draws(Of::Thread(its.thread), None, false).await?;
             watched.extend(trail.watched);
             (glance, said.map(|drawn| drawn.view))
         }
@@ -335,7 +335,7 @@ async fn runs_all(
         None => None,
         Some(_) => {
             let of = Of::Project(project, None);
-            let said = runs(of)?.draws(of, None).await?.said;
+            let said = runs(of)?.draws(of, None, false).await?.said;
             goes_on = said.is_ok() || until == Until::TheEnd;
             Some(said.map(|drawn| drawn.view))
         }
@@ -346,7 +346,7 @@ async fn runs_all(
             continue;
         }
         let of = Of::Project(project, Some(*id));
-        let said = runs(of)?.draws(of, None).await?.said;
+        let said = runs(of)?.draws(of, None, false).await?.said;
         goes_on = said.is_ok() || until == Until::TheEnd;
         pages.insert(*id, said.map(|drawn| drawn.view));
     }

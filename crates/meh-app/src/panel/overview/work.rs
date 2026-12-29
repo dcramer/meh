@@ -55,7 +55,7 @@ impl Up {
 fn is_about(next: &Button, pr: &PrDisplay, leading: Option<&str>) -> bool {
     let named = match &next.does {
         Does::Action(action) => action.get("pr").map(PrId::deserialize),
-        Does::Link(_) | Does::Prompt(_) => None,
+        Does::Link(_) | Does::Prompt(_) | Does::Destination(_) => None,
     };
     match named {
         Some(named) => named.ok() == PrId::of_url(&pr.url),
@@ -633,6 +633,7 @@ impl Shell {
                             shell.open_prompt_from_page(text, None, None, window, cx);
                         }
                     }
+                    Does::Destination(_) => {}
                     Does::Action(_) => shell.tell_tool(tool, button.clone(), window, cx),
                 };
             };

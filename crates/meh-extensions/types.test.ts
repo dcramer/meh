@@ -1,14 +1,23 @@
-import { extension, ui, type Account, type AccountPage, type Asks, type Box, type Button, type Chart, type ClickedThread, type Extension, type IconName, type Meh, type Motion, type OpenTarget, type Page, type Platform, type Project, type Radius, type Row, type Size, type Stat, type Theme, type Tone } from "meh";
+import { extension, ui, type Account, type AccountPage, type Asks, type Box, type Button, type Chart, type ClickedThread, type Extension, type IconName, type Meh, type Motion, type OpenTarget, type Page, type PageDestination, type PageRenderOptions, type Platform, type Project, type Radius, type Row, type RowTiming, type Size, type Stat, type Theme, type Tone } from "meh";
 
 const asks = ui.button("Rename", "renames", { ask: { label: "Name" } });
 const plain: Button = ui.button("Send", "sends", { about: 1 });
 const [head, rows]: [string[], string[][]] = [["Page"], []];
 const start = ui.text("Start");
 
-ui.buttons(asks, plain, ui.link("More", "https://acme.dev"), ui.prompt("Investigate", "Check error", { source: "acme/api", primary: true }), false);
+ui.buttons(asks, plain, ui.link("More", "https://acme.dev"), ui.prompt("Investigate", "Check error", { source: "acme/api", primary: true }), ui.destination("Traces", { page: "traces", at: { id: 1 } }, { primary: false }), false);
 ui.buttons([plain, false], ui.link("More", "https://acme.dev"));
 ui.column([start, false], undefined, ui.quiet("more"));
-ui.rows([{ title: "cart.ts", tone: "warn", buttons: [plain, ui.button("Send", "sends"), ui.link("More", "https://acme.dev"), ui.prompt("Ask", "Look at cart.ts")] }]);
+const timing: RowTiming = { start_ms: 0, duration_ms: 42 };
+const dest: PageDestination = { page: "traces", at: { id: "t1" } };
+ui.rows([
+  { title: "cart.ts", tone: "warn", timing, buttons: [plain, ui.button("Send", "sends"), ui.link("More", "https://acme.dev"), ui.prompt("Ask", "Look at cart.ts"), ui.destination("Open", dest)] },
+  { title: "Go to traces", destination: dest },
+], { total_ms: 100 });
+// @ts-expect-error
+ui.rows([{ title: "bad", open: { a: 1 }, destination: dest }]);
+// @ts-expect-error
+ui.rows([{ title: "bad", thread: "t1", destination: dest }]);
 const stats: Stat[] = [{ label: "Errors", value: "142", detail: "+18%", tone: "bad" }];
 const chart: Chart = { label: "Latency", labels: ["00:00", "01:00"], series: [{ label: "p95", values: [120, null], tone: "warn" }], markers: [{ at: 1, label: "v2", detail: "Deploy" }], unit: "ms" };
 const tone: Tone = "good";
@@ -27,12 +36,18 @@ ui.table(["Page"], rows);
 ui.table(["1", "2", "3", "4", "5", "6"], rows);
 
 ui.under(null, ui.search({ label: "Find" }, ui.column(start)));
+ui.updated(1700000000000, ui.under(null, start));
+ui.under(null, ui.updated(1700000000000, start));
 // @ts-expect-error
 ui.column(ui.under(null, start));
 // @ts-expect-error
 ui.column(ui.search({ label: "Find" }, start));
+// @ts-expect-error
+ui.column(ui.updated(1700000000000, start));
+// @ts-expect-error
+extension({ settings: { render: () => ui.updated(1700000000000, start) } });
 
-const ofAProject: Page = { render: async (project: Project) => ui.text(`${(await project.threads()).length}`) };
+const ofAProject: Page = { render: async (project: Project, _at, options?: PageRenderOptions) => ui.updated(options?.reload ? 2 : 1, ui.text(`${(await project.threads()).length}`)) };
 extension({ settings: { render: () => start }, page: ofAProject });
 extension({ settings: { render: () => start }, page: { render: async (project) => ui.text(`${(await project.threads()).length}`) } });
 extension({ page: { render: async (project) => ui.text(`${(await project.threads()).length}`) } });

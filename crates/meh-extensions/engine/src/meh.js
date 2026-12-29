@@ -35,13 +35,54 @@ const view = (kind) => (about) => ({ view: kind, ...about });
 export const ui = {
   under: (up, view, { trail } = {}) => ({ ...view, up, trail }),
   search: ({ label, typed, open }, view) => ({ ...view, search: { label, typed, open } }),
-  column: (...children) => view("column")({ children: children.flat().filter(Boolean) }),
+  updated: (ms, view) => {
+    if (!Number.isSafeInteger(ms) || ms < 0) {
+      throw new Error("ui.updated expects a non-negative integer timestamp in milliseconds");
+    }
+    return { ...view, updated_ms: ms };
+  },
+  column: (...children) => {
+    const flat = children.flat().filter(Boolean);
+    for (const child of flat) {
+      if (child && typeof child === "object" && "updated_ms" in child) {
+        throw new Error("ui.updated only works on the top-level view, not inside a column");
+      }
+    }
+    return view("column")({ children: flat });
+  },
   heading: (text) => view("heading")({ text }),
   text: (text) => view("text")({ text }),
   quiet: (text) => view("quiet")({ text }),
   markdown: (text) => view("markdown")({ text: visible(text) }),
   facts: (facts, { code } = {}) => view("facts")({ rows: Object.entries(facts), ...(code ? { code } : {}) }),
-  rows: (rows, { find } = {}) => view("rows")({ rows, find }),
+  rows: (rows, { find, total_ms } = {}) => {
+    if (total_ms !== undefined && (typeof total_ms !== "number" || !Number.isFinite(total_ms) || total_ms <= 0)) {
+      throw new Error("ui.rows total_ms must be a finite number greater than 0");
+    }
+    let hasTiming = false;
+    if (Array.isArray(rows)) {
+      for (const row of rows) {
+        if (row && row.timing !== undefined && row.timing !== null) {
+          hasTiming = true;
+          const { start_ms, duration_ms } = row.timing;
+          if (
+            typeof start_ms !== "number" ||
+            !Number.isFinite(start_ms) ||
+            start_ms < 0 ||
+            typeof duration_ms !== "number" ||
+            !Number.isFinite(duration_ms) ||
+            duration_ms < 0
+          ) {
+            throw new Error("each row timing needs finite non-negative start_ms and duration_ms");
+          }
+        }
+      }
+    }
+    if (hasTiming && total_ms === undefined) {
+      throw new Error("ui.rows with row timing needs a positive total_ms");
+    }
+    return view("rows")({ rows, find, total_ms });
+  },
   graph: (boxes) => view("graph")({ boxes }),
   html: ({ data = null, threads, text } = {}) => view("html")({ data, threads, text }),
   diff: (path, text) => view("diff")({ path, text }),
@@ -72,4 +113,5 @@ export const ui = {
   button: (label, does, { about, ...more } = {}) => ({ label, action: { does, about }, ...more }),
   link: (label, link) => ({ label, link }),
   prompt: (label, text, { source, primary } = {}) => ({ label, prompt: { text, source }, primary }),
+  destination: (label, destination, { primary } = {}) => ({ label, destination, primary }),
 };

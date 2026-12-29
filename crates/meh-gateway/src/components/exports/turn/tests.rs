@@ -62,6 +62,7 @@ fn traced(end: Ended, by_model: &[(&str, Usage)], kinds: Vec<(u64, EventKind)>) 
         project: Some("shop".into()),
         title: "Fix it".into(),
         user_id: None,
+        user_name: None,
     };
     let mut turn = Turn::new(about, 1, told_by_response(&events));
     for event in &events {
@@ -773,6 +774,7 @@ fn a_subthread_is_linked_to_the_trace_of_its_first_turn() {
             project: None,
             title: String::new(),
             user_id: None,
+            user_name: None,
         },
         1,
         None,
@@ -803,6 +805,7 @@ fn a_turn_says_which_commits_it_was_between_and_where() {
             project: None,
             title: String::new(),
             user_id: None,
+            user_name: None,
         };
         let mut turn = Turn::new(about, 1, None);
         let kinds = [told("Fix it", false).1, EventKind::TurnStarted, finished()];
@@ -856,6 +859,7 @@ fn every_span_says_whose_and_which_projects_it_is_and_each_chat_how_hard_it_thou
             project: Some("shop".into()),
             title: String::new(),
             user_id: id.map(str::to_owned),
+            user_name: id.map(|_| "Dana Dev".to_owned()),
         };
         let mut turn = Turn::new(about, 1, None);
         let kinds = [
@@ -879,10 +883,18 @@ fn every_span_says_whose_and_which_projects_it_is_and_each_chat_how_hard_it_thou
         let is_its = |span: &Span| span.said("meh.project") == Some(&project);
         assert!(spans.iter().all(is_its), "{spans:#?}");
         let effort = Said::from("high");
+        let name = Said::from("Dana Dev");
         for span in &spans {
             let thinks = span.name.starts_with("chat") || span.parent.is_none();
             let its = span.said("gen_ai.request.reasoning.level");
             assert_eq!(its, thinks.then_some(&effort), "{span:#?}");
+            let is_root = span.parent.is_none();
+            let expected_name = (is_root && id.is_some()).then_some(&name);
+            assert_eq!(
+                span.said("user.name"),
+                expected_name,
+                "user.name belongs only on root_span, not helper/child spans: {span:#?}"
+            );
         }
     }
 }

@@ -442,11 +442,13 @@ enum Call {
         #[serde(skip_serializing_if = "Option::is_none")]
         page: Option<PageId>,
         at: Value,
+        reload: bool,
     },
     PageOfAccount {
         #[serde(skip_serializing_if = "Option::is_none")]
         page: Option<PageId>,
         at: Value,
+        reload: bool,
     },
     Click {
         does: String,
@@ -754,13 +756,24 @@ impl Extension {
                 if value.get("up").is_some()
                     || value.get("search").is_some()
                     || value.get("trail").is_some()
+                    || value.get("updated_ms").is_some()
                 {
-                    return Err("a widget can't use ui.under, ui.search or a trail".to_owned());
+                    return Err(
+                        "a widget can't use ui.under, ui.search, ui.updated or a trail".to_owned(),
+                    );
+                }
+                if has_nested_updated_ms(&value) {
+                    return Err(
+                        "ui.updated only works on the top-level view, not inside a column"
+                            .to_owned(),
+                    );
                 }
                 let drawn: Drawn = serde_json::from_value(value)
                     .map_err(|_| "it returned something that isn't a widget".to_owned())?;
                 if drawn.around != Around::default() {
-                    return Err("a widget can't use ui.under, ui.search or a trail".to_owned());
+                    return Err(
+                        "a widget can't use ui.under, ui.search, ui.updated or a trail".to_owned(),
+                    );
                 }
                 Widget::from_view(drawn.view).map(Some)
             }
@@ -950,13 +963,14 @@ impl Extension {
         project: &Project,
         page: Option<PageId>,
         at: Value,
+        reload: bool,
         host: impl Fn(Ask) -> F,
     ) -> Result<Drawn, String>
     where
         F: Future<Output = Result<Value, String>>,
     {
         let of = Of::Project(project);
-        let drew = self.draw(of, &Call::Page { page, at }, host).await;
+        let drew = self.draw(of, &Call::Page { page, at, reload }, host).await;
         Ok(drew?.drawn)
     }
 
@@ -965,13 +979,16 @@ impl Extension {
         its: &InAccount,
         page: Option<PageId>,
         at: Value,
+        reload: bool,
         host: impl Fn(Ask) -> F,
     ) -> Result<Drawn, String>
     where
         F: Future<Output = Result<Value, String>>,
     {
         let of = Of::Account(its);
-        let drew = self.draw(of, &Call::PageOfAccount { page, at }, host).await;
+        let drew = self
+            .draw(of, &Call::PageOfAccount { page, at, reload }, host)
+            .await;
         Ok(drew?.drawn)
     }
 
@@ -1066,7 +1083,14 @@ impl Extension {
     {
         self.has_it(call)?;
         let said = self.run(of, call, host).await?;
-        let drawn: Drawn = shown(&said)?;
+        let raw: Value = shown(&said)?;
+        if has_nested_updated_ms(&raw) {
+            return Err(
+                "ui.updated only works on the top-level view, not inside a column".to_owned(),
+            );
+        }
+        let drawn: Drawn = serde_json::from_value(raw)
+            .map_err(|error| format!("meh can't show what it returned: {error}"))?;
         self.may_be_drawn(call, &drawn)?;
         Ok(Drew { said, drawn })
     }
@@ -1091,6 +1115,16 @@ impl Extension {
                     .to_owned(),
             );
         }
+        if drawn.around.updated_ms.is_some() {
+            if matches!(call, Call::Settings { .. }) {
+                return Err("ui.updated works in a panel or a page, not in settings".to_owned());
+            }
+            self.is.check_page_primitives_api("ui.updated")?;
+        }
+        if drawn.view.has_timing() {
+            self.is
+                .check_page_primitives_api("row timing and total_ms")?;
+        }
         if !drawn.around.trail.is_empty() && !is_panel && !is_page {
             return Err("only a panel or a page can have a trail".to_owned());
         }
@@ -1103,6 +1137,39 @@ impl Extension {
         }
         if matches!(call, Call::Settings { .. }) && drawn.view.has_prompts() {
             return Err("settings can't have prompt buttons".to_owned());
+        }
+        let destinations = drawn.view.destinations();
+        if !destinations.is_empty() {
+            self.is.check_page_primitives_api("destination")?;
+            let caller_scope = match call {
+                Call::Page { .. } => PageOf::Project,
+                Call::PageOfAccount { .. } => PageOf::Account,
+                Call::Panel { .. } => {
+                    return Err("only a page can use destination, not a panel".to_owned());
+                }
+                Call::Settings { .. } => {
+                    return Err("only a page can use destination, not settings".to_owned());
+                }
+                _ => {
+                    return Err("only a page can use destination".to_owned());
+                }
+            };
+            for dest in destinations {
+                let Some(target) = self.is.page_by_id(dest.page) else {
+                    return Err(match dest.page {
+                        None => "destination targets the primary page, which isn't declared in plugin.json"
+                            .to_owned(),
+                        Some(id) => format!(
+                            "destination targets pages.{id}, which isn't declared in plugin.json"
+                        ),
+                    });
+                };
+                if target.of != caller_scope {
+                    return Err(
+                        "destination can only target another page of the same scope".to_owned()
+                    );
+                }
+            }
         }
         let search = drawn.around.search.as_ref();
         if let Some(why) = search.and_then(Search::mistake) {
@@ -1322,6 +1389,26 @@ impl Extension {
 struct Drew {
     said: String,
     drawn: Drawn,
+}
+
+fn has_nested_updated_ms(raw: &Value) -> bool {
+    fn contains_updated_ms(value: &Value) -> bool {
+        let Some(object) = value.as_object() else {
+            return false;
+        };
+        if object.contains_key("updated_ms") {
+            return true;
+        }
+        object
+            .get("children")
+            .and_then(Value::as_array)
+            .is_some_and(|children| children.iter().any(contains_updated_ms))
+    }
+
+    raw.as_object()
+        .and_then(|object| object.get("children"))
+        .and_then(Value::as_array)
+        .is_some_and(|children| children.iter().any(contains_updated_ms))
 }
 
 fn shown<T: DeserializeOwned>(said: &str) -> Result<T, String> {

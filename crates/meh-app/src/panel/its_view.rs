@@ -79,6 +79,8 @@ fn page(extension: ExtensionId, page: Option<PageId>, at: Option<Value>) -> Look
         at,
         page_hash: None,
         supports_prompt: false,
+        supports_destination: false,
+        reload: false,
     }
 }
 

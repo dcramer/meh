@@ -30,6 +30,7 @@ pub enum Viewer {
     App {
         page_hash: Option<String>,
         supports_prompt: bool,
+        supports_destination: bool,
     },
 }
 

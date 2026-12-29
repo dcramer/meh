@@ -17,12 +17,14 @@ import {
   type Json,
   type Listed,
   type Page,
+  type PageDestination,
   type Panel,
   type PanelThread,
   type Point,
   type Project,
   type PullRequest,
   type Row,
+  type RowTiming,
   type Search,
   type Share,
   type Stat,
@@ -104,6 +106,7 @@ const lists = (): View => {
     unit: "ms",
   };
   const tone: Tone = "warn";
+  const timing: RowTiming = { start_ms: 10, duration_ms: 120 };
   const rows: Row<At>[] = [
     ...ICONS.map((icon) => ({ title: icon, icon })),
     {
@@ -116,6 +119,7 @@ const lists = (): View => {
       indent: 1,
       trend,
       says: "$12",
+      timing,
       buttons: [ui.button("Send it", "sends", { about: "cart.ts" })],
       open: { file: "src/cart.ts", line: 2 },
     },
@@ -129,7 +133,7 @@ const lists = (): View => {
   return ui.under(
     { at: "words" },
     ui.column(
-      ui.rows(rows, { find: "Filter" }),
+      ui.rows(rows, { find: "Filter", total_ms: 500 }),
       ui.stats(stats),
       ui.chart(chart),
       ui.meter("Covered", 81.4),
@@ -224,17 +228,30 @@ const panel: Panel<At> = {
 };
 
 const page: Page<Json> = {
-  async render(project: Project, at) {
+  async render(project: Project, at, options) {
     const threads = await project.threads();
     if (at) return ui.under(null, ui.text(`${project.name} ${typeof project.id}: ${JSON.stringify(at)}`));
-    return ui.column(
-      ui.rows(threads.map(({ title, state }) => ({ title, detail: STATES[state], open: { title } }))),
-      ui.graph(threads.map(({ id, parent }) => ({ thread: id, below: parent }))),
-      ui.buttons(ui.link("Read more", "https://acme.dev/more")),
+    const board: PageDestination = { page: "board", at: { from: "page", reload: Boolean(options?.reload) } };
+    return ui.updated(
+      1700000000000,
+      ui.column(
+        ui.rows([
+          ...threads.map(({ title, state }) => ({ title, detail: STATES[state], open: { title } })),
+          { title: "Open board", destination: board },
+        ]),
+        ui.graph(threads.map(({ id, parent }) => ({ thread: id, below: parent }))),
+        ui.buttons(ui.link("Read more", "https://acme.dev/more"), ui.destination("Board", board)),
+      ),
     );
   },
 };
 
-const all: Extension = { panel, page };
+const board: Page<Json> = {
+  render(project: Project) {
+    return ui.text(`Board: ${project.name}`);
+  },
+};
+
+const all: Extension = { panel, page, pages: { board } };
 
 export default extension(all);

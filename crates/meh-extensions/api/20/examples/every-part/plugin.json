@@ -26,6 +26,13 @@
         "name": "All threads",
         "icon": "network",
         "of": "project"
+      },
+      "pages": {
+        "board": {
+          "name": "Board",
+          "icon": "layout-grid",
+          "of": "project"
+        }
       }
     }
   }

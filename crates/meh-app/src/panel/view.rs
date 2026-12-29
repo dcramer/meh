@@ -90,7 +90,7 @@ pub(crate) fn render_view<H: ViewHost>(
                     .child(value.flex_1().min_w_0())
             }))
             .into_any_element(),
-        View::Rows { rows, find } => {
+        View::Rows { rows, find, .. } => {
             render_rows_section(host, None, rows, find.as_deref(), key, window, cx)
         }
         View::Diff { path, text } => {
@@ -241,6 +241,7 @@ pub(crate) fn render_view_button<H: ViewHost>(
     let click = match &button.does {
         Does::Link(url) => host.on_open_link(url.clone()),
         Does::Prompt(prompt) => host.on_open_prompt(prompt.clone()),
+        Does::Destination(_) => Box::new(|_: &ClickEvent, _: &mut Window, _: &mut App| {}),
         Does::Action(action) => host.on_act(
             action.clone(),
             button.confirm.clone(),
@@ -386,6 +387,7 @@ fn render_each<H: ViewHost>(
             && let Some(View::Rows {
                 rows: list_rows,
                 find: Some(placeholder),
+                ..
             }) = children.get(at + 1)
         {
             if !rows.is_empty() {

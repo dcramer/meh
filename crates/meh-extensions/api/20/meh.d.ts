@@ -55,6 +55,8 @@ declare module "meh" {
   export type ChartSeries = { label: string; values: (number | null)[]; tone?: Tone };
   export type ChartMarker = { at: number; label: string; detail?: string };
   export type Chart = { label?: string; labels: string[]; series: ChartSeries[]; markers?: ChartMarker[]; unit?: ChartUnit };
+  export type PageDestination<At = Plain> = { page?: string; at?: At };
+  export type RowTiming = { start_ms: number; duration_ms: number };
   export type Row<At = Plain> = {
     title: string;
     icon?: Icon;
@@ -66,8 +68,13 @@ declare module "meh" {
     indent?: number;
     trend?: Point[];
     says?: string;
+    timing?: RowTiming;
     buttons?: (Button & { readonly ask?: undefined })[];
-  } & ({ open?: At; thread?: undefined } | { thread: string; open?: undefined });
+  } & (
+    | { open?: At; thread?: undefined; destination?: undefined }
+    | { thread: string; open?: undefined; destination?: undefined }
+    | { destination: PageDestination; open?: undefined; thread?: undefined }
+  );
   export type Point = { value: number | null; says: string };
   export type Share = { label: string; value: number; says: string };
   export type Box<At = Plain> = { below?: string } & (
@@ -90,9 +97,10 @@ declare module "meh" {
     actions?: Record<string, Action<ClickedThread>>;
   }
 
+  export type PageRenderOptions = { readonly reload: boolean };
   export interface Page<At = Json, Of extends Project | Account = Project> {
     glance?(of: Of): MayBe<PageGlance | void>;
-    render(of: Of, at?: At): Promise<ViewOf<Of>> | ViewOf<Of>;
+    render(of: Of, at?: At, options?: PageRenderOptions): Promise<ViewOf<Of>> | ViewOf<Of>;
   }
 
   type ViewOf<Of> = Of extends Account ? ViewOfAccount : ViewOfThreads;
@@ -165,25 +173,26 @@ declare module "meh" {
 
   type Some<T> = T | false | "" | null | undefined;
   type Many<T> = Some<T> | readonly Some<T>[];
-  type Inside = View & { readonly up?: undefined; readonly search?: undefined; readonly data?: undefined };
+  type Inside = View & { readonly up?: undefined; readonly search?: undefined; readonly updated_ms?: undefined; readonly data?: undefined };
   type HtmlView = View & { readonly data: Plain };
   type HtmlViewWithText = HtmlView & { readonly text: string };
   type HtmlViewWithThreads = HtmlViewWithText & { readonly threads: readonly ThreadRef[] };
   type ViewOfThreads = View & ({ readonly data?: undefined } | { readonly text: string });
   type ViewOfAccount = View & { readonly threads?: undefined };
-  type ViewOfSettings = View & { readonly data?: undefined };
+  type ViewOfSettings = View & { readonly data?: undefined; readonly updated_ms?: undefined };
   export type ThreadRef = { thread: string; parent?: string };
   type Columns<Head extends readonly string[]> = number extends Head["length"] ? Head : Head["length"] extends 2 | 3 | 4 | 5 ? Head : "a table has 2 to 5 columns";
   export const ui: {
     under<Of extends View>(up: Plain, view: Of, more?: { trail?: Step[] }): Around & Of;
     search(it: Search, view: View & { readonly data?: undefined }): Around;
+    updated<Of extends View>(ms: number, view: Of): Of & { readonly updated_ms: number };
     column(...children: Many<Inside>[]): View;
     heading(text: string): View;
     text(text: string): View;
     quiet(text: string): View;
     markdown(text: string | null | undefined): View;
-    facts(facts: Record<string, string>): View;
-    rows<At>(rows: Row<At>[], more?: { find?: string }): View;
+    facts(facts: Record<string, string>, more?: { code?: string[] }): View;
+    rows<At>(rows: Row<At>[], more?: { find?: string; total_ms?: number }): View;
     graph<At>(boxes: Box<At>[]): View;
     html<Data>(it: { data?: Data; text: string; threads?: undefined }): HtmlViewWithText;
     html<Data>(it: { data?: Data; text?: undefined; threads?: undefined }): HtmlView;
@@ -203,6 +212,7 @@ declare module "meh" {
     button(label: string, does: string, more?: { about?: Plain; primary?: boolean; confirm?: string; ask?: Asks }): AskingButton;
     link(label: string, url: string): Button;
     prompt(label: string, text: string, more?: { source?: string; primary?: boolean }): Button;
+    destination(label: string, target: PageDestination, more?: { primary?: boolean }): Button;
   };
 
   export type Theme = "dark" | "light";
@@ -308,6 +318,7 @@ declare module "meh/test" {
   type AccountPageInput = { account: MockAccount; db?: TestDatabase };
   type NamedPage = { page?: string };
   type AtStep = { at?: Json };
+  type ReloadStep = { reload?: boolean };
 
   export type Effects = {
     sent: string[];
@@ -341,13 +352,14 @@ declare module "meh/test" {
     readonly body?: string;
     readonly indent?: number;
     readonly says?: string;
+    readonly url?: string;
   };
   export type WidgetBlock =
     | { readonly block: "heading"; readonly text: string }
     | { readonly block: "text"; readonly text: string }
     | { readonly block: "quiet"; readonly text: string }
     | { readonly block: "stats"; readonly stats: WidgetStat[] }
-    | { readonly block: "facts"; readonly rows: [string, string][] }
+    | { readonly block: "facts"; readonly rows: [string, string][]; readonly code?: string[] }
     | { readonly block: "rows"; readonly rows: WidgetRow[] };
   export type Widget = {
     readonly title?: string;
@@ -357,7 +369,7 @@ declare module "meh/test" {
 
   export const render: {
     panel(input: ThreadInput & AtStep): Promise<Rendered>;
-    page(input: (ProjectInput | AccountPageInput) & NamedPage & AtStep): Promise<Rendered>;
+    page(input: (ProjectInput | AccountPageInput) & NamedPage & AtStep & ReloadStep): Promise<Rendered>;
     settings(input: AccountInput): Promise<Rendered>;
     glance(input: ThreadInput): Promise<Glance | undefined>;
     glance(input: (ProjectInput | AccountPageInput) & NamedPage): Promise<PageGlance | undefined>;

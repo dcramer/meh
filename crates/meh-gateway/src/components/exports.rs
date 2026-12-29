@@ -79,6 +79,13 @@ fn user_id(view: &View) -> Option<String> {
     }
 }
 
+fn user_name(view: &View) -> Option<String> {
+    match view.index().state.threads_go_to()? {
+        GoesTo::Extension { id, .. } => sign_ins::user_name(view, id.into()),
+        GoesTo::Yours(_) => None,
+    }
+}
+
 fn goes_to(settings: &shared::State) -> Option<String> {
     Some(settings.threads_go_to()?.mark())
 }

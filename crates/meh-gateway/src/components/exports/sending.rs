@@ -2,7 +2,7 @@ use super::{
     destination::{Sender, Trouble},
     goes_to, store,
     turn::{About, Queued, Turn, told_by_response},
-    user_id,
+    user_id, user_name,
     wire::Packer,
 };
 use crate::{
@@ -168,6 +168,7 @@ fn ready(view: &View, used: &TurnUsed) -> Option<Ready> {
             project: project.map(|project| project.name.clone()),
             title: listed.summary.title.clone(),
             user_id: user_id(view),
+            user_name: user_name(view),
         },
         is_a_chat: state.is_for_chats(used.project),
         sender: Sender::now(view)?,

@@ -27,7 +27,15 @@
           },
           "type": "array"
         },
-        "up": true
+        "up": true,
+        "updated_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
       },
       "type": "object"
     },
@@ -64,6 +72,11 @@
           "required": [
             "prompt"
           ]
+        },
+        {
+          "required": [
+            "destination"
+          ]
         }
       ],
       "properties": {
@@ -95,6 +108,9 @@
             "string",
             "null"
           ]
+        },
+        "destination": {
+          "$ref": "#/definitions/PageDestination"
         },
         "label": {
           "type": "string"
@@ -278,6 +294,29 @@
       ],
       "type": "string"
     },
+    "PageDestination": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "default": null
+        },
+        "page": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/PageId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "pattern": "^[a-z0-9-]{1,40}$"
+        }
+      },
+      "type": "object"
+    },
+    "PageId": {
+      "type": "string"
+    },
     "Point": {
       "additionalProperties": false,
       "properties": {
@@ -323,6 +362,30 @@
     },
     "Row": {
       "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "destination": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "destination"
+            ]
+          },
+          "then": {
+            "properties": {
+              "open": {
+                "type": "null"
+              },
+              "thread": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ],
       "not": {
         "allOf": [
           {
@@ -396,6 +459,16 @@
             "null"
           ]
         },
+        "destination": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/PageDestination"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "detail": {
           "default": "",
           "type": "string"
@@ -433,6 +506,16 @@
             "null"
           ]
         },
+        "timing": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/RowTiming"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "title": {
           "default": "",
           "type": "string"
@@ -454,6 +537,26 @@
           "type": "array"
         }
       },
+      "type": "object"
+    },
+    "RowTiming": {
+      "additionalProperties": false,
+      "properties": {
+        "duration_ms": {
+          "format": "double",
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "start_ms": {
+          "format": "double",
+          "minimum": 0.0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "start_ms",
+        "duration_ms"
+      ],
       "type": "object"
     },
     "Search": {
@@ -586,7 +689,8 @@
                       "data": false,
                       "search": false,
                       "trail": false,
-                      "up": false
+                      "up": false,
+                      "updated_ms": false
                     }
                   }
                 ]
@@ -698,6 +802,39 @@
           "type": "object"
         },
         {
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "rows": {
+                    "contains": {
+                      "properties": {
+                        "timing": {
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "timing"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "rows"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "total_ms": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "total_ms"
+                ]
+              }
+            }
+          ],
           "properties": {
             "find": {
               "type": [
@@ -710,6 +847,14 @@
                 "$ref": "#/definitions/Row"
               },
               "type": "array"
+            },
+            "total_ms": {
+              "exclusiveMinimum": 0.0,
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
             },
             "view": {
               "const": "rows",

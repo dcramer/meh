@@ -46,7 +46,8 @@ fn answered_by(looked: &Looked) -> Option<String> {
 macro_rules! looks {
     ($($request:ident: |$it:ident, $index:ident| $who:expr
         $(, with $thread:expr)? $(, typed as $typed:expr)? $(, waits as $what:expr)?
-        $(, caches $page_hash:ident)? $(, prompt $supports_prompt:ident)?;)*) => {
+        $(, caches $page_hash:ident)? $(, prompt $supports_prompt:ident)?
+        $(, one_shot $reload:ident)?;)*) => {
         $(
             impl Query for $request {
                 type Answer = Looked;
@@ -54,7 +55,11 @@ macro_rules! looks {
                 const NAME: &'static str = <Self as Endpoint>::NAME;
 
                 fn key(&self) -> String {
-                    serde_json::to_string(self).unwrap_or_default()
+                    let key = Self {
+                        $($reload: false,)?
+                        ..self.clone()
+                    };
+                    serde_json::to_string(&key).unwrap_or_default()
                 }
 
                 fn version(&self, _: &Index) -> Version {
@@ -91,6 +96,7 @@ macro_rules! looks {
                     let asked = Self {
                         $($page_hash: cached.hash(),)?
                         $($supports_prompt: true,)?
+                        $($reload: false,)?
                         ..self.clone()
                     };
                     let is_typed = false $(|| {
@@ -123,9 +129,12 @@ looks! {
         PageOf::Project { .. } => Inside::Project,
         PageOf::Account => Inside::Account,
     }), waits as match it.of {
-        PageOf::Project { .. } => Some(What::Page(it.clone())),
+        PageOf::Project { .. } => Some(What::Page(LookAtPage {
+            reload: false,
+            ..it.clone()
+        })),
         PageOf::Account => None,
-    }, caches page_hash, prompt supports_prompt;
+    }, caches page_hash, prompt supports_prompt, one_shot reload;
     LookAtSettings: |it, index| who(index, it.extension.as_str(), None, Inside::Settings);
 }
 

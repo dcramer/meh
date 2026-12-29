@@ -97,6 +97,8 @@ impl Look {
                 at,
                 page_hash: None,
                 supports_prompt: false,
+                supports_destination: false,
+                reload: false,
             })),
         }
     }

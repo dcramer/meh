@@ -117,16 +117,18 @@ fn opens(drawn: &Drawn, parts: &[&View], title: &str) -> Result<SelectAction, St
     for part in parts {
         match part {
             View::Rows { rows, .. } => {
-                all.extend(
-                    rows.iter()
-                        .map(|its| (&*its.title, (&its.open, its.thread.is_some()))),
-                );
+                all.extend(rows.iter().map(|its| {
+                    (
+                        &*its.title,
+                        (&its.open, its.thread.is_some(), its.destination.as_ref()),
+                    )
+                }));
             }
             View::Graph { boxes } => {
                 all.extend(
                     boxes
                         .iter()
-                        .map(|its| (&*its.title, (&its.open, its.thread.is_some()))),
+                        .map(|its| (&*its.title, (&its.open, its.thread.is_some(), None))),
                 );
             }
             _ => {}
@@ -138,7 +140,7 @@ fn opens(drawn: &Drawn, parts: &[&View], title: &str) -> Result<SelectAction, St
                 .around
                 .trail
                 .iter()
-                .map(|its| (&*its.label, (&its.open, false))),
+                .map(|its| (&*its.label, (&its.open, false, None))),
         );
     }
     let is_named = |part: &&View| matches!(part, View::Rows { rows, .. } if rows.iter().any(|row| row.title == title));
@@ -147,9 +149,13 @@ fn opens(drawn: &Drawn, parts: &[&View], title: &str) -> Result<SelectAction, St
         true => ": say which with row(title, 0).open(title)",
     };
     match the_one(all, title, "row", more)? {
-        (_, true) => is_a_thread(),
-        (Some(open), _) => Ok(SelectAction::Opens(Some(open.clone()))),
-        (None, _) => Err(format!("{title:?} opens nothing")),
+        (_, true, _) => is_a_thread(),
+        (_, _, Some(dest)) => match dest.page {
+            Some(page) => Err(format!("{title:?} opens page {page}")),
+            None => Err(format!("{title:?} opens the primary page")),
+        },
+        (Some(open), _, _) => Ok(SelectAction::Opens(Some(open.clone()))),
+        (None, _, _) => Err(format!("{title:?} opens nothing")),
     }
 }
 
@@ -170,6 +176,12 @@ fn clicks(button: &Button, typed: Option<&str>) -> Result<SelectAction, String> 
             return match &prompt.source {
                 Some(source) => Err(format!("{label:?} opens a prompt for {source}")),
                 None => Err(format!("{label:?} opens a prompt")),
+            };
+        }
+        Does::Destination(dest) => {
+            return match dest.page {
+                Some(page) => Err(format!("{label:?} opens page {page}")),
+                None => Err(format!("{label:?} opens the primary page")),
             };
         }
         Does::Action(action) => action,
@@ -194,10 +206,16 @@ fn clicks(button: &Button, typed: Option<&str>) -> Result<SelectAction, String> 
 pub fn format_rows(view: &View) -> Vec<String> {
     let parts = parts(view).into_iter();
     let rows = parts.filter_map(|part| match part {
-        View::Rows { rows, .. } => Some(rows),
+        View::Rows { rows, total_ms, .. } => Some((rows, *total_ms)),
         _ => None,
     });
-    let rows = rows.flatten().map(|row| View::rows(vec![row.clone()]));
+    let rows = rows.flat_map(|(rows, total_ms)| {
+        rows.iter().map(move |row| View::Rows {
+            rows: vec![row.clone()],
+            find: None,
+            total_ms,
+        })
+    });
     rows.map(|row| row.to_plain_text()).collect()
 }
 

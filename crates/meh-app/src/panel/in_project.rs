@@ -167,6 +167,8 @@ impl Shell {
             at: Some(left.looking.clone()).filter(|at| !at.is_null()),
             page_hash: None,
             supports_prompt: false,
+            supports_destination: false,
+            reload: false,
         };
         let is_the_same = |look: &LookAtPage| {
             (&look.extension, look.page, look.of) == (&next.extension, next.page, next.of)
@@ -1090,6 +1092,7 @@ mod tests {
                 View::Rows {
                     rows: vec![],
                     find: Some("Filter findings".into()),
+                    total_ms: None,
                 },
             ],
         };

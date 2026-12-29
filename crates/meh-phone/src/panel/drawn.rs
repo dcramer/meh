@@ -276,9 +276,17 @@ fn drawn(view: &View, around: &Around) -> Value {
             json!({"view": "picture", "path": path, "name": name, "mark": mark})
         }
         View::Pick { .. } => json!(SelectControl::of(view).map(|its| pick(&its, around))),
-        View::Rows { rows, find } => {
+        View::Rows {
+            rows,
+            find,
+            total_ms,
+        } => {
             let rows = rows.iter().map(|its| row(its, around));
-            json!({"view": "rows", "rows": rows.collect::<Vec<_>>(), "find": find})
+            let mut out = json!({"view": "rows", "rows": rows.collect::<Vec<_>>(), "find": find});
+            if let Some(total_ms) = total_ms {
+                out["total_ms"] = json!(total_ms);
+            }
+            out
         }
         View::Shares { shares } => {
             let long = placed(shares.iter().map(|its| Some(its.value)));
@@ -356,7 +364,9 @@ fn keeps_as_text(value: &mut Value) {
         Value::Object(all) => {
             for (name, its) in all {
                 match name.as_str() {
-                    "open" | "action" if !its.is_null() => *its = json!(text_of(its)),
+                    "open" | "action" | "destination" if !its.is_null() => {
+                        *its = json!(text_of(its))
+                    }
                     _ => keeps_as_text(its),
                 }
             }
@@ -691,6 +701,49 @@ mod tests {
         assert_eq!(
             shown["children"][2]["rows"][0]["buttons"][0]["prompt"],
             json!({"text": "Check CALC-4", "source": "acme/api"})
+        );
+    }
+
+    #[test]
+    fn destination_payload_is_stringified_whole_without_corrupting_nested_open_or_action() {
+        let all = view(json!({
+            "view": "column",
+            "children": [
+                {
+                    "view": "rows",
+                    "rows": [{
+                        "title": "Trace",
+                        "destination": {
+                            "page": "traces",
+                            "at": {"open": {"id": 1}, "action": {"does": "noop"}}
+                        },
+                        "buttons": [{
+                            "label": "Go",
+                            "destination": {
+                                "page": "traces",
+                                "at": {"open": {"id": 2}}
+                            }
+                        }]
+                    }]
+                }
+            ]
+        }));
+        let shown = whole(&all);
+        let row_dest = shown["children"][0]["rows"][0]["destination"]
+            .as_str()
+            .expect("row destination serialized as JSON string");
+        let parsed_row: Value = serde_json::from_str(row_dest).unwrap();
+        assert_eq!(
+            parsed_row,
+            json!({"page": "traces", "at": {"open": {"id": 1}, "action": {"does": "noop"}}})
+        );
+        let btn_dest = shown["children"][0]["rows"][0]["buttons"][0]["destination"]
+            .as_str()
+            .expect("button destination serialized as JSON string");
+        let parsed_btn: Value = serde_json::from_str(btn_dest).unwrap();
+        assert_eq!(
+            parsed_btn,
+            json!({"page": "traces", "at": {"open": {"id": 2}}})
         );
     }
 }

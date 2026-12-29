@@ -189,9 +189,9 @@ Names and values.
 </Part>
 
 <Part is="rows">
-`ui.rows(rows, { find })`
+`ui.rows(rows, { find, total_ms })`
 
-A list of [rows](#rows). `find` puts a search box above it, using that string as its placeholder.
+A list of [rows](#rows). `find` puts a search box above it, using that string as its placeholder. `total_ms` sets the shared positive duration axis in milliseconds when any row has `timing` (requires `"api": 20`).
 </Part>
 
 <Part is="meter">
@@ -237,7 +237,7 @@ Leading `ui.pick` controls on a page sit beside the page title without their lab
 <Part is="buttons">
 `ui.buttons(…)`
 
-Holds `ui.button(label, action, { about, primary, confirm, ask })`, `ui.link(label, url)`, and `ui.prompt(label, text, { source, primary })`. `confirm` asks a confirmation question first. `ui.prompt` opens the New thread composer prefilled with `text` and optional `source` mapping (panel or page, requires `"api": 19`).
+Holds `ui.button(label, action, { about, primary, confirm, ask })`, `ui.link(label, url)`, `ui.prompt(label, text, { source, primary })`, and `ui.destination(label, { page, at }, { primary })`. `confirm` asks a confirmation question first. `ui.prompt` opens the New thread composer prefilled with `text` and optional `source` mapping (panel or page, requires `"api": 19`). `ui.destination` navigates to another page of the same scope in the same extension (pages only, requires `"api": 20`).
 
 `ask: { label, initial }` puts a single-line text field beside the button, up to 80 characters, such as a name. The action receives `{ text, about }`, and `text` is never empty. Never ask for a key here; use an [account](#account) instead.
 </Part>
@@ -270,6 +270,8 @@ Empty state when there's nothing to show. Use `text` for why or what to do next,
 Wraps a view so **Back** goes to `at` instead of the start. Not available in settings. On a phone, **Back** returns to where you came from first.
 
 `trail` adds breadcrumbs beside **Back** on desktop, such as `[{ label: "src", open: { file: "src" } }, { label: "a.ts" }]`. Clicking a step re-renders with its `open` as `at`. Panel or page.
+
+`ui.updated(ms, view)` stamps when a panel or page view's data was last updated (non-negative integer milliseconds since the Unix epoch) and composes with `ui.under` in either order (requires `"api": 20`). Not available in settings or inside `ui.column`.
 </Part>
 
 <Part is="search">
@@ -295,8 +297,10 @@ Experimental. [HTML and code of your own](#html-of-your-own), for what the built
 | `body`, `buttons` | Below the line |
 | `indent` | How many steps it's moved in |
 | `open` | Makes it something to click. The view is drawn again with this as `at` |
-| `thread` | The ID of a thread, and a click opens it. meh shows its own title and mark. If it isn't there, the row has your `title` and no click. Never together with `open` |
+| `thread` | The ID of a thread, and a click opens it. meh shows its own title and mark. If it isn't there, the row has your `title` and no click. Never together with `open` or `destination` |
+| `destination` | Navigates to another page of the same scope in this extension (`{ page, at }`; omit `page` for the primary page). Pages only; never together with `open` or `thread` (requires `"api": 20`) |
 | `says` | A short value at the end of the row, such as `$12` |
+| `timing` | Waterfall span `{ start_ms, duration_ms }` in milliseconds. Requires a positive `total_ms` on `ui.rows` (requires `"api": 20`) |
 | `trend` | A small line at the end of the row, from zero: `{ value, says }` for each point. `says` is there when you point at it, and `null` as `value` leaves a gap |
 
 ### The thread
@@ -377,7 +381,7 @@ export default extension({
 
 | | |
 | --- | --- |
-| `page.render` | Gets the project and `at`, and returns [what to draw](#drawing). `at` is the same as for a panel |
+| `page.render` | Gets the project (or account), `at`, and an optional third argument `{ reload }` (`true` on an explicit reload, rate-limited to at most once every 2 seconds per page), and returns [what to draw](#drawing). `at` is the same as for a panel; in `meh/test`, pass `render.page({ ..., reload: true })` to test forced reloads |
 | `project.id`, `project.name` | |
 | `project.threads()` | A promise of its open threads, each with `id`, `title`, `state`, and `parent` if it's a subthread. Needs the scope `threads` |
 | `state` | What a thread's mark says: `needs_you`, `failed`, `unread`, `working`, `later` or `quiet` |

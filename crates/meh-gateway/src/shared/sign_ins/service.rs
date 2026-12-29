@@ -66,6 +66,7 @@ const STAYS_SIGNED_IN: &str = "offline_access";
 const LONGEST_SCOPE: usize = 4 * 1024;
 const MOST_SCOPES: usize = 100;
 const LONGEST_USER_ID: usize = 200;
+const LONGEST_USER_NAME: usize = 128;
 const WHICH_ACCOUNT: [(&str, &str); 2] = [("prompt", "select_account"), ("force_prompt", "true")];
 
 #[derive(Debug, thiserror::Error)]
@@ -117,6 +118,8 @@ pub struct Session {
     pub made_for: Option<Account>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network: Option<Network>,
     client: ClientAt,
@@ -454,6 +457,8 @@ struct User {
     id: Value,
     #[serde(default, deserialize_with = "if_well_typed")]
     email: Option<String>,
+    #[serde(default, deserialize_with = "if_well_typed")]
+    name: Option<String>,
 }
 
 fn fits(scope: &str) -> bool {
@@ -478,6 +483,16 @@ impl Granted {
             _ => return None,
         };
         (!id.is_empty() && id.len() <= LONGEST_USER_ID).then_some(id)
+    }
+
+    fn user_name(&self) -> Option<String> {
+        let name = self.user.name.as_deref()?.trim();
+        if name.is_empty() {
+            return None;
+        }
+        let bounded: String = name.chars().take(LONGEST_USER_NAME).collect();
+        let bounded = bounded.trim_end().to_owned();
+        (!bounded.is_empty()).then_some(bounded)
     }
 
     fn scope_or(&self, if_unsaid: Option<String>) -> Option<String> {
@@ -787,6 +802,7 @@ impl Services {
             network,
             who: granted.who(),
             user_id: granted.user_id(),
+            name: granted.user_name(),
             since_ms: Some(now_ms()),
             signed_in_ms: now_ms(),
             scope: granted.scope_or(attempt.scope),
@@ -850,10 +866,15 @@ impl Services {
         }
         let was = session.user_id.take();
         session.user_id = granted.user_id().or(was.clone());
-        if was.is_some() && session.user_id != was {
+        let user_changed = was.is_some() && session.user_id != was;
+        let new_name = granted.user_name();
+        if user_changed {
             session.who = granted.who();
+            session.name = new_name;
             let after = session.since_ms.map_or(0, |since| since + 1);
             session.since_ms = Some(now_ms().max(after));
+        } else {
+            session.name = new_name.or(session.name.take());
         }
         session.tokens = Some(tokens(granted, Some(old)));
         if let Some(its) = self.built_in.of(whose, session.made_for.as_ref()) {

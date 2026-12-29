@@ -361,6 +361,8 @@ async fn a_page_of_an_account_has_no_threads_and_settings_have_no_page() {
             at,
             page_hash,
             supports_prompt: false,
+            supports_destination: false,
+            reload: false,
         };
         let looked = look_at_page(acme.gateway.clone(), acme.caller(), asked);
         let looked = meh_testing::soon(looked).await.unwrap();

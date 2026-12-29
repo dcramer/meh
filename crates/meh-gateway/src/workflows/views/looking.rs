@@ -173,17 +173,19 @@ impl Runs {
         trail.lost.take().map_or(Ok(trail), Err)
     }
 
-    pub async fn draws(&self, of: Of, at: Option<Value>) -> Result<Ran<Drawn>> {
+    pub async fn draws(&self, of: Of, at: Option<Value>, reload: bool) -> Result<Ran<Drawn>> {
         let answers = |ask| self.host.answer(ask);
         let from_the_start = || at.clone().unwrap_or_default();
         let said = match (&self.given.about, of) {
             (About::Thread(its), _) => self.it.panel(its, from_the_start(), answers).await,
             (About::Project(its), Of::Project(_, page)) => {
-                self.it.page(its, page, from_the_start(), answers).await
+                self.it
+                    .page(its, page, from_the_start(), reload, answers)
+                    .await
             }
             (About::Account(its), Of::Account(page)) => {
                 self.it
-                    .page_of_account(its, page, from_the_start(), answers)
+                    .page_of_account(its, page, from_the_start(), reload, answers)
                     .await
             }
             (About::Account(its), _) => {
@@ -249,12 +251,12 @@ pub async fn versions(
 }
 
 async fn looks(
-    gateway: Gateway,
-    asker: Asker,
+    (gateway, asker): (Gateway, Asker),
     asked: impl Serialize + Clone + Send + 'static,
     id: String,
     of: Of,
     at: Option<Value>,
+    reload: bool,
     viewer: Viewer,
 ) -> Result<(Looked, Option<PageIdentity>)> {
     let versions = versions(&gateway, &asker, &id, of).await?;
@@ -266,6 +268,7 @@ async fn looks(
             asked.clone(),
             (given.clone(), of),
             at.clone(),
+            reload,
             &viewer,
         );
         let looked = looked.await?;
@@ -278,13 +281,71 @@ async fn looks(
     failed.ok_or_else(|| refused("it shows nothing"))
 }
 
+struct ReloadPermit {
+    gateway: Gateway,
+    extension: String,
+    page: Option<meh_proto::extension::PageId>,
+    of: PageOf,
+    admitted_ms: Option<u64>,
+}
+
+impl ReloadPermit {
+    fn keep(mut self) {
+        self.admitted_ms = None;
+    }
+}
+
+impl Drop for ReloadPermit {
+    fn drop(&mut self) {
+        if let Some(admitted_ms) = self.admitted_ms.take() {
+            self.gateway.with(|core| {
+                views::revert_page_reload(
+                    &mut core.view(),
+                    &self.extension,
+                    self.page,
+                    self.of,
+                    admitted_ms,
+                );
+            });
+        }
+    }
+}
+
+fn page_reload_target(
+    id: &str,
+    of: Of,
+) -> Option<(String, Option<meh_proto::extension::PageId>, PageOf)> {
+    match of {
+        Of::Account(page) => Some((id.to_owned(), page, PageOf::Account)),
+        Of::Project(project, page) => Some((id.to_owned(), page, PageOf::Project { project })),
+        Of::Thread(_) | Of::Settings => None,
+    }
+}
+
 async fn looks_at(
     (gateway, asker): (Gateway, Asker),
     asked: impl Serialize + Send + 'static,
     (given, of): (Given, Of),
     at: Option<Value>,
+    requested_reload: bool,
     viewer: &Viewer,
 ) -> Result<Looked> {
+    let turn = turns(&gateway).for_a_look(&given.id).await;
+    let reload_permit = requested_reload.then_some(()).and_then(|()| {
+        turn.as_ref()?;
+        let (extension, page, page_of) = page_reload_target(&given.id, of)?;
+        let admitted_ms = gateway.with(|core| {
+            views::allow_page_reload(&mut core.view(), &extension, page, page_of, crate::now_ms())
+        })?;
+        Some(ReloadPermit {
+            gateway: gateway.clone(),
+            extension,
+            page,
+            of: page_of,
+            admitted_ms: Some(admitted_ms),
+        })
+    });
+    let reload = reload_permit.is_some();
     let its = (gateway.clone(), given.clone());
     let is_for_an_app = matches!(viewer, Viewer::App { .. });
     let work = move |cancel: Arc<Cancellation>| async move {
@@ -296,7 +357,7 @@ async fn looks_at(
         let (Ran { said, mut trail }, page_files) =
             match Runs::loads(its.0, Some(asker), its.1, Clicks::None, cancel)? {
                 Ok(runs) => {
-                    let ran = runs.draws(of, at).await?;
+                    let ran = runs.draws(of, at, reload).await?;
                     let is_html = matches!(&ran.said, Ok(its) if matches!(its.view, View::Html(_)));
                     let files = match is_html && is_for_an_app {
                         true => LoadedFiles::of(&runs.it),
@@ -321,7 +382,6 @@ async fn looks_at(
         let said = said.and_then(|drawn| Ok((drawn, page_files?)));
         Ok((said, rests_on, as_of))
     };
-    let turn = turns(&gateway).for_a_look(&given.id).await;
     let (said, mut rests_on, mut as_of) = in_turn_cancellable(turn, work).await?;
     let mut page = None;
     let said = match (said, viewer) {
@@ -330,6 +390,7 @@ async fn looks_at(
             Viewer::App {
                 page_hash,
                 supports_prompt,
+                supports_destination,
             },
         ) => match (drawn, files) {
             (
@@ -355,6 +416,9 @@ async fn looks_at(
                 if !*supports_prompt {
                     drawn.view.strip_prompts();
                 }
+                if !*supports_destination {
+                    drawn.view.strip_destinations();
+                }
                 Ok(drawn)
             }
         },
@@ -369,7 +433,12 @@ async fn looks_at(
         Ok(())
     })?;
     let (is, around) = match said {
-        Ok(Drawn { view, around }) => (Saw::View(Box::new(view)), around),
+        Ok(Drawn { view, around }) => {
+            if let Some(permit) = reload_permit {
+                permit.keep();
+            }
+            (Saw::View(Box::new(view)), around)
+        }
         Err(why) => (Saw::Failed(why), Around::default()),
     };
     Ok(Looked {
@@ -449,7 +518,9 @@ async fn sees_panel(
         return looks_at_mehs(&gateway, &asker, asked).await;
     }
     let of = Of::Thread(thread);
-    Ok(looks(gateway, asker, asked, panel, of, at, viewer).await?.0)
+    Ok(looks((gateway, asker), asked, panel, of, at, false, viewer)
+        .await?
+        .0)
 }
 
 pub async fn look_at_panel(gateway: Gateway, caller: Caller, asked: LookAtPanel) -> Result<Looked> {
@@ -462,6 +533,7 @@ pub async fn look_at_panel(gateway: Gateway, caller: Caller, asked: LookAtPanel)
         Viewer::App {
             page_hash,
             supports_prompt,
+            supports_destination: false,
         },
     )
     .await
@@ -483,7 +555,9 @@ pub async fn look_at_page(
     let viewer = Viewer::App {
         page_hash: asked.page_hash.take(),
         supports_prompt: std::mem::take(&mut asked.supports_prompt),
+        supports_destination: std::mem::take(&mut asked.supports_destination),
     };
+    let requested_reload = std::mem::take(&mut asked.reload);
     let LookAtPage {
         extension,
         page,
@@ -492,12 +566,12 @@ pub async fn look_at_page(
         ..
     } = asked.clone();
     let (looked, rendered_identity) = looks(
-        gateway.clone(),
-        caller.into(),
+        (gateway.clone(), caller.into()),
         asked,
         extension.clone(),
         Of::of_page(of, page),
         at,
+        requested_reload,
         viewer,
     )
     .await?;
@@ -527,12 +601,19 @@ pub async fn look_at_settings(
     let viewer = Viewer::App {
         page_hash: None,
         supports_prompt: false,
+        supports_destination: false,
     };
-    Ok(
-        looks(gateway, caller.into(), asked, id, Of::Settings, at, viewer)
-            .await?
-            .0,
+    Ok(looks(
+        (gateway, caller.into()),
+        asked,
+        id,
+        Of::Settings,
+        at,
+        false,
+        viewer,
     )
+    .await?
+    .0)
 }
 
 pub fn line(it: Said) -> Glance {

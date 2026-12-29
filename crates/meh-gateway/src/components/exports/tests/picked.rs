@@ -658,3 +658,21 @@ async fn a_turn_is_of_whoever_is_signed_in_where_it_goes() {
     desk.office.sets(elsewhere, None).unwrap();
     assert_eq!(whose(), None, "that isn't an account's");
 }
+
+#[tokio::test]
+async fn user_name_only_resolves_for_extension_destination() {
+    let desk = Desk::opens().await;
+    let whose_name = || {
+        let gateway = desk.gateway();
+        gateway.with(|core| super::super::user_name(&core.view()))
+    };
+    desk.acme.has_user_id(Some("7"));
+    desk.acme.has_user_name(Some("Dana Dev"));
+    desk.acme.signs_in_as(Some("dana@acme.dev")).await;
+    assert_eq!(whose_name(), None);
+    desk.picks(SHOP).await;
+    assert_eq!(whose_name().as_deref(), Some("Dana Dev"));
+    let elsewhere = collector("localhost:4318", None);
+    desk.office.sets(elsewhere, None).unwrap();
+    assert_eq!(whose_name(), None, "never resolved for GoesTo::Yours");
+}

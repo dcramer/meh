@@ -113,3 +113,105 @@ async fn somebody_is_who_the_service_says_and_only_without_an_id_who_has_that_ad
     its.acme.signs_in_as(kim).await;
     assert_ne!(since(), another, "the same address isn't the same person");
 }
+
+#[tokio::test]
+async fn session_name_captures_preserves_on_same_user_clears_on_different_user_and_keeps_db_generation()
+ {
+    let (acme, bench) = Acme::opens().await;
+    acme.renews();
+    let db_package = crate::bench::acme::package(|its| {
+        its["api"] = json!(20);
+        its["scopes"] = json!({"database": true});
+        its["page"] = json!({"name": "Home", "icon": "box", "of": "account"});
+    });
+    acme.keeps(db_package);
+
+    let whose = acme.id.into();
+    let read_name = || acme.gateway.with(|core| user_name(&core.view(), whose));
+    let generation = || {
+        acme.gateway.with(|core| {
+            crate::components::extensions::account_db_access(&core.view(), acme.id)
+                .unwrap()
+                .generation
+        })
+    };
+    let expire_soon = || {
+        let id = SecretId::SignIn { whose };
+        let mut kept: Value = serde_json::from_str(&bench.holds(&id).unwrap()).unwrap();
+        kept["tokens"]["ends_ms"] = json!(now_ms() + 60_000);
+        bench.is_given(&id, &kept.to_string()).unwrap();
+    };
+    let renew = async || {
+        acme.while_it_works(renew_now(&acme.gateway)).await;
+    };
+
+    acme.has_user_id(Some("7"));
+    acme.has_user_name(None);
+    acme.signs_in_as(Some("dana@acme.dev")).await;
+    assert_eq!(read_name(), None, "never falls back to who or email");
+    let gen_without_name = generation();
+
+    let long_name = format!("  {}  ", "A".repeat(160));
+    acme.has_user_name(Some(&long_name));
+    acme.signs_in_as(Some("dana@acme.dev")).await;
+    assert_eq!(read_name(), Some("A".repeat(128)));
+    assert_eq!(
+        generation(),
+        gen_without_name,
+        "Session.name must not change database generation_hash"
+    );
+
+    acme.has_user_name(Some("   "));
+    acme.signs_in_as(Some("dana@acme.dev")).await;
+    assert_eq!(read_name(), None);
+
+    acme.has_user_name(Some("  Dana Dev  "));
+    acme.signs_in_as(Some("dana@acme.dev")).await;
+    assert_eq!(read_name().as_deref(), Some("Dana Dev"));
+    assert_eq!(generation(), gen_without_name);
+
+    let id = SecretId::SignIn { whose };
+    let mut legacy: Value = serde_json::from_str(&bench.holds(&id).unwrap()).unwrap();
+    legacy.as_object_mut().unwrap().remove("name");
+    bench.is_given(&id, &legacy.to_string()).unwrap();
+    assert_eq!(read_name(), None);
+
+    acme.has_user_name(Some("Dana Dev"));
+    expire_soon();
+    renew().await;
+    assert_eq!(read_name().as_deref(), Some("Dana Dev"));
+
+    acme.has_user_name(None);
+    expire_soon();
+    renew().await;
+    assert_eq!(
+        read_name().as_deref(),
+        Some("Dana Dev"),
+        "preserved on same-user refresh when omitted"
+    );
+
+    acme.has_user_id(Some("8"));
+    acme.has_user_name(None);
+    expire_soon();
+    renew().await;
+    assert_eq!(
+        read_name(),
+        None,
+        "cleared on different-user refresh when omitted"
+    );
+
+    acme.has_user_id(None);
+    acme.has_user_name(Some("Legacy User"));
+    acme.signs_in_as(Some("legacy@acme.dev")).await;
+    assert_eq!(read_name().as_deref(), Some("Legacy User"));
+
+    acme.has_user_id(Some("42"));
+    acme.has_user_name(None);
+    expire_soon();
+    renew().await;
+    assert_eq!(
+        read_name().as_deref(),
+        Some("Legacy User"),
+        "None -> Some(id) refresh must preserve Session.name"
+    );
+}

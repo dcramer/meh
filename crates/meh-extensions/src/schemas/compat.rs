@@ -176,10 +176,13 @@ impl<'a> Both<'a> {
 
 fn matches_only_a_new_field(root: &Value, schema: &Value, cond: &Value) -> bool {
     let schema = followed(root, schema);
-    if schema.get("type") != Some(&json!("object"))
-        || schema.get("additionalProperties") != Some(&Value::Bool(false))
-        || schema.get("patternProperties").is_some()
-    {
+    if schema.get("type") == Some(&json!("array")) {
+        return cond
+            .get("contains")
+            .zip(schema.get("items"))
+            .is_some_and(|(sub_cond, items)| matches_only_a_new_field(root, items, sub_cond));
+    }
+    if schema.get("type") != Some(&json!("object")) {
         return false;
     }
     let Some(properties) = schema["properties"].as_object() else {
@@ -189,7 +192,9 @@ fn matches_only_a_new_field(root: &Value, schema: &Value, cond: &Value) -> bool 
         .iter()
         .filter_map(Value::as_str)
         .collect();
-    if required.iter().any(|name| !properties.contains_key(*name)) {
+    let is_closed = schema.get("additionalProperties") == Some(&Value::Bool(false))
+        && schema.get("patternProperties").is_none();
+    if is_closed && required.iter().any(|name| !properties.contains_key(*name)) {
         return true;
     }
     required.iter().any(|name| {

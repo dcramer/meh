@@ -128,6 +128,7 @@
 
   const isInSettings = (view) => {
     if (view && "up" in view) throw new Error("ui.under works in a panel or a page, not in settings");
+    if (view && "updated_ms" in view) throw new Error("ui.updated works in a panel or a page, not in settings");
     return view;
   };
 
@@ -213,7 +214,7 @@
     return null;
   };
 
-  const run = async ({ call, project, account, thread: known, at, does, about, parts, pages, page, widgets, tool, step }) => {
+  const run = async ({ call, project, account, thread: known, at, reload, does, about, parts, pages, page, widgets, tool, step }) => {
     if (call === "check") {
       parts.forEach((part) => draws(part));
       (pages ?? []).forEach((id) => draws("page", id));
@@ -229,8 +230,8 @@
       const rendered = await widget(tool)(step);
       return rendered ?? null;
     }
-    if (call === "page") return draws("page", page)(projectOf(project), at ?? undefined);
-    if (call === "page_of_account") return draws("page", page)({ ...readsOf(account), db: dbOf() }, at ?? undefined);
+    if (call === "page") return draws("page", page)(projectOf(project), at ?? undefined, { reload: Boolean(reload) });
+    if (call === "page_of_account") return draws("page", page)({ ...readsOf(account), db: dbOf() }, at ?? undefined, { reload: Boolean(reload) });
     if (call === "settings") return isInSettings(await draws("settings")(readsOf(account), at));
     if (call === "click_in_settings") return clicks(actions("settings"), does, clickedOf(account), about);
     const thread = shown(known);
