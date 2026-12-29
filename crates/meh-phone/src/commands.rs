@@ -14,7 +14,6 @@ use crate::{
 use meh_client::{html_page, theme::Theme, toasts::Kind as ToastKind, webview_inbound};
 use meh_link::api::{Input, ScreenRef, notifications::PushRegistration};
 use meh_proto::{
-    event::ModelChoice,
     extension::{ExtensionId, PageId},
     id::{DeviceId, FileId, KeyId, ProfileId, ProjectId, QuestionId, ThreadId},
 };
@@ -160,6 +159,8 @@ pub enum Ask {
         thread: ThreadId,
     },
     Pick {
+        #[serde(default)]
+        thread: Option<ThreadId>,
         pick: Pick,
     },
     FindChoices {
@@ -549,7 +550,6 @@ impl Ask {
 pub enum Does {
     Stop,
     Pin { pinned: bool },
-    Choose { choice: ModelChoice },
     Rename { title: String },
     Read,
     Unread,

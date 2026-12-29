@@ -10,7 +10,7 @@ use meh_client::{
     system::{System, device_icon, place_icon},
 };
 use meh_link::{api::Index, placement, recent_defaults, shared::Where};
-use meh_proto::id::ProjectId;
+use meh_proto::id::{ProfileId, ProjectId};
 use serde_json::{Value, json};
 
 #[derive(Default)]
@@ -258,33 +258,43 @@ impl Starting {
             let its_own = chats.filter(|_| state.is_for_chats(project));
             placement::suits(state, its_own.unwrap_or(project), its.profile)
         };
-        let row = |its: Candidate| Row {
-            mark: Mark::icon(agent_icon(its.harness)),
-            says: match its.signed_in {
-                false => sign_ins::key_refused(index, its.profile)
-                    .unwrap_or_else(|| "Not signed in there".to_owned()),
-                true => limits::in_short(&its.room, now),
-            },
-            is_refused: !its.signed_in,
-            is_chosen: its.profile == now_on,
-            pick: Pick::Profile {
-                profile: its.profile,
-            },
-            name: its.name,
-        };
-        let rows: Vec<_> = all.into_iter().filter(suits).map(row).collect();
-        let many = Many {
-            title: "Profiles",
-            count: rows.len(),
-            last_used: recent_defaults::each(index, |its| Pick::Profile {
-                profile: its.summary.profile,
-            }),
-        };
-        let its = state.profiles.get(&now_on);
-        let icon = its.map_or_else(|| "server".to_owned(), |its| agent_icon(its.harness));
-        let says = its.map_or_else(String::new, |its| its.name.clone());
-        Some(List::new(PROFILE, Mark::icon(icon), says, rows).shortened(&many))
+        let suited = all.into_iter().filter(suits).collect();
+        Some(profile_list(index, suited, now_on, now))
     }
+}
+
+pub fn profile_list(
+    index: &Index,
+    candidates: Vec<Candidate>,
+    now_on: ProfileId,
+    now: u64,
+) -> List {
+    let row = |its: Candidate| Row {
+        mark: Mark::icon(agent_icon(its.harness)),
+        says: match its.signed_in {
+            false => sign_ins::key_refused(index, its.profile)
+                .unwrap_or_else(|| "Not signed in there".to_owned()),
+            true => limits::in_short(&its.room, now),
+        },
+        is_refused: !its.signed_in,
+        is_chosen: its.profile == now_on,
+        pick: Pick::Profile {
+            profile: its.profile,
+        },
+        name: its.name,
+    };
+    let rows: Vec<_> = candidates.into_iter().map(row).collect();
+    let many = Many {
+        title: "Profiles",
+        count: rows.len(),
+        last_used: recent_defaults::each(index, |its| Pick::Profile {
+            profile: its.summary.profile,
+        }),
+    };
+    let its = index.state.profiles.get(&now_on);
+    let icon = its.map_or_else(|| "server".to_owned(), |its| agent_icon(its.harness));
+    let says = its.map_or_else(String::new, |its| its.name.clone());
+    List::new(PROFILE, Mark::icon(icon), says, rows).shortened(&many)
 }
 
 const PROFILE: &str = "Profile";

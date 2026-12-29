@@ -51,7 +51,7 @@ mise ios shot <screen> <look>   build it, render one screen to target/ios-shots 
   --name name                   the picture's name, instead of <screen>-<look>
   --size 890x626                the window's size in points, instead of an iPhone's. It must fit this screen
   --text accessibility2         the text size of the system: xSmall, small, medium, large, xLarge, xxLarge, xxxLarge or accessibility1 to 5
-  --mock [scenario]             use in-memory mock data (typical, empty, offline, suspended, error, crowd, long, sign-ins, accounts, parts, permissions), no gateway needed
+  --mock [scenario]             use in-memory mock data (typical, empty, offline, suspended, error, crowd, long, sign-ins, accounts, parts, permissions, spaces), no gateway needed
 USAGE
 }
 

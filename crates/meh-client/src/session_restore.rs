@@ -1,4 +1,8 @@
-use crate::{client_state::ClientState, drafts::Of, sidebar::is_archived};
+use crate::{
+    client_state::ClientState,
+    drafts::Of,
+    sidebar::{is_archived, is_in_a_hidden_space},
+};
 use meh_link::api::{Index, LastHere};
 use meh_proto::id::{DeviceId, ProjectId, ThreadId};
 use std::time::{Duration, Instant};
@@ -36,6 +40,9 @@ fn place(index: &Index, own: DeviceId, left: Left, open: Option<ThreadId>) -> Op
     let elsewhere = index.last_here.filter(is_since);
     let last = elsewhere.map(|last| last.thread).or(open)?;
     let listed = index.threads.get(&last)?;
+    if is_in_a_hidden_space(index, listed.target) {
+        return None;
+    }
     let summary = &listed.summary;
     if summary.archived.is_none() {
         return (open != Some(last)).then_some(Place::Thread(last));
@@ -132,6 +139,22 @@ mod tests {
         bench.index.last_here = Some(last);
         bench.index.threads.clear();
         assert_eq!(went(&bench), None, "it's gone");
+    }
+
+    #[test]
+    fn you_dont_go_to_a_space_while_spaces_are_off() {
+        let mut bench = Bench::new();
+        let (_, thread) = bench.space("Home");
+        let [own, other] = [7, 8].map(DeviceId::made_at);
+        bench.index.last_here = Some(LastHere {
+            thread,
+            device: other,
+            at_ms: ago(50),
+        });
+        assert_eq!(place(&bench.index, own, LEFT, None), None);
+        bench.index.state.advanced.spaces = true;
+        let goes = place(&bench.index, own, LEFT, None);
+        assert_eq!(goes, Some(Place::Thread(thread)));
     }
 
     #[test]

@@ -1,3 +1,4 @@
+use super::space::{SpaceReader, SpaceView, shown_space};
 use meh_client::{
     client_state::ClientState,
     query::{Fresh, LiveQuery, Shows},
@@ -19,6 +20,10 @@ use std::sync::Arc;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Where {
+    Space {
+        thread: ThreadId,
+        panel: SpaceView,
+    },
     Panel {
         thread: ThreadId,
         panel: String,
@@ -35,8 +40,19 @@ pub enum Where {
 impl Where {
     pub fn thread(&self) -> Option<ThreadId> {
         match self {
-            Self::Panel { thread, .. } => Some(*thread),
+            Self::Space { thread, .. } | Self::Panel { thread, .. } => Some(*thread),
             Self::Page { .. } => None,
+        }
+    }
+
+    pub fn is_of_a_space(&self) -> bool {
+        matches!(self, Self::Space { .. })
+    }
+
+    pub fn is_there(&self, index: &Index) -> bool {
+        match self {
+            Self::Space { thread, .. } => shown_space(index, *thread).is_some(),
+            Self::Panel { .. } | Self::Page { .. } => self.place(index).is_some(),
         }
     }
 
@@ -46,6 +62,7 @@ impl Where {
 
     pub fn place<'a>(&self, index: &'a Index) -> Option<&'a Place> {
         match self {
+            Self::Space { .. } => None,
             Self::Panel { panel, .. } => views::place(index, panel, None, Inside::Thread),
             Self::Page {
                 page,
@@ -65,6 +82,7 @@ impl Where {
 }
 
 enum Look {
+    Space(SpaceReader),
     Panel(LiveQuery<LookAtPanel>),
     Page(LiveQuery<LookAtPage>),
 }
@@ -72,13 +90,17 @@ enum Look {
 impl Look {
     fn at(&self) -> Option<&Value> {
         match self {
+            Self::Space(look) => look.at(),
             Self::Panel(look) => look.of().at.as_ref(),
             Self::Page(look) => look.of().at.as_ref(),
         }
     }
 
-    fn new(board: &ClientState, on: &Where, at: Option<Value>) -> Self {
-        match on.clone() {
+    fn new(board: &ClientState, on: &Where, at: Option<Value>) -> Option<Self> {
+        Some(match on.clone() {
+            Where::Space { thread, panel } => {
+                Self::Space(SpaceReader::new(board, thread, panel, at)?)
+            }
             Where::Panel { thread, panel } => Self::Panel(board.shows(LookAtPanel {
                 thread,
                 panel,
@@ -100,11 +122,12 @@ impl Look {
                 supports_destination: false,
                 reload: false,
             })),
-        }
+        })
     }
 
     fn turns_to(&mut self, at: Option<Value>) {
         match self {
+            Self::Space(look) => look.turns_to(at),
             Self::Panel(look) => look.turns_to(LookAtPanel {
                 at,
                 ..look.of().clone()
@@ -116,8 +139,9 @@ impl Look {
         }
     }
 
-    fn now(&self) -> Shows<Looked> {
+    fn now(&self, index: &Index) -> Shows<Looked> {
         match self {
+            Self::Space(look) => look.now(index),
             Self::Panel(look) => look.now(),
             Self::Page(look) => look.now(),
         }
@@ -125,6 +149,7 @@ impl Look {
 
     fn without_drawing(&self) -> Shows<Looked> {
         match self {
+            Self::Space(_) => Shows::NotYet { is_slow: false },
             Self::Panel(look) => look.without_drawing(),
             Self::Page(look) => look.without_drawing(),
         }
@@ -132,6 +157,7 @@ impl Look {
 
     fn asks_again(&self) {
         match self {
+            Self::Space(look) => look.asks_again(),
             Self::Panel(look) => look.asks_again(),
             Self::Page(look) => look.asks_again(),
         }
@@ -139,6 +165,7 @@ impl Look {
 
     fn reload(&self) {
         match self {
+            Self::Space(look) => look.asks_again(),
             Self::Panel(look) => look.asks_again(),
             Self::Page(look) => look.reload(),
         }
@@ -146,7 +173,7 @@ impl Look {
 
     fn is_reloading(&self) -> bool {
         match self {
-            Self::Panel(_) => false,
+            Self::Space(_) | Self::Panel(_) => false,
             Self::Page(look) => look.is_reloading(),
         }
     }
@@ -191,7 +218,7 @@ impl Step {
         match &mut self.look {
             Some(look) if look.at() == at.as_ref() => {}
             Some(look) => look.turns_to(at),
-            look => *look = Some(Look::new(board, on, at)),
+            look => *look = Look::new(board, on, at),
         }
     }
 
@@ -244,11 +271,18 @@ impl Step {
         }
     }
 
-    pub fn now(&mut self) -> Now {
+    pub fn picture_in_space(&self, path: &str) -> Option<Vec<u8>> {
+        match self.look.as_ref()? {
+            Look::Space(look) => look.picture(path),
+            Look::Panel(_) | Look::Page(_) => None,
+        }
+    }
+
+    pub fn now(&mut self, index: &Index) -> Now {
         let Some(look) = &self.look else {
             return Now::NotYet { is_slow: false };
         };
-        let (at, now) = (look.at().cloned(), look.now());
+        let (at, now) = (look.at().cloned(), look.now(index));
         let (is_slow, was_failed) = match now {
             Shows::Here { answer, is } => match &answer.is {
                 Saw::View(_) => {

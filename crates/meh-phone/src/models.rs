@@ -1,5 +1,10 @@
-use crate::menu::{self, List, Many, Mark, Pick, Row, TurnsOn};
+use crate::{
+    menu::{self, List, Many, Mark, Pick, Row, TurnsOn},
+    new_thread::profile_list,
+};
 use meh_client::{
+    client_state::ClientState,
+    compose::{self, Start},
     formatting,
     harness::agent_icon,
     models::{Effort, Menu, NOT_LISTED_YET, Offer},
@@ -11,7 +16,7 @@ use meh_link::{
 };
 use meh_proto::{
     event::ModelChoice,
-    id::{ProfileId, ThreadId},
+    id::{ProfileId, SpaceId, ThreadId},
 };
 use serde_json::{Map, Value, json};
 
@@ -21,8 +26,8 @@ pub struct Models {
 }
 
 impl Models {
-    pub fn news(&mut self, index: &Index) -> Option<Value> {
-        let said = of_threads(index);
+    pub fn news(&mut self, board: &ClientState) -> Option<Value> {
+        let said = of_threads(board);
         if self.told == said {
             return None;
         }
@@ -123,15 +128,47 @@ fn efforts(all: Vec<Effort>, pick: impl Fn(ModelChoice) -> Pick) -> Option<List>
     Some(List::new("Effort", mark, says, rows))
 }
 
-pub fn find(index: &Index, thread: ThreadId, list: &str, typed: &str) -> Vec<Row> {
+pub fn find(
+    index: &Index,
+    thread: ThreadId,
+    start: Option<(SpaceId, Start)>,
+    list: &str,
+    typed: &str,
+) -> Vec<Row> {
     let listed = index.threads.get(&thread);
-    let its = listed.map(|listed| of_thread(index, listed));
+    let of_thread = || listed.map(|listed| of_thread(index, listed));
+    let its = match start {
+        Some((space, start)) => of_empty_space(index, space, &start),
+        None => of_thread(),
+    };
     menu::find(its.into_iter().collect(), list, typed)
+}
+
+fn of_empty_space(index: &Index, space: SpaceId, start: &Start) -> Option<List> {
+    let (profile, now) = (start.profile?, now_ms());
+    let choice = compose::space::choice(index, space, start)?;
+    let offered = compose::space::offered(index, space, start);
+    let mut its = of_choice(index, profile, &choice, offered);
+    let (candidates, _) = compose::space::candidates(index, space, now);
+    let profiles = profile_list(index, candidates, profile, now);
+    if profiles.has_a_choice() {
+        its.lists.insert(0, profiles);
+    }
+    Some(its)
 }
 
 fn of_thread(index: &Index, listed: &Listed) -> List {
     let (profile, choice) = (listed.summary.profile, &listed.summary.choice);
     let offered = agents::offered_on(index, listed.worker, profile);
+    of_choice(index, profile, choice, offered)
+}
+
+fn of_choice(
+    index: &Index,
+    profile: ProfileId,
+    choice: &ModelChoice,
+    offered: Vec<agents::Offered>,
+) -> List {
     let mut its = list(index, profile, choice, offered);
     its.mark = Mark::icon("cpu");
     without_marks(&mut its.rows);
@@ -166,12 +203,21 @@ fn shortened(list: List) -> List {
     list.shortened(&many)
 }
 
-fn of_threads(index: &Index) -> Value {
+fn of_threads(board: &ClientState) -> Value {
+    let index = &*board.index;
     let mut menus: Vec<List> = vec![];
     let mut known: Vec<&Listed> = vec![];
     let mut threads = Map::new();
     let open = index.threads.iter();
     for (id, listed) in open.filter(|(_, listed)| listed.summary.archived.is_none()) {
+        if let Some((space, start)) = board.space_start(*id) {
+            let menu = of_empty_space(index, space, &start);
+            if let Some(menu) = menu.filter(List::has_a_choice) {
+                threads.insert(id.to_string(), menus.len().into());
+                menus.push(menu);
+            }
+            continue;
+        }
         let has_same = |other: &&Listed| {
             other.worker == listed.worker
                 && other.summary.profile == listed.summary.profile
@@ -192,8 +238,15 @@ fn of_threads(index: &Index) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_client::client_state::Stores;
     use meh_link::api::agents::{ModelsOf, Offered};
     use meh_proto::id::{DeviceId, ProjectId, ThreadId};
+
+    fn board(index: &Index) -> ClientState {
+        let (mut board, _) = ClientState::new(Stores::memory());
+        board.index.beneath(|its| its.clone_from(index));
+        board
+    }
 
     fn thread(worker: DeviceId, profile: ProfileId, archived: bool) -> Listed {
         let summary = json!({
@@ -236,10 +289,10 @@ mod tests {
             index.threads.insert(*id, thread(worker, of, archived));
         }
         let mut models = Models::default();
-        let said = models.news(&index).expect("it's new");
+        let said = models.news(&board(&index)).expect("it's new");
         assert_eq!(said["threads"], json!({}), "nothing to choose yet");
         assert_eq!(said["menus"][0]["rows"][0]["says"], NOT_LISTED_YET);
-        assert_eq!(models.news(&index), None, "nothing changed");
+        assert_eq!(models.news(&board(&index)), None, "nothing changed");
 
         let its = ModelsOf {
             said_by: [atlas, lab].into(),
@@ -249,7 +302,7 @@ mod tests {
             ],
         };
         index.models.insert(of, its);
-        let said = models.news(&index).expect("it changed");
+        let said = models.news(&board(&index)).expect("it changed");
         let threads = &said["threads"];
         assert_eq!(threads[ids[0].to_string()], threads[ids[1].to_string()]);
         assert_eq!(threads.as_object().expect("threads").len(), 3, "{threads}");
@@ -308,7 +361,7 @@ mod tests {
                 .collect(),
         };
         index.models.insert(profile, its);
-        let said = Models::default().news(&index).expect("it's new");
+        let said = Models::default().news(&board(&index)).expect("it's new");
         let lists = &said["menus"][0]["lists"];
         assert_eq!(lists[0]["name"], "Effort", "the usual change comes first");
         let more = &lists[1];
@@ -317,11 +370,11 @@ mod tests {
         assert_eq!(more["all"]["name"], "All models");
         assert_eq!(more["all"]["count"], 10);
         let found = |typed| {
-            let rows = find(&index, id, MORE, typed).into_iter();
+            let rows = find(&index, id, None, MORE, typed).into_iter();
             rows.map(|row| row.name).collect::<Vec<_>>()
         };
         assert_eq!(found("opus"), ["Opus 5.5"]);
         assert_eq!(found("old 7"), ["Old 7"]);
-        assert_eq!(find(&index, ThreadId::made_at(9), MORE, ""), []);
+        assert_eq!(find(&index, ThreadId::made_at(9), None, MORE, ""), []);
     }
 }

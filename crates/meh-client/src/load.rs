@@ -131,7 +131,7 @@ pub fn lines(
     threads.sort_by_key(|its| Reverse(uses(its)));
     let named = Named::new(index, &report.not_on_the_list);
     let lines = threads.into_iter().filter_map(|its| {
-        let listed = named.get(its.thread)?;
+        let listed = named.shown(its.thread)?;
         if what == ResourcePressure::Disk && listed.summary.has_expired() {
             return None;
         }
@@ -231,6 +231,20 @@ mod tests {
             taken: ThreadStorage::default(),
             goes_at_ms: None,
         }
+    }
+
+    #[test]
+    fn a_meter_leaves_out_a_space_while_spaces_are_off() {
+        let mut bench = Bench::new();
+        let (_, thread) = bench.space("Home");
+        let report = LoadReport {
+            threads: vec![uses(thread, 50, 0)],
+            ..LoadReport::default()
+        };
+        let count = |bench: &Bench| lines(&bench.index, &report, ResourcePressure::Cpu, 0).len();
+        assert_eq!(count(&bench), 0);
+        bench.index.state.advanced.spaces = true;
+        assert_eq!(count(&bench), 1);
     }
 
     #[test]

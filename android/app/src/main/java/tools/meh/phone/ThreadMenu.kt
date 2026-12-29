@@ -31,12 +31,15 @@ class Acts(private val gateway: Gateway) {
         val pinned = info.bool("pinned")
         val asks = info.obj("asks_to_archive")
         val marks = info.obj("marks")
+        val space = info.obj("space")
         val isBelow = info.str("parent_title").isNotEmpty() && !info.bool("expired")
         val often = listOfNotNull(
             if (info.bool("stoppable")) Act("Stop", "stop") { gateway.act(thread, "stop") } else null,
-            Act(if (pinned) "Unpin" else "Pin", "pin") { gateway.act(thread, "pin", "pinned" to !pinned) },
+            if (space == null) Act(if (pinned) "Unpin" else "Pin", "pin") {
+                gateway.act(thread, "pin", "pinned" to !pinned)
+            } else null,
             marks?.let { Act(it.str("words"), it.str("icon")) { gateway.act(thread, it.str("do")) } },
-            Act("Rename", "pencil") { renaming = thread },
+            if (space == null) Act("Rename", "pencil") { renaming = thread } else null,
             if (info.bool("can_set_goal")) Act("Set a goal", "target") { gateway.setGoal(thread) } else null,
             if (isBelow) Act("Make top-level", "corner-left-up") { gateway.act(thread, "detach") } else null
         )
@@ -51,12 +54,12 @@ class Acts(private val gateway: Gateway) {
             })
         } else null
         val away = when {
-            info.bool("expired") -> null
+            info.bool("expired") || space?.bool("has_begun") == false -> null
             info.bool("archived") -> Act("Restore", "archive-restore") { gateway.act(thread, "restore") }
             asks == null -> Act("Archive", "archive") { gateway.act(thread, "archive") }
             else -> Act("Archive…", "archive") { archiving = thread to asks }
         }
-        return listOfNotNull(often, projectAct, away?.let(::listOf))
+        return listOfNotNull(often.ifEmpty { null }, projectAct, away?.let(::listOf))
     }
 }
 

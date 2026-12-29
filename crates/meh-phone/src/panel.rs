@@ -3,6 +3,7 @@ pub mod html_page;
 pub mod overview;
 mod query;
 pub mod serialize;
+pub mod space;
 
 use html_page::{Source, Visible};
 use meh_client::{
@@ -259,7 +260,10 @@ impl OnScreen {
                 };
                 (place.name.clone(), Some(of))
             }
-            (Some(place), Where::Panel { .. }) => serialize::title(place, read(at).as_ref(), view),
+            (Some(place), Where::Panel { .. } | Where::Space { .. }) => {
+                serialize::title(place, read(at).as_ref(), view)
+            }
+            (None, Where::Space { panel, .. }) => panel.title(read(at).as_ref()),
             (None, _) => Default::default(),
         };
         let updated_ms = looked.and_then(|looked| looked.around.updated_ms);
@@ -275,7 +279,7 @@ impl OnScreen {
                 "subtitle": subtitle,
                 "updated_ms": updated_ms,
                 "updated": updated,
-                "saves": view.and_then(the_one_that_saves),
+                "saves": view.filter(|_| !self.on.is_of_a_space()).and_then(the_one_that_saves),
                 "trouble": told.trouble,
                 "is_loading": told.is_loading,
                 "is_reloading": told.is_reloading,
@@ -355,7 +359,9 @@ impl Panel {
         Option<(ExtensionId, String)>,
     ) {
         match self.on.as_ref().map(|on| &on.on) {
-            Some(Where::Panel { thread, .. }) => (None, Some(*thread), None),
+            Some(Where::Space { thread, .. } | Where::Panel { thread, .. }) => {
+                (None, Some(*thread), None)
+            }
             Some(Where::Page {
                 project: Some(project),
                 ..
@@ -427,7 +433,7 @@ impl Panel {
         });
     }
 
-    pub fn visible_page(&mut self) -> Visible {
+    pub fn visible_page(&mut self, index: &Index) -> Visible {
         let Some(on) = self.on.as_ref().filter(|_| !self.is_old) else {
             return Visible::Nothing;
         };
@@ -435,7 +441,7 @@ impl Panel {
         if !self.is_held {
             return Visible::Loading(place);
         }
-        match self.step.now() {
+        match self.step.now(index) {
             Now::Here(looked) if looked.page.is_some() => Visible::Page(Source {
                 place,
                 at,
@@ -459,19 +465,19 @@ impl Panel {
         self.step.why_failed()
     }
 
-    pub fn failed_html_step(&mut self) -> Option<(Option<Value>, String)> {
+    pub fn failed_html_step(&mut self, index: &Index) -> Option<(Option<Value>, String)> {
         let opening = self.opening.as_mut().filter(|its| !its.is_told)?;
-        let Now::Failed { why, .. } = opening.step.now() else {
+        let Now::Failed { why, .. } = opening.step.now(index) else {
             return None;
         };
         let opening = self.opening.take()?;
         Some((opening.at, why))
     }
 
-    fn opened_html_step(&mut self) -> Option<Value> {
+    fn opened_html_step(&mut self, index: &Index) -> Option<Value> {
         let on = self.on.as_ref()?;
         let opening = self.opening.as_mut().filter(|its| !its.is_told)?;
-        let Now::Here(_) = opening.step.now() else {
+        let Now::Here(_) = opening.step.now(index) else {
             return None;
         };
         opening.is_told = true;
@@ -489,9 +495,16 @@ impl Panel {
     pub fn project(&self) -> Option<ProjectId> {
         match &self.on.as_ref()?.on {
             Where::Page { project, .. } => *project,
-            Where::Panel { .. } => None,
+            Where::Space { .. } | Where::Panel { .. } => None,
         }
     }
+
+    pub fn picture_in_space(&self, thread: ThreadId, path: &str) -> Option<Vec<u8>> {
+        let on = &self.on.as_ref()?.on;
+        let is_open = on.is_of_a_space() && on.thread() == Some(thread);
+        self.step.picture_in_space(path).filter(|_| is_open)
+    }
+
     fn is_from_another(&self, index: &Index) -> bool {
         let Some(on) = self.on.as_ref().filter(|on| !on.since.is_empty()) else {
             return false;
@@ -506,7 +519,7 @@ impl Panel {
         };
         let is_tried = match &on.on {
             Where::Panel { thread, panel } => is_being_tried(index, *thread, panel),
-            Where::Page { .. } => false,
+            Where::Space { .. } | Where::Page { .. } => false,
         };
         if is_tried {
             return false;
@@ -525,7 +538,8 @@ impl Panel {
         let index = &board.index;
         let is_there = |on: &&OnScreen| {
             let is_stale = self.is_old || self.is_from_another(index) && !on.is_at_the_start();
-            is_looked_at && !needs_a_newer_gateway(index) && !is_stale
+            let is_answered = on.on.is_of_a_space() || !needs_a_newer_gateway(index);
+            is_looked_at && is_answered && !is_stale
         };
         let on = self.on.as_ref().filter(is_there);
         if on.is_some() == self.is_held {
@@ -565,7 +579,7 @@ impl Panel {
 
     fn told_on(&mut self, index: &Index) -> Option<Told> {
         let typed = self.on.as_ref()?.typed.clone();
-        let page = Told::on_a_step(self.step.now());
+        let page = Told::on_a_step(self.step.now(index));
         let fills_the_page = page.view().is_some_and(serialize::fills_the_page);
         let search = self.step.here().filter(|_| !fills_the_page);
         let search = search.and_then(|its| its.around.search.clone());
@@ -618,8 +632,11 @@ impl Panel {
         let Some(on) = self.on.as_mut().filter(|_| !self.is_old) else {
             return news;
         };
+        let is_of_a_space = on.on.is_of_a_space();
+        let why_none = why_none.filter(|_| !is_of_a_space);
         let its = on.on.place(index);
-        let is_gone = its.is_none() && !needs_a_newer_gateway(index);
+        let is_answered = is_of_a_space || !needs_a_newer_gateway(index);
+        let is_gone = is_answered && !on.on.is_there(index);
         if is_gone || is_from_another {
             news.push(on.tells("looks_are_old", json!({"is_gone": is_gone})));
             (self.told, self.told_unfolded) = (None, BTreeMap::new());
@@ -635,7 +652,7 @@ impl Panel {
         on.since = its.map(|its| its.from.clone()).unwrap_or_default();
         let is_clicking = match &on.on {
             Where::Panel { thread, panel } => is_clicking(board, *thread, panel),
-            Where::Page { .. } => false,
+            Where::Space { .. } | Where::Page { .. } => false,
         };
         if self.told_clicking.replace(is_clicking) != Some(is_clicking) {
             news.push(on.tells("clicking", json!({"on": is_clicking})));
@@ -652,7 +669,7 @@ impl Panel {
             (self.told, self.told_unfolded, self.is_old) = (None, BTreeMap::new(), true);
             return news;
         }
-        news.extend(self.opened_html_step());
+        news.extend(self.opened_html_step(index));
         let page = match why_none {
             Some(why) => Some(Told::cant(why)),
             None => self.told_on(index),

@@ -21,12 +21,13 @@ struct ThreadScreen: View {
     @Environment(\.hasSideButtons) private var hasSideButtons
 
     private var info: ThreadInfo? { gateway.threads[thread] }
+    private var space: SpaceInfo? { info?.space }
 
     var body: some View {
         ZStack {
             page
             if card.showsAll, let list = card.list(from: gateway), let all = list.all {
-                AllChoices(list: list.name, all: all, thread: thread, pick: { card.pick($0, acts) }, back: card.back)
+                AllChoices(list: list.name, all: all, thread: thread, pick: { card.pick($0, gateway) }, back: card.back)
                     .transition(.move(edge: .bottom))
             }
         }
@@ -36,8 +37,9 @@ struct ThreadScreen: View {
     private var page: some View {
         VStack(spacing: 0) {
             TopBar(
-                title: info?.title ?? "", note: info?.projectName, noteIcon: info?.projectIcon,
-                noteProjectIcon: info?.projectTile, parent: parent,
+                title: info?.title ?? "", titleIcon: space == nil ? nil : info?.projectTile,
+                note: space?.where ?? info?.projectName, noteIcon: space == nil ? info?.projectIcon : nil,
+                noteProjectIcon: space == nil ? info?.projectTile : nil, parent: parent,
                 profile: profile, device: device, pr: info?.pr, back: back, backToThreads: true
             ) { if !hasSideButtons { menu } }
             VStack(spacing: 0) {
@@ -55,7 +57,12 @@ struct ThreadScreen: View {
                     if let info, let says = info.usageSays {
                         UsageLine(words: says) { gateway.showsUsage = info.profile }
                     }
-                    if info?.expired == true { goesOn } else { composer }
+                    if let why = space?.unavailable {
+                        UnavailableBar(words: why)
+                    } else {
+                        if let space, let info, space.picksItsModel { startsWith(info, space) }
+                        if info?.expired == true { goesOn } else { composer }
+                    }
                 }
                 .frame(maxWidth: Column.reading + column.margin * 2)
             }
@@ -104,12 +111,12 @@ struct ThreadScreen: View {
     }
 
     private var profile: TopBarItem? {
-        guard let info, let name = info.profileName, let icon = info.profileIcon else { return nil }
+        guard let info, info.space == nil, let name = info.profileName, let icon = info.profileIcon else { return nil }
         return TopBarItem(icon: icon, name: name)
     }
 
     private var device: TopBarItem? {
-        guard let info, gateway.workers > 1 || !info.online else { return nil }
+        guard let info, info.space == nil, gateway.workers > 1 || !info.online else { return nil }
         return TopBarItem(icon: info.workerIcon, name: info.online ? info.workerName : "\(info.workerName), \(info.workerState.lowercased())")
     }
 
@@ -126,6 +133,28 @@ struct ThreadScreen: View {
             Cover(words: info?.livesAway.map { "\($0). It'll open once \(info?.workerName ?? "it") is back." })
         default:
             EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private func startsWith(_ info: ThreadInfo, _ space: SpaceInfo) -> some View {
+        if let notice = space.notice {
+            Text(notice)
+                .font(.control)
+                .foregroundStyle(look.quiet)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, column.margin)
+                .padding(.vertical, 6)
+                .named("Notice")
+        }
+        if let profile = info.profileName {
+            let models = gateway.models[thread]
+            StartsWithLine(icon: info.profileIcon ?? "cpu", profile: profile, model: models?.says ?? info.modelName) {
+                card.open(thread)
+                guard let models else { return }
+                if let its = models.turnsOn { card.turnsOn = its } else { card.go(to: models.name) }
+            }
         }
     }
 
@@ -259,6 +288,60 @@ private struct UsageLine: View {
         .buttonStyle(Press())
         .accessibilityHint("Opens its limits")
         .named("Usage")
+    }
+}
+
+private struct StartsWithLine: View {
+    let icon: String
+    let profile: String
+    let model: String
+    let action: () -> Void
+    @Environment(\.column) private var column
+    @Environment(\.look) private var look
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Icon(name: icon)
+                Text([profile, model].filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.control)
+                    .lineLimit(1)
+                Icon(name: "chevron-down", size: 14).foregroundStyle(look.faint)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(look.quiet)
+            .padding(.horizontal, column.margin)
+            .holdsText()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(Press())
+        .accessibilityHint("Changes its profile and model")
+        .named("Profile and model")
+    }
+}
+
+private struct UnavailableBar: View {
+    let words: String
+    @Environment(\.column) private var column
+    @Environment(\.bottomLine) private var bottomLine
+    @Environment(\.look) private var look
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Icon(name: "unplug").foregroundStyle(look.quiet)
+            Text(words)
+                .font(.control)
+                .foregroundStyle(look.text)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(column.bleed)
+        .background(look.raise, in: RoundedRectangle(cornerRadius: Rounded.card))
+        .padding(.horizontal, column.besideGround)
+        .padding(.top, 6)
+        .padding(.bottom, bottomLine ?? column.besideGround)
+        .accessibilityElement(children: .combine)
+        .named("Unavailable")
     }
 }
 

@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -30,6 +31,8 @@ fun ThreadScreen(gateway: Gateway, card: ThreadCard, thread: String, trail: Trai
     val info = gateway.info(thread)
     val waiting = gateway.pageWaiting[thread] ?: "loading"
     val next = if (gateway.answered[thread] == true) gateway.needsYou.firstOrNull { it != thread } else null
+    val space = info?.obj("space")
+    val unavailable = space?.str("unavailable").orEmpty()
     val livesAway = if (info != null && !info.bool("is_there")) {
         "${info.str("worker_name")} is ${info.str("worker_state").lowercase()}, and this conversation lives there"
     } else null
@@ -59,7 +62,12 @@ fun ThreadScreen(gateway: Gateway, card: ThreadCard, thread: String, trail: Trai
                 if (info != null && !info.isNull("usage_says")) {
                     UsageLine(info.str("usage_says"), column) { gateway.showsUsage = info.str("profile") }
                 }
-                if (info?.bool("expired") == true) {
+                if (info != null && space?.bool("picks_its_model") == true) {
+                    StartsWith(gateway, card, thread, info, space, column)
+                }
+                if (unavailable.isNotEmpty()) {
+                    UnavailableBar(unavailable, column)
+                } else if (info?.bool("expired") == true) {
                     Box(Modifier.padding(horizontal = column.margin, vertical = column.besideGround)) {
                         PlainButton("Continue in a new thread") {
                             gateway.keepDrafts()
@@ -154,6 +162,11 @@ private fun TopBar(
         val isElsewhere = opensParent && info.bool("in_another_project")
         val title = info.str("title")
         val pr = info.obj("pr")
+        val space = info.obj("space")
+        if (space != null) {
+            ProjectIconView(info.obj("project_tile"))
+            Spacer(Modifier.width(10.dp))
+        }
         val words = if (opensParent) {
             Modifier.press { trail.open(parent) }.semantics { contentDescription = if (isElsewhere) "$title, in $within, project ${info.str("project_name")}" else "$title, in $within" }
         } else Modifier.semantics(mergeDescendants = true) { heading() }
@@ -167,7 +180,10 @@ private fun TopBar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(Modifier.weight(1f, fill = false)) {
-                    if (opensParent) Within(within) else BesideProject(
+                    if (space != null) Text(
+                        space.str("where"), style = Type.besideTitle, color = look.quiet,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                    ) else if (opensParent) Within(within) else BesideProject(
                         info.obj("project_tile"),
                         info.str("project_icon"),
                         info.str("project_name")
@@ -183,10 +199,10 @@ private fun TopBar(
                     }
                 }
                 val profileName = info.str("profile_name")
-                if (profileName.isNotEmpty()) {
+                if (space == null && profileName.isNotEmpty()) {
                     BesideTitle(info.str("profile_icon"), profileName.takeUnless { isElsewhere })
                 }
-                if (gateway.state.optInt("workers") > 1 || !info.bool("online")) {
+                if (space == null && (gateway.state.optInt("workers") > 1 || !info.bool("online"))) {
                     val name = info.str("worker_name")
                     val device = if (info.bool("online")) name else "$name, ${info.str("worker_state").lowercase()}"
                     BesideTitle(info.str("worker_icon"), device.takeUnless { isElsewhere })
@@ -274,6 +290,48 @@ private fun UsageLine(words: String, column: ReadingColumn, action: () -> Unit) 
         Icon("gauge")
         Text(words, style = Type.control, color = LocalLook.current.quiet)
     }
+}
+
+@Composable
+private fun StartsWith(
+    gateway: Gateway, card: ThreadCard, thread: String, info: JSONObject, space: JSONObject, column: ReadingColumn
+) {
+    val look = LocalLook.current
+    val focus = LocalFocusManager.current
+    val notice = space.str("notice")
+    if (notice.isNotEmpty()) Text(
+        notice, Modifier.fillMaxWidth().padding(horizontal = column.margin, vertical = 6.dp),
+        style = Type.control, color = look.quiet
+    )
+    val profile = info.str("profile_name")
+    if (profile.isEmpty()) return
+    val models = gateway.models.obj(thread)
+    val model = models?.str("says") ?: info.str("model_name")
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = Size.row).press {
+            focus.clearFocus()
+            card.open(thread)
+            if (models != null) models.obj("turns_on")?.let { card.turnsOn = it } ?: card.go(models.str("name"))
+        }.semantics { onClick("Change its profile and model", null) }.padding(horizontal = column.margin),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(info.str("profile_icon").ifEmpty { "cpu" })
+        Text(
+            listOf(profile, model).filter { it.isNotEmpty() }.joinToString(" · "), Modifier.weight(1f, fill = false),
+            style = Type.control, color = look.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis
+        )
+        Icon("chevron-down", 14.dp, look.faint)
+    }
+}
+
+@Composable
+private fun UnavailableBar(words: String, column: ReadingColumn) {
+    ThreadBar(column) {
+        Icon("unplug")
+        Text(words, Modifier.weight(1f), style = Type.control, color = LocalLook.current.text)
+    }
+    Spacer(Modifier.height(column.besideGround))
 }
 
 @Composable

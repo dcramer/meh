@@ -231,7 +231,7 @@ impl NewSpace {
     }
 }
 
-const TOO_BIG: &str = "MEMORY.md is too big to edit here. Ask the agent to trim it.";
+const TOO_BIG: &str = "MEMORY.md is too big to show in full. Ask the agent to trim it.";
 const BRIEF_TOO_LONG: &str = "A brief can be 64 KB at most.";
 const MEMORY_TOO_LONG: &str = "MEMORY.md can be 1 MB at most.";
 

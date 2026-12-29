@@ -1,3 +1,4 @@
+use crate::panel::space::{details, panel_rows, shown_space};
 use meh_client::{
     client_state::ClientState,
     empty_states::{Moment, say},
@@ -28,7 +29,7 @@ use meh_proto::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::time::Instant;
+use std::{sync::Arc, time::Instant};
 use url::{Host, Url};
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -228,6 +229,16 @@ impl Overview {
         })
     }
 
+    fn things_of(&self, is_empty: bool) -> Shows<ThingPage> {
+        match is_empty {
+            true => Shows::Here {
+                answer: Arc::default(),
+                is: Fresh::Now,
+            },
+            false => self.things(),
+        }
+    }
+
     fn things(&self) -> Shows<ThingPage> {
         match &self.held {
             Some(held) => self.newest.now(&held.newest),
@@ -252,7 +263,11 @@ impl Overview {
         listed: &Listed,
     ) -> Value {
         let index = &around.board.index;
-        let things = self.things();
+        let space = shown_space(index, on.thread).map(|(_, its)| its);
+        let is_an_empty_space =
+            space.is_some() && index.threads.get(&on.thread).is_some_and(is_starting);
+        let things = self.things_of(is_an_empty_space);
+        let screens = screens.or(is_an_empty_space.then_some(&[]));
         let why_no_things = things.why_not().map(|why| sentence(&why));
         let page = known(&things).or_else(|| why_no_things.as_ref().map(|_| ThingPage::default()));
         let icon = |by: &str| index.state.icon_of_screens(by);
@@ -262,7 +277,12 @@ impl Overview {
             .map(|(page, screens)| made(page, screens, |_| false, icon));
         let is_here = shown.is_some();
         let made = shown.unwrap_or_default();
-        let (panels, is_all_quiet) = self.panels(on, index);
+        let (panels, is_all_quiet) = match is_an_empty_space {
+            true => (vec![], true),
+            false => self.panels(on, index),
+        };
+        let of_space = space.map(panel_rows).into_iter().flatten();
+        let panels: Vec<_> = of_space.chain(panels).collect();
         let unsent = around.board.not_sent();
         let is_live = around.connected;
         let subthreads = subthreads::section(index, on.thread, &unsent, now_ms()).map(|sec| {
@@ -277,7 +297,9 @@ impl Overview {
             && made.live.is_empty()
             && made.things.is_empty()
             && made.all.is_none();
-        let why = around.why_none.map(sentence);
+        let is_nothing = is_nothing && space.is_none();
+        let why = around.why_none.filter(|_| !is_an_empty_space);
+        let why = why.map(sentence);
         let why_not = why_no_things.or_else(|| around.why_no_screens.map(str::to_owned));
         let why = why.or(why_not.filter(|_| is_here));
         let nothing = (is_nothing && is_all_quiet).then(|| NOTHING_YET.to_owned());
@@ -290,6 +312,7 @@ impl Overview {
             "heard": "overview",
             "thread": on.thread,
             "panels": panels,
+            "space": space.map(|its| details(index, its)),
             "subthreads": subthreads,
             "from": from(index, listed),
             "live": rows(&made.live, listed),

@@ -302,15 +302,19 @@ struct ProjectIconView: View {
     var size: CGFloat = Size.projectTile
     @Environment(\.look) private var look
 
-    private var radius: CGFloat { min(max(size * 0.25, 3), 8) }
+    private var isSpace: Bool { icon?.kind == "space" }
+
+    private var shape: AnyShape {
+        isSpace ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: min(max(size * 0.25, 3), 8)))
+    }
 
     var body: some View {
         Group {
-            if let icon, icon.kind == "monogram", let label = icon.label {
+            if let icon, isSpace || icon.kind == "monogram", let label = icon.label {
                 if let sum = icon.imageSum, let uiImage = ProjectIcons.shared.image(sum) {
                     let fades = look.isDark ? (icon.fadesOnDark ?? false) : (icon.fadesOnLight ?? false)
                     if fades {
-                        RoundedRectangle(cornerRadius: radius)
+                        shape
                             .fill(look.text)
                             .overlay {
                                 Image(uiImage: uiImage)
@@ -325,22 +329,26 @@ struct ProjectIconView: View {
                             .interpolation(.high)
                             .scaledToFill()
                             .frame(width: size, height: size)
-                            .clipShape(RoundedRectangle(cornerRadius: radius))
+                            .clipShape(shape)
                     }
                 } else {
                     let tint = look.projectTint(icon.tint ?? 0)
                     let fontSize = max(size * (label.count == 1 ? 0.54 : 0.46), label.count == 1 ? 7.5 : 6.5)
-                    RoundedRectangle(cornerRadius: radius)
+                    shape
                         .fill(tint.bg)
                         .overlay {
-                            Text(label)
-                                .font(.sans(fontSize, .semibold))
-                                .foregroundStyle(tint.fg)
-                                .lineLimit(1)
+                            if let glyph = icon.glyph {
+                                Icon(name: glyph, size: size * 0.58).foregroundStyle(tint.fg)
+                            } else {
+                                Text(label)
+                                    .font(.sans(fontSize, .semibold))
+                                    .foregroundStyle(tint.fg)
+                                    .lineLimit(1)
+                            }
                         }
                 }
             } else {
-                RoundedRectangle(cornerRadius: radius)
+                shape
                     .fill(look.raise2)
                     .overlay {
                         Icon(name: "message-circle", size: size * 0.58)

@@ -22,20 +22,16 @@ impl ProjectIcons {
 
 impl Actor {
     fn wanted_project_icon_sums(&self) -> BTreeSet<String> {
-        self.board
-            .index
-            .state
-            .projects
-            .values()
-            .filter_map(|project| {
-                project
-                    .icon
-                    .as_ref()?
-                    .image
-                    .as_ref()
-                    .map(|it| it.sum.clone())
-            })
-            .collect()
+        let index = &self.board.index;
+        let projects = index.state.projects.values();
+        let projects = projects.filter_map(|project| project.icon.as_ref());
+        let spaces = index.spaces.values();
+        let spaces = spaces.filter(|_| index.state.advanced.spaces);
+        let spaces = spaces.filter_map(|space| Some(&space.icon.as_ref()?.base));
+        let images = projects
+            .chain(spaces)
+            .filter_map(|icon| icon.image.as_ref());
+        images.map(|image| image.sum.clone()).collect()
     }
 
     fn tell_project_icons_delta(&self, added: &BTreeMap<String, Vec<u8>>, removed: &[String]) {

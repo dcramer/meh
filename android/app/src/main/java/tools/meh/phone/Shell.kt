@@ -79,7 +79,7 @@ fun Shell(gateway: Gateway) {
             gateway.startOver = null
         }
         gateway.left?.let {
-            gateway.lastProject = it
+            if (it.isNotEmpty()) gateway.lastProject = it
             trail.leave()
             gateway.left = null
         }

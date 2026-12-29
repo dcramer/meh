@@ -166,7 +166,7 @@ pub fn cleaned_up(index: &Index, report: &LoadReport, now_ms: u64) -> Option<Cle
     let recent: Vec<_> = recent.collect();
     let named = Named::new(index, &report.not_on_the_list);
     let newest = recent.iter().rev().filter_map(|it| {
-        let title = named.get(it.thread)?.summary.title.clone();
+        let title = named.shown(it.thread)?.summary.title.clone();
         let what = it
             .extensions
             .iter()

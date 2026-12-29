@@ -1,0 +1,315 @@
+use meh_client::{
+    attachments,
+    client_state::ClientState,
+    files::LARGEST_WORDS,
+    formatting::{ago, bytes, sentence},
+    now_ms,
+    query::{Fresh, LiveQuery, Shows},
+    sidebar::is_in_a_hidden_space,
+    spaces::{self, MEMORY_FILE, Memory, file_within, files_in_order, linked_names},
+    tabs::SpacePanel,
+};
+use meh_link::api::{
+    Index, SpaceSummary,
+    spaces::{GetSpaceBrief, GetSpaceFiles, GetSpaceMemory, SpaceBrief, SpaceEntry, SpaceFiles},
+    views::{Looked, Saw},
+};
+use meh_proto::{
+    id::{SpaceId, ThreadId},
+    ui::{Around, Icon, Row, View},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+const MANAGED_ELSEWHERE: &str = "Manage this Space on your computer.";
+const NO_BRIEF: &str = "It has no brief yet";
+const NOTHING_REMEMBERED: &str = "Nothing in MEMORY.md yet";
+const NO_FILES: &str = "Nothing is in it yet";
+const EMPTY_FILE: &str = "There's nothing in it";
+const NOT_SHOWN: &str = "It can't be shown here";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SpaceView {
+    #[serde(rename = "space/brief")]
+    Brief,
+    #[serde(rename = "space/memory")]
+    Memory,
+    #[serde(rename = "space/files")]
+    Files,
+}
+
+impl SpaceView {
+    fn of(panel: SpacePanel) -> Option<Self> {
+        match panel {
+            SpacePanel::Brief => Some(Self::Brief),
+            SpacePanel::Memory => Some(Self::Memory),
+            SpacePanel::Files => Some(Self::Files),
+            SpacePanel::Settings => None,
+        }
+    }
+
+    fn panel(self) -> SpacePanel {
+        match self {
+            Self::Brief => SpacePanel::Brief,
+            Self::Memory => SpacePanel::Memory,
+            Self::Files => SpacePanel::Files,
+        }
+    }
+
+    pub fn title(self, at: Option<&Value>) -> (String, Option<String>) {
+        let path = at.and_then(Value::as_str).filter(|path| !path.is_empty());
+        let Some(path) = path else {
+            return (self.panel().name().to_owned(), None);
+        };
+        let name = path.rsplit('/').next().unwrap_or(path).to_owned();
+        (name.clone(), (name != path).then(|| path.to_owned()))
+    }
+}
+
+pub fn shown_space(index: &Index, thread: ThreadId) -> Option<(SpaceId, &SpaceSummary)> {
+    let target = index.threads.get(&thread)?.target;
+    let found = spaces::of_thread(index, thread);
+    found.filter(|_| !is_in_a_hidden_space(index, target))
+}
+
+pub fn panel_rows(its: &SpaceSummary) -> Vec<Value> {
+    let views = spaces::panels(its).into_iter().filter_map(SpaceView::of);
+    let row = |view: SpaceView| {
+        json!({
+            "panel": view,
+            "name": view.panel().name(),
+            "icon": view.panel().icon(),
+            "about": "",
+            "says": "",
+            "counts": null,
+            "failed": false,
+        })
+    };
+    views.map(row).collect()
+}
+
+pub fn details(index: &Index, its: &SpaceSummary) -> Value {
+    let projects = linked_names(index, its);
+    let projects = (!projects.is_empty()).then(|| ("Projects", projects.join(", ")));
+    let computer = ("Computer", index.state.device_name(its.owner_device_id));
+    let facts = projects.into_iter().chain([computer]);
+    let facts = facts.map(|(name, says)| json!({"name": name, "says": says}));
+    json!({
+        "facts": facts.collect::<Vec<_>>(),
+        "note": MANAGED_ELSEWHERE,
+    })
+}
+
+enum Query {
+    Brief(LiveQuery<GetSpaceBrief>),
+    Memory(LiveQuery<GetSpaceMemory>),
+    Files(LiveQuery<GetSpaceFiles>),
+}
+
+pub struct SpaceReader {
+    space: SpaceId,
+    at: Option<Value>,
+    query: Query,
+}
+
+fn path_of(at: Option<&Value>) -> String {
+    at.and_then(Value::as_str).unwrap_or_default().to_owned()
+}
+
+impl SpaceReader {
+    pub fn new(
+        board: &ClientState,
+        thread: ThreadId,
+        view: SpaceView,
+        at: Option<Value>,
+    ) -> Option<Self> {
+        let (space, _) = shown_space(&board.index, thread)?;
+        let query = match view {
+            SpaceView::Brief => Query::Brief(board.shows(GetSpaceBrief { space })),
+            SpaceView::Memory => Query::Memory(board.shows(GetSpaceMemory { space })),
+            SpaceView::Files => {
+                let path = path_of(at.as_ref());
+                Query::Files(board.shows(GetSpaceFiles { space, path }))
+            }
+        };
+        Some(Self { space, at, query })
+    }
+
+    pub fn at(&self) -> Option<&Value> {
+        self.at.as_ref()
+    }
+
+    pub fn turns_to(&mut self, at: Option<Value>) {
+        if let Query::Files(files) = &mut self.query {
+            files.turns_to(GetSpaceFiles {
+                path: path_of(at.as_ref()),
+                ..files.of().clone()
+            });
+        }
+        self.at = at;
+    }
+
+    pub fn asks_again(&self) {
+        match &self.query {
+            Query::Brief(brief) => brief.asks_again(),
+            Query::Memory(memory) => memory.asks_again(),
+            Query::Files(files) => files.asks_again(),
+        }
+    }
+
+    pub fn now(&self, index: &Index) -> Shows<Looked> {
+        match &self.query {
+            Query::Brief(brief) => drawn(brief.now(), draw_brief),
+            Query::Memory(memory) => draw_memory(Memory::now(index, memory)),
+            Query::Files(files) => {
+                let path = &files.of().path;
+                let shown = drawn(files.now(), |files, note| draw_files(path, files, note));
+                match (shown, self.offline_device(index)) {
+                    (Shows::Not { .. }, Some(device)) => Shows::Not {
+                        why: format!("{device} is offline. Its files show once it's back."),
+                    },
+                    (shown, _) => shown,
+                }
+            }
+        }
+    }
+
+    fn offline_device(&self, index: &Index) -> Option<String> {
+        let owner = index.spaces.get(&self.space)?.owner_device_id;
+        let is_offline = !index.device(owner).is_online();
+        is_offline.then(|| index.state.device_name(owner))
+    }
+
+    pub fn picture(&self, path: &str) -> Option<Vec<u8>> {
+        let Query::Files(files) = &self.query else {
+            return None;
+        };
+        let answer = files.without_drawing().here().cloned()?;
+        match &*answer {
+            SpaceFiles::File { bytes, .. } if files.of().path == path => Some(bytes.0.clone()),
+            _ => None,
+        }
+    }
+}
+
+fn looked(view: View, as_of: &str) -> Shows<Looked> {
+    let answer = Looked {
+        is: Saw::View(Box::new(view)),
+        around: Around::default(),
+        from: String::new(),
+        as_of: as_of.to_owned(),
+        page: None,
+    };
+    Shows::Here {
+        answer: Arc::new(answer),
+        is: Fresh::Now,
+    }
+}
+
+fn drawn<T>(
+    shown: Shows<T>,
+    draw: impl FnOnce(&T, Option<String>) -> Shows<Looked>,
+) -> Shows<Looked> {
+    match shown {
+        Shows::Here { answer, is } => {
+            let note = match is {
+                Fresh::AsOf(when) => Some(format!("{when}.")),
+                Fresh::Failed(why) => Some(sentence(&why)),
+                Fresh::Now | Fresh::Coming => None,
+            };
+            draw(&answer, note)
+        }
+        Shows::Before { is_slow, .. } | Shows::NotYet { is_slow } => Shows::NotYet { is_slow },
+        Shows::Not { why } => Shows::Not { why },
+    }
+}
+
+fn noted(note: Option<String>, view: View) -> View {
+    match note {
+        None => view,
+        Some(text) => View::Column {
+            children: vec![View::Quiet { text }, view],
+        },
+    }
+}
+
+fn draw_brief(brief: &SpaceBrief, note: Option<String>) -> Shows<Looked> {
+    let view = match brief.text.trim().is_empty() {
+        true => View::nothing_since(NO_BRIEF, MANAGED_ELSEWHERE),
+        false => View::Markdown {
+            text: brief.text.clone(),
+        },
+    };
+    looked(noted(note, view), &brief.content_hash)
+}
+
+fn draw_memory(memory: Memory) -> Shows<Looked> {
+    let (memory, note) = match memory {
+        Memory::NotYet { is_slow } => return Shows::NotYet { is_slow },
+        Memory::Not { why } => return Shows::Not { why },
+        Memory::Unknown { why } => return looked(View::nothing_since(MEMORY_FILE, why), ""),
+        Memory::Snapshot { memory, says } => (memory, Some(says)),
+        Memory::Live { memory, .. } => (memory, None),
+    };
+    let view = match memory.text.trim().is_empty() {
+        true => View::nothing(NOTHING_REMEMBERED),
+        false => View::Markdown {
+            text: memory.text.clone(),
+        },
+    };
+    looked(noted(note, view), &memory.content_hash)
+}
+
+fn entry_row(path: &str, entry: &SpaceEntry) -> Row {
+    let changed = ago(entry.changed_ms, now_ms());
+    let (icon, detail) = match entry.is_folder {
+        true => (Icon::Folder, changed),
+        false => (Icon::File, format!("{} · {changed}", bytes(entry.bytes))),
+    };
+    Row {
+        icon: Some(icon),
+        title: entry.name.clone(),
+        detail,
+        open: Some(json!(file_within(path, &entry.name))),
+        ..Row::default()
+    }
+}
+
+fn draw_files(path: &str, files: &SpaceFiles, note: Option<String>) -> Shows<Looked> {
+    let (bytes_here, hash) = match files {
+        SpaceFiles::Folder { entries } => {
+            let rows = files_in_order(entries).into_iter();
+            let rows: Vec<_> = rows.map(|entry| entry_row(path, entry)).collect();
+            let view = match rows.is_empty() {
+                true if path.is_empty() => {
+                    View::nothing_since(NO_FILES, "Its agent keeps its files here.")
+                }
+                true => View::nothing(NO_FILES),
+                false => View::rows(rows),
+            };
+            return looked(noted(note, view), "");
+        }
+        SpaceFiles::File {
+            bytes,
+            content_hash,
+            ..
+        } => (&bytes.0, content_hash),
+    };
+    let path = path.to_owned();
+    let view = match std::str::from_utf8(bytes_here) {
+        _ if attachments::picture(&path).is_some() => View::File { path },
+        Ok("") => View::nothing(EMPTY_FILE),
+        Ok(text) if text.len() as u64 <= LARGEST_WORDS && !text.contains('\0') => View::Code {
+            path,
+            text: text.to_owned(),
+            line: None,
+            saves: false,
+        },
+        _ => {
+            let size = bytes(bytes_here.len() as u64);
+            View::nothing_since(NOT_SHOWN, format!("It's {size}."))
+        }
+    };
+    looked(noted(note, view), hash)
+}

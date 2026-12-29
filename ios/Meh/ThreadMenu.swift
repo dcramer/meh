@@ -104,6 +104,8 @@ final class Acts {
         let expired: Bool
         let asksToArchive: Bool
         let isBelow: Bool
+        let isSpace: Bool
+        let hasBegun: Bool
         let project: String?
         let projectName: String?
 
@@ -111,9 +113,10 @@ final class Acts {
             (canStop, canSetGoal, pinned, marks) = (info.stoppable, info.canSetGoal, info.pinned, info.marks)
             (archived, expired, asksToArchive) = (info.archived, info.expired, info.asksToArchive != nil)
             isBelow = info.parentTitle != nil
-            let isChat = info.projectIcon == "message-circle"
-            project = isChat ? nil : info.project
-            projectName = isChat ? nil : info.projectName
+            (isSpace, hasBegun) = (info.space != nil, info.space?.hasBegun ?? true)
+            let hasProject = info.projectIcon != "message-circle" && !info.project.isEmpty
+            project = hasProject ? info.project : nil
+            projectName = hasProject ? info.projectName : nil
         }
     }
 
@@ -134,9 +137,9 @@ final class Acts {
     func on(_ thread: String, _ its: About) -> [[Act]] {
         var often: [Act] = []
         if its.canStop { often.append(Act(name: "Stop", icon: "stop") { self.stop(thread) }) }
-        often.append(Act(name: its.pinned ? "Unpin" : "Pin", icon: "pin") { self.pin(thread, !its.pinned) })
+        if !its.isSpace { often.append(Act(name: its.pinned ? "Unpin" : "Pin", icon: "pin") { self.pin(thread, !its.pinned) }) }
         if let marks = its.marks { often.append(Act(name: marks.words, icon: marks.icon) { self.mark(thread, marks) }) }
-        often.append(Act(name: "Rename", icon: "pencil") { self.askToRename(thread) })
+        if !its.isSpace { often.append(Act(name: "Rename", icon: "pencil") { self.askToRename(thread) }) }
         if its.canSetGoal { often.append(Act(name: "Set a goal", icon: "target") { self.gateway.setGoal(in: thread) }) }
         var groups: [[Act]] = []
         if its.expired {
@@ -153,7 +156,7 @@ final class Acts {
                 }
             ])
         }
-        if !its.expired {
+        if !its.expired, its.hasBegun {
             if its.archived {
                 groups.append([Act(name: "Restore", icon: "archive-restore") { self.restore(thread) }])
             } else {
@@ -161,7 +164,7 @@ final class Acts {
                 groups.append([Act(name: archive, icon: "archive") { self.askToArchive(thread) }])
             }
         }
-        return groups
+        return groups.filter { !$0.isEmpty }
     }
 
     func stop(_ thread: String) {
@@ -170,10 +173,6 @@ final class Acts {
 
     func pin(_ thread: String, _ pinned: Bool) {
         tell(thread, ["do": "pin", "pinned": pinned])
-    }
-
-    func choose(_ choice: ModelChoice, in thread: String) {
-        tell(thread, ["do": "choose", "choice": choice.said])
     }
 
     func detach(_ thread: String) {

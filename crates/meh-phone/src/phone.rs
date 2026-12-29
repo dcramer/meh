@@ -742,6 +742,7 @@ impl Actor {
             self.tell_standing();
         }
         let Some(own) = self.own() else { return };
+        self.leaves_a_hidden_space();
         self.sees_panel();
         self.read_open();
         self.board.has_changed();
@@ -770,7 +771,7 @@ impl Actor {
         );
         self.tell(view);
         let starting = self.starting.news(&self.board.index);
-        let models = self.models.news(&self.board.index);
+        let models = self.models.news(&self.board);
         self.tell_each(starting.into_iter().chain(models));
         let usage = self.usage.news(&self.board.index, is_looked_at, now_ms());
         let load = self.load.news(&self.board, is_looked_at, now_ms());
@@ -1268,7 +1269,11 @@ impl Actor {
                     self.fills_in(its);
                 }
             }
-            Ask::Pick { pick } => {
+            Ask::Pick {
+                thread: Some(thread),
+                pick,
+            } => self.picks_in(thread, pick),
+            Ask::Pick { thread: None, pick } => {
                 if matches!(pick, crate::menu::Pick::Project { .. }) {
                     self.board.clear_needs_project();
                 }
@@ -1282,7 +1287,10 @@ impl Actor {
             } => {
                 let index = &self.board.index;
                 let found = match thread {
-                    Some(thread) => models::find(index, thread, &list, &typed),
+                    Some(thread) => {
+                        let start = self.board.space_start(thread);
+                        models::find(index, thread, start, &list, &typed)
+                    }
                     None => self.starting.find(index, &list, &typed),
                 };
                 return self.reply(id, Ok(json!(found)));

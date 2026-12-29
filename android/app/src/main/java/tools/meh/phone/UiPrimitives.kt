@@ -199,10 +199,10 @@ object ProjectIcons {
 @Composable
 fun ProjectIconView(icon: JSONObject?, size: Dp = Size.projectTile) {
     val look = LocalLook.current
-    val radius = (size.value * 0.25f).coerceIn(3f, 8f).dp
-    val shape = RoundedCornerShape(radius)
+    val isSpace = icon?.str("kind") == "space"
+    val shape = if (isSpace) CircleShape else RoundedCornerShape((size.value * 0.25f).coerceIn(3f, 8f).dp)
     Box(Modifier.size(size), contentAlignment = Alignment.Center) {
-        if (icon != null && icon.str("kind") == "monogram" && icon.str("label").isNotEmpty()) {
+        if (icon != null && (isSpace || icon.str("kind") == "monogram") && icon.str("label").isNotEmpty()) {
             val imageSum = icon.str("image_sum")
             val bitmap = imageSum.takeIf { it.isNotEmpty() }?.let { ProjectIcons.brought[it] }
             if (bitmap != null) {
@@ -236,7 +236,8 @@ fun ProjectIconView(icon: JSONObject?, size: Dp = Size.projectTile) {
                     Modifier.fillMaxSize().background(bg, shape),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
+                    val glyph = icon.str("glyph")
+                    if (glyph.isNotEmpty()) Icon(glyph, size * 0.58f, fg) else Text(
                         label,
                         color = fg,
                         style = Type.sans(fontSize, FontWeight.SemiBold),

@@ -18,6 +18,7 @@ struct ProjectIconInfo: Codable, Hashable, Sendable {
     let kind: String
     let label: String?
     let tint: Int?
+    let glyph: String?
     let imageSum: String?
     let fadesOnDark: Bool?
     let fadesOnLight: Bool?
@@ -96,12 +97,21 @@ extension Gateway {
     }
 }
 
+struct SpaceInfo: Codable, Equatable, Sendable {
+    let `where`: String
+    let unavailable: String?
+    let hasBegun: Bool
+    let picksItsModel: Bool
+    let notice: String?
+}
+
 struct ThreadInfo: Codable, Equatable, Sendable {
     let title: String
     let project: String
     let projectName: String
     let projectIcon: String
     let projectTile: ProjectIconInfo?
+    let space: SpaceInfo?
     let worker: String
     let workerName: String
     let workerIcon: String
@@ -954,7 +964,7 @@ final class Gateway {
             let groups = said["groups"] as? [[String: Any]] ?? []
             found = HeardFound(typed: said["typed"] as? String ?? "", groups: Sidebar.read(groups))
         case "start_over": startOver = said["project"] as? String
-        case "left": left = said["project"] as? String
+        case "left": left = said["project"] as? String ?? ""
         case "sign_in":
             if let profile = said["profile"] as? String {
                 let (device, habitat) = (said["device"] as? String, said["habitat"] as? String)

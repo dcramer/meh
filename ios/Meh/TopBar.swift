@@ -46,6 +46,7 @@ struct Bar<Content: View>: View {
 
 struct TopBar<Trailing: View>: View {
     let title: String
+    var titleIcon: ProjectIconInfo?
     var note: String?
     var noteIcon: String?
     var noteProjectIcon: ProjectIconInfo?
@@ -71,6 +72,7 @@ struct TopBar<Trailing: View>: View {
                 IconButton(icon: "chevron-left", name: "Back", action: back)
                     .padding(.leading, -IconButton.around)
             }
+            if let titleIcon { ProjectIconView(icon: titleIcon).padding(.trailing, 10) }
             BesideOrBelow(alignment: .firstTextBaseline, spacing: 10, isApart: false) {
                 Text(title)
                     .font(.barTitle)
@@ -137,6 +139,13 @@ struct TopBar<Trailing: View>: View {
     private var isElsewhere: Bool { parent?.project != nil }
 
     private var words: some View {
+        HStack(spacing: 10) {
+            if let titleIcon { ProjectIconView(icon: titleIcon) }
+            titleAndNote
+        }
+    }
+
+    private var titleAndNote: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(title)
                 .font(.barTitle)

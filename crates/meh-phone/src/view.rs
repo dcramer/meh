@@ -1,4 +1,4 @@
-use crate::{profiles, session_state::Last, sign_ins, todos, usage};
+use crate::{panel::space::shown_space, profiles, session_state::Last, sign_ins, todos, usage};
 use meh_client::{
     active_updates::{self, Mark, Row},
     client_state::ClientState,
@@ -9,25 +9,29 @@ use meh_client::{
     limits,
     notifications::{self, History, Line, Security},
     now_ms,
+    outbox::is_starting,
     overview::icon_or_puzzle,
-    project_icon::ProjectIcon,
+    project_icon::{self, ProjectIcon},
     project_name,
     pull_request::Together,
-    questions, search, sidebar,
+    questions, search,
+    sidebar::{self, is_in_a_hidden_space},
+    space_icon::{self, SpaceIcon},
+    spaces,
     system::{System, device_icon},
 };
 use meh_link::{
-    api::{Index, Scope, profiles::Room},
+    api::{Index, Listed, Scope, profiles::Room},
     placement,
     shared::ToolOwner,
 };
 use meh_proto::{
-    id::{DeviceId, ProjectId},
-    thread::State,
+    id::{DeviceId, ProjectId, SpaceId, ThreadId},
+    thread::{State, ThreadTarget},
     ui::{PageUnread, Tone},
 };
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 const WHAT_MANAGES: [&str; 4] = ["act", "button", "sign_in", "sign_in_button"];
 const IF_IT_MANAGES: [&str; 2] = ["can_sign_in", "can_sign_in_again"];
@@ -66,13 +70,13 @@ pub fn found(
         false => Pages::of(index, None),
     };
     let opens = |of| place(of).is_some();
-    let project_icons = meh_client::project_icon::all(&index.state.projects);
+    let icons = Icons::of(index);
     let groups = search::groups_of(index, typed, looking, &pages, now, opens);
     let groups = groups.into_iter().map(|group| {
         let found = group
             .found
             .into_iter()
-            .map(|item| one_found(item, &project_icons, connected));
+            .map(|item| one_found(index, item, &icons, connected));
         json!({"name": group.name, "found": found.collect::<Vec<_>>()})
     });
     groups.collect()
@@ -121,14 +125,52 @@ pub(crate) fn project_icon_json(icon: &ProjectIcon) -> Value {
     }
 }
 
-fn one_found(
-    found: search::Found,
-    project_icons: &std::collections::BTreeMap<meh_proto::id::ProjectId, ProjectIcon>,
-    connected: bool,
-) -> Value {
+pub(crate) fn space_icon_json(icon: &SpaceIcon) -> Value {
+    let SpaceIcon {
+        label,
+        tint,
+        glyph,
+        image,
+    } = icon;
+    json!({
+        "kind": "space",
+        "label": label,
+        "tint": tint,
+        "glyph": glyph,
+        "image_sum": image.as_ref().map(|its| &its.sum),
+        "fades_on_dark": image.as_ref().map(|its| its.fades_on_dark),
+        "fades_on_light": image.as_ref().map(|its| its.fades_on_light),
+    })
+}
+
+struct Icons {
+    projects: BTreeMap<ProjectId, ProjectIcon>,
+    spaces: BTreeMap<SpaceId, SpaceIcon>,
+}
+
+impl Icons {
+    fn of(index: &Index) -> Self {
+        Self {
+            projects: project_icon::all(&index.state.projects),
+            spaces: space_icon::all(&index.spaces),
+        }
+    }
+
+    fn tile(&self, target: ThreadTarget) -> Option<Value> {
+        match target {
+            ThreadTarget::Project(id) => self.projects.get(&id).map(project_icon_json),
+            ThreadTarget::Space(id) => self.spaces.get(&id).map(space_icon_json),
+        }
+    }
+}
+
+fn one_found(index: &Index, found: search::Found, icons: &Icons, connected: bool) -> Value {
     let project_tile = match found.place {
-        sidebar::Place::Project(id) | sidebar::Place::ProjectSettings(id) => {
-            project_icons.get(&id).map(project_icon_json)
+        sidebar::Place::Project(id) | sidebar::Place::ProjectSettings(id) => icons.tile(id.into()),
+        sidebar::Place::Thread(id) => {
+            let target = index.threads.get(&id).map(|listed| listed.target);
+            let target = target.filter(|target| target.space().is_some());
+            target.and_then(|target| icons.tile(target))
         }
         _ => None,
     };
@@ -162,7 +204,9 @@ fn one_found(
 
 fn thread_aloud(row: &sidebar::Row) -> String {
     let mut words = row.title.clone();
-    if !row.project_name.is_empty() {
+    if row.space.is_some() {
+        words.push_str(", space");
+    } else if !row.project_name.is_empty() {
         words.push_str(", in ");
         words.push_str(&row.project_name);
     }
@@ -173,6 +217,31 @@ fn thread_aloud(row: &sidebar::Row) -> String {
         }
     }
     words
+}
+
+const EMPTY_SPACE_PROMPT: &str = "What should we work on?";
+
+fn space(board: &ClientState, thread: ThreadId, listed: &Listed, now: u64) -> Option<Value> {
+    let index = &*board.index;
+    let (id, its) = shown_space(index, thread)?;
+    let start = board.space_start(thread);
+    let start = start.filter(|_| !its.unavailable);
+    let notice = start.as_ref();
+    let notice = notice.and_then(|(_, start)| compose::space::notice(index, id, start, now));
+    Some(json!({
+        "where": spaces::where_it_is(index, its),
+        "unavailable": spaces::why_unavailable(index, its),
+        "has_begun": !is_starting(listed),
+        "picks_its_model": start.is_some(),
+        "notice": notice,
+    }))
+}
+
+fn prompt(board: &ClientState, thread: ThreadId, listed: &Listed) -> String {
+    match board.space_start(thread) {
+        Some(_) => EMPTY_SPACE_PROMPT.to_owned(),
+        None => compose::prompt(&board.index, listed),
+    }
 }
 
 fn marks(marks: sidebar::Marks) -> Value {
@@ -310,7 +379,9 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
                 .rows
                 .into_iter()
                 .map(|row| {
-                    let project_icon = project_icon_json(&row.project_icon);
+                    let of_space = row.space.as_ref().map(|its| space_icon_json(&its.icon));
+                    let project_icon =
+                        of_space.unwrap_or_else(|| project_icon_json(&row.project_icon));
                     json!({
                         "id": format!("row:{group}:{}", row.thread),
                         "thread": row.thread,
@@ -340,11 +411,16 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
         })
         .collect();
     let asks_to_archive = questions::before_archiving_each(index);
-    let project_icons = meh_client::project_icon::all(&index.state.projects);
+    let icons = Icons::of(index);
+    let is_hidden = |id: &ThreadId| {
+        let listed = index.threads.get(id);
+        listed.is_some_and(|listed| is_in_a_hidden_space(index, listed.target))
+    };
     let can_open: BTreeSet<_> = index.state.once_for_each_key().map(|(id, _)| *id).collect();
     let threads: serde_json::Map<String, Value> = index
         .threads
         .iter()
+        .filter(|(id, _)| !is_hidden(id))
         .map(|(id, listed)| {
             let summary = &listed.summary;
             let profile = index.state.profiles.get(&summary.profile);
@@ -366,14 +442,15 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
                     "project": listed.target.project().map(|id| id.to_string()).unwrap_or_default(),
                     "project_name": project_name(index, listed.target),
                     "project_icon": meh_client::icon_within(index, *id),
-                    "project_tile": listed.target.project().and_then(|id| project_icons.get(&id)).map(project_icon_json),
+                    "project_tile": icons.tile(listed.target),
+                    "space": space(board, *id, listed, now),
                     "worker": listed.worker,
                     "worker_name": compose::name(index, listed.worker),
                     "worker_icon": icon(index, listed.worker),
                     "worker_state": devices::in_a_word(device.is),
                     "is_there": device.is_there(),
                     "online": device.is_online(),
-                    "prompt": compose::prompt(index, listed),
+                    "prompt": prompt(board, *id, listed),
                     "profile": listed_as,
                     "profile_name": profile.map(|it| it.name.clone()),
                     "profile_icon": profile.map(|it| meh_client::harness::agent_icon(it.harness)),
@@ -390,7 +467,7 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
                     "asks_to_archive": asks_to_archive.get(id),
                     "pr": Together::of(summary),
                     "in_another_project": meh_client::project_elsewhere(index, *id).is_some(),
-                    "parent": summary.parent,
+                    "parent": summary.parent.filter(|parent| !is_hidden(parent)),
                     "parent_title": meh_client::parent(index, *id).map(|(_, title)| title),
                     "top": sidebar::top_of(index, showing, *id),
                     "last_active_ms": summary.last_active_ms,
@@ -412,7 +489,9 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
     let devices = crate::devices::list(index, own, now);
     let was_here = last.left().is_some() && board.knows_a_list();
     let last = was_here.then(|| {
-        let thread = last.thread().filter(|its| index.threads.contains_key(its));
+        let thread = last
+            .thread()
+            .filter(|its| index.threads.contains_key(its) && !is_hidden(its));
         json!({"thread": thread, "covered": last.is_covered()})
     });
     let [profiles, todos, devices] = [json!(profiles), todos, json!(devices)]
@@ -475,7 +554,7 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_client::client_state::Stores;
+    use meh_client::{client_state::Stores, tabs::SpacePanel};
     use meh_link::api::{DerivedStates, Listed, WorkerInfo, profiles::ProfileState, views::Inside};
     use meh_proto::{
         event::PrStatus,
@@ -790,6 +869,8 @@ mod tests {
             .chain(systems)
             .chain(devices)
             .chain(pull_requests)
+            .chain(meh_link::api::spaces::GLYPHS)
+            .chain([SpacePanel::Brief, SpacePanel::Memory, SpacePanel::Files].map(SpacePanel::icon))
             .chain(agents.iter().map(String::as_str))
             .collect();
         assert!(all.len() > systems.len() + devices.len());

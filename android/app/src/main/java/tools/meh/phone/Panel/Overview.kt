@@ -8,11 +8,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
@@ -48,6 +50,7 @@ fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundP
         }
     }
     val listed = gateway.overview(thread)
+    val space = listed?.obj("space")
     val subthreads = listed?.obj("subthreads")
     val subRows = subthreads?.rows("rows").orEmpty()
     val allSubs = subthreads?.str("all").orEmpty()
@@ -59,7 +62,7 @@ fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundP
     val things = listed?.rows("things").orEmpty()
     val all = listed?.str("all").orEmpty()
     val says = listed?.str("says").orEmpty()
-    if (subthreads != null || things.isNotEmpty() || says.isNotEmpty()) {
+    if (space != null || subthreads != null || things.isNotEmpty() || says.isNotEmpty()) {
         SideEffect { gateway.panelReady = true }
     }
     Column(Modifier.fillMaxSize()) {
@@ -90,8 +93,31 @@ fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundP
                 ListRow("list", all, isNew = listed?.bool("all_has_news") == true, isQuiet = true, hasChevron = true, press = trail::listsAll)
             }
             if (says.isNotEmpty()) item("says") { Says(says) }
+            if (space != null) {
+                item("space") { SectionHeading("About this Space") }
+                items(space.rows("facts"), { "fact:" + it.str("name") }) { SpaceFactRow(it.str("name"), it.str("says")) }
+                item("space-note") {
+                    Text(
+                        space.str("note"), Modifier.padding(start = 10.dp, top = 8.dp, end = 10.dp),
+                        style = Type.besideTitle, color = LocalLook.current.quiet
+                    )
+                }
+            }
             if (listed?.bool("is_loading") == true) item("loading") { PanelLoading(Modifier.fillMaxWidth().height(48.dp)) }
         }
+    }
+}
+
+@Composable
+private fun SpaceFactRow(name: String, says: String) {
+    val look = LocalLook.current
+    val inset = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp).semantics(mergeDescendants = true) {}
+    if (LocalDensity.current.isLargeText) Column(inset, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(name, style = Type.reading, color = look.quiet)
+        Text(says, style = Type.reading, color = look.text)
+    } else Row(inset, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(name, style = Type.reading, color = look.quiet)
+        Text(says, Modifier.weight(1f), style = Type.reading, color = look.text, textAlign = TextAlign.End)
     }
 }
 

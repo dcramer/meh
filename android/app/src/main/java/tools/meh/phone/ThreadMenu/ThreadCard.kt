@@ -88,8 +88,8 @@ class ThreadCard {
     }
 
     fun pick(gateway: Gateway, choice: JSONObject) {
-        val its = choice.obj("pick")?.obj("choice") ?: return
-        thread?.let { gateway.act(it, "choose", "choice" to its) }
+        val pick = choice.obj("pick") ?: return
+        thread?.let { gateway.ask("pick", "thread" to it, "pick" to pick) }
         path = emptyList()
         showsAll = false
     }

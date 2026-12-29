@@ -129,10 +129,11 @@ struct Sidebar: View {
                             .padding(.top, 4)
                         }
                         ForEach(Array(gateway.sections.enumerated()), id: \.element.id) { index, section in
-                            let prevPinned = index > 0 && gateway.sections[index - 1].group == "pinned"
+                            let previous = index > 0 ? gateway.sections[index - 1].group : ""
                             let isPinned = section.group == "pinned"
                             if index > 0 || !gateway.pinnedPages.isEmpty {
-                                Color.clear.frame(height: isPinned || prevPinned ? 12 : Size.aboveBlock)
+                                let isClose = isPinned || previous == "pinned" || previous == "spaces"
+                                Color.clear.frame(height: isClose ? 12 : Size.aboveBlock)
                             } else if isPinned {
                                 Color.clear.frame(height: 6)
                             }
@@ -384,6 +385,7 @@ struct Sidebar: View {
                 kind: kind,
                 label: raw["label"] as? String,
                 tint: raw["tint"] as? Int,
+                glyph: raw["glyph"] as? String,
                 imageSum: raw["image_sum"] as? String,
                 fadesOnDark: raw["fades_on_dark"] as? Bool,
                 fadesOnLight: raw["fades_on_light"] as? Bool

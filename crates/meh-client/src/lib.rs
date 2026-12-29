@@ -150,6 +150,12 @@ impl<'a> Named<'a> {
         listed.or_else(|| self.besides.get(&thread))
     }
 
+    pub fn shown(self, thread: ThreadId) -> Option<&'a Listed> {
+        let has_spaces = self.index.state.advanced.spaces;
+        let listed = self.get(thread);
+        listed.filter(|listed| listed.target.is_shown_if(has_spaces))
+    }
+
     pub fn all(self) -> impl Iterator<Item = (ThreadId, &'a Listed)> {
         let besides = self.besides.iter();
         let besides = besides.filter(move |(id, _)| !self.index.threads.contains_key(id));
@@ -159,11 +165,8 @@ impl<'a> Named<'a> {
 
     pub fn parent(self, thread: ThreadId) -> Option<(ThreadId, String)> {
         let parent = self.get(thread)?.summary.parent?;
-        let listed = self.get(parent)?;
-        listed
-            .target
-            .is_shown_if(self.index.state.advanced.spaces)
-            .then(|| (parent, listed.summary.title.clone()))
+        let listed = self.shown(parent)?;
+        Some((parent, listed.summary.title.clone()))
     }
 }
 

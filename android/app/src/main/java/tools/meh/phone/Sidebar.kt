@@ -174,9 +174,10 @@ fun Sidebar(
                     val sid = section.str("id")
                     val group = section.str("group")
                     val isPinned = group == "pinned"
-                    val prevPinned = index > 0 && threadSections[index - 1].str("group") == "pinned"
+                    val previous = threadSections.getOrNull(index - 1)?.str("group")
                     if (index > 0 || pages.isNotEmpty()) {
-                        val gap = if (isPinned || prevPinned) 12.dp else Size.aboveBlock
+                        val isClose = isPinned || previous == "pinned" || previous == "spaces"
+                        val gap = if (isClose) 12.dp else Size.aboveBlock
                         item(key = "gap:$sid") { Spacer(Modifier.height(gap)) }
                     } else if (isPinned) {
                         item(key = "gap:$sid") { Spacer(Modifier.height(6.dp)) }

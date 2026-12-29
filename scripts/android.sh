@@ -24,7 +24,7 @@ mise android shot <screen> <look>   build it, render a screen to target/android-
                                     parts draws every part an extension has, usual, long, empty and failed, and fails
                                     if its words aren't there.
                                     The look is dark, light or both
-  --mock <scenario>                 typical (default), empty, offline, suspended, error, crowd, long, sign-ins, accounts, parts or permissions
+  --mock <scenario>                 typical (default), empty, offline, suspended, error, crowd, long, sign-ins, accounts, parts, permissions or spaces
   --thread words                    the thread whose title has these words
   --typed words                     what's typed in a new thread, a thread or a search, but not sent
   --types words                     the same, while the keyboard is up

@@ -1,12 +1,12 @@
 use super::{Actor, Done, ON_YOUR_COMPUTER, ToastKind, ToastWords};
 use crate::{
-    commands::Does, draft_migration, new_thread::Starting, notification_reply::FromOutside,
-    panel::expanded_item::ShownId,
+    commands::Does, draft_migration, menu::Pick, new_thread::Starting,
+    notification_reply::FromOutside, panel::expanded_item::ShownId,
 };
 use meh_client::{
     answers::Answer,
     client_state::{Changed, FilledIn, Problem},
-    compose,
+    compose::{self, Start},
     conversation::Wants,
     drafts::{self, Brings, Of},
     files::Linked,
@@ -20,7 +20,7 @@ use meh_client::{
 };
 use meh_link::{
     api::{
-        ScreenRef, StartThread, Whose,
+        ScreenRef, StartThread, Whose, archived_along,
         threads::{
             ArchiveThread, ChooseModel, DetachThread, MarkUnread, PinThread, RenameThread,
             RestoreThread,
@@ -303,12 +303,6 @@ impl Actor {
                 None => return,
             },
             Does::Pin { pinned } => PinThread { thread, pinned }.into(),
-            Does::Choose { choice } => ChooseModel {
-                thread,
-                choice,
-                was: None,
-            }
-            .into(),
             Does::Rename { title } => RenameThread {
                 thread,
                 title,
@@ -319,10 +313,45 @@ impl Actor {
         self.board.tell(told);
     }
 
+    pub(super) fn picks_in(&mut self, thread: ThreadId, pick: Pick) {
+        match (self.board.space_start(thread), pick) {
+            (Some((space, _)), Pick::Profile { profile }) => {
+                let change = |start: &mut Start| start.pick_profile(profile);
+                self.board.change_space_start(space, change);
+            }
+            (Some((space, _)), Pick::Model { profile, choice }) => {
+                self.board.change_space_start(space, |start| {
+                    start.pick_profile(profile);
+                    start.pick_model(choice);
+                });
+            }
+            (None, Pick::Model { choice, .. }) => self.board.tell(ChooseModel {
+                thread,
+                choice,
+                was: None,
+            }),
+            _ => {}
+        }
+        self.dirty = true;
+    }
+
+    pub(super) fn leaves_a_hidden_space(&mut self) {
+        let index = &self.board.index;
+        let open = self.page.thread().and_then(|open| index.threads.get(&open));
+        if open.is_none_or(|open| open.target.is_shown_if(index.state.advanced.spaces)) {
+            return;
+        }
+        self.page.close();
+        self.panel.overview.leaves();
+        self.tell(json!({"heard": "left", "project": null}));
+    }
+
     fn leave(&self, away: ThreadId) {
-        let open = self.page.thread();
-        let left = open.and_then(|open| sidebar::project_left(&self.board.index, open, away));
-        if let Some(project) = left {
+        let index = &self.board.index;
+        let goes_too =
+            |open: &ThreadId| *open == away || archived_along(&index.threads, away).contains(open);
+        if let Some(open) = self.page.thread().filter(goes_too) {
+            let project = sidebar::project_left(index, open, away);
             self.tell(json!({"heard": "left", "project": project}));
         }
     }
@@ -348,6 +377,15 @@ impl Actor {
 
     fn can_write_to(&self, thread: ThreadId) -> Result<(), String> {
         why_cant_write_to(&self.board.index, thread).map_or(Ok(()), Err)
+    }
+
+    fn can_start_space(&self, thread: ThreadId) -> Result<(), String> {
+        let start = self.board.space_start(thread);
+        let Some((space, start)) = start.filter(|(_, start)| start.profile.is_none()) else {
+            return Ok(());
+        };
+        let why = compose::space::notice(&self.board.index, space, &start, now_ms());
+        Err(why.unwrap_or_else(|| "Add a profile on your computer first".to_owned()))
     }
 
     pub(super) fn send_note(&mut self, id: Option<u64>, thread: ThreadId, text: &str) {
@@ -378,6 +416,9 @@ impl Actor {
             return self.reply(id, Ok(Value::Null));
         }
         if let Err(why) = self.can_write_to(thread) {
+            return self.reply(id, Err(why));
+        }
+        if let Err(why) = self.can_start_space(thread) {
             return self.reply(id, Err(why));
         }
         let listed = self.board.index.threads.get(&thread);

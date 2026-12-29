@@ -154,7 +154,7 @@ struct Root: View {
             gateway.wentOn = nil
             let isElsewhere = Notifications.shared.wanted != nil || gateway.panelOpen != nil
             guard !isElsewhere, trail.place.thread == next.from else { return }
-            if let thread = next.thread { trail.go(to: .thread(thread)) } else { gateway.left = next.project }
+            if let thread = next.thread { trail.go(to: .thread(thread)) } else { gateway.left = next.project ?? "" }
         }
         .onChange(of: gateway.startOver) {
             if let project = gateway.startOver {
@@ -165,7 +165,7 @@ struct Root: View {
         }
         .onChange(of: gateway.left) {
             if let project = gateway.left {
-                UserDefaults.standard.set(project, forKey: NewThreadScreen.lastProject)
+                if !project.isEmpty { UserDefaults.standard.set(project, forKey: NewThreadScreen.lastProject) }
                 trail.place = .newThread
                 gateway.left = nil
             }

@@ -60,6 +60,18 @@ impl Actor {
     pub(super) fn picture(&mut self, id: Option<u64>, linked: Linked) {
         let (turns, done) = (self.panel.takes_turns(), self.done.clone());
         let handed = self.handed.to_a_panel.clone();
+        if let Some(bytes) = self.panel.picture_in_space(linked.thread, &linked.path) {
+            let ear = self.ear.clone();
+            self.runtime.spawn(async move {
+                let picture = meh_telemetry::blocking(move || handed.over(&bytes)).await;
+                let picture = picture.map_err(io::Error::other).flatten();
+                let said = picture
+                    .map(|picture| json!({"picture": picture}))
+                    .map_err(|error| error.to_string());
+                ear(answer_to(id, said).to_string());
+            });
+            return;
+        }
         self.asking(id, |link| async move {
             let _turn = turns.acquire_owned().await;
             let whole = files::whole(&link, linked.clone()).await;

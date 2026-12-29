@@ -50,6 +50,15 @@ struct OverviewPage: View {
                         open.path = [.all]
                     }
                 }
+                if let space = shown?.space {
+                    heading("About this Space")
+                    ForEach(space.facts) { SpaceFactRow(name: $0.name, says: $0.says) }
+                    Text(space.note)
+                        .font(.besideTitle)
+                        .foregroundStyle(look.quiet)
+                        .padding(.horizontal, aroundARow)
+                        .padding(.top, 8)
+                }
             }
         }
         .background(look.ink)
@@ -247,6 +256,23 @@ private struct RowsOfAList<Rows: View>: View {
             .padding(.bottom, 20)
         }
         .scrollDismissesKeyboard(.interactively)
+    }
+}
+
+private struct SpaceFactRow: View {
+    let name: String
+    let says: String
+    @Environment(\.look) private var look
+
+    var body: some View {
+        BesideOrBelow(alignment: .firstTextBaseline, spacing: 12) {
+            Text(name).font(.reading).foregroundStyle(look.quiet)
+        } second: {
+            Text(says).font(.reading).foregroundStyle(look.text).multilineTextAlignment(.trailing)
+        }
+        .padding(.horizontal, aroundARow)
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .combine)
     }
 }
 

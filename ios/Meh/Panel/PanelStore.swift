@@ -46,8 +46,20 @@ struct Overview: Decodable, Equatable, Sendable {
         var id: String { panel }
     }
 
+    struct Fact: Decodable, Equatable, Identifiable, Sendable {
+        let name: String
+        let says: String
+        var id: String { name }
+    }
+
+    struct Space: Decodable, Equatable, Sendable {
+        let facts: [Fact]
+        let note: String
+    }
+
     let thread: String
     let panels: [Place]
+    let space: Space?
     let subthreads: SubthreadsSection?
     let from: String
     let live: [ListedThing]
@@ -237,7 +249,7 @@ final class Looks {
             }
             if words == nil {
                 guard let shown = overview(of: thread) else { return false }
-                return shown.subthreads != nil || !shown.things.isEmpty || shown.says != nil
+                return shown.space != nil || shown.subthreads != nil || !shown.things.isEmpty || shown.says != nil
             }
             return things(of: thread).map { !$0.rows.isEmpty || $0.says != nil } ?? false
         case .look(let asked):

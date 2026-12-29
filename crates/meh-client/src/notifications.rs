@@ -145,7 +145,7 @@ pub fn can_be_cleared<'a>(lines: impl IntoIterator<Item = &'a Line>) -> bool {
 pub fn news(index: &Index, own: DeviceId) -> Option<State> {
     let all = &index.notifications;
     let new = all.unread.values().filter(|is| is.came_ms > all.seen_ms);
-    let new = new.filter(|is| index.threads.contains_key(&is.thread));
+    let new = new.filter(|is| Named::new(index, &NONE).shown(is.thread).is_some());
     let newest = todos::newest_ms(index, own);
     let todo = newest.filter(|since| *since > all.seen_ms);
     let mut flags = unread_flags(all).filter(|is| is.at_ms > all.seen_ms);
@@ -169,7 +169,7 @@ fn state(is: &Notification) -> State {
 }
 
 fn line(named: Named, is: &Notification, when: String) -> Option<Line> {
-    let summary = &named.get(is.thread)?.summary;
+    let summary = &named.shown(is.thread)?.summary;
     let is_archived = summary.archived.is_some();
     let state = state(is);
     let needs_you = is.what.needs_you();
@@ -757,6 +757,19 @@ mod tests {
             news(&bench.index, DeviceId::made_at(9)),
             Some(State::Unread)
         );
+    }
+
+    #[test]
+    fn nothing_of_a_space_is_told_while_spaces_are_off() {
+        let mut bench = Bench::new();
+        let (_, thread) = bench.space("Home");
+        is_told(&mut bench, &note(thread, 10, asks()));
+        let own = DeviceId::made_at(9);
+        assert_eq!(news(&bench.index, own), None);
+        assert!(unread(&bench.index, NOW).is_empty());
+        bench.index.state.advanced.spaces = true;
+        assert_eq!(news(&bench.index, own), Some(State::NeedsYou));
+        assert_eq!(unread(&bench.index, NOW)[0].title, "Home");
     }
 
     #[test]

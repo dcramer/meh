@@ -41,8 +41,8 @@ final class ThreadCard {
         }
     }
 
-    func pick(_ choice: Choice, _ acts: Acts) {
-        if let thread, let its = choice.pick.choice { acts.choose(its, in: thread) }
+    func pick(_ choice: Choice, _ gateway: Gateway) {
+        if let thread { gateway.tell(["ask": "pick", "thread": thread, "pick": choice.pick.said]) }
         (path, showsAll) = ([], false)
     }
 
@@ -260,7 +260,7 @@ struct OpenThreadCard: View {
     @ViewBuilder
     private func models(_ list: ChoiceList) -> some View {
         ForEach(list.rows) { choice in
-            ChoiceRow(choice: choice, ground: look.raise3, keepsMark: true) { card.pick(choice, acts) }
+            ChoiceRow(choice: choice, ground: look.raise3, keepsMark: true) { card.pick(choice, gateway) }
         }
         if let all = list.all {
             line
