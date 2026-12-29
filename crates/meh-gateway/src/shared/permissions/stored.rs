@@ -685,17 +685,19 @@ fn all(db: &Connection, which: &str, of: &[&str]) -> Stored<Vec<StoredRequest>> 
     let sql = format!("SELECT id, thread, call, is_open, request FROM permissions WHERE {which}");
     let mut query = db.prepare(&sql)?;
     let rows = query.query_map(rusqlite::params_from_iter(of), |row| {
-        let (id, thread) = (row.get::<_, String>(0)?, row.get::<_, String>(1)?);
-        let its = id.parse().ok().zip(thread.parse().ok());
+        let text = |at: usize| Ok::<_, rusqlite::Error>(row.get_ref(at)?.as_str().ok());
+        let (id, thread) = (text(0)?, text(1)?);
+        let id = id.and_then(|id| id.parse().ok());
+        let its = id.zip(thread.and_then(|thread| thread.parse().ok()));
         let Some((id, thread)) = its else {
             return Ok(None);
         };
         Ok(Some(Kept {
             id,
             thread,
-            call: row.get(2)?,
+            call: text(2)?.unwrap_or_default().to_owned(),
             is_open: row.get(3)?,
-            request: row.get_ref(4)?.as_str().map(str::to_owned).ok(),
+            request: text(4)?.map(str::to_owned),
         }))
     })?;
     let rows: Vec<Option<Kept>> = rows.collect::<rusqlite::Result<_>>()?;
