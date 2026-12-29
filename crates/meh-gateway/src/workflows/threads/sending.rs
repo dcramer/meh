@@ -117,16 +117,20 @@ pub fn can_run_goal_command(
     Err(RpcError::new(RpcErrorKind::Other, why))
 }
 
-pub(super) fn can_send_reply(
+pub fn check_reply(
     index: &Index,
     device: DeviceId,
-    reply_to: Option<&ReplyTo>,
+    reply_to: &mut Option<ReplyTo>,
 ) -> std::result::Result<(), RpcError> {
-    if reply_to.is_none() {
+    let Some(reply) = reply_to.as_ref() else {
         return Ok(());
-    }
+    };
     let can = index.workers.get(&device).map(|info| &info.threads);
     if can.is_none_or(|can| can.knows_replies) {
+        return Ok(());
+    }
+    if reply.is_open_only {
+        *reply_to = None;
         return Ok(());
     }
     let name = index.state.device_name(device);
@@ -370,7 +374,7 @@ struct Goes {
 fn goes(
     core: &mut Core,
     thread: ThreadId,
-    sent: &Sent,
+    sent: &mut Sent,
     parcel: Option<&FileBundle>,
 ) -> Result<Goes> {
     let view = core.view();
@@ -392,7 +396,7 @@ fn goes(
     is_up_to_date(&view.index().state, to)?;
     may_go_on(&view, thread)?;
     may_get(view.index(), to, parcel)?;
-    can_send_reply(view.index(), to, sent.reply_to.as_ref())?;
+    check_reply(view.index(), to, &mut sent.reply_to)?;
     can_run_goal_command(view.index(), to, &sent.content, sent.from.as_ref())?;
     can_act_on_goal(view.index(), thread, &sent.content, sent.from.as_ref())?;
     let is_away = !view.has_said_hello(to);
@@ -446,7 +450,7 @@ pub async fn send_or_queue(
     gateway: &Gateway,
     by: Option<&Caller>,
     thread: ThreadId,
-    sent: Sent,
+    mut sent: Sent,
     parcel: Option<FileBundle>,
 ) -> Result<Option<PutAway>> {
     let can_queue = parcel.is_none();
@@ -455,7 +459,7 @@ pub async fn send_or_queue(
         if let Some(answer) = is_known(&core.view(), thread, message) {
             return Ok(Err(answer));
         }
-        let goes = goes(core, thread, &sent, parcel.as_ref());
+        let goes = goes(core, thread, &mut sent, parcel.as_ref());
         if by.is_some() && goes.is_ok() {
             permissions::message_arrives(core, thread, message)?;
         }

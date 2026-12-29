@@ -61,7 +61,7 @@ export class ContextMenu {
       return this.#show(
         [
           line("reply", "Reply", () => {
-            this.#send({ call: "replyTo", ...target });
+            this.#send({ call: "replyTo", replyTo: target });
             this.close();
           }),
           this.#copyLine("Copy", () => selected),
@@ -85,7 +85,7 @@ export class ContextMenu {
         ...(target
           ? [
               line("reply", "Reply", () => {
-                this.#send({ call: "replyTo", ...target });
+                this.#send({ call: "replyTo", replyTo: target });
                 this.close();
               }),
             ]

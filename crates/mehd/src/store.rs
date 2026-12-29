@@ -709,6 +709,24 @@ impl Store {
         Ok(events)
     }
 
+    pub fn event_at(&self, thread: ThreadId, seq: u64) -> Result<Option<Event>> {
+        if self.summary(thread)?.is_none() {
+            return Err(StoreError::NoThread);
+        }
+        let mut query = self.db.prepare_cached(
+            "SELECT body, body ->> ('$.' || ?3) IS NOT NULL FROM events
+             WHERE thread = ?1 AND seq = ?2",
+        )?;
+        let its = params![thread.to_string(), seq as i64, APART];
+        let found = query.query_row(its, |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
+        });
+        let Some((body, is_apart)) = found.optional()? else {
+            return Ok(None);
+        };
+        self.reconstruct_event(thread, &body, is_apart).map(Some)
+    }
+
     pub fn opened(&self, thread: ThreadId, after: u64) -> Result<Option<Event>> {
         if self.summary(thread)?.is_none() {
             return Err(StoreError::NoThread);
@@ -724,14 +742,18 @@ impl Store {
         let Some((body, is_apart)) = found.optional()? else {
             return Ok(None);
         };
-        let mut event: Event = serde_json::from_str(&body)?;
+        self.reconstruct_event(thread, &body, is_apart).map(Some)
+    }
+
+    fn reconstruct_event(&self, thread: ThreadId, body: &str, is_apart: bool) -> Result<Event> {
+        let mut event: Event = serde_json::from_str(body)?;
         if !is_apart {
             self.gives_again(thread, &mut event)?;
-            return Ok(Some(event));
+            return Ok(event);
         }
         let printed = self.output.printed(thread, event.seq);
         if let Some(printed) = printed.map_err(StoreError::Output)? {
-            return Ok(Some(printed.back_in(event)));
+            return Ok(printed.back_in(event));
         }
         if let EventKind::Step(step) = &mut event.kind {
             match self.command(thread, event.seq)? {
@@ -742,7 +764,7 @@ impl Store {
                 stays => step.is_gone(stays.map(|its| its.command)),
             }
         }
-        Ok(Some(event))
+        Ok(event)
     }
 
     fn command(&self, thread: ThreadId, seq: u64) -> Result<Option<Stays>> {

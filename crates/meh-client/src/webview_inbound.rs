@@ -220,7 +220,6 @@ pub enum WebviewCall {
         text: String,
     },
     ReplyTo {
-        #[serde(flatten)]
         reply_to: ReplyTo,
     },
     CopyBlock {

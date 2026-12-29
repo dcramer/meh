@@ -257,12 +257,7 @@ pub fn every_kind() -> Vec<EventKind> {
                 thread,
                 title: text(),
             }),
-            reply_to: Some(ReplyTo {
-                message,
-                seq: 1,
-                excerpt: text(),
-                is_selection: false,
-            }),
+            reply_to: Some(ReplyTo::message(message, 1, text(), false)),
         },
         EventKind::Delivered {
             messages: vec![message],

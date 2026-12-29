@@ -1295,7 +1295,16 @@ impl Worker {
         })?)
     }
 
-    pub async fn create_alone(&self, new: NewThread, _: &OnlyStart) -> Result<ThreadId> {
+    pub async fn create_alone(&self, new: NewThread, only: &OnlyStart) -> Result<ThreadId> {
+        self.create_alone_with_reply(new, only, None).await
+    }
+
+    pub async fn create_alone_with_reply(
+        &self,
+        new: NewThread,
+        _: &OnlyStart,
+        reply_to: Option<meh_proto::event::ReplyTo>,
+    ) -> Result<ThreadId> {
         validate_initial_message(&new.content, new.device.is_some())?;
         let thread = new.id;
         if self.summary(thread).is_ok() {
@@ -1316,7 +1325,7 @@ impl Worker {
                     from: new.sender,
                     seen: None,
                     settles_new_task: false,
-                    reply_to: None,
+                    reply_to,
                     traceparent: meh_telemetry::here(),
                 };
                 self.ask(thread, first).await?;
@@ -1373,13 +1382,16 @@ impl Worker {
         };
         let mut content = new.content;
         self.shared.media.describe(&mut content).await;
+        let reply_to = new
+            .device
+            .and_then(|_| actor::replies::resolve_initial_space_reply(reply_to, &content));
         let said = EventKind::UserMessage {
             id: new.message.unwrap_or_else(|| MessageId::made_at(now_ms())),
             content,
             device: new.device,
             queued: false,
             from: new.sender.filter(|_| new.device.is_none()),
-            reply_to: None,
+            reply_to,
         };
         let first = [kind].into_iter().chain(noted(new.notes));
         let first = first.chain(new.not_fetched.map(didnt_fetch)).chain([said]);

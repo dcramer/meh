@@ -13,6 +13,7 @@ mod permissions;
 pub(super) mod process;
 mod question;
 pub(super) mod recovery;
+pub(crate) mod replies;
 mod scheduler;
 pub(super) mod session_handoff;
 pub(super) mod session_probe;
@@ -973,30 +974,6 @@ impl Actor {
         })
     }
 
-    fn resolve_reply_to(&self, reply_to: Option<ReplyTo>) -> Option<ReplyTo> {
-        let reply_to = reply_to?;
-        let target = self
-            .shared
-            .store
-            .with(|store| store.reply_target(self.thread, reply_to.message))
-            .ok()
-            .flatten()?;
-        let excerpt = if reply_to.is_selection {
-            excerpt::reply_selection(&reply_to.excerpt)?
-        } else {
-            excerpt::reply_opening(&target.content)
-                .map(|(text, _)| text)
-                .or_else(|| target.content.first().map(Block::name))
-                .or_else(|| excerpt::reply_selection(&reply_to.excerpt))?
-        };
-        Some(ReplyTo {
-            message: reply_to.message,
-            seq: target.seq,
-            excerpt,
-            is_selection: reply_to.is_selection,
-        })
-    }
-
     #[expect(
         clippy::too_many_arguments,
         reason = "forwards every field of Command::Send"
@@ -1013,9 +990,13 @@ impl Actor {
     ) -> Result<()> {
         let id = id.unwrap_or_else(|| MessageId::made_at(now_ms()));
         let from_a_person = device.is_some();
-        let reply_to = from_a_person
-            .then(|| self.resolve_reply_to(reply_to))
-            .flatten();
+        let reply_to = if from_a_person {
+            self.shared
+                .store
+                .with(|store| replies::resolve(store, self.thread, reply_to, &content))?
+        } else {
+            None
+        };
         let needs_sign_in = self.summary.sign_in.is_some();
         let mut local = self.next_local();
         let held = local.edits.pause(id);

@@ -344,6 +344,7 @@ impl LocalDevice {
             choice,
             content,
             inputs,
+            reply_to,
         } = asked;
         let worker = self.worker();
         let only = worker.only_start(thread).await;
@@ -353,6 +354,7 @@ impl LocalDevice {
             if !worker.knows(thread, Some(message))? {
                 let said = Said {
                     id: Some(message),
+                    reply_to,
                     ..Said::new(content, device)
                 };
                 worker.hear(thread, said).await?;
@@ -395,7 +397,7 @@ impl LocalDevice {
             notes: Default::default(),
             not_fetched: None,
         };
-        let started = worker.create_alone(new, &only).await;
+        let started = worker.create_alone_with_reply(new, &only, reply_to).await;
         if started.is_err() {
             self.report_space_folders();
         }

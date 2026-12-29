@@ -34,9 +34,9 @@ pub use reparent::{adopt_thread, detach_thread, detaches};
 pub use searching::searches;
 pub use searching::{search_threads, searches_in_group};
 pub use sending::{
-    GIVES_UP_AFTER, Sent, begin_edit, edit_message, leave_edit, passes, passes_once_its_back,
-    remove_message, send_message, send_or_queue, send_paused, starts_in_others, streams_files,
-    use_panel,
+    GIVES_UP_AFTER, Sent, begin_edit, check_reply, edit_message, leave_edit, passes,
+    passes_once_its_back, remove_message, send_message, send_or_queue, send_paused,
+    starts_in_others, streams_files, use_panel,
 };
 pub use starting::{is_below_another_project, start_thread, starts, waits_for_a_check};
 pub use worker_reports::{

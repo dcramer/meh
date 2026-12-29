@@ -8,7 +8,7 @@ import { GoalRow } from "./tray/goal.ts";
 import { ReasonLine } from "./tray/status-banner.ts";
 import { Sheet, type Summary } from "./tray/sheet.ts";
 import { type Move, type Queued, type Unsent, moved, textOf } from "./turns.ts";
-import { replySnippet } from "./message-view.ts";
+import { replySummaryText } from "./message-view.ts";
 import { type Reason, asks, waitingFor } from "./formatters.ts";
 
 export type Does = "running" | "paused" | "starting" | "idle";
@@ -411,7 +411,7 @@ class TrayRow {
     this.#isHeld = held;
     if (replyTo) {
       this.#reply.hidden = false;
-      this.#reply.replaceChildren(icon("reply"), el("span", {}, replySnippet(replyTo.excerpt)));
+      this.#reply.replaceChildren(icon("reply"), el("span", {}, replySummaryText(replyTo)));
       this.el.classList.add("has-reply");
     } else {
       this.#reply.hidden = true;

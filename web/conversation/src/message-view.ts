@@ -57,14 +57,32 @@ export const replyOpening = (text: string): string => clampChars(plainOpening(te
 export const replySelection = (text: string): string => clampChars(text, REPLY_SELECTION_LIMIT);
 export const replySnippet = (text: string): string => text.trim().replace(/\s+/g, " ");
 export function replyHighlightWords(reply: ReplyTo): string[] {
-  if (!reply.is_selection) return [];
-  const lines = reply.excerpt.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-  if (reply.excerpt.endsWith("…") && lines.length) {
+  if (reply.part?.is !== "selection") return [];
+  const excerpt = reply.excerpt ?? "";
+  const lines = excerpt.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  if (excerpt.endsWith("…") && lines.length) {
     const trimmed = lines.at(-1)!.replace(/…+$/, "").trimEnd();
     if (trimmed) lines[lines.length - 1] = trimmed;
     else lines.pop();
   }
   return lines;
+}
+
+export function messageReplyTo(id: Id, seq: number, excerpt: string, isSelection: boolean): ReplyTo {
+  return {
+    to: { is: "message", id, seq },
+    ...(isSelection && { part: { is: "selection" } }),
+    excerpt,
+  };
+}
+
+export function replySummaryText(reply: ReplyTo): string {
+  const snippet = replySnippet(reply.excerpt ?? "");
+  if (reply.to.is === "block" || reply.to.is === "file") {
+    const name = reply.to.name || (reply.to.is === "file" ? reply.to.path.split(/[/\\]/).pop() ?? reply.to.path : "");
+    return snippet ? (name ? `${name} · ${snippet}` : snippet) : name;
+  }
+  return snippet;
 }
 
 const views = new WeakMap<Element, MessageView>();
@@ -122,20 +140,8 @@ export class MessageView implements ItemView {
   replyTarget(selectedText?: string): ReplyTo | null {
     if (!this.#messageId || this.#seq <= 0 || !this.#said) return null;
     const selected = selectedText?.trim();
-    if (selected) {
-      return {
-        message: this.#messageId,
-        seq: this.#seq,
-        excerpt: replySelection(selected),
-        is_selection: true,
-      };
-    }
-    return {
-      message: this.#messageId,
-      seq: this.#seq,
-      excerpt: replyOpening(this.#said),
-      is_selection: false,
-    };
+    if (selected) return messageReplyTo(this.#messageId, this.#seq, replySelection(selected), true);
+    return messageReplyTo(this.#messageId, this.#seq, replyOpening(this.#said), false);
   }
 
   #renderReplyQuote(replyTo: ReplyTo | undefined) {
@@ -145,17 +151,25 @@ export class MessageView implements ItemView {
       this.#quoteKey = "";
       return;
     }
-    const key = `${replyTo.message}:${replyTo.seq}:${replyTo.is_selection}:${replyTo.excerpt}`;
+    const key = JSON.stringify(replyTo);
     if (key === this.#quoteKey && this.#quote) return;
     this.#quoteKey = key;
-    const snippet = replySnippet(replyTo.excerpt);
+    const snippet = replySummaryText(replyTo);
+    if (!snippet) {
+      this.#quote?.remove();
+      this.#quote = null;
+      return;
+    }
+    const seq = replyTo.to.is === "message" ? replyTo.to.seq : 0;
     const button = el(
       "button",
       {
         class: "reply-quote",
-        title: "Jump to message",
+        title: seq > 0 ? "Jump to message" : snippet,
         label: `Replying to: ${snippet}`,
-        onclick: () => this.#context.jumpTo(replyTo.seq, replyHighlightWords(replyTo)),
+        onclick: () => {
+          if (seq > 0) this.#context.jumpTo(seq, replyHighlightWords(replyTo));
+        },
       },
       el("span", {}, snippet),
     );
@@ -184,7 +198,7 @@ export class MessageView implements ItemView {
     this.#said = this.el.hidden ? "" : texts.join("\n\n");
     const onReply = this.replyTarget() ? () => {
       const target = this.replyTarget();
-      if (target) this.#context.send({ call: "replyTo", ...target });
+      if (target) this.#context.send({ call: "replyTo", replyTo: target });
     } : undefined;
     this.#stamp?.show(what.at, this.#said, onReply);
     const plain = what.is === "message" && what.from === "you";

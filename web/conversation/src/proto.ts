@@ -74,7 +74,7 @@ export type Call =
   | { "call": "broke", kind: string, error: string, stack: string }
   | { "call": "askToFix", seq: number }
   | { "call": "copy", text: string }
-  | { "call": "replyTo", message: Id, seq: number, excerpt: string, is_selection?: boolean }
+  | { "call": "replyTo", replyTo: ReplyTo }
   | { "call": "copyBlock", block: BlockRef }
   | { "call": "saveBlock", block: BlockRef }
   | { "call": "copyFile", path: string }
@@ -387,7 +387,29 @@ export type PullRequestsDrawn = {
   is_many: boolean;
 };
 
-export type ReplyTo = { message: Id, seq: number, excerpt: string, is_selection?: boolean };
+export type ReplyPart =
+  | { "is": "selection", section?: string, from?: number, to?: number }
+  | { "is": "prose", section?: string, line?: number }
+  | { "is": "lines", from: number, to: number }
+  | { "is": "element", label: string, tag?: string }
+  | { "is": "spot", x: number, y: number }
+  | { "is": "area", x: number, y: number, width: number, height: number }
+  | { "is": "mesh", name?: string, node?: number, point?: [number, number, number] }
+  | { "is": "unknown" };
+
+export type ReplyTarget =
+  | { "is": "message", id: Id, seq: number }
+  | { "is": "block", at: At, name?: string }
+  | { "is": "file", path: string, name?: string }
+  | { "is": "unknown" };
+
+export type ReplyTo = {
+  to: ReplyTarget;
+  part?: ReplyPart;
+  excerpt?: string;
+  is_open_only?: boolean;
+  has_snapshot?: boolean;
+};
 
 export type ResourceOrigin = { server: string, leads?: string, uri: string };
 

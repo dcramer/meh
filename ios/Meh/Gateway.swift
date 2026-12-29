@@ -12,10 +12,27 @@ struct ReplyTo: Equatable, Sendable {
     let isSelection: Bool
 
     static func from(_ value: Any?) -> ReplyTo? {
-        guard let map = value as? [String: Any],
-            let message = map["message"] as? String,
+        guard let map = value as? [String: Any] else { return nil }
+        let excerpt = map["excerpt"] as? String ?? ""
+        if let to = map["to"] as? [String: Any], let kind = to["is"] as? String {
+            let partKind = (map["part"] as? [String: Any])?["is"] as? String
+            if kind == "message",
+                let message = to["id"] as? String,
+                let seq = (to["seq"] as? NSNumber)?.uint64Value,
+                !message.isEmpty,
+                seq > 0
+            {
+                return ReplyTo(
+                    message: message,
+                    seq: seq,
+                    excerpt: excerpt,
+                    isSelection: partKind == "selection"
+                )
+            }
+            return nil
+        }
+        guard let message = map["message"] as? String,
             let seq = (map["seq"] as? NSNumber)?.uint64Value,
-            let excerpt = map["excerpt"] as? String,
             !message.isEmpty,
             !excerpt.isEmpty,
             seq > 0

@@ -139,6 +139,8 @@ pub struct StartSpace {
     pub choice: ModelChoice,
     pub content: Vec<Block>,
     pub inputs: SpaceInputs,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<meh_proto::event::ReplyTo>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

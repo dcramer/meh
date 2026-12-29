@@ -17,7 +17,10 @@ use serde::{Deserialize, Serialize};
 use std::{cmp::Ordering, collections::BTreeMap};
 use workflow::Workflow;
 
+mod reply;
 pub mod workflow;
+
+pub use reply::*;
 
 pub const SETUP_STEP: &str = "setup";
 
@@ -269,17 +272,6 @@ pub enum TurnEnd {
     Finished,
     Interrupted,
     Failed { error: String },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-pub struct ReplyTo {
-    pub message: MessageId,
-    pub seq: u64,
-    pub excerpt: String,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[cfg_attr(feature = "typescript", ts(optional, as = "Option<bool>"))]
-    pub is_selection: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1617,12 +1609,7 @@ mod tests {
         let serialized = serde_json::to_value(&parsed).unwrap();
         assert!(serialized.get("reply_to").is_none());
 
-        let reply = ReplyTo {
-            message: MessageId::made_at(2),
-            seq: 9,
-            excerpt: "quoted".into(),
-            is_selection: true,
-        };
+        let reply = ReplyTo::message(MessageId::made_at(2), 9, "quoted".into(), true);
         let with_reply = EventKind::UserMessage {
             id: MessageId::made_at(3),
             content: vec![Block::text("answer")],

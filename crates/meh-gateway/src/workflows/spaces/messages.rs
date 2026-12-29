@@ -4,7 +4,7 @@ use crate::{
     components::spaces,
     log_error,
     shared::access::Caller,
-    workflows::threads::{GIVES_UP_AFTER, Sent, passes_once_its_back, send_or_queue},
+    workflows::threads::{GIVES_UP_AFTER, Sent, check_reply, passes_once_its_back, send_or_queue},
 };
 use meh_daemon_common::thread_validation::validate_initial_message;
 use meh_link::{
@@ -33,6 +33,8 @@ fn begins(core: &mut crate::Core, asked: &SendToSpace) -> Result<(DeviceId, Star
     validate_initial_message(&asked.content, true).map_err(RpcError::from)?;
     let can = placement::can_start_space(index, asked.space, profile, &choice.model);
     can.map_err(RpcError::from)?;
+    let mut reply_to = asked.reply_to.clone();
+    check_reply(index, its.owner_device_id, &mut reply_to)?;
     let start = StartSpace {
         space: asked.space,
         thread: its.thread_id,
@@ -41,6 +43,7 @@ fn begins(core: &mut crate::Core, asked: &SendToSpace) -> Result<(DeviceId, Star
         choice: agents::resolved(index, its.owner_device_id, profile, choice),
         content: asked.content.clone(),
         inputs: spaces::inputs(&view, asked.space, &its)?,
+        reply_to,
     };
     Ok((its.owner_device_id, start))
 }

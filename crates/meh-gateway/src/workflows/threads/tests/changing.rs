@@ -754,12 +754,12 @@ async fn a_device_that_does_not_know_replies_refuses_reply_to_messages() {
     home.says_hello(&home.near, true);
     home.has(&home.near, &[(home.start.id, home.its())]);
     home.works();
-    let reply = meh_proto::event::ReplyTo {
-        message: MessageId::made_at(2),
-        seq: 3,
-        excerpt: "Earlier message".into(),
-        is_selection: false,
-    };
+    let reply = meh_proto::event::ReplyTo::message(
+        MessageId::made_at(2),
+        3,
+        "Earlier message".into(),
+        false,
+    );
     let asked = SendMessage {
         thread: home.start.id,
         id: MessageId::made_at(7),
@@ -782,12 +782,12 @@ async fn a_queued_reply_is_refused_when_an_older_worker_comes_back() {
     home.has(&home.near, &[(home.start.id, home.its())]);
     home.works();
     home.is_off();
-    let reply = meh_proto::event::ReplyTo {
-        message: MessageId::made_at(2),
-        seq: 3,
-        excerpt: "Earlier message".into(),
-        is_selection: false,
-    };
+    let reply = meh_proto::event::ReplyTo::message(
+        MessageId::made_at(2),
+        3,
+        "Earlier message".into(),
+        false,
+    );
     let asked = SendMessage {
         thread: home.start.id,
         id: MessageId::made_at(8),
@@ -816,4 +816,35 @@ async fn a_queued_reply_is_refused_when_an_older_worker_comes_back() {
     assert!(why_not().unwrap().contains("needs an update"));
     let is_told = |what: &GatewayRequest| matches!(what, GatewayRequest::Thread(_));
     assert!(home.near.wasnt_asked(is_told));
+}
+
+#[tokio::test]
+async fn an_older_device_drops_ambient_open_file_reply_instead_of_refusing() {
+    let mut home = Home::new();
+    home.is_older = true;
+    home.says_hello(&home.near, true);
+    home.has(&home.near, &[(home.start.id, home.its())]);
+    home.works();
+    let ambient = meh_proto::event::ReplyTo::open_file("report.md".into(), "report.md".into());
+    let asked = SendMessage {
+        thread: home.start.id,
+        id: MessageId::made_at(9),
+        content: vec![Block::text("Looks good")],
+        seen: None,
+        reply_to: Some(ambient),
+    };
+    let sent = tokio::spawn(send_message(home.gateway.clone(), home.someone(), asked));
+    let is_plain = |what: &GatewayRequest| {
+        matches!(
+            what,
+            GatewayRequest::Thread(asked)
+                if matches!(
+                    &asked.command,
+                    ThreadRequest::ThreadCommand(ThreadCommand::Send { reply_to: None, .. })
+                )
+        )
+    };
+    let order = home.near.is_asked(is_plain).await;
+    home.near.answers(&home.gateway, order, &Value::Null);
+    sent.await.unwrap().unwrap();
 }

@@ -617,12 +617,12 @@ fn reply_to_persists_survives_sending_recovery_and_clears_on_send() {
     let home = TestDir::new();
     let thread = ThreadId::made_at(42);
     let of = Of::Thread(thread);
-    let reply = meh_proto::event::ReplyTo {
-        message: MessageId::made_at(7),
-        seq: 11,
-        excerpt: "quoted snippet".into(),
-        is_selection: true,
-    };
+    let reply = meh_proto::event::ReplyTo::message(
+        MessageId::made_at(7),
+        11,
+        "quoted snippet".into(),
+        true,
+    );
     let mut drafts = open(&home);
     assert!(drafts.set_reply_to(&of, Some(reply.clone()), NOW + 1));
     assert_eq!(drafts.reply_to(&of), Some(&reply));

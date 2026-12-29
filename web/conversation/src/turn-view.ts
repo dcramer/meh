@@ -8,7 +8,7 @@ import { PermissionView } from "./permission-view.ts";
 import { type Ask, type Item, type ItemOf, type Stretch, type Turn, answersOf, isAsk, isDoingSomething, isMade, isPending, lead, picturesIn, runningNow, stretches, textsOf } from "./items.ts";
 import { linked } from "./links.ts";
 import { drawSaid } from "./markdown-view.ts";
-import { MessageView, replyOpening } from "./message-view.ts";
+import { MessageView, messageReplyTo, replyOpening } from "./message-view.ts";
 import { arrive } from "./motion.ts";
 import { drawMade } from "./artifact-chip.ts";
 import { prIcon } from "./pr-view.ts";
@@ -376,7 +376,7 @@ class AnswerStamp {
   show({ at, content, messageId, seq }: NonNullable<Stretch["answer"]>) {
     const said = textsOf(content).join("\n\n");
     const onReply = messageId && seq > 0 && said
-      ? () => this.#send({ call: "replyTo", message: messageId, seq, excerpt: replyOpening(said), is_selection: false })
+      ? () => this.#send({ call: "replyTo", replyTo: messageReplyTo(messageId, seq, replyOpening(said), false) })
       : undefined;
     this.#stamp.show(at, said, onReply);
   }

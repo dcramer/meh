@@ -779,8 +779,24 @@ data class ReplyTo(
     companion object {
         fun from(obj: JSONObject?): ReplyTo? {
             if (obj == null) return null
-            val message = obj.optString("message", "")
             val excerpt = obj.optString("excerpt", "")
+            val to = obj.optJSONObject("to")
+            if (to != null) {
+                if (to.optString("is") == "message") {
+                    val message = to.optString("id", "")
+                    val seq = to.optLong("seq", 0L)
+                    if (message.isEmpty() || seq <= 0L) return null
+                    val isSelection = obj.optJSONObject("part")?.optString("is") == "selection"
+                    return ReplyTo(
+                        message = message,
+                        seq = seq,
+                        excerpt = excerpt,
+                        isSelection = isSelection
+                    )
+                }
+                return null
+            }
+            val message = obj.optString("message", "")
             val seq = obj.optLong("seq", 0L)
             if (message.isEmpty() || excerpt.isEmpty() || seq <= 0L) return null
             return ReplyTo(

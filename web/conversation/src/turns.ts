@@ -21,7 +21,7 @@ export interface Queued {
 function sameReply(a: ReplyTo | undefined, b: ReplyTo | undefined): boolean {
   if (!a && !b) return true;
   if (!a || !b) return false;
-  return a.message === b.message && a.seq === b.seq && a.is_selection === b.is_selection;
+  return JSON.stringify(a) === JSON.stringify(b);
 }
 
 export interface Spot {

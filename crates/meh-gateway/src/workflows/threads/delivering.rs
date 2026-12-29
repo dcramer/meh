@@ -1,7 +1,6 @@
 use super::{
     sending::{
-        GIVES_UP_AFTER, can_run_goal_command, can_send_reply, hears_once, is_restarting,
-        knows_edits,
+        GIVES_UP_AFTER, can_run_goal_command, check_reply, hears_once, is_restarting, knows_edits,
     },
     starting::{can_start, starts_it},
     worker_reports::asks_again,
@@ -157,20 +156,20 @@ fn next(
     if let Some(its) = threads::next_pause_sync(&view, thread).filter(|_| pauses) {
         return goes(its, BTreeMap::new(), Goal::Pauses);
     }
-    let Some(its) = threads::next_ready_message(&view, thread) else {
+    let Some(mut its) = threads::next_ready_message(&view, thread) else {
         return Ok(None);
     };
     let summary = &view.index().threads[&thread].summary;
     let is_older = |archived_at_ms| its.at_ms <= archived_at_ms;
     let was_archived_since =
         summary.archived.is_some() && summary.archived_at_ms.is_none_or(is_older);
-    let can_run = |its: &HeldMessage| {
+    let can_run = |its: &mut HeldMessage| {
         can_run_goal_command(view.index(), on, &its.content, its.from.as_ref())
-            .and_then(|()| can_send_reply(view.index(), on, its.reply_to.as_ref()))
+            .and_then(|()| check_reply(view.index(), on, &mut its.reply_to))
     };
     let attached = match threads::load_attachments(&view, &its) {
         _ if its.from.is_some() && was_archived_since => Err(NotSent::Archived),
-        Some(_) if let Err(why) = can_run(&its) => Err(NotSent::Refused(why.words)),
+        Some(_) if let Err(why) = can_run(&mut its) => Err(NotSent::Refused(why.words)),
         Some(attached) => Ok(attached),
         None => Err(cant_be_read()),
     };

@@ -39,10 +39,10 @@ struct Entry {
 
 impl Entry {
     fn text(&self) -> String {
-        let reply = self.reply_to.as_ref().map(|reply| {
-            let short = cut(&meh_harness::notes::inline(&reply.excerpt), LONGEST_DONE);
-            format!(" (in reply to \"{short}\")")
-        });
+        let reply = self
+            .reply_to
+            .as_ref()
+            .map(|reply| super::replies::format_for_handoff(reply, LONGEST_DONE));
         let reply = reply.as_deref().unwrap_or("");
         match self.what.as_str() {
             "" => format!("{}{reply}", self.who),
@@ -245,8 +245,8 @@ impl Actor {
                         entry.what = cut(&words(&content), LONGEST_SAID);
                     }
                     if let Some(reply) = &mut entry.reply_to
-                        && reply.message == id
-                        && !reply.is_selection
+                        && reply.message_target().is_some_and(|(msg, _)| msg == id)
+                        && !reply.is_selection()
                         && let Some((opening, _)) = meh_proto::excerpt::reply_opening(&content)
                     {
                         reply.excerpt = opening;
@@ -268,11 +268,9 @@ impl Actor {
                     .entries
                     .retain(|entry| entry.heard != Some(Heard::Message(id)));
                 for entry in &mut record.entries {
-                    if entry
-                        .reply_to
-                        .as_ref()
-                        .is_some_and(|reply| reply.message == id)
-                    {
+                    if entry.reply_to.as_ref().is_some_and(|reply| {
+                        reply.message_target().is_some_and(|(msg, _)| msg == id)
+                    }) {
                         entry.reply_to = None;
                     }
                 }

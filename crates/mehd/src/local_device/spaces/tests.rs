@@ -80,6 +80,7 @@ impl Bench {
             },
             content: vec![Block::text("Plan it")],
             inputs: inputs("Ship it", 1),
+            reply_to: None,
         }
     }
 

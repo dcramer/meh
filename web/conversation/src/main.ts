@@ -1155,7 +1155,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     const target = message.replyTarget(selected || undefined);
     if (!target) return;
     selection?.removeAllRanges();
-    send({ call: "replyTo", ...target });
+    send({ call: "replyTo", replyTo: target });
   },
   find({ seq, words }) {
     wanted = { seq, words };

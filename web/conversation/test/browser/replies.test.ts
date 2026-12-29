@@ -34,10 +34,9 @@ test("replying from context menu, selection, hover stamp, mobile command, and ju
   await tab.run(`document.querySelector(".menu button").click();`);
   const afterWhole = await replyCalls();
   assert.equal(afterWhole.length, 1);
-  assert.equal(afterWhole[0]!.message, "m2");
-  assert.equal(afterWhole[0]!.seq, 4);
-  assert.equal(afterWhole[0]!.is_selection, false);
-  assert.ok(afterWhole[0]!.excerpt.includes("shared watch channel"));
+  assert.deepEqual(afterWhole[0]!.replyTo.to, { is: "message", id: "m2", seq: 4 });
+  assert.equal(afterWhole[0]!.replyTo.part, undefined);
+  assert.ok((afterWhole[0]!.replyTo.excerpt ?? "").includes("shared watch channel"));
 
   await tab.run(`
     const p = document.querySelectorAll('[data-key="m2"] .words p')[1];
@@ -59,17 +58,15 @@ test("replying from context menu, selection, hover stamp, mobile command, and ju
   await tab.run(`document.querySelector(".menu button").click();`);
   const afterSel = await replyCalls();
   assert.equal(afterSel.length, 2);
-  assert.equal(afterSel[1]!.message, "m2");
-  assert.equal(afterSel[1]!.seq, 4);
-  assert.equal(afterSel[1]!.is_selection, true);
-  assert.equal(afterSel[1]!.excerpt, "On timeout, each waiter falls back to a fresh attempt.");
+  assert.deepEqual(afterSel[1]!.replyTo.to, { is: "message", id: "m2", seq: 4 });
+  assert.deepEqual(afterSel[1]!.replyTo.part, { is: "selection" });
+  assert.equal(afterSel[1]!.replyTo.excerpt, "On timeout, each waiter falls back to a fresh attempt.");
 
   await tab.run(`document.querySelector(".stamped .stamp button.reply").click();`);
   const afterStamp = await replyCalls();
   assert.equal(afterStamp.length, 3);
-  assert.equal(afterStamp[2]!.message, "m2");
-  assert.equal(afterStamp[2]!.seq, 4);
-  assert.equal(afterStamp[2]!.is_selection, false);
+  assert.deepEqual(afterStamp[2]!.replyTo.to, { is: "message", id: "m2", seq: 4 });
+  assert.equal(afterStamp[2]!.replyTo.part, undefined);
 
   await tab.run(`
     const p = document.querySelector('[data-key="m4"] .words p');
@@ -84,10 +81,9 @@ test("replying from context menu, selection, hover stamp, mobile command, and ju
   `);
   const afterMobile = await replyCalls();
   assert.equal(afterMobile.length, 4);
-  assert.equal(afterMobile[3]!.message, "m4");
-  assert.equal(afterMobile[3]!.seq, 8);
-  assert.equal(afterMobile[3]!.is_selection, true);
-  assert.equal(afterMobile[3]!.excerpt, "Good catch");
+  assert.deepEqual(afterMobile[3]!.replyTo.to, { is: "message", id: "m4", seq: 8 });
+  assert.deepEqual(afterMobile[3]!.replyTo.part, { is: "selection" });
+  assert.equal(afterMobile[3]!.replyTo.excerpt, "Good catch");
 
   await tab.run(`
     document.querySelector('[data-key="m3"] > button.reply-quote').click();

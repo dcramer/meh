@@ -1437,8 +1437,8 @@ impl Shell {
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");
-        let seq = reply.seq;
-        let words: Vec<String> = if reply.is_selection {
+        let seq = reply.message_target().map_or(0, |(_, seq)| seq);
+        let words: Vec<String> = if reply.is_selection() {
             let mut lines: Vec<String> = reply
                 .excerpt
                 .lines()
