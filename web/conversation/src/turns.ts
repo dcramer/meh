@@ -18,12 +18,6 @@ export interface Queued {
   replyTo?: ReplyTo;
 }
 
-function sameReply(a: ReplyTo | undefined, b: ReplyTo | undefined): boolean {
-  if (!a && !b) return true;
-  if (!a || !b) return false;
-  return JSON.stringify(a) === JSON.stringify(b);
-}
-
 export interface Spot {
   turn: Turn;
   item: Item | null;
@@ -45,7 +39,6 @@ export function moved(queue: readonly Queued[], { message, before }: Move): Queu
 
 export const textOf = (content: Block[]) => content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n\n");
 
-const CLOCKS_DIFFER_MS = 5000;
 const LATEST_STEPS = 4;
 
 const workedAt = ({ workedMs, workingSince }: Turn, at: number) => workedMs + (workingSince === null ? 0 : Math.max(0, at - workingSince));
@@ -80,9 +73,7 @@ const PERMISSION_MARKS: Partial<Record<PermissionEnd, "done" | "close">> = { don
 export class Turns {
   readonly all: Turn[] = [];
   readonly queue: Queued[] = [];
-  readonly #heard = new Map<Id, { text: string; at: number; isYours: boolean; replyTo?: ReplyTo }>();
-  readonly #sent = new Set<Id>();
-  readonly #arrivedAs = new Map<Id, Id>();
+  readonly #heard = new Set<Id>();
   #isTold = false;
   going: Going[] = [];
   asideRev = 0;
@@ -136,25 +127,8 @@ export class Turns {
     return [...this.#secrets.values()].at(-1) ?? null;
   }
 
-  isStillSending(message: Sending): boolean {
-    this.#sent.add(message.id);
-    if (message.starts) return !this.#isTold;
-    return !this.#heard.has(message.id) && !this.#hasAnotherId(message);
-  }
-
-  #hasAnotherId({ id, at_ms, content, waits_for: who, not_sent, reply_to }: Sending): boolean {
-    if (this.#arrivedAs.has(id)) return true;
-    if (who !== null || not_sent !== null) return false;
-    const taken = new Set(this.#arrivedAs.values());
-    const text = textOf(content);
-    const replyTo = reply_to ?? undefined;
-    for (const [other, heard] of this.#heard) {
-      const isFree = heard.isYours && !this.#sent.has(other) && !taken.has(other);
-      if (!isFree || heard.text !== text || !sameReply(heard.replyTo, replyTo) || heard.at < at_ms - CLOCKS_DIFFER_MS) continue;
-      this.#arrivedAs.set(id, other);
-      return true;
-    }
-    return false;
+  isStillSending({ id, starts }: Sending): boolean {
+    return starts ? !this.#isTold : !this.#heard.has(id);
   }
 
   spot(event: Event): Spot | null {
@@ -282,7 +256,7 @@ export class Turns {
         const { id, device, from: sender } = event;
         const replyTo = event.reply_to ?? undefined;
         if (device !== null && !event.queued) this.#dropQuestions();
-        this.#heard.set(id, { text: textOf(event.content), at, isYours: device !== null, ...(replyTo && { replyTo }) });
+        this.#heard.add(id);
         this.#isTold ||= device !== null;
         const message: Queued = { id, from: device === null ? "thread" : "you", ...(sender && { sender }), content: withoutIntroduction(event.content, sender), seq, originSeq: seq, ...(replyTo && { replyTo }) };
         if (event.queued) {

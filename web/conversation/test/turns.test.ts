@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Item, type ItemOf, type PlacedStep, type Turn, isPending, lead, picturesIn, shownResults, stretches } from "../src/items.ts";
-import type { Archived, Block, Event, EventKind, GoalEnd, Made, PermissionEnd, PermissionRow, PrStatus, PullRequest, Sending, Step, SubthreadEnd, SubthreadNow } from "../src/proto.ts";
+import type { Archived, Block, Event, EventKind, GoalEnd, Made, PermissionEnd, PermissionRow, PrStatus, PullRequest, Step, SubthreadEnd, SubthreadNow } from "../src/proto.ts";
 import { type Queued, Turns } from "../src/turns.ts";
 import { Log } from "../src/log.ts";
 import { made, nextInPlan, restOfPlan, widgetTabLabels, worked } from "../src/formatters.ts";
@@ -556,12 +556,6 @@ test("a queued message moves in front of another, or to the end, and is taken in
   assert.deepEqual(turns.last!.items.map((item) => item.key), ["a", "d", "c", "b"]);
 });
 
-test("a log from an older mehd has no queue, and its messages are where they were sent", () => {
-  const turns = turnsOf(you("a"), started, step("1", "read", "a"), you("b"), said("m"), finished, you("c"), started, finished);
-  assert.deepEqual(turns.queue, []);
-  assert.deepEqual(turns.all.map((turn) => turn.items.map((item) => item.key)), [["a", "3", "b", "m"], ["c"]]);
-});
-
 const planned: EventKind[] = [you("a"), started, plan("doing", "pending"), step("1", "read", "a"), plan("done", "doing"), said("m")];
 const goingPlan = (turn: Turn) => stretches(turn).at(-1)!.plan?.items.map((item) => item.status);
 
@@ -1100,30 +1094,6 @@ test("what was found is somewhere in the conversation, also when it's folded or 
   assert.deepEqual(spot(7), [0, "answer q", null]);
   assert.deepEqual(spot(10), [0, null, null], "nothing shows it, so it's the turn before");
   assert.deepEqual(spot(12), [1, "12", "1"], "another turn's step can have the same ID");
-});
-
-const sent = (id: string, words = "Also the docs", at_ms = 0): Sending => ({ id, at_ms, queued: true, starts: false, goes_back: false, busy: true, waits_for: null, handed_to: null, is_only_here: false, not_sent: null, held: false, from: null, content: [{ type: "text", text: words }] });
-
-test("a message that an older worker gave an ID of its own isn't there twice", () => {
-  const turns = turnsOf(started);
-  const [first, second] = [sent("mine"), sent("mine too")];
-  assert.ok(turns.isStillSending(first));
-  turns.apply({ seq: 2, at_ms: 1000, ...queued("theirs", "Also the docs") });
-  assert.ok(!turns.isStillSending(first));
-  assert.ok(turns.isStillSending(second), "the same words sent again are another message");
-  turns.apply({ seq: 3, at_ms: 2000, ...queued("theirs too", "Also the docs") });
-  assert.ok(!turns.isStillSending(second));
-  assert.ok(!turns.isStillSending(first));
-});
-
-test("the same words from before, or that arrived as another message of yours, aren't what's being sent", () => {
-  const turns = turnsOf(started);
-  const [first, second] = [sent("mine"), sent("mine too")];
-  turns.isStillSending(first);
-  turns.apply({ seq: 2, at_ms: 1000, ...queued("mine", "Also the docs") });
-  assert.ok(!turns.isStillSending(first));
-  assert.ok(turns.isStillSending(second));
-  assert.ok(turns.isStillSending(sent("later", "Also the docs", MINUTE)));
 });
 
 const used = (id: string, title: string, base64: string): EventKind => ({ kind: "screen_used", by: "toy", id, title, content: [{ type: "image", mime: "image/jpeg", data: { base64 } }] });
