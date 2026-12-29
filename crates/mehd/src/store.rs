@@ -528,9 +528,6 @@ impl Store {
         db.pragma_update(None, "foreign_keys", true)?;
         migrate(&mut db, path, &STEPS)?;
         ledger::renew_after_a_change(&db)?;
-        if let Err(error) = ports::give_missing(&mut db) {
-            meh_telemetry::report!(error, "couldn't give every thread a port");
-        }
         let mut store = Self::of(db, path);
         let home = path.and_then(Path::parent);
         store.home = home.map(|home| Home(home.to_owned()));

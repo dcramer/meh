@@ -143,22 +143,6 @@ fn offer_as_suggest(mut arguments: Value) -> Result<Value, &'static str> {
     Ok(arguments)
 }
 
-fn only_html(mut arguments: Value) -> Result<Value, &'static str> {
-    if arguments["kind"] != "html" {
-        return Err(
-            "this shows only HTML now. Put Markdown and tables in your answer, and draw a chart \
-             as HTML",
-        );
-    }
-    let html = arguments["content"].take();
-    let mut out = Map::new();
-    out.insert("html".to_owned(), html);
-    if !arguments["title"].is_null() {
-        out.insert("title".to_owned(), arguments["title"].take());
-    }
-    Ok(Value::Object(out))
-}
-
 const fn argument(name: &'static str, kind: Kind, about: &'static str) -> Argument {
     Argument {
         name,
@@ -528,7 +512,7 @@ pub const TOOLS: &[Tool] = &[
             )
             .min(1),
         ],
-        before: &[renamed("update_plan")],
+        before: &[],
         loading: ToolLoading::Eager,
         annotations: Annotations::NON_DESTRUCTIVE,
     },
@@ -876,7 +860,7 @@ pub const TOOLS: &[Tool] = &[
             )
             .range(1, 9),
         ],
-        before: &[renamed("ask_user")],
+        before: &[],
         loading: ToolLoading::Eager,
         annotations: Annotations::NON_DESTRUCTIVE,
     },
@@ -915,7 +899,7 @@ pub const TOOLS: &[Tool] = &[
                 working. Not for progress updates or your final reply (write those normally). To \
                 ask a question, use user_ask.",
         arguments: &[text("message", "Markdown content shown verbatim to the person").required()],
-        before: &[renamed("reply")],
+        before: &[],
         loading: ToolLoading::Eager,
         annotations: Annotations::NON_DESTRUCTIVE,
     },
@@ -924,7 +908,7 @@ pub const TOOLS: &[Tool] = &[
         about: "Post a compact one-line status milestone in the timeline without pausing. For \
                 verbatim text or drafts, use user_reply; for questions, use user_ask.",
         arguments: &[text("message", "One-line status note").required()],
-        before: &[renamed("notify")],
+        before: &[],
         loading: ToolLoading::Default,
         annotations: Annotations::NON_DESTRUCTIVE,
     },
@@ -998,10 +982,7 @@ pub const TOOLS: &[Tool] = &[
             PAGE_FILE,
             text("title", "Short title for the page"),
         ],
-        before: &[Before {
-            name: "show",
-            now: only_html,
-        }],
+        before: &[],
         loading: ToolLoading::Default,
         annotations: Annotations::NON_DESTRUCTIVE,
     },
@@ -1029,7 +1010,7 @@ pub const TOOLS: &[Tool] = &[
             text("url", "http(s):// URL or local port number (e.g. \"3000\")").required(),
             text("title", "Short tab title"),
         ],
-        before: &[renamed("preview")],
+        before: &[],
         loading: ToolLoading::Default,
         annotations: Annotations {
             open_world: true,
@@ -1318,8 +1299,11 @@ mod tests {
             assert!(!listed.contains(&format!("\"{}\"", before.name)));
             assert!(TOOLS.iter().all(|tool| tool.name != before.name));
         }
-        let asks = json!({"question": "Which?"});
-        assert_eq!(as_now("ask_user", asks.clone()), Ok(("user_ask", asks)));
+        let files = json!({"files": ["dot.gif"]});
+        assert_eq!(
+            as_now("image_show", files.clone()),
+            Ok(("file_show", files))
+        );
         assert_eq!(
             as_now(
                 "thread_offer",
@@ -1388,21 +1372,6 @@ mod tests {
         is(json!({"on": "checks"}), json!({"on": ["checks"]}));
         let now = json!({"on": ["a"], "why": "it", "deadline": "5m"});
         is(now.clone(), now);
-    }
-
-    #[test]
-    fn what_was_shown_before_is_a_page_or_says_where_it_goes_now() {
-        let page = json!({"kind": "html", "title": "Two", "content": "<p>Hi"});
-        let now = json!({"html": "<p>Hi", "title": "Two"});
-        assert_eq!(as_now("show", page), Ok(("html_show", now)));
-        let no_title = json!({"kind": "html", "content": "<p>Hi"});
-        assert_eq!(
-            as_now("show", no_title),
-            Ok(("html_show", json!({"html": "<p>Hi"})))
-        );
-        for other in [json!({"content": "# Hi"}), json!({"kind": "table"})] {
-            assert!(as_now("show", other).unwrap_err().contains("your answer"));
-        }
     }
 
     #[test]

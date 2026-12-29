@@ -928,15 +928,6 @@ impl Store {
         Ok(false)
     }
 
-    pub fn was_told_anything(&self, thread: ThreadId) -> Result<bool> {
-        let known = "SELECT EXISTS (
-             SELECT 1 FROM inbox
-             WHERE thread = ?1 AND NOT (state = 'withdrawn' AND event IS NULL)
-         )";
-        let its = [thread.to_string()];
-        Ok(self.db.query_row(known, its, |row| row.get(0))?)
-    }
-
     pub fn has_started_subthreads(&self, thread: ThreadId) -> Result<bool> {
         let has = "SELECT EXISTS (
              SELECT 1 FROM events WHERE thread = ?1 AND (

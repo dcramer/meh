@@ -1288,11 +1288,7 @@ impl Worker {
 
     pub fn has_begun(&self, thread: ThreadId) -> Result<bool> {
         let store = &self.shared.store;
-        Ok(store.with(|store| {
-            Ok::<_, StoreError>(
-                store.summary(thread)?.is_some() && store.was_told_anything(thread)?,
-            )
-        })?)
+        Ok(store.with(|store| Ok::<_, StoreError>(store.summary(thread)?.is_some()))?)
     }
 
     pub async fn create_alone(&self, new: NewThread, only: &OnlyStart) -> Result<ThreadId> {
@@ -1308,28 +1304,6 @@ impl Worker {
         validate_initial_message(&new.content, new.device.is_some())?;
         let thread = new.id;
         if self.summary(thread).is_ok() {
-            let was_told = self
-                .shared
-                .store
-                .with(|store| store.was_told_anything(thread))?;
-            if !was_told {
-                for note in noted(new.notes) {
-                    self.record(thread, note).await?;
-                }
-                let mut content = new.content;
-                self.shared.media.describe(&mut content).await;
-                let first = Command::Send {
-                    id: new.message,
-                    content,
-                    device: new.device,
-                    from: new.sender,
-                    seen: None,
-                    settles_new_task: false,
-                    reply_to,
-                    traceparent: meh_telemetry::here(),
-                };
-                self.ask(thread, first).await?;
-            }
             return Ok(thread);
         }
         let store = &self.shared.store;

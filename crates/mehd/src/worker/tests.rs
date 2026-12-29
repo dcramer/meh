@@ -1325,32 +1325,6 @@ async fn a_deleted_thread_isnt_started_again() {
 }
 
 #[tokio::test]
-async fn a_thread_that_never_got_its_message_gets_it_when_started_again() {
-    let mut bench = Bench::new();
-    let new = bench.new_thread("one");
-    let thread = new.id;
-    let created = EventKind::Created {
-        title: "one".into(),
-        profile: new.profile,
-        choice: new.choice.clone(),
-        parent: None,
-        is_sandboxed: false,
-    };
-    let local = Local {
-        repo: new.repo.clone(),
-        ..Local::default()
-    };
-    let mut store = Store::open(&bench.dir.join("threads.db")).unwrap();
-    store
-        .create(thread, new.target, 1, vec![created], &local)
-        .unwrap();
-    drop(store);
-    bench.restart();
-    bench.worker.create(new).await.unwrap();
-    assert_eq!(people_said(&bench, thread), ["one"]);
-}
-
-#[tokio::test]
 async fn a_big_picture_reaches_the_agent() {
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;

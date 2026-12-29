@@ -633,9 +633,9 @@ async fn an_agent_shows_its_page() {
             .unwrap(),
         json!({"shown": true, "title": "Dot"})
     );
-    let as_before = json!({"kind": "html", "content": page, "title": "Dot"});
+    let inline = json!({"html": page, "title": "Dot"});
     assert_eq!(
-        serde_json::from_str::<serde_json::Value>(&place.use_tool(&own, "show", as_before))
+        serde_json::from_str::<serde_json::Value>(&place.use_tool(&own, "html_show", inline))
             .unwrap(),
         json!({"shown": true, "title": "Dot"})
     );

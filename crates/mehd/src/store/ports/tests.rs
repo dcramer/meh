@@ -125,24 +125,3 @@ fn of_old_threads_that_share_a_port_the_oldest_in_use_keeps_it() {
     let twice = r#"UPDATE threads SET local = '{"port":20001}' WHERE id = '7'"#;
     assert!(db.execute(twice, []).is_err(), "the database refuses it");
 }
-
-#[test]
-fn old_threads_that_lost_their_port_have_another_as_soon_as_its_open() {
-    let mut store = Store::prepare(from_before(), None).unwrap();
-    let ports = |store: &Store| {
-        let all = locals(&store.db).into_iter();
-        let port = |local: String| {
-            let local: serde_json::Value = serde_json::from_str(&local).ok()?;
-            local["port"].as_u64()
-        };
-        all.map(port).collect::<Vec<_>>()
-    };
-    let given = ports(&store);
-    let has: Vec<_> = given.iter().map(Option::is_some).collect();
-    let but_the_removed_and_the_broken = [true, true, true, true, false, true, true, false, true];
-    assert_eq!(has, but_the_removed_and_the_broken);
-    let each: BTreeSet<_> = given.iter().flatten().collect();
-    assert_eq!(each.len(), 7, "{given:?}");
-    give_missing(&mut store.db).unwrap();
-    assert_eq!(ports(&store), given);
-}

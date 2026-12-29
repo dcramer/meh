@@ -1,6 +1,6 @@
 use super::{Local, Result};
 use meh_proto::id::ThreadId;
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension};
 use std::{collections::HashSet, net::TcpListener, ops::Range};
 
 pub const STEP: &str = include_str!("ports.sql");
@@ -18,36 +18,6 @@ pub fn with_its_port(db: &Connection, thread: ThreadId, local: &Local) -> Result
         port,
         ..local.clone()
     })
-}
-
-pub fn give_missing(db: &mut Connection) -> Result<()> {
-    let without = {
-        let mut query = db.prepare(
-            "SELECT id FROM threads WHERE iif(
-                 json_valid(local),
-                 local ->> '$.port' IS NULL AND NOT coalesce(local ->> '$.removed', 0),
-                 0
-             )",
-        )?;
-        let rows = query.query_map([], |row| row.get::<_, String>(0))?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()?
-    };
-    if without.is_empty() {
-        return Ok(());
-    }
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let mut taken = taken(&tx)?;
-    for thread in without {
-        let Some(port) = free(&taken, PORTS, nobody_listens) else {
-            break;
-        };
-        taken.insert(port);
-        tx.execute(
-            "UPDATE threads SET local = json_set(local, '$.port', ?2) WHERE id = ?1",
-            params![thread, port],
-        )?;
-    }
-    Ok(tx.commit()?)
 }
 
 fn saved(db: &Connection, thread: ThreadId) -> Result<Option<u16>> {
