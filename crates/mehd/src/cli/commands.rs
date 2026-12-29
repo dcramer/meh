@@ -392,6 +392,36 @@ mod tests {
     }
 
     #[test]
+    fn no_command_answers_a_permission_request_not_even_a_hidden_one() {
+        fn each(prefix: &str, command: &clap::Command, all: &mut Vec<String>) {
+            for sub in command.get_subcommands() {
+                let names = [sub.get_name()].into_iter().chain(sub.get_all_aliases());
+                all.extend(names.map(|name| format!("{prefix}{name}")));
+                each(&format!("{prefix}{} ", sub.get_name()), sub, all);
+            }
+        }
+        let mut all = vec![];
+        each("", &Cli::command(), &mut all);
+        assert!(all.contains(&"device block".to_owned()), "{all:?}");
+        let answers = [
+            "permission",
+            "request",
+            "review",
+            "approve",
+            "allow",
+            "agree",
+            "decline",
+        ];
+        for word in answers {
+            let named = all.iter().find(|name| name.contains(word));
+            assert_eq!(named, None, "it would let an agent answer");
+            let args = ["meh", word, "1"].map(std::ffi::OsString::from);
+            assert!(super::super::plumbing::read(&args).is_none(), "{word}");
+            assert!(Cli::try_parse_from(args).is_err(), "{word}");
+        }
+    }
+
+    #[test]
     fn where_to_listen_is_kept_named_or_found_again() {
         let named = |all: &[&str]| {
             let all: Result<Vec<Listen>, _> = all.iter().map(|it| it.parse()).collect();

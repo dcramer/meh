@@ -14,7 +14,11 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use meh_link::shared::{Connector, For, McpServer, Project, UsedIn, Whose};
+use meh_link::{
+    api::connectors::{GetOffers, Needs},
+    servers::{LeadsTo, host_in_sight},
+    shared::{Connector, For, McpServer, Project, UsedIn, Whose},
+};
 use meh_proto::id::ConnectorId;
 use std::sync::{Arc, Mutex};
 
@@ -229,6 +233,44 @@ async fn a_known_one_is_added_by_name_and_its_sign_in_is_said() {
         says.contains("Linear is there already") && says.contains("needs a sign-in"),
         "{says}"
     );
+}
+
+#[tokio::test]
+async fn a_request_names_each_connector_as_settings_offers_it() {
+    let shop = Shop::new().await;
+    let used_in = For::Project(shop.project).into();
+    let asked = GetOffers {
+        used_in,
+        ..GetOffers::default()
+    };
+    let who = shop.office.who(shop.office.laptop);
+    let offers = connectors::get_offers(shop.office.gateway.clone(), who, asked);
+    let offers = offers.await.unwrap().offers;
+    let mut asked = 0;
+    for offer in offers.iter().filter(|its| its.places.is_empty()) {
+        let answer = shop.asks(&offer.name, json!({"name": offer.name})).await;
+        let id = answer.unwrap().permission.unwrap();
+        let question = shop.office.question(id).unwrap().question;
+        assert_eq!(question.title, format!("Add {}?", offer.name));
+        assert_eq!(question.button, "Add");
+        assert!(question.asker.is_some(), "only a request says who asks");
+        assert_eq!(offer.ask_first, None, "Settings adds it at once");
+        let its = &question.extensions[0];
+        assert_eq!(its.brings[0].more.as_deref(), Some(&*offer.about));
+        let address = its.may[0].more.as_deref().unwrap();
+        let host = host_in_sight(address);
+        assert_eq!(its.may[0].words, format!("Connect to {host}"));
+        if offer.name == "Linear" {
+            let site = LeadsTo::Host("linear.app".to_owned());
+            assert_eq!(offer.leads_to, site, "Settings shows only the site");
+            assert_eq!(address, LINEAR, "a request shows the whole address");
+        }
+        let signs_in = its.may.iter().any(|line| line.icon == "log-in");
+        assert_eq!(signs_in, offer.needs != Needs::Nothing, "{}", offer.name);
+        shop.office.says_no(id).unwrap();
+        asked += 1;
+    }
+    assert!(asked > 5, "{asked} were compared");
 }
 
 #[tokio::test]

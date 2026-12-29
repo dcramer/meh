@@ -3,7 +3,7 @@ use crate::{
     gateway::{
         base::secrets::SecretId,
         bench::remote_repository::RemoteRepository,
-        components::extensions::add_repository,
+        components::extensions::{add_repository, get_extensions},
         shared::repositories::look_again,
         workflows::{
             permissions::{message_arrives, message_is_delivered},
@@ -15,7 +15,7 @@ use crate::{
 use meh_link::{
     api::{
         Hidden,
-        extensions::{AddRepository, RunsOn},
+        extensions::{AddRepository, GetExtensions, RunsOn, shown::Does},
         threads::DeleteThread,
         work::{Doing, Key, Kind},
     },
@@ -32,6 +32,7 @@ const SHIP: &str = "---\nname: ship\ndescription: Ships it\n---\nShip it.";
 struct Shop {
     office: Office,
     repository: RemoteRepository,
+    folder: Option<meh_testing::TestDir>,
 }
 
 struct Files(Vec<(String, String)>);
@@ -109,7 +110,11 @@ impl Shop {
         repository.commits(&files.committed());
         office.says_hello(&[(office.thread, its())]);
         office.works();
-        Self { office, repository }
+        Self {
+            office,
+            repository,
+            folder: None,
+        }
     }
 
     async fn toy() -> Self {
@@ -129,6 +134,26 @@ impl Shop {
         answer
             .permission
             .unwrap_or_else(|| panic!("{}", answer.for_the_agent))
+    }
+
+    async fn stays_refused_here_and_elsewhere(&mut self, with: Value, says: &str) {
+        for goes_on in ["at once", "after a restart", "after a move"] {
+            match goes_on {
+                "after a restart" => self.office.restarts(),
+                "after a move" => {
+                    let (new, folder) = self.office.bench.moved_from(&self.office.gateway);
+                    self.office.gateway = new;
+                    self.office.comes_back();
+                    self.office.works();
+                    self.folder = Some(folder);
+                }
+                _ => {}
+            }
+            self.repository.requests();
+            let why = self.asks(goes_on, with.clone()).await.unwrap_err();
+            assert!(why.contains(says), "{goes_on}: {why}");
+            assert_eq!(self.repository.requests(), (0, 0), "{goes_on}");
+        }
     }
 
     async fn asked_for_toy(&self, call: &str) -> PermissionId {
@@ -286,11 +311,44 @@ impl Shop {
         })
     }
 
-    async fn installs_toy(&self) -> (String, bool) {
+    async fn asks_in_settings(&self, extension: &str) -> Question {
+        let is_its = |does: &Does| match does {
+            Does::AddsFromRepository(asked) => asked.extension == extension,
+            _ => false,
+        };
+        let read = async || {
+            let who = self.office.who(self.office.laptop);
+            let gateway = self.office.gateway.clone();
+            let list = get_extensions(gateway, who, GetExtensions {})
+                .await
+                .unwrap();
+            let rows = list.sections.into_iter().flat_map(|its| its.rows);
+            let mut buttons = rows.filter_map(|row| row.button);
+            buttons.find(|button| is_its(&button.does))?.asks
+        };
+        meh_testing::until(read, Option::is_some).await.unwrap()
+    }
+
+    fn asks_the_same_as(&self, id: PermissionId, settings: &Question) {
+        let asked = self.office.question(id).unwrap().question;
+        let asker = asked.asker.clone();
+        assert!(asker.is_some(), "only a request says who asks");
+        let settings = Question {
+            asker,
+            ..settings.clone()
+        };
+        assert_eq!(asked, settings);
+    }
+
+    fn has_its_project(&self) {
         let project = self.office.gateway.index().threads[&self.office.thread].project;
         self.office.edits(|state| {
             state.projects.insert(project, Default::default());
         });
+    }
+
+    async fn installs_toy(&self) -> (String, bool) {
+        self.has_its_project();
         let id = self.asked_for_toy("1").await;
         let heard = self.says_yes_and_hears(id).await;
         let request = self.office.gateway.with(|core| {
@@ -522,14 +580,15 @@ async fn it_looks_for_five_new_repositories_until_the_person_writes() {
         last = asked.unwrap().permission;
     }
     shop.office.says_no(last.unwrap()).unwrap();
-    let why = asks(&shop, 6, "acme/none-6".into()).await.unwrap_err();
-    assert!(why.contains("looked for 5 repositories already"), "{why}");
+    let another = json!({"repository": "acme/none-6"});
+    let says = "looked for 5 repositories already";
+    shop.stays_refused_here_and_elsewhere(another, says).await;
     shop.office.writes("Go on").await;
     asks(&shop, 7, "acme/none-7".into()).await.unwrap();
 }
 
 #[tokio::test]
-async fn all_agents_together_look_twenty_times_an_hour_also_after_a_restart() {
+async fn all_agents_together_look_twenty_times_an_hour() {
     let mut shop = Shop::toy().await;
     shop.office.gateway.with(|core| {
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
@@ -543,11 +602,9 @@ async fn all_agents_together_look_twenty_times_an_hour_also_after_a_restart() {
         })
         .unwrap();
     });
-    shop.office.restarts();
-    let why = shop.asks("1", json!({"repository": PUBLIC})).await;
-    let why = why.unwrap_err();
-    assert!(why.contains("20 repositories in the last hour"), "{why}");
-    assert_eq!(shop.repository.requests(), (0, 0));
+    let says = "20 repositories in the last hour";
+    shop.stays_refused_here_and_elsewhere(json!({"repository": PUBLIC}), says)
+        .await;
 }
 
 #[tokio::test]
@@ -635,6 +692,32 @@ async fn one_thats_used_only_elsewhere_is_asked_for_as_if_it_was_new() {
         let has_read = async || shop.lists_another_than(&before);
         meh_testing::until(has_read, |its| *its).await;
     }
+}
+
+#[tokio::test]
+async fn settings_and_a_request_ask_in_the_same_words() {
+    let shop = Shop::with(Files::new().with_a_page_and_tools("toy")).await;
+    shop.has_its_project();
+    let first = shop.asked_for_toy("1").await;
+    let unlisted = shop.office.question(first).unwrap().question;
+    shop.adds_in_settings().await;
+    let to_add = shop.asks_in_settings(TOY).await;
+    assert_eq!(to_add.button, "Add");
+    assert!(!to_add.extensions[0].may.is_empty());
+    shop.asks_the_same_as(first, &to_add);
+    let detail = |question: &Question| question.source.clone().unwrap().detail;
+    let adds = "Also adds Acme/tools to your repositories, so updates are found.";
+    let expected = format!("{}. {adds}", detail(&to_add));
+    assert_eq!(detail(&unlisted), expected, "it's not listed yet");
+
+    shop.says_yes_and_hears(first).await;
+    let toy = Files::new().with_tools("toy");
+    shop.repository.pushes(&toy.committed());
+    shop.looks_again();
+    let to_update = shop.asks_in_settings(TOY).await;
+    assert_eq!(to_update.button, "Update");
+    let second = shop.asked_for_toy("2").await;
+    shop.asks_the_same_as(second, &to_update);
 }
 
 #[tokio::test]
@@ -857,8 +940,8 @@ async fn a_thread_looks_ten_times_until_a_new_message_and_not_again_for_an_old_o
         let why = shop.asks(&format!("call-{one}"), kite()).await.unwrap_err();
         assert!(why.contains("no extension of that name"), "{why}");
     }
-    let why = shop.asks("11", kite()).await.unwrap_err();
-    assert!(why.contains("10 times already"), "{why}");
+    shop.stays_refused_here_and_elsewhere(kite(), "10 times already")
+        .await;
     shop.accepts(message);
     let why = shop.asks("12", kite()).await.unwrap_err();
     assert!(why.contains("10 times already"), "{why}");

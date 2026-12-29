@@ -39,7 +39,10 @@ use std::{
     fs,
     io::Write as _,
     net::{Ipv4Addr, SocketAddr, TcpListener},
-    os::unix::fs::{PermissionsExt as _, symlink},
+    os::unix::{
+        fs::{PermissionsExt as _, symlink},
+        net::UnixListener,
+    },
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -452,6 +455,28 @@ async fn whats_outside_cant_be_read_written_or_reached() {
     assert!(its.runs(&localhost).await.is_err());
     let internet = format!("bash -c '{}'", reach("1.1.1.1/443"));
     assert!(its.runs(&internet).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_cant_reach_mehds_own_socket() {
+    needs_a_sandbox().await;
+    let its = Sandboxed::new();
+    let run = its.folder.join("meh/run");
+    fs::create_dir_all(&run).unwrap();
+    let socket = run.join("mehd.sock");
+    let mehd = UnixListener::bind(&socket).unwrap();
+    mehd.set_nonblocking(true).unwrap();
+    let reaches = format!(
+        "curl --silent --max-time 1 --unix-socket '{}' http://meh/",
+        socket.display()
+    );
+    let mut outside = std::process::Command::new("sh");
+    outside.args(["-c", &reaches]).output().unwrap();
+    mehd.accept().expect("it can be reached from outside");
+    its.runs("curl --version").await.unwrap();
+    assert!(its.runs(&reaches).await.is_err());
+    let nobody = mehd.accept().unwrap_err();
+    assert_eq!(nobody.kind(), std::io::ErrorKind::WouldBlock);
 }
 
 #[tokio::test(flavor = "multi_thread")]

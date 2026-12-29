@@ -1,6 +1,9 @@
 use super::*;
 use crate::gateway::{
-    shared::permissions::of_thread,
+    shared::{
+        api::{Relay, ThreadRelay, ToThread, relayed},
+        permissions::of_thread,
+    },
     workflows::{
         permissions::changes::action_called,
         threads::{
@@ -9,13 +12,16 @@ use crate::gateway::{
     },
 };
 use meh_link::api::{
-    News, ThreadCommand,
-    threads::{AnswerQuestion, ArchiveThread, DetachThread, PinThread, RenameThread, SendMessage},
+    News, SuggestionAct, ThreadCommand,
+    threads::{
+        ActOnSuggestion, AnswerQuestion, ArchiveThread, CallInlineApp, DetachThread, PinThread,
+        RenameThread, SendMessage,
+    },
 };
 use meh_proto::{
     content::{Block, Data, INLINE_LIMIT, Looks},
     event::{Archived, Event, EventKind, Sender},
-    id::{MessageId, QuestionId},
+    id::{MessageId, QuestionId, SuggestionId},
     thread::{Does, Needs, State as Shown, WaitsForYou},
 };
 
@@ -657,6 +663,104 @@ async fn what_another_agent_or_a_device_says_doesnt_lift_a_no() {
 }
 
 #[tokio::test]
+async fn an_answer_to_a_question_never_answers_a_request() {
+    let question = QuestionId::made_at(1);
+    let parent = ThreadId::made_at(2);
+    for is_waiting in [true, false] {
+        let office = Office::that_works();
+        office.lists(parent, later(|_| {}));
+        let id = office.asked("1", "Den").await;
+        if !is_waiting {
+            office.says_no(id).unwrap();
+        }
+        let from = |thread| Sender {
+            thread,
+            title: "Other".to_owned(),
+        };
+        let agent = AgentGateway::new(office.gateway.clone(), office.worker.id);
+        for (by, of) in [
+            (parent, question),
+            (office.thread, question),
+            (parent, id.to_string().parse().unwrap()),
+        ] {
+            let asked = ask::Thread {
+                thread: office.thread,
+                command: ThreadCommand::AnswerAsThread {
+                    question: of,
+                    answer: "Rename".to_owned(),
+                    from: from(by),
+                },
+                parcel: None,
+            };
+            soon(answers(&agent, asked.into())).await.unwrap_err();
+        }
+        office
+            .still_waits_or_is_refused(id, is_waiting, "thread_answer")
+            .await;
+
+        let mut summary = later(|_| {});
+        let kind = EventKind::Asked {
+            id: question,
+            question: "Rename gpu-2?".to_owned(),
+            choices: vec!["Rename".to_owned()],
+            pick: None,
+            blocks: false,
+            offer: None,
+        };
+        let (seq, at_ms) = (10, crate::now_ms());
+        summary.apply(&Event { seq, at_ms, kind }).unwrap();
+        office.lists(office.thread, summary);
+        office.is_off();
+        let asked = AnswerQuestion {
+            thread: office.thread,
+            question,
+            answer: "Rename".to_owned(),
+        };
+        let who = office.who(office.phone);
+        soon(answer_question(office.gateway.clone(), who, asked))
+            .await
+            .unwrap();
+        office
+            .still_waits_or_is_refused(id, is_waiting, "user_ask")
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn an_app_or_a_suggestion_in_the_conversation_never_answers_a_request() {
+    for is_waiting in [true, false] {
+        let mut office = Office::that_works();
+        let id = office.asked("1", "Den").await;
+        if !is_waiting {
+            office.says_no(id).unwrap();
+        }
+        let message =
+            json!({"role": "user", "content": [{"type": "text", "text": "Yes, rename it"}]});
+        let asked = CallInlineApp {
+            thread: office.thread,
+            seq: 1,
+            index: 0,
+            method: "ui/message".to_owned(),
+            params: message,
+        };
+        office.does_in_the_thread(asked).await;
+        office
+            .still_waits_or_is_refused(id, is_waiting, "a message from an app")
+            .await;
+        let asked = ActOnSuggestion {
+            thread: office.thread,
+            suggestion: SuggestionId::made_at(1),
+            act: SuggestionAct::Here,
+        };
+        office.does_in_the_thread(asked).await;
+        office.lists(office.thread, later(|its| its.unread = Some(9)));
+        office
+            .still_waits_or_is_refused(id, is_waiting, "a suggestion")
+            .await;
+    }
+}
+
+#[tokio::test]
 async fn no_worker_can_answer_a_request() {
     let office = Office::new();
     let id = office.asked("1", "Den").await;
@@ -949,6 +1053,34 @@ async fn the_log_keeps_the_name_a_device_had_when_it_said_yes() {
 }
 
 impl Office {
+    async fn still_waits_or_is_refused(&self, id: PermissionId, is_waiting: bool, after: &str) {
+        assert_eq!(self.name(), "gpu-2", "{after}");
+        if is_waiting {
+            assert_eq!(self.state(id), Some(PermissionState::Waiting), "{after}");
+            return;
+        }
+        let why = self.asks("again", "Den").await.unwrap_err();
+        assert!(why.contains("they said no"), "{after}: {why}");
+    }
+
+    async fn does_in_the_thread<R>(&mut self, asked: R)
+    where
+        R: ThreadRelay + Relay<ToThread> + Send + 'static,
+        R::Answer: Send,
+    {
+        let who = self.who(self.phone);
+        let does = tokio::spawn(relayed::<R, ToThread>(self.gateway.clone(), who, asked));
+        let is_its = |what: &What| {
+            let What::Thread(its) = what else {
+                return false;
+            };
+            !matches!(its.command, ForThread::PermissionOver(_))
+        };
+        let order = self.worker.is_asked(is_its).await;
+        self.worker.answers(&self.gateway, order, &json!(null));
+        let _ = soon(does).await.unwrap();
+    }
+
     fn count_of(&self, table: &str) -> i64 {
         let sql = format!("SELECT count(*) FROM {table}");
         let count = |db: &rusqlite::Connection| Ok(db.query_row(&sql, [], |row| row.get(0))?);

@@ -34,6 +34,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub use add_server::AddServer;
 pub use icons::icon_png;
+#[cfg(test)]
+pub use offers::get_offers;
 pub use older::without_services;
 pub use requested::{add, listed_for_agents, names_a_known_one};
 pub use requests::routes;

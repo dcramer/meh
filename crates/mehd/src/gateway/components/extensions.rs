@@ -31,7 +31,7 @@ pub use repository_look::LookForRepository;
 pub use requests::add_repository;
 pub use requests::{files_for_device, routes};
 #[cfg(test)]
-pub use requests::{get_offers, get_package};
+pub use requests::{get_extensions, get_offers, get_package};
 pub use shipped::{App, Apps, comes_with_meh};
 pub use store::packages_of_their_own;
 pub use updating::{forget_what_acts_while_off, put_in};

@@ -32,8 +32,8 @@ use axum::{Router, extract::Request, response::Response};
 use meh_link::{
     answer::Failure,
     api::{
-        HeldMessage, Index, Listed, Notifications, Order, Report, States, There, Threads, What,
-        WorkerInfo,
+        HeldMessage, Index, Listed, Moved, Notifications, Order, Report, States, There, Threads,
+        What, WorkerInfo,
         agents::Models,
         extensions::KeepExtension,
         mcp::Links,
@@ -43,7 +43,7 @@ use meh_link::{
         tools::ConnectorTools,
     },
     keys::DeviceKey,
-    pairing::{Code, DeviceKind, Introduction, Joining},
+    pairing::{Bytes, Code, DeviceKind, Introduction, Joining},
     shared::{
         Connector, McpServer, Profile, State,
         setting::{CantSet, Setting},
@@ -268,6 +268,27 @@ impl Bench {
         let copy = meh_testing::TestDir::new();
         self.copies_to(&copy);
         Kept::by(&self.opened_in(&copy))
+    }
+
+    pub(super) fn moved_from(&self, gateway: &Gateway) -> (Gateway, meh_testing::TestDir) {
+        let (id, key) = (DeviceId::made_at(now_ms()), DeviceKey::generate());
+        let new = Moved {
+            gateway: id,
+            key: key.public(),
+            name: "elsewhere".to_owned(),
+            addresses: vec![],
+            certificate: Bytes(vec![0; 32]),
+        };
+        let folder = meh_testing::TestDir::new();
+        let (_, database) = gateway.copy_database_for(&new).unwrap();
+        std::fs::copy(database.path(), folder.join("gateway.db")).unwrap();
+        let world = Elsewhere {
+            github: self.github.clone(),
+            apps: self.apps.clone(),
+            openai: self.openai.clone(),
+            ..Elsewhere::usual(Internet::nowhere())
+        };
+        (opened(&folder, id, key, world), folder)
     }
 
     fn copies_to(&self, copy: &Path) {

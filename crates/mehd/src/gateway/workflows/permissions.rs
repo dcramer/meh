@@ -200,7 +200,7 @@ async fn approve_permission(
     })
 }
 
-async fn decline_permission(
+pub(super) async fn decline_permission(
     gateway: Gateway,
     caller: Caller,
     asked: DeclinePermission,

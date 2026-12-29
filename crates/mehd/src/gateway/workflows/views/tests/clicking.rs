@@ -3,12 +3,15 @@ use crate::{
     gateway::{
         Step,
         components::views::{self, Receipt},
-        workflows::threads::does_whats_clicked,
+        workflows::{permissions::decline_permission, threads::does_whats_clicked},
     },
     now_ms,
 };
 use meh_extensions::Say;
-use meh_link::api::views::{ClickInPanel, Clicked, Did, Inside};
+use meh_link::api::{
+    permissions::{DeclinePermission, PermissionState},
+    views::{ClickInPanel, Clicked, Did, Inside},
+};
 use meh_proto::{event::Archived, id::ClickId};
 
 const DOES: &str = "render(thread) {
@@ -117,6 +120,41 @@ async fn a_page_that_never_stops_running_actions_is_stopped() {
     }
     let clicked = desk.clicks(desk.phone, &desk.click("looks", 31)).await;
     assert!(refused(clicked).contains("too many actions"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_click_answers_a_request_or_lifts_a_no() {
+    let desk = desk();
+    let agent = AgentGateway::new(desk.gateway.clone(), desk.worker.0);
+    let asks = async |call: &str| {
+        let asked = ask::Permission {
+            thread: desk.thread,
+            call: call.to_owned(),
+            change: "rename_device".to_owned(),
+            with: json!({"device": "gpu-2", "name": "Den"}),
+        };
+        for_agents::answers(&agent, asked.into()).await
+    };
+    let clicks_each = async |from: u64| {
+        for (at, does) in (from..).zip(["all", "starts", "chooses"]) {
+            let clicked = desk.clicks(desk.laptop.id, &desk.click(does, at)).await;
+            assert!(matches!(clicked.unwrap().did, Did::Done { .. }), "{does}");
+        }
+    };
+    asks("1").await.unwrap();
+    let id = *desk.gateway.index().permissions.keys().next().unwrap();
+    clicks_each(1).await;
+    let state = desk.gateway.index().permissions[&id].state;
+    assert_eq!(state, PermissionState::Waiting);
+
+    let declined = DeclinePermission { permission: id };
+    let who = desk.clicker(desk.phone);
+    decline_permission(desk.gateway.clone(), who, declined)
+        .await
+        .unwrap();
+    clicks_each(4).await;
+    let why = asks("2").await.unwrap_err().to_string();
+    assert!(why.contains("they said no"), "{why}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -19,6 +19,7 @@ use std::{
 
 const YES: &str = "over::permission::tests::only_a_second_look_says_yes_to_a_changed_request";
 const PAGE: &str = "over::permission::tests::a_page_opens_the_dialog_and_answers_nothing";
+const LINK: &str = "over::permission::tests::no_link_opens_the_dialog_or_answers";
 const ELSEWHERE: &str = "over::permission::tests::an_answer_from_elsewhere_takes_the_yes_away";
 const NEWER: &str = "over::permission::tests::what_it_cant_draw_gets_no_yes";
 const AWAY: &str = "over::permission::tests::without_the_gateway_theres_no_yes_until_its_back";
@@ -206,6 +207,43 @@ fn a_page_opens_the_dialog_and_answers_nothing() {
             its.row(permission, cx).unwrap().can_review,
             "it still waits"
         );
+    });
+}
+
+#[test]
+fn no_link_opens_the_dialog_or_answers() {
+    runs_in_a_window(LINK, Scenario::Permissions, async |shell, window, cx| {
+        let its = Its { shell, window };
+        draws(2, window, cx).await;
+        let (thread, permission) = its.request("Postgres", cx);
+        let to_thread = meh_client::link_to(thread);
+        let links = [
+            to_thread.clone(),
+            format!("{to_thread}?permission={permission}"),
+            format!("{to_thread}/permissions/{permission}/approve"),
+            format!("meh://permission/{permission}"),
+            format!("meh://permissions/{permission}/approve"),
+            "meh://extension/postgres".to_owned(),
+        ];
+        for is_open in [false, true] {
+            for link in &links {
+                if is_open {
+                    its.reviews("Postgres", cx).await;
+                    its.shows("Add Postgres?", cx).await;
+                    its.has_read_it(cx);
+                }
+                its.does(cx, |shell, window, cx| shell.open_link(link, window, cx));
+                draws(2, window, cx).await;
+                let row = its.row(permission, cx).unwrap();
+                assert_eq!(row.stage, PermissionStage::Waiting, "{link}");
+                assert!(row.can_review, "{link}");
+                if !is_open {
+                    assert!(!its.is_asking(cx), "{link}");
+                } else if its.is_asking(cx) {
+                    its.presses("escape", cx).await;
+                }
+            }
+        }
     });
 }
 
