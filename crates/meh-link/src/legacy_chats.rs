@@ -6,7 +6,6 @@ use crate::{
         Finished, GatewayRequest, Index, Listed, News, Report, StartThread, Starting,
         WorkerCommand, WorkerInfo, WorkerRequest,
         activity::{Activity, GetActivity, Part},
-        gateway_rpc,
         settings::{Change, ChangeSettings},
         skills::{GetChatSkills, GetProjectSkills},
         threads::{ArchivedThread, ListThreads, ListedThread, SearchThreads, SearchTitles},
@@ -372,6 +371,50 @@ impl Retarget for Report {
     }
 }
 
+impl Retarget for WorkerCommand {
+    fn retarget(&mut self, change: &impl Fn(ThreadTarget) -> ThreadTarget) {
+        match self {
+            Self::Skills(its) => its.retarget(change),
+            Self::KnownRepositories(_)
+            | Self::KnownCloneFolders(_)
+            | Self::LookForNew(_)
+            | Self::CloneTo(_)
+            | Self::UseFolder(_)
+            | Self::Checkout(_)
+            | Self::FindAccounts(_)
+            | Self::FindServers(_)
+            | Self::UseAgent(_)
+            | Self::UpdateAgent(_)
+            | Self::Models(_)
+            | Self::ReadGuide(_)
+            | Self::ReadGuidePart(_)
+            | Self::ReadGuideFile(_)
+            | Self::FindProjectIcon(_)
+            | Self::SetKey(_)
+            | Self::BeginAgentSignIn(_)
+            | Self::WhoSignedIn(_)
+            | Self::UseAgentPlatform(_)
+            | Self::DebugReport(_)
+            | Self::Diagnose(_)
+            | Self::LookForUpdate(_)
+            | Self::Update(_)
+            | Self::TakeBuild(_)
+            | Self::TakePart(_)
+            | Self::CouldHost(_)
+            | Self::CanReach(_)
+            | Self::CheckExtension(_)
+            | Self::CreateSpaceFolder(_)
+            | Self::DeleteSpaceFolder(_)
+            | Self::ReadSpaceMemory(_)
+            | Self::WriteSpaceMemory(_)
+            | Self::ReadSpaceFiles(_)
+            | Self::WriteSpaceFile(_)
+            | Self::RemoveSpaceFile(_)
+            | Self::Terminal(_) => {}
+        }
+    }
+}
+
 impl Retarget for GatewayRequest {
     fn retarget(&mut self, change: &impl Fn(ThreadTarget) -> ThreadTarget) {
         match self {
@@ -383,10 +426,43 @@ impl Retarget for GatewayRequest {
                 its.targets.retarget(change);
             }
             Self::Finished(its) => its.finished.retarget(change),
-            Self::Worker(gateway_rpc::Worker {
-                command: WorkerCommand::Skills(its),
-            }) => its.retarget(change),
-            _ => {}
+            Self::Worker(its) => its.command.retarget(change),
+            Self::State(_)
+            | Self::Notice(_)
+            | Self::NewestAgents(_)
+            | Self::Lend(_)
+            | Self::TryChatGpt(_)
+            | Self::LookAtConnector(_)
+            | Self::CancelElicitation(_)
+            | Self::Elicit(_)
+            | Self::DescribeConnector(_)
+            | Self::CopyOfSkill(_)
+            | Self::LookAtFolder(_)
+            | Self::MakeProject(_)
+            | Self::SecretsOfFound(_)
+            | Self::TakeOver(_)
+            | Self::Moved(_)
+            | Self::Pr(_)
+            | Self::Prs(_)
+            | Self::Checked(_)
+            | Self::FoundPr(_)
+            | Self::Skills(_)
+            | Self::Thread(_)
+            | Self::ShowScreen(_)
+            | Self::Read(_)
+            | Self::Turns(_)
+            | Self::Turn(_)
+            | Self::WidgetSteps(_)
+            | Self::Trail(_)
+            | Self::Things(_)
+            | Self::SendFile(_)
+            | Self::Watch(_)
+            | Self::Answered(_)
+            | Self::Describe(_)
+            | Self::Commits(_)
+            | Self::ArchiveWithParent(_)
+            | Self::Spaces(_)
+            | Self::StartSpace(_) => {}
         }
     }
 }
@@ -417,7 +493,50 @@ impl News {
             Self::NotOnTheList { listed, .. } => listed.retarget(&resolve),
             Self::Starting { starting, .. } => starting.retarget(&resolve),
             Self::Worker { info, .. } => info.projects_to_chats(known),
-            _ => {}
+            Self::ThreadGone { .. }
+            | Self::Space { .. }
+            | Self::HeldMessages { .. }
+            | Self::HeldAnswers { .. }
+            | Self::Permission { .. }
+            | Self::LeftTheList { .. }
+            | Self::App { .. }
+            | Self::Load { .. }
+            | Self::Quota { .. }
+            | Self::Models { .. }
+            | Self::AgentSignIn { .. }
+            | Self::SignIns { .. }
+            | Self::DeviceIs { .. }
+            | Self::ProfileIs { .. }
+            | Self::ExtensionIs { .. }
+            | Self::TagIs { .. }
+            | Self::Icons { .. }
+            | Self::ConnectorTools { .. }
+            | Self::Connector { .. }
+            | Self::Service { .. }
+            | Self::Todos { .. }
+            | Self::Pr { .. }
+            | Self::GitHub { .. }
+            | Self::SkillSources { .. }
+            | Self::ExtensionCatalogs { .. }
+            | Self::Work { .. }
+            | Self::Waiting { .. }
+            | Self::Updates { .. }
+            | Self::NewestAgents { .. }
+            | Self::NewestCommands { .. }
+            | Self::Alert { .. }
+            | Self::SignInAlert { .. }
+            | Self::DeviceAlert { .. }
+            | Self::DoorAlert { .. }
+            | Self::Notified { .. }
+            | Self::NotificationsSeen { .. }
+            | Self::NotificationsCleared { .. }
+            | Self::UpdatesFinished { .. }
+            | Self::Flags { .. }
+            | Self::LastHere { .. }
+            | Self::SlowMove { .. }
+            | Self::PanelsOpened { .. }
+            | Self::PagesUnread { .. }
+            | Self::Moved { .. } => {}
         }
     }
 
@@ -429,7 +548,50 @@ impl News {
             Self::NotOnTheList { listed, .. } => listed.retarget(&as_project),
             Self::Starting { starting, .. } => starting.retarget(&as_project),
             Self::Worker { info, .. } => info.chats_to_projects(chats),
-            _ => {}
+            Self::ThreadGone { .. }
+            | Self::Space { .. }
+            | Self::HeldMessages { .. }
+            | Self::HeldAnswers { .. }
+            | Self::Permission { .. }
+            | Self::LeftTheList { .. }
+            | Self::App { .. }
+            | Self::Load { .. }
+            | Self::Quota { .. }
+            | Self::Models { .. }
+            | Self::AgentSignIn { .. }
+            | Self::SignIns { .. }
+            | Self::DeviceIs { .. }
+            | Self::ProfileIs { .. }
+            | Self::ExtensionIs { .. }
+            | Self::TagIs { .. }
+            | Self::Icons { .. }
+            | Self::ConnectorTools { .. }
+            | Self::Connector { .. }
+            | Self::Service { .. }
+            | Self::Todos { .. }
+            | Self::Pr { .. }
+            | Self::GitHub { .. }
+            | Self::SkillSources { .. }
+            | Self::ExtensionCatalogs { .. }
+            | Self::Work { .. }
+            | Self::Waiting { .. }
+            | Self::Updates { .. }
+            | Self::NewestAgents { .. }
+            | Self::NewestCommands { .. }
+            | Self::Alert { .. }
+            | Self::SignInAlert { .. }
+            | Self::DeviceAlert { .. }
+            | Self::DoorAlert { .. }
+            | Self::Notified { .. }
+            | Self::NotificationsSeen { .. }
+            | Self::NotificationsCleared { .. }
+            | Self::UpdatesFinished { .. }
+            | Self::Flags { .. }
+            | Self::LastHere { .. }
+            | Self::SlowMove { .. }
+            | Self::PanelsOpened { .. }
+            | Self::PagesUnread { .. }
+            | Self::Moved { .. } => {}
         }
     }
 }

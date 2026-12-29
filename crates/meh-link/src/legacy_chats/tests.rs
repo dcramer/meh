@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    api::{projects::ProjectsThere, threads::ThreadsThere, worker_rpc},
+    api::{gateway_rpc, projects::ProjectsThere, threads::ThreadsThere, worker_rpc},
     shared::{Limits, State},
 };
 use meh_proto::id::{DeviceId, ProfileId, SpaceId, ThreadId};

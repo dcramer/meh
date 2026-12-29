@@ -1,14 +1,11 @@
 use super::{Book, Knows, Parents, time};
 use crate::{
     Gateway, Result, View, now_ms,
-    shared::{access::Caller, api::Routes},
+    shared::{access::Caller, api::Routes, legacy_chats},
 };
-use meh_link::{
-    api::{
-        activity::{Activity, GetActivity},
-        usage::{Below, GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
-    },
-    legacy_chats::{Retarget as _, as_chat_in, as_project},
+use meh_link::api::{
+    activity::{Activity, GetActivity},
+    usage::{Below, GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
 };
 use std::{collections::BTreeSet, iter::once};
 
@@ -31,7 +28,7 @@ fn parents(view: &View) -> Parents {
 pub async fn get_activity(gateway: Gateway, _: Caller, mut asked: GetActivity) -> Result<Activity> {
     let (book, knows) = gateway.with(|core| {
         let view = core.view();
-        asked.retarget(&as_chat_in(&view.index().state.chat_ids()));
+        legacy_chats::resolve_targets(&view, &mut asked);
         let parents = parents(&view);
         let state = &view.index().state;
         let ids = state.profiles.keys();
@@ -69,9 +66,7 @@ pub async fn get_usage(gateway: Gateway, _: Caller, asked: GetUsage) -> Result<U
     let book = gateway.with(|core| book(&core.view()));
     let mut used = book.used(asked.since.starts())?;
     used.retain(|used| used.target.is_shown_if(asked.knows_spaces));
-    if !asked.knows_chats {
-        used.retarget(&as_project);
-    }
+    legacy_chats::reply_as_known(asked.knows_chats, &mut used);
     let threads: BTreeSet<_> = used.iter().map(|used| used.thread).collect();
     let titles = gateway.with(|core| {
         let view = core.view();

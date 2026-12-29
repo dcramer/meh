@@ -70,7 +70,43 @@ impl HiddenSpaces {
                 request: Some(request),
                 ..
             } => self.0.contains(&request.thread),
-            _ => false,
+            News::Permission { request: None, .. }
+            | News::Worker { .. }
+            | News::App { .. }
+            | News::Load { .. }
+            | News::Quota { .. }
+            | News::Models { .. }
+            | News::AgentSignIn { .. }
+            | News::SignIns { .. }
+            | News::DeviceIs { .. }
+            | News::ProfileIs { .. }
+            | News::ExtensionIs { .. }
+            | News::TagIs { .. }
+            | News::Icons { .. }
+            | News::ConnectorTools { .. }
+            | News::Connector { .. }
+            | News::Service { .. }
+            | News::Todos { .. }
+            | News::Pr { .. }
+            | News::GitHub { .. }
+            | News::SkillSources { .. }
+            | News::ExtensionCatalogs { .. }
+            | News::Work { .. }
+            | News::Waiting { .. }
+            | News::Updates { .. }
+            | News::NewestAgents { .. }
+            | News::NewestCommands { .. }
+            | News::SignInAlert { .. }
+            | News::DeviceAlert { .. }
+            | News::DoorAlert { .. }
+            | News::NotificationsSeen { .. }
+            | News::NotificationsCleared { .. }
+            | News::UpdatesFinished { .. }
+            | News::Flags { .. }
+            | News::SlowMove { .. }
+            | News::PanelsOpened { .. }
+            | News::PagesUnread { .. }
+            | News::Moved { .. } => false,
         };
         (!is_hidden).then_some(news)
     }
