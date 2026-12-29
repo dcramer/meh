@@ -184,8 +184,12 @@ impl KnownRepository {
     }
 }
 
+pub fn known_in(db: &Connection, listed: &str) -> Stored<Option<KnownRepository>> {
+    stored(db, listed)
+}
+
 pub fn known_as(view: &View, listed: &str) -> Result<Option<KnownRepository>> {
-    view.read(|db| stored(db, listed))
+    view.read(|db| known_in(db, listed))
 }
 
 pub fn may_be_another(db: &Connection, listed: &str, now: &KnownRepository) -> Stored<bool> {

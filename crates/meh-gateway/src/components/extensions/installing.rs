@@ -12,10 +12,13 @@ use super::{
 };
 use crate::{
     Result, Step, View,
-    shared::github::github_id,
-    shared::permissions::{
-        Approval, AskedBy, GuardedAction, HEARS_OF_IT, Look, Moot, Outcome, Prompt, asked_by,
-        asked_ms, package_of_a_request,
+    shared::{
+        github::{KnownRepository, github_id},
+        permissions::{
+            Approval, AskedBy, GuardedAction, HEARS_OF_IT, Look, Moot, Outcome, Prompt, asked_by,
+            asked_ms, package_of_a_request,
+        },
+        repositories as shared_repositories,
     },
 };
 use meh_link::{
@@ -205,14 +208,19 @@ impl InstallExtension {
         self.source.repository.to_ascii_lowercase()
     }
 
-    fn as_listed(&self, state: &State, settings: &shared::State) -> Option<Self> {
+    fn as_listed(
+        &self,
+        state: &State,
+        settings: &shared::State,
+        known: Option<&KnownRepository>,
+    ) -> Option<Self> {
         let mut all = state.catalogs.values();
         if all.any(|its| its.id == self.source.id) {
             return Some(self.clone());
         }
         let mut same = self.of_that_name(state);
         let same = same.find(|(_, its)| {
-            crate::shared::repositories::is_same_content(
+            shared_repositories::is_same_content(
                 self.source.id,
                 &self.source.commit,
                 its.id,
@@ -224,12 +232,27 @@ impl InstallExtension {
             its.source.id = same.id;
             return Some(its);
         }
+        if self.of_that_name(state).next().is_none()
+            && let Some(known) = known
+            && (known.github_id.is_some() && known.github_id == github_id(self.source.id)
+                || shared_repositories::is_same_content(
+                    self.source.id,
+                    &self.source.commit,
+                    known.id,
+                    &known.commit,
+                ))
+        {
+            its.source.id = known.id;
+            return Some(its);
+        }
         let is_visible = |listed: &String| {
             let target = self.asked_in.map(|its| settings.resolve_target(its));
             target.is_none_or(|target| is_visible(settings, target, listed))
         };
+        let repository = self.repository();
         let mut others = self.of_that_name(state);
-        let has_another = others.any(|(listed, _)| is_visible(listed));
+        let has_another = others.any(|(listed, _)| is_visible(listed))
+            || (known.is_some() && is_visible(&repository));
         (!has_another).then_some(its)
     }
 
@@ -353,7 +376,8 @@ impl GuardedAction for InstallExtension {
 
     fn prompt(&self, view: &View) -> Result<std::result::Result<Prompt, Moot>> {
         let (state, settings) = (view.mine::<State>(), &view.index().state);
-        let Some(its) = self.as_listed(state, settings) else {
+        let known = shared_repositories::known_as(view, &self.repository())?;
+        let Some(its) = self.as_listed(state, settings, known.as_ref()) else {
             return Ok(Err(Moot::Gone(IS_ANOTHER.to_owned())));
         };
         let is_hidden = is_hidden_there(settings, its.asked_in, &its.extension);
@@ -417,7 +441,8 @@ impl GuardedAction for InstallExtension {
         let by = asked_by(step, &approval)?;
         let asked_ms = asked_ms(step, &approval)?;
         let action = approval.into_action();
-        let action = action.as_listed(step.mine(), step.settings());
+        let known = shared_repositories::known_in(step.tx(), &action.repository())?;
+        let action = action.as_listed(step.mine(), step.settings(), known.as_ref());
         let action = action.ok_or_else(|| refused(IS_ANOTHER))?;
         if checked.mark != action.package {
             return Err(refused(CHANGED));
@@ -467,7 +492,9 @@ fn list_its_repository(
     if listed_as.is_empty() {
         let its = ToList::with_one(&action.source, action.has_skills, package)?;
         let with = (SignInUse::Never, action.asked_in);
-        repositories::list(step, &action.repository(), with, its)?;
+        if !repositories::list(step, &action.repository(), with, its)? {
+            return Err(refused(IS_ANOTHER));
+        }
         return Ok(());
     }
     if action.is_listed(step.mine(), step.settings()) {
@@ -475,13 +502,7 @@ fn list_its_repository(
     }
     for repository in listed_as {
         let sign_in = step.settings().sign_in_use(&repository);
-        match crate::shared::repositories::list_extensions(step, &repository, sign_in, false) {
-            Ok(_) => {}
-            Err(crate::GatewayError::CantSet(why)) => {
-                tracing::warn!("exception.message" = %why, "couldn't add an extension repository");
-            }
-            Err(error) => return Err(error),
-        }
+        shared_repositories::list_extensions(step, &repository, sign_in, false)?;
     }
     Ok(())
 }

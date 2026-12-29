@@ -106,8 +106,7 @@ pub fn package_of_a_request(db: &Connection, mark: &str) -> Stored<Option<Packag
     let kind = FileKind::Extension.name();
     let found = db.query_row(one, [kind, mark], |row| row.get::<_, Vec<u8>>(0));
     let found = found.optional()?;
-    let package = found.map(|its| parse::<Package>(&String::from_utf8_lossy(&its)));
-    let package = package.transpose()?;
+    let package = found.and_then(|its| parse::<Package>(&String::from_utf8_lossy(&its)).ok());
     Ok(package.filter(|package| package.to_fetch.is_none() && package.mark() == mark))
 }
 

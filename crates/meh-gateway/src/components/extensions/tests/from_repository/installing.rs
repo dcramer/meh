@@ -881,3 +881,110 @@ async fn a_list_keeps_sticky_id_and_merges_kept_on_fresh_read() {
         Some(CredentialSource::CredentialHelper)
     );
 }
+
+#[tokio::test]
+async fn an_unparseable_stored_package_closes_as_missing_instead_of_erroring() {
+    let home = Home::with(Folder::new().panel("toy", "1")).await;
+    let mut action = home.wants("toy");
+    action.package = "corrupted-mark".to_owned();
+    home.changes(|step| {
+        step.tx()
+            .execute(
+                "INSERT INTO permission_files (permission, kind, mark, content)
+             VALUES (?1, 'extension', ?2, ?3)",
+                rusqlite::params![
+                    PermissionId::made_at(1).to_string(),
+                    action.package.as_str(),
+                    b"not valid json".as_slice()
+                ],
+            )
+            .unwrap();
+        Ok(())
+    });
+    let prompted = home
+        .gateway()
+        .with(|core| action.prompt(&core.view()))
+        .unwrap();
+    assert!(matches!(
+        prompted,
+        Err(Moot::Gone(why)) if why.contains("isn't in its repository any more")
+    ));
+}
+
+#[tokio::test]
+async fn an_api_outage_install_adopts_kept_github_id_when_catalog_is_not_yet_built() {
+    const LOCAL: u64 = (1 << 52) | 17;
+    let home = Home::with(Folder::new().panel("toy", "1")).await;
+    let mut action = home.wants("toy");
+    let package = home
+        .gateway()
+        .with(|core| core.view().read(|db| store::package(db, &action.package)))
+        .unwrap()
+        .unwrap();
+    let github_id = action.source.id;
+    let commit = action.source.commit.clone();
+    action.source.id = LOCAL;
+    home.changes(|step| {
+        step.change(|state: &mut State| {
+            state.catalogs.remove(ITS);
+        });
+        store::put_catalog(step.tx(), ITS, None)?;
+        keep_package(step.tx(), PermissionId::made_at(1), &package)?;
+        shared_repositories::keep(
+            step,
+            ITS,
+            &KnownRepository {
+                id: github_id,
+                github_id: Some(github_id),
+                name: action.source.repository.clone(),
+                commit: commit.clone(),
+                source: Some(CredentialSource::Anonymous),
+                unproven_commit: None,
+            },
+        )
+    });
+    let mut mismatched = action.clone();
+    mismatched.source.commit = "older-commit".to_owned();
+    assert!(matches!(
+        home.prompts(&mismatched),
+        Err(Moot::Gone(why)) if why.contains("another repository")
+    ));
+
+    let caller = home.caller();
+    let approval = home.approves(&caller, action);
+    let checked = home.prepares(&approval).await.unwrap();
+    home.applies(approval, checked).unwrap();
+    let installed = home.gateway().index().state.extensions[&own_id("toy")]
+        .source
+        .clone()
+        .unwrap();
+    let catalog_id = home
+        .gateway()
+        .with(|core| core.view().mine::<State>().catalogs[ITS].id);
+    assert_eq!(installed.id, github_id);
+    assert_eq!(catalog_id, github_id);
+}
+
+#[tokio::test]
+async fn an_install_refuses_when_extension_repositories_are_full() {
+    let home = Home::with(Folder::new().panel("toy", "1")).await;
+    let action = home.wants("toy");
+    home.changes(|step| {
+        step.edit(|state| {
+            state.extension_repositories.remove(ITS);
+            state.skills.insert(ITS.to_owned(), Skills::default());
+            for i in 0..500 {
+                state
+                    .extension_repositories
+                    .insert(format!("acme/repo-{i}"), Default::default());
+            }
+            Ok(())
+        })
+    });
+    let caller = home.caller();
+    let approval = home.approves(&caller, action);
+    let checked = home.prepares(&approval).await.unwrap();
+    let err = home.applies(approval, checked).unwrap_err();
+    assert!(matches!(err, GatewayError::CantSet(_)), "{err:?}");
+    assert!(!home.gateway().index().state.has_on(&own_id("toy")));
+}

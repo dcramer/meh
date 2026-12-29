@@ -31,7 +31,7 @@ const LONGEST_WITH_SKILLS: Duration = Duration::from_secs(45);
 const ASKED_BEFORE_AN_UPDATE: &str = "meh was updated since it was asked. Ask again";
 const PROJECT_IS_GONE: &str = "the project it was asked in is gone";
 const MAY_BE_ANOTHER: &str = "another repository may have that name now than the one in their extensions, so nothing was added. If it's the right one, they can add it under Settings > Skills, or sign in to GitHub in meh with an account that can see it";
-const MAY_BE_ANOTHER_EXTENSION: &str = "another repository may have that name now than the one in their extensions, so nothing was updated. If it's the right one, they can add it again under Settings > Extensions";
+const MAY_BE_ANOTHER_EXTENSION: &str = "another repository may have that name now than the one in their extensions, so nothing was updated. If it's the right one, they can remove it and add it again under Settings > Extensions";
 const NEEDS_A_SIGN_IN: &str = "It can't be seen without a sign-in, so it's private or it isn't there. meh would use what git on the gateway's computer has, or GitHub's sign-in in meh.";
 const ISNT_SEEN: &str = "It can't be read from here, neither with git on the gateway's computer nor with GitHub's sign-in in meh, so nothing was added. The name may be wrong or an old one, or an account that can see it has to sign in to GitHub under Settings > Extensions";
 
