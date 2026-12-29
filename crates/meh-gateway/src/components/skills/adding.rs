@@ -1,6 +1,7 @@
 use super::{
-    Sources, State, change_one,
+    Sources, State,
     cache::{Place, Written},
+    change_one,
     distribution::project_uses_source,
     from_github::unsaved,
     mark_now,
@@ -18,6 +19,7 @@ use meh_daemon_common::{
 use meh_link::{
     api::{
         Scope,
+        connector_skills::{FileToReview, HIDDEN_CHARACTERS, NotShown},
         github::GitHub,
         permissions::{Question, RequestedSkill, Source as From},
         settings::Change,
@@ -48,7 +50,15 @@ pub struct AddSkills {
     asked_in: ProjectId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     repository: Option<RequestedRepository>,
-    skills: BTreeMap<String, Version>,
+    skills: BTreeMap<String, RequestedVersion>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RequestedVersion {
+    pub is: Version,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    not_shown: BTreeMap<String, NotShown>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -101,14 +111,51 @@ fn joined(names: &[String]) -> String {
     }
 }
 
-fn contents(is: &Version) -> String {
-    if is.files.len() < 2 {
-        return String::new();
+impl RequestedVersion {
+    #[cfg(test)]
+    pub fn of(is: Version, copy: &Copy) -> Self {
+        let files = copy.files().iter();
+        let not_shown = files.map(|(path, file)| {
+            (
+                path.clone(),
+                meh_daemon_common::packs::not_shown_of(&file.content.0),
+            )
+        });
+        Self {
+            is,
+            not_shown: not_shown.filter(|(_, its)| !its.is_empty()).collect(),
+        }
     }
-    let files = formatting::count(is.files.len() as u64, "file");
-    match is.files.values().filter(|its| its.is_program).count() {
-        0 => files,
-        scripts => format!("{files}, {}", formatting::count(scripts as u64, "script")),
+
+    fn contents(&self) -> String {
+        let files = &self.is.files;
+        let mut notes: BTreeMap<_, u64> = BTreeMap::new();
+        for path in files.keys() {
+            let file = FileToReview {
+                path: path.clone(),
+                not_shown: self.not_shown.get(path).copied().unwrap_or_default(),
+                ..FileToReview::default()
+            };
+            for note in file.notes() {
+                *notes.entry(note).or_default() += 1;
+            }
+        }
+        if files.len() < 2 && notes.is_empty() {
+            return String::new();
+        }
+        let mut says = vec![formatting::count(files.len() as u64, "file")];
+        let scripts = files.values().filter(|its| its.is_program).count() as u64;
+        if scripts > 0 {
+            says.push(formatting::count(scripts, "script"));
+        }
+        says.extend(notes.into_iter().map(|(note, count)| {
+            let note = note.to_lowercase();
+            match note == HIDDEN_CHARACTERS.to_lowercase() {
+                true => note,
+                false => format!("{count} {note}"),
+            }
+        }));
+        says.join(", ")
     }
 }
 
@@ -122,7 +169,7 @@ impl AddSkills {
         (from, mark): (SkillOrigin, String),
         repository: Option<RequestedRepository>,
         asked_in: ProjectId,
-        skills: BTreeMap<String, Version>,
+        skills: BTreeMap<String, RequestedVersion>,
     ) -> Self {
         Self {
             from,
@@ -138,7 +185,7 @@ impl AddSkills {
     }
 
     pub fn version(&self, id: &str) -> Option<&Version> {
-        self.skills.get(id)
+        self.skills.get(id).map(|its| &its.is)
     }
 
     fn where_its_used(&self, settings: &shared::State) -> std::result::Result<Where, Moot> {
@@ -186,7 +233,7 @@ impl AddSkills {
         each.collect()
     }
 
-    fn to_turn_on(&self, source: Option<&Source>) -> BTreeMap<&str, &Version> {
+    fn to_turn_on(&self, source: Option<&Source>) -> BTreeMap<&str, &RequestedVersion> {
         let states = self.states(source);
         let all = self.skills.iter().map(|(id, is)| (id.as_str(), is));
         all.filter(|(id, _)| !matches!(states[id], SkillIsNow::On | SkillIsNow::Coming))
@@ -197,7 +244,9 @@ impl AddSkills {
         let named = |is_coming: bool| {
             let its = self.skills.iter();
             let its = its.filter(|(id, _)| coming.contains(id.as_str()) == is_coming);
-            let full = |is: &Version| match is_used_there && !is_coming {
+            let full = |RequestedVersion { is, .. }: &RequestedVersion| match is_used_there
+                && !is_coming
+            {
                 true => format!("{}:{}", self.from, on_one_line(&is.name)),
                 false => on_one_line(&is.name),
             };
@@ -295,7 +344,7 @@ impl AddSkills {
         }
         source.is_now_from(self.mark.clone());
         for (id, is) in self.skills.iter().filter(|(id, _)| ids.contains(*id)) {
-            source.puts_in_use(id, is);
+            source.puts_in_use(id, &is.is);
         }
         source.settles();
     }
@@ -337,12 +386,12 @@ impl GuardedAction for AddSkills {
         let from = on_one_line(&from.unwrap_or_else(|| self.from.to_string()));
         let mut skills: Vec<_> = to_turn_on
             .iter()
-            .map(|(id, is)| RequestedSkill {
+            .map(|(id, its @ RequestedVersion { is, .. })| RequestedSkill {
                 id: (*id).to_owned(),
                 name: on_one_line(&is.name),
                 about: shortened(&on_one_line(&is.about)),
                 sum: is.sum.clone(),
-                contents: contents(is),
+                contents: its.contents(),
             })
             .collect();
         skills.sort_by(|a, b| a.name.cmp(&b.name));
@@ -394,7 +443,7 @@ impl GuardedAction for AddSkills {
             let its = action.to_turn_on(source_in(&state.sources, &action.from));
             let its = its
                 .into_iter()
-                .map(|(id, is)| (id.to_owned(), is.sum.clone()));
+                .map(|(id, its)| (id.to_owned(), its.is.sum.clone()));
             (state.copies.root().to_owned(), its.collect::<Vec<_>>())
         });
         let mut ready = BTreeMap::new();
@@ -441,7 +490,7 @@ impl GuardedAction for AddSkills {
             change_one(all, &action.from, |source| action.puts_in_use(source, &ids));
         })?;
         for id in &ids {
-            let name = on_one_line(&action.skills[id].name);
+            let name = on_one_line(&action.skills[id].is.name);
             step.log(format!("approved {name} from {}", action.from));
         }
         step.edit(|state| {

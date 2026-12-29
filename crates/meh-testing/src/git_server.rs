@@ -29,6 +29,7 @@ pub enum Committed<'a> {
     File(&'a str, &'a str),
     Program(&'a str, &'a str),
     Link(&'a str, &'a str),
+    Bytes(&'a str, &'a [u8]),
 }
 
 fn git() -> Command {
@@ -88,19 +89,23 @@ impl GitServer {
         if let Some(parent) = parent {
             commit += &format!("from {parent}\ndeleteall\n");
         }
+        let mut commit = commit.into_bytes();
         for file in files {
             let (mode, path, content) = match file {
-                Committed::File(path, content) => ("100644", path, content),
-                Committed::Program(path, content) => ("100755", path, content),
-                Committed::Link(path, to) => ("120000", path, to),
+                Committed::File(path, content) => ("100644", path, content.as_bytes()),
+                Committed::Program(path, content) => ("100755", path, content.as_bytes()),
+                Committed::Link(path, to) => ("120000", path, to.as_bytes()),
+                Committed::Bytes(path, content) => ("100644", path, *content),
             };
             let size = content.len();
-            commit += &format!("M {mode} inline {path}\ndata {size}\n{content}\n");
+            commit.extend(format!("M {mode} inline {path}\ndata {size}\n").into_bytes());
+            commit.extend_from_slice(content);
+            commit.push(b'\n');
         }
-        commit += "\nget-mark :1\n";
+        commit.extend(b"\nget-mark :1\n");
         let mut import = git();
         import.args(["fast-import", "--quiet", "--force"]);
-        let said = runs(import.current_dir(folder), commit.into_bytes());
+        let said = runs(import.current_dir(folder), commit);
         String::from_utf8(said).unwrap().trim().to_owned()
     }
 

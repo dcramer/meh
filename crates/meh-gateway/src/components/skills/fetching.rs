@@ -1,6 +1,7 @@
 use super::{
-    State, change_one,
+    State,
     cache::{Place, Written},
+    change_one,
     from_github::{self, LONGEST_LOOK, Unusable, unsaved},
     is_as_it_says,
     model::{AtGitHub, CHANGED_SINCE, Source},

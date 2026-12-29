@@ -265,6 +265,54 @@ async fn two_of_four_are_unticked_and_a_restart_turns_on_only_the_others() {
 }
 
 #[tokio::test]
+async fn the_question_says_what_a_review_cant_show() {
+    let library = Library::with(&["plain"]).await;
+    let sheet = |name: &str, text: &str| {
+        let path = format!("skills/{name}/SKILL.md");
+        (
+            path,
+            format!("---\nname: {name}\ndescription: x\n---\n{text}"),
+        )
+    };
+    let [plain, hides, only, script] = [
+        sheet("plain", "1"),
+        sheet("hides", "1"),
+        sheet("only", "a\u{200b}b"),
+        sheet("script", "1"),
+    ];
+    let long = "a".repeat(2 * 1024 * 1024);
+    library.repository.commits(&[
+        Committed::File(&plain.0, &plain.1),
+        Committed::File(&hides.0, &hides.1),
+        Committed::File("skills/hides/a.md", "a\u{200b}b"),
+        Committed::File("skills/hides/b.md", "\u{200b}"),
+        Committed::File(&only.0, &only.1),
+        Committed::File(&script.0, &script.1),
+        Committed::Bytes("skills/script/logo.png", &[0xff, 0xfe, 0]),
+        Committed::File("skills/script/long.md", &long),
+        Committed::Program("skills/script/go.sh", "echo"),
+    ]);
+    library.looks().await;
+    let id = library
+        .asked("1", &["plain", "hides", "only", "script"])
+        .await;
+    let skills = library.office.question(id).unwrap().question.skills;
+    let says: Vec<_> = skills
+        .iter()
+        .map(|its| (&*its.id, &*its.contents))
+        .collect();
+    assert_eq!(
+        says,
+        [
+            ("hides", "3 files, hidden characters"),
+            ("only", "1 file, hidden characters"),
+            ("plain", ""),
+            ("script", "4 files, 1 script, 1 not text, 1 too long"),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn an_unticked_one_that_changes_after_the_yes_doesnt_stop_the_others() {
     let library = Library::with(&["a", "b"]).await;
     let id = library.asked("1", &["a", "b"]).await;

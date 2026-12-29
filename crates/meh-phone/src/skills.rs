@@ -2,7 +2,7 @@ use meh_client::{
     client_state::ClientState,
     skills::{
         Menu, Offers,
-        details::{notes, notices, sheet_path, shown_path, since},
+        details::{notices, sheet_path, shown_path, since},
         source,
     },
 };
@@ -88,7 +88,7 @@ fn files(files: &[FileToReview]) -> Vec<Value> {
                 json!({
                     "path": shown_path(&file.path),
                     "since": since(file),
-                    "notes": notes(file),
+                    "notes": file.notes(),
                 })
             });
             files.collect()

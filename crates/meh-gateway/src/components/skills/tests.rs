@@ -1,5 +1,5 @@
 use super::{
-    adding::RequestedRepository,
+    adding::{RequestedRepository, RequestedVersion},
     reading,
     requests::{check, set_skills, set_source},
     *,
@@ -136,18 +136,21 @@ pub async fn adds_listed(
         (name.clone(), is)
     });
     let versions: BTreeMap<_, _> = versions.collect();
+    let mut skills = BTreeMap::new();
     let mut files = look.skill_files(by.thread)?;
-    for is in versions.values() {
+    for (name, is) in versions {
         if files.needs(&is.sum)? {
             let kept = Place::newest(&from, &source.mark, &is.sum).read(&root);
             let Saved::AsItWas((copy, _)) = kept else {
                 panic!("it was just kept");
             };
-            files = files.with(is.sum.clone(), copy).await?;
+            let sum = is.sum.clone();
+            skills.insert(name, RequestedVersion::of(is, &copy));
+            files = files.with(sum, copy).await?;
         }
     }
     let whose = (from.clone(), source.mark.clone());
-    let action = AddSkills::new(whose, Some(repository), by.project, versions);
+    let action = AddSkills::new(whose, Some(repository), by.project, skills);
     Ok(AnyAction::new(&action).with_skills(files.written()))
 }
 

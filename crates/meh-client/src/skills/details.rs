@@ -8,7 +8,9 @@ use markdown::{ParseOptions, mdast::Node, to_mdast};
 use meh_link::{
     api::{
         Index,
-        connector_skills::{Difference, FileToReview, NotShown, SkillFile, SkillToReview},
+        connector_skills::{
+            Difference, FileToReview, NotShown, SkillFile, SkillToReview, has_hidden_name,
+        },
         permissions::{ReadRequestedSkill, ReadRequestedSkillFile},
         project_guide::{GetGuideFile, GetGuidePart},
         skill_sources::{ReadSkill, ReadSkillFile, SetSkills},
@@ -22,10 +24,6 @@ use std::{collections::BTreeMap, panic::catch_unwind, pin::Pin};
 
 pub const SHEET: &str = "SKILL.md";
 const FENCE: usize = 3;
-const NOT_TEXT: &str = "Not text";
-const TOO_LONG: &str = "Too long";
-const NOT_CHECKED: &str = "Not checked";
-const HIDDEN_CHARACTERS: &str = "Hidden characters";
 
 type Asked<T> = Pin<Box<dyn Future<Output = Result<T, ClientError>> + Send>>;
 
@@ -191,26 +189,6 @@ pub fn shown_path(path: &str) -> String {
     text_sanitize::marked(path).text.replace('\n', "[U+000A]")
 }
 
-fn has_hidden_name(path: &str) -> bool {
-    path.contains('\n') || text_sanitize::marked(path).hidden_characters > 0
-}
-
-fn has_hidden(file: &FileToReview) -> bool {
-    file.not_shown.hidden_characters > 0 || has_hidden_name(&file.path)
-}
-
-pub fn notes(file: &FileToReview) -> Vec<&'static str> {
-    let its = &file.not_shown;
-    let all = [
-        (has_hidden(file), HIDDEN_CHARACTERS),
-        (its.is_binary, NOT_TEXT),
-        (its.cut_bytes > 0, TOO_LONG),
-        (its.is_unchecked, NOT_CHECKED),
-    ];
-    let all = all.into_iter().filter(|(is_so, _)| *is_so);
-    all.map(|(_, words)| words).collect()
-}
-
 pub fn sheet_path(files: &[FileToReview]) -> &str {
     let is_there = files.iter().any(|file| file.path == SHEET);
     let first = files.first().filter(|_| !is_there);
@@ -256,8 +234,8 @@ fn read(file: &FileToReview) -> (String, File) {
         name: shown_path(name),
         icon: if is_words { "file-text" } else { "file-code" },
         since: since(file),
-        notes: notes(file),
-        has_hidden: has_hidden(file),
+        notes: file.notes(),
+        has_hidden: file.has_hidden(),
         is_gone: file.since_last_time == Difference::Gone,
     };
     (folder.to_owned(), its)
@@ -610,20 +588,20 @@ mod tests {
             cut_bytes,
             ..NotShown::default()
         };
-        assert!(notes(&file("a.md", NotShown::default())).is_empty());
-        assert_eq!(notes(&file("a.png", binary)), ["Not text"]);
-        assert_eq!(notes(&file("a.md", hides(0, 0, 1))), ["Too long"]);
+        assert!(file("a.md", NotShown::default()).notes().is_empty());
+        assert_eq!(file("a.png", binary).notes(), ["Not text"]);
+        assert_eq!(file("a.md", hides(0, 0, 1)).notes(), ["Too long"]);
         let unchecked = NotShown {
             is_unchecked: true,
             ..NotShown::default()
         };
-        assert_eq!(notes(&file("a.md", unchecked)), ["Not checked"]);
-        assert_eq!(notes(&file("at 10\u{202f}AM.png", binary)), ["Not text"]);
+        assert_eq!(file("a.md", unchecked).notes(), ["Not checked"]);
+        assert_eq!(file("at 10\u{202f}AM.png", binary).notes(), ["Not text"]);
         let both = file("a\u{200b}.png", binary);
-        assert_eq!(notes(&both), ["Hidden characters", "Not text"]);
-        assert_eq!(notes(&file("a.md", hides(1, 1, 0))), ["Hidden characters"]);
+        assert_eq!(both.notes(), ["Hidden characters", "Not text"]);
+        assert_eq!(file("a.md", hides(1, 1, 0)).notes(), ["Hidden characters"]);
         let odd = file("a\u{200b}/b\n.md", NotShown::default());
-        assert_eq!(notes(&odd), ["Hidden characters"]);
+        assert_eq!(odd.notes(), ["Hidden characters"]);
         let named = notices(&odd.path, &NotShown::default());
         let says = "The name a[U+200B]/b[U+000A].md has characters you can't see.";
         assert_eq!(named, [says]);
