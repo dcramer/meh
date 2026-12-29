@@ -48,8 +48,6 @@ pub struct Prefs {
     pub awake: Vec<Awake>,
     #[serde(deserialize_with = "Theme::if_known")]
     pub theme: Option<Theme>,
-    #[serde(skip_serializing)]
-    look: Option<String>,
     pub zoom: Option<u16>,
     pub system_less_motion: bool,
     pub finishes_quietly: bool,
@@ -87,22 +85,9 @@ impl Prefs {
         }
     }
 
-    fn choose_the_theme_of_before(&mut self) {
-        let before = match self.look.take().as_deref() {
-            Some("dark") => Theme::MehDark,
-            Some("light") => Theme::MehLight,
-            _ => return,
-        };
-        self.theme.get_or_insert(before);
-    }
-
     pub fn older_drafts(&self) -> Vec<(Of, String)> {
-        let of = |key: &str| match key.starts_with("new:") {
-            true => Some(Of::New),
-            false => Of::keyed(key),
-        };
         let all = self.before_drafts.iter();
-        all.filter_map(|(key, text)| Some((of(key)?, text.clone())))
+        all.filter_map(|(key, text)| Some((Of::keyed(key)?, text.clone())))
             .collect()
     }
 
@@ -141,18 +126,16 @@ impl Folder {
     }
 
     pub fn load(&self) -> io::Result<Prefs> {
-        let mut prefs: Prefs = match std::fs::read(self.file()) {
+        match std::fs::read(self.file()) {
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| {
                 io::Error::new(
                     io::ErrorKind::InvalidData,
                     format!("{}: {error}", self.file().display()),
                 )
-            })?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Prefs::default(),
-            Err(error) => return Err(error),
-        };
-        prefs.choose_the_theme_of_before();
-        Ok(prefs)
+            }),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Prefs::default()),
+            Err(error) => Err(error),
+        }
     }
 
     pub fn save(&self, prefs: &Prefs) -> io::Result<()> {
@@ -210,14 +193,14 @@ mod tests {
     fn an_older_apps_drafts_are_there_until_they_moved() {
         let folder = folder();
         let thread = ThreadId::made_at(1);
-        let old = json!({"drafts": {"new:1": "Fix it", "new": "Then ship", thread.to_string(): "A reply", "x": "?"}});
+        let old = json!({"drafts": {"new": "Then ship", thread.to_string(): "A reply", "x": "?"}});
         std::fs::write(folder.file(), old.to_string()).unwrap();
         let mut prefs = folder.load().unwrap();
         let mut drafts = prefs.older_drafts();
         drafts.sort();
-        let new = |text: &str| (Of::New, text.to_owned());
+        let new = (Of::New, "Then ship".to_owned());
         let reply = (Of::Thread(thread), "A reply".to_owned());
-        assert_eq!(drafts, [new("Fix it"), new("Then ship"), reply]);
+        assert_eq!(drafts, [new, reply]);
         folder.save(&prefs).unwrap();
         assert_eq!(folder.load().unwrap(), prefs);
         prefs.forgets_older_drafts();
@@ -228,10 +211,7 @@ mod tests {
     #[test]
     fn files_from_other_versions_still_load() {
         let folder = folder();
-        std::fs::write(folder.file(), r#"{"look":"dark","something_new":1}"#).unwrap();
-        assert_eq!(folder.load().unwrap().theme, Some(Theme::MehDark));
-        let newer = r#"{"look":"dark","theme":"nord"}"#;
-        std::fs::write(folder.file(), newer).unwrap();
+        std::fs::write(folder.file(), r#"{"theme":"nord","something_new":1}"#).unwrap();
         assert_eq!(folder.load().unwrap().theme, Some(Theme::Nord));
         std::fs::write(folder.file(), r#"{"theme":"from_the_future"}"#).unwrap();
         assert_eq!(folder.load().unwrap().theme, None);

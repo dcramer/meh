@@ -18,7 +18,6 @@ use meh_client::{
     activity::Asked,
     link::Link,
     load_trace::{LoadTrace, Screen},
-    queue::is_an_older_gateways,
     search::{Found, Is, Looking, Typed, groups},
     sidebar::Place,
     space_icon, spaces,
@@ -160,12 +159,11 @@ impl Shell {
     }
 
     fn found_titles(&mut self, answer: Result<ThreadsFound, ClientError>, cx: &mut Context<Self>) {
-        let is_older = answer.as_ref().is_err_and(is_an_older_gateways);
-        let trouble = answer.as_ref().err().filter(|_| !is_older);
+        let trouble = answer.as_ref().err();
         let trouble = trouble.map(|error| sentence(&self.hub.read(cx).why(error)));
         self.finds(cx, |search| match answer {
             Ok(found) => search.looking.found_titles(found),
-            Err(_) => search.trouble = trouble.or(search.trouble.take()),
+            Err(_) => search.trouble = trouble,
         });
     }
 
