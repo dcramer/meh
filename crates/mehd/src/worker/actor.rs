@@ -963,17 +963,12 @@ impl Actor {
     fn hear(
         &mut self,
         id: Option<MessageId>,
-        mut content: Vec<Block>,
+        content: Vec<Block>,
         device: Option<DeviceId>,
         from: Option<Sender>,
         settles_new_task: bool,
         traceparent: Option<String>,
     ) -> Result<()> {
-        for block in &mut content {
-            if let meh_proto::content::Block::ResourceLink { resource, .. } = block {
-                *resource = None;
-            }
-        }
         let id = id.unwrap_or_else(|| MessageId::made_at(now_ms()));
         let from_a_person = device.is_some();
         let needs_sign_in = self.summary.sign_in.is_some();

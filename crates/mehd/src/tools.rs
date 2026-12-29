@@ -1152,16 +1152,6 @@ impl HostCall for Arc<Tools> {
                 if let Some(call_id) = context.call_id.as_deref()
                     && let Ok(Some(saved)) = local_device.worker().tool_call_answer(thread, call_id)
                 {
-                    local_device
-                        .mcp_proxy()
-                        .record_replayed_tool_resource_links(
-                            &local_device,
-                            thread,
-                            &name,
-                            &params,
-                            &saved,
-                        )
-                        .await;
                     return Ok(saved);
                 }
                 if context.replayed {

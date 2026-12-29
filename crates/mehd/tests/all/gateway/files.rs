@@ -1670,13 +1670,6 @@ async fn mcp_resource_snapshots_open_safely_and_reuse_across_disconnects() {
         .iter()
         .filter_map(Block::from_mcp)
         .collect();
-    blocks.extend(
-        no_res_reply["content"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter_map(Block::from_mcp),
-    );
     for block in &mut blocks {
         if let Block::ResourceLink { uri, resource, .. } = block {
             *resource = proxy.resolve_resource_origin(
@@ -1688,6 +1681,49 @@ async fn mcp_resource_snapshots_open_safely_and_reuse_across_disconnects() {
             );
         }
     }
+    let mut no_res_blocks: Vec<Block> = no_res_reply["content"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Block::from_mcp)
+        .collect();
+    for block in &mut no_res_blocks {
+        if let Block::ResourceLink { uri, resource, .. } = block {
+            *resource = proxy.resolve_resource_origin(
+                &remote.local_device,
+                thread,
+                CONNECTORS,
+                "nores_ping",
+                uri,
+            );
+        }
+    }
+    blocks.extend(no_res_blocks);
+    assert_eq!(
+        proxy.resolve_resource_origin(
+            &remote.local_device,
+            thread,
+            CONNECTORS,
+            "notes_lookup",
+            "file:///home/you/.meh/accounts/antigravity/.system_generated/steps/1/output.txt",
+        ),
+        None,
+        "harness spill links without connector prefix must not resolve"
+    );
+    proxy.on_agent_start(thread);
+    assert_eq!(
+        proxy
+            .resolve_resource_origin(
+                &remote.local_device,
+                thread,
+                CONNECTORS,
+                "notes_lookup",
+                "notes+doc://report",
+            )
+            .map(|origin| origin.uri),
+        Some("doc://report".into()),
+        "cold restart path must still resolve via persisted connector names"
+    );
     blocks.push(Block::ResourceLink {
         uri: "forged://secret".into(),
         name: "Forged".into(),

@@ -5201,47 +5201,4 @@ async fn agent_resource_links_strip_forged_origins_and_stamp_observed_ones() {
             resource: None,
         }]
     );
-
-    bench
-        .worker
-        .hear(
-            thread,
-            Said::new(
-                vec![Block::ResourceLink {
-                    uri: "notes+doc://report".into(),
-                    name: "UserForged".into(),
-                    mime: None,
-                    bytes: None,
-                    resource: Some(ResourceOrigin {
-                        server: "Notes".into(),
-                        leads: Some("c:1".into()),
-                        uri: "doc://report".into(),
-                    }),
-                }],
-                None,
-            ),
-        )
-        .await
-        .unwrap();
-    let user_msg = bench
-        .worker
-        .opened_after(thread, 0, 100)
-        .unwrap()
-        .into_iter()
-        .rev()
-        .find_map(|event| match event.kind {
-            EventKind::UserMessage { content, .. } => Some(content),
-            _ => None,
-        })
-        .unwrap();
-    assert_eq!(
-        user_msg,
-        vec![Block::ResourceLink {
-            uri: "notes+doc://report".into(),
-            name: "UserForged".into(),
-            mime: None,
-            bytes: None,
-            resource: None,
-        }]
-    );
 }

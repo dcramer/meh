@@ -351,33 +351,7 @@ impl McpProxy {
         is_advertised.then_some((config.source, tool.to_owned()))
     }
 
-    pub(super) fn resolve_tool_config(
-        &self,
-        local_device: &LocalDevice,
-        thread: ThreadId,
-        server: &str,
-        tool: &str,
-    ) -> Option<meh_daemon_common::mcp_servers::ServerConfig> {
-        let servers = local_device.servers(thread);
-        if server == CONNECTORS || server == CONNECTORS_BEFORE {
-            let cell = self
-                .merged
-                .lock()
-                .unwrap()
-                .get(&(thread, server.to_owned()))
-                .cloned()?;
-            let merged = cell.get()?;
-            let resolved = merged.resolve_tool(&json!(tool)).ok()?;
-            return servers
-                .into_iter()
-                .find(|config| resolved.backend.target.matches_config(config));
-        }
-        servers.into_iter().find(|config| {
-            config.name == server && ServerTarget::for_config(config).route_key.is_none()
-        })
-    }
-
-    pub(super) async fn resolve_replayed_tool_target(
+    pub(super) fn resolve_tool_resource_server(
         &self,
         local_device: &LocalDevice,
         thread: ThreadId,
@@ -386,21 +360,59 @@ impl McpProxy {
     ) -> Option<(
         meh_daemon_common::mcp_servers::ServerConfig,
         Option<String>,
-        Option<bool>,
+        bool,
     )> {
         let servers = local_device.servers(thread);
         if server == CONNECTORS || server == CONNECTORS_BEFORE {
-            let merged = self.merged_server(local_device, thread, server).await;
-            let (target, scheme, supports_resources) = merged.resolve_tool_backend(tool)?;
+            if let Some(cell) = self
+                .merged
+                .lock()
+                .unwrap()
+                .get(&(thread, server.to_owned()))
+                .cloned()
+                && let Some(merged) = cell.get()
+                && let Some((target, scheme, supports_resources)) =
+                    merged.resolve_tool_backend(tool)
+            {
+                let config = servers
+                    .into_iter()
+                    .find(|config| target.matches_config(config))?;
+                return Some((config, Some(scheme.to_owned()), supports_resources));
+            }
+            let saved = local_device.worker().connector_names(thread).ok()?;
+            let (prefix, leads) = saved
+                .iter()
+                .filter(|(prefix, _)| {
+                    tool.strip_prefix(prefix.as_str())
+                        .is_some_and(|rest| rest.starts_with('_'))
+                })
+                .max_by_key(|(prefix, _)| prefix.len())?;
             let config = servers
                 .into_iter()
-                .find(|config| target.matches_config(config))?;
-            return Some((config, Some(scheme.to_owned()), Some(supports_resources)));
+                .find(|config| config.leads() == *leads)?;
+            let supports_resources = local_device
+                .connectors()
+                .learned(&config)
+                .is_some_and(|caps| caps.hello["capabilities"]["resources"].is_object());
+            return Some((config, Some(names::scheme(prefix)), supports_resources));
         }
         let config = servers.into_iter().find(|config| {
             config.name == server && ServerTarget::for_config(config).route_key.is_none()
         })?;
-        Some((config, None, None))
+        let supports_resources = self
+            .advertised
+            .lock()
+            .unwrap()
+            .get(&(thread, config.name.clone()))
+            .map(|advertised| advertised.hello["capabilities"]["resources"].is_object())
+            .or_else(|| {
+                local_device
+                    .connectors()
+                    .learned(&config)
+                    .map(|caps| caps.hello["capabilities"]["resources"].is_object())
+            })
+            .unwrap_or(false);
+        Some((config, None, supports_resources))
     }
 
     async fn merged_server(

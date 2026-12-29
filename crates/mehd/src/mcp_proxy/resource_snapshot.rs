@@ -25,23 +25,7 @@ use tokio::time::timeout;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_RESOURCE_BYTES: usize = 20 * 1024 * 1024;
 const MAX_RESOURCE_BASE64_BYTES: usize = (MAX_RESOURCE_BYTES / 3 + 2) * 4;
-const MAX_ORIGINS_PER_THREAD: usize = 4096;
 const MAX_FILENAME_BYTES: usize = 180;
-
-pub(super) fn capture_resource_links(result: &Value) -> Vec<(usize, String)> {
-    let Some(items) = result["content"].as_array() else {
-        return vec![];
-    };
-    items
-        .iter()
-        .enumerate()
-        .filter_map(|(index, item)| {
-            (item["type"].as_str() == Some("resource_link"))
-                .then(|| item["uri"].as_str().map(|uri| (index, uri.to_owned())))
-                .flatten()
-        })
-        .collect()
-}
 
 fn starts_with_ascii_ci(value: &str, prefix: &[u8]) -> bool {
     value
@@ -66,128 +50,6 @@ fn hello_supports_resources(hello: &Value) -> bool {
 }
 
 impl McpProxy {
-    pub(super) fn record_tool_resource_links(
-        &self,
-        local_device: &LocalDevice,
-        thread: ThreadId,
-        server: &Server,
-        target: &ServerTarget,
-        captured: Vec<(usize, String)>,
-        result: &Value,
-    ) {
-        if captured.is_empty() {
-            return;
-        }
-        if !self
-            .cached_supports_resources(local_device, thread, server, target)
-            .unwrap_or(false)
-        {
-            return;
-        }
-        let Some(items) = result["content"].as_array() else {
-            return;
-        };
-        let leads = server.config.leads();
-        let mut to_record = Vec::new();
-        for (index, original_uri) in captured {
-            if is_web_or_mail_uri(&original_uri) {
-                continue;
-            }
-            let Some(displayed_uri) = items
-                .get(index)
-                .filter(|item| item["type"].as_str() == Some("resource_link"))
-                .and_then(|item| item["uri"].as_str())
-            else {
-                continue;
-            };
-            to_record.push((
-                displayed_uri.to_owned(),
-                ResourceOrigin {
-                    server: target.name.clone(),
-                    leads: Some(leads.clone()),
-                    uri: original_uri,
-                },
-            ));
-        }
-        self.push_resource_origins(thread, to_record);
-    }
-
-    pub async fn record_replayed_tool_resource_links(
-        &self,
-        local_device: &LocalDevice,
-        thread: ThreadId,
-        server_name: &str,
-        params: &Value,
-        result: &Value,
-    ) {
-        if result["isError"] == true {
-            return;
-        }
-        let links = capture_resource_links(result);
-        if links.is_empty() {
-            return;
-        }
-        let Some(tool_name) = params["name"].as_str() else {
-            return;
-        };
-        let Some((config, scheme, merged_supports)) = self
-            .resolve_replayed_tool_target(local_device, thread, server_name, tool_name)
-            .await
-        else {
-            return;
-        };
-        let supports = match merged_supports {
-            Some(supported) => supported,
-            None => {
-                let target = ServerTarget::for_config(&config);
-                self.get_capabilities(local_device, thread, &target)
-                    .await
-                    .is_ok_and(|caps| hello_supports_resources(&caps.hello))
-            }
-        };
-        if !supports {
-            return;
-        }
-        let leads = config.leads();
-        let prefix = scheme.map(|scheme| format!("{scheme}+"));
-        let mut to_record = Vec::new();
-        for (_, displayed_uri) in links {
-            let original_uri = match &prefix {
-                Some(prefix) => displayed_uri
-                    .strip_prefix(prefix.as_str())
-                    .unwrap_or(&displayed_uri)
-                    .to_owned(),
-                None => displayed_uri.clone(),
-            };
-            if is_web_or_mail_uri(&original_uri) {
-                continue;
-            }
-            to_record.push((
-                displayed_uri,
-                ResourceOrigin {
-                    server: config.name.clone(),
-                    leads: Some(leads.clone()),
-                    uri: original_uri,
-                },
-            ));
-        }
-        self.push_resource_origins(thread, to_record);
-    }
-
-    fn push_resource_origins(&self, thread: ThreadId, records: Vec<(String, ResourceOrigin)>) {
-        if records.is_empty() {
-            return;
-        }
-        let mut origins = self.resource_origins.lock().unwrap();
-        let entries = origins.entry(thread).or_default();
-        for record in records {
-            if entries.len() >= MAX_ORIGINS_PER_THREAD {
-                entries.pop_front();
-            }
-            entries.push_back(record);
-        }
-    }
-
     pub fn resolve_resource_origin(
         &self,
         local_device: &LocalDevice,
@@ -196,13 +58,34 @@ impl McpProxy {
         mcp_tool: &str,
         uri: &str,
     ) -> Option<ResourceOrigin> {
-        let config = self.resolve_tool_config(local_device, thread, mcp_server, mcp_tool)?;
-        let expected_leads = config.leads();
-        let origins = self.resource_origins.lock().unwrap();
-        let entries = origins.get(&thread)?;
-        entries.iter().rev().find_map(|(displayed, origin)| {
-            (displayed == uri && origin.leads.as_deref() == Some(expected_leads.as_str()))
-                .then(|| origin.clone())
+        let (config, scheme, supports_resources) =
+            self.resolve_tool_resource_server(local_device, thread, mcp_server, mcp_tool)?;
+        if !supports_resources {
+            return None;
+        }
+        let original_uri = match scheme {
+            Some(scheme) => {
+                let rest = uri.strip_prefix(&scheme)?.strip_prefix('+')?;
+                if is_web_or_mail_uri(rest) {
+                    return None;
+                }
+                rest.to_owned()
+            }
+            None => {
+                if is_web_or_mail_uri(uri) || url::Url::parse(uri).is_err() {
+                    return None;
+                }
+                if is_file_uri(uri) && local_device.check_local_resource_uri(thread, uri).is_err() {
+                    return None;
+                }
+                uri.to_owned()
+            }
+        };
+        let leads = config.leads();
+        Some(ResourceOrigin {
+            server: config.name,
+            leads: Some(leads),
+            uri: original_uri,
         })
     }
 
