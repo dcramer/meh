@@ -1,5 +1,4 @@
 use super::{skills::SKILLS, *};
-use crate::service::is_running;
 use axum::{
     Json, Router,
     extract::State,
@@ -7,7 +6,13 @@ use axum::{
     response::{IntoResponse, Response},
     routing::post,
 };
-use std::{sync::Arc, time::Duration};
+use std::{process::Command, sync::Arc, time::Duration};
+
+fn is_running(pid: &str) -> bool {
+    let asked = Command::new("ps").args(["-o", "stat=", "-p", pid]).output();
+    let state = asked.map(|asked| String::from_utf8_lossy(&asked.stdout).trim().to_owned());
+    state.is_ok_and(|state| !state.is_empty() && !state.starts_with('Z'))
+}
 
 const NEWEST: &str = "2026-07-28";
 const PRETEND: &str = include_str!("../../tests/data/mcp.sh");

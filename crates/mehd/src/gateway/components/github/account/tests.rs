@@ -1,6 +1,6 @@
 use super::*;
 use crate::gateway::{
-    Keep, While,
+    IncomingTransfer, Keep, While,
     base::secrets::SecretId,
     bench::{Bench, allow, project},
     components::github::{
@@ -12,12 +12,10 @@ use crate::gateway::{
         sign_ins::{githubs_own_is_its_extensions, keep_unsaved, renew_now},
     },
 };
-use crate::{gateway_server, now_ms};
-use axum::{body::Body, http::Request};
+use crate::now_ms;
 use meh_link::api::{
-    Scope, endpoint,
+    Scope,
     github::GetRepositories,
-    moving::SendGateway,
     settings::Change,
     work::{Key, Kind},
 };
@@ -25,7 +23,6 @@ use meh_link::shared::GITHUB_IS_OFF;
 use meh_proto::id::{DeviceId, ProjectId};
 use serde_json::Value;
 use std::task::{Context, Waker};
-use tower_service::Service;
 
 const REDIRECT: &str = "http://127.0.0.1:5000/auth/callback";
 
@@ -221,23 +218,13 @@ async fn a_gateway_whose_sender_gave_up_while_this_one_waited_isnt_taken() {
     has_asked(&github, 1).await;
     let (app, from) = (bench.gateway.id(), DeviceId::made_at(2));
     let ticket = bench.gateway.core().access.expect(app, from);
-    let name = "atlas".to_owned();
-    let sent = endpoint::write(&SendGateway {
-        from,
-        name,
-        size: None,
-    })
-    .unwrap();
-    let request = Request::put(sent.path)
-        .header("authorization", format!("Bearer {}", ticket.0))
-        .body(Body::from("a database"))
-        .unwrap();
-    let mut router = gateway_server::router(bench.gateway.clone(), None);
-    let mut asking = Box::pin(router.call(request));
+    let transfer = IncomingTransfer::begin(&bench.gateway, from, ticket.clone()).unwrap();
+    let mut pausing = Box::pin(bench.gateway.pause_work());
     let mut nothing_wakes = Context::from_waker(Waker::noop());
-    let answer = asking.as_mut().poll(&mut nothing_wakes);
+    let answer = pausing.as_mut().poll(&mut nothing_wakes);
     assert!(answer.is_pending(), "it waits for the renewal");
-    drop(asking);
+    drop(pausing);
+    drop(transfer);
     github.may_answer.add_permits(1);
     it_ends(&bench).await;
     drop(bench.gateway.pause_work().await.unwrap());

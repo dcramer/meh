@@ -276,36 +276,6 @@ fn wherever_it_stops_the_last_version_gets_everything_back() {
 }
 
 #[test]
-fn going_back_works_after_a_move_settled_on_trial() {
-    let house = House::old();
-    let own = meh_proto::id::DeviceId::made_at(1);
-    let from = meh_proto::id::DeviceId::made_at(9);
-    let config = serde_json::json!({
-        "device": own,
-        "name": "atlas",
-        "taken": { "from": from, "name_before": "atlas", "started": true },
-    });
-    fs::write(house.file("meh.json"), config.to_string()).unwrap();
-    let key = meh_link::keys::DeviceKey::generate();
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    let _in = runtime.enter();
-    let gateway = crate::gateway::Gateway::open(&house.home.0, own, key, "atlas").unwrap();
-    let pending = crate::config::Config::load(&house.home).unwrap();
-    assert!(pending.taken.is_some());
-    assert!(rollback::is_on_trial(&house.home));
-    let kept = house.file(&format!("updates/before-{}/gateway.db", Version::own()));
-    assert!(kept.exists());
-    crate::gateway_transfer::move_out::settle(&gateway, from, true).unwrap();
-    let settled = crate::config::Config::load(&house.home).unwrap();
-    assert_eq!(settled.taken, None);
-    drop(gateway);
-    assert!(kept.exists());
-    house.goes_back().unwrap();
-    house.the_old_one_reads_it(&secrets(), "after a move settled");
-    assert!(!kept.exists());
-}
-
-#[test]
 fn going_back_works_after_being_off_for_a_week() {
     let house = House::old();
     drop(Store::open(&house.database()).unwrap());

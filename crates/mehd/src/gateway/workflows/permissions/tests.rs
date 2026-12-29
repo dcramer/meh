@@ -1,7 +1,6 @@
 mod carrying_out;
 mod connector_add;
 mod delivering;
-mod end_to_end;
 mod extension_install;
 mod stories;
 
@@ -169,14 +168,14 @@ pub fn changes() -> Vec<Change> {
     )]
 }
 
-struct Office {
+pub struct Office {
     bench: Bench,
-    gateway: Gateway,
-    worker: Worker,
+    pub gateway: Gateway,
+    pub worker: Worker,
     laptop: DeviceId,
     phone: DeviceId,
     project: ProjectId,
-    thread: ThreadId,
+    pub thread: ThreadId,
 }
 
 fn its() -> Summary {
@@ -203,7 +202,7 @@ impl Office {
         office
     }
 
-    fn that_works() -> Self {
+    pub fn that_works() -> Self {
         let office = Self::new();
         office.works();
         office
@@ -347,7 +346,7 @@ impl Office {
         Ok(answer.changed)
     }
 
-    fn says_yes(&self, permission: PermissionId) {
+    pub fn says_yes(&self, permission: PermissionId) {
         let looked = self.question(permission).unwrap();
         assert_eq!(self.yes_to(permission, &looked).unwrap(), None);
     }
@@ -358,7 +357,7 @@ impl Office {
         at_once(decline_permission(self.gateway.clone(), who, asked))
     }
 
-    fn shown(&self, permission: PermissionId) -> Option<PermissionRequest> {
+    pub fn shown(&self, permission: PermissionId) -> Option<PermissionRequest> {
         self.gateway.index().permissions.get(&permission).cloned()
     }
 
@@ -366,7 +365,7 @@ impl Office {
         self.shown(permission).map(|its| its.state)
     }
 
-    async fn until(&self, permission: PermissionId, state: impl Into<Option<PermissionState>>) {
+    pub async fn until(&self, permission: PermissionId, state: impl Into<Option<PermissionState>>) {
         let state = state.into();
         let (_, mut news) = self.gateway.news();
         soon(async {
@@ -377,7 +376,7 @@ impl Office {
         .await;
     }
 
-    fn name(&self) -> String {
+    pub fn name(&self) -> String {
         self.gateway.index().state.devices[&self.worker.id]
             .name
             .clone()
@@ -408,7 +407,7 @@ impl Office {
         });
     }
 
-    fn listed(&self) -> Listed {
+    pub fn listed(&self) -> Listed {
         self.gateway.index().threads[&self.thread].clone()
     }
 

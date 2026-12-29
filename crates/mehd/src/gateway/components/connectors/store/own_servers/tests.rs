@@ -7,7 +7,6 @@ use crate::{
     },
     mcp_servers::{server_names::assign_name, servers_for_project},
     secrets::connector_secret,
-    store::connector_names::Names,
 };
 use meh_link::shared::{McpServer, Project, State};
 use meh_proto::id::ProjectId;
@@ -104,7 +103,7 @@ fn served_before(shared: &[(&str, bool)], is_in_work: bool, at: u64, own: &[&str
     let own = own.iter();
     let own = own.map(|name| (*name, format!("https://{name}.project-{at}.dev")));
     let all = shared.chain(own).filter(|(name, _)| taken.insert(*name));
-    let mut began_with = Names::new();
+    let mut began_with = BTreeMap::new();
     let all = all.map(|(name, url)| (assign_name(name, &url, &mut began_with), url));
     all.collect()
 }

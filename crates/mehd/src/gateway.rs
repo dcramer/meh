@@ -1,6 +1,6 @@
 mod base;
 #[cfg(test)]
-mod bench;
+pub mod bench;
 mod components;
 pub mod http;
 mod links;

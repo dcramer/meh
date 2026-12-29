@@ -2,6 +2,8 @@ pub(super) mod acme;
 mod in_github;
 pub(super) mod remote_repository;
 
+pub use super::workflows::PermissionOffice;
+
 use super::{
     Components, Elsewhere, Gateway, GatewayError, Keep,
     base::{
@@ -67,9 +69,9 @@ use std::{
 };
 use tokio::sync::{broadcast::Receiver, mpsc};
 
-pub(super) struct Bench {
+pub struct Bench {
     _folder: meh_testing::TestDir,
-    pub(super) gateway: Gateway,
+    pub gateway: Gateway,
     github: Places,
     apps: Apps,
     openai: String,
@@ -180,7 +182,7 @@ impl Gateway {
 }
 
 impl Bench {
-    pub(super) fn new() -> Self {
+    pub fn new() -> Self {
         Self::on(Internet::nowhere())
     }
 
@@ -465,7 +467,7 @@ impl Bench {
             .with(|core| programs::newest_is(&mut core.view(), of, version));
     }
 
-    pub(super) fn edits(&self, change: impl FnOnce(&mut State)) -> super::Result<()> {
+    pub fn edits(&self, change: impl FnOnce(&mut State)) -> super::Result<()> {
         let mut core = self.gateway.core();
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
             step.edit(|state| {
@@ -584,12 +586,12 @@ pub(super) fn opened(folder: &Path, own: DeviceId, key: DeviceKey, world: Elsewh
     Gateway::open_with(folder, own, key, "atlas", world).unwrap()
 }
 
-pub(super) struct Laptop {
-    pub(super) id: DeviceId,
+pub struct Laptop {
+    pub id: DeviceId,
 }
 
 impl Laptop {
-    pub(super) fn joins(gateway: &Gateway) -> Self {
+    pub fn joins(gateway: &Gateway) -> Self {
         let id = joins(gateway, 9, "laptop", DeviceKind::App);
         Self { id }
     }
@@ -651,14 +653,14 @@ pub(super) fn pairs(gateway: &Gateway, device: &Introduction) -> Result<(), Gate
     at_once(finish_pairing(gateway.clone(), asked)).map(drop)
 }
 
-pub(super) struct Worker {
-    pub(super) id: DeviceId,
-    pub(super) link: u64,
-    pub(super) orders: mpsc::Receiver<Order>,
+pub struct Worker {
+    pub id: DeviceId,
+    pub link: u64,
+    pub orders: mpsc::Receiver<Order>,
 }
 
 impl Worker {
-    pub(super) fn joins(gateway: &Gateway, at: u64) -> Self {
+    pub fn joins(gateway: &Gateway, at: u64) -> Self {
         let id = joins(gateway, at, &format!("gpu-{at}"), DeviceKind::Computer);
         let (link, orders) = gateway.link(id);
         Self { id, link, orders }
@@ -682,7 +684,7 @@ impl Worker {
     }
 
     #[track_caller]
-    pub(super) fn is_asked(&mut self, asks: impl Fn(&What) -> bool) -> impl Future<Output = u64> {
+    pub fn is_asked(&mut self, asks: impl Fn(&What) -> bool) -> impl Future<Output = u64> {
         meh_testing::soon(async move {
             loop {
                 let order = self.orders.recv().await.unwrap();
@@ -703,12 +705,12 @@ impl Worker {
         orders.all(|order| !asks(&order.what))
     }
 
-    pub(super) fn answers(&self, gateway: &Gateway, order: u64, its: &(impl Serialize + ?Sized)) {
+    pub fn answers(&self, gateway: &Gateway, order: u64, its: &(impl Serialize + ?Sized)) {
         let result = Ok(serde_json::to_value(its).unwrap());
         self.reports(gateway, Report::Answer { order, result });
     }
 
-    pub(super) fn refuses(&self, gateway: &Gateway, order: u64, why: Failure) {
+    pub fn refuses(&self, gateway: &Gateway, order: u64, why: Failure) {
         let result = Err(why);
         self.reports(gateway, Report::Answer { order, result });
     }
@@ -781,4 +783,27 @@ pub(super) fn with_a_thread(bench: &Bench) -> (DeviceId, u64, ThreadId) {
 
 pub(super) fn summary(profile: ProfileId) -> Summary {
     meh_testing::thread_summary("Fix it", profile, 0)
+}
+
+pub fn expect_transfer(gateway: &Gateway, app: DeviceId, from: DeviceId) -> meh_link::api::Hidden {
+    gateway.core().access.expect(app, from)
+}
+
+pub fn expects_ticket(gateway: &Gateway, ticket: &meh_link::api::Hidden) -> bool {
+    gateway.core().access.expects(ticket)
+}
+
+pub fn is_moving(gateway: &Gateway) -> bool {
+    !matches!(
+        gateway.core().access.moving(),
+        super::shared::access::Moving::No
+    )
+}
+
+pub fn is_waiting_for_start(gateway: &Gateway) -> bool {
+    gateway.core().waits_for_start.is_some()
+}
+
+pub fn stops_answering(gateway: &Gateway) -> tokio::sync::watch::Receiver<bool> {
+    gateway.0.stops_answering.subscribe()
 }

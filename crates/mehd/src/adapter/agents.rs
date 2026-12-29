@@ -618,7 +618,7 @@ mod tests {
     use super::*;
     use crate::{
         adapter::Work,
-        install::tests::where_codex_is,
+        agent_releases::tests::where_codex_is,
         processes::Uses,
         runner::{CallContext, HostCall, ProgramMatch, RunningScript, StartResult, StartScript},
     };

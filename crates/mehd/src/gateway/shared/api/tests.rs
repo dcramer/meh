@@ -1,7 +1,7 @@
 use super::*;
-use crate::{
-    gateway::bench::{self, Bench, with_a_thread},
-    gateway_server,
+use crate::gateway::{
+    bench::{self, Bench, with_a_thread},
+    http,
 };
 use axum::{body::Body, body::to_bytes, http::Request as Asked};
 use meh_link::{
@@ -66,7 +66,7 @@ fn a_title(title: &str) -> String {
 async fn whats_wrong_is_said_as_a_problem_with_our_code() {
     let bench = Bench::new();
     joins(&bench, DeviceKind::App);
-    let mut router = gateway_server::router(bench.gateway.clone(), None);
+    let mut router = http::router(bench.gateway.clone(), http::routes());
     let thread = ThreadId::made_at(1);
     let title = format!("/v2/threads/{thread}/title");
     let long = a_title(&"x".repeat(MOST));
@@ -108,7 +108,7 @@ async fn nobody_is_read_before_theyre_let_in() {
     let bench = Bench::new();
     let worker = joins(&bench, DeviceKind::Computer);
     let title = "/v2/threads/x/title";
-    let mut router = gateway_server::router(bench.gateway.clone(), None);
+    let mut router = http::router(bench.gateway.clone(), http::routes());
     let never_ends = || Body::from_stream(Waiting);
     let mut code = async |request| {
         let answer = answers(&mut router, request);
@@ -320,7 +320,7 @@ impl Office {
 #[tokio::test]
 async fn a_relay_asks_the_threads_device_and_says_what_it_said() {
     let mut office = Office::new();
-    let mut router = gateway_server::router(office.bench.gateway.clone(), None);
+    let mut router = http::router(office.bench.gateway.clone(), http::routes());
     let asking = tokio::spawn(router.call(office.stops()));
     let (order, what) = office.order().await;
     assert!(what.to_string().contains(&office.thread.to_string()));
@@ -345,7 +345,7 @@ async fn a_relay_asks_the_threads_device_and_says_what_it_said() {
 async fn a_device_that_never_answers_isnt_waited_for_forever() {
     let mut office = Office::new();
     let before = office.waiting();
-    let mut router = gateway_server::router(office.bench.gateway.clone(), None);
+    let mut router = http::router(office.bench.gateway.clone(), http::routes());
     let request = office.stops();
     let asking = tokio::spawn(async move { answers(&mut router, request).await });
     office.order().await;
@@ -356,7 +356,7 @@ async fn a_device_that_never_answers_isnt_waited_for_forever() {
     assert_eq!(office.waiting(), 0, "nothing is left of it");
     let gateway = &office.bench.gateway;
     gateway.unlink(office.worker, office.link);
-    let mut router = gateway_server::router(gateway.clone(), None);
+    let mut router = http::router(gateway.clone(), http::routes());
     let (status, _, body) = answers(&mut router, office.stops()).await;
     assert_eq!((status.as_u16(), &body["code"]), (503, &json!("offline")));
 }
@@ -372,7 +372,7 @@ fn each_route_is_listed_once_joined() {
 #[tokio::test]
 async fn a_request_someone_gave_up_on_takes_its_place_until_its_done() {
     let mut office = Office::new();
-    let mut router = gateway_server::router(office.bench.gateway.clone(), None);
+    let mut router = http::router(office.bench.gateway.clone(), http::routes());
     let asking = tokio::spawn(router.call(office.stops()));
     let (order, _) = office.order().await;
     let room = office.bench.gateway.core().view().room();

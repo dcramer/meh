@@ -12,6 +12,8 @@ pub mod news;
 pub mod notifications;
 mod offers;
 mod permissions;
+#[cfg(test)]
+pub use permissions::tests::Office as PermissionOffice;
 pub mod removal;
 pub mod reports;
 pub mod requests;

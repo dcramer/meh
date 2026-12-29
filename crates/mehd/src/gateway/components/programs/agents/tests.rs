@@ -3,8 +3,8 @@ use super::{
     *,
 };
 use crate::{
-    gateway::{Elsewhere, Keep, While, bench::joins},
-    install::tests::Npm,
+    agent_releases::tests::Npm,
+    gateway::{Elsewhere, Keep, While, bench::joins, github::Places},
     internet::Internet,
 };
 use meh_link::{
@@ -59,7 +59,10 @@ impl Bench {
             "atlas",
             Elsewhere {
                 openai: String::new(),
-                github: npm.as_github(),
+                github: Places {
+                    site: npm.url().to_owned(),
+                    api: npm.url().to_owned(),
+                },
                 agents: npm.sources(),
                 internet: Internet::nowhere(),
                 apps: crate::gateway::Apps::default(),

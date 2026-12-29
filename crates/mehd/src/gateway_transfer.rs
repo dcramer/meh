@@ -621,6 +621,8 @@ pub fn delete_gateway_data(home: &Home, points: bool) {
 
 #[cfg(test)]
 mod tests {
+    mod transfer;
+
     use super::*;
 
     fn paired(device: DeviceId, name: &str) -> Paired {

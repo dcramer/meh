@@ -56,6 +56,8 @@ pub mod ports;
 pub use meh_link::problem;
 #[cfg(test)]
 mod consistent_status_tests;
+#[cfg(test)]
+mod permission_end_to_end_tests;
 mod private;
 mod program_lookup;
 mod proxied;

@@ -1,6 +1,8 @@
 pub mod google;
 pub mod npm_registry;
 pub mod release_policy;
+#[cfg(test)]
+pub mod tests;
 
 use crate::{log_error, native_agents::native_agent};
 use google::{GoogleError, GoogleManifests};

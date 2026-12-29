@@ -4,7 +4,7 @@ mod changes;
 mod delivering;
 mod signed_in;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub use asking::ask;
 #[cfg(test)]
