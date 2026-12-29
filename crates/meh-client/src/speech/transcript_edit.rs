@@ -6,6 +6,8 @@ use std::ops::Range;
 pub struct TranscriptBuffer {
     at: Range<usize>,
     text: String,
+    #[serde(default)]
+    original: String,
     words: usize,
     yours_now: usize,
 }
@@ -18,8 +20,10 @@ pub struct Edit {
 
 impl TranscriptBuffer {
     pub fn over(selected: Range<usize>, field: &str) -> Self {
+        let original = field.get(selected.clone()).unwrap_or_default().to_owned();
         Self {
-            text: field.get(selected.clone()).unwrap_or_default().to_owned(),
+            text: original.clone(),
+            original,
             at: selected,
             words: 0,
             yours_now: 0,
@@ -27,8 +31,31 @@ impl TranscriptBuffer {
     }
 
     pub fn write(&mut self, said: &str, words: &Vocabulary, field: &str, cursor: usize) -> Edit {
+        if said.trim().is_empty() {
+            if self.words == 0 && self.text == self.original {
+                let end = field.floor_char_boundary(self.at.end);
+                return Edit {
+                    replace: end..end,
+                    with: String::new(),
+                };
+            }
+            let Some(replace) = self.find(field) else {
+                let at = field.floor_char_boundary(cursor);
+                return Edit {
+                    replace: at..at,
+                    with: String::new(),
+                };
+            };
+            let with = self.original.clone();
+            self.at = replace.start..replace.start + with.len();
+            self.text.clone_from(&with);
+            self.words = 0;
+            self.yours_now = 0;
+            return Edit { replace, with };
+        }
         let replace = self.find(field).unwrap_or_else(|| {
             self.yours_now = self.words;
+            self.original.clear();
             cursor..cursor
         });
         self.words = said.split_whitespace().count();
@@ -182,5 +209,44 @@ mod tests {
         assert_eq!(edit.moves(10..12), Some(13..15));
         assert_eq!(edit.moves(8..8), None, "it follows what you say");
         assert_eq!(edit.moves(5..5), None);
+    }
+
+    #[test]
+    fn canceling_or_empty_transcript_keeps_selected_text() {
+        let mut field = "Keep this".to_owned();
+        let mut written = TranscriptBuffer::over(0..4, &field);
+        say(&mut written, &mut field, "");
+        assert_eq!(
+            field, "Keep this",
+            "empty before any speech leaves selection"
+        );
+
+        say(&mut written, &mut field, "um");
+        assert_eq!(field, "um this");
+        say(&mut written, &mut field, "");
+        assert_eq!(field, "Keep this", "cancel restores original selected text");
+    }
+
+    #[test]
+    fn empty_transcript_after_multibyte_edit_does_not_panic() {
+        let mut field = "Hi".to_owned();
+        let mut written = TranscriptBuffer::over(2..2, &field);
+        say(&mut written, &mut field, "");
+        field = "Hé".to_owned();
+        say(&mut written, &mut field, "");
+        assert_eq!(field, "Hé");
+    }
+
+    #[test]
+    fn cancel_after_editing_dictated_text_does_not_reinsert_selection() {
+        let mut field = "Keep".to_owned();
+        let mut written = TranscriptBuffer::over(0..4, &field);
+        say(&mut written, &mut field, "open tokyo now");
+        assert_eq!(field, "open tokyo now");
+        field = field.replace("tokyo", "tokio");
+        say(&mut written, &mut field, "open tokyo now, then test");
+        assert_eq!(field, "open tokio now then test");
+        say(&mut written, &mut field, "");
+        assert_eq!(field, "open tokio now");
     }
 }

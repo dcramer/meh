@@ -1008,6 +1008,9 @@ impl PanelView {
         let Some(field) = field.filter(|_| !self.is_waits(cx)) else {
             return;
         };
+        if field.read(cx).is_composing() {
+            return;
+        }
         let text = field.read(cx).value();
         let draft = typed.draft_in(Some(self.thread), Some(&self.panel));
         let drafts = self.hub.read(cx).drafts();

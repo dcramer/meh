@@ -7,7 +7,10 @@ pub use keys::TalkKey;
 
 use crate::{app_state::hub, shell::Shell};
 use gpui_kit::*;
-use meh_client::speech::{Listener, Models, Vocabulary, used, why_not};
+use meh_client::{
+    drafts::Of,
+    speech::{Listener, Models, Vocabulary, used, why_not},
+};
 use meh_desktop::{
     prefs::Folder,
     speech::{Helper, program},
@@ -34,13 +37,19 @@ struct Runs {
     _hears: Task<()>,
 }
 
+struct ActiveTalker {
+    shell: WeakEntity<Shell>,
+    draft: Of,
+    generation: u64,
+}
+
 pub struct Speech {
     program: Option<PathBuf>,
     models: Models,
     there: Vec<Listener>,
     download: Option<Download>,
     runs: Option<Runs>,
-    talker: Option<WeakEntity<Shell>>,
+    talker: Option<ActiveTalker>,
     rests: Task<()>,
     meter: Entity<Meter>,
     network: Handle,
@@ -156,13 +165,23 @@ impl Speech {
         });
     }
 
-    fn listen(&mut self, talker: WeakEntity<Shell>, cx: &mut Context<Self>) -> bool {
+    fn listen(
+        &mut self,
+        talker: WeakEntity<Shell>,
+        draft: Of,
+        generation: u64,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let (Some(listener), Some(program)) = (self.used(cx), self.program.clone()) else {
             return false;
         };
         self.runs.take_if(|runs| runs.listener != listener);
         self.rests = Task::ready(());
-        self.talker = Some(talker);
+        self.talker = Some(ActiveTalker {
+            shell: talker,
+            draft,
+            generation,
+        });
         self.meter.update(cx, |meter, _| meter.clear());
         let runs = self.runs.get_or_insert_with(|| {
             let model = self.models.path(listener);
@@ -192,7 +211,29 @@ impl Speech {
     }
 
     fn is_taken(&self) -> bool {
-        self.talker.as_ref().is_some_and(|it| it.is_upgradable())
+        self.talker
+            .as_ref()
+            .is_some_and(|it| it.shell.is_upgradable())
+    }
+
+    pub fn is_talking_in(&self, of: &Of, generation: u64) -> bool {
+        self.talker.as_ref().is_some_and(|it| {
+            it.shell.is_upgradable() && &it.draft == of && it.generation == generation
+        })
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn set_talker_for_test(
+        &mut self,
+        shell: WeakEntity<Shell>,
+        draft: Of,
+        generation: u64,
+    ) {
+        self.talker = Some(ActiveTalker {
+            shell,
+            draft,
+            generation,
+        });
     }
 
     fn stop(&self) {

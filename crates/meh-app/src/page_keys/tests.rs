@@ -18,6 +18,8 @@ const OTHER_THREAD: &str = "page_keys::tests::an_edit_is_only_for_the_thread_it_
 const KEYBOARD: &str = "page_keys::tests::a_key_that_does_nothing_leaves_the_keyboard";
 const PRESS: &str = "page_keys::tests::only_a_press_beside_what_is_open_closes_it";
 const TALK: &str = "page_keys::tests::a_page_can_stop_you_talking_but_not_start_it";
+const FORWARDED_ENTER: &str =
+    "page_keys::tests::forwarded_enter_does_not_replace_selected_text_with_newline";
 const COMPOSER: &str =
     "page_keys::tests::a_page_gets_only_shortcuts_through_and_you_can_still_type";
 
@@ -352,4 +354,50 @@ fn a_page_can_stop_you_talking_but_not_start_it() {
             .await;
         }
     });
+}
+
+#[test]
+fn forwarded_enter_does_not_replace_selected_text_with_newline() {
+    use meh_proto::content::texts;
+
+    runs_in_a_window(
+        FORWARDED_ENTER,
+        Scenario::default(),
+        async |shell, window, cx| {
+            let its = Its { shell, window };
+            draws(2, window, cx).await;
+            let thread = its.does(cx, |shell, window, cx| {
+                let At::Thread(thread) = shell.at else {
+                    panic!("a thread is open");
+                };
+                shell.composer.field.update(cx, |field, cx| {
+                    field.set_value("Here's the clay.".to_owned(), window, cx);
+                    field.set_selected_range(0.."Here's the clay.".len(), cx);
+                });
+                shell.composer_changed(cx);
+                shell.composer.focus(window, cx);
+                thread
+            });
+            draws(1, window, cx).await;
+            its.conversation_sends("Enter", false, cx).await;
+            its.does(cx, |shell, _, cx| {
+                let board = &shell.hub.read(cx).board;
+                let rows = board.unsent(thread);
+                assert_eq!(
+                    rows.len(),
+                    1,
+                    "selected text should submit instead of becoming \\n; field={:?}",
+                    shell.composer.field.read(cx).value()
+                );
+                let unsent = board.outbox().get(rows[0].id).unwrap();
+                assert_eq!(
+                    texts(&unsent.content).collect::<Vec<_>>(),
+                    vec!["Here's the clay."]
+                );
+                assert_eq!(shell.composer.field.read(cx).value().as_str(), "");
+            });
+            its.conversation_sends("لا", false, cx).await;
+            assert_eq!(its.typed(cx), "لا");
+        },
+    );
 }

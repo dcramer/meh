@@ -207,6 +207,9 @@ impl Shell {
         let Some(field) = field.filter(|_| !self.waits_in_view(cx)) else {
             return;
         };
+        if field.read(cx).is_composing() {
+            return;
+        }
         let text = field.read(cx).value();
         let action = match typed.sends.takes(&text) {
             Ok(action) => action,

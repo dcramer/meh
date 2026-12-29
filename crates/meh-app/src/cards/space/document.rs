@@ -95,6 +95,7 @@ pub(super) struct DocumentView {
     stands: Stands,
     edited: Option<Edited>,
     in_field: String,
+    in_field_hash: Option<String>,
     is_saving: bool,
     editing: bool,
     wants_focus: bool,
@@ -144,6 +145,7 @@ impl DocumentView {
             stands: Stands::Loading { is_slow: false },
             edited,
             in_field: String::new(),
+            in_field_hash: None,
             is_saving: false,
             editing,
             wants_focus: edit,
@@ -320,12 +322,18 @@ impl DocumentView {
             return;
         };
         let edited = self.edited.as_ref().filter(|_| self.stands.can_edit());
-        let text = edited.map_or(&saved.text, |edited| &edited.text);
-        if *text != self.in_field {
-            self.in_field = text.clone();
-            let text = text.clone();
-            self.field
-                .update(cx, |field, cx| field.set_value(text, window, cx));
+        let (text, hash) = match edited {
+            Some(edited) => (&edited.text, &edited.base_hash),
+            None => (&saved.text, &saved.hash),
+        };
+        if !self.field.read(cx).is_composing() {
+            if *text != self.in_field {
+                self.in_field = text.clone();
+                let text = text.clone();
+                self.field
+                    .update(cx, |field, cx| field.set_value(text, window, cx));
+            }
+            self.in_field_hash = Some(hash.clone());
         }
         self.sync_markdown(cx);
         if self.wants_focus && self.editing && !self.shows_preview && self.stands.can_edit() {
@@ -341,7 +349,10 @@ impl DocumentView {
         };
         let base_hash = match &self.edited {
             Some(edited) => edited.base_hash.clone(),
-            None => saved.hash.clone(),
+            None => self
+                .in_field_hash
+                .clone()
+                .unwrap_or_else(|| saved.hash.clone()),
         };
         let is_as_saved = text == saved.text;
         self.in_field.clone_from(&text);
@@ -409,7 +420,7 @@ impl DocumentView {
     }
 
     fn saves(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_save() {
+        if !self.can_save() || self.field.read(cx).is_composing() {
             return;
         }
         if let Some(why) = self.why_not_saved() {
@@ -849,6 +860,68 @@ mod tests {
             let drafts = view.hub.read(cx).board.drafts();
             let kept = drafts.text(&Document::Brief.draft(thread));
             assert_eq!(Edited::read(kept).unwrap().text, "Typed next to it");
+        });
+
+        let fresh = window
+            .update(cx, |_, window, cx| {
+                cx.new(|cx| {
+                    let mut view = DocumentView::new(
+                        Document::Brief,
+                        thread,
+                        space,
+                        true,
+                        hub.clone(),
+                        window,
+                        cx,
+                    );
+                    view.shown(cx);
+                    view
+                })
+            })
+            .unwrap();
+        let fresh = Its {
+            view: fresh,
+            window,
+        };
+        fresh
+            .waits("fresh brief", cx, |view, _| {
+                view.stands.can_edit() && view.in_field_hash.is_some()
+            })
+            .await;
+        let expected_hash = fresh.does(cx, |view, window, cx| {
+            view.edited = None;
+            view.follows(window, cx);
+            let hash = view.stands.saved().unwrap().hash.clone();
+            view.field.update(cx, |field, cx| {
+                field.replace_and_mark_text_in_range(None, "ni", None, window, cx);
+                assert!(field.is_composing());
+            });
+            hash
+        });
+        let puts = PutSpaceBrief {
+            space,
+            text: "Theirs".to_owned(),
+            expected_hash: expected_hash.clone(),
+        };
+        cx.update(|cx| hub.update(cx, |hub, cx| drop(hub.does(puts, cx))));
+        fresh
+            .waits("remote save during ime", cx, |view, _| {
+                view.stands
+                    .saved()
+                    .is_some_and(|saved| saved.hash != expected_hash)
+            })
+            .await;
+        fresh.does(cx, |view, window, cx| {
+            view.field.update(cx, |field, cx| {
+                field.replace_text_in_range(None, "MINE ", window, cx);
+                assert!(!field.is_composing());
+            });
+            view.typed(cx);
+            assert!(
+                view.is_behind(),
+                "IME commit after a remote save must detect the conflict instead of overwriting Theirs"
+            );
+            assert!(!view.can_save());
         });
     }
 

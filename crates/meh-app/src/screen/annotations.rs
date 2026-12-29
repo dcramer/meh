@@ -200,7 +200,11 @@ impl Screen {
         let (Some(note), Some(field)) = (&self.note, &self.field) else {
             return;
         };
-        let text = field.read(cx).value().trim().to_owned();
+        let field = field.read(cx);
+        if field.is_composing() {
+            return;
+        }
+        let text = field.value().trim().to_owned();
         if text.is_empty() {
             return;
         }

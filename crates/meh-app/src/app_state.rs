@@ -1189,6 +1189,10 @@ impl AppState {
         }
     }
 
+    pub fn draft_generation(&self, of: &Of) -> u64 {
+        self.draft_generations.get(of).copied().unwrap_or(0)
+    }
+
     pub fn replace_prompt(
         &mut self,
         text: &str,

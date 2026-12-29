@@ -39,7 +39,7 @@ use meh_proto::{
     event::ModelChoice,
     extension::ExtensionMetadata,
     goal,
-    id::{DeviceId, FileId, ProfileId, ProjectId, QuestionId, SpaceId, ThreadId},
+    id::{DeviceId, FileId, MessageId, ProfileId, ProjectId, QuestionId, SpaceId, ThreadId},
     thread::ThreadTarget,
 };
 use std::{
@@ -131,6 +131,7 @@ pub struct Composer {
     placeholder: String,
     cards: BTreeMap<FileId, Option<Card>>,
     shown: String,
+    was_composing: bool,
     start: Start,
     added: Option<ProfileId>,
     untouched: Option<String>,
@@ -184,13 +185,22 @@ impl Composer {
             },
         )
         .detach();
-        cx.observe(&field, |shell, _, cx| shell.follow_what_you_type(cx))
-            .detach();
+        cx.observe_in(&field, window, |shell, field, window, cx| {
+            let is_composing = field.read(cx).is_composing();
+            let ended_composition =
+                std::mem::replace(&mut shell.composer.was_composing, is_composing) && !is_composing;
+            if ended_composition {
+                shell.follow_draft(window, cx);
+            }
+            shell.follow_what_you_type(cx);
+        })
+        .detach();
         Self {
             field,
             placeholder: String::new(),
             cards: BTreeMap::new(),
             shown: String::new(),
+            was_composing: false,
             start: Start::default(),
             added: None,
             untouched: None,
@@ -286,10 +296,25 @@ impl Shell {
 
     pub fn follow_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(of) = draft_of(self.at) else { return };
-        let text = self.hub.read(cx).drafts().text(&of).to_owned();
-        if text != self.composer.shown && !self.composer.field.read(cx).is_composing() {
+        let draft = self.hub.read(cx).drafts().text(&of).to_owned();
+        let (is_composing, typed) = {
+            let field = self.composer.field.read(cx);
+            (field.is_composing(), field.value().to_string())
+        };
+        if draft != self.composer.shown && !is_composing {
+            let text = if typed != self.composer.shown {
+                let merged = compose::catches_up(&draft, &self.composer.shown, &typed);
+                if merged != draft {
+                    self.hub.update(cx, |hub, cx| hub.types(&of, &merged, cx));
+                }
+                merged
+            } else {
+                draft
+            };
             self.composer.shown.clone_from(&text);
-            self.turns_to(text, window, cx);
+            if text != typed {
+                self.turns_to(text, window, cx);
+            }
             cx.notify();
         }
         let files = self.hub.read(cx).drafts().attached(&of).to_vec();
@@ -515,13 +540,35 @@ impl Shell {
         if self.talks_here().is_some() {
             return self.stop_talking(cx);
         }
-        let text = self.composer.field.read(cx).value().trim().to_owned();
-        if text.is_empty() && self.attached(cx).is_empty() {
+        if self.composer.field.read(cx).is_composing() {
             return;
         }
         let of = draft_of(self.at);
-        if of.is_some_and(|of| self.hub.read(cx).is_arriving(&of)) {
-            return self.cant("Still attaching a file. Give it a second.", cx);
+        if let Some(of) = &of {
+            let generation = self.hub.read(cx).draft_generation(of);
+            if self.speech(cx).read(cx).is_talking_in(of, generation) {
+                return self.cant("Still turning speech into text in another window.", cx);
+            }
+            if self.hub.read(cx).is_arriving(of) {
+                return self.cant("Still attaching a file. Give it a second.", cx);
+            }
+            let typed = self.composer.field.read(cx).value().to_string();
+            let draft = self.hub.read(cx).drafts().text(of);
+            if draft != self.composer.shown && draft != typed {
+                self.follow_draft(window, cx);
+                return;
+            }
+            if typed != self.composer.shown {
+                if draft == typed {
+                    self.composer.shown = typed;
+                } else {
+                    self.composer_changed(cx);
+                }
+            }
+        }
+        let text = self.composer.field.read(cx).value().trim().to_owned();
+        if text.is_empty() && self.attached(cx).is_empty() {
+            return;
         }
         match self.at {
             At::Thread(thread) => self.reply(thread, text, window, cx),
@@ -579,12 +626,11 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let can = self.can_write_to(thread, window, cx);
-        if can {
-            let written = self.hub.read(cx).board.drafts().noted(thread, things, text);
-            self.say_to(thread, written, cx);
+        if !self.can_write_to(thread, window, cx) {
+            return false;
         }
-        can
+        let written = self.hub.read(cx).board.drafts().noted(thread, things, text);
+        self.say_to(thread, written, cx).is_some()
     }
 
     fn can_write_to(
@@ -676,17 +722,22 @@ impl Shell {
         Ok(written)
     }
 
-    pub fn say_to(&self, thread: ThreadId, written: Written, cx: &mut Context<Self>) {
+    pub fn say_to(
+        &self,
+        thread: ThreadId,
+        written: Written,
+        cx: &mut Context<Self>,
+    ) -> Option<MessageId> {
         let on_tab = self.has_active_tab();
         self.page.update(cx, |page, cx| {
             page.with_board(cx, |conversation, board| {
                 if on_tab {
-                    conversation.write_without_scrolling(board, thread, written);
+                    conversation.write_without_scrolling(board, thread, written)
                 } else {
-                    conversation.write(board, thread, written);
+                    conversation.write(board, thread, written)
                 }
-            });
-        });
+            })
+        })
     }
 
     fn number_typed(&self, cx: &App) -> Option<usize> {
@@ -812,6 +863,7 @@ impl Shell {
         }
         self.hub
             .update(cx, |hub, cx| hub.replace_prompt(&text, source, cx));
+        self.cancel_talk_for(&Of::New, cx);
         self.composer.untouched = None;
         self.go(At::New(target), window, cx);
         if !matches!(self.at, At::New(_)) {
@@ -846,13 +898,7 @@ impl Shell {
         let typed = self.composer.field.read(cx).value();
         let text = prompts::put_in(&typed, self.composer.untouched.as_deref(), words);
         self.composer.untouched = (text == words).then(|| words.to_owned());
-        self.composer.field.update(cx, |field, cx| {
-            let end = text.len();
-            field.set_value(lists::content(text), window, cx);
-            field.set_selected_range(end..end, cx);
-        });
-        self.composer_changed(cx);
-        self.composer.focus(window, cx);
+        self.write_on(text, window, cx);
     }
 
     pub(crate) fn append_to_composer(
@@ -863,13 +909,7 @@ impl Shell {
     ) {
         let typed = self.composer.field.read(cx).value();
         let next = crate::tab_drag::append_to_draft(&typed, name);
-        let end = next.len();
-        self.composer.field.update(cx, |field, cx| {
-            field.set_value(lists::content(next), window, cx);
-            field.set_selected_range(end..end, cx);
-        });
-        self.composer_changed(cx);
-        self.composer.focus(window, cx);
+        self.write_on(next, window, cx);
     }
 
     fn turns_to(&self, text: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -966,6 +1006,10 @@ impl Shell {
     }
 
     fn choose_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(of) = draft_of(self.at) else {
+            return;
+        };
+        let generation = self.hub.read(cx).draft_generation(&of);
         let options = PathPromptOptions {
             files: true,
             directories: false,
@@ -975,7 +1019,19 @@ impl Shell {
         let asked = cx.prompt_for_paths(options);
         cx.spawn_in(window, async move |shell, cx| {
             if let Ok(Ok(Some(paths))) = asked.await {
-                let _ = shell.update(cx, |shell, cx| shell.attach_files(paths, cx));
+                let _ = shell.update(cx, |shell, cx| {
+                    let reads = paths
+                        .into_iter()
+                        .map(|path| move || read_file(&path))
+                        .collect();
+                    let is_same = draft_of(shell.at).as_ref() == Some(&of)
+                        && shell.hub.read(cx).draft_generation(&of) == generation;
+                    if is_same {
+                        shell.hub.update(cx, |hub, cx| hub.attach(of, reads, cx));
+                    } else {
+                        shell.cant("You left that draft before choosing those files.", cx);
+                    }
+                });
             }
         })
         .detach();
@@ -1749,5 +1805,172 @@ mod tests {
         assert!(!is_plain_enter(&Keystroke::parse("shift-enter").unwrap()));
         assert!(!is_plain_enter(&Keystroke::parse("ctrl-enter").unwrap()));
         assert!(!is_plain_enter(&Keystroke::parse("cmd-enter").unwrap()));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn composer_sync_and_send_guards() {
+        use crate::linux::mock_shell::{draws, runs_in_a_window};
+        use meh_client::drafts::Brings;
+        use meh_client_mock::Scenario;
+        use meh_proto::content::texts;
+
+        const NAME: &str = "composer::tests::composer_sync_and_send_guards";
+        runs_in_a_window(NAME, Scenario::default(), async |shell, window, cx| {
+            draws(2, window, cx).await;
+            let thread = window
+                .update(cx, |_, _, cx| match shell.read(cx).at {
+                    At::Thread(thread) => thread,
+                    _ => panic!("expected an open thread"),
+                })
+                .unwrap();
+            let of = Of::Thread(thread);
+
+            window
+                .update(cx, |_, window, cx| {
+                    shell.update(cx, |shell, cx| {
+                        shell.hub.update(cx, |hub, _| {
+                            let keeper = hub.board.drafts().keeper();
+                            let kept = keeper
+                                .keep(
+                                    "clay.png",
+                                    Brings::Bytes(b"\x89PNG\r\n\x1a\n".to_vec()),
+                                    meh_client::now_ms(),
+                                )
+                                .unwrap();
+                            hub.board.attaches(&of, kept);
+                            hub.board.types(&of, "Here's the clay.");
+                        });
+                        assert_eq!(shell.composer.field.read(cx).value().as_str(), "");
+                        assert_eq!(shell.composer.shown, "");
+
+                        shell.send(window, cx);
+                        assert!(
+                            shell
+                                .hub
+                                .read(cx)
+                                .board
+                                .outbox()
+                                .on_their_way(thread)
+                                .is_empty(),
+                            "stale empty editor must not send attachments without draft text"
+                        );
+                        assert_eq!(
+                            shell.composer.field.read(cx).value().as_str(),
+                            "Here's the clay."
+                        );
+
+                        shell.send(window, cx);
+                        let ids = shell.hub.read(cx).board.outbox().on_their_way(thread);
+                        assert_eq!(ids.len(), 1);
+                        let unsent = shell.hub.read(cx).board.outbox().get(ids[0]).unwrap();
+                        assert_eq!(
+                            texts(&unsent.content).collect::<Vec<_>>(),
+                            vec!["Here's the clay."]
+                        );
+                        assert_eq!(shell.composer.field.read(cx).value().as_str(), "");
+                    });
+                })
+                .unwrap();
+            draws(2, window, cx).await;
+
+            window
+                .update(cx, |_, window, cx| {
+                    shell.update(cx, |shell, cx| {
+                        shell.composer.field.update(cx, |field, cx| {
+                            field.replace_and_mark_text_in_range(None, "ni", None, window, cx);
+                            assert!(field.is_composing());
+                        });
+                        let before = shell.hub.read(cx).board.outbox().on_their_way(thread).len();
+                        shell.send(window, cx);
+                        assert_eq!(
+                            shell.hub.read(cx).board.outbox().on_their_way(thread).len(),
+                            before,
+                            "composing IME text must not be sent"
+                        );
+                        shell.hub.update(cx, |hub, cx| {
+                            hub.types(&of, "Returned while composing", cx);
+                        });
+                        shell.follow_draft(window, cx);
+                        assert_eq!(shell.composer.field.read(cx).value().as_str(), "ni");
+
+                        shell.composer.field.update(cx, |field, cx| {
+                            field.replace_and_mark_text_in_range(None, "", None, window, cx);
+                            assert!(!field.is_composing());
+                        });
+                    });
+                })
+                .unwrap();
+            draws(2, window, cx).await;
+            window
+                .update(cx, |_, _, cx| {
+                    assert_eq!(
+                        shell.read(cx).composer.field.read(cx).value().as_str(),
+                        "Returned while composing"
+                    );
+                })
+                .unwrap();
+
+            window
+                .update(cx, |_, window, cx| {
+                    shell.update(cx, |shell, cx| {
+                        let generation = shell.hub.read(cx).draft_generation(&of);
+                        let other = cx.weak_entity();
+                        shell.speech(cx).update(cx, |speech, _| {
+                            speech.set_talker_for_test(other, of.clone(), generation);
+                        });
+                        let before = shell.hub.read(cx).board.outbox().on_their_way(thread).len();
+                        shell.send(window, cx);
+                        assert_eq!(
+                            shell.hub.read(cx).board.outbox().on_their_way(thread).len(),
+                            before,
+                            "send must wait while another window is dictating into this draft"
+                        );
+                        shell.speech(cx).update(cx, |speech, _| {
+                            speech.set_talker_for_test(
+                                WeakEntity::new_invalid(),
+                                of.clone(),
+                                generation,
+                            );
+                        });
+                    });
+                })
+                .unwrap();
+
+            window
+                .update(cx, |_, window, cx| {
+                    shell.update(cx, |shell, cx| {
+                        let new_gen = shell.hub.read(cx).draft_generation(&Of::New);
+                        let other = cx.weak_entity();
+                        shell.speech(cx).update(cx, |speech, _| {
+                            speech.set_talker_for_test(other, Of::New, new_gen);
+                        });
+                        assert!(shell.speech(cx).read(cx).is_talking_in(&Of::New, new_gen));
+                        shell.open_prompt("Replacement prompt".into(), None, None, window, cx);
+                        let next_gen = shell.hub.read(cx).draft_generation(&Of::New);
+                        assert_ne!(next_gen, new_gen);
+                        assert!(
+                            !shell.speech(cx).read(cx).is_talking_in(&Of::New, next_gen),
+                            "replacing the prompt must invalidate an older dictation generation"
+                        );
+                    });
+                })
+                .unwrap();
+
+            window
+                .update(cx, |_, window, cx| {
+                    shell.update(cx, |shell, cx| {
+                        let missing = ThreadId::made_at(9_999);
+                        assert!(!shell.says_from_a_screen(
+                            missing,
+                            &["button".into()],
+                            "Fix this",
+                            window,
+                            cx,
+                        ));
+                    });
+                })
+                .unwrap();
+        });
     }
 }

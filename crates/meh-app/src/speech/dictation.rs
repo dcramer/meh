@@ -13,6 +13,7 @@ const LONGEST: Duration = Duration::from_secs(5 * 60);
 
 pub struct Talk {
     draft: Of,
+    generation: u64,
     written: TranscriptBuffer,
     held_since: Option<Instant>,
     is_over: bool,
@@ -47,7 +48,10 @@ impl Shell {
             return self.cant("meh is still listening in another window.", cx);
         }
         let shell = cx.weak_entity();
-        if !speech.update(cx, |speech, cx| speech.listen(shell, cx)) {
+        let generation = self.hub.read(cx).draft_generation(&draft);
+        if !speech.update(cx, |speech, cx| {
+            speech.listen(shell, draft.clone(), generation, cx)
+        }) {
             let why = match self.hub.read(cx).prefs.speech {
                 None => "Speech to text is off. Turn it on in Settings.",
                 Some(_) => "Speech to text isn't downloaded yet. See how far it is in Settings.",
@@ -66,6 +70,7 @@ impl Shell {
         });
         self.talk = Some(Talk {
             draft,
+            generation,
             written,
             held_since: Some(Instant::now()),
             is_over: false,
@@ -97,6 +102,14 @@ impl Shell {
         cx.notify();
     }
 
+    pub fn cancel_talk_for(&mut self, of: &Of, cx: &mut Context<Self>) {
+        if self.talk.as_ref().is_some_and(|talk| &talk.draft == of) {
+            self.speech(cx).update(cx, |speech, _| speech.give_up());
+            self.talk = None;
+            cx.notify();
+        }
+    }
+
     fn heard(&mut self, event: &SpeechEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             SpeechEvent::SoFar(said) => return self.write_down(said, window, cx),
@@ -109,6 +122,16 @@ impl Shell {
 
     fn write_down(&mut self, said: &str, window: &mut Window, cx: &mut Context<Self>) {
         let words = your_words(cx);
+        let is_stale = self
+            .talk
+            .as_ref()
+            .is_some_and(|talk| self.hub.read(cx).draft_generation(&talk.draft) != talk.generation);
+        if is_stale {
+            self.speech(cx).update(cx, |speech, _| speech.give_up());
+            self.talk = None;
+            cx.notify();
+            return;
+        }
         let Some(talk) = &mut self.talk else { return };
         if draft_of(self.at).as_ref() == Some(&talk.draft) {
             let field = self.composer.field.clone();
@@ -117,6 +140,9 @@ impl Shell {
                 let edit = talk
                     .written
                     .write(said, &words, &field.value(), selected.end);
+                if edit.replace.is_empty() && edit.with.is_empty() {
+                    return;
+                }
                 field.set_selected_range(edit.replace.clone(), cx);
                 field.replace(edit.with.clone(), window, cx);
                 if let Some(selected) = edit.moves(selected) {
@@ -128,6 +154,9 @@ impl Shell {
         self.hub.update(cx, |hub, cx| {
             let typed = hub.drafts().text(&talk.draft);
             let edit = talk.written.write(said, &words, typed, typed.len());
+            if edit.replace.is_empty() && edit.with.is_empty() {
+                return;
+            }
             let text = edit.apply(typed);
             hub.types(&talk.draft, &text, cx);
         });

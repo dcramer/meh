@@ -120,7 +120,18 @@ impl Shell {
                         && its.composer.is_focused(window, cx)
                         && !its.covers_pages(source, cx)
                     {
-                        window.dispatch_keystroke(pressed, cx);
+                        if matches!(pressed.key.as_str(), "enter" | "tab") {
+                            window.dispatch_event(
+                                PlatformInput::KeyDown(KeyDownEvent {
+                                    keystroke: pressed,
+                                    is_held: false,
+                                    prefer_character_input: false,
+                                }),
+                                cx,
+                            );
+                        } else {
+                            window.dispatch_keystroke(pressed, cx);
+                        }
                     }
                 });
             }
