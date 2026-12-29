@@ -103,7 +103,6 @@ impl Errand {
         let (owed, thread, message) = (self.owed?, self.thread(), self.id);
         let told = match owed {
             Owed::Remove => RemoveMessage { thread, message }.into(),
-            Owed::WordsOfAnOlderApp => self.rewording(),
             Owed::Archive => ArchiveThread { thread }.into(),
             Owed::Delete => DeleteThread { thread }.into(),
         };

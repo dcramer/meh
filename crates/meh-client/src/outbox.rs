@@ -100,8 +100,6 @@ fn load_start<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Box<StartThre
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Owed {
-    #[serde(rename = "edit")]
-    WordsOfAnOlderApp,
     Remove,
     Archive,
     Delete,
@@ -138,8 +136,6 @@ pub struct Unsent {
     may_be_there: bool,
     #[serde(default)]
     is_reworded: bool,
-    #[serde(default, rename = "is_left_over", skip_serializing)]
-    was_left_over: bool,
     #[serde(default)]
     not_sent: Option<NotSent>,
     #[serde(default)]
@@ -341,11 +337,6 @@ impl Outbox {
         let mut all = shelf.read();
         for unsent in &mut all {
             unsent.now.is_kept = true;
-            unsent.is_reworded |= unsent.owed == Some(Owed::WordsOfAnOlderApp);
-            unsent.owed = unsent.owed.filter(|owed| *owed != Owed::WordsOfAnOlderApp);
-            if unsent.was_left_over && unsent.not_sent.is_none() {
-                unsent.not_sent = Some(NotSent::LeftOver);
-            }
             unsent.may_be_there |= match &unsent.not_sent {
                 None
                 | Some(
@@ -577,7 +568,6 @@ impl Outbox {
             content: Arc::new(before.content),
             may_be_there: true,
             is_reworded: false,
-            was_left_over: false,
             not_sent: before.is_yours_to_send.then_some(NotSent::LeftOver),
             edits: BTreeSet::new(),
             reworded_by: None,
@@ -627,7 +617,6 @@ impl Outbox {
             content: Arc::new(content),
             may_be_there: false,
             is_reworded: false,
-            was_left_over: false,
             not_sent: None,
             edits: BTreeSet::new(),
             reworded_by: None,

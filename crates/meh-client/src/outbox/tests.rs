@@ -753,41 +753,6 @@ fn a_change_before_it_went_is_all_that_goes() {
 }
 
 #[test]
-fn what_an_older_app_left_is_still_sent() {
-    let mut trial = Trial::new();
-    let thread = trial.thread();
-    let id = trial.say(thread, "Keep the old tests");
-    let (_, start) = trial.start("Fix the race");
-    trial.outbox.flush();
-    let change = |id: MessageId, change: &dyn Fn(&mut serde_json::Value)| {
-        let file = folder(&trial.home).join(format!("{id}.json"));
-        let mut old = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-        change(&mut old);
-        fs::write(&file, old.to_string()).unwrap();
-    };
-    let gateway = trial.gateway();
-    change(id, &|old| {
-        old["owed"] = "edit".into();
-        old["to"]["thread"]["after"] = 4.into();
-        old["is_left_over"] = false.into();
-        old.as_object_mut().unwrap().remove("is_reworded").unwrap();
-    });
-    change(start, &|old| {
-        let on = &mut old["to"]["new_thread"]["on"];
-        let chosen = std::mem::replace(on, serde_json::json!(Where::Computer { id: gateway }));
-        old["chosen"] = chosen;
-    });
-    trial.reopen();
-    let errands = trial.next(WRITTEN + MINUTE);
-    let mut went: Vec<_> = errands
-        .iter()
-        .map(|it| (it.id, it.is_reworded, it.owed))
-        .collect();
-    went.sort_by_key(|(it, ..)| *it != id);
-    assert_eq!(went, [(id, true, None), (start, false, None)]);
-}
-
-#[test]
 fn what_you_remove_is_removed_there_too_unless_it_never_went() {
     let mut trial = Trial::new();
     let thread = trial.thread();
@@ -1267,23 +1232,6 @@ fn the_version_before_can_read_what_waits() {
     let kept: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
     let to = serde_json::json!({"thread": {"thread": thread, "seen": 4}});
     assert_eq!(kept["to"], to);
-}
-
-#[test]
-fn what_an_older_app_left_as_yours_to_send_stays_yours() {
-    let mut trial = Trial::new();
-    let thread = trial.thread();
-    let id = trial.say(thread, "Go on");
-    trial.outbox.flush();
-    let file = folder(&trial.home).join(format!("{id}.json"));
-    let mut old: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-    old["is_left_over"] = true.into();
-    fs::write(&file, old.to_string()).unwrap();
-    trial.reopen();
-    assert!(trial.next(WRITTEN).is_empty());
-    trial.outbox.send_now(id, &trial.bench.index, WRITTEN);
-    trial.reopen();
-    assert_eq!(trial.only(WRITTEN).id, id);
 }
 
 fn edit() -> EditId {

@@ -108,10 +108,7 @@ pub fn breakdown(index: &Index, report: &LoadReport) -> Breakdown {
     let named: u64 = parts.iter().map(|part| part.bytes).sum();
     parts.extend(other(&folded, bytes - named));
     Breakdown {
-        title: match report.own {
-            Some(_) => "Used by meh",
-            None => "Temporary work",
-        },
+        title: "Used by meh",
         bytes,
         parts,
     }
@@ -265,7 +262,7 @@ mod tests {
             repositories_bytes: 400_000,
             other_bytes: GB / 2,
         };
-        let mut report = LoadReport {
+        let report = LoadReport {
             threads: vec![load(ThreadId::made_at(1), taken, None)],
             own: Some(own),
             ..LoadReport::default()
@@ -287,15 +284,7 @@ mod tests {
         let holds = "Updates 3.0 GB, Accounts 2.0 GB, Conversations 1.0 GB, B 1.0 GB and 500 MB of small things";
         assert_eq!(other.holds, holds);
 
-        report.own = None;
-        let from_an_older_mehd = [
-            "Temporary work 57 GB",
-            "Worktrees 50 GB",
-            "A 6.0 GB",
-            "B 1.0 GB",
-        ];
-        assert_eq!(told(&report), from_an_older_mehd);
-        assert_eq!(told(&LoadReport::default()), ["Temporary work 0 bytes"]);
+        assert_eq!(told(&LoadReport::default()), ["Used by meh 0 bytes"]);
     }
 
     #[test]

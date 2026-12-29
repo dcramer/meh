@@ -32,7 +32,6 @@ pub enum Change {
     SeeNotifications(SeeNotifications),
     ReadNotifications(ReadNotifications),
     ClearNotifications(ClearNotifications),
-    #[serde(alias = "put_off_sign_in")]
     PutOff(PutOff),
     NoteOpened(NoteOpened),
     DeclinePermission {

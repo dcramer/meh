@@ -1,7 +1,6 @@
 use super::*;
 use crate::sidebar::tests::Bench;
 use meh_link::api::ErrorCode;
-use serde_json::json;
 
 const NOW: u64 = 1_797_300_000_000;
 
@@ -139,17 +138,6 @@ fn an_answer_outlives_the_app_with_its_words() {
     let going = answers.next(gateway(), NOW);
     let going: Vec<_> = going.into_iter().map(|(_, its)| its.answer).collect();
     assert_eq!(going, ["Yes", "No"]);
-}
-
-#[test]
-fn words_an_older_app_gave_back_dont_go_again() {
-    let home = Home::new();
-    goes(&mut home.open(), says_yes());
-    let kept = fs::read(file(&home.0)).unwrap();
-    let mut kept: Vec<serde_json::Value> = serde_json::from_slice(&kept).unwrap();
-    kept[0]["is_back"] = json!(true);
-    fs::write(file(&home.0), serde_json::to_vec(&kept).unwrap()).unwrap();
-    assert!(!home.open().is_going(question(1)));
 }
 
 #[test]

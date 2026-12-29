@@ -33,8 +33,6 @@ pub struct Answer {
     pub typed: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<Origin>,
-    #[serde(default, rename = "is_back", skip_serializing)]
-    went_back: bool,
     gateway: DeviceId,
     at_ms: u64,
     #[serde(skip)]
@@ -112,7 +110,6 @@ impl Answers {
             numbers: 0,
             is_kept: true,
         };
-        answers.all.retain(|answer| !answer.went_back);
         for answer in &mut answers.all {
             answers.numbers += 1;
             answer.number = answers.numbers;
@@ -136,7 +133,6 @@ impl Answers {
             text,
             typed,
             origin,
-            went_back: false,
             gateway,
             at_ms: now_ms,
             number: self.numbers,
