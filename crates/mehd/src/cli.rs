@@ -39,7 +39,7 @@ pub enum Begin {
 pub fn begin(args: Vec<OsString>) -> Begin {
     let program = args.first().map(Path::new).and_then(Path::file_stem);
     let is_meh = program.is_some_and(|name| name == "meh");
-    if args.len() < 2 && (!is_meh || is_started_by_launchd_under_its_old_name()) {
+    if args.len() < 2 && !is_meh {
         return Begin::Service(Run::default());
     }
     if let Some(runner) = read_runner(&args) {
@@ -129,12 +129,6 @@ fn is_command(first: &OsStr, error: &clap::Error) -> bool {
 
 fn no_commands() -> CliError {
     CliError::usage("mehd takes no commands. Everything you type is meh").hint("meh --help")
-}
-
-fn is_started_by_launchd_under_its_old_name() -> bool {
-    let label = std::env::var("XPC_SERVICE_NAME");
-    let is_ours = label.is_ok_and(|label| label == crate::service::LABEL);
-    is_ours && std::os::unix::process::parent_id() == 1
 }
 
 fn dispatch(command: Option<Command>, out: Out) -> Result<()> {

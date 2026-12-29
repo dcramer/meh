@@ -267,90 +267,70 @@ mod tests {
 
     #[test]
     fn a_snapshot_brings_back_only_its_own_changes_to_a_branch_that_moved_on() {
-        for is_from_an_older_mehd in [false, true] {
-            let repo = Repo::new();
-            let tree = repo.thread("Moved on");
-            let at = |name: &str| tree.path.join(name);
-            let write = |name: &str, text: &str| fs::write(at(name), text).unwrap();
-            let read = |name: &str| fs::read_to_string(at(name)).ok();
-            let status = || git(&tree.path, ["status", "--porcelain=v1", "-z"]).unwrap();
-            let commit_everything = |why: &str| commit_all(&tree, why).unwrap();
-            for name in [
-                "edited",
-                "gone",
-                "both",
-                "both-gone",
-                "staged",
-                "theirs",
-                "theirs-gone",
-                "turned",
-            ] {
-                write(name, "old");
-            }
-            commit_everything("before");
-            write("staged", "ours");
-            write(":(top)new", "ours");
-            git(&tree.path, ["add", "--all"]).unwrap();
-            for name in ["edited", "both", "*"] {
-                write(name, "ours");
-            }
-            for name in ["gone", "both-gone", "turned"] {
-                fs::remove_file(at(name)).unwrap();
-            }
-            assert!(repo.puts_away(&tree, OnUnsaved::Save));
-            let saved = uncommitted(&tree.branch);
-            if is_from_an_older_mehd {
-                let files = format!("{saved}^{{tree}}");
-                let started = format!("{saved}^1");
-                let old = commit_of_in(&repo.repo(), &files, &started);
-                git(&repo.repo(), ["update-ref", &saved, &old]).unwrap();
-            }
-
-            let args = ["worktree", "add", "--quiet"].map(AsRef::<OsStr>::as_ref);
-            let args = args
-                .into_iter()
-                .chain([tree.path.as_ref(), tree.branch.as_ref()]);
-            git(&repo.repo(), args).unwrap();
-            for name in ["both", "theirs", "added"] {
-                write(name, "theirs");
-            }
-            for name in ["both-gone", "theirs-gone", "turned"] {
-                fs::remove_file(at(name)).unwrap();
-            }
-            fs::create_dir(at("turned")).unwrap();
-            write("turned/inside", "theirs");
-            commit_everything("meanwhile");
-            assert!(repo.puts_away(&tree, OnUnsaved::Save));
-
-            restore(&repo.repo(), &tree).unwrap();
-            let expected = match is_from_an_older_mehd {
-                false => "A  :(top)new\0 M both\0 M edited\0 D gone\0M  staged\0?? *\0",
-                true => " M both\0 M edited\0 D gone\0 M staged\0?? *\0?? :(top)new\0",
-            };
-            assert_eq!(status(), expected);
-            for name in ["edited", "both", "staged", "*", ":(top)new"] {
-                assert_eq!(read(name).unwrap(), "ours", "{name}");
-            }
-            for name in ["theirs", "added", "turned/inside"] {
-                assert_eq!(read(name).unwrap(), "theirs", "{name}");
-            }
-            assert_eq!(read("theirs-gone"), None);
-
-            give_identity(&tree.path);
-            let commit = ["-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "x"];
-            assert_eq!(git(&tree.path, commit).is_ok(), !is_from_an_older_mehd);
-            let changed = ["show", "--format=", "--name-only", "HEAD"];
-            let changed = git(&tree.path, changed).unwrap();
-            if !is_from_an_older_mehd {
-                assert_eq!(changed, ":(top)new\nstaged");
-            }
+        let repo = Repo::new();
+        let tree = repo.thread("Moved on");
+        let at = |name: &str| tree.path.join(name);
+        let write = |name: &str, text: &str| fs::write(at(name), text).unwrap();
+        let read = |name: &str| fs::read_to_string(at(name)).ok();
+        let status = || git(&tree.path, ["status", "--porcelain=v1", "-z"]).unwrap();
+        let commit_everything = |why: &str| commit_all(&tree, why).unwrap();
+        for name in [
+            "edited",
+            "gone",
+            "both",
+            "both-gone",
+            "staged",
+            "theirs",
+            "theirs-gone",
+            "turned",
+        ] {
+            write(name, "old");
         }
-    }
+        commit_everything("before");
+        write("staged", "ours");
+        write(":(top)new", "ours");
+        git(&tree.path, ["add", "--all"]).unwrap();
+        for name in ["edited", "both", "*"] {
+            write(name, "ours");
+        }
+        for name in ["gone", "both-gone", "turned"] {
+            fs::remove_file(at(name)).unwrap();
+        }
+        assert!(repo.puts_away(&tree, OnUnsaved::Save));
 
-    fn commit_of_in(repo: &Path, files: &str, parent: &str) -> String {
-        let user = ["-c", "user.name=meh", "-c", "user.email=meh@localhost"];
-        let commit = ["commit-tree", files, "-p", parent, "-m", "x"];
-        git(repo, user.into_iter().chain(commit)).unwrap()
+        let args = ["worktree", "add", "--quiet"].map(AsRef::<OsStr>::as_ref);
+        let args = args
+            .into_iter()
+            .chain([tree.path.as_ref(), tree.branch.as_ref()]);
+        git(&repo.repo(), args).unwrap();
+        for name in ["both", "theirs", "added"] {
+            write(name, "theirs");
+        }
+        for name in ["both-gone", "theirs-gone", "turned"] {
+            fs::remove_file(at(name)).unwrap();
+        }
+        fs::create_dir(at("turned")).unwrap();
+        write("turned/inside", "theirs");
+        commit_everything("meanwhile");
+        assert!(repo.puts_away(&tree, OnUnsaved::Save));
+
+        restore(&repo.repo(), &tree).unwrap();
+        let expected = "A  :(top)new\0 M both\0 M edited\0 D gone\0M  staged\0?? *\0";
+        assert_eq!(status(), expected);
+        for name in ["edited", "both", "staged", "*", ":(top)new"] {
+            assert_eq!(read(name).unwrap(), "ours", "{name}");
+        }
+        for name in ["theirs", "added", "turned/inside"] {
+            assert_eq!(read(name).unwrap(), "theirs", "{name}");
+        }
+        assert_eq!(read("theirs-gone"), None);
+
+        give_identity(&tree.path);
+        let commit = ["-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "x"];
+        assert!(git(&tree.path, commit).is_ok());
+        let changed = ["show", "--format=", "--name-only", "HEAD"];
+        let changed = git(&tree.path, changed).unwrap();
+        assert_eq!(changed, ":(top)new\nstaged");
     }
 
     #[test]

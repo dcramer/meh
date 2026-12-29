@@ -189,30 +189,6 @@ async fn what_a_shell_left_is_stopped_although_nobody_waits_for_its_answer_anymo
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_service_from_before_forgets_the_path_its_file_has() {
-    let place = Place::new();
-    let says = "echo 'PATH=/from-systemd:/usr/bin:/bin'";
-    meh_testing::write_stub_script(&place.folder.join("bin"), "systemctl", says);
-    let old = format!("{}/bin:/stale:/usr/bin:/bin", place.folder.display());
-    let path = || {
-        let said = place.run_with("mehd path", &[("PATH", &old)]);
-        said.json()["path"].as_str().unwrap().to_owned()
-    };
-    assert!(
-        path().contains("/stale"),
-        "one started by hand keeps its own"
-    );
-    let file = place.folder.join("home/.config/systemd/user/mehd.service");
-    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    let unit = format!("[Service]\nEnvironment=\"PATH={old}\"\nRestart=always\n");
-    std::fs::write(file, unit).unwrap();
-    let now = path();
-    assert!(!now.contains("/stale"), "{now}");
-    assert!(now.contains("/from-systemd"), "{now}");
-}
-
-#[cfg(target_os = "linux")]
-#[test]
 fn a_service_in_wsl_has_the_windows_folders_of_a_new_session() {
     let place = Place::new();
     let program = |name: &str, does: &str| {

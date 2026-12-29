@@ -92,7 +92,7 @@ impl Given {
 }
 
 fn given(own: String) -> Given {
-    let is_old = own.is_empty() || service::was_given_by_an_older_setup(&own);
+    let is_old = own.is_empty();
     let is_wsl = host_environment::is_wsl();
     if !is_old && !is_wsl {
         return Given::all_stays(own);

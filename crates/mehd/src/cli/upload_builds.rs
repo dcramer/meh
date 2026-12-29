@@ -9,7 +9,7 @@ use meh_daemon_common::update::rollback;
 use meh_link::{
     api::{
         Index, WorkerInfo,
-        updates::{Failing, GiveBuildPart, OfferBuilds, UpdateDevices, Updating},
+        updates::{Failing, GiveBuildPart, OfferBuilds, Updating},
     },
     build::{Build, MOST_REPEATS, PART, pack, sum_of},
     client::ClientError,
@@ -108,16 +108,9 @@ fn only_releases(name: &str, info: &WorkerInfo) -> String {
     format!("{name} runs {its}, which only takes releases. Update it there once")
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Whom {
-    OnlyTheGateway,
-    Everyone,
-}
-
 struct Following<'a> {
     set: &'a ReleaseManifest,
     gateway: DeviceId,
-    whom: Whom,
     failed_before: BTreeMap<DeviceId, Option<u64>>,
     done: BTreeSet<DeviceId>,
 }
@@ -164,9 +157,6 @@ impl Following<'_> {
                 name_of(self.gateway)
             ));
         }
-        if self.whom == Whom::OnlyTheGateway {
-            return Ok(true);
-        }
         for (id, info) in &index.workers {
             if self.done.contains(id) {
                 continue;
@@ -193,17 +183,11 @@ impl Following<'_> {
     }
 }
 
-async fn follow(
-    reach: &Reach,
-    set: &ReleaseManifest,
-    whom: Whom,
-    mut say: impl FnMut(String),
-) -> Result<()> {
+async fn follow(reach: &Reach, set: &ReleaseManifest, mut say: impl FnMut(String)) -> Result<()> {
     let workers = reach.index.workers.iter();
     let mut following = Following {
         set,
         gateway: reach.gateway(),
-        whom,
         failed_before: workers.map(|(id, info)| (*id, failed_ms(info))).collect(),
         done: BTreeSet::new(),
     };
@@ -268,21 +252,6 @@ impl Sending<'_> {
         }
         Ok(())
     }
-
-    async fn first_to_an_older_gateway(&self, info: &WorkerInfo, out: Out) -> Result<()> {
-        let builds = self.brought.builds.iter();
-        let its: Vec<_> = builds.filter(|it| it.file == kind(info)).cloned().collect();
-        if its.is_empty() {
-            return Err(format!("it has nothing for your gateway, {}", kind(info)).into());
-        }
-        self.send(its, out).await?;
-        let devices = vec![self.reach.gateway()];
-        let _ = self.reach.ask(UpdateDevices { devices }).await;
-        let set = &self.brought.set;
-        let following = follow(self.reach, set, Whom::OnlyTheGateway, |_| {});
-        let ended = tokio::time::timeout(READY_WITHIN, following).await;
-        ended.map_err(|_| "your gateway didn't start the new meh in time. Try again")?
-    }
 }
 
 pub async fn send(from: &Path, out: Out) -> Result<()> {
@@ -299,14 +268,10 @@ pub async fn send(from: &Path, out: Out) -> Result<()> {
         if info.update.only_takes_releases() {
             return Err(only_releases(&name, info).into());
         }
-        let running = info.update.build.as_ref();
-        if running.is_some_and(|it| !it.follows_channels) {
-            sending.first_to_an_older_gateway(info, out).await?;
-        }
     }
     sending.send(brought.builds.clone(), out).await?;
     let set = &brought.set;
-    let following = follow(&reach, set, Whom::Everyone, |line| out.say(line));
+    let following = follow(&reach, set, |line| out.say(line));
     let shown = version_name(&set.release);
     match tokio::time::timeout(LONG_ENOUGH, following).await {
         Ok(ended) => ended?,
@@ -351,7 +316,7 @@ mod tests {
         }
     }
 
-    fn looks(whom: Whom, all: Vec<(WorkerInfo, Option<Blocked>)>) -> (bool, Vec<String>) {
+    fn looks(all: Vec<(WorkerInfo, Option<Blocked>)>) -> (bool, Vec<String>) {
         let set = set();
         let ids: Vec<_> = (1..).map(DeviceId::made_at).take(all.len()).collect();
         let gateway = ids[0];
@@ -371,7 +336,6 @@ mod tests {
         let mut following = Following {
             set: &set,
             gateway,
-            whom,
             failed_before: BTreeMap::new(),
             done: BTreeSet::new(),
         };
@@ -385,11 +349,10 @@ mod tests {
         let old = || (runs("2.0.0-dev.7", "b"), None);
         let new = || (runs("2.0.0-dev.8", "a"), None);
         let nothing_yet = (false, vec![]);
-        assert_eq!(looks(Whom::Everyone, vec![old(), new()]), nothing_yet);
+        assert_eq!(looks(vec![old(), new()]), nothing_yet);
         let mut proving = new();
         proving.0.update.is_proving = true;
-        assert_eq!(looks(Whom::Everyone, vec![proving, new()]), nothing_yet);
-        assert!(looks(Whom::OnlyTheGateway, vec![new(), old()]).0);
+        assert_eq!(looks(vec![proving, new()]), nothing_yet);
 
         let mut off = old();
         off.0.online = false;
@@ -402,7 +365,7 @@ mod tests {
             blocked(Blocked::NothingForIt),
             blocked(Blocked::WaitsForTheNext),
         ];
-        let (is_done, said) = looks(Whom::Everyone, all);
+        let (is_done, said) = looks(all);
         assert!(is_done, "{said:?}");
         let parts = [
             "your gateway, runs",
@@ -420,7 +383,7 @@ mod tests {
         (restarts.0.online, restarts.0.update.is_restarting) = (false, true);
         let from_a_newer_gateway = blocked(Blocked::Unknown);
         for goes_on in [old(), restarts, from_a_newer_gateway] {
-            assert!(!looks(Whom::Everyone, vec![new(), goes_on]).0);
+            assert!(!looks(vec![new(), goes_on]).0);
         }
     }
 

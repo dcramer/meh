@@ -308,14 +308,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cleanup_files_removes_both_short_and_legacy_screen_sockets() {
+    fn cleanup_files_removes_screen_sockets() {
         let dir = meh_testing::TestDir::new();
         let own = [
             "r-deadbeef.sock",
             "r-deadbeef.pid",
             "a-deadbeef.sock",
             "s-deadbeef-1.s",
-            "s-deadbeef-01234567.screen",
         ];
         for name in own {
             fs::write(dir.join(name), "").unwrap();
