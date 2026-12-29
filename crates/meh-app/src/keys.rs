@@ -198,8 +198,8 @@ shortcuts! {
     alone "escape" => Dismiss, "Close whatever's open. Press twice to stop the agent";
     ctrl "`" => ToggleTerminal, "Show or hide the terminal";
     main "b" => ToggleSidebar, "Show or hide the sidebar";
-    anywhere "shift-b" => ToggleSidePanel, "Show or hide the side panel";
-    anywhere "shift-m" => MoveTab, "Move between the side panel and a tab";
+    anywhere "shift-b" => ToggleSidePanel, "Show or hide overview";
+    anywhere "shift-m" => MoveTab, "Zoom or split the active tab";
     anywhere "+" => ZoomIn, "Zoom in";
     anywhere "-" => ZoomOut, "Zoom out";
     anywhere "0" => ActualSize, "Actual size";

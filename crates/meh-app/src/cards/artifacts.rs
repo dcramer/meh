@@ -211,7 +211,6 @@ impl ThingsView {
             .unwrap_or_default();
         let rows_data = Arc::new(rows_data);
         let rows_for_list = rows_data.clone();
-        let holes = ctx.holes.clone();
         let rows = cx.processor(move |this: &mut Self, range: Range<usize>, _, cx| {
             if range.end + ASKS_BEFORE_THE_END >= rows_for_list.len() {
                 this.reaches_older();
@@ -222,49 +221,21 @@ impl ThingsView {
                 .map(|(at, (row, is_new))| {
                     let when = row.when(formatting::ago);
                     let tab = row.tab.clone();
-                    let tab_in_new = tab.clone();
                     let look = look(cx);
-                    let group = SharedString::from(format!("any-thing-{at}"));
-                    let to_tab = overview::open_in_tab_button(
-                        ("any-thing-tab", at),
-                        group.clone(),
-                        &holes,
-                        cx,
-                    )
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.stop_propagation();
-                        cx.emit(CardEvent::OpenTab {
-                            tab: tab_in_new.clone(),
-                            in_tab: true,
-                        });
-                    }));
                     let meta = div()
                         .flex()
                         .flex_none()
                         .items_center()
                         .gap(px(12.))
                         .children((*is_new).then(|| ui::dot(look.news).size(px(7.))))
-                        .child(overview::note(when, &look))
-                        .group_hover(group.clone(), |style| style.invisible());
+                        .child(overview::note(when, &look));
                     let item = overview::line(("any-thing", at), tab.name.clone(), cx)
-                        .relative()
-                        .group(group)
                         .items_center()
                         .h(px(32.))
                         .child(ui::icon(&tab.icon).text_color(look.quiet))
                         .child(overview::name(tab.name.clone()))
                         .child(overview::quietly(row.about.clone(), &look))
                         .child(meta)
-                        .child(
-                            div()
-                                .absolute()
-                                .right(px(4.))
-                                .top_0()
-                                .bottom_0()
-                                .flex()
-                                .items_center()
-                                .child(to_tab),
-                        )
                         .on_click(cx.listener(move |_, event: &ClickEvent, _, cx| {
                             cx.emit(CardEvent::OpenTab {
                                 tab: tab.clone(),

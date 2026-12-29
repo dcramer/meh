@@ -234,6 +234,7 @@ pub struct Shell {
     pub held: Option<WeakEntity<Held>>,
     pub(crate) tab_drag: Option<ActiveTabDrag>,
     pub(crate) tab_drag_row: Region,
+    pub(crate) split_drag_row: Region,
     pub(crate) tab_drag_rects: TabRects,
     pub(crate) composer_bounds: Region,
     pub setup: Option<Setup>,
@@ -548,6 +549,7 @@ impl Shell {
             held: None,
             tab_drag: None,
             tab_drag_row: Rc::default(),
+            split_drag_row: Rc::default(),
             tab_drag_rects: Rc::default(),
             composer_bounds: Rc::default(),
             setup: None,
@@ -2302,7 +2304,13 @@ impl Shell {
             self.hub.read(cx).status,
             Status::Refused(_) | Status::Suspended | Status::TooOld
         );
-        let on_tab = self.has_active_tab();
+        let on_tab = self.is_split_full_width(window);
+        let narrow_chat_switcher = (!refused
+            && !self.shows_trouble
+            && !on_tab
+            && self.has_split()
+            && self.widths(window).tier() == crate::pane_resize::WorkspaceTier::Narrow)
+            .then(|| self.render_narrow_switcher(window, cx));
         let (content, composer) = match self.at {
             _ if refused || self.shows_trouble => (self.render_nothing(cx), false),
             At::Thread(_) if on_tab => (self.render_main_tab(window, cx), true),
@@ -2334,6 +2342,7 @@ impl Shell {
         let web_below_top_corners = pane_info.is_none()
             && note.is_none()
             && unavailable.is_none()
+            && narrow_chat_switcher.is_none()
             && ((!on_tab && self.is_page_shown(cx))
                 || (matches!(self.at, At::Extension(..) | At::PageOfAccount(..))
                     && self.html.read(cx).is_visible(cx)));
@@ -2356,6 +2365,7 @@ impl Shell {
             .children(pane_info)
             .children(unavailable)
             .children(note)
+            .children(narrow_chat_switcher)
             .when(web_below_top_corners, |main| main.pt(px(10.)))
             .child(
                 div()
@@ -2445,6 +2455,7 @@ impl Render for Shell {
         self.region.set(None);
         self.sync_tab_drag(window, cx);
         self.tab_drag_row.set(None);
+        self.split_drag_row.set(None);
         self.tab_drag_rects.borrow_mut().clear();
         self.composer_bounds.set(None);
         self.places.next();
@@ -2558,9 +2569,30 @@ impl Render for Shell {
                 .into_any_element();
         }
         let square_tl = self.has_joined_tab_at_pane_edge(window, cx);
+        let widths = self.widths(window);
+        let overview_docked = self.is_overview_docked(window);
+        let pane_tree = self.side.tabs.pane_tree(widths.split_ratio());
+        let show_split_beside = matches!(pane_tree, meh_client::tabs::PaneNode::Split { .. })
+            && matches!(self.at, At::Thread(_))
+            && widths.tier() != crate::pane_resize::WorkspaceTier::Narrow;
         let body = if self.is_covered(cx) {
             self.render_setup(window, cx)
         } else {
+            let split_pane = match &pane_tree {
+                meh_client::tabs::PaneNode::Split { .. } if show_split_beside => {
+                    let overview_w = if overview_docked {
+                        widths.panel() + GAP * 2.
+                    } else {
+                        0.
+                    };
+                    let ws_w = (widths.beside_sidebar() - overview_w).max(620.);
+                    let split_w = widths.split_pane(ws_w);
+                    Some(self.render_split_pane(Some(split_w), false, false, window, cx))
+                }
+                _ => self.render_split_drop_preview(window, cx),
+            };
+            let overview = self.render_side(window, cx);
+            let overview_overlay = self.render_overview_overlay(window, cx);
             div()
                 .flex_1()
                 .min_h_0()
@@ -2574,6 +2606,7 @@ impl Render for Shell {
                 .when(!hidden, |row| row.child(self.render_sidebar(window, cx)))
                 .child(
                     div()
+                        .relative()
                         .flex_1()
                         .min_w_0()
                         .h_full()
@@ -2584,18 +2617,21 @@ impl Render for Shell {
                         .rounded_br(px(10.))
                         .when(!square_tl, |pane| pane.rounded_tl(px(10.)))
                         .overflow_hidden()
-                        .when(!alone, |area| area.child(self.render_main(window, cx)))
-                        .children(self.render_side(window, cx)),
+                        .child(self.render_main(window, cx))
+                        .children(split_pane)
+                        .children(overview)
+                        .children(overview_overlay),
                 )
                 .into_any_element()
         };
-        let side_beside_main = !alone && (self.is_side_open() || self.is_side_drop_lit(window, cx));
+        let side_beside_main =
+            !alone && (show_split_beside || overview_docked || self.is_side_drop_lit(window, cx));
         let place = {
             let (region, holes) = (self.region.clone(), self.holes.clone());
             let (page, under) = (self.page.clone(), self.under.clone());
             let shell_weak = cx.weak_entity();
             let can_join = self.can_join;
-            let strip_on = self.has_active_tab();
+            let strip_on = self.is_split_full_width(window);
             let webs = self
                 .card_webs(cx)
                 .into_iter()

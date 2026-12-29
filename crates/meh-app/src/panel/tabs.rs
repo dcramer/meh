@@ -1,6 +1,7 @@
 use super::{Side, TERMINAL};
 use crate::{
     app_state::{AppState, Status},
+    pane_resize::WorkspaceTier,
     panel::subthreads::AllSubthreads,
     shell::{At, Shell},
     ui::sentence,
@@ -11,8 +12,8 @@ use meh_client::{
     overview::icon_or_puzzle,
     query::{Fresh, LiveQuery, Shows},
     tabs::{
-        Key, RowTab, SpacePanel, Tab, Tabs, is_same_key, local_port, news, read_url, root_of,
-        row_entries, step_row,
+        Key, RowTab, SpacePanel, SplitOpen, Tab, Tabs, is_same_key, local_port, news, read_url,
+        root_of, step_row, thread_row_entries,
     },
     thread_artifacts::ThreadArtifacts,
     views::{needs_a_newer_gateway, place},
@@ -61,7 +62,8 @@ impl Shell {
             return;
         }
         self.side.last_kept_tabs = stored.clone();
-        let next = stored.unwrap_or_default().restored();
+        let mut next = stored.unwrap_or_default().restored();
+        next.absorb_legacy_side();
         let things = self
             .side
             .tabs
@@ -74,15 +76,8 @@ impl Shell {
             self.side.tabs.main.push(things);
         }
         self.side.tabs.subthreads = next.subthreads;
-        let side_moved = self
-            .side
-            .tabs
-            .at
-            .as_ref()
-            .is_some_and(|at| self.side.tabs.has_main(at));
-        if side_moved {
-            self.side.tabs.go_home();
-        }
+        self.side.tabs.preview = next.preview;
+        self.side.tabs.split_zoomed = next.split_zoomed && !self.side.tabs.main.is_empty();
         let main_closed = self
             .side
             .tabs
@@ -90,12 +85,13 @@ impl Shell {
             .as_ref()
             .is_some_and(|at| !self.side.tabs.has_main(at));
         if main_closed {
-            self.side.tabs.main_at = None;
+            self.side.tabs.main_at = self.side.tabs.main.first().map(|t| t.key.clone());
         }
-        if side_moved || main_closed {
+        if main_closed {
+            self.side.covers_main = self.is_split_full_width(window);
             self.show_tab(window, cx);
             self.see_if_its_front(window, cx);
-            if main_closed && self.side.tabs.main_at.is_none() {
+            if !self.is_split_full_width(window) {
                 self.read_open(window, cx);
             }
         }
@@ -137,12 +133,12 @@ impl Shell {
         let root = root_of(index, current);
         let empty = Tabs::default();
         let root_tabs = self.tabs_of_thread(root, hub).unwrap_or(&empty);
-        let entries = row_entries(
-            root,
-            root_tabs,
-            |id| self.tabs_of_thread(id, hub),
-            |id| index.threads.contains_key(&id) && root_of(index, id) == root,
-        );
+        let entries = thread_row_entries(root, root_tabs, |id| {
+            index.threads.contains_key(&id) && root_of(index, id) == root
+        })
+        .into_iter()
+        .map(RowTab::Thread)
+        .collect();
         Some((root, entries))
     }
 
@@ -150,13 +146,7 @@ impl Shell {
         let At::Thread(thread) = self.at else {
             return None;
         };
-        match &self.side.tabs.main_at {
-            Some(key) => Some(RowTab::Item {
-                owner: thread,
-                key: key.clone(),
-            }),
-            None => Some(RowTab::Thread(thread)),
-        }
+        Some(RowTab::Thread(thread))
     }
 
     pub(crate) fn select_row_tab(
@@ -165,21 +155,22 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.widths(window).has_room_for_both() && self.kept.panel_open {
-            self.side.covers_main = false;
-            self.keep(cx, |kept| kept.panel_open = false);
-        }
+        self.side.overview_overlay = false;
         match target {
             RowTab::Thread(thread) => {
                 if self.at == At::Thread(thread) {
-                    self.select_tab(None, window, cx);
+                    if self.is_split_zoomed() {
+                        self.unzoom_split(window, cx);
+                    } else if self.is_narrow_split(window) {
+                        self.show_narrow_chat(window, cx);
+                    }
                 } else {
                     self.go_to_conversation(thread, window, cx);
                 }
             }
             RowTab::Item { owner, key } => {
                 if self.at == At::Thread(owner) {
-                    self.select_tab(Some(key), window, cx);
+                    self.select_split_tab(&key, window, cx);
                 } else {
                     self.go_with_main_key(owner, key, window, cx);
                 }
@@ -248,18 +239,29 @@ impl Shell {
         });
     }
 
-    pub(super) fn open_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_tab_where(tab, false, window, cx);
-    }
-
     pub(super) fn open_tab_where(
         &mut self,
         tab: Tab,
-        in_tab: bool,
+        zoomed: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_tab_at(tab, None, in_tab, window, cx);
+        let mode = if zoomed {
+            SplitOpen::Zoomed
+        } else {
+            SplitOpen::Preview
+        };
+        self.open_split_tab(tab, mode, window, cx);
+    }
+
+    pub(crate) fn open_split_tab(
+        &mut self,
+        tab: Tab,
+        mode: SplitOpen,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_split_tab_at(tab, None, mode, window, cx);
     }
 
     pub(crate) fn open_space_document(
@@ -270,65 +272,46 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_tab_at(
+        let mode = if in_tab {
+            SplitOpen::Zoomed
+        } else {
+            SplitOpen::Preview
+        };
+        self.open_split_tab_at(
             Tab::space(panel),
             Some(json!({ "edit": edit })),
-            in_tab,
+            mode,
             window,
             cx,
         );
     }
 
-    fn open_tab_at(
+    fn open_split_tab_at(
         &mut self,
         tab: Tab,
         initial_at: Option<Value>,
-        in_tab: bool,
+        mode: SplitOpen,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.side.clicked = None;
         self.side.subthreads = AllSubthreads::default();
-        let narrow = !self.widths(window).has_room_for_both();
-        if self.side.tabs.opens_in_main(in_tab, !narrow) {
-            let key = self.side.tabs.open_in_main(tab);
-            if narrow && self.kept.panel_open {
-                self.side.covers_main = false;
-                self.keep(cx, |kept| kept.panel_open = false);
-            }
-            if let Some(thread) = self.side.thread {
-                self.ensure_card(&CardId::new(thread, key), initial_at, false, window, cx);
-            }
-            self.let_go_of_page(cx);
-            self.keep_tabs(cx);
-            self.follow_panels(window, cx);
-            self.show_tab(window, cx);
-            self.see_if_its_front(window, cx);
-            return;
+        self.side.overview_overlay = false;
+        let tier = self.widths(window).tier();
+        let key = self.side.tabs.open_split(tab, mode);
+        if tier == WorkspaceTier::Narrow {
+            self.side.narrow_shows_split = true;
         }
-        if let Some(existing) = self
-            .side
-            .tabs
-            .main
-            .iter()
-            .find(|open| is_same_key(&open.key, &tab.key))
-            .map(|open| open.key.clone())
-        {
-            self.select_tab(Some(existing.clone()), window, cx);
-            if let (Some(thread), Some(at)) = (self.side.thread, initial_at)
-                && let Some(card) = self.cards.get_mut(&CardId::new(thread, existing))
-            {
-                card.open_at(at, window, cx);
-            }
-            return;
-        }
-        self.side.is_brief = !self.kept.panel_open;
-        let key = tab.key.clone();
-        self.side.tabs.open(tab);
         if let Some(thread) = self.side.thread {
             self.ensure_card(&CardId::new(thread, key), initial_at, false, window, cx);
         }
-        self.show_side(window, cx);
+        if self.is_split_full_width(window) {
+            self.let_go_of_page(cx);
+        }
+        self.keep_tabs(cx);
+        self.follow_panels(window, cx);
+        self.show_tab(window, cx);
+        self.see_if_its_front(window, cx);
     }
 
     pub(crate) fn open_tab_in(
@@ -344,52 +327,25 @@ impl Shell {
         }
     }
 
-    pub fn move_side_to_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.side.tabs.move_side_to_main().is_none() {
+    pub fn select_split_tab(&mut self, key: &Key, window: &mut Window, cx: &mut Context<Self>) {
+        self.side.overview_overlay = false;
+        let changed = self.side.tabs.select_split(key);
+        let narrow = self.widths(window).tier() == WorkspaceTier::Narrow;
+        let flipped_narrow = narrow && !self.side.narrow_shows_split;
+        if narrow {
+            self.side.narrow_shows_split = true;
+        }
+        if !changed && !flipped_narrow {
             return;
         }
-        if !self.widths(window).has_room_for_both() && self.kept.panel_open {
-            self.side.covers_main = false;
-            self.keep(cx, |kept| kept.panel_open = false);
+        if self.is_split_full_width(window) {
+            self.let_go_of_page(cx);
         }
-        self.let_go_of_page(cx);
-        self.keep_tabs(cx);
-        self.show_tab(window, cx);
-        self.see_if_its_front(window, cx);
-    }
-
-    pub fn move_tab_to_side(&mut self, key: &Key, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(thread) = self.side.thread else {
-            return;
-        };
-        let Some(tab) = self.side.tabs.move_main_to_side(key) else {
-            return;
-        };
-        self.side.clicked = None;
-        self.side.subthreads = AllSubthreads::default();
-        self.side.is_brief = false;
-        self.ensure_card(&CardId::new(thread, tab.key), None, false, window, cx);
-        self.let_go_of_page(cx);
-        self.show_side(window, cx);
-        self.see_if_its_front(window, cx);
-        self.read_open(window, cx);
-    }
-
-    pub fn select_tab(&mut self, key: Option<Key>, window: &mut Window, cx: &mut Context<Self>) {
-        let narrow = !self.widths(window).has_room_for_both();
-        if narrow && self.kept.panel_open {
-            self.side.covers_main = false;
-            self.keep(cx, |kept| kept.panel_open = false);
-        }
-        if !self.side.tabs.select_main(key.clone()) && !narrow {
-            return;
-        }
-        self.let_go_of_page(cx);
         self.keep_tabs(cx);
         if let Some(thread) = self.side.thread
-            && let Some(key) = &self.side.tabs.main_at
+            && let Some(key) = self.side.tabs.split_active_key().cloned()
         {
-            let id = CardId::new(thread, key.clone());
+            let id = CardId::new(thread, key);
             self.ensure_card(&id, None, false, window, cx);
             if let Some(card) = self.cards.get_mut(&id) {
                 card.set_quiet(false, cx);
@@ -397,28 +353,104 @@ impl Shell {
         }
         self.show_tab(window, cx);
         self.see_if_its_front(window, cx);
-        if self.side.tabs.main_at.is_none() {
+    }
+
+    pub fn show_narrow_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.side.overview_overlay = false;
+        let was_zoomed = self.side.tabs.set_split_zoomed(false);
+        let was_narrow = std::mem::replace(&mut self.side.narrow_shows_split, false);
+        if !was_narrow && !was_zoomed {
+            return;
+        }
+        if was_zoomed {
+            self.keep_tabs(cx);
+        }
+        self.show_tab(window, cx);
+        self.see_if_its_front(window, cx);
+        self.read_open(window, cx);
+        self.focus_main(window, cx);
+    }
+
+    pub fn pin_preview_tab(&mut self, key: &Key, cx: &mut Context<Self>) {
+        if self.side.tabs.pin_preview(key) {
+            self.keep_tabs(cx);
+            cx.notify();
+        }
+    }
+
+    pub fn pin_active_preview(&mut self, cx: &mut Context<Self>) {
+        if let Some(key) = self.side.tabs.split_active_key().cloned() {
+            self.pin_preview_tab(&key, cx);
+        }
+    }
+
+    pub fn toggle_split_zoom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.side.tabs.toggle_split_zoom() {
+            return;
+        }
+        self.side.overview_overlay = false;
+        if self.is_split_zoomed() {
+            self.let_go_of_page(cx);
+        }
+        self.keep_tabs(cx);
+        self.show_tab(window, cx);
+        self.see_if_its_front(window, cx);
+        if !self.is_split_full_width(window) {
             self.read_open(window, cx);
         }
     }
 
-    pub fn close_tab(&mut self, key: &Key, window: &mut Window, cx: &mut Context<Self>) {
-        if self.side.tabs.close_main(key).is_none() {
+    pub fn unzoom_split(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.side.tabs.set_split_zoomed(false) {
             return;
+        }
+        self.keep_tabs(cx);
+        self.show_tab(window, cx);
+        self.see_if_its_front(window, cx);
+        if !self.is_split_full_width(window) {
+            self.read_open(window, cx);
+        }
+    }
+
+    pub fn close_split_tab(&mut self, key: &Key, window: &mut Window, cx: &mut Context<Self>) {
+        if self.side.tabs.close_split(key).is_none() {
+            return;
+        }
+        if !self.side.tabs.has_split() {
+            self.side.narrow_shows_split = false;
         }
         self.let_go_of_page(cx);
         self.keep_tabs(cx);
         self.follow_panels(window, cx);
         self.show_tab(window, cx);
         self.see_if_its_front(window, cx);
-        if self.side.tabs.main_at.is_none() {
+        if !self.is_split_full_width(window) {
             self.read_open(window, cx);
         }
     }
 
+    pub fn select_tab(&mut self, key: Option<Key>, window: &mut Window, cx: &mut Context<Self>) {
+        match key {
+            Some(key) => self.select_split_tab(&key, window, cx),
+            None => {
+                if self.is_split_zoomed() {
+                    self.unzoom_split(window, cx);
+                } else if self.is_narrow_split(window) {
+                    self.show_narrow_chat(window, cx);
+                }
+            }
+        }
+    }
+
+    pub fn close_tab(&mut self, key: &Key, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_split_tab(key, window, cx);
+    }
+
     pub fn close_active_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if let Some(key) = self.side.tabs.main_at.clone() {
-            self.close_tab(&key, window, cx);
+        if self.is_split_visible(window)
+            && let Some(key) = self.side.tabs.split_active_key().cloned()
+        {
+            self.close_split_tab(&key, window, cx);
             return true;
         }
         if let At::Thread(thread) = self.at
@@ -430,14 +462,52 @@ impl Shell {
     }
 
     pub fn step_tab(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((_, entries)) = self.row_tabs(cx) else {
+        let At::Thread(current_thread) = self.at else {
             return;
         };
-        let Some(current) = self.current_row_tab() else {
+        let hub = self.hub.read(cx);
+        let index = &hub.index;
+        if !index.threads.contains_key(&current_thread) {
             return;
+        }
+        let root = root_of(index, current_thread);
+        let empty = Tabs::default();
+        let root_tabs = self.tabs_of_thread(root, hub).unwrap_or(&empty);
+        let entries = meh_client::tabs::row_entries(
+            root,
+            root_tabs,
+            |id| self.tabs_of_thread(id, hub),
+            |id| index.threads.contains_key(&id) && root_of(index, id) == root,
+        );
+        let current = if self.is_split_visible(window)
+            && let Some(key) = self.side.tabs.split_active_key()
+        {
+            RowTab::Item {
+                owner: current_thread,
+                key: key.clone(),
+            }
+        } else {
+            RowTab::Thread(current_thread)
         };
         if let Some(next) = step_row(&entries, &current, forward) {
-            self.select_row_tab(next, window, cx);
+            match next {
+                RowTab::Thread(thread) => {
+                    if self.at == At::Thread(thread) {
+                        if self.is_split_zoomed() {
+                            self.unzoom_split(window, cx);
+                        } else if self.is_narrow_split(window) {
+                            self.show_narrow_chat(window, cx);
+                        } else if let Some(after) =
+                            step_row(&entries, &RowTab::Thread(thread), forward)
+                        {
+                            self.select_row_tab(after, window, cx);
+                        }
+                    } else {
+                        self.go_to_conversation(thread, window, cx);
+                    }
+                }
+                item @ RowTab::Item { .. } => self.select_row_tab(item, window, cx),
+            }
         }
     }
 
@@ -451,25 +521,41 @@ impl Shell {
         self.open_tool_where(id, action, false, window, cx);
     }
 
+    pub fn open_tool_pinned(
+        &mut self,
+        id: &str,
+        action: Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let already_open = self.side.tabs.has_main(&Key::Tool(id.to_owned()));
+        let initial_at = (already_open || !action.is_null()).then_some(action);
+        self.open_tool_inner(id, initial_at, SplitOpen::Pinned, window, cx);
+    }
+
     pub fn open_tool_where(
         &mut self,
         id: &str,
         action: Value,
-        in_tab: bool,
+        zoomed: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let already_open = (self.is_side_open() && self.side.tool().as_deref() == Some(id))
-            || self.side.tabs.has_main(&Key::Tool(id.to_owned()));
+        let already_open = self.side.tabs.has_main(&Key::Tool(id.to_owned()));
         let initial_at = (already_open || !action.is_null()).then_some(action);
-        self.open_tool_inner(id, initial_at, in_tab, window, cx);
+        let mode = if zoomed {
+            SplitOpen::Zoomed
+        } else {
+            SplitOpen::Preview
+        };
+        self.open_tool_inner(id, initial_at, mode, window, cx);
     }
 
     fn open_tool_inner(
         &mut self,
         id: &str,
         initial_at: Option<Value>,
-        in_tab: bool,
+        mode: SplitOpen,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -480,48 +566,30 @@ impl Shell {
         let known = self.side.plugin(id).cloned();
         let plugin = known.unwrap_or_else(|| self.not_heard_of_yet(id, cx));
         if let Some(url) = &plugin.url {
-            return self.open_page_where(url, in_tab, window, cx);
+            return self.open_page_where(url, mode == SplitOpen::Zoomed, window, cx);
         }
         let key = Key::Tool(plugin.id.clone());
         let tab = Tab::new(key.clone(), &plugin.name, icon_or_puzzle(&plugin.icon));
-        let narrow = !self.widths(window).has_room_for_both();
+        let tier = self.widths(window).tier();
         self.side.clicked = None;
         self.side.subthreads = AllSubthreads::default();
-        if self.side.tabs.opens_in_main(in_tab, !narrow) {
-            let key = self.side.tabs.open_in_main(tab);
-            if narrow && self.kept.panel_open {
-                self.side.covers_main = false;
-                self.keep(cx, |kept| kept.panel_open = false);
-            }
-            self.ensure_card(&CardId::new(thread, key), initial_at, false, window, cx);
+        self.side.overview_overlay = false;
+        let key = self.side.tabs.open_split(tab, mode);
+        if tier == WorkspaceTier::Narrow {
+            self.side.narrow_shows_split = true;
+        }
+        let card_id = CardId::new(thread, key);
+        self.ensure_card(&card_id, initial_at, false, window, cx);
+        if let Some(card) = self.cards.get_mut(&card_id) {
+            card.set_quiet(false, cx);
+        }
+        if self.is_split_full_width(window) {
             self.let_go_of_page(cx);
-            self.keep_tabs(cx);
-            self.follow_panels(window, cx);
-            self.show_tab(window, cx);
-            self.see_if_its_front(window, cx);
-            return;
         }
-        if self.side.tabs.has_main(&key) {
-            self.side.tabs.select_main(Some(key.clone()));
-            let id = CardId::new(thread, key);
-            self.ensure_card(&id, initial_at, false, window, cx);
-            if let Some(card) = self.cards.get_mut(&id) {
-                card.set_quiet(false, cx);
-            }
-            self.let_go_of_page(cx);
-            self.keep_tabs(cx);
-            self.show_tab(window, cx);
-            self.see_if_its_front(window, cx);
-            return;
-        }
-        if self.is_side_open() && self.side.tool().as_deref() == Some(&plugin.id) {
-            self.side.is_brief = false;
-        } else {
-            self.side.is_brief = !self.kept.panel_open;
-            self.side.tabs.open(tab);
-        }
-        self.ensure_card(&CardId::new(thread, key), initial_at, false, window, cx);
-        self.show_side(window, cx);
+        self.keep_tabs(cx);
+        self.follow_panels(window, cx);
+        self.show_tab(window, cx);
+        self.see_if_its_front(window, cx);
     }
 
     pub fn open_pull_requests_where(
@@ -533,9 +601,14 @@ impl Shell {
         let index = &self.hub.read(cx).index;
         let listed = self.side.thread.and_then(|it| index.threads.get(&it));
         let pr = listed.and_then(|listed| listed.summary.pr.as_ref());
+        let mode = if in_tab {
+            SplitOpen::Zoomed
+        } else {
+            SplitOpen::Preview
+        };
         match pr.filter(|_| index.state.github_is_off()) {
             Some(pr) => self.open_link(&pr.url.clone(), window, cx),
-            None => self.open_tool_inner(PULL_REQUEST_PANEL, Some(Value::Null), in_tab, window, cx),
+            None => self.open_tool_inner(PULL_REQUEST_PANEL, Some(Value::Null), mode, window, cx),
         }
     }
 
@@ -726,24 +799,17 @@ impl Shell {
             .main_at
             .as_ref()
             .is_some_and(|at| is_same_key(at, key));
-        let was_main = self.side.tabs.close_main(key).is_some();
-        let was_side = self
-            .side
-            .tabs
-            .at
-            .as_ref()
-            .is_some_and(|at| is_same_key(at, key));
-        if !was_side && !was_main {
+        let was_main = self.side.tabs.close_split(key).is_some();
+        if !was_main {
             return;
         }
-        if was_side {
-            self.side.clicked = None;
-            self.side.tabs.go_home();
+        if !self.side.tabs.has_split() {
+            self.side.narrow_shows_split = false;
         }
         self.keep_tabs(cx);
         self.show_tab(window, cx);
         self.see_if_its_front(window, cx);
-        if (was_side || was_active_main) && self.side.tabs.main_at.is_none() {
+        if was_active_main && !self.is_split_full_width(window) {
             self.read_open(window, cx);
             self.focus_main(window, cx);
         }
@@ -753,18 +819,28 @@ impl Shell {
     pub(super) fn open_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.side.clicked = None;
         self.side.subthreads = AllSubthreads::default();
-        self.side.tabs.go_home();
         self.show_side(window, cx);
     }
 
     pub(crate) fn show_side(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.keep(cx, |kept| kept.panel_open = true);
+        let can_dock = match self.widths(window).tier() {
+            WorkspaceTier::Wide => !self.is_split_zoomed(),
+            WorkspaceTier::Medium => !self.has_split(),
+            WorkspaceTier::Narrow => false,
+        };
+        if can_dock {
+            self.side.overview_overlay = false;
+            self.keep(cx, |kept| kept.panel_open = true);
+        } else {
+            self.side.overview_overlay = true;
+        }
         self.keep_tabs(cx);
         self.follow_panels(window, cx);
         self.show_tab(window, cx);
     }
 
     pub(crate) fn show_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.side.covers_main = self.is_split_full_width(window);
         self.sync_visible_cards(window, cx);
         self.follow_usage(cx);
         self.follow_space_documents(cx);
@@ -836,14 +912,8 @@ impl Shell {
         if !showing_thread || !window.is_window_active() {
             return;
         }
-        if self.is_side_open()
-            && !self.side.subthreads.open
-            && let Some(at) = &self.side.tabs.at
-        {
-            self.see_tab(at, cx);
-        }
-        if !self.is_side_alone(window)
-            && let Some(at) = &self.side.tabs.main_at
+        if self.is_split_visible(window)
+            && let Some(at) = self.side.tabs.split_active_key()
         {
             self.see_tab(at, cx);
         }
@@ -1072,9 +1142,10 @@ mod tests {
                     });
                 });
                 draws(2, window, cx).await;
-                let (main_at, has_chosen) = cx.update(|cx| {
+                let (zoomed, main_at, has_chosen) = cx.update(|cx| {
                     let s = shell.read(cx);
                     (
+                        s.is_split_zoomed(),
                         s.side.tabs.main_at.clone(),
                         s.hub
                             .read(cx)
@@ -1083,10 +1154,14 @@ mod tests {
                             .is_some(),
                     )
                 });
-                assert_eq!(main_at, None);
+                assert!(
+                    !zoomed,
+                    "unzooming reveals the conversation beside the split"
+                );
+                assert_eq!(main_at, Some(changes.clone()));
                 assert!(
                     has_chosen,
-                    "returning to a thread with an active tab preserves Here::chooses until conversation is revealed"
+                    "returning to a thread with a zoomed tab preserves Here::chooses until conversation is revealed"
                 );
 
                 run(&shell, window, cx, |shell, window, cx| {
@@ -1096,23 +1171,24 @@ mod tests {
                     shell.go(At::Thread(root), window, cx);
                 });
                 draws(2, window, cx).await;
-                let (at, main_at) = cx.update(|cx| {
+                let (at, main_at, zoomed) = cx.update(|cx| {
                     let s = shell.read(cx);
-                    (s.at, s.side.tabs.main_at.clone())
+                    (s.at, s.side.tabs.main_at.clone(), s.is_split_zoomed())
                 });
                 assert_eq!(at, At::Thread(sub));
                 assert_eq!(main_at, Some(files.clone()));
+                assert!(zoomed);
 
                 run(&shell, window, cx, |shell, window, cx| {
                     shell.select_row_tab(RowTab::Thread(root), window, cx);
                 });
                 draws(2, window, cx).await;
-                let (at, main_at) = cx.update(|cx| {
+                let (at, zoomed) = cx.update(|cx| {
                     let s = shell.read(cx);
-                    (s.at, s.side.tabs.main_at.clone())
+                    (s.at, s.is_split_zoomed())
                 });
                 assert_eq!(at, At::Thread(root));
-                assert_eq!(main_at, None);
+                assert!(!zoomed);
 
                 run(&shell, window, cx, |shell, window, cx| {
                     shell.go(At::Thread(sub), window, cx);
@@ -1120,25 +1196,65 @@ mod tests {
                     shell.set_goal(root, window, cx);
                 });
                 draws(2, window, cx).await;
-                let (at, main_at) = cx.update(|cx| {
+                let (at, zoomed) = cx.update(|cx| {
                     let s = shell.read(cx);
-                    (s.at, s.side.tabs.main_at.clone())
+                    (s.at, s.is_split_zoomed())
                 });
                 assert_eq!(at, At::Thread(root));
-                assert_eq!(main_at, None);
+                assert!(!zoomed);
 
                 run(&shell, window, cx, |shell, window, cx| {
-                    shell.select_tab(Some(changes.clone()), window, cx);
+                    shell.open_tool_where("changes", Value::Null, true, window, cx);
                     shell.go(At::Thread(other), window, cx);
                     shell.go_to_conversation(root, window, cx);
                 });
                 draws(2, window, cx).await;
-                let (at, main_at) = cx.update(|cx| {
+                let (at, zoomed) = cx.update(|cx| {
                     let s = shell.read(cx);
-                    (s.at, s.side.tabs.main_at.clone())
+                    (s.at, s.is_split_zoomed())
                 });
                 assert_eq!(at, At::Thread(root));
-                assert_eq!(main_at, None);
+                assert!(!zoomed);
+
+                run(&shell, window, cx, |shell, window, cx| {
+                    shell.open_tool_pinned("changes", Value::Null, window, cx);
+                    shell.open_tool_where("files", Value::Null, false, window, cx);
+                    assert!(shell.side.tabs.is_preview(&files));
+                    shell.handle_card_event(&crate::cards::CardEvent::PageUsed, window, cx);
+                    assert!(!shell.side.tabs.is_preview(&files));
+                    assert_eq!(shell.side.tabs.split_active_key(), Some(&files));
+                    shell.go(At::Thread(sub), window, cx);
+                    shell.select_row_tab(RowTab::Thread(root), window, cx);
+                });
+                draws(2, window, cx).await;
+                let active_after_sub =
+                    cx.update(|cx| shell.read(cx).side.tabs.split_active_key().cloned());
+                assert_eq!(
+                    active_after_sub,
+                    Some(files.clone()),
+                    "visiting a subthread preserves the root thread's active split tab"
+                );
+
+                run(&shell, window, cx, |shell, window, cx| {
+                    shell.open_tool_where("changes", Value::Null, true, window, cx);
+                    shell.show_narrow_chat(window, cx);
+                    assert!(!shell.is_split_zoomed());
+                    assert!(!shell.side.narrow_shows_split);
+                    assert_eq!(shell.thread_on_screen(cx), Some(root));
+                });
+
+                run(&shell, window, cx, |shell, window, cx| {
+                    shell.keep(cx, |kept| kept.panel_open = true);
+                    shell.open_tool_where("files", Value::Null, false, window, cx);
+                    assert!(shell.kept.panel_open);
+                });
+
+                run(&shell, window, cx, |shell, _, cx| {
+                    let terminal = Key::Tool(TERMINAL.to_owned());
+                    let page = Key::Page("https://example.com".to_owned());
+                    assert!(shell.card_trouble(&terminal, cx).is_none());
+                    assert!(shell.card_trouble(&page, cx).is_none());
+                });
             },
         );
     }

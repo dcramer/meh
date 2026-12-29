@@ -1,6 +1,5 @@
 use super::{
-    OpenRow, added_and_removed, arrow, has_new_key, line, name, note, open_in_tab_button, quietly,
-    row, section,
+    OpenRow, added_and_removed, arrow, has_new_key, line, name, note, quietly, row, section,
 };
 use crate::{
     overlays::then,
@@ -285,17 +284,8 @@ impl Shell {
         }
         let changed = changed.map(|plugin| {
             let id = plugin.id.clone();
-            let id_tab = id.clone();
             let glance = plugin.glance.clone().unwrap_or_default();
-            let group = SharedString::from("changes");
-            let to_tab = open_in_tab_button("changes-tab", group.clone(), &self.holes, cx)
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    cx.stop_propagation();
-                    shell.open_tool_where(&id_tab, Value::Null, true, window, cx);
-                }));
-            let counts = glance.counts.map(|counts| {
-                added_and_removed(counts, &look).group_hover(group.clone(), |s| s.invisible())
-            });
+            let counts = glance.counts.map(|counts| added_and_removed(counts, &look));
             let drag = self.make_dragged_tab(
                 self.plugin_tab(plugin),
                 DragFrom::Overview,
@@ -305,24 +295,12 @@ impl Shell {
                 cx,
             );
             line("changes", plugin.name.clone(), cx)
-                .relative()
-                .group(group)
                 .items_center()
                 .h(px(36.))
                 .child(ui::icon(icon_or_puzzle(&plugin.icon)).text_color(look.quiet))
                 .child(name(plugin.name.clone()))
                 .child(quietly(glance.more, &look))
                 .children(counts)
-                .child(
-                    div()
-                        .absolute()
-                        .right(px(4.))
-                        .top_0()
-                        .bottom_0()
-                        .flex()
-                        .items_center()
-                        .child(to_tab),
-                )
                 .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
                     shell.open_tool_where(
                         &id,
@@ -433,34 +411,9 @@ impl Shell {
                 cx,
             ),
             _ => {
-                let group = SharedString::from(format!("pr-row-{}", pr.url));
-                let url_tab = pr.url.clone();
-                let to_tab = open_in_tab_button(
-                    SharedString::from(format!("pr-tab-{}", pr.url)),
-                    group.clone(),
-                    &self.holes,
-                    cx,
-                )
-                .bg(look.raise_2)
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    cx.stop_propagation();
-                    shell.open_pull_request_where(&url_tab, true, window, cx);
-                }));
                 let is_leading = leading.as_deref() == Some(pr.url.as_str());
                 let drag = self.drag_for_pull_request(pr, is_leading, has_several, window, cx);
-                let row = render_pull_request_row(pr, &self.holes, cx)
-                    .relative()
-                    .group(group)
-                    .child(
-                        div()
-                            .absolute()
-                            .right(px(4.))
-                            .top_0()
-                            .bottom_0()
-                            .flex()
-                            .items_center()
-                            .child(to_tab),
-                    );
+                let row = render_pull_request_row(pr, &self.holes, cx);
                 let url = pr.url.clone();
                 let open = cx.listener(move |shell, event: &ClickEvent, window, cx| {
                     shell.open_pull_request_where(
@@ -533,17 +486,9 @@ impl Shell {
             shell.open_link(&url, window, cx);
         }));
         let next = next.map(|next| div().flex().pt(px(8.)).child(self.render_next(next, cx)));
-        let url_tab = pr.url.clone();
-        let group = SharedString::from("pull-request-lead");
-        let to_tab = open_in_tab_button("pull-request-tab", group.clone(), &self.holes, cx)
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                cx.stop_propagation();
-                shell.open_pull_request_where(&url_tab, true, window, cx);
-            }));
         let drag = self.drag_for_pull_request(pr, true, has_several, window, cx);
         let url = pr.url.clone();
         line("pull-request", format!("{}, {}", pr.title, pr.says), cx)
-            .group(group)
             .items_start()
             .py(px(7.))
             .child(
@@ -567,15 +512,7 @@ impl Shell {
                     .child(div().truncate().text_color(look.quiet).child(about))
                     .children(next),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(2.))
-                    .child(to_tab)
-                    .child(on_github),
-            )
+            .child(on_github)
             .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
                 shell.open_pull_request_where(&url, event.modifiers().secondary(cx), window, cx);
             }))

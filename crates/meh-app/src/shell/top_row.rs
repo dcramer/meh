@@ -483,7 +483,7 @@ impl Shell {
             .flatten()
             .map(|el| div().flex_none().mb(px(CONTROL_BOTTOM)).child(el));
         let side_toggle = self
-            .render_side_toggle(cx)
+            .render_side_toggle(window, cx)
             .map(|el| div().flex_none().mb(px(CONTROL_BOTTOM)).child(el));
         let side_toggle_width = if side_toggle.is_some() {
             ICON_BUTTON + TAB_GAP
@@ -730,7 +730,7 @@ impl Shell {
             cx,
         )
         .occlude();
-        if !root_active {
+        if !root_active || self.is_split_full_width(window) {
             thread_tab = thread_tab
                 .role(Role::Button)
                 .named(root_title.clone())

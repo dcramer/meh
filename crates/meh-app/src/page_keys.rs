@@ -87,7 +87,7 @@ impl Shell {
             return;
         };
         if !is_from_us && matches!(key_of_page, PageKey::Escape) {
-            return self.escape_from_extension(source, window, cx);
+            return self.escape_from_extension(window, cx);
         }
         let does_nothing = match &key_of_page {
             PageKey::Edit(thread, _) => self.at != At::Thread(*thread),
@@ -128,16 +128,14 @@ impl Shell {
         cx.notify();
     }
 
-    fn escape_from_extension(
-        &mut self,
-        source: KeySource,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if source == KeySource::ExtensionTab {
-            self.select_tab(None, window, cx);
-        } else if self.is_side_alone(window) || self.is_side_brief() {
-            self.close_side(window, cx);
+    fn escape_from_extension(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.close_overview_overlay(window, cx) {
+            return;
+        }
+        if self.is_split_zoomed() {
+            self.unzoom_split(window, cx);
+        } else if self.is_narrow_split(window) {
+            self.show_narrow_chat(window, cx);
         } else {
             self.let_go_of_page(cx);
         }

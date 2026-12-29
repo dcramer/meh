@@ -315,16 +315,6 @@ impl Shell {
         let name = panel.name();
         let tab = Tab::space(panel);
         let group = SharedString::from(format!("space-doc-group-{name}"));
-        let to_tab = open_in_tab_button(
-            SharedString::from(format!("space-panel-tab-{name}")),
-            group.clone(),
-            &self.holes,
-            cx,
-        )
-        .on_click(cx.listener(move |shell, _, window, cx| {
-            cx.stop_propagation();
-            shell.open_space_document(panel, false, true, window, cx);
-        }));
         let edit = can_edit.then(|| {
             ui::button_named(
                 SharedString::from(format!("space-panel-edit-{name}")),
@@ -361,7 +351,6 @@ impl Shell {
                 head.child(note("Draft".to_owned(), &look))
             })
             .child(div().flex_1())
-            .child(to_tab)
             .children(edit);
         let body = match preview {
             SpaceDocumentPreview::Markdown { view, truncated } => {
@@ -467,38 +456,13 @@ impl Shell {
         let buttons = panels.map(|panel| {
             let tab = Tab::space(panel);
             let name = panel.name();
-            let group = SharedString::from(format!("space-panel-group-{name}"));
-            let in_tab = tab.clone();
-            let to_tab = open_in_tab_button(
-                SharedString::from(format!("space-panel-tab-{name}")),
-                group.clone(),
-                &self.holes,
-                cx,
-            )
-            .bg(look(cx).raise_2)
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                cx.stop_propagation();
-                shell.open_tab_where(in_tab.clone(), true, window, cx);
-            }));
             let drag =
                 self.make_dragged_tab(tab.clone(), DragFrom::Overview, None, None, window, cx);
             let id = SharedString::from(format!("space-panel-{name}"));
             button(id, panel.icon(), name.to_owned(), false, cx)
-                .relative()
-                .group(group)
-                .child(
-                    div()
-                        .absolute()
-                        .right(px(4.))
-                        .top_0()
-                        .bottom_0()
-                        .flex()
-                        .items_center()
-                        .child(to_tab),
-                )
                 .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
-                    let in_tab = event.modifiers().secondary(cx);
-                    shell.open_tab_where(tab.clone(), in_tab, window, cx);
+                    let zoomed = event.modifiers().secondary(cx);
+                    shell.open_tab_where(tab.clone(), zoomed, window, cx);
                 }))
                 .when_some(drag, |button, drag| {
                     button.on_drag(drag, self.tab_drag_constructor(cx))
@@ -660,52 +624,22 @@ impl Shell {
         } = open;
         let look = look(cx);
         let id = id.into();
-        let group = SharedString::from(format!("open-{id:?}"));
-        let tab_new = tab.clone();
-        let to_tab = open_in_tab_button(
-            SharedString::from(format!("tab-{id:?}")),
-            group.clone(),
-            &self.holes,
-            cx,
-        )
-        .on_click(cx.listener(move |shell, _, window, cx| {
-            cx.stop_propagation();
-            shell.open_tab_where(tab_new.clone(), true, window, cx);
-        }));
-        let has_trailing = trailing.is_some();
-        let mut meta = div()
+        let meta = div()
             .flex()
             .flex_none()
             .items_center()
             .gap(px(12.))
             .when(is_new, |meta| meta.child(ui::dot(look.news).size(px(7.))))
             .child(note(when, &look));
-        if !has_trailing {
-            meta = meta.group_hover(group.clone(), |style| style.invisible());
-        }
         let drag = self.make_dragged_tab(tab.clone(), DragFrom::Overview, None, None, window, cx);
         line(id, tab.name.clone(), cx)
-            .relative()
-            .group(group)
             .items_center()
             .h(px(32.))
             .child(ui::icon(&tab.icon).text_color(look.quiet))
             .child(name(tab.name.clone()))
             .child(quietly(more, &look))
             .child(meta)
-            .map(|row| match trailing {
-                Some(trailing) => row.child(to_tab.mr(px(-6.))).child(trailing),
-                None => row.child(
-                    div()
-                        .absolute()
-                        .right(px(4.))
-                        .top_0()
-                        .bottom_0()
-                        .flex()
-                        .items_center()
-                        .child(to_tab),
-                ),
-            })
+            .children(trailing)
             .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
                 shell.open_tab_where(tab.clone(), event.modifiers().secondary(cx), window, cx);
             }))
@@ -722,20 +656,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = plugin.id.clone();
-        let id_tab = id.clone();
         let key = SharedString::from(format!("tool-{id}"));
-        let group = SharedString::from(format!("tool-group-{id}"));
-        let to_tab = open_in_tab_button(
-            SharedString::from(format!("tool-tab-{id}")),
-            group.clone(),
-            &self.holes,
-            cx,
-        )
-        .bg(look(cx).raise_2)
-        .on_click(cx.listener(move |shell, _, window, cx| {
-            cx.stop_propagation();
-            shell.open_tool_where(&id_tab, Value::Null, true, window, cx);
-        }));
         let drag = self.make_dragged_tab(
             self.plugin_tab(plugin),
             DragFrom::Overview,
@@ -750,18 +671,6 @@ impl Shell {
             plugin.name.clone(),
             is_new,
             cx,
-        )
-        .relative()
-        .group(group)
-        .child(
-            div()
-                .absolute()
-                .right(px(4.))
-                .top_0()
-                .bottom_0()
-                .flex()
-                .items_center()
-                .child(to_tab),
         )
         .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
             shell.open_tool_where(
@@ -793,18 +702,7 @@ impl Shell {
             failed,
         } = plugin.glance.clone().unwrap_or_default();
         let id = plugin.id.clone();
-        let id_tab = id.clone();
-        let group = SharedString::from(format!("plugin-{id}"));
-        let to_tab = open_in_tab_button(
-            SharedString::from(format!("plugin-tab-{id}")),
-            group.clone(),
-            &self.holes,
-            cx,
-        )
-        .on_click(cx.listener(move |shell, _, window, cx| {
-            cx.stop_propagation();
-            shell.open_tool_where(&id_tab, Value::Null, true, window, cx);
-        }));
+        let row_id = SharedString::from(format!("plugin-{id}"));
         let meta = div()
             .flex()
             .flex_none()
@@ -815,8 +713,7 @@ impl Shell {
                 meta.child(ui::dot(look.news).size(px(7.)))
             })
             .child(note(says, &look))
-            .children(counts.map(|counts| added_and_removed(counts, &look)))
-            .group_hover(group.clone(), |style| style.invisible());
+            .children(counts.map(|counts| added_and_removed(counts, &look)));
         let drag = self.make_dragged_tab(
             self.plugin_tab(plugin),
             DragFrom::Overview,
@@ -825,25 +722,13 @@ impl Shell {
             window,
             cx,
         );
-        line(group.clone(), plugin.name.clone(), cx)
-            .relative()
-            .group(group)
+        line(row_id, plugin.name.clone(), cx)
             .items_center()
             .min_h(px(32.))
             .child(ui::icon(icon_or_puzzle(&plugin.icon)).text_color(look.quiet))
             .child(name(plugin.name.clone()))
             .child(quietly(more, &look))
             .child(meta)
-            .child(
-                div()
-                    .absolute()
-                    .right(px(4.))
-                    .top_0()
-                    .bottom_0()
-                    .flex()
-                    .items_center()
-                    .child(to_tab),
-            )
             .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
                 shell.open_tool_where(
                     &id,
@@ -858,20 +743,6 @@ impl Shell {
             })
             .into_any_element()
     }
-}
-
-pub(crate) fn open_in_tab_button(
-    id: impl Into<ElementId>,
-    group: SharedString,
-    holes: &ui::Holes,
-    cx: &App,
-) -> Stateful<Div> {
-    ui::icon_button(id, "panel-top", "Open in new tab", holes, cx)
-        .size(px(22.))
-        .occlude()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .hide_until_focused(look(cx).focus)
-        .group_hover(group, |style| style.opacity(1.))
 }
 
 pub(crate) fn has_new_key(new_items: &[Tab], key: &Key) -> bool {

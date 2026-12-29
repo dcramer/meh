@@ -105,27 +105,25 @@ impl Shell {
             self.take_back_what_you_said(window, cx);
             return true;
         }
+        if self.close_overview_overlay(window, cx) {
+            return true;
+        }
         let page = self.page.read(cx);
-        if page.has_something_open() && !self.is_side_alone(window) {
+        if page.has_something_open() && !self.is_split_full_width(window) {
             page.dismiss();
             return true;
         }
-        if self.is_side_alone(window) {
-            self.close_side(window, cx);
+        if self.widths(window).tier() == crate::pane_resize::WorkspaceTier::Narrow
+            && self.is_split_full_width(window)
+        {
+            self.show_narrow_chat(window, cx);
             return true;
         }
-        if self.has_active_tab() {
-            self.select_tab(None, window, cx);
+        if self.is_split_zoomed() {
+            self.unzoom_split(window, cx);
             return true;
         }
-        if self.clear_reply_to(cx) {
-            return true;
-        }
-        if self.is_side_brief() {
-            self.close_side(window, cx);
-            return true;
-        }
-        false
+        self.clear_reply_to(cx)
     }
 }
 

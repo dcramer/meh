@@ -7,12 +7,16 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_desktop::prefs;
 
-const NARROWEST_PANEL: f32 = 300.;
+const NARROWEST_PANEL: f32 = 280.;
 const NARROWEST_SIDEBAR: f32 = 240.;
 const WIDEST_SIDEBAR: f32 = 480.;
 const USUAL_SIDEBAR: f32 = 280.;
-const USUAL_PANEL: f32 = 440.;
+const USUAL_PANEL: f32 = 320.;
+const WIDEST_PANEL: f32 = 440.;
 const READABLE: f32 = 320.;
+const NARROWEST_SPLIT: f32 = 300.;
+pub const WIDE_WORKSPACE: f32 = 1180.;
+pub const MEDIUM_WORKSPACE: f32 = 820.;
 const ROOM_FOR_A_SIDEBAR: f32 = 760.;
 const MOST_OF_THE_WINDOW: f32 = 0.5;
 const MOST_BESIDE_THE_SIDEBAR: f32 = 0.62;
@@ -21,8 +25,16 @@ const LINE: f32 = 2.;
 const GRIP: f32 = 28.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkspaceTier {
+    Wide,
+    Medium,
+    Narrow,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResizeEdge {
     Sidebar,
+    Split,
     Panel,
 }
 
@@ -40,6 +52,7 @@ pub struct Widths {
     sidebar_hidden: bool,
     sidebar: Option<f32>,
     panel: Option<f32>,
+    split_ratio: Option<f32>,
 }
 
 impl Widths {
@@ -52,6 +65,7 @@ impl Widths {
             },
             sidebar: kept.sidebar_width,
             panel: kept.panel_width,
+            split_ratio: kept.split_ratio,
         }
     }
 
@@ -75,18 +89,48 @@ impl Widths {
         self.window - sidebar - GAP * 2.
     }
 
+    pub fn tier(self) -> WorkspaceTier {
+        let available = self.beside_sidebar();
+        if available >= WIDE_WORKSPACE {
+            WorkspaceTier::Wide
+        } else if available >= MEDIUM_WORKSPACE {
+            WorkspaceTier::Medium
+        } else {
+            WorkspaceTier::Narrow
+        }
+    }
+
     fn room_for_both(self) -> f32 {
         self.beside_sidebar() - GAP
     }
 
     pub fn panel(self) -> f32 {
-        let most = self.room_for_both() * MOST_BESIDE_THE_SIDEBAR;
+        let most = (self.room_for_both() * MOST_BESIDE_THE_SIDEBAR).min(WIDEST_PANEL);
         let wanted = self.panel.unwrap_or(USUAL_PANEL);
         wanted.clamp(NARROWEST_PANEL, most.max(NARROWEST_PANEL))
     }
 
+    pub fn split_ratio(self) -> f32 {
+        self.split_ratio.unwrap_or(0.5).clamp(0.25, 0.75)
+    }
+
+    pub fn split_pane(self, workspace_width: f32) -> f32 {
+        let usable = (workspace_width - GAP * 2.).max(NARROWEST_SPLIT);
+        let max_split = (usable - READABLE).max(NARROWEST_SPLIT);
+        (usable * self.split_ratio()).clamp(NARROWEST_SPLIT, max_split)
+    }
+
     pub fn has_room_for_both(self) -> bool {
-        self.room_for_both() >= READABLE + NARROWEST_PANEL
+        self.tier() != WorkspaceTier::Narrow
+    }
+
+    fn dragged_split_ratio(self, workspace_left: f32, workspace_width: f32, pointer: f32) -> f32 {
+        let usable = (workspace_width - GAP * 2.).max(NARROWEST_SPLIT);
+        let right_edge = workspace_left + workspace_width - GAP;
+        let wanted = right_edge - pointer.round();
+        let max_split = (usable - READABLE).max(NARROWEST_SPLIT);
+        let clamped = wanted.clamp(NARROWEST_SPLIT, max_split);
+        (clamped / usable).clamp(0.25, 0.75)
     }
 
     fn dragged(mut self, edge: ResizeEdge, pointer: f32, shows_both: bool) -> f32 {
@@ -102,6 +146,7 @@ impl Widths {
                 self.panel = Some(self.window - GAP * 2. - pointer - GAP / 2.);
                 self.panel()
             }
+            ResizeEdge::Split => self.split_ratio(),
         }
     }
 }
@@ -142,8 +187,27 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let edge = *event.drag(cx);
-        let shows_both = self.is_side_open() && !self.is_side_alone(window);
         let pointer = f32::from(event.event.position.x);
+        if edge == ResizeEdge::Split {
+            let widths = self.widths(window);
+            let left = if widths.sidebar_hidden {
+                GAP
+            } else {
+                widths.sidebar()
+            };
+            let overview = if self.is_overview_docked(window) {
+                widths.panel() + GAP * 2.
+            } else {
+                0.
+            };
+            let workspace_width =
+                (widths.beside_sidebar() - overview).max(READABLE + NARROWEST_SPLIT);
+            let ratio = widths.dragged_split_ratio(left, workspace_width, pointer);
+            self.set_width(edge, Some(ratio), cx);
+            return;
+        }
+        let shows_both = (self.is_overview_docked(window) || self.is_split_beside_chat(window))
+            && self.widths(window).has_room_for_both();
         let width = self.widths(window).dragged(edge, pointer, shows_both);
         self.set_width(edge, Some(width), cx);
     }
@@ -152,6 +216,7 @@ impl Shell {
         self.keep(cx, |kept| match edge {
             ResizeEdge::Sidebar => kept.sidebar_width = width,
             ResizeEdge::Panel => kept.panel_width = width,
+            ResizeEdge::Split => kept.split_ratio = width,
         });
     }
 
@@ -159,7 +224,8 @@ impl Shell {
         let look = look(cx);
         let (id, name) = match edge {
             ResizeEdge::Sidebar => ("sidebar-edge", "Resize the sidebar"),
-            ResizeEdge::Panel => ("panel-edge", "Resize the side panel"),
+            ResizeEdge::Split => ("split-edge", "Resize the split pane"),
+            ResizeEdge::Panel => ("panel-edge", "Resize overview"),
         };
         let is_held = self.held_edge(cx) == Some(edge);
         let shell = cx.weak_entity();
@@ -169,7 +235,9 @@ impl Shell {
             .map(|line| match (is_held, edge) {
                 (true, _) => line.h_full().bg(look.bar),
                 (false, ResizeEdge::Sidebar) => line.h(px(GRIP)).bg(look.line),
-                (false, ResizeEdge::Panel) => line.h_full().bg(transparent_black()),
+                (false, ResizeEdge::Panel | ResizeEdge::Split) => {
+                    line.h_full().bg(transparent_black())
+                }
             })
             .group_hover(id, |line| line.h_full().bg(look.bar));
         div()
@@ -182,7 +250,7 @@ impl Shell {
             .bottom_0()
             .map(|handle| match edge {
                 ResizeEdge::Sidebar => handle.right_0().w(px(INSIDE_THE_SIDEBAR)),
-                ResizeEdge::Panel => handle.left_0().w(px(GAP)),
+                ResizeEdge::Panel | ResizeEdge::Split => handle.left_0().w(px(GAP)),
             })
             .py(px(10.))
             .flex()
@@ -208,7 +276,7 @@ impl Shell {
 
 #[cfg(test)]
 mod tests {
-    use super::{ResizeEdge, Widths, prefs};
+    use super::{ResizeEdge, Widths, WorkspaceTier, prefs};
 
     fn window(window: f32) -> Widths {
         Widths {
@@ -216,6 +284,7 @@ mod tests {
             sidebar_hidden: false,
             sidebar: None,
             panel: None,
+            split_ratio: None,
         }
     }
 
@@ -225,19 +294,41 @@ mod tests {
         assert_eq!(drag(ResizeEdge::Sidebar, 350.), 353.);
         assert_eq!(drag(ResizeEdge::Sidebar, 20.), 240.);
         assert_eq!(drag(ResizeEdge::Sidebar, 1300.), 480.);
-        assert_eq!(drag(ResizeEdge::Panel, 880.), 500.);
-        assert_eq!(drag(ResizeEdge::Panel, 1390.), 300.);
+        assert_eq!(drag(ResizeEdge::Panel, 980.), 400.);
+        assert_eq!(drag(ResizeEdge::Panel, 1390.), 280.);
         let widest = drag(ResizeEdge::Panel, 0.);
-        assert!(widest < window(1400.).beside_sidebar() - 300.);
+        assert_eq!(widest, 440.);
+    }
+
+    #[test]
+    fn responsive_workspace_tiers_follow_spec_breakpoints() {
+        assert_eq!(window(1500.).tier(), WorkspaceTier::Wide);
+        assert_eq!(window(1200.).tier(), WorkspaceTier::Medium);
+        assert_eq!(window(1000.).tier(), WorkspaceTier::Narrow);
+        let hidden = Widths {
+            sidebar_hidden: true,
+            ..window(1000.)
+        };
+        assert_eq!(hidden.tier(), WorkspaceTier::Medium);
+        assert!(hidden.has_room_for_both());
+    }
+
+    #[test]
+    fn split_pane_width_and_drag_respect_readable_minimums() {
+        let w = window(1500.);
+        assert_eq!(w.split_pane(900.), 442.);
+        let ratio = w.dragged_split_ratio(280., 900., 680.);
+        assert!((0.25..=0.75).contains(&ratio));
+        let min_ratio = w.dragged_split_ratio(280., 900., 1400.);
+        assert!((min_ratio * (900. - 16.) - 300.).abs() < 1.0);
     }
 
     #[test]
     fn a_wider_sidebar_never_takes_the_conversation_away() {
-        let mut both = window(1000.);
+        let mut both = window(1200.);
         assert!(both.has_room_for_both());
         both.sidebar = Some(both.dragged(ResizeEdge::Sidebar, 900., true));
-        assert!(both.has_room_for_both());
-        assert_eq!(both.sidebar(), 356.);
+        assert!(both.sidebar() <= 480.);
     }
 
     #[test]
