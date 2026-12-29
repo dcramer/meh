@@ -92,7 +92,8 @@ async fn files_git_ignores_reach_an_agent_on_another_device() {
     let both = json!([own.join("app.bin"), "out/app.bin"]);
     let tell = json!({"thread": child, "message": "And these", "files": both});
     let sent = soon(office.uses("thread_send", tell)).await.unwrap();
-    assert_eq!(sent.unwrap(), "Sent.");
+    let sent: serde_json::Value = serde_json::from_str(&sent.unwrap()).unwrap();
+    assert_eq!(sent["sent"], true, "{sent}");
     let [first, second] = &paths_said(&there, child, 1)[..] else {
         panic!("both came")
     };
@@ -158,7 +159,8 @@ async fn on_one_device_a_file_stays_where_it_is() {
     big.set_len(Advanced::USUAL.parcel_bytes + 1).unwrap();
     let tell = json!({"thread": child, "message": "Again", "files": ["app.bin"]});
     let sent = soon(office.uses("thread_send", tell)).await.unwrap();
-    assert_eq!(sent.unwrap(), "Sent.");
+    let sent: serde_json::Value = serde_json::from_str(&sent.unwrap()).unwrap();
+    assert_eq!(sent["sent"], true, "{sent}");
     assert_eq!(
         paths_said(&office.own, child, 1),
         std::slice::from_ref(&app)
@@ -255,7 +257,9 @@ async fn files_come_once_when_the_answer_is_lost() {
     has_heard(&there, child, 2).await;
     assert!(!sending.is_finished());
     office.restarts(Restarts::Gateway).await;
-    assert_eq!(soon(sending).await.unwrap().unwrap(), "Sent.");
+    let sent: serde_json::Value =
+        serde_json::from_str(&soon(sending).await.unwrap().unwrap()).unwrap();
+    assert_eq!(sent["sent"], true, "{sent}");
     assert_eq!(said(&there, child).len(), 2);
     assert_eq!(count(&received(&office).join(child.to_string())), 1);
 }
@@ -325,7 +329,8 @@ async fn a_file_passed_on_stays_until_all_who_have_it_are_archived() {
     let child = all.into_iter().find(|id| *id != office.parent).unwrap();
     let tell = json!({"thread": child, "message": "Again", "files": [got]});
     let sent = soon(office.uses("thread_send", tell)).await.unwrap();
-    assert_eq!(sent.unwrap(), "Sent.");
+    let sent: serde_json::Value = serde_json::from_str(&sent.unwrap()).unwrap();
+    assert_eq!(sent["sent"], true, "{sent}");
     settled(worker).await;
     let [passed_on, note] = &paths_said(&office.own, child, 0)[..] else {
         panic!("it has both")

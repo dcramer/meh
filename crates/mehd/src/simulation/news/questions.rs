@@ -48,9 +48,11 @@ async fn a_parent_hears_the_whole_question_and_its_row_stays_short() {
     let tools = Tools::new();
     tools.connect(its.simulation.devices[LOCAL_DEVICE].clone());
     let last = json!({"thread": its.child, "limit": 1});
-    let read = tools.run(its.parent, "thread_read", last).await.unwrap();
-    assert!(read.contains(QUESTION), "{read}");
-    assert!(read.contains(&format!("question {id}")), "{read}");
+    let read: serde_json::Value =
+        serde_json::from_str(&tools.run(its.parent, "thread_read", last).await.unwrap()).unwrap();
+    assert_eq!(read["question"]["text"], QUESTION);
+    assert_eq!(read["question"]["id"], id.to_string());
+    assert_eq!(read["question"]["can_answer"], true);
 
     let parent = Sender {
         thread: its.parent,
@@ -63,8 +65,9 @@ async fn a_parent_hears_the_whole_question_and_its_row_stays_short() {
     answer.await.unwrap();
     its.simulation.until_delivered(its.child, 2).await;
     let last = json!({"thread": its.child, "limit": 1});
-    let read = tools.run(its.parent, "thread_read", last).await.unwrap();
-    assert!(!read.contains(QUESTION), "{read}");
+    let read: serde_json::Value =
+        serde_json::from_str(&tools.run(its.parent, "thread_read", last).await.unwrap()).unwrap();
+    assert!(read.get("question").is_none(), "{read}");
 }
 
 #[tokio::test]

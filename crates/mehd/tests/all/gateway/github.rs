@@ -876,7 +876,35 @@ async fn a_pull_request_goes_through_the_gateway_from_start_to_end() {
     github.change(482, json!({"state": "CLOSED"}));
     let mut old_news = look_again().await.unwrap();
     until(&mut news, &mut index, is(PrState::Closed)).await;
+    git(
+        &tree,
+        "-c user.name=a -c user.email=a@b commit --quiet --allow-empty -m unpushed",
+    );
     old_news.is.state = PrState::Open;
+    local_device.take_pr(thread, &old_news).await.unwrap();
+    let closed_no_args = local_device
+        .open_pr_for_tool(thread, None, None, true)
+        .await
+        .unwrap_err();
+    assert!(
+        closed_no_args.words.contains("no longer open"),
+        "{closed_no_args}"
+    );
+    assert_eq!(
+        git(&there, &format!("rev-parse '{branch}'")),
+        pushed,
+        "must not push before verifying a cached PR is still open"
+    );
+    local_device.take_pr(thread, &old_news).await.unwrap();
+    let closed_no_body = local_device
+        .open_pr_for_tool(thread, Some("Fix it"), None, true)
+        .await
+        .unwrap_err();
+    assert!(
+        closed_no_body.words.contains("no longer open"),
+        "{closed_no_body}"
+    );
+    assert_eq!(git(&there, &format!("rev-parse '{branch}'")), pushed);
     local_device.take_pr(thread, &old_news).await.unwrap();
     let anew = local_device
         .open_pr(thread, "Fix it", "Why", true)

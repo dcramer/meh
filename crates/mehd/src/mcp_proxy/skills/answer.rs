@@ -1,9 +1,25 @@
 use crate::{local_device::skills::storage::SkillFile, mcp::skills::SHEET};
-use std::{collections::BTreeMap, path::Path};
+use serde::Serialize;
+use std::{ops::Not, path::Path};
 
 const LONGEST_SHEET: usize = 100_000;
 const MOST_NAMED: usize = 40;
 const KB: usize = 1000;
+
+#[derive(Serialize)]
+struct SkillLoaded<'a> {
+    source: &'a str,
+    dir: String,
+    read_only: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    files: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    files_omitted: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    instructions: Option<String>,
+    #[serde(skip_serializing_if = "Not::not")]
+    instructions_too_long: bool,
+}
 
 fn size(bytes: usize) -> String {
     match bytes {
@@ -13,50 +29,38 @@ fn size(bytes: usize) -> String {
     }
 }
 
-fn some_of(names: &[String]) -> String {
-    let shown = names[..names.len().min(MOST_NAMED)].join(", ");
-    match names.len().saturating_sub(MOST_NAMED) {
-        0 => shown,
-        more => format!("{shown} and {more} more"),
-    }
-}
-
-fn by_folder(files: &[&SkillFile]) -> String {
-    let mut folders: BTreeMap<&str, Vec<String>> = BTreeMap::new();
-    for file in files {
-        let (folder, name) = file.path.split_once('/').unwrap_or(("", file.path));
-        let named = format!("{name} ({})", size(file.content.len()));
-        folders.entry(folder).or_default().push(named);
-    }
-    let lines = folders.into_iter().map(|(folder, names)| match folder {
-        "" => format!("- {}", some_of(&names)),
-        _ => format!("- {folder}/: {}", some_of(&names)),
-    });
-    lines.collect::<Vec<_>>().join("\n")
-}
-
 pub fn told(from: &str, place: &Path, files: &[SkillFile]) -> String {
     let (sheet, others): (Vec<_>, Vec<_>) = files.iter().partition(|file| file.path == SHEET);
-    let mut parts = vec![format!(
-        "From {from}. All its files are in {}. They're read-only, so copy one before you change it.",
-        place.display()
-    )];
-    if !others.is_empty() {
-        parts.push(format!("Beside {SHEET}:\n{}", by_folder(&others)));
-    }
+    let mut named: Vec<String> = others
+        .iter()
+        .map(|file| format!("{} ({})", file.path, size(file.content.len())))
+        .collect();
+    named.sort();
+    let files_omitted = named.len().checked_sub(MOST_NAMED).filter(|&n| n > 0);
+    named.truncate(MOST_NAMED);
     let sheet = sheet.first().map_or(&[][..], |sheet| sheet.content);
-    parts.push(match sheet.len() > LONGEST_SHEET {
-        true => format!("{SHEET} is too long to show here. Read it there before you go on."),
-        false => String::from_utf8_lossy(sheet).into_owned(),
-    });
-    parts.join("\n\n")
+    let (instructions, instructions_too_long) = match sheet.len() > LONGEST_SHEET {
+        true => (None, true),
+        false => (Some(String::from_utf8_lossy(sheet).into_owned()), false),
+    };
+    serde_json::to_string(&SkillLoaded {
+        source: from,
+        dir: place.display().to_string(),
+        read_only: true,
+        files: named,
+        files_omitted,
+        instructions,
+        instructions_too_long,
+    })
+    .unwrap_or_default()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::{Value, json};
 
-    fn told(sheet: &str, others: &[&str]) -> String {
+    fn told(sheet: &str, others: &[&str]) -> Value {
         let file = |path, content| SkillFile {
             path,
             content,
@@ -67,28 +71,38 @@ mod tests {
             .into_iter()
             .chain(others)
             .collect();
-        super::told("the connector Acme", Path::new("/files/it"), &files)
+        let raw = super::told("the connector Acme", Path::new("/files/it"), &files);
+        serde_json::from_str(&raw).unwrap()
     }
 
     #[test]
     fn it_says_whats_in_the_folder_and_ends_with_the_instructions() {
         let said = told("Do it.", &["a.md", "scripts/lib/x.py", "scripts/run.py"]);
-        let listed = "SKILL.md:\n- a.md (2 KB)\n- scripts/: lib/x.py (2 KB), run.py (2 KB)";
-        assert!(said.contains(listed), "{said}");
-        assert!(
-            said.contains("are in /files/it. ") && said.ends_with("\n\nDo it."),
-            "{said}"
+        assert_eq!(
+            said,
+            json!({
+                "source": "the connector Acme",
+                "dir": "/files/it",
+                "read_only": true,
+                "files": [
+                    "a.md (2 KB)",
+                    "scripts/lib/x.py (2 KB)",
+                    "scripts/run.py (2 KB)"
+                ],
+                "instructions": "Do it."
+            })
         );
-        assert!(!told("Do it.", &[]).contains("Beside"));
+        assert!(told("Do it.", &[]).get("files").is_none());
         let many: Vec<_> = (0..MOST_NAMED + 2).map(|n| n.to_string()).collect();
         let many: Vec<_> = many.iter().map(String::as_str).collect();
-        assert!(told("Do it.", &many).contains(" and 2 more"));
+        assert_eq!(told("Do it.", &many)["files_omitted"], 2);
     }
 
     #[test]
     fn instructions_that_are_too_long_are_read_in_the_folder() {
         let said = told(&"x".repeat(LONGEST_SHEET + 1), &[]);
-        assert!(said.ends_with("Read it there before you go on."));
+        assert_eq!(said["instructions_too_long"], true);
+        assert!(said.get("instructions").is_none());
     }
 
     #[test]

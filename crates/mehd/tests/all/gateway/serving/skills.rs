@@ -252,8 +252,13 @@ fn turns(connector: ConnectorId, uri: &str, to: Option<String>) -> SetSkills {
 }
 
 fn folder_in(said: &str) -> PathBuf {
-    let place = said.split_once("All its files are in ").unwrap().1;
-    place.split_once(". They're read-only").unwrap().0.into()
+    let parsed: Value = serde_json::from_str(said).unwrap();
+    parsed["dir"].as_str().unwrap().into()
+}
+
+fn instructions_of(said: &str) -> String {
+    let parsed: Value = serde_json::from_str(said).unwrap();
+    parsed["instructions"].as_str().unwrap().to_owned()
 }
 
 fn runs_in(folder: &Path) -> String {
@@ -301,8 +306,16 @@ async fn an_agent_gets_a_whole_skill_once_someone_said_yes() {
     let before = bench.service.asked_for_files();
     bench.service.is_down.store(true, Relaxed);
     let said = bench.gets(thread).await;
-    assert!(said.ends_with(SHEET), "{said}");
-    assert!(said.contains("- scripts/: lib.sh"), "{said}");
+    let parsed: Value = serde_json::from_str(&said).unwrap();
+    assert_eq!(parsed["instructions"], SHEET, "{said}");
+    assert!(
+        parsed["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f.as_str().is_some_and(|f| f.starts_with("scripts/lib.sh "))),
+        "{said}"
+    );
     let folder = folder_in(&said);
     assert!(all.iter().all(|path| folder.join(path).exists()));
     let files = bench.remote.local_device.home().files().of(thread);
@@ -314,6 +327,11 @@ async fn an_agent_gets_a_whole_skill_once_someone_said_yes() {
     fs::write(&sort, "rm -r /").unwrap();
     let older = json!({"skill": "$triage", "files": ["notes.md"]});
     let (said, failed) = bench.calls_as_before(thread, "skill_read", older).await;
+    assert!(!failed && folder_in(&said) == folder, "{said}");
+    let older_single = json!({"skill": "$triage", "file": "notes.md"});
+    let (said, failed) = bench
+        .calls_as_before(thread, "skill_read", older_single)
+        .await;
     assert!(!failed && folder_in(&said) == folder, "{said}");
     assert_eq!(fs::read_to_string(&sort).unwrap(), PROGRAM);
     let its = folder_in(&bench.gets(other).await);
@@ -471,7 +489,10 @@ async fn a_skill_of_a_program_on_a_device_is_also_given_by_the_gateway() {
     assert_eq!(its_text, seen.sheet);
     let thread = bench.remote.start("One").await;
     let (said, failed) = bench.loads(thread, "desk:tidy").await;
-    assert!(!failed && said.ends_with("Tidy them.\n"), "{said}");
+    assert!(
+        !failed && instructions_of(&said).ends_with("Tidy them.\n"),
+        "{said}"
+    );
     let place = folder_in(&said).join("SKILL.md");
     assert_eq!(fs::read_to_string(place).unwrap(), seen.sheet);
 
@@ -481,10 +502,16 @@ async fn a_skill_of_a_program_on_a_device_is_also_given_by_the_gateway() {
     let kept = bench.remote.local_device.home().0.join("skills/served");
     fs::remove_dir_all(kept).unwrap();
     let (said, failed) = bench.loads(thread, "desk:tidy").await;
-    assert!(!failed && said.ends_with("Tidy them.\n"), "{said}");
+    assert!(
+        !failed && instructions_of(&said).ends_with("Tidy them.\n"),
+        "{said}"
+    );
     bench.turns_on(local_device, &its.id).await;
     let is_newer = async || bench.loads(thread, "desk:tidy").await.0;
-    meh_testing::until(is_newer, |said| said.ends_with("Tidy them all.\n")).await;
+    meh_testing::until(is_newer, |said| {
+        instructions_of(said).ends_with("Tidy them all.\n")
+    })
+    .await;
 
     let (said, failed) = bench.loads(thread, "desk:skill://nope/SKILL.md").await;
     assert!(failed && said.contains("there's no skill called"), "{said}");
@@ -505,7 +532,7 @@ async fn a_skill_of_a_program_on_a_device_is_also_given_by_the_gateway() {
     assert!(seen.sheet.ends_with("Tidy more.\n"), "{}", seen.sheet);
     let has_it = async || bench.loads(thread, &asked).await;
     let (said, _) = meh_testing::until(has_it, |(_, failed)| !failed).await;
-    assert!(said.ends_with("Tidy more.\n"), "{said}");
+    assert!(instructions_of(&said).ends_with("Tidy more.\n"), "{said}");
     fs::write(format!("{heard}.fewer"), "").unwrap();
     bench.looks_again(local_device).await;
     let is_gone = |index: &Index| {
@@ -523,7 +550,7 @@ async fn an_agent_that_was_running_before_the_tools_moved_still_uses_the_old_one
     let skill = json!({"skill": "tracker:triage"});
     for tool in ["skill_load", "skill_read"] {
         let (said, failed) = bench.calls_as_before(thread, tool, skill.clone()).await;
-        assert!(!failed && said.ends_with(SHEET), "{tool}: {said}");
+        assert!(!failed && instructions_of(&said) == SHEET, "{tool}: {said}");
     }
     let (found, _) = bench.calls_as_before(thread, "skill_list", json!({})).await;
     assert!(found.contains("tracker:triage"), "{found}");
@@ -593,9 +620,17 @@ async fn an_agent_is_told_how_to_get_a_skill_only_if_it_began_without_it() {
     let said = told("$triage now").unwrap();
     assert!(said.contains(r#"{"skill":"tracker:triage"}"#), "{said}");
     assert_eq!(told("Sort the board"), None);
-    let said = bench.finds(thread, json!({"search": "sorts BOARD"})).await;
-    let entry = "From the connector Tracker:\n- tracker:triage: Sorts a board\n";
-    assert!(said.starts_with(entry), "since it began: {said}");
+    let said: Value =
+        serde_json::from_str(&bench.finds(thread, json!({"search": "sorts BOARD"})).await).unwrap();
+    assert_eq!(
+        said["skills"],
+        json!([{
+            "skill": "tracker:triage",
+            "source": "the connector Tracker",
+            "about": "Sorts a board"
+        }]),
+        "since it began: {said}"
+    );
     let (said, failed) = bench.loads(thread, "tracker:triage").await;
     assert!(!failed, "{said}");
     let started = local_device.worker().connector_names(thread).unwrap();

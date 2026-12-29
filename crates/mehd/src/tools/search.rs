@@ -1,4 +1,4 @@
-use super::{Answer, everyone, give_it_again};
+use super::{Answer, everyone, projects};
 use crate::{
     formatting::{error_string, relative_time},
     local_device::LocalDevice,
@@ -10,6 +10,34 @@ use meh_link::{
     search::By,
 };
 use meh_proto::id::{ProjectId, ThreadId};
+use serde::Serialize;
+use std::ops::Not;
+
+const DEFAULT_LIMIT: usize = 20;
+const MAX_LIMIT: usize = 20;
+const PER_DEVICE_CAP: usize = 20;
+
+#[derive(Serialize)]
+struct SearchMatch<'a> {
+    thread: String,
+    title: &'a str,
+    when: String,
+    at: u64,
+    #[serde(skip_serializing_if = "Not::not")]
+    from_thread: bool,
+    snippet: &'a str,
+}
+
+#[derive(Serialize)]
+struct SearchReply<'a> {
+    matches: Vec<SearchMatch<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    project: Option<String>,
+    #[serde(skip_serializing_if = "Not::not")]
+    truncated: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    unsearched_devices: Vec<String>,
+}
 
 pub async fn search(
     local_device: &LocalDevice,
@@ -17,11 +45,13 @@ pub async fn search(
     project: ProjectId,
     words: String,
     file: Option<String>,
+    limit: Option<usize>,
 ) -> Answer {
     let has_file = file.as_ref().is_some_and(|file| !file.trim().is_empty());
     if !has_file && !words.contains(char::is_alphanumeric) {
         return Err(Problem::usage("give a word or a file to look for"));
     }
+    let limit = limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     let search = SearchThreads {
         words,
         project: Some(project),
@@ -29,33 +59,49 @@ pub async fn search(
     };
     let found = local_device.ask(ask::Search { search }).await?;
     let all = everyone(local_device, own, project).await?.all;
-    let hits = found.hits.iter().filter(|hit| hit.thread != own);
-    let mut lines: Vec<_> = hits
+    let mut hits_per_device = std::collections::BTreeMap::<meh_proto::id::DeviceId, usize>::new();
+    for hit in &found.hits {
+        if let Some(thread) = all.iter().find(|thread| thread.id == hit.thread) {
+            *hits_per_device.entry(thread.listed.worker).or_default() += 1;
+        }
+    }
+    let device_capped = hits_per_device
+        .values()
+        .any(|&count| count >= PER_DEVICE_CAP);
+    let now = now_ms();
+    let mut matches: Vec<SearchMatch<'_>> = found
+        .hits
+        .iter()
+        .filter(|hit| hit.thread != own)
         .filter_map(|hit| {
             let thread = all.iter().find(|thread| thread.id == hit.thread)?;
-            let (name, title) = (names::name(&all, thread), &thread.summary().title);
-            let (best, now) = (&hit.best, now_ms());
-            let (when, at, line) = (relative_time(best.at_ms, now), best.seq, &best.line);
-            let by = match best.by {
-                By::Thread => ", from another thread",
-                _ => "",
-            };
-            Some(format!("{name} \"{title}\", {when}, at {at}{by}: {line}"))
+            let best = &hit.best;
+            Some(SearchMatch {
+                thread: names::name(&all, thread),
+                title: &thread.summary().title,
+                when: relative_time(best.at_ms, now),
+                at: best.seq,
+                from_thread: best.by == By::Thread,
+                snippet: &best.line,
+            })
         })
         .collect();
-    if lines.is_empty() {
-        lines.push("Nothing found.".to_owned());
-    } else {
-        lines.extend(give_it_again(local_device, own, project).map_err(error_string)?);
-    }
+    let truncated = matches.len() > limit || device_capped;
+    matches.truncate(limit);
+    let is_own = local_device.worker().project(own).map_err(error_string)? == project;
+    let other_project = (!is_own).then(|| projects::short_name(local_device, project));
     let devices = local_device.state().devices;
-    let silent = found.no_answer.iter().filter_map(|id| devices.get(id));
-    let silent: Vec<_> = silent.map(|device| device.name.as_str()).collect();
-    if !silent.is_empty() {
-        lines.push(format!(
-            "Not searched, as they're offline or didn't answer: {}",
-            silent.join(", ")
-        ));
-    }
-    Ok(lines.join("\n"))
+    let unsearched_devices: Vec<String> = found
+        .no_answer
+        .iter()
+        .filter_map(|id| devices.get(id).map(|device| device.name.clone()))
+        .collect();
+    serde_json::to_string(&SearchReply {
+        matches,
+        project: other_project,
+        truncated,
+        unsearched_devices,
+    })
+    .map_err(error_string)
+    .map_err(Problem::from)
 }

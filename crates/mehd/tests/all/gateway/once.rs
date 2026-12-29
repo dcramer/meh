@@ -188,8 +188,9 @@ async fn a_subthread_starts_once_whoever_restarts_before_its_answer() {
         has_heard(&there, child, 1).await;
         assert!(!starting.is_finished(), "{restarts:?}");
         let there = office.restarts(restarts).await;
-        let answer = soon(starting).await.unwrap().unwrap();
-        assert!(answer.starts_with("Started"), "{restarts:?}: {answer}");
+        let answer: serde_json::Value =
+            serde_json::from_str(&soon(starting).await.unwrap().unwrap()).unwrap();
+        assert_eq!(answer["auto_wake"], true, "{restarts:?}: {answer}");
         assert_eq!(there.worker().all().unwrap().len(), 1, "{restarts:?}");
         assert_eq!(said(&there, child).len(), 1, "{restarts:?}");
     }
@@ -212,8 +213,9 @@ async fn an_agents_message_is_heard_once_whoever_restarts_before_its_answer() {
         has_heard(&there, child, 2).await;
         assert!(!sending.is_finished(), "{restarts:?}");
         let there = office.restarts(restarts).await;
-        let answer = soon(sending).await.unwrap().unwrap();
-        assert!(answer.starts_with("Sent"), "{restarts:?}: {answer}");
+        let answer: serde_json::Value =
+            serde_json::from_str(&soon(sending).await.unwrap().unwrap()).unwrap();
+        assert_eq!(answer["sent"], true, "{restarts:?}: {answer}");
         assert_eq!(said(&there, child).len(), 2, "{restarts:?}");
     }
 }
@@ -282,13 +284,13 @@ async fn a_replayed_tool_call_starts_and_sends_once_after_the_sender_restarts_be
     )
     .await;
     assert_eq!(replay_start["isError"], false, "{replay_start}");
-    assert!(
+    let replay_start_body: serde_json::Value = serde_json::from_str(
         replay_start["content"][0]["text"]
             .as_str()
-            .unwrap_or_default()
-            .starts_with("Started"),
-        "{replay_start}"
-    );
+            .unwrap_or_default(),
+    )
+    .unwrap();
+    assert_eq!(replay_start_body["auto_wake"], true, "{replay_start}");
     assert_eq!(there.worker().all().unwrap().len(), 1);
     assert_eq!(said(&there, child).len(), 1);
     assert_eq!(
@@ -348,13 +350,13 @@ async fn a_replayed_tool_call_starts_and_sends_once_after_the_sender_restarts_be
     )
     .await;
     assert_eq!(replay_send["isError"], false, "{replay_send}");
-    assert!(
+    let replay_send_body: serde_json::Value = serde_json::from_str(
         replay_send["content"][0]["text"]
             .as_str()
-            .unwrap_or_default()
-            .starts_with("Sent"),
-        "{replay_send}"
-    );
+            .unwrap_or_default(),
+    )
+    .unwrap();
+    assert_eq!(replay_send_body["sent"], true, "{replay_send}");
     assert_eq!(said(&there, child).len(), 2);
     assert_eq!(
         office

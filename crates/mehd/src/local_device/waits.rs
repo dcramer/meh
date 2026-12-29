@@ -28,6 +28,7 @@ const LONGEST_WHY: usize = 120;
 const LOOK: Duration = Duration::from_secs(3);
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WaitFor {
     #[serde(default)]
     on: Vec<String>,
@@ -122,8 +123,9 @@ impl LocalDevice {
         let now = now_ms();
         let minutes = wait.minutes.unwrap_or(USUAL_MINUTES);
         if !minutes.is_finite() || minutes <= 0.0 {
-            return Err("minutes has to be more than 0".into());
+            return Err("deadline must be greater than 0".into());
         }
+        let deadline_clamped = minutes > MOST_MINUTES;
         let minutes = minutes.min(MOST_MINUTES);
         let until_ms = now + (minutes * 60_000.0) as u64;
         let (mut threads, mut all) = (vec![], Vec::<For>::new());
@@ -155,10 +157,15 @@ impl LocalDevice {
             _ => {}
         }
         let texts: Vec<_> = all.iter().map(|(_, text)| text.clone()).collect();
-        let ends = format!(
-            "Waiting for {}. End your turn now: what happens comes as your next message.",
-            words::all(&texts)
-        );
+        let mut reply = serde_json::json!({
+            "waiting_for": texts,
+            "deadline_minutes": minutes,
+            "next": "end_turn",
+        });
+        if deadline_clamped {
+            reply["deadline_clamped"] = serde_json::json!(true);
+        }
+        let ends = reply.to_string();
         let has_deadline = wait.minutes.is_some();
         let waits = all.into_iter().map(|(what, text)| Wait {
             id: WaitId::made_at(now),

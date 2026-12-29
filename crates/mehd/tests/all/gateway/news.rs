@@ -439,15 +439,25 @@ async fn an_agent_hears_that_other_devices_cant_be_seen_instead_of_that_nobody_i
         let answer = tools.run(parent, name, arguments).await;
         answer.map_err(|problem| problem.to_string())
     };
-    let all = uses("thread_list", json!({})).await.unwrap();
-    assert!(all.contains("Near") && all.contains("Far"), "{all}");
-    assert!(!all.contains("Only this device"), "{all}");
+    let all: Value = serde_json::from_str(&uses("thread_list", json!({})).await.unwrap()).unwrap();
+    let all_str = all.to_string();
+    assert!(all_str.contains("Near") && all_str.contains("Far"), "{all}");
+    assert!(all.get("partial_error").is_none(), "{all}");
 
     apart.goes_away().await;
     let cant = "meh can't reach its gateway right now";
-    let all = uses("thread_list", json!({})).await.unwrap();
-    assert!(all.contains("Near") && !all.contains("Far"), "{all}");
-    assert!(all.contains(cant), "{all}");
+    let all: Value = serde_json::from_str(&uses("thread_list", json!({})).await.unwrap()).unwrap();
+    let all_str = all.to_string();
+    assert!(
+        all_str.contains("Near") && !all_str.contains("Far"),
+        "{all}"
+    );
+    assert!(
+        all["partial_error"]
+            .as_str()
+            .is_some_and(|why| why.contains(cant)),
+        "{all}"
+    );
     for named in [json!(far), json!("far")] {
         let refused = uses("thread_stop", json!({"thread": named})).await;
         assert!(refused.unwrap_err().contains(cant));

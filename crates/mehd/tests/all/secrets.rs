@@ -91,8 +91,10 @@ async fn a_key_you_give_is_in_its_file_and_nowhere_else() {
         let refused = place.use_tool(&own, "user_secret", asks);
         assert!(refused.contains(why), "{refused}");
     }
-    let asked = place.use_tool(&own, "user_secret", wants);
-    assert!(asked.contains("once your turn ends"), "{asked}");
+    let asked: serde_json::Value =
+        serde_json::from_str(&place.use_tool(&own, "user_secret", wants)).unwrap();
+    assert_eq!(asked["asked"], true);
+    assert_eq!(asked["next"], "end_turn");
     let asks = |summary: &Summary| summary.secret.is_some();
     place.ends_its_turn(thread, &own).await;
     let request = place.until_thread(thread, asks).await.secret.unwrap();

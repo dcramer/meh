@@ -259,8 +259,13 @@ async fn has(local_device: &LocalDevice, thread: ThreadId, skill: &str) -> Optio
 }
 
 fn folder_in(said: &str) -> PathBuf {
-    let (_, rest) = said.split_once("All its files are in ").unwrap();
-    rest.split_once(". They're read-only").unwrap().0.into()
+    let parsed: Value = serde_json::from_str(said).unwrap();
+    parsed["dir"].as_str().unwrap().into()
+}
+
+fn instructions_of(said: &str) -> String {
+    let parsed: Value = serde_json::from_str(said).unwrap();
+    parsed["instructions"].as_str().unwrap().to_owned()
 }
 
 async fn has_in_time(
@@ -318,7 +323,7 @@ async fn a_thread_anywhere_has_the_skills_that_were_approved_and_changes_wait() 
 
     turns(&remote, &["ship"], &[]).await;
     has_in_time(&remote.local_device, thread, "ship", |ship| {
-        ship.is_some_and(|ship| ship.ends_with('1'))
+        ship.is_some_and(|ship| instructions_of(ship).ends_with('1'))
     })
     .await;
     assert_eq!(has(&remote.local_device, thread, "test").await, None);
@@ -335,9 +340,10 @@ async fn a_thread_anywhere_has_the_skills_that_were_approved_and_changes_wait() 
         "no connector is on"
     );
     let said = loads(&remote.local_device, thread, "ship").await.unwrap();
-    let from = "From the repository Acme/skills.";
-    assert!(
-        said.to_lowercase().starts_with(&from.to_lowercase()),
+    let parsed: Value = serde_json::from_str(&said).unwrap();
+    assert_eq!(
+        parsed["source"].as_str().unwrap().to_lowercase(),
+        "the repository acme/skills",
         "{said}"
     );
     let first = folder_in(&said);
@@ -365,7 +371,7 @@ async fn a_thread_anywhere_has_the_skills_that_were_approved_and_changes_wait() 
     look_again(&remote, "acme/skills").await;
     until(&mut news, &mut index, |index| has_changed(index, "ship")).await;
     let old = has(&remote.local_device, thread, "ship").await.unwrap();
-    assert!(old.ends_with('1'), "{old}");
+    assert!(instructions_of(&old).ends_with('1'), "{old}");
     let approves = |sum: &str| SetSkills {
         from: acme(),
         yes: [("ship".to_owned(), sum.to_owned())].into(),
@@ -379,7 +385,10 @@ async fn a_thread_anywhere_has_the_skills_that_were_approved_and_changes_wait() 
     app.ask(approves(&new)).await.unwrap();
     let old = app.ask(file("SKILL.md")).await;
     assert!(refusal(old).contains("changed just now"));
-    let is_new = |said: &Result<String, String>| said.as_ref().is_ok_and(|it| it.ends_with('2'));
+    let is_new = |said: &Result<String, String>| {
+        said.as_ref()
+            .is_ok_and(|it| instructions_of(it).ends_with('2'))
+    };
     let more = async || loads(&remote.local_device, thread, "ship").await;
     let said = meh_testing::until(more, is_new).await.unwrap();
     assert!(said.contains("name: ship"), "the whole skill again: {said}");
@@ -431,7 +440,7 @@ async fn an_agent_asks_once_for_a_skill_of_a_repository_that_isnt_on() {
 
     turns(&remote, &["test"], &[]).await;
     has_in_time(local_device, thread, "test", |test| {
-        test.is_some_and(|test| test.ends_with("Test."))
+        test.is_some_and(|test| instructions_of(test).ends_with("Test."))
     })
     .await;
     watching.abort();
@@ -721,7 +730,7 @@ async fn trusted_ones_follow_by_themselves_and_a_gateway_fetches_what_it_damaged
     repository.push(SHIP_CHANGED);
     look_again(&remote, "acme/skills").await;
     has_in_time(&remote.local_device, thread, "ship", |ship| {
-        ship.is_some_and(|ship| ship.ends_with('2'))
+        ship.is_some_and(|ship| instructions_of(ship).ends_with('2'))
     })
     .await;
     let before = repository.fetches();
@@ -731,7 +740,7 @@ async fn trusted_ones_follow_by_themselves_and_a_gateway_fetches_what_it_damaged
     }
     let again = remote.start("two").await;
     has_in_time(&remote.local_device, again, "ship", |ship| {
-        ship.is_some_and(|ship| ship.ends_with('2'))
+        ship.is_some_and(|ship| instructions_of(ship).ends_with('2'))
     })
     .await;
     assert_eq!(repository.fetches(), before, "its clone has it");

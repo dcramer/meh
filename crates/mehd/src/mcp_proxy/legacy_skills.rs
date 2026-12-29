@@ -33,7 +33,14 @@ impl McpProxy {
                 Self::list_skills(local_device, thread, arguments)
             }
             _ if NAMES_BEFORE.contains(&name) => {
-                Box::pin(self.load_skill(local_device, thread, arguments)).await
+                let mut arguments = arguments.clone();
+                if name == "skill_read"
+                    && let Some(map) = arguments.as_object_mut()
+                {
+                    map.remove("files");
+                    map.remove("file");
+                }
+                Box::pin(self.load_skill(local_device, thread, &arguments)).await
             }
             _ => return None,
         };

@@ -221,7 +221,7 @@ impl Session {
             }),
             What::Describe(describe) => {
                 answer(describe, |its| {
-                    tools::describe(local_device, its.thread, its.limit, its.at)
+                    tools::describe(local_device, its.thread, its.limit, its.at, its.text_offset)
                 })
                 .await
             }

@@ -463,8 +463,8 @@ async fn an_agent_reads_that_a_folder_is_gone_as_the_person_sees_it() {
     let gone = View::no_folder().in_words();
     for panel in ["Terminal", "Files", "Changes"] {
         let read = panel_read(&remote, thread, panel).await;
-        let text = read[0]["text"].as_str().unwrap();
-        assert!(text.contains(&gone), "{panel}: {text}");
+        let parsed: Value = serde_json::from_str(read[0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(parsed["content"], gone, "{panel}: {parsed}");
     }
 }
 
@@ -543,8 +543,8 @@ async fn each_thing_a_server_has_open_is_a_screen_of_its_own() {
         remote.calls(thread, "show", newer).await.unwrap()
     };
     let (read, _) = tokio::join!(panel_read(&remote, thread, "Docs"), changes);
-    let text = read[0]["text"].as_str().unwrap();
-    assert!(text.starts_with("Docs, as it is now."), "{text}");
+    let parsed: Value = serde_json::from_str(read[0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(parsed["panel"], "Docs", "{parsed}");
     assert_eq!(
         (&read[1]["type"], &read[1]["data"]),
         (&json!("image"), &json!("iVBOR2M="))

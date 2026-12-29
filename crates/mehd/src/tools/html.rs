@@ -12,8 +12,9 @@ use meh_proto::{
     id::ThreadId,
 };
 pub use page_shots::{PageShots, page_shots};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::ops::Not;
 
 const CONVERSATION: u32 = 700;
 const NARROWEST: u32 = 240;
@@ -22,15 +23,10 @@ const TALLEST_FRAME: u32 = 2000;
 const MOST_BYTES: u64 = 20 * 1024 * 1024;
 
 #[derive(Deserialize)]
-pub struct Written {
+#[serde(deny_unknown_fields)]
+pub struct Show {
     html: Option<String>,
     file: Option<String>,
-}
-
-#[derive(Deserialize)]
-pub struct Show {
-    #[serde(flatten)]
-    page: Written,
     title: Option<String>,
 }
 
@@ -43,45 +39,73 @@ enum Theme {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Check {
-    #[serde(flatten)]
-    page: Written,
+    html: Option<String>,
+    file: Option<String>,
     width: Option<u32>,
     #[serde(default)]
     theme: Theme,
 }
 
-impl Written {
-    async fn read(self, local_device: &LocalDevice, thread: ThreadId) -> problem::Result<String> {
-        let html = match (self.html, self.file) {
-            (Some(html), None) => html,
-            (None, Some(file)) => {
-                let read = local_device.read_file(thread, &file, MOST_BYTES).await?;
-                let read = String::from_utf8(read.bytes).ok();
-                read.ok_or_else(|| Problem::usage(format!("{file} isn't text")))?
-            }
-            _ => return Err(Problem::usage("give either html or file")),
-        };
-        if html.trim().is_empty() {
-            return Err(Problem::usage("the page is empty"));
+#[derive(Serialize)]
+struct CheckReport<'a> {
+    width: u32,
+    height: u32,
+    content_width: u32,
+    pictured_height: u32,
+    pictures: usize,
+    #[serde(skip_serializing_if = "Not::not")]
+    overflows_horizontally: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_frame_height: Option<u32>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    hints: Vec<&'static str>,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    console: &'a [String],
+}
+
+async fn read_page(
+    local_device: &LocalDevice,
+    thread: ThreadId,
+    html: Option<String>,
+    file: Option<String>,
+) -> problem::Result<String> {
+    let html = match (html, file) {
+        (Some(html), None) => html,
+        (None, Some(file)) => {
+            let read = local_device.read_file(thread, &file, MOST_BYTES).await?;
+            let read = String::from_utf8(read.bytes).ok();
+            read.ok_or_else(|| Problem::usage(format!("{file} isn't text")))?
         }
-        Ok(html)
+        _ => return Err(Problem::usage("give either html or file")),
+    };
+    if html.trim().is_empty() {
+        return Err(Problem::usage("the page is empty"));
     }
+    Ok(html)
 }
 
 pub async fn shown(
     local_device: &LocalDevice,
     thread: ThreadId,
     show: Show,
-) -> problem::Result<Block> {
-    let title = show.title.filter(|title| !title.is_empty());
-    Ok(Block::Resource {
+) -> problem::Result<(Block, Option<String>)> {
+    let title = show
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|title| !title.is_empty())
+        .map(str::to_owned);
+    let data = read_page(local_device, thread, show.html, show.file).await?;
+    let block = Block::Resource {
         uri: format!("meh://shown/{}", title.as_deref().unwrap_or("untitled")),
         mime: "text/html".to_owned(),
-        data: Data::Text(show.page.read(local_device, thread).await?),
+        data: Data::Text(data),
         looks: Looks::default(),
         card: None,
-    })
+    };
+    Ok((block, title))
 }
 
 pub async fn check(
@@ -91,7 +115,7 @@ pub async fn check(
 ) -> problem::Result<Vec<Value>> {
     let width = check.width.unwrap_or(CONVERSATION);
     let page = Page {
-        html: check.page.read(local_device, thread).await?,
+        html: read_page(local_device, thread, check.html, check.file).await?,
         width: width.clamp(NARROWEST, WIDEST),
         is_dark: matches!(check.theme, Theme::Dark),
     };
@@ -108,40 +132,33 @@ fn about(drawn: &Drawn) -> String {
         width,
         height,
         content_width,
+        pictured,
         ..
     } = *drawn;
-    let mut lines = vec![format!("{width}px wide and {height}px tall.")];
-    if content_width > width {
-        lines.push(format!(
-            "What's in it is {content_width}px wide, so it scrolls sideways."
-        ));
-    }
-    if height > TALLEST_FRAME {
-        lines.push(format!(
-            "In the conversation it's {TALLEST_FRAME}px tall at most, and scrolls."
-        ));
-    }
-    if drawn.pictured < height {
-        lines.push(format!("The pictures end at {}px.", drawn.pictured));
-    } else if drawn.pictures.len() > 1 {
-        lines.push("The pictures go from top to bottom.".to_owned());
-    }
+    let mut hints = vec![];
     if drawn.said.iter().any(|said| said.contains("frame-src")) {
-        lines.push(
-            "A frame in it stays blank, since nothing loads from an address. Put its page in srcdoc."
-                .to_owned(),
+        hints.push(
+            "A frame in it stays blank since external URLs are blocked; put its page in srcdoc.",
         );
     }
-    if !drawn.said.is_empty() {
-        lines.push("It said:".to_owned());
-        lines.extend(drawn.said.iter().map(|said| format!("- {said}")));
-    }
-    lines.join("\n")
+    serde_json::to_string(&CheckReport {
+        width,
+        height,
+        content_width,
+        pictured_height: pictured,
+        pictures: drawn.pictures.len(),
+        overflows_horizontally: content_width > width,
+        max_frame_height: (height > TALLEST_FRAME).then_some(TALLEST_FRAME),
+        hints,
+        console: &drawn.said,
+    })
+    .unwrap_or_default()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn drawn(width: u32, height: u32) -> Drawn {
         Drawn {
@@ -156,22 +173,31 @@ mod tests {
 
     #[test]
     fn it_says_only_what_there_is_to_say() {
-        assert_eq!(about(&drawn(700, 320)), "700px wide and 320px tall.");
+        let report: Value = serde_json::from_str(&about(&drawn(700, 320))).unwrap();
+        assert_eq!(
+            report,
+            json!({
+                "width": 700,
+                "height": 320,
+                "content_width": 700,
+                "pictured_height": 320,
+                "pictures": 1,
+            })
+        );
         let wrong = Drawn {
             content_width: 900,
             said: vec!["error: no such thing".to_owned()],
             ..drawn(700, 320)
         };
-        assert_eq!(
-            about(&wrong),
-            "700px wide and 320px tall.\nWhat's in it is 900px wide, so it scrolls sideways.\n\
-             It said:\n- error: no such thing"
-        );
+        let report: Value = serde_json::from_str(&about(&wrong)).unwrap();
+        assert_eq!(report["overflows_horizontally"], true);
+        assert_eq!(report["console"], json!(["error: no such thing"]));
         let framed = Drawn {
             said: vec!["error: it violates \"frame-src 'none'\"".to_owned()],
             ..drawn(700, 320)
         };
-        assert!(about(&framed).contains("Put its page in srcdoc."));
+        let report: Value = serde_json::from_str(&about(&framed)).unwrap();
+        assert!(report["hints"][0].as_str().unwrap().contains("srcdoc"));
     }
 
     #[test]
@@ -180,8 +206,9 @@ mod tests {
             pictured: 5600,
             ..drawn(700, 9000)
         };
-        let about = about(&tall);
-        assert!(about.contains("2000px tall at most"), "{about}");
-        assert!(about.contains("end at 5600px"), "{about}");
+        let report: Value = serde_json::from_str(&about(&tall)).unwrap();
+        assert_eq!(report["max_frame_height"], 2000);
+        assert_eq!(report["pictured_height"], 5600);
+        assert_eq!(report["height"], 9000);
     }
 }

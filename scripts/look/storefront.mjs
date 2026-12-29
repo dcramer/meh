@@ -138,7 +138,12 @@ export async function works_on(it, { tool, step, say, end, message, wait, folder
     for (let tries = 0; !started[key] && tries < 40; tries += 1) {
       if (tries) await wait(500);
       const said = await tool('thread_start', { title, prompt: prompt ?? `${title} #${key}`, ...(on && tries < 2 && { on }) });
-      started[key] = / as ([\w-]+)\./.exec(said?.content?.[0]?.text)?.[1];
+      const text = said?.content?.[0]?.text ?? '';
+      try {
+        started[key] = JSON.parse(text)?.thread;
+      } catch {
+        started[key] = / as ([\w-]+)\./.exec(text)?.[1];
+      }
     }
   }
   const plan = it.plan ?? [];

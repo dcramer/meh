@@ -13,7 +13,7 @@ use meh_proto::{
     event::{EventKind, Offer, OtherProject, PlanItem, PlanStatus, Suggestion, SuggestionEnd},
     id::{SuggestionId, ThreadId},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 const MOST_STEPS: usize = 12;
 
@@ -34,12 +34,14 @@ enum Status {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Step {
     content: String,
     status: Status,
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Update {
     items: Option<Vec<Step>>,
     scope: Option<Scope>,
@@ -51,6 +53,7 @@ pub struct Update {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Suggested {
     title: String,
     prompt: String,
@@ -63,8 +66,22 @@ pub struct Suggested {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Stale {
     title: String,
+}
+
+#[derive(Serialize)]
+struct PlanReply<'a> {
+    total: usize,
+    in_progress: Vec<usize>,
+    completed: usize,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    all_done: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    warning: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hint: Option<&'a str>,
 }
 
 fn filled(text: &str, name: &str) -> Result<String, Problem> {
@@ -99,7 +116,17 @@ fn moved_on(mut steps: Vec<PlanItem>, update: &Update) -> Result<Vec<PlanItem>, 
         return Err(Problem::usage("there's no plan yet: send items"));
     }
     if !update.advance && update.done.is_empty() && update.start.is_none() {
-        return Err(Problem::usage("send items, advance, done or start"));
+        return Err(Problem::usage("send items, advance, done, or start"));
+    }
+    if update.advance && (!update.done.is_empty() || update.start.is_some()) {
+        return Err(Problem::usage("don't combine advance with done or start"));
+    }
+    if let Some(start) = update.start
+        && update.done.contains(&start)
+    {
+        return Err(Problem::usage(
+            "don't mark the same step in both done and start",
+        ));
     }
     let numbers = update.done.iter().chain(&update.start);
     if numbers.into_iter().any(|step| !(1..=all).contains(step)) {
@@ -119,24 +146,27 @@ fn moved_on(mut steps: Vec<PlanItem>, update: &Update) -> Result<Vec<PlanItem>, 
     })
 }
 
-fn standing(steps: &[PlanItem]) -> String {
-    let doing: Vec<_> = (1..)
+fn standing(steps: &[PlanItem], hint: Option<&str>) -> String {
+    let in_progress: Vec<usize> = (1..)
         .zip(steps)
         .filter(|(_, step)| step.status == PlanStatus::Doing)
-        .map(|(at, _)| at.to_string())
+        .map(|(at, _)| at)
         .collect();
-    let all = steps.len();
-    match doing.as_slice() {
-        [] if steps.iter().all(|step| step.status == PlanStatus::Done) => {
-            "Every step is done.".to_owned()
-        }
-        [] => "No step is in progress.".to_owned(),
-        [one] => format!("Step {one} of {all} is in progress."),
-        many => format!(
-            "Steps {} of {all} are in progress. Keep one.",
-            many.join(", ")
-        ),
-    }
+    let completed = steps
+        .iter()
+        .filter(|step| step.status == PlanStatus::Done)
+        .count();
+    let all_done = completed == steps.len();
+    let warning = (in_progress.len() > 1).then_some("keep one step in_progress");
+    serde_json::to_string(&PlanReply {
+        total: steps.len(),
+        in_progress,
+        completed,
+        all_done,
+        warning,
+        hint,
+    })
+    .unwrap_or_default()
 }
 
 pub async fn update(
@@ -146,9 +176,14 @@ pub async fn update(
     call_id: Option<&str>,
 ) -> Answer {
     let worker = local_device.worker();
-    let mut hint = "";
+    let mut hint = None;
     let items = match update.items.take() {
         Some(items) => {
+            if update.advance || !update.done.is_empty() || update.start.is_some() {
+                return Err(Problem::usage(
+                    "don't combine items with advance, done, or start",
+                ));
+            }
             let items = whole(items)?;
             if update.scope == Some(Scope::NewTask)
                 && !worker.is_chat(thread)
@@ -160,14 +195,13 @@ pub async fn update(
                     .hint("thread_suggest with ask: true, and then end your turn"));
             }
             if update.scope.is_none() {
-                hint = " Send scope with the next whole plan.";
+                hint = Some("send scope with the next whole plan");
             }
             items
         }
         None => moved_on(worker.plan(thread).map_err(error_string)?, &update)?,
     };
-    let said = standing(&items);
-    let reply = format!("{said}{hint}");
+    let reply = standing(&items, hint);
     let plan = EventKind::Plan { items };
     worker
         .record_tool(thread, plan, saved_call(call_id, &reply))
@@ -178,13 +212,24 @@ pub async fn update(
 
 fn not_asked(why: &str, project: Option<&OtherProject>) -> String {
     match project {
-        Some(OtherProject { name, .. }) => format!(
-            "{why} It belongs in {name}, so don't do it here: call thread_suggest with the same \
-             project and ask: false."
-        ),
-        None => format!(
-            "{why} Do the task here: plan_update with the scope new_task, and then the work."
-        ),
+        Some(OtherProject { name, .. }) => serde_json::json!({
+            "offered": false,
+            "reason": why,
+            "project": name,
+            "next": "thread_suggest",
+            "note": format!(
+                "Belongs in {name}; don't do it here—call thread_suggest with the same project \
+                 and ask: false."
+            ),
+        })
+        .to_string(),
+        None => serde_json::json!({
+            "offered": false,
+            "reason": why,
+            "next": "do_here",
+            "note": "Do the task here: call plan_update with scope new_task, then proceed.",
+        })
+        .to_string(),
     }
 }
 
@@ -199,16 +244,20 @@ async fn ask_before_starting(
         return Err(Problem::refused("a chat can be about anything. Do it here"));
     }
     let why_not = match worker.may_offer(thread).map_err(error_string)? {
-        MayOffer::NobodyAsked => Some("Not asked, because no person started this turn."),
-        MayOffer::Settled => Some("Not asked again: the person already answered."),
+        MayOffer::NobodyAsked => Some("no person started this turn"),
+        MayOffer::Settled => Some("the person already answered"),
         MayOffer::Yes => None,
     };
     if let Some(why_not) = why_not {
         return Ok(not_asked(why_not, offer.project.as_ref()));
     }
-    let reply = "Asked. Don't start the task. End your turn now, without repeating the question. \
-                 If they choose to do it here, that comes as a message."
-        .to_owned();
+    let reply = serde_json::json!({
+        "offered": true,
+        "next": "end_turn",
+        "note": "Don't start the task; end your turn without repeating the question. If they \
+                 choose to do it here, it arrives as a message.",
+    })
+    .to_string();
     worker
         .offer_tool(thread, offer, saved_call(call_id, &reply))
         .await
@@ -251,7 +300,12 @@ pub async fn suggest(
             return Err(Problem::refused(why)
                 .hint("a distinct title, or thread_unsuggest the old one first"));
         }
-        return Ok("You suggested that already, and it's still there. Carry on.".to_owned());
+        return Ok(serde_json::json!({
+            "suggested": false,
+            "already_open": true,
+            "title": same.title,
+        })
+        .to_string());
     }
     if worker
         .suggested_in_this_turn(thread)
@@ -261,9 +315,14 @@ pub async fn suggest(
         let why = format!("{MOST_SUGGESTIONS} suggestions in a turn are the most there can be");
         return Err(Problem::refused(why).hint("mentioning it in your answer"));
     }
-    let reply =
-        "Suggested. Nothing starts until the person says so. Don't wait for it, and carry on."
-            .to_owned();
+    let mut reply = serde_json::json!({
+        "suggested": true,
+        "title": title,
+    });
+    if let Some(project) = &project {
+        reply["project"] = serde_json::json!(project.name);
+    }
+    let reply = reply.to_string();
     let suggestion = Suggestion {
         id: SuggestionId::made_at(now_ms()),
         title,
@@ -296,7 +355,11 @@ pub async fn unsuggest(
         return Err(Problem::from(why));
     };
     let end = SuggestionEnd::Withdrawn;
-    let reply = "Taken back.".to_owned();
+    let reply = serde_json::json!({
+        "withdrawn": true,
+        "title": its.title,
+    })
+    .to_string();
     let ended = worker
         .end_suggestion_tool(thread, its.id, end, saved_call(call_id, &reply))
         .await;
@@ -323,41 +386,61 @@ mod tests {
         whole(read(items).items.unwrap()).unwrap()
     }
 
-    fn after(update: Value) -> Result<String, String> {
+    fn after(update: Value) -> Result<Value, String> {
         let steps = moved_on(plan(), &read(update));
         steps
-            .map(|steps| standing(&steps))
+            .map(|steps| serde_json::from_str(&standing(&steps, None)).unwrap())
             .map_err(|problem| problem.text)
     }
 
     #[test]
     fn what_belongs_in_another_project_is_never_sent_back_to_this_one() {
-        assert!(not_asked("Not asked.", None).contains("Do the task here"));
+        let here: Value = serde_json::from_str(&not_asked("already answered", None)).unwrap();
+        assert_eq!(here["offered"], false);
+        assert_eq!(here["next"], "do_here");
         let web = OtherProject {
             id: ProjectId::made_at(1),
             name: "web".into(),
         };
-        let said = not_asked("Not asked.", Some(&web));
-        assert!(
-            said.contains("don't do it here: call thread_suggest") && said.contains("ask: false"),
-            "{said}"
-        );
+        let said: Value = serde_json::from_str(&not_asked("already answered", Some(&web))).unwrap();
+        assert_eq!(said["offered"], false);
+        assert_eq!(said["project"], "web");
+        assert_eq!(said["next"], "thread_suggest");
+        assert!(said["note"].as_str().unwrap().contains("ask: false"));
     }
 
     #[test]
     fn a_plan_moves_on_by_number_or_by_one() {
-        let second = Ok("Step 2 of 3 is in progress.".to_owned());
+        let second = Ok(json!({"total": 3, "in_progress": [2], "completed": 1}));
         assert_eq!(after(json!({"advance": true})), second);
         assert_eq!(after(json!({"done": [1], "start": 2})), second);
-        let done = after(json!({"done": [1, 2, 3]}));
-        assert_eq!(done.unwrap(), "Every step is done.");
+        let done = after(json!({"done": [1, 2, 3]})).unwrap();
+        assert_eq!(
+            done,
+            json!({"total": 3, "in_progress": [], "completed": 3, "all_done": true})
+        );
         let two = after(json!({"start": 3})).unwrap();
-        assert_eq!(two, "Steps 1, 3 of 3 are in progress. Keep one.");
+        assert_eq!(
+            two,
+            json!({
+                "total": 3,
+                "in_progress": [1, 3],
+                "completed": 0,
+                "warning": "keep one step in_progress",
+            })
+        );
     }
 
     #[test]
-    fn a_step_that_isnt_there_changes_nothing() {
-        for update in [json!({"done": [4]}), json!({"start": 0}), json!({})] {
+    fn a_step_that_isnt_there_or_conflicting_fields_change_nothing() {
+        for update in [
+            json!({"done": [4]}),
+            json!({"start": 0}),
+            json!({}),
+            json!({"advance": true, "start": 2}),
+            json!({"advance": true, "done": [1]}),
+            json!({"done": [2], "start": 2}),
+        ] {
             assert!(after(update.clone()).is_err(), "{update}");
         }
         assert!(moved_on(vec![], &read(json!({"advance": true}))).is_err());

@@ -136,7 +136,45 @@ impl LocalDevice {
         body: &str,
         draft: bool,
     ) -> Result<(PrDetail, Opened), Failure> {
+        self.open_pr_for_tool(thread, Some(title), Some(body), draft)
+            .await
+    }
+
+    pub async fn open_pr_for_tool(
+        &self,
+        thread: ThreadId,
+        title: Option<&str>,
+        body: Option<&str>,
+        draft: bool,
+    ) -> Result<(PrDetail, Opened), Failure> {
         self.uses_github()?;
+        let has_creation_args = title.is_some_and(|t| !t.trim().is_empty()) && body.is_some();
+        if !has_creation_args {
+            let cached = match self.checked_out_branch(thread).await {
+                Some(branch) => self.open_pr_from(thread, &branch),
+                None => None,
+            };
+            let Some(known) = cached else {
+                return Err("title and body are required when opening a new pull request".into());
+            };
+            let id = known.id().ok_or("this thread has no pull request")?;
+            let live = self.pr_at_most(thread, id, Duration::ZERO).await?;
+            if let Some(trouble) = live.trouble {
+                let number = live.is.number;
+                return Err(format!(
+                    "meh can't tell if #{number} is still open before pushing: {trouble}. Pass \
+                     title and body or try again later."
+                )
+                .into());
+            }
+            if !live.is.is_open() {
+                let number = live.is.number;
+                return Err(format!(
+                    "#{number} is no longer open; pass title and body to open a new pull request"
+                )
+                .into());
+            }
+        }
         let habitat = self.worker().habitat(thread).map_err(error_string)?;
         let pushed = habitat
             .push(self.gateway_client())
@@ -159,7 +197,22 @@ impl LocalDevice {
             if known.is.is_open() {
                 return Ok((known.is, Opened::Before));
             }
+            if !has_creation_args {
+                let number = known.is.number;
+                return Err(format!(
+                    "Your commits were pushed, but #{number} is no longer open; call pr_open with \
+                     title and body to open a new pull request."
+                )
+                .into());
+            }
         }
+        let (Some(title), Some(body)) = (title.filter(|t| !t.trim().is_empty()), body) else {
+            return Err(
+                "Your commits were pushed, but title and body are required to open a new pull \
+                 request."
+                    .into(),
+            );
+        };
         let from = pushed.origin;
         let from = from.ok_or("this project's origin isn't on GitHub")?;
         let new = Box::new(NewPr {

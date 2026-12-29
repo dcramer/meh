@@ -16,6 +16,7 @@ const MOST_DELIVERY: u64 = 50 * 1024 * 1024;
 const UNKNOWN_KIND: &str = "application/octet-stream";
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Show {
     files: Vec<String>,
     title: Option<String>,
@@ -25,7 +26,7 @@ pub async fn shown(
     local_device: &LocalDevice,
     thread: ThreadId,
     show: &Show,
-) -> problem::Result<(Vec<Block>, Option<String>)> {
+) -> problem::Result<(Vec<Block>, Option<String>, Vec<String>)> {
     if show.files.is_empty() {
         return Err(Problem::usage("give at least one file"));
     }
@@ -43,16 +44,18 @@ pub async fn shown(
     let rels = relative_names(&show.files, base.as_deref(), Some(local_device.user()));
     let mut left = MOST_DELIVERY;
     let mut all = Vec::with_capacity(show.files.len());
+    let mut delivered = Vec::with_capacity(show.files.len());
     for (file, rel) in show.files.iter().zip(rels) {
         let cap = left.min(LARGEST_FILE as u64);
         let read = local_device.read_file(thread, file, cap).await?;
         left = left.saturating_sub(read.bytes.len() as u64);
+        delivered.push(rel.clone());
         all.push(block_of(FileContents {
             name: rel,
             bytes: read.bytes,
         })?);
     }
-    Ok((all, title))
+    Ok((all, title, delivered))
 }
 
 fn resolve_raw(raw: &str, base: Option<&Path>, home: Option<&Path>) -> String {

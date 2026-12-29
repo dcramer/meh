@@ -421,10 +421,8 @@ mod tests {
         let run = json!({
             "on": ["https://github.com/acme/api/actions/runs/7"], "why": "the release build.",
         });
-        let said = tools.run(thread, "wait", run).await.unwrap();
-        assert!(
-            said.starts_with("Waiting for the release build. "),
-            "{said}"
-        );
+        let said: serde_json::Value =
+            serde_json::from_str(&tools.run(thread, "wait", run).await.unwrap()).unwrap();
+        assert_eq!(said["waiting_for"], json!(["the release build"]));
     }
 }

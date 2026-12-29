@@ -30,24 +30,25 @@ async fn agents_reach_meh_through_mcp() {
     place.until_in_a_turn(race).await;
     let own = place.key_of_the_last_thread();
 
-    assert_eq!(place.use_tool(&own, "thread_list", json!({})), "None.");
-    let started = place.use_tool(
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&place.use_tool(&own, "thread_list", json!({})))
+            .unwrap(),
+        json!({"threads": [], "total": 0})
+    );
+    let started: serde_json::Value = serde_json::from_str(&place.use_tool(
         &own,
         "thread_start",
         json!({"prompt": "Write a test", "title": "Test"}),
-    );
-    let name = started
-        .strip_prefix("Started \"Test\" as ")
-        .and_then(|rest| {
-            rest.strip_suffix(". You'll hear when it finishes, fails, or needs an answer.")
-        })
-        .unwrap_or_else(|| panic!("{started}"));
+    ))
+    .unwrap();
+    assert_eq!(started["title"], "Test");
+    assert_eq!(started["auto_wake"], true);
+    let name = started["thread"].as_str().unwrap().to_owned();
     assert!(name.ends_with("-test"), "{name}");
-    let children = place.use_tool(&own, "thread_list", json!({}));
-    assert!(
-        children.starts_with(&format!("{name} \"Test\": ")),
-        "{children}"
-    );
+    let children: serde_json::Value =
+        serde_json::from_str(&place.use_tool(&own, "thread_list", json!({}))).unwrap();
+    assert_eq!(children["threads"][0]["thread"], name, "{children}");
+    assert_eq!(children["threads"][0]["title"], "Test", "{children}");
     let threads = place.index().await.threads;
     let mut below = threads
         .iter()
@@ -60,8 +61,9 @@ async fn agents_reach_meh_through_mcp() {
     place.ends_its_turn(test, &its_own).await;
     let (question, ..) = place.until_it_asks(test).await;
     let answer = json!({"thread": name, "question": question, "answer": "Ours"});
-    let answered = place.use_tool(&own, "thread_answer", answer.clone());
-    assert_eq!(answered, "Sent.");
+    let answered: serde_json::Value =
+        serde_json::from_str(&place.use_tool(&own, "thread_answer", answer.clone())).unwrap();
+    assert_eq!(answered["answered"], true);
     let by_the_parent = |kind: &EventKind| {
         let EventKind::Answered { answer, from, .. } = kind else {
             return false;
@@ -84,8 +86,10 @@ async fn agents_reach_meh_through_mcp() {
     );
 
     let question = json!({"question": "Keep the old API?", "choices": ["Yes", "No"], "pick": 2});
-    let asked = place.use_tool(&own, "user_ask", question);
-    assert!(asked.contains("once your turn ends"), "{asked}");
+    let asked: serde_json::Value =
+        serde_json::from_str(&place.use_tool(&own, "user_ask", question)).unwrap();
+    assert_eq!(asked["asked"], true);
+    assert_eq!(asked["next"], "end_turn");
     assert_eq!(place.index().await.threads[&race].summary.question, None);
     place.ends_its_turn(race, &own).await;
     let (question, choices, pick) = place.until_it_asks(race).await;
@@ -116,8 +120,12 @@ async fn agents_reach_meh_through_mcp() {
     let theirs = place.use_tool(&own, "thread_update", json!({"title": "Mine"}));
     assert_eq!(theirs, "the person named that thread, so its title stays");
     let renames = json!({"thread": name, "title": "Test refreshes"});
-    let renamed = place.use_tool(&own, "thread_update", renames);
-    assert_eq!(renamed, "Renamed.");
+    let renamed: serde_json::Value =
+        serde_json::from_str(&place.use_tool(&own, "thread_update", renames)).unwrap();
+    assert_eq!(
+        renamed,
+        json!({"updated": true, "action": "renamed", "title": "Test refreshes"})
+    );
     assert_eq!(
         place.index().await.threads[&test].summary.title,
         "Test refreshes"
@@ -132,13 +140,22 @@ async fn agents_reach_meh_through_mcp() {
 
     let docs = place.start_a_thread("Write the docs", "Docs").await;
     place.until_in_a_turn(docs).await;
-    let adopted = place.use_tool(&own, "thread_adopt", json!({"thread": docs}));
+    let adopted: serde_json::Value =
+        serde_json::from_str(&place.use_tool(&own, "thread_adopt", json!({"thread": docs})))
+            .unwrap();
+    assert_eq!(adopted["adopted"], true, "{adopted}");
+    assert_eq!(adopted["title"], "Docs", "{adopted}");
+    assert_eq!(adopted["state"], "running", "{adopted}");
+    let children: serde_json::Value =
+        serde_json::from_str(&place.use_tool(&own, "thread_list", json!({}))).unwrap();
     assert!(
-        adopted.starts_with("Adopted \"Docs\", running."),
-        "{adopted}"
+        children["threads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["title"] == "Docs" && t["state"] == "running"),
+        "{children}"
     );
-    let children = place.use_tool(&own, "thread_list", json!({}));
-    assert!(children.contains("\"Docs\": running"), "{children}");
     let is_below = |kind: &EventKind| matches!(kind, EventKind::ParentChanged { parent: Some(parent) } if parent.thread == race);
     place.until_event(docs, is_below).await;
     let says_so = |kind: &EventKind| matches!(kind, EventKind::SubthreadAdopted { thread, .. } if *thread == docs);
@@ -157,14 +174,23 @@ async fn a_new_task_gets_its_own_thread_when_the_person_says_so() {
     let refused = place.use_tool(&own, "plan_update", plan);
     assert!(refused.contains("thread_suggest"), "{refused}");
     let plan = json!({"items": step("in_progress"), "scope": "first_task"});
-    let planned = place.use_tool(&own, "plan_update", plan);
-    assert_eq!(planned, "Step 1 of 1 is in progress.");
-    let done = place.use_tool(&own, "plan_update", json!({"done": [1]}));
-    assert_eq!(done, "Every step is done.");
+    let planned: serde_json::Value =
+        serde_json::from_str(&place.use_tool(&own, "plan_update", plan)).unwrap();
+    assert_eq!(
+        planned,
+        json!({"total": 1, "in_progress": [1], "completed": 0})
+    );
+    let done: serde_json::Value =
+        serde_json::from_str(&place.use_tool(&own, "plan_update", json!({"done": [1]}))).unwrap();
+    assert_eq!(
+        done,
+        json!({"total": 1, "in_progress": [], "completed": 1, "all_done": true})
+    );
 
     let task = json!({"title": "Fix the footer", "prompt": "Fix the footer on phones"});
-    let asked = place.use_tool(&own, "thread_offer", task);
-    assert!(asked.starts_with("Asked."), "{asked}");
+    let asked: serde_json::Value =
+        serde_json::from_str(&place.use_tool(&own, "thread_offer", task)).unwrap();
+    assert_eq!(asked["offered"], true, "{asked}");
     place.ends_its_turn(race, &own).await;
     let (question, choices, _) = place.until_it_asks(race).await;
     assert_eq!(choices[0], "New thread");
@@ -210,11 +236,9 @@ async fn a_suggested_subthread_starts_below_its_parent_and_keeps_limits() {
         "prompt": "Add a race test",
         "subthread": true,
     });
-    assert!(
-        place
-            .use_tool(&own, "thread_suggest", same_project)
-            .starts_with("Suggested.")
-    );
+    let same_said: serde_json::Value =
+        serde_json::from_str(&place.use_tool(&own, "thread_suggest", same_project)).unwrap();
+    assert_eq!(same_said["suggested"], true);
     let conflicting = json!({
         "title": "Add race test",
         "why": "Keep it covered.",
@@ -233,22 +257,18 @@ async fn a_suggested_subthread_starts_below_its_parent_and_keeps_limits() {
         "project": "web",
         "subthread": true,
     });
-    assert!(
-        place
-            .use_tool(&own, "thread_suggest", cross_project)
-            .starts_with("Suggested.")
-    );
+    let cross_said: serde_json::Value =
+        serde_json::from_str(&place.use_tool(&own, "thread_suggest", cross_project)).unwrap();
+    assert_eq!(cross_said["suggested"], true);
     let do_here = json!({
         "title": "Tidy error wording",
         "why": "Slightly unclear.",
         "prompt": "Tidy the error wording",
         "subthread": true,
     });
-    assert!(
-        place
-            .use_tool(&own, "thread_suggest", do_here)
-            .starts_with("Suggested.")
-    );
+    let here_said: serde_json::Value =
+        serde_json::from_str(&place.use_tool(&own, "thread_suggest", do_here)).unwrap();
+    assert_eq!(here_said["suggested"], true);
 
     let is_third = |kind: &EventKind| matches!(kind, EventKind::Suggested(its) if its.title == "Tidy error wording");
     let events = place.until_event(race, is_third).await;
@@ -293,12 +313,13 @@ async fn a_suggested_subthread_starts_below_its_parent_and_keeps_limits() {
     )));
     place.until_in_a_turn(child_id).await;
     let child_key = place.key_of_the_last_thread();
-    let grandchild = place.use_tool(
+    let grandchild: serde_json::Value = serde_json::from_str(&place.use_tool(
         &child_key,
         "thread_start",
         json!({"title": "Grandchild", "prompt": "Check it"}),
-    );
-    assert!(grandchild.starts_with("Started "), "{grandchild}");
+    ))
+    .unwrap();
+    assert_eq!(grandchild["title"], "Grandchild", "{grandchild}");
     until_heard(&place, "Check it", 1).await;
     let grandchild_id = *place
         .index()
@@ -330,11 +351,9 @@ async fn a_suggested_subthread_starts_below_its_parent_and_keeps_limits() {
         "prompt": "Should fail",
         "subthread": true,
     });
-    assert!(
-        place
-            .use_tool(&grandchild_key, "thread_suggest", too_deep)
-            .starts_with("Suggested.")
-    );
+    let deep_said: serde_json::Value =
+        serde_json::from_str(&place.use_tool(&grandchild_key, "thread_suggest", too_deep)).unwrap();
+    assert_eq!(deep_said["suggested"], true);
     let events = place
         .until_event(
             grandchild_id,
@@ -381,9 +400,11 @@ async fn a_suggested_subthread_starts_below_its_parent_and_keeps_limits() {
         "items": [{"content": "Tidy wording", "status": "in_progress"}],
         "scope": "new_task",
     });
+    let settled_said: serde_json::Value =
+        serde_json::from_str(&place.use_tool(&own, "plan_update", settled_plan)).unwrap();
     assert_eq!(
-        place.use_tool(&own, "plan_update", settled_plan),
-        "Step 1 of 1 is in progress."
+        settled_said,
+        json!({"total": 1, "in_progress": [1], "completed": 0})
     );
 
     place.ends_its_turn(race, &own).await;
@@ -404,11 +425,9 @@ async fn a_suggested_subthread_starts_below_its_parent_and_keeps_limits() {
         "subthread": true,
         "ask": true,
     });
-    assert!(
-        place
-            .use_tool(&own, "thread_suggest", sub_offer)
-            .starts_with("Asked.")
-    );
+    let sub_said: serde_json::Value =
+        serde_json::from_str(&place.use_tool(&own, "thread_suggest", sub_offer)).unwrap();
+    assert_eq!(sub_said["offered"], true);
     place.ends_its_turn(race, &own).await;
     let (question, choices, _) = place.until_it_asks(race).await;
     assert_eq!(choices[0], "New subthread");
@@ -439,9 +458,16 @@ async fn a_task_for_another_project_starts_there_when_the_person_says_so() {
     let repo = place.folder.repository("home/web");
     checks_out(place.person(), device, web, &repo).await;
 
-    let listed = place.use_tool(&own, "project_list", json!({}));
-    assert!(listed.contains("web (git.invalid/acme/web)"), "{listed}");
-    assert!(listed.contains(", yours"), "{listed}");
+    let listed: serde_json::Value =
+        serde_json::from_str(&place.use_tool(&own, "project_list", json!({}))).unwrap();
+    let projects = listed["projects"].as_array().unwrap();
+    assert!(
+        projects
+            .iter()
+            .any(|p| p["name"] == "web" && p["repository"] == "git.invalid/acme/web"),
+        "{listed}"
+    );
+    assert!(projects.iter().any(|p| p["current"] == true), "{listed}");
     let header = |project: &str| json!({"title": "Fix the header", "why": "It's broken.", "prompt": "Fix the header there", "project": project});
     let refused = place.use_tool(&own, "thread_suggest", header("app"));
     assert!(
@@ -453,8 +479,10 @@ async fn a_task_for_another_project_starts_there_when_the_person_says_so() {
         suggested.contains("no project here"),
         "only its whole address: {suggested}"
     );
-    let suggested = place.use_tool(&own, "thread_suggest", header("Web"));
-    assert!(suggested.starts_with("Suggested."), "{suggested}");
+    let suggested: serde_json::Value =
+        serde_json::from_str(&place.use_tool(&own, "thread_suggest", header("Web"))).unwrap();
+    assert_eq!(suggested["suggested"], true, "{suggested}");
+    assert_eq!(suggested["project"], "web", "{suggested}");
     let again = place.use_tool(&own, "thread_suggest", header("api"));
     assert!(again.contains("for another project"), "{again}");
     let is_suggested = |kind: &EventKind| matches!(kind, EventKind::Suggested(_));
@@ -473,8 +501,9 @@ async fn a_task_for_another_project_starts_there_when_the_person_says_so() {
     place.person().ask(starts).await.unwrap();
 
     let menu = json!({"title": "Fix the menu", "why": "It's broken.", "prompt": "Fix the menu there", "project": "web"});
-    let suggested = place.use_tool(&own, "thread_suggest", menu);
-    assert!(suggested.starts_with("Suggested."), "{suggested}");
+    let suggested: serde_json::Value =
+        serde_json::from_str(&place.use_tool(&own, "thread_suggest", menu)).unwrap();
+    assert_eq!(suggested["suggested"], true, "{suggested}");
     let moves = async |group: Option<&str>| {
         let (of, group) = (Grouped::Project(web), group.map(str::to_owned));
         change(place.person(), [Asks::Set(Change::Group { of, group })]).await;
@@ -501,8 +530,9 @@ async fn a_task_for_another_project_starts_there_when_the_person_says_so() {
 
     let task =
         json!({"title": "Fix the footer", "prompt": "Fix the footer there", "project": "web"});
-    let asked = place.use_tool(&own, "thread_offer", task);
-    assert!(asked.starts_with("Asked."), "{asked}");
+    let asked: serde_json::Value =
+        serde_json::from_str(&place.use_tool(&own, "thread_offer", task)).unwrap();
+    assert_eq!(asked["offered"], true, "{asked}");
     place.ends_its_turn(race, &own).await;
     let (question, ..) = place.until_it_asks(race).await;
     place.answer(race, question, "New thread").await;
@@ -535,12 +565,17 @@ async fn an_agent_suggests_a_few_things_and_may_take_them_back() {
         place.use_tool(&own, "thread_suggest", what)
     };
     for title in ["One", "Two", "Three"] {
-        assert!(suggest(title).starts_with("Suggested."));
+        let got: serde_json::Value = serde_json::from_str(&suggest(title)).unwrap();
+        assert_eq!(got["suggested"], true, "{got}");
     }
-    assert!(suggest("one").starts_with("You suggested that already"));
+    let dup: serde_json::Value = serde_json::from_str(&suggest("one")).unwrap();
+    assert_eq!(dup["already_open"], true, "{dup}");
     assert!(suggest("Four").starts_with("3 suggestions in a turn"));
     let take_back = || place.use_tool(&own, "thread_unsuggest", json!({"title": "Two"}));
-    assert_eq!(take_back(), "Taken back.");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&take_back()).unwrap(),
+        json!({"withdrawn": true, "title": "Two"})
+    );
     assert!(take_back().starts_with("no suggestion called \"Two\" is open"));
 }
 
@@ -556,8 +591,9 @@ async fn an_agent_checks_its_page_alone() {
     std::fs::write(&file, page).unwrap();
 
     let checked = place.tool_answer(&own, "html_check", json!({"file": file}));
-    let said = checked[0]["text"].as_str().unwrap();
-    assert!(said.starts_with("700px wide and "), "{said}");
+    let said: serde_json::Value =
+        serde_json::from_str(checked[0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(said["width"], 700, "{said}");
     assert_eq!(checked[1]["type"], "image");
     let events = place.events(race).await;
     let is_shown = |event: &Event| matches!(event.kind, EventKind::Shown { .. });
@@ -584,9 +620,17 @@ async fn an_agent_shows_its_page() {
     assert_eq!(pages().await, []);
 
     let shown = json!({"file": file, "title": "Dot"});
-    assert_eq!(place.use_tool(&own, "html_show", shown), "Shown.");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&place.use_tool(&own, "html_show", shown))
+            .unwrap(),
+        json!({"shown": true, "title": "Dot"})
+    );
     let as_before = json!({"kind": "html", "content": page, "title": "Dot"});
-    assert_eq!(place.use_tool(&own, "show", as_before), "Shown.");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&place.use_tool(&own, "show", as_before))
+            .unwrap(),
+        json!({"shown": true, "title": "Dot"})
+    );
     let dot = Block::Resource {
         uri: "meh://shown/Dot".to_owned(),
         mime: "text/html".to_owned(),
@@ -611,7 +655,10 @@ async fn an_agent_shows_images_by_their_paths() {
 
     assert!(show(&[]).starts_with("give at least one file"));
     assert!(show(&[dot, "gone.png"]).starts_with("there's no file gone.png"));
-    assert_eq!(show(&[dot, dot]), "Shown.");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&show(&[dot, dot])).unwrap(),
+        json!({"shown": true, "files": ["dot.gif", "dot.gif"]})
+    );
     let events = place.events(race).await;
     let shown = events.into_iter().filter_map(|event| match event.kind {
         EventKind::Shown { content, .. } => Some(content),
@@ -633,12 +680,16 @@ async fn an_agent_shows_images_by_their_paths() {
     let sheet = critic.join("sheets/21.gif");
     std::fs::write(&report, "# Critic\n\nSee [21](sheets/21.gif).").unwrap();
     std::fs::write(&sheet, gif).unwrap();
-    let reply = place.use_tool(
+    let reply: serde_json::Value = serde_json::from_str(&place.use_tool(
         &own,
         "file_show",
         json!({"files": [report.to_str().unwrap(), sheet.to_str().unwrap()], "title": "Critic report"}),
+    ))
+    .unwrap();
+    assert_eq!(
+        reply,
+        json!({"shown": true, "files": ["report.md", "sheets/21.gif"], "title": "Critic report"})
     );
-    assert_eq!(reply, "Shown.");
     let events = place.events(race).await;
     let (delivery, delivery_title) = events
         .into_iter()
@@ -667,12 +718,13 @@ async fn an_agent_shows_images_by_their_paths() {
     assert_eq!(things.items[0].kind, meh_proto::thing::Kind::Text);
     assert_eq!(things.total, 2);
 
-    let started = place.use_tool(
+    let started: serde_json::Value = serde_json::from_str(&place.use_tool(
         &own,
         "thread_start",
         json!({"prompt": "Review it", "title": "Critic"}),
-    );
-    assert!(started.contains("Started"), "{started}");
+    ))
+    .unwrap();
+    assert_eq!(started["title"], "Critic", "{started}");
     let child = place
         .index()
         .await
@@ -683,14 +735,13 @@ async fn an_agent_shows_images_by_their_paths() {
         .unwrap();
     place.until_in_a_turn(child).await;
     let child_own = place.key_of_the_last_thread();
-    assert_eq!(
-        place.use_tool(
-            &child_own,
-            "file_show",
-            json!({"files": [report.to_str().unwrap(), sheet.to_str().unwrap()], "title": "Critic report"}),
-        ),
-        "Shown."
-    );
+    let child_shown: serde_json::Value = serde_json::from_str(&place.use_tool(
+        &child_own,
+        "file_show",
+        json!({"files": [report.to_str().unwrap(), sheet.to_str().unwrap()], "title": "Critic report"}),
+    ))
+    .unwrap();
+    assert_eq!(child_shown["shown"], true, "{child_shown}");
     place.ends_its_turn(child, &child_own).await;
     place
         .until_event(
@@ -769,8 +820,13 @@ async fn a_thread_in_a_sandbox_only_reaches_others_in_one() {
         "{said}"
     );
     assert_eq!(
-        place.use_tool(&own, "thread_list", everyone.clone()),
-        "None."
+        serde_json::from_str::<serde_json::Value>(&place.use_tool(
+            &own,
+            "thread_list",
+            everyone.clone()
+        ))
+        .unwrap(),
+        json!({"threads": [], "total": 0})
     );
     for home in ["http://localhost:7433/", "https://192.168.1.1/", "8080"] {
         let said = place.use_tool(&own, "page_open", json!({"url": home}));

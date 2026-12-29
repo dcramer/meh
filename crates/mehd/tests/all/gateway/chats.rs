@@ -240,7 +240,7 @@ async fn an_agent_is_told_its_in_a_chat_and_opens_no_pull_requests() {
     let ids: Vec<_> = tabs.iter().map(|tab| &*tab.id).collect();
     assert!(ids.contains(&"terminal"), "{ids:?}");
     assert!(!ids.contains(&"pull_request"), "{ids:?}");
-    let offer = json!({"title": "Trip", "prompt": "Plan a trip", "why": "It's something else"});
+    let offer = json!({"title": "Trip", "prompt": "Plan a trip"});
     assert_eq!(
         why_not("thread_offer", offer).await,
         "a chat can be about anything. Do it here"

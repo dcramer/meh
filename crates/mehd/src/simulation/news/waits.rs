@@ -506,7 +506,8 @@ async fn open_question_still_allows_thread_send_and_explicit_waits() {
         )
         .await
         .unwrap();
-    assert_eq!(sent, "Sent.");
+    let sent: serde_json::Value = serde_json::from_str(&sent).unwrap();
+    assert_eq!(sent["sent"], true, "{sent}");
     its.simulation.until_delivered(its.child, 2).await;
 }
 
@@ -672,7 +673,8 @@ async fn thread_send_to_failed_child_in_line_keeps_auto_wake_until_retry_finishe
         )
         .await
         .unwrap();
-    assert_eq!(sent, "Sent.");
+    let sent: serde_json::Value = serde_json::from_str(&sent).unwrap();
+    assert_eq!(sent["sent"], true, "{sent}");
     its.worker().settled().await;
     meh_testing::comes_to_rest().await;
     assert_eq!(
@@ -729,7 +731,8 @@ async fn thread_send_to_asking_child_does_not_re_wake_parent_with_same_question(
         )
         .await
         .unwrap();
-    assert_eq!(sent, "Sent.");
+    let sent: serde_json::Value = serde_json::from_str(&sent).unwrap();
+    assert_eq!(sent["sent"], true, "{sent}");
     its.simulation.until_delivered(its.child, 2).await;
     its.simulation
         .ends(LOCAL_DEVICE, its.parent, "Parent")

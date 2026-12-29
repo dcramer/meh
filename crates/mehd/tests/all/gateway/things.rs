@@ -20,7 +20,8 @@ async fn what_an_agent_showed_is_listed_searched_and_opened_through_the_gateway(
     let tools = Tools::new();
     tools.connect(remote.local_device.clone());
     let show = tools.run(thread, "image_show", json!({ "files": names }));
-    assert_eq!(soon(show).await.unwrap(), "Shown.");
+    let shown: serde_json::Value = serde_json::from_str(&soon(show).await.unwrap()).unwrap();
+    assert_eq!(shown["shown"], true);
 
     let is_told = async || {
         remote.net.gateway.index().threads[&thread]

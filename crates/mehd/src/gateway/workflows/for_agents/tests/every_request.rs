@@ -365,6 +365,7 @@ fn next(last: Option<&Ask>, project: ProjectId, by: DeviceId) -> Vec<Ask> {
             thread: child(),
             limit: 1000,
             at: None,
+            text_offset: None,
         }
         .into(),
         Some(Ask::Describe(_)) => order::Commits { thread: child() }.into(),

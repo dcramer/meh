@@ -185,6 +185,8 @@ requests! {
             limit: usize,
             #[serde(default, skip_serializing_if = "Option::is_none")]
             at: Option<u64>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            text_offset: Option<usize>,
         } => String;
         Search { search: super::threads::SearchThreads } => Vec<search::Hit>;
         Commits { thread: ThreadId } => super::Commits;

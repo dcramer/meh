@@ -192,7 +192,13 @@ async function turn(run, words, handover) {
     }
     if (/were waiting for/.test(words) && tells.delete(run)) {
       const listed = await tool('thread_list', { scope: 'project' });
-      const [, other] = /^(\S+) ".*rounds/im.exec(listed?.content?.[0]?.text ?? '') ?? [];
+      const raw = listed?.content?.[0]?.text ?? '';
+      let other;
+      try {
+        other = JSON.parse(raw)?.threads?.find((t) => /rounds/i.test(t.title ?? ''))?.thread;
+      } catch {
+        [, other] = /^(\S+) ".*rounds/im.exec(raw) ?? [];
+      }
       await tool('thread_send', { thread: other, message: 'The docs are on `main`, so the rest can go ahead. What moved:\n\n- How to add is in `docs/add.md`.\n- Numbers below zero are in `docs/below-zero.md`, with **three** examples.\n\nThe tests have not landed. I would land them first.' });
       await say('The docs say `add` adds. I told the thread that asked.');
       return end();
@@ -341,7 +347,13 @@ async function turn(run, words, handover) {
     }
     if (what === 'adopt') {
       const listed = await tool('thread_list', { scope: 'project' });
-      const [thread] = listed.content[0].text.split(' ');
+      const raw = listed.content[0].text;
+      let thread;
+      try {
+        thread = JSON.parse(raw)?.threads?.[0]?.thread;
+      } catch {
+        [thread] = raw.split(' ');
+      }
       const { content } = await tool('thread_adopt', { thread });
       await say(content.map(({ text }) => text).join('\n'));
       return end();
@@ -440,7 +452,12 @@ async function turn(run, words, handover) {
       writeFileSync(join(here, 'failures.log'), 'add(1, 2) gave -1\nadd(2, 2) gave 0\n');
       writeFileSync(join(here, 'calc.bin'), Buffer.alloc(2_400_000));
       const { content } = await tool('thread_start', { title: 'Find why add fails', prompt: 'Look at the log', files: ['failures.log'] });
-      const [, thread] = /" as (\S+)\./.exec(content[0].text) ?? [];
+      let thread;
+      try {
+        thread = JSON.parse(content[0].text)?.thread;
+      } catch {
+        [, thread] = /" as (\S+)\./.exec(content[0].text) ?? [];
+      }
       await tool('thread_send', { thread, message: 'This is the build that fails.', files: ['calc.bin', 'failures.log'] });
       await say(content.map(({ text }) => text).join('\n'));
       return end();
@@ -617,7 +634,7 @@ async function turn(run, words, handover) {
     await step('Read', { file_path: 'calc.py' }, 'def add(a, b):\n    return a - b\n', 500);
     await step('Bash', { command: 'python3 -m unittest' }, 'FAILED (failures=1)', what === 'slow' ? 600_000 : 1000);
     await say('`add` subtracts. I can fix it in place or write it again.');
-    await tool('user_ask', { question: 'Should I fix `add` in place?', choices: ['Fix it in place', 'Write it again'], pick: 0 });
+    await tool('user_ask', { question: 'Should I fix `add` in place?', choices: ['Fix it in place', 'Write it again'], pick: 1 });
     if (what === 'meanwhile') await step('Bash', { command: 'python3 -m unittest --verbose' }, 'FAILED (failures=1)', 15_000);
     await say("I'd fix it in place, since only one character is wrong. Nothing has changed yet.");
     end();

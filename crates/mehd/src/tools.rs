@@ -3,6 +3,7 @@ pub mod devices;
 mod files;
 pub mod html;
 mod plan;
+mod pr_status;
 mod profiles;
 mod projects;
 mod search;
@@ -27,7 +28,7 @@ use crate::{
     runner::{AdapterSpec, CallContext, CallId, HostCall, SessionSetup, SignInSpec},
     store::SavedToolCall,
     traced,
-    worker::{Said, WorkerError},
+    worker::Said,
 };
 use definitions::{CHAT_INSTRUCTIONS, INSTRUCTIONS, as_now, definitions_for};
 use meh_link::{
@@ -52,10 +53,11 @@ use meh_proto::{
     thread::{Does, Needs, WaitsForYou, Went},
 };
 use search::search;
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
 use std::{
     collections::BTreeSet,
+    ops::Not,
     path::PathBuf,
     sync::{Arc, OnceLock},
 };
@@ -75,7 +77,40 @@ fn read<T: for<'de> Deserialize<'de>>(arguments: Value) -> problem::Result<T> {
     serde_json::from_value(arguments).map_err(|error| Problem::usage(error.to_string()))
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Empty {}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeviceArgs {
+    tag: Option<String>,
+}
+
+#[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum ListScope {
+    #[default]
+    Children,
+    Project,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListArgs {
+    #[serde(default)]
+    scope: ListScope,
+    limit: Option<usize>,
+    #[serde(default)]
+    offset: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Start {
     prompt: String,
     title: Option<String>,
@@ -88,20 +123,31 @@ struct Start {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct One {
     thread: ThreadId,
     limit: Option<usize>,
     at: Option<u64>,
+    text_offset: Option<usize>,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OnlyThread {
+    thread: ThreadId,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Look {
     #[serde(default)]
     words: String,
     file: Option<String>,
+    limit: Option<usize>,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Send {
     thread: ThreadId,
     message: String,
@@ -110,6 +156,7 @@ struct Send {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Update {
     thread: Option<ThreadId>,
     title: Option<String>,
@@ -118,6 +165,7 @@ struct Update {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct GivesAnswer {
     thread: ThreadId,
     question: QuestionId,
@@ -125,6 +173,7 @@ struct GivesAnswer {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Ask {
     question: String,
     #[serde(default)]
@@ -133,13 +182,14 @@ struct Ask {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct GoalUpdate {
     goal: String,
     status: GoalStatus,
     note: String,
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum GoalStatus {
     Met,
@@ -148,26 +198,29 @@ enum GoalStatus {
 }
 
 impl GoalStatus {
-    fn means(self) -> (Option<GoalEnd>, &'static str) {
+    fn means(self) -> (Option<GoalEnd>, &'static str, &'static str) {
         match self {
             Self::Met => (
                 Some(GoalEnd::Met),
-                "The goal is over. Tell the person how it went, then end your turn.",
+                "end_turn",
+                "Goal is complete; summarize results and end your turn.",
             ),
             Self::Dropped => (
                 Some(GoalEnd::Dropped),
-                "The goal is dropped. Don't go on toward it.",
+                "stop",
+                "Goal is dropped; do not continue toward it.",
             ),
             Self::Blocked => (
                 None,
-                "The person sees it once your turn ends. Finish what doesn't need them. The goal \
-                 goes on once they write.",
+                "end_turn",
+                "Shown at turn end; finish independent work, then wait for the person's reply.",
             ),
         }
     }
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SettingsChange {
     change: String,
     #[serde(default)]
@@ -175,6 +228,7 @@ struct SettingsChange {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SecretWanted {
     name: String,
     why: String,
@@ -182,14 +236,35 @@ struct SecretWanted {
 }
 
 #[derive(Deserialize)]
-struct Open {
-    title: String,
-    body: String,
-    #[serde(default)]
-    ready: bool,
+#[serde(deny_unknown_fields)]
+struct MessageArgs {
+    message: String,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PageOpenArgs {
+    url: Value,
+    title: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExtensionTryArgs {
+    folder: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Open {
+    title: Option<String>,
+    body: Option<String>,
+    #[serde(default = "default_true")]
+    draft: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Of {
     number: Option<u64>,
 }
@@ -298,27 +373,50 @@ impl Tools {
     ) -> Answer {
         let local_device = self.local_device()?;
         let worker = local_device.worker();
+        let arguments = match arguments {
+            Value::Null => json!({}),
+            other => other,
+        };
         let (name, mut arguments) = as_now(name, arguments).map_err(Problem::usage)?;
-        let wanted = arguments["project"].as_str();
         let project = match name {
             "thread_send" | "thread_read" | "thread_search" | "thread_list" | "thread_start"
             | "thread_adopt" | "profile_list" | "device_list" => {
-                projects::looks_in(local_device, thread, wanted)?
+                let wanted = match arguments
+                    .as_object_mut()
+                    .and_then(|map| map.remove("project"))
+                {
+                    None | Some(Value::Null) => None,
+                    Some(Value::String(text)) => Some(text),
+                    Some(_) => return Err(Problem::usage("project must be a string")),
+                };
+                projects::looks_in(local_device, thread, wanted.as_deref())?
             }
             _ => worker.project(thread).map_err(error_string)?,
         };
         name_threads(local_device, thread, project, &mut arguments).await?;
         match name {
             "thread_start" => start(local_device, thread, project, read(arguments)?, call_id).await,
-            "project_list" => projects::list(local_device, thread).await,
-            "profile_list" => profiles::list(local_device, thread, project).await,
-            "device_list" => devices::list(local_device, project, arguments["tag"].as_str()).await,
+            "project_list" => {
+                let _: Empty = read(arguments)?;
+                projects::list(local_device, thread).await
+            }
+            "profile_list" => {
+                let _: Empty = read(arguments)?;
+                profiles::list(local_device, thread, project).await
+            }
+            "device_list" => {
+                let DeviceArgs { tag } = read(arguments)?;
+                devices::list(local_device, project, tag.as_deref()).await
+            }
             "thread_send" => {
                 let Send {
                     thread: to,
                     message,
                     files,
                 } = read(arguments)?;
+                if message.trim().is_empty() && files.is_empty() {
+                    return Err(Problem::usage("message can't be empty"));
+                }
                 let listed = find(local_device, thread, project, to).await?;
                 let files = local_device.collect_transfer_files(thread, &files).await?;
                 let shown = file_link_blocks(&files)?;
@@ -345,6 +443,7 @@ impl Tools {
                         .unwrap_or_else(|| MessageId::made_at(now_ms())),
                 );
                 let from = Some(from);
+                let is_child = listed.summary.parent == Some(thread);
                 let (reply, should_enroll, after_seq) = if listed.worker == local_device.own() {
                     let with = id.map(|id| id.to_string()).unwrap_or_default();
                     let its = local_device.share_files(
@@ -361,7 +460,7 @@ impl Tools {
                     worker.hear(to, said).await.map_err(error_string)?;
                     let waits_for_you = worker.summary(to).map_err(error_string)?.waits_for_you;
                     let enroll = !waits_for_you.is_some_and(WaitsForYou::needs_a_person);
-                    (sent(waits_for_you), enroll, None)
+                    (sent(to, waits_for_you, enroll && is_child), enroll, None)
                 } else {
                     let transfer = offer(local_device, thread, project, files).await?;
                     let command = ThreadCommand::Send {
@@ -386,18 +485,22 @@ impl Tools {
                     };
                     match left.unwrap_or_default() {
                         left if left.is_held => (
-                            is_held(&local_device.device_name(&listed)),
+                            is_held(to, &local_device.device_name(&listed)),
                             true,
                             Some(listed.summary.seq),
                         ),
                         left => {
                             let enroll =
                                 !left.waits_for_you.is_some_and(WaitsForYou::needs_a_person);
-                            (sent(left.waits_for_you), enroll, Some(listed.summary.seq))
+                            (
+                                sent(to, left.waits_for_you, enroll && is_child),
+                                enroll,
+                                Some(listed.summary.seq),
+                            )
                         }
                     }
                 };
-                let auto_wait = (should_enroll && listed.summary.parent == Some(thread))
+                let auto_wait = (should_enroll && is_child)
                     .then(|| automatic_wait_after(to, &listed.summary.title, after_seq));
                 let told = EventKind::ThreadTold {
                     thread: to,
@@ -414,7 +517,7 @@ impl Tools {
                 Ok(reply)
             }
             "thread_adopt" => {
-                let One { thread: which, .. } = read(arguments)?;
+                let OnlyThread { thread: which } = read(arguments)?;
                 adopt(local_device, thread, project, which, call_id).await
             }
             "thread_answer" => {
@@ -446,8 +549,8 @@ impl Tools {
                     None
                 };
                 let left = tell_as_thread(local_device, to, command).await?;
-                let reply = got_its("answer", left.waits_for_you);
                 let should_enroll = !left.waits_for_you.is_some_and(WaitsForYou::needs_a_person);
+                let reply = answered(to, left.waits_for_you, should_enroll);
                 let saved = saved_call(call_id, &reply);
                 if should_enroll {
                     let _ = worker
@@ -475,22 +578,38 @@ impl Tools {
                 };
                 let (command, reply) = match (title, archive) {
                     (Some(title), false) => {
-                        if title.trim().is_empty() {
+                        let trimmed = title.trim();
+                        if trimmed.is_empty() {
                             return Err(Problem::usage("a title can't be empty"));
                         }
-                        (ThreadCommand::RenameAsThread { title, from }, "Renamed.")
+                        let reply = json!({
+                            "updated": true,
+                            "action": "renamed",
+                            "title": trimmed,
+                        })
+                        .to_string();
+                        (
+                            ThreadCommand::RenameAsThread {
+                                title: trimmed.to_owned(),
+                                from,
+                            },
+                            reply,
+                        )
                     }
                     (None, true) if which == thread => {
                         return Err(Problem::refused("a thread can't archive itself"));
                     }
-                    (None, true) => (ThreadCommand::ArchiveAsThread { from }, "Archived."),
+                    (None, true) => (
+                        ThreadCommand::ArchiveAsThread { from },
+                        json!({"updated": true, "action": "archived"}).to_string(),
+                    ),
                     _ => return Err(Problem::usage("give either a title, or archive as true")),
                 };
                 tell_as_thread(local_device, which, command).await?;
-                if let Some(saved) = saved_call(call_id, reply) {
+                if let Some(saved) = saved_call(call_id, &reply) {
                     let _ = worker.save_tool_call(thread, saved).await;
                 }
-                Ok(reply.to_owned())
+                Ok(reply)
             }
             "wait" => {
                 let arguments = with_minutes(arguments)?;
@@ -504,28 +623,57 @@ impl Tools {
                     thread: which,
                     limit,
                     at,
+                    text_offset,
                 } = read(arguments)?;
-                let limit = limit.unwrap_or(3).clamp(1, 20);
+                if text_offset.is_some() && at.is_none() {
+                    return Err(Problem::usage("text_offset requires at"));
+                }
+                let limit = limit
+                    .unwrap_or(if text_offset.is_some() { 1 } else { 3 })
+                    .clamp(1, 20);
                 let listed = find(local_device, thread, project, which).await?;
+                let own_project = worker.project(thread).map_err(error_string)?;
+                let is_other_project = listed.project != own_project;
+                let caller_is_parent = listed.summary.parent == Some(thread);
                 let said = if listed.worker == local_device.own() {
                     log_error(
                         "couldn't bring a thread's commits to another",
                         worker.brings_commits(which, thread).await,
                     );
-                    let said = describe(local_device, which, limit, at).await?;
-                    match listed.project == worker.project(thread).map_err(error_string)? {
-                        true => said,
-                        false => format!("{said}\n\n{}", in_another(local_device, &listed)),
-                    }
+                    let said = describe(local_device, which, limit, at, text_offset).await?;
+                    let other_project = is_other_project
+                        .then(|| projects::short_name(local_device, listed.project));
+                    merge_thread_read(said, other_project, None, None, None, caller_is_parent)
                 } else {
                     let what = order::Describe {
                         thread: which,
                         limit,
                         at,
+                        text_offset,
                     };
                     let said = local_device.ask(what).await?;
-                    let work = work(local_device, thread, which, &listed).await;
-                    format!("{said}\n\n{work}")
+                    let device = Some(local_device.device_name(&listed));
+                    let other_project = is_other_project
+                        .then(|| projects::short_name(local_device, listed.project));
+                    let (fetched_branch, fetch_error) = if is_other_project {
+                        (None, None)
+                    } else {
+                        match local_device
+                            .fetch_remote_commits(thread, which, &listed)
+                            .await
+                        {
+                            Ok(branch) => (Some(branch), None),
+                            Err(error) => (None, Some(error.to_string())),
+                        }
+                    };
+                    merge_thread_read(
+                        said,
+                        other_project,
+                        device,
+                        fetched_branch,
+                        fetch_error,
+                        caller_is_parent,
+                    )
                 };
                 let read = EventKind::ThreadRead {
                     thread: which,
@@ -538,20 +686,27 @@ impl Tools {
                 Ok(said)
             }
             "thread_search" => {
-                let Look { words, file } = read(arguments)?;
-                search(local_device, thread, project, words, file).await
+                let Look { words, file, limit } = read(arguments)?;
+                search(local_device, thread, project, words, file, limit).await
             }
             "thread_list" => {
+                let ListArgs {
+                    scope,
+                    limit,
+                    offset,
+                } = read(arguments)?;
                 list(
                     local_device,
                     thread,
                     project,
-                    arguments["scope"] == "project",
+                    scope == ListScope::Project,
+                    limit,
+                    offset,
                 )
                 .await
             }
             "thread_stop" => {
-                let One { thread: which, .. } = read(arguments)?;
+                let OnlyThread { thread: which } = read(arguments)?;
                 let known = everyone(local_device, thread, project).await?;
                 let mut below = known.all.iter();
                 let below = below.find(|it| it.id == which && known.family.contains(&which));
@@ -570,10 +725,16 @@ impl Tools {
                 } else {
                     tell(local_device, which, ThreadCommand::Stop).await?;
                 }
-                let reply = "Stopped.".to_owned();
+                let title = below.summary().title.clone();
+                let reply = json!({
+                    "stopped": true,
+                    "thread": names::name(&known.all, below),
+                    "title": title,
+                })
+                .to_string();
                 let stopped = EventKind::ThreadStopped {
                     thread: which,
-                    title: below.summary().title.clone(),
+                    title,
                 };
                 worker
                     .record_tool(thread, stopped, saved_call(call_id, &reply))
@@ -587,15 +748,31 @@ impl Tools {
                     choices,
                     pick,
                 } = read(arguments)?;
+                if question.trim().is_empty() {
+                    return Err(Problem::usage("question can't be empty"));
+                }
                 if choices.len() > 9 {
                     return Err(Problem::usage("give at most 9 choices"));
                 }
-                let pick = pick.map(from_the_number_people_see);
-                let pick = pick.filter(|pick| *pick < choices.len());
-                let reply = "Asked. They see it once your turn ends, and the answer comes as a \
-                             message. So end your turn now, unless something is left to do that \
-                             doesn't depend on the answer."
-                    .to_owned();
+                let pick = match pick {
+                    None => None,
+                    Some(_) if choices.is_empty() => {
+                        return Err(Problem::usage("pick requires choices"));
+                    }
+                    Some(pick) if pick == 0 || pick > choices.len() => {
+                        return Err(Problem::usage(format!(
+                            "pick must be between 1 and {}",
+                            choices.len()
+                        )));
+                    }
+                    Some(pick) => Some(pick - 1),
+                };
+                let reply = json!({
+                    "asked": true,
+                    "next": "end_turn",
+                    "note": "Shown when your turn ends; answer arrives as a message.",
+                })
+                .to_string();
                 worker
                     .ask_user_tool(thread, question, choices, pick, saved_call(call_id, &reply))
                     .await
@@ -611,9 +788,14 @@ impl Tools {
                         "say why in at most {most} characters"
                     )));
                 }
-                let reply = "Asked. They see it once your turn ends, and you hear in a message \
-                             where it is, or that they won't give it. Finish what doesn't need it."
-                    .to_owned();
+                let reply = json!({
+                    "asked": true,
+                    "name": name,
+                    "minutes": minutes,
+                    "next": "end_turn",
+                    "note": "Shown at turn end; reply gives the temp file path.",
+                })
+                .to_string();
                 worker
                     .ask_secret(thread, name, why, minutes, saved_call(call_id, &reply))
                     .await
@@ -634,11 +816,18 @@ impl Tools {
                         Goal::LONGEST_NOTE
                     )));
                 }
-                let (end, reply) = status.means();
-                let saved = saved_call(call_id, reply);
+                let (end, next, guidance) = status.means();
+                let reply = json!({
+                    "goal": goal,
+                    "status": status,
+                    "next": next,
+                    "note": guidance,
+                })
+                .to_string();
+                let saved = saved_call(call_id, &reply);
                 let updated = worker.update_goal(thread, goal, end, note, saved).await;
                 updated.map_err(error_string)?;
-                Ok(reply.to_owned())
+                Ok(reply)
             }
             "plan_update" => plan::update(local_device, thread, read(arguments)?, call_id).await,
             "thread_suggest" => {
@@ -648,16 +837,16 @@ impl Tools {
                 plan::unsuggest(local_device, thread, read(arguments)?, call_id).await
             }
             "user_reply" => {
-                let text = arguments["message"].as_str().ok_or("message is missing")?;
-                if text.trim().is_empty() {
+                let MessageArgs { message } = read(arguments)?;
+                if message.trim().is_empty() {
                     return Err(Problem::usage("a reply can't be empty"));
                 }
-                let reply = "Sent.".to_owned();
+                let reply = json!({"sent": true}).to_string();
                 let kind = EventKind::Replied {
                     id: call_id
                         .and_then(|id| id.parse().ok())
                         .unwrap_or_else(|| MessageId::made_at(now_ms())),
-                    content: vec![Block::text(text)],
+                    content: vec![Block::text(message)],
                 };
                 worker
                     .record_tool(thread, kind, saved_call(call_id, &reply))
@@ -666,28 +855,44 @@ impl Tools {
                 Ok(reply)
             }
             "user_notify" => {
-                let text = arguments["message"]
-                    .as_str()
-                    .ok_or("message is missing")?
-                    .to_owned();
-                let reply = "Noted.".to_owned();
+                let MessageArgs { message } = read(arguments)?;
+                if message.trim().is_empty() {
+                    return Err(Problem::usage("message can't be empty"));
+                }
+                let reply = json!({"noted": true}).to_string();
                 worker
-                    .record_tool(thread, EventKind::note(text), saved_call(call_id, &reply))
+                    .record_tool(
+                        thread,
+                        EventKind::note(message),
+                        saved_call(call_id, &reply),
+                    )
                     .await
                     .map_err(error_string)?;
                 Ok(reply)
             }
-            "stay_quiet" => Ok("Noted.".to_owned()),
+            "stay_quiet" => Ok(json!({"quiet": true}).to_string()),
             "html_show" | "file_show" => {
-                let (content, title) = match name {
-                    "html_show" => (
-                        vec![html::shown(local_device, thread, read(arguments)?).await?],
-                        None,
-                    ),
-                    _ => files::shown(local_device, thread, &read(arguments)?).await?,
+                let (content, title, reply) = match name {
+                    "html_show" => {
+                        let (block, shown_title) =
+                            html::shown(local_device, thread, read(arguments)?).await?;
+                        let mut reply = json!({"shown": true});
+                        if let Some(shown_title) = shown_title {
+                            reply["title"] = json!(shown_title);
+                        }
+                        (vec![block], None, reply.to_string())
+                    }
+                    _ => {
+                        let (blocks, title, delivered) =
+                            files::shown(local_device, thread, &read(arguments)?).await?;
+                        let mut reply = json!({"shown": true, "files": delivered});
+                        if let Some(title) = &title {
+                            reply["title"] = json!(title);
+                        }
+                        (blocks, title, reply.to_string())
+                    }
                 };
                 let by = "show".to_owned();
-                let reply = "Shown.".to_owned();
                 worker
                     .record_tool(
                         thread,
@@ -699,23 +904,30 @@ impl Tools {
                 Ok(reply)
             }
             "page_open" => {
-                let url = &arguments["url"];
+                let PageOpenArgs { url, title } = read(arguments)?;
                 let text = url.as_str().map_or_else(|| url.to_string(), str::to_owned);
                 let uri = page_address(&text).map_err(Problem::usage)?;
                 local_device
                     .check_sandbox_url(thread, &uri)
                     .await
                     .map_err(Problem::refused)?;
-                let title = arguments["title"].as_str().map(str::trim);
-                let title = title.filter(|title| !title.is_empty());
+                let title = title
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|title| !title.is_empty())
+                    .map(str::to_owned);
                 let content = vec![Block::ResourceLink {
-                    name: title.unwrap_or(&uri).to_owned(),
-                    uri,
+                    name: title.as_deref().unwrap_or(&uri).to_owned(),
+                    uri: uri.clone(),
                     mime: None,
                     bytes: None,
                 }];
                 let by = "preview".to_owned();
-                let reply = "Opened beside the conversation.".to_owned();
+                let mut reply = json!({"opened": true, "url": uri});
+                if let Some(title) = title {
+                    reply["title"] = json!(title);
+                }
+                let reply = reply.to_string();
                 worker
                     .record_tool(
                         thread,
@@ -744,7 +956,10 @@ impl Tools {
                 let asked = local_device.ask_permission(thread, &call, change, with);
                 Ok(asked.await?)
             }
-            "panel_list" => Ok(reading::list(local_device, thread).await),
+            "panel_list" => {
+                let _: Empty = read(arguments)?;
+                Ok(reading::list(local_device, thread).await)
+            }
             "skill_load" => {
                 let loads = local_device
                     .mcp_proxy()
@@ -759,16 +974,27 @@ impl Tools {
                 "this project is a folder, not a repository, so it has no pull request of its own",
             )),
             "pr_open" => {
-                let Open { title, body, ready } = read(arguments)?;
-                let (pr, opened) = local_device.open_pr(thread, &title, &body, !ready).await?;
-                let (number, url) = (pr.number, &pr.url);
+                let Open { title, body, draft } = read(arguments)?;
+                let (pr, opened) = local_device
+                    .open_pr_for_tool(thread, title.as_deref(), body.as_deref(), draft)
+                    .await?;
+                let is_draft = pr.state == meh_proto::event::PrState::Draft;
                 let reply = match opened {
-                    Opened::Now => format!("Opened #{number}: {url}"),
-                    Opened::Before => format!(
-                        "Pushed to #{number}, which was already open: {url}\nIts title, \
-                         description and draft state are unchanged."
-                    ),
-                };
+                    Opened::Now => json!({
+                        "number": pr.number,
+                        "url": pr.url,
+                        "action": "opened",
+                        "draft": is_draft,
+                    }),
+                    Opened::Before => json!({
+                        "number": pr.number,
+                        "url": pr.url,
+                        "action": "pushed",
+                        "draft": is_draft,
+                        "note": "PR was already open; title, body, and draft state unchanged",
+                    }),
+                }
+                .to_string();
                 if let Some(saved) = saved_call(call_id, &reply) {
                     let _ = worker.save_tool_call(thread, saved).await;
                 }
@@ -780,16 +1006,29 @@ impl Tools {
                 let summary = worker.summary(thread).map_err(error_string)?;
                 let pr = match of.number {
                     Some(number) => {
-                        let mut its = summary.pull_requests();
-                        let not_its = format!("#{number} isn't one of this thread's");
-                        let its = its.find(|pr| pr.number == number).cloned();
-                        Some(its.ok_or(not_its)?)
+                        let existing: Vec<_> = summary.pull_requests().collect();
+                        let found = existing.iter().find(|pr| pr.number == number).cloned();
+                        match found {
+                            Some(its) => Some(its.clone()),
+                            None if existing.is_empty() => return Err(none()),
+                            None => {
+                                let numbers: Vec<_> = existing
+                                    .iter()
+                                    .map(|pr| format!("#{}", pr.number))
+                                    .collect();
+                                return Err(Problem::usage(format!(
+                                    "#{number} isn't one of this thread's pull requests. This \
+                                     thread has: {}",
+                                    numbers.join(", ")
+                                )));
+                            }
+                        }
                     }
                     None => local_device.pr_at_hand(thread).await?,
                 };
                 let id = pr.and_then(|pr| pr.id()).ok_or_else(none)?;
                 let pr = local_device.read_pr(thread, id).await?;
-                Ok(serde_json::to_string_pretty(&pr).map_err(error_string)?)
+                pr_status::render(&pr)
             }
             _ => Err(Problem::usage(format!("meh has no tool called {name}"))),
         }
@@ -799,14 +1038,14 @@ impl Tools {
         &self,
         thread: ThreadId,
         replayed: bool,
-        arguments: &Value,
+        arguments: Value,
     ) -> problem::Result<Vec<Value>> {
         if replayed {
             return Err(Problem::from(REPLAYED_MAY_HAVE_HAPPENED));
         }
-        let folder = arguments["folder"].as_str().ok_or("folder is missing")?;
+        let ExtensionTryArgs { folder } = read(arguments)?;
         let TrialResult { text, pictures } =
-            self.local_device()?.try_extension(thread, folder).await?;
+            self.local_device()?.try_extension(thread, &folder).await?;
         let pictures = pictures.iter().map(|its| in_picture("image/png", its));
         Ok([in_text(&text)].into_iter().chain(pictures).collect())
     }
@@ -830,7 +1069,7 @@ impl Tools {
                 return html::check(self.local_device()?, thread, read(arguments)?).await;
             }
             if name == "extension_try" {
-                let tried = self.tries_extension(thread, replayed, &arguments).await?;
+                let tried = self.tries_extension(thread, replayed, arguments).await?;
                 if let Some(call_id) = call_id {
                     let saved = SavedToolCall {
                         id: call_id.to_owned(),
@@ -1079,10 +1318,6 @@ impl SessionSetup for Arc<Tools> {
     }
 }
 
-fn from_the_number_people_see(pick: usize) -> usize {
-    pick.saturating_sub(1)
-}
-
 fn is_a_thread(on: &Value) -> bool {
     on.as_str()
         .is_none_or(|on| matches!(On::from(on), On::Thread(_)))
@@ -1100,7 +1335,14 @@ async fn name_threads(
     let mut names: Vec<&mut Value> = vec![];
     for (argument, value) in arguments {
         match (argument.as_str(), value) {
-            ("thread", one) => names.push(one),
+            ("thread", one) => {
+                if !one.is_null() && !one.is_string() {
+                    return Err(Problem::usage(
+                        "thread must be a string (branch name, link, ID prefix, or \"#482\")",
+                    ));
+                }
+                names.push(one);
+            }
             ("on", Value::Array(many)) => {
                 names.extend(many.iter_mut().filter(|on| is_a_thread(on)));
             }
@@ -1221,47 +1463,70 @@ async fn everyone(
 }
 
 fn with_minutes(mut arguments: Value) -> problem::Result<Value> {
-    let deadline = match &arguments["deadline"] {
+    let Some(all) = arguments.as_object_mut() else {
+        return Ok(arguments);
+    };
+    let Some(raw) = all.remove("deadline") else {
+        return Ok(arguments);
+    };
+    let deadline = match &raw {
         Value::Null => return Ok(arguments),
         Value::String(text) => formatting::parse_duration_minutes(text).map_err(Problem::usage)?,
         other => other
             .as_f64()
-            .ok_or("the deadline isn't a length of time")?,
+            .ok_or_else(|| Problem::usage("the deadline isn't a length of time"))?,
     };
-    arguments["minutes"] = json!(deadline);
+    all.insert("minutes".to_owned(), json!(deadline));
     Ok(arguments)
 }
 
-fn sent(waits_for_you: Option<WaitsForYou>) -> String {
-    got_its("message", waits_for_you)
-}
-
-fn got_its(what: &str, waits_for_you: Option<WaitsForYou>) -> String {
-    let Some(why) = waits_for_you.filter(|why| why.needs_a_person()) else {
-        return "Sent.".to_owned();
-    };
-    let why = match why {
-        WaitsForYou::OutOfTurns => "The thread used up its turns without them",
-        WaitsForYou::YouStoppedIt => "They stopped the thread",
-        WaitsForYou::AgentOff => "They removed the thread's agent",
+fn held_reason(why: WaitsForYou) -> &'static str {
+    match why {
+        WaitsForYou::OutOfTurns => "The thread used up its turns without the person",
+        WaitsForYou::YouStoppedIt => "The person stopped the thread",
+        WaitsForYou::AgentOff => "The person removed the thread's agent",
         WaitsForYou::AThreadStoppedIt
         | WaitsForYou::Failed
         | WaitsForYou::CutOff
         | WaitsForYou::NoRoom
         | WaitsForYou::Archived
         | WaitsForYou::Unknown => "The thread is held",
-    };
-    format!(
-        "Sent, but your {what} waits for the person. {why}, and it goes on once they say so. Don't \
-         wait for an answer."
-    )
+    }
 }
 
-fn is_held(computer: &str) -> String {
-    format!(
-        "Sent, but it isn't there yet. {computer} is off, or something written before it goes first. \
-         It gets there by itself, so don't send it again, and don't wait for an answer."
-    )
+fn sent(thread: ThreadId, waits_for_you: Option<WaitsForYou>, auto_wake: bool) -> String {
+    let mut out = json!({"sent": true, "thread": thread.to_string()});
+    if auto_wake {
+        out["auto_wake"] = json!(true);
+    }
+    if let Some(why) = waits_for_you.filter(|why| why.needs_a_person()) {
+        out["held_for_person"] = json!(true);
+        out["reason"] = json!(held_reason(why));
+    }
+    out.to_string()
+}
+
+fn answered(thread: ThreadId, waits_for_you: Option<WaitsForYou>, auto_wake: bool) -> String {
+    let mut out = json!({"answered": true, "thread": thread.to_string()});
+    if auto_wake {
+        out["auto_wake"] = json!(true);
+    }
+    if let Some(why) = waits_for_you.filter(|why| why.needs_a_person()) {
+        out["held_for_person"] = json!(true);
+        out["reason"] = json!(held_reason(why));
+    }
+    out.to_string()
+}
+
+fn is_held(thread: ThreadId, computer: &str) -> String {
+    json!({
+        "sent": true,
+        "queued": true,
+        "thread": thread.to_string(),
+        "device": computer,
+        "note": "Device is offline or queued behind earlier messages; delivers automatically.",
+    })
+    .to_string()
 }
 
 async fn tell(
@@ -1324,18 +1589,6 @@ fn may_be_away() -> Failure {
     Failure::new(FailureKind::Unreachable, why)
 }
 
-fn give_it_again(
-    local_device: &LocalDevice,
-    own: ThreadId,
-    project: ProjectId,
-) -> Result<Option<String>, WorkerError> {
-    let is_own = local_device.worker().project(own)? == project;
-    Ok((!is_own).then(|| {
-        let place = projects::name(local_device, project);
-        format!("\nThese are in {place}. Give the same project to read or message one.")
-    }))
-}
-
 pub fn in_another(local_device: &LocalDevice, listed: &Listed) -> String {
     let place = projects::name(local_device, listed.project);
     format!("It's in {place}, so its branch and files aren't in your folder.")
@@ -1385,6 +1638,7 @@ pub async fn find_raw(
         thread: to,
         limit: 1,
         at: None,
+        text_offset: None,
     };
     if let Err(error) = local_device.ask(is_there).await {
         return Err(match error.kind {
@@ -1432,14 +1686,6 @@ async fn known_computers(
     project: ProjectId,
 ) -> problem::Result<Vec<KnownComputer>> {
     Ok(local_device.ask(ask::Computers { project }).await?)
-}
-
-fn or_none(lines: Vec<String>) -> String {
-    if lines.is_empty() {
-        "None.".to_owned()
-    } else {
-        lines.join("\n")
-    }
 }
 
 async fn nowhere(
@@ -1640,25 +1886,26 @@ async fn start(
     let name = own.map_or_else(|| thread.to_string(), |own| names::name(&all, own));
     let devices = &state.devices;
     let computer = devices.get(&picked).map(|device| device.name.as_str());
-    let place = match computer {
-        Some(name) if !is_here => format!(" on {name}"),
-        _ => String::new(),
-    };
-    let within = match is_in_another {
-        true => format!(" in {}", projects::name(local_device, project)),
-        false => String::new(),
-    };
-    let waits = match state.name_for_agents(profile) {
-        Some(its) if waits_for_a_sign_in(local_device, project, picked, &its).await => format!(
-            " It waits until the person signs in to {} there. meh asked them, so don't ask again.",
-            its
-        ),
-        _ => String::new(),
-    };
-    let reply = format!(
-        "Started \"{title}\"{within}{place} as {name}.{waits} You'll hear when it finishes, \
-         fails, or needs an answer."
-    );
+    let mut reply = json!({
+        "thread": name,
+        "id": thread.to_string(),
+        "title": title,
+        "auto_wake": true,
+    });
+    if is_in_another {
+        reply["project"] = json!(projects::short_name(local_device, project));
+    }
+    if let Some(computer) = computer
+        && !is_here
+    {
+        reply["device"] = json!(computer);
+    }
+    if let Some(its) = state.name_for_agents(profile)
+        && waits_for_a_sign_in(local_device, project, picked, &its).await
+    {
+        reply["awaiting_sign_in"] = json!(its);
+    }
+    let reply = reply.to_string();
     let auto_wait = Some(automatic_wait(thread, &title));
     let kind = EventKind::SubthreadStarted {
         thread,
@@ -1685,7 +1932,12 @@ async fn adopt(
     let listed = find(local_device, own, project, which).await?;
     let title = listed.summary.title.clone();
     if listed.summary.parent == Some(own) {
-        return Ok(format!("\"{title}\" is below this thread already."));
+        return Ok(json!({
+            "adopted": false,
+            "already_child": true,
+            "title": title,
+        })
+        .to_string());
     }
     let parent = Some(Sender {
         thread: own,
@@ -1701,14 +1953,15 @@ async fn adopt(
     let is_active = listed.status.is_busy()
         || listed.status.does == Does::Waits
         || listed.status.ends_its_pause_by_itself();
-    let wakes = match is_active {
-        true => "; you'll hear when it finishes.",
-        false => ".",
-    };
-    let reply = format!(
-        "Adopted \"{title}\", {}. Its results and questions come to you from now on{wakes}",
-        state(&listed)
-    );
+    let mut reply = json!({
+        "adopted": true,
+        "title": title,
+        "state": state(&listed),
+    });
+    if is_active {
+        reply["auto_wake"] = json!(true);
+    }
+    let reply = reply.to_string();
     let auto_wait = is_active.then(|| automatic_wait(which, &title));
     let kind = EventKind::SubthreadAdopted {
         thread: which,
@@ -1723,11 +1976,189 @@ async fn adopt(
     Ok(reply)
 }
 
+const MAX_READ_FILES: usize = 50;
+const MAX_READ_MESSAGE_BYTES: usize = 4_000;
+const MAX_READ_TOTAL_BYTES: usize = 20_000;
+const DEFAULT_LIST_LIMIT: usize = 50;
+const MAX_LIST_LIMIT: usize = 100;
+
+#[derive(Serialize)]
+struct ReadChangedFile<'a> {
+    path: &'a str,
+    added: u32,
+    removed: u32,
+}
+
+#[derive(Serialize)]
+struct ReadMessage {
+    seq: u64,
+    role: &'static str,
+    text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text_offset: Option<usize>,
+    #[serde(skip_serializing_if = "Not::not")]
+    truncated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next_text_offset: Option<usize>,
+}
+
+#[derive(Serialize)]
+struct ReadQuestion {
+    id: String,
+    text: String,
+    #[serde(skip_serializing_if = "Not::not")]
+    truncated: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    choices: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pick: Option<usize>,
+    can_answer: bool,
+}
+
+#[derive(Serialize)]
+struct ThreadReadView<'a> {
+    id: String,
+    title: &'a str,
+    state: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    branch: Option<&'a str>,
+    #[serde(skip_serializing_if = "Not::not")]
+    worktree_cleaned_up: bool,
+    changed_files: Vec<ReadChangedFile<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    changed_files_omitted: Option<usize>,
+    messages: Vec<ReadMessage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    messages_omitted_for_size: Option<usize>,
+    total_messages: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    question: Option<ReadQuestion>,
+}
+
+fn merge_thread_read(
+    said: String,
+    project: Option<String>,
+    device: Option<String>,
+    fetched_branch: Option<String>,
+    fetch_error: Option<String>,
+    caller_is_parent: bool,
+) -> String {
+    let mut map = match serde_json::from_str::<Value>(&said) {
+        Ok(Value::Object(map)) => map,
+        _ => {
+            let mut map = Map::new();
+            let truncated = said.len() > MAX_READ_TOTAL_BYTES;
+            let summary = if truncated {
+                formatting::truncate(&said, MAX_READ_TOTAL_BYTES)
+            } else {
+                said
+            };
+            map.insert("summary".to_owned(), json!(summary));
+            if truncated {
+                map.insert("truncated".to_owned(), json!(true));
+            }
+            map
+        }
+    };
+    if let Some(question) = map.get_mut("question").and_then(Value::as_object_mut) {
+        let can = question
+            .get("can_answer")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        question.insert("can_answer".to_owned(), json!(can && caller_is_parent));
+    }
+    if let Some(project) = project {
+        map.insert("project".to_owned(), json!(project));
+    }
+    if let Some(device) = device {
+        map.insert("device".to_owned(), json!(device));
+    }
+    if let Some(branch) = fetched_branch {
+        map.insert("fetched_branch".to_owned(), json!(branch));
+    }
+    if let Some(error) = fetch_error {
+        map.insert("fetch_error".to_owned(), json!(error));
+    }
+    Value::Object(map).to_string()
+}
+
+fn slice_message(
+    text: &str,
+    offset: usize,
+    max_bytes: usize,
+) -> (String, usize, bool, Option<usize>) {
+    let start = if offset >= text.len() {
+        text.len()
+    } else {
+        let mut at = offset;
+        while at < text.len() && !text.is_char_boundary(at) {
+            at += 1;
+        }
+        at
+    };
+    let tail = &text[start..];
+    if tail.len() <= max_bytes {
+        (tail.to_owned(), start, false, None)
+    } else {
+        let end = tail.floor_char_boundary(max_bytes);
+        let next = start + end;
+        (format!("{}…", &tail[..end]), start, true, Some(next))
+    }
+}
+
+fn budget_messages(
+    window: &[(u64, (&'static str, String))],
+    at: Option<u64>,
+    text_offset: Option<usize>,
+) -> (Vec<ReadMessage>, Option<usize>) {
+    let mut order: Vec<usize> = (0..window.len()).collect();
+    match at {
+        None => order.reverse(),
+        Some(target) => order.sort_by_key(|&idx| {
+            let seq = window[idx].0;
+            (seq.abs_diff(target), std::cmp::Reverse(seq))
+        }),
+    }
+    let mut remaining = MAX_READ_TOTAL_BYTES;
+    let mut selected: Vec<(usize, ReadMessage)> = Vec::with_capacity(window.len());
+    let mut omitted = 0;
+    for idx in order {
+        if remaining < 4 {
+            omitted += 1;
+            continue;
+        }
+        let (seq, (role, text)) = &window[idx];
+        let budget = remaining.min(MAX_READ_MESSAGE_BYTES);
+        let offset = if Some(*seq) == at {
+            text_offset.unwrap_or(0)
+        } else {
+            0
+        };
+        let (shown, start, truncated, next_text_offset) = slice_message(text, offset, budget);
+        remaining = remaining.saturating_sub(shown.len());
+        selected.push((
+            idx,
+            ReadMessage {
+                seq: *seq,
+                role,
+                text: shown,
+                text_offset: (start > 0).then_some(start),
+                truncated,
+                next_text_offset,
+            },
+        ));
+    }
+    selected.sort_by_key(|(idx, _)| *idx);
+    let messages = selected.into_iter().map(|(_, msg)| msg).collect();
+    (messages, (omitted > 0).then_some(omitted))
+}
+
 pub async fn describe(
     local_device: &LocalDevice,
     thread: ThreadId,
     limit: usize,
     at: Option<u64>,
+    text_offset: Option<usize>,
 ) -> Result<String, String> {
     let local = local_device.worker().local(thread).map_err(error_string)?;
     let changes = match local.removed {
@@ -1739,7 +2170,14 @@ pub async fn describe(
     };
     let local_device = local_device.clone();
     let describing = meh_telemetry::blocking(move || {
-        described(&local_device, thread, changes.as_deref(), limit, at)
+        described(
+            &local_device,
+            thread,
+            changes.as_deref(),
+            limit,
+            at,
+            text_offset,
+        )
     });
     describing.await.map_err(error_string)?
 }
@@ -1750,70 +2188,81 @@ fn described(
     changes: Option<&[FileChange]>,
     limit: usize,
     at: Option<u64>,
+    text_offset: Option<usize>,
 ) -> Result<String, String> {
     let worker = local_device.worker();
     let summary = worker.summary(thread).map_err(error_string)?;
     let project = worker.project(thread).map_err(error_string)?;
     let listed = local_device.list_thread(thread, project, summary);
-    let mut messages = vec![];
+    let mut raw_messages = vec![];
     let mut after = 0;
     loop {
         let page = worker.after(thread, after, 500).map_err(error_string)?;
         let Some(last) = page.last() else { break };
         after = last.seq;
         for event in page {
-            let (who, content) = match event.kind {
-                EventKind::UserMessage { content, .. } => ("Asked", content),
+            let (role, content) = match event.kind {
+                EventKind::UserMessage { content, .. } => ("user", content),
                 EventKind::AgentMessage { content, .. } | EventKind::Replied { content, .. } => {
-                    ("Said", content)
+                    ("assistant", content)
                 }
                 _ => continue,
             };
             let text = texts(&content).collect::<Vec<_>>().join("\n");
-            let said = format!("{who}: {text}");
-            messages.push((event.seq, said));
+            raw_messages.push((event.seq, (role, text)));
         }
     }
-    let wanted: Vec<_> = around(&messages, at, limit)
-        .iter()
-        .map(|(_, said)| said.as_str())
-        .collect();
-    let wanted = wanted.join("\n\n");
+    let total_messages = raw_messages.len();
+    let (messages, messages_omitted_for_size) =
+        budget_messages(around(&raw_messages, at, limit), at, text_offset);
     let local = worker.local(thread).map_err(error_string)?;
-    let line = |f: &FileChange| format!("  {} +{} -{}", f.path, f.added, f.removed);
-    let changes = match changes {
-        None => "  its worktree was cleaned up. What it committed is on its branch, or merged if that's gone".to_owned(),
-        Some([]) => "  none".to_owned(),
-        Some(changes) => changes.iter().map(line).collect::<Vec<_>>().join("\n"),
+    let (worktree_cleaned_up, changed_files, changed_files_omitted) = match changes {
+        None => (true, vec![], None),
+        Some(changes) => {
+            let omitted = changes.len().checked_sub(MAX_READ_FILES).filter(|&n| n > 0);
+            let files = changes
+                .iter()
+                .take(MAX_READ_FILES)
+                .map(|f| ReadChangedFile {
+                    path: &f.path,
+                    added: f.added,
+                    removed: f.removed,
+                })
+                .collect();
+            (false, files, omitted)
+        }
     };
-    let (title, state, branch) = (
-        &listed.summary.title,
-        state(&listed),
-        &local.worktree.branch,
-    );
-    let head = match branch.is_empty() {
-        true => format!("\"{title}\", {state}"),
-        false => format!("\"{title}\", {state}, on branch {branch}"),
-    };
-    let asks = worker.asks(thread).map_err(error_string)?.map(|asks| {
-        let is_only_for_the_person = asks.only_the_person || listed.summary.parent.is_none();
-        let who_answers = match is_only_for_the_person {
-            true => "Only the person can answer it.".to_owned(),
-            false => format!(
-                "The person was asked. The thread directly above it can answer too, with \
-                 thread_answer: thread {thread}, question {}.",
-                asks.id
-            ),
+    let question = worker.asks(thread).map_err(error_string)?.map(|asks| {
+        let can_answer = !asks.only_the_person && listed.summary.parent.is_some();
+        let truncated = asks.question.len() > MAX_READ_MESSAGE_BYTES;
+        let text = if truncated {
+            formatting::truncate(&asks.question, MAX_READ_MESSAGE_BYTES)
+        } else {
+            asks.question
         };
-        format!(
-            "\n\nIt asks: {}\n\n{who_answers}",
-            formatting::format_question(&asks)
-        )
+        ReadQuestion {
+            id: asks.id.to_string(),
+            text,
+            truncated,
+            choices: asks.choices,
+            pick: asks.pick.map(|p| p + 1),
+            can_answer,
+        }
     });
-    let asks = asks.unwrap_or_default();
-    Ok(format!(
-        "{head}\n\nChanged files:\n{changes}\n\n{wanted}{asks}"
-    ))
+    let view = ThreadReadView {
+        id: thread.to_string(),
+        title: &listed.summary.title,
+        state: state(&listed),
+        branch: (!local.worktree.branch.is_empty()).then_some(local.worktree.branch.as_str()),
+        worktree_cleaned_up,
+        changed_files,
+        changed_files_omitted,
+        messages,
+        messages_omitted_for_size,
+        total_messages,
+        question,
+    };
+    serde_json::to_string(&view).map_err(error_string)
 }
 
 fn around<T>(messages: &[(u64, T)], at: Option<u64>, limit: usize) -> &[(u64, T)] {
@@ -1825,11 +2274,38 @@ fn around<T>(messages: &[(u64, T)], at: Option<u64>, limit: usize) -> &[(u64, T)
     &messages[start..(start + limit).min(messages.len())]
 }
 
+#[derive(Serialize)]
+struct ThreadListItem<'a> {
+    thread: String,
+    title: &'a str,
+    state: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    project: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    device: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+struct ThreadListView<'a> {
+    threads: Vec<ThreadListItem<'a>>,
+    total: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    project: Option<String>,
+    #[serde(skip_serializing_if = "Not::not")]
+    truncated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next_offset: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    partial_error: Option<String>,
+}
+
 async fn list(
     local_device: &LocalDevice,
     own: ThreadId,
     project: ProjectId,
     whole_project: bool,
+    limit: Option<usize>,
+    offset: usize,
 ) -> Answer {
     let Everyone {
         all,
@@ -1837,45 +2313,49 @@ async fn list(
         why_not_all,
         ..
     } = everyone(local_device, own, project).await?;
-    let again = give_it_again(local_device, own, project).map_err(error_string)?;
-    let whole_project = whole_project || again.is_some();
-    let is_wanted = |thread: &&Named| {
-        let is_in_reach = if whole_project {
-            thread.id != own
-        } else {
-            family.contains(&thread.id)
-        };
-        is_in_reach && thread.summary().archived.is_none()
-    };
-    let line = |thread: &&Named| {
-        let there = thread.listed.worker != local_device.own();
-        let place = if there {
-            format!(", on {}", thread.computer)
-        } else {
-            String::new()
-        };
-        let within = match thread.listed.project == project {
-            true => String::new(),
-            false => format!(
-                ", in {}",
-                projects::name(local_device, thread.listed.project)
-            ),
-        };
-        let (name, title) = (names::name(&all, thread), &thread.summary().title);
-        format!(
-            "{name} \"{title}\": {}{within}{place}",
-            state(&thread.listed)
-        )
-    };
-    let mut known: Vec<_> = all.iter().filter(is_wanted).map(|it| line(&it)).collect();
-    if !known.is_empty() {
-        known.extend(again);
-    }
-    let known = or_none(known);
-    Ok(match why_not_all {
-        Some(why) => format!("{known}\n\nOnly this device's threads: {why}."),
-        None => known,
+    let is_own = local_device.worker().project(own).map_err(error_string)? == project;
+    let whole_project = whole_project || !is_own;
+    let limit = limit.unwrap_or(DEFAULT_LIST_LIMIT).clamp(1, MAX_LIST_LIMIT);
+    let mut matching: Vec<&Named> = all
+        .iter()
+        .filter(|thread| {
+            let is_in_reach = if whole_project {
+                thread.id != own
+            } else {
+                family.contains(&thread.id)
+            };
+            is_in_reach && thread.summary().archived.is_none()
+        })
+        .collect();
+    matching.sort_by_key(|thread| std::cmp::Reverse(thread.summary().last_active_ms));
+    let total = matching.len();
+    let shown_end = offset.saturating_add(limit).min(total);
+    let truncated = shown_end < total;
+    let next_offset = truncated.then_some(shown_end);
+    let threads: Vec<ThreadListItem<'_>> = matching
+        .into_iter()
+        .skip(offset)
+        .take(limit)
+        .map(|thread| ThreadListItem {
+            thread: names::name(&all, thread),
+            title: &thread.summary().title,
+            state: state(&thread.listed),
+            project: (thread.listed.project != project)
+                .then(|| projects::short_name(local_device, thread.listed.project)),
+            device: (thread.listed.worker != local_device.own())
+                .then_some(thread.computer.as_str()),
+        })
+        .collect();
+    serde_json::to_string(&ThreadListView {
+        threads,
+        total,
+        project: (!is_own).then(|| projects::short_name(local_device, project)),
+        truncated,
+        next_offset,
+        partial_error: why_not_all.map(|why| why.to_string()),
     })
+    .map_err(error_string)
+    .map_err(Problem::from)
 }
 
 fn mcp_call_error(method: &str, answer: &Result<Value, Refusal>) -> Option<String> {
@@ -1971,6 +2451,133 @@ mod tests {
         assert_eq!(waits(json!({"on": ["a"]})), json!({"on": ["a"]}));
         let wrong = with_minutes(json!({"deadline": "soon"})).unwrap_err();
         assert_eq!(wrong.exit, Exit::Usage);
+        let parsed = with_minutes(json!({"deadline": "30m"})).unwrap();
+        assert!(parsed.get("deadline").is_none());
+        assert_eq!(parsed["minutes"], 30.0);
+    }
+
+    #[test]
+    fn merge_thread_read_handles_json_and_legacy_text() {
+        let json_body = json!({
+            "id": "1",
+            "title": "T",
+            "question": {"id": "q1", "text": "Which?", "can_answer": true}
+        })
+        .to_string();
+        let as_parent: Value = serde_json::from_str(&merge_thread_read(
+            json_body.clone(),
+            Some("web".into()),
+            Some("gpu-01".into()),
+            Some("devices/gpu-01/fix".into()),
+            None,
+            true,
+        ))
+        .unwrap();
+        assert_eq!(as_parent["id"], "1");
+        assert_eq!(as_parent["project"], "web");
+        assert_eq!(as_parent["device"], "gpu-01");
+        assert_eq!(as_parent["fetched_branch"], "devices/gpu-01/fix");
+        assert_eq!(as_parent["question"]["can_answer"], true);
+
+        let as_sibling: Value =
+            serde_json::from_str(&merge_thread_read(json_body, None, None, None, None, false))
+                .unwrap();
+        assert_eq!(as_sibling["question"]["can_answer"], false);
+
+        let legacy: Value = serde_json::from_str(&merge_thread_read(
+            "\"T\", finished".into(),
+            None,
+            Some("gpu-01".into()),
+            None,
+            Some("offline".into()),
+            false,
+        ))
+        .unwrap();
+        assert_eq!(legacy["summary"], "\"T\", finished");
+        assert_eq!(legacy["device"], "gpu-01");
+        assert_eq!(legacy["fetch_error"], "offline");
+
+        let huge_legacy: Value = serde_json::from_str(&merge_thread_read(
+            "x".repeat(MAX_READ_TOTAL_BYTES + 100),
+            None,
+            None,
+            None,
+            None,
+            false,
+        ))
+        .unwrap();
+        assert_eq!(huge_legacy["truncated"], true);
+        assert!(huge_legacy["summary"].as_str().unwrap().len() <= MAX_READ_TOTAL_BYTES + 3);
+    }
+
+    #[test]
+    fn budget_messages_prioritizes_newest_or_at_target() {
+        let body = "a".repeat(MAX_READ_MESSAGE_BYTES);
+        let window: Vec<(u64, (&'static str, String))> = (1..=6)
+            .map(|seq| (seq, ("assistant", body.clone())))
+            .collect();
+
+        let (newest, omitted) = budget_messages(&window, None, None);
+        assert_eq!(omitted, Some(1));
+        assert_eq!(
+            newest.iter().map(|m| m.seq).collect::<Vec<_>>(),
+            vec![2, 3, 4, 5, 6]
+        );
+        assert!(newest.iter().all(|m| !m.truncated));
+
+        let (around_target, omitted) = budget_messages(&window, Some(1), None);
+        assert_eq!(omitted, Some(1));
+        assert_eq!(
+            around_target.iter().map(|m| m.seq).collect::<Vec<_>>(),
+            vec![1, 2, 3, 4, 5]
+        );
+    }
+
+    #[test]
+    fn budget_messages_continues_truncated_utf8_message_with_text_offset() {
+        let original = format!(
+            "{}🚀{}🎯tail",
+            "a".repeat(MAX_READ_MESSAGE_BYTES - 2),
+            "b".repeat(MAX_READ_MESSAGE_BYTES - 1),
+        );
+        let window = vec![(14, ("assistant", original.clone()))];
+        let mut rebuilt = String::new();
+        let mut offset = None;
+        let mut chunks = 0;
+        loop {
+            let (messages, omitted) = budget_messages(&window, Some(14), offset);
+            assert_eq!(omitted, None);
+            assert_eq!(messages.len(), 1);
+            let msg = &messages[0];
+            assert_eq!(msg.text_offset, offset.filter(|&o| o > 0));
+            if msg.truncated {
+                rebuilt.push_str(msg.text.strip_suffix('…').unwrap());
+                let next = msg.next_text_offset.unwrap();
+                assert!(next > offset.unwrap_or(0));
+                offset = Some(next);
+            } else {
+                rebuilt.push_str(&msg.text);
+                assert_eq!(msg.next_text_offset, None);
+                break;
+            }
+            chunks += 1;
+            assert!(chunks < 10);
+        }
+        assert_eq!(rebuilt, original);
+
+        let (past_end, _) = budget_messages(&window, Some(14), Some(original.len() + 50));
+        assert_eq!(past_end[0].text, "");
+        assert!(!past_end[0].truncated);
+        assert_eq!(past_end[0].next_text_offset, None);
+    }
+
+    #[test]
+    fn tool_inputs_reject_unknown_fields_and_default_pr_open_draft() {
+        assert!(read::<Empty>(json!({"extra": 1})).is_err());
+        assert!(read::<Ask>(json!({"question": "Q?", "extra": 1})).is_err());
+        let open: Open = read(json!({"title": "A", "body": "B"})).unwrap();
+        assert!(open.draft);
+        assert!(read::<Open>(json!({"title": "A", "ready": true})).is_err());
     }
 
     #[test]
@@ -2227,7 +2834,9 @@ mod tests {
                 )
                 .await
                 .unwrap();
-            assert_eq!(reply, "Sent.");
+            let reply: Value = serde_json::from_str(&reply).unwrap();
+            assert_eq!(reply["sent"], true);
+            assert_eq!(reply["thread"], other.to_string());
 
             let read = tools
                 .run(thread, "thread_read", json!({"thread": target}))

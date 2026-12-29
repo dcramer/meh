@@ -13,12 +13,103 @@ pub enum Kind {
     Object,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DefaultValue {
+    Flag(bool),
+    Number(i64),
+    Text(&'static str),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bounds {
+    pub min: Option<i64>,
+    pub max: Option<i64>,
+    pub min_items: Option<usize>,
+    pub max_items: Option<usize>,
+    pub max_length: Option<usize>,
+    pub item_min: Option<i64>,
+}
+
+impl Bounds {
+    const NONE: Self = Self {
+        min: None,
+        max: None,
+        min_items: None,
+        max_items: None,
+        max_length: None,
+        item_min: None,
+    };
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Annotations {
+    pub read_only: bool,
+    pub destructive: bool,
+    pub idempotent: bool,
+    pub open_world: bool,
+}
+
+impl Annotations {
+    const READ_ONLY: Self = Self {
+        read_only: true,
+        destructive: false,
+        idempotent: true,
+        open_world: false,
+    };
+
+    const NON_DESTRUCTIVE_IDEMPOTENT: Self = Self {
+        read_only: false,
+        destructive: false,
+        idempotent: true,
+        open_world: false,
+    };
+
+    const NON_DESTRUCTIVE: Self = Self {
+        read_only: false,
+        destructive: false,
+        idempotent: false,
+        open_world: false,
+    };
+
+    const MUTATE_IDEMPOTENT: Self = Self {
+        read_only: false,
+        destructive: true,
+        idempotent: true,
+        open_world: false,
+    };
+
+    const MUTATE: Self = Self {
+        read_only: false,
+        destructive: true,
+        idempotent: false,
+        open_world: false,
+    };
+
+    const MUTATE_OPEN: Self = Self {
+        read_only: false,
+        destructive: true,
+        idempotent: false,
+        open_world: true,
+    };
+
+    fn json(self) -> Value {
+        json!({
+            "readOnlyHint": self.read_only,
+            "destructiveHint": self.destructive,
+            "idempotentHint": self.idempotent,
+            "openWorldHint": self.open_world,
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Argument {
     pub name: &'static str,
     pub about: &'static str,
     pub kind: Kind,
     pub required: bool,
+    pub default: Option<DefaultValue>,
+    pub bounds: Bounds,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -28,6 +119,7 @@ pub struct Tool {
     pub arguments: &'static [Argument],
     pub before: &'static [Before],
     pub loading: ToolLoading,
+    pub annotations: Annotations,
 }
 
 pub type Now = fn(Value) -> Result<Value, &'static str>;
@@ -59,7 +151,12 @@ fn only_html(mut arguments: Value) -> Result<Value, &'static str> {
         );
     }
     let html = arguments["content"].take();
-    Ok(json!({"html": html, "title": arguments["title"]}))
+    let mut out = Map::new();
+    out.insert("html".to_owned(), html);
+    if !arguments["title"].is_null() {
+        out.insert("title".to_owned(), arguments["title"].take());
+    }
+    Ok(Value::Object(out))
 }
 
 const fn argument(name: &'static str, kind: Kind, about: &'static str) -> Argument {
@@ -68,6 +165,8 @@ const fn argument(name: &'static str, kind: Kind, about: &'static str) -> Argume
         about,
         kind,
         required: false,
+        default: None,
+        bounds: Bounds::NONE,
     }
 }
 
@@ -79,6 +178,99 @@ impl Argument {
     const fn required(self) -> Self {
         Self {
             required: true,
+            ..self
+        }
+    }
+
+    const fn default_flag(self, value: bool) -> Self {
+        Self {
+            default: Some(DefaultValue::Flag(value)),
+            ..self
+        }
+    }
+
+    const fn default_number(self, value: i64) -> Self {
+        Self {
+            default: Some(DefaultValue::Number(value)),
+            ..self
+        }
+    }
+
+    const fn default_text(self, value: &'static str) -> Self {
+        Self {
+            default: Some(DefaultValue::Text(value)),
+            ..self
+        }
+    }
+
+    const fn range(self, min: i64, max: i64) -> Self {
+        Self {
+            bounds: Bounds {
+                min: Some(min),
+                max: Some(max),
+                ..self.bounds
+            },
+            ..self
+        }
+    }
+
+    const fn min(self, min: i64) -> Self {
+        Self {
+            bounds: Bounds {
+                min: Some(min),
+                ..self.bounds
+            },
+            ..self
+        }
+    }
+
+    const fn items_range(self, min_items: usize, max_items: usize) -> Self {
+        Self {
+            bounds: Bounds {
+                min_items: Some(min_items),
+                max_items: Some(max_items),
+                ..self.bounds
+            },
+            ..self
+        }
+    }
+
+    const fn min_items(self, min_items: usize) -> Self {
+        Self {
+            bounds: Bounds {
+                min_items: Some(min_items),
+                ..self.bounds
+            },
+            ..self
+        }
+    }
+
+    const fn max_items(self, max_items: usize) -> Self {
+        Self {
+            bounds: Bounds {
+                max_items: Some(max_items),
+                ..self.bounds
+            },
+            ..self
+        }
+    }
+
+    const fn max_length(self, max_length: usize) -> Self {
+        Self {
+            bounds: Bounds {
+                max_length: Some(max_length),
+                ..self.bounds
+            },
+            ..self
+        }
+    }
+
+    const fn item_min(self, item_min: i64) -> Self {
+        Self {
+            bounds: Bounds {
+                item_min: Some(item_min),
+                ..self.bounds
+            },
             ..self
         }
     }
@@ -95,19 +287,54 @@ impl Argument {
         match self.kind {
             Kind::OneOf(all) => schema["enum"] = json!(all),
             Kind::List => schema["items"] = json!({"type": "string"}),
-            Kind::Numbers => schema["items"] = json!({"type": "integer"}),
+            Kind::Numbers => {
+                let mut items = json!({"type": "integer"});
+                if let Some(min) = self.bounds.item_min {
+                    items["minimum"] = json!(min);
+                }
+                schema["items"] = items;
+            }
             Kind::Steps => {
                 let status = ["pending", "in_progress", "completed"];
                 schema["items"] = json!({
                     "type": "object",
+                    "additionalProperties": false,
                     "properties": {
-                        "content": {"type": "string"},
-                        "status": {"type": "string", "enum": status},
+                        "content": {
+                            "type": "string",
+                            "description": "Step description (at most 7 words)",
+                        },
+                        "status": {
+                            "type": "string",
+                            "enum": status,
+                            "description": "Step status",
+                        },
                     },
                     "required": ["content", "status"],
                 });
             }
             _ => {}
+        }
+        if let Some(min) = self.bounds.min {
+            schema["minimum"] = json!(min);
+        }
+        if let Some(max) = self.bounds.max {
+            schema["maximum"] = json!(max);
+        }
+        if let Some(min_items) = self.bounds.min_items {
+            schema["minItems"] = json!(min_items);
+        }
+        if let Some(max_items) = self.bounds.max_items {
+            schema["maxItems"] = json!(max_items);
+        }
+        if let Some(max_length) = self.bounds.max_length {
+            schema["maxLength"] = json!(max_length);
+        }
+        match self.default {
+            Some(DefaultValue::Flag(value)) => schema["default"] = json!(value),
+            Some(DefaultValue::Number(value)) => schema["default"] = json!(value),
+            Some(DefaultValue::Text(value)) => schema["default"] = json!(value),
+            None => {}
         }
         schema
     }
@@ -119,8 +346,18 @@ impl Tool {
         let properties: Map<_, _> = all.map(|one| (one.name.to_owned(), one.schema())).collect();
         let required: Vec<_> = self.arguments.iter().filter(|one| one.required).collect();
         let required: Vec<_> = required.iter().map(|one| one.name).collect();
-        let schema = json!({"type": "object", "properties": properties, "required": required});
-        let mut tool = json!({"name": self.name, "description": self.about, "inputSchema": schema});
+        let schema = json!({
+            "type": "object",
+            "additionalProperties": false,
+            "properties": properties,
+            "required": required,
+        });
+        let mut tool = json!({
+            "name": self.name,
+            "description": self.about,
+            "inputSchema": schema,
+            "annotations": self.annotations.json(),
+        });
         if let Some(extra) = meta(self.loading).filter(|extra| !extra.is_empty()) {
             tool["_meta"] = Value::Object(extra);
         }
@@ -130,90 +367,90 @@ impl Tool {
 
 const THREAD: Argument = text(
     "thread",
-    "Its name, its link, the start of its ID, or its pull request, such as #482",
+    "Thread branch name (from thread_list), link, ID prefix, or PR (e.g. #482)",
 )
 .required();
 
 const ITS_PROJECT: Argument = text(
     "project",
-    "The project it's in, by name or repository from project_list, if not yours. A link or a whole \
-     ID doesn't need it",
+    "Project name or repo (from project_list) if not yours. Optional for links or full IDs",
 );
 
 const IN_PROJECT: Argument = text(
     "project",
-    "Look in this project instead of yours, by name or repository from project_list",
+    "Project name or repo (from project_list) to query instead of yours",
 );
 
 const FILES: Argument = argument(
     "files",
     Kind::List,
-    "Paths of files it needs that aren't in git, such as build output. It gets the path of each, \
-     also on another device",
+    "Paths of untracked files to share (e.g. build output). Delivered across devices",
 );
 
-const PAGE_FILE: Argument = text(
-    "file",
-    "Its path, instead of html, so you write it only once",
-);
+const PAGE_FILE: Argument = text("file", "Path to an HTML file instead of inline html");
 
 const START_IN: Argument = text(
     "project",
-    "Start it in this project instead of yours, by name or repository from project_list. It starts \
-     from that project's default branch, and its commits stay there. You hear its result",
+    "Target project name or repo (from project_list) instead of yours. Starts from its default \
+     branch; commits stay there",
 );
 
 const FOR_PROJECT: Argument = text(
     "project",
-    "The project the subthread is for, if not yours, by name or repository from project_list",
+    "Target project name or repo (from project_list) if not yours",
 );
 
 const OTHER_PROJECT: Argument = text(
     "project",
-    "The project it belongs in, by name or repository, if that isn't yours. Check project_list \
-     first. A thread in another project starts from its default branch",
+    "Target project name or repo (from project_list) if not yours. Starts from its default branch",
 );
 
 pub const INSTRUCTIONS: &str = "You're working in meh, in a git worktree made for this thread. \
 Nobody is watching live, so carry on by yourself. Commit your work to its branch as you go, unless \
-you're told not to. How it lands is up to the person and the project's instructions. If they don't \
-say, don't push to the default branch: once it should land, open a pull request with `pr_open`. \
-Only when a decision is genuinely the person's to make, ask with `user_ask`. To wait for CI, \
-reviews or time, use `wait`.\n\n\
-If they say to push to the default branch, rebase onto it and push from this worktree. The answer \
-to `user_ask` comes as a message. Subthreads you start wake you automatically when they finish, \
-fail, or ask something you can answer; end your turn when you have nothing left to do. `wait` is \
-for checks, GitHub runs, a review, unrelated threads or some time: call it and end your turn, and \
-never poll or sleep.\n\n\
-Whenever you'll edit files or run more than one command, send `plan_update` with your first tool \
-call. If the person asks for something unrelated to this thread, call `thread_suggest` with \
-`ask: true` first and nothing else. Also if it belongs in another project: find that with \
-`project_list`, not by looking for its files on this computer. When they ask for an extension or a \
-connector, they usually mean one of meh's, not code or a file in the project: start with \
-`settings_read`. So does anything else in meh itself.";
+told not to. How it lands is up to the person and the project's instructions; if they don't say, \
+don't push to the default branch—open a pull request with `pr_open`. Only when a decision is \
+genuinely the person's to make, ask with `user_ask`. To wait for CI, reviews, unrelated threads, \
+or time, use `wait`.\n\n\
+If told to push to the default branch, rebase onto it and push from this worktree. Answers to \
+`user_ask` arrive as messages. Subthreads you start wake you automatically on finish, failure, or \
+questions; end your turn when nothing else is left. After `wait`, end your turn—never poll or \
+sleep.\n\n\
+Whenever you'll edit files or run multiple commands, call `plan_update` alongside your first tool \
+call. If the person asks for something unrelated to this thread or belonging in another project, \
+call `thread_suggest` with `ask: true` first and nothing else (check `project_list`, not files on \
+disk). When they ask for an extension, connector, or anything in meh itself, start with \
+`settings_read`.";
 
 pub const CHAT_INSTRUCTIONS: &str = "You're working in meh, in a chat: a thread that belongs to no \
 project. It has a folder of its own, which starts empty. Nobody is watching live, so carry on by \
-yourself. Put the files you make in that folder, and say which ones matter. Don't commit them or \
-open a pull request: meh keeps them with the chat, and deletes them some time after it's archived. \
-Only when a decision is genuinely the person's to make, ask with `user_ask`. To wait for time or \
-unrelated threads, use `wait`.\n\n\
-The answer to `user_ask` comes as a message. Subthreads you start wake you automatically when \
-they finish, fail, or ask something you can answer; end your turn when you have nothing left to \
-do. `wait` is for unrelated threads or some time: call it and end your turn, and never poll or \
-sleep.\n\n\
-Whenever you'll edit files or run more than one command, send `plan_update` with your first tool \
-call. In a chat the person can change the subject, so just go along with it. `thread_suggest` with \
-`ask: true` is only for work that belongs in one of their projects, which `project_list` has. When \
-they ask for an extension or a connector, they usually mean one of meh's, not code or a file: \
-start with `settings_read`. So does anything else in meh itself.";
+yourself. Put files you make in that folder and say which ones matter; don't commit them or open \
+a pull request (meh keeps them with the chat and cleans them up after archival). Only when a \
+decision is genuinely the person's to make, ask with `user_ask`. To wait for time or unrelated \
+threads, use `wait`.\n\n\
+Answers to `user_ask` arrive as messages. Subthreads you start wake you automatically on finish, \
+failure, or questions; end your turn when nothing else is left. After `wait`, end your turn—never \
+poll or sleep.\n\n\
+Whenever you'll edit files or run multiple commands, call `plan_update` alongside your first tool \
+call. In a chat the person can change topics freely; use `thread_suggest` with `ask: true` only \
+for work belonging in one of their projects (`project_list`). When they ask for an extension, \
+connector, or anything in meh itself, start with `settings_read`.";
 
 const LONGEST_ABOUT: usize = 219;
+const LONGEST_ARG_ABOUT: usize = 220;
 
 const _: () = {
     let mut at = 0;
     while at < TOOLS.len() {
         assert!(TOOLS[at].about.len() <= LONGEST_ABOUT, "{}", TOOLS[at].name);
+        let mut arg = 0;
+        while arg < TOOLS[at].arguments.len() {
+            assert!(
+                TOOLS[at].arguments[arg].about.len() <= LONGEST_ARG_ABOUT,
+                "{}",
+                TOOLS[at].name
+            );
+            arg += 1;
+        }
         at += 1;
     }
 };
@@ -221,48 +458,59 @@ const _: () = {
 pub const TOOLS: &[Tool] = &[
     Tool {
         name: "plan_update",
-        about: "Keep the plan the person sees. Send it with your first tool call whenever you'll \
-                edit files or run more than one command, and as you go. Always alongside another \
-                call, never by itself.",
+        about: "Keep the plan shown to the person updated. Send with your first tool call whenever \
+                editing files or running multiple commands, and as steps change. Always call \
+                alongside another tool.",
         arguments: &[
             argument(
                 "items",
                 Kind::Steps,
-                "The whole plan, in order: 1 to 12 steps of at most 7 words, with one in_progress. \
-                 It replaces the last one, so send it again when the plan changes",
-            ),
+                "Full plan in order (1-12 steps, <=7 words each, one in_progress). Replaces the \
+                 current plan; don't combine with advance/done/start",
+            )
+            .items_range(1, 12),
             argument(
                 "scope",
                 Kind::OneOf(&["first_task", "continuation", "new_task"]),
-                "Always with items: what this request is to the thread. first_task: nothing is \
-                 finished here yet. new_task: unrelated work, which builds on nothing done, found \
-                 or decided here. Call thread_suggest with ask: true before you plan it. \
-                 continuation: everything else, such as the next iteration, acting on what you \
-                 found, or what a few tool calls settle. Also when you're unsure",
+                "Required with items. first_task: nothing done yet. new_task: unrelated work \
+                 (call thread_suggest with ask: true first). continuation: follow-up, next \
+                 iteration, or unsure",
             ),
             argument(
                 "advance",
                 Kind::Flag,
-                "Finish the step in progress and begin the next. Leave the last step in progress: \
-                 it's finished when your turn ends",
+                "Mark the in_progress step completed and start the next. Leave the last step \
+                 in_progress (finished at turn end). Don't combine with items/done/start",
             ),
-            argument("done", Kind::Numbers, "Steps to finish, counting from 1"),
-            argument("start", Kind::Number, "The step to begin, counting from 1"),
+            argument(
+                "done",
+                Kind::Numbers,
+                "1-based step numbers to mark completed",
+            )
+            .min_items(1)
+            .item_min(1),
+            argument(
+                "start",
+                Kind::Number,
+                "1-based step number to mark in_progress",
+            )
+            .min(1),
         ],
         before: &[renamed("update_plan")],
         loading: ToolLoading::Eager,
+        annotations: Annotations::NON_DESTRUCTIVE,
     },
     Tool {
         name: "thread_suggest",
-        about: "Suggest another thread, as a subthread of this one or top-level. They can start \
-                it from a card while you carry on, or set ask to let them pick before doing an \
-                unrelated request.",
+        about: "Suggest another thread (subthread or top-level). Shows a card the person can \
+                start while you continue, or set ask: true to ask first before doing an \
+                unrelated, cross-project, or split-off request.",
         arguments: &[
-            text("title", "The work in a few words, starting with a verb").required(),
+            text("title", "Work title in a few words, starting with a verb").required(),
             text(
                 "prompt",
-                "Everything the new thread needs to know, with the files and what done looks \
-                 like. It can't see this conversation",
+                "Self-contained prompt with relevant files and done criteria. New threads cannot \
+                 see this conversation",
             )
             .required(),
             argument(
@@ -274,15 +522,14 @@ pub const TOOLS: &[Tool] = &[
             .required(),
             text(
                 "why",
-                "One or two plain sentences: what you noticed, and what the thread would do. \
-                 Required unless ask is true",
+                "1-2 sentences: what you noticed and what the thread would do (required unless \
+                 ask is true)",
             ),
             argument(
                 "ask",
                 Kind::Flag,
-                "Set true only before anything else when the person just asked for a new_task or \
-                 work in another project, or asked to split one off. Returns at once: then end \
-                 your turn",
+                "Set true before any other work when the person asks for a new_task, cross-project \
+                 work, or an explicit split-off. Returns immediately; end your turn",
             ),
             OTHER_PROJECT,
         ],
@@ -291,400 +538,493 @@ pub const TOOLS: &[Tool] = &[
             now: offer_as_suggest,
         }],
         loading: ToolLoading::Eager,
+        annotations: Annotations::NON_DESTRUCTIVE,
     },
     Tool {
         name: "thread_unsuggest",
-        about: "Take back a suggestion that was done here after all or isn't needed anymore.",
-        arguments: &[text("title", "The title you gave it").required()],
+        about: "Withdraw an open suggestion from thread_suggest that was handled here or is no \
+                longer needed.",
+        arguments: &[text("title", "Title of the suggestion to withdraw").required()],
         before: &[],
         loading: ToolLoading::Default,
+        annotations: Annotations::NON_DESTRUCTIVE_IDEMPOTENT,
     },
     Tool {
         name: "thread_start",
-        about: "Start another agent on a separate piece of work, in its own worktree branched from \
-                your last commit. Commit first if it needs your changes. You'll hear automatically \
-                when it finishes, fails, or needs an answer.",
+        about: "Start a subthread in its own worktree branched from your last commit (or another \
+                project's default branch). Commit first if it needs your changes. Wakes you \
+                automatically on finish, failure, or question.",
         arguments: &[
             text(
                 "prompt",
-                "Everything it needs to know. It can't see this conversation",
+                "Self-contained instructions for the subthread. It cannot see this conversation",
             )
             .required(),
-            text("title", "A few words"),
+            text("title", "Short title in a few words"),
             text(
                 "profile",
-                "An agent and account, by name. Defaults to yours. Check profile_list first",
+                "Profile name from profile_list (defaults to yours)",
             ),
             text(
                 "model",
-                "An ID from profile_list. Defaults to yours, or to the profile's own default if \
-                 you name another profile",
+                "Model ID from profile_list (defaults to yours, or the profile's default if \
+                 profile changes)",
             ),
             text(
                 "effort",
-                "One that profile_list has for the model. Defaults to yours, or to the model's \
-                 own default if you name a model or another profile",
+                "Effort level from profile_list for the model (defaults to yours, or the model's \
+                 default)",
             ),
             text(
                 "on",
-                "A device, a tag such as gpu, or anywhere, which ignores CPU, memory and disk. \
-                 Defaults to this device. Check device_list first. If the profile isn't signed in \
-                 there, meh asks the person, and the thread starts once they have",
+                "Device name, tag (e.g. gpu), or \"anywhere\" (any online device, ignoring low \
+                 CPU/memory/disk). Defaults to this device; check device_list first",
             ),
             FILES,
             START_IN,
         ],
         before: &[],
         loading: ToolLoading::Default,
+        annotations: Annotations::MUTATE_OPEN,
     },
     Tool {
         name: "project_list",
-        about: "List the person's projects and their repositories. Check it when work seems to \
-                belong somewhere else, or to start, find, read or message a thread there.",
+        about: "List accessible projects and their repositories. Check before targeting another \
+                project with thread_* or profile_list/device_list.",
         arguments: &[],
         before: &[],
         loading: ToolLoading::Default,
+        annotations: Annotations::READ_ONLY,
     },
     Tool {
         name: "device_list",
-        about: "List devices that could run a subthread, as JSON: load, hardware, and tags, such as \
-                gpu if threads can run CUDA or ROCm. null is unknown, and [] is none. Check before \
-                starting one, and avoid any that's low.",
-        arguments: &[text("tag", "Only ones with this tag"), FOR_PROJECT],
+        about: "List devices that can run a subthread with load, hardware, profiles, and tags \
+                (e.g. gpu for CUDA/ROCm). Check before thread_start; avoid devices with a \
+                non-empty low array.",
+        arguments: &[
+            text("tag", "Filter to devices with this tag (e.g. gpu)"),
+            FOR_PROJECT,
+        ],
         before: &[],
         loading: ToolLoading::Default,
+        annotations: Annotations::READ_ONLY,
     },
     Tool {
         name: "profile_list",
-        about: "List profiles a subthread could use: each one's agent, devices, what's left of its \
-                limits, models and efforts. Check before starting a subthread with a profile, model \
-                or effort other than yours. Avoid one that's out.",
+        about: "List profiles usable for subthreads: agent, devices, remaining usage quota, \
+                models, and efforts. Check before passing profile/model/effort to thread_start; \
+                avoid exhausted profiles.",
         arguments: &[FOR_PROJECT],
         before: &[],
         loading: ToolLoading::Default,
+        annotations: Annotations::READ_ONLY,
     },
     Tool {
         name: "thread_send",
-        about: "Send a message to a thread, also one in another project.",
+        about: "Send a message to another thread (waking it if idle), including in another \
+                project. Own subthreads wake you when done; for unrelated threads use wait. To \
+                answer a question, use thread_answer.",
         arguments: &[
             THREAD,
-            text("message", "What to say").required(),
+            text("message", "Message text to send").required(),
             FILES,
             ITS_PROJECT,
         ],
         before: &[],
         loading: ToolLoading::Default,
+        annotations: Annotations::MUTATE_OPEN,
     },
     Tool {
         name: "wait",
-        about: "Wait for checks, a review, a GitHub run, some time, or an unrelated thread. Your \
-                own subthreads wake you automatically. Returns at once: end your turn, and never \
-                poll or sleep.",
+        about: "Pause until CI checks, a PR review, a GitHub run/PR/commit URL, an unrelated \
+                thread, or a duration completes. Own subthreads wake you automatically. Returns \
+                immediately; end your turn instead of polling.",
         arguments: &[
             argument(
                 "on",
                 Kind::List,
-                "checks, review, a link to a GitHub run, commit or pull request, or an unrelated \
-                 thread's name or link (your own subthreads wake you automatically). checks are \
-                 your pull request's, or else your last push's. Leave it out to wait for some time",
-            ),
+                "Targets: \"checks\" (PR or last push), \"review\", GitHub run/commit/PR URL, or \
+                 unrelated thread branch/link/ID. Omit for a timer",
+            )
+            .min_items(1),
             text(
                 "why",
-                "What you expect by then, in a few words, such as Apple to notarize the app",
-            ),
+                "Short label for a timer or single GitHub URL wait (e.g. \"Apple to notarize\"). \
+                 Ignored for checks/review/thread waits",
+            )
+            .max_length(120),
             text(
                 "deadline",
-                "How long at most, such as 30m or 2h. Default 1h, at most a day. A new wait for \
-                 some time replaces the one before",
+                "Max wait duration, e.g. 30m, 2h, 1h30m (default 1h, max 24h). Replaces any prior \
+                 timer wait",
             ),
         ],
         before: &[],
         loading: ToolLoading::Eager,
+        annotations: Annotations::NON_DESTRUCTIVE,
     },
     Tool {
         name: "thread_read",
-        about: "Read a thread's state, latest messages and changed files, also of one in another \
-                project. If one of yours runs on another device, its commits come here as a branch.",
+        about: "Read a thread's state, messages, changed files, and any pending question \
+                (including in another project). Fetches commits as a local branch for \
+                same-project threads on another device.",
         arguments: &[
             THREAD,
-            argument("limit", Kind::Number, "How many messages. Default 3"),
+            argument(
+                "limit",
+                Kind::Number,
+                "Number of messages to return (1-20, default 3)",
+            )
+            .range(1, 20)
+            .default_number(3),
             argument(
                 "at",
                 Kind::Number,
-                "Read around this number from thread_search, not the latest",
-            ),
+                "Message seq number (from thread_search or thread_read) to center the window on \
+                 instead of latest",
+            )
+            .min(1),
+            argument(
+                "text_offset",
+                Kind::Number,
+                "Byte offset into the message at `at` to continue reading truncated text \
+                 (requires at)",
+            )
+            .min(0),
             ITS_PROJECT,
         ],
         before: &[],
         loading: ToolLoading::Default,
+        annotations: Annotations::NON_DESTRUCTIVE_IDEMPOTENT,
     },
     Tool {
         name: "thread_search",
-        about: "Find what was said and done before in a project's threads, archived ones too: \
-                messages, answers, commands, files and pull requests. Newest first.",
+        about: "Search a project's open and archived threads (messages, answers, commands, \
+                changed files, PRs), newest first. Pass words, file, or both.",
         arguments: &[
             text(
                 "words",
-                "A few words. Each has to be there, or the start of a longer one",
+                "Space-separated search terms (all must match, prefix matching supported). \
+                 Required if file is omitted",
             ),
             text(
                 "file",
-                "Only threads that changed a file with this in its path. Without words, all of those",
+                "Path substring of a changed file to filter by. Required if words is omitted",
             ),
             IN_PROJECT,
+            argument(
+                "limit",
+                Kind::Number,
+                "Max matching threads to return (1-20, default 20)",
+            )
+            .range(1, 20)
+            .default_number(20),
         ],
         before: &[],
         loading: ToolLoading::Default,
+        annotations: Annotations::READ_ONLY,
     },
     Tool {
         name: "thread_list",
-        about: "List your subthreads, or every open thread in a project.",
+        about: "List open subthreads or all open threads in a project, with their thread \
+                identifiers and states. For archived threads, use thread_search.",
         arguments: &[
             argument(
                 "scope",
                 Kind::OneOf(&["children", "project"]),
-                "Defaults to children, your subthreads. With another project, it's always \
-                 all of them",
-            ),
+                "\"children\" (your subthreads, default) or \"project\" (all open threads). \
+                 Always \"project\" when querying another project",
+            )
+            .default_text("children"),
             IN_PROJECT,
+            argument(
+                "limit",
+                Kind::Number,
+                "Max threads to return, most recently active first (1-100, default 50)",
+            )
+            .range(1, 100)
+            .default_number(50),
+            argument(
+                "offset",
+                Kind::Number,
+                "Skip this many threads for pagination (default 0)",
+            )
+            .min(0)
+            .default_number(0),
         ],
         before: &[],
         loading: ToolLoading::Default,
+        annotations: Annotations::READ_ONLY,
     },
     Tool {
         name: "thread_adopt",
-        about: "Take over an open thread and those below it, as if you had started it: its \
-                results and questions come to you. Only when the person asks you to coordinate \
-                that thread. To write to one, use thread_send.",
+        about: "Take ownership of an open thread (and its subthreads) so its results and \
+                questions come to you. Only use when the person asks you to coordinate it. To \
+                message a thread, use thread_send.",
         arguments: &[THREAD, ITS_PROJECT],
         before: &[],
         loading: ToolLoading::Default,
+        annotations: Annotations::MUTATE_IDEMPOTENT,
     },
     Tool {
         name: "thread_stop",
-        about: "Stop one of your subthreads, and all it left running.",
+        about: "Stop a running subthread and its background processes. Holds the subthread \
+                without deleting or archiving it; use thread_update to archive.",
         arguments: &[THREAD],
         before: &[],
         loading: ToolLoading::Default,
+        annotations: Annotations::MUTATE_IDEMPOTENT,
     },
     Tool {
         name: "thread_answer",
-        about: "Answer a question of a thread directly below yours, in place of the person. Only if you \
-                know the answer from your task or conversation. Otherwise leave it for them: they \
-                were asked too.",
+        about: "Answer a direct subthread's pending question on behalf of the person. Only call \
+                if you know the answer from your task or context; otherwise leave it for the \
+                person.",
         arguments: &[
             THREAD,
-            text("question", "The question's ID, from its news or thread_read").required(),
-            text("answer", "One of its choices, or your own words").required(),
+            text(
+                "question",
+                "Question ID from the subthread wake-up message or thread_read",
+            )
+            .required(),
+            text("answer", "Selected choice text or a freeform answer").required(),
         ],
         before: &[],
         loading: ToolLoading::Default,
+        annotations: Annotations::MUTATE,
     },
     Tool {
         name: "thread_update",
-        about: "Rename your thread or one below it, or archive one below it that's done and \
-                whose work you've taken in. Archive from the bottom up, one at a time.",
+        about: "Rename this thread or a subthread, or archive a finished subthread after taking \
+                in its work (bottom-up, one at a time). Cannot archive your own thread.",
         arguments: &[
             text(
                 "thread",
-                "Its name, or the start of its ID. Yours if you leave it out",
+                "Subthread branch name, link, ID prefix, or PR (e.g. #482). Omit to rename your \
+                 own thread (required for archive)",
             ),
-            text("title", "A new title, of a few words. Not together with archive"),
+            text("title", "New short title. Mutually exclusive with archive"),
             argument(
                 "archive",
                 Kind::Flag,
-                "Archive it. Its worktree goes an hour later. Its commits and conversation stay",
+                "Set true to archive the subthread (worktree removed after 1h; commits and \
+                 history stay). Mutually exclusive with title",
             ),
         ],
         before: &[],
         loading: ToolLoading::Default,
+        annotations: Annotations::MUTATE_IDEMPOTENT,
     },
     Tool {
         name: "user_ask",
-        about: "Ask the person to decide something only they can. They see it once your turn \
-                ends, and the answer comes as a message. For a password or key, use user_secret.",
+        about: "Ask the person to make a decision only they can make. Shown when your turn ends; \
+                their answer arrives as a message. For passwords or API keys, use user_secret.",
         arguments: &[
             text(
                 "question",
-                "One short question, in a paragraph of its own. Then what they need to know to \
-                 answer it, in Markdown. They may read only this, so don't refer to your other \
-                 text",
+                "Short question as the first paragraph, followed by self-contained Markdown \
+                 context (the person may read only this)",
             )
             .required(),
-            argument("choices", Kind::List, "What they can choose from. Up to 9"),
+            argument("choices", Kind::List, "Optional list of up to 9 choices").max_items(9),
             argument(
                 "pick",
                 Kind::Number,
-                "The choice you'd make, counting from 1",
-            ),
+                "1-based index of your recommended choice (requires choices)",
+            )
+            .range(1, 9),
         ],
         before: &[renamed("ask_user")],
         loading: ToolLoading::Eager,
+        annotations: Annotations::NON_DESTRUCTIVE,
     },
     Tool {
         name: "user_secret",
-        about: "Ask the person for one password or key. They see it once your turn ends, and a \
-                message says which file it's in. Never print it: what a command prints is kept.",
+        about: "Request a temporary password or API key from the person. Shown at turn end; the \
+                reply gives the temp file path. Never print the secret (command output is \
+                persisted).",
         arguments: &[
             text(
                 "name",
-                "What it's called, such as STRIPE_API_KEY: letters, digits and _",
+                "Secret identifier, e.g. STRIPE_API_KEY (letters, digits, and _)",
             )
             .required(),
             text(
                 "why",
-                "What you need it for, and where they find it. One or two sentences",
+                "1-2 sentences explaining why it's needed and where to find it (max 500 chars)",
             )
-            .required(),
+            .required()
+            .max_length(500),
             argument(
                 "minutes",
                 Kind::Number,
-                "How long you need it. Defaults to 60, and 1440 at most. Then meh deletes it",
-            ),
+                "Lifetime in minutes before meh deletes it (1-1440, default 60)",
+            )
+            .range(1, 1440)
+            .default_number(60),
         ],
         before: &[],
-        loading: ToolLoading::Default,
+        loading: ToolLoading::Eager,
+        annotations: Annotations::NON_DESTRUCTIVE,
     },
     Tool {
         name: "user_reply",
-        about: "Send the person something mid-turn that they should see word for word, such as a \
-                draft or a snippet, while you carry on. Not for progress or your final answer: \
-                write those as usual. To ask something, use user_ask.",
-        arguments: &[text("message", "What they should see, in Markdown").required()],
+        about: "Send verbatim Markdown mid-turn (e.g. a draft or snippet) while you continue \
+                working. Not for progress updates or your final reply (write those normally). To \
+                ask a question, use user_ask.",
+        arguments: &[text("message", "Markdown content shown verbatim to the person").required()],
         before: &[renamed("reply")],
         loading: ToolLoading::Eager,
+        annotations: Annotations::NON_DESTRUCTIVE,
     },
     Tool {
         name: "user_notify",
-        about: "Leave a one-line note in the conversation, without waiting for anything.",
-        arguments: &[text("message", "One sentence").required()],
+        about: "Post a compact one-line status milestone in the timeline without pausing. For \
+                verbatim text or drafts, use user_reply; for questions, use user_ask.",
+        arguments: &[text("message", "One-line status note").required()],
         before: &[renamed("notify")],
         loading: ToolLoading::Default,
+        annotations: Annotations::NON_DESTRUCTIVE,
     },
     Tool {
         name: "goal_update",
-        about: "Say that a goal the person set is met, or that you're stuck on it. Only for a goal \
-                that meh told you of by name: never make one up. While it's open, meh starts another \
-                turn each time yours ends.",
+        about: "Report progress on a named goal meh gave you (never invent a goal name). While a \
+                goal stays open, meh starts another turn each time yours ends.",
         arguments: &[
-            text("goal", "The name meh gave it").required(),
+            text("goal", "Exact goal name given by meh").required(),
             argument(
                 "status",
                 Kind::OneOf(&["met", "blocked", "dropped"]),
-                "met only once you checked that all of it is true. blocked when only the person can \
-                 get you further. dropped only when they said to give it up",
+                "met: verified complete. blocked: only the person can unblock. dropped: only \
+                 after the person asked to drop it",
             )
             .required(),
             text(
                 "note",
-                "In a sentence or two, for the person: what proves it, what you need, or why it's \
-                 dropped",
+                "1-2 sentences for the person: proof of completion, what you need, or why \
+                 dropped (max 1000 chars)",
             )
-            .required(),
+            .required()
+            .max_length(1000),
         ],
         before: &[],
         loading: ToolLoading::Default,
+        annotations: Annotations::NON_DESTRUCTIVE_IDEMPOTENT,
     },
     Tool {
         name: "html_check",
-        about: "See a page you wrote before html_show shows it: a picture at its real width and in \
-                the app's look, its height, and what went wrong. Only you see it. Never use a \
-                server or a browser for that.",
-        arguments: &[
-            text("html", "The page, written the way html_show says"),
-            PAGE_FILE,
-            argument("width", Kind::Number, "Defaults to 700. A phone has 360"),
-            argument(
-                "theme",
-                Kind::OneOf(&["dark", "light"]),
-                "Defaults to dark. They may use either",
-            ),
-        ],
-        before: &[],
-        loading: ToolLoading::Default,
-    },
-    Tool {
-        name: "html_show",
-        about: "Show a page you wrote in the conversation: a diagram, a chart, a mockup, something \
-                to try. Use html_check first. Markdown and tables go in your answer.",
+        about: "Render an HTML page off-screen to inspect screenshots, dimensions, overflow, and \
+                console errors before calling html_show. Only you see the output; don't start a \
+                browser/server for this.",
         arguments: &[
             text(
                 "html",
-                "One file with its CSS and scripts inline, since nothing loads from the web. A \
-                 frame needs srcdoc. It's about 700px wide and as tall as its content, so don't use vh. It already has the \
-                 app's background, font and margin. For colours that follow the theme, use \
-                 var(--text), --quiet, --line, --raise-2 (a box), --news, --needs-you, --failed, \
-                 --open (good), and --series-1 to --series-8. Those suit a diagram or a chart. A page \
-                 that's a design of its own, such as a mockup, a game or another product's look, \
-                 should have its own colours, type and background",
+                "Self-contained HTML (inline CSS/JS, no external loads, srcdoc for iframes, avoid \
+                 vh). Mutually exclusive with file",
             ),
             PAGE_FILE,
-            text("title", "A few words"),
+            argument(
+                "width",
+                Kind::Number,
+                "Viewport width in px (240-1600, default 700; phone is 360)",
+            )
+            .range(240, 1600)
+            .default_number(700),
+            argument(
+                "theme",
+                Kind::OneOf(&["dark", "light"]),
+                "Theme to preview (dark or light, default dark)",
+            )
+            .default_text("dark"),
+        ],
+        before: &[],
+        loading: ToolLoading::Default,
+        annotations: Annotations::READ_ONLY,
+    },
+    Tool {
+        name: "html_show",
+        about: "Display a self-contained HTML page inline in the conversation (diagram, chart, \
+                mockup, interactive widget). Verify with html_check first. Put Markdown and \
+                tables in your reply.",
+        arguments: &[
+            text(
+                "html",
+                "Inline HTML/CSS/JS (no external URLs; srcdoc for iframes; ~700px wide, avoid \
+                 vh). Theme vars: --text, --quiet, --line, --raise-2, --news, --needs-you, \
+                 --failed, --open, --series-1..8. Mutually exclusive with file",
+            ),
+            PAGE_FILE,
+            text("title", "Short title for the page"),
         ],
         before: &[Before {
             name: "show",
             now: only_html,
         }],
         loading: ToolLoading::Default,
+        annotations: Annotations::NON_DESTRUCTIVE,
     },
     Tool {
         name: "file_show",
-        about: "Show files in the conversation: reports, images, 3D models, tables or data. One \
-                call is one delivery, and links in Markdown open sibling files shown with it. A \
-                path in text isn't a delivery.",
+        about: "Deliver files inline in the conversation (Markdown reports, images, .glb 3D \
+                models, CSV, JSON, code, audio; max 50 MB/call). Markdown links open sibling \
+                files included in the same call.",
         arguments: &[
-            argument(
-                "files",
-                Kind::List,
-                "Paths of files to show (Markdown, images, .glb, CSV, JSON, code, audio, or any file). \
-                 Relative links inside a Markdown file open sibling files included in the same call",
-            )
-            .required(),
-            text(
-                "title",
-                "A short label for what you're showing, such as Critic report",
-            ),
+            argument("files", Kind::List, "Paths of files to deliver together")
+                .required()
+                .min_items(1),
+            text("title", "Short delivery label (e.g. Critic report)"),
         ],
         before: &[renamed("image_show")],
         loading: ToolLoading::Default,
+        annotations: Annotations::NON_DESTRUCTIVE,
     },
     Tool {
         name: "page_open",
-        about: "Open a website for the person, in a tab beside the conversation. Run your dev \
-                server on $PORT first.",
+        about: "Open an HTTP(S) URL or local dev server port in a tab beside the conversation. \
+                For local dev servers, listen on $PORT first. For static self-contained HTML, \
+                use html_show.",
         arguments: &[
-            text("url", "A URL, or a port on this device").required(),
-            text("title", "What the page is, in a few words. The tab's name"),
+            text("url", "http(s):// URL or local port number (e.g. \"3000\")").required(),
+            text("title", "Short tab title"),
         ],
         before: &[renamed("preview")],
         loading: ToolLoading::Default,
+        annotations: Annotations {
+            open_world: true,
+            ..Annotations::NON_DESTRUCTIVE_IDEMPOTENT
+        },
     },
     Tool {
         name: "panel_list",
-        about: "List the panels beside the conversation, such as the terminal, live screens and what \
-                extensions show",
+        about: "List open panels beside the conversation (terminal, live screens, and extension \
+                panels). Use panel_read with a returned name to inspect one.",
         arguments: &[],
         before: &[],
         loading: ToolLoading::Default,
+        annotations: Annotations::READ_ONLY,
     },
     Tool {
         name: "panel_read",
-        about: "See a panel beside the conversation as the person does. Use it when they say this or \
-                here and you can't tell what they mean.",
-        arguments: &[text("panel", "Its name, from panel_list").required()],
+        about: "Inspect a panel beside the conversation as the person sees it (text truncated to \
+                20,000 chars, plus screenshot for live screens). Get names from panel_list.",
+        arguments: &[text("panel", "Panel name from panel_list").required()],
         before: &[],
         loading: ToolLoading::Default,
+        annotations: Annotations::READ_ONLY,
     },
     Tool {
         name: "settings_read",
         about: "Start here when they ask for an extension or a connector, also with a GitHub \
                 repository. Says what meh itself has and what you can change in it. Never clone \
                 or copy one yourself. Call it before settings_change.",
-        arguments: &[
-            text("about", "What you want to see or change, such as extensions").required(),
-        ],
+        arguments: &[text(
+            "about",
+            "What you want to see or change, such as extensions",
+        )
+        .required()],
         before: &[],
         loading: ToolLoading::Default,
+        annotations: Annotations::READ_ONLY,
     },
     Tool {
         name: "settings_change",
@@ -702,74 +1042,99 @@ pub const TOOLS: &[Tool] = &[
         ],
         before: &[],
         loading: ToolLoading::Default,
+        annotations: Annotations::MUTATE,
     },
     Tool {
         name: "extension_try",
-        about: "Write a new panel for meh, beside this thread. To install an extension that \
-                exists, use settings_read. The first call makes a sample to change, and says how. \
-                Later ones say what it drew, or what's wrong.",
+        about: "Scaffold, test, and preview a new meh extension beside this thread (to install an \
+                existing one, use settings_read). First call creates a starter; later calls run \
+                tests and report output/errors.",
         arguments: &[text(
             "folder",
-            "Where it is or will be in this worktree, such as coverage. Its name comes from this: \
-             lowercase letters, digits and hyphens",
+            "Relative folder path in this thread's workspace (e.g. coverage). Leaf name must be \
+             lowercase letters, digits, and hyphens",
         )
         .required()],
         before: &[],
         loading: ToolLoading::Default,
+        annotations: Annotations::MUTATE,
     },
     Tool {
         name: "skill_load",
-        about: "Get a skill before you follow it. Call it when a skill says so, or when a skill, a \
-                connector or the person names one you don't have. You get its instructions, and a \
-                folder with all its files.",
+        about: "Load a skill's instructions and read-only files directory before following it. \
+                Call when a skill, connector, or the person names one you don't have.",
         arguments: &[text(
             "skill",
-            "Its whole name, such as sentry:debug-issue, or its connector and address, such as \
-             sentry:skill://debug-issue/SKILL.md",
+            "Full skill name (e.g. sentry:debug-issue) or connector URI (e.g. \
+             sentry:skill://debug-issue/SKILL.md)",
         )
         .required()],
         before: &[],
         loading: ToolLoading::Default,
+        annotations: Annotations::READ_ONLY,
     },
     Tool {
         name: "skill_list",
-        about: "Find skills from connectors and repositories, also those turned on since you \
-                started. Get one with skill_load.",
+        about: "List or search enabled skills from connectors and repositories (paginated). Load \
+                a skill with skill_load; disabled skills can still be requested by full name.",
         arguments: &[
-            text("search", "Words in its name or what it's for"),
-            text("cursor", "From the answer before"),
-        ],
-        before: &[],
-        loading: ToolLoading::Default,
-    },
-    Tool {
-        name: "pr_open",
-        about: "Push this thread's own branch and open its pull request, or add to the open one. \
-                That's how work lands, unless the person or the project says otherwise. Uses the \
-                person's sign-in, and meh watches it.",
-        arguments: &[
-            text("title", "Title").required(),
-            text("body", "Description, in Markdown").required(),
-            argument(
-                "ready",
-                Kind::Flag,
-                "Ready for review. Without this it's a draft",
+            text(
+                "search",
+                "Space-separated words matching skill name, source, or description",
+            ),
+            text(
+                "cursor",
+                "Pagination cursor from a previous skill_list response (keep the same search if \
+                 filtering)",
             ),
         ],
         before: &[],
+        loading: ToolLoading::Default,
+        annotations: Annotations::READ_ONLY,
+    },
+    Tool {
+        name: "pr_open",
+        about: "Push this thread's branch and open a pull request, or push commits to its \
+                existing open PR (leaving title, body, and draft state unchanged). Uses the \
+                person's GitHub sign-in.",
+        arguments: &[
+            text(
+                "title",
+                "Concise PR title (required when opening a new PR; ignored if one is already open)",
+            ),
+            text(
+                "body",
+                "PR description in Markdown (required when opening a new PR; ignored if one is \
+                 already open)",
+            ),
+            argument(
+                "draft",
+                Kind::Flag,
+                "Open as a draft PR (default true; set false when ready for review)",
+            )
+            .default_flag(true),
+        ],
+        before: &[],
         loading: ToolLoading::Eager,
+        annotations: Annotations::MUTATE_OPEN,
     },
     Tool {
         name: "pr_status",
-        about: "Read your own pull request's checks, reviews and comments, as meh has them for \
-                everybody. For all else on GitHub, use gh if you have it.",
+        about: "Read this thread's pull request state, checks, reviews, and unresolved comments \
+                (cached up to 1m). For other PRs or GitHub tasks, use gh if available.",
         arguments: &[argument(
             "number",
             Kind::Number,
-            "Which of yours, if you have several. Defaults to the one from the branch you're on",
-        )],
+            "PR number (e.g. 482) if this thread has multiple PRs. Defaults to the current \
+             branch's PR",
+        )
+        .min(1)],
         before: &[],
         loading: ToolLoading::Default,
+        annotations: Annotations {
+            open_world: true,
+            ..Annotations::READ_ONLY
+        },
     },
 ];
 
@@ -793,8 +1158,29 @@ pub fn as_now(name: &str, arguments: Value) -> Result<(&str, Value), &'static st
     match TOOLS.iter().find_map(before) {
         Some((name, now)) => Ok((name, now(arguments)?)),
         None if name == "wait" => Ok((name, waits_as_now(arguments))),
+        None if name == "pr_open" => Ok((name, pr_open_as_now(arguments)?)),
         None => Ok((name, arguments)),
     }
+}
+
+fn pr_open_as_now(mut arguments: Value) -> Result<Value, &'static str> {
+    let Some(all) = arguments.as_object_mut() else {
+        return Ok(arguments);
+    };
+    if let Some(ready) = all.get("ready") {
+        let ready = match ready {
+            Value::Null => None,
+            Value::Bool(ready) => Some(*ready),
+            _ => return Err("ready must be a boolean"),
+        };
+        all.remove("ready");
+        if let Some(ready) = ready
+            && !all.contains_key("draft")
+        {
+            all.insert("draft".to_owned(), json!(!ready));
+        }
+    }
+    Ok(arguments)
 }
 
 fn waits_as_now(mut arguments: Value) -> Value {
@@ -910,6 +1296,41 @@ mod tests {
     }
 
     #[test]
+    fn pr_open_ready_translates_to_draft() {
+        assert_eq!(
+            as_now("pr_open", json!({"title": "A", "body": "B", "ready": true})),
+            Ok((
+                "pr_open",
+                json!({"title": "A", "body": "B", "draft": false})
+            ))
+        );
+        assert_eq!(
+            as_now(
+                "pr_open",
+                json!({"title": "A", "body": "B", "ready": false})
+            ),
+            Ok(("pr_open", json!({"title": "A", "body": "B", "draft": true})))
+        );
+        assert_eq!(
+            as_now(
+                "pr_open",
+                json!({"title": "A", "body": "B", "draft": false, "ready": false})
+            ),
+            Ok((
+                "pr_open",
+                json!({"title": "A", "body": "B", "draft": false})
+            ))
+        );
+        assert!(
+            as_now(
+                "pr_open",
+                json!({"title": "A", "body": "B", "ready": "true"})
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
     fn a_wait_asked_for_the_way_it_was_before_still_works() {
         let is = |before: Value, now: Value| {
             assert_eq!(
@@ -936,6 +1357,11 @@ mod tests {
         let page = json!({"kind": "html", "title": "Two", "content": "<p>Hi"});
         let now = json!({"html": "<p>Hi", "title": "Two"});
         assert_eq!(as_now("show", page), Ok(("html_show", now)));
+        let no_title = json!({"kind": "html", "content": "<p>Hi"});
+        assert_eq!(
+            as_now("show", no_title),
+            Ok(("html_show", json!({"html": "<p>Hi"})))
+        );
         for other in [json!({"content": "# Hi"}), json!({"kind": "table"})] {
             assert!(as_now("show", other).unwrap_err().contains("your answer"));
         }
@@ -960,17 +1386,32 @@ mod tests {
         };
         let ask = named("user_ask");
         assert_eq!(ask["inputSchema"]["required"], json!(["question"]));
+        assert_eq!(ask["inputSchema"]["additionalProperties"], json!(false));
         let choices = &ask["inputSchema"]["properties"]["choices"];
         assert_eq!(choices["type"], "array");
         assert_eq!(choices["items"], json!({"type": "string"}));
+        assert_eq!(choices["maxItems"], json!(9));
         let wait = &named("wait")["inputSchema"]["properties"];
         assert_eq!(wait["on"]["type"], "array");
+        assert_eq!(wait["on"]["minItems"], json!(1));
         assert_eq!(wait.as_object().unwrap().len(), 3);
+        let pr_open = named("pr_open");
+        assert_eq!(
+            pr_open["inputSchema"]["properties"]["draft"]["default"],
+            json!(true)
+        );
+        assert_eq!(pr_open["annotations"]["destructiveHint"], json!(true));
+        assert_eq!(
+            named("pr_status")["annotations"]["readOnlyHint"],
+            json!(true)
+        );
         assert!(
             all.as_array()
                 .unwrap()
                 .iter()
-                .all(|tool| tool.get("_meta").is_none())
+                .all(|tool| tool.get("_meta").is_none()
+                    && tool["inputSchema"]["additionalProperties"] == json!(false)
+                    && tool["annotations"].is_object())
         );
     }
 
@@ -993,6 +1434,7 @@ mod tests {
             "thread_suggest",
             "wait",
             "user_ask",
+            "user_secret",
             "user_reply",
             "pr_open",
         ]

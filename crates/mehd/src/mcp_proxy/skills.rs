@@ -44,9 +44,21 @@ async fn loads(
     Ok(copy)
 }
 
-fn asked_for(arguments: &Value) -> &str {
-    let skill = arguments["skill"].as_str().unwrap_or_default().trim();
-    skill.trim_start_matches(['$', '/'])
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LoadAsked {
+    #[serde(default)]
+    skill: String,
+}
+
+fn asked_for(arguments: &Value) -> Result<String, String> {
+    let arguments = match arguments {
+        Value::Null => serde_json::json!({}),
+        other => other.clone(),
+    };
+    let parsed: LoadAsked = serde_json::from_value(arguments).map_err(|e| e.to_string())?;
+    let skill = parsed.skill.trim().trim_start_matches(['$', '/']);
+    Ok(skill.to_owned())
 }
 
 impl McpProxy {
@@ -57,7 +69,7 @@ impl McpProxy {
     ) -> Result<String, String> {
         let project = local_device.worker().project(thread);
         let project = project.map_err(|error| error.to_string())?;
-        Ok(listed::told(&local_device.skills_offered(project), asked))
+        listed::told(&local_device.skills_offered(project), asked)
     }
 
     pub async fn load_skill(
@@ -66,7 +78,8 @@ impl McpProxy {
         thread: ThreadId,
         asked: &Value,
     ) -> Result<String, String> {
-        let asked = asked_for(asked);
+        let asked = asked_for(asked)?;
+        let asked = asked.as_str();
         let project = local_device.worker().project(thread);
         let project = project.map_err(|error| error.to_string())?;
         let offers = || local_device.skill_offered_as(project, asked);
@@ -111,8 +124,8 @@ mod tests {
     #[test]
     fn a_skill_is_found_as_its_written_in_a_message_too() {
         for asked in ["a:b", " $a:b", "/a:b "] {
-            assert_eq!(asked_for(&json!({"skill": asked})), "a:b");
+            assert_eq!(asked_for(&json!({"skill": asked})).unwrap(), "a:b");
         }
-        assert_eq!(asked_for(&json!({})), "");
+        assert_eq!(asked_for(&json!({})).unwrap(), "");
     }
 }

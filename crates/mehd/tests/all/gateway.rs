@@ -2161,13 +2161,14 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         refused.to_string(),
         "no device is tagged huge\n  Try: anywhere, or device_list to see them"
     );
-    let started = use_tool("thread_start", json!({"prompt": "Train it", "on": "big"}))
-        .await
-        .unwrap();
-    assert!(
-        started.starts_with("Started \"Train it\" on gpu-01 as "),
-        "{started}"
-    );
+    let started: Value = serde_json::from_str(
+        &use_tool("thread_start", json!({"prompt": "Train it", "on": "big"}))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(started["title"], "Train it", "{started}");
+    assert_eq!(started["device"], "gpu-01", "{started}");
     let child = there.worker().all().unwrap().into_keys().next().unwrap();
     assert!(
         here.worker().summary(child).is_err(),
@@ -2182,8 +2183,9 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
 
     tokio::spawn(here.clone().bring_facts_to_threads());
     let wait = json!({"on": [child]});
-    let waits = use_tool("wait", wait.clone()).await.unwrap();
-    assert!(waits.contains("End your turn now"), "{waits}");
+    let waits: Value =
+        serde_json::from_str(&use_tool("wait", wait.clone()).await.unwrap()).unwrap();
+    assert_eq!(waits["next"], "end_turn", "{waits}");
     let said = async || here.worker().last_message(parent).unwrap().unwrap();
     let was_told = |said: &String| said.contains("You were waiting for \"Train it\".");
     let waited = meh_testing::until(said, was_told).await;
@@ -2218,18 +2220,27 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     assert_eq!(wakes, 1, "nobody asked for that turn, on any device");
     git(&folder, &format!("merge -q devices/gpu-01/{name}"));
     assert!(folder.join("model").exists(), "its commits came back");
-    let read = use_tool("thread_read", json!({"thread": format!("meh/{name}")}))
-        .await
-        .unwrap();
+    let read: Value = serde_json::from_str(
+        &use_tool("thread_read", json!({"thread": format!("meh/{name}")}))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(read["device"], "gpu-01", "{read}");
     assert!(
-        read.contains("model +1 -0") && read.contains("It runs on gpu-01"),
+        read["changed_files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["path"] == "model" && f["added"] == 1 && f["removed"] == 0),
         "{read}"
     );
-    let list = use_tool("thread_list", json!({})).await.unwrap();
-    assert!(
-        list.starts_with(&format!("{name} \"Train it\": finished, on gpu-01")),
-        "{list}"
-    );
+    let list: Value =
+        serde_json::from_str(&use_tool("thread_list", json!({})).await.unwrap()).unwrap();
+    assert_eq!(list["threads"][0]["thread"], name, "{list}");
+    assert_eq!(list["threads"][0]["title"], "Train it", "{list}");
+    assert_eq!(list["threads"][0]["state"], "finished", "{list}");
+    assert_eq!(list["threads"][0]["device"], "gpu-01", "{list}");
     let from = Some(Sender {
         thread: parent,
         title: "Parent".into(),
@@ -2266,17 +2277,26 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     let its_question = async || there.worker().summary(child).unwrap().question;
     let question = meh_testing::until(its_question, Option::is_some).await;
     let reads = async || use_tool("thread_read", json!({"thread": child})).await;
-    let shows_it = |read: &Result<String, _>| read.as_ref().is_ok_and(|read| read.contains(&asked));
-    let read = meh_testing::until(reads, shows_it).await.unwrap();
-    assert!(read.contains("2. The big one"), "{read}");
+    let shows_it = |read: &Result<String, _>| {
+        read.as_ref().is_ok_and(|raw| {
+            serde_json::from_str::<Value>(raw)
+                .ok()
+                .is_some_and(|v| v["question"]["text"] == asked)
+        })
+    };
+    let read: Value =
+        serde_json::from_str(&meh_testing::until(reads, shows_it).await.unwrap()).unwrap();
+    assert_eq!(read["question"]["choices"][1], "The big one", "{read}");
     use_tool("wait", wait.clone()).await.unwrap();
     let said = async || told(&here, parent);
     let points_to_it = |told: &String| told.contains("Its whole question is in thread_read");
     meh_testing::until(said, points_to_it).await;
     let answer = json!({"thread": child, "question": question, "answer": "The big one"});
     for _ in 0..2 {
-        let answered = use_tool("thread_answer", answer.clone()).await.unwrap();
-        assert_eq!(answered, "Sent.");
+        let answered: Value =
+            serde_json::from_str(&use_tool("thread_answer", answer.clone()).await.unwrap())
+                .unwrap();
+        assert_eq!(answered["answered"], true, "{answered}");
     }
     let said = async || there.worker().last_message(child).unwrap().unwrap();
     let heard = |said: &String| said.contains("\"Parent\", not the person, answered");
@@ -2285,19 +2305,26 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     there.worker().settled().await;
     assert!(there.worker().hold_turns());
     let once_more = json!({"thread": child, "message": "Once more"});
-    let sent = use_tool("thread_send", once_more).await.unwrap();
-    assert_eq!(sent, "Sent.");
-    let waits = use_tool("wait", wait.clone()).await.unwrap();
-    assert!(waits.contains("End your turn now"), "{waits}");
+    let sent: Value =
+        serde_json::from_str(&use_tool("thread_send", once_more).await.unwrap()).unwrap();
+    assert_eq!(sent["sent"], true, "{sent}");
+    let waits: Value =
+        serde_json::from_str(&use_tool("wait", wait.clone()).await.unwrap()).unwrap();
+    assert_eq!(waits["next"], "end_turn", "{waits}");
     remote.app.ask(StopThread { thread: child }).await.unwrap();
     let its_note = |told: &String| told.contains("needs you.");
     meh_testing::until(async || told(&here, parent), its_note).await;
     let and_this = json!({"thread": child, "message": "And this"});
-    let sent = use_tool("thread_send", and_this).await.unwrap();
-    assert_eq!(
-        sent,
-        "Sent, but your message waits for the person. They stopped the thread, and it goes on \
-         once they say so. Don't wait for an answer."
+    let sent: Value =
+        serde_json::from_str(&use_tool("thread_send", and_this).await.unwrap()).unwrap();
+    assert_eq!(sent["sent"], true, "{sent}");
+    assert_eq!(sent["held_for_person"], true, "{sent}");
+    assert!(
+        sent["reason"]
+            .as_str()
+            .unwrap()
+            .contains("stopped the thread"),
+        "{sent}"
     );
     use_tool("wait", wait).await.unwrap();
     let is_told_again = |told: &String| told.matches("needs you.").count() == 2;
@@ -2323,12 +2350,30 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         name: "Work, Claude".into(),
     });
     change(&remote.app, [add, name]).await;
-    let models = "Models:\n  big-1 \"Big\" (default). Efforts: low, high (default)";
-    let theirs = format!("\"Work, Claude\": Claude Code, on gpu-01. Billed per use. {models}");
+    let has_work = |all: &String| {
+        serde_json::from_str::<Value>(all).ok().is_some_and(|v| {
+            v["profiles"].as_array().is_some_and(|profiles| {
+                profiles.iter().any(|p| {
+                    p["name"] == "Work, Claude"
+                        && p["agent"] == "Claude Code"
+                        && p["devices"] == json!(["gpu-01"])
+                        && p["quota"] == "Billed per use"
+                        && p["models"][0]["id"] == "big-1"
+                        && p["models"][0]["default"] == true
+                        && p["models"][0]["default_effort"] == "high"
+                })
+            })
+        })
+    };
     let listed = async || use_tool("profile_list", json!({})).await.unwrap();
-    let profiles = meh_testing::until(listed, |all| all.contains(&theirs)).await;
+    let profiles: Value =
+        serde_json::from_str(&meh_testing::until(listed, has_work).await).unwrap();
     assert!(
-        profiles.contains("\"Codex\" (yours): Codex, on "),
+        profiles["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["name"] == "Codex" && p["current"] == true),
         "{profiles}"
     );
     use_tool(
@@ -2353,12 +2398,21 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     let listed = async || gateway.index().threads[&helper].clone();
     meh_testing::until(listed, is_over).await;
     let updates = |its: Value| use_tool("thread_update", its);
-    let renamed = updates(json!({"thread": helper, "title": "Checked"})).await;
-    assert_eq!(renamed.unwrap(), "Renamed.");
+    let renamed: Value = serde_json::from_str(
+        &updates(json!({"thread": helper, "title": "Checked"}))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        renamed,
+        json!({"updated": true, "action": "renamed", "title": "Checked"})
+    );
     let archives = json!({"thread": helper, "archive": true});
     for _ in 0..2 {
-        let archived = updates(archives.clone()).await.unwrap();
-        assert_eq!(archived, "Archived.");
+        let archived: Value =
+            serde_json::from_str(&updates(archives.clone()).await.unwrap()).unwrap();
+        assert_eq!(archived, json!({"updated": true, "action": "archived"}));
     }
     let events = there.worker().after(helper, 0, 1000).unwrap();
     let mut kinds = events.into_iter().map(|event| event.kind);
@@ -2384,17 +2438,14 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     let refused = updates(archives).await.unwrap_err().to_string();
     assert!(refused.contains("gpu-01 is off"), "{refused}");
     let late = json!({"thread": child, "message": "By the way"});
-    let sent = use_tool("thread_send", late).await.unwrap();
-    assert_eq!(
-        sent,
-        "Sent, but it isn't there yet. gpu-01 is off, or something written before it goes first. \
-         It gets there by itself, so don't send it again, and don't wait for an answer."
-    );
+    let sent: Value = serde_json::from_str(&use_tool("thread_send", late).await.unwrap()).unwrap();
+    assert_eq!(sent["sent"], true, "{sent}");
+    assert_eq!(sent["queued"], true, "{sent}");
+    assert_eq!(sent["device"], "gpu-01", "{sent}");
     let thread = parent;
     remote.app.ask(ArchiveThread { thread }).await.unwrap();
     let profiles = use_tool("profile_list", json!({})).await.unwrap();
-    let known = "on gpu-01. Billed per use. Models:\n  big-1 \"Big\" (default)";
-    assert!(profiles.contains(known), "{profiles}");
+    assert!(has_work(&profiles), "{profiles}");
     tokio::spawn(link::stay_linked(
         remote.client.clone(),
         there.clone(),

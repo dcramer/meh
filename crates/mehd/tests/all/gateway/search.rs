@@ -123,30 +123,58 @@ async fn an_agent_finds_what_was_tried_and_reads_around_it() {
         async move { soon(tools.run(here, name, arguments)).await }
     };
 
-    let found = use_tool("thread_search", json!({"words": "sqlx"})).await;
-    let found = found.unwrap();
-    assert!(found.contains(" \"On sqlx there\", "), "{found}");
-    assert!(!found.contains("On sqlx here"), "not itself: {found}");
-    let (name, rest) = found.split_once(' ').unwrap();
-    let at = rest.split_once(", at ").unwrap().1.split_once(':').unwrap();
-    let at: u64 = at.0.parse().unwrap();
+    let found: Value = serde_json::from_str(
+        &use_tool("thread_search", json!({"words": "sqlx"}))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let matches = found["matches"].as_array().unwrap();
+    assert_eq!(matches.len(), 1, "{found}");
+    assert_eq!(matches[0]["title"], "On sqlx there", "{found}");
+    let name = matches[0]["thread"].as_str().unwrap();
+    let at = matches[0]["at"].as_u64().unwrap();
     let read = json!({"thread": name, "at": at, "limit": 1});
-    let read = use_tool("thread_read", read).await.unwrap();
-    assert!(read.contains("sqlx there"), "{read}");
+    let read: Value = serde_json::from_str(&use_tool("thread_read", read).await.unwrap()).unwrap();
+    assert!(
+        read["messages"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("sqlx there"),
+        "{read}"
+    );
 
-    let nothing = use_tool("thread_search", json!({"words": "cookie"})).await;
-    assert_eq!(nothing.unwrap(), "Nothing found.");
-    let nothing = use_tool("thread_search", json!({"file": "due.rs"})).await;
-    assert_eq!(nothing.unwrap(), "Nothing found.");
+    let nothing: Value = serde_json::from_str(
+        &use_tool("thread_search", json!({"words": "cookie"}))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(nothing, json!({"matches": []}));
+    let nothing: Value = serde_json::from_str(
+        &use_tool("thread_search", json!({"file": "due.rs"}))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(nothing, json!({"matches": []}));
     let refused = use_tool("thread_search", json!({"words": " - "})).await;
     assert_eq!(refused.unwrap_err().exit, Exit::Usage);
 
     two.remote.link.abort();
     let is_off = |index: &Index| !index.workers[&two.remote.worker].online;
     until(&mut two.news, &mut two.index, is_off).await;
-    let found = use_tool("thread_search", json!({"words": "sqlx"})).await;
-    let expected = "Nothing found.\nNot searched, as they're offline or didn't answer: gpu-01";
-    assert_eq!(found.unwrap(), expected, "{there} is off");
+    let found: Value = serde_json::from_str(
+        &use_tool("thread_search", json!({"words": "sqlx"}))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        found,
+        json!({"matches": [], "unsearched_devices": ["gpu-01"]}),
+        "{there} is off"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -171,8 +199,16 @@ async fn an_agent_reaches_the_threads_of_another_project_in_its_group() {
     let refused = |answer: Result<String, Problem>| answer.unwrap_err().text;
     let link = format!("meh://thread/{there}");
 
-    let projects = use_tool("project_list", json!({})).await.unwrap();
-    assert!(projects.contains("\nweb ("), "{projects}");
+    let projects: Value =
+        serde_json::from_str(&use_tool("project_list", json!({})).await.unwrap()).unwrap();
+    assert!(
+        projects["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["name"] == "web"),
+        "{projects}"
+    );
     for (tool, asked) in [
         ("thread_list", json!({"scope": "project"})),
         ("thread_search", json!({"words": "sqlx there"})),
@@ -181,35 +217,43 @@ async fn an_agent_reaches_the_threads_of_another_project_in_its_group() {
         assert!(!own.contains("On sqlx there"), "only its own: {own}");
         let mut its = asked;
         its["project"] = json!("Web");
-        let its = use_tool(tool, its).await.unwrap();
-        assert!(its.contains("\"On sqlx there\""), "{its}");
-        assert!(
-            its.ends_with("Give the same project to read or message one."),
-            "{its}"
-        );
+        let its: Value = serde_json::from_str(&use_tool(tool, its).await.unwrap()).unwrap();
+        assert!(its.to_string().contains("\"On sqlx there\""), "{its}");
+        assert_eq!(its["project"], "web", "{its}");
     }
-    let listed = use_tool("thread_list", json!({"project": "web"})).await;
-    let listed = listed.unwrap();
-    let name = listed.split_once(' ').unwrap().0;
+    let listed: Value = serde_json::from_str(
+        &use_tool("thread_list", json!({"project": "web"}))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let name = listed["threads"][0]["thread"].as_str().unwrap().to_owned();
 
     let unknown = use_tool("thread_read", json!({"thread": name})).await;
     assert!(refused(unknown).starts_with("no thread in this project is called"));
     let by_name = json!({"thread": name, "project": "web"});
     for asked in [by_name, json!({"thread": link})] {
-        let read = use_tool("thread_read", asked).await.unwrap();
-        assert!(read.contains("Asked: sqlx there"), "{read}");
-        let place = "It runs on gpu-01. It's in the project web, so its branch and files aren't";
-        assert!(read.contains(place), "{read}");
+        let read: Value =
+            serde_json::from_str(&use_tool("thread_read", asked).await.unwrap()).unwrap();
+        assert_eq!(read["messages"][0]["role"], "user", "{read}");
+        assert!(
+            read["messages"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("sqlx there"),
+            "{read}"
+        );
+        assert_eq!(read["device"], "gpu-01", "{read}");
+        assert_eq!(read["project"], "web", "{read}");
     }
     let nowhere = json!({"thread": name, "project": "app"});
     let nowhere = refused(use_tool("thread_read", nowhere).await);
     assert_eq!(nowhere, "no project here is called app");
 
     let asks = json!({"thread": link, "message": "Which port?"});
-    assert_eq!(
-        use_tool("thread_send", asks.clone()).await.unwrap(),
-        "Sent."
-    );
+    let sent: Value =
+        serde_json::from_str(&use_tool("thread_send", asks.clone()).await.unwrap()).unwrap();
+    assert_eq!(sent["sent"], true, "{sent}");
     let its_worker = two.remote.local_device.worker();
     let answers = format!(
         "in the project api, not the person. To answer, use thread_send with \
@@ -225,8 +269,13 @@ async fn an_agent_reaches_the_threads_of_another_project_in_its_group() {
     settled(its_worker).await;
 
     tokio::spawn(two.own.clone().bring_facts_to_threads());
-    let waits = use_tool("wait", json!({"on": [link]})).await.unwrap();
-    assert!(waits.contains("Waiting for \"On sqlx there\""), "{waits}");
+    let waits: Value =
+        serde_json::from_str(&use_tool("wait", json!({"on": [link]})).await.unwrap()).unwrap();
+    assert_eq!(
+        waits["waiting_for"],
+        json!(["\"On sqlx there\""]),
+        "{waits}"
+    );
     let said = async || two.own.worker().last_message(here).unwrap().unwrap();
     let was_told = |said: &String| said.contains("You were waiting for \"On sqlx there\".");
     let waited = meh_testing::until(said, was_told).await;
@@ -238,8 +287,8 @@ async fn an_agent_reaches_the_threads_of_another_project_in_its_group() {
     until(&mut two.news, &mut two.index, is_here).await;
     let beside = two.start_in(web, near, "sqlx beside").await;
     let read = json!({"thread": beside});
-    let read = use_tool("thread_read", read).await.unwrap();
-    assert!(read.contains("It's in the project web"), "{read}");
+    let read: Value = serde_json::from_str(&use_tool("thread_read", read).await.unwrap()).unwrap();
+    assert_eq!(read["project"], "web", "{read}");
     let (home, worker) = (two.remote.net.dir.join("again"), two.own.worker().clone());
     std::fs::create_dir_all(&home).unwrap();
     let echoes = two.remote.net.echoes.clone();
@@ -335,9 +384,10 @@ async fn an_agent_starts_threads_in_another_project_of_its_group() {
         if on != "this" {
             asked["on"] = json!(on);
         }
-        let started = use_tool("thread_start", asked).await.unwrap();
-        let start = format!("Started \"{title}\" in the project web");
-        assert!(started.starts_with(&start), "{started}");
+        let started: Value =
+            serde_json::from_str(&use_tool("thread_start", asked).await.unwrap()).unwrap();
+        assert_eq!(started["title"], title, "{started}");
+        assert_eq!(started["project"], "web", "{started}");
         let all = local_device.worker().all().unwrap();
         let its = all.iter().find(|(_, (_, its))| its.title == title);
         let (&child, (project, its)) = its.unwrap();
@@ -349,13 +399,24 @@ async fn an_agent_starts_threads_in_another_project_of_its_group() {
         assert!(first.contains("notes"), "it gets the file: {first}");
 
         meh_testing::until(told, |told| told.iter().any(|its| its == title)).await;
-        let name = started.split_once(" as ").unwrap().1;
-        let name = name.split_once(". ").unwrap().0;
-        let listed = use_tool("thread_list", json!({})).await.unwrap();
-        let line = format!("{name} \"{title}\": finished, in the project web");
-        assert!(listed.contains(&line), "{listed}");
+        let name = started["thread"].as_str().unwrap();
+        let listed: Value =
+            serde_json::from_str(&use_tool("thread_list", json!({})).await.unwrap()).unwrap();
+        assert!(
+            listed["threads"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|t| t["thread"] == name
+                    && t["title"] == title
+                    && t["state"] == "finished"
+                    && t["project"] == "web"),
+            "{listed}"
+        );
         let sent = json!({"thread": name, "message": "Again"});
-        assert_eq!(use_tool("thread_send", sent).await.unwrap(), "Sent.");
+        let sent_reply: Value =
+            serde_json::from_str(&use_tool("thread_send", sent).await.unwrap()).unwrap();
+        assert_eq!(sent_reply["sent"], true, "{sent_reply}");
         settled(local_device.worker()).await;
         if on == "this" {
             meh_testing::until(told, |told| {
@@ -373,8 +434,10 @@ async fn an_agent_starts_threads_in_another_project_of_its_group() {
             assert!(two.own.worker().hold_turns());
             let sent = json!({"thread": name, "message": "Which page is it?"});
             use_tool("thread_send", sent).await.unwrap();
-            let waits = use_tool("wait", json!({"on": [name]})).await.unwrap();
-            assert!(waits.contains("Waiting for"), "{waits}");
+            let waits: Value =
+                serde_json::from_str(&use_tool("wait", json!({"on": [name]})).await.unwrap())
+                    .unwrap();
+            assert_eq!(waits["next"], "end_turn", "{waits}");
             own_delivery.abort();
             two.own.worker().let_turns();
             let is_at_rest = async || {
@@ -452,7 +515,10 @@ async fn an_agent_starts_threads_in_another_project_of_its_group() {
     let is_unread = async || two.own.worker().summary(beside).unwrap().unread.is_some();
     meh_testing::until(is_unread, |is_unread| *is_unread).await;
     assert_eq!(told().await, heard, "only the person hears of it now");
-    assert_eq!(use_tool("thread_list", json!({})).await.unwrap(), "None.");
+    assert_eq!(
+        serde_json::from_str::<Value>(&use_tool("thread_list", json!({})).await.unwrap()).unwrap(),
+        json!({"threads": [], "total": 0})
+    );
     let refused = json!({"prompt": "Add the page", "project": "web"});
     let refused = use_tool("thread_start", refused).await.unwrap_err();
     assert_eq!(refused.text, "no project here is called web");

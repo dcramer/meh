@@ -1,4 +1,4 @@
-use super::{Answer, or_none};
+use super::Answer;
 use crate::{formatting::error_string, local_device::LocalDevice, problem, problem::Problem};
 use meh_link::{
     api::ask::{self, ProjectBeside},
@@ -8,6 +8,26 @@ use meh_proto::{
     event::OtherProject,
     id::{ProjectId, ThreadId},
 };
+use serde::Serialize;
+use std::ops::Not;
+
+#[derive(Serialize)]
+struct ProjectRow<'a> {
+    name: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    repository: Option<&'a str>,
+    #[serde(skip_serializing_if = "Not::not")]
+    current: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    on_this_device: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    note: Option<&'static str>,
+}
+
+#[derive(Serialize)]
+struct ProjectList<'a> {
+    projects: Vec<ProjectRow<'a>>,
+}
 
 fn own_that_reaches_others(
     local_device: &LocalDevice,
@@ -56,26 +76,37 @@ pub fn name(local_device: &LocalDevice, project: ProjectId) -> String {
     }
 }
 
-fn line(its: &ProjectBeside, own: ProjectId) -> String {
-    let repository = its.repository.as_ref();
-    let repository = repository.map_or_else(String::new, |its| format!(" ({its})"));
-    let is_own = if its.id == own { ", yours" } else { "" };
-    format!("{}{repository}{is_own}", its.name)
+pub fn short_name(local_device: &LocalDevice, project: ProjectId) -> String {
+    match local_device.state().projects.get(&project) {
+        Some(its) if its.is_for_chats => "chats".to_owned(),
+        Some(its) => its.name.clone(),
+        None => "another project".to_owned(),
+    }
+}
+
+fn row(its: &ProjectBeside, own: ProjectId, on_this_device: Option<bool>) -> ProjectRow<'_> {
+    ProjectRow {
+        name: &its.name,
+        repository: its.repository.as_deref(),
+        current: its.id == own,
+        on_this_device,
+        note: (on_this_device == Some(false))
+            .then_some("not on this device; start there with thread_start and on"),
+    }
 }
 
 pub async fn list(local_device: &LocalDevice, thread: ThreadId) -> Answer {
     let (own, here) = known(local_device, thread).await?;
     let mut all = place::all_beside(&local_device.state(), own);
     all.retain(|its| here.iter().all(|here| here.id != its.id));
-    let elsewhere = all.iter();
-    let elsewhere = elsewhere.map(|its| {
-        format!(
-            "{}, not on this device: only thread_start can start one there, with on",
-            line(its, own)
-        )
-    });
-    let here = here.iter().map(|its| line(its, own));
-    Ok(or_none(here.chain(elsewhere).collect()))
+    let projects: Vec<_> = here
+        .iter()
+        .map(|its| row(its, own, None))
+        .chain(all.iter().map(|its| row(its, own, Some(false))))
+        .collect();
+    serde_json::to_string(&ProjectList { projects })
+        .map_err(error_string)
+        .map_err(Problem::from)
 }
 
 pub async fn other(
@@ -123,6 +154,7 @@ fn called<'a>(all: &'a [ProjectBeside], wanted: &str) -> problem::Result<&'a Pro
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn project(at: u64, name: &str, repository: Option<&str>) -> ProjectBeside {
         ProjectBeside {
@@ -149,7 +181,17 @@ mod tests {
         assert!(several.hint.unwrap().contains(&all[2].id.to_string()));
         let none = found("ap").unwrap_err();
         assert_eq!(none.text, "no project here is called ap");
-        assert_eq!(line(&all[0], all[0].id), "api (acme/api-server), yours");
-        assert_eq!(line(&all[2], all[0].id), "Web");
+        assert_eq!(
+            json!(row(&all[0], all[0].id, None)),
+            json!({"name": "api", "repository": "acme/api-server", "current": true})
+        );
+        assert_eq!(
+            json!(row(&all[2], all[0].id, Some(false))),
+            json!({
+                "name": "Web",
+                "on_this_device": false,
+                "note": "not on this device; start there with thread_start and on"
+            })
+        );
     }
 }

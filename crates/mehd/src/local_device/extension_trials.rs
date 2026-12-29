@@ -143,18 +143,28 @@ impl ExtensionTrials {
     }
 }
 
-fn in_words(report: &[Reported]) -> String {
-    let wrong = report.iter().filter(|its| !its.is_fine);
-    let wrong: Vec<_> = wrong.map(|its| &*its.what).collect();
-    let first = match &wrong[..] {
-        [] => "It works.".to_owned(),
-        wrong => format!("Not all of it works. Look at: {}.", wrong.join("; ")),
-    };
-    let each = report
+struct TriedReport {
+    status: &'static str,
+    failed_checks: Vec<String>,
+    report: String,
+    not_checked: Option<&'static str>,
+}
+
+fn in_words(report: &[Reported]) -> (bool, Vec<String>, String) {
+    let wrong: Vec<String> = report
         .iter()
-        .map(|its| format!("## {}\n{}", its.what, its.says));
-    let all: Vec<_> = [first].into_iter().chain(each).collect();
-    shortened(&all.join("\n\n"), LONGEST_REPORT)
+        .filter(|its| !its.is_fine)
+        .map(|its| its.what.clone())
+        .collect();
+    let each: Vec<String> = report
+        .iter()
+        .map(|its| format!("## {}\n{}", its.what, its.says))
+        .collect();
+    (
+        wrong.is_empty(),
+        wrong,
+        shortened(&each.join("\n\n"), LONGEST_REPORT),
+    )
 }
 
 pub struct TrialResult {
@@ -162,19 +172,28 @@ pub struct TrialResult {
     pub pictures: Vec<String>,
 }
 
-fn what_it_hears(tried: Tried) -> problem::Result<String> {
-    let report = (!tried.report.is_empty()).then(|| in_words(&tried.report));
+fn what_it_hears(tried: Tried) -> problem::Result<TriedReport> {
+    if !tried.report.is_empty() {
+        let (ok, failed_checks, report) = in_words(&tried.report);
+        if tried.problem.is_some() {
+            return Err(Problem::from(report));
+        }
+        return Ok(TriedReport {
+            status: if ok { "ok" } else { "failed" },
+            failed_checks,
+            report,
+            not_checked: None,
+        });
+    }
     if let Some(problem) = tried.problem {
-        let why = report.unwrap_or_else(|| shortened(&problem, LONGEST));
-        return Err(Problem::from(why));
+        return Err(Problem::from(shortened(&problem, LONGEST)));
     }
-    if let Some(report) = report {
-        return Ok(report);
-    }
-    let drew = shortened(&tried.drew.unwrap_or_default(), LONGEST);
-    let not_checked = (!tried.has_checks).then(|| format!("\n{NOT_CHECKED}"));
-    let not_checked = not_checked.unwrap_or_default();
-    Ok(format!("It works. It drew: {drew}{not_checked}"))
+    Ok(TriedReport {
+        status: "ok",
+        failed_checks: vec![],
+        report: shortened(&tried.drew.unwrap_or_default(), LONGEST),
+        not_checked: (!tried.has_checks).then_some(NOT_CHECKED),
+    })
 }
 
 impl LocalDevice {
@@ -234,28 +253,52 @@ impl LocalDevice {
         drop(changing);
         let (ran, pictures) = self.how_it_went(thread, folder).await?;
         let tools = self.what_becomes_of_its_tools(thread, folder).await?;
-        let ran = format!("{ran}{tools}");
-        let text = match made {
-            Made::Already => ran,
+        let mut out = json!({
+            "folder": folder,
+            "status": ran.status,
+            "report": ran.report,
+        });
+        if !ran.failed_checks.is_empty() {
+            out["failed_checks"] = json!(ran.failed_checks);
+        }
+        if let Some(note) = ran.not_checked {
+            out["note"] = json!(note);
+        }
+        if let Some(tools) = tools {
+            out["tools_note"] = json!(tools);
+        }
+        match made {
+            Made::Already => {}
             Made::New => {
-                format!(
-                    "Made {folder}, a new sample, not one that exists elsewhere. Now change \
-                     it:\n{HOW}\n\n{ran}"
-                )
+                out["created"] = json!("new");
+                out["note"] = json!(
+                    "Created a new sample extension, not one that exists elsewhere (use \
+                     settings_read to install an existing extension)."
+                );
+                out["guide"] = json!(HOW);
             }
-            Made::FromKept => format!(
-                "They have an extension called {name} already, so {folder} now has a copy of it. \
-                 If they keep this one, it takes the other's place.\n{shape}{HOW}\n\n{ran}"
-            ),
-        };
-        Ok(TrialResult { text, pictures })
+            Made::FromKept => {
+                out["created"] = json!("copied_from_installed");
+                out["note"] = json!(
+                    "Copied existing installed extension; keeping it replaces the installed one."
+                );
+                if !shape.is_empty() {
+                    out["shape_note"] = json!(shape.trim());
+                }
+                out["guide"] = json!(HOW);
+            }
+        }
+        Ok(TrialResult {
+            text: out.to_string(),
+            pictures,
+        })
     }
 
     async fn how_it_went(
         &self,
         thread: ThreadId,
         folder: &str,
-    ) -> problem::Result<(String, Vec<String>)> {
+    ) -> problem::Result<(TriedReport, Vec<String>)> {
         let asked = ask::TryExtension {
             thread,
             folder: folder.to_owned(),
@@ -446,21 +489,21 @@ impl LocalDevice {
         &self,
         thread: ThreadId,
         folder: &str,
-    ) -> problem::Result<&'static str> {
+    ) -> problem::Result<Option<&'static str>> {
         let package = self.package_in(thread, folder).await?;
         Ok(match package.server()? {
-            None => "",
+            None => None,
             Some(Server::Service(_)) => {
-                "\n\nIts tools are at an address, so you only have them once it's kept."
+                Some("Its tools are at an address, so you only have them once it's kept.")
             }
-            Some(Server::Program(_)) if self.tried(thread).is_some() => {
-                "\n\nThey agreed to its tools. If you don't have them yet, you do from their next \
-                 message on."
-            }
-            Some(Server::Program(_)) => {
-                "\n\nIts tools aren't on: they have to agree beside this thread first. You have them \
-                 from their next message after that."
-            }
+            Some(Server::Program(_)) if self.tried(thread).is_some() => Some(
+                "They agreed to its tools. If you don't have them yet, you do from their next \
+                 message on.",
+            ),
+            Some(Server::Program(_)) => Some(
+                "Its tools aren't on: they have to agree beside this thread first. You have them \
+                 from their next message after that.",
+            ),
         })
     }
 }
@@ -603,14 +646,18 @@ mod tests {
         let found = |what: &str, says| Reported::found(what, says);
         let drew = found("Its panel, in this thread", Ok("{}".to_owned()));
         let passed = found("Its tests", Ok("All 2 passed.".to_owned()));
-        let all = in_words(&[drew.clone(), passed]);
+        let (ok, wrong, all) = in_words(&[drew.clone(), passed]);
+        assert!(ok);
+        assert!(wrong.is_empty());
         assert_eq!(
             all,
-            "It works.\n\n## Its panel, in this thread\n{}\n\n## Its tests\nAll 2 passed."
+            "## Its panel, in this thread\n{}\n\n## Its tests\nAll 2 passed."
         );
         let failed = found("Its tests", Err("1 of 2 failed".to_owned()));
-        let all = in_words(&[drew, failed]);
-        assert!(all.starts_with("Not all of it works. Look at: Its tests.\n\n## Its panel"));
+        let (ok, wrong, all) = in_words(&[drew, failed]);
+        assert!(!ok);
+        assert_eq!(wrong, ["Its tests"]);
+        assert!(all.contains("1 of 2 failed"));
     }
 
     #[test]
@@ -627,15 +674,20 @@ mod tests {
         let hears = |tried: Value| what_it_hears(serde_json::from_value(tried).unwrap());
         let drew = r#"{"panel":{"text":"Kept"}}"#;
         let older = hears(json!({"read": [], "drew": drew})).unwrap();
-        assert_eq!(older, format!("It works. It drew: {drew}\n{NOT_CHECKED}"));
-        let nothing_to_draw = hears(json!({"read": [], "drew": "{}", "has_checks": true}));
-        assert_eq!(nothing_to_draw.unwrap(), "It works. It drew: {}");
+        assert_eq!(older.status, "ok");
+        assert_eq!(older.report, drew);
+        assert_eq!(older.not_checked, Some(NOT_CHECKED));
+        let nothing_to_draw = hears(json!({"read": [], "drew": "{}", "has_checks": true})).unwrap();
+        assert_eq!(nothing_to_draw.report, "{}");
+        assert_eq!(nothing_to_draw.not_checked, None);
         let failed = hears(json!({"read": [], "problem": "main.ts:3 No luck"}));
-        assert_eq!(failed.unwrap_err().text, "main.ts:3 No luck");
+        assert_eq!(failed.err().unwrap().text, "main.ts:3 No luck");
         let report = json!([{"what": "Its tests", "is_fine": false, "says": "1 of 2 failed"}]);
         let newer = json!({"read": [], "drew": drew, "report": report, "has_checks": true});
         let newer = hears(newer).unwrap();
-        assert!(newer.contains("Look at: Its tests") && newer.contains("1 of 2 failed"));
-        assert!(!newer.contains(NOT_CHECKED), "{newer}");
+        assert_eq!(newer.status, "failed");
+        assert_eq!(newer.failed_checks, ["Its tests"]);
+        assert!(newer.report.contains("1 of 2 failed"));
+        assert_eq!(newer.not_checked, None);
     }
 }

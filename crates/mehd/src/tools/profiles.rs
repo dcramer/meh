@@ -1,4 +1,4 @@
-use super::{Answer, or_none};
+use super::Answer;
 use crate::{
     formatting::{error_string, relative_time},
     local_device::LocalDevice,
@@ -16,9 +16,43 @@ use meh_proto::{
     id::{ProfileId, ProjectId, ThreadId},
     profile::Model,
 };
-use std::time::Duration;
+use serde::Serialize;
+use std::{ops::Not, time::Duration};
 
 const LONGEST: Duration = Duration::from_secs(60);
+
+#[derive(Serialize)]
+struct ProfileList<'a> {
+    profiles: Vec<ProfileRow<'a>>,
+}
+
+#[derive(Serialize)]
+struct ProfileRow<'a> {
+    name: &'a str,
+    #[serde(skip_serializing_if = "Not::not")]
+    current: bool,
+    agent: &'static str,
+    devices: &'a [String],
+    quota: String,
+    models: Vec<ModelRow<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    no_models_reason: Option<String>,
+}
+
+#[derive(Serialize)]
+struct ModelRow<'a> {
+    id: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<&'a str>,
+    #[serde(skip_serializing_if = "Not::not")]
+    default: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    quota: Option<String>,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    efforts: &'a [String],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    default_effort: Option<&'a str>,
+}
 
 async fn usable(
     local_device: &LocalDevice,
@@ -39,9 +73,10 @@ pub async fn list(local_device: &LocalDevice, thread: ThreadId, project: Project
         .profile;
     let all = usable(local_device, project, None).await?;
     let now = now_ms();
-    Ok(or_none(
-        all.iter().map(|its| described(its, own, now)).collect(),
-    ))
+    let profiles: Vec<_> = all.iter().map(|its| described(its, own, now)).collect();
+    serde_json::to_string(&ProfileList { profiles })
+        .map_err(error_string)
+        .map_err(Problem::from)
 }
 
 pub async fn usual_choice(
@@ -113,53 +148,43 @@ fn left(its: &Room, now: u64) -> String {
             ..
         } => format!("{}, resets {}", room(its, now), relative_time(*at, now)),
         Room::Left { .. } | Room::Out { .. } | Room::PerUse => room(its, now),
-        Room::Unknown => "Unknown what's left".to_owned(),
+        Room::Unknown => "unknown".to_owned(),
     }
 }
 
-fn described(its: &UsableProfile, own: ProfileId, now: u64) -> String {
-    let yours = if its.id == own { " (yours)" } else { "" };
-    let (name, agent, devices) = (&its.name, its.harness.name(), its.devices.join(", "));
-    let limit = match its.state.has_a_limit_for_each_model() {
-        true => "Each model has its own limit".to_owned(),
+fn described(its: &UsableProfile, own: ProfileId, now: u64) -> ProfileRow<'_> {
+    let quota = match its.state.has_a_limit_for_each_model() {
+        true => "per_model".to_owned(),
         false => left(&its.state.room, now),
     };
-    let about = format!("\"{name}\"{yours}: {agent}, on {devices}. {limit}. Models:");
-    let mut lines = vec![about];
-    lines.extend(its.models.iter().map(|its_own| {
-        let room = its.state.tighter_room_of(&its_own.id);
-        model(its_own, room.map(|room| left(room, now)))
-    }));
-    if let Some(why) = &its.no_models_because {
-        lines.push(format!("  {}", sentence(why)));
-    } else if its.models.is_empty() {
-        lines.push("  None.".to_owned());
+    let models = its
+        .models
+        .iter()
+        .map(|its_own| {
+            let room = its.state.tighter_room_of(&its_own.id);
+            model(its_own, room.map(|room| left(room, now)))
+        })
+        .collect();
+    ProfileRow {
+        name: &its.name,
+        current: its.id == own,
+        agent: its.harness.name(),
+        devices: &its.devices,
+        quota,
+        models,
+        no_models_reason: its.no_models_because.as_deref().map(sentence),
     }
-    lines.join("\n")
 }
 
-fn model(its: &Model, left: Option<String>) -> String {
-    let name = if its.name == its.id {
-        String::new()
-    } else {
-        format!(" \"{}\"", its.name)
-    };
-    let usual = if its.is_default { " (default)" } else { "" };
-    let effort = |effort: &String| {
-        if its.default_effort.as_ref() == Some(effort) {
-            format!("{effort} (default)")
-        } else {
-            effort.clone()
-        }
-    };
-    let efforts: Vec<_> = its.efforts.iter().map(effort).collect();
-    let efforts = if efforts.is_empty() {
-        String::new()
-    } else {
-        format!(". Efforts: {}", efforts.join(", "))
-    };
-    let left = left.map_or_else(String::new, |left| format!(". {left}"));
-    format!("  {}{name}{usual}{left}{efforts}", its.id)
+fn model(its: &Model, quota: Option<String>) -> ModelRow<'_> {
+    ModelRow {
+        id: &its.id,
+        name: (its.name != its.id).then_some(its.name.as_str()),
+        default: its.is_default,
+        quota,
+        efforts: &its.efforts,
+        default_effort: its.default_effort.as_deref(),
+    }
 }
 
 #[cfg(test)]
@@ -171,6 +196,7 @@ mod tests {
         id::KeyId,
         profile::{Account, Harness},
     };
+    use serde_json::{Value, json};
 
     const NOW: u64 = 1_797_300_000_000;
     const HOUR: u64 = 60 * 60 * 1000;
@@ -253,15 +279,37 @@ mod tests {
             state: ProfileState::default(),
         };
         assert_eq!(
-            described(&its, own, NOW),
-            "\"Codex, on Truckee\" (yours): Codex, on Truckee, atlas. Unknown what's left. Models:\n  \
-             big-1 \"Big\" (default). Efforts: low, high (default)\n  small-1"
+            json!(described(&its, own, NOW)),
+            json!({
+                "name": "Codex, on Truckee",
+                "current": true,
+                "agent": "Codex",
+                "devices": ["Truckee", "atlas"],
+                "quota": "unknown",
+                "models": [
+                    {
+                        "id": "big-1",
+                        "name": "Big",
+                        "default": true,
+                        "efforts": ["low", "high"],
+                        "default_effort": "high"
+                    },
+                    {"id": "small-1"}
+                ]
+            })
         );
         its.models.clear();
         its.no_models_because = Some("Truckee is offline".into());
         assert_eq!(
-            described(&its, ProfileId::made_at(2), NOW),
-            "\"Codex, on Truckee\": Codex, on Truckee, atlas. Unknown what's left. Models:\n  Truckee is offline."
+            json!(described(&its, ProfileId::made_at(2), NOW)),
+            json!({
+                "name": "Codex, on Truckee",
+                "agent": "Codex",
+                "devices": ["Truckee", "atlas"],
+                "quota": "unknown",
+                "models": [],
+                "no_models_reason": "Truckee is offline."
+            })
         );
     }
 
@@ -289,10 +337,7 @@ mod tests {
             no_models_because: None,
             state,
         };
-        let says = |state| described(&its(state), ProfileId::made_at(2), NOW);
-        let shown = |left: &str, big: &str, small: &str| {
-            format!("\"Work\": Claude Code, on atlas. {left}. Models:\n  big{big}\n  small{small}")
-        };
+        let says = |state| -> Value { json!(described(&its(state), ProfileId::made_at(2), NOW)) };
 
         let general = ProfileState {
             room: room(38.0, "5-hour", soon),
@@ -302,9 +347,16 @@ mod tests {
             ]),
             ..ProfileState::default()
         };
-        let plan = format!("38% of 5-hour left, resets {}", relative_time(soon, NOW));
-        let less = format!(". 12% of week left, resets {}", relative_time(later, NOW));
-        assert_eq!(says(general), shown(&plan, &less, ""));
+        let got = says(general);
+        assert_eq!(
+            got["quota"],
+            format!("38% of 5-hour left, resets {}", relative_time(soon, NOW))
+        );
+        assert_eq!(
+            got["models"][0]["quota"],
+            format!("12% of week left, resets {}", relative_time(later, NOW))
+        );
+        assert!(got["models"][1].get("quota").is_none());
 
         let by_model = ProfileState {
             room: room(90.0, "week", later),
@@ -315,15 +367,21 @@ mod tests {
             ]),
             ..ProfileState::default()
         };
-        let out = format!(". Out until {}", relative_time(soon, NOW));
-        let most = format!(". 90% of week left, resets {}", relative_time(later, NOW));
-        let each = "Each model has its own limit";
-        assert_eq!(says(by_model), shown(each, &out, &most));
+        let got = says(by_model);
+        assert_eq!(got["quota"], "per_model");
+        assert_eq!(
+            got["models"][0]["quota"],
+            format!("Out until {}", relative_time(soon, NOW))
+        );
+        assert_eq!(
+            got["models"][1]["quota"],
+            format!("90% of week left, resets {}", relative_time(later, NOW))
+        );
 
         let key = ProfileState {
             room: Room::PerUse,
             ..ProfileState::default()
         };
-        assert_eq!(says(key), shown("Billed per use", "", ""));
+        assert_eq!(says(key)["quota"], "Billed per use");
     }
 }
