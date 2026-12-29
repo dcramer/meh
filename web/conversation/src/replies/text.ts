@@ -64,13 +64,18 @@ export function registerProseTarget(container: HTMLElement, source: SourceRef) {
   });
 }
 
-export function registerCodeTarget(container: HTMLElement, source: SourceRef) {
+export function registerCodeTarget(
+  container: HTMLElement,
+  source: SourceRef,
+  options: { includeLines?: boolean } = {},
+) {
+  const includeLines = options.includeLines ?? true;
   registerReplySelection(container, (selection, range) => {
     if (!container.contains(range.commonAncestorContainer)) return null;
     const selected = selection.toString().trim();
     if (!selected) return null;
-    const from = codeLineAtBoundary(container, range.startContainer, range.startOffset);
-    const to = codeLineAtBoundary(container, range.endContainer, range.endOffset) ?? from;
+    const from = includeLines ? codeLineAtBoundary(container, range.startContainer, range.startOffset) : undefined;
+    const to = includeLines ? (codeLineAtBoundary(container, range.endContainer, range.endOffset) ?? from) : undefined;
     const part: ReplyPart = {
       is: "selection",
       ...(from !== undefined && { from }),
@@ -88,7 +93,7 @@ export function registerCodeTarget(container: HTMLElement, source: SourceRef) {
     if (!hit) {
       return { replyTo: sourceReplyTo(source) };
     }
-    const part: ReplyPart = { is: "lines", from: hit.line, to: hit.line };
+    const part: ReplyPart | undefined = includeLines ? { is: "lines", from: hit.line, to: hit.line } : undefined;
     return {
       replyTo: sourceReplyTo(source, part, replyOpening(hit.text)),
       ...(hit.text && { copyText: hit.text }),
@@ -101,14 +106,8 @@ export function registerTableTarget(container: HTMLElement, source: SourceRef) {
     if (!container.contains(range.commonAncestorContainer)) return null;
     const selected = selection.toString().trim();
     if (!selected) return null;
-    const row = closestInside(elementOf(range.startContainer), "tr", container);
-    const rowLine = row ? rowNumberOf(container, row) : undefined;
-    const part: ReplyPart = {
-      is: "selection",
-      ...(rowLine !== undefined && { from: rowLine, to: rowLine }),
-    };
     return {
-      replyTo: sourceReplyTo(source, part, replySelection(selected)),
+      replyTo: sourceReplyTo(source, { is: "selection" }, replySelection(selected)),
       copyText: selected,
     };
   });
@@ -121,13 +120,8 @@ export function registerTableTarget(container: HTMLElement, source: SourceRef) {
     }
     const cells = [...row.querySelectorAll("th, td")].map((cell) => replySnippet(cell.textContent ?? "")).filter(Boolean);
     const excerpt = cells.join(" | ");
-    const line = rowNumberOf(container, row);
-    const part: ReplyPart = {
-      is: "prose",
-      ...(line !== undefined && { line }),
-    };
     return {
-      replyTo: sourceReplyTo(source, part, replyOpening(excerpt)),
+      replyTo: sourceReplyTo(source, { is: "prose" }, replyOpening(excerpt)),
       ...(excerpt && { copyText: excerpt }),
     };
   });
@@ -171,12 +165,6 @@ function sectionBefore(container: HTMLElement, at: Element | null): string | und
     }
   }
   return last;
-}
-
-function rowNumberOf(container: HTMLElement, row: Element): number | undefined {
-  const rows: Element[] = [...container.querySelectorAll("tr")];
-  const index = rows.indexOf(row);
-  return index >= 0 ? index + 1 : undefined;
 }
 
 function codeLineAtBoundary(container: HTMLElement, node: Node, offset: number): number | undefined {

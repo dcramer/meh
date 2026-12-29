@@ -900,10 +900,6 @@ final class Gateway {
         tell(["ask": "clear_reply", "key": key])
     }
 
-    func jumpTo(thread: String, seq: UInt64, words: [String]) {
-        tell(["ask": "jump_to", "thread": thread, "seq": seq, "words": words])
-    }
-
     func jumpToReply(thread: String) {
         tell(["ask": "jump_to_reply", "thread": thread])
     }

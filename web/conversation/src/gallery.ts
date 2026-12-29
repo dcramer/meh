@@ -5,8 +5,7 @@ import type { Item, ItemOf, Picture } from "./items.ts";
 import { address, drawNotNow, redraw } from "./media-store.ts";
 import { PictureView, type Trouble, apart, findsIfCleared, isPictureCleared } from "./image-loader.ts";
 import type { GalleryItem } from "./proto.ts";
-import { sourceFromIts } from "./replies/targets.ts";
-import { registerCardTarget } from "./replies/text.ts";
+import { registerReplyTarget, sourceFromIts, sourceReplyTo } from "./replies/targets.ts";
 import * as words from "./formatters.ts";
 
 export function galleryItems(pictures: readonly Picture[]): GalleryItem[] {
@@ -187,7 +186,23 @@ export class Tiles {
       this.#context.look(pictures, at, tile);
     } }, view.el);
     const source = sourceFromIts({ ref: picture.ref, name, ...(picture.path && { path: picture.path }) });
-    if (source) registerCardTarget(tile, source);
+    if (source) {
+      registerReplyTarget(tile, () => ({
+        replyTo: sourceReplyTo(source),
+        extraLines: [
+          {
+            icon: "copy",
+            label: "Copy image",
+            run: () => this.#context.send(picture.path ? { call: "copyFile", path: picture.path } : { call: "copyBlock", block: picture.ref }),
+          },
+          {
+            icon: "save",
+            label: "Save image",
+            run: () => this.#context.send(picture.path ? { call: "saveFile", path: picture.path } : { call: "saveBlock", block: picture.ref }),
+          },
+        ],
+      }));
+    }
     return { el: tile, view, from };
   }
 }

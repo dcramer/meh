@@ -13,7 +13,7 @@ pub struct ReplyTo {
     pub to: ReplyTarget,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "typescript", ts(optional))]
-    pub part: Option<ReplyPart>,
+    pub part: Option<Box<ReplyPart>>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     #[cfg_attr(feature = "typescript", ts(optional, as = "Option<String>"))]
     pub excerpt: String,
@@ -150,7 +150,7 @@ impl From<KeptReplyTo> for ReplyTo {
         };
         Self {
             to,
-            part,
+            part: part.map(Box::new),
             excerpt: kept.excerpt,
             is_open_only: kept.is_open_only,
             has_snapshot: kept.has_snapshot,
@@ -162,10 +162,12 @@ impl ReplyTo {
     pub fn message(id: MessageId, seq: u64, excerpt: String, is_selection: bool) -> Self {
         Self {
             to: ReplyTarget::Message { id, seq },
-            part: is_selection.then_some(ReplyPart::Selection {
-                section: None,
-                from: None,
-                to: None,
+            part: is_selection.then(|| {
+                Box::new(ReplyPart::Selection {
+                    section: None,
+                    from: None,
+                    to: None,
+                })
             }),
             excerpt,
             is_open_only: false,
@@ -176,7 +178,7 @@ impl ReplyTo {
     pub fn block(at: ArtifactRef, name: String, part: Option<ReplyPart>, excerpt: String) -> Self {
         Self {
             to: ReplyTarget::Block { at, name },
-            part,
+            part: part.map(Box::new),
             excerpt,
             is_open_only: false,
             has_snapshot: false,
@@ -186,7 +188,7 @@ impl ReplyTo {
     pub fn file(path: String, name: String, part: Option<ReplyPart>, excerpt: String) -> Self {
         Self {
             to: ReplyTarget::File { path, name },
-            part,
+            part: part.map(Box::new),
             excerpt,
             is_open_only: false,
             has_snapshot: false,
@@ -215,7 +217,7 @@ impl ReplyTo {
     }
 
     pub fn is_selection(&self) -> bool {
-        matches!(self.part, Some(ReplyPart::Selection { .. }))
+        matches!(self.part.as_deref(), Some(ReplyPart::Selection { .. }))
     }
 
     pub fn display_name(&self) -> Option<&str> {
@@ -278,7 +280,7 @@ mod tests {
             panic!("{parsed:?}");
         };
         assert_eq!(reply.to, ReplyTarget::Unknown);
-        assert_eq!(reply.part, Some(ReplyPart::Unknown));
+        assert_eq!(reply.part.as_deref(), Some(&ReplyPart::Unknown));
         assert_eq!(reply.excerpt, "fallback words");
     }
 

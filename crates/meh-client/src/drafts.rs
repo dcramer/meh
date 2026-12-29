@@ -481,10 +481,12 @@ impl Drafts {
     ) -> bool {
         let (reply_to, kept_snapshot) = match (reply_to, snapshot) {
             (Some(mut reply), Some(bytes)) => {
-                match self
-                    .keeper()
-                    .keep("reply-snapshot.png", Brings::Bytes(bytes), now_ms)
-                {
+                let file_name = if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+                    "reply-snapshot.jpg"
+                } else {
+                    "reply-snapshot.png"
+                };
+                match self.keeper().keep(file_name, Brings::Bytes(bytes), now_ms) {
                     Ok(brought) => {
                         let file = self.shelf.takes_in(brought);
                         reply.has_snapshot = file.is_some();

@@ -1435,26 +1435,19 @@ impl Shell {
         let (thread, reply) = self.raw_ambient_reply(cx)?;
         if self
             .suppressed_ambient
-            .as_ref()
-            .is_some_and(|(suppressed_thread, suppressed_target)| {
-                *suppressed_thread == thread && *suppressed_target == reply.to
-            })
+            .contains(&(thread, reply.to.clone()))
         {
             return None;
         }
         Some(reply)
     }
 
-    pub(crate) fn sync_suppressed_ambient(&mut self, cx: &App) {
-        let Some((suppressed_thread, suppressed_target)) = &self.suppressed_ambient else {
-            return;
-        };
-        let still_same = self.raw_ambient_reply(cx).is_some_and(|(thread, reply)| {
-            thread == *suppressed_thread && reply.to == *suppressed_target
-        });
-        if !still_same {
-            self.suppressed_ambient = None;
-        }
+    pub(crate) fn clear_suppressed_ambient_for(
+        &mut self,
+        thread: ThreadId,
+        target: &meh_proto::event::ReplyTarget,
+    ) {
+        self.suppressed_ambient.remove(&(thread, target.clone()));
     }
 
     fn reply_to(&self, cx: &App) -> Option<meh_proto::event::ReplyTo> {
@@ -1469,9 +1462,6 @@ impl Shell {
         };
         if self.hub.read(cx).drafts().reply_to(&of).is_none() {
             return false;
-        }
-        if let Some((thread, ambient)) = self.raw_ambient_reply(cx) {
-            self.suppressed_ambient = Some((thread, ambient.to));
         }
         self.hub
             .update(cx, |hub, cx| hub.set_reply_to(&of, None, cx));
@@ -1508,11 +1498,13 @@ impl Shell {
             .size(px(22.))
             .on_click(cx.listener(move |shell, _, _, cx| {
                 if is_open_only {
-                    shell.suppressed_ambient = Some((thread, ambient_target.clone()));
+                    shell
+                        .suppressed_ambient
+                        .insert((thread, ambient_target.clone()));
                     cx.notify();
                 } else {
                     if let Some((active_thread, ambient)) = shell.raw_ambient_reply(cx) {
-                        shell.suppressed_ambient = Some((active_thread, ambient.to));
+                        shell.suppressed_ambient.insert((active_thread, ambient.to));
                     }
                     shell.hub.update(cx, |hub, cx| {
                         hub.set_reply_to(&Of::Thread(thread), None, cx)

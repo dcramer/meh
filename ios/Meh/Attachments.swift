@@ -129,7 +129,7 @@ private func small(_ source: CGImageSource, _ side: Int) -> CGImage? {
     return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
 }
 
-private enum Thumbnail {
+enum Thumbnail {
     private static let side = 120
 
     static func isThere(for name: String) -> Bool {

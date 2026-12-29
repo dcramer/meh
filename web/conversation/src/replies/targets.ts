@@ -1,3 +1,4 @@
+import type { IconName } from "../dom.ts";
 import type { At, BlockRef, Id, ReplyPart, ReplyTo } from "../proto.ts";
 
 const REPLY_OPENING_LIMIT = 400;
@@ -7,11 +8,18 @@ export type SourceRef =
   | { is: "block"; at: BlockRef; name?: string }
   | { is: "file"; path: string; name?: string };
 
+export interface ReplyMenuLine {
+  icon: IconName;
+  label: string;
+  run: () => void;
+}
+
 export interface ReplyHit {
   replyTo: ReplyTo;
   snapshot?: string;
   copyText?: string;
   copyLabel?: string;
+  extraLines?: ReplyMenuLine[];
 }
 
 export type TargetResolver = (at: Element, event?: MouseEvent) => ReplyHit | null;

@@ -76,13 +76,19 @@ export class Viewer {
   }
 
   close() {
-    if (this.#annotator.cancel()) return;
+    this.#annotator.cancel();
     this.el.close();
     this.#changed();
   }
 
+  cancelAnnotate(): boolean {
+    if (!this.#annotator.cancel()) return false;
+    this.#changed();
+    return true;
+  }
+
   key(key: string): boolean {
-    if (key === "Escape" && this.#annotator.cancel()) return true;
+    if (key === "Escape" && this.cancelAnnotate()) return true;
     return this.#stage.key(key);
   }
 
@@ -94,7 +100,12 @@ export class Viewer {
   }
 }
 
-export function drawWholeGallery(pictures: Picture[], at: number, send: Send): { el: HTMLElement; stage: Stage } {
+export function drawWholeGallery(
+  pictures: Picture[],
+  at: number,
+  send: Send,
+  onAnnotateChange?: () => void,
+): { el: HTMLElement; stage: Stage; annotator: ImageAnnotator } {
   const all = el("div", { class: "whole-picture" });
   const name = el("p", { class: "viewer-name", hidden: pictures.length < 2 });
   let reportedAt = -1;
@@ -111,7 +122,7 @@ export function drawWholeGallery(pictures: Picture[], at: number, send: Send): {
       }
     },
   });
-  const annotator = new ImageAnnotator(stage, send);
+  const annotator = new ImageAnnotator(stage, send, undefined, onAnnotateChange);
   all.setAttribute("role", "group");
   all.append(
     el("div", { class: "viewer-bar" }, name, stage.zoom, el("div", { class: "viewer-acts" }, annotator.button, ...copyAndSave(send, stage))),
@@ -120,7 +131,7 @@ export function drawWholeGallery(pictures: Picture[], at: number, send: Send): {
     stage.strip.el,
   );
   stage.show(pictures, at);
-  return { el: all, stage };
+  return { el: all, stage, annotator };
 }
 
 export function drawWholePicture(placed: Placed, send: Send, path?: string): HTMLElement {

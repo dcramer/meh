@@ -35,6 +35,7 @@ export class FrameAnnotator {
   #mode: "html" | "model";
   #on = false;
   #seq = 0;
+  #gen = 0;
   #pendingPick: Pending | null = null;
   #pendingHover: Pending | null = null;
   #hoverRaf = 0;
@@ -87,11 +88,13 @@ export class FrameAnnotator {
     if (next) {
       if (this.#overlay.parentElement !== this.#host.stage) this.#host.stage.append(this.#overlay);
     } else {
+      this.#gen++;
       this.#clearPending();
     }
   }
 
   reset() {
+    this.#gen++;
     this.#clearPending();
     this.#hideHover();
     if (this.#on) {
@@ -209,7 +212,9 @@ export class FrameAnnotator {
       this.toggle(false);
       return;
     }
+    const gen = this.#gen;
     const raw = await this.#askFrame("pick", PICK_METHOD, point.x, point.y);
+    if (gen !== this.#gen) return;
     this.toggle(false);
     if (this.#mode === "html") {
       const parsed = sanitizeHtmlPick(raw);

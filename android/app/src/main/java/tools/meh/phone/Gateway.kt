@@ -519,10 +519,6 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         ask("clear_reply", "key" to key)
     }
 
-    fun jumpTo(thread: String, seq: Long, words: List<String>) {
-        ask("jump_to", "thread" to thread, "seq" to seq, "words" to JSONArray(words))
-    }
-
     fun jumpToReply(thread: String) {
         ask("jump_to_reply", "thread" to thread)
     }

@@ -431,6 +431,25 @@ impl Shelf {
                     }
                 }
             }
+            for (snapshot, reply_to) in draft
+                .going
+                .iter_mut()
+                .map(|part| (&mut part.reply_snapshot, &mut part.reply_to))
+                .chain([(&mut draft.reply_snapshot, &mut draft.reply_to)])
+            {
+                if let Some(mut file) = snapshot.take() {
+                    let path = attached_at(&disk.folder, file.id, &file.name);
+                    if is_whole(&file, &path)? {
+                        file.kept = Kept::At(path);
+                        *snapshot = Some(file);
+                    } else {
+                        tracing::warn!("a draft's reply snapshot is gone");
+                        if let Some(reply) = reply_to.as_mut() {
+                            reply.has_snapshot = false;
+                        }
+                    }
+                }
+            }
         }
         Ok((all, is_all))
     }

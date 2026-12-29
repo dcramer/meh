@@ -598,7 +598,7 @@ button.tile:active { opacity: 0.8; }
 .zoomed .viewer-cell .pic { cursor: grab; }
 .zoomed:active, .zoomed:active .viewer-cell .pic { cursor: grabbing; }
 .viewer-stage > .icon-button { position: absolute; top: 0; bottom: 0; left: 0; width: var(--beside); height: auto; border-radius: 0; }
-.viewer-stage > .icon-button:last-child { left: auto; right: 0; }
+.viewer-stage > .icon-button:last-of-type { left: auto; right: 0; }
 .viewer-stage > .icon-button .icon { box-sizing: content-box; width: 20px; height: 20px; padding: 9px; border-radius: 50%; transition: background-color var(--quick); }
 .viewer-stage > .icon-button:hover:enabled { background: none; }
 .viewer-stage > .icon-button:hover:enabled .icon { background: var(--raise-3); }

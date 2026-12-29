@@ -42,7 +42,6 @@ export class ContextMenu {
 
   close() {
     clearTimeout(this.#closing);
-    this.#hadSelection = false;
     if (!this.isOpen) return;
     this.el.hidden = true;
     this.#changed();
@@ -113,6 +112,12 @@ export class ContextMenu {
               this.close();
             }),
             ...(hit.copyText ? [this.#copyLine(hit.copyLabel ?? "Copy", () => hit.copyText!)] : []),
+            ...(hit.extraLines ?? []).map((extra) =>
+              line(extra.icon, extra.label, () => {
+                extra.run();
+                this.close();
+              }),
+            ),
           ],
           event,
           at,

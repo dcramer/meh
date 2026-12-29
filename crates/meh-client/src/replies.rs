@@ -48,7 +48,7 @@ pub fn present(reply: &ReplyTo) -> ReplyPresentation {
             reply.display_name().unwrap_or("File").to_owned()
         }
     };
-    let detail = part_detail(reply.part.as_ref());
+    let detail = part_detail(reply.part.as_deref());
     let snippet = collapse_whitespace(&reply.excerpt);
     let can_jump = !reply.is_open_only && !matches!(destination(reply), ReplyDestination::None);
     ReplyPresentation {
@@ -72,12 +72,12 @@ pub fn destination(reply: &ReplyTo) -> ReplyDestination {
             at: *at,
             name: reply.display_name().map(str::to_owned),
             icon: target_icon(reply).map(str::to_owned),
-            part: reply.part.clone(),
+            part: reply.part.as_deref().cloned(),
             words,
         },
         ReplyTarget::File { path, .. } if !path.is_empty() => ReplyDestination::File {
             path: path.clone(),
-            part: reply.part.clone(),
+            part: reply.part.as_deref().cloned(),
             words,
         },
         _ => ReplyDestination::None,
@@ -112,24 +112,6 @@ pub fn effective_reply(explicit: Option<&ReplyTo>, ambient: Option<&ReplyTo>) ->
     explicit.or(ambient).cloned()
 }
 
-pub fn summary_line(reply: &ReplyTo) -> String {
-    let shown = present(reply);
-    let mut parts = Vec::new();
-    if matches!(
-        reply.to,
-        ReplyTarget::Block { .. } | ReplyTarget::File { .. }
-    ) {
-        parts.push(shown.title);
-    }
-    if let Some(detail) = shown.detail {
-        parts.push(detail);
-    }
-    if !shown.snippet.is_empty() {
-        parts.push(shown.snippet);
-    }
-    parts.join(" · ")
-}
-
 fn collapse_whitespace(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -137,10 +119,10 @@ fn collapse_whitespace(text: &str) -> String {
 fn target_icon(reply: &ReplyTo) -> Option<&'static str> {
     match &reply.to {
         ReplyTarget::Message { .. } | ReplyTarget::Unknown => None,
-        ReplyTarget::Block { name, .. } => Some(icon_for_part_or_name(reply.part.as_ref(), name)),
+        ReplyTarget::Block { name, .. } => Some(icon_for_part_or_name(reply.part.as_deref(), name)),
         ReplyTarget::File { path, name } => {
             let hint = if !name.is_empty() { name } else { path };
-            Some(icon_for_part_or_name(reply.part.as_ref(), hint))
+            Some(icon_for_part_or_name(reply.part.as_deref(), hint))
         }
     }
 }

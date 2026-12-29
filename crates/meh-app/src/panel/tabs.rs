@@ -398,7 +398,6 @@ impl Shell {
         if !self.is_split_full_width(window) {
             self.read_open(window, cx);
         }
-        self.sync_suppressed_ambient(cx);
     }
 
     pub fn unzoom_split(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -414,6 +413,12 @@ impl Shell {
     }
 
     pub fn close_split_tab(&mut self, key: &Key, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(thread) = self.side.thread
+            && let Some(card) = self.cards.get(&CardId::new(thread, key.clone()))
+            && let Some(ambient) = card.ambient_reply(cx)
+        {
+            self.clear_suppressed_ambient_for(thread, &ambient.to);
+        }
         if self.side.tabs.close_split(key).is_none() {
             return;
         }
@@ -428,7 +433,6 @@ impl Shell {
         if !self.is_split_full_width(window) {
             self.read_open(window, cx);
         }
-        self.sync_suppressed_ambient(cx);
     }
 
     pub fn select_tab(&mut self, key: Option<Key>, window: &mut Window, cx: &mut Context<Self>) {

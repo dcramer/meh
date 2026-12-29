@@ -127,6 +127,21 @@ export interface AnnotateHost {
   setAnnotating(on: boolean): void;
 }
 
+let activeImageAnnotator: ImageAnnotator | null = null;
+let onAnnotateStateChange: (() => void) | null = null;
+
+export function setImageAnnotateChangeListener(listener: () => void) {
+  onAnnotateStateChange = listener;
+}
+
+export function isImageAnnotating(): boolean {
+  return !!activeImageAnnotator?.active;
+}
+
+export function cancelActiveImageAnnotator(): boolean {
+  return activeImageAnnotator?.cancel() ?? false;
+}
+
 export class ImageAnnotator {
   readonly button: HTMLButtonElement;
   #host: AnnotateHost;
@@ -136,11 +151,13 @@ export class ImageAnnotator {
   #box = el("div", { class: "annotate-box", hidden: true });
   #drag: { pointerId: number; startX: number; startY: number; curX: number; curY: number } | null = null;
   #onDone?: () => void;
+  #onChange?: () => void;
 
-  constructor(host: AnnotateHost, send: Send, onDone?: () => void) {
+  constructor(host: AnnotateHost, send: Send, onDone?: () => void, onChange?: () => void) {
     this.#host = host;
     this.#send = send;
     this.#onDone = onDone;
+    this.#onChange = onChange;
     this.button = iconButton("annotate", "Annotate", () => this.toggle());
     this.button.setAttribute("aria-pressed", "false");
     this.#overlay.append(this.#box);
@@ -163,6 +180,18 @@ export class ImageAnnotator {
       return {
         replyTo: sourceReplyTo(source, spot ?? undefined),
         ...(snapshot && { snapshot }),
+        extraLines: [
+          {
+            icon: "copy",
+            label: "Copy image",
+            run: () => this.#send(picture.path ? { call: "copyFile", path: picture.path } : { call: "copyBlock", block: picture.ref }),
+          },
+          {
+            icon: "save",
+            label: "Save image",
+            run: () => this.#send(picture.path ? { call: "saveFile", path: picture.path } : { call: "saveBlock", block: picture.ref }),
+          },
+        ],
       };
     });
   }
@@ -173,11 +202,17 @@ export class ImageAnnotator {
 
   toggle(next = !this.#on) {
     if (this.#on === next) return;
+    if (next && activeImageAnnotator && activeImageAnnotator !== this) {
+      activeImageAnnotator.toggle(false);
+    }
     this.#on = next;
+    activeImageAnnotator = next ? this : activeImageAnnotator === this ? null : activeImageAnnotator;
     this.#cancelDrag();
     this.button.setAttribute("aria-pressed", String(next));
     this.#overlay.hidden = !next;
     this.#host.setAnnotating(next);
+    this.#onChange?.();
+    onAnnotateStateChange?.();
   }
 
   cancel(): boolean {

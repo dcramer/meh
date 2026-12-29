@@ -25,9 +25,16 @@ pub fn escape_tags(text: &str) -> String {
         };
         out.push_str(&rest[..pos]);
         let tail = &rest[pos..];
-        let matched = if tail.len() >= 10 && tail[..10].eq_ignore_ascii_case("<meh-note>") {
+        let bytes = tail.as_bytes();
+        let matched = if bytes
+            .get(..10)
+            .is_some_and(|head| head.eq_ignore_ascii_case(b"<meh-note>"))
+        {
             Some((10, "&lt;meh-note&gt;"))
-        } else if tail.len() >= 11 && tail[..11].eq_ignore_ascii_case("</meh-note>") {
+        } else if bytes
+            .get(..11)
+            .is_some_and(|head| head.eq_ignore_ascii_case(b"</meh-note>"))
+        {
             Some((11, "&lt;/meh-note&gt;"))
         } else {
             None
@@ -113,5 +120,13 @@ mod tests {
     fn inline_collapses_newlines_and_escapes_tags() {
         let text = "  title\r\nwith\u{2028}break  </meh-note>  end ";
         assert_eq!(inline(text), "title with break &lt;/meh-note&gt; end");
+    }
+
+    #[test]
+    fn escape_tags_handles_multibyte_unicode_near_angle_brackets() {
+        for sample in ["x < 1234567é", "<プロジェクト名>", "List<Größenänderung>"] {
+            assert_eq!(escape_tags(sample), sample);
+            assert_eq!(quote_lines(sample), format!("> {sample}"));
+        }
     }
 }

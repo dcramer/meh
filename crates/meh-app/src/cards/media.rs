@@ -401,33 +401,45 @@ impl OpenCard for MediaCard {
                 };
                 Some(ReplyTo::open_file(path.clone(), name))
             }
-            Key::Gallery(items) => match items.get(view.current_gallery_at(cx))? {
-                GalleryItem::Block { at } => {
-                    let name = view
-                        .large
-                        .as_ref()
-                        .and_then(|large| {
-                            large
-                                .read(cx)
-                                .page
-                                .read(cx)
-                                .block(*at)
-                                .map(|block| html_frames::file_name(&block))
-                        })
-                        .filter(|name| !name.is_empty())
-                        .unwrap_or_else(|| view.title.clone());
-                    Some(ReplyTo::open_block(
+            Key::Gallery(items) => {
+                if let Some(entry) = view.large.as_ref().and_then(|large| {
+                    large
+                        .read(cx)
+                        .page
+                        .read(cx)
+                        .current_gallery_entry()
+                        .cloned()
+                }) {
+                    if let Some(path) = entry.path {
+                        return Some(ReplyTo::open_file(path.clone(), files::name_of(&path)));
+                    }
+                    let name = html_frames::file_name(&entry.block);
+                    let name = if name.is_empty() {
+                        view.title.clone()
+                    } else {
+                        name
+                    };
+                    return Some(ReplyTo::open_block(
+                        ArtifactRef {
+                            seq: entry.at.seq,
+                            index: entry.at.index,
+                        },
+                        name,
+                    ));
+                }
+                match items.get(view.current_gallery_at(cx))? {
+                    GalleryItem::Block { at } => Some(ReplyTo::open_block(
                         ArtifactRef {
                             seq: at.seq,
                             index: at.index,
                         },
-                        name,
-                    ))
+                        view.title.clone(),
+                    )),
+                    GalleryItem::File { path, .. } => {
+                        Some(ReplyTo::open_file(path.clone(), files::name_of(path)))
+                    }
                 }
-                GalleryItem::File { path, .. } => {
-                    Some(ReplyTo::open_file(path.clone(), files::name_of(path)))
-                }
-            },
+            }
             _ => None,
         }
     }

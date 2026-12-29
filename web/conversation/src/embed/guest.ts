@@ -28,7 +28,8 @@ wear(root, JSON.parse(decodeURIComponent(location.hash.slice(1))) as Look);
 
 function collapse(text: string | null | undefined, limit: number): string {
   const clean = (text ?? "").trim().replace(/\s+/g, " ");
-  return clean.length > limit ? `${clean.slice(0, limit).trimEnd()}…` : clean;
+  const chars = [...clean];
+  return chars.length > limit ? `${chars.slice(0, limit).join("").trimEnd()}…` : clean;
 }
 
 function labelFor(node: Element): string {

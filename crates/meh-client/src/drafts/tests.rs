@@ -724,3 +724,40 @@ fn reply_snapshot_attaches_cleans_up_prepends_and_never_sticks_to_newer_reply() 
     clean.flush();
     assert!(!snap2_path.exists());
 }
+
+#[test]
+fn reply_snapshot_survives_restart_and_jpeg_keeps_extension() {
+    let home = TestDir::new();
+    let thread = ThreadId::made_at(44);
+    let of = Of::Thread(thread);
+    let area = meh_proto::event::ReplyTo::block(
+        meh_proto::artifact::ArtifactRef { seq: 6, index: 0 },
+        "photo.jpg".into(),
+        Some(meh_proto::event::ReplyPart::Spot { x: 4000, y: 5000 }),
+        String::new(),
+    );
+    let jpeg = vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10];
+    let mut drafts = open(&home);
+    drafts.set_reply_to_with_snapshot(&of, Some(area.clone()), Some(jpeg.clone()), NOW + 1);
+    let saved_path = drafts
+        .reply_snapshot(&of)
+        .unwrap()
+        .path()
+        .unwrap()
+        .to_path_buf();
+    assert!(saved_path.to_string_lossy().ends_with(".jpg"));
+    drafts.flush();
+    drop(drafts);
+
+    let reopened = open(&home);
+    let snap = reopened.reply_snapshot(&of).expect("snapshot restored");
+    assert_eq!(snap.read().unwrap(), jpeg);
+    assert!(reopened.reply_to(&of).unwrap().has_snapshot);
+    assert!(saved_path.exists());
+    drop(reopened);
+
+    fs::remove_file(&saved_path).unwrap();
+    let missing = open(&home);
+    assert_eq!(missing.reply_snapshot(&of), None);
+    assert!(!missing.reply_to(&of).unwrap().has_snapshot);
+}

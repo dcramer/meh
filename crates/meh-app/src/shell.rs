@@ -263,7 +263,8 @@ pub struct Shell {
     pub taking_keys: Task<()>,
     pub escape: EscapeKey,
     pub prompt_enter_guard: PromptEnterGuard,
-    pub(crate) suppressed_ambient: Option<(ThreadId, meh_proto::event::ReplyTarget)>,
+    pub(crate) suppressed_ambient:
+        std::collections::HashSet<(ThreadId, meh_proto::event::ReplyTarget)>,
     pub talk: Option<Talk>,
     pub talk_key: TalkKey,
     launching: Option<StartupTrace>,
@@ -583,7 +584,7 @@ impl Shell {
             grip: titlebar::Grip::default(),
             escape: EscapeKey::default(),
             prompt_enter_guard: PromptEnterGuard::default(),
-            suppressed_ambient: None,
+            suppressed_ambient: std::collections::HashSet::new(),
             talk: None,
             talk_key: TalkKey::default(),
             launching: None,
@@ -1754,7 +1755,8 @@ impl Shell {
             Wants::ReplyTo(reply_to, snapshot) => {
                 let reply_to = reply_to.clone();
                 let snapshot = snapshot.clone();
-                self.suppressed_ambient = None;
+                self.suppressed_ambient
+                    .remove(&(thread, reply_to.to.clone()));
                 self.hub.update(cx, |hub, cx| {
                     hub.set_reply_to_with_snapshot(
                         &meh_client::drafts::Of::Thread(thread),
@@ -1767,7 +1769,6 @@ impl Shell {
                 cx.notify();
             }
             Wants::GalleryAt(_) => {
-                self.sync_suppressed_ambient(cx);
                 cx.notify();
             }
         }

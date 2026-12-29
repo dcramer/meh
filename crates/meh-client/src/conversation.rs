@@ -1623,6 +1623,11 @@ impl<V: View> Conversation<V> {
         self.gallery.as_ref().map(|(_, at)| *at)
     }
 
+    pub fn current_gallery_entry(&self) -> Option<&GalleryEntry> {
+        let (pictures, at) = self.gallery.as_ref()?;
+        pictures.get(*at)
+    }
+
     pub fn look_at_file(&self, path: String, mime: String, size: u64) {
         let block = Block::ResourceLink {
             uri: file_uri(&path),

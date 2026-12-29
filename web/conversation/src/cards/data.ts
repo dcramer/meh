@@ -36,7 +36,7 @@ export const data: Component<Files | Extract<Block, { type: "structured" }>> = {
     const source = sourceFromIts(its);
     const register = (node: Node) => {
       if (!source || !(node instanceof HTMLElement)) return node;
-      if (node.tagName === "PRE") registerCodeTarget(node, source);
+      if (node.tagName === "PRE") registerCodeTarget(node, source, { includeLines: false });
       else registerTableTarget(node, source);
       return node;
     };

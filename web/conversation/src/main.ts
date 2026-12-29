@@ -14,6 +14,7 @@ import { Log } from "./log.ts";
 import { type Picture } from "./items.ts";
 import type { ViewContext } from "./item-view.ts";
 import { messageNear } from "./message-view.ts";
+import { cancelActiveImageAnnotator, isImageAnnotating, setImageAnnotateChangeListener } from "./replies/image.ts";
 import { registeredSelectionTarget, registeredTargetAt } from "./replies/targets.ts";
 import { Permissions } from "./permission-view.ts";
 import { onSystemMotion } from "./motion.ts";
@@ -151,6 +152,7 @@ const viewer = new Viewer(send, panel, () => {
   if (!viewer.open) menu.close();
   tellClosable();
 });
+setImageAnnotateChangeListener(tellClosable);
 const opened = new Set<string>();
 const pickedWidgets = new Map<string, number>();
 const widgets = new Map<number, Widget>();
@@ -594,8 +596,11 @@ function drawReason() {
 
 function dismiss(): boolean {
   if (menu.isOpen) menu.close();
-  else if (viewer.open) viewer.close();
-  else if (closePicker) closePicker();
+  else if (viewer.open) {
+    if (!viewer.cancelAnnotate()) viewer.close();
+  } else if (cancelActiveImageAnnotator()) {
+    return true;
+  } else if (closePicker) closePicker();
   else if (asking.question?.isWarning) asking.question.dontSend();
   else if (tray.isBusy) tray.cancel();
   else return false;
@@ -603,7 +608,7 @@ function dismiss(): boolean {
 }
 
 function tellClosable() {
-  const on = menu.isOpen || viewer.open || !!closePicker || !!asking.question?.isWarning || tray.isBusy;
+  const on = menu.isOpen || viewer.open || isImageAnnotating() || !!closePicker || !!asking.question?.isWarning || tray.isBusy;
   if (on === toldClosable) return;
   toldClosable = on;
   send({ call: "closable", on });
@@ -921,6 +926,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     areHere([]);
     frames.clear();
     leaveAll();
+    cancelActiveImageAnnotator();
     menu.close();
     wholeStage = null;
     document.body.replaceChildren(drawWhole(block, at, { send, frames, path, beside }));
@@ -934,6 +940,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     areHere([]);
     frames.clear();
     leaveAll();
+    cancelActiveImageAnnotator();
     menu.close();
     const items = pictures.map(asPicture);
     const { el: node, stage } = drawWholeGallery(items, at, send);

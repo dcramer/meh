@@ -271,6 +271,24 @@ test("image spot right-click, Annotate drag-box with snapshot, gallery sync, and
   );
   assert.ok(initialGalleryCalls.some((m) => m.at === 0));
 
+  const arrowLayout = await tab.run<{ prevLeft: number; nextRight: number; stageWidth: number }>(`
+    const stage = document.querySelector(".viewer-stage").getBoundingClientRect();
+    const prev = document.querySelector('button[aria-label="Previous image"]').getBoundingClientRect();
+    const next = document.querySelector('button[aria-label="Next image"]').getBoundingClientRect();
+    return { prevLeft: prev.left - stage.left, nextRight: stage.right - next.right, stageWidth: stage.width };
+  `);
+  assert.ok(arrowLayout.prevLeft < 2, `prev arrow should be on left edge: ${JSON.stringify(arrowLayout)}`);
+  assert.ok(arrowLayout.nextRight < 2, `next arrow should be on right edge: ${JSON.stringify(arrowLayout)}`);
+
+  await tab.run(`
+    document.querySelector('button[aria-label="Annotate"]').click();
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  `);
+  const annotateAfterEsc = await tab.run<string>(
+    `return document.querySelector('button[aria-label="Annotate"]').getAttribute("aria-pressed")`,
+  );
+  assert.equal(annotateAfterEsc, "false");
+
   await tab.run(`
     document.querySelector('button[aria-label="Next image"]').click();
   `);
