@@ -1,22 +1,41 @@
 mod mcp;
+mod space_context;
+mod space_file_read;
 mod space_update;
 
 pub use mcp::{McpError, handle_request, tools_list};
+pub use space_context::TOOL_NAME as SPACE_CONTEXT_TOOL;
+pub use space_file_read::TOOL_NAME as SPACE_FILE_READ_TOOL;
 pub use space_update::TOOL_NAME as SPACE_UPDATE_TOOL;
 
-use meh_link::api::{SpaceSummary, spaces::SpaceIconChange, worker_rpc::ProjectBeside};
+use meh_link::api::{
+    SpaceSummary,
+    spaces::{SpaceContext, SpaceFileText, SpaceIconChange},
+    worker_rpc::ProjectBeside,
+};
 use meh_proto::id::{ProjectId, SpaceId};
 use serde_json::{Map, Value};
 use std::{collections::BTreeSet, future::Future, pin::Pin};
 
 pub const SERVER_NAME: &str = meh_link::servers::SPACES;
 
-pub const INSTRUCTIONS: &str = "Space management tools for this Space in meh. Use \
-`space_update` when the person asks (or when it clearly makes sense) to rename the Space, \
-update its brief, link or unlink projects in the same group, or change its icon.\n\n\
-Updating the Space's name, brief, or linked projects automatically regenerates `AGENTS.md` \
-in this folder—never edit `AGENTS.md` directly. Keep ongoing working notes and context in \
-`MEMORY.md` by editing that file on disk directly.";
+const INSTRUCTIONS_SUFFIX: &str = "Call `space_context` to read this Space's brief, `MEMORY.md` \
+(standing decisions, preferences, and active work), linked projects, and `files/` listing. Call \
+`space_file_read` to read text files from `files/`.\n\n\
+Use `space_update` to rename the Space, update its brief, link or unlink projects in its group, \
+or change its icon (updating name, brief, or linked projects automatically regenerates \
+`AGENTS.md`—never edit `AGENTS.md` directly). `space_update` calls and direct `MEMORY.md` edits \
+belong to the Space coordinator unless you are explicitly asked.";
+
+pub fn instructions(space_name: Option<&str>) -> String {
+    let cleaned = space_name
+        .map(|name| name.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|name| !name.is_empty());
+    match cleaned {
+        Some(name) => format!("Space tools for the \"{name}\" Space in meh. {INSTRUCTIONS_SUFFIX}"),
+        None => format!("Space tools for this Space in meh. {INSTRUCTIONS_SUFFIX}"),
+    }
+}
 
 pub type Work<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -49,11 +68,28 @@ pub struct SpaceUpdateOutcome {
 }
 
 pub trait SpaceHost: Send + Sync {
+    fn space_name(&self) -> Option<String> {
+        None
+    }
+
     fn tool_meta(&self) -> Option<Map<String, Value>> {
         None
     }
 
     fn group_projects(&self) -> Result<Vec<ProjectBeside>, String>;
+
+    fn read_context<'a>(
+        &'a self,
+        memory_offset: Option<usize>,
+        memory_limit: Option<usize>,
+    ) -> Work<'a, Result<SpaceContext, String>>;
+
+    fn read_file<'a>(
+        &'a self,
+        path: String,
+        offset: Option<usize>,
+        limit: Option<usize>,
+    ) -> Work<'a, Result<SpaceFileText, String>>;
 
     fn update_space<'a>(
         &'a self,

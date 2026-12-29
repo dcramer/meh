@@ -14,7 +14,8 @@ use std::collections::BTreeSet;
 const NOT_FOR_IT: &str = "this device isn't for that project";
 const NOT_ITS_OWN: &str = "a device can only speak for its own threads";
 const NOT_ITS_SPACE: &str = "that space is on another device";
-const NOT_A_SPACE_THREAD: &str = "only a space's own thread can update that space";
+const NO_SUCH_SPACE: &str = "that space was deleted";
+const NOT_A_SPACE_THREAD: &str = "only a space or one of its subthreads can access that space";
 const SPACE_DELETING: &str = "that space is being deleted";
 const NOT_BESIDE: &str =
     "a thread can only start others in its project, or outside a sandbox in one of the same group";
@@ -144,15 +145,41 @@ impl Rights<'_> {
         )
     }
 
-    fn may_update_space(&self, asked: &worker_rpc::UpdateSpace) -> Result<()> {
-        self.may_have_space(asked.space)?;
-        let space = &self.index.spaces[&asked.space];
+    fn may_access_space(
+        &self,
+        caller_thread: ThreadId,
+        space_id: SpaceId,
+    ) -> Result<&meh_link::api::SpaceSummary> {
+        self.may_have(ThreadTarget::Space(space_id))?;
+        let Some(space) = self.index.spaces.get(&space_id) else {
+            return Err(GatewayError::Worker(NO_SUCH_SPACE.into()));
+        };
         only_if(!space.deleting, SPACE_DELETING)?;
-        let is_space_thread = space.thread_id == asked.thread
-            && self.index.threads.get(&asked.thread).is_none_or(|listed| {
-                listed.worker == self.device && listed.target == ThreadTarget::Space(asked.space)
-            });
-        only_if(is_space_thread, NOT_A_SPACE_THREAD)?;
+        if caller_thread == space.thread_id {
+            let is_owner = space.owner_device_id == self.device
+                && self.index.threads.get(&caller_thread).is_none_or(|listed| {
+                    listed.worker == self.device && listed.target == ThreadTarget::Space(space_id)
+                });
+            only_if(is_owner, NOT_A_SPACE_THREAD)?;
+            return Ok(space);
+        }
+        let Some(listed) = self.index.threads.get(&caller_thread) else {
+            return Err(GatewayError::Worker(NOT_A_SPACE_THREAD.into()));
+        };
+        only_if(listed.worker == self.device, NOT_ITS_OWN)?;
+        self.may_reach(caller_thread)?;
+        let in_same_group = placement::may_reach(
+            &self.index.state,
+            ThreadTarget::Space(space_id),
+            listed.target,
+        );
+        let has_space_ancestor = self.above(caller_thread).any(|id| id == space.thread_id);
+        only_if(in_same_group && has_space_ancestor, NOT_A_SPACE_THREAD)?;
+        Ok(space)
+    }
+
+    fn may_update_space(&self, asked: &worker_rpc::UpdateSpace) -> Result<()> {
+        let space = self.may_access_space(asked.thread, asked.space)?;
         meh_link::api::spaces::valid_links(
             &self.index.state,
             space.group.as_ref(),
@@ -318,6 +345,12 @@ impl Rights<'_> {
                 self.may_reach(news.parent)
             }
             WorkerRequest::SpaceMemory(its) => self.may_have_space(its.space),
+            WorkerRequest::ReadSpaceContext(its) => {
+                self.may_access_space(its.thread, its.space).map(|_| ())
+            }
+            WorkerRequest::ReadSpaceFile(its) => {
+                self.may_access_space(its.thread, its.space).map(|_| ())
+            }
             WorkerRequest::UpdateSpace(its) => self.may_update_space(its),
             WorkerRequest::CreateLivingArtifact(its) => {
                 self.may_access_artifact_scope(its.request.thread, its.request.scope)
@@ -378,4 +411,15 @@ pub fn accessible_scopes(
     thread: ThreadId,
 ) -> BTreeSet<LivingArtifactScope> {
     Rights { index, device }.accessible_artifact_scopes(thread)
+}
+
+pub(crate) fn may_access_space(
+    index: &Index,
+    device: DeviceId,
+    thread: ThreadId,
+    space: SpaceId,
+) -> Result<()> {
+    Rights { index, device }
+        .may_access_space(thread, space)
+        .map(|_| ())
 }

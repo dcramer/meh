@@ -256,10 +256,11 @@ impl Agents {
             true => Some(self.setup.adapter(harness, sign_in.clone()).await?),
             false => None,
         };
-        let (program, path, skills) = tokio::join!(
+        let (program, path, skills, ()) = tokio::join!(
             self.shop.programs.need(harness),
             search_path::to_start(launch.thread),
             self.setup.skills(launch.thread),
+            self.setup.prepare_servers(launch.thread),
         );
         let program = program?;
         let installer = &self.shop.programs.installer;

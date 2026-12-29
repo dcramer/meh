@@ -1,4 +1,7 @@
-use crate::{Gateway, Keep, Result, Step, While, components::spaces, shared::access::Caller};
+use crate::{
+    Gateway, Keep, Result, Step, While, components::spaces, shared::access::Caller,
+    workflows::for_agents::may_access_space,
+};
 use meh_daemon_common::icon_drawing::draw_upload;
 use meh_link::{
     api::{
@@ -119,10 +122,11 @@ pub fn update_space_for_agent(
         );
     }
     gateway.with(|core| {
-        let before = spaces::find_editable(&core.view(), space)?;
-        if !before.is_its_thread(thread, device) {
-            return Err(RpcError::from("only a space's own thread can update that space").into());
-        }
+        let before = {
+            let view = core.view();
+            may_access_space(view.index(), device, thread, space)?;
+            spaces::find_editable(&view, space)?
+        };
         core.save_by(Some(device), While::ItsTheGateway, Keep::ForSure, |step| {
             let mut next = before.clone();
             if let Some(name) = name {

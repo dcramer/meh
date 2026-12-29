@@ -1117,7 +1117,10 @@ async fn meh_spaces_mcp_server_is_only_registered_on_space_threads_and_updates_e
     .await
     .unwrap();
     assert_eq!(hello["serverInfo"]["name"], SPACES);
-    assert_eq!(hello["instructions"], meh_spaces::INSTRUCTIONS);
+    assert_eq!(
+        hello["instructions"],
+        meh_spaces::instructions(Some("Launch"))
+    );
 
     let listed = soon(tools.ask_server(
         space_thread,
@@ -1128,8 +1131,19 @@ async fn meh_spaces_mcp_server_is_only_registered_on_space_threads_and_updates_e
     ))
     .await
     .unwrap();
-    assert_eq!(listed["tools"][0]["name"], "space_update");
+    let tool_names: Vec<_> = listed["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        tool_names,
+        ["space_context", "space_file_read", "space_update"]
+    );
     assert!(listed["tools"][0].get("_meta").is_none());
+    assert!(listed["tools"][1].get("_meta").is_none());
+    assert!(listed["tools"][2].get("_meta").is_none());
 
     let claude_profile = ProfileId::made_at(77);
     app.ask(AddProfile {
@@ -1195,6 +1209,11 @@ async fn meh_spaces_mcp_server_is_only_registered_on_space_threads_and_updates_e
     .unwrap();
     assert_eq!(
         claude_listed["tools"][0]["_meta"],
+        json!({"anthropic/alwaysLoad": true})
+    );
+    assert!(claude_listed["tools"][1].get("_meta").is_none());
+    assert_eq!(
+        claude_listed["tools"][2]["_meta"],
         json!({"anthropic/alwaysLoad": true})
     );
 
@@ -1269,4 +1288,589 @@ async fn meh_spaces_mcp_server_is_only_registered_on_space_threads_and_updates_e
         s.remote.net.gateway.index().spaces[&s.space].inputs_rev,
         rev_after
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn meh_spaces_is_uniform_across_space_subthreads_and_remote_workers() {
+    use meh_link::servers::SPACES;
+    use mehd::runner::{CallContext, HostCall as _};
+
+    let remote = remote().await;
+    remote.net.works();
+    remote.ready().await;
+    let own = remote.net.own_local_device();
+    let own_id = own.own();
+    remote.is_signed_in(own_id).await;
+    tokio::spawn(remote.local_device.clone().follow());
+    tokio::spawn(remote.local_device.clone().bring_facts_to_threads());
+    tokio::spawn(
+        remote
+            .local_device
+            .clone()
+            .deliver_subthread_notifications(),
+    );
+    tokio::spawn(own.clone().follow());
+    tokio::spawn(own.clone().bring_facts_to_threads());
+    tokio::spawn(own.clone().deliver_subthread_notifications());
+
+    let enable = Change::Advanced {
+        limit: LimitChange::Spaces(true),
+        from: None,
+    };
+    change(&remote.app, [Asks::Set(enable)]).await;
+
+    let space = SpaceId::made_at(42);
+    let made = remote
+        .app
+        .ask(CreateSpace {
+            id: space,
+            name: "Launch".into(),
+            owner_device_id: remote.worker,
+            group: None,
+            linked_projects: [remote.project].into(),
+            icon: None,
+            brief: Some("Ship v2 API on Friday.".into()),
+        })
+        .await
+        .unwrap();
+    let space_thread = made.thread_id;
+
+    let first = SendToSpace {
+        space,
+        id: MessageId::made_at(1),
+        content: vec![Block::text("Coordinate launch")],
+        profile: Some(remote.profile),
+        choice: Some(ModelChoice {
+            model: "m".into(),
+            effort: None,
+        }),
+        seen: None,
+        reply_to: None,
+    };
+    remote.app.ask(first).await.unwrap();
+    settled(remote.local_device.worker()).await;
+
+    let own_chat = remote.net.gateway.index().state.chat_in(&None).unwrap();
+    let own_name = remote.net.gateway.index().state.device_name(own_id);
+    let remote_name = remote.net.gateway.index().state.device_name(remote.worker);
+    meh_testing::until(
+        async || {
+            let index = remote.net.gateway.index();
+            index.threads.contains_key(&space_thread)
+                && index
+                    .workers
+                    .get(&own_id)
+                    .is_some_and(|info| info.online && info.takes_chat(own_chat))
+                && own.state().spaces.get(&space).and_then(|s| s.thread_id) == Some(space_thread)
+                && remote.local_device.state().chat_for(space) == Some(own_chat)
+        },
+        |ready| *ready,
+    )
+    .await;
+
+    let mem = remote.app.ask(GetSpaceMemory { space }).await.unwrap();
+    remote
+        .app
+        .ask(PutSpaceMemory {
+            space,
+            text: "Standing decision: ship on Fridays.\nKeep rollouts staged.".into(),
+            expected_hash: mem.content_hash,
+        })
+        .await
+        .unwrap();
+    remote
+        .app
+        .ask(PutSpaceFile {
+            space,
+            path: "notes.md".into(),
+            bytes: Bytes(b"Release checklist\n- green tests".to_vec()),
+        })
+        .await
+        .unwrap();
+    remote
+        .app
+        .ask(PutSpaceFile {
+            space,
+            path: "specs/v2.md".into(),
+            bytes: Bytes("αβγδε".as_bytes().to_vec()),
+        })
+        .await
+        .unwrap();
+    remote
+        .app
+        .ask(PutSpaceFile {
+            space,
+            path: "logo.png".into(),
+            bytes: Bytes(vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00]),
+        })
+        .await
+        .unwrap();
+
+    let remote_tools = Tools::new();
+    remote_tools.connect(remote.local_device.clone());
+    let own_tools = Tools::new();
+    own_tools.connect(own.clone());
+
+    let child_same_res = soon(remote_tools.run(
+        space_thread,
+        "thread_start",
+        json!({
+            "prompt": "Audit API",
+            "title": "API audit",
+            "on": remote_name,
+        }),
+    ))
+    .await
+    .unwrap();
+    let child_same: ThreadId = serde_json::from_str::<Value>(&child_same_res).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+
+    let child_remote_res = soon(remote_tools.run(
+        space_thread,
+        "thread_start",
+        json!({
+            "prompt": "Draft release notes",
+            "title": "Release notes",
+            "on": own_name,
+        }),
+    ))
+    .await
+    .unwrap();
+    let child_remote: ThreadId = serde_json::from_str::<Value>(&child_remote_res).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+
+    meh_testing::until(
+        async || {
+            let index = remote.net.gateway.index();
+            index.threads.contains_key(&child_same)
+                && index
+                    .threads
+                    .get(&child_remote)
+                    .is_some_and(|its| its.worker == own_id)
+        },
+        |ready| *ready,
+    )
+    .await;
+
+    let grandchild_res = soon(remote_tools.run(
+        child_same,
+        "thread_start",
+        json!({
+            "prompt": "Check edge cases",
+            "title": "Edge cases",
+            "on": own_name,
+        }),
+    ))
+    .await
+    .unwrap();
+    let grandchild: ThreadId = serde_json::from_str::<Value>(&grandchild_res).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+
+    let unrelated_chat_start = StartThread {
+        on: Where::Computer { id: own_id },
+        target: own_chat.into(),
+        profile: remote.profile,
+        title: Some("Random chat".into()),
+        ..remote.new_thread("Just chatting")
+    };
+    let unrelated_chat = unrelated_chat_start.id;
+    remote.app.ask(unrelated_chat_start).await.unwrap();
+
+    let unrelated_project_start = StartThread {
+        on: Where::Computer { id: remote.worker },
+        target: remote.project.into(),
+        profile: remote.profile,
+        title: Some("Random project".into()),
+        ..remote.new_thread("Fix typo")
+    };
+    let unrelated_project = unrelated_project_start.id;
+    remote.app.ask(unrelated_project_start).await.unwrap();
+
+    meh_testing::until(
+        async || {
+            let index = remote.net.gateway.index();
+            index.threads.contains_key(&grandchild)
+                && index.threads.contains_key(&unrelated_chat)
+                && index.threads.contains_key(&unrelated_project)
+        },
+        |ready| *ready,
+    )
+    .await;
+
+    let unrelated_chat_child_res = soon(own_tools.run(
+        unrelated_chat,
+        "thread_start",
+        json!({"prompt": "Subtask", "title": "Chat subtask", "on": own_name}),
+    ))
+    .await
+    .unwrap();
+    let unrelated_chat_child: ThreadId = serde_json::from_str::<Value>(&unrelated_chat_child_res)
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+
+    let unrelated_project_child_res = soon(remote_tools.run(
+        unrelated_project,
+        "thread_start",
+        json!({"prompt": "Subtask", "title": "Project subtask", "on": remote_name}),
+    ))
+    .await
+    .unwrap();
+    let unrelated_project_child: ThreadId =
+        serde_json::from_str::<Value>(&unrelated_project_child_res).unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+
+    settled(remote.local_device.worker()).await;
+    settled(own.worker()).await;
+    meh_testing::until(
+        async || {
+            let index = remote.net.gateway.index();
+            index.threads.contains_key(&unrelated_chat_child)
+                && index.threads.contains_key(&unrelated_project_child)
+        },
+        |ready| *ready,
+    )
+    .await;
+
+    assert!(
+        remote
+            .local_device
+            .mcp_servers(space_thread)
+            .contains(&SPACES.to_owned())
+    );
+    assert!(
+        remote
+            .local_device
+            .mcp_servers(child_same)
+            .contains(&SPACES.to_owned())
+    );
+    assert!(own.mcp_servers(child_remote).contains(&SPACES.to_owned()));
+    assert!(own.mcp_servers(grandchild).contains(&SPACES.to_owned()));
+
+    assert!(
+        !remote
+            .local_device
+            .mcp_servers(unrelated_project)
+            .contains(&SPACES.to_owned())
+    );
+    assert!(
+        !remote
+            .local_device
+            .mcp_servers(unrelated_project_child)
+            .contains(&SPACES.to_owned())
+    );
+    assert!(!own.mcp_servers(unrelated_chat).contains(&SPACES.to_owned()));
+    assert!(
+        !own.mcp_servers(unrelated_chat_child)
+            .contains(&SPACES.to_owned())
+    );
+
+    for (tools_host, non_space) in [
+        (&remote_tools, unrelated_project),
+        (&remote_tools, unrelated_project_child),
+        (&own_tools, unrelated_chat),
+        (&own_tools, unrelated_chat_child),
+    ] {
+        let err = soon(tools_host.ask_server(
+            non_space,
+            CallContext::default(),
+            SPACES.to_owned(),
+            "tools/list".to_owned(),
+            json!({}),
+        ))
+        .await
+        .unwrap_err();
+        assert!(err.message.contains("only available in a Space"), "{err:?}");
+    }
+
+    let root_tools = soon(remote_tools.ask_server(
+        space_thread,
+        CallContext::default(),
+        SPACES.to_owned(),
+        "tools/list".to_owned(),
+        json!({}),
+    ))
+    .await
+    .unwrap();
+    for thread in [child_remote, grandchild] {
+        let hello = soon(own_tools.ask_server(
+            thread,
+            CallContext::default(),
+            SPACES.to_owned(),
+            "initialize".to_owned(),
+            json!({"protocolVersion": "2025-11-25"}),
+        ))
+        .await
+        .unwrap();
+        assert_eq!(
+            hello["instructions"],
+            meh_spaces::instructions(Some("Launch"))
+        );
+        let listed = soon(own_tools.ask_server(
+            thread,
+            CallContext::default(),
+            SPACES.to_owned(),
+            "tools/list".to_owned(),
+            json!({}),
+        ))
+        .await
+        .unwrap();
+        assert_eq!(listed, root_tools, "toolset must be identical across roles");
+    }
+
+    let ctx_reply = soon(own_tools.ask_server(
+        grandchild,
+        CallContext::default(),
+        SPACES.to_owned(),
+        "tools/call".to_owned(),
+        json!({"name": "space_context", "arguments": {}}),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(ctx_reply["isError"], false, "{ctx_reply}");
+    let ctx: Value =
+        serde_json::from_str(ctx_reply["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(ctx["name"], "Launch");
+    assert_eq!(ctx["brief"], "Ship v2 API on Friday.");
+    assert_eq!(
+        ctx["memory"],
+        "Standing decision: ship on Fridays.\nKeep rollouts staged."
+    );
+    assert_eq!(ctx["memory_live"], true);
+    assert_eq!(ctx["memory_truncated"], false);
+    assert_eq!(ctx["linked_projects"][0]["name"], "api");
+    let file_names: Vec<_> = ctx["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| {
+            (
+                f["name"].as_str().unwrap(),
+                f["is_folder"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        file_names,
+        [("specs", true), ("logo.png", false), ("notes.md", false)]
+    );
+
+    let paged_mem_reply = soon(own_tools.ask_server(
+        grandchild,
+        CallContext::default(),
+        SPACES.to_owned(),
+        "tools/call".to_owned(),
+        json!({"name": "space_context", "arguments": {"memory_offset": 0, "memory_limit": 17}}),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(paged_mem_reply["isError"], false, "{paged_mem_reply}");
+    let paged_mem: Value =
+        serde_json::from_str(paged_mem_reply["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(paged_mem["memory"], "Standing decision");
+    assert_eq!(paged_mem["memory_truncated"], true);
+    assert_eq!(paged_mem["next_offset"], 17);
+
+    let note_reply = soon(own_tools.ask_server(
+        child_remote,
+        CallContext::default(),
+        SPACES.to_owned(),
+        "tools/call".to_owned(),
+        json!({"name": "space_file_read", "arguments": {"path": "notes.md"}}),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(note_reply["isError"], false, "{note_reply}");
+    let note_body: Value =
+        serde_json::from_str(note_reply["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(note_body["content"], "Release checklist\n- green tests");
+    assert_eq!(note_body["truncated"], false);
+
+    let paged = soon(own_tools.ask_server(
+        grandchild,
+        CallContext::default(),
+        SPACES.to_owned(),
+        "tools/call".to_owned(),
+        json!({"name": "space_file_read", "arguments": {"path": "specs/v2.md", "offset": 0, "limit": 5}}),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(paged["isError"], false, "{paged}");
+    let paged_body: Value =
+        serde_json::from_str(paged["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(paged_body["content"], "αβ");
+    assert_eq!(paged_body["truncated"], true);
+    assert_eq!(paged_body["next_offset"], 4);
+
+    for (bad_path, expected) in [
+        ("../MEMORY.md", "isn't one in the space's files"),
+        ("specs", "folder, not a file"),
+        ("missing.md", "no file at that path"),
+        ("logo.png", "binary file"),
+    ] {
+        let bad = soon(own_tools.ask_server(
+            child_remote,
+            CallContext::default(),
+            SPACES.to_owned(),
+            "tools/call".to_owned(),
+            json!({"name": "space_file_read", "arguments": {"path": bad_path}}),
+        ))
+        .await
+        .unwrap();
+        assert_eq!(bad["isError"], true, "expected error for {bad_path}: {bad}");
+        let text = bad["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains(expected), "expected {expected:?} in {text:?}");
+    }
+
+    let updated = soon(own_tools.ask_server(
+        child_remote,
+        CallContext::default(),
+        SPACES.to_owned(),
+        "tools/call".to_owned(),
+        json!({"name": "space_update", "arguments": {"brief": "Ship v2 API on Monday."}}),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(updated["isError"], false, "{updated}");
+    let updated_body: Value =
+        serde_json::from_str(updated["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(updated_body["updated"], true);
+    assert_eq!(updated_body["agents_md_updated"], false);
+    assert!(
+        updated_body["note"]
+            .as_str()
+            .unwrap()
+            .contains("owner device")
+    );
+    let brief = remote.app.ask(GetSpaceBrief { space }).await.unwrap();
+    assert_eq!(brief.text, "Ship v2 API on Monday.");
+
+    soon(remote_tools.run(
+        space_thread,
+        "thread_adopt",
+        json!({"thread": unrelated_chat.to_string()}),
+    ))
+    .await
+    .unwrap();
+    meh_testing::until(
+        async || own.mcp_servers(unrelated_chat).contains(&SPACES.to_owned()),
+        |has| *has,
+    )
+    .await;
+    let adopted_ctx = soon(own_tools.ask_server(
+        unrelated_chat,
+        CallContext::default(),
+        SPACES.to_owned(),
+        "tools/call".to_owned(),
+        json!({"name": "space_context", "arguments": {}}),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(adopted_ctx["isError"], false, "{adopted_ctx}");
+
+    remote
+        .app
+        .ask(meh_link::api::threads::DetachThread {
+            thread: unrelated_chat,
+            was: Some(space_thread),
+        })
+        .await
+        .unwrap();
+    meh_testing::until(
+        async || !own.mcp_servers(unrelated_chat).contains(&SPACES.to_owned()),
+        |gone| *gone,
+    )
+    .await;
+    let detached_err = soon(own_tools.ask_server(
+        unrelated_chat,
+        CallContext::default(),
+        SPACES.to_owned(),
+        "tools/list".to_owned(),
+        json!({}),
+    ))
+    .await
+    .unwrap_err();
+    assert!(
+        detached_err.message.contains("only available in a Space"),
+        "{detached_err:?}"
+    );
+
+    let gateway_db = remote.net.gateway.folder().join("gateway.db");
+    meh_testing::until(
+        async || {
+            let db = rusqlite::Connection::open_with_flags(
+                &gateway_db,
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+            )
+            .ok()?;
+            db.query_row(
+                "SELECT text FROM space_memory_snapshots WHERE space_id = ?1 ORDER BY seq DESC LIMIT 1",
+                [space.to_string()],
+                |row| row.get::<_, String>(0),
+            )
+            .ok()
+        },
+        |latest| {
+            latest.as_deref()
+                == Some("Standing decision: ship on Fridays.\nKeep rollouts staged.")
+        },
+    )
+    .await;
+
+    remote.link.abort();
+    remote.is_offline().await;
+
+    let offline_reply = soon(own_tools.ask_server(
+        child_remote,
+        CallContext::default(),
+        SPACES.to_owned(),
+        "tools/call".to_owned(),
+        json!({"name": "space_context", "arguments": {}}),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(offline_reply["isError"], false, "{offline_reply}");
+    let offline_ctx: Value =
+        serde_json::from_str(offline_reply["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(offline_ctx["name"], "Launch");
+    assert_eq!(offline_ctx["brief"], "Ship v2 API on Monday.");
+    assert_eq!(
+        offline_ctx["memory"],
+        "Standing decision: ship on Fridays.\nKeep rollouts staged."
+    );
+    assert_eq!(offline_ctx["memory_live"], false);
+    assert!(offline_ctx["memory_as_of_ms"].is_u64());
+    assert!(
+        offline_ctx["memory_note"]
+            .as_str()
+            .unwrap()
+            .contains("cached MEMORY.md snapshot")
+    );
+    assert_eq!(offline_ctx["files"], json!([]));
+    assert_eq!(offline_ctx["files_unavailable"], true);
+
+    let offline_file = soon(own_tools.ask_server(
+        child_remote,
+        CallContext::default(),
+        SPACES.to_owned(),
+        "tools/call".to_owned(),
+        json!({"name": "space_file_read", "arguments": {"path": "notes.md"}}),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(offline_file["isError"], true, "{offline_file}");
 }

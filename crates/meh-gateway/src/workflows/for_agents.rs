@@ -4,6 +4,7 @@ mod authorization;
 mod tests;
 
 pub use agent_gateway::AgentGateway;
+pub(crate) use authorization::may_access_space;
 
 use super::{
     threads::{is_below_another_project, starts_in_others},
@@ -154,6 +155,12 @@ pub async fn answers(agent: &AgentGateway, what: WorkerRequest) -> RpcResult {
         WorkerRequest::SpaceMemory(memory) => answer_now(memory, |its| {
             agent.take_space_memory(its.space, its.snapshot)
         }),
+        WorkerRequest::ReadSpaceContext(asked) => {
+            answer(asked, |its| agent.read_space_context(its)).await
+        }
+        WorkerRequest::ReadSpaceFile(asked) => {
+            answer(asked, |its| agent.read_space_file(its)).await
+        }
         WorkerRequest::UpdateSpace(asked) => answer_now(asked, |its| agent.update_space(its)),
         WorkerRequest::CreateLivingArtifact(asked) => answer_now(asked, |its| {
             let check = |index: &Index| {

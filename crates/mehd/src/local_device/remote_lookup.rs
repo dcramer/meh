@@ -128,6 +128,8 @@ impl LocalDevice {
         let held = self.0.held.lock().unwrap();
         let state = held.settings.state();
         known.retarget(&|target: ThreadTarget| state.resolve_target(target));
+        drop(held);
+        self.note_remote_threads(&known);
         Ok(known)
     }
 

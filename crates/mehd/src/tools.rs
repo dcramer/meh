@@ -1178,6 +1178,15 @@ struct SpaceToolHost {
 }
 
 impl meh_spaces::SpaceHost for SpaceToolHost {
+    fn space_name(&self) -> Option<String> {
+        self.local_device
+            .state()
+            .spaces
+            .get(&self.space)
+            .map(|its| its.name.clone())
+            .or_else(|| self.local_device.known_space_name(self.space))
+    }
+
     fn tool_meta(&self) -> Option<Map<String, Value>> {
         let summary = self.local_device.worker().summary(self.thread).ok()?;
         let harness = self
@@ -1195,6 +1204,34 @@ impl meh_spaces::SpaceHost for SpaceToolHost {
         Ok(placement::all_beside(
             &state,
             ThreadTarget::Space(self.space),
+        ))
+    }
+
+    fn read_context<'a>(
+        &'a self,
+        memory_offset: Option<usize>,
+        memory_limit: Option<usize>,
+    ) -> meh_spaces::Work<'a, Result<meh_link::api::spaces::SpaceContext, String>> {
+        Box::pin(self.local_device.read_space_context_from_agent(
+            self.space,
+            self.thread,
+            memory_offset,
+            memory_limit,
+        ))
+    }
+
+    fn read_file<'a>(
+        &'a self,
+        path: String,
+        offset: Option<usize>,
+        limit: Option<usize>,
+    ) -> meh_spaces::Work<'a, Result<meh_link::api::spaces::SpaceFileText, String>> {
+        Box::pin(self.local_device.read_space_file_from_agent(
+            self.space,
+            self.thread,
+            path,
+            offset,
+            limit,
         ))
     }
 
@@ -1216,13 +1253,7 @@ async fn ask_spaces_server(
     method: &str,
     params: Value,
 ) -> Result<Value, Refusal> {
-    let space = local_device
-        .worker()
-        .is_space(thread)
-        .then(|| local_device.worker().target(thread).ok())
-        .flatten()
-        .and_then(|target| target.space());
-    let Some(space) = space else {
+    let Some(space) = local_device.resolve_space_for(thread).await else {
         return Err(Refusal::from("meh_spaces is only available in a Space"));
     };
     let host = SpaceToolHost {
@@ -1414,6 +1445,15 @@ impl SessionSetup for Arc<Tools> {
         };
         local_device.mcp_proxy().on_agent_start(thread);
         local_device.mcp_servers(thread)
+    }
+
+    fn prepare_servers(&self, thread: ThreadId) -> Work<()> {
+        let local_device = self.local_device().cloned();
+        Box::pin(async move {
+            if let Ok(local_device) = local_device {
+                let _ = local_device.resolve_space_for(thread).await;
+            }
+        })
     }
 
     fn commands_in(&self, path: &str) -> Option<PathBuf> {

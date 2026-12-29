@@ -1,4 +1,4 @@
-use crate::{INSTRUCTIONS, SERVER_NAME, SpaceHost, space_update};
+use crate::{SERVER_NAME, SpaceHost, instructions, space_context, space_file_read, space_update};
 use serde_json::{Value, json};
 use std::fmt;
 
@@ -45,7 +45,7 @@ fn check_params(params: &Value) -> Result<(), McpError> {
     }
 }
 
-fn initialize(params: &Value) -> Value {
+fn initialize(host: &dyn SpaceHost, params: &Value) -> Value {
     let wanted = params["protocolVersion"].as_str();
     let version = SUPPORTED_VERSIONS
         .into_iter()
@@ -58,13 +58,18 @@ fn initialize(params: &Value) -> Value {
             "name": SERVER_NAME,
             "version": meh_link::release::VERSION,
         },
-        "instructions": INSTRUCTIONS,
+        "instructions": instructions(host.space_name().as_deref()),
     })
 }
 
 pub fn tools_list(host: &dyn SpaceHost) -> Value {
+    let eager_meta = host.tool_meta();
     json!({
-        "tools": [space_update::definition(host.tool_meta())],
+        "tools": [
+            space_context::definition(eager_meta.clone()),
+            space_file_read::definition(None),
+            space_update::definition(eager_meta),
+        ],
     })
 }
 
@@ -89,7 +94,7 @@ pub async fn handle_request(
 ) -> Result<Value, McpError> {
     check_params(&params)?;
     match method {
-        "initialize" => Ok(initialize(&params)),
+        "initialize" => Ok(initialize(host, &params)),
         "notifications/initialized" | "ping" => Ok(json!({})),
         "tools/list" => Ok(tools_list(host)),
         "tools/call" => {
@@ -105,14 +110,19 @@ pub async fn handle_request(
                     ));
                 }
             };
-            match name {
-                space_update::TOOL_NAME => match space_update::execute(host, arguments).await {
-                    Ok(text) => Ok(tool_ok(&text)),
-                    Err(problem) => Ok(tool_err(&problem)),
-                },
-                other => Err(McpError::invalid_params(format!(
-                    "{SERVER_NAME} has no tool called {other}"
-                ))),
+            let outcome = match name {
+                space_context::TOOL_NAME => space_context::execute(host, arguments).await,
+                space_file_read::TOOL_NAME => space_file_read::execute(host, arguments).await,
+                space_update::TOOL_NAME => space_update::execute(host, arguments).await,
+                other => {
+                    return Err(McpError::invalid_params(format!(
+                        "{SERVER_NAME} has no tool called {other}"
+                    )));
+                }
+            };
+            match outcome {
+                Ok(text) => Ok(tool_ok(&text)),
+                Err(problem) => Ok(tool_err(&problem)),
             }
         }
         other => Err(McpError::method_not_found(other)),

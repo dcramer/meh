@@ -171,6 +171,7 @@ fn a_chat_is_only_reached_by_a_device_that_has_it() {
         meh_link::shared::SpaceRef {
             name: "Personal".into(),
             group: None,
+            thread_id: None,
         },
     );
     index.state.spaces.insert(
@@ -178,6 +179,7 @@ fn a_chat_is_only_reached_by_a_device_that_has_it() {
         meh_link::shared::SpaceRef {
             name: "Work".into(),
             group: Some("Work".into()),
+            thread_id: None,
         },
     );
     let may = |what: WorkerRequest| authorization::may_ask(&index, gpu, &what).is_ok();
@@ -449,4 +451,254 @@ fn living_artifact_authorization_enforces_thread_space_project_and_promotion_bou
             LivingArtifactScope::Project(proj_a)
         )
     ));
+}
+
+#[test]
+fn space_access_allows_space_root_and_descendants_across_devices_and_rejects_unrelated_threads() {
+    let [owner, remote, third, other_group_device] = [1, 2, 3, 4].map(DeviceId::made_at);
+    let [space_a, space_b, deleting_space] = [10, 11, 12].map(SpaceId::made_at);
+    let [
+        space_a_root,
+        space_b_root,
+        deleting_root,
+        child_on_owner,
+        child_on_remote,
+        grandchild_on_third,
+        unrelated_project,
+        unrelated_project_child,
+        unrelated_chat,
+        unrelated_chat_child,
+        space_b_child,
+        detached_child,
+    ] = [100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111].map(ThreadId::made_at);
+    let project = ProjectId::made_at(1);
+    let chat = ChatId::made_at(1);
+    let profile = ProfileId::made_at(1);
+
+    let mut index = Index::default();
+    for (id, name, group) in [
+        (owner, "owner", None),
+        (remote, "remote", None),
+        (third, "third", None),
+        (other_group_device, "work-box", Some("Work")),
+    ] {
+        let mut device = Device::new(
+            name.into(),
+            DeviceKind::Computer,
+            DeviceKey::generate().public(),
+        );
+        device.group = group.map(str::to_owned);
+        index.state.devices.insert(id, device);
+    }
+    index.state.projects.insert(project, Project::default());
+    index.state.chats.insert(chat, ChatRoom::default());
+
+    let insert_space = |index: &mut Index, id, thread_id, name: &str, deleting| {
+        index.spaces.insert(
+            id,
+            meh_link::api::SpaceSummary {
+                thread_id,
+                owner_device_id: owner,
+                name: name.into(),
+                group: None,
+                icon: None,
+                linked_projects: Default::default(),
+                inputs_rev: 1,
+                has_begun: true,
+                unavailable: false,
+                deleting,
+            },
+        );
+    };
+    insert_space(&mut index, space_a, space_a_root, "Alpha", false);
+    insert_space(&mut index, space_b, space_b_root, "Beta", false);
+    insert_space(&mut index, deleting_space, deleting_root, "Closing", true);
+    index.state.spaces = meh_link::api::spaces::refs(&index.spaces);
+
+    let add_thread =
+        |index: &mut Index, id, worker, target: ThreadTarget, parent: Option<ThreadId>| {
+            let mut s = summary(profile);
+            s.parent = parent;
+            index.threads.insert(id, Listed::new(worker, target, s));
+        };
+
+    add_thread(&mut index, space_a_root, owner, space_a.into(), None);
+    add_thread(&mut index, space_b_root, owner, space_b.into(), None);
+    add_thread(
+        &mut index,
+        deleting_root,
+        owner,
+        deleting_space.into(),
+        None,
+    );
+    add_thread(
+        &mut index,
+        child_on_owner,
+        owner,
+        project.into(),
+        Some(space_a_root),
+    );
+    add_thread(
+        &mut index,
+        child_on_remote,
+        remote,
+        project.into(),
+        Some(space_a_root),
+    );
+    add_thread(
+        &mut index,
+        grandchild_on_third,
+        third,
+        chat.into(),
+        Some(child_on_remote),
+    );
+    add_thread(&mut index, unrelated_project, owner, project.into(), None);
+    add_thread(
+        &mut index,
+        unrelated_project_child,
+        remote,
+        project.into(),
+        Some(unrelated_project),
+    );
+    add_thread(&mut index, unrelated_chat, owner, chat.into(), None);
+    add_thread(
+        &mut index,
+        unrelated_chat_child,
+        remote,
+        chat.into(),
+        Some(unrelated_chat),
+    );
+    add_thread(
+        &mut index,
+        space_b_child,
+        remote,
+        project.into(),
+        Some(space_b_root),
+    );
+    add_thread(&mut index, detached_child, remote, project.into(), None);
+
+    let mut sandboxed = summary(profile);
+    sandboxed.parent = Some(space_a_root);
+    sandboxed.is_sandboxed = true;
+    let sandboxed_child = ThreadId::made_at(112);
+    index
+        .threads
+        .insert(sandboxed_child, Listed::new(remote, project, sandboxed));
+
+    let requests = |space: SpaceId, thread: ThreadId| -> [WorkerRequest; 3] {
+        [
+            worker_rpc::ReadSpaceContext {
+                space,
+                thread,
+                memory_offset: None,
+                memory_limit: None,
+            }
+            .into(),
+            worker_rpc::ReadSpaceFile {
+                space,
+                thread,
+                path: "notes.md".into(),
+                offset: None,
+                limit: None,
+            }
+            .into(),
+            worker_rpc::UpdateSpace {
+                space,
+                thread,
+                name: Some("Renamed".into()),
+                brief: None,
+                link_projects: Default::default(),
+                unlink_projects: Default::default(),
+                icon: None,
+            }
+            .into(),
+        ]
+    };
+
+    for (device, thread) in [
+        (owner, space_a_root),
+        (owner, child_on_owner),
+        (remote, child_on_remote),
+        (remote, sandboxed_child),
+        (third, grandchild_on_third),
+    ] {
+        for req in requests(space_a, thread) {
+            assert!(
+                authorization::may_ask(&index, device, &req).is_ok(),
+                "expected allow for device={device} thread={thread} req={req:?}"
+            );
+        }
+    }
+
+    for (device, space, thread, why) in [
+        (remote, space_a, space_a_root, "remote spoofing space root"),
+        (
+            owner,
+            space_a,
+            child_on_remote,
+            "owner spoofing remote child",
+        ),
+        (
+            owner,
+            space_a,
+            unrelated_project,
+            "unrelated project thread",
+        ),
+        (
+            remote,
+            space_a,
+            unrelated_project_child,
+            "subthread of unrelated project",
+        ),
+        (owner, space_a, unrelated_chat, "unrelated chat thread"),
+        (
+            remote,
+            space_a,
+            unrelated_chat_child,
+            "subthread of unrelated chat",
+        ),
+        (
+            remote,
+            space_a,
+            space_b_child,
+            "subthread of a different space",
+        ),
+        (remote, space_a, detached_child, "detached former subthread"),
+        (owner, deleting_space, deleting_root, "deleting space"),
+        (
+            other_group_device,
+            space_a,
+            child_on_remote,
+            "device in another group",
+        ),
+    ] {
+        for req in requests(space, thread) {
+            assert!(
+                authorization::may_ask(&index, device, &req).is_err(),
+                "expected reject ({why}) for req={req:?}"
+            );
+        }
+    }
+
+    let missing_space = SpaceId::made_at(999);
+    let oracle_errors: Vec<String> = [missing_space, space_a, deleting_space]
+        .into_iter()
+        .map(|s| {
+            authorization::may_ask(
+                &index,
+                other_group_device,
+                &worker_rpc::ReadSpaceContext {
+                    space: s,
+                    thread: child_on_remote,
+                    memory_offset: None,
+                    memory_limit: None,
+                }
+                .into(),
+            )
+            .unwrap_err()
+            .to_string()
+        })
+        .collect();
+    assert_eq!(oracle_errors[0], oracle_errors[1]);
+    assert_eq!(oracle_errors[1], oracle_errors[2]);
 }

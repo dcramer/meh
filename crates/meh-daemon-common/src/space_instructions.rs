@@ -34,9 +34,10 @@ empty folder.";
 
 const RUNNING_SUBTHREADS: &str = "## Running subthreads
 
-- Subthreads can't see this conversation, `MEMORY.md`, or `files/`. Give each a self-contained \
-prompt (context, constraints, done criteria) and pass inputs from `files/` via `files` on \
-`thread_start` or `thread_send`.
+- Subthreads can't see this conversation, but they can read this Space's brief, `MEMORY.md`, and \
+`files/` on demand via `meh_spaces` (`space_context`, `space_file_read`). Still give each a \
+focused task prompt (goal, constraints, done criteria) and pass any inputs outside `files/` via \
+`files` on `thread_start` or `thread_send`.
 - meh picks a device automatically; check `device_list` or `profile_list` when targeting a \
 specific device, tag, profile, or model.
 - End your turn once subthreads are running—they wake you on finish, failure, or questions. Never \

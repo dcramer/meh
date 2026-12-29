@@ -206,7 +206,11 @@ impl LocalDevice {
             notes: start.notes,
             not_fetched,
         };
+        let has_parent = new.parent.is_some();
         let thread = self.0.worker.create_alone(new, &only).await?;
+        if has_parent {
+            let _ = self.resolve_space_for(thread).await;
+        }
         self.knows_the_branch_of(thread);
         Ok(thread)
     }

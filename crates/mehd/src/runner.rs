@@ -102,6 +102,9 @@ pub trait SessionSetup: HostCall {
     fn servers(&self, _thread: ThreadId) -> Vec<String> {
         vec![]
     }
+    fn prepare_servers(&self, _thread: ThreadId) -> Work<()> {
+        Box::pin(async {})
+    }
     fn commands_in(&self, _path: &str) -> Option<PathBuf> {
         None
     }

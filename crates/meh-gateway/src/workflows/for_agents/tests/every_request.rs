@@ -19,10 +19,13 @@ use meh_link::{
             WorkerMutateLivingArtifactStateRequest, WorkerReadLivingArtifactRequest,
         },
         mismatches::{Mismatch, NumberedMismatch, Was},
-        spaces::{SpaceIconChange, SpaceIconOverride, SpaceMemorySnapshot},
+        spaces::{
+            SpaceFiles, SpaceIconChange, SpaceIconOverride, SpaceMemory, SpaceMemorySnapshot,
+        },
         thread_rpc,
         threads::{SearchThreads, UsePanel},
         usage::{Ended, TurnUsed},
+        worker_commands::WorkerCommand,
         worker_rpc,
     },
     pairing::Bytes,
@@ -436,7 +439,22 @@ fn next(
             },
         }
         .into(),
-        Some(WorkerRequest::SpaceMemory(_)) => worker_rpc::UpdateSpace {
+        Some(WorkerRequest::SpaceMemory(_)) => worker_rpc::ReadSpaceContext {
+            space: space(),
+            thread: owned_by(by).thread_id,
+            memory_offset: None,
+            memory_limit: None,
+        }
+        .into(),
+        Some(WorkerRequest::ReadSpaceContext(_)) => worker_rpc::ReadSpaceFile {
+            space: space(),
+            thread: owned_by(by).thread_id,
+            path: "notes.md".into(),
+            offset: None,
+            limit: None,
+        }
+        .into(),
+        Some(WorkerRequest::ReadSpaceFile(_)) => worker_rpc::UpdateSpace {
             space: space(),
             thread: owned_by(by).thread_id,
             name: None,
@@ -592,6 +610,27 @@ fn reply(what: GatewayRequest) -> Value {
             command: ThreadRequest::LookInFolder(thread_rpc::LookInFolder { look }),
             ..
         }) => json!(in_folder(&look)),
+        GatewayRequest::Worker(gateway_rpc::Worker {
+            command: WorkerCommand::ReadSpaceMemory(_),
+        }) => json!(SpaceMemory {
+            text: "Ship on Fridays".into(),
+            content_hash: "abc".into(),
+            is_live: true,
+            ..SpaceMemory::default()
+        }),
+        GatewayRequest::Worker(gateway_rpc::Worker {
+            command: WorkerCommand::ReadSpaceFiles(asked),
+        }) => {
+            if asked.path.is_empty() {
+                json!(SpaceFiles::Folder { entries: vec![] })
+            } else {
+                json!(SpaceFiles::File {
+                    mime: "text/markdown".into(),
+                    bytes: Bytes(b"Launch notes".to_vec()),
+                    content_hash: "def".into(),
+                })
+            }
+        }
         _ => Value::Null,
     }
 }
@@ -664,6 +703,8 @@ async fn changes_no_setting_or_key(is_the_gateway: bool) {
     info.threads.hears_once = true;
     info.threads.tells_of_each = true;
     info.threads.sets_parents = true;
+    info.spaces.is_supported = true;
+    info.spaces.folders.insert(space());
     let has = |parent, pr| {
         let mut its = github::tests::with(pr, None);
         its.parent = parent;

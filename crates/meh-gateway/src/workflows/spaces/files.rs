@@ -1,7 +1,10 @@
 use super::{ANSWERS_WITHIN, reachable};
 use crate::{
     Gateway, Result,
-    shared::{access::Caller, api::asks},
+    shared::{
+        access::{Caller, RequestedBy},
+        api::asks,
+    },
 };
 use meh_link::{
     api::{
@@ -11,6 +14,21 @@ use meh_link::{
     rpc::RpcRequest,
 };
 use meh_proto::id::SpaceId;
+use std::time::Duration;
+
+async fn asks_owner_within<R>(
+    gateway: &Gateway,
+    caller: impl Into<RequestedBy>,
+    space: SpaceId,
+    request: R,
+    within: Duration,
+) -> Result<R::Reply>
+where
+    R: RpcRequest + Into<WorkerCommand>,
+{
+    let its = gateway.with(|core| reachable(&core.view(), space))?;
+    asks(gateway, caller, its.owner_device_id, request, within).await
+}
 
 async fn asks_owner<R>(
     gateway: &Gateway,
@@ -21,13 +39,22 @@ async fn asks_owner<R>(
 where
     R: RpcRequest + Into<WorkerCommand>,
 {
-    let its = gateway.with(|core| reachable(&core.view(), space))?;
-    asks(
+    asks_owner_within(gateway, caller, space, request, ANSWERS_WITHIN).await
+}
+
+pub(super) async fn read_space_files(
+    gateway: &Gateway,
+    caller: impl Into<RequestedBy>,
+    space: SpaceId,
+    path: String,
+    within: Duration,
+) -> Result<SpaceFiles> {
+    asks_owner_within(
         gateway,
         caller,
-        its.owner_device_id,
-        request,
-        ANSWERS_WITHIN,
+        space,
+        ReadSpaceFiles { space, path },
+        within,
     )
     .await
 }
@@ -38,7 +65,7 @@ pub(super) async fn get_space_files(
     asked: GetSpaceFiles,
 ) -> Result<SpaceFiles> {
     let GetSpaceFiles { space, path } = asked;
-    asks_owner(&gateway, &caller, space, ReadSpaceFiles { space, path }).await
+    read_space_files(&gateway, &caller, space, path, ANSWERS_WITHIN).await
 }
 
 pub(super) async fn put_space_file(

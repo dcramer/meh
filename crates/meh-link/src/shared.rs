@@ -31,7 +31,7 @@ use meh_proto::{
     compat_serde::{PreserveUnknown, lenient_de},
     extension::{ExtensionId, ExtensionMetadata, InstalledExtension},
     hlc::Stamp,
-    id::{ChatId, ConnectorId, DeviceId, KeyId, ProfileId, ProjectId, SpaceId},
+    id::{ChatId, ConnectorId, DeviceId, KeyId, ProfileId, ProjectId, SpaceId, ThreadId},
     profile::{Account, Harness},
     remote::{github_repository, without_a_user},
     skills::pack_name,
@@ -793,6 +793,8 @@ pub struct SpaceRef {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<ThreadId>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

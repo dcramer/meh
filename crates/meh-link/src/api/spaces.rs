@@ -37,6 +37,9 @@ pub const MAX_BRIEF_BYTES: usize = 64 * 1024;
 pub const MAX_SNAPSHOT_BYTES: usize = 256 * 1024;
 pub const MAX_MEMORY_BYTES: usize = 1024 * 1024;
 pub const MAX_FILE_BYTES: usize = 10 * 1024 * 1024;
+pub const DEFAULT_SPACE_READ_BYTES: usize = 64 * 1024;
+pub const MAX_SPACE_READ_BYTES: usize = 256 * 1024;
+const MAX_SPACE_FILE_DEPTH: usize = 32;
 const MAX_BRIEF_BODY: usize = 8 * MAX_BRIEF_BYTES;
 const MAX_MEMORY_BODY: usize = 6 * MAX_MEMORY_BYTES + 1024;
 const MAX_FILE_BODY: usize = MAX_FILE_BYTES / 3 * 4 + 16 * 1024;
@@ -384,11 +387,117 @@ pub fn can_link(state: &State, group: Option<&String>, project: ProjectId) -> bo
     its.is_some_and(|its| its.group.as_ref() == group)
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SpaceLinkedProject {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repository: Option<String>,
+}
+
+fn is_zero(value: &usize) -> bool {
+    *value == 0
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SpaceContext {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    pub brief: String,
+    pub memory: String,
+    pub memory_bytes: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub memory_offset: usize,
+    pub memory_truncated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_offset: Option<usize>,
+    pub memory_live: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory_as_of_ms: Option<u64>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub memory_oversized: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub memory_unavailable: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub linked_projects: Vec<SpaceLinkedProject>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<SpaceEntry>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub files_unavailable: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SpaceFileText {
+    pub path: String,
+    pub content: String,
+    pub bytes: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub offset: usize,
+    pub truncated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_offset: Option<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextSlice<'a> {
+    pub text: &'a str,
+    pub offset: usize,
+    pub total_bytes: usize,
+    pub truncated: bool,
+    pub next_offset: Option<usize>,
+}
+
+pub fn slice_utf8(text: &str, offset: usize, limit: usize) -> TextSlice<'_> {
+    let total_bytes = text.len();
+    let limit = limit.clamp(1, MAX_SPACE_READ_BYTES);
+    if offset >= total_bytes {
+        return TextSlice {
+            text: "",
+            offset: total_bytes,
+            total_bytes,
+            truncated: false,
+            next_offset: None,
+        };
+    }
+    let start = text.floor_char_boundary(offset);
+    let mut end = text.floor_char_boundary(start.saturating_add(limit).min(total_bytes));
+    if end == start && start < total_bytes {
+        end = text.ceil_char_boundary(start + 1);
+    }
+    let truncated = end < total_bytes;
+    TextSlice {
+        text: &text[start..end],
+        offset: start,
+        total_bytes,
+        truncated,
+        next_offset: truncated.then_some(end),
+    }
+}
+
+pub fn valid_file_path(path: &str) -> Result<&str, &'static str> {
+    if path.is_empty() {
+        return Err("path can't be empty");
+    }
+    if path.starts_with('/') || path.contains('\\') || path.contains('\0') {
+        return Err("that path isn't one in the space's files");
+    }
+    let parts: Vec<_> = path.split('/').collect();
+    let is_ok = |part: &&str| !matches!(*part, "" | "." | "..");
+    if parts.len() > MAX_SPACE_FILE_DEPTH || !parts.iter().all(is_ok) {
+        return Err("that path isn't one in the space's files");
+    }
+    Ok(path)
+}
+
 pub fn refs(all: &Spaces) -> BTreeMap<SpaceId, SpaceRef> {
     let refs = all.iter().map(|(id, space)| {
         let its = SpaceRef {
             name: space.name.clone(),
             group: space.group.clone(),
+            thread_id: Some(space.thread_id),
         };
         (*id, its)
     });

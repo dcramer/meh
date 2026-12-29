@@ -266,7 +266,7 @@ where
 
 pub async fn asks<R>(
     gateway: &Gateway,
-    caller: &Caller,
+    caller: impl Into<RequestedBy>,
     device: DeviceId,
     request: R,
     within: Duration,

@@ -45,7 +45,7 @@ impl LocalDevice {
     }
 
     pub fn mcp_servers(&self, thread: ThreadId) -> Vec<String> {
-        let space = self.0.worker.is_space(thread).then(|| SPACES.to_owned());
+        let space = self.space_for(thread).map(|_| SPACES.to_owned());
         let all = self
             .servers(thread)
             .into_iter()

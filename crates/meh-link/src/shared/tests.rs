@@ -70,6 +70,7 @@ fn a_profile_called_after_its_agent_doesnt_take_the_agent_out_of_reports() {
         SpaceRef {
             name: "Secret launch".into(),
             group: None,
+            thread_id: None,
         },
     );
     let chats = ChatRoom {
@@ -237,6 +238,7 @@ fn an_extension_used_by_a_space_counts_as_used_on_its_device() {
         SpaceRef {
             name: "Launch".into(),
             group: Some("Work".into()),
+            thread_id: None,
         },
     );
     let scope: ProjectScope = serde_json::from_value(json!({"group": "Work"})).unwrap();

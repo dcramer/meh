@@ -9,10 +9,12 @@ use meh_daemon_common::formatting::error_string;
 use meh_daemon_common::space_instructions::render_agents_md;
 use meh_link::{
     api::{
-        spaces::{SpaceFiles, SpaceInputs, SpaceMemory, StartSpace},
+        ancestors,
+        spaces::{SpaceContext, SpaceFileText, SpaceFiles, SpaceInputs, SpaceMemory, StartSpace},
         worker_rpc,
     },
     pairing::Bytes,
+    placement,
     rpc::{RpcError, RpcErrorKind},
     shared::shares,
 };
@@ -26,11 +28,14 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
     sync::Mutex,
+    time::Duration,
 };
 use tokio::sync::watch;
 
 const KNOWN: &str = "spaces";
 const NOT_KNOWN: &str = "this device hasn't heard of this space yet. Try again once it's connected";
+const MAX_CACHED_REMOTE_THREADS: usize = 2048;
+const RESOLVE_SPACE_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -45,6 +50,7 @@ type KnownSpaces = BTreeMap<SpaceId, KnownSpace>;
 pub(super) struct SpacesHere {
     known: Mutex<KnownSpaces>,
     memory_changed: watch::Sender<()>,
+    remote_threads: Mutex<BTreeMap<ThreadId, (ThreadTarget, Option<ThreadId>)>>,
 }
 
 impl SpacesHere {
@@ -52,17 +58,222 @@ impl SpacesHere {
         Ok(Self {
             known: Mutex::new(worker.setting(KNOWN)?),
             memory_changed: watch::Sender::default(),
+            remote_threads: Mutex::new(BTreeMap::new()),
         })
     }
 
     pub(super) fn is_broken(&self) -> bool {
-        self.known.is_poisoned()
+        self.known.is_poisoned() || self.remote_threads.is_poisoned()
     }
 }
 
 impl LocalDevice {
     fn space_folder(&self, space: SpaceId) -> SpaceFolder {
         SpaceFolder::new(&self.home().spaces(), space)
+    }
+
+    pub(super) fn note_remote_threads(&self, known: &BTreeMap<ThreadId, worker_rpc::KnownThread>) {
+        if known.is_empty() {
+            return;
+        }
+        let mut remote = self.0.spaces.remote_threads.lock().unwrap();
+        for (id, its) in known {
+            let entry = (its.listed.target, its.listed.summary.parent);
+            let keep_new = (its.listed.target.space().is_some()
+                || its.listed.summary.parent.is_some())
+                && remote.len() < MAX_CACHED_REMOTE_THREADS;
+            if remote.contains_key(id) || keep_new {
+                remote.insert(*id, entry);
+            }
+        }
+    }
+
+    pub(crate) fn known_space_name(&self, space: SpaceId) -> Option<String> {
+        let known = self.0.spaces.known.lock().unwrap();
+        let name = &known.get(&space)?.inputs.name;
+        (!name.trim().is_empty()).then(|| name.clone())
+    }
+
+    fn space_is_reachable(
+        state: &meh_link::shared::State,
+        thread_target: ThreadTarget,
+        space: SpaceId,
+    ) -> bool {
+        if thread_target == ThreadTarget::Space(space) {
+            return state.spaces.is_empty() || state.spaces.contains_key(&space);
+        }
+        state.spaces.contains_key(&space)
+            && placement::may_reach(state, ThreadTarget::Space(space), thread_target)
+    }
+
+    fn space_by_root_thread(
+        state: &meh_link::shared::State,
+        thread_target: ThreadTarget,
+        thread: ThreadId,
+    ) -> Option<SpaceId> {
+        state
+            .spaces
+            .iter()
+            .find(|(_, its)| its.thread_id == Some(thread))
+            .map(|(&space, _)| space)
+            .filter(|space| Self::space_is_reachable(state, thread_target, *space))
+    }
+
+    pub fn space_for(&self, thread: ThreadId) -> Option<SpaceId> {
+        let target = self.0.worker.target(thread).ok()?;
+        let state = self.state();
+        if let Some(space) = target.space() {
+            return Self::space_is_reachable(&state, target, space).then_some(space);
+        }
+        let space_by_thread = |id: ThreadId| -> Option<SpaceId> {
+            if let Ok(found) = self.0.worker.target(id)
+                && let Some(space) = found.space()
+            {
+                return Self::space_is_reachable(&state, target, space).then_some(space);
+            }
+            if let Some(space) = Self::space_by_root_thread(&state, target, id) {
+                return Some(space);
+            }
+            self.0
+                .spaces
+                .remote_threads
+                .lock()
+                .unwrap()
+                .get(&id)
+                .and_then(|(found, _)| found.space())
+                .filter(|space| Self::space_is_reachable(&state, target, *space))
+        };
+        let parent_of = |id: ThreadId| -> Option<ThreadId> {
+            if let Ok(summary) = self.0.worker.summary(id) {
+                return summary.parent;
+            }
+            self.0
+                .spaces
+                .remote_threads
+                .lock()
+                .unwrap()
+                .get(&id)
+                .and_then(|(_, parent)| *parent)
+        };
+        ancestors(thread, parent_of).find_map(space_by_thread)
+    }
+
+    pub async fn resolve_space_for(&self, thread: ThreadId) -> Option<SpaceId> {
+        let target = self.0.worker.target(thread).ok()?;
+        if let Some(space) = target.space() {
+            let state = self.state();
+            return Self::space_is_reachable(&state, target, space).then_some(space);
+        }
+        let first_parent = self.0.worker.summary(thread).ok()?.parent?;
+        let mut seen = BTreeSet::from([thread]);
+        let mut current = Some(first_parent);
+        while let Some(id) = current {
+            if !seen.insert(id) {
+                break;
+            }
+            if let Ok(local_target) = self.0.worker.target(id) {
+                if let Some(space) = local_target.space() {
+                    let state = self.state();
+                    return Self::space_is_reachable(&state, target, space).then_some(space);
+                }
+                current = self.0.worker.summary(id).ok().and_then(|s| s.parent);
+                continue;
+            }
+            {
+                let state = self.state();
+                if let Some(space) = Self::space_by_root_thread(&state, target, id) {
+                    return Some(space);
+                }
+            }
+            let looked = tokio::time::timeout(
+                RESOLVE_SPACE_TIMEOUT,
+                self.lookup_thread_in_group(target, id),
+            )
+            .await;
+            match looked {
+                Ok(Ok(Some(known))) => {
+                    let next = known.listed.summary.parent;
+                    let found_target = known.listed.target;
+                    let mut remote = self.0.spaces.remote_threads.lock().unwrap();
+                    if remote.contains_key(&id) || remote.len() < MAX_CACHED_REMOTE_THREADS {
+                        remote.insert(id, (found_target, next));
+                    }
+                    drop(remote);
+                    if let Some(space) = found_target.space() {
+                        let state = self.state();
+                        return Self::space_is_reachable(&state, target, space).then_some(space);
+                    }
+                    current = next;
+                }
+                Ok(Ok(None)) => {
+                    self.0.spaces.remote_threads.lock().unwrap().remove(&id);
+                    break;
+                }
+                Ok(Err(_)) | Err(_) => {
+                    let cached = self
+                        .0
+                        .spaces
+                        .remote_threads
+                        .lock()
+                        .unwrap()
+                        .get(&id)
+                        .copied();
+                    match cached {
+                        Some((found_target, next)) => {
+                            if let Some(space) = found_target.space() {
+                                let state = self.state();
+                                if Self::space_is_reachable(&state, target, space) {
+                                    return Some(space);
+                                }
+                            }
+                            current = next;
+                        }
+                        None => break,
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    pub(crate) async fn read_space_context_from_agent(
+        &self,
+        space: SpaceId,
+        thread: ThreadId,
+        memory_offset: Option<usize>,
+        memory_limit: Option<usize>,
+    ) -> Result<SpaceContext, String> {
+        let asked = worker_rpc::ReadSpaceContext {
+            space,
+            thread,
+            memory_offset,
+            memory_limit,
+        };
+        self.ask(asked)
+            .await
+            .map_err(crate::panels::extension::not_from_the_gateway)
+            .map_err(error_string)
+    }
+
+    pub(crate) async fn read_space_file_from_agent(
+        &self,
+        space: SpaceId,
+        thread: ThreadId,
+        path: String,
+        offset: Option<usize>,
+        limit: Option<usize>,
+    ) -> Result<SpaceFileText, String> {
+        let asked = worker_rpc::ReadSpaceFile {
+            space,
+            thread,
+            path,
+            offset,
+            limit,
+        };
+        self.ask(asked)
+            .await
+            .map_err(crate::panels::extension::not_from_the_gateway)
+            .map_err(error_string)
     }
 
     async fn in_space_folder<T: Send + 'static>(
@@ -229,6 +440,10 @@ impl LocalDevice {
             let known = self.0.spaces.known.lock().unwrap();
             known.get(&space).map(|its| its.inputs.inputs_rev)
         };
+        let requested_inputs_change = patch.name.is_some()
+            || patch.brief.is_some()
+            || !patch.link_projects.is_empty()
+            || !patch.unlink_projects.is_empty();
         let asked = worker_rpc::UpdateSpace {
             space,
             thread,
@@ -255,43 +470,50 @@ impl LocalDevice {
         };
         let mut agents_md_updated = false;
         let mut note = None;
-        match self.apply_newer_space_inputs(space, updated.inputs).await {
-            Ok(applied) if rev_bumped && applied => {
-                let local_device = self.clone();
-                let prepared =
-                    meh_telemetry::blocking(move || local_device.prepare_space(space)).await;
-                match prepared.map_err(error_string).and_then(|res| res) {
-                    Ok(prepared) => {
-                        agents_md_updated = true;
-                        if prepared.are_overridden {
-                            note = Some(
-                                "AGENTS.override.md exists in this folder and may override \
-                                 AGENTS.md."
-                                    .to_owned(),
+        if updated.summary.owner_device_id == self.own() {
+            match self.apply_newer_space_inputs(space, updated.inputs).await {
+                Ok(applied) if rev_bumped && applied => {
+                    let local_device = self.clone();
+                    let prepared =
+                        meh_telemetry::blocking(move || local_device.prepare_space(space)).await;
+                    match prepared.map_err(error_string).and_then(|res| res) {
+                        Ok(prepared) => {
+                            agents_md_updated = true;
+                            if prepared.are_overridden {
+                                note = Some(
+                                    "AGENTS.override.md exists in this folder and may override \
+                                     AGENTS.md."
+                                        .to_owned(),
+                                );
+                            }
+                        }
+                        Err(error) => {
+                            tracing::warn!(
+                                "exception.message" = %error,
+                                "couldn't refresh AGENTS.md after space_update"
                             );
+                            note = Some(format!(
+                                "Saved on gateway, but couldn't refresh AGENTS.md locally: {error}"
+                            ));
                         }
                     }
-                    Err(error) => {
-                        tracing::warn!(
-                            "exception.message" = %error,
-                            "couldn't refresh AGENTS.md after space_update"
-                        );
-                        note = Some(format!(
-                            "Saved on gateway, but couldn't refresh AGENTS.md locally: {error}"
-                        ));
-                    }
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::warn!(
+                        "exception.message" = %error,
+                        "couldn't cache space inputs after space_update"
+                    );
+                    note = Some(format!(
+                        "Saved on gateway, but couldn't refresh local Space cache: {error}"
+                    ));
                 }
             }
-            Ok(_) => {}
-            Err(error) => {
-                tracing::warn!(
-                    "exception.message" = %error,
-                    "couldn't cache space inputs after space_update"
-                );
-                note = Some(format!(
-                    "Saved on gateway, but couldn't refresh local Space cache: {error}"
-                ));
-            }
+        } else if requested_inputs_change {
+            note = Some(
+                "Saved on gateway; any AGENTS.md changes will refresh on the Space's owner device."
+                    .to_owned(),
+            );
         }
         Ok(meh_spaces::SpaceUpdateOutcome {
             space,

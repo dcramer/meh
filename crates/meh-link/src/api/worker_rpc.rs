@@ -159,6 +159,23 @@ requests! {
             space: SpaceId,
             snapshot: super::spaces::SpaceMemorySnapshot,
         } => ();
+        ReadSpaceContext {
+            space: SpaceId,
+            thread: ThreadId,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            memory_offset: Option<usize>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            memory_limit: Option<usize>,
+        } => super::spaces::SpaceContext;
+        ReadSpaceFile {
+            space: SpaceId,
+            thread: ThreadId,
+            path: String,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            offset: Option<usize>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            limit: Option<usize>,
+        } => super::spaces::SpaceFileText;
         UpdateSpace {
             space: SpaceId,
             thread: ThreadId,

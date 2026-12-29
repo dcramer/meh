@@ -9,7 +9,10 @@ use crate::{
     shared::api::{LINKS_AGAIN_WITHIN, comes_back, where_it_runs},
     workflows::{
         notifications, permissions, reports, settings_areas,
-        spaces::{takes_snapshot, update_space_for_agent},
+        spaces::{
+            read_space_context_for_agent, read_space_file_for_agent, takes_snapshot,
+            update_space_for_agent,
+        },
         threads::{
             GIVES_UP_AFTER, Sent, adopt_thread, passes, searches_in_group, send_or_queue, starts,
             stays_open_at_the_gateway, waits_for_a_check,
@@ -26,7 +29,7 @@ use meh_link::{
         files::{About, GetEnclosed},
         gateway_rpc,
         permissions::PermissionAnswer,
-        spaces::{SpaceMemorySnapshot, UpdatedSpace},
+        spaces::{SpaceContext, SpaceFileText, SpaceMemorySnapshot, UpdatedSpace},
         threads::SearchThreads,
         worker_rpc,
     },
@@ -392,6 +395,17 @@ impl AgentGateway {
 
     pub fn take_space_memory(&self, space: SpaceId, its: SpaceMemorySnapshot) -> Result<()> {
         takes_snapshot(&self.gateway, self.device, space, its)
+    }
+
+    pub async fn read_space_context(
+        &self,
+        asked: worker_rpc::ReadSpaceContext,
+    ) -> Result<SpaceContext> {
+        read_space_context_for_agent(&self.gateway, self.device, asked).await
+    }
+
+    pub async fn read_space_file(&self, asked: worker_rpc::ReadSpaceFile) -> Result<SpaceFileText> {
+        read_space_file_for_agent(&self.gateway, self.device, asked).await
     }
 
     pub fn update_space(&self, asked: worker_rpc::UpdateSpace) -> Result<UpdatedSpace> {

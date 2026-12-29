@@ -1,31 +1,49 @@
 use crate::{
-    INSTRUCTIONS, SERVER_NAME, SPACE_UPDATE_TOOL, SpaceHost, SpaceUpdateOutcome, SpaceUpdatePatch,
-    Work, handle_request,
+    SERVER_NAME, SPACE_CONTEXT_TOOL, SPACE_FILE_READ_TOOL, SPACE_UPDATE_TOOL, SpaceHost,
+    SpaceUpdateOutcome, SpaceUpdatePatch, Work, handle_request, instructions,
     mcp::{INVALID_PARAMS, NO_METHOD},
 };
 use meh_link::{
     api::{
         SpaceSummary,
-        spaces::{GLYPHS, MAX_BRIEF_BYTES, SpaceIconChange, SpaceIconOverride},
+        spaces::{
+            DEFAULT_SPACE_READ_BYTES, GLYPHS, MAX_BRIEF_BYTES, MAX_SPACE_READ_BYTES, SpaceContext,
+            SpaceEntry, SpaceFileText, SpaceIconChange, SpaceIconOverride, SpaceLinkedProject,
+            slice_utf8,
+        },
         worker_rpc::ProjectBeside,
     },
     shared::ProjectIconOverride,
 };
 use meh_proto::id::{DeviceId, ProjectId, SpaceId, ThreadId};
 use serde_json::{Map, Value, json};
-use std::{collections::BTreeSet, sync::Mutex};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Mutex,
+};
 
 struct FakeHost {
     space: SpaceId,
+    space_name: Option<String>,
     projects: Vec<ProjectBeside>,
     meta: Option<Map<String, Value>>,
     state: Mutex<FakeState>,
+    fail_context: Option<String>,
+    fail_file: Option<String>,
     fail_update: Option<String>,
 }
 
 struct FakeState {
     summary: SpaceSummary,
     brief: String,
+    memory: String,
+    memory_live: bool,
+    memory_as_of_ms: Option<u64>,
+    memory_oversized: bool,
+    memory_unavailable: bool,
+    files: Vec<SpaceEntry>,
+    files_unavailable: bool,
+    file_contents: BTreeMap<String, String>,
     patches: Vec<SpaceUpdatePatch>,
 }
 
@@ -35,6 +53,7 @@ impl FakeHost {
         let web = ProjectId::made_at(2);
         Self {
             space: SpaceId::made_at(10),
+            space_name: Some("Launch".into()),
             projects: vec![
                 ProjectBeside {
                     id: api,
@@ -62,8 +81,34 @@ impl FakeHost {
                     deleting: false,
                 },
                 brief: "Initial brief".into(),
+                memory: "Standing decision: ship on Fridays.".into(),
+                memory_live: true,
+                memory_as_of_ms: None,
+                memory_oversized: false,
+                memory_unavailable: false,
+                files: vec![
+                    SpaceEntry {
+                        name: "notes.md".into(),
+                        is_folder: false,
+                        bytes: 24,
+                        changed_ms: 1000,
+                    },
+                    SpaceEntry {
+                        name: "specs".into(),
+                        is_folder: true,
+                        bytes: 0,
+                        changed_ms: 2000,
+                    },
+                ],
+                files_unavailable: false,
+                file_contents: BTreeMap::from([
+                    ("notes.md".into(), "# Launch notes\nAll green.".into()),
+                    ("specs/v2.md".into(), "αβγδεζηθικλμνξοπ".into()),
+                ]),
                 patches: vec![],
             }),
+            fail_context: None,
+            fail_file: None,
             fail_update: None,
         }
     }
@@ -78,12 +123,93 @@ impl FakeHost {
 }
 
 impl SpaceHost for FakeHost {
+    fn space_name(&self) -> Option<String> {
+        self.space_name.clone()
+    }
+
     fn tool_meta(&self) -> Option<Map<String, Value>> {
         self.meta.clone()
     }
 
     fn group_projects(&self) -> Result<Vec<ProjectBeside>, String> {
         Ok(self.projects.clone())
+    }
+
+    fn read_context<'a>(
+        &'a self,
+        memory_offset: Option<usize>,
+        memory_limit: Option<usize>,
+    ) -> Work<'a, Result<SpaceContext, String>> {
+        Box::pin(async move {
+            if let Some(error) = &self.fail_context {
+                return Err(error.clone());
+            }
+            let state = self.state.lock().unwrap();
+            let slice = slice_utf8(
+                &state.memory,
+                memory_offset.unwrap_or(0),
+                memory_limit.unwrap_or(DEFAULT_SPACE_READ_BYTES),
+            );
+            let linked_projects = state
+                .summary
+                .linked_projects
+                .iter()
+                .filter_map(|id| {
+                    let project = self.projects.iter().find(|p| p.id == *id)?;
+                    Some(SpaceLinkedProject {
+                        name: project.name.clone(),
+                        repository: project.repository.clone(),
+                    })
+                })
+                .collect();
+            Ok(SpaceContext {
+                name: state.summary.name.clone(),
+                group: state.summary.group.clone(),
+                brief: state.brief.clone(),
+                memory: slice.text.to_owned(),
+                memory_bytes: slice.total_bytes,
+                memory_offset: slice.offset,
+                memory_truncated: slice.truncated || state.memory_oversized,
+                next_offset: slice.next_offset,
+                memory_live: state.memory_live,
+                memory_as_of_ms: state.memory_as_of_ms,
+                memory_oversized: state.memory_oversized,
+                memory_unavailable: state.memory_unavailable,
+                linked_projects,
+                files: state.files.clone(),
+                files_unavailable: state.files_unavailable,
+            })
+        })
+    }
+
+    fn read_file<'a>(
+        &'a self,
+        path: String,
+        offset: Option<usize>,
+        limit: Option<usize>,
+    ) -> Work<'a, Result<SpaceFileText, String>> {
+        Box::pin(async move {
+            if let Some(error) = &self.fail_file {
+                return Err(error.clone());
+            }
+            let state = self.state.lock().unwrap();
+            let Some(text) = state.file_contents.get(&path) else {
+                return Err("there's no file at that path".to_owned());
+            };
+            let slice = slice_utf8(
+                text,
+                offset.unwrap_or(0),
+                limit.unwrap_or(DEFAULT_SPACE_READ_BYTES),
+            );
+            Ok(SpaceFileText {
+                path,
+                content: slice.text.to_owned(),
+                bytes: slice.total_bytes,
+                offset: slice.offset,
+                truncated: slice.truncated,
+                next_offset: slice.next_offset,
+            })
+        })
     }
 
     fn update_space<'a>(
@@ -151,8 +277,8 @@ impl SpaceHost for FakeHost {
 }
 
 #[tokio::test]
-async fn initialize_returns_space_instructions_and_negotiates_protocol() {
-    let host = FakeHost::new();
+async fn initialize_returns_dynamic_space_instructions_and_negotiates_protocol() {
+    let mut host = FakeHost::new();
     let reply = handle_request(
         &host,
         "initialize",
@@ -163,17 +289,33 @@ async fn initialize_returns_space_instructions_and_negotiates_protocol() {
     assert_eq!(reply["protocolVersion"], "2025-03-26");
     assert_eq!(reply["serverInfo"]["name"], SERVER_NAME);
     assert_eq!(reply["capabilities"], json!({"tools": {}}));
-    let instructions = reply["instructions"].as_str().unwrap();
-    assert_eq!(instructions, INSTRUCTIONS);
-    assert!(instructions.contains("`space_update`"));
-    assert!(instructions.contains("`AGENTS.md`"));
-    assert!(instructions.contains("`MEMORY.md`"));
+    let named = reply["instructions"].as_str().unwrap();
+    assert_eq!(named, instructions(Some("Launch")));
+    assert!(named.contains("\"Launch\" Space"), "{named}");
+    assert!(named.contains("`space_context`"));
+    assert!(named.contains("`space_file_read`"));
+    assert!(named.contains("`space_update`"));
+    assert!(named.contains("`AGENTS.md`"));
+    assert!(named.contains("`MEMORY.md`"));
+    assert!(named.contains("coordinator"));
 
-    let (first, _) = instructions.split_once("\n\n").unwrap();
+    let (first, _) = named.split_once("\n\n").unwrap();
     assert!(
         first.len() <= 512,
         "first paragraph too long: {}",
         first.len()
+    );
+
+    host.space_name = None;
+    let unnamed = handle_request(&host, "initialize", json!({}))
+        .await
+        .unwrap();
+    assert_eq!(unnamed["instructions"], instructions(None));
+    assert!(
+        unnamed["instructions"]
+            .as_str()
+            .unwrap()
+            .starts_with("Space tools for this Space in meh.")
     );
 
     let fallback = handle_request(
@@ -198,21 +340,48 @@ async fn initialize_returns_space_instructions_and_negotiates_protocol() {
 }
 
 #[tokio::test]
-async fn tools_list_exposes_only_non_destructive_space_update_fields_and_optional_meta() {
+async fn tools_list_exposes_uniform_toolset_and_eager_claude_meta() {
     let host = FakeHost::new();
     let listed = handle_request(&host, "tools/list", json!({}))
         .await
         .unwrap();
     let tools = listed["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 1);
-    let tool = &tools[0];
-    assert_eq!(tool["name"], SPACE_UPDATE_TOOL);
-    assert_eq!(tool["inputSchema"]["additionalProperties"], json!(false));
-    assert_eq!(tool["annotations"]["destructiveHint"], json!(false));
-    assert_eq!(tool["annotations"]["readOnlyHint"], json!(false));
-    assert!(tool.get("_meta").is_none());
+    let names: Vec<_> = tools
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [SPACE_CONTEXT_TOOL, SPACE_FILE_READ_TOOL, SPACE_UPDATE_TOOL]
+    );
 
-    let props = tool["inputSchema"]["properties"].as_object().unwrap();
+    let context_tool = &tools[0];
+    assert_eq!(context_tool["annotations"]["readOnlyHint"], json!(true));
+    assert_eq!(context_tool["annotations"]["destructiveHint"], json!(false));
+    assert_eq!(
+        context_tool["inputSchema"]["additionalProperties"],
+        json!(false)
+    );
+    assert!(context_tool.get("_meta").is_none());
+
+    let file_tool = &tools[1];
+    assert_eq!(file_tool["annotations"]["readOnlyHint"], json!(true));
+    assert_eq!(file_tool["annotations"]["destructiveHint"], json!(false));
+    assert_eq!(file_tool["inputSchema"]["required"], json!(["path"]));
+    assert!(file_tool.get("_meta").is_none());
+
+    let update_tool = &tools[2];
+    assert_eq!(
+        update_tool["inputSchema"]["additionalProperties"],
+        json!(false)
+    );
+    assert_eq!(update_tool["annotations"]["destructiveHint"], json!(false));
+    assert_eq!(update_tool["annotations"]["readOnlyHint"], json!(false));
+    assert!(update_tool.get("_meta").is_none());
+
+    let props = update_tool["inputSchema"]["properties"]
+        .as_object()
+        .unwrap();
     let keys: BTreeSet<_> = props.keys().map(String::as_str).collect();
     assert_eq!(
         keys,
@@ -229,10 +398,215 @@ async fn tools_list_exposes_only_non_destructive_space_update_fields_and_optiona
     let claude_listed = handle_request(&claude_host, "tools/list", json!({}))
         .await
         .unwrap();
+    let claude_tools = claude_listed["tools"].as_array().unwrap();
     assert_eq!(
-        claude_listed["tools"][0]["_meta"],
+        claude_tools[0]["_meta"],
         json!({"anthropic/alwaysLoad": true})
     );
+    assert!(claude_tools[1].get("_meta").is_none());
+    assert_eq!(
+        claude_tools[2]["_meta"],
+        json!({"anthropic/alwaysLoad": true})
+    );
+}
+
+#[tokio::test]
+async fn space_context_returns_context_and_paginates_memory_cleanly() {
+    let host = FakeHost::new();
+    let reply = handle_request(
+        &host,
+        "tools/call",
+        json!({"name": SPACE_CONTEXT_TOOL, "arguments": {}}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(reply["isError"], false, "{reply}");
+    let body: Value = serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(body["name"], "Launch");
+    assert_eq!(body["brief"], "Initial brief");
+    assert_eq!(body["memory"], "Standing decision: ship on Fridays.");
+    assert_eq!(body["memory_live"], true);
+    assert_eq!(body["memory_truncated"], false);
+    assert!(body.get("next_offset").is_none());
+    assert!(body.get("memory_note").is_none());
+    assert_eq!(
+        body["linked_projects"],
+        json!([{"name": "api", "repository": "acme/api-server"}])
+    );
+    assert_eq!(
+        body["files"],
+        json!([
+            {"name": "specs", "is_folder": true, "bytes": 0},
+            {"name": "notes.md", "is_folder": false, "bytes": 24},
+        ])
+    );
+
+    host.state.lock().unwrap().memory = "ééééé".into();
+    let page1 = handle_request(
+        &host,
+        "tools/call",
+        json!({"name": SPACE_CONTEXT_TOOL, "arguments": {"memory_offset": 0, "memory_limit": 5}}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(page1["isError"], false, "{page1}");
+    let body1: Value = serde_json::from_str(page1["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(body1["memory"], "éé");
+    assert_eq!(body1["memory_bytes"], 10);
+    assert_eq!(body1["memory_truncated"], true);
+    assert_eq!(body1["next_offset"], 4);
+
+    let page2 = handle_request(
+        &host,
+        "tools/call",
+        json!({"name": SPACE_CONTEXT_TOOL, "arguments": {"memory_offset": 4, "memory_limit": 100}}),
+    )
+    .await
+    .unwrap();
+    let body2: Value = serde_json::from_str(page2["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(body2["memory"], "ééé");
+    assert_eq!(body2["memory_offset"], 4);
+    assert_eq!(body2["memory_truncated"], false);
+    assert!(body2.get("next_offset").is_none());
+
+    {
+        let mut state = host.state.lock().unwrap();
+        state.memory = "Cached notes".into();
+        state.memory_live = false;
+        state.memory_as_of_ms = Some(1_700_000_000_000);
+        state.files.clear();
+        state.files_unavailable = true;
+    }
+    let offline = handle_request(
+        &host,
+        "tools/call",
+        json!({"name": SPACE_CONTEXT_TOOL, "arguments": {}}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(offline["isError"], false, "{offline}");
+    let offline_body: Value =
+        serde_json::from_str(offline["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(offline_body["memory"], "Cached notes");
+    assert_eq!(offline_body["memory_live"], false);
+    assert_eq!(offline_body["memory_as_of_ms"], 1_700_000_000_000u64);
+    assert!(
+        offline_body["memory_note"]
+            .as_str()
+            .unwrap()
+            .contains("cached MEMORY.md snapshot")
+    );
+    assert_eq!(offline_body["files"], json!([]));
+    assert_eq!(offline_body["files_unavailable"], true);
+    assert!(
+        offline_body["files_note"]
+            .as_str()
+            .unwrap()
+            .contains("files/")
+    );
+
+    for (args, expected) in [
+        (json!({"memory_limit": 0}), "memory_limit must be between"),
+        (
+            json!({"memory_limit": MAX_SPACE_READ_BYTES + 1}),
+            "memory_limit must be between",
+        ),
+        (json!({"extra": true}), "unknown field"),
+    ] {
+        let err = handle_request(
+            &host,
+            "tools/call",
+            json!({"name": SPACE_CONTEXT_TOOL, "arguments": args}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(err["isError"], true, "{err}");
+        assert!(
+            err["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains(expected)
+        );
+    }
+}
+
+#[tokio::test]
+async fn space_file_read_reads_paginates_and_rejects_traversal() {
+    let host = FakeHost::new();
+    let reply = handle_request(
+        &host,
+        "tools/call",
+        json!({"name": SPACE_FILE_READ_TOOL, "arguments": {"path": "notes.md"}}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(reply["isError"], false, "{reply}");
+    let body: Value = serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(body["path"], "notes.md");
+    assert_eq!(body["content"], "# Launch notes\nAll green.");
+    assert_eq!(body["bytes"], 25);
+    assert_eq!(body["truncated"], false);
+    assert!(body.get("next_offset").is_none());
+
+    let first = handle_request(
+        &host,
+        "tools/call",
+        json!({
+            "name": SPACE_FILE_READ_TOOL,
+            "arguments": {"path": "specs/v2.md", "offset": 0, "limit": 5},
+        }),
+    )
+    .await
+    .unwrap();
+    let first_body: Value =
+        serde_json::from_str(first["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(first_body["content"], "αβ");
+    assert_eq!(first_body["truncated"], true);
+    assert_eq!(first_body["next_offset"], 4);
+
+    for (args, expected) in [
+        (json!({"path": ""}), "path can't be empty"),
+        (
+            json!({"path": "../MEMORY.md"}),
+            "isn't one in the space's files",
+        ),
+        (
+            json!({"path": "/etc/passwd"}),
+            "isn't one in the space's files",
+        ),
+        (
+            json!({"path": "specs/../../AGENTS.md"}),
+            "isn't one in the space's files",
+        ),
+        (
+            json!({"path": "specs\\v2.md"}),
+            "isn't one in the space's files",
+        ),
+        (
+            json!({"path": "./notes.md"}),
+            "isn't one in the space's files",
+        ),
+        (
+            json!({"path": "notes.md", "limit": 0}),
+            "limit must be between",
+        ),
+        (
+            json!({"path": "notes.md", "limit": MAX_SPACE_READ_BYTES + 1}),
+            "limit must be between",
+        ),
+        (json!({"path": "missing.md"}), "no file at that path"),
+    ] {
+        let err = handle_request(
+            &host,
+            "tools/call",
+            json!({"name": SPACE_FILE_READ_TOOL, "arguments": args}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(err["isError"], true, "expected error for {args}: {err}");
+        let text = err["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains(expected), "expected {expected:?} in {text:?}");
+    }
 }
 
 #[tokio::test]

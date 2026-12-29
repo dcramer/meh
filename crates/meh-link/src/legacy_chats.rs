@@ -341,6 +341,8 @@ impl Retarget for WorkerRequest {
             | Self::ReadPanel(_)
             | Self::Permission(_)
             | Self::SpaceMemory(_)
+            | Self::ReadSpaceContext(_)
+            | Self::ReadSpaceFile(_)
             | Self::UpdateSpace(_)
             | Self::Describe(_)
             | Self::Commits(_)

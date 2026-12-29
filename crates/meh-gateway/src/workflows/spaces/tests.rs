@@ -1247,12 +1247,29 @@ async fn an_agent_in_a_space_updates_only_its_own_space_with_same_group_projects
         )
         .await
         .unwrap_err();
-    assert!(refused.words.contains("on another device"), "{refused}");
+    assert!(
+        refused
+            .words
+            .contains("only a space or one of its subthreads"),
+        "{refused}"
+    );
 
-    for wrong_thread in [child_thread, ThreadId::made_at(999)] {
+    let unrelated = ThreadId::made_at(55);
+    office.lists(
+        &office.far,
+        unrelated,
+        office.api.into(),
+        summary(office.profile),
+    );
+
+    for (device, wrong_thread) in [
+        (office.near.id, child_thread),
+        (office.near.id, ThreadId::made_at(999)),
+        (office.far.id, unrelated),
+    ] {
         let refused = office
             .asks(
-                office.near.id,
+                device,
                 worker_rpc::UpdateSpace {
                     thread: wrong_thread,
                     name: Some("Hijacked".into()),
@@ -1262,10 +1279,29 @@ async fn an_agent_in_a_space_updates_only_its_own_space_with_same_group_projects
             .await
             .unwrap_err();
         assert!(
-            refused.words.contains("only a space's own thread"),
+            refused
+                .words
+                .contains("only a space or one of its subthreads")
+                || refused.words.contains("only speak for its own threads"),
             "{refused}"
         );
     }
+
+    let subthread_updated: UpdatedSpace = serde_json::from_value(
+        office
+            .asks(
+                office.far.id,
+                worker_rpc::UpdateSpace {
+                    thread: child_thread,
+                    brief: Some("Updated from subthread".into()),
+                    ..base()
+                },
+            )
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(subthread_updated.inputs.brief, "Updated from subthread");
 
     let refused = office
         .asks(

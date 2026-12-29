@@ -3,7 +3,10 @@ use crate::{
     Gateway, GatewayError, Keep, Result, View, While,
     components::spaces,
     now_ms,
-    shared::{access::Caller, api::asks},
+    shared::{
+        access::{Caller, RequestedBy},
+        api::asks,
+    },
 };
 use meh_link::{
     api::{
@@ -60,12 +63,11 @@ fn last_known(view: &View, space: SpaceId, is_missing: bool) -> Result<SpaceMemo
     })
 }
 
-pub(super) async fn get_space_memory(
-    gateway: Gateway,
-    caller: Caller,
-    asked: GetSpaceMemory,
+pub(super) async fn read_space_memory(
+    gateway: &Gateway,
+    caller: impl Into<RequestedBy>,
+    space: SpaceId,
 ) -> Result<SpaceMemory> {
-    let space = asked.space;
     let owner = gateway.with(|core| {
         let view = core.view();
         spaces::find(&view, space)?;
@@ -74,7 +76,7 @@ pub(super) async fn get_space_memory(
     let read = match owner {
         Some(owner) => {
             let request = ReadSpaceMemory { space };
-            Some(asks(&gateway, &caller, owner, request, READS_WITHIN).await)
+            Some(asks(gateway, caller, owner, request, READS_WITHIN).await)
         }
         None => None,
     };
@@ -85,6 +87,14 @@ pub(super) async fn get_space_memory(
         Some(Err(_)) | None => false,
     };
     gateway.with(|core| last_known(&core.view(), space, is_missing))
+}
+
+pub(super) async fn get_space_memory(
+    gateway: Gateway,
+    caller: Caller,
+    asked: GetSpaceMemory,
+) -> Result<SpaceMemory> {
+    read_space_memory(&gateway, &caller, asked.space).await
 }
 
 pub(super) async fn put_space_memory(
