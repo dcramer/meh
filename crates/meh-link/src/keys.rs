@@ -5,8 +5,13 @@ use std::{
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
+
+static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Purpose {
@@ -170,13 +175,21 @@ pub fn remove(file: &Path) -> io::Result<()> {
 }
 
 pub fn replace_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let new = path.with_extension("new");
+    let seq = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy())
+        .unwrap_or_default();
+    let new = path.with_file_name(format!(".{name}.{pid}.{seq}.new"));
     remove(&new)?;
     let replaced = write_private(&new, bytes).and_then(|()| fs::rename(&new, path));
     if replaced.is_err() {
         let _ = fs::remove_file(&new);
     }
-    replaced
+    replaced?;
+    let _ = remove(&path.with_extension("new"));
+    Ok(())
 }
 
 pub(crate) fn one_at_a_time<T>(path: &Path, make: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
@@ -249,6 +262,17 @@ mod tests {
             let mode = fs::metadata(&path).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
         }
+    }
+
+    #[test]
+    fn concurrent_replace_private_never_collides() {
+        let dir = meh_testing::TestDir::new();
+        let path = dir.join("shared.json");
+        let results = at_once(|| replace_private(&path, b"content"));
+        for result in results {
+            result.unwrap();
+        }
+        assert_eq!(fs::read(&path).unwrap(), b"content");
     }
 
     #[test]

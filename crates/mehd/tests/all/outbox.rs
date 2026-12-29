@@ -690,7 +690,13 @@ fn asked(atlas: &Atlas) -> (Driven<'_>, PathBuf, ThreadId, QuestionId) {
     app.until("it asks", |app| question(&app.index).is_some());
     app.has_nothing_left();
     let question = question(&app.index).unwrap();
-    let App { link, home, .. } = app;
+    let App {
+        link,
+        home,
+        outbox: previous,
+        ..
+    } = app;
+    drop(previous);
     let mut driven = Driven::open(atlas, link, &home);
     driven.until("it's online", |it| {
         it.board.index.threads.contains_key(&thread)
@@ -916,7 +922,13 @@ fn what_another_outbox_left_is_taken_over_and_never_sent_twice() {
     let seen = app.index.threads[&thread].summary.seq;
     let arrived = app.say(thread, "Now the tests");
     app.has_nothing_left();
-    let App { link, home, .. } = app;
+    let App {
+        link,
+        home,
+        outbox: previous,
+        ..
+    } = app;
+    drop(previous);
     let gateway = link.paired().gateway;
     let [never_went, came_back] = [1, 2].map(|_| MessageId::made_at(now_ms()));
     let mut outbox = Outbox::open(outbox::folder(&home));
@@ -1116,7 +1128,16 @@ fn a_setting_thats_too_large_is_undone_and_the_next_one_still_goes() {
 }
 
 fn with_a_thread_at_a_board(atlas: &Atlas) -> (Driven<'_>, ThreadId) {
-    let (App { link, home, .. }, thread) = with_a_thread(atlas);
+    let (
+        App {
+            link,
+            home,
+            outbox: previous,
+            ..
+        },
+        thread,
+    ) = with_a_thread(atlas);
+    drop(previous);
     let mut driven = Driven::open(atlas, link, &home);
     driven.until("it's online", |it| {
         it.board.index.threads.contains_key(&thread)
