@@ -698,6 +698,7 @@ impl Shell {
             listed.summary.has_expired(),
         );
         let can_set_a_goal = compose::can_set_a_goal(&hub.index, listed);
+        let can_promote = crate::spaces::can_promote_to_space(&hub.index, thread);
         let online = hub.index.device(listed.worker).is_online();
         let worker = hub.device_name(listed.worker);
         let rename = title.clone();
@@ -742,6 +743,12 @@ impl Shell {
             .by_key('o'),
             Line::default(),
         ];
+        if can_promote {
+            let promote = Line::new("Promote to Space…", move |shell, window, cx| {
+                shell.promote_to_space(thread, window, cx)
+            });
+            lines.insert(2, promote.by_key('s'));
+        }
         if meh_client::parent(&hub.index, thread).is_some() && !has_expired {
             let detach = Line::new("Make top-level", move |shell: &mut Self, _, cx| {
                 shell.tell(DetachThread { thread, was: None }, cx)

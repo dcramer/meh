@@ -1,3 +1,6 @@
+use super::{
+    can_promote_to_space, promote_draft, promote_note, promoted_new_space, promoted_space_name,
+};
 use crate::{
     linux::mock_shell::{draws, runs_in_a_window, until},
     overlays::Overlay,
@@ -12,10 +15,19 @@ use meh_client::{
 };
 use meh_client_mock::Scenario;
 use meh_link::{
-    api::{SpaceSummary, family, settings::Change, threads::ArchiveThread},
-    shared::limits::LimitChange,
+    api::{
+        Index, Listed, SpaceSummary, WorkerInfo, family, settings::Change, spaces::valid_name,
+        threads::ArchiveThread,
+    },
+    keys::DeviceKey,
+    pairing::DeviceKind,
+    shared::{ChatRoom, Device, Project, limits::LimitChange},
 };
-use meh_proto::id::{SpaceId, ThreadId};
+use meh_proto::{
+    event::Archived,
+    id::{ChatId, DeviceId, ProfileId, ProjectId, SpaceId, ThreadId},
+    thread::{Summary, ThreadTarget},
+};
 use std::prelude::v1::test;
 
 const ITS_NAME: &str = "spaces::tests::a_space_is_made_begun_and_deleted_from_the_window";
@@ -558,6 +570,546 @@ fn space_overview_follows_files_opens_entries_and_navigates_linked_projects() {
             assert!(shell.side.space_brief.all().next().is_none());
             assert!(shell.side.space_memory.all().next().is_none());
             assert!(shell.side.space_files.all().next().is_none());
+        });
+    });
+}
+
+fn add_device(index: &mut Index, id: DeviceId, name: &str, group: Option<&str>, online: bool) {
+    let key = DeviceKey::generate().public();
+    let mut device = Device::new(name.into(), DeviceKind::Computer, key);
+    device.group = group.map(str::to_owned);
+    index.state.devices.insert(id, device);
+    let mut worker = WorkerInfo {
+        online,
+        ..WorkerInfo::default()
+    };
+    worker.spaces.is_supported = true;
+    index.workers.insert(id, worker);
+}
+
+fn add_project(index: &mut Index, id: ProjectId, name: &str, group: Option<&str>) {
+    index.state.projects.insert(
+        id,
+        Project {
+            name: name.into(),
+            group: group.map(str::to_owned),
+            ..Project::default()
+        },
+    );
+}
+
+fn add_chat(index: &mut Index, id: ChatId, group: Option<&str>) {
+    index.state.chats.insert(
+        id,
+        ChatRoom {
+            group: group.map(str::to_owned),
+            ..ChatRoom::default()
+        },
+    );
+}
+
+fn summary_named(title: &str) -> Summary {
+    meh_testing::thread_summary(title, ProfileId::made_at(1), 1)
+}
+
+fn add_thread(
+    index: &mut Index,
+    id: ThreadId,
+    worker: DeviceId,
+    target: ThreadTarget,
+    title: &str,
+    edit: impl FnOnce(&mut Summary),
+) {
+    let mut summary = summary_named(title);
+    edit(&mut summary);
+    index
+        .threads
+        .insert(id, Listed::new(worker, target, summary));
+}
+
+#[test]
+fn promote_to_space_eligibility_name_and_draft() {
+    let mut index = Index::default();
+    let worker = DeviceId::made_at(1);
+    let project = ProjectId::made_at(2);
+    let chat = ChatId::made_at(3);
+    let space = SpaceId::made_at(4);
+    add_device(&mut index, worker, "atlas", None, true);
+    add_project(&mut index, project, "web", None);
+    add_chat(&mut index, chat, None);
+
+    let project_thread = ThreadId::made_at(10);
+    let chat_thread = ThreadId::made_at(11);
+    let child_thread = ThreadId::made_at(12);
+    let archived_thread = ThreadId::made_at(13);
+    let expired_thread = ThreadId::made_at(14);
+    let space_thread = ThreadId::made_at(15);
+
+    add_thread(
+        &mut index,
+        project_thread,
+        worker,
+        project.into(),
+        "Fix auth redirect",
+        |_| {},
+    );
+    add_thread(
+        &mut index,
+        chat_thread,
+        worker,
+        chat.into(),
+        "Brainstorm Q3 roadmap",
+        |_| {},
+    );
+    add_thread(
+        &mut index,
+        child_thread,
+        worker,
+        project.into(),
+        "Subthread",
+        |s| s.parent = Some(project_thread),
+    );
+    add_thread(
+        &mut index,
+        archived_thread,
+        worker,
+        project.into(),
+        "Old thread",
+        |s| s.archived = Some(Archived::ByHand),
+    );
+    add_thread(
+        &mut index,
+        expired_thread,
+        worker,
+        project.into(),
+        "Expired thread",
+        |s| s.expired_at_ms = Some(1),
+    );
+    add_thread(
+        &mut index,
+        space_thread,
+        worker,
+        space.into(),
+        "Home",
+        |_| {},
+    );
+
+    assert!(!can_promote_to_space(&index, project_thread));
+    assert!(!can_promote_to_space(&index, chat_thread));
+
+    index.state.advanced.spaces = true;
+    assert!(can_promote_to_space(&index, project_thread));
+    assert!(can_promote_to_space(&index, chat_thread));
+    assert!(!can_promote_to_space(&index, child_thread));
+    assert!(!can_promote_to_space(&index, archived_thread));
+    assert!(!can_promote_to_space(&index, expired_thread));
+    assert!(!can_promote_to_space(&index, space_thread));
+    assert!(!can_promote_to_space(&index, ThreadId::made_at(999)));
+
+    index.workers.get_mut(&worker).unwrap().spaces.is_supported = false;
+    assert!(!can_promote_to_space(&index, project_thread));
+
+    assert_eq!(promoted_space_name("  Fix\nlogin   bug  "), "Fix login bug");
+    assert_eq!(promoted_space_name("   \n\t "), "");
+    let long = format!("{} trailing words", "a".repeat(85));
+    let clamped = promoted_space_name(&long);
+    assert_eq!(clamped.chars().count(), 80);
+    assert!(valid_name(&clamped).is_ok());
+
+    let draft = promote_draft(project_thread, "Fix\nauth redirect", true);
+    assert_eq!(
+        draft,
+        format!(
+            "Adopt meh://thread/{project_thread} (\"Fix auth redirect\") into this Space, read it with thread_read, and capture the key context, decisions, and open work in MEMORY.md."
+        )
+    );
+    assert!(
+        promote_draft(project_thread, "   ", true).starts_with(&format!(
+            "Adopt meh://thread/{project_thread} into this Space"
+        ))
+    );
+    assert_eq!(
+        promote_draft(project_thread, "Deep tree", false),
+        format!(
+            "Read meh://thread/{project_thread} (\"Deep tree\") with thread_read and capture the key context, decisions, and open work in MEMORY.md."
+        )
+    );
+    assert!(promote_note("Fix auth redirect", true, true).contains("adopt “Fix auth redirect”"));
+    assert!(promote_note("Fix auth redirect", true, false).contains("too deep to adopt directly"));
+    assert!(promote_note("Fix auth redirect", false, true).contains("different group"));
+}
+
+#[test]
+fn promoted_new_space_prefills_title_group_device_and_links() {
+    let mut index = Index::default();
+    index.state.advanced.spaces = true;
+
+    let atlas = DeviceId::made_at(1);
+    let work_box = DeviceId::made_at(2);
+    let personal_box = DeviceId::made_at(3);
+    add_device(&mut index, atlas, "atlas", None, true);
+    add_device(&mut index, work_box, "work-box", Some("Work"), true);
+    add_device(
+        &mut index,
+        personal_box,
+        "personal-box",
+        Some("Personal"),
+        true,
+    );
+
+    let work_project = ProjectId::made_at(10);
+    let ungrouped_project = ProjectId::made_at(11);
+    let work_chat = ChatId::made_at(12);
+    add_project(&mut index, work_project, "payments", Some("Work"));
+    add_project(&mut index, ungrouped_project, "notes", None);
+    add_chat(&mut index, work_chat, Some("Work"));
+
+    let work_thread = ThreadId::made_at(20);
+    let chat_thread = ThreadId::made_at(21);
+    let ungrouped_thread = ThreadId::made_at(22);
+    add_thread(
+        &mut index,
+        work_thread,
+        atlas,
+        work_project.into(),
+        "Migrate billing webhooks",
+        |_| {},
+    );
+    add_thread(
+        &mut index,
+        chat_thread,
+        atlas,
+        work_chat.into(),
+        "Q4 planning chat",
+        |_| {},
+    );
+    add_thread(
+        &mut index,
+        ungrouped_thread,
+        atlas,
+        ungrouped_project.into(),
+        "Home notes",
+        |_| {},
+    );
+
+    let (new, promoting) = promoted_new_space(&index, work_thread, 100).unwrap();
+    assert_eq!(new.name, "Migrate billing webhooks");
+    assert_eq!(new.device, Some(work_box));
+    assert_eq!(new.group.as_deref(), Some("Work"));
+    assert_eq!(new.linked_projects, [work_project].into());
+    assert_eq!(promoting.thread, work_thread);
+    assert!(new.asks(&index).is_ok());
+
+    let (new, _) = promoted_new_space(&index, chat_thread, 101).unwrap();
+    assert_eq!(new.name, "Q4 planning chat");
+    assert_eq!(new.device, Some(work_box));
+    assert_eq!(new.group.as_deref(), Some("Work"));
+    assert!(new.linked_projects.is_empty());
+    assert!(new.asks(&index).is_ok());
+
+    let (new, _) = promoted_new_space(&index, ungrouped_thread, 102).unwrap();
+    assert_eq!(new.device, Some(atlas));
+    assert_eq!(new.group, None);
+    assert_eq!(new.linked_projects, [ungrouped_project].into());
+
+    index.workers.get_mut(&work_box).unwrap().online = false;
+    let (new, _) = promoted_new_space(&index, work_thread, 103).unwrap();
+    assert_eq!(new.device, Some(atlas));
+    assert_eq!(new.group.as_deref(), Some("Work"));
+    assert_eq!(new.linked_projects, [work_project].into());
+    assert!(new.asks(&index).is_ok());
+
+    index.workers.get_mut(&atlas).unwrap().online = false;
+    let (new, promoting) = promoted_new_space(&index, work_thread, 104).unwrap();
+    assert_eq!(new.device, Some(personal_box));
+    assert_eq!(new.group.as_deref(), Some("Personal"));
+    assert_eq!(promoting.group.as_deref(), Some("Work"));
+    assert!(new.linked_projects.is_empty());
+    assert!(new.asks(&index).is_ok());
+
+    let child = ThreadId::made_at(30);
+    let grandchild = ThreadId::made_at(31);
+    add_thread(
+        &mut index,
+        child,
+        atlas,
+        work_project.into(),
+        "Child",
+        |s| {
+            s.parent = Some(work_thread);
+        },
+    );
+    assert!(
+        promoted_new_space(&index, work_thread, 105)
+            .unwrap()
+            .1
+            .can_adopt
+    );
+    add_thread(
+        &mut index,
+        grandchild,
+        atlas,
+        work_project.into(),
+        "Grandchild",
+        |s| s.parent = Some(child),
+    );
+    assert!(
+        !promoted_new_space(&index, work_thread, 106)
+            .unwrap()
+            .1
+            .can_adopt
+    );
+}
+
+#[test]
+fn promote_to_space_menu_prefill_and_seeded_draft() {
+    let name = "spaces::tests::promote_to_space_menu_prefill_and_seeded_draft";
+    runs_in_a_window(name, Scenario::Spaces, async |shell, window, cx| {
+        let its = Its { shell, window };
+
+        let menu_titles =
+            |shell: &mut Shell, thread: ThreadId, window: &mut Window, cx: &mut Context<Shell>| {
+                shell.show_thread_menu(thread, point(px(20.), px(20.)), window, cx);
+                let titles: Vec<String> =
+                    shell.lines(cx).into_iter().map(|line| line.title).collect();
+                shell.leave_over(window, cx);
+                titles
+            };
+
+        let (
+            project_thread,
+            project_id,
+            project_title,
+            subthread,
+            archived_thread,
+            space_thread,
+            chat_thread,
+            expired_thread,
+        ) = its.does(cx, |shell, _, cx| {
+            let mut chat_thread = ThreadId::made_at(9_999_001);
+            let mut expired_thread = ThreadId::made_at(9_999_002);
+            let (
+                project_thread,
+                project_id,
+                project_title,
+                subthread,
+                archived_thread,
+                space_thread,
+            ) = {
+                let index = &shell.hub.read(cx).index;
+                let (&project_thread, project_listed) = index
+                    .threads
+                    .iter()
+                    .find(|(_, l)| {
+                        l.summary.archived.is_none()
+                            && !l.summary.has_expired()
+                            && l.summary.parent.is_none()
+                            && l.target.project().is_some()
+                    })
+                    .expect("open top-level project thread");
+                let project_id = project_listed.target.project().unwrap();
+                let project_title = project_listed.summary.title.clone();
+                let (&subthread, _) = index
+                    .threads
+                    .iter()
+                    .find(|(_, l)| l.summary.parent.is_some())
+                    .expect("subthread");
+                let (&archived_thread, _) = index
+                    .threads
+                    .iter()
+                    .find(|(_, l)| l.summary.archived.is_some() && l.target.project().is_some())
+                    .expect("archived thread");
+                let space_thread = index.spaces.values().next().expect("space").thread_id;
+                (
+                    project_thread,
+                    project_id,
+                    project_title,
+                    subthread,
+                    archived_thread,
+                    space_thread,
+                )
+            };
+            shell.hub.update(cx, |hub, cx| {
+                let worker = *hub.index.workers.keys().next().unwrap();
+                let chat_id = ChatId::made_at(9_999_000);
+                chat_thread = ThreadId::made_at(9_999_001);
+                expired_thread = ThreadId::made_at(9_999_002);
+                let summary = summary_named("Architecture scratchpad");
+                let mut expired = summary_named("Expired work");
+                expired.expired_at_ms = Some(1);
+                hub.board.index.beneath(|index| {
+                    index.state.chats.insert(chat_id, ChatRoom::default());
+                    index.threads.insert(
+                        chat_thread,
+                        Listed::new(worker, ThreadTarget::Chat(chat_id), summary),
+                    );
+                    index.threads.insert(
+                        expired_thread,
+                        Listed::new(worker, ThreadTarget::Project(project_id), expired),
+                    );
+                });
+                cx.notify();
+            });
+            (
+                project_thread,
+                project_id,
+                project_title,
+                subthread,
+                archived_thread,
+                space_thread,
+                chat_thread,
+                expired_thread,
+            )
+        });
+
+        its.does(cx, |shell, window, cx| {
+            assert!(
+                menu_titles(shell, project_thread, window, cx)
+                    .iter()
+                    .any(|t| t == "Promote to Space…"),
+                "shown for open top-level project thread"
+            );
+            assert!(
+                menu_titles(shell, chat_thread, window, cx)
+                    .iter()
+                    .any(|t| t == "Promote to Space…"),
+                "shown for open top-level standalone chat"
+            );
+            assert!(
+                !menu_titles(shell, subthread, window, cx)
+                    .iter()
+                    .any(|t| t == "Promote to Space…"),
+                "hidden for subthreads"
+            );
+            assert!(
+                !menu_titles(shell, archived_thread, window, cx)
+                    .iter()
+                    .any(|t| t == "Promote to Space…"),
+                "hidden for archived threads"
+            );
+            assert!(
+                !menu_titles(shell, expired_thread, window, cx)
+                    .iter()
+                    .any(|t| t == "Promote to Space…"),
+                "hidden for expired threads"
+            );
+            assert!(
+                !menu_titles(shell, space_thread, window, cx)
+                    .iter()
+                    .any(|t| t == "Promote to Space…"),
+                "hidden for existing spaces"
+            );
+        });
+
+        its.spaces(false, cx).await;
+        its.does(cx, |shell, window, cx| {
+            assert!(
+                !menu_titles(shell, project_thread, window, cx)
+                    .iter()
+                    .any(|t| t == "Promote to Space…"),
+                "hidden when experimental Spaces is off"
+            );
+            assert!(
+                !menu_titles(shell, chat_thread, window, cx)
+                    .iter()
+                    .any(|t| t == "Promote to Space…"),
+                "hidden for chat when experimental Spaces is off"
+            );
+        });
+        its.spaces(true, cx).await;
+
+        its.does(cx, |shell, window, cx| {
+            shell.show_thread_menu(project_thread, point(px(20.), px(20.)), window, cx);
+            shell.pick_by_key('s', window, cx);
+        });
+        draws(2, window, cx).await;
+
+        let expected_project_name = promoted_space_name(&project_title);
+        its.does(cx, |shell, window, cx| {
+            let Some(Step::Space(creating)) = shell.setup.as_ref().map(|setup| &setup.step) else {
+                panic!("promote modal should open");
+            };
+            assert_eq!(
+                creating.promoting.as_ref().map(|p| p.thread),
+                Some(project_thread)
+            );
+            let form = creating.form.read(cx);
+            assert_eq!(form.name_value(cx), expected_project_name);
+            assert_eq!(form.linked_projects(), &[project_id].into());
+            let expected_group = shell
+                .hub
+                .read(cx)
+                .index
+                .state
+                .group_of(ThreadTarget::Project(project_id))
+                .cloned()
+                .flatten();
+            assert_eq!(form.group(), expected_group.as_deref());
+            shell.create_space(window, cx);
+        });
+        let expected_name_wait = expected_project_name.clone();
+        its.waits("promoted project space", cx, move |shell, cx| {
+            named(shell, &expected_name_wait, cx)
+                .is_some_and(|(_, summary)| shell.at == At::Thread(summary.thread_id))
+        })
+        .await;
+
+        let expected_draft = promote_draft(project_thread, &project_title, true);
+        its.does(cx, |shell, window, cx| {
+            assert!(shell.setup.is_none());
+            let (_, summary) = named(shell, &expected_project_name, cx).unwrap();
+            assert!(!summary.has_begun, "must not auto-send a turn");
+            assert!(shell.space_to_start(cx).is_some(), "space is still unbegun");
+            let of = Of::Thread(summary.thread_id);
+            assert_eq!(shell.hub.read(cx).drafts().text(&of), expected_draft);
+            assert_eq!(
+                shell.composer.field.read(cx).value().as_str(),
+                expected_draft
+            );
+            assert!(shell.composer.is_focused(window, cx));
+
+            let edited = format!("{expected_draft} Focus on edge cases.");
+            shell
+                .composer
+                .field
+                .update(cx, |field, cx| field.set_value(edited.clone(), window, cx));
+            shell.composer_changed(cx);
+            assert_eq!(shell.hub.read(cx).drafts().text(&of), edited);
+            assert!(shell.space_to_start(cx).is_some());
+        });
+
+        its.does(cx, |shell, window, cx| {
+            shell.promote_to_space(chat_thread, window, cx);
+        });
+        draws(2, window, cx).await;
+        its.does(cx, |shell, window, cx| {
+            let Some(Step::Space(creating)) = shell.setup.as_ref().map(|setup| &setup.step) else {
+                panic!("promote modal for chat should open");
+            };
+            let form = creating.form.read(cx);
+            assert_eq!(form.name_value(cx), "Architecture scratchpad");
+            assert!(form.linked_projects().is_empty());
+            shell.create_space(window, cx);
+        });
+        its.waits("promoted chat space", cx, |shell, cx| {
+            named(shell, "Architecture scratchpad", cx)
+                .is_some_and(|(_, summary)| shell.at == At::Thread(summary.thread_id))
+        })
+        .await;
+        let expected_chat_draft = promote_draft(chat_thread, "Architecture scratchpad", true);
+        its.does(cx, |shell, window, cx| {
+            let (_, summary) = named(shell, "Architecture scratchpad", cx).unwrap();
+            assert!(
+                !summary.has_begun,
+                "must not auto-send a turn for chat space"
+            );
+            let of = Of::Thread(summary.thread_id);
+            assert_eq!(shell.hub.read(cx).drafts().text(&of), expected_chat_draft);
+            assert_eq!(
+                shell.composer.field.read(cx).value().as_str(),
+                expected_chat_draft
+            );
+            assert!(shell.composer.is_focused(window, cx));
         });
     });
 }

@@ -15,6 +15,7 @@ use crate::{
 use gpui_kit::*;
 use meh_client::{
     actions::NotDone,
+    drafts::Of,
     now_ms, questions,
     sidebar::Marks,
     spaces::{self, NewSpace, runs_directly_on},
@@ -22,33 +23,229 @@ use meh_client::{
 };
 use meh_link::{
     api::{
-        spaces::{DeleteSpace, SetSpaceIcon, SpaceChange, UpdateSpace},
-        threads::RestoreThread,
+        Index, Threads,
+        spaces::{DeleteSpace, SetSpaceIcon, SpaceChange, UpdateSpace, can_link},
+        threads::{MOST_LEVELS_BELOW, RestoreThread},
     },
     pairing::Bytes,
+    placement, text_sanitize,
 };
-use meh_proto::id::SpaceId;
+use meh_proto::{
+    id::{DeviceId, SpaceId, ThreadId},
+    thread::ThreadTarget,
+};
+use std::collections::BTreeSet;
+
+const MAX_SPACE_NAME_CHARS: usize = 80;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Promoting {
+    pub thread: ThreadId,
+    pub title: String,
+    pub group: Option<String>,
+    pub can_adopt: bool,
+}
 
 pub struct Creating {
     pub form: Entity<SpaceForm>,
+    pub promoting: Option<Promoting>,
     _watching: [Subscription; 3],
+}
+
+pub fn can_promote_to_space(index: &Index, thread: ThreadId) -> bool {
+    if !spaces::can_create(index) {
+        return false;
+    }
+    let Some(listed) = index.threads.get(&thread) else {
+        return false;
+    };
+    listed.summary.archived.is_none()
+        && !listed.summary.has_expired()
+        && listed.summary.parent.is_none()
+        && matches!(
+            listed.target,
+            ThreadTarget::Project(_) | ThreadTarget::Chat(_)
+        )
+}
+
+pub(crate) fn promoted_space_name(title: &str) -> String {
+    let clean = text_sanitize::on_one_line(title);
+    if clean.chars().count() <= MAX_SPACE_NAME_CHARS {
+        return clean;
+    }
+    clean
+        .chars()
+        .take(MAX_SPACE_NAME_CHARS)
+        .collect::<String>()
+        .trim_end()
+        .to_owned()
+}
+
+fn pick_promoted_device(
+    index: &Index,
+    worker: DeviceId,
+    group: &Option<String>,
+) -> Option<DeviceId> {
+    let compatible: Vec<DeviceId> = spaces::owners(index)
+        .into_iter()
+        .map(|owner| owner.device)
+        .filter(|device| {
+            index
+                .state
+                .devices
+                .get(device)
+                .is_some_and(|its| placement::may_run_in(its, group).is_ok())
+        })
+        .collect();
+    let in_same_group = |device: &DeviceId| spaces::group_of_device(index, *device) == *group;
+    compatible
+        .iter()
+        .copied()
+        .find(|device| *device == worker && in_same_group(device))
+        .or_else(|| compatible.iter().copied().find(in_same_group))
+        .or_else(|| compatible.iter().copied().find(|device| *device == worker))
+        .or_else(|| compatible.first().copied())
+}
+
+fn levels_below(threads: &Threads, root: ThreadId) -> usize {
+    let mut seen = BTreeSet::from([root]);
+    let mut depth = 0;
+    let mut frontier = vec![root];
+    while !frontier.is_empty() {
+        let mut next = vec![];
+        for (&id, listed) in threads {
+            if listed
+                .summary
+                .parent
+                .is_some_and(|parent| frontier.contains(&parent))
+                && seen.insert(id)
+            {
+                next.push(id);
+            }
+        }
+        if next.is_empty() {
+            break;
+        }
+        depth += 1;
+        frontier = next;
+    }
+    depth
+}
+
+pub(crate) fn promoted_new_space(
+    index: &Index,
+    thread: ThreadId,
+    now_ms: u64,
+) -> Option<(NewSpace, Promoting)> {
+    if !can_promote_to_space(index, thread) {
+        return None;
+    }
+    let listed = index.threads.get(&thread)?;
+    let mut new = NewSpace::on(index, now_ms);
+    new.name = promoted_space_name(&listed.summary.title);
+    let source_group = index.state.group_of(listed.target).cloned().flatten();
+    if let Some(device) = pick_promoted_device(index, listed.worker, &source_group) {
+        new.pick_device(index, device);
+        new.pick_group(index, source_group.clone());
+    } else if new.device.is_none() {
+        new.pick_group(index, source_group.clone());
+    }
+    if let Some(project) = listed.target.project()
+        && can_link(&index.state, new.group.as_ref(), project)
+    {
+        new.linked_projects.insert(project);
+    }
+    let promoting = Promoting {
+        thread,
+        title: listed.summary.title.clone(),
+        group: source_group,
+        can_adopt: levels_below(&index.threads, thread) < MOST_LEVELS_BELOW,
+    };
+    Some((new, promoting))
+}
+
+pub(crate) fn promote_draft(thread: ThreadId, title: &str, can_adopt: bool) -> String {
+    let link = meh_client::link_to(thread);
+    let title = text_sanitize::on_one_line(title);
+    match (can_adopt, title.is_empty()) {
+        (true, true) => format!(
+            "Adopt {link} into this Space, read it with thread_read, and capture the key context, decisions, and open work in MEMORY.md."
+        ),
+        (true, false) => format!(
+            "Adopt {link} (\"{title}\") into this Space, read it with thread_read, and capture the key context, decisions, and open work in MEMORY.md."
+        ),
+        (false, true) => format!(
+            "Read {link} with thread_read and capture the key context, decisions, and open work in MEMORY.md."
+        ),
+        (false, false) => format!(
+            "Read {link} (\"{title}\") with thread_read and capture the key context, decisions, and open work in MEMORY.md."
+        ),
+    }
+}
+
+pub(crate) fn promote_note(title: &str, same_group: bool, can_adopt: bool) -> String {
+    let title = text_sanitize::on_one_line(title);
+    let subject = if title.is_empty() {
+        "this thread".to_owned()
+    } else {
+        format!("“{title}”")
+    };
+    if !same_group {
+        return format!(
+            "This Space is in a different group from {subject}, so it won't be able to adopt it."
+        );
+    }
+    if can_adopt {
+        format!(
+            "Creating this Space prefills a prompt to adopt {subject}. You can edit it before sending."
+        )
+    } else {
+        format!(
+            "Creating this Space prefills a prompt to read {subject} into memory. Its subthreads are too deep to adopt directly."
+        )
+    }
 }
 
 impl Shell {
     pub fn new_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let hub = self.hub.clone();
-        if !spaces::can_create(&hub.read(cx).index) {
+        if !spaces::can_create(&self.hub.read(cx).index) {
             return;
         }
-        let new = NewSpace::on(&hub.read(cx).index, now_ms());
+        let new = NewSpace::on(&self.hub.read(cx).index, now_ms());
+        self.open_new_space(new, None, window, cx);
+    }
+
+    pub fn promote_to_space(
+        &mut self,
+        thread: ThreadId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((new, promoting)) = promoted_new_space(&self.hub.read(cx).index, thread, now_ms())
+        else {
+            return;
+        };
+        self.open_new_space(new, Some(promoting), window, cx);
+    }
+
+    fn open_new_space(
+        &mut self,
+        new: NewSpace,
+        promoting: Option<Promoting>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let hub = self.hub.clone();
         let (spots, holes) = (self.spots.clone(), self.holes.clone());
         let form = cx.new(|cx| SpaceForm::to_create(new, (hub, spots, holes), window, cx));
         let [events, changed] = cards::watch(&form, window, cx);
         let submitted = cx.subscribe_in(&form, window, |shell, _, _: &Submitted, window, cx| {
+            shell.prompt_enter_guard.arm(std::time::Instant::now());
             shell.setup_next(window, cx)
         });
         let creating = Creating {
             form: form.clone(),
+            promoting,
             _watching: [events, changed, submitted],
         };
         self.setup = Some(Setup::new(Step::Space(creating), "", window, cx));
@@ -64,6 +261,7 @@ impl Shell {
             return;
         };
         let form = creating.form.clone();
+        let promoting = creating.promoting.clone();
         let asks = form.read(cx).asks(cx);
         let creates = match asks {
             Ok(creates) => creates,
@@ -76,6 +274,26 @@ impl Shell {
             if let (Some(Ok(_)), Some(picture)) = (&made, picture) {
                 let bytes = Bytes(picture.to_vec());
                 shell.does(SetSpaceIcon { space, bytes }, cx);
+            }
+            if let (Some(Ok(its)), Some(promoting)) = (&made, &promoting)
+                && its.group == promoting.group
+            {
+                let of = Of::Thread(its.thread_id);
+                shell.hub.update(cx, |hub, cx| {
+                    if hub.drafts().text(&of).is_empty() {
+                        let title = hub
+                            .index
+                            .threads
+                            .get(&promoting.thread)
+                            .map_or(promoting.title.as_str(), |listed| {
+                                listed.summary.title.as_str()
+                            });
+                        let can_adopt =
+                            levels_below(&hub.index.threads, promoting.thread) < MOST_LEVELS_BELOW;
+                        let draft = promote_draft(promoting.thread, title, can_adopt);
+                        hub.types(&of, &draft, cx);
+                    }
+                });
             }
             if shell.setup.as_ref().map(|setup| setup.id) != Some(id) {
                 return made.map_or(Ok(()), |made| made.map(drop));
@@ -109,16 +327,30 @@ impl Shell {
             Some(device) => runs_directly_on(index, device),
             None => spaces::NO_DEVICE.to_owned(),
         };
+        let note = creating.promoting.as_ref().map(|promoting| {
+            let same_group = form.group() == promoting.group.as_deref();
+            promote_note(&promoting.title, same_group, promoting.can_adopt)
+        });
         let says = ui::text(says, cx)
             .text_size(px(12.))
             .text_color(look(cx).quiet);
         let create = self.next_button("Create space", ready, cx);
-        let content = vec![
-            creating.form.clone().into_any_element(),
-            says.into_any_element(),
-            self.foot(None, vec![create], cx),
-        ];
-        ("New space".to_owned(), content)
+        let title = match creating.promoting {
+            Some(_) => "Promote to Space",
+            None => "New space",
+        };
+        let mut content = Vec::with_capacity(4);
+        if let Some(note) = note {
+            let note = ui::text(note, cx)
+                .mt(px(-10.))
+                .text_size(px(12.))
+                .text_color(look(cx).quiet);
+            content.push(note.into_any_element());
+        }
+        content.push(creating.form.clone().into_any_element());
+        content.push(says.into_any_element());
+        content.push(self.foot(None, vec![create], cx));
+        (title.to_owned(), content)
     }
 
     pub fn show_space_settings(

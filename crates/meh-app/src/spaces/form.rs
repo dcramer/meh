@@ -194,6 +194,16 @@ impl SpaceForm {
         self.brief.read(cx).value().to_string()
     }
 
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn name_value(&self, cx: &App) -> String {
+        self.name.read(cx).value().to_string()
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn linked_projects(&self) -> &std::collections::BTreeSet<ProjectId> {
+        &self.its.linked_projects
+    }
+
     pub fn focus_name(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.name.update(cx, |field, cx| field.focus(window, cx));
     }
@@ -204,6 +214,10 @@ impl SpaceForm {
 
     pub fn device(&self) -> Option<DeviceId> {
         self.its.device
+    }
+
+    pub fn group(&self) -> Option<&str> {
+        self.its.group.as_deref()
     }
 
     pub fn asks(&self, cx: &App) -> Result<CreateSpace, String> {
