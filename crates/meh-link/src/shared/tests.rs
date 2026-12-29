@@ -65,6 +65,13 @@ fn a_profile_called_after_its_agent_doesnt_take_the_agent_out_of_reports() {
         ..Project::default()
     };
     state.projects.insert(ProjectId::made_at(1), project);
+    state.spaces.insert(
+        meh_proto::id::SpaceId::made_at(1),
+        SpaceRef {
+            name: "Secret launch".into(),
+            group: None,
+        },
+    );
     let chats = ChatRoom {
         group: Some("Acme".to_owned()),
         ..ChatRoom::default()
@@ -82,7 +89,16 @@ fn a_profile_called_after_its_agent_doesnt_take_the_agent_out_of_reports() {
             .insert(ProfileId::made_at(at as u64), profile);
     }
     let names: Vec<_> = state.names_people_gave().collect();
-    assert_eq!(names, ["gpu-01", "claude", "Chats in Acme", "Work Claude"]);
+    assert_eq!(
+        names,
+        [
+            "gpu-01",
+            "claude",
+            "Secret launch",
+            "Chats in Acme",
+            "Work Claude"
+        ]
+    );
 }
 
 #[test]

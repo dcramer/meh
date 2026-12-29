@@ -287,11 +287,13 @@ impl State {
     fn names_people_gave(&self) -> impl Iterator<Item = String> {
         let computers = self.devices.values().map(|device| device.name.clone());
         let projects = self.projects.values().map(|project| project.name.clone());
+        let spaces = self.spaces.values().map(|space| space.name.clone());
         let profiles = self.profiles.values();
         let profiles = profiles.filter(|its| its.name != its.harness.short_name());
         let chats = self.chats.values().map(ChatRoom::name);
         computers
             .chain(projects)
+            .chain(spaces)
             .chain(chats)
             .chain(profiles.map(|profile| profile.name.clone()))
     }
