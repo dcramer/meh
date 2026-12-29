@@ -113,8 +113,20 @@ const tests = ({ name, path }) => {
   let screen;
   let server;
   let last = 0;
+  let clockOffset = 0;
+  const clockFile = join(folder, "clock-offset");
+  const advance = (ms) => {
+    clockOffset += ms;
+    writeFileSync(clockFile, String(clockOffset));
+  };
 
   before(async () => {
+    writeFileSync(clockFile, "0");
+    const clockScript = join(folder, "clock.mjs");
+    writeFileSync(
+      clockScript,
+      `import { readFileSync } from "node:fs"; const realNow = Date.now; Date.now = () => realNow() + Number(readFileSync(process.env.MEH_TEST_CLOCK_FILE, "utf8") || 0);\n`,
+    );
     site = createSite(({ url }, answer) => {
       const page = { "/points": POINTS, "/other": OTHER }[url] ?? PAGE;
       answer.setHeader("content-type", "text/html").end(page);
@@ -123,8 +135,8 @@ const tests = ({ name, path }) => {
     const listening = createServer();
     await new Promise((done) => listening.listen(join(folder, "screen"), done));
     const connected = new Promise((done) => listening.once("connection", done));
-    server = spawn(process.execPath, [join(import.meta.dirname, "..", "server.mjs"), "video_stream.mjs", process.execPath, import.meta.filename, "tools"], {
-      env: { ...process.env, npm_config_registry: "http://127.0.0.1:1/", NODE_TEST_CONTEXT: "", PLUGIN_DATA: folder, MEH_SCREEN: join(folder, "screen"), MEH_PROGRAMS: JSON.stringify({ [name]: path }) },
+    server = spawn(process.execPath, ["--import", clockScript, join(import.meta.dirname, "..", "server.mjs"), "video_stream.mjs", process.execPath, import.meta.filename, "tools"], {
+      env: { ...process.env, MEH_TEST_CLOCK_FILE: clockFile, npm_config_registry: "http://127.0.0.1:1/", NODE_TEST_CONTEXT: "", PLUGIN_DATA: folder, MEH_SCREEN: join(folder, "screen"), MEH_PROGRAMS: JSON.stringify({ [name]: path }) },
       stdio: ["pipe", "pipe", "inherit"],
     });
     let begun = "";
@@ -284,7 +296,6 @@ const tests = ({ name, path }) => {
     const dragged = call("browser_drag");
     await call("list");
     scrolls();
-    await new Promise((done) => setTimeout(done, 400));
     assert.doesNotMatch(await pointsAt(310), /^link "Far down"/);
     await call("drop");
     await dragged;
@@ -317,7 +328,7 @@ const tests = ({ name, path }) => {
     click(10);
     await pointsAt(10);
     assert.equal(agent(), undefined);
-    await new Promise((done) => setTimeout(done, 400));
+    advance(400);
     await call("touch", { id: page, y: 55 });
     assert.deepEqual(await until(agent, (it) => it?.clicks === 1), { x: 30, y: 55, clicks: 1 });
     await call("touch", { id: page, y: 170 });
@@ -340,7 +351,7 @@ const tests = ({ name, path }) => {
     const endpoint = await call("endpoint");
     server.stdin.write(`${JSON.stringify({ method: "notifications/cancelled", params: { requestId: last - 1 } })}\n`);
     await call("list");
-    await new Promise((done) => setTimeout(done, 400));
+    advance(400);
     await from(endpoint).touch({ id: page, y: 55 });
     await titled(page, "pressed");
     assert.equal(onScreen().find(({ id }) => id === page).agent, undefined);

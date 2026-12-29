@@ -272,7 +272,7 @@ const pretendIdb = (...args) => {
       }
     });
     stream.on("end", async () => {
-      if (method === "accessibility_info" && existsSync(join(FOLDER, "slides-at"))) await new Promise((done) => setTimeout(done, Math.max(0, 30 - sinceSlide())));
+      if (method === "accessibility_info" && existsSync(join(FOLDER, "slides-at"))) await comes(() => sinceSlide() >= 30);
       if (method === "accessibility_info" && isBefore("app-at")) {
         refused = { "grpc-status": "13", "grpc-message": "The%20service%20named%20no%20frontmost%20application" };
       }
@@ -669,7 +669,8 @@ const tests = () => {
     tell({ do: "unwatch", video: true });
     await until(() => streams().filter((it) => it === "off").length === 5);
     tell({ do: "whole" });
-    await new Promise((done) => setTimeout(done, 50));
+    tell({ do: "point", x: 1, y: 1, ask: 999 });
+    await until(() => said.some((it) => it.ask === 999));
     assert.equal(film().length, 11);
   });
 

@@ -52,7 +52,7 @@ put('node_modules/@anthropic-ai/claude-agent-sdk/sdk.js', `
     close: () => options.closes?.(),
     async return() {
       if (options.model !== 'exits late') return;
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await new Promise(setImmediate);
       process.stdout.write(JSON.stringify({ method: 'exited' }) + String.fromCharCode(10));
     },
     cancelAsyncMessage: async (handover) => handover === 'unread',
@@ -82,7 +82,7 @@ put('node_modules/@anthropic-ai/claude-agent-sdk/sdk.js', `
         yield { type: 'system', subtype: 'all_said' };
         return await new Promise((resolve) => (options.closes = resolve));
       }
-      if ([options.resume, options.model].includes('stays')) return await new Promise((resolve) => (options.closes = () => setTimeout(resolve, 50)));
+      if ([options.resume, options.model].includes('stays')) return await new Promise((resolve) => (options.closes = () => setImmediate(resolve)));
       yield { type: 'result', subtype: 'success', result: JSON.stringify(options) };
     },
   });
@@ -581,19 +581,18 @@ test('trouble in one thread never ends the others', async () => {
 
 test('a start that is stopped before Claude Code runs never runs it', async () => {
   const sidecar = startSidecar();
-  const tell = (message) => sidecar.stdin.write(JSON.stringify(message) + '\n');
-  const start = (run) => tell({ id: run, method: 'start', params: { run, thread: 'one', claude_code, folder: '/repo', resume: 'stays', as_it_is: true } });
-  start(1);
+  const lineOf = (message) => JSON.stringify(message) + '\n';
+  const startLine = (run) => lineOf({ id: run, method: 'start', params: { run, thread: 'one', claude_code, folder: '/repo', resume: 'stays', as_it_is: true } });
+  sidecar.stdin.write(startLine(1));
   const said = [];
   for await (const line of createInterface({ input: sidecar.stdout })) {
     const { id, method, params, error } = JSON.parse(line);
     if (!method && !id) continue;
     said.push(method ? `${params.run} ${method}` : `${id} ${error?.message ?? 'started'}`);
     if (said.length === 1) {
-      start(2);
-      tell({ method: 'stop', params: { run: 2 } });
+      sidecar.stdin.write(startLine(2) + lineOf({ method: 'stop', params: { run: 2 } }));
     }
-    if (said.at(-1).startsWith('2 ')) start(3);
+    if (said.at(-1).startsWith('2 ')) sidecar.stdin.write(startLine(3));
     if (said.at(-1).startsWith('3 ')) sidecar.stdin.end();
   }
   assert.deepEqual(said, ['1 started', '1 closed', '2 that thread is not running', '3 started']);
@@ -618,7 +617,6 @@ test('what Claude Code goes on with by itself is told, also what it only kept on
 });
 
 put('no-waits.mjs', 'globalThis.setTimeout = (then) => setImmediate(then);');
-const FOR_ONE_TOO_MANY_MS = 100;
 
 async function titles(threads, looksByTheEndOfEachTurn) {
   const sidecar = spawn(process.execPath, ['--import', join(folder, 'no-waits.mjs'), join(folder, 'claude.mjs')], {
@@ -645,7 +643,8 @@ async function titles(threads, looksByTheEndOfEachTurn) {
     await Promise.all(threads.map(({ run }) => ask('send', { run, handover: 'h', content: 'Go', model })));
     await until(() => looks, { is: (seen) => seen >= byThen });
   }
-  await new Promise((resolve) => setTimeout(resolve, FOR_ONE_TOO_MANY_MS));
+  await ask('inspect', { claude_code });
+  await ask('inspect', { claude_code });
   sidecar.stdin.end();
   await once(sidecar, 'close');
   return { found: Object.fromEntries(found), told: found.length, looks };
@@ -689,15 +688,31 @@ test('a thread has only stopped once Claude Code has exited', async () => {
 });
 
 test('nobody looks for the name of a thread that stopped', async () => {
-  const sidecar = startSidecar({}, { stderr: 'pipe' });
+  const sidecar = spawn(process.execPath, ['--import', join(folder, 'no-waits.mjs'), join(folder, 'claude.mjs')], {
+    env: { PATH: process.env.PATH, CLAUDE_CONFIG_DIR: '/usual' },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
   let looks = '';
   sidecar.stderr.setEncoding('utf8').on('data', (text) => (looks += text));
   const ask = (id, method, params) => JSON.stringify({ id, method, params: { run: 'one', ...params } }) + '\n';
   const lines = createInterface({ input: sidecar.stdout });
+  const replied = (want) => new Promise((done) => {
+    const onLine = (line) => {
+      if (JSON.parse(line).id !== want) return;
+      lines.off('line', onLine);
+      done();
+    };
+    lines.on('line', onLine);
+  });
+  const started = replied(1);
   sidecar.stdin.write(ask(1, 'start', { claude_code, folder: '/repo', thread: 'one', session: 's1', model: 'stays' }));
-  await once(lines, 'line');
+  await started;
+  const stopped = replied(3);
   sidecar.stdin.write(ask(2, 'send', { handover: 'h', content: 'Go', model: 'stays' }) + ask(3, 'stop'));
-  await new Promise((resolve) => setTimeout(resolve, 700));
+  await stopped;
+  const checked = replied(4);
+  sidecar.stdin.write(ask(4, 'inspect', { claude_code }));
+  await checked;
   sidecar.stdin.end();
   await once(sidecar, 'close');
   assert.equal(looks, '');

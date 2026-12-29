@@ -63,8 +63,8 @@ export const INSTALL = 'curl -fsSL https://meh.tools/install | sh';
 export const REFUSED = [6, 7, 28];
 
 export class Home {
-  constructor({ name, project, itself, guests, pictures, check, drew, at = 'desk' }) {
-    Object.assign(this, { name, project, itself, guests, pictures, drew, at, density: 1 });
+  constructor({ name, project, itself, guests, pictures, check, drew, at = 'desk', wait = sleep }) {
+    Object.assign(this, { name, project, itself, guests, pictures, drew, at, wait, density: 1 });
     this.check = (what, does) => check(what, async () => {
       try {
         await does();
@@ -132,7 +132,7 @@ export class Home {
         }
       }
       isSo(!isOver, `the picture ${name} isn't right: ${wrong}`);
-      await sleep(300);
+      await this.wait(300);
     }
   }
 
@@ -152,7 +152,7 @@ export class Home {
       const why = whyNotDrawn(this.guests.screen(guest), place, window, this.density);
       if (!why) return;
       isSo(Date.now() < end, `${name} ${why}`);
-      await sleep(500);
+      await this.wait(500);
     }
   }
 

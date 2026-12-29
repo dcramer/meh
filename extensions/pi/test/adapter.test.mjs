@@ -99,11 +99,11 @@ class Adapter {
     return result;
   }
 
-  says(method) {
-    return new Promise((done, fail) => {
-      const waited = setTimeout(() => fail(new Error(`never said ${method}, but ${JSON.stringify(this.said.slice(-5))}`)), IS_STUCK_MS);
-      this.#waiting.push({ is: (message) => message.method === method, done: (message) => void (clearTimeout(waited), done(message.params)) });
-    });
+  async says(method) {
+    let found;
+    this.#waiting.push({ is: (message) => message.method === method, done: (message) => void (found = message) });
+    await until(() => found, { last: () => this.said.slice(-5) });
+    return found.params;
   }
 
   kinds() {
@@ -257,8 +257,6 @@ test('what is in the repository is read behind a link too', { skip: !program }, 
   await adapter.close();
 });
 
-const after_ms = (ms) => new Promise((done) => setTimeout(done, ms));
-
 const meddles = async (first) => {
   const { adapter, session } = await begins();
   const back = new Set();
@@ -266,10 +264,11 @@ const meddles = async (first) => {
   const of = (method) => adapter.said.filter((it) => it.method === method).map(({ params }) => params.message);
   for (let at = 0; at < 6; at += 1) {
     const [one, two] = [`m${first}-${at}-one`, `m${first}-${at}-two`];
-    const wait = first * 2 + at * 7;
+    const before = adapter.said.length;
     all.push(one, two);
     await adapter.asks('say', say(one, `run echo ${one}`));
-    await after_ms(wait);
+    if ((first + at) % 3 === 1) await until(() => adapter.said.slice(before).some(({ method }) => method === 'turn_began'));
+    else if ((first + at) % 3 === 2) await until(() => adapter.said.slice(before).some(({ method }) => method === 'step' || method === 'turn_ended'));
     const steered = await adapter.asks('steer', say(two, `also ${two}`)).then(() => true, () => false);
     if (!steered) back.add(two);
     if (at % 3 === 0) await adapter.asks('stop').catch(() => {});
@@ -310,7 +309,9 @@ test('a wait that is over does not end the next one', { skip: !program }, async 
   await until(() => held.length >= 2);
   const before = asked.length;
   held[0]();
-  await after_ms(100);
+  await adapter.asks('steer', say('m2-probe', 'probe'));
+  const { given_back } = await adapter.asks('give_back', { message: 'm2-probe' });
+  assert.equal(given_back, true, 'the first wait is not the second');
   assert.equal(asked.length, before, 'the first wait is not the second');
   held[1]();
   assert.deepEqual(await ended, { how: 'finished' });

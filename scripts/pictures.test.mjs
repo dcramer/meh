@@ -54,7 +54,7 @@ test('a picture needs what it names, and no hole in the window', async (t) => {
   const takes = async (frames, does, window = WINDOW) => {
     const [drew, left] = [[], [...frames]];
     const guests = { screen: () => ppm(dots(left.length > 1 ? left.shift() : left[0])) };
-    const home = new Home({ name: 'try', guests, pictures: folder, drew: (...its) => drew.push(its), release: { version: '0.2.0' }, check() {} });
+    const home = new Home({ name: 'try', guests, pictures: folder, drew: (...its) => drew.push(its), release: { version: '0.2.0' }, check() {}, wait: () => {} });
     home.version = '0.2.0';
     home.screen = (guest, ...asked) => asked.filter((step) => /^where:|^window$/.test(step)).map((step) => ({ 'where:Continue': BUTTON, 'where:Empty': [120, 100, 20, 10], window })[step].join(' ')).join('\r\n');
     await does(home);
@@ -84,7 +84,7 @@ test('a picture waits neither for a cursor that blinks nor for what moves around
   const looksAt = async (frames, stillPart) => {
     let looks = 0;
     const guests = { screen: () => ppm(dots(frames[Math.min(looks++, frames.length - 1)])) };
-    const home = new Home({ name: 'try', guests, pictures: folder, drew() {}, release: { version: '0.2.0' }, check() {} });
+    const home = new Home({ name: 'try', guests, pictures: folder, drew() {}, release: { version: '0.2.0' }, check() {}, wait: () => {} });
     Object.assign(home, { stillPart });
     await home.pictureOfTheSystem('desk', 'still', () => {});
     return looks;

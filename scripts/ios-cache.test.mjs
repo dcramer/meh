@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
+import { until } from './until.mjs';
 
 const script = resolve(import.meta.dirname, 'ios-cache.sh');
 
@@ -42,17 +43,9 @@ function holdShared(t, lock, readyFile, releaseFile, extraArgs = []) {
     releaseFile,
   ]);
   const done = trackChild(t, child);
-  const waitReady = new Promise((resolveReady, rejectReady) => {
-    const started = Date.now();
-    const check = () => {
-      if (existsSync(readyFile)) return resolveReady();
-      if (Date.now() - started > 5000) return rejectReady(new Error('reader did not start'));
-      setTimeout(check, 10);
-    };
-    child.on('exit', (code) => {
-      if (!existsSync(readyFile)) rejectReady(new Error(`reader exited early with ${code}`));
-    });
-    check();
+  const waitReady = until(() => existsSync(readyFile), {
+    goesOn: () => child.exitCode === null && child.signalCode === null,
+    last: () => `reader exit=${child.exitCode}`,
   });
   return { child, waitReady, done };
 }
@@ -94,7 +87,10 @@ test('replace waits for active builds before deleting, and a second replace with
     return code;
   });
 
-  await new Promise((done) => setTimeout(done, 80));
+  await until(() => replaceOut.includes('waiting for active builds'), {
+    goesOn: () => !replaced,
+    last: () => replaceOut,
+  });
   assert.equal(replaced, false, 'replace must wait for active shared lock');
   assert.ok(existsSync(join(cache, 'object')));
 

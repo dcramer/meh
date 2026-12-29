@@ -157,14 +157,14 @@ id: extension-tests-wait-in-one-way
 language: javascript
 severity: error
 message: >-
-  How long until something counts as never is decided in scripts/until.mjs. Use its until, which also says what it
-  last saw.
-files: ['extensions/*/test/*.mjs', 'agents/*.test.mjs', 'scripts/**/*.test.mjs']
+  A set time is too short on a busy computer and too long on any other. Wait for what should come with until from
+  scripts/until.mjs, or fake the clock with mock.timers or an injected wait function.
+files: ['extensions/*/test/*.mjs', 'agents/*.test.mjs', 'scripts/**/*.test.mjs', 'web/site/src/**/*.test.js']
 rule:
   any:
+    - { kind: call_expression, has: { field: function, regex: '^(setTimeout|sleep|after_ms)$' } }
+    - { kind: call_expression, has: { field: function, kind: member_expression, regex: '\.(setTimeout|sleep)$' } }
     - { kind: while_statement, has: { field: body, kind: expression_statement, regex: '^await ' } }
-    - { kind: for_statement, regex: '^for \(;;', has: { pattern: setTimeout($$$), stopBy: end } }
-    - { kind: while_statement, has: { any: [{ pattern: setTimeout($$$) }, { pattern: after_ms($$$) }], stopBy: end } }
     - { kind: for_statement, has: { field: increment, regex: '^await ' } }
 ---
 id: page-tests-clock-stands-still

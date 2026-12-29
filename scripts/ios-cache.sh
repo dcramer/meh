@@ -77,9 +77,13 @@ case "$command" in
     seen=$4
     mkdir -p "$(dirname "$lock")" "$(dirname "$stamp_file")"
     exec perl -MFcntl=:flock -MTime::HiRes=time -e '
+      $| = 1;
       my ($lock, $stamp_file, $cache, $seen) = @ARGV;
       open my $fh, "+>>", $lock or die "cannot open $lock: $!\n";
-      flock $fh, LOCK_EX or die "cannot lock $lock: $!\n";
+      unless (flock $fh, LOCK_EX | LOCK_NB) {
+        print "waiting for active builds before replacing the compilation cache\n";
+        flock $fh, LOCK_EX or die "cannot lock $lock: $!\n";
+      }
       my $current = "none";
       if (open my $in, "<", $stamp_file) {
         $current = <$in> // "none";

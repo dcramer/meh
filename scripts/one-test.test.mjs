@@ -29,7 +29,8 @@ test('a test ends as it did by itself', { skip: !hasGroups }, (t) => {
 });
 
 test('a test that starts itself again and again fails, also if it says it passed', { skip: !hasGroups }, (t) => {
-  const { status, stderr } = runs(t, 'for i in $(seq 40); do (sleep 60 > /dev/null 2>&1 &) 2> /dev/null; done; exit 0');
+  const forks = `${JSON.stringify(process.execPath)} -e 'const { spawn } = require("node:child_process"); for (let i = 0; i < 40; i += 1) { const child = spawn("sleep", ["60"], { stdio: "ignore" }); child.on("error", () => {}); child.unref(); }' && exit 0`;
+  const { status, stderr } = runs(t, forks);
 
   assert.equal(status, 1);
   assert.match(stderr, /more than 20 processes/);

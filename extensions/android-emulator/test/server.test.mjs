@@ -116,11 +116,11 @@ const pretendEmulator = (...args) => {
         notes({ stream: "on" });
         stream.write(framed(imageReply(payload)));
         stream.write(framed(imageReply(payload)));
-        setTimeout(() => {
+        setImmediate(() => {
           if (stream.closed) return;
           bumpColor();
           stream.write(framed(imageReply(payload)));
-        }, 40);
+        });
       } else if (method === "sendTouch") {
         const touches = decode(payload)
           .filter(([f]) => f === 1)
@@ -537,9 +537,8 @@ const tests = () => {
     writeFileSync(adb, `#!/bin/sh\necho >> '${starts}'\nexec sleep 60\n`);
     chmodSync(adb, 0o755);
     const count = () => (existsSync(starts) ? readFileSync(starts, "utf8").length : 0);
-    const later = setTimeout;
     const comesTo = async (many) => {
-      for (let looks = 0; looks < 500 && count() < many; looks += 1) await new Promise((done) => later(done, 10));
+      await comes(() => count() >= many, { last: count });
       assert.equal(count(), many);
     };
     mock.timers.enable({ apis: ["setTimeout"] });
