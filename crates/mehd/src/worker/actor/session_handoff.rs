@@ -40,7 +40,7 @@ struct Entry {
 impl Entry {
     fn text(&self) -> String {
         let reply = self.reply_to.as_ref().map(|reply| {
-            let short = cut(reply.excerpt.trim(), LONGEST_DONE);
+            let short = cut(&meh_harness::notes::inline(&reply.excerpt), LONGEST_DONE);
             format!(" (in reply to \"{short}\")")
         });
         let reply = reply.as_deref().unwrap_or("");
