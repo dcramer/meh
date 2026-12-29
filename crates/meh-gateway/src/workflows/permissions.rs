@@ -3,6 +3,7 @@ mod delivery;
 mod execute;
 mod repository_look;
 mod request;
+mod requested_skills;
 mod signed_in;
 #[cfg(any(test, feature = "test"))]
 pub(crate) mod tests;
@@ -35,21 +36,20 @@ use execute::carries_out;
 use meh_link::{
     api::{
         Listed, News,
-        connector_skills::{SkillFile, SkillToReview},
         permissions::{
             ApprovalAnswer, ApprovePermission, ChangedPermission, DeclinePermission, GetPermission,
-            PermissionQuestion, PermissionState, ReadRequestedSkill, ReadRequestedSkillFile,
+            PermissionQuestion, PermissionState,
         },
     },
     rpc::RpcError,
     shared::{ToolOwner, setting::CantSet},
 };
 use meh_proto::id::{DeviceId, MessageId, PermissionId, ThreadId};
+use requested_skills::{read_requested_skill, read_requested_skill_file};
 use signed_in::follow_sign_ins;
 
 const NEWER: &str = "This needs a newer meh on your gateway";
 const CHANGED: &str = "This changed since you looked at it";
-const NOTHING_TO_READ: &str = "there's nothing to read";
 const IS_BEING_DONE: &str = "somebody said yes already, and it's being done";
 
 pub fn routes() -> Routes {
@@ -159,22 +159,6 @@ async fn get_permission(
     })
 }
 
-async fn read_requested_skill(
-    _: Gateway,
-    _: Caller,
-    _: ReadRequestedSkill,
-) -> Result<SkillToReview> {
-    Err(refused(NOTHING_TO_READ))
-}
-
-async fn read_requested_skill_file(
-    _: Gateway,
-    _: Caller,
-    _: ReadRequestedSkillFile,
-) -> Result<SkillFile> {
-    Err(refused(NOTHING_TO_READ))
-}
-
 async fn approve_permission(
     gateway: Gateway,
     caller: Caller,
@@ -212,7 +196,10 @@ async fn approve_permission(
         let (agent, by) = who(&view, &request, caller.device());
         let title = approved.title().to_owned();
         core.act(&caller, Keep::ForSure, |step| {
-            requests::is_answered(step, request.thread())?;
+            match asked.leaves_out.is_empty() {
+                true => requests::is_answered(step, request.thread())?,
+                false => requests::is_refused(step, request.thread())?,
+            }
             approved.save(step)?;
             notifications::permission_changed(step, request.thread(), request.id(), None, None)?;
             step.log_anyway(format!("let {agent} do this from {by}: {title}"));

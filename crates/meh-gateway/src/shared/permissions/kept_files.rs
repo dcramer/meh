@@ -1,4 +1,4 @@
-use super::{AnyAction, Look};
+use super::{AnyAction, Approval, Look};
 use crate::{
     Result,
     base::db::{Stored, json, parse},
@@ -170,28 +170,25 @@ impl SkillFiles {
         Ok(())
     }
 
-    pub async fn add_each(
-        mut self,
-        sums: impl IntoIterator<Item = String>,
-        mut fetch: impl AsyncFnMut(&str) -> Result<Copy>,
-    ) -> Result<WrittenSkills> {
-        for sum in sums {
-            if self.all.contains_key(&sum) {
-                continue;
-            }
-            if self.room == 0 {
-                return Err(RpcError::from(TOO_MUCH_IS_KEPT).into());
-            }
-            let copy = fetch(&sum).await?;
-            let added = meh_telemetry::blocking(move || {
-                self.add(&sum, &copy)?;
-                Result::Ok(self)
-            });
-            self = added
-                .await
-                .map_err(|why| RpcError::from(why.to_string()))??;
+    pub fn needs(&self, sum: &str) -> Result<bool> {
+        match self.all.contains_key(sum) {
+            true => Ok(false),
+            false if self.room == 0 => Err(RpcError::from(TOO_MUCH_IS_KEPT).into()),
+            false => Ok(true),
         }
-        Ok(self.all)
+    }
+
+    pub async fn with(mut self, sum: String, copy: Copy) -> Result<Self> {
+        let adds = move || {
+            self.add(&sum, &copy)?;
+            Result::Ok(self)
+        };
+        let added = meh_telemetry::blocking(adds).await;
+        added.map_err(|why| RpcError::from(why.to_string()))?
+    }
+
+    pub fn written(self) -> WrittenSkills {
+        self.all
     }
 }
 
@@ -199,6 +196,18 @@ impl Look {
     pub fn package_of_a_request(&self, mark: &str) -> Result<Option<Package>> {
         let Self { gateway } = self;
         gateway.with(|core| core.view().read(|db| package_of_a_request(db, mark)))
+    }
+
+    pub fn skill_of_a_request<A>(
+        &self,
+        approval: &Approval<A>,
+        sum: &str,
+    ) -> Result<Option<Vec<u8>>> {
+        let Self { gateway } = self;
+        let Some(id) = approval.request() else {
+            return Ok(None);
+        };
+        gateway.with(|core| core.view().read(|db| skill_of_a_request(db, id, sum)))
     }
 
     pub fn skill_files(&self, by: ThreadId) -> Result<SkillFiles> {
@@ -220,13 +229,18 @@ mod tests {
 
     async fn reads(room: usize, all: &BTreeMap<String, Copy>) -> (Result<WrittenSkills>, usize) {
         let mut read = 0;
-        let fetch = async |sum: &str| {
+        let mut files = SkillFiles::with_room(room);
+        for (sum, copy) in all {
+            if let Err(why) = files.needs(sum) {
+                return (Err(why), read);
+            }
             read += 1;
-            Ok(all[sum].clone())
-        };
-        let files = SkillFiles::with_room(room);
-        let kept = files.add_each(all.keys().cloned(), fetch).await;
-        (kept, read)
+            files = match files.with(sum.clone(), copy.clone()).await {
+                Ok(files) => files,
+                Err(why) => return (Err(why), read),
+            };
+        }
+        (Ok(files.written()), read)
     }
 
     #[tokio::test]

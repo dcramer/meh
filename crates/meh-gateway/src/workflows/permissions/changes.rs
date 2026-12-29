@@ -17,7 +17,10 @@ use crate::{
     },
 };
 use meh_link::{
-    api::permissions::{ApprovePermission, PermissionQuestion, PermissionState},
+    api::{
+        Scope,
+        permissions::{ApprovePermission, PermissionQuestion, PermissionState},
+    },
     rpc::RpcError,
     text_sanitize,
 };
@@ -37,6 +40,7 @@ type Finds = Box<dyn Fn(Look, AskedBy, Value) -> Running<Result<Leads>> + Send +
 
 pub struct ActionKind {
     pub name: &'static str,
+    pub scopes: &'static [Scope],
     pub reads: fn(&Value) -> bool,
     pub prompt: fn(&Value, &View) -> Result<std::result::Result<Prompt, Moot>>,
     pub question:
@@ -61,6 +65,7 @@ impl ActionKind {
     fn of<A: GuardedAction>() -> Self {
         Self {
             name: A::NAME,
+            scopes: A::SCOPES,
             reads: |values| serde_json::from_value::<A>(values.clone()).is_ok(),
             prompt: |values, view| {
                 let action = serde_json::from_value::<A>(values.clone());

@@ -367,7 +367,7 @@ async fn approves(
         let source = view.mine::<State>().sources.get(from).cloned();
         source.is_some_and(|source| !source.has_had(&its.id, &its.is))
     });
-    let has_room = gateway.with(|core| core.view().mine::<State>().copies.has_room_for(&written));
+    let has_room = gateway.with(|core| core.view().mine::<State>().copies.has_room_for([&written]));
     if is_new && !has_room {
         return gives_up(gateway, from, its, NO_ROOM.into());
     }

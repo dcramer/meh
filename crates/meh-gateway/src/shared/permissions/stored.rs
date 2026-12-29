@@ -56,6 +56,7 @@ const UNREADABLE: &str = "A request for your permission";
 const DAMAGED: &str = "meh can't read it any more";
 const MOST_MESSAGES: u32 = 50;
 const MOST_REPEATED_CALLS: u32 = 500;
+const LEFT_SOME_OUT: &str = "They left out the rest of what you asked for. Don't ask for it, or anything else from there, until they write to you.";
 const ALLOWED: &str = "You allowed this";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -104,6 +105,10 @@ struct Row {
     revision: u32,
     is_unanswered: bool,
     is_replaced: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    leaves_some_out: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    refuses_the_rest: bool,
     progress: Progress,
 }
 
@@ -164,6 +169,8 @@ impl StoredRequest {
             revision: 0,
             is_unanswered: true,
             is_replaced: false,
+            leaves_some_out: false,
+            refuses_the_rest: false,
             progress: Progress::Waiting,
         });
         its.is_now(prompt);
@@ -196,6 +203,8 @@ impl StoredRequest {
             revision: 0,
             is_unanswered: false,
             is_replaced: false,
+            leaves_some_out: false,
+            refuses_the_rest: false,
             progress: Progress::Ended {
                 outcome,
                 delivery: Delivery::Pending,
@@ -280,7 +289,18 @@ impl StoredRequest {
 
     pub fn is_refusal_of(&self, action: &AnyAction) -> bool {
         let is_it = self.0.action == action.name && self.0.subject == action.subject;
-        is_it && matches!(self.0.progress, Progress::Ended { is_refused, .. } if is_refused)
+        let is_refused =
+            matches!(self.0.progress, Progress::Ended { is_refused, .. } if is_refused);
+        is_it && (is_refused || self.0.refuses_the_rest)
+    }
+
+    pub fn leaves_some_out(&mut self) {
+        self.0.leaves_some_out = true;
+        self.0.refuses_the_rest = true;
+    }
+
+    pub fn refuses_the_rest(&self) -> bool {
+        self.0.refuses_the_rest
     }
 
     pub fn is_now(&mut self, prompt: &Prompt) {
@@ -383,13 +403,17 @@ impl StoredRequest {
 
     pub fn may_be_asked_again(&mut self) {
         self.is_answered();
+        self.0.refuses_the_rest = false;
         if let Progress::Ended { is_refused, .. } = &mut self.0.progress {
             *is_refused = false;
         }
     }
 
     fn is_done(&mut self, outcome: &Outcome) {
-        let says = sentence(&outcome.says);
+        let mut says = sentence(&outcome.says);
+        if self.0.leaves_some_out {
+            says = format!("{says} {LEFT_SOME_OUT}");
+        }
         self.ends(PermissionOutcome {
             end: PermissionEnd::Done,
             for_the_agent: format!("They said yes, and it's done. {says}"),
@@ -420,12 +444,13 @@ impl StoredRequest {
         }
     }
 
-    pub(super) fn with_approval<A>(
+    pub(super) fn with_approval<A: GuardedAction>(
         mut self,
         approval: &Approval<A>,
         hash: String,
     ) -> ApprovedRequest {
         let by = approval.by;
+        self.0.values = serde_json::json!(approval.action());
         self.0.trouble = None;
         self.0.is_unanswered = false;
         self.0.progress = Progress::Approved { by, hash };
@@ -602,6 +627,8 @@ fn read(kept: Kept) -> StoredRequest {
                 revision: 0,
                 is_unanswered: false,
                 is_replaced: false,
+                leaves_some_out: false,
+                refuses_the_rest: false,
                 progress,
             })
         }
@@ -733,6 +760,12 @@ pub fn why_cant_ask(all: &[StoredRequest], action: &AnyAction) -> Option<String>
     } else {
         let no = all.iter().find(|its| its.is_refusal_of(action))?;
         let title = no.title();
+        if no.refuses_the_rest() {
+            return Some(format!(
+                "they said yes only to this: {title}. You can't ask for the rest, or anything \
+                 else from there, until they write to you"
+            ));
+        }
         Some(format!(
             "they said no to this: {title}. You can't ask for it again until they write to you"
         ))

@@ -9,7 +9,7 @@ use super::{
 use crate::{Gateway, Result, View, shared::access::Caller};
 use meh_daemon_common::packs::listed::Version;
 use meh_daemon_common::{
-    mcp::skills::SHEET,
+    mcp::{Hidden, skills::SHEET},
     packs::{Reviewed, Saved, as_text, copy::Copy, not_shown_of, reviewed},
 };
 use meh_link::{
@@ -107,25 +107,66 @@ fn files(
     there.chain(gone).collect()
 }
 
-async fn review(
-    gateway: &Gateway,
-    from: &SkillOrigin,
-    copy: &Copy,
-    path: &str,
-) -> Result<Reviewed> {
+fn secrets_of(gateway: &Gateway, from: &SkillOrigin) -> Option<Hidden> {
+    let whose = super::whose(from)?;
+    Some(gateway.with(|core| {
+        let view = core.view();
+        (view.mine::<State>().provider.secrets)(&view, whose)
+    }))
+}
+
+async fn review(copy: &Copy, path: &str, secrets: Option<Hidden>) -> Result<Reviewed> {
     let file = copy.files().get(path);
     let file = file.ok_or_else(|| refused(format!("it has no {path}")))?;
     let text = as_text(file.content.0.clone()).map_err(refused)?;
-    let secrets = super::whose(from).map(|whose| {
-        gateway.with(|core| {
-            let view = core.view();
-            (view.mine::<State>().provider.secrets)(&view, whose)
-        })
-    });
     let look = move || reviewed(&text, secrets.as_ref());
     meh_telemetry::blocking(look)
         .await
         .map_err(|error| refused(error.to_string()))
+}
+
+async fn review_all(
+    (is, had): (&Version, Option<&Version>),
+    copy: Copy,
+    secrets: Option<Hidden>,
+) -> Result<SkillToReview> {
+    let copy = Arc::new(copy);
+    let sheet = review(&copy, SHEET, secrets).await?;
+    let mut not_shown = not_shown_beside_the_sheet(&copy).await?;
+    not_shown.insert(SHEET.to_owned(), sheet.not_shown);
+    Ok(SkillToReview {
+        about: sheet.about,
+        sheet: sheet.text,
+        not_shown: sheet.not_shown,
+        files: files(is, had, &not_shown),
+        name: is.name.clone(),
+        sum: is.sum.clone(),
+    })
+}
+
+async fn review_file(copy: &Copy, path: &str, secrets: Option<Hidden>) -> Result<SkillFile> {
+    let shown = review(copy, path, secrets).await?;
+    Ok(SkillFile {
+        text: shown.text,
+        not_shown: shown.not_shown,
+    })
+}
+
+pub async fn review_requested(
+    gateway: &Gateway,
+    (from, is): (&SkillOrigin, &Version),
+    copy: Copy,
+) -> Result<SkillToReview> {
+    review_all((is, None), copy, secrets_of(gateway, from)).await
+}
+
+pub async fn review_requested_file(
+    gateway: &Gateway,
+    from: &SkillOrigin,
+    copy: &Copy,
+    path: &str,
+) -> Result<SkillFile> {
+    review_file(copy, path, secrets_of(gateway, from)).await
 }
 
 pub(super) async fn read_skill(
@@ -136,22 +177,13 @@ pub(super) async fn read_skill(
     let ReadSkill { from, id } = asked;
     let shows = || gateway.with(|core| to_show(&core.view(), &from, &id));
     let shown = shows()?;
-    let copy = Arc::new(copy_of(&gateway, &from, &id, &shown).await?);
-    let sheet = review(&gateway, &from, &copy, SHEET).await?;
-    let mut not_shown = not_shown_beside_the_sheet(&copy).await?;
-    not_shown.insert(SHEET.to_owned(), sheet.not_shown);
-    let Shown { is, had, mark } = shown;
-    if shows()?.as_now() != (&is, &*mark) {
-        return Err(refused(CHANGED_SINCE));
+    let copy = copy_of(&gateway, &from, &id, &shown).await?;
+    let its = (&shown.is, shown.had.as_ref());
+    let reviewed = review_all(its, copy, secrets_of(&gateway, &from)).await?;
+    match shows()?.as_now() == shown.as_now() {
+        true => Ok(reviewed),
+        false => Err(refused(CHANGED_SINCE)),
     }
-    Ok(SkillToReview {
-        about: sheet.about,
-        sheet: sheet.text,
-        not_shown: sheet.not_shown,
-        files: files(&is, had.as_ref(), &not_shown),
-        name: is.name,
-        sum: is.sum,
-    })
 }
 
 pub(super) async fn read_skill_file(
@@ -171,9 +203,5 @@ pub(super) async fn read_skill_file(
     if shown.is.sum != sum || shows()?.as_now() != shown.as_now() {
         return Err(refused(CHANGED_SINCE));
     }
-    let shown = review(&gateway, &from, &copy, &path).await?;
-    Ok(SkillFile {
-        text: shown.text,
-        not_shown: shown.not_shown,
-    })
+    review_file(&copy, &path, secrets_of(&gateway, &from)).await
 }

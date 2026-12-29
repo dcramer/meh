@@ -15,7 +15,11 @@ use std::collections::BTreeSet;
 const SKILL_NOT_ASSIGNED: &str = "this device doesn't use that skill any more";
 const SKILL_UNAVAILABLE: &str = "the gateway couldn't get that skill from where it's from";
 
-fn project_uses_source(settings: &Settings, project: ProjectId, from: &SkillOrigin) -> bool {
+pub(super) fn project_uses_source(
+    settings: &Settings,
+    project: ProjectId,
+    from: &SkillOrigin,
+) -> bool {
     match from {
         SkillOrigin::Repository(repository) => {
             let repo_skills = settings.skills.get(repository);

@@ -26,6 +26,19 @@ impl Source {
         Some(Review::Wanted { since_ms })
     }
 
+    pub fn is_now(&self, id: &str) -> SkillIsNow {
+        let entry = self.entries.get(id);
+        let is_coming = entry.is_some_and(|its| {
+            its.coming.is_some() || (its.in_use.is_some() && its.failed.is_none())
+        });
+        match () {
+            () if self.is_on(id) => SkillIsNow::On,
+            () if is_coming => SkillIsNow::Coming,
+            () if self.cant_be_used(id) => SkillIsNow::CantBeUsed,
+            () => SkillIsNow::Off,
+        }
+    }
+
     fn skill(&self, id: &str, wanted: &WantedSince, held_up: Option<&String>) -> SourceSkill {
         let entry = self.entries.get(id);
         let now = self.listed.as_ref().and_then(|its| its.skills.get(id));
@@ -36,22 +49,19 @@ impl Source {
             name: id.to_owned(),
             ..Version::default()
         });
-        let is_asleep = had.is_some() && !self.is_on(id) && self.review(id, wanted).is_none();
+        let is = self.is_now(id);
         SourceSkill {
             id: id.to_owned(),
             name: shown.name,
             about: shortened(&text_sanitize::on_one_line(&shown.about)),
-            is: match () {
-                () if self.is_on(id) => SkillIsNow::On,
-                () if coming.is_some() || is_asleep => SkillIsNow::Coming,
-                () if self.cant_be_used(id) => SkillIsNow::CantBeUsed,
-                () => SkillIsNow::Off,
-            },
+            is,
             sum: now.map(|its| its.sum.clone()).filter(|sum| !sum.is_empty()),
             review: self.review(id, wanted),
             is_gone: self.is_gone(id),
             is_updating: coming.is_some() && self.is_on(id),
-            held_up_by: held_up.filter(|_| coming.is_some() || is_asleep).cloned(),
+            held_up_by: held_up
+                .filter(|_| coming.is_some() || is == SkillIsNow::Coming)
+                .cloned(),
             was_on: had.is_some(),
         }
     }

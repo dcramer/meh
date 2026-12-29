@@ -1,5 +1,5 @@
 use super::*;
-use crate::workflows::permissions::CHANGES;
+use crate::workflows::permissions::{CHANGES, tests::changes};
 use meh_link::api::settings::Change;
 use std::collections::BTreeSet;
 
@@ -54,8 +54,9 @@ fn what_gives_rights_is_never_a_change_for_agents() {
 #[test]
 fn every_change_is_listed_in_one_area() {
     let mut listed: Vec<_> = AREAS.iter().flat_map(|its| its.changes).copied().collect();
+    let only_in_tests: Vec<_> = changes().iter().map(|its| its.name).collect();
     let all = CHANGES.iter().map(|its| its.name);
-    let mut all: Vec<_> = all.filter(|name| *name != "rename_device").collect();
+    let mut all: Vec<_> = all.filter(|name| !only_in_tests.contains(name)).collect();
     listed.sort_unstable();
     all.sort_unstable();
     assert_eq!(listed, all);

@@ -47,6 +47,15 @@ impl Written {
         self.partial.rename_to(&self.place.sum)?;
         Ok((self.place, self.size))
     }
+
+    pub fn reaches_disk(&self) -> io::Result<()> {
+        private::bring_to_disk(self.partial.path())?;
+        let mut above = self.partial.path().ancestors().skip(1);
+        above
+            .by_ref()
+            .take(3)
+            .try_for_each(private::bring_folder_to_disk)
+    }
 }
 
 impl Of {
@@ -81,6 +90,10 @@ impl Place {
         root.join(self.of.folder()).join(&self.source)
     }
 
+    pub fn file(&self, root: &Path) -> PathBuf {
+        self.folder(root).join(&self.sum)
+    }
+
     pub fn write(self, root: &Path, copy: &Copy) -> io::Result<Written> {
         if sum_of_all(&copy.sums()) != self.sum {
             return Err(io::Error::other("it isn't that version"));
@@ -96,7 +109,7 @@ impl Place {
     }
 
     pub fn read(&self, root: &Path) -> Saved<(Copy, Vec<u8>)> {
-        Saved::at(&self.folder(root).join(&self.sum), |written| {
+        Saved::at(&self.file(root), |written| {
             Ok((Copy::read(written, &self.sum)?, written.to_vec()))
         })
     }
@@ -161,10 +174,11 @@ impl Copies {
         self.there.contains_key(place)
     }
 
-    pub fn has_room_for(&self, written: &Written) -> bool {
+    pub fn has_room_for<'a>(&'a self, all: impl IntoIterator<Item = &'a Written>) -> bool {
         let approved = self.there.iter().filter(|(its, _)| its.of == Of::Approved);
-        let others = approved.filter(|(its, _)| **its != written.place);
-        others.map(|(_, size)| size).sum::<u64>() + written.size <= MOST_KEPT
+        let mut sizes: BTreeMap<_, _> = approved.map(|(its, size)| (its, *size)).collect();
+        sizes.extend(all.into_iter().map(|its| (&its.place, its.size)));
+        sizes.values().sum::<u64>() <= MOST_KEPT
     }
 
     pub fn has_kept(&mut self, (place, size): (Place, u64)) {
@@ -194,7 +208,7 @@ impl Copies {
     pub fn deletes_file_of(&self, gone: &Place) -> io::Result<()> {
         match self.has(gone) {
             true => Ok(()),
-            false => private::remove(&gone.folder(&self.folder).join(&gone.sum)),
+            false => private::remove(&gone.file(&self.folder)),
         }
     }
 }
@@ -224,7 +238,7 @@ mod tests {
         let copy = Copy::of(files(&[("SKILL.md", content, false)])).unwrap();
         let place = at(&sum_of_all(&copy.sums()));
         let written = place.clone().write(copies.root(), &copy).unwrap();
-        assert!(copies.has_room_for(&written));
+        assert!(copies.has_room_for([&written]));
         copies.has_kept(written.stays().unwrap());
         place
     }

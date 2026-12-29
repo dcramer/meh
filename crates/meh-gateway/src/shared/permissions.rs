@@ -15,7 +15,7 @@ pub use awaited::{
 pub use kept_files::keep_package;
 pub use kept_files::{
     KEPT_FILES, PACKAGES, WrittenSkills, forget_files_without_request, keep_files,
-    package_of_a_request,
+    package_of_a_request, skill_of_a_request,
 };
 pub use prompted::{asker, sentence};
 pub use repositories::{
@@ -44,8 +44,11 @@ use meh_proto::{
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
+use std::collections::BTreeSet;
 
 const NOTHING_TO_LEAVE_OUT: &str = "nothing of this can be left out";
+const LEAVES_ALL_OUT: &str = "that leaves everything out. Say no instead";
+const ISNT_IN_IT: &str = "what you left out isn't in this question";
 const TOO_OLD_TO_SHOW: &str = "this app can't show all of it. Update meh to answer";
 
 pub trait GuardedAction: Serialize + DeserializeOwned + Send + Sync + 'static {
@@ -57,6 +60,10 @@ pub trait GuardedAction: Serialize + DeserializeOwned + Send + Sync + 'static {
 
     fn is_same(&self, other: &Self) -> bool {
         serde_json::json!(self) == serde_json::json!(other)
+    }
+
+    fn narrow(&self, _leaves_out: &BTreeSet<String>) -> Option<Self> {
+        None
     }
 
     fn prompt(&self, view: &View) -> std::result::Result<Prompt, Moot>;
@@ -287,10 +294,37 @@ pub fn approve<A: GuardedAction>(
     if asked.hash != now.hash {
         return Ok(Approved::Changed(now));
     }
-    if !asked.leaves_out.is_empty() {
-        return Err(RpcError::from(NOTHING_TO_LEAVE_OUT).into());
+    if asked.leaves_out.is_empty() {
+        return Ok(Approved::Is(approved.with_approval(&approval, hash)));
     }
+    let action = narrowed(approval.action(), &now.question, &asked.leaves_out)?;
+    let approval = Approval { action, ..approval };
+    let prompt = match approval.action().prompt(view) {
+        Ok(prompt) => prompt,
+        Err(moot) => return Ok(Approved::Moot(moot)),
+    };
+    let hash = prompted::hash(approval.action(), request.revision(), &prompt);
+    approved.is_now(&prompt);
+    approved.leaves_some_out();
     Ok(Approved::Is(approved.with_approval(&approval, hash)))
+}
+
+fn narrowed<A: GuardedAction>(
+    action: &A,
+    question: &Question,
+    leaves_out: &BTreeSet<String>,
+) -> Result<A> {
+    let asked: BTreeSet<_> = question.skills.iter().map(|its| its.id.clone()).collect();
+    let why = match () {
+        () if asked.is_empty() => NOTHING_TO_LEAVE_OUT,
+        () if !leaves_out.is_subset(&asked) => ISNT_IN_IT,
+        () if *leaves_out == asked => LEAVES_ALL_OUT,
+        () => match action.narrow(leaves_out) {
+            Some(narrowed) => return Ok(narrowed),
+            None => NOTHING_TO_LEAVE_OUT,
+        },
+    };
+    Err(RpcError::from(why).into())
 }
 
 pub fn approved<A: GuardedAction>(view: &View, id: PermissionId) -> Result<Option<Approval<A>>> {

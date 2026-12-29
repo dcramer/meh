@@ -7,6 +7,8 @@ mod delivering;
 #[cfg(test)]
 mod extension_install;
 #[cfg(test)]
+mod skills_add;
+#[cfg(test)]
 mod state_machine;
 
 use super::{approve_permission, changes::Change, get_permission};
@@ -177,11 +179,33 @@ pub fn changes() -> Vec<Change> {
         };
         Ok(Leads::Asks(AnyAction::new(&action)))
     };
-    vec![Change::new::<RenameDevice, _, _>(
+    let renames = Change::new::<RenameDevice, _, _>(
         ("rename_device", "Renames a device"),
         &[("device", "What it's called"), ("name", "The new name")],
         finds,
-    )]
+    );
+    let all = vec![renames];
+    #[cfg(test)]
+    let all = all.into_iter().chain([skills_of_a_listed_one()]).collect();
+    all
+}
+
+#[cfg(test)]
+fn skills_of_a_listed_one() -> Change {
+    use crate::components::skills::{AddSkills, tests::adds_listed};
+    #[derive(Deserialize)]
+    struct Wanted {
+        from: String,
+        skills: Vec<String>,
+    }
+    let finds = |look: Look, by: AskedBy, Wanted { from, skills }: Wanted| async move {
+        Ok(Leads::Asks(adds_listed(&look, by, &from, &skills).await?))
+    };
+    Change::new::<AddSkills, _, _>(
+        ("skills_add", "Turns on skills that are listed"),
+        &[],
+        finds,
+    )
 }
 
 pub struct Office {

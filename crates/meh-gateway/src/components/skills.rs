@@ -1,3 +1,4 @@
+mod adding;
 mod cache;
 mod device_skills;
 mod distribution;
@@ -32,12 +33,14 @@ use std::{
     sync::Arc,
 };
 
+pub use adding::AddSkills;
 pub use distribution::skill_archive_for_device;
 pub use legacy_migration::INTO_ONE_SYSTEM;
 #[cfg(test)]
 pub use polling::look;
 pub use polling::{SkillsRead, follows_a_connector};
 pub use provider::{Fetching, Provider, Says, Unhad};
+pub use reading::{review_requested, review_requested_file};
 pub use requests::{check, look_now, routes};
 pub use store::{NOTHING_FROM_CONNECTORS, NOTHING_PERSONAL, WITHOUT_MARKS};
 

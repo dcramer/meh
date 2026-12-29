@@ -371,26 +371,31 @@ impl Source {
         if self.mark != mark {
             return false;
         }
-        let Some(entry) = self.entries.get_mut(id) else {
+        let Some(entry) = self.entries.get(id) else {
             return false;
         };
         let coming = entry.coming.as_ref().map(|coming| &coming.is);
         if coming.or(entry.in_use.as_ref().map(|in_use| &in_use.is)) != Some(is) {
             return false;
         }
-        *entry = Entry {
+        self.puts_in_use(id, is);
+        self.settles();
+        true
+    }
+
+    pub fn puts_in_use(&mut self, id: &str, is: &Version) {
+        let entry = Entry {
             in_use: Some(InUse {
                 is: is.clone(),
-                mark: mark.to_owned(),
+                mark: self.mark.clone(),
             }),
             ..Entry::default()
         };
+        self.entries.insert(id.to_owned(), entry);
         self.entries.retain(|other, entry| {
             let in_use = entry.in_use.as_ref();
             other == id || in_use.is_none_or(|in_use| in_use.is.name != is.name)
         });
-        self.settles();
-        true
     }
 
     pub fn cant_come(&mut self, id: &str, is: &Version, mark: &str, why: String) -> bool {
