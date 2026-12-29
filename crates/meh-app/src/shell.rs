@@ -1718,16 +1718,13 @@ impl Shell {
     }
 
     pub fn blocks_prompt_enter(&mut self) -> bool {
-        let in_prompt_context =
-            matches!(self.over, Some(Overlay::Dialog(_))) || matches!(self.at, At::New(_));
+        let in_prompt_context = self.is_confirming() || matches!(self.at, At::New(_));
         self.prompt_enter_guard
             .blocks_action(Instant::now(), in_prompt_context)
     }
 
     pub fn a_page_was_pressed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let just_opened =
-            matches!(&self.over, Some(Overlay::Dialog(dialog)) if dialog.just_opened());
-        if !just_opened && self.leave_over(window, cx) {
+        if !self.has_just_opened_over() && self.leave_over(window, cx) {
             cx.notify();
         }
     }

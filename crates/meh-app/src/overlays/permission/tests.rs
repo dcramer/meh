@@ -1,52 +1,86 @@
-use super::Asked;
+use super::{Asked, Review};
 use crate::{
     app_state::Status,
     linux::mock_shell::{draws, runs_in_a_window, until},
-    overlays::{Overlay, ReadingTime},
+    overlays::{
+        Overlay,
+        confirmation::{Confirmation, ReadingTime},
+        then,
+    },
     shell::Shell,
 };
 use gpui_kit::*;
 use meh_client::{
     mock::Scenario,
     permissions::{PermissionRow, PermissionStage},
+    skills::details::Which,
 };
 use meh_link::api::{News, permissions::PermissionState};
 use meh_proto::id::{PermissionId, ThreadId};
-use std::{
-    prelude::v1::test,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
-const YES: &str = "overlays::permission::tests::only_a_second_look_says_yes_to_a_changed_request";
-const PAGE: &str = "overlays::permission::tests::a_page_opens_the_dialog_and_answers_nothing";
-const LINK: &str = "overlays::permission::tests::no_link_opens_the_dialog_or_answers";
-const ELSEWHERE: &str = "overlays::permission::tests::an_answer_from_elsewhere_takes_the_yes_away";
-const NEWER: &str = "overlays::permission::tests::what_it_cant_draw_gets_no_yes";
-const AWAY: &str = "overlays::permission::tests::without_the_gateway_theres_no_yes_until_its_back";
 const READ: Duration = Duration::from_millis(700);
 const IS_STILL_READING: Duration = Duration::from_secs(3600);
 
 fn title_of(shell: &Shell) -> Option<&str> {
-    match &shell.over {
-        Some(Overlay::Dialog(dialog)) => dialog.question.as_ref().map(|it| it.title.as_str()),
+    match shell.over.as_ref()? {
+        Overlay::Dialog(dialog) => dialog.question.as_ref().map(|it| it.title.as_str()),
+        Overlay::Skill(_) => match &review(shell)?.asked {
+            Asked::Shown(asked) => Some(&asked.question.title),
+            _ => None,
+        },
         _ => None,
     }
+}
+
+fn review(shell: &Shell) -> Option<&Review> {
+    shell.over.as_ref()?.confirmation()?.review.as_ref()
 }
 
 fn can_approve(shell: &Shell) -> bool {
-    matches!(&shell.over, Some(Overlay::Dialog(dialog)) if dialog.is_ready())
+    let its = shell.over.as_ref().and_then(Overlay::confirmation);
+    its.is_some_and(Confirmation::is_ready)
+}
+
+fn can_turn_on(shell: &Shell) -> bool {
+    matches!(&shell.over, Some(Overlay::Skill(dialog)) if dialog.is_ready())
 }
 
 fn reading(shell: &Shell) -> Option<&ReadingTime> {
-    match &shell.over {
-        Some(Overlay::Dialog(dialog)) => dialog.read_first.as_ref(),
-        _ => None,
-    }
+    let its = shell.over.as_ref()?.confirmation()?;
+    its.read_first.as_ref()
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Shows {
+    Dialog,
+    Skill,
 }
 
 struct Its {
     shell: Entity<Shell>,
     window: AnyWindowHandle,
+    shows: Shows,
+}
+
+fn runs(
+    name: &str,
+    shows: Shows,
+    test: impl AsyncFnOnce(Its, AnyWindowHandle, &mut AsyncApp) + 'static,
+) {
+    runs_in_a_window(
+        name,
+        Scenario::Permissions,
+        async move |shell, window, cx| {
+            let its = Its {
+                shell,
+                window,
+                shows,
+            };
+            draws(2, window, cx).await;
+            test(its, window, cx).await;
+        },
+    );
 }
 
 impl Its {
@@ -78,7 +112,36 @@ impl Its {
         self.does(cx, |shell, window, cx| {
             shell.review_permission(thread, permission, window, cx);
         });
+        if self.shows == Shows::Skill && self.is_asking(cx) {
+            self.moves_into_a_skill(permission, cx).await;
+        }
         permission
+    }
+
+    async fn moves_into_a_skill(&self, permission: PermissionId, cx: &mut AsyncApp) {
+        self.does(cx, |shell, window, cx| {
+            let source = shell.hub.read(cx).index.skill_sources[0].clone();
+            let skill = &source.skills[0];
+            let of = Which::Shared {
+                from: source.from.clone(),
+                id: skill.id.clone(),
+                name: skill.name.clone(),
+            };
+            let nothing = then(|_, _, _| {});
+            shell.show_skill(of, Some(nothing), window, cx);
+        });
+        self.waits("the skill's text", cx, |shell, _| can_turn_on(shell))
+            .await;
+        self.does(cx, |shell, window, cx| {
+            shell.starts_review(permission, None, window, cx);
+        });
+    }
+
+    async fn is_sent(&self, input: PlatformInput, cx: &mut AsyncApp) {
+        self.window
+            .update(cx, |_, window, cx| window.dispatch_event(input, cx))
+            .unwrap();
+        draws(2, self.window, cx).await;
     }
 
     fn row(&self, permission: PermissionId, cx: &mut AsyncApp) -> Option<PermissionRow> {
@@ -140,11 +203,87 @@ impl Its {
     }
 }
 
-#[test]
-fn only_a_second_look_says_yes_to_a_changed_request() {
-    runs_in_a_window(YES, Scenario::Permissions, async |shell, window, cx| {
-        let its = Its { shell, window };
-        draws(2, window, cx).await;
+macro_rules! in_both_dialogs {
+    ($($test:ident),* $(,)?) => {
+        mod dialog {
+            use std::prelude::v1::test;
+            $(#[test]
+            fn $test() {
+                let name = concat!("overlays::permission::tests::dialog::", stringify!($test));
+                super::$test(name, super::Shows::Dialog);
+            })*
+        }
+
+        mod skill {
+            use std::prelude::v1::test;
+            $(#[test]
+            fn $test() {
+                let name = concat!("overlays::permission::tests::skill::", stringify!($test));
+                super::$test(name, super::Shows::Skill);
+            })*
+        }
+    };
+}
+
+in_both_dialogs!(
+    only_a_second_look_says_yes_to_a_changed_request,
+    a_held_enter_and_a_click_beside_it_do_nothing_yet,
+    a_page_opens_the_dialog_and_answers_nothing,
+    no_link_opens_the_dialog_or_answers,
+    an_answer_from_elsewhere_takes_the_yes_away,
+    what_it_cant_draw_gets_no_yes,
+    without_the_gateway_theres_no_yes_until_its_back,
+);
+
+fn a_held_enter_and_a_click_beside_it_do_nothing_yet(name: &str, shows: Shows) {
+    runs(name, shows, async |its, _, cx| {
+        let permission = its.reviews("Postgres", cx).await;
+        its.shows("Add Postgres?", cx).await;
+        let stage = |cx: &mut AsyncApp| its.row(permission, cx).map(|row| row.stage);
+        let beside = || {
+            PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Left,
+                position: point(px(4.), px(4.)),
+                click_count: 1,
+                ..MouseDownEvent::default()
+            })
+        };
+        let held = || {
+            PlatformInput::KeyDown(KeyDownEvent {
+                keystroke: Keystroke::parse("enter").unwrap(),
+                is_held: true,
+                prefer_character_input: false,
+            })
+        };
+        let stays_down = |cx: &mut AsyncApp| {
+            its.does(cx, |shell, _, _| {
+                let still_down = Instant::now() + IS_STILL_READING;
+                shell.prompt_enter_guard.mark_held(still_down);
+            });
+        };
+        its.has_read_it(cx);
+        stays_down(cx);
+        its.is_sent(held(), cx).await;
+        assert_eq!(stage(cx), Some(PermissionStage::Waiting), "it's held");
+        assert!(its.is_asking(cx));
+
+        its.is_reading_it(cx);
+        stays_down(cx);
+        its.is_sent(beside(), cx).await;
+        its.does(cx, |shell, window, cx| shell.a_page_was_pressed(window, cx));
+        assert!(its.is_asking(cx), "nobody has read it");
+        its.has_read_it(cx);
+        its.is_sent(held(), cx).await;
+        assert_eq!(stage(cx), Some(PermissionStage::Waiting), "it's still held");
+        assert!(its.is_asking(cx));
+        its.is_sent(beside(), cx).await;
+        assert!(!its.is_asking(cx), "it closes once it's read");
+        assert_eq!(stage(cx), Some(PermissionStage::Waiting));
+    });
+}
+
+fn only_a_second_look_says_yes_to_a_changed_request(name: &str, shows: Shows) {
+    runs(name, shows, async |its, window, cx| {
         let permission = its.reviews("Warehouse", cx).await;
         assert!(!its.can_approve(cx), "it isn't loaded");
         let stage = |cx: &mut AsyncApp| its.row(permission, cx).map(|row| row.stage);
@@ -167,10 +306,10 @@ fn only_a_second_look_says_yes_to_a_changed_request() {
         its.has_read_it(cx);
         its.does(cx, |shell, _, _| {
             shell.has_to_be_read_again();
-            let Some(Overlay::Dialog(dialog)) = &shell.over else {
-                panic!("it's open");
-            };
-            assert!(dialog.just_opened(), "you came back, and it isn't drawn");
+            assert!(
+                shell.has_just_opened_over(),
+                "you came back, and it isn't drawn"
+            );
         });
         draws(2, window, cx).await;
         its.has_read_it(cx);
@@ -181,11 +320,8 @@ fn only_a_second_look_says_yes_to_a_changed_request() {
     });
 }
 
-#[test]
-fn a_page_opens_the_dialog_and_answers_nothing() {
-    runs_in_a_window(PAGE, Scenario::Permissions, async |shell, window, cx| {
-        let its = Its { shell, window };
-        draws(2, window, cx).await;
+fn a_page_opens_the_dialog_and_answers_nothing(name: &str, shows: Shows) {
+    runs(name, shows, async |its, window, cx| {
         let permission = its.reviews("Postgres", cx).await;
         its.shows("Add Postgres?", cx).await;
         its.has_read_it(cx);
@@ -210,11 +346,8 @@ fn a_page_opens_the_dialog_and_answers_nothing() {
     });
 }
 
-#[test]
-fn no_link_opens_the_dialog_or_answers() {
-    runs_in_a_window(LINK, Scenario::Permissions, async |shell, window, cx| {
-        let its = Its { shell, window };
-        draws(2, window, cx).await;
+fn no_link_opens_the_dialog_or_answers(name: &str, shows: Shows) {
+    runs(name, shows, async |its, window, cx| {
         let (thread, permission) = its.request("Postgres", cx);
         let to_thread = meh_client::link_to(thread);
         let links = [
@@ -247,70 +380,19 @@ fn no_link_opens_the_dialog_or_answers() {
     });
 }
 
-#[test]
-fn an_answer_from_elsewhere_takes_the_yes_away() {
-    runs_in_a_window(
-        ELSEWHERE,
-        Scenario::Permissions,
-        async |shell, window, cx| {
-            let its = Its { shell, window };
-            draws(2, window, cx).await;
-            let permission = its.reviews("Postgres", cx).await;
-            its.shows("Add Postgres?", cx).await;
-            its.has_read_it(cx);
-            let says = |state: Option<PermissionState>, cx: &mut AsyncApp| {
-                its.does(cx, |shell, _, cx| {
-                    shell.hub.update(cx, |hub, cx| {
-                        let mut request = hub.index.permissions.get(&permission).cloned();
-                        request = state.zip(request).map(|(state, request)| {
-                            meh_link::api::permissions::PermissionRequest { state, ..request }
-                        });
-                        let request = request.map(Box::new);
-                        let news = News::Permission {
-                            permission,
-                            request,
-                        };
-                        hub.board.index.beneath(|index| index.apply(news));
-                        cx.notify();
-                    });
-                });
-            };
-            says(Some(PermissionState::Approved), cx);
-            draws(3, window, cx).await;
-            assert!(its.is_asking(cx), "it stays, so you see why");
-            assert!(!its.can_approve(cx));
-            its.presses("enter", cx).await;
-            let stage = its.row(permission, cx).unwrap().stage;
-            assert_eq!(stage, PermissionStage::Approved);
-
-            says(Some(PermissionState::Waiting), cx);
-            its.shows("Add Postgres?", cx).await;
-            its.waits("it can be read", cx, |shell, _| can_approve(shell))
-                .await;
-            let words = |cx: &mut AsyncApp| {
-                its.does(cx, |shell, _, _| match &shell.over {
-                    Some(Overlay::Dialog(dialog)) => match &dialog.review.as_ref()?.asked {
-                        Asked::Over { words, .. } => Some(words.clone()),
-                        _ => None,
-                    },
-                    _ => None,
-                })
-            };
-            says(Some(PermissionState::Done), cx);
-            draws(3, window, cx).await;
-            let ended = words(cx).expect("it's over");
-            assert_ne!(ended, super::IS_ANSWERED);
-            says(None, cx);
-            draws(3, window, cx).await;
-            assert_eq!(words(cx), Some(ended), "it still says how that went");
-
-            its.presses("escape", cx).await;
-            let permission = its.reviews("Everything", cx).await;
-            its.waits("its question", cx, |shell, _| can_approve(shell))
-                .await;
+fn an_answer_from_elsewhere_takes_the_yes_away(name: &str, shows: Shows) {
+    runs(name, shows, async |its, window, cx| {
+        let permission = its.reviews("Postgres", cx).await;
+        its.shows("Add Postgres?", cx).await;
+        its.has_read_it(cx);
+        let says = |state: Option<PermissionState>, cx: &mut AsyncApp| {
             its.does(cx, |shell, _, cx| {
                 shell.hub.update(cx, |hub, cx| {
-                    let request = None;
+                    let mut request = hub.index.permissions.get(&permission).cloned();
+                    request = state.zip(request).map(|(state, request)| {
+                        meh_link::api::permissions::PermissionRequest { state, ..request }
+                    });
+                    let request = request.map(Box::new);
                     let news = News::Permission {
                         permission,
                         request,
@@ -319,26 +401,62 @@ fn an_answer_from_elsewhere_takes_the_yes_away() {
                     cx.notify();
                 });
             });
-            draws(3, window, cx).await;
-            assert_eq!(words(cx).as_deref(), Some(super::IS_ANSWERED));
-        },
-    );
+        };
+        says(Some(PermissionState::Approved), cx);
+        draws(3, window, cx).await;
+        assert!(its.is_asking(cx), "it stays, so you see why");
+        assert!(!its.can_approve(cx));
+        its.presses("enter", cx).await;
+        let stage = its.row(permission, cx).unwrap().stage;
+        assert_eq!(stage, PermissionStage::Approved);
+
+        says(Some(PermissionState::Waiting), cx);
+        its.shows("Add Postgres?", cx).await;
+        its.waits("it can be read", cx, |shell, _| can_approve(shell))
+            .await;
+        let words = |cx: &mut AsyncApp| {
+            its.does(cx, |shell, _, _| match &review(shell)?.asked {
+                Asked::Over { words, .. } => Some(words.clone()),
+                _ => None,
+            })
+        };
+        says(Some(PermissionState::Done), cx);
+        draws(3, window, cx).await;
+        let ended = words(cx).expect("it's over");
+        assert_ne!(ended, super::IS_ANSWERED);
+        says(None, cx);
+        draws(3, window, cx).await;
+        assert_eq!(words(cx), Some(ended), "it still says how that went");
+
+        its.presses("escape", cx).await;
+        let permission = its.reviews("Everything", cx).await;
+        its.waits("its question", cx, |shell, _| can_approve(shell))
+            .await;
+        its.does(cx, |shell, _, cx| {
+            shell.hub.update(cx, |hub, cx| {
+                let request = None;
+                let news = News::Permission {
+                    permission,
+                    request,
+                };
+                hub.board.index.beneath(|index| index.apply(news));
+                cx.notify();
+            });
+        });
+        draws(3, window, cx).await;
+        assert_eq!(words(cx).as_deref(), Some(super::IS_ANSWERED));
+    });
 }
 
-#[test]
-fn what_it_cant_draw_gets_no_yes() {
-    runs_in_a_window(NEWER, Scenario::Permissions, async |shell, window, cx| {
-        let its = Its { shell, window };
-        draws(2, window, cx).await;
+fn what_it_cant_draw_gets_no_yes(name: &str, shows: Shows) {
+    runs(name, shows, async |its, _, cx| {
         let _ = its.reviews("Mail", cx).await;
         assert!(!its.is_asking(cx), "the row has no Review");
         let permission = its.reviews("Postgres", cx).await;
         its.shows("Add Postgres?", cx).await;
         its.does(cx, |shell, _, _| {
-            let Some(Overlay::Dialog(dialog)) = &mut shell.over else {
-                panic!("it's open");
-            };
-            let review = dialog.review.as_mut().unwrap();
+            let dialog = shell.over.as_mut().and_then(Overlay::confirmation_mut);
+            let review = dialog.unwrap().review.as_mut().unwrap();
             if let Asked::Shown(asked) = &mut review.asked {
                 asked.format += 1;
             }
@@ -351,11 +469,8 @@ fn what_it_cant_draw_gets_no_yes() {
     });
 }
 
-#[test]
-fn without_the_gateway_theres_no_yes_until_its_back() {
-    runs_in_a_window(AWAY, Scenario::Permissions, async |shell, window, cx| {
-        let its = Its { shell, window };
-        draws(2, window, cx).await;
+fn without_the_gateway_theres_no_yes_until_its_back(name: &str, shows: Shows) {
+    runs(name, shows, async |its, window, cx| {
         let becomes = |status: Status, cx: &mut AsyncApp| {
             its.does(cx, |shell, _, cx| {
                 shell.hub.update(cx, |hub, cx| {
@@ -364,12 +479,10 @@ fn without_the_gateway_theres_no_yes_until_its_back() {
                 });
             });
         };
-        let is_away = |shell: &Shell, _: &App| match &shell.over {
-            Some(Overlay::Dialog(dialog)) => {
-                let review = dialog.review.as_ref().unwrap();
-                matches!(review.asked, Asked::Away) && dialog.trouble.is_some()
-            }
-            _ => false,
+        let is_away = |shell: &Shell, _: &App| {
+            let its = shell.over.as_ref().and_then(Overlay::confirmation);
+            let is_away = matches!(review(shell).unwrap().asked, Asked::Away);
+            is_away && its.is_some_and(|its| its.trouble.is_some())
         };
         let permission = its.reviews("Postgres", cx).await;
         its.shows("Add Postgres?", cx).await;

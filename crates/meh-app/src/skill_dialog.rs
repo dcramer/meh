@@ -1,5 +1,5 @@
 use crate::{
-    overlays::{Overlay, Then, centred, scroll_bar},
+    overlays::{Overlay, Then, centred, confirmation::Confirmation, confirmation_says, scroll_bar},
     shell::Shell,
     theme::{button_ground, button_pointed_at, faint_ground, look},
     ui::{self, Ring as _, Weight},
@@ -41,16 +41,26 @@ impl Text {
 }
 
 pub struct SkillDialog {
-    opened: usize,
+    pub confirmation: Confirmation,
     of: Which,
     once_its_on: Option<Then>,
     whole: Option<SkillToReview>,
     open: String,
     texts: BTreeMap<String, Result<Text, String>>,
     files: ScrollHandle,
-    text: ScrollHandle,
-    waits: bool,
+    pub text: ScrollHandle,
     asks: Option<Asks>,
+}
+
+impl SkillDialog {
+    pub fn is_ready(&self) -> bool {
+        let its = &self.confirmation;
+        its.is_ready() && (self.whole.is_some() || its.has_failed())
+    }
+
+    fn shows_text(&self) -> bool {
+        self.whole.is_some() && matches!(self.texts.get(&self.open), Some(Ok(_)))
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -131,7 +141,7 @@ impl Shell {
         let asks = listed.and_then(|(its, id)| Asks::about(its.is.skill(id)?));
         let asks = asks.or_else(|| once_its_on.is_some().then_some(Asks::TurnOn));
         self.over = Some(Overlay::Skill(SkillDialog {
-            opened,
+            confirmation: Confirmation::new(opened),
             of,
             once_its_on,
             whole: None,
@@ -139,7 +149,6 @@ impl Shell {
             texts: BTreeMap::new(),
             files: ScrollHandle::new(),
             text: ScrollHandle::new(),
-            waits: false,
             asks,
         }));
         cx.notify();
@@ -163,7 +172,7 @@ impl Shell {
 
     fn skill_dialog(&mut self, opened: usize) -> Option<&mut SkillDialog> {
         match &mut self.over {
-            Some(Overlay::Skill(dialog)) if dialog.opened == opened => Some(dialog),
+            Some(Overlay::Skill(dialog)) if dialog.confirmation.opened == opened => Some(dialog),
             _ => None,
         }
     }
@@ -182,7 +191,7 @@ impl Shell {
         };
         dialog.texts.remove(path);
         let asked = dialog.of.reads_file(&link, &whole.sum, path);
-        let (opened, path) = (dialog.opened, path.to_owned());
+        let (opened, path) = (dialog.confirmation.opened, path.to_owned());
         let its = path.clone();
         let (name, about) = (dialog.of.name().to_owned(), whole.about.clone());
         let asked = cx.background_spawn(async move {
@@ -200,9 +209,15 @@ impl Shell {
         let Some(Overlay::Skill(dialog)) = &mut self.over else {
             return;
         };
+        if !dialog.is_ready() || dialog.confirmation.just_opened() {
+            return;
+        }
+        if dialog.confirmation.is_review() {
+            return self.answer_review(window, cx);
+        }
         let sum = dialog.whole.as_ref().map(|whole| whole.sum.clone());
         let turns = sum.and_then(|sum| dialog.of.approves(sum));
-        let Some(turns) = turns.filter(|_| !dialog.waits) else {
+        let Some(turns) = turns else {
             return;
         };
         let name = dialog.of.name();
@@ -210,13 +225,13 @@ impl Shell {
             Some(Asks::ApproveOrLeaveOff | Asks::ApproveNewer) => format!("approve {name}"),
             _ => format!("turn {name} on"),
         });
-        dialog.waits = true;
-        let (opened, asks) = (dialog.opened, dialog.asks.is_some());
+        dialog.confirmation.waits = true;
+        let (opened, asks) = (dialog.confirmation.opened, dialog.asks.is_some());
         let once_its_on = dialog.once_its_on.clone();
         self.does_then(turns, window, cx, move |shell, answer, window, cx| {
             let is_open = shell
                 .skill_dialog(opened)
-                .map(|dialog| dialog.waits = false);
+                .map(|dialog| dialog.confirmation.waits = false);
             let Some(answer) = answer else {
                 return Ok(());
             };
@@ -246,6 +261,9 @@ impl Shell {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if dialog.shows_text() {
+            dialog.confirmation.is_drawn();
+        }
         let look = look(cx);
         let seen = window.viewport_size();
         let has_a_switch = matches!(dialog.asks, None | Some(Asks::ApproveNewer));
@@ -295,13 +313,16 @@ impl Shell {
             .text_color(look.text)
             .child(head)
             .child(inside)
+            .children(confirmation_says(&dialog.confirmation, cx))
             .children(
                 dialog
                     .asks
                     .map(|asks| self.buttons_of_skill(dialog, asks, cx)),
             )
-            .on_mouse_down_out(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx)));
-        let box_ = ui::float(box_, ("skill", dialog.opened), &self.holes, cx);
+            .on_mouse_down_out(
+                cx.listener(|shell, _, window, cx| shell.dismiss_once_read(window, cx)),
+            );
+        let box_ = ui::float(box_, ("skill", dialog.confirmation.opened), &self.holes, cx);
         ui::shade(cx).child(centred(ABOVE, box_)).into_any_element()
     }
 
@@ -523,7 +544,9 @@ impl Shell {
     fn buttons_of_skill(&self, dialog: &SkillDialog, asks: Asks, cx: &mut Context<Self>) -> Div {
         let leaves_off = matches!(asks, Asks::TurnOnOrLeaveOff | Asks::ApproveOrLeaveOff);
         let of = leaves_off.then(|| dialog.of.clone());
+        let its = &dialog.confirmation;
         let [leave, does] = asks.words();
+        let leave = if its.is_over() { "Close" } else { leave };
         let leave = ui::button("leave-skill", leave, Weight::Plain, cx);
         let leave = leave.on_click(cx.listener(move |shell, _, window, cx| {
             shell.dismiss(window, cx);
@@ -537,12 +560,14 @@ impl Shell {
                 shell.turn_skill(name, turn, cx);
             }
         }));
-        let is_ready = dialog.whole.is_some() && !dialog.waits;
-        let turn = ui::button("turn-skill-on", does, Weight::Main, cx)
-            .when(!is_ready, |button| button.opacity(0.5))
-            .children(ui_inspector::off(!is_ready))
-            .children(ui::working(dialog.waits, Weight::Main, cx))
-            .on_click(cx.listener(|shell, _, window, cx| shell.turn_open_skill_on(window, cx)));
+        let is_ready = dialog.is_ready();
+        let turn = its.agree(does.to_owned()).map(|does| {
+            ui::button("turn-skill-on", does, Weight::Main, cx)
+                .when(!is_ready, |button| button.opacity(0.5))
+                .children(ui_inspector::off(!is_ready))
+                .children(ui::working(its.waits, Weight::Main, cx))
+                .on_click(cx.listener(|shell, _, window, cx| shell.turn_open_skill_on(window, cx)))
+        });
         div()
             .flex()
             .flex_none()
@@ -550,6 +575,6 @@ impl Shell {
             .gap(px(8.))
             .pt(px(8.))
             .child(leave)
-            .child(turn)
+            .children(turn)
     }
 }

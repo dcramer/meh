@@ -1,3 +1,4 @@
+pub mod confirmation;
 mod permission;
 
 use crate::{
@@ -14,6 +15,7 @@ use crate::{
     ui::{self, Weight, sentence},
     ui_inspector::{self, Named as _},
 };
+use confirmation::Confirmation;
 use gpui_kit::component::{
     FocusTrapElement as _,
     scroll::{Scrollbar, ScrollbarMode},
@@ -33,14 +35,7 @@ use meh_link::{api::permissions::Question, client::ClientError, thread_search::s
 use meh_proto::{
     extension::ExtensionId, id::ThreadId, pr::display::Tone, profile::Harness, thread::State,
 };
-use permission::Review;
-use std::{
-    cell::Cell,
-    cmp::Reverse,
-    pin::Pin,
-    rc::Rc,
-    time::{Duration, Instant},
-};
+use std::{cmp::Reverse, pin::Pin, rc::Rc, time::Duration};
 
 pub type Then = Rc<dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)>;
 pub type Submit = Rc<dyn Fn(&mut Shell, String, &mut Window, &mut Context<Shell>) -> Answer>;
@@ -373,59 +368,21 @@ const FEW_TALL_ROWS: Pixels = px(286.);
 const AROUND_A_DIALOG: Pixels = px(16.);
 const TALLEST_DIALOG: Pixels = px(640.);
 const MOST_TROUBLE: Pixels = px(66.);
-const TOO_SOON_TO_HAVE_READ: Duration = Duration::from_millis(600);
 const OPENS_AFTER: Duration = Duration::from_millis(80);
 const WAITS_ON_THE_WAY_IN: Duration = Duration::from_millis(250);
 
 pub struct Dialog {
-    opened: usize,
+    confirmation: Confirmation,
     pub title: String,
     pub text: String,
     question: Option<Box<Question>>,
-    review: Option<Review>,
     pub commands: Vec<(String, String)>,
     scroll: ScrollHandle,
     pub field: Option<Entity<InputState>>,
     other: Other,
     removes: bool,
-    read_first: Option<ReadingTime>,
     pub button: String,
     pub then: Submit,
-    trouble: Option<String>,
-    waits: bool,
-}
-
-impl Dialog {
-    fn is_ready(&self) -> bool {
-        !self.waits
-            && self
-                .review
-                .as_ref()
-                .is_none_or(|its| its.can_approve() || its.has_failed())
-    }
-
-    pub fn just_opened(&self) -> bool {
-        let reading = self.read_first.as_ref();
-        reading.is_some_and(ReadingTime::is_too_short)
-    }
-}
-
-#[derive(Default)]
-struct ReadingTime {
-    drawn: Cell<Option<Instant>>,
-}
-
-impl ReadingTime {
-    fn is_drawn(&self) {
-        if self.drawn.get().is_none() {
-            self.drawn.set(Some(Instant::now()));
-        }
-    }
-
-    fn is_too_short(&self) -> bool {
-        let drawn = self.drawn.get();
-        drawn.is_none_or(|drawn| drawn.elapsed() < TOO_SOON_TO_HAVE_READ)
-    }
 }
 
 #[derive(Clone)]
@@ -601,7 +558,7 @@ impl Shell {
                 let first = next(&self.lines(cx), None, 1).unwrap_or(0);
                 self.choose(first);
             }
-            Some(Overlay::Dialog(dialog)) => dialog.trouble = None,
+            Some(Overlay::Dialog(dialog)) => dialog.confirmation.trouble = None,
             Some(Overlay::Skill(_) | Overlay::Notifications(_)) | None => {}
         }
         cx.notify();
@@ -849,24 +806,20 @@ impl Shell {
         self.make_way(window, cx);
         self.list_focus.focus(window, cx);
         self.over = Some(Overlay::Dialog(Dialog {
-            opened: self.next_opened(),
+            confirmation: Confirmation::new(self.next_opened()),
             title: title.into(),
             text: text.into(),
             question: None,
-            review: None,
             commands,
             scroll: ScrollHandle::new(),
             field: None,
             other: Other::Cancel,
             removes: false,
-            read_first: None,
             button: button.into(),
             then: Rc::new(move |shell, _, window, cx| {
                 run(shell, window, cx);
                 Answer::Done
             }),
-            trouble: None,
-            waits: false,
         }));
         cx.notify();
     }
@@ -885,12 +838,6 @@ impl Shell {
         self.confirm_with(title, text, commands, button, run, window, cx);
         if let Some(Overlay::Dialog(dialog)) = &mut self.over {
             dialog.removes = true;
-        }
-    }
-
-    pub fn has_to_be_read_first(&mut self) {
-        if let Some(Overlay::Dialog(dialog)) = &mut self.over {
-            dialog.read_first = Some(ReadingTime::default());
         }
     }
 
@@ -968,21 +915,17 @@ impl Shell {
             field.select_all(window, cx);
         });
         self.over = Some(Overlay::Dialog(Dialog {
-            opened: self.next_opened(),
+            confirmation: Confirmation::new(self.next_opened()),
             title: title.into(),
             text: String::new(),
             question: None,
-            review: None,
             commands: vec![],
             scroll: ScrollHandle::new(),
             field: Some(field),
             other: Other::Cancel,
             removes: false,
-            read_first: None,
             button: button.into(),
             then: Rc::new(move |shell, typed, window, cx| run(shell, typed, window, cx).into()),
-            trouble: None,
-            waits: false,
         }));
         cx.notify();
     }
@@ -1089,7 +1032,7 @@ impl Shell {
             self.over = None;
             return self.send(window, cx);
         }
-        if matches!(self.over, Some(Overlay::Dialog(_))) && self.blocks_prompt_enter() {
+        if self.is_confirming() && self.blocks_prompt_enter() {
             return;
         }
         if self.is_server_list_open() {
@@ -1150,13 +1093,13 @@ impl Shell {
             .field
             .as_ref()
             .map(|field| field.read(cx).value().trim().to_owned());
-        if !dialog.is_ready()
-            || dialog.just_opened()
+        if !dialog.confirmation.is_ready()
+            || dialog.confirmation.just_opened()
             || typed.as_ref().is_some_and(String::is_empty)
         {
             return;
         }
-        if dialog.review.is_some() {
+        if dialog.confirmation.is_review() {
             return self.answer_review(window, cx);
         }
         let Some(Overlay::Dialog(mut dialog)) = self.over.take() else {
@@ -1167,7 +1110,7 @@ impl Shell {
         match run(self, typed.unwrap_or_default(), window, cx) {
             Answer::Done => {}
             Answer::Not(why) => {
-                dialog.trouble = Some(why);
+                dialog.confirmation.trouble = Some(why);
                 self.ask_again(dialog, window, cx);
             }
             Answer::Waits(Wait { on, to, then }) => {
@@ -1199,8 +1142,8 @@ impl Shell {
     }
 
     fn waits(&mut self, mut dialog: Dialog, window: &mut Window, cx: &mut Context<Self>) -> usize {
-        dialog.waits = true;
-        let opened = dialog.opened;
+        dialog.confirmation.waits = true;
+        let opened = dialog.confirmation.opened;
         self.ask_again(dialog, window, cx);
         opened
     }
@@ -1212,12 +1155,14 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let dialog = match &mut self.over {
-            Some(Overlay::Dialog(dialog)) if dialog.opened == opened => dialog,
+        let its = match &mut self.over {
+            Some(Overlay::Dialog(dialog)) if dialog.confirmation.opened == opened => {
+                &mut dialog.confirmation
+            }
             _ => return false,
         };
         match why_not {
-            Some(why) => (dialog.trouble, dialog.waits) = (Some(sentence(why)), false),
+            Some(why) => (its.trouble, its.waits) = (Some(sentence(why)), false),
             None => self.dismiss(window, cx),
         }
         true
@@ -1835,11 +1780,9 @@ impl Shell {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if let Some(reading) = &dialog.read_first {
-            reading.is_drawn();
-        }
-        let review = dialog.review.as_ref();
-        let width = match dialog.question.is_some() || review.is_some() {
+        let its = &dialog.confirmation;
+        its.is_drawn();
+        let width = match dialog.question.is_some() || its.is_review() {
             false => px(400.),
             true => px(480.),
         };
@@ -1866,11 +1809,7 @@ impl Shell {
                 .child(self.command_box(command.clone(), cx))
                 .into_any_element()
         });
-        let agree = match review {
-            Some(review) if review.has_failed() => Some("Try again".to_owned()),
-            Some(review) if !review.can_approve() => None,
-            _ => Some(button),
-        };
+        let agree = its.agree(button);
         let details: Vec<_> = details.into_iter().chain(commands).collect();
         let has_details = !details.is_empty();
         let text = text.map(|text| text.when(has_details, |text| text.pb(px(8.))));
@@ -1890,12 +1829,11 @@ impl Shell {
                 popup.child(dialog_body("details", body, &dialog.scroll, cx))
             })
             .when_some(dialog.field.as_ref(), |popup, field| {
-                let input = ui::input(field).disabled(dialog.waits);
+                let input = ui::input(field).disabled(its.waits);
                 let field = ui_inspector::field(dialog.title.clone(), input);
                 popup.child(field.flex_none().py(px(4.)))
             })
-            .children(dialog.trouble.as_deref().map(|why| dialog_trouble(why, cx)))
-            .children(review.and_then(|it| it.says(cx)))
+            .children(confirmation_says(its, cx))
             .child(
                 div()
                     .flex()
@@ -1905,8 +1843,7 @@ impl Shell {
                     .pt(px(8.))
                     .children(match dialog.other.clone() {
                         Other::Cancel => {
-                            let is_over = review.is_some_and(Review::is_over);
-                            let leave = if dialog.waits || is_over {
+                            let leave = if its.waits || its.is_over() {
                                 "Close"
                             } else {
                                 "Cancel"
@@ -1926,20 +1863,16 @@ impl Shell {
                     })
                     .children(agree.map(|button| {
                         ui::button("agree", button, Weight::Main, cx)
-                            .when(!dialog.is_ready(), |button| button.opacity(0.5))
-                            .children(ui_inspector::off(!dialog.is_ready()))
-                            .children(ui::working(dialog.waits, Weight::Main, cx))
+                            .when(!its.is_ready(), |button| button.opacity(0.5))
+                            .children(ui_inspector::off(!its.is_ready()))
+                            .children(ui::working(its.waits, Weight::Main, cx))
                             .on_click(cx.listener(|shell, _, window, cx| shell.agree(window, cx)))
                     })),
             )
             .on_mouse_down_out(cx.listener(|shell, _, window, cx| {
-                let just_opened =
-                    matches!(&shell.over, Some(Overlay::Dialog(dialog)) if dialog.just_opened());
-                if !just_opened {
-                    shell.dismiss(window, cx);
-                }
+                shell.dismiss_once_read(window, cx);
             }));
-        let box_ = ui::float(box_, ("dialog", dialog.opened), &self.holes, cx);
+        let box_ = ui::float(box_, ("dialog", its.opened), &self.holes, cx);
         centred(top, box_).into_any_element()
     }
 }
@@ -1967,6 +1900,15 @@ pub fn centred(top: Pixels, child: impl IntoElement) -> Div {
 
 pub fn tallest_dialog(top: Pixels, window: Pixels) -> Pixels {
     TALLEST_DIALOG.min(window - top - AROUND_A_DIALOG)
+}
+
+pub fn confirmation_says(its: &Confirmation, cx: &App) -> impl Iterator<Item = AnyElement> + use<> {
+    let trouble = its.trouble.as_deref();
+    let trouble = trouble.map(|why| dialog_trouble(why, cx).into_any_element());
+    let says = its.review.as_ref().and_then(|it| it.says(cx));
+    trouble
+        .into_iter()
+        .chain(says.map(IntoElement::into_any_element))
 }
 
 pub fn dialog_trouble(why: &str, cx: &App) -> impl IntoElement + use<> {
