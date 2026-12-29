@@ -79,6 +79,7 @@ const FILES: &str = "/home/dana/.meh/files/";
 const NOTES: &str =
     "# Session fix\n\nThe binary has the new timer. Wake a laptop with it to check.\n";
 const PICTURE: &[u8] = include_bytes!("screen/preview.jpg");
+const WIDE_PICTURE: &[u8] = include_bytes!("wide.png");
 const BUILD_BYTES: u64 = 93_000_000;
 
 pub fn given() -> Vec<Block> {
@@ -144,6 +145,7 @@ pub fn passes(path: &str) -> Option<Pretends> {
         name => {
             let bytes = match name {
                 "banner.jpg" => PICTURE.to_vec(),
+                "wide.png" => WIDE_PICTURE.to_vec(),
                 _ => NOTES.as_bytes().to_vec(),
             };
             (bytes.len() as u64, vec![bytes], Duration::ZERO)
