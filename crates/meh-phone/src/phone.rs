@@ -147,7 +147,7 @@ enum Done {
     ),
     AgentSignInBegan(ProfileId, Option<Ended<u64>>),
     CodeSent(ProfileId, Option<u64>, Option<Ended<()>>),
-    Opened(u64, ThreadId, Result<Opened, (String, String)>),
+    Opened(u64, u64, ThreadId, Result<Opened, (String, String)>),
     Clicked(ThreadId, Option<Ended<Clicked>>),
     HtmlActionEnded(RequestRef, ThreadId, SharedDid, Option<Ended<Clicked>>),
     HtmlDetailsRead(RequestRef, Result<Value, String>),
@@ -375,6 +375,7 @@ struct Actor {
     toasts: PhoneToasts,
     gateway_generation: u64,
     operation_generation: u64,
+    open_seq: u64,
     handed: AllHanded,
 }
 
@@ -438,6 +439,7 @@ impl Actor {
             toasts: PhoneToasts::default(),
             gateway_generation: 0,
             operation_generation: 0,
+            open_seq: 0,
             handed: AllHanded::new(&home),
             home: home.clone(),
             mock: None,
@@ -860,10 +862,13 @@ impl Actor {
                 self.starts_chatgpt_sign_in(id, profile, door)
             }
             Done::DoorOpened(id, _, Err(why)) => self.reply(id, Err(why)),
-            Done::Opened(generation, _, _)
-                if generation != self.operation_generation || self.shut_out.is_shut_out() => {}
-            Done::Opened(_, thread, Ok(opened)) => self.opened(thread, opened),
-            Done::Opened(_, _, Err((what, why))) => self.toast_failed(&what, &why),
+            Done::Opened(generation, open_seq, thread, _)
+                if generation != self.operation_generation
+                    || open_seq != self.open_seq
+                    || self.shut_out.is_shut_out()
+                    || self.page.thread() != Some(thread) => {}
+            Done::Opened(_, _, thread, Ok(opened)) => self.opened(thread, opened),
+            Done::Opened(_, _, _, Err((what, why))) => self.toast_failed(&what, &why),
             Done::Clicked(thread, ended) => self.clicked(thread, ended),
             Done::HtmlActionEnded(request, thread, told, ended) => {
                 let is_told = self.html.finish_action(request, &told, ended.as_ref());
@@ -1216,12 +1221,14 @@ impl Actor {
             }
             Ask::Forget => return self.forgets(id),
             Ask::Open { thread } => {
+                self.open_seq += 1;
                 self.you.opens(thread, self.page.thread(), now_ms());
                 self.page.open(&self.board, thread, None);
                 self.waiting = None;
                 self.dirty = true;
             }
             Ask::Close => {
+                self.open_seq += 1;
                 self.you.closes(self.page.thread(), now_ms());
                 self.page.close();
                 self.dirty = true;

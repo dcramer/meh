@@ -1498,6 +1498,7 @@ impl<V: View> Conversation<V> {
             name: crate::files::name_of(&path),
             mime: Some(mime),
             bytes: Some(size),
+            resource: None,
         };
         let entry = GalleryEntry {
             at: BlockRef { seq: 0, index: 0 },

@@ -16,7 +16,7 @@ use meh_client::{
     tabs::Key,
     thread_commands::ToThread,
     views::CHANGE,
-    webview_inbound::Opens,
+    webview_inbound::{BlockRef, Opens},
 };
 use meh_link::{
     api::{
@@ -210,9 +210,14 @@ impl Actor {
                 self.opens_panel(thread, CHANGE, None, asked.as_ref());
             }
             Wants::Panel(Opens::File, detail, _) => {
-                if let Some(link) = &self.board.link {
+                if let Some(link) = self.board.link.clone() {
                     let path = detail;
-                    self.opens_file(link, Linked { thread, path });
+                    self.opens_file(&link, Linked { thread, path });
+                }
+            }
+            Wants::Panel(Opens::Resource, detail, _) => {
+                if let Some((link, at)) = self.board.link.clone().zip(BlockRef::read(&detail)) {
+                    self.opens_resource(&link, thread, at);
                 }
             }
             Wants::Gallery { items, at, .. } => self.opens_gallery(thread, items, at),

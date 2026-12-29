@@ -172,6 +172,7 @@ A thread's own
   MarkUnread
   MoveMessage
   NoteOpened
+  OpenResource
   PinThread
   ReadThread
   ReadTrail

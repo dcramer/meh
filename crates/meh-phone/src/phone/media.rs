@@ -258,14 +258,36 @@ impl Actor {
         });
     }
 
-    pub(super) fn opens_file(&self, link: &Link, linked: Linked) {
-        let (link, done, generation) = (link.clone(), self.done.clone(), self.operation_generation);
+    pub(super) fn opens_file(&mut self, link: &Link, linked: Linked) {
+        self.open_seq += 1;
+        let (link, done, generation, open_seq) = (
+            link.clone(),
+            self.done.clone(),
+            self.operation_generation,
+            self.open_seq,
+        );
         self.runtime.spawn(async move {
             let (thread, name) = (linked.thread, files::name_in(&linked.path));
             let opened = files::open(&link, linked).await;
             let opened =
                 opened.map_err(|error| (format!("Couldn't open {name}"), error.to_string()));
-            let _ = done.send(Done::Opened(generation, thread, opened));
+            let _ = done.send(Done::Opened(generation, open_seq, thread, opened));
+        });
+    }
+
+    pub(super) fn opens_resource(&mut self, link: &Link, thread: ThreadId, at: BlockRef) {
+        self.open_seq += 1;
+        let (link, done, generation, open_seq) = (
+            link.clone(),
+            self.done.clone(),
+            self.operation_generation,
+            self.open_seq,
+        );
+        self.runtime.spawn(async move {
+            let opened = files::open_resource(&link, thread, at.seq, at.index).await;
+            let opened = opened
+                .map_err(|error| ("Couldn't open that resource".to_owned(), error.to_string()));
+            let _ = done.send(Done::Opened(generation, open_seq, thread, opened));
         });
     }
 

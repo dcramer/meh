@@ -30,7 +30,7 @@ export type Block =
   | { "type": "text", text: string }
   | { "type": "image", mime: string, data: Data, name?: string, size?: Size, thumbhash?: string, mark?: string }
   | { "type": "audio", mime: string, data: Data, size?: Size, thumbhash?: string, mark?: string }
-  | { "type": "resource_link", uri: string, name: string, mime?: string, bytes?: number }
+  | { "type": "resource_link", uri: string, name: string, mime?: string, bytes?: number, resource?: ResourceOrigin }
   | { "type": "resource", uri: string, mime: string, data: Data, card?: Card, size?: Size, thumbhash?: string, mark?: string }
   | { "type": "structured", value: unknown }
   | { "type": "app", server: string, leads?: string, uri: string, html: Data, domains: Array<string>, hosts?: Hosts, input: unknown, result: unknown, given?: Data, card?: Card };
@@ -279,7 +279,7 @@ export type OpenTarget =
   | { "kind": "link", link: string }
   | { "kind": "prompt", text: string, source?: string, user_activation?: boolean };
 
-export type Opens = "changes" | "thread" | "file" | "page" | "attachment";
+export type Opens = "changes" | "thread" | "file" | "page" | "attachment" | "resource";
 
 export type OtherProject = { id: Id, name: string };
 
@@ -384,6 +384,8 @@ export type PullRequestsDrawn = {
   each: Array<PullRequestDrawn>;
   is_many: boolean;
 };
+
+export type ResourceOrigin = { server: string, leads?: string, uri: string };
 
 export type Response = {
   began_ms: number;

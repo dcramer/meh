@@ -210,6 +210,16 @@ impl Card {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+pub struct ResourceOrigin {
+    pub server: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    pub leads: Option<String>,
+    pub uri: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -239,6 +249,9 @@ pub enum Block {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "typescript", ts(optional, type = "number"))]
         bytes: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "typescript", ts(optional))]
+        resource: Option<ResourceOrigin>,
     },
     Resource {
         uri: String,
@@ -482,6 +495,7 @@ impl Block {
                 name: str(item, "name")?,
                 mime: mime(item),
                 bytes: item["size"].as_u64(),
+                resource: None,
             },
             "resource" => {
                 let resource = item.get("resource")?;

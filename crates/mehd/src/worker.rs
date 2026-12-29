@@ -440,6 +440,9 @@ impl Running {
 type Threads = Mutex<Running>;
 
 pub type McpResolver = Arc<dyn Fn(ThreadId, StepMcp) -> Option<StepMcp> + Send + Sync>;
+pub type ResourceOriginResolver = Arc<
+    dyn Fn(ThreadId, &str, &str, &str) -> Option<meh_proto::content::ResourceOrigin> + Send + Sync,
+>;
 
 struct Shared {
     store: BlockingMutex<Store>,
@@ -470,6 +473,7 @@ struct Shared {
     letters: Notify,
     files: OnceLock<Files>,
     mcp_resolver: OnceLock<McpResolver>,
+    resource_origin_resolver: OnceLock<ResourceOriginResolver>,
     repos_stay: RwLock<()>,
     trails: trails::Trails,
     media: Arc<Media>,
@@ -750,6 +754,7 @@ impl Worker {
             letters: Notify::new(),
             files: OnceLock::new(),
             mcp_resolver: OnceLock::new(),
+            resource_origin_resolver: OnceLock::new(),
             repos_stay: RwLock::default(),
         });
         let worker = Self {
@@ -820,6 +825,10 @@ impl Worker {
 
     pub fn resolve_mcp_with(&self, resolver: McpResolver) {
         let _ = self.shared.mcp_resolver.set(resolver);
+    }
+
+    pub fn resolve_resource_origin_with(&self, resolver: ResourceOriginResolver) {
+        let _ = self.shared.resource_origin_resolver.set(resolver);
     }
 
     pub fn set_name(&self, name: String) {

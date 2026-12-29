@@ -188,6 +188,11 @@ impl Shell {
                     self.open_block(at, in_tab, window, cx);
                 }
             }
+            Opens::Resource => {
+                if let Some((thread, at)) = self.side.thread.zip(BlockRef::read(detail)) {
+                    self.open_resource(thread, at, in_tab, window, cx);
+                }
+            }
         }
     }
 }

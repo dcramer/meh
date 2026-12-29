@@ -13,6 +13,7 @@ use checks::Checks;
 pub use checks::copy_of_a_skill;
 use meh_daemon_common::{
     formatting::error_string,
+    keyed_lock::KeyedLock,
     mcp::{
         self, Answer, Cause, Client, Hidden, Place, Refusal, Run, Token, Words,
         skills::{Found, GET, LookUps, are_served},
@@ -27,7 +28,7 @@ use meh_link::{
     text_sanitize,
 };
 use meh_proto::{
-    content::{Block, frame::Hosts},
+    content::{Block, ResourceOrigin, frame::Hosts},
     event::EventKind,
     id::{DeviceId, ThreadId},
 };
@@ -35,7 +36,7 @@ use result_card::{DisplayError, ResultDisplay};
 use serde_json::{Value, json};
 use server_connection::ServerConnection;
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     path::PathBuf,
     sync::{
         Arc, Mutex,
@@ -55,6 +56,7 @@ mod instructions;
 mod legacy_skills;
 mod merged_server;
 pub mod names;
+mod resource_snapshot;
 mod result_card;
 mod server_connection;
 pub mod skills;
@@ -289,6 +291,8 @@ pub struct McpProxy {
     reported_auth_errors: Mutex<HashSet<(ThreadId, String)>>,
     advertised: Mutex<HashMap<(ThreadId, String), Arc<AdvertisedServer>>>,
     merged: Mutex<HashMap<(ThreadId, String), merged_server::SharedMergedServer>>,
+    resource_origins: Mutex<HashMap<ThreadId, VecDeque<(String, ResourceOrigin)>>>,
+    resource_locks: Mutex<KeyedLock<(ThreadId, u64, usize)>>,
     background_tasks: Mutex<Vec<(ThreadId, AbortHandle)>>,
     checks: Checks,
 }
@@ -637,6 +641,7 @@ impl McpProxy {
             .lock()
             .unwrap()
             .retain(|(entry_thread, _)| *entry_thread != thread);
+        self.resource_origins.lock().unwrap().remove(&thread);
         let local_device = local_device.clone();
         tokio::spawn(async move {
             let _ = local_device.runtime().stop_thread_servers(thread).await;
@@ -950,11 +955,24 @@ impl McpProxy {
         let succeeded = result["isError"] != true;
         let display = ResultDisplay::from_result(&tool, &result).filter(|_| succeeded);
         let full_result = display.is_some().then(|| result.clone());
+        let captured_links = if succeeded {
+            resource_snapshot::capture_resource_links(&result)
+        } else {
+            vec![]
+        };
         result_card::sanitize_for_agent(&mut result, display.is_some());
         if let Some(rewrite_result) = call.rewrite_result {
             rewrite_result(&mut result);
         }
         if succeeded {
+            self.record_tool_resource_links(
+                local_device,
+                thread,
+                &server,
+                call.target,
+                captured_links,
+                &result,
+            );
             save_tool_result(local_device, thread, call.id, &result).await;
         }
         let (Some(display), Some(full_result)) = (display, full_result) else {

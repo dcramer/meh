@@ -471,6 +471,7 @@ fn a_link_opens_the_panel_that_says_it_opens_that() {
     };
     its.bench.actor.finished(Done::Opened(
         its.bench.actor.operation_generation,
+        its.bench.actor.open_seq,
         thread,
         Ok(opened.clone()),
     ));
@@ -479,6 +480,7 @@ fn a_link_opens_the_panel_that_says_it_opens_that() {
     its.has(Some(vec![place("own:other", &[FILE])]));
     its.bench.actor.finished(Done::Opened(
         its.bench.actor.operation_generation,
+        its.bench.actor.open_seq,
         thread,
         Ok(opened),
     ));

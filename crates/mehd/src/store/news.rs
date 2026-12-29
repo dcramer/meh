@@ -284,6 +284,7 @@ mod tests {
             name: "Dev".into(),
             mime: None,
             bytes: None,
+            resource: None,
         };
         store.append(thread, 1, EventKind::TurnStarted).unwrap();
         let (shown_ev, _) = store

@@ -271,6 +271,7 @@ mod tests {
             name: String::new(),
             mime: None,
             bytes: None,
+            resource: None,
         };
         let shows = |content| EventKind::Shown {
             content,

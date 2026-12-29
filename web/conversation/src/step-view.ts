@@ -268,5 +268,5 @@ function drawDetails(
     return el("p", { class: "edited" }, el("code", {}, file.path), ...drawParts(words.lines([file]), send), " ", open);
   });
   const back = widget ? el("div", { class: "widget-step-foot" }, el("button", { class: "widget-foot-btn", onclick: toggleRaw }, "Show widget")) : null;
-  return el("div", { class: "output" }, back, ...files, ...drawStepBody(step, whole, step.id, context));
+  return el("div", { class: "output" }, back, ...files, ...drawStepBody(step, whole, step.id, step.seq, context));
 }

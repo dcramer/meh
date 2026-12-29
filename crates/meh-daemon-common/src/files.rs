@@ -1,4 +1,7 @@
-use meh_link::{api::Hidden, keys::replace_private};
+use meh_link::{
+    api::Hidden,
+    keys::{replace_private, write_private},
+};
 use meh_proto::{
     content::{Block, Data},
     id::{ParcelId, ThreadId},
@@ -15,6 +18,7 @@ use std::{
 use url::Url;
 
 const SECRETS: &str = "secrets";
+const RESOURCES: &str = "resources";
 static SECRETS_CHANGE: Mutex<()> = Mutex::new(());
 pub const ONLY_YOU: u32 = 0o700;
 
@@ -136,6 +140,68 @@ impl Files {
 
     pub fn of_parcel(&self, thread: ThreadId, parcel: ParcelId) -> PathBuf {
         self.of(thread).join(parcel.to_string())
+    }
+
+    pub fn resources(&self, thread: ThreadId) -> PathBuf {
+        self.of(thread).join(RESOURCES)
+    }
+
+    pub fn resource_dir(&self, thread: ThreadId, seq: u64, index: usize) -> PathBuf {
+        self.resources(thread).join(format!("{seq}-{index}"))
+    }
+
+    pub fn find_resource(
+        &self,
+        thread: ThreadId,
+        seq: u64,
+        index: usize,
+    ) -> Option<(PathBuf, Option<String>)> {
+        let dir = self.resource_dir(thread, seq, index);
+        let entries = std::fs::read_dir(&dir).ok()?;
+        for entry in entries.flatten() {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if !kind.is_file() {
+                continue;
+            }
+            let name = entry.file_name();
+            if name.to_str().is_some_and(|name| name.starts_with('.')) {
+                continue;
+            }
+            let mime = std::fs::read_to_string(dir.join(".mime"))
+                .ok()
+                .map(|text| text.trim().to_owned())
+                .filter(|text| !text.is_empty());
+            return Some((entry.path(), mime));
+        }
+        None
+    }
+
+    pub fn save_resource(
+        &self,
+        thread: ThreadId,
+        seq: u64,
+        index: usize,
+        name: &str,
+        bytes: &[u8],
+        mime: &str,
+    ) -> io::Result<PathBuf> {
+        let dir = self.resource_dir(thread, seq, index);
+        make(&dir)?;
+        let mime_path = dir.join(".mime");
+        let _ = std::fs::remove_file(&mime_path);
+        write_private(&mime_path, mime.as_bytes())?;
+        let path = dir.join(name);
+        let temp = dir.join(format!(".tmp-{name}"));
+        let _ = std::fs::remove_file(&temp);
+        let saved = write_private(&temp, bytes).and_then(|()| std::fs::rename(&temp, &path));
+        if saved.is_err() {
+            let _ = std::fs::remove_file(&temp);
+            let _ = std::fs::remove_file(&mime_path);
+        }
+        saved?;
+        Ok(path)
     }
 
     pub fn secrets(&self, thread: ThreadId) -> PathBuf {
@@ -285,6 +351,7 @@ pub fn link(path: &Path) -> io::Result<Block> {
         name: name.to_string_lossy().into_owned(),
         mime: None,
         bytes: Some(path.metadata()?.len()),
+        resource: None,
     })
 }
 
@@ -463,6 +530,7 @@ mod tests {
             name: "Example".into(),
             mime: None,
             bytes: None,
+            resource: None,
         }];
         assert_eq!(as_paths(page.clone()), page);
     }

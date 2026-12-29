@@ -1132,6 +1132,21 @@ asks_a_thread!(
     at most WITH_FILES
 );
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenResource {
+    pub thread: ThreadId,
+    pub seq: u64,
+    pub index: usize,
+}
+
+asks_a_thread!(
+    OpenResource: POST "/v2/threads/{thread}/resource" (thread), Operate => meh_proto::folder::Place,
+    thread_rpc::Resource: |it| {
+        let (seq, index) = (it.seq, it.index);
+        thread_rpc::Resource { seq, index }
+    }
+);
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct KeepNote {
     pub thread: ThreadId,

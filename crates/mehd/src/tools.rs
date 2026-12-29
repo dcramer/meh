@@ -920,6 +920,7 @@ impl Tools {
                     uri: uri.clone(),
                     mime: None,
                     bytes: None,
+                    resource: None,
                 }];
                 let by = "preview".to_owned();
                 let mut reply = json!({"opened": true, "url": uri});
@@ -1151,6 +1152,16 @@ impl HostCall for Arc<Tools> {
                 if let Some(call_id) = context.call_id.as_deref()
                     && let Ok(Some(saved)) = local_device.worker().tool_call_answer(thread, call_id)
                 {
+                    local_device
+                        .mcp_proxy()
+                        .record_replayed_tool_resource_links(
+                            &local_device,
+                            thread,
+                            &name,
+                            &params,
+                            &saved,
+                        )
+                        .await;
                     return Ok(saved);
                 }
                 if context.replayed {

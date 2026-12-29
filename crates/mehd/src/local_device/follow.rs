@@ -150,6 +150,7 @@ mod tests {
             name: String::new(),
             mime: None,
             bytes: None,
+            resource: None,
         };
         let picture = Block::Image {
             mime: "image/png".into(),

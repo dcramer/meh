@@ -225,6 +225,22 @@ impl MergedServer {
         backends.filter(move |backend| backend.capabilities[capability].is_object())
     }
 
+    pub(super) fn backend_supports_resources(&self, target: &ServerTarget) -> Option<bool> {
+        self.backends
+            .iter()
+            .find(|backend| backend.target == *target)
+            .map(|backend| backend.capabilities["resources"].is_object())
+    }
+
+    pub(super) fn resolve_tool_backend(&self, tool: &str) -> Option<(&ServerTarget, &str, bool)> {
+        let resolved = self.resolve_tool(&json!(tool)).ok()?;
+        Some((
+            &resolved.backend.target,
+            &resolved.backend.scheme,
+            resolved.backend.capabilities["resources"].is_object(),
+        ))
+    }
+
     fn resolve_resource_uri<'a>(&self, uri: &'a str) -> Result<(&Backend, &'a str), Refusal> {
         for backend in self.backends_with_capability("resources") {
             let rest = uri.strip_prefix(&*backend.scheme);
@@ -333,6 +349,58 @@ impl McpProxy {
             is_visible_to(definition, "model") && definition["name"].as_str() == Some(tool)
         });
         is_advertised.then_some((config.source, tool.to_owned()))
+    }
+
+    pub(super) fn resolve_tool_config(
+        &self,
+        local_device: &LocalDevice,
+        thread: ThreadId,
+        server: &str,
+        tool: &str,
+    ) -> Option<meh_daemon_common::mcp_servers::ServerConfig> {
+        let servers = local_device.servers(thread);
+        if server == CONNECTORS || server == CONNECTORS_BEFORE {
+            let cell = self
+                .merged
+                .lock()
+                .unwrap()
+                .get(&(thread, server.to_owned()))
+                .cloned()?;
+            let merged = cell.get()?;
+            let resolved = merged.resolve_tool(&json!(tool)).ok()?;
+            return servers
+                .into_iter()
+                .find(|config| resolved.backend.target.matches_config(config));
+        }
+        servers.into_iter().find(|config| {
+            config.name == server && ServerTarget::for_config(config).route_key.is_none()
+        })
+    }
+
+    pub(super) async fn resolve_replayed_tool_target(
+        &self,
+        local_device: &LocalDevice,
+        thread: ThreadId,
+        server: &str,
+        tool: &str,
+    ) -> Option<(
+        meh_daemon_common::mcp_servers::ServerConfig,
+        Option<String>,
+        Option<bool>,
+    )> {
+        let servers = local_device.servers(thread);
+        if server == CONNECTORS || server == CONNECTORS_BEFORE {
+            let merged = self.merged_server(local_device, thread, server).await;
+            let (target, scheme, supports_resources) = merged.resolve_tool_backend(tool)?;
+            let config = servers
+                .into_iter()
+                .find(|config| target.matches_config(config))?;
+            return Some((config, Some(scheme.to_owned()), Some(supports_resources)));
+        }
+        let config = servers.into_iter().find(|config| {
+            config.name == server && ServerTarget::for_config(config).route_key.is_none()
+        })?;
+        Some((config, None, None))
     }
 
     async fn merged_server(

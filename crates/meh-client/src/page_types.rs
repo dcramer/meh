@@ -560,6 +560,7 @@ fn told() -> Vec<Vec<Event>> {
                     name: "mcp_tool_output".into(),
                     mime: Some("text/plain".into()),
                     bytes: Some(4096),
+                    resource: None,
                 }],
             ),
             says(4, "Nearly there."),

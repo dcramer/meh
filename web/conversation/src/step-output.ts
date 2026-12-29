@@ -1,7 +1,7 @@
 import { IN_THREAD } from "./cards/component.ts";
 import { drawValue } from "./cards/data.ts";
 import { cut } from "./cards/text-loader.ts";
-import { el } from "./dom.ts";
+import { el, isNewTab } from "./dom.ts";
 import type { ViewContext } from "./item-view.ts";
 import { linked } from "./links.ts";
 import { target } from "./markdown.ts";
@@ -23,7 +23,30 @@ const shortLinkName = (block: Extract<Block, { type: "resource_link" }>): string
   }
 };
 
-export function drawResourceLink(block: Extract<Block, { type: "resource_link" }>, send: Send): HTMLElement {
+export function drawResourceLink(
+  block: Extract<Block, { type: "resource_link" }>,
+  send: Send,
+  open?: { seq: number; index: number; hasPanel: boolean },
+): HTMLElement {
+  if (block.resource && open && open.seq > 0) {
+    const label = shortLinkName(block);
+    const detail = `${open.seq}/${open.index}`;
+    return el(
+      "p",
+      { class: "step-link" },
+      el(
+        "button",
+        {
+          class: "link",
+          onclick: (event: MouseEvent) => {
+            const inTab = open.hasPanel && isNewTab(event);
+            send({ call: "openPanel", name: "resource", detail, ...(inTab && { inTab: true }) });
+          },
+        },
+        label,
+      ),
+    );
+  }
   const to = target(block.uri);
   if (to && "url" in to) {
     const label = block.name.trim() || words.address(to.url);
@@ -54,12 +77,14 @@ export function drawOutput(command: string, text: string, id: string, { send, op
   return el("div", {}, box, more);
 }
 
-export function drawStepBody(step: Step, whole: Step | null, id: string, context: ViewContext): HTMLElement[] {
+export function drawStepBody(step: Step, whole: Step | null, id: string, seq: number, context: ViewContext): HTMLElement[] {
   const { send } = context;
   const code = words.exitCode(step);
   const text = words.withoutColours(whole ? words.output(whole) : "").replace(/^Exit code \d+\n?/, code === null ? "$&" : "").trimEnd();
   const values = (whole?.brief?.is_gone ? [] : (whole?.result ?? [])).flatMap((block) => (block.type === "structured" ? [drawValue(block.value, IN_THREAD)] : []));
-  const links = ((whole ?? step).result ?? []).flatMap((block) => (block.type === "resource_link" ? [drawResourceLink(block, send)] : []));
+  const links = ((whole ?? step).result ?? []).flatMap((block, index) =>
+    block.type === "resource_link" ? [drawResourceLink(block, send, { seq, index, hasPanel: context.hasPanel })] : [],
+  );
   const command = `$ ${(whole ?? step).subject.trim()}${whole?.brief?.is_cut ? "…" : ""}`;
   const missing = whole && words.missing(whole);
   const shown = step.action === "run" ? drawOutput(command, text, id, context)
@@ -75,8 +100,8 @@ export function drawStepBody(step: Step, whole: Step | null, id: string, context
   ].filter((node): node is HTMLElement => !!node);
 }
 
-export function drawStepOutput(whole: Step, id: string, context: ViewContext): HTMLElement {
-  const parts = drawStepBody(whole, whole, id, context);
+export function drawStepOutput(whole: Step, id: string, seq: number, context: ViewContext): HTMLElement {
+  const parts = drawStepBody(whole, whole, id, seq, context);
   if (!parts.length) parts.push(el("p", { class: "widget-quiet" }, "No output."));
   return el("div", { class: "widget-raw-output" }, ...parts);
 }

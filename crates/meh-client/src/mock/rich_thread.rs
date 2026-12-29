@@ -46,6 +46,7 @@ fn link(name: &str, url: &str) -> Block {
         name: name.to_owned(),
         mime: None,
         bytes: None,
+        resource: None,
     }
 }
 

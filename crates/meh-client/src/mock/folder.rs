@@ -87,6 +87,7 @@ pub fn given() -> Vec<Block> {
         name: name.to_owned(),
         mime: None,
         bytes: Some(bytes as u64),
+        resource: None,
     };
     vec![
         file("mehd-linux-x64", BUILD_BYTES as usize),

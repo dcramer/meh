@@ -5,8 +5,8 @@ use meh_link::api::{
     terminals::{CloseTerminal, FollowTerminal, ResizeTerminal, TypeInTerminal},
     threads::{
         ActOnSuggestion, CallInlineApp, DrewScreen, FetchFromPort, GiveSecret, InterruptThread,
-        KeepThread, LetTrialRun, ListPanels, ListScreens, LookInFolder, MoveMessage, SayTried,
-        StopTask, StopThread, StopTrial, UseScreen, WatchFolder,
+        KeepThread, LetTrialRun, ListPanels, ListScreens, LookInFolder, MoveMessage, OpenResource,
+        SayTried, StopTask, StopThread, StopTrial, UseScreen, WatchFolder,
     },
 };
 use std::time::Duration;
@@ -46,6 +46,7 @@ relays![
     ListScreens waits FOR_SOMETHING_NEW,
     LookInFolder,
     MoveMessage,
+    OpenResource waits FOR_LONG_WORK,
     SayTried,
     StopTask,
     StopThread,

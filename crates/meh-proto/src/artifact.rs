@@ -267,6 +267,7 @@ mod tests {
             name: name.into(),
             mime: None,
             bytes: None,
+            resource: None,
         };
         Artifact::shown(at(seq), 0, &block)
     }
@@ -404,6 +405,7 @@ mod tests {
             name: String::new(),
             mime: None,
             bytes: None,
+            resource: None,
         };
         let pages = Artifact::all_in(&event(vec![link(1), link(2), link(3)], None));
         assert_eq!(pages.len(), 3);

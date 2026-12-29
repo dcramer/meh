@@ -219,6 +219,7 @@ mod tests {
                 name: name.to_owned(),
                 mime: None,
                 bytes: None,
+                resource: None,
             };
             about(&Artifact::shown(
                 ArtifactRef { seq: 1, index: 0 },

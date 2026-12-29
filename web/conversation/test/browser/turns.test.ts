@@ -3543,6 +3543,36 @@ test("resource links in step results stay in the drawer, keep widgets reachable,
   await tab.run(`document.querySelector('.turn:last-child .output .step-link button.link').click(); ${frame}`);
   assert.deepEqual(await tab.run<string[]>("return posted.filter((m) => m.call === 'openLink').map((m) => m.url)"), ["https://example.com/report.pdf"]);
 
+  const resSeq = scene.events.at(-1)!.seq + 4;
+  await tell({
+    kind: "step",
+    id: "mcp-res-1",
+    action: "other",
+    subject: "notes.lookup",
+    status: "done",
+    result: [
+      { type: "text", text: "Found report." },
+      {
+        type: "resource_link",
+        uri: "notes+doc://report",
+        name: "Weekly Report",
+        mime: "text/markdown",
+        resource: { server: "Notes", leads: "c:1", uri: "doc://report" },
+      },
+    ],
+  });
+  await tab.run(`${frame} [...document.querySelectorAll(".turn:last-child .steps .step-line")].find((b) => b.textContent?.toLowerCase().includes("notes")).click(); ${frame}`);
+  await tab.run(`posted.length = 0; [...document.querySelectorAll('.turn:last-child .output .step-link button.link')].find((b) => b.textContent === 'Weekly Report').click(); ${frame}`);
+  assert.deepEqual(
+    await tab.run("return posted.filter((m) => m.call === 'openPanel').map(({ name, detail, inTab }) => ({ name, detail, ...(inTab !== undefined && { inTab }) }))"),
+    [{ name: "resource", detail: `${resSeq}/1` }],
+  );
+  await tab.run(`posted.length = 0; [...document.querySelectorAll('.turn:last-child .output .step-link button.link')].find((b) => b.textContent === 'Weekly Report').dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true })); ${frame}`);
+  assert.deepEqual(
+    await tab.run("return posted.filter((m) => m.call === 'openPanel').map(({ name, detail, inTab }) => ({ name, detail, ...(inTab !== undefined && { inTab }) }))"),
+    [{ name: "resource", detail: `${resSeq}/1`, inTab: true }],
+  );
+
   const widgetRun = await host.open("running");
   const tellWidget = teller(widgetRun.tab, widgetRun.scene);
   const seq = widgetRun.scene.events.at(-1)!.seq + 1;

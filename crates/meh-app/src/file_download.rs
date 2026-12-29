@@ -3,6 +3,7 @@ use gpui_kit::*;
 use meh_client::{
     file_download::{self, To, Went},
     files::{self, Linked, Opened},
+    webview_inbound::BlockRef,
 };
 use meh_link::client::ClientError;
 use meh_proto::id::ThreadId;
@@ -58,12 +59,42 @@ impl Shell {
                 Ok(opened) => opened,
                 Err(why) => return shell.failed(format!("Couldn't open {name}"), &why, cx),
             };
+            let Some(in_tab) = shell.side.still_wants(thread, &written) else {
+                return;
+            };
             if let Opened::Saves { path } = opened {
                 return shell.save_file(Linked { thread, path }, window, cx);
             }
-            if let Some(in_tab) = shell.side.still_wants(thread, &written) {
-                shell.show_file(opened, in_tab, window, cx);
+            shell.show_file(opened, in_tab, window, cx);
+        });
+    }
+
+    pub fn open_resource(
+        &mut self,
+        thread: ThreadId,
+        at: BlockRef,
+        in_tab: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(link) = self.link(cx) else { return };
+        let key = format!("resource:{}/{}", at.seq, at.index);
+        self.side.wants_file(key.clone(), in_tab);
+        let asked = link
+            .clone()
+            .run(async move { files::open_resource(&link, thread, at.seq, at.index).await });
+        self.ask_either(asked, window, cx, move |shell, opened, window, cx| {
+            let opened = match opened {
+                Ok(opened) => opened,
+                Err(why) => return shell.failed("Couldn't open that resource", &why, cx),
+            };
+            let Some(in_tab) = shell.side.still_wants(thread, &key) else {
+                return;
+            };
+            if let Opened::Saves { path } = opened {
+                return shell.save_file(Linked { thread, path }, window, cx);
             }
+            shell.show_file(opened, in_tab, window, cx);
         });
     }
 

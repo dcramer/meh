@@ -383,6 +383,7 @@ async fn it_says_whats_new_until_one_app_opened_it() {
         name: String::new(),
         mime: None,
         bytes: None,
+        resource: None,
     };
     let (thread, content) = (threads[0], vec![block]);
     let by = "show".into();

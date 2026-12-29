@@ -34,6 +34,7 @@ const GUARDED: &str = "macOS keeps that folder private, so meh can't open it";
 enum Is {
     InTheFolder,
     Given,
+    ResourceSnapshot,
     Named,
 }
 
@@ -302,6 +303,11 @@ impl LocalDevice {
             if self.was_given(thread, path)? {
                 let place = place(path, *line);
                 let is = Is::Given;
+                return Ok(Linked { place, is });
+            }
+            if self.is_resource_snapshot_path(thread, path) {
+                let place = place(path, *line);
+                let is = Is::ResourceSnapshot;
                 return Ok(Linked { place, is });
             }
         }
@@ -697,6 +703,88 @@ impl LocalDevice {
         is_a_file(thread, canonical)
     }
 
+    pub(crate) fn is_valid_resource_snapshot(&self, thread: ThreadId, path: &Path) -> bool {
+        let Ok(canonical) = path.canonicalize() else {
+            return false;
+        };
+        let resources = self.home().files().resources(thread);
+        !self.holds_a_secret_at(&canonical)
+            && is_within_safe_root(&canonical, &self.home().0, &resources)
+            && canonical.metadata().is_ok_and(|meta| meta.is_file())
+    }
+
+    fn is_resource_snapshot_path(&self, thread: ThreadId, path: &str) -> bool {
+        let on_it = in_wsl(path).unwrap_or_else(|| path.to_owned());
+        let candidate = Path::new(&on_it);
+        if !candidate.is_absolute()
+            || candidate
+                .components()
+                .any(|part| matches!(part, Component::ParentDir))
+        {
+            return false;
+        }
+        let resources = self.home().files().resources(thread);
+        if candidate.starts_with(&resources) && candidate != resources {
+            return true;
+        }
+        candidate.canonicalize().is_ok_and(|canonical| {
+            is_within_safe_root(&canonical, &self.home().0, &resources)
+                && resources
+                    .canonicalize()
+                    .is_ok_and(|real_root| canonical != real_root)
+        })
+    }
+
+    pub fn check_local_resource_uri(&self, thread: ThreadId, uri: &str) -> Result<(), RpcError> {
+        if self.worker().is_sandboxed(thread).map_err(error_string)? {
+            return Err(deny(thread, Denied::HostPath, OUTSIDE.into()));
+        }
+        let parsed = Url::parse(uri).map_err(|_| deny(thread, Denied::HostPath, OUTSIDE.into()))?;
+        if !parsed.scheme().eq_ignore_ascii_case("file") {
+            return Ok(());
+        }
+        match parsed.host_str() {
+            None | Some("") | Some("localhost") => {}
+            Some(_) => return Err(deny(thread, Denied::HostPath, OUTSIDE.into())),
+        }
+        let path = parsed
+            .to_file_path()
+            .map_err(|()| deny(thread, Denied::HostPath, OUTSIDE.into()))?;
+        if cfg!(target_os = "macos")
+            && matches!(
+                FolderGuard::for_home(&self.0.user).resolve(&path, &AllowedFolder::NONE),
+                PathAccess::Protected
+            )
+        {
+            return Err(deny(thread, Denied::MacOsGuarded, GUARDED.into()));
+        }
+        let canonical = path.canonicalize().ok();
+        for candidate in std::iter::once(path.as_path()).chain(canonical.as_deref()) {
+            if self.holds_a_secret_at(candidate) {
+                return Err(deny(
+                    thread,
+                    Denied::Secret,
+                    why_not(ExportError::IsASecret),
+                ));
+            }
+            if is_procfs(candidate) {
+                return Err(deny(thread, Denied::Procfs, OUTSIDE.into()));
+            }
+            if self.is_denied_host_path(candidate) {
+                return Err(deny(thread, Denied::HostPath, OUTSIDE.into()));
+            }
+            if has_git_component(candidate) {
+                return Err(deny(thread, Denied::GitInternal, OUTSIDE.into()));
+            }
+            if is_under(candidate, &self.home().0)
+                && let Err(reason) = self.check_meh_home_path(thread, candidate)
+            {
+                return Err(deny(thread, reason, OUTSIDE.into()));
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn holds_a_secret_at(&self, path: &Path) -> bool {
         self.home().files().holds_a_secret_at(path)
     }
@@ -727,6 +815,22 @@ impl LocalDevice {
             let opened = move || {
                 let resolved = openable(thread, &user, &given)?;
                 local_device.file_at(thread, resolved)
+            };
+            return meh_telemetry::blocking(opened)
+                .await
+                .map_err(error_string)?
+                .map(Ok);
+        }
+        if linked.is == Is::ResourceSnapshot {
+            let local_device = self.clone();
+            let given = PathBuf::from(on_it);
+            let opened = move || {
+                let exported = local_device.file_at(thread, given)?;
+                let resources = local_device.home().files().resources(thread);
+                if !is_within_safe_root(exported.path(), &local_device.home().0, &resources) {
+                    return Err(deny(thread, Denied::OutsideMehHome, OUTSIDE.into()));
+                }
+                Ok(exported)
             };
             return meh_telemetry::blocking(opened)
                 .await

@@ -38,6 +38,7 @@ fn link_at(seq: u64, url: &str) -> Event {
         name: String::new(),
         mime: None,
         bytes: None,
+        resource: None,
     };
     event(seq, block)
 }

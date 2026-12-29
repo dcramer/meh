@@ -306,6 +306,7 @@ mod tests {
             name: "mcp_tool_output".into(),
             mime: Some("text/plain".into()),
             bytes: Some(4096),
+            resource: None,
         };
         let [starts, _] = does("a");
         let ends = EventKind::Step(Step {

@@ -33,6 +33,7 @@ fn page(seq: u64, url: &str) -> Artifact {
         name: String::new(),
         mime: None,
         bytes: None,
+        resource: None,
     };
     Artifact::shown(at(seq), 0, &block)
 }

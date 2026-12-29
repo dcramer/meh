@@ -8,7 +8,7 @@ use meh_proto::{
     event::{EventKind, ModelChoice, Sender, WaitEnd},
     excerpt,
     extension::Tried,
-    folder::{Look, Seen, Watched},
+    folder::{Look, Place, Seen, Watched},
     goal::GoalEnd,
     id::{EditId, MessageId, PermissionId, QuestionId, SecretRequestId, SuggestionId, WaitId},
     thread::Summary,
@@ -301,6 +301,7 @@ requests! {
         Panels {} => Vec<Tab>;
         Panel { panel: String, action: Value, #[serde(default, skip_serializing_if = "Value::is_null")] at: Value } => Shown;
         App { seq: u64, index: usize, method: String, params: Value } => Value;
+        Resource { seq: u64, index: usize } => Place;
         Fetch { fetch: super::Fetch } => Fetched;
         LookInFolder { look: Look } => Seen;
         WatchFolder { watched: Vec<Watched> } => bool;
@@ -340,6 +341,7 @@ impl ThreadRequest {
             Self::App(_) => Some("used an inline app in".to_owned()),
             Self::Panels(_)
             | Self::Panel(_)
+            | Self::Resource(_)
             | Self::Fetch(_)
             | Self::LookInFolder(_)
             | Self::WatchFolder(_)

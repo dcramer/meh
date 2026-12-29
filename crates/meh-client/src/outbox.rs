@@ -1218,8 +1218,13 @@ fn held_version(message: &HeldMessage) -> u32 {
                 name,
                 mime,
                 bytes,
+                resource,
             } => {
                 3u8.hash(&mut hasher);
+                resource
+                    .as_ref()
+                    .map(|r| (&r.server, &r.leads, &r.uri))
+                    .hash(&mut hasher);
                 uri.hash(&mut hasher);
                 name.hash(&mut hasher);
                 mime.hash(&mut hasher);

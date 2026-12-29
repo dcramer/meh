@@ -963,12 +963,17 @@ impl Actor {
     fn hear(
         &mut self,
         id: Option<MessageId>,
-        content: Vec<Block>,
+        mut content: Vec<Block>,
         device: Option<DeviceId>,
         from: Option<Sender>,
         settles_new_task: bool,
         traceparent: Option<String>,
     ) -> Result<()> {
+        for block in &mut content {
+            if let meh_proto::content::Block::ResourceLink { resource, .. } = block {
+                *resource = None;
+            }
+        }
         let id = id.unwrap_or_else(|| MessageId::made_at(now_ms()));
         let from_a_person = device.is_some();
         let needs_sign_in = self.summary.sign_in.is_some();
@@ -1507,6 +1512,22 @@ impl Actor {
         if !agent_events::is_allowed_agent_event(&kind) {
             tracing::warn!("gen_ai.conversation.id" = %self.thread, "an agent said what only meh says");
             return;
+        }
+        for block in kind.content_mut() {
+            if let meh_proto::content::Block::ResourceLink { resource, .. } = block {
+                *resource = None;
+            }
+        }
+        if let EventKind::Step(step) = &mut kind
+            && let Some(mcp) = step.mcp.as_deref()
+            && let meh_proto::event::StepMcpSource::Server { name } = &mcp.source
+            && let Some(resolve) = self.shared.resource_origin_resolver.get()
+        {
+            for block in &mut step.result {
+                if let meh_proto::content::Block::ResourceLink { uri, resource, .. } = block {
+                    *resource = resolve(self.thread, name, &mcp.tool, uri);
+                }
+            }
         }
         if let EventKind::Step(step) = &mut kind
             && let Some(mcp) = step.mcp.take()

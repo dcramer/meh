@@ -274,6 +274,17 @@ impl LocalDevice {
                 let device = LocalDevice(inner);
                 device.0.mcp_proxy.resolve_step_mcp(&device, thread, mcp)
             }));
+        let weak = Arc::downgrade(&local_device.0);
+        local_device.0.worker.resolve_resource_origin_with(Arc::new(
+            move |thread, server, tool, uri| {
+                let inner = weak.upgrade()?;
+                let device = LocalDevice(inner);
+                device
+                    .0
+                    .mcp_proxy
+                    .resolve_resource_origin(&device, thread, server, tool, uri)
+            },
+        ));
         local_device.knows_every_branch();
         local_device.knows_whats_newest();
         local_device.knows_every_screen();

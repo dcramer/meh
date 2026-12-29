@@ -67,6 +67,7 @@ pub fn every_block() -> Vec<Block> {
             name: text(),
             mime: Some(text()),
             bytes: Some(1),
+            resource: None,
         },
         Block::Resource {
             uri: text(),
@@ -462,6 +463,7 @@ pub fn every_kind() -> Vec<EventKind> {
                 name: text(),
                 mime: None,
                 bytes: Some(1),
+                resource: None,
             }],
         },
         EventKind::SubthreadAdopted {
@@ -495,6 +497,7 @@ pub fn every_kind() -> Vec<EventKind> {
                 name: text(),
                 mime: None,
                 bytes: Some(1),
+                resource: None,
             }],
         },
         EventKind::ThreadRead {

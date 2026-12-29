@@ -59,6 +59,15 @@ impl LocalDevice {
                 })
                 .await
             }
+            ThreadRequest::Resource(its) => {
+                answer(its, async |its| {
+                    self.0
+                        .mcp_proxy
+                        .open_resource(self, thread, (its.seq, its.index))
+                        .await
+                })
+                .await
+            }
             ThreadRequest::Fetch(fetch) => {
                 answer(fetch, async |its| {
                     self.check_sandbox_url(

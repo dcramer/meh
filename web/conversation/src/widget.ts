@@ -434,7 +434,7 @@ export class WidgetShelfView implements ItemView {
 
   #drawRawBody(seq: number): HTMLElement {
     const fetched = this.#context.wholeSteps.get(seq);
-    if (fetched) return drawStepOutput(fetched.step, `widget ${seq}`, this.#context);
+    if (fetched) return drawStepOutput(fetched.step, `widget ${seq}`, seq, this.#context);
     if (this.#failedRaw.has(seq)) {
       return el("p", { class: "widget-quiet" }, ...drawNotNow(() => {
         this.#failedRaw.delete(seq);

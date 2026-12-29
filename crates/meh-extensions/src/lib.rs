@@ -158,6 +158,7 @@ impl WidgetStep {
                     name,
                     mime,
                     bytes,
+                    ..
                 } => {
                     content.push(WidgetContent::File {
                         index,

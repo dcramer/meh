@@ -2,7 +2,10 @@ pub mod view_files;
 
 use crate::link::Link;
 use meh_link::{
-    api::{files::GetFile, threads::LookInFolder},
+    api::{
+        files::GetFile,
+        threads::{LookInFolder, OpenResource},
+    },
     client::ClientError,
 };
 use meh_proto::{
@@ -147,6 +150,16 @@ pub async fn open(link: &Link, linked: Linked) -> Result<Opened, ClientError> {
     let place = place.map_err(|error| ClientError::Unreadable(error.to_string()))?;
     let gone = || ClientError::GaveUp("that file is gone".into());
     Ok(opened(place.ok_or_else(gone)?))
+}
+
+pub async fn open_resource(
+    link: &Link,
+    thread: ThreadId,
+    seq: u64,
+    index: usize,
+) -> Result<Opened, ClientError> {
+    let place = link.tell(OpenResource { thread, seq, index }).await?;
+    Ok(opened(place))
 }
 
 pub async fn whole(link: &Link, linked: Linked) -> Result<Vec<u8>, ClientError> {

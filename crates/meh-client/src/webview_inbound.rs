@@ -80,6 +80,7 @@ pub enum Opens {
     File,
     Page,
     Attachment,
+    Resource,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]

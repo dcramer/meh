@@ -1235,6 +1235,7 @@ mod tests {
                 name,
                 mime: None,
                 bytes: None,
+                resource: None,
             },
         )
     }
