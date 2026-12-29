@@ -67,11 +67,8 @@ mod updates;
 mod zoom;
 
 use gpui_kit::*;
-use meh_client::{
-    mock::{Pacing, Scenario},
-    sidebar::Page,
-    theme::Theme,
-};
+use meh_client::{sidebar::Page, theme::Theme};
+use meh_client_mock::{Pacing, Scenario};
 use meh_desktop::{prefs::Folder, single_instance::Openings};
 
 actions!(
@@ -138,9 +135,7 @@ fn parse_mock() -> Option<(app_state::MockLaunch, Option<shell::At>)> {
             .find_map(|pair| (pair[0] == flag).then(|| pair[1].clone()))
     };
     let scenario_arg = value("--scenario");
-    let link_scenario = args
-        .iter()
-        .find_map(|arg| meh_client::mock::parse_link(arg));
+    let link_scenario = args.iter().find_map(|arg| meh_client_mock::parse_link(arg));
     if !has("--mock") && !has("--demo") && scenario_arg.is_none() && link_scenario.is_none() {
         return None;
     }

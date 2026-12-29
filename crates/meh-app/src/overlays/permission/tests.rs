@@ -11,10 +11,10 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{
-    mock::Scenario,
     permissions::{PermissionRow, PermissionStage},
     skills::details::Which,
 };
+use meh_client_mock::Scenario;
 use meh_link::api::{News, permissions::PermissionState};
 use meh_proto::id::{PermissionId, ThreadId};
 use std::time::{Duration, Instant};

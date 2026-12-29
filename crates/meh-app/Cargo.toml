@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 meh-app-web.workspace = true
 meh-client.workspace = true
+meh-client-mock.workspace = true
 meh-desktop.workspace = true
 meh-link.workspace = true
 meh-pages.workspace = true

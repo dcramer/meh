@@ -16,8 +16,6 @@ ignores:
   - '**/tests.rs'
   - '**/tests/**'
   - 'crates/meh-client/src/fleet_fixture.rs'
-  - 'crates/meh-client/src/mock.rs'
-  - 'crates/meh-client/src/mock/**'
 rule:
   all:
     - not:

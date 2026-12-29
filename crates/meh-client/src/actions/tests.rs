@@ -4,24 +4,18 @@ use crate::{
     drafts::{Of, Posted},
     link::stub_gateway::Says,
 };
-use crate::{
-    mock::{Mock, Pacing, Scenario},
-    sign_ins,
-};
 use meh_link::{
     api::{
         Hidden,
         exports::{RemoveExport, SetExport},
         notifications::SayHere,
         profiles::{EndAgentSignIn, FinishChatGptSignIn, SendAgentSignInCode},
-        sign_ins::SignInTo,
     },
     shared::ExportTo,
 };
 use meh_proto::id::{DeviceId, ProfileId};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
-use tokio::{io::AsyncWriteExt as _, net::TcpStream};
 
 type Went = Result<u32>;
 
@@ -448,41 +442,6 @@ async fn a_sign_in_that_came_back_finishes_even_while_away() {
         ended = doing.ended() => assert_eq!(ended, Some(Ok(Arc::new(profile)))),
         () = answers => panic!("the board is there"),
     }
-}
-
-#[tokio::test]
-async fn a_connector_is_signed_in_once_its_page_comes_back() {
-    let mock = Mock::new(Scenario::SignIns, Pacing::Instant);
-    let link = mock.link(tokio::runtime::Handle::current());
-    let connector_in = |index: &Index| {
-        sign_ins::wanted(index).find_map(|to| match to {
-            SignInTo::Connector { connector } => Some(connector),
-            SignInTo::Profile { .. } => None,
-        })
-    };
-    let connector = connector_in(&link.index().await.unwrap()).unwrap();
-    let (mut board, mut happened) = ClientState::new(Stores::memory());
-    board.connects(link.clone());
-    let name = None;
-    let doing = board.does(SignsIn { connector, name });
-    let is_its = |its: &SignsIn| its.connector == connector;
-    assert!(board.is_doing(is_its) && board.page_of(is_its).is_none());
-    while board.is_doing(is_its) {
-        let it = happened.recv().await.expect("the board is there");
-        for notice in board.happened(it) {
-            let Notice::Opens(url) = notice else { continue };
-            assert_eq!(board.page_of(is_its), Some(&*url));
-            let (site, asked) = url
-                .strip_prefix("http://")
-                .and_then(|it| it.split_once('/'))
-                .unwrap();
-            let mut there = TcpStream::connect(site).await.unwrap();
-            let asked = format!("GET /{asked} HTTP/1.1\r\n\r\n");
-            there.write_all(asked.as_bytes()).await.unwrap();
-        }
-    }
-    assert_eq!(doing.ended().await, Some(Ok(Arc::new(SignedIn::Yes))));
-    assert_eq!(connector_in(&link.index().await.unwrap()), None);
 }
 
 #[tokio::test]

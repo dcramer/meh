@@ -126,7 +126,7 @@ pub(super) fn answer(used: &UseScreen) -> Option<Said> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mock::{Mock, Pacing, Scenario};
+    use crate::{Mock, Pacing, Scenario};
     use meh_proto::id::ThreadId;
     use meh_testing::soon;
     use tokio::runtime::Handle;

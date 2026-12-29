@@ -24,12 +24,12 @@ pub fn parse_link(text: &str) -> Option<Scenario> {
     name.parse().ok()
 }
 
-use crate::{
+use fixtures::{Seed, ThreadLog};
+use meh_client::{
     link::{BoxFuture, Fake, Link, Pretends, Since, Told, unavailable},
     now_ms,
     thread_artifacts::in_events,
 };
-use fixtures::{Seed, ThreadLog};
 use meh_link::{
     api::{
         Endpoint, ErrorCode, Index, Listed, News, PutAway, StartThread, ThreadNews, Threads,
@@ -902,7 +902,7 @@ impl Mock {
             }
             ListTurns::NAME => {
                 let ListTurns { before, limit, .. } = parse(body)?;
-                let limit = limit.unwrap_or(crate::thread_cache::TURNS_AT_FIRST);
+                let limit = limit.unwrap_or(meh_client::thread_cache::TURNS_AT_FIRST);
                 reply(&Self::turn_page(self.lock().log(thread)?, before, limit))
             }
             ReadTurn::NAME => {
@@ -1122,7 +1122,7 @@ impl Mock {
 
     fn isnt_unread(&self, thread: ThreadId) {
         let mut world = self.lock();
-        if crate::permissions::waiting_title(&world.index, thread).is_some() {
+        if meh_client::permissions::waiting_title(&world.index, thread).is_some() {
             return;
         }
         if world.index.notifications.unread.remove(&thread).is_some() {
@@ -1302,7 +1302,7 @@ impl Fake for Mock {
             let _ = tx.send(ThreadNews::Offline);
         } else if let Some(log) = world.threads.get(&thread) {
             if matches!(since, Since::Newest { after: 0, .. }) {
-                let page = Self::turn_page(log, None, crate::thread_cache::TURNS_AT_FIRST);
+                let page = Self::turn_page(log, None, meh_client::thread_cache::TURNS_AT_FIRST);
                 let _ = tx.send(ThreadNews::Turns {
                     page: Box::new(page),
                 });

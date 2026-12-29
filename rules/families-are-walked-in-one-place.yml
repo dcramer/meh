@@ -4,7 +4,7 @@ severity: error
 message: >-
   Don't walk from thread to thread yourself. Two devices can disagree for a moment about who is above whom, and then it
   never ends. Use ancestors() and descendants() in meh_link::api.
-files: ['crates/meh-link/src/**', 'crates/meh-client/src/**', 'crates/meh-phone/src/**', 'crates/meh-app/src/**', 'crates/meh-app-web/src/**', 'crates/meh-daemon-common/src/**', 'crates/meh-gateway/src/**', 'crates/mehd/src/**']
+files: ['crates/meh-link/src/**', 'crates/meh-client/src/**', 'crates/meh-client-mock/src/**', 'crates/meh-phone/src/**', 'crates/meh-app/src/**', 'crates/meh-app-web/src/**', 'crates/meh-daemon-common/src/**', 'crates/meh-gateway/src/**', 'crates/mehd/src/**']
 rule:
   any:
     - kind: call_expression

@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::sync::LazyLock;
 
-const SAMPLES_JSON: &str = include_str!("../../../../meh-extensions/pages.json");
+const SAMPLES_JSON: &str = include_str!("../../../meh-extensions/pages.json");
 const API: u32 = 17;
 pub(super) const GRAPH: &str = "graph";
 const PROGRESS: &str = "own:progress";

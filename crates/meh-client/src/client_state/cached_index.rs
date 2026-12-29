@@ -18,13 +18,16 @@ pub(super) fn put(local: &LocalStore, heard_ms: u64, index: &Index) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mock::{Mock, Pacing, Scenario};
-    use meh_link::api::profiles::{AgentSignIn, AgentSignInIs};
+    use meh_link::api::{
+        Listed,
+        profiles::{AgentSignIn, AgentSignInIs},
+    };
     use meh_proto::{
         extension::InstalledExtension,
-        id::{DeviceId, ProfileId},
+        id::{DeviceId, ProfileId, ProjectId, ThreadId},
         profile::Harness,
     };
+    use meh_testing::thread_summary;
 
     #[test]
     fn what_an_older_app_kept_is_read_without_its_manifests() {
@@ -39,11 +42,12 @@ mod tests {
         assert_eq!(kept.state.extension_facts, expected);
     }
 
-    #[tokio::test]
-    async fn a_sign_ins_code_isnt_kept() {
-        let mock = Mock::new(Scenario::Typical, Pacing::Instant);
-        let link = mock.link(tokio::runtime::Handle::current());
-        let mut index = link.index().await.unwrap();
+    #[test]
+    fn a_sign_ins_code_isnt_kept() {
+        let mut index = Index::default();
+        let summary = thread_summary("a", ProfileId::made_at(1), 1);
+        let listed = Listed::new(DeviceId::made_at(1), ProjectId::made_at(1), summary);
+        index.threads.insert(ThreadId::made_at(1), listed);
         let its = AgentSignIn {
             run: 7,
             device: DeviceId::made_at(2),

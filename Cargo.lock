@@ -5900,6 +5900,7 @@ dependencies = [
  "meh-app-web",
  "meh-bundle",
  "meh-client",
+ "meh-client-mock",
  "meh-desktop",
  "meh-link",
  "meh-pages",
@@ -6022,6 +6023,20 @@ dependencies = [
  "tokio-rustls",
  "tracing",
  "ts-rs",
+]
+
+[[package]]
+name = "meh-client-mock"
+version = "0.0.0"
+dependencies = [
+ "meh-bundle",
+ "meh-client",
+ "meh-link",
+ "meh-proto",
+ "meh-testing",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -6264,6 +6279,7 @@ dependencies = [
  "jiff 1.1.1",
  "meh-bundle",
  "meh-client",
+ "meh-client-mock",
  "meh-extensions",
  "meh-link",
  "meh-pages",

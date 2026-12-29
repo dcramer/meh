@@ -4,7 +4,6 @@ use crate::{
     crashes::{CRASH_WINDOW, MAX_CRASHES},
     link::stub_gateway::Says,
     local::LocalStore,
-    mock::{Mock, Pacing, Scenario},
     models::tests::model,
     sidebar::tests::Bench as Threads,
     theme::Theme,
@@ -28,7 +27,6 @@ use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicUsize, Ordering},
 };
-use tokio::runtime::Handle;
 
 #[derive(Default)]
 struct Page(Mutex<Vec<String>>, AtomicUsize);
@@ -599,7 +597,7 @@ async fn an_attachment_or_gallery_cant_ask_about_a_permission() {
             page.open_gallery(link, thread, items, 0, vec![shows_a_page(4)]);
         },
     ];
-    let link = Mock::new(Scenario::Typical, Pacing::Instant).link(Handle::current());
+    let link = Arc::<Says>::default().link();
     for opens in opens {
         let mut threads = Threads::new();
         let thread = threads.thread("a", |_| {});
@@ -731,8 +729,7 @@ async fn an_open_thread_is_saved_again_once_its_own_gateway_lets_the_device_back
     assert_eq!(kept(&bench), None);
 
     let own = bench.board.link.take();
-    let mock = Mock::new(Scenario::Typical, Pacing::Instant);
-    bench.board.link = Some(mock.link(Handle::current()));
+    bench.board.link = Some(Arc::<Says>::default().link());
     bench.comes(What::News(ThreadNews::CaughtUp));
     assert_eq!(kept(&bench), None, "that's another gateway's");
     bench.board.link = own;
@@ -1467,8 +1464,7 @@ async fn a_key_you_type_is_only_in_its_request_and_the_page_hears_how_it_went() 
 async fn one_block_shows_from_what_is_known_or_once_it_comes_or_says_why_not() {
     let thread = ThreadId::made_at(1);
     let at = |index| BlockRef { seq: 4, index };
-    let mock = Mock::new(Scenario::Typical, Pacing::Instant);
-    let link = mock.link(Handle::current());
+    let link = Arc::<Says>::default().link();
     let opens = |index, known| {
         let mut bench = bench(Threads::new());
         bench.page.open_only(&link, thread, at(index), known);
@@ -1512,8 +1508,7 @@ async fn an_attachment_thats_open_goes_when_its_thread_expires_unless_it_was_pas
         let mut threads = Threads::new();
         let thread = threads.thread("a", |_| {});
         let mut bench = bench(threads);
-        let mock = Mock::new(Scenario::Typical, Pacing::Instant);
-        let link = mock.link(Handle::current());
+        let link = Arc::<Says>::default().link();
         let block =
             json!({"type": "resource", "uri": uri, "mime": "text/plain", "data": {"text": "a"}});
         let shown = event(

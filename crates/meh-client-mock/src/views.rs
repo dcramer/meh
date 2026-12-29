@@ -1,5 +1,5 @@
 use super::{ThreadLog, folder::see};
-use crate::views::{CHANGE, FILE};
+use meh_client::views::{CHANGE, FILE};
 use meh_link::api::{
     Index, WorkerInfo,
     views::{Inside, LookAtPanel, Looked, Panels, Saw},

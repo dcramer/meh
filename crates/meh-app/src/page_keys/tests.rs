@@ -5,7 +5,8 @@ use crate::{
     shell::{At, Shell},
 };
 use gpui_kit::*;
-use meh_client::{html_page::PageAction, mock::Scenario};
+use meh_client::html_page::PageAction;
+use meh_client_mock::Scenario;
 use meh_link::api::members::Waiting;
 use meh_proto::id::{DeviceId, ThreadId};
 use std::{cell::Cell, prelude::v1::test, rc::Rc};

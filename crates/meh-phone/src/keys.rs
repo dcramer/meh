@@ -183,10 +183,8 @@ fn limits_of(index: &Index, key: KeyId, now_ms: u64) -> Option<Value> {
 mod tests {
     use super::*;
     use crate::profiles::{list, listed_as, ways_to_pay};
-    use meh_client::{
-        client_state::Stores,
-        mock::{Mock, Pacing, Scenario},
-    };
+    use meh_client::client_state::Stores;
+    use meh_client_mock::{Mock, Pacing, Scenario};
     use meh_proto::extension::{InstalledExtension, Package};
 
     async fn board() -> ClientState {

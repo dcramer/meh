@@ -8,6 +8,7 @@ files:
   - 'crates/meh-app/src/**'
   - 'crates/meh-app-web/src/**'
   - 'crates/meh-client/src/**'
+  - 'crates/meh-client-mock/src/**'
   - 'crates/meh-desktop/src/**'
   - 'crates/meh-phone/src/**'
   - 'crates/mehd/src/cli/**'

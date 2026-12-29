@@ -1,6 +1,6 @@
 use super::permissions::Permissions;
 use super::{keys, screen};
-use crate::{
+use meh_client::{
     fleet_fixture::{self, FleetFixture},
     now_ms,
     thread_artifacts::in_events,

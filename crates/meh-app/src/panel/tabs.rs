@@ -942,7 +942,7 @@ mod tests {
     #[test]
     fn returning_to_a_thread_restores_its_active_tab() {
         use crate::linux::mock_shell::{draws, runs_in_a_window, until};
-        use meh_client::mock::Scenario;
+        use meh_client_mock::Scenario;
 
         runs_in_a_window(
             "panel::tabs::tests::returning_to_a_thread_restores_its_active_tab",

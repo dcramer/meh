@@ -57,7 +57,6 @@ use meh_client::{
     formatting::sentence,
     html_page::RequestRef,
     link::{Following, Link, Network, Told},
-    mock::Mock,
     now_ms,
     oauth_callback::OAuthCallbackServer,
     search::{Looking, Typed},
@@ -72,6 +71,7 @@ use meh_client::{
     webview_inbound::{self, BlockRef},
     webview_outbound::{Host, Platform},
 };
+use meh_client_mock::Mock;
 use meh_link::{
     api::{
         InTurn, Said, Scope, ScreenRef, Whose,

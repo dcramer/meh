@@ -1,5 +1,5 @@
 use super::ThreadLog;
-use crate::link::Pretends;
+use meh_client::link::Pretends;
 use meh_link::{
     api::files::{About, UNKNOWN_KIND},
     icons::sum_of,

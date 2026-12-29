@@ -418,10 +418,8 @@ pub fn title(place: &Place, at: Option<&Value>, view: Option<&View>) -> (String,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_client::{
-        files::view_files::{CANT_SHOW, MOST, TOO_MANY},
-        mock::{Page, pages},
-    };
+    use meh_client::files::view_files::{CANT_SHOW, MOST, TOO_MANY};
+    use meh_client_mock::{Page, pages};
     use meh_link::api::views::{Clicked, Looked, Saw};
 
     fn change(path: &str, open: Value) -> Row {

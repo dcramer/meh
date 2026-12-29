@@ -4,7 +4,7 @@ use crate::{
     ui_inspector,
 };
 use gpui_kit::*;
-use meh_client::mock::{Scenario, pages};
+use meh_client_mock::{Scenario, pages};
 use meh_link::api::views::{Looked, Saw};
 use serde_json::{Value, json};
 use std::prelude::v1::test;

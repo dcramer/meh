@@ -89,7 +89,7 @@ impl Query for ThreadArtifacts {
     }
 }
 
-pub(crate) fn in_events(events: &[Event]) -> Vec<Artifact> {
+pub fn in_events(events: &[Event]) -> Vec<Artifact> {
     let mut all: Vec<Artifact> = vec![];
     for thing in events.iter().flat_map(Artifact::all_in) {
         all.retain(|before| !thing.replaces(before));

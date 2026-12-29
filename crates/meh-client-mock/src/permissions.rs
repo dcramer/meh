@@ -1,5 +1,5 @@
 use super::{LATER, Mock, Pacing, World, fixtures::ThreadLog, parse, reply};
-use crate::link::{Told, unavailable};
+use meh_client::link::{Told, unavailable};
 use meh_link::{
     api::{
         Endpoint as _, News,

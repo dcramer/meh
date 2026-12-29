@@ -4,10 +4,10 @@ use meh_client::{
     empty_states::{Moment, say},
     link::needs_a_newer_mehd,
     local::LocalStore,
-    mock::{Pacing, Scenario},
     outbox::{self, Outbox},
     views::{CHANGE, FILE},
 };
+use meh_client_mock::{Pacing, Scenario};
 use meh_link::{
     api::{
         Index, LastHere, News, OnScreen, Why,

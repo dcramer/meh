@@ -834,7 +834,7 @@ impl Shell {
                 self.reach(typed, window, cx)
             }
             Step::Another { code, by_hand, .. } => {
-                if let Some(scenario) = meh_client::mock::parse_link(&typed) {
+                if let Some(scenario) = meh_client_mock::parse_link(&typed) {
                     self.hub.update(cx, |hub, cx| hub.enter_mock(scenario, cx));
                     self.setup = None;
                     cx.notify();

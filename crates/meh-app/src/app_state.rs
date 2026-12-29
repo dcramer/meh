@@ -14,7 +14,6 @@ use meh_client::{
     drafts::{self, Arrived, Brings, Of},
     fleet_fixture::FleetFixture,
     link::{Link, Network, Told},
-    mock::{Mock, Pacing, Scenario},
     notifications::{self, History},
     pending_changes::Change,
     presence::PresenceTracker,
@@ -27,6 +26,7 @@ use meh_client::{
     thread_cache::ThreadCache,
     thread_commands::ToThread,
 };
+use meh_client_mock::{Mock, Pacing, Scenario};
 use meh_desktop::{
     prefs::{Folder, Prefs},
     setup,

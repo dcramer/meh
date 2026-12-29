@@ -71,7 +71,7 @@ pub fn whats(index: &Index, own: DeviceId, key: &str) -> Vec<What> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_client::mock::{Mock, Pacing, Scenario};
+    use meh_client_mock::{Mock, Pacing, Scenario};
 
     #[tokio::test]
     async fn a_phone_has_a_button_for_what_it_can_do_and_says_the_rest() {

@@ -230,7 +230,7 @@ fn one(index: &Index, id: DeviceId, device: &Device, own: DeviceId, now: u64) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_client::mock::{Mock, Pacing, Scenario};
+    use meh_client_mock::{Mock, Pacing, Scenario};
     use meh_link::{
         api::{AppInfo, members::Question},
         hardware::Hardware,

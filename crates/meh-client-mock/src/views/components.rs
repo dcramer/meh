@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::LazyLock;
 
-const SET: &str = include_str!("../../../../meh-extensions/parts.json");
+const SET: &str = include_str!("../../../meh-extensions/parts.json");
 pub(super) const EVERY_PART: &str = "own:every-part";
 
 #[derive(Deserialize)]

@@ -9,11 +9,8 @@ use crate::{
 use futures_channel::oneshot;
 use gpui_kit::{base::Root, *};
 use meh_app_web::web;
-use meh_client::{
-    access_revoked::AccessRevoked,
-    link::Told,
-    mock::{Mock, Pacing, Scenario},
-};
+use meh_client::{access_revoked::AccessRevoked, link::Told};
+use meh_client_mock::{Mock, Pacing, Scenario};
 use meh_desktop::{device_role::DeviceRole, setup::standing_here};
 use meh_link::{
     api::{Index, News},

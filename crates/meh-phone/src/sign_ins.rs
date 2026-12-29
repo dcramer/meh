@@ -298,7 +298,7 @@ pub fn named(id: &str) -> Option<SignInTo> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_client::mock::{Mock, Pacing, Scenario};
+    use meh_client_mock::{Mock, Pacing, Scenario};
 
     async fn index() -> Index {
         let mock = Mock::new(Scenario::SignIns, Pacing::Instant);

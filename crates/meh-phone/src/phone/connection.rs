@@ -13,11 +13,11 @@ use meh_client::{
     access_revoked::{AccessRevoked, AccessRevokedStore},
     client_state::Stores,
     link::{Link, Told, forget_this_app},
-    mock::{Mock, Pacing, Scenario},
     now_ms,
     search::Looking,
     skills::Offers,
 };
+use meh_client_mock::{Mock, Pacing, Scenario};
 use meh_link::{api::News, client::Paired, keys::DeviceKey, reporting};
 use serde_json::{Value, json};
 use std::time::Duration;

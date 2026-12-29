@@ -247,10 +247,8 @@ impl Screens {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_client::{
-        client_state::{ClientState, Stores},
-        mock::{Mock, Pacing, Scenario},
-    };
+    use meh_client::client_state::{ClientState, Stores};
+    use meh_client_mock::{Mock, Pacing, Scenario};
     use meh_link::api::Pointed;
     use meh_testing::soon;
     use serde_json::{Value, json};

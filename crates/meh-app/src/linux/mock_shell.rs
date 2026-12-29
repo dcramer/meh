@@ -9,7 +9,7 @@ use crate::{
 use futures_channel::oneshot;
 use gpui_kit::{base::Root, *};
 use meh_app_web::web;
-use meh_client::mock::{Pacing, Scenario};
+use meh_client_mock::{Pacing, Scenario};
 use meh_testing::{TestDir, blocks_until};
 use std::{
     process::ExitStatus,

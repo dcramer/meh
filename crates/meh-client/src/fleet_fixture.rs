@@ -23,7 +23,7 @@ const GROUPS: [&str; 3] = ["Work", "Personal", "Clients"];
 
 const AFTER_ANY_REAL_ONE_MS: u64 = 1 << 42;
 
-pub(crate) fn hardware() -> [Option<Hardware>; 7] {
+pub fn hardware() -> [Option<Hardware>; 7] {
     let gpu = |maker, name: &str, memory_gb, compute| Gpu {
         maker: Some(maker),
         name: Some(name.into()),
@@ -116,7 +116,7 @@ impl FleetFixture {
         Some(Self::of(size, AFTER_ANY_REAL_ONE_MS))
     }
 
-    pub(crate) fn of(size: usize, now: u64) -> Self {
+    pub fn of(size: usize, now: u64) -> Self {
         let member = |_| Member {
             project: ProjectId::made_at(now),
             profile: ProfileId::made_at(now),
