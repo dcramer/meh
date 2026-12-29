@@ -1,11 +1,11 @@
-import { onComputer } from "./computer.ts";
+import { onComputer } from "./remote-host.ts";
 import { el, icon, patch } from "./dom.ts";
 import { type ItemView, type ViewContext, drawParts } from "./item-view.ts";
 import type { Item, ItemOf } from "./items.ts";
 import { codeBlock, drawSaid } from "./markdown-view.ts";
 import { open as opens } from "./motion.ts";
 import { clockOn } from "./time.ts";
-import * as words from "./words.ts";
+import * as words from "./formatters.ts";
 
 export class SecretView implements ItemView {
   readonly el: HTMLElement;

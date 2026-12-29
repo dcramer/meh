@@ -4,13 +4,13 @@ import { TALLEST_IN_WORK_PX, Tiles } from "./gallery.ts";
 import { type ItemView, type ViewContext, drawParts } from "./item-view.ts";
 import { type Item, type ItemOf, type Picture, type PlacedStep, isRunning, withItsOwn } from "./items.ts";
 import { type Send } from "./markdown-view.ts";
-import { drawNotNow } from "./missing.ts";
+import { drawNotNow } from "./media-store.ts";
 import { open as opens } from "./motion.ts";
 import type { Block, Step, Widget } from "./proto.ts";
 import { drawStepBody } from "./step-output.ts";
 import { spent } from "./time.ts";
 import { drawWidget } from "./widget.ts";
-import * as words from "./words.ts";
+import * as words from "./formatters.ts";
 
 const shownTime = (ms: number | null) => (ms !== null && ms >= 1000 ? spent(ms) : "");
 

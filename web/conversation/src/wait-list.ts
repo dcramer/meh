@@ -2,7 +2,7 @@ import { el, icon, type IconName } from "./dom.ts";
 import type { ViewContext } from "./item-view.ts";
 import { open as opens } from "./motion.ts";
 import type { Id, WaitingItem, WaitingKind, WaitLink, WaitTarget } from "./proto.ts";
-import { waitingLine, waitingSummary, waitingTime, waitingTooltip } from "./words.ts";
+import { waitingLine, waitingSummary, waitingTime, waitingTooltip } from "./formatters.ts";
 
 const IS_OPEN = "waits";
 

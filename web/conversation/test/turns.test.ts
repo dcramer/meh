@@ -4,7 +4,7 @@ import { type Item, type ItemOf, type PlacedStep, type Turn, isPending, lead, pi
 import type { Archived, Block, Event, EventKind, GoalEnd, Made, PermissionEnd, PermissionRow, PrStatus, PullRequest, Sending, Step, SubthreadEnd, SubthreadNow } from "../src/proto.ts";
 import { type Queued, Turns } from "../src/turns.ts";
 import { Log } from "../src/log.ts";
-import { made, nextInPlan, restOfPlan, widgetTabLabels, worked } from "../src/words.ts";
+import { made, nextInPlan, restOfPlan, widgetTabLabels, worked } from "../src/formatters.ts";
 import { events, outlined, told } from "./from-rust.ts";
 import { MINUTE, delivered, failed, finished, hadNothing, interrupted, log, queued, reduced, replied, said, started, step, turnsOf, you } from "./log-of.ts";
 

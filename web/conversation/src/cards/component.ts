@@ -1,6 +1,6 @@
 import type { Send } from "../markdown-view.ts";
 import type { BesideBlock, Block, BlockRef } from "../proto.ts";
-import type { Frames } from "./frames.ts";
+import type { Frames } from "./iframe-registry.ts";
 
 export type Most = { lines: number; rows: number };
 export const IN_THREAD: Most = { lines: 200, rows: 50 };

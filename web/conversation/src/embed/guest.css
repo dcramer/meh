@@ -1,4 +1,4 @@
-@import "../look.css";
+@import "../theme-tokens.css";
 @import "../corners.css";
 
 :root { box-sizing: border-box !important; padding: 12px !important; }

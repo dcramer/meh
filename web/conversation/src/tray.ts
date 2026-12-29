@@ -5,10 +5,10 @@ import type { Goal, Id, Tell } from "./proto.ts";
 import { count } from "./time.ts";
 import { Drag } from "./tray/drag.ts";
 import { GoalRow } from "./tray/goal.ts";
-import { ReasonLine } from "./tray/reason.ts";
+import { ReasonLine } from "./tray/status-banner.ts";
 import { Sheet, type Summary } from "./tray/sheet.ts";
 import { type Move, type Queued, type Unsent, moved, textOf } from "./turns.ts";
-import { type Reason, asks, waitingFor } from "./words.ts";
+import { type Reason, asks, waitingFor } from "./formatters.ts";
 
 export type Does = "running" | "paused" | "starting" | "idle";
 

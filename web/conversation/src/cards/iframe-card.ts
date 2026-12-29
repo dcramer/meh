@@ -1,7 +1,7 @@
-import { Arrival, type File, read } from "../arrival.ts";
+import { Arrival, type File, read } from "../media-loader.ts";
 import { type IconName, el, icon } from "../dom.ts";
-import { blobUrl, redraw, whenBack } from "../missing.ts";
-import { PictureView, tellDrawn } from "../picture.ts";
+import { blobUrl, redraw, whenBack } from "../media-store.ts";
+import { PictureView, tellDrawn } from "../image-loader.ts";
 import type { Block, Data, FrameOf, MediaIs } from "../proto.ts";
 import type { Its } from "./component.ts";
 

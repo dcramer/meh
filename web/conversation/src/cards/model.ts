@@ -1,8 +1,8 @@
-import { apart } from "../picture.ts";
+import { apart } from "../image-loader.ts";
 import { AppFrame, type Speaks } from "./app.ts";
 import type { Component, Files } from "./component.ts";
-import { previewIn } from "./framed.ts";
-import { CARD } from "./says.ts";
+import { previewIn } from "./iframe-card.ts";
+import { CARD } from "./protocol.ts";
 
 export const model: Component<Files> = {
   has: () => "line",

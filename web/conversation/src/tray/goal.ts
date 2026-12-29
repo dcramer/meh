@@ -1,7 +1,7 @@
 import { el, icon, iconButton } from "../dom.ts";
 import type { Send } from "../markdown-view.ts";
 import type { Goal } from "../proto.ts";
-import { setAgo } from "../words.ts";
+import { setAgo } from "../formatters.ts";
 import { Drawer } from "./drawer.ts";
 
 const LONGEST = 4096;

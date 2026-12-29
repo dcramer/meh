@@ -32,8 +32,8 @@ const inScript = (js) => js.trim().replaceAll("</script", "<\\/script");
 
 export async function bundleShown() {
   const [script, style, face] = await Promise.all([
-    esbuild.build({ ...OPTIONS, entryPoints: [here("src/shown/page.ts")], format: "iife" }),
-    esbuild.build({ ...OPTIONS, entryPoints: [here("src/shown/page.css")] }),
+    esbuild.build({ ...OPTIONS, entryPoints: [here("src/embed/guest.ts")], format: "iife" }),
+    esbuild.build({ ...OPTIONS, entryPoints: [here("src/embed/guest.css")] }),
     fonts(),
   ]);
   return `<!doctype html><style>${face}${style.outputFiles[0].text.trim()}</style><script>${inScript(script.outputFiles[0].text)}</script>\n`;

@@ -5,9 +5,9 @@ import { Tiles } from "./gallery.ts";
 import { type ItemView, type ViewContext, drawSender, row } from "./item-view.ts";
 import { type Item, type ItemOf, type Picture, type Placed, answersOf, isFile, isPending, isPicture, textsOf } from "./items.ts";
 import { MarkdownView, drawSaid } from "./markdown-view.ts";
-import { Stamp } from "./stamp.ts";
+import { Stamp } from "./message-meta.ts";
 import { fully } from "./time.ts";
-import { asks, setsGoal, withoutCommand } from "./words.ts";
+import { asks, setsGoal, withoutCommand } from "./formatters.ts";
 
 const SHORT = { chars: 300, lines: 6 };
 const HIDES_AT_LEAST = { yours: 2, theirs: 60 };

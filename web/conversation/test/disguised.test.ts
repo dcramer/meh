@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { disguised } from "../src/disguised.ts";
+import { disguised } from "../src/link-spoof.ts";
 
 test("a link that names another site than it goes to says where it goes", () => {
   for (const [label, url, host] of [

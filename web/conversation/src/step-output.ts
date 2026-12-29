@@ -1,13 +1,13 @@
 import { IN_THREAD } from "./cards/component.ts";
 import { drawValue } from "./cards/data.ts";
-import { cut } from "./cards/words.ts";
+import { cut } from "./cards/text-loader.ts";
 import { el } from "./dom.ts";
 import type { ViewContext } from "./item-view.ts";
 import { linked } from "./links.ts";
 import { target } from "./markdown.ts";
 import { type Send, codeBlock, diff } from "./markdown-view.ts";
 import type { Block, Step } from "./proto.ts";
-import * as words from "./words.ts";
+import * as words from "./formatters.ts";
 
 const LINES_AT_FIRST = 20;
 

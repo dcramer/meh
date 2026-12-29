@@ -1,12 +1,12 @@
-import { Arrival } from "../arrival.ts";
+import { Arrival } from "../media-loader.ts";
 import { type IconName, el, icon, iconButton, name } from "../dom.ts";
 import { nameOf } from "../gallery.ts";
 import type { Picture } from "../items.ts";
 import { type Send, copyButton } from "../markdown-view.ts";
-import { drawCleared } from "../missing.ts";
-import { PictureView, tellDrawn } from "../picture.ts";
-import * as words from "../words.ts";
-import { Hands } from "./hands.ts";
+import { drawCleared } from "../media-store.ts";
+import { PictureView, tellDrawn } from "../image-loader.ts";
+import * as words from "../formatters.ts";
+import { Hands } from "./gestures.ts";
 import { Strip } from "./strip.ts";
 import { type Point, WHOLE, type Zoom, isWhole, within, zoomed } from "./zoom.ts";
 

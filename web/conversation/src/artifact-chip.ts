@@ -3,7 +3,7 @@ import { linked } from "./links.ts";
 import type { Send } from "./markdown-view.ts";
 import { toned } from "./pr-view.ts";
 import type { Fact, Made } from "./proto.ts";
-import { initial } from "./words.ts";
+import { initial } from "./formatters.ts";
 
 export function drawMade({ title, icon, tone, says, more, facts, link }: Made, send: Send): HTMLElement {
   const mark = toned(icon as IconName, tone);

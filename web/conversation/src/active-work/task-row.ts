@@ -5,7 +5,7 @@ import type { PlacedStep } from "../items.ts";
 import { open as opens } from "../motion.ts";
 import type { BackgroundTask, Printed, WorkflowProgress } from "../proto.ts";
 import { drawCells } from "../step-view.ts";
-import { lastOutput, lastStep, latest, running, stepLine } from "../words.ts";
+import { lastOutput, lastStep, latest, running, stepLine } from "../formatters.ts";
 import { WorkflowSteps } from "./workflow-steps.ts";
 
 const STOPS_WITHIN_MS = 10_000;

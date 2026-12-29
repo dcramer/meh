@@ -1,6 +1,6 @@
-import { whyNot } from "./computer.ts";
+import { whyNot } from "./remote-host.ts";
 import { type IconName, el, icon } from "./dom.ts";
-import { isWords } from "./cards/kinds.ts";
+import { isWords } from "./cards/mime.ts";
 import { target } from "./markdown.ts";
 import type { Block, Data, Id } from "./proto.ts";
 

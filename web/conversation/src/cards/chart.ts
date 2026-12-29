@@ -1,7 +1,7 @@
 import { el, make } from "../dom.ts";
 import type { Component, Files } from "./component.ts";
 import { drawJson, drawValue } from "./data.ts";
-import { fromWords } from "./words.ts";
+import { fromWords } from "./text-loader.ts";
 
 export interface Chart {
   type: "bar" | "line";

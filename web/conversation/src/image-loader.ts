@@ -1,9 +1,9 @@
 import { thumbHashToDataURL } from "thumbhash";
 import { el } from "./dom.ts";
 import { target } from "./markdown.ts";
-import { address, ask, blobUrl, fileUrl, isCleared, wasCleared, wentWithThread } from "./missing.ts";
+import { address, ask, blobUrl, fileUrl, isCleared, wasCleared, wentWithThread } from "./media-store.ts";
 import type { Block, MediaIs, Size } from "./proto.ts";
-import { bytes } from "./words.ts";
+import { bytes } from "./formatters.ts";
 
 export type Trouble = "cleared" | "no preview" | "not now";
 export type Apart = { key: string; bytes: number; preview: string; light: string; original: string };

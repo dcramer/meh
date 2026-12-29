@@ -1,6 +1,6 @@
 import type { Look } from "../proto.ts";
-import { wear } from "../wear.ts";
-import { type Measured, isNewHeight } from "./height.ts";
+import { wear } from "../apply-theme.ts";
+import { type Measured, isNewHeight } from "./auto-height.ts";
 
 const root = document.documentElement;
 

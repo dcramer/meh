@@ -1,8 +1,8 @@
 import { el, icon, inUse, isNewTab, patch, setIcon } from "./dom.ts";
-import { AwayView } from "./away-view.ts";
+import { AwayView } from "./lazy-turn-view.ts";
 import { clock } from "./clock.ts";
 import { GalleryView } from "./gallery.ts";
-import { Glimpses } from "./glimpses.ts";
+import { Glimpses } from "./thumbnail-strip.ts";
 import { CardView, type ItemView, LineView, PlanView, type ViewContext, drawMark, drawParts } from "./item-view.ts";
 import { PermissionView } from "./permission-view.ts";
 import { type Ask, type Item, type ItemOf, type Stretch, type Turn, answersOf, isAsk, isDoingSomething, isMade, isPending, lead, picturesIn, runningNow, stretches, textsOf } from "./items.ts";
@@ -10,7 +10,7 @@ import { linked } from "./links.ts";
 import { drawSaid } from "./markdown-view.ts";
 import { MessageView } from "./message-view.ts";
 import { arrive } from "./motion.ts";
-import { drawMade } from "./made-view.ts";
+import { drawMade } from "./artifact-chip.ts";
 import { prIcon } from "./pr-view.ts";
 import { StepsView, close, isOpened, openTo, shownSteps } from "./step-view.ts";
 import { ResultsView } from "./results-view.ts";
@@ -18,10 +18,10 @@ import { ScreenView } from "./screen-view.ts";
 import { DismissedView } from "./dismissed-view.ts";
 import { SecretView } from "./secret-view.ts";
 import { SuggestionsView } from "./suggestions-view.ts";
-import { Stamp } from "./stamp.ts";
+import { Stamp } from "./message-meta.ts";
 import type { Spot } from "./turns.ts";
 import { WidgetShelfView } from "./widget.ts";
-import * as words from "./words.ts";
+import * as words from "./formatters.ts";
 
 const saysItWorked = (turn: Turn, { work, settled }: Stretch) => work.size > 0 || (!settled && turn.state === "running");
 

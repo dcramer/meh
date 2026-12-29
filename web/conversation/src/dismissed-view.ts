@@ -3,7 +3,7 @@ import { type ItemView, type ViewContext, drawParts } from "./item-view.ts";
 import type { Item, ItemOf } from "./items.ts";
 import { MarkdownView } from "./markdown-view.ts";
 import { open as opens } from "./motion.ts";
-import * as words from "./words.ts";
+import * as words from "./formatters.ts";
 
 export class DismissedView implements ItemView {
   readonly el: HTMLElement;

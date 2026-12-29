@@ -1,7 +1,7 @@
-import { Arrival } from "../arrival.ts";
+import { Arrival } from "../media-loader.ts";
 import { el } from "../dom.ts";
-import { address, redraw } from "../missing.ts";
-import { whenSeen } from "../picture.ts";
+import { address, redraw } from "../media-store.ts";
+import { whenSeen } from "../image-loader.ts";
 import type { Block } from "../proto.ts";
 import type { Component, Files } from "./component.ts";
 

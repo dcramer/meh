@@ -2,9 +2,9 @@ import { clock } from "../clock.ts";
 import { el, icon, patch } from "../dom.ts";
 import { type ViewContext, drawParts } from "../item-view.ts";
 import type { WorkflowAgent, WorkflowProgress, WorkflowStep } from "../proto.ts";
-import { ARE_SHOWN, isMany } from "../rest.ts";
+import { ARE_SHOWN, isMany } from "../overflow-toggle.ts";
 import { count } from "../time.ts";
-import { agentActivity, modelName, running } from "../words.ts";
+import { agentActivity, modelName, running } from "../formatters.ts";
 
 type Mark = Parameters<typeof icon>[0];
 type Row = { key?: string; mark?: Mark; name: string; detail?: Node[]; time?: string; isOpen?: boolean; is?: string };

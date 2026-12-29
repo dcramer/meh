@@ -1,6 +1,6 @@
 import type { Event, EventKind, Sender, Step, Usage } from "../src/proto.ts";
 import { Turns } from "../src/turns.ts";
-import type { Part } from "../src/words.ts";
+import type { Part } from "../src/formatters.ts";
 
 export const MINUTE = 60_000;
 export const usage: Usage = { input: 0, output: 0, cache_read: 0, cache_write: 0 };

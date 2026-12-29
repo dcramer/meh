@@ -1,4 +1,4 @@
-import { placesFor } from "./computer.ts";
+import { placesFor } from "./remote-host.ts";
 import { type IconName, el, icon } from "./dom.ts";
 import { linkAt } from "./links.ts";
 import type { Send } from "./markdown-view.ts";

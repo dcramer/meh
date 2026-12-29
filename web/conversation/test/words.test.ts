@@ -4,7 +4,7 @@ import type { Block, EventKind, Names, PullRequest, Step } from "../src/proto.ts
 import { type PlacedStep, type Turn, needsFix, runningNow, stretches } from "../src/items.ts";
 import { clock, spent } from "../src/time.ts";
 import { Turns } from "../src/turns.ts";
-import { asks, gallery, headline, inlineStatusParts, lastOutput, latest, liveThought, made, madeBy, modelChanged, paused, pullRequest, quoted, setsGoal, status, stepLine, testResult, running, took, unanswered, waitingLine, waitingSummary, waitingTime, waitingTooltip, whyNotGoing, worked } from "../src/words.ts";
+import { asks, gallery, headline, inlineStatusParts, lastOutput, latest, liveThought, made, madeBy, modelChanged, paused, pullRequest, quoted, setsGoal, status, stepLine, testResult, running, took, unanswered, waitingLine, waitingSummary, waitingTime, waitingTooltip, whyNotGoing, worked } from "../src/formatters.ts";
 import { PR } from "../src/pr-status.ts";
 import { prIconOf } from "../src/pr-view.ts";
 import { prints, pulls } from "./from-rust.ts";

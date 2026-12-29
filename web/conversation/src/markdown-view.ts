@@ -1,13 +1,13 @@
 import type { Call } from "./proto.ts";
 import { type IconName, el, grows, icon, iconButton, isNewTab, name, patch, patchInto, setIcon } from "./dom.ts";
-import { type Way, wayOf } from "./direction.ts";
-import { disguised } from "./disguised.ts";
+import { type Way, wayOf } from "./bidi.ts";
+import { disguised } from "./link-spoof.ts";
 import { type Inline, type Md, type Options, type Target, inline, parse } from "./markdown.ts";
 import { linesOf } from "./diff.ts";
 import { highlightCode } from "./syntax.ts";
 import { open as opens } from "./motion.ts";
-import { offsetOf, settledIn } from "./settled.ts";
-import { whose } from "./computer.ts";
+import { offsetOf, settledIn } from "./stable-blocks.ts";
+import { whose } from "./remote-host.ts";
 import { openLink } from "./links.ts";
 
 export type Send = (call: Call) => void;

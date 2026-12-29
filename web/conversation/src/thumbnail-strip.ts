@@ -2,8 +2,8 @@ import { el } from "./dom.ts";
 import { MOST_TILES, nameOf, src } from "./gallery.ts";
 import type { ViewContext } from "./item-view.ts";
 import type { Picture } from "./items.ts";
-import { redraw, whenBack } from "./missing.ts";
-import { PictureView, type Trouble, isPictureCleared } from "./picture.ts";
+import { redraw, whenBack } from "./media-store.ts";
+import { PictureView, type Trouble, isPictureCleared } from "./image-loader.ts";
 
 export class Glimpses {
   readonly el = el("div", { class: "glimpses", hidden: true });

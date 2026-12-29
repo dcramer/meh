@@ -1,8 +1,8 @@
 import { el } from "./dom.ts";
 import type { Send } from "./markdown-view.ts";
-import { ask, drawNotNow, isCleared, wasCleared } from "./missing.ts";
+import { ask, drawNotNow, isCleared, wasCleared } from "./media-store.ts";
 import type { Comes } from "./proto.ts";
-import { Ring } from "./ring.ts";
+import { Ring } from "./progress-ring.ts";
 
 export type File = { at: string; bytes: number };
 type Heard = (comes: Comes) => void;

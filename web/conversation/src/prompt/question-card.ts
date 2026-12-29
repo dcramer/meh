@@ -1,6 +1,6 @@
 import { type Panel, nameOf, openingIcon } from "../cards/card.ts";
 import { el, icon, iconButton, isNewTab } from "../dom.ts";
-import { standOut } from "../headline.ts";
+import { standOut } from "../lead-paragraph.ts";
 import type { ItemOf } from "../items.ts";
 import { MarkdownView, type Send, drawSaid } from "../markdown-view.ts";
 import type { Answering, Id } from "../proto.ts";

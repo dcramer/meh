@@ -21,10 +21,10 @@ elements at all. The page follows the end, or keeps what you're reading still.
 | | |
 | --- | --- |
 | `src/turns.ts`, `src/items.ts` | The thread as turns |
-| `src/words.ts` | Every sentence about what happened |
+| `src/formatters.ts` | Every sentence about what happened |
 | `src/view.ts`, `src/turn-view.ts`, `src/dom.ts` | Drawing |
 | `src/scroll.ts` | Following, and staying still |
-| `src/shown/` | What goes before a page an agent made. Built to `shown.html` |
+| `src/embed/` | What goes before a page an agent made. Built to `shown.html` |
 
 A new state only needs a scene in [`dev/scenes.ts`](dev/scenes.ts): tests open each one at every width, from 280 pixels.
 

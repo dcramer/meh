@@ -3,7 +3,7 @@ import type { Block } from "../proto.ts";
 import { drawCode } from "./code.ts";
 import type { Component, Files, Most } from "./component.ts";
 import { drawRows } from "./table.ts";
-import { fromWords } from "./words.ts";
+import { fromWords } from "./text-loader.ts";
 
 export function drawValue(value: unknown, most: Most): HTMLElement {
   const rows = asRows(value);

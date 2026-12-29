@@ -1,7 +1,7 @@
 import { el } from "../dom.ts";
 import { nameOf } from "../gallery.ts";
 import type { Picture } from "../items.ts";
-import { PictureView } from "../picture.ts";
+import { PictureView } from "../image-loader.ts";
 
 export class Strip {
   readonly el = el("div", { class: "viewer-strip" });

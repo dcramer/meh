@@ -1,4 +1,4 @@
-import { placesFor } from "./computer.ts";
+import { placesFor } from "./remote-host.ts";
 import type { Send } from "./markdown-view.ts";
 
 export const linkAt = (node: Element): string | null => node.closest<HTMLElement>("[data-url]")?.dataset.url ?? null;

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { type Item, type Turn, isRunning, lead, picturesIn, runningNow, stretches, withItsOwn } from "../src/items.ts";
 import type { BackgroundTask, Block, Event, EventKind } from "../src/proto.ts";
 import { Turns } from "../src/turns.ts";
-import { made, status, stepLine, worked } from "../src/words.ts";
+import { made, status, stepLine, worked } from "../src/formatters.ts";
 import { MINUTE, failed, finished, interrupted, queued, delivered, replied, said, started, you } from "./log-of.ts";
 
 const HISTORIES = 1000;

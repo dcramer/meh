@@ -1,13 +1,13 @@
 import { clock, clockElsewhere } from "./clock.ts";
 import { el } from "./dom.ts";
-import { TaskRow } from "./going/task-row.ts";
+import { TaskRow } from "./active-work/task-row.ts";
 import type { ViewContext } from "./item-view.ts";
 import type { Going, PlacedStep } from "./items.ts";
 import { slide } from "./motion.ts";
-import { Rest, SUBTHREADS_SHOWN } from "./rest.ts";
+import { Rest, SUBTHREADS_SHOWN } from "./overflow-toggle.ts";
 import { type Mark, SubthreadRow, dot } from "./subthread-row.ts";
 import type { BackgroundTask, Printed, WorkflowProgress } from "./proto.ts";
-import { beside, running } from "./words.ts";
+import { beside, running } from "./formatters.ts";
 
 const IS_OPEN = "going";
 

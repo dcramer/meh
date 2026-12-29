@@ -3,11 +3,11 @@ import { type ItemView, type ViewContext, row } from "./item-view.ts";
 import type { Item, ItemOf, PlacedWidget } from "./items.ts";
 import { linked } from "./links.ts";
 import { type Send, copyButton } from "./markdown-view.ts";
-import { drawNotNow } from "./missing.ts";
+import { drawNotNow } from "./media-store.ts";
 import type { Widget, WidgetRow, WidgetStat, WidgetTone } from "./proto.ts";
-import { ARE_SHOWN, isMany } from "./rest.ts";
+import { ARE_SHOWN, isMany } from "./overflow-toggle.ts";
 import { drawStepOutput } from "./step-output.ts";
-import { widgetTabLabels } from "./words.ts";
+import { widgetTabLabels } from "./formatters.ts";
 
 const SEARCH_THRESHOLD = 8;
 

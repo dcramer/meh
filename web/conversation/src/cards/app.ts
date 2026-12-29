@@ -1,13 +1,13 @@
-import { type File, read } from "../arrival.ts";
-import { asDataUrl } from "../picture.ts";
+import { type File, read } from "../media-loader.ts";
+import { asDataUrl } from "../image-loader.ts";
 import { el } from "../dom.ts";
 import { target } from "../markdown.ts";
 import type { Block, Data, FrameOf, MediaIs } from "../proto.ts";
 import type { Component, Its } from "./component.ts";
-import { type Need, type Preview, TALLEST_IN_THREAD, Framed, fileOf, previewIn } from "./framed.ts";
-import { type AppMethod, keyOf } from "./frames.ts";
-import { isWords } from "./kinds.ts";
-import { CARD, DRAWN, PROTOCOL } from "./says.ts";
+import { type Need, type Preview, TALLEST_IN_THREAD, Framed, fileOf, previewIn } from "./iframe-card.ts";
+import { type AppMethod, keyOf } from "./iframe-registry.ts";
+import { isWords } from "./mime.ts";
+import { CARD, DRAWN, PROTOCOL } from "./protocol.ts";
 
 const HEIGHT = { least: 40, first: 240, most: 640 };
 const READ_FIRST_MS = 500;

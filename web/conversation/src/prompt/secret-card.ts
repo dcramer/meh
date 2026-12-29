@@ -1,4 +1,4 @@
-import { isAway, onComputer } from "../computer.ts";
+import { isAway, onComputer } from "../remote-host.ts";
 import { el, iconButton, name, setIcon } from "../dom.ts";
 import type { ItemOf } from "../items.ts";
 import { type Send, drawSaid } from "../markdown-view.ts";

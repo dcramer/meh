@@ -1,4 +1,4 @@
-import { kindOf } from "./cards/kinds.ts";
+import { kindOf } from "./cards/mime.ts";
 import type { BesideBlock, Block, BlockRef, CutOff, Delivered, Id, ModelChoice, Made, PermissionRow, PlanItem, PullRequest, Sender, Step, SubthreadEnd, SubthreadNow, Suggestion, Widget } from "./proto.ts";
 import { PR } from "./pr-status.ts";
 import { parse } from "./markdown.ts";

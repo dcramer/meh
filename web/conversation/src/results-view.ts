@@ -3,8 +3,8 @@ import { type ItemView, type ViewContext, row } from "./item-view.ts";
 import { type Item, type ItemOf, type Result, shownResults } from "./items.ts";
 import { type Mark, SubthreadRow } from "./subthread-row.ts";
 import type { Id, SubthreadEnd } from "./proto.ts";
-import { Rest, SUBTHREADS_SHOWN } from "./rest.ts";
-import { beside, took } from "./words.ts";
+import { Rest, SUBTHREADS_SHOWN } from "./overflow-toggle.ts";
+import { beside, took } from "./formatters.ts";
 
 const MARKS: Record<SubthreadEnd, Mark> = { finished: "done", stopped: "stopped", failed: "failed" };
 

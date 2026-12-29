@@ -3,7 +3,7 @@ import { shownPathOf } from "../items.ts";
 import { MarkdownView, type ResolveFile, type Send } from "../markdown-view.ts";
 import type { BesideBlock, Block } from "../proto.ts";
 import type { Component, Files, Its } from "./component.ts";
-import { fromWords } from "./words.ts";
+import { fromWords } from "./text-loader.ts";
 
 function resolveRelative(base: string, raw: string): string | null {
   const stripped = raw.split(/[?#]/)[0]!.replace(/:\d+(?:[:-]\d+)*$/, "").replace(/\\/g, "/");

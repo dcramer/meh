@@ -3,7 +3,7 @@ import { el, patch } from "./dom.ts";
 import { TALLEST_IN_WORK_PX, Tiles } from "./gallery.ts";
 import { type ItemView, type ViewContext, row } from "./item-view.ts";
 import type { Item, ItemOf } from "./items.ts";
-import { PictureView } from "./picture.ts";
+import { PictureView } from "./image-loader.ts";
 
 export class ScreenView implements ItemView {
   readonly el: HTMLElement;

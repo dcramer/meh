@@ -1,6 +1,6 @@
 import { el } from "../dom.ts";
 import type { Component, Files, Most } from "./component.ts";
-import { fromWords } from "./words.ts";
+import { fromWords } from "./text-loader.ts";
 
 export function readRows(text: string, separator: string, most: Most): string[][] {
   const rows: string[][] = [[]];

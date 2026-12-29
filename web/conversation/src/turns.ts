@@ -1,6 +1,6 @@
 import type { BackgroundTask, BesideBlock, Block, Event, EventKind, FileChange, GoalEnd, Id, Live, Made, PermissionEnd, PermissionRow, PullRequest, ScreenRef, Sender, Sending, Step, SubthreadNow, Wait, Widget } from "./proto.ts";
 import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Going, type Result, type Turn, isDone, isFile, isGoing, isNews, isPage, isPicture, isPinnedResult, isRunning, isSamePr, lastWords, lastingName, needsFix, shownPathOf, standsAlone, withItsOwn } from "./items.ts";
-import { introduction, isOutsidePath } from "./words.ts";
+import { introduction, isOutsidePath } from "./formatters.ts";
 import { date } from "./time.ts";
 
 export type Unsent = Pick<Sending, "goes_back" | "busy" | "waits_for" | "not_sent">;

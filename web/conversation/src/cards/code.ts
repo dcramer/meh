@@ -1,6 +1,6 @@
 import { el } from "../dom.ts";
 import type { Component, Files, Most } from "./component.ts";
-import { cut, fromWords } from "./words.ts";
+import { cut, fromWords } from "./text-loader.ts";
 
 export const drawCode = (text: string, most: Most) => el("pre", { class: "code" }, cut(text, most));
 

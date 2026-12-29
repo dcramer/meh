@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parse } from "../src/markdown.ts";
-import { offsetOf, settledIn } from "../src/settled.ts";
+import { offsetOf, settledIn } from "../src/stable-blocks.ts";
 
 function arriving(text: string, ends: number[]): string[][] {
   let at = 0;

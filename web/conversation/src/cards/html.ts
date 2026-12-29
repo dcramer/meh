@@ -1,8 +1,8 @@
 import { el } from "../dom.ts";
 import type { FrameOf } from "../proto.ts";
 import type { Component, Files, Its } from "./component.ts";
-import { type Need, TALLEST_IN_THREAD, Framed, fileOf } from "./framed.ts";
-import { keyOf } from "./frames.ts";
+import { type Need, TALLEST_IN_THREAD, Framed, fileOf } from "./iframe-card.ts";
+import { keyOf } from "./iframe-registry.ts";
 
 const HEIGHT = { least: 40, first: 240, most: 2000 };
 const HIDES_AT_LEAST = 80;

@@ -1,5 +1,5 @@
 import type { AppReply, BlockRef, Call, FrameOf, Host, Look } from "../proto.ts";
-import type { Framed } from "./framed.ts";
+import type { Framed } from "./iframe-card.ts";
 
 export type AppMethod = Extract<Call, { call: "app" }>["method"];
 

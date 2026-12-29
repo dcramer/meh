@@ -1,8 +1,8 @@
-import { Arrival, read } from "../arrival.ts";
+import { Arrival, read } from "../media-loader.ts";
 import { el } from "../dom.ts";
-import { whenIdle } from "../idle.ts";
-import { blobUrl, redraw } from "../missing.ts";
-import { whenSeen } from "../picture.ts";
+import { whenIdle } from "../idle-queue.ts";
+import { blobUrl, redraw } from "../media-store.ts";
+import { whenSeen } from "../image-loader.ts";
 import type { Files, Its, Most } from "./component.ts";
 
 const DRAWN_AT_ONCE = 20_000;

@@ -1,7 +1,7 @@
 import { el } from "./dom.ts";
 import type { ItemView, ViewContext } from "./item-view.ts";
 import type { ItemOf } from "./items.ts";
-import { drawNotNow } from "./missing.ts";
+import { drawNotNow } from "./media-store.ts";
 
 export class AwayView implements ItemView {
   readonly el: HTMLElement;

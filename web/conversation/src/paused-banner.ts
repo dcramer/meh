@@ -3,7 +3,7 @@ import { el, icon } from "./dom.ts";
 import type { Send } from "./markdown-view.ts";
 import { arrive } from "./motion.ts";
 import { dot } from "./subthread-row.ts";
-import { held as say } from "./words.ts";
+import { held as say } from "./formatters.ts";
 
 export class HeldLine {
   readonly el: HTMLElement;

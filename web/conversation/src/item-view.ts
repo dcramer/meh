@@ -1,6 +1,6 @@
-import type { Frames } from "./cards/frames.ts";
-import type { Asking } from "./asking.ts";
-import type { Asks, WholeSteps } from "./asks.ts";
+import type { Frames } from "./cards/iframe-registry.ts";
+import type { Asking } from "./prompt.ts";
+import type { Asks, WholeSteps } from "./request-cache.ts";
 import type { Block, BlockRef, GalleryItem, Names, PullRequest, Sender } from "./proto.ts";
 import { drawCard } from "./cards/card.ts";
 import { type IconName, el, icon, patch, setIcon } from "./dom.ts";
@@ -10,9 +10,9 @@ import { goesOutside, linked, openLink } from "./links.ts";
 import { target } from "./markdown.ts";
 import { type Send, drawLink, drawSaid } from "./markdown-view.ts";
 import { prIcon } from "./pr-view.ts";
-import { ARE_SHOWN, Rest, isMany } from "./rest.ts";
+import { ARE_SHOWN, Rest, isMany } from "./overflow-toggle.ts";
 import { clockOn } from "./time.ts";
-import * as words from "./words.ts";
+import * as words from "./formatters.ts";
 
 export interface ViewContext {
   send: Send;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { wayOf } from "../src/direction.ts";
+import { wayOf } from "../src/bidi.ts";
 import { parse } from "../src/markdown.ts";
 
 const way = (source: string) => wayOf(parse(source)[0]!);

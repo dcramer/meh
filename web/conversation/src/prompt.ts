@@ -1,12 +1,12 @@
-import { QuestionCard } from "./asking/card.ts";
-import { SecretCard } from "./asking/secret.ts";
+import { QuestionCard } from "./prompt/question-card.ts";
+import { SecretCard } from "./prompt/secret-card.ts";
 import type { Panel } from "./cards/card.ts";
 import { el, icon } from "./dom.ts";
 import type { Ask } from "./items.ts";
 import { type Send, drawSaid } from "./markdown-view.ts";
 import type { Answering, Id } from "./proto.ts";
 import type { Way } from "./scroll.ts";
-import { asks } from "./words.ts";
+import { asks } from "./formatters.ts";
 
 export class Asking {
   readonly line: HTMLButtonElement;

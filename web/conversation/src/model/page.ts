@@ -1,7 +1,7 @@
-import { CARD, DRAWN, PROTOCOL } from "../cards/says.ts";
+import { CARD, DRAWN, PROTOCOL } from "../cards/protocol.ts";
 import type { Look } from "../proto.ts";
-import { wear } from "../wear.ts";
-import { Shown } from "./shown.ts";
+import { wear } from "../apply-theme.ts";
+import { Shown } from "./gltf-renderer.ts";
 
 const root = document.documentElement;
 

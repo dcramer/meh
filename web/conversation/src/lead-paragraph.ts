@@ -1,4 +1,4 @@
-import { type Span, headline, isShort } from "./words.ts";
+import { type Span, headline, isShort } from "./formatters.ts";
 
 type Leaf = { node: Text | HTMLBRElement; said: string };
 

@@ -1,5 +1,5 @@
 import { el, setIcon } from "../dom.ts";
-import type { Reason } from "../words.ts";
+import type { Reason } from "../formatters.ts";
 
 export class ReasonLine {
   readonly el: HTMLElement;

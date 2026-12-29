@@ -2,10 +2,10 @@ import { nameOf as nameOfCard } from "./cards/card.ts";
 import { el, icon, isNewTab, patch } from "./dom.ts";
 import { type ItemView, type ViewContext, drawParts, row } from "./item-view.ts";
 import type { Item, ItemOf, Picture } from "./items.ts";
-import { address, drawNotNow, redraw } from "./missing.ts";
-import { PictureView, type Trouble, apart, findsIfCleared, isPictureCleared } from "./picture.ts";
+import { address, drawNotNow, redraw } from "./media-store.ts";
+import { PictureView, type Trouble, apart, findsIfCleared, isPictureCleared } from "./image-loader.ts";
 import type { GalleryItem } from "./proto.ts";
-import * as words from "./words.ts";
+import * as words from "./formatters.ts";
 
 export function galleryItems(pictures: readonly Picture[]): GalleryItem[] {
   return pictures.map((picture) => {
