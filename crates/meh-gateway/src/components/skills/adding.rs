@@ -47,7 +47,8 @@ const ANOTHER_ACCOUNT: &str = "it was read with another account than the one tha
 const ISNT_LISTED: &str = "that repository isn't in their skills any more";
 const CONNECTOR_IS_GONE: &str = "that connector isn't used in this project any more";
 const CONNECTOR_CHANGED: &str = "that connector, its sign-in or its key changed since";
-const MAY_BE_ANOTHER: &str = "another repository may have that name now than the one in their extensions. They can change that under Settings > Extensions";
+const MAY_BE_ANOTHER: &str = "another repository may have that name now than the one in their extensions. If it's the right one, they can add it under Settings > Skills";
+const CANT_TELL_YET: &str = "GitHub can't say right now if that's the repository in their extensions. Ask again later, an hour at most";
 const HAS_NO_FILES: &str = "its files aren't there any more. Ask for it again";
 const NO_ROOM: &str = "the gateway already keeps 1 GB of skills. Turn one off first";
 const MOST_NAMED: usize = 5;
@@ -373,6 +374,9 @@ impl AddSkills {
             let may_be_another = view.read(|db| repositories::may_be_another(db, &listed, &now));
             return match may_be_another {
                 Ok(false) => Ok(()),
+                Ok(true) if github_id(repository.id).is_none() => {
+                    Err(Moot::Gone(CANT_TELL_YET.to_owned()))
+                }
                 _ => Err(Moot::Gone(MAY_BE_ANOTHER.to_owned())),
             };
         };

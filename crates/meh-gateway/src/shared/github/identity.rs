@@ -229,7 +229,7 @@ impl GitHub {
         }
     }
 
-    pub async fn names_another(
+    pub async fn may_name_another(
         &self,
         listed: &str,
         known: &KnownRepository,
@@ -247,8 +247,7 @@ impl GitHub {
         let path = format!("/repos/{}", head.name);
         match self.about(&path, &head, may_sign_in).await {
             Ok(about) => Ok(about.id != id),
-            Err(Error::NotFound(_) | Error::SignedOut(_) | Error::Refused(_)) => Ok(false),
-            Err(_) if !self.is_signed_in() => Ok(false),
+            Err(Error::NotFound(_) | Error::SignedOut(_) | Error::Refused(_)) => Ok(true),
             Err(error) => Err(error),
         }
     }

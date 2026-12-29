@@ -10,7 +10,7 @@ use meh_link::{
         skill_sources::{Review, SkillIsNow},
         skills::SkillIs,
     },
-    shared::SkillOrigin,
+    shared::{SignInUse, SkillOrigin},
 };
 use meh_testing::Committed;
 
@@ -848,28 +848,44 @@ async fn a_name_that_may_lead_elsewhere_than_their_extensions_adds_nothing() {
 
 #[tokio::test]
 async fn the_same_commit_doesnt_make_another_private_one_theirs() {
-    let library = Library::unlisted(&["a"]).await;
-    library
-        .repository
-        .is_only_readable_with(&[("x-access-token", "gho-1")]);
-    library.office.bench.is_in_github("dana", 1, u64::MAX);
-    let theirs = KnownRepository {
-        id: 99,
-        github_id: Some(99),
-        name: "Acme/skills".to_owned(),
-        commit: library.repository.there().commit.clone(),
-        source: Some(CredentialSource::SignIn),
-        ..KnownRepository::default()
-    };
-    library.is_known_by_extensions(&theirs);
-    let id = library.wants_and_is_asked(json!({"from": ITS})).await;
-    library.office.works();
-    library.says_yes(id, &[]);
-    let (_, heard) = library.hears(id).await;
-    assert!(
-        heard.contains("nother repository may have that name"),
-        "{heard}"
-    );
+    for (is_in_github, name) in [
+        (true, "Acme/skills"),
+        (false, "Acme/skills"),
+        (false, "Acme/better"),
+    ] {
+        let library = Library::unlisted(&["a"]).await;
+        library
+            .repository
+            .is_only_readable_with(&[("x-access-token", "gho-1"), ("dana", "1")]);
+        match is_in_github {
+            true => library.office.bench.is_in_github("dana", 1, u64::MAX),
+            false => library.office.gives_git_a_sign_in(),
+        }
+        let theirs = KnownRepository {
+            id: 99,
+            github_id: Some(99),
+            name: name.to_owned(),
+            commit: library.repository.there().commit.clone(),
+            source: Some(CredentialSource::Anonymous),
+            ..KnownRepository::default()
+        };
+        library.is_known_by_extensions(&theirs);
+        library.office.edits(|state| {
+            let its = state.extension_repositories.get_mut(ITS).unwrap();
+            its.sign_in = SignInUse::Never;
+        });
+        let id = library.wants_and_is_asked(json!({"from": ITS})).await;
+        library.office.works();
+        library.says_yes(id, &[]);
+        let (_, heard) = library.hears(id).await;
+        assert!(
+            heard.contains("nother repository may have that name"),
+            "{is_in_github} {name}: {heard}"
+        );
+        assert_eq!(library.group(), None);
+        let settings = &library.office.gateway.index().state;
+        assert_eq!(settings.sign_in_use(ITS), SignInUse::Never);
+    }
 }
 
 #[tokio::test]
@@ -933,6 +949,24 @@ async fn nobody_is_asked_about_a_public_one_that_isnt_the_one_of_their_extension
         "{said}"
     );
     assert_eq!((library.group(), library.known()), (None, theirs));
+}
+
+#[tokio::test]
+async fn while_github_cant_say_whose_it_is_the_agent_hears_to_ask_again() {
+    let library = Library::unlisted(&["a"]).await;
+    let theirs = KnownRepository {
+        id: 7,
+        github_id: Some(7),
+        name: "Acme/skills".to_owned(),
+        commit: library.repository.there().commit.clone(),
+        ..KnownRepository::default()
+    };
+    library.is_known_by_extensions(&theirs);
+    let limit_ends_s = crate::now_ms() / 1000 + 600;
+    library.repository.there().api_limit_ends_s = Some(limit_ends_s);
+    let said = library.hears_at_once(json!({"from": ITS})).await;
+    assert!(said.contains("Ask again later, an hour at most"), "{said}");
+    assert!(!said.contains("another repository"), "{said}");
 }
 
 #[tokio::test]

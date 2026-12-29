@@ -165,7 +165,7 @@ impl GitHub {
                 }
             };
             let was_known = before.github_id.is_some();
-            if was_known && self.names_another(repository, &known, sign_in).await? {
+            if was_known && self.may_name_another(repository, &known, sign_in).await? {
                 return Ok(Visit::MayBeAnother);
             }
             let source = known.source.unwrap_or(CredentialSource::Anonymous);

@@ -173,6 +173,7 @@ impl KnownRepository {
     fn may_be_another(&self, now: &Self) -> bool {
         match (self.github_id, now.github_id) {
             (Some(before), Some(now)) => before != now,
+            (Some(_), None) => self.id != now.id,
             (None, _) if self.commit.is_empty() => false,
             _ => self.id != now.id && self.commit != now.commit,
         }
