@@ -1,7 +1,6 @@
 use super::{
-    State, cache,
+    State, change_one,
     cache::{Place, Written},
-    change_one,
     from_github::{self, LONGEST_LOOK, Opened, Unusable, unsaved},
     is_there,
     model::{self, AtGitHub, WITH_ITS_ACCOUNT},
@@ -399,7 +398,15 @@ pub(super) async fn tidies(gateway: Gateway, _: String) -> Did {
         let wanted = view.mine::<State>().wanted_places();
         view.mine_mut::<State>().copies.leaves(&wanted)
     });
-    let tidied = meh_telemetry::blocking(move || cache::tidy(&gone));
+    let tidied = meh_telemetry::blocking(move || {
+        let deletes = |its: &Place| {
+            gateway.with(|core| {
+                let view = core.view();
+                view.mine::<State>().copies.deletes_file_of(its)
+            })
+        };
+        gone.iter().try_for_each(deletes)
+    });
     let tidied = tidied.await.map_err(|error| unsaved(error.into()))?;
     tidied.map_err(unsaved)?;
     Ok(Next::Usual)

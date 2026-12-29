@@ -179,22 +179,24 @@ impl Copies {
         self.there.keys().any(|its| !wanted.contains(its))
     }
 
-    pub fn leaves(&mut self, wanted: &BTreeSet<Place>) -> Vec<PathBuf> {
-        let folder = &self.folder;
+    pub fn leaves(&mut self, wanted: &BTreeSet<Place>) -> Vec<Place> {
         let mut gone = vec![];
         self.there.retain(|place, _| {
             let is_wanted = wanted.contains(place);
             if !is_wanted {
-                gone.push(place.folder(folder).join(&place.sum));
+                gone.push(place.clone());
             }
             is_wanted
         });
         gone
     }
-}
 
-pub(super) fn tidy(gone: &[PathBuf]) -> io::Result<()> {
-    gone.iter().try_for_each(|file| private::remove(file))
+    pub fn deletes_file_of(&self, gone: &Place) -> io::Result<()> {
+        match self.has(gone) {
+            true => Ok(()),
+            false => private::remove(&gone.folder(&self.folder).join(&gone.sum)),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -250,11 +252,24 @@ mod tests {
 
         let gone = copies.leaves(&[its.clone()].into());
         assert!([&danas, &sams, &others].iter().all(|its| !copies.has(its)));
-        tidy(&gone).unwrap();
+        gone.iter()
+            .for_each(|its| copies.deletes_file_of(its).unwrap());
         assert_eq!(Copies::load(&home).unwrap(), copies);
         assert!(matches!(its.read(copies.root()), Saved::AsItWas(_)));
         assert_eq!(others.read(copies.root()), Saved::Lacks);
         assert!(!others.folder(copies.root()).exists());
+    }
+
+    #[test]
+    fn a_copy_thats_kept_again_before_its_file_is_deleted_stays() {
+        let home = meh_testing::TestDir::new();
+        let mut copies = Copies::load(&home).unwrap();
+        let place = approved(&mut copies, "acme/skills", "one");
+        let gone = copies.leaves(&BTreeSet::new());
+        assert_eq!(gone, [place.clone()]);
+        approved(&mut copies, "acme/skills", "one");
+        copies.deletes_file_of(&place).unwrap();
+        assert!(matches!(place.read(copies.root()), Saved::AsItWas(_)));
     }
 
     #[test]

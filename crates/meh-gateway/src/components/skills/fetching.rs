@@ -1,7 +1,6 @@
 use super::{
-    State,
-    cache::Place,
-    change_one,
+    State, change_one,
+    cache::{Place, Written},
     from_github::{self, LONGEST_LOOK, Unusable, unsaved},
     is_as_it_says,
     model::{AtGitHub, CHANGED_SINCE, Source},
@@ -256,11 +255,20 @@ async fn keeps_newest(
     })?;
     let root = gateway.with(|core| core.view().mine::<State>().copies.root().to_owned());
     let place = Place::newest(from, &its.mark, &its.is.sum);
-    let writing = meh_telemetry::blocking(move || place.write(&root, &copy)?.stays());
-    let kept = writing.await.map_err(|error| unsaved(error.into()))?;
-    let kept = kept.map_err(unsaved)?;
-    gateway.with(|core| core.view().mine_mut::<State>().copies.has_kept(kept));
-    Ok(())
+    let writing = meh_telemetry::blocking(move || place.write(&root, &copy));
+    let written = writing.await.map_err(|error| unsaved(error.into()))?;
+    keeps(gateway, vec![written.map_err(unsaved)?])
+}
+
+fn keeps(gateway: &Gateway, all: Vec<Written>) -> std::result::Result<(), Failed> {
+    gateway.with(|core| {
+        let mut view = core.view();
+        let copies = &mut view.mine_mut::<State>().copies;
+        for written in all {
+            copies.has_kept(written.stays().map_err(unsaved)?);
+        }
+        Ok(())
+    })
 }
 
 async fn one_we_have(gateway: &Gateway, from: &SkillOrigin, its: &Lacks) -> Option<Copy> {
@@ -338,14 +346,7 @@ async fn from_its_commit(
     let (_, written) = polling::written(&root, from, &its.mark, opened)
         .await
         .map_err(for_now)?;
-    let kept = written.into_iter().map(super::cache::Written::stays);
-    let kept = kept.collect::<std::io::Result<Vec<_>>>();
-    let kept = kept.map_err(|error| for_now(unsaved(error).into()))?;
-    gateway.with(|core| {
-        let mut view = core.view();
-        let copies = &mut view.mine_mut::<State>().copies;
-        kept.into_iter().for_each(|its| copies.has_kept(its));
-    });
+    keeps(gateway, written).map_err(for_now)?;
     let copy = copy.filter(|_| its_sum.as_ref() == Some(&is.sum));
     copy.ok_or_else(|| Unhad::IsAnother(NOT_IN_IT.into()))
 }
