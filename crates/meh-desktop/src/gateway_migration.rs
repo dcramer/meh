@@ -1,4 +1,4 @@
-use crate::catching_up::{CatchUp, Stuck};
+use crate::update_retry::{Stuck, UpdateRetry};
 use meh_client::link::{Asked, Link};
 use meh_link::{
     api::{
@@ -27,7 +27,12 @@ pub fn move_gateway(link: &Link, to: DeviceId, name: String) -> Asked<Moved> {
     })
 }
 
-pub fn move_out(link: &Link, there: Paired, key: DeviceKey, catches_up: CatchUp) -> Asked<Moved> {
+pub fn move_out(
+    link: &Link,
+    there: Paired,
+    key: DeviceKey,
+    catches_up: UpdateRetry,
+) -> Asked<Moved> {
     let old = link.clone();
     link.run(async move {
         let new = Link::new(there, key, Handle::current())?;
@@ -41,7 +46,7 @@ pub fn become_worker(
     link: &Link,
     there: Paired,
     key: DeviceKey,
-    catches_up: CatchUp,
+    catches_up: UpdateRetry,
 ) -> Asked<DeviceId> {
     let old = link.clone();
     link.run(async move {
@@ -56,7 +61,7 @@ pub fn let_join(
     link: &Link,
     there: Paired,
     key: DeviceKey,
-    catches_up: CatchUp,
+    catches_up: UpdateRetry,
 ) -> Asked<DeviceId> {
     let new = link.clone();
     link.run(async move {

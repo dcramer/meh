@@ -45,11 +45,10 @@ use meh_client::{
     words,
 };
 use meh_desktop::{
+    device_role::DeviceRole,
     installer::Installer,
     setup::{self, Listing, Offer},
-    ssh,
-    standing::Standing,
-    wsl,
+    ssh, wsl,
 };
 use meh_link::{
     api::{
@@ -200,7 +199,7 @@ pub struct Setup {
     pub step: Step,
     pub face: Option<Entity<Face>>,
     pub picked: Option<Pick>,
-    pub here: Option<Standing>,
+    pub here: Option<DeviceRole>,
     pub systems: Option<Vec<wsl::System>>,
     pub looking: Option<Looking>,
     pub shares: Option<bool>,
@@ -269,7 +268,7 @@ fn next_id() -> u64 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
-fn standing_here() -> Option<Standing> {
+fn standing_here() -> Option<DeviceRole> {
     (!wsl::is_here()).then(setup::standing_here).flatten()
 }
 

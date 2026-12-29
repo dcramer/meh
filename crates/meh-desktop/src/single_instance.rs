@@ -6,8 +6,8 @@ use tokio::{
     time::{Instant, sleep, timeout},
 };
 
-#[cfg_attr(windows, path = "claim/windows.rs")]
-#[cfg_attr(not(windows), path = "claim/unix.rs")]
+#[cfg_attr(windows, path = "single_instance/windows.rs")]
+#[cfg_attr(not(windows), path = "single_instance/unix.rs")]
 mod door;
 
 use door::Door;
@@ -17,7 +17,7 @@ const GIVES_UP_AFTER: Duration = Duration::from_secs(10);
 const LOOK: Duration = Duration::from_millis(100);
 const SEEN: u8 = 1;
 
-pub enum Claim {
+pub enum InstanceLock {
     First(Openings),
     AlreadyOpen,
 }
@@ -38,7 +38,7 @@ impl Opening {
     }
 }
 
-pub fn claim(folder: &Folder) -> io::Result<Claim> {
+pub fn claim(folder: &Folder) -> io::Result<InstanceLock> {
     std::fs::create_dir_all(&folder.0)?;
     let folder = folder.0.clone();
     let (tell, told) = std::sync::mpsc::channel();
@@ -53,11 +53,11 @@ pub fn claim(folder: &Folder) -> io::Result<Claim> {
         runtime.block_on(async {
             let door = match take_or_knock(&folder).await {
                 Ok(Some(door)) => door,
-                Ok(None) => return drop(tell.send(Ok(Claim::AlreadyOpen))),
+                Ok(None) => return drop(tell.send(Ok(InstanceLock::AlreadyOpen))),
                 Err(error) => return drop(tell.send(Err(error))),
             };
             let (asks, openings) = mpsc::unbounded_channel();
-            let _ = tell.send(Ok(Claim::First(Openings(openings))));
+            let _ = tell.send(Ok(InstanceLock::First(Openings(openings))));
             tokio::select! {
                 () = answer(door, &asks) => {}
                 () = asks.closed() => {}
@@ -119,8 +119,8 @@ mod tests {
 
     fn first(folder: &Folder) -> Openings {
         match claim(folder).unwrap() {
-            Claim::First(openings) => openings,
-            Claim::AlreadyOpen => panic!("nothing else is open"),
+            InstanceLock::First(openings) => openings,
+            InstanceLock::AlreadyOpen => panic!("nothing else is open"),
         }
     }
 
@@ -132,7 +132,10 @@ mod tests {
             let again = folder.clone();
             let second = meh_telemetry::blocking(move || claim(&again));
             openings.next().await.unwrap().answer();
-            assert!(matches!(second.await.unwrap().unwrap(), Claim::AlreadyOpen));
+            assert!(matches!(
+                second.await.unwrap().unwrap(),
+                InstanceLock::AlreadyOpen
+            ));
         }
     }
 
@@ -144,7 +147,10 @@ mod tests {
         let second = meh_telemetry::blocking(move || claim(&next));
         drop(openings.next().await.unwrap());
         drop(openings);
-        assert!(matches!(second.await.unwrap().unwrap(), Claim::First(_)));
+        assert!(matches!(
+            second.await.unwrap().unwrap(),
+            InstanceLock::First(_)
+        ));
     }
 
     #[test]

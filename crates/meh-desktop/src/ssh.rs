@@ -2,7 +2,10 @@ mod config;
 
 pub use config::configured_hosts;
 
-use crate::{brings::Brings, carried::Carried, said, setup::Joining, without_window};
+use crate::{
+    bundled_builds::BundledBuild, cli_output, daemon_builds::DaemonBuilds, setup::Joining,
+    without_window,
+};
 use meh_client::link::Following;
 use meh_link::{
     cli_error::{CliError, ErrorReason, ExitCode},
@@ -163,7 +166,7 @@ pub fn is_host(host: &str) -> bool {
     !host.is_empty() && !host.starts_with('-') && !host.contains(char::is_whitespace)
 }
 
-pub fn set_up(runtime: &Handle, host: String, goal: Goal, brings: Brings) -> Following<News> {
+pub fn set_up(runtime: &Handle, host: String, goal: Goal, brings: DaemonBuilds) -> Following<News> {
     let ssh = Ssh {
         program: "ssh".into(),
         asks_with: std::env::current_exe().unwrap_or_default(),
@@ -185,7 +188,7 @@ impl Ssh {
     async fn set_up(
         &self,
         goal: &Goal,
-        brings: &Brings,
+        brings: &DaemonBuilds,
         tell: &UnboundedSender<News>,
     ) -> Result<Reached, SshError> {
         let listener = TcpListener::bind("127.0.0.1:0").await;
@@ -223,7 +226,7 @@ impl Ssh {
     async fn talk(
         &self,
         goal: &Goal,
-        brings: &Brings,
+        brings: &DaemonBuilds,
         asks: &str,
         tell: &UnboundedSender<News>,
     ) -> Result<Reached, SshError> {
@@ -362,7 +365,7 @@ impl There {
 
 #[derive(PartialEq)]
 struct Order<'a> {
-    brings: Option<&'a Carried>,
+    brings: Option<&'a BundledBuild>,
     what: &'static str,
     code: String,
     more: String,
@@ -371,7 +374,7 @@ struct Order<'a> {
 fn order<'a>(
     there: &There,
     goal: &Goal,
-    brings: Option<&'a Carried>,
+    brings: Option<&'a BundledBuild>,
 ) -> Result<Order<'a>, SshError> {
     if there.is_root {
         return Err(SshError::Root);
@@ -446,7 +449,8 @@ fn read_end(status: &str, said: &str, goal: &Goal, there: &There) -> Result<Reac
             ))
         }
         ("0", _) => {
-            let link = said::link(said).ok_or_else(|| why_it_failed(status, said, goal, there))?;
+            let link =
+                cli_output::link(said).ok_or_else(|| why_it_failed(status, said, goal, there))?;
             let own = client::read_invitation(&link).and_then(|(_, code)| code);
             if link.starts_with("https://127.") && elsewhere(there.address.as_deref()).is_some() {
                 return Err(SshError::ShutIn);
@@ -464,7 +468,7 @@ fn read_end(status: &str, said: &str, goal: &Goal, there: &There) -> Result<Reac
 }
 
 fn why_it_failed(status: &str, said: &str, goal: &Goal, there: &There) -> SshError {
-    let Some(problem) = said::problem(said) else {
+    let Some(problem) = cli_output::problem(said) else {
         let first = said.lines().map(str::trim).find(|line| !line.is_empty());
         return SshError::Said(first.unwrap_or("it stopped without saying why").to_owned());
     };
@@ -718,7 +722,7 @@ esac
             self.program(at, &PRETEND_MEHD.replace("VERSION", version))
         }
 
-        fn carries(&self, version: &str) -> Carried {
+        fn carries(&self, version: &str) -> BundledBuild {
             crate::pretend::carried(self.mehd("carried", version), version)
         }
 
@@ -741,7 +745,7 @@ esac
             std::fs::read_to_string(self.0.join("there").join(at)).unwrap_or_default()
         }
 
-        async fn set_up(&self, goal: Goal, brings: &Brings) -> Result<Reached, SshError> {
+        async fn set_up(&self, goal: Goal, brings: &DaemonBuilds) -> Result<Reached, SshError> {
             let ssh = Ssh {
                 program: self.0.join("ssh").into(),
                 asks_with: PathBuf::new(),
@@ -779,7 +783,7 @@ esac
     #[tokio::test]
     async fn a_new_device_gets_mehd_and_joins_at_the_address_it_can_reach() {
         let place = Place::new();
-        let brings = Brings::for_a_gateway(vec![place.carries("0.1.0-dev.2")]);
+        let brings = DaemonBuilds::for_a_gateway(vec![place.carries("0.1.0-dev.2")]);
         let joined = place.set_up(join(&["unreachable:1", "atlas:7433"]), &brings);
         assert!(matches!(joined.await, Ok(Reached::Joined(None))));
         assert!(is_program(&place.0.join("there/.local/bin/meh")));
@@ -795,7 +799,7 @@ esac
     #[tokio::test]
     async fn a_gateway_that_didnt_start_is_started_again() {
         let place = Place::new();
-        let brings = Brings::for_a_gateway(vec![place.carries("0.1.0-dev.2")]);
+        let brings = DaemonBuilds::for_a_gateway(vec![place.carries("0.1.0-dev.2")]);
         let reached = place.set_up(gateway(), &brings).await.unwrap();
         let Reached::Gateway { addresses, code } = reached else {
             panic!("it's a worker");
@@ -813,7 +817,7 @@ esac
         let place = Place::new();
         place.mehd("there/.local/bin/mehd", "0.1.0-dev.1");
         place.has_role("gateway");
-        let brings = Brings::for_a_gateway(vec![place.carries("0.1.0-dev.2")]);
+        let brings = DaemonBuilds::for_a_gateway(vec![place.carries("0.1.0-dev.2")]);
         for goal in [join(&["atlas:7433"]), gateway()] {
             let reached = place.set_up(goal, &brings).await.unwrap();
             let Reached::Gateway { code, .. } = reached else {
@@ -840,7 +844,7 @@ esac
         place.mehd("there/.local/bin/mehd", "0.1.0-dev.1");
         place.is_worker(2, 1);
         let ours = place
-            .set_up(join(&["atlas:7433"]), &Brings::for_a_gateway(vec![]))
+            .set_up(join(&["atlas:7433"]), &DaemonBuilds::for_a_gateway(vec![]))
             .await;
         let device = id(2);
         assert_eq!(ours.unwrap_err(), SshError::AlreadyYours(device));
@@ -848,7 +852,7 @@ esac
         std::fs::remove_file(place.0.join("there/.local/bin/mehd")).unwrap();
 
         place.is_worker(3, 1);
-        let brings = Brings::for_a_gateway(vec![place.carries("0.1.0-dev.2")]);
+        let brings = DaemonBuilds::for_a_gateway(vec![place.carries("0.1.0-dev.2")]);
         let joined = place.set_up(join(&["atlas:7433"]), &brings).await.unwrap();
         let Reached::Joined(Some(device)) = joined else {
             panic!("it doesn't say which device it is");
@@ -860,7 +864,7 @@ esac
         );
         assert!(place.read(".local/bin/mehd").contains("dev.2"));
 
-        let newer = Brings::for_a_gateway(vec![place.carries("0.1.0-dev.3")]);
+        let newer = DaemonBuilds::for_a_gateway(vec![place.carries("0.1.0-dev.3")]);
         let again = place.set_up(join(&["atlas:7433"]), &newer).await;
         assert!(matches!(again, Ok(Reached::Joined(Some(_)))));
         let kept = place.read(".local/bin/mehd").contains("dev.2");
@@ -871,7 +875,7 @@ esac
     async fn a_gateway_whose_mehd_was_deleted_gets_it_back() {
         let place = Place::new();
         place.has_role("gateway");
-        let brings = Brings::for_a_gateway(vec![place.carries("0.1.0-dev.2")]);
+        let brings = DaemonBuilds::for_a_gateway(vec![place.carries("0.1.0-dev.2")]);
         let reached = place.set_up(gateway(), &brings).await;
         assert!(matches!(reached, Ok(Reached::Gateway { .. })));
         assert!(place.read(".local/bin/mehd").contains("dev.2"));
@@ -884,7 +888,7 @@ esac
         place.is_worker(3, 9);
         for (its_gateway, answers) in [("lost:1", false), ("busy:1", true)] {
             let refused = place
-                .set_up(join(&[its_gateway]), &Brings::for_a_gateway(vec![]))
+                .set_up(join(&[its_gateway]), &DaemonBuilds::for_a_gateway(vec![]))
                 .await
                 .unwrap_err();
             let gateway = "office".to_owned();
@@ -893,7 +897,9 @@ esac
             if let Goal::Join { leaves, .. } = &mut goal {
                 *leaves = true;
             }
-            let joined = place.set_up(goal, &Brings::for_a_gateway(vec![])).await;
+            let joined = place
+                .set_up(goal, &DaemonBuilds::for_a_gateway(vec![]))
+                .await;
             assert!(matches!(joined, Ok(Reached::Joined(Some(_)))));
         }
     }
@@ -938,7 +944,7 @@ esac
         place.has_role("gateway");
         place.program("there/stopped", "");
         let reached = place
-            .set_up(join(&["atlas:7433"]), &Brings::for_a_gateway(vec![]))
+            .set_up(join(&["atlas:7433"]), &DaemonBuilds::for_a_gateway(vec![]))
             .await
             .unwrap();
         let Reached::Gateway { code, .. } = reached else {
@@ -952,7 +958,7 @@ esac
 
         place.program("there/busy", "");
         let busy = place
-            .set_up(join(&["atlas:7433"]), &Brings::for_a_gateway(vec![]))
+            .set_up(join(&["atlas:7433"]), &DaemonBuilds::for_a_gateway(vec![]))
             .await;
         let said = "port 7433 is taken. Try there: meh logs";
         assert_eq!(busy.unwrap_err(), SshError::Said(said.into()));
@@ -966,7 +972,7 @@ esac
         let joined = place
             .set_up(
                 join(&["stuck:1", "atlas:7433"]),
-                &Brings::for_a_gateway(vec![]),
+                &DaemonBuilds::for_a_gateway(vec![]),
             )
             .await;
         let said = "it still doesnt start on that device";
@@ -986,7 +992,7 @@ esac
         let runs_on = format!("while [ -e '{}' ]; do sleep 0.05; done &", at.display());
         let profile = format!("{runs_on}\necho hello\nPATH=/own/tools:$PATH\n");
         std::fs::write(at, profile).unwrap();
-        let brings = Brings::for_a_gateway(vec![]);
+        let brings = DaemonBuilds::for_a_gateway(vec![]);
         let joining = place.set_up(join(&["atlas:7433"]), &brings);
         let joined = meh_testing::soon(joining).await;
         assert!(matches!(joined, Ok(Reached::Joined(_))));
@@ -1012,7 +1018,7 @@ esac
         ] {
             std::fs::write(place.0.join("refuses"), said).unwrap();
             let refused = place
-                .set_up(join(&["atlas:7433"]), &Brings::for_a_gateway(vec![]))
+                .set_up(join(&["atlas:7433"]), &DaemonBuilds::for_a_gateway(vec![]))
                 .await;
             assert_eq!(refused.unwrap_err(), SshError::Refused(why.into()));
         }
@@ -1033,7 +1039,7 @@ esac
 
     #[test]
     fn only_a_device_without_a_newer_one_is_sent_a_mehd() {
-        let carried = Carried {
+        let carried = BundledBuild {
             path: "mehd-linux-x64".into(),
             build: Build {
                 file: "mehd-linux-x64".into(),

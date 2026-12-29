@@ -1,7 +1,7 @@
 use crate::{
-    carried::Carried,
-    said,
-    standing::{self, Standing},
+    bundled_builds::BundledBuild,
+    cli_output,
+    device_role::{self, DeviceRole},
 };
 use meh_client::{
     board::Board,
@@ -259,7 +259,7 @@ impl Joining {
     }
 }
 
-pub fn join_here(to: &Joining, brings: Option<&Carried>) -> Result<DeviceId, LocalError> {
+pub fn join_here(to: &Joining, brings: Option<&BundledBuild>) -> Result<DeviceId, LocalError> {
     let mehd = find_mehd(brings.map(|it| it.path.as_path()))?;
     join_with(&mehd, to, was_removed_from(config_here(), to.gateway))?;
     let device = config_here().and_then(|config| read_worker_here(&config));
@@ -288,8 +288,8 @@ fn join_with(mehd: &Path, to: &Joining, leaves: bool) -> Result<(), LocalError> 
     Err(last)
 }
 
-pub fn standing_here() -> Option<Standing> {
-    let (_, standing) = standing::read(&config_here()?)?;
+pub fn standing_here() -> Option<DeviceRole> {
+    let (_, standing) = device_role::read(&config_here()?)?;
     Some(standing)
 }
 
@@ -312,7 +312,7 @@ fn run_gateway(mehd: &Path, code: &Code, leaves: bool) -> Result<String, LocalEr
     let mut arguments = vec!["setup", "gateway", "--code", code.reveal(), "--json"];
     arguments.extend(leaves.then_some("--leave"));
     let output = run(mehd, &arguments)?;
-    said::link(&String::from_utf8_lossy(&output.stdout)).ok_or_else(|| complaint(&output))
+    cli_output::link(&String::from_utf8_lossy(&output.stdout)).ok_or_else(|| complaint(&output))
 }
 
 fn run(mehd: &Path, arguments: &[&str]) -> Result<std::process::Output, LocalError> {
@@ -330,7 +330,7 @@ fn run(mehd: &Path, arguments: &[&str]) -> Result<std::process::Output, LocalErr
 
 pub(crate) fn complaint(output: &std::process::Output) -> LocalError {
     let said = String::from_utf8_lossy(&output.stderr);
-    if let Some(problem) = said::problem(&said) {
+    if let Some(problem) = cli_output::problem(&said) {
         return LocalError::Problem(problem);
     }
     let without_warnings = without_wsls_warnings(&said);

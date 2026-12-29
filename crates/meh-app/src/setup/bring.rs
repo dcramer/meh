@@ -12,8 +12,9 @@ use crate::{
 use gpui_kit::*;
 use meh_client::{devices, link, words};
 use meh_desktop::{
-    catching_up::{CatchUp, Here},
-    moving, setup, wsl,
+    gateway_migration, setup,
+    update_retry::{Here, UpdateRetry},
+    wsl,
 };
 use meh_link::{
     api::Index,
@@ -124,7 +125,7 @@ impl Shell {
         }
     }
 
-    fn catches_up(&self, cx: &mut Context<Self>) -> CatchUp {
+    fn catches_up(&self, cx: &mut Context<Self>) -> UpdateRetry {
         let (updating, mut told) = tokio::sync::mpsc::unbounded_channel();
         let id = self.setup.as_ref().map(|setup| setup.id);
         cx.spawn(async move |shell, cx| {
@@ -142,7 +143,7 @@ impl Shell {
             }
         })
         .detach();
-        CatchUp {
+        UpdateRetry {
             here: self.those_here(cx),
             updating,
         }
@@ -187,7 +188,8 @@ impl Shell {
         if let Some(setup) = &mut self.setup {
             setup.trouble = None;
         }
-        let asked = moving::become_worker(&link, there.0.clone(), there.1.clone(), catches_up);
+        let asked =
+            gateway_migration::become_worker(&link, there.0.clone(), there.1.clone(), catches_up);
         self.ask_either(asked, window, cx, move |shell, joined, window, cx| {
             let new = there.0.gateway_name.clone();
             match joined {
@@ -227,7 +229,7 @@ impl Shell {
         if let Some(setup) = &mut self.setup {
             setup.trouble = None;
         }
-        let asked = moving::let_join(&link, there, key, catches_up);
+        let asked = gateway_migration::let_join(&link, there, key, catches_up);
         self.ask_either(asked, window, cx, move |shell, joined, window, cx| {
             let is_open = shell.bring().is_some();
             match joined {
@@ -294,7 +296,7 @@ impl Shell {
         if let Some(setup) = &mut self.setup {
             setup.trouble = None;
         }
-        let asked = moving::move_out(&link, there.clone(), key, catches_up);
+        let asked = gateway_migration::move_out(&link, there.clone(), key, catches_up);
         let before = link.paired().clone();
         cx.spawn(async move |shell, cx| {
             let moved = asked.await;

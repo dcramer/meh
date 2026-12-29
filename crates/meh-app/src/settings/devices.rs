@@ -31,7 +31,7 @@ use meh_client::{
     sidebar::Page,
     words::{self, capital},
 };
-use meh_desktop::moving;
+use meh_desktop::gateway_migration;
 use meh_link::{
     api::{
         WorkerInfo,
@@ -824,7 +824,7 @@ impl Shell {
             (hub.moves_to, hub.cancels_move) = (Some(to), false);
             cx.notify();
         });
-        let asked = moving::move_gateway(&link, to, name);
+        let asked = gateway_migration::move_gateway(&link, to, name);
         self.ask_either(asked, window, cx, |shell, moved, _, cx| {
             let was_cancelled = shell.hub.update(cx, |hub, cx| {
                 hub.moves_to = None;

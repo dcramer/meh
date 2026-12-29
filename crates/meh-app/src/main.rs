@@ -74,7 +74,7 @@ use meh_client::{
     mock::{Pacing, Scenario},
     sidebar::Page,
 };
-use meh_desktop::{claim::Openings, prefs::Folder};
+use meh_desktop::{prefs::Folder, single_instance::Openings};
 
 actions!(
     meh,
@@ -287,7 +287,7 @@ fn follow_openings(openings: Option<Openings>, cx: &mut App) {
 }
 
 fn only_one() -> Option<Option<Openings>> {
-    use meh_desktop::claim::{Claim, claim};
+    use meh_desktop::single_instance::{InstanceLock, claim};
     if parse_mock().is_some() {
         return Some(None);
     }
@@ -298,8 +298,8 @@ fn only_one() -> Option<Option<Openings>> {
     #[cfg(windows)]
     let_another_come_to_the_front();
     match claim(&Folder::usual()) {
-        Ok(Claim::First(openings)) => Some(Some(openings)),
-        Ok(Claim::AlreadyOpen) => None,
+        Ok(InstanceLock::First(openings)) => Some(Some(openings)),
+        Ok(InstanceLock::AlreadyOpen) => None,
         Err(error) => {
             tracing::warn!("exception.message" = %error, "couldn't tell if meh is open already");
             Some(None)

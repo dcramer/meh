@@ -3,20 +3,20 @@ use meh_proto::id::DeviceId;
 use serde::Deserialize;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Standing {
+pub enum DeviceRole {
     Gateway,
-    Worker(ItsGateway),
+    Worker(GatewayTarget),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ItsGateway {
+pub struct GatewayTarget {
     pub id: DeviceId,
     pub name: String,
     pub addresses: Vec<String>,
 }
 
-impl Standing {
-    pub fn its_gateway(&self) -> Option<&ItsGateway> {
+impl DeviceRole {
+    pub fn its_gateway(&self) -> Option<&GatewayTarget> {
         match self {
             Self::Gateway => None,
             Self::Worker(its) => Some(its),
@@ -41,11 +41,11 @@ enum Role {
     Neither,
 }
 
-pub fn read(config: &[u8]) -> Option<(DeviceId, Standing)> {
+pub fn read(config: &[u8]) -> Option<(DeviceId, DeviceRole)> {
     let Config { device, role } = serde_json::from_slice(config).ok()?;
     let standing = match role {
-        Role::Gateway => Standing::Gateway,
-        Role::Worker { paired } => Standing::Worker(ItsGateway {
+        Role::Gateway => DeviceRole::Gateway,
+        Role::Worker { paired } => DeviceRole::Worker(GatewayTarget {
             id: paired.gateway,
             name: paired.gateway_name,
             addresses: paired.addresses,
@@ -69,7 +69,7 @@ mod tests {
             read(&serde_json::to_vec_pretty(&config).unwrap())
         };
         let hosting = json!({"role": "gateway", "listen": [], "port": 7433});
-        assert_eq!(said(hosting), Some((device, Standing::Gateway)));
+        assert_eq!(said(hosting), Some((device, DeviceRole::Gateway)));
 
         let paired = Paired {
             device,
@@ -79,13 +79,13 @@ mod tests {
             addresses: vec!["10.0.0.2:7433".into()],
             certificate: Bytes(vec![1]),
         };
-        let its = ItsGateway {
+        let its = GatewayTarget {
             id: gateway,
             name: "atlas".into(),
             addresses: vec!["10.0.0.2:7433".into()],
         };
         let worker = said(json!({"role": "worker", "paired": paired}));
-        assert_eq!(worker, Some((device, Standing::Worker(its))));
+        assert_eq!(worker, Some((device, DeviceRole::Worker(its))));
 
         assert_eq!(said(json!({"role": "undecided"})), None);
         let unfinished = json!({"role": "joining", "address": "atlas:7433"});

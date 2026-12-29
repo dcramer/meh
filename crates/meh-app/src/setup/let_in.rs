@@ -6,8 +6,8 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_desktop::{
+    device_role::{DeviceRole, GatewayTarget},
     setup,
-    standing::{ItsGateway, Standing},
 };
 use meh_link::{api::ErrorCode, client::ClientError, keys::DeviceKey, pairing::Code};
 use meh_proto::id::DeviceId;
@@ -17,7 +17,7 @@ use tokio::{sync::watch, task::JoinSet};
 const LOOKS_AGAIN: Duration = Duration::from_secs(5);
 
 pub struct LetIn {
-    gateway: ItsGateway,
+    gateway: GatewayTarget,
     is_ours: bool,
     code: Code,
     is_heard: Option<bool>,
@@ -30,7 +30,7 @@ impl Setup {
         self.is_first_run() && self.leaving.is_none()
     }
 
-    pub fn standing_of(&self, place: &Pick) -> Option<&Standing> {
+    pub fn standing_of(&self, place: &Pick) -> Option<&DeviceRole> {
         match place {
             Pick::Here => self.here.as_ref(),
             Pick::Wsl(name) => {
@@ -40,12 +40,12 @@ impl Setup {
         }
     }
 
-    pub fn belongs_to(&self, place: &Pick) -> Option<&ItsGateway> {
+    pub fn belongs_to(&self, place: &Pick) -> Option<&GatewayTarget> {
         let standing = self.standing_of(place).filter(|_| self.is_someones_first());
-        standing.and_then(Standing::its_gateway)
+        standing.and_then(DeviceRole::its_gateway)
     }
 
-    pub fn gateways_known_here(&self) -> Vec<ItsGateway> {
+    pub fn gateways_known_here(&self) -> Vec<GatewayTarget> {
         let systems = self.systems.iter().flatten();
         let places = systems.map(|it| Pick::Wsl(it.name.clone()));
         let places = std::iter::once(Pick::Here).chain(places);
@@ -61,7 +61,7 @@ impl Setup {
         let places = systems.map(|it| Pick::Wsl(it.name.clone()));
         let mut all = std::iter::once(Pick::Here)
             .chain(places)
-            .filter(|place| self.standing_of(place) == Some(&Standing::Gateway));
+            .filter(|place| self.standing_of(place) == Some(&DeviceRole::Gateway));
         all.next().filter(|_| all.next().is_none())
     }
 }
@@ -74,7 +74,7 @@ pub fn place_name(place: &Pick) -> String {
 }
 
 impl Shell {
-    pub fn ask_to_be_let_in(&mut self, gateway: ItsGateway, cx: &mut Context<Self>) {
+    pub fn ask_to_be_let_in(&mut self, gateway: GatewayTarget, cx: &mut Context<Self>) {
         let is_free = |setup: &&Setup| !setup.waiting && !setup.stage.is_let_in();
         let Some(setup) = self.setup.as_ref().filter(is_free) else {
             return;

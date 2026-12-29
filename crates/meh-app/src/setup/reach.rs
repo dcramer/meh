@@ -11,7 +11,7 @@ use crate::{
 };
 use gpui_kit::{component::input::InputState, *};
 use meh_desktop::{
-    brings::Brings,
+    daemon_builds::DaemonBuilds,
     setup::{self, Joining},
     ssh::{self, Doing, Goal, Kind, News, Question, Reached, SshError},
 };
@@ -193,7 +193,7 @@ impl Shell {
         let hub = self.hub.read(cx);
         let brings = match goal {
             Goal::Join { .. } => hub.brings_to_join(),
-            Goal::Gateway { .. } => Brings::for_a_gateway(hub.updates.carried.clone()),
+            Goal::Gateway { .. } => DaemonBuilds::for_a_gateway(hub.updates.carried.clone()),
         };
         let mut following = ssh::set_up(&hub.runtime(), host.clone(), goal, brings);
         let task = cx.spawn_in(window, async move |shell, cx| {

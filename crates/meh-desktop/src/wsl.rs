@@ -1,8 +1,8 @@
 use crate::{
-    carried::{self, Carried},
-    said,
+    bundled_builds::{self, BundledBuild},
+    cli_output,
+    device_role::{self, DeviceRole},
     setup::{Joining, LocalError, complaint},
-    standing::{self, Standing},
 };
 use meh_link::{client, pairing::Code};
 use serde::{Deserialize, Serialize};
@@ -37,7 +37,7 @@ const SCRIPT: &str = concat!(include_str!("path.sh"), include_str!("wsl.sh"));
 #[derive(Clone, Debug, PartialEq)]
 pub struct System {
     pub name: String,
-    pub standing: Option<Standing>,
+    pub standing: Option<DeviceRole>,
     pub device: Option<DeviceId>,
     pub is_running: bool,
     pub is_default: bool,
@@ -45,7 +45,7 @@ pub struct System {
 
 impl System {
     pub fn is_gateway(&self) -> bool {
-        self.standing == Some(Standing::Gateway)
+        self.standing == Some(DeviceRole::Gateway)
     }
 }
 
@@ -89,8 +89,8 @@ pub fn devices() -> Vec<Awake> {
     set_up.collect()
 }
 
-fn standing(system: &str) -> Option<(DeviceId, Standing)> {
-    standing::read(&ask(system, "stands", "-").ok()?.stdout)
+fn standing(system: &str) -> Option<(DeviceId, DeviceRole)> {
+    device_role::read(&ask(system, "stands", "-").ok()?.stdout)
 }
 
 fn read_joined(said: &[u8]) -> Option<DeviceId> {
@@ -112,7 +112,7 @@ pub fn join(
     system: &str,
     to: &Joining,
     is_back: bool,
-    brings: Option<&Carried>,
+    brings: Option<&BundledBuild>,
 ) -> Result<Awake, LocalError> {
     if let Some(brings) = brings.filter(|_| !is_back) {
         bring(system, brings)?;
@@ -150,13 +150,13 @@ pub fn mehd() -> &'static str {
 }
 
 fn bring_own(system: &str) -> Result<(), LocalError> {
-    let own = carried::all()
+    let own = bundled_builds::all()
         .into_iter()
         .find(|it| it.build.file == mehd());
     own.map_or(Ok(()), |own| bring(system, &own))
 }
 
-fn bring(system: &str, brings: &Carried) -> Result<(), LocalError> {
+fn bring(system: &str, brings: &BundledBuild) -> Result<(), LocalError> {
     if std::env::var_os("MEHD").is_some() {
         return Ok(());
     }
@@ -216,7 +216,7 @@ pub fn set_up(system: &str, code: &Code, leaves: bool) -> Result<(String, Code),
 
 fn read_set_up(output: &Output, code: &Code) -> Result<(String, Code), LocalError> {
     let said = String::from_utf8_lossy(&output.stdout);
-    let link = said::link(&said).ok_or_else(|| complaint(output))?;
+    let link = cli_output::link(&said).ok_or_else(|| complaint(output))?;
     let own = client::read_invitation(&link).and_then(|(_, code)| code);
     Ok((link, own.unwrap_or_else(|| code.clone())))
 }
@@ -567,8 +567,8 @@ echo "Joined atlas""#;
         )
         .unwrap();
         let run = |action| run_in(&home, action, mehd.to_str().unwrap(), "-");
-        let stands = || standing::read(&run("stands").stdout);
-        let is_gateway = || matches!(stands(), Some((_, Standing::Gateway)));
+        let stands = || device_role::read(&run("stands").stdout);
+        let is_gateway = || matches!(stands(), Some((_, DeviceRole::Gateway)));
 
         assert!(!is_gateway());
         let gone = complaint(&run("keep")).to_string();
@@ -594,7 +594,7 @@ echo "Joined atlas""#;
         std::fs::write(&settings, worker).unwrap();
         assert!(!is_gateway());
         assert_eq!(run("keep").stdout, b"running\n", "workers stay up too");
-        let is_worker = |it: &(DeviceId, Standing)| it.1.its_gateway().is_some();
+        let is_worker = |it: &(DeviceId, DeviceRole)| it.1.its_gateway().is_some();
         assert_eq!(stands().filter(is_worker).map(|it| it.0), Some(device));
         let undecided = format!("{{\n  \"device\": \"{device}\"\n}}");
         std::fs::write(&settings, undecided).unwrap();

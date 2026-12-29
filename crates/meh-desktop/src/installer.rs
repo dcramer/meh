@@ -1,6 +1,6 @@
-mod passing;
+mod stream;
 
-use crate::brings::{BringError, Brings};
+use crate::daemon_builds::{DaemonBuildError, DaemonBuilds};
 use axum::{
     Router,
     extract::{Path, Query, State},
@@ -52,16 +52,16 @@ pub struct Installer {
 
 struct Offer {
     pin: String,
-    brings: Brings,
+    brings: DaemonBuilds,
     gateway: Mutex<Vec<String>>,
 }
 
 impl Installer {
-    pub async fn open(brings: Brings) -> Result<Self, InstallerError> {
+    pub async fn open(brings: DaemonBuilds) -> Result<Self, InstallerError> {
         Self::open_at(PORT, brings).await
     }
 
-    async fn open_at(port: u16, brings: Brings) -> Result<Self, InstallerError> {
+    async fn open_at(port: u16, brings: DaemonBuilds) -> Result<Self, InstallerError> {
         if brings.is_empty() {
             return Err(InstallerError::Empty);
         }
@@ -206,9 +206,9 @@ async fn program(
     match understands(&headers, ENCODING) {
         true => {
             let encoding = [(CONTENT_ENCODING, ENCODING)];
-            (size, encoding, passing::body(found, true)).into_response()
+            (size, encoding, stream::body(found, true)).into_response()
         }
-        false => (size, passing::body(found, false)).into_response(),
+        false => (size, stream::body(found, false)).into_response(),
     }
 }
 
@@ -218,14 +218,14 @@ fn understands(headers: &HeaderMap, encoding: &str) -> bool {
     said.split(',').any(|one| one.trim() == encoding)
 }
 
-fn couldnt_give(file: &str, error: &BringError) {
+fn couldnt_give(file: &str, error: &DaemonBuildError) {
     tracing::warn!("exception.message" = %error, file, "couldn't get a joining device its mehd");
 }
 
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use crate::{carried::Carried, prefs::Folder};
+    use crate::{bundled_builds::BundledBuild, prefs::Folder};
     use meh_client::link::{BoxFuture, Fake, Link, Since, Told};
     use meh_link::{
         api::{
@@ -324,11 +324,14 @@ mod tests {
             at
         }
 
-        fn carries(&self, version: &str) -> Carried {
+        fn carries(&self, version: &str) -> BundledBuild {
             crate::pretend::carried(self.mehd("carried", version), version)
         }
 
-        fn gateway_sends(&self, changed: impl FnOnce(&mut Vec<u8>)) -> (Brings, Arc<Semaphore>) {
+        fn gateway_sends(
+            &self,
+            changed: impl FnOnce(&mut Vec<u8>),
+        ) -> (DaemonBuilds, Arc<Semaphore>) {
             let mut carried = self.carries("0.1.0-dev.2");
             let mut sends = std::fs::read(&carried.path).unwrap();
             sends.extend_from_slice(b"exit\n");
@@ -357,7 +360,7 @@ mod tests {
             };
             let link = Link::fake(Arc::new(gateway), tokio::runtime::Handle::current());
             let folder = Folder(self.0.join("app"));
-            (Brings::to_join(link, None, vec![], &folder), may_send)
+            (DaemonBuilds::to_join(link, None, vec![], &folder), may_send)
         }
 
         fn size_of(&self, at: &str) -> u64 {
@@ -405,7 +408,7 @@ mod tests {
     #[tokio::test]
     async fn guessing_a_code_says_nothing_about_it() {
         let place = Place::new();
-        let brings = Brings::for_a_gateway(vec![place.carries("0.1.0-dev.2")]);
+        let brings = DaemonBuilds::for_a_gateway(vec![place.carries("0.1.0-dev.2")]);
         let installer = Installer::open_at(0, brings).await.unwrap();
         let shown = join(&installer).replace("| sh", "");
         let ask = async |code: &str| {
@@ -421,7 +424,7 @@ mod tests {
     #[tokio::test]
     async fn a_device_gets_mehd_from_the_app_and_joins() {
         let place = Place::new();
-        let brings = Brings::for_a_gateway(vec![place.carries("0.1.0-dev.2+abc")]);
+        let brings = DaemonBuilds::for_a_gateway(vec![place.carries("0.1.0-dev.2+abc")]);
         let installer = Installer::open_at(0, brings).await.unwrap();
         let output = place.run(join(&installer)).await;
         assert!(output.status.success(), "{}", said(&output));
@@ -440,7 +443,7 @@ mod tests {
     #[tokio::test]
     async fn a_new_gateway_gets_the_code_the_app_made() {
         let place = Place::new();
-        let brings = Brings::for_a_gateway(vec![place.carries("0.1.0-dev.2")]);
+        let brings = DaemonBuilds::for_a_gateway(vec![place.carries("0.1.0-dev.2")]);
         let installer = Installer::open_at(0, brings).await.unwrap();
         let command = installer.gateway_command(&"K7Q4M2".parse().unwrap());
         assert!(crate::setup::is_a_command(&command));
@@ -455,7 +458,7 @@ mod tests {
     async fn only_a_newer_mehd_replaces_one_and_never_one_that_is_set_up() {
         let place = Place::new();
         let own = "there/.local/bin/mehd";
-        let brings = Brings::for_a_gateway(vec![place.carries("0.1.0-dev.2+abc")]);
+        let brings = DaemonBuilds::for_a_gateway(vec![place.carries("0.1.0-dev.2+abc")]);
         let installer = Installer::open_at(0, brings).await.unwrap();
         for (has, runs) in [
             ("0.1.0-dev.1+def", "0.1.0-dev.2+abc"),
@@ -481,7 +484,7 @@ mod tests {
         let place = Place::new();
         let mut other = place.carries("0.1.0-dev.2");
         other.build.file = "mehd-plan9-x64".into();
-        let installer = Installer::open_at(0, Brings::for_a_gateway(vec![other]))
+        let installer = Installer::open_at(0, DaemonBuilds::for_a_gateway(vec![other]))
             .await
             .unwrap();
         let output = place.run(join(&installer)).await;
@@ -493,9 +496,14 @@ mod tests {
     #[tokio::test]
     async fn nothing_runs_from_anyone_but_this_app() {
         let place = Place::new();
-        let one = Installer::open_at(0, Brings::for_a_gateway(vec![place.carries("0.1.0-dev.2")]));
-        let another =
-            Installer::open_at(0, Brings::for_a_gateway(vec![place.carries("0.1.0-dev.2")]));
+        let one = Installer::open_at(
+            0,
+            DaemonBuilds::for_a_gateway(vec![place.carries("0.1.0-dev.2")]),
+        );
+        let another = Installer::open_at(
+            0,
+            DaemonBuilds::for_a_gateway(vec![place.carries("0.1.0-dev.2")]),
+        );
         let (one, another) = (one.await.unwrap(), another.await.unwrap());
         let output = place
             .run(join(&one).replace(&one.offer.pin, &another.offer.pin))
@@ -550,7 +558,7 @@ mod tests {
     #[tokio::test]
     async fn a_curl_that_cant_unpack_gets_it_as_it_is() {
         let place = Place::new();
-        let brings = Brings::for_a_gateway(vec![place.carries("0.1.0-dev.2")]);
+        let brings = DaemonBuilds::for_a_gateway(vec![place.carries("0.1.0-dev.2")]);
         let installer = Installer::open_at(0, brings).await.unwrap();
         let file = System::OF_THE_MEHD_HERE.mehd();
         let (pin, from) = (&installer.offer.pin, installer.from[0]);
@@ -592,15 +600,17 @@ mod tests {
     #[tokio::test]
     async fn it_answers_only_while_its_open() {
         let place = Place::new();
-        let installer =
-            Installer::open_at(0, Brings::for_a_gateway(vec![place.carries("0.1.0-dev.2")]));
+        let installer = Installer::open_at(
+            0,
+            DaemonBuilds::for_a_gateway(vec![place.carries("0.1.0-dev.2")]),
+        );
         let installer = installer.await.unwrap();
         let command = join(&installer);
         drop(installer);
         place.run(command).await;
         assert_eq!(place.read("asked"), "");
         assert!(matches!(
-            Installer::open_at(0, Brings::for_a_gateway(vec![])).await,
+            Installer::open_at(0, DaemonBuilds::for_a_gateway(vec![])).await,
             Err(InstallerError::Empty)
         ));
     }

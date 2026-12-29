@@ -1,23 +1,23 @@
-pub mod brings;
-pub mod carried;
-pub mod catching_up;
-pub mod claim;
+pub mod bundled_builds;
+mod cli_output;
+pub mod daemon_builds;
+pub mod device_role;
+pub mod discovery;
+pub mod gateway_migration;
 pub mod installer;
-pub mod moving;
-pub mod nearby;
 pub mod placement;
 pub mod prefs;
-mod said;
 pub mod setup;
+pub mod single_instance;
 pub mod speech;
 pub mod ssh;
-pub mod standing;
+pub mod update_retry;
 pub mod updater;
 pub mod wsl;
 
 #[cfg(all(test, unix))]
 mod pretend {
-    use crate::carried::Carried;
+    use crate::bundled_builds::BundledBuild;
     use meh_link::build::{Build, sum_of};
     use meh_proto::system::System;
     use std::{
@@ -41,8 +41,8 @@ mod pretend {
         assert!(writing.wait().unwrap().success());
     }
 
-    pub fn carried(path: PathBuf, version: &str) -> Carried {
-        Carried {
+    pub fn carried(path: PathBuf, version: &str) -> BundledBuild {
+        BundledBuild {
             build: Build {
                 file: System::OF_THE_MEHD_HERE.mehd().to_owned(),
                 version: version.into(),

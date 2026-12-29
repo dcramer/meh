@@ -6,12 +6,12 @@ use meh_proto::system::System;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Carried {
+pub struct BundledBuild {
     pub path: PathBuf,
     pub build: Build,
 }
 
-impl Carried {
+impl BundledBuild {
     pub fn as_it_is_now(mut self) -> Option<Self> {
         self.build.sum = sum_of(&self.path).ok()?;
         self.build.size = self.path.metadata().ok()?.len();
@@ -25,7 +25,7 @@ impl Carried {
     }
 }
 
-pub fn all() -> Vec<Carried> {
+pub fn all() -> Vec<BundledBuild> {
     let version = version();
     let paths = System::ALL.iter().filter_map(|system| find(system.mehd()));
     paths.filter_map(|path| read(&path, &version)).collect()
@@ -47,7 +47,7 @@ fn given() -> Option<(PathBuf, String)> {
     folder.zip(std::env::var("MEH_CARRIES_VERSION").ok())
 }
 
-fn read(path: &Path, version: &str) -> Option<Carried> {
+fn read(path: &Path, version: &str) -> Option<BundledBuild> {
     let build = Build {
         file: path.file_name()?.to_str()?.to_owned(),
         version: version.to_owned(),
@@ -59,5 +59,5 @@ fn read(path: &Path, version: &str) -> Option<Carried> {
         goes: false,
     };
     let path = path.to_owned();
-    Some(Carried { path, build })
+    Some(BundledBuild { path, build })
 }

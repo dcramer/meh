@@ -16,11 +16,10 @@ use meh_client::{
     words,
 };
 use meh_desktop::{
+    device_role::DeviceRole,
     installer::Installer,
     setup::{self, Joining},
-    ssh,
-    standing::Standing,
-    wsl,
+    ssh, wsl,
 };
 use meh_link::api::Hidden;
 use meh_link::api::members::{MakeCode, TypeCode};
@@ -656,7 +655,7 @@ impl Shell {
         };
         let mut all = vec![];
         if !wsl::is_here() {
-            let is_a_gateway = setup::standing_here() == Some(Standing::Gateway);
+            let is_a_gateway = setup::standing_here() == Some(DeviceRole::Gateway);
             all.push((Pick::Here, is_a_gateway, true));
         }
         let systems = new.systems.iter().flatten();

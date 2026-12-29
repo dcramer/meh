@@ -1,4 +1,4 @@
-use crate::standing::ItsGateway;
+use crate::device_role::GatewayTarget;
 use mdns_sd::{ServiceDaemon, ServiceEvent};
 use meh_link::{
     api::{ANNOUNCED_AS, DEFAULT_PORT},
@@ -17,8 +17,8 @@ use tokio::{
 
 const ANSWERS_WITHIN: Duration = Duration::from_secs(4);
 
-pub struct Found {
-    pub its: ItsGateway,
+pub struct DiscoveredGateway {
+    pub its: GatewayTarget,
     pub is_beside: bool,
 }
 
@@ -27,7 +27,7 @@ struct Maybe {
     is_beside: bool,
 }
 
-pub async fn look(found: UnboundedSender<Found>) {
+pub async fn look(found: UnboundedSender<DiscoveredGateway>) {
     let (say, mut addresses) = mpsc::unbounded_channel();
     let looks = async {
         match dev_overrides::nearby() {
@@ -56,7 +56,7 @@ pub async fn look(found: UnboundedSender<Found>) {
     }
 }
 
-async fn ask(maybe: Maybe, found: UnboundedSender<Found>) {
+async fn ask(maybe: Maybe, found: UnboundedSender<DiscoveredGateway>) {
     let Maybe { address, is_beside } = maybe;
     let seen = async {
         if !client::can_reach(std::slice::from_ref(&address)).await {
@@ -65,12 +65,12 @@ async fn ask(maybe: Maybe, found: UnboundedSender<Found>) {
         client::see_gateway(&address).await.ok()
     };
     if let Ok(Some(seen)) = timeout(ANSWERS_WITHIN, seen).await {
-        let its = ItsGateway {
+        let its = GatewayTarget {
             id: seen.gateway,
             name: seen.name,
             addresses: vec![address],
         };
-        let _ = found.send(Found { its, is_beside });
+        let _ = found.send(DiscoveredGateway { its, is_beside });
     }
 }
 
@@ -156,14 +156,14 @@ fn own_peers(said: &[u8]) -> Vec<std::net::IpAddr> {
 }
 
 #[derive(Default)]
-pub struct Nearby(Vec<ItsGateway>);
+pub struct GatewayDiscovery(Vec<GatewayTarget>);
 
-impl Nearby {
-    pub fn all(&self) -> &[ItsGateway] {
+impl GatewayDiscovery {
+    pub fn all(&self) -> &[GatewayTarget] {
         &self.0
     }
 
-    pub fn has(&mut self, found: Found) {
+    pub fn has(&mut self, found: DiscoveredGateway) {
         let its = found.its;
         let Some(known) = self.0.iter_mut().find(|it| it.id == its.id) else {
             return self.0.push(its);
@@ -204,15 +204,15 @@ mod tests {
     #[test]
     fn a_gateway_found_twice_is_one_and_its_own_network_comes_first() {
         let id = DeviceId::made_at(1);
-        let at = |id, address: &str, is_beside| Found {
-            its: ItsGateway {
+        let at = |id, address: &str, is_beside| DiscoveredGateway {
+            its: GatewayTarget {
                 id,
                 name: "atlas".into(),
                 addresses: vec![address.into()],
             },
             is_beside,
         };
-        let mut nearby = Nearby::default();
+        let mut nearby = GatewayDiscovery::default();
         nearby.has(at(id, "100.64.0.2:7433", false));
         nearby.has(at(id, "192.168.1.24:7433", true));
         nearby.has(at(DeviceId::made_at(2), "192.168.1.30:7433", true));

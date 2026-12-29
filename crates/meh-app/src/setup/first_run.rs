@@ -21,8 +21,8 @@ use meh_client::{
     words,
 };
 use meh_desktop::{
+    device_role::DeviceRole,
     setup::{self, Offer},
-    standing::Standing,
     wsl,
 };
 use meh_link::{
@@ -406,7 +406,7 @@ impl Shell {
             true => format!("This {}", own_name()),
             false => place_name(&pick),
         };
-        let has_a_gateway = setup.standing_of(&pick) == Some(&Standing::Gateway);
+        let has_a_gateway = setup.standing_of(&pick) == Some(&DeviceRole::Gateway);
         let (title, detail) = match setup.belongs_to(&pick) {
             Some(gateway) => (
                 name,

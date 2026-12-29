@@ -3,7 +3,7 @@ use crate::{
     ui::{busy, sentence, trouble_line},
 };
 use gpui_kit::*;
-use meh_desktop::{brings::Brings, installer::Installer};
+use meh_desktop::{daemon_builds::DaemonBuilds, installer::Installer};
 
 impl Shell {
     pub fn open_installer(&mut self, joins: bool, cx: &mut Context<Self>) {
@@ -11,7 +11,7 @@ impl Shell {
         let network = hub.runtime();
         let brings = match joins {
             true => hub.brings_to_join(),
-            false => Brings::for_a_gateway(hub.updates.carried.clone()),
+            false => DaemonBuilds::for_a_gateway(hub.updates.carried.clone()),
         };
         let Some(setup) = &mut self.setup else { return };
         if matches!(setup.installer, Some(Ok(_))) {

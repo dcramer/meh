@@ -1,4 +1,4 @@
-use crate::brings::{BringError, Found, Next};
+use crate::daemon_builds::{DaemonBuildError, Found, Next};
 use axum::body::{Body, Bytes};
 use futures_core::Stream;
 use meh_link::{build::hex, compression::DeflateEncoder};
@@ -61,7 +61,7 @@ struct Passing {
 }
 
 impl Passing {
-    async fn passes(mut self, parts: &Sender<Part>) -> Result<(), BringError> {
+    async fn passes(mut self, parts: &Sender<Part>) -> Result<(), DaemonBuildError> {
         let size = self.found.carried.build.size;
         while self.at < size {
             let stepping = meh_telemetry::blocking(move || (self.step(), self));
@@ -74,7 +74,7 @@ impl Passing {
             if self.at == size {
                 self.found.arrives().await?;
                 if hex(self.hash.clone()) != self.found.carried.build.sum {
-                    return Err(BringError::Damaged);
+                    return Err(DaemonBuildError::Damaged);
                 }
             }
             if parts.send(Ok(part.into())).await.is_err() {
@@ -88,7 +88,7 @@ impl Passing {
         Ok(())
     }
 
-    fn step(&mut self) -> Result<Option<Vec<u8>>, BringError> {
+    fn step(&mut self) -> Result<Option<Vec<u8>>, DaemonBuildError> {
         let Next::Bytes(bytes) = self.found.next(self.at)? else {
             return Ok(None);
         };

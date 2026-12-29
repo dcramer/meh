@@ -59,12 +59,12 @@ impl Here {
     }
 }
 
-pub struct CatchUp {
+pub struct UpdateRetry {
     pub here: BTreeMap<DeviceId, Here>,
     pub updating: UnboundedSender<Option<String>>,
 }
 
-impl CatchUp {
+impl UpdateRetry {
     pub(crate) async fn until_done<T, F>(
         self,
         gateways: [Link; 2],
@@ -336,7 +336,7 @@ mod tests {
         let gateways = [link(1), link(2)];
         let gateway = gateways[0].paired().gateway;
         let (updating, mut told) = unbounded_channel();
-        let catches_up = CatchUp {
+        let catches_up = UpdateRetry {
             here: BTreeMap::new(),
             updating,
         };

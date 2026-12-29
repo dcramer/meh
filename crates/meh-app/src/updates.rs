@@ -9,8 +9,8 @@ use meh_client::{
     devices::{Asked, Trials},
 };
 use meh_desktop::{
-    brings::Brings,
-    carried::{self, Carried},
+    bundled_builds::{self, BundledBuild},
+    daemon_builds::DaemonBuilds,
     updater::{Newer, Prepared, Then, UpdateError, Updater, app_follows},
 };
 use meh_link::{
@@ -63,7 +63,7 @@ pub enum Standing {
 pub struct AppUpdates {
     updater: Option<Arc<Updater>>,
     pub standing: Standing,
-    pub carried: Vec<Carried>,
+    pub carried: Vec<BundledBuild>,
     pub trials: Trials,
     asked: BTreeMap<DeviceId, (Asked, Task<()>)>,
     prepared: Option<(Prepared, Newer)>,
@@ -121,21 +121,23 @@ impl Hub {
         cx.notify();
     }
 
-    pub fn brings_to_join(&self) -> Brings {
+    pub fn brings_to_join(&self) -> DaemonBuilds {
         let carried = self.updates.carried.clone();
         match self.link.clone() {
             Some(link) => {
                 let gateway = self.index.workers.get(&link.paired().gateway);
                 let runs = gateway.map(|info| info.update.release.clone());
-                Brings::to_join(link, runs, carried, &self.folder)
+                DaemonBuilds::to_join(link, runs, carried, &self.folder)
             }
-            None => Brings::for_a_gateway(carried),
+            None => DaemonBuilds::for_a_gateway(carried),
         }
     }
 
     pub fn find_carried(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |hub, cx| {
-            let carried = cx.background_executor().spawn(async { carried::all() });
+            let carried = cx
+                .background_executor()
+                .spawn(async { bundled_builds::all() });
             let carried = carried.await;
             let _ = hub.update(cx, |hub, cx| {
                 hub.updates.carried = carried;

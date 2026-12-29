@@ -1,4 +1,4 @@
-use crate::{carried::Carried, prefs::Folder};
+use crate::{bundled_builds::BundledBuild, prefs::Folder};
 use meh_client::link::Link;
 use meh_link::{
     api::updates::{GetBuildPart, GetBuildsToJoin},
@@ -21,7 +21,7 @@ use tokio::{
 static ONE_AT_A_TIME: Mutex<()> = Mutex::const_new(());
 
 #[derive(Debug, thiserror::Error)]
-pub enum BringError {
+pub enum DaemonBuildError {
     #[error(transparent)]
     Gateway(#[from] ClientError),
     #[error(transparent)]
@@ -41,8 +41,8 @@ pub enum BringError {
 }
 
 #[derive(Clone)]
-pub struct Brings {
-    carried: Vec<Carried>,
+pub struct DaemonBuilds {
+    carried: Vec<BundledBuild>,
     gateway: Option<Arc<OfGateway>>,
 }
 
@@ -53,13 +53,13 @@ struct OfGateway {
 }
 
 pub struct Found {
-    pub carried: Carried,
+    pub carried: BundledBuild,
     rest: Rest,
 }
 
 enum Rest {
     Here(File),
-    Coming(JoinSet<Result<File, BringError>>),
+    Coming(JoinSet<Result<File, DaemonBuildError>>),
 }
 
 pub enum Next {
@@ -68,13 +68,13 @@ pub enum Next {
 }
 
 impl Found {
-    fn here(carried: Carried) -> Result<Self, BringError> {
+    fn here(carried: BundledBuild) -> Result<Self, DaemonBuildError> {
         let file = File::open(&carried.path).map_err(cant_read(&carried.path))?;
         let rest = Rest::Here(file);
         Ok(Self { carried, rest })
     }
 
-    pub async fn arrives(&mut self) -> Result<(), BringError> {
+    pub async fn arrives(&mut self) -> Result<(), DaemonBuildError> {
         if let Rest::Coming(coming) = &mut self.rest {
             let came = coming.join_next().await;
             self.settles(came)?;
@@ -84,14 +84,14 @@ impl Found {
 
     fn settles(
         &mut self,
-        came: Option<Result<Result<File, BringError>, JoinError>>,
-    ) -> Result<(), BringError> {
-        let came = came.and_then(Result::ok).ok_or(BringError::Damaged)?;
+        came: Option<Result<Result<File, DaemonBuildError>, JoinError>>,
+    ) -> Result<(), DaemonBuildError> {
+        let came = came.and_then(Result::ok).ok_or(DaemonBuildError::Damaged)?;
         self.rest = Rest::Here(came?);
         Ok(())
     }
 
-    pub fn next(&mut self, at: u64) -> Result<Next, BringError> {
+    pub fn next(&mut self, at: u64) -> Result<Next, DaemonBuildError> {
         if let Rest::Coming(coming) = &mut self.rest
             && let Some(came) = coming.try_join_next()
         {
@@ -114,20 +114,20 @@ impl Found {
         };
         let bytes = bytes.map_err(cant_read(path))?;
         match (bytes.is_empty(), is_here) {
-            (true, true) => Err(BringError::Damaged),
+            (true, true) => Err(DaemonBuildError::Damaged),
             (true, false) => Ok(Next::NotYet),
             (false, _) => Ok(Next::Bytes(bytes)),
         }
     }
 }
 
-fn cant_read(path: &Path) -> impl FnOnce(io::Error) -> BringError {
+fn cant_read(path: &Path) -> impl FnOnce(io::Error) -> DaemonBuildError {
     let at = path.display().to_string();
-    move |error| BringError::Read { at, error }
+    move |error| DaemonBuildError::Read { at, error }
 }
 
-impl Brings {
-    pub fn for_a_gateway(carried: Vec<Carried>) -> Self {
+impl DaemonBuilds {
+    pub fn for_a_gateway(carried: Vec<BundledBuild>) -> Self {
         let gateway = None;
         Self { carried, gateway }
     }
@@ -135,7 +135,7 @@ impl Brings {
     pub fn to_join(
         link: Link,
         runs: Option<String>,
-        carried: Vec<Carried>,
+        carried: Vec<BundledBuild>,
         folder: &Folder,
     ) -> Self {
         let gateway = OfGateway {
@@ -153,7 +153,7 @@ impl Brings {
         self.carried.is_empty() && self.gateway.is_none()
     }
 
-    pub async fn get(&self, file: &str) -> Result<Option<Carried>, BringError> {
+    pub async fn get(&self, file: &str) -> Result<Option<BundledBuild>, DaemonBuildError> {
         let Some(mut found) = self.find(file).await? else {
             return Ok(None);
         };
@@ -161,7 +161,7 @@ impl Brings {
         Ok(Some(found.carried))
     }
 
-    async fn own(&self, file: &str) -> Option<Carried> {
+    async fn own(&self, file: &str) -> Option<BundledBuild> {
         let own = self
             .carried
             .iter()
@@ -171,7 +171,7 @@ impl Brings {
         measured.await.ok()?
     }
 
-    pub async fn find(&self, file: &str) -> Result<Option<Found>, BringError> {
+    pub async fn find(&self, file: &str) -> Result<Option<Found>, DaemonBuildError> {
         let own = self.own(file).await;
         let Some(gateway) = &self.gateway else {
             return own.map(Found::here).transpose();
@@ -196,12 +196,12 @@ impl Brings {
             .first()
             .map(|it| meh_link::release::name(&it.version));
         let build = builds.iter().find(|it| it.file == file).cloned();
-        let build = build.ok_or_else(|| BringError::NotBuiltFor(runs.unwrap_or_default()))?;
+        let build = build.ok_or_else(|| DaemonBuildError::NotBuiltFor(runs.unwrap_or_default()))?;
         if let Some(own) = own.filter(|own| own.build.sum == build.sum) {
             return Found::here(own).map(Some);
         }
         let path = gateway.folder.join(&build.sum).join(&build.file);
-        let wanted = Carried { path, build };
+        let wanted = BundledBuild { path, build };
         if wanted.is_whole().await {
             return Found::here(wanted).map(Some);
         }
@@ -222,16 +222,16 @@ impl OfGateway {
         }
     }
 
-    async fn fetches_what_it_runs(&self, file: &str) -> Result<Carried, BringError> {
+    async fn fetches_what_it_runs(&self, file: &str) -> Result<BundledBuild, DaemonBuildError> {
         let runs = self.runs.clone().unwrap_or_default();
         let version = runs.parse::<Version>().ok().filter(|it| it.is_release());
         let (Some(version), Some(keys)) = (version, ReleaseKeys::BUILT_IN) else {
             let runs = meh_link::release::name(&runs);
-            return Err(BringError::OnlyBuiltThere(runs));
+            return Err(DaemonBuildError::OnlyBuiltThere(runs));
         };
         let folder = self.folder.join(&runs);
         let path = folder.join(file);
-        let failed = |error| BringError::Save {
+        let failed = |error| DaemonBuildError::Save {
             at: folder.display().to_string(),
             error,
         };
@@ -247,18 +247,18 @@ impl OfGateway {
             size: path.metadata().map_err(failed)?.len(),
             ..Build::default()
         };
-        Ok(Carried { path, build })
+        Ok(BundledBuild { path, build })
     }
 
     async fn gets(
         self: Arc<Self>,
-        carried: Carried,
+        carried: BundledBuild,
         alone: MutexGuard<'static, ()>,
-    ) -> Result<Found, BringError> {
+    ) -> Result<Found, DaemonBuildError> {
         if carried.is_whole().await {
             return Found::here(carried);
         }
-        let failed = |error| BringError::Save {
+        let failed = |error| DaemonBuildError::Save {
             at: self.folder.display().to_string(),
             error,
         };
@@ -274,23 +274,23 @@ impl OfGateway {
         Ok(Found { carried, rest })
     }
 
-    async fn fetches(&self, wanted: &Carried) -> Result<File, BringError> {
-        let Carried { path, build } = wanted;
+    async fn fetches(&self, wanted: &BundledBuild) -> Result<File, DaemonBuildError> {
+        let BundledBuild { path, build } = wanted;
         if !self.sends(build, path).await? {
             downloads(build, path).await?;
         }
         if !wanted.is_whole().await {
-            return Err(BringError::Damaged);
+            return Err(DaemonBuildError::Damaged);
         }
-        runs_as_a_program(path).map_err(|error| BringError::Save {
+        runs_as_a_program(path).map_err(|error| DaemonBuildError::Save {
             at: path.display().to_string(),
             error,
         })?;
         File::open(path).map_err(cant_read(path))
     }
 
-    async fn sends(&self, build: &Build, to: &Path) -> Result<bool, BringError> {
-        let failed = |error| BringError::Save {
+    async fn sends(&self, build: &Build, to: &Path) -> Result<bool, DaemonBuildError> {
+        let failed = |error| DaemonBuildError::Save {
             at: to.display().to_string(),
             error,
         };
@@ -302,7 +302,7 @@ impl OfGateway {
                 return Ok(false);
             };
             if part.0.is_empty() {
-                return Err(BringError::Damaged);
+                return Err(DaemonBuildError::Damaged);
             }
             file.write_all(&part.0).map_err(failed)?;
             at += part.0.len() as u64;
@@ -311,12 +311,12 @@ impl OfGateway {
     }
 }
 
-async fn downloads(build: &Build, to: &Path) -> Result<(), BringError> {
+async fn downloads(build: &Build, to: &Path) -> Result<(), DaemonBuildError> {
     let runs = || meh_link::release::name(&build.version);
     let version = build.version.parse::<Version>();
     let keys = ReleaseKeys::BUILT_IN.filter(|_| build.proof.is_some());
     let (Ok(version), Some(keys)) = (version, keys) else {
-        return Err(BringError::OnlyBuiltThere(runs()));
+        return Err(DaemonBuildError::OnlyBuiltThere(runs()));
     };
     Ok(Feed::default().get(version, &build.file, keys, to).await?)
 }

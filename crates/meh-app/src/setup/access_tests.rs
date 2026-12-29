@@ -14,7 +14,7 @@ use meh_client::{
     mock::{Mock, Pacing, Scenario},
     shut_out::ShutOut,
 };
-use meh_desktop::{setup::standing_here, standing::Standing};
+use meh_desktop::{device_role::DeviceRole, setup::standing_here};
 use meh_link::{
     api::{Index, News},
     client::Paired,
@@ -200,7 +200,7 @@ async fn verify_flows(cx: &mut AsyncApp) {
         serde_json::to_vec_pretty(&config).unwrap(),
     )
     .unwrap();
-    assert_eq!(standing_here(), Some(Standing::Gateway));
+    assert_eq!(standing_here(), Some(DeviceRole::Gateway));
 
     cx.update(|cx| {
         hub(cx).update(cx, |hub, cx| {

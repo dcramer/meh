@@ -11,8 +11,8 @@ use crate::{
 use gpui_kit::*;
 use meh_client::link::Following;
 use meh_desktop::{
-    nearby::{self, Found, Nearby},
-    standing::ItsGateway,
+    device_role::GatewayTarget,
+    discovery::{self, DiscoveredGateway, GatewayDiscovery},
     wsl,
 };
 use std::time::Duration;
@@ -28,7 +28,7 @@ enum Asks {
 }
 
 pub struct Looking {
-    nearby: Nearby,
+    nearby: GatewayDiscovery,
     asks: Asks,
     has_looked: bool,
     _task: Task<()>,
@@ -46,7 +46,7 @@ impl Looking {
         }
     }
 
-    fn has(&mut self, found: Found) {
+    fn has(&mut self, found: DiscoveredGateway) {
         self.nearby.has(found);
         if self.has_looked {
             self.settle(false);
@@ -60,7 +60,7 @@ impl Setup {
         looking.is_some_and(|looking| looking.asks == Asks::IfThereIsOne)
     }
 
-    pub fn gateways_nearby(&self) -> Vec<ItsGateway> {
+    pub fn gateways_nearby(&self) -> Vec<GatewayTarget> {
         let mut all = self.gateways_known_here();
         let found = self.looking.iter().flat_map(|it| it.nearby.all());
         for its in found {
@@ -107,7 +107,7 @@ impl Shell {
     fn look_around(&self, cx: &mut Context<Self>) -> Looking {
         let id = self.setup.as_ref().map(|setup| setup.id);
         let runtime = self.hub.read(cx).runtime();
-        let mut following = Following::start(&runtime, nearby::look);
+        let mut following = Following::start(&runtime, discovery::look);
         let task = cx.spawn(async move |shell, cx| {
             let hears = async {
                 while let Some(found) = following.news.recv().await {
@@ -129,7 +129,7 @@ impl Shell {
             tokio::join!(hears, settles);
         });
         Looking {
-            nearby: Nearby::default(),
+            nearby: GatewayDiscovery::default(),
             asks: Asks::Nothing,
             has_looked: false,
             _task: task,
@@ -175,7 +175,7 @@ impl Shell {
         }
     }
 
-    pub fn nearby_rows(&self, nearby: Vec<ItsGateway>, cx: &mut Context<Self>) -> AnyElement {
+    pub fn nearby_rows(&self, nearby: Vec<GatewayTarget>, cx: &mut Context<Self>) -> AnyElement {
         let rows = nearby.into_iter().enumerate().map(|(at, gateway)| {
             let title = format!("Connect to {}", gateway.name);
             answer(("nearby", at), title, "", false, cx)
@@ -289,22 +289,22 @@ mod tests {
 
     fn looking() -> Looking {
         Looking {
-            nearby: Nearby::default(),
+            nearby: GatewayDiscovery::default(),
             asks: Asks::Nothing,
             has_looked: false,
             _task: Task::ready(()),
         }
     }
 
-    fn answers() -> Found {
-        Found {
+    fn answers() -> DiscoveredGateway {
+        DiscoveredGateway {
             its: atlas(),
             is_beside: true,
         }
     }
 
-    fn atlas() -> ItsGateway {
-        ItsGateway {
+    fn atlas() -> GatewayTarget {
+        GatewayTarget {
             id: DeviceId::made_at(1),
             name: "atlas".into(),
             addresses: vec!["192.168.1.24:7433".into()],
