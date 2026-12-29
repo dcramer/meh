@@ -1,4 +1,4 @@
-use super::in_settings::InSettings;
+use super::settings_host::InSettings;
 use crate::{
     Gateway, GatewayError, Result,
     components::extensions::{self, AccountDbAccess},

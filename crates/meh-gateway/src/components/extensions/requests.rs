@@ -1,10 +1,11 @@
 use super::{
-    State, as_older_ones_know_it, drawings, full_package,
+    State, as_older_ones_know_it,
+    catalog::{self, recommended},
+    full_package, icons,
     installing::{InstallExtension, ToInstall, to_install},
-    keeping::{CHANGED, add, refused},
-    mark_of_the_one_kept,
-    offers::{self, recommended},
-    repositories, store, validate_package_migrations,
+    mark_of_the_one_kept, repositories,
+    storage::{CHANGED, add, refused},
+    store, validate_package_migrations,
     view_model::{ApprovalOutcome, ExtensionViewModel},
 };
 use crate::{
@@ -99,7 +100,7 @@ pub async fn get_offers(
     gateway.with(|core| {
         let view = core.view();
         let (state, settings) = (view.mine::<State>(), &view.index().state);
-        let offers = offers::now(state, settings, Version::own()).into_iter();
+        let offers = catalog::now(state, settings, Version::own()).into_iter();
         let offers = offers.map(|(offer, yours)| {
             let full = offer
                 .package
@@ -296,7 +297,7 @@ pub async fn files_for_device(gateway: Gateway, _: WorkerCaller, mark: String) -
 }
 
 pub async fn get_drawing(_: Gateway, _: Caller, asked: GetDrawing) -> Result<File> {
-    let png = drawings::png(&asked.sum).ok_or(CantSet::Gone("icon"))?;
+    let png = icons::png(&asked.sum).ok_or(CantSet::Gone("icon"))?;
     Ok(File {
         mime: "image/png".to_owned(),
         bytes: Bytes(png),

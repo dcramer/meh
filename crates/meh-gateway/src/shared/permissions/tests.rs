@@ -1,9 +1,9 @@
 use super::*;
 use crate::{
     Core, GatewayError, Keep, While,
-    bench::{Bench, joins},
     components::notifications,
     shared::access::Moving,
+    test_harness::{Bench, joins},
 };
 use meh_daemon_common::packs::copy::{Copy, sum_of_all, tests::files};
 use meh_link::{api::members::RemoveDevice, pairing::DeviceKind};

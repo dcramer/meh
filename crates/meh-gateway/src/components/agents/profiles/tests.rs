@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     Gateway, Keep, While,
-    bench::{Adds, Bench, allow, project},
+    test_harness::{Adds, Bench, allow, project},
 };
 use meh_link::api::{Report, WorkerInfo, profiles::RemoveProfile};
 use meh_proto::{id::ProjectId, profile::Organization};

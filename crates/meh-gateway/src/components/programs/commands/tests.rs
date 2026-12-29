@@ -2,7 +2,7 @@ use super::{
     super::{Most, github_release, hold_back, look},
     *,
 };
-use crate::{Gateway, Keep, While, bench::Bench, now_ms};
+use crate::{Gateway, Keep, While, now_ms, test_harness::Bench};
 use axum::{Json, Router, routing::get};
 use meh_daemon_common::agent_releases::{release_policy::ReleasePolicy, tests::Npm};
 use meh_link::api::settings::Change;

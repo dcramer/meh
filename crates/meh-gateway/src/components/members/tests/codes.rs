@@ -8,9 +8,8 @@ use super::{
     why,
 };
 use crate::{
-    Gateway, Result,
-    bench::{at_once, code},
-    now_ms,
+    Gateway, Result, now_ms,
+    test_harness::{at_once, code},
 };
 use meh_link::{
     api::{

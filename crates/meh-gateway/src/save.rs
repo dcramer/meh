@@ -24,7 +24,7 @@ use super::{
         sign_ins, streams,
     },
     store::Store,
-    workflows::{fit, follow, threads::starts_what_waits},
+    workflows::{reconcile, sync, threads::starts_what_waits},
 };
 use crate::now_ms;
 use meh_daemon_common::blocking_mutex::block_in_place;
@@ -264,7 +264,7 @@ impl<'a> Step<'a> {
         self.settings.settle(self.now_ms);
         let differs = self.settings.differs() || self.secrets.differs();
         if differs {
-            fit::fit(self)?;
+            reconcile::fit(self)?;
             self.secrets.keep_only(self.settings.names_secrets());
         }
         Ok(differs)
@@ -652,7 +652,7 @@ impl Core {
             self.index.index_mut().state = changed.state.clone().with_facts();
             self.settings.take(changed);
         }
-        let out = follow::who_is_out(&mut self.view());
+        let out = sync::who_is_out(&mut self.view());
         for device in out.into_iter().chain(ended) {
             self.end_link(device);
         }
@@ -667,15 +667,15 @@ impl Core {
         self.index.publish_all(news);
         if are_new_settings {
             self.show_settings();
-            follow::settings(&mut self.view());
+            sync::settings(&mut self.view());
         }
         if is_followed {
-            follow::follow(&mut self.view());
+            sync::follow(&mut self.view());
         } else if has_skills || is_a_device {
             updates::changed(&mut self.view());
         }
         if is_a_device || are_new_settings {
-            follow::who_they_were(&mut self.view());
+            sync::who_they_were(&mut self.view());
         }
         let follows_them = is_a_device || are_new_settings;
         if follows_them && agents::models_follow(&mut self.view()) || are_models {
@@ -719,8 +719,8 @@ mod tests {
     use crate::{
         Gateway, GatewayError,
         base::secrets::{Given, SecretId},
-        bench::{self, Adds, Bench, Worker},
         shared::access::Moving,
+        test_harness::{self, Adds, Bench, Worker},
         workflows::{removal, reports},
     };
     use meh_daemon_common::blocking_mutex::tests::runs_while_locked;
@@ -1020,7 +1020,7 @@ mod tests {
         assert!(refused.to_string().contains("a newer meh"), "{refused}");
         assert_eq!(again.index().state.devices[&own].group, None);
         again
-            .set(bench::project(
+            .set(test_harness::project(
                 meh_proto::id::ProjectId::made_at(9),
                 "other",
             ))
@@ -1096,7 +1096,7 @@ mod tests {
         let adds = |at| {
             let gateway = bench.gateway.clone();
             async move {
-                let project = bench::project(meh_proto::id::ProjectId::made_at(at), "api");
+                let project = test_harness::project(meh_proto::id::ProjectId::made_at(at), "api");
                 gateway.set(project).unwrap();
             }
         };

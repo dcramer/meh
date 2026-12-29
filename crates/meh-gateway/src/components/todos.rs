@@ -1,4 +1,4 @@
-mod found;
+mod collect;
 mod requests;
 
 pub use requests::routes;
@@ -11,7 +11,7 @@ use crate::{
     },
     shared::sign_ins,
 };
-use found::{Asks, cant_tell_yet, found, shows_meanwhile, waits_ms, was_just_asked};
+use collect::{Asks, cant_tell_yet, found, shows_meanwhile, waits_ms, was_just_asked};
 use meh_link::api::{
     News,
     sign_ins::SignInTo,

@@ -1,6 +1,6 @@
 use super::*;
-use crate::bench::{Adds, Bench, Worker, allow, project, summary};
 use crate::components::usage::Book;
+use crate::test_harness::{Adds, Bench, Worker, allow, project, summary};
 use meh_link::api::{
     AgentVersion, AgentsThere, GatewayRequest, Report, WorkerCommand, WorkerInfo,
     agents::{self, Models},

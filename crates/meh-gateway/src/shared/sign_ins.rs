@@ -1,16 +1,16 @@
-mod built_in;
-mod ending;
-mod hearing;
-mod kinds;
-mod moved;
+mod auth_feedback;
+mod github_migration;
 mod network;
-mod place;
-mod renewing;
+mod oauth_apps;
+mod pending_exchanges;
+mod pending_saves;
+mod refresh;
+mod revocation;
 mod service;
-mod still_open;
+mod target;
 #[cfg(test)]
 mod tests;
-mod unsaved;
+mod value_kinds;
 
 use super::{access::Caller, signing_in::NOT_OPEN};
 use crate::{
@@ -23,8 +23,6 @@ use crate::{
     },
     now_ms,
 };
-use built_in::Ends;
-use kinds::Kinds;
 use meh_daemon_common::{
     internet::Internet,
     packs::sum_of,
@@ -45,22 +43,24 @@ use meh_proto::{
     id::{ConnectorId, DeviceId},
 };
 use network::{ConnectorClients, Decided, origin_of};
-use place::Place;
+use oauth_apps::Ends;
+use pending_saves::Unsaved;
 use service::{Attempt, Checked, Ended, Services, Session};
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Duration,
 };
+use target::Place;
 use tokio::time::timeout;
-use unsaved::Unsaved;
+use value_kinds::Kinds;
 
-pub use built_in::{App, BuiltIn, WithASecret};
-pub use hearing::{Listener, answered, heard, hears, is_heard, is_heard_by, turned_away};
-pub use moved::githubs_own_is_its_extensions;
+pub use auth_feedback::{Listener, answered, heard, hears, is_heard, is_heard_by, turned_away};
+pub use github_migration::githubs_own_is_its_extensions;
 pub use network::{Access, ConnectorClient, Network};
-pub use renewing::{renew_now, until_renewed};
+pub use oauth_apps::{App, BuiltIn, WithASecret};
+pub use pending_saves::keep_unsaved;
+pub use refresh::{renew_now, until_renewed};
 pub use service::{Error, ServerAccess};
-pub use unsaved::keep_unsaved;
 
 const FOUND_WITHIN: Duration = Duration::from_secs(15);
 const SIGNED_OUT: Kinds = Kinds {
@@ -79,13 +79,13 @@ type Then = fn(&mut View, &Caller, ToolOwner);
 pub struct State {
     services: Services,
     signed_out: BTreeMap<ToolOwner, u64>,
-    still_open: still_open::StillOpen,
+    still_open: pending_exchanges::StillOpen,
     begun: BTreeMap<By, Begun>,
     finished: BTreeMap<By, Finished>,
     sign_outs: BTreeMap<ToolOwner, u64>,
-    exchanges: still_open::Exchanges,
-    unsaved: unsaved::All,
-    heard: BTreeMap<ToolOwner, hearing::Known>,
+    exchanges: pending_exchanges::Exchanges,
+    unsaved: pending_saves::All,
+    heard: BTreeMap<ToolOwner, auth_feedback::Known>,
     listener: Option<Listener>,
     networks: BTreeMap<ConnectorId, Decided>,
 }
@@ -122,7 +122,7 @@ impl State {
         Ok(Self {
             services: Services::on(internet, built_in),
             signed_out: SIGNED_OUT.load(tx)?,
-            still_open: still_open::load(tx)?,
+            still_open: pending_exchanges::load(tx)?,
             networks: stored_values::load_all(tx, ValueKind::ConnectorNetwork)?,
             ..Self::default()
         })
@@ -181,8 +181,8 @@ fn held(secrets: &Secrets, whose: ToolOwner) -> Option<(Secret, Session)> {
 }
 
 pub fn follow(view: &mut View) {
-    renewing::want(view);
-    ending::want(view);
+    refresh::want(view);
+    revocation::want(view);
 }
 
 fn is_there(settings: &shared::State, whose: ToolOwner) -> bool {
@@ -357,7 +357,7 @@ pub fn can_come_back(view: &View, whose: ToolOwner) -> bool {
     let held = held(view.secrets(), whose);
     held.is_some_and(|(held, session)| {
         let may_be_renewed =
-            || session.can_be_renewed() && !hearing::was_refused(view, whose, &held);
+            || session.can_be_renewed() && !auth_feedback::was_refused(view, whose, &held);
         !session.is_over() || may_be_renewed()
     })
 }
@@ -401,10 +401,10 @@ pub fn signed_in_ms(secrets: &Secrets, whose: ToolOwner) -> Option<u64> {
 
 pub fn may_still_be_live(view: &View) -> BTreeSet<ToolOwner> {
     let now = now_ms();
-    let ending = ending::still_live(view.secrets(), now);
+    let ending = revocation::still_live(view.secrets(), now);
     let mine = view.mine::<State>();
-    let all = still_open::whose(&mine.still_open, now).chain(ending);
-    let all = all.chain(unsaved::still_live(view, now));
+    let all = pending_exchanges::whose(&mine.still_open, now).chain(ending);
+    let all = all.chain(pending_saves::still_live(view, now));
     all.filter(|whose| is_there(&view.index().state, *whose))
         .collect()
 }
@@ -429,7 +429,7 @@ pub fn forget(step: &mut Step) -> Result<()> {
         is_signed_out(step, whose, None)?;
     }
     for whose in still_open {
-        still_open::changes(step, whose, BTreeMap::clear)?;
+        pending_exchanges::changes(step, whose, BTreeMap::clear)?;
     }
     for id in without_a_connector {
         sets_network(step, id, None)?;
@@ -529,7 +529,7 @@ fn forget_those_for_another_place(step: &mut Step) -> Result<()> {
         };
         if is_over {
             step.secrets().remove(&id);
-            hearing::starts_over(step, whose);
+            auth_feedback::starts_over(step, whose);
             has_no_account(step, whose)?;
         }
     }
@@ -686,10 +686,10 @@ async fn finishes(gateway: Gateway, caller: Caller, it: Finishing) -> Result<()>
         gateway.with(|core| {
             core.act(&caller, Keep::ForSure, |step| {
                 is_signed_in(step, whose, &began, &session)?;
-                still_open::has_exchanged(step, exchange, true)
+                pending_exchanges::has_exchanged(step, exchange, true)
             })?;
             let mut view = core.view();
-            renewing::next_is_of(&mut view, whose, &session);
+            refresh::next_is_of(&mut view, whose, &session);
             let finished = Finished {
                 back: mark_of(&back),
                 until_ms: now_ms() + STAYS_OPEN.as_millis() as u64,
@@ -702,7 +702,7 @@ async fn finishes(gateway: Gateway, caller: Caller, it: Finishing) -> Result<()>
     });
     drop(shared);
     match &kept {
-        Ok(()) => drop(unsaved::save(&gateway, whose, None)),
+        Ok(()) => drop(pending_saves::save(&gateway, whose, None)),
         Err(_) => got_too_late(&gateway, &services, whose, session, exchange).await,
     }
     kept
@@ -756,7 +756,7 @@ fn is_signed_in(step: &mut Step, whose: ToolOwner, began: &Began, session: &Sess
     step.secrets()
         .set(&id, session.kept(), Some(Given::ByYou))?;
     is_signed_out(step, whose, None)?;
-    hearing::starts_over(step, whose);
+    auth_feedback::starts_over(step, whose);
     step.log(what);
     Ok(())
 }
@@ -774,7 +774,7 @@ fn got_nothing(gateway: &Gateway, exchange: u64, why: &Error) {
     let is_known = !matches!(why, Error::Unreachable(_));
     let saved = gateway.with(|core| {
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-            still_open::has_exchanged(step, exchange, is_known)
+            pending_exchanges::has_exchanged(step, exchange, is_known)
         })
     });
     if let Err(error) = saved {
@@ -794,12 +794,12 @@ async fn got_too_late(
         is: Some(Secret::new(session.kept())),
         exchange,
     };
-    let Err(error) = unsaved::save(gateway, whose, Some(to_end)) else {
+    let Err(error) = pending_saves::save(gateway, whose, Some(to_end)) else {
         return;
     };
     meh_telemetry::report!(error, "couldn't save a sign-in to end");
-    match ending::ends_alone(gateway, services, whose, &session, Ends::OnlyIt).await {
-        Ok(Ended::There) => unsaved::has_ended(gateway, whose, exchange),
+    match revocation::ends_alone(gateway, services, whose, &session, Ends::OnlyIt).await {
+        Ok(Ended::There) => pending_saves::has_ended(gateway, whose, exchange),
         Ok(Ended::OnlyHere) => {}
         Err(error) => {
             tracing::warn!("exception.message" = %error, "couldn't end a sign-in");
@@ -818,7 +818,7 @@ pub async fn sign_out(
         let ending = core.act(&caller, Keep::ForSure, |step| signs_out(step, whose))?;
         let mut view = core.view();
         then(&mut view, whose);
-        let ends = ending.map(|id| view.work(|work| work.now(&ending::key(id), now_ms())));
+        let ends = ending.map(|id| view.work(|work| work.now(&revocation::key(id), now_ms())));
         Result::Ok(ends)
     })?;
     if let Some(ending) = ending {
@@ -835,13 +835,13 @@ fn signs_out(step: &mut Step, whose: ToolOwner) -> Result<Option<EndingId>> {
     let was_out = step.mine::<State>().is_signed_out(whose);
     let is_new = has_a_sign_in(step.settings(), whose) && !was_out;
     let ending = step.secrets().remove(&SecretId::SignIn { whose });
-    hearing::starts_over(step, whose);
+    auth_feedback::starts_over(step, whose);
     has_no_account(step, whose)?;
     if is_new {
         let now = step.now_ms();
         is_signed_out(step, whose, Some(now))?;
     }
-    still_open::is_left_under_way(step, whose)?;
+    pending_exchanges::is_left_under_way(step, whose)?;
     step.log(what);
     step.change(move |mine: &mut State| {
         mine.begun.retain(|(its, _), _| *its != whose);

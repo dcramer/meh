@@ -1,6 +1,6 @@
 use super::{
     State,
-    known::{self, ALL, Popular, site_of},
+    presets::{self, ALL, Popular, site_of},
     public_address,
     servers::{
         as_listed, free_name, has_name_in_it, imitated_by, is_same, looks_like, read, the_real_one,
@@ -495,7 +495,7 @@ pub fn listed_for_agents(view: &View, by: AskedBy) -> Vec<Value> {
             .iter()
             .any(|its| known.iter().any(|known| is_same(its, known)))
     };
-    let offered = known::ALL.iter().filter(is_new);
+    let offered = presets::ALL.iter().filter(is_new);
     let offered = offered.map(|it| json!({"name": it.name, "at": it.site, "state": "offered"}));
     there.extend(offered);
     there.sort_by_key(|its| its["name"].as_str().map(str::to_lowercase));

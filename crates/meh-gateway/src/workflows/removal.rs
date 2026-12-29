@@ -2,7 +2,7 @@ use super::threads as its_threads;
 use crate::{
     Components, Result, Step,
     components::{
-        agents, connectors, devices::measured, github, notifications, projects, skills, threads,
+        agents, connectors, devices::metrics, github, notifications, projects, skills, threads,
         todos, updates, usage, views,
     },
     shared::{
@@ -47,7 +47,7 @@ pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> 
         notifications::forget_device(step, *device)?;
         its_threads::forget_device(step, *device)?;
         views::forget_device(step, *device)?;
-        measured::forget(step, *device)?;
+        metrics::forget(step, *device)?;
         updates::forget_device(step, *device)?;
         devices::forget(step, *device)?;
         cut_off_beside(step, *device);
@@ -84,7 +84,7 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
     projects::replace_device(step, old, new)?;
     threads::replace_device(step, old, new)?;
     views::replace_device(step, old, new)?;
-    measured::forget(step, old)?;
+    metrics::forget(step, old)?;
     updates::forget_device(step, old)?;
     cut_off_beside(step, old);
     devices::replace(step, old, new)?;

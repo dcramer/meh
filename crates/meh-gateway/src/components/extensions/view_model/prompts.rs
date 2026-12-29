@@ -1,7 +1,7 @@
 use super::{
     super::{
-        Loaded, full_package, installing::InstallExtension, keeping::CHANGED, offers::Offer,
-        repositories,
+        Loaded, catalog::Offer, full_package, installing::InstallExtension, repositories,
+        storage::CHANGED,
     },
     ExtensionKind, ExtensionSummary, ExtensionViewModel, OfferEntry, button,
     permissions::RequestedPermissions,

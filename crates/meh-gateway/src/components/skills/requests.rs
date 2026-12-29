@@ -1,9 +1,8 @@
 use super::{
     State, change_one,
     device_skills::query_skills,
-    looking,
     model::{NOT_LISTED, Source},
-    name,
+    name, polling,
     reading::{read_skill, read_skill_file},
     refused, settle,
 };
@@ -84,7 +83,7 @@ pub fn look_now(
         })?;
         let mut view = core.view();
         let looks = asked.into_iter().map(|repository| {
-            let look = looking::now(&mut view, &SkillOrigin::Repository(repository.clone()));
+            let look = polling::now(&mut view, &SkillOrigin::Repository(repository.clone()));
             (repository, look)
         });
         Ok(looks.collect())

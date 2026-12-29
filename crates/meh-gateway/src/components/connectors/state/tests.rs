@@ -1,8 +1,8 @@
 use super::{
-    super::trying::{again, try_connector},
+    super::probe::{again, try_connector},
     *,
 };
-use crate::bench::{Adds, Bench, Laptop, Worker, acme::Acme, connector};
+use crate::test_harness::{Adds, Bench, Laptop, Worker, acme::Acme, connector};
 use meh_link::{
     api::{
         ConnectorsThere, Report, Scope,

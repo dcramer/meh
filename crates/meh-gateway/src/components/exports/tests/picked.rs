@@ -1,9 +1,8 @@
 use super::{super::requests, *};
 use crate::{
-    Gateway, Result,
-    bench::acme::{Acme, Asked, package},
-    now_ms,
+    Gateway, Result, now_ms,
     shared::account,
+    test_harness::acme::{Acme, Asked, package},
 };
 use meh_link::{
     api::{

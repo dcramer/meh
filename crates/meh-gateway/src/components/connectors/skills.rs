@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests;
 
-use super::{State, keys, serving, trying, was_removed};
+use super::{State, keys, probe, serving, was_removed};
 use crate::{Gateway, GatewayError, Result, Step, View, shared::sign_ins};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use meh_daemon_common::{
@@ -195,8 +195,8 @@ pub fn secrets(view: &View, whose: ToolOwner) -> Hidden {
 fn that_have_it(view: &View, connector: ConnectorId) -> Vec<DeviceId> {
     let looked = placement::looked_at_its_tools(view.index(), connector);
     let looked = looked.into_iter().map(|(worker, _)| worker);
-    let needs_a_secret = trying::lent(view, connector).is_ok_and(|lent| !lent.0.is_empty());
-    let may_have_it = trying::who_can(view, connector, needs_a_secret);
+    let needs_a_secret = probe::lent(view, connector).is_ok_and(|lent| !lent.0.is_empty());
+    let may_have_it = probe::who_can(view, connector, needs_a_secret);
     looked
         .filter(|worker| may_have_it.contains(worker))
         .collect()
@@ -256,7 +256,7 @@ async fn from_a_device(
         let lent = gateway.with(|core| {
             let view = core.view();
             let still_has_it = that_have_it(&view, connector).contains(&worker);
-            still_has_it.then(|| trying::lent(&view, connector))
+            still_has_it.then(|| probe::lent(&view, connector))
         });
         let Some(lent) = lent.transpose().map_err(for_now)? else {
             continue;

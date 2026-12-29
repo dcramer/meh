@@ -1,6 +1,6 @@
 use super::super::Subscriptions;
 use super::*;
-use crate::{base::subscriptions::ClientUpdate, bench::summary, now_ms};
+use crate::{base::subscriptions::ClientUpdate, now_ms, test_harness::summary};
 use meh_link::api::{News, Notification, notifications::Happened};
 use meh_proto::{event::Archived, thread::Summary};
 use rand::{RngExt as _, SeedableRng as _, rngs::StdRng};

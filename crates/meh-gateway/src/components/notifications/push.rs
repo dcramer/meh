@@ -437,8 +437,8 @@ mod tests {
     use super::*;
     use crate::{
         base::work::{End, Work},
-        bench::{Bench, joins, with_a_thread},
         components::notifications::{due_alerts, pick_alert_target, register_push},
+        test_harness::{Bench, joins, with_a_thread},
     };
     use axum::{Json, Router, http::StatusCode, routing::post};
     use meh_link::{

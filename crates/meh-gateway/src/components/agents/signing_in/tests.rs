@@ -1,5 +1,5 @@
 use super::*;
-use crate::bench::{Bench, Laptop, Worker};
+use crate::test_harness::{Bench, Laptop, Worker};
 use meh_link::{
     api::{GatewayRequest, Hidden, Report, Scope, members::RemoveDevice},
     shared::Profile,

@@ -1,5 +1,5 @@
 use super::{
-    super::offers::{Left, offers},
+    super::discovery::{Left, offers},
     *,
 };
 use meh_link::api::{FoundRepository, GitHubRepository, projects::ProjectOffer};

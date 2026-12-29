@@ -1,8 +1,8 @@
 mod command;
+mod format;
 #[cfg(test)]
 pub(super) mod tests;
 mod tokens;
-mod words;
 
 use super::span::{
     CACHE_WRITTEN, COST, Kind, Link, ROOT, Said, Span, SpanId, Trace, USAGE_OF, first_turn_of,
@@ -10,6 +10,7 @@ use super::span::{
 };
 use super::vcs::repository;
 use command::{Commands, commands_in};
+use format::{arguments, output, parts, result, tool_call};
 use meh_link::api::usage::TurnUsed;
 use meh_proto::{
     content::Block,
@@ -24,7 +25,6 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 pub(super) use tokens::told_by_response;
 use tokens::{cost_of, is_credible, knows_what_each_model_cost, left_over, only_model, which};
-use words::{arguments, output, parts, result, tool_call};
 
 const MODEL: &str = "gen_ai.response.model";
 const EFFORT: &str = "gen_ai.request.reasoning.level";
@@ -508,7 +508,7 @@ impl Turn {
     }
 
     fn used_meh(&mut self, kind: &EventKind, at_ms: u64) {
-        let Some((name, arguments, thread)) = words::meh_tool(kind) else {
+        let Some((name, arguments, thread)) = format::meh_tool(kind) else {
             return;
         };
         let link = thread.map(first_turn_of);

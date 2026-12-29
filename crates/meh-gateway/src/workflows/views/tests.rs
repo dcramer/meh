@@ -8,18 +8,18 @@ mod waiting;
 
 use super::{
     super::for_agents::{self, AgentGateway},
-    given::may_see_trials,
-    looking::{get_panels, look_at_page, look_at_panel, look_at_settings, turns},
-    waiting::wait_for_views,
+    context::may_see_trials,
+    render::{get_panels, look_at_page, look_at_panel, look_at_settings, turns},
+    watch::wait_for_views,
 };
 use crate::{
     Gateway, GatewayError, Result,
-    bench::{
+    shared::access::{Asker, Caller, WorkerCaller},
+    test_harness::{
         Adds, Bench, Laptop, Worker,
         acme::{Acme, package},
         joins, project, summary,
     },
-    shared::access::{Asker, Caller, WorkerCaller},
 };
 use meh_link::{
     api::{

@@ -1,7 +1,7 @@
 mod every_request;
 
 use super::*;
-use crate::bench::summary;
+use crate::test_harness::summary;
 use meh_link::{api::agents::ModelsOf, shared::Project};
 
 #[test]

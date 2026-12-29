@@ -1,23 +1,23 @@
 mod alerts;
-mod flagged;
-mod here;
-mod news;
+mod flags;
+mod last_active;
 pub mod push;
 mod requests;
 mod store;
-mod updated;
+mod thread_events;
+mod update_log;
 
 pub use alerts::{
     AlertKind, DueAlerts, due_alerts, pick_alert_target, settle_alerts, settle_on_device_paired,
 };
-pub use flagged::{found_on, has_flags, read as read_flags};
-#[cfg(any(test, feature = "test"))]
-pub use news::whats_news;
+pub use flags::{found_on, has_flags, read as read_flags};
 pub use push::{enqueue as enqueue_push, enqueue_clear as enqueue_push_clear};
 pub use requests::routes;
 #[cfg(test)]
 pub use requests::{register_push, say_what_rings};
-pub use updated::have_updated;
+#[cfg(any(test, feature = "test"))]
+pub use thread_events::whats_news;
+pub use update_log::have_updated;
 
 use crate::{
     Result, Step, View,
@@ -42,13 +42,13 @@ use meh_proto::{
     event::Archived,
     id::{DeviceId, PermissionId, ThreadId},
 };
-use news::{Around, Next, next};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     iter::once,
 };
 use store::{Asked, Entry, Place, Which};
+use thread_events::{Around, Next, next};
 
 const MINUTE_MS: u64 = 60 * 1000;
 const HOUR_MS: u64 = 60 * MINUTE_MS;
@@ -136,7 +136,7 @@ pub fn show(view: &mut View, now_ms: u64) {
             meh_telemetry::report!(error, "couldn't read when notifications were cleared");
         }
     }
-    here::show(view);
+    last_active::show(view);
     match view.read(store::unread_flags) {
         Ok(unread) if unread.is_empty() => {}
         Ok(unread) => view.show(News::Flags { unread }),
@@ -202,7 +202,7 @@ pub fn permission_changed(
     asks: Option<String>,
     now: Option<&Listed>,
 ) -> Result<()> {
-    let id = news::permission_row(thread, permission);
+    let id = thread_events::permission_row(thread, permission);
     let unread = step.mine::<State>().unread.get(&thread).cloned();
     let (row, other) = match unread {
         Some(row) if row.is.id == id => (Some(row), None),
@@ -214,7 +214,7 @@ pub fn permission_changed(
         }
         return asks_what_it_asked_meanwhile(step, thread, other.as_ref(), now);
     };
-    let what = news::needs_you(Some(text));
+    let what = thread_events::needs_you(Some(text));
     let now_ms = step.now_ms();
     match row {
         Some(row) if row.is.what == what => Ok(()),
@@ -223,7 +223,9 @@ pub fn permission_changed(
             put(step, row)
         }
         None => {
-            let replaced = other.as_ref().filter(|row| news::is_permission(row));
+            let replaced = other
+                .as_ref()
+                .filter(|row| thread_events::is_permission(row));
             let held_back = match (replaced, &other) {
                 (Some(replaced), _) => replaced.held_back.clone(),
                 (None, Some(other)) if other.rang => Some(other.is.id.clone()),
@@ -451,7 +453,7 @@ pub fn put_back(step: &mut Step, thread: ThreadId) -> Result<bool> {
 
 pub fn forget(step: &mut Step, thread: ThreadId) -> Result<()> {
     store::forget(step.tx(), thread)?;
-    here::forget(step, |last| last.thread == thread)?;
+    last_active::forget(step, |last| last.thread == thread)?;
     isnt_unread(step, thread);
     step.change(move |state: &mut State| {
         state.put_back.remove(&thread);
@@ -482,8 +484,8 @@ pub fn set_push(
 }
 
 pub fn forget_device(step: &mut Step, device: DeviceId) -> Result<()> {
-    flagged::forget_device(step, device)?;
-    here::forget(step, |last| last.device == device)?;
+    flags::forget_device(step, device)?;
+    last_active::forget(step, |last| last.device == device)?;
     set_push(step, device, None)?;
     step.change(move |state: &mut State| {
         state.used.remove(&device);

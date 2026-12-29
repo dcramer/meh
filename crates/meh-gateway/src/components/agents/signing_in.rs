@@ -1,4 +1,4 @@
-mod reading;
+mod output_parser;
 #[cfg(test)]
 mod tests;
 
@@ -30,7 +30,7 @@ use meh_proto::{
     id::{DeviceId, ProfileId},
     profile::{Harness, OAuthSite},
 };
-use reading::{PlainText, asks_again, find_complaint, is_about_the_code, read};
+use output_parser::{PlainText, asks_again, find_complaint, is_about_the_code, read};
 use std::{collections::BTreeMap, time::Duration};
 use tokio::{
     sync::broadcast::{

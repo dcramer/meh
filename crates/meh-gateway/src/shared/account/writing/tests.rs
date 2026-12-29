@@ -1,5 +1,5 @@
 use super::*;
-use crate::bench::acme::{Acme, package};
+use crate::test_harness::acme::{Acme, package};
 use meh_link::api::connectors::{Act, WayIn};
 use meh_proto::id::ClickId;
 use serde_json::json;
@@ -18,7 +18,7 @@ struct Shop {
 }
 
 impl Shop {
-    async fn opens() -> (Self, crate::bench::Bench) {
+    async fn opens() -> (Self, crate::test_harness::Bench) {
         let (acme, bench) = Acme::opens().await;
         acme.keeps(that_writes());
         acme.signs_in().await;

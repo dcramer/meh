@@ -1,4 +1,4 @@
-use super::{archiving, delivering, reported, threads_changed};
+use super::{archiving, delivering, threads_changed, worker_reports};
 use crate::{
     Core, Gateway, Keep, Result, View, While,
     base::work::Did,
@@ -210,7 +210,7 @@ pub(super) fn waits(core: &mut Core, thread: ThreadId, changed: Changed) -> Resu
         }
         Ok(turned)
     })?;
-    reported::have_changed(core, turned.as_slice());
+    worker_reports::have_changed(core, turned.as_slice());
     let device = where_it_runs(&core.view(), thread)?;
     changes_there(&mut core.view(), device);
     Ok(())

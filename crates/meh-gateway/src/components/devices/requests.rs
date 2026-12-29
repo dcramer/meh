@@ -1,4 +1,4 @@
-use super::{archived::list_archived, measured::load_of};
+use super::{archived::list_archived, metrics::load_of};
 use crate::{
     Gateway, Result, now_ms,
     shared::{

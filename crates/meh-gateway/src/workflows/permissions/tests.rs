@@ -7,20 +7,20 @@ mod delivering;
 #[cfg(test)]
 mod extension_install;
 #[cfg(test)]
-mod stories;
+mod state_machine;
 
 use super::{approve_permission, changes::Change, get_permission};
 #[cfg(test)]
 use super::{changes::CHANGES, decline_permission};
 use crate::{
     Gateway, Result, Step, View,
-    bench::{Bench, Worker, at_once, hello, joins, summary},
     shared::{
         access::Caller,
         permissions::{
             AnyAction, Approval, AskedBy, GuardedAction, Leads, Look, Moot, Outcome, Prompt,
         },
     },
+    test_harness::{Bench, Worker, at_once, hello, joins, summary},
 };
 #[cfg(test)]
 use crate::{

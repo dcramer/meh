@@ -1,17 +1,17 @@
 mod adding;
-mod brought;
-mod guide;
+mod discovery;
 mod icons;
+mod import;
+mod instructions;
 mod names;
-mod offers;
 mod requests;
 mod starting;
 mod store;
 
-pub use brought::{Reported, heard};
+pub use discovery::{found_on, looks_on, offers};
 pub use icons::follow_icons;
+pub use import::{Reported, heard};
 pub use names::NowCalled;
-pub use offers::{found_on, looks_on, offers};
 pub use requests::routes;
 #[cfg(test)]
 pub use store::came_from;
@@ -49,7 +49,7 @@ pub struct State {
     pending_icons: BTreeSet<ProjectId>,
     icon_too_old: BTreeMap<DeviceId, (String, Option<BuildNumber>)>,
     icon_retry_after_ms: BTreeMap<ProjectId, (u32, u64)>,
-    found: BTreeMap<DeviceId, offers::Listed>,
+    found: BTreeMap<DeviceId, discovery::Listed>,
     just_added: BTreeMap<(DeviceId, String), adding::Just>,
 }
 

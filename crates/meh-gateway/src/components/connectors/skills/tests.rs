@@ -2,12 +2,12 @@ use super::*;
 use crate::{
     Keep, While,
     base::secrets::SecretId,
-    bench::{Adds, Bench, Laptop, connector, project, with_a_thread},
     components::{
         connectors::requests::get_connector_tools,
         skills::tests::{copies_of, gets, given, loses, reads, sets, turns},
     },
     shared::{access::Caller, flags},
+    test_harness::{Adds, Bench, Laptop, connector, project, with_a_thread},
 };
 use meh_daemon_common::mcp::skills::tests::Files;
 use meh_link::{
@@ -412,7 +412,7 @@ async fn a_check_for_updates_also_asks_the_connectors_that_have_skills() {
     shop.turns_on().await;
     shop.files.put("skill://refunds/run.sh", "echo hi");
     let caller = shop.caller();
-    gateway.with(|core| trying::looks_for_skills_now(&mut core.view(), &caller));
+    gateway.with(|core| probe::looks_for_skills_now(&mut core.view(), &caller));
     shop.becomes(WAITS.0, WAITS.1).await;
 }
 

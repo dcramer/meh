@@ -337,7 +337,7 @@ async fn render_step_widgets(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bench::{Adds, Bench, Laptop, Worker, hello, summary};
+    use crate::test_harness::{Adds, Bench, Laptop, Worker, hello, summary};
     use meh_link::api::{Scope, WorkerInfo, gateway_rpc::GatewayRequest, settings::Change};
     use meh_proto::{
         content::Block,

@@ -1,7 +1,7 @@
 use super::{
     adding::add_project,
-    guide::{get_guide, get_guide_file, get_guide_part},
     icons::{discover_project_icon, set_project_icon},
+    instructions::{get_guide, get_guide_file, get_guide_part},
     starting::start_project,
 };
 use crate::shared::{

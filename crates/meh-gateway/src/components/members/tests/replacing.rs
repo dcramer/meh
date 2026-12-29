@@ -5,9 +5,9 @@ use super::{
 use crate::{
     GatewayError, Keep, While,
     base::secrets::SecretId,
-    bench::{Worker, at_once, summary},
     components::{agents::have_some_leftover, threads},
     shared::{access::is_for, api::listens},
+    test_harness::{Worker, at_once, summary},
     workflows::threads::see_in_panel,
 };
 use axum::http::HeaderMap;

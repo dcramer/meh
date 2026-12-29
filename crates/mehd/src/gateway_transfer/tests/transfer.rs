@@ -10,7 +10,7 @@ use meh_daemon_common::{
 };
 use meh_gateway::{
     Gateway, GatewayError, OpenStore, STEPS,
-    bench::{
+    test_harness::{
         Bench, Laptop, OldGatewayHouse, Worker, expect_transfer, expects_ticket, hold_work,
         is_moving, is_waiting_for_start, old_gateway_secrets, stops_answering,
     },

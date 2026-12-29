@@ -1,4 +1,4 @@
-use super::{Row, flagged::Flagged, updated::Logged};
+use super::{Row, flags::Flagged, update_log::Logged};
 use crate::base::{
     StoreError, Tx,
     db::{Stored, json, parse, unless_unread},

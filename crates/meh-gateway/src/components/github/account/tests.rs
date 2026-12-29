@@ -2,7 +2,6 @@ use super::*;
 use crate::{
     IncomingTransfer,
     base::secrets::SecretId,
-    bench::{Bench, allow, project},
     components::github::{
         self,
         tests::{HOUR, Pretend, ends, is_signed_in, shows_no_token},
@@ -12,6 +11,7 @@ use crate::{
         access::Moving,
         sign_ins::{githubs_own_is_its_extensions, keep_unsaved, renew_now},
     },
+    test_harness::{Bench, allow, project},
 };
 use meh_link::api::{
     Scope,

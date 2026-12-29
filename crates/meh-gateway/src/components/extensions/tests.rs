@@ -1,21 +1,21 @@
-mod agreeing;
+mod approval;
 mod from_repository;
-mod odd;
+mod fuzz;
 
 use super::{
-    offers::{Offer, yours},
+    catalog::{Offer, yours},
     requests::{add_extension, get_offers, get_package, write_to_account},
     view_model::RequestedPermissions,
     *,
 };
 use crate::{
     Gateway, GatewayError, Keep, While,
-    bench::{
+    shared::{access::Caller, sign_ins},
+    test_harness::{
         Bench, Laptop, Worker,
         acme::{self, Acme},
         hello, project,
     },
-    shared::{access::Caller, sign_ins},
 };
 use meh_link::{
     api::{
@@ -218,7 +218,7 @@ impl Office {
             .cloned()
             .collect();
         assert_eq!(in_memory, saved);
-        let ours = shipped::all(&Apps::default()).into_iter();
+        let ours = bundled::all(&Apps::default()).into_iter();
         let ours: Vec<_> = ours.map(|offer| offer.mark).collect();
         let theirs = saved.into_iter().filter(|mark| !ours.contains(mark));
         theirs.collect()
@@ -310,7 +310,7 @@ async fn adding_happens_whole_or_not_at_all() {
         let agrees_to = None;
         let asked = AddExtension { from, agrees_to };
         core.act(&caller, Keep::ForSure, |step| {
-            keeping::add(step, asked).map(drop)
+            storage::add(step, asked).map(drop)
         })
     });
     assert!(refused >= 2, "{refused}");
@@ -720,7 +720,7 @@ async fn an_older_device_and_app_keep_all_that_ours_bring() {
     let its = Shipping::started().await;
     its.ships(shipped_with("c1"));
     let gateway = &its.bench.gateway;
-    for name in meh_bundle::names().filter(|name| !shipped::comes_with_meh(name)) {
+    for name in meh_bundle::names().filter(|name| !bundled::comes_with_meh(name)) {
         gateway.keeps(&own_id(name), meh_bundle::package(name));
     }
     let now = gateway.index().state;
@@ -1026,7 +1026,7 @@ async fn one_that_cant_be_read_keeps_its_files() {
 
 #[test]
 fn what_meh_offers_can_be_read_and_kept() {
-    let all = offers::all();
+    let all = catalog::all();
     assert!(!all.is_empty());
     for offer in all {
         assert!(offer.package.fits(), "{}", offer.id);
@@ -1217,7 +1217,7 @@ async fn what_ships_is_kept_current_also_with_updates_off() {
 
 fn shipped_with(app: &str) -> Vec<Offer> {
     let sentry = app.to_owned();
-    shipped::all(&Apps {
+    bundled::all(&Apps {
         sentry,
         ..Apps::default()
     })

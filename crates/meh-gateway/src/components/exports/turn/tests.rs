@@ -916,7 +916,7 @@ fn what_a_tool_showed_is_named_after_its_server_and_lists_its_files() {
         title: None,
     };
     let kind = shown(content);
-    let (name, said, _) = words::meh_tool(&kind).unwrap();
+    let (name, said, _) = format::meh_tool(&kind).unwrap();
     assert_eq!(name, "Board");
     let its = |modality: &str, mime: &str, name: &str| json!({"type": "file", "modality": modality, "mime_type": mime, "file_id": name});
     let expected = json!([
@@ -929,5 +929,5 @@ fn what_a_tool_showed_is_named_after_its_server_and_lists_its_files() {
     let page =
         json!([{"type": "resource", "uri": "a", "mime": "text/html", "data": {"text": "a"}}]);
     let kind = shown(page);
-    assert_eq!(words::meh_tool(&kind).unwrap().0, "html_show");
+    assert_eq!(format::meh_tool(&kind).unwrap().0, "html_show");
 }

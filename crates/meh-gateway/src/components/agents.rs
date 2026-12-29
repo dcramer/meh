@@ -1,6 +1,5 @@
 mod adding;
 mod chatgpt;
-mod leftover;
 mod profiles;
 mod providers;
 mod quotas;
@@ -10,15 +9,16 @@ mod signing_in;
 mod store;
 #[cfg(test)]
 mod tests;
+mod unmanaged_sign_ins;
 
 pub use chatgpt::{Error as ChatGptError, OpenAi, keep_unsaved, renew_now, token_to_lend};
-pub use leftover::{has_said_what_it_has, heard, is_set_up_again};
-#[cfg(test)]
-pub use leftover::{have_some_leftover, is_leftover};
 pub use profiles::{brings_profiles, learns_organizations};
 pub use providers::{details, threads_changed};
 pub use quotas::quota_read;
 pub use requests::routes;
+pub use unmanaged_sign_ins::{has_said_what_it_has, heard, is_set_up_again};
+#[cfg(test)]
+pub use unmanaged_sign_ins::{have_some_leftover, is_leftover};
 
 use crate::{Result, Step, View, base::Tx};
 use meh_harness::adapter_protocol::MOST_MODELS;
@@ -41,10 +41,10 @@ use std::{
 };
 
 use chatgpt::ChatGpt;
-use leftover::Leftover;
 use signing_in::SignIns;
 pub use signing_in::{has_output, start as sign_in};
 pub use store::{MODELS, a_key_of_its_own_for_each_profile};
+use unmanaged_sign_ins::Leftover;
 
 const MOST_EFFORTS: usize = 20;
 const MOST_FOUND: usize = 16;
@@ -125,17 +125,17 @@ pub fn models_follow(view: &mut View) -> bool {
 }
 
 pub fn follow(view: &mut View) {
-    leftover::follow(view);
+    unmanaged_sign_ins::follow(view);
     chatgpt::follow(view);
 }
 
 pub fn connected(view: &mut View, worker: DeviceId) {
-    leftover::is_linked_anew(view, worker);
+    unmanaged_sign_ins::is_linked_anew(view, worker);
     signing_in::is_back(view, worker);
 }
 
 pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<()> {
-    leftover::replace_device(step, old, new)?;
+    unmanaged_sign_ins::replace_device(step, old, new)?;
     forget_found(step, &[old]);
     chatgpt::forget(step, &[old]);
     signing_in::forget(step, &[old], &[]);
@@ -143,7 +143,7 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
 }
 
 pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> Result<()> {
-    leftover::forget(step, devices, profiles)?;
+    unmanaged_sign_ins::forget(step, devices, profiles)?;
     quotas::forget(step, profiles)?;
     forget_found(step, devices);
     providers::forget(step)?;

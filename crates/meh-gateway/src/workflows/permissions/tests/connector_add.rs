@@ -1,9 +1,9 @@
 use super::*;
 use crate::{
     base::secrets::SecretId,
-    bench::on_the_internet,
     components::connectors,
     shared::sign_ins::{self, Access},
+    test_harness::on_the_internet,
     workflows::settings_areas,
 };
 use axum::{

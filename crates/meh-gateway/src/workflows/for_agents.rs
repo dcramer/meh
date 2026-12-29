@@ -1,5 +1,5 @@
 mod agent_gateway;
-mod rights;
+mod authorization;
 #[cfg(test)]
 mod tests;
 
@@ -10,6 +10,7 @@ use super::{
     wanted_skills,
 };
 use crate::{Result, now_ms, shared::access::is_for};
+use authorization::{may_ask, may_get, not_for_agents};
 use axum::body::Body;
 use meh_link::{
     api::{
@@ -27,7 +28,6 @@ use meh_proto::{
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
     profile::Model,
 };
-use rights::{may_ask, may_get, not_for_agents};
 use std::{collections::BTreeMap, time::Duration};
 
 const WITHOUT_COMMITS: &str = "a thread on another device needs its parent's commits";

@@ -2,9 +2,9 @@ use super::*;
 use crate::{
     Gateway, Keep, While,
     base::subscriptions::ClientUpdate,
-    bench::{Adds, Bench, Laptop, Worker, acme::Acme, at_once, summary},
     now_ms,
     shared::devices::raise,
+    test_harness::{Adds, Bench, Laptop, Worker, acme::Acme, at_once, summary},
 };
 use meh_link::{
     api::{

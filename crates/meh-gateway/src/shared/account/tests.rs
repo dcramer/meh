@@ -1,5 +1,5 @@
 use super::*;
-use crate::bench::acme::{Acme, package};
+use crate::test_harness::acme::{Acme, package};
 use meh_link::api::connectors::{Act, WayIn};
 use serde_json::json;
 

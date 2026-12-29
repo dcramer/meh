@@ -1,5 +1,5 @@
 use super::*;
-use crate::bench::{Bench, Worker};
+use crate::test_harness::{Bench, Worker};
 use meh_link::{api::GatewayRequest, keys::DeviceKey};
 
 fn at(gpu: &Worker, address: String) -> Moved {

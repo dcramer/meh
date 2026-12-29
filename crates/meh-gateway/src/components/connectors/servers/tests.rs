@@ -1,4 +1,4 @@
-use super::{super::known::site_of, *};
+use super::{super::presets::site_of, *};
 use meh_link::servers::{host_alone, quoted, runs, without_its_host};
 
 #[test]

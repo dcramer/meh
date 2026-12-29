@@ -3,9 +3,8 @@ use super::{
     Members, why,
 };
 use crate::{
-    GatewayError,
-    bench::{at_once, code},
-    now_ms,
+    GatewayError, now_ms,
+    test_harness::{at_once, code},
     workflows::devices::finish_pairing,
 };
 use meh_link::{

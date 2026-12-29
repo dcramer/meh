@@ -1,8 +1,8 @@
 use super::super::{AgentGateway, answers};
 use crate::{
-    bench::{Adds, hello},
     components::github::{self, tests::Desk},
     now_ms,
+    test_harness::{Adds, hello},
 };
 use meh_daemon_common::mcp::skills::tests::Files;
 use meh_link::{

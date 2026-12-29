@@ -3,7 +3,7 @@ mod services;
 use super::*;
 use crate::{
     base::secrets::SecretId,
-    bench::{Adds, Bench, Worker, connector, project, summary},
+    test_harness::{Adds, Bench, Worker, connector, project, summary},
 };
 use axum::{
     Json, Router,

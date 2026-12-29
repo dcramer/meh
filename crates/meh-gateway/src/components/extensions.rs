@@ -1,18 +1,19 @@
+mod bundled;
+mod catalog;
 mod databases;
-mod drawings;
 mod finding;
+mod icons;
 mod installing;
-mod keeping;
-mod offers;
 mod repositories;
 mod requests;
-mod shipped;
+mod storage;
 mod store;
 #[cfg(test)]
 mod tests;
 mod updating;
 mod view_model;
 
+pub use bundled::{App, Apps, comes_with_meh};
 #[cfg(any(test, feature = "test"))]
 pub use databases::DbKey;
 #[cfg(test)]
@@ -21,19 +22,18 @@ pub use databases::{
     AccountDbAccess, DbPool, account_db_access, delete_all as delete_extension_databases,
     live_revisions_from_view, validate_account_db_access, validate_package_migrations,
 };
-pub use drawings::sums as drawings;
 pub use finding::{ExtensionWanted, Found, listed_for_agents};
+pub use icons::sums as drawings;
 pub use installing::{InstallExtension, InstallOffered};
-#[cfg(test)]
-pub use keeping::put_files;
-pub use keeping::{fit, is_yours, keep_tried};
 pub use repositories::{ToList, list as list_repository, skills_listing};
 #[cfg(test)]
 pub use requests::add_repository;
 pub use requests::{files_for_device, routes};
 #[cfg(test)]
 pub use requests::{get_extensions, get_offers, get_package};
-pub use shipped::{App, Apps, comes_with_meh};
+#[cfg(test)]
+pub use storage::put_files;
+pub use storage::{fit, is_yours, keep_tried};
 pub use store::packages_of_their_own;
 pub use updating::{forget_what_acts_while_off, put_in};
 pub use view_model::{ApprovalOutcome, has_it_there, trial_prompts};
@@ -43,6 +43,7 @@ use crate::{
     base::{Tx, work::Asking},
     shared::permissions::Readable,
 };
+use catalog::Offer;
 use meh_link::{
     api::{Index, News, devices::BEFORE_CLIENTS_SAID},
     placement, shared,
@@ -51,7 +52,6 @@ use meh_proto::{
     extension::{API, InstalledExtension, Migration, Package, ours_in},
     id::DeviceId,
 };
-use offers::Offer;
 use repositories::Catalogs;
 use std::{collections::BTreeMap, path::Path};
 
@@ -109,8 +109,8 @@ pub fn load(tx: &Tx, apps: &Apps, home: &Path) -> Result<State> {
     Ok(State {
         packages: store::packages(tx)?,
         catalogs: store::catalogs(tx)?,
-        offered: offers::all(),
-        shipped: shipped::all(apps),
+        offered: catalog::all(),
+        shipped: bundled::all(apps),
         databases: DbPool::new(home),
     })
 }
@@ -153,7 +153,7 @@ pub fn show(view: &mut View) {
 }
 
 pub fn without_those_it_has(state: &mut shared::State) {
-    let has = |id: &str| shipped::IN_OLDER_ONES.contains(&id);
+    let has = |id: &str| bundled::IN_OLDER_ONES.contains(&id);
     state.extensions.retain(|id, _| !has(id));
 }
 
@@ -290,7 +290,7 @@ pub fn show_what_needs_newer_meh(view: &mut View, worker: DeviceId) {
     let index = view.index();
     let all = index.state.extensions.iter();
     let newer = all.filter(|(id, kept)| index.state.has_on(id) && !kept.is_known_to(knows));
-    let newer = newer.filter(|(id, _)| !shipped::IN_OLDER_ONES.contains(&id.as_str()));
+    let newer = newer.filter(|(id, _)| !bundled::IN_OLDER_ONES.contains(&id.as_str()));
     let too_new = newer.filter(|(id, _)| mark_on_a_device(view, id, knows).is_none());
     let too_new = too_new.map(|(id, _)| id.clone()).collect();
     let Some(info) = index.workers.get(&worker) else {

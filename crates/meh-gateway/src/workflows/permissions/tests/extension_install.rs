@@ -1,7 +1,6 @@
 use super::*;
 use crate::{
     base::secrets::SecretId,
-    bench::remote_repository::RemoteRepository,
     components::extensions::{add_repository, get_extensions},
     shared::{
         github::{Visit, Visited},
@@ -9,6 +8,7 @@ use crate::{
         repositories::look_again,
     },
     store::STEPS,
+    test_harness::remote_repository::RemoteRepository,
     workflows::{
         permissions::{message_arrives, message_is_delivered, repository_look::read_both},
         threads::delete_thread,

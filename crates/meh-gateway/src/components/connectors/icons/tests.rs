@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
-    bench::{Adds, Bench, allow},
     store::Store,
+    test_harness::{Adds, Bench, allow},
 };
 use meh_daemon_common::internet::Internet;
 use meh_link::{

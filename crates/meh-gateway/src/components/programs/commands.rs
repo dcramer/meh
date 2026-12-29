@@ -3,7 +3,7 @@ mod tests;
 
 use super::{
     Followed, Program, State,
-    finding::{From, Newest},
+    lookup::{From, Newest},
 };
 use crate::{
     Result, Step, View,

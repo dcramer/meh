@@ -1,11 +1,11 @@
 use super::*;
 use crate::{
-    bench::{Laptop, on_the_internet},
     components::connectors::{
+        probe,
         requests::{get_connector, get_connector_tools},
-        trying,
     },
     shared::access::Caller,
+    test_harness::{Laptop, on_the_internet},
 };
 use axum::extract::Request;
 use meh_link::api::{
@@ -216,7 +216,7 @@ impl Shop {
         let state = url.query_pairs().find(|(name, _)| name == "state");
         let back = Kept(format!("{REDIRECT}?code=c&state={}", state.unwrap().1));
         let asked = FinishSignIn { connector, back };
-        sign_ins::finish(self.gateway(), self.caller(), asked, trying::again)
+        sign_ins::finish(self.gateway(), self.caller(), asked, probe::again)
             .await
             .unwrap();
     }
@@ -224,7 +224,7 @@ impl Shop {
     async fn is_looked_at(&self) {
         let connector = self.whose;
         let asked = TryConnector { connector };
-        let looks = trying::try_connector(self.gateway(), self.caller(), asked);
+        let looks = probe::try_connector(self.gateway(), self.caller(), asked);
         looks.await.unwrap();
     }
 
@@ -462,7 +462,7 @@ async fn nobody_signs_in_to_it_or_asks_its_server_anything_while_its_off() {
     let why = started.map(|_| ()).unwrap_err().to_string();
     assert!(why.contains("removed"), "{why}");
     let caller = shop.caller();
-    trying::again(&mut shop.gateway().core().view(), &caller, shop.whose);
+    probe::again(&mut shop.gateway().core().view(), &caller, shop.whose);
     let its = shop.shown();
     assert_eq!(its.way_in, WayIn::NotSignedIn);
     assert!(!its.is_being_tried && its.trouble.is_empty(), "{its:?}");

@@ -2,9 +2,8 @@
 mod tests;
 
 use super::{
-    Followed, LONGEST_LOOK, Program, State,
-    finding::{From, Newest},
-    look,
+    Followed, LONGEST_LOOK, Program, State, look,
+    lookup::{From, Newest},
 };
 use crate::{
     Gateway, Result, Step, View,

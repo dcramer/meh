@@ -1,12 +1,12 @@
 mod base;
-#[cfg(any(test, feature = "test"))]
-pub mod bench;
 mod components;
 pub mod http;
 mod links;
 mod save;
 mod shared;
 mod store;
+#[cfg(any(test, feature = "test"))]
+pub mod test_harness;
 mod transfer;
 mod workflows;
 
@@ -29,7 +29,7 @@ use shared::access::{Authenticated, WorkerCaller};
 pub use shared::streams::hand_on as hand_on_stream;
 pub use shared::{access::Caller, api::Routes};
 #[cfg(any(test, feature = "test"))]
-pub const OLD_GATEWAY_SQL: &str = include_str!("store/from_changes/old.sql");
+pub const OLD_GATEWAY_SQL: &str = include_str!("store/migrate_changes/old.sql");
 #[cfg(any(test, feature = "test"))]
 pub use store::Store as OpenStore;
 pub use store::{STEPS, StoreError, delete_unfinished_copies, empty_secrets};
@@ -395,7 +395,7 @@ impl Gateway {
     }
 
     pub async fn works(self) {
-        workflows::work::works(self).await;
+        workflows::scheduler::works(self).await;
     }
 
     pub async fn own_skills(&self, sum: &str) -> Result<Vec<u8>> {

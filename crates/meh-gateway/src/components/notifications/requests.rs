@@ -1,4 +1,4 @@
-use super::{State, here, see, set_push};
+use super::{State, last_active, see, set_push};
 use crate::{
     Gateway, Keep, Result, While, now_ms,
     shared::{access::Caller, api::Routes},
@@ -25,7 +25,7 @@ pub async fn say_here(gateway: Gateway, caller: Caller, asked: SayHere) -> Resul
         let mut view = core.view();
         view.mine_mut::<State>().is_used(device, now_ms());
         let thread = asked.thread;
-        let Some(thread) = thread.filter(|its| here::is_news(&view, device, *its)) else {
+        let Some(thread) = thread.filter(|its| last_active::is_news(&view, device, *its)) else {
             return Ok(());
         };
         core.save(While::ItsTheGateway, Keep::Soon, |step| {
@@ -35,7 +35,7 @@ pub async fn say_here(gateway: Gateway, caller: Caller, asked: SayHere) -> Resul
                 device,
                 at_ms,
             };
-            here::keep(step, Some(last))
+            last_active::keep(step, Some(last))
         })
     })
 }

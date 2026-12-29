@@ -1,5 +1,5 @@
 use super::*;
-use crate::bench::{Bench, Laptop, Worker, hello, summary};
+use crate::test_harness::{Bench, Laptop, Worker, hello, summary};
 use meh_link::api::{Scope, WorkerInfo};
 use meh_proto::{
     event::Archived,

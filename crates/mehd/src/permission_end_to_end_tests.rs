@@ -8,7 +8,7 @@ use crate::{
     worker::{NewThread, Worker as ThreadWorker},
 };
 use meh_daemon_common::home::Home;
-use meh_gateway::bench::PermissionOffice as Office;
+use meh_gateway::test_harness::PermissionOffice as Office;
 use meh_link::{
     api::{GatewayRequest, Report, ThreadRequest, WorkerRequest, permissions::PermissionState},
     rpc::RpcError,

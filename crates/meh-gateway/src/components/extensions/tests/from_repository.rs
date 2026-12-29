@@ -12,7 +12,6 @@ use crate::{
         stored_values::{self, ValueKind},
         work::Did,
     },
-    bench::remote_repository::RemoteRepository,
     components::{
         extensions::{
             requests::{
@@ -24,7 +23,8 @@ use crate::{
         skills,
     },
     shared::{access::Asker, repositories},
-    workflows::tidying::tidies_clones,
+    test_harness::remote_repository::RemoteRepository,
+    workflows::cleanup::tidies_clones,
 };
 use meh_daemon_common::git_credentials::CredentialHelper;
 use meh_link::api::{
@@ -196,7 +196,7 @@ impl Home {
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
             let due = updating::due(step.mine(), step.settings());
             due.iter()
-                .try_for_each(|offer| keeping::keep_offered(step, offer))
+                .try_for_each(|offer| storage::keep_offered(step, offer))
         })
         .unwrap();
     }

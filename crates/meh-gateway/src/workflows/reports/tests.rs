@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    bench::{self, Bench, Worker, allow, summary},
+    test_harness::{self, Bench, Worker, allow, summary},
     workflows::devices::COMES_BACK_WITHIN,
 };
 use meh_link::{
@@ -35,7 +35,7 @@ fn codex(of: &str) -> Profile {
 fn hello(info: WorkerInfo, threads: &[ThreadId]) -> Report {
     let its = || (ProjectId::made_at(1), summary(ProfileId::made_at(1)));
     let threads: BTreeMap<_, _> = threads.iter().map(|id| (*id, its())).collect();
-    bench::hello(info, threads)
+    test_harness::hello(info, threads)
 }
 
 struct Held {

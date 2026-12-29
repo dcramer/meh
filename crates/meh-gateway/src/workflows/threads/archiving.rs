@@ -1,4 +1,4 @@
-use super::{delivering, reported::have_changed, threads_changed};
+use super::{delivering, threads_changed, worker_reports::have_changed};
 use crate::{
     Core, Gateway, GatewayError, Keep, Result, Step, View, While,
     base::work::Did,

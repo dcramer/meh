@@ -1,6 +1,6 @@
 use super::{
     State,
-    copies::Place,
+    cache::Place,
     fetching::{self, Lacks},
     is_as_it_says,
     model::{CAN_CHANGE, CHANGED_SINCE, NOT_LISTED},

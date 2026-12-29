@@ -2,7 +2,7 @@
 mod tests;
 
 use super::{
-    LONGEST_LOOK, Look, State, asking,
+    LONGEST_LOOK, Look, State, graphql,
     pulls::{between, once_allowed},
     rules::is_among,
 };
@@ -130,7 +130,7 @@ async fn looks(gateway: Gateway, _: String) -> Did {
         };
         (github, Look::begins(&mut view, now), all)
     });
-    let found = asking::built(&github, all.keys()).await;
+    let found = graphql::built(&github, all.keys()).await;
     gateway.with(|core| {
         let mut view = core.view();
         if !look.counts(&view) {

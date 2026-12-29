@@ -11,7 +11,7 @@ use crate::{
         secrets::SecretId,
         work::{Failed, Next, Then},
     },
-    bench::{Bench, Worker, at_once, hello, project, summary},
+    test_harness::{Bench, Worker, at_once, hello, project, summary},
     workflows::for_agents::AgentGateway,
 };
 use axum::{

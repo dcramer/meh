@@ -1,7 +1,7 @@
-mod from_changes;
-pub(crate) mod from_file;
 #[cfg(test)]
-mod in_github_before;
+mod github_migration_tests;
+mod migrate_changes;
+pub(crate) mod migrate_secrets_file;
 #[cfg(test)]
 mod rows;
 
@@ -92,11 +92,11 @@ pub const STEPS: [Step; 60] = [
     ),
     Step::Sql(usage::TABLES),
     Step::Sql(usage::EACH_TURN_ONCE),
-    Step::Sql(devices::measured::TABLES),
+    Step::Sql(devices::metrics::TABLES),
     Step::Sql(agents::MODELS),
     Step::Sql(connectors::TOOLS),
-    code!(from_changes::step),
-    code!(from_file::step),
+    Step::Code("from_changes::step", migrate_changes::step),
+    Step::Code("from_file::step", migrate_secrets_file::step),
     Step::Sql(skills::WITHOUT_MARKS),
     Step::Sql(
         "CREATE TABLE deletions_of_each (
@@ -116,7 +116,7 @@ pub const STEPS: [Step; 60] = [
     code!(connectors::own_servers_are_connectors_for_one_project),
     Step::Sql("DELETE FROM kept WHERE kind IN ('said_its_repository', 'an_app_asks');"),
     Step::Sql(exports::TABLES),
-    Step::Sql(devices::measured::CLEAN_UPS),
+    Step::Sql(devices::metrics::CLEAN_UPS),
     Step::Sql(connectors::LEARNED),
     Step::Sql(threads::DELETIONS_BY_WORKER),
     Step::Sql(
@@ -129,7 +129,7 @@ pub const STEPS: [Step; 60] = [
     ),
     Step::Sql(exports::GOES_TO),
     Step::Sql(threads::TRAILS),
-    Step::Sql(devices::measured::CPU_AND_OWN),
+    Step::Sql(devices::metrics::CPU_AND_OWN),
     Step::Sql(usage::RESTS),
     code!(sign_ins::githubs_own_is_its_extensions),
     Step::Sql(threads::HELD_MESSAGES),
@@ -243,7 +243,7 @@ impl Store {
             rollback::move_secrets_to_backup(home)?;
         }
         migrate(&mut durable, Some(path), &STEPS)?;
-        from_file::forget(path)?;
+        migrate_secrets_file::forget(path)?;
         let folder = path.parent().unwrap_or(Path::new("."));
         delete_unfinished_copies(&Home(folder.to_owned()));
         let store = Self {
@@ -1247,7 +1247,7 @@ mod tests {
         let folder = meh_testing::TestDir::new();
         let path = folder.join("gateway.db");
         let db = Connection::open(&path).unwrap();
-        db.execute_batch(from_changes::tests::OLD).unwrap();
+        db.execute_batch(migrate_changes::tests::OLD).unwrap();
         drop(db);
         fs::write(folder.join("secrets.json"), r#"{"github": "it"}"#).unwrap();
         let before = fs::read(&path).unwrap();

@@ -16,7 +16,7 @@ async fn sign_in_to_agent(gateway: Gateway, caller: Caller, asked: SignInToAgent
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bench::{Bench, Laptop, Worker, hello};
+    use crate::test_harness::{Bench, Laptop, Worker, hello};
     use meh_link::api::{GatewayRequest, Scope, WorkerCommand, WorkerInfo, mcp::Links};
     use meh_proto::{
         extension::{API, InstalledExtension, ONE_SHAPE, Package},

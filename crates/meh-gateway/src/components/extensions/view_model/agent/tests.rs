@@ -367,7 +367,7 @@ fn whatever_changes_the_answer_marks_it() {
 
 #[test]
 fn models_that_come_later_mark_it_too() {
-    let bench = crate::bench::Bench::new();
+    let bench = crate::test_harness::Bench::new();
     let key = self::key(1);
     let id = ProfileId::made_at(1);
     let profile = Profile {

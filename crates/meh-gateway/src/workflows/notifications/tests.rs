@@ -1,9 +1,9 @@
 use super::*;
 use crate::{
-    bench::{Bench, Laptop, allow_writes, at_once, code, joins, pairs, with_a_thread},
     components::{members::request_join, notifications::say_what_rings},
     now_ms,
     shared::{devices::raise, flags::Raised},
+    test_harness::{Bench, Laptop, allow_writes, at_once, code, joins, pairs, with_a_thread},
 };
 use meh_link::api::{
     AgentVersion, News, Report, Scope,

@@ -1,7 +1,7 @@
 #[cfg(test)]
 pub(super) mod tests;
 
-use super::{State, servers::as_sent, trying, was_removed, whose_is};
+use super::{State, probe, servers::as_sent, was_removed, whose_is};
 use crate::{
     Gateway, GatewayError, Keep, Result, Step, View,
     base::{
@@ -195,7 +195,7 @@ pub(super) async fn set_connector_key(
         core.act(&caller, Keep::ForSure, |step| {
             set(step, connector, &name, &value)
         })?;
-        trying::again(&mut core.view(), &caller, connector.into());
+        probe::again(&mut core.view(), &caller, connector.into());
         Ok(())
     })
 }

@@ -2,7 +2,7 @@ use super::{
     home::{Home, ITS_OWN, OURS, has, on},
     removing::is_removed,
 };
-use crate::bench::Worker;
+use crate::test_harness::Worker;
 use meh_link::api::{Report, UpdateThere, WorkerInfo};
 use meh_proto::id::ThreadId;
 

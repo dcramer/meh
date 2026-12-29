@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
-    bench::{self, Bench, with_a_thread},
     http,
+    test_harness::{self, Bench, with_a_thread},
 };
 use axum::{body::Body, body::to_bytes, http::Request as Asked};
 use meh_link::{
@@ -29,7 +29,7 @@ const TOKEN: &str = "its-token";
 const MOST: usize = 16 * 1024;
 
 fn joins(bench: &Bench, kind: DeviceKind) -> DeviceId {
-    let id = bench::joins(&bench.gateway, 1, "one", kind);
+    let id = test_harness::joins(&bench.gateway, 1, "one", kind);
     let mut core = bench.gateway.core();
     core.access.gives(id, TOKEN.into());
     id

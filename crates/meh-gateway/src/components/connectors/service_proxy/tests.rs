@@ -1,5 +1,5 @@
 use super::*;
-use crate::bench::{
+use crate::test_harness::{
     Bench, Worker,
     acme::{Acme, package},
     project, with_a_thread,

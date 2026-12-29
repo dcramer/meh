@@ -1,5 +1,5 @@
 use super::*;
-use crate::bench::acme::Acme;
+use crate::test_harness::acme::Acme;
 
 struct Before {
     acme: Acme,
@@ -119,7 +119,7 @@ async fn session_name_captures_preserves_on_same_user_clears_on_different_user_a
  {
     let (acme, bench) = Acme::opens().await;
     acme.renews();
-    let db_package = crate::bench::acme::package(|its| {
+    let db_package = crate::test_harness::acme::package(|its| {
         its["api"] = json!(20);
         its["scopes"] = json!({"database": true});
         its["page"] = json!({"name": "Home", "icon": "box", "of": "account"});

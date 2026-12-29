@@ -1,6 +1,6 @@
 use super::super::super::{
     finding::{self, ExtensionWanted, Found},
-    keeping::refused,
+    storage::refused,
     store,
     view_model::is_hidden,
 };
@@ -243,7 +243,7 @@ async fn one_whose_database_cant_be_made_isnt_installed() {
     let gone = home.approves(&home.caller(), action.clone());
     let why = home.prepares(&gone).await.unwrap_err().to_string();
     assert!(why.contains("isn't in its repository"), "{why}");
-    home.changes(|step| keeping::put_files(step, &package));
+    home.changes(|step| storage::put_files(step, &package));
     let approval = home.approves(&home.caller(), action);
     let why = home.prepares(&approval).await.unwrap_err().to_string();
     assert!(why.contains("syntax error"), "{why}");

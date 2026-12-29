@@ -1,7 +1,7 @@
 use super::{
     super::{
-        clicking::click_in_panel,
-        trying::{keep_tried, tries_extension},
+        actions::click_in_panel,
+        trials::{keep_tried, tries_extension},
     },
     *,
 };

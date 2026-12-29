@@ -1,5 +1,5 @@
 use super::*;
-use crate::{bench::remote_repository::RemoteRepository, shared::github::Places};
+use crate::{shared::github::Places, test_harness::remote_repository::RemoteRepository};
 use meh_daemon_common::git_credentials;
 use meh_link::api::Hidden;
 use meh_testing::{Committed, TestDir};

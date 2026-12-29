@@ -1,4 +1,4 @@
-use super::measured::sizes_on;
+use super::metrics::sizes_on;
 use crate::{Gateway, Result, shared::access::Caller};
 use meh_link::{
     api::threads::{ArchivedThreads, ListArchived, PutAwayAs},

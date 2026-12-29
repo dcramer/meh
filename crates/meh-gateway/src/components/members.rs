@@ -1,8 +1,8 @@
 mod join_requests;
 pub mod pairing;
 mod questions;
-mod receipts;
 mod requests;
+mod signin_tokens;
 mod signing_in;
 #[cfg(test)]
 mod tests;
@@ -32,15 +32,15 @@ pub use join_requests::{
     unnotified as unnotified_join_requests,
 };
 pub use questions::questions;
-pub use receipts::RECEIPT_KEYS;
 pub use requests::routes;
 #[cfg(test)]
 pub use requests::{request_join, start_pairing};
+pub use signin_tokens::RECEIPT_KEYS;
 
 pub struct State {
     codes: pairing::Codes,
     join_requests: join_requests::JoinRequests,
-    receipts: receipts::Receipts,
+    receipts: signin_tokens::Receipts,
 }
 
 impl State {
@@ -60,7 +60,7 @@ pub fn load(tx: &Tx) -> Result<State> {
     Ok(State {
         codes: pairing::Codes::default(),
         join_requests: join_requests::JoinRequests::default(),
-        receipts: receipts::Receipts::load(tx)?,
+        receipts: signin_tokens::Receipts::load(tx)?,
     })
 }
 
@@ -116,7 +116,7 @@ pub fn fit(step: &mut Step) -> Result<()> {
     });
     let changed: Vec<_> = changed.collect();
     for (device, ..) in changed.iter().filter(|(_, afresh, _)| *afresh) {
-        receipts::forget(step, *device)?;
+        signin_tokens::forget(step, *device)?;
     }
     if changed.iter().any(|(.., is_out)| *is_out) {
         step.change(|its: &mut State| its.codes.close());

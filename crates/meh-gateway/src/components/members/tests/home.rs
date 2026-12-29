@@ -2,9 +2,9 @@ use super::super::{State, requests::replace_device};
 use crate::{
     Gateway, Keep, Result, While,
     base::stored_values::ValueKind,
-    bench::{Bench, Laptop, Worker, at_once, hello, summary},
     components::{agents, projects},
     shared::access::Caller,
+    test_harness::{Bench, Laptop, Worker, at_once, hello, summary},
     workflows::threads::delete_thread,
 };
 use meh_link::{

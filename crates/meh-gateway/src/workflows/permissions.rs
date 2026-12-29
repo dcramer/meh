@@ -1,17 +1,17 @@
-mod asking;
-mod carrying_out;
 mod changes;
-mod delivering;
+mod delivery;
+mod execute;
 mod repository_look;
+mod request;
 mod signed_in;
 #[cfg(any(test, feature = "test"))]
 pub(crate) mod tests;
 
-pub use asking::ask;
 #[cfg(test)]
 pub use changes::CHANGES;
 pub use changes::change_called;
-pub use delivering::delivers_there;
+pub use delivery::delivers_there;
+pub use request::ask;
 
 pub use crate::components::permissions::message_is_accepted;
 
@@ -29,9 +29,9 @@ use crate::{
         threads::Turned,
     },
 };
-use carrying_out::carries_out;
 use changes::{handler_of, is_unreadable};
-use delivering::delivers;
+use delivery::delivers;
+use execute::carries_out;
 use meh_link::{
     api::{
         Listed, News,
@@ -340,7 +340,7 @@ pub fn follow(view: &mut View) {
         .iter()
         .any(|(_, state)| *state == PermissionState::Waiting)
     {
-        carrying_out::looks_again(view);
+        execute::looks_again(view);
     }
 }
 

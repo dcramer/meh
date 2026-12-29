@@ -1,7 +1,7 @@
 use super::{
-    delivering, reported,
+    delivering,
     sending::{GIVES_UP_AFTER, hears_once, is_restarting, notes},
-    threads_changed,
+    threads_changed, worker_reports,
 };
 use crate::{
     Core, Gateway, GatewayError, Keep, Result, View, While,
@@ -123,7 +123,7 @@ fn holds(
         threads_changed(step, turned.as_slice())?;
         Ok(turned)
     })?;
-    reported::have_changed(core, turned.as_slice());
+    worker_reports::have_changed(core, turned.as_slice());
     delivering::delivers(&mut core.view(), thread);
     Ok(())
 }

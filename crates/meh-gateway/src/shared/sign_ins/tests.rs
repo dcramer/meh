@@ -4,7 +4,7 @@ mod users;
 
 use super::service::PUBLISHED_AT;
 use super::*;
-use crate::bench::{Adds, Bench, Laptop, allow, connector};
+use crate::test_harness::{Adds, Bench, Laptop, allow, connector};
 use axum::{
     Json, Router,
     http::{HeaderMap, StatusCode},

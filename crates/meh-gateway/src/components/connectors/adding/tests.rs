@@ -1,7 +1,7 @@
 use super::{
     super::{
+        discovery::get_offers,
         keys::{set_connector_key, tests::held_keys},
-        offers::get_offers,
         requests::add_connector,
     },
     *,
@@ -9,7 +9,7 @@ use super::{
 use crate::{
     Keep,
     base::secrets::SecretId,
-    bench::{Adds, Bench, Laptop, Worker, allow_writes, connector},
+    test_harness::{Adds, Bench, Laptop, Worker, allow_writes, connector},
 };
 use meh_link::{
     api::{
@@ -457,7 +457,7 @@ async fn a_device_that_says_nothing_is_named_and_what_it_said_before_stays_a_whi
 
     let is_older = |core: &mut crate::Core| {
         let found = &mut core.parts.connectors.found;
-        found.values_mut().for_each(super::super::offers::is_old);
+        found.values_mut().for_each(super::super::discovery::is_old);
     };
     gateway.with(is_older);
     let asked = GetOffers::default();

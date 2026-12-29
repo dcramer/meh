@@ -1,5 +1,5 @@
 use super::*;
-use crate::{bench::on_the_internet, store::Store};
+use crate::{store::Store, test_harness::on_the_internet};
 use axum::{
     extract::Request,
     response::{IntoResponse, Response},
@@ -523,7 +523,7 @@ async fn signing_out_clears_remembered_prompt_projects() {
     shop.office
         .bench
         .gateway
-        .set(crate::bench::project(project, "api"))
+        .set(crate::test_harness::project(project, "api"))
         .unwrap();
     shop.signs_in().await;
     let extension: ExtensionId = ID.parse().unwrap();

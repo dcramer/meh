@@ -6,7 +6,7 @@ message: >-
   Ask it with ask_device.
 files:
   - 'crates/meh-gateway/src/**'
-ignores: ['**/tests.rs', '**/tests/**', 'crates/meh-gateway/src/bench.rs']
+ignores: ['**/tests.rs', '**/tests/**', 'crates/meh-gateway/src/test_harness.rs']
 utils:
   a-device-is-made-of-it:
     regex: '^(group_access|host_environment)\b'

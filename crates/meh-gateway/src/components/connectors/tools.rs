@@ -156,8 +156,8 @@ fn is_what_it_was_asked_for(new: &New, its: &ConnectorTools) -> Result<()> {
 mod tests {
     use super::*;
     use crate::{
-        bench::{Adds, Bench, Worker, connector},
         components::connectors,
+        test_harness::{Adds, Bench, Worker, connector},
     };
     use meh_daemon_common::mcp::skills::NotWhole;
     use meh_link::{

@@ -4,9 +4,9 @@ use super::{
 };
 use crate::{
     Gateway, GatewayError, Result,
-    bench::{Bench, Worker, at_once},
     components::agents::have_some_leftover,
     shared::access::Caller,
+    test_harness::{Bench, Worker, at_once},
 };
 use meh_link::api::{
     News, Scope,

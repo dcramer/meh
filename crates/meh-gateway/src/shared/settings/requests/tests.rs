@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     GatewayError,
     base::secrets::SecretId,
-    bench::{Bench, Laptop, project},
+    test_harness::{Bench, Laptop, project},
 };
 use meh_link::{
     api::{

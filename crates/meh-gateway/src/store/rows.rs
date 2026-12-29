@@ -3,7 +3,7 @@ mod fixture;
 use super::super::{
     Elsewhere, Gateway,
     base::stored_values::{OnDecodeError, ValueKind},
-    bench::{at_once, opened, project},
+    test_harness::{at_once, opened, project},
     workflows::threads::delete_thread,
 };
 use crate::now_ms;

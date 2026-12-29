@@ -1,5 +1,5 @@
 use super::{
-    super::{html_page::read_thread_details, looking::reads_a_panel},
+    super::{html_page::read_thread_details, render::reads_a_panel},
     trying::FOLDER,
     *,
 };
@@ -325,7 +325,7 @@ async fn a_click_in_it_answers_with_the_page_as_it_is_then() {
         supports_prompt: false,
     };
     let by = desk.gateway.lets_in(desk.phone, &[Scope::Operate]).unwrap();
-    let clicks = super::super::clicking::click_in_panel(desk.gateway.clone(), by, asked);
+    let clicks = super::super::actions::click_in_panel(desk.gateway.clone(), by, asked);
     let clicked = meh_testing::soon(clicks).await.unwrap();
     let page = clicked.now.unwrap().page.unwrap();
     assert!(page.files.is_none() && page.threads.is_some());

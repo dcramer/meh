@@ -1,4 +1,4 @@
-use super::{super::clicking::click_in_panel, *};
+use super::{super::actions::click_in_panel, *};
 use crate::{
     Step,
     components::views::{self, Receipt},

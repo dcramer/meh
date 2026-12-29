@@ -1,7 +1,7 @@
 use super::{
     adding::{self, ByHand},
     keys::NewSecret,
-    known, requested,
+    presets, requested,
 };
 use crate::{
     GatewayError, Result, Step, View,
@@ -80,7 +80,7 @@ impl GuardedAction for AddServer {
     }
 
     async fn prepare(look: &Look, approval: &Approval<Self>) -> Result<Prepared> {
-        let known: Option<&known::Popular> = requested::known_at(approval.action().address());
+        let known: Option<&presets::Popular> = requested::known_at(approval.action().address());
         Ok(Prepared::Checked(match known.map(|it| &it.needs) {
             Some(Needs::SignIn) => ServerAccess::NeedsSignIn,
             _ => look.check_access(approval).await,

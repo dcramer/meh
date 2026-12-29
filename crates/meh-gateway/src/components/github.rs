@@ -1,8 +1,8 @@
 mod account;
-mod asking;
 mod builds;
-mod clicks;
 mod git;
+mod graphql;
+mod pending_actions;
 mod pulls;
 mod repositories;
 mod requests;
@@ -26,9 +26,9 @@ use tokio::time::timeout;
 
 pub use crate::shared::github::{GitHub, Places};
 pub use account::{finish, sign_out, start};
-pub use asking::{peek, read};
-pub use clicks::note_click;
 pub use git::{carries, carry, has_pushed};
+pub use graphql::{peek, read};
+pub use pending_actions::note_click;
 pub use pulls::{
     catch_up, change, get, note_panel, open, plan, that_a_device_asks_for, threads_changed,
 };
@@ -46,7 +46,7 @@ pub struct State {
     pulls: pulls::Pulls,
     builds: builds::Builds,
     repositories: Option<repositories::Listed>,
-    clicks: clicks::Clicks,
+    clicks: pending_actions::Clicks,
     looks: u64,
     is_news_to_others: bool,
 }

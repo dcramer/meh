@@ -1,11 +1,12 @@
 mod add_server;
 mod adding;
 mod connecting;
+mod discovery;
 pub mod icons;
 mod keys;
-mod known;
-mod offers;
-mod older;
+mod legacy_compat;
+mod presets;
+mod probe;
 mod public_address;
 mod requested;
 mod requests;
@@ -18,7 +19,6 @@ mod store;
 #[cfg(test)]
 mod tests;
 mod tools;
-mod trying;
 mod without_sign_in;
 
 use crate::{GatewayError, Result, Step, View, base::Tx, shared::sign_ins};
@@ -31,10 +31,11 @@ use meh_proto::id::{ConnectorId, DeviceId};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub use add_server::AddServer;
-pub use icons::icon_png;
 #[cfg(test)]
-pub use offers::get_offers;
-pub use older::without_services;
+pub use discovery::get_offers;
+pub use icons::icon_png;
+pub use legacy_compat::without_services;
+pub use probe::looks_for_skills_now;
 pub use requested::{add, listed_for_agents, names_a_known_one};
 pub use requests::routes;
 pub use service_proxy::proxy_request;
@@ -46,7 +47,6 @@ pub use store::{
     own_servers_are_connectors_for_one_project,
 };
 pub use tools::{ask_for_new_tools, nobody_looked_in_the_future};
-pub use trying::looks_for_skills_now;
 
 const MOST_BYTES: usize = 2 * 1024 * 1024;
 
@@ -55,7 +55,7 @@ pub struct State {
     tools: BTreeMap<ConnectorId, Described>,
     trying: BTreeMap<(ToolOwner, DeviceId), BTreeSet<DeviceId>>,
     couldnt_try: BTreeMap<ToolOwner, String>,
-    found: offers::FoundThere,
+    found: discovery::FoundThere,
     pub(crate) keys: keys::Keys,
     icons: icons::Icons,
     services: serving::Services,
@@ -100,7 +100,7 @@ pub fn show(view: &mut View) {
     }
     skills::learned_before(view);
     follow(view);
-    trying::whats_unknown(view);
+    probe::whats_unknown(view);
 }
 
 pub fn follow(view: &mut View) {
@@ -112,7 +112,7 @@ pub fn follow(view: &mut View) {
         view.show(News::SignIns { sign_ins });
     }
     serving::ends_whats_over(view);
-    trying::whats_new(view);
+    probe::whats_new(view);
     state::show_each(view);
     icons::follow(view);
 }

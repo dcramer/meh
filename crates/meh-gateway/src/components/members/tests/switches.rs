@@ -1,5 +1,5 @@
 use super::*;
-use crate::{bench::joins, components::members::requests::turn_scope};
+use crate::{components::members::requests::turn_scope, test_harness::joins};
 use meh_link::{api::members::TurnScope, pairing::DeviceKind};
 
 #[tokio::test]

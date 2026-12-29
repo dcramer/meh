@@ -13,7 +13,7 @@ files:
   - 'crates/meh-gateway/src/**'
   - 'crates/mehd/src/**'
 ignores:
-  - 'crates/meh-gateway/src/components/extensions/offers.rs'
+  - 'crates/meh-gateway/src/components/extensions/catalog.rs'
 rule:
   any:
     - pattern: $ITS.shown_as()

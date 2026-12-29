@@ -44,7 +44,7 @@ pub async fn note_opened(gateway: Gateway, _: Caller, asked: NoteOpened) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bench::{Bench, Laptop, at_once};
+    use crate::test_harness::{Bench, Laptop, at_once};
     use meh_link::api::Scope;
 
     #[test]

@@ -1,6 +1,6 @@
 use super::{
-    checking, devices as its_devices, icons, news, notifications as its_notifications, offers,
-    permissions, setting_up, signing_in, threads as its_threads, views,
+    devices as its_devices, icons, index_stream, notifications as its_notifications, permissions,
+    project_discovery, setting_up, signing_in, threads as its_threads, update_checks, views,
 };
 use crate::{
     components::{
@@ -13,7 +13,7 @@ use crate::{
 pub fn routes() -> Routes {
     Routes::default()
         .and(agents::routes())
-        .and(checking::routes())
+        .and(update_checks::routes())
         .and(connectors::routes())
         .and(devices::routes())
         .and(its_devices::routes())
@@ -22,10 +22,10 @@ pub fn routes() -> Routes {
         .and(github::routes())
         .and(icons::routes())
         .and(members::routes())
-        .and(news::routes())
+        .and(index_stream::routes())
         .and(notifications::routes())
         .and(its_notifications::routes())
-        .and(offers::routes())
+        .and(project_discovery::routes())
         .and(permissions::routes())
         .and(programs::routes())
         .and(projects::routes())

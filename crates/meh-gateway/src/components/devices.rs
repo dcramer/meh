@@ -1,5 +1,5 @@
 mod archived;
-pub mod measured;
+pub mod metrics;
 mod requests;
 #[cfg(test)]
 mod tests;

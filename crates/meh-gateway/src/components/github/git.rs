@@ -5,10 +5,10 @@ use super::{
 use crate::{
     Gateway, Result, View,
     shared::{
-        cut_off::{CHANGED, once_it_may_not},
         error::{Error, Result as Sent},
         github::{GitHub, whose},
         sign_ins,
+        stream_guard::{CHANGED, once_it_may_not},
     },
 };
 use axum::{

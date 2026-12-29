@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     Gateway, Keep, While,
-    bench::{Adds, Bench, Laptop, allow, allow_writes, at_once, connector},
+    test_harness::{Adds, Bench, Laptop, allow, allow_writes, at_once, connector},
 };
 use meh_link::{
     api::{

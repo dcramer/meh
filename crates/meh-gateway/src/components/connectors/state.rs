@@ -1,7 +1,7 @@
 use super::{
     State,
     keys::{self, ConnectorKey, ConnectorKeys},
-    known, servers, serving,
+    presets, servers, serving,
 };
 use crate::{View, shared::sign_ins};
 use meh_daemon_common::formatting::truncate;
@@ -193,7 +193,7 @@ impl<'a> Known<'a> {
                 ToolOwner::Extension(id) => self.can_with_its_account(id, &way_in, was_refused),
             },
             leads_to: servers::leads_to(server),
-            site: known::site_of(server),
+            site: presets::site_of(server),
             known_as: servers::as_listed(server).map(|(it, _)| it.name.to_owned()),
             trouble: match waits || !serving::is_on(&self.index.state, whose) {
                 true => vec![],

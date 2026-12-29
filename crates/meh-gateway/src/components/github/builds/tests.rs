@@ -4,8 +4,8 @@ use super::{
 };
 use crate::shared::error::Error;
 use crate::{
-    bench::{Bench, Worker},
     now_ms,
+    test_harness::{Bench, Worker},
 };
 use meh_link::api::{GatewayRequest, Report};
 use meh_proto::{
@@ -220,11 +220,11 @@ async fn checks_that_cant_all_be_read_arent_taken_for_all_of_them() {
             seen.commits.insert("a".repeat(40), passed);
             seen.later_pages = later_pages;
         });
-        let built = asking::built(&github, all.iter()).await.remove(&all[0]);
+        let built = graphql::built(&github, all.iter()).await.remove(&all[0]);
         let built = built.unwrap().unwrap_err();
         let is_lost = matches!(built, Error::Unreachable(_));
         assert_eq!(is_lost, later_pages == LaterPages::Lost, "{built:?}");
-        let read = asking::read(&github, &pr).await.unwrap();
+        let read = graphql::read(&github, &pr).await.unwrap();
         assert!(read[&pr[0]].is_err(), "{:?}", read[&pr[0]]);
     }
 }

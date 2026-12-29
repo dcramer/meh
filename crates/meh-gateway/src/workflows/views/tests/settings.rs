@@ -1,8 +1,8 @@
-use super::{super::clicking::click_in_settings, *};
+use super::{super::actions::click_in_settings, *};
 use crate::{
-    bench::allow_writes,
     components::{exports::begins_sending, views},
     shared::account,
+    test_harness::allow_writes,
 };
 use meh_link::api::{
     exports::SendThreadsTo,

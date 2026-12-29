@@ -1,6 +1,6 @@
 use super::{
     State,
-    brought::{self, By},
+    reported::{self, By},
 };
 use crate::{
     Gateway, GatewayError, Keep, Result, View, While,
@@ -322,7 +322,7 @@ async fn query_worker(
         };
         gateway.with(|core| {
             core.save(While::ItsTheGateway, Keep::Soon, |step| {
-                brought::learn(step, by, key.worker, &found)
+                reported::learn(step, by, key.worker, &found)
             })
         })?;
     }

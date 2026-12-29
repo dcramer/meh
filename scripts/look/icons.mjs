@@ -2,7 +2,7 @@ import * as fs from 'node:fs';
 import { join, resolve } from 'node:path';
 import { png } from './png.mjs';
 
-const LIST = resolve(import.meta.dirname, '../../crates/meh-gateway/src/components/connectors/known.rs');
+const LIST = resolve(import.meta.dirname, '../../crates/meh-gateway/src/components/connectors/presets.rs');
 const OWN = ['githubcopilot.com', 'mcp.acme.example', 'acme.example', 'leadstolinear.example', 'copylinear.example'];
 const NOTHING = [0, 0, 0, 0];
 const WHITE = [255, 255, 255, 255];

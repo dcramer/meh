@@ -24,10 +24,10 @@ id: a-tests-hello-in-one-place
 language: rust
 severity: error
 message: >-
-  A device's hello that only has its info and threads is hello(info, threads) from gateway/bench.rs. Write out
+  A device's hello that only has its info and threads is hello(info, threads) from gateway/test_harness.rs. Write out
   Report::Hello only to fill the other fields.
 files: ['crates/meh-gateway/src/**']
-ignores: ['crates/meh-gateway/src/bench.rs']
+ignores: ['crates/meh-gateway/src/test_harness.rs']
 rule:
   kind: struct_expression
   all:

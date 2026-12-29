@@ -309,7 +309,7 @@ pub fn hand_over_deletions(tx: &Tx, from: DeviceId, to: DeviceId) -> Stored<()> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Keep, bench::summary, store::Store};
+    use crate::{Keep, store::Store, test_harness::summary};
     use meh_proto::id::{ProfileId, ProjectId};
 
     #[test]

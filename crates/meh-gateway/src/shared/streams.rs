@@ -1,6 +1,6 @@
-mod passing;
+mod relay;
 
-pub use passing::passes;
+pub use relay::passes;
 
 use super::access::Caller;
 use crate::{Gateway, GatewayError, Result};
@@ -12,7 +12,7 @@ use meh_link::{
     rpc::{RpcRequest, read},
 };
 use meh_proto::id::DeviceId;
-use passing::Room;
+use relay::Room;
 use std::{
     collections::HashMap,
     pin::Pin,

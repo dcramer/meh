@@ -1,4 +1,4 @@
-use super::known::{ALL, Popular, whose};
+use super::presets::{ALL, Popular, whose};
 use meh_link::{
     servers::{AUTHORIZATION, LeadsTo, after_its_host, host_in_sight, package},
     shared::McpServer,

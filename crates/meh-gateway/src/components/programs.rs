@@ -1,7 +1,7 @@
 mod agents;
 mod commands;
-mod finding;
 mod github_release;
+mod lookup;
 mod requests;
 
 use crate::{
@@ -13,7 +13,7 @@ use crate::{
     },
     log_error,
 };
-use finding::{From, Said};
+use lookup::{From, Said};
 use meh_daemon_common::agent_releases::{ReleaseSources, release_policy::ReleasePolicy};
 use meh_link::{
     api::background_jobs::{JobKey, JobKind},

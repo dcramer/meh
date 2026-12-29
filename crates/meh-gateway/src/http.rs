@@ -65,7 +65,7 @@ use tracing::{Instrument, field::Empty};
 
 mod compression;
 mod extract;
-mod unreadable;
+mod malformed_request;
 
 use compression::compress_response;
 use extract::{Json, Path, Query};

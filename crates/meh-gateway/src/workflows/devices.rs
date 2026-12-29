@@ -1,4 +1,4 @@
-use super::{follow, lending};
+use super::{credential_leases, sync};
 use crate::{
     Components, Core, Gateway, GatewayError, Keep, Result, Step, View, While,
     components::{
@@ -74,7 +74,7 @@ pub fn connected(view: &mut View, worker: DeviceId) {
     skills::connected(view, worker);
     updates::connected(view, worker);
     programs::tell(view, worker);
-    lending::lend(view);
+    credential_leases::lend(view);
 }
 
 fn also_if_unsaved(core: &mut Core, news: Vec<News>, save: impl FnOnce(&mut Step) -> Result<()>) {
@@ -82,7 +82,7 @@ fn also_if_unsaved(core: &mut Core, news: Vec<News>, save: impl FnOnce(&mut Step
         meh_telemetry::report!(error, "couldn't save whether a device is there");
         let mut view = core.view();
         view.show_all(news);
-        follow::who_they_were(&mut view);
+        sync::who_they_were(&mut view);
     }
 }
 

@@ -1,14 +1,13 @@
-mod finding;
-mod held;
-mod looking;
-mod telling;
+mod broadcast;
+mod cache;
+mod discovery;
+mod polling;
 #[cfg(test)]
 mod tests;
 
 use super::{
-    Found, State, Wanted, asking, asks, builds,
-    clicks::Click,
-    follow, found, may_act, note,
+    Found, State, Wanted, asks, builds, follow, found, graphql, may_act, note,
+    pending_actions::Click,
     rules::{is_among, repository_of},
 };
 use crate::{
@@ -30,18 +29,18 @@ use meh_proto::{
 use meh_thread::{has_to_be_looked_at_soon, waits_for_its_pull_request};
 use std::{collections::BTreeSet, time::Duration};
 
-pub use finding::note_panel;
-pub(super) use held::Pulls;
-pub use looking::{between, once_allowed};
-pub use telling::catch_up;
+pub use broadcast::catch_up;
+pub(super) use cache::Pulls;
+pub use discovery::note_panel;
+pub use polling::{between, once_allowed};
 
 const NOBODY_CLICKED: &str = "only you can change a pull request, in the app";
 const HAS_NEW_COMMITS: &str = "its commits changed since you looked";
 const BEFORE_A_CHANGE: Duration = Duration::from_secs(60);
 
 pub fn plan(view: &mut View) {
-    looking::plan(view);
-    finding::plan(view);
+    polling::plan(view);
+    discovery::plan(view);
     builds::plan(view);
 }
 
@@ -55,7 +54,7 @@ pub(super) fn load(tx: &Tx) -> Result<Pulls> {
 pub(super) fn show(view: &mut View) {
     let held = view.mine::<State>().pulls.all();
     for (id, held) in held {
-        telling::shows(view, id, Some(&held));
+        broadcast::shows(view, id, Some(&held));
     }
 }
 
@@ -120,7 +119,7 @@ fn has_to_plan_for(
         .flat_map(|now| prs_of(now).filter(|(id, pr)| begins_to_wait(before, now, (id, pr))));
     let looks_soon: Vec<_> = begins.map(|(id, _)| id).collect();
     let active_ms = |summary: Option<&Summary>| summary.map_or(0, |its| its.last_active_ms);
-    let was_quiet = looking::was_quiet(active_ms(before), active_ms(now));
+    let was_quiet = polling::was_quiet(active_ms(before), active_ms(now));
     let has_to_look = !looks_soon.is_empty();
     soon.extend(looks_soon);
     has_to_look
@@ -130,7 +129,7 @@ fn has_to_plan_for(
 }
 
 pub async fn get(gateway: &Gateway, id: &PrId, at_most: Duration) -> Result<Cached<PrDetail>> {
-    asking::is_on_github(id)?;
+    graphql::is_on_github(id)?;
     let wanted = gateway.with(|core| Wanted::since(&core.view(), at_most, now_ms()));
     let find = |view: &mut View| {
         let pulls = &view.mine::<State>().pulls;
@@ -138,12 +137,12 @@ pub async fn get(gateway: &Gateway, id: &PrId, at_most: Duration) -> Result<Cach
             return Ok(Found::There(known));
         }
         let is_looked_at = pulls.looks_at.contains(id);
-        let under_way = view.work(|work| work.joins(&looking::key()));
+        let under_way = view.work(|work| work.joins(&polling::key()));
         if let Some(asking) = under_way.filter(|_| is_looked_at) {
             return Ok(Found::Comes(asking));
         }
         let key = JobKey::new(JobKind::PullRequests, id.to_string());
-        let looks = looking::looks_at_one(gateway.clone(), id.clone());
+        let looks = polling::looks_at_one(gateway.clone(), id.clone());
         asks(view, key, looks)
     };
     found(gateway, find).await
@@ -156,7 +155,7 @@ pub async fn that_a_device_asks_for(
     at_most: Duration,
 ) -> Result<Cached<PrDetail>> {
     let pace = gateway.with(|core| core.view().github().pace());
-    for_device(gateway, worker, id, at_most.max(looking::between(pace))).await
+    for_device(gateway, worker, id, at_most.max(polling::between(pace))).await
 }
 
 async fn for_device(
@@ -191,7 +190,7 @@ fn not_a_project(repository: &str) -> String {
 
 async fn after_a_change(gateway: &Gateway, id: &PrId) -> Result<Cached<PrDetail>> {
     match get(gateway, id, Duration::ZERO).await {
-        Err(_) => looking::only_reads(gateway, id).await,
+        Err(_) => polling::only_reads(gateway, id).await,
         known => known,
     }
 }
@@ -200,9 +199,9 @@ pub async fn open(gateway: &Gateway, worker: DeviceId, new: NewPr) -> Result<Cac
     may_act(gateway, worker)?;
     let github = gateway.with(|core| core.view().github().clone());
     github.token()?;
-    asking::are_on_github(&new)?;
+    graphql::are_on_github(&new)?;
     reaches(gateway, worker, &[&new.from], &new.from).await?;
-    let opened = asking::open(&github, &new).await;
+    let opened = graphql::open(&github, &new).await;
     let opened = opened.inspect_err(|_| gateway.with(|core| follow(&mut core.view())))?;
     if opened.is_new {
         let number = opened.id.number();
@@ -240,7 +239,7 @@ pub async fn change(
         return Err(GatewayError::Worker(HAS_NEW_COMMITS.into()));
     }
     let github = gateway.with(|core| core.view().github().clone());
-    let changed = asking::change(&github, &before, &change).await;
+    let changed = graphql::change(&github, &before, &change).await;
     changed.inspect_err(|_| gateway.with(|core| follow(&mut core.view())))?;
     let did = match change {
         PrChange::Ready => "marked ready",

@@ -31,7 +31,7 @@ ignores:
   - 'crates/meh-bundle/src/lib.rs'
   - 'crates/meh-proto/src/{profile,profile/built_in}.rs'
   - 'crates/meh-client/src/harness.rs'
-  - 'crates/meh-gateway/src/store/from_changes.rs'
+  - 'crates/meh-gateway/src/store/migrate_changes.rs'
   - 'crates/meh-daemon-common/src/agent_releases/google.rs'
   - 'crates/mehd/src/{install/google,install/sidecar}.rs'
   - 'crates/meh-app/src/{logos,tips}.rs'

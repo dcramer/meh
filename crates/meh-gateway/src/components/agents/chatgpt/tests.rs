@@ -1,5 +1,5 @@
 use super::*;
-use crate::bench::{Bench, Laptop, Worker, allow};
+use crate::test_harness::{Bench, Laptop, Worker, allow};
 use aws_lc_rs::{
     rand::SystemRandom,
     rsa::{KeyPair, KeySize},

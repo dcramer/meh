@@ -1,9 +1,9 @@
-mod looked_for;
+mod pr_waits;
 
 use super::*;
-use crate::bench::{Adds, Bench, Worker, hello, on_the_internet, project, summary};
 use crate::components::extensions::App;
 use crate::shared::github::whose;
+use crate::test_harness::{Adds, Bench, Worker, hello, on_the_internet, project, summary};
 use axum::{
     Json, Router,
     body::{Body, to_bytes},
@@ -756,7 +756,7 @@ async fn a_full_disk_costs_no_news_and_what_nobody_uses_is_forgotten() {
     assert_eq!(known.is.title, "one");
     assert_eq!(title(&bench, 1).as_deref(), Some("one"));
     assert_eq!(bench.opened_again().index().prs.get(&id(1)), None);
-    crate::bench::allow(&database);
+    crate::test_harness::allow(&database);
     github.set(|seen| seen.title = "two".into());
     get(&bench.gateway, &id(1), Duration::ZERO).await.unwrap();
     assert!(bench.opened_again().index().prs.contains_key(&id(1)));

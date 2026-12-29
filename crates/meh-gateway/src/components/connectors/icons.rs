@@ -1,12 +1,12 @@
 mod page;
 mod web;
 
-pub use super::known::popular_sites;
+pub use super::presets::popular_sites;
 pub use web::Web;
 
 use super::{
     State,
-    known::{site_of, whose},
+    presets::{site_of, whose},
 };
 use crate::{
     Gateway, Keep, Result, Step, View, While,

@@ -1,10 +1,12 @@
+mod concurrency_limits;
 mod live;
 mod relay;
-mod room;
 #[cfg(test)]
 mod tests;
 mod unread;
 
+use concurrency_limits::Place;
+pub use concurrency_limits::{Room, if_theres_room};
 #[cfg(test)]
 pub use live::listens;
 pub use live::{AsItComes, Goes, Listener, Sent, Software, event, once, stream};
@@ -13,8 +15,6 @@ pub use relay::{
     DeviceRelay, LINKS_AGAIN_WITHIN, Reached, Relay, ThreadRelay, Words, agent_is_on, asks,
     asks_about, comes_back, isnt_expired, may_go_on, relayed, tells, where_it_runs, words,
 };
-use room::Place;
-pub use room::{Room, if_theres_room};
 pub use unread::hears_the_answer_while_sending;
 
 use crate::{

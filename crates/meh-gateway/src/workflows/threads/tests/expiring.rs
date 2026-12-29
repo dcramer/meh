@@ -1,9 +1,9 @@
-use super::{putting_away::deletes, *};
+use super::{archiving::deletes, *};
 use crate::{
     now_ms,
     workflows::{
         reports::has_measured,
-        threads::expiring::by_itself::{count_expiring, looks},
+        threads::expiring::auto_expire::{count_expiring, looks},
     },
     {Core, base::work::Next},
 };

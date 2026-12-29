@@ -2,9 +2,9 @@
 mod tests;
 
 use super::{
-    follow,
+    credential_leases,
     for_agents::{self, AgentGateway},
-    lending,
+    sync,
     threads::{
         GIVES_UP_AFTER, folders_are, happened, has_folders, is_gone, left_a_trail, says,
         says_hello, starts_what_waits,
@@ -14,7 +14,7 @@ use crate::{
     Core, Gateway, GatewayError, Keep, Result, Step, View, While,
     components::{
         agents, connectors,
-        devices::measured,
+        devices::metrics,
         extensions, github, programs,
         projects::{self, Reported},
         skills, threads, todos, updates,
@@ -67,7 +67,7 @@ pub fn take(gateway: &Gateway, core: &mut Core, worker: DeviceId, report: Report
             let said = said_of_itself(core, worker, info, brought, Keep::ForSure);
             let left = said.and_then(|is_told| {
                 if waits && !is_told {
-                    follow::tell_settings(&mut core.view(), vec![worker]);
+                    sync::tell_settings(&mut core.view(), vec![worker]);
                 }
                 says_hello(core, worker, threads, there)
             });
@@ -173,7 +173,7 @@ fn said_of_itself(
     })?;
     let is_told = hidden(core) != before;
     if is_told {
-        follow::tell_settings(&mut core.view(), vec![worker]);
+        sync::tell_settings(&mut core.view(), vec![worker]);
     }
     is_followed(&mut core.view(), worker);
     Ok(is_told)
@@ -218,7 +218,7 @@ fn is_followed(view: &mut View, worker: DeviceId) {
     projects::follow_icons(view);
     updates::changed(view);
     extensions::show_what_needs_newer_meh(view, worker);
-    lending::lend(view);
+    credential_leases::lend(view);
     connectors::ask_for_new_tools(view);
     github::plan(view);
     todos::follow(view, now_ms());
@@ -227,7 +227,7 @@ fn is_followed(view: &mut View, worker: DeviceId) {
 
 pub fn has_measured(core: &mut Core, worker: DeviceId, its: &worker_rpc::Measured) -> Result<()> {
     core.save(While::ItsTheGateway, Keep::Soon, |step| {
-        measured::takes(step, worker, its)
+        metrics::takes(step, worker, its)
     })
 }
 

@@ -7,7 +7,7 @@ use super::{
         access::{RequestedBy, is_in},
         api::{Reached, Words},
     },
-    workflows::{self, devices, follow, reports},
+    workflows::{self, devices, reports, sync},
 };
 use crate::now_ms;
 use meh_link::{
@@ -314,7 +314,7 @@ impl Gateway {
             has_said_hello: false,
         };
         core.links.all.insert(worker, link);
-        follow::tell_settings(&mut core.view(), vec![worker]);
+        sync::tell_settings(&mut core.view(), vec![worker]);
         devices::connected(&mut core.view(), worker);
         (id, received)
     }

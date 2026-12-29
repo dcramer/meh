@@ -14,8 +14,9 @@ pub use prompts::{ApprovalOutcome, trial_prompts};
 pub(super) use prompts::{approval_digest, install_prompt, offered_prompt};
 
 use super::{
-    State, full_package,
-    offers::{self, Offer, recommended},
+    State,
+    catalog::{self, Offer, recommended},
+    full_package,
     repositories::{self as offered, Catalogs},
 };
 use crate::{View, shared::access::Caller};
@@ -272,7 +273,7 @@ impl ExtensionViewModel {
         };
         let state = view.mine::<State>();
         let settings = &view.index().state;
-        let mut offers = offers::now(state, &index.state, Version::own());
+        let mut offers = catalog::now(state, &index.state, Version::own());
         let from_repositories = offered::offers(state, settings).into_iter();
         offers.extend(from_repositories.map(|offer| {
             let yours = offered::yours(settings, &offer);

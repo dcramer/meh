@@ -2,7 +2,7 @@ use super::{
     super::{Most, follow, hold_back},
     *,
 };
-use crate::{Elsewhere, Keep, While, bench::joins, github::Places};
+use crate::{Elsewhere, Keep, While, github::Places, test_harness::joins};
 use meh_daemon_common::{agent_releases::tests::Npm, internet::Internet};
 use meh_link::{
     api::{

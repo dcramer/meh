@@ -1,45 +1,45 @@
-mod adopting;
 mod answering;
 mod archiving;
 mod changing;
-mod clicked;
 mod deleting;
 mod delivering;
+mod disabled_policy;
 pub mod expiring;
-mod marking;
+mod panel_actions;
+mod read_state;
 mod reading;
-mod reported;
+mod reparent;
 mod searching;
 mod sending;
 mod starting;
 #[cfg(test)]
 mod tests;
-mod turned_off;
+mod worker_reports;
 
-pub use adopting::{adopt_thread, detach_thread};
 pub use answering::answer_question;
 pub use archiving::{archive_thread, restore_thread, stays_open_at_the_gateway};
 pub use changing::{
     cancel_wait, choose_model, clear_goal, dismiss_question, dont_resume, edit_goal, keep_note,
     mark_unread, pin_thread, rename_thread, resume_goal,
 };
-pub use clicked::{TOO_MUCH, does_whats_clicked};
 pub use deleting::{delete_thread, delete_threads};
 pub use delivering::starts_what_waits;
-pub use expiring::{by_itself::count_expiring, expire_threads};
-pub use marking::{Unheard, hear, read, read_thread, see_in_panel};
+pub use disabled_policy::{refuses_what_waits, stops_there};
+pub use expiring::{auto_expire::count_expiring, expire_threads};
+pub use panel_actions::{TOO_MUCH, does_whats_clicked};
+pub use read_state::{Unheard, hear, read, read_thread, see_in_panel};
 pub use reading::{follow_thread, list_events, list_turns};
-pub use reported::{
-    folders_are, follow_their_pull_requests, happened, has_folders, is_gone, left_a_trail, says,
-    says_hello,
-};
+pub use reparent::{adopt_thread, detach_thread};
 pub use searching::{search_threads, searches};
 pub use sending::{
     GIVES_UP_AFTER, Sent, begin_edit, edit_message, leave_edit, passes, remove_message,
     send_message, send_or_queue, send_paused, starts_in_others, streams_files, use_panel,
 };
 pub use starting::{is_below_another_project, start_thread, starts, waits_for_a_check};
-pub use turned_off::{refuses_what_waits, stops_there};
+pub use worker_reports::{
+    folders_are, follow_their_pull_requests, happened, has_folders, is_gone, left_a_trail, says,
+    says_hello,
+};
 
 use super::permissions;
 use crate::{
@@ -102,12 +102,12 @@ fn is_forgotten(step: &mut Step, thread: ThreadId) -> Result<()> {
 }
 
 fn catches_up(view: &mut View, device: DeviceId) {
-    turned_off::stops_there(view, device);
+    disabled_policy::stops_there(view, device);
     match threads::changes_on(view, device).is_empty() {
         true => archiving::archives_there(view, device),
         false => changing::changes_there(view, device),
     }
-    marking::hears_what_it_missed(view, device);
+    read_state::hears_what_it_missed(view, device);
     delivering::delivers_there(view, device);
     permissions::delivers_there(view, device);
 }

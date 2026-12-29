@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
-    bench::remote_repository::RemoteRepository,
     shared::github::{Places, Visit, Visited},
+    test_harness::remote_repository::RemoteRepository,
 };
 use meh_link::shared::SignInUse;
 use meh_testing::{Committed, TestDir};

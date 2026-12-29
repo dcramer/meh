@@ -4,7 +4,7 @@ mod icons;
 mod offers;
 
 use super::*;
-use crate::bench::{Bench, Laptop, Worker};
+use crate::test_harness::{Bench, Laptop, Worker};
 use meh_link::{
     api::{Report, Scope, SeenFolder, WorkerInfo},
     shared::Project,

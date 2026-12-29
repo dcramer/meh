@@ -1,14 +1,13 @@
 use super::{
     adding::{next_of, to_add},
+    discovery::get_offers,
     icons::look_for_icons,
     keys::{remove_connector_key, set_connector_key},
-    offers::get_offers,
+    probe::{again, schedule_sign_in_probe, try_connector},
     serving,
     skills::is_there,
     state::Known,
-    tools_of,
-    trying::{again, schedule_sign_in_probe, try_connector},
-    was_removed,
+    tools_of, was_removed,
 };
 use crate::{
     Gateway, Result, View,

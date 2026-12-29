@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     base::secrets::SecretId,
-    bench::{Bench, Laptop, Worker},
+    test_harness::{Bench, Laptop, Worker},
 };
 use meh_link::api::{GatewayRequest, WorkerCommand, profiles::RemoveProfile};
 use serde::Serialize;

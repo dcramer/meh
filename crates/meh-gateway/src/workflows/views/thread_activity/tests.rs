@@ -1,5 +1,5 @@
 use super::*;
-use crate::bench::summary;
+use crate::test_harness::summary;
 use meh_link::api::thread_activity::{ActivityGroup, IntervalState, MergeStatus};
 use meh_proto::{
     event::{Archived, Awaited, Checks, FileChange, PrState, PrStatus, PullRequest, Wait},

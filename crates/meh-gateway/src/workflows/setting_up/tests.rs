@@ -1,5 +1,5 @@
 use super::*;
-use crate::bench::{Bench, Laptop, Worker, hello};
+use crate::test_harness::{Bench, Laptop, Worker, hello};
 use meh_link::{
     api::{
         GatewayRequest, Scope, StartThread, WorkerCommand, WorkerInfo,

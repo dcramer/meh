@@ -4,8 +4,9 @@ pub mod tests;
 use super::{
     State,
     connecting::{connect, with_what_to_do},
+    probe,
     state::{could_try, show_each},
-    store, tools_described, trying, was_removed, whose_is,
+    store, tools_described, was_removed, whose_is,
 };
 use crate::{
     Gateway, GatewayError, Keep, Result, Step, View, While,
@@ -249,7 +250,7 @@ pub(super) fn gives_skills(view: &View, whose: ToolOwner) -> bool {
 
 pub(super) fn hidden(view: &View, whose: ToolOwner) -> Hidden {
     let its = of(&view.index().state, whose);
-    let lent = || super::trying::lent(view, whose.connector()?).ok();
+    let lent = || super::probe::lent(view, whose.connector()?).ok();
     let secrets = match its {
         Some(its) => secrets_of(view, &its).ok(),
         None => lent().map(|lent| (lent.0, None)),
@@ -674,7 +675,7 @@ impl<'a> Reached<'a> {
         let is_known = now.is_some_and(|now| listed.clone().any(|its| *its == now));
         if let (false, Some(whose)) = (is_known, self.serving.whose()) {
             self.gateway
-                .with(|core| trying::looks_later(&mut core.view(), whose));
+                .with(|core| probe::looks_later(&mut core.view(), whose));
         }
     }
 
@@ -693,7 +694,7 @@ impl<'a> Reached<'a> {
             Err(_) => {
                 if let Some(whose) = self.serving.whose() {
                     self.gateway
-                        .with(|core| trying::looks_later(&mut core.view(), whose));
+                        .with(|core| probe::looks_later(&mut core.view(), whose));
                 }
                 Ok(known)
             }
@@ -983,7 +984,7 @@ async fn answers(
             let mut refused = turned_away(&view).into_iter();
             let its = refused.find(|whose| reached.serving.whose() == Some(*whose));
             if let Some(whose) = its {
-                trying::looks_later(&mut view, whose);
+                probe::looks_later(&mut view, whose);
             }
         });
     }

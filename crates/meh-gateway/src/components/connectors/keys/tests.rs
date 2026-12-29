@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     While,
-    bench::{Adds, Bench, Laptop, allow_writes, connector},
+    test_harness::{Adds, Bench, Laptop, allow_writes, connector},
 };
 use meh_link::api::{
     Scope,

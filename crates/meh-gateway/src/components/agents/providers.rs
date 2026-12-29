@@ -1,7 +1,7 @@
+mod catalog;
 mod credit;
 mod families;
 mod limits;
-mod listed;
 #[cfg(test)]
 mod tests;
 
@@ -377,7 +377,7 @@ async fn lists(
         return Err(refused(format!("{name} answered {}", status.as_u16())));
     }
     let as_of_ms = now_ms();
-    let models = listed::read(provider, &json, as_of_ms);
+    let models = catalog::read(provider, &json, as_of_ms);
     match models.is_empty() {
         true => Err(refused(format!("{name} listed no models"))),
         false => Ok(List { models, as_of_ms }),

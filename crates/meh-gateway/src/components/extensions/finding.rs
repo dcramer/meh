@@ -1,7 +1,7 @@
 use super::{
     State,
+    catalog::{self, Offer},
     installing::{InstallExtension, InstallOffered, is_there},
-    offers::{self, Offer},
     repositories::{self, Catalog, Entry, ISNT_THERE, ToList, trouble},
     view_model::{is_hidden, state_for_agents},
 };
@@ -123,7 +123,7 @@ fn installed(view: &View, by: AskedBy) -> Vec<Candidate> {
 
 fn offered_by_meh(view: &View, by: AskedBy) -> Vec<Candidate> {
     let settings = &view.index().state;
-    let all = offers::now(view.mine(), settings, Version::own()).into_iter();
+    let all = catalog::now(view.mine(), settings, Version::own()).into_iter();
     let open = all.filter(|(offer, yours)| match yours {
         _ if is_hidden(settings, by.project, name_of(&offer.id)) => offer.source.is_none(),
         Yours::Nothing | Yours::Older { .. } => offer.source.is_none(),

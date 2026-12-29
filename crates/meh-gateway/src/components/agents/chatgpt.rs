@@ -1,11 +1,11 @@
-mod ending;
 mod openai;
-mod renewing;
+mod refresh;
+mod revocation;
 #[cfg(test)]
 mod tests;
 
 pub use openai::{Error, OpenAi};
-pub use renewing::{keep_unsaved, renew_now, token_to_lend};
+pub use refresh::{keep_unsaved, renew_now, token_to_lend};
 
 use super::{
     State,
@@ -47,7 +47,7 @@ pub(super) struct ChatGpt {
     openai: OpenAi,
     begun: BTreeMap<DeviceId, Begun>,
     finished: BTreeMap<DeviceId, Finished>,
-    unsaved: renewing::All,
+    unsaved: refresh::All,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -88,8 +88,8 @@ pub(super) fn forget(step: &mut Step, devices: &[DeviceId]) {
 }
 
 pub(super) fn follow(view: &mut View) {
-    renewing::want(view);
-    ending::want(view);
+    refresh::want(view);
+    revocation::want(view);
 }
 
 fn refused(why: &str) -> GatewayError {
@@ -121,7 +121,7 @@ fn signed_in_before(view: &View, profile: ProfileId) -> Result<Option<Session>> 
     let its = view.index().state.profiles.get(&profile);
     match its.ok_or_else(profiles::was_removed)?.account {
         Account::ChatGpt { ref id, .. } => {
-            let held = renewing::held(view.mine(), view.secrets(), id);
+            let held = refresh::held(view.mine(), view.secrets(), id);
             Ok(held.map(|(_, session)| session))
         }
         _ => Err(refused("that profile doesn't use a ChatGPT plan")),
@@ -267,7 +267,7 @@ fn is_the_same(
             Ok(account)
         })
         .map(|account| {
-            renewing::has_a_new_one(&mut core.view(), &account);
+            refresh::has_a_new_one(&mut core.view(), &account);
             profile
         })
     })
@@ -321,7 +321,7 @@ async fn is_new(
             super::models_found(step, asked.device, id, harness, found.models)?;
             Ok(id)
         })
-        .inspect(|_| renewing::has_a_new_one(&mut core.view(), &session.id))
+        .inspect(|_| refresh::has_a_new_one(&mut core.view(), &session.id))
     })
 }
 
@@ -344,7 +344,7 @@ async fn tries(
 
 async fn lets_go(gateway: &Gateway, openai: &OpenAi, session: &Session) {
     let id = secret(&session.id);
-    if gateway.with(|core| renewing::is_in_use(&core.view(), &session.id)) {
+    if gateway.with(|core| refresh::is_in_use(&core.view(), &session.id)) {
         return;
     }
     let saved = gateway.with(|core| {

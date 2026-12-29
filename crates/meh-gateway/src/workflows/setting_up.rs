@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests;
 
-use super::errands::{Errand, Handed, Job, hands_over};
+use super::setup_threads::{Errand, Handed, Job, hands_over};
 use crate::{
     Gateway, Result, log_error,
     shared::{access::Caller, api::Routes},

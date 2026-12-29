@@ -1,5 +1,5 @@
 use super::*;
-use crate::workflows::permissions::delivering::{NOTED_WITHIN, outcome};
+use crate::workflows::permissions::delivery::{NOTED_WITHIN, outcome};
 use meh_link::rpc::RpcErrorKind;
 use std::time::Duration;
 

@@ -1,5 +1,5 @@
 use super::Members;
-use crate::bench::at_once;
+use crate::test_harness::at_once;
 use meh_link::{
     api::members::{Answer, RemoveDevice, SettleQuestion, SuspendDevice},
     pairing::DeviceKind,

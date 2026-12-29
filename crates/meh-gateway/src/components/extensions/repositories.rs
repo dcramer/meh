@@ -2,8 +2,8 @@ pub(super) mod reading;
 
 use super::{
     State,
-    keeping::{CHANGED, keep, refused},
-    offers::Offer,
+    catalog::Offer,
+    storage::{CHANGED, keep, refused},
     store,
     view_model::RequestedPermissions,
 };
@@ -371,7 +371,7 @@ fn has_looked(
             }
             if let Some(reading) = reading {
                 for (mark, package) in &reading.packages {
-                    super::keeping::put_package(step, mark, package)?;
+                    super::storage::put_package(step, mark, package)?;
                 }
                 catalog.entries = reading.entries;
             }
@@ -597,7 +597,7 @@ pub fn list(
         return Ok(());
     }
     for (mark, package) in &packages {
-        super::keeping::put_package(step, mark, package)?;
+        super::storage::put_package(step, mark, package)?;
     }
     let has_its_skills = has_skills && add_its_skills(step, repository, skills_group.clone())?;
     shared_repositories::keep(step, repository, &known)?;

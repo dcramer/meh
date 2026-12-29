@@ -54,14 +54,14 @@ test('shared never uses a component, and the base uses neither', () => {
   each(
     [
       ['shared/access.rs', 'use crate::components::agents;'],
-      ['shared/access.rs', 'use crate::workflows::fit;'],
+      ['shared/access.rs', 'use crate::workflows::reconcile;'],
     ],
     ['gateway-components-stay-apart'],
   );
   each(
     [
       ['base/subscriptions.rs', 'use crate::components::agents;'],
-      ['base/subscriptions.rs', 'use crate::{Result, workflows::fit};'],
+      ['base/subscriptions.rs', 'use crate::{Result, workflows::reconcile};'],
       ['base/subscriptions.rs', 'use crate::Core;'],
     ],
     ['gateway-components-stay-apart'],
@@ -100,7 +100,7 @@ test('only what has to do with the whole gateway is beside the folders', () => {
   const files = readdirSync(join(root, GATEWAY)).filter((name) => name.endsWith('.rs'));
   const folders = ['base.rs', 'components.rs', 'lib.rs', 'shared.rs', 'workflows.rs'];
   const beside = files.filter((name) => !folders.includes(name)).sort();
-  assert.deepEqual(beside, ['bench.rs', 'http.rs', 'links.rs', 'save.rs', 'store.rs', 'transfer.rs']);
+  assert.deepEqual(beside, ['http.rs', 'links.rs', 'save.rs', 'store.rs', 'test_harness.rs', 'transfer.rs']);
 });
 
 test('a path cannot lead out of a folder unseen', () => {

@@ -2,8 +2,8 @@ use super::{
     State,
     databases::validate_migrations,
     finding::is_visible,
-    keeping::{CHANGED, add, keep, refused, remove_same_name_from_elsewhere, turn_on},
     repositories::{self, Catalog, ISNT_THERE, SkillsListing, ToList, skills_listing},
+    storage::{CHANGED, add, keep, refused, remove_same_name_from_elsewhere, turn_on},
     store,
     view_model::{
         ApprovalOutcome, NEEDS_SIGN_IN, approval_digest, display_name, has_it_there,

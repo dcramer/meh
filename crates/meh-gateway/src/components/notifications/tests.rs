@@ -2,11 +2,11 @@ use super::*;
 use crate::now_ms;
 use crate::{
     Keep, While,
-    bench::{Bench, summary},
     shared::{
-        finished::Finished,
         flags::{self, Raised},
+        update_event::Finished,
     },
+    test_harness::{Bench, summary},
 };
 use meh_link::{
     api::{
@@ -567,7 +567,7 @@ fn security_outlasts_the_rest_but_each_device_only_has_so_many() {
     let [atlas, forge] = [1, 2].map(DeviceId::made_at);
     let name = |number: u64| format!("skill-{number}");
     finds(&bench, forge, 1, files("ship", &[("a", Was::Added)]));
-    for number in 1..=(flagged::MOST_OF_EACH as u64 + 2) {
+    for number in 1..=(super::flags::MOST_OF_EACH as u64 + 2) {
         finds(
             &bench,
             atlas,
@@ -582,7 +582,7 @@ fn security_outlasts_the_rest_but_each_device_only_has_so_many() {
     });
     let kept = shown(&bench, true);
     let of = |device| kept.iter().filter(|is| is.flag.on == device).count();
-    assert_eq!((of(atlas), of(forge)), (flagged::MOST_OF_EACH, 1));
+    assert_eq!((of(atlas), of(forge)), (super::flags::MOST_OF_EACH, 1));
     let titles: BTreeSet<_> = kept.iter().map(|is| &*is.flag.title).collect();
     assert!(
         !titles.contains("The skill skill-1 was changed"),

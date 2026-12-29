@@ -3,8 +3,8 @@ mod tests;
 
 use super::{
     add_server::{AddServer, Prepared},
+    discovery::{self, Taken},
     keys::{self, ConnectorKey, NewSecret},
-    offers::{self, Taken},
     servers::{as_listed, as_sent, free_name, read, starts_with_a_variable},
     was_removed,
 };
@@ -106,7 +106,7 @@ async fn what_is_new(gateway: &Gateway, caller: &Caller, asked: &AddConnector) -
             })
         }
         AddFrom::Offer { offer, place } => {
-            if let Some((name, server)) = offers::known(offer, place.as_deref())? {
+            if let Some((name, server)) = discovery::known(offer, place.as_deref())? {
                 return Ok(New {
                     name: name.to_owned(),
                     server,
@@ -115,7 +115,7 @@ async fn what_is_new(gateway: &Gateway, caller: &Caller, asked: &AddConnector) -
                     network: None,
                 });
             }
-            let taken = offers::take(gateway, caller, offer, asked.agreed).await?;
+            let taken = discovery::take(gateway, caller, offer, asked.agreed).await?;
             Ok(from_a_device(taken))
         }
     }
@@ -202,7 +202,7 @@ pub(super) fn save(
     if step.is_gone(connector) {
         return Err(was_removed());
     }
-    if is_offered && offers::is_yours(step.settings(), &server, &used_in) {
+    if is_offered && discovery::is_yours(step.settings(), &server, &used_in) {
         return Err(GatewayError::Worker("you have that one already".into()));
     }
     let name = a_free_name(step.settings(), &name, &used_in);

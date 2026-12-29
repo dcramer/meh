@@ -6,7 +6,7 @@ use crate::{
     shared::api::Software,
     workflows::{
         devices::{app_closed, app_opened},
-        news::get_index,
+        index_stream::get_index,
         views::unread::{
             POLL_EVERY, on_page_opened, poll as poll_page, poll_now as poll_page_glance,
         },

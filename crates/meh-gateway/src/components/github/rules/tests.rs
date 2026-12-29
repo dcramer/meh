@@ -1,5 +1,5 @@
 use super::*;
-use crate::bench::summary;
+use crate::test_harness::summary;
 use meh_link::{
     api::Listed,
     keys::DeviceKey,

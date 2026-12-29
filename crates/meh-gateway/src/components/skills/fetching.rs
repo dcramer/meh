@@ -1,10 +1,11 @@
 use super::{
-    State, change_one,
-    copies::Place,
+    State,
+    cache::Place,
+    change_one,
     from_github::{self, LONGEST_LOOK, Unusable, unsaved},
-    is_as_it_says, looking,
+    is_as_it_says,
     model::{AtGitHub, CHANGED_SINCE, Source},
-    name,
+    name, polling,
     provider::Unhad,
     settle,
 };
@@ -143,7 +144,7 @@ pub(super) fn follow(view: &mut View) {
             limit: LONGEST_TIDY,
             is_shown: false,
         };
-        work.want(tidy, looking::tidies);
+        work.want(tidy, polling::tidies);
         if has_unwanted {
             work.again(&tidying());
         }
@@ -334,10 +335,10 @@ async fn from_its_commit(
         .skills
         .get(&is.name)
         .map(|its| its.sum.clone());
-    let (_, written) = looking::written(&root, from, &its.mark, opened)
+    let (_, written) = polling::written(&root, from, &its.mark, opened)
         .await
         .map_err(for_now)?;
-    let kept = written.into_iter().map(super::copies::Written::stays);
+    let kept = written.into_iter().map(super::cache::Written::stays);
     let kept = kept.collect::<std::io::Result<Vec<_>>>();
     let kept = kept.map_err(|error| for_now(unsaved(error).into()))?;
     gateway.with(|core| {

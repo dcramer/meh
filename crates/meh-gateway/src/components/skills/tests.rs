@@ -6,8 +6,8 @@ use super::{
 use crate::{
     Gateway, Keep, While,
     base::work::{Next, Then},
-    bench::{Adds, Bench, Worker, at_once, project, remote_repository::RemoteRepository},
     shared::{access::Caller, error::Error, github::Visit, permissions::Look},
+    test_harness::{Adds, Bench, Worker, at_once, project, remote_repository::RemoteRepository},
 };
 use meh_daemon_common::packs::copy::{Copy, sum_of_all, tests::files};
 use meh_link::api::{
@@ -161,7 +161,7 @@ impl Home {
     }
 
     async fn looks_on(&self, gateway: &Gateway) -> std::result::Result<Next, String> {
-        let looked = looking::look(gateway.clone(), self.from.to_string()).await;
+        let looked = polling::look(gateway.clone(), self.from.to_string()).await;
         self.comes_on(gateway).await;
         looked.map_err(|failed| {
             assert!(
@@ -452,7 +452,7 @@ async fn a_private_repositorys_skills_wait_for_the_account_that_can_read_it() {
     let is_open = |is_open: bool| home.repository.there().is_gone = !is_open;
     is_open(false);
     signs(Some("sam"));
-    let looked = looking::look(gateway.clone(), home.from.to_string()).await;
+    let looked = polling::look(gateway.clone(), home.from.to_string()).await;
     assert!(looked.is_err());
     home.comes_on(gateway).await;
     assert_eq!(given(gateway, worker), NOBODY, "dana's copy proves nothing");
@@ -584,7 +584,7 @@ async fn whats_removed_goes_with_its_rows_its_job_and_its_files() {
     let home = Home::with_two().await;
     let its = home.turns_on("ship").await;
     let gateway = home.gateway();
-    let key = looking::key(&home.from);
+    let key = polling::key(&home.from);
     assert!(gateway.index().work.contains_key(&key));
     assert_eq!(copies_of(gateway, &its.sum).len(), 1);
     home.removes();
@@ -593,7 +593,7 @@ async fn whats_removed_goes_with_its_rows_its_job_and_its_files() {
     assert!(!gateway.index().work.contains_key(&key));
     home.looks().await.unwrap();
     assert_eq!(home.sources(), Sources::new(), "a look that ends late");
-    looking::tidies(gateway.clone(), String::new())
+    polling::tidies(gateway.clone(), String::new())
         .await
         .unwrap();
     for folder in ["copies", "newest"] {
@@ -693,7 +693,7 @@ fn rows_from_before_lose_what_nobody_reads_now() {
 #[test]
 fn what_a_project_brings_is_known_after_a_restart_until_its_gone() {
     let bench = Bench::new();
-    let by = brought::By {
+    let by = reported::By {
         project: ProjectId::made_at(1),
         profile: ProfileId::made_at(1),
     };
@@ -710,7 +710,7 @@ fn what_a_project_brings_is_known_after_a_restart_until_its_gone() {
             is_only_here: true,
             ..skill(its)
         }));
-        let learn = |step: &mut Step| brought::learn(step, by, device, &found);
+        let learn = |step: &mut Step| reported::learn(step, by, device, &found);
         core.save(While::ItsTheGateway, Keep::Soon, learn).unwrap();
     };
     let known = |gateway: &Gateway, device, given: &[&str]| {

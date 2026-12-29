@@ -1,6 +1,6 @@
 use super::{
-    given::{Given, Of, threads_of},
-    looking::versions,
+    context::{Given, Of, threads_of},
+    render::versions,
     thread_activity::{ActivityHeads, ThreadNode, overview, revision, thread_details},
 };
 use crate::{

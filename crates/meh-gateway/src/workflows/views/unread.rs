@@ -1,7 +1,7 @@
 use super::{
-    given::{About, Given, Of},
+    context::{About, Given, Of},
     host::Clicks,
-    looking::{Runs, in_turn_cancellable, turns},
+    render::{Runs, in_turn_cancellable, turns},
 };
 use crate::{
     Gateway, Keep, Result, View, While,

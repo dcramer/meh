@@ -2,7 +2,7 @@ use super::{
     super::{adding::add_project, starting::start_project},
     *,
 };
-use crate::bench::at_once;
+use crate::test_harness::at_once;
 use meh_link::api::projects::{AddProject, AddProjectFrom, AddedProject, StartProject};
 use tokio::task::JoinHandle;
 

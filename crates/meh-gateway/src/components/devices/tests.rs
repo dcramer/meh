@@ -1,7 +1,7 @@
 use super::requests::{REPORTS_WITHIN, get_debug_report, get_load};
 use crate::{
     Gateway, GatewayError, Result,
-    bench::{Bench, Laptop, Worker, hello},
+    test_harness::{Bench, Laptop, Worker, hello},
     workflows::reports::has_measured,
 };
 use meh_link::{

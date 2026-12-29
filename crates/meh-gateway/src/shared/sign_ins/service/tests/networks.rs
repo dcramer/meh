@@ -1,6 +1,6 @@
 use super::super::super::{StartSignIn, State, start};
 use super::*;
-use crate::bench::{Adds, Bench, Laptop, connector};
+use crate::test_harness::{Adds, Bench, Laptop, connector};
 use meh_link::shared::McpServer;
 use std::net::IpAddr;
 

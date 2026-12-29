@@ -1,20 +1,20 @@
 mod adopting;
 mod answering;
+mod archiving;
 mod by_agents;
 mod changing;
+mod chunked_reports;
 mod delivering;
 mod expiring;
 mod folders;
 mod habitats;
 mod in_another_project;
-mod parts;
-mod putting_away;
+mod panel_updates;
 mod starting_later;
-mod stories;
+mod state_machine;
 mod turned_off;
-mod waited_for;
 mod waiting;
-mod whats_new;
+mod waits;
 
 use super::{
     Sent, begin_edit, delete_thread, edit_message, leave_edit, mark_unread, read_thread,
@@ -22,12 +22,12 @@ use super::{
 };
 use crate::{
     Gateway, GatewayError, Result,
-    bench::{Bench, Laptop, Worker, allow_writes, at_once, hello, joins, summary},
     components::threads,
     shared::{
         access::Caller,
         api::{listens, relayed},
     },
+    test_harness::{Bench, Laptop, Worker, allow_writes, at_once, hello, joins, summary},
 };
 use axum::http::HeaderMap;
 use futures_core::Stream as _;

@@ -1,23 +1,23 @@
-mod brought;
-mod copies;
+mod cache;
 mod device_skills;
 mod distribution;
 mod fetching;
 mod from_github;
-mod looking;
+mod legacy_migration;
 mod model;
-mod older;
+mod polling;
 mod provider;
 mod reading;
+mod reported;
 mod repository_files;
 mod requests;
-mod shown;
 mod store;
 #[cfg(test)]
 pub mod tests;
+mod view_model;
 
 use self::{
-    copies::{Copies, Place},
+    cache::{Copies, Place},
     model::Source,
 };
 use crate::{GatewayError, Result, Step, View, base::Tx, shared::sign_ins};
@@ -33,10 +33,10 @@ use std::{
 };
 
 pub use distribution::skill_archive_for_device;
+pub use legacy_migration::INTO_ONE_SYSTEM;
 #[cfg(test)]
-pub use looking::look;
-pub use looking::{SkillsRead, follows_a_connector};
-pub use older::INTO_ONE_SYSTEM;
+pub use polling::look;
+pub use polling::{SkillsRead, follows_a_connector};
 pub use provider::{Fetching, Provider, Says, Unhad};
 pub use requests::{check, look_now, routes};
 pub use store::{NOTHING_FROM_CONNECTORS, NOTHING_PERSONAL, WITHOUT_MARKS};
@@ -53,15 +53,15 @@ pub struct State {
     held_up: fetching::HeldUp,
     last_sent_skills: BTreeMap<DeviceId, Vec<GivenSkill>>,
     device_skills: device_skills::DeviceSkillCache,
-    brought: brought::Brought,
+    brought: reported::Brought,
 }
 
 pub fn load(tx: &Tx, home: &Path, provider: Provider) -> Result<State> {
-    older::take_over(tx, home)?;
+    legacy_migration::take_over(tx, home)?;
     Ok(State {
         sources: store::sources(tx)?,
         copies: Copies::load(home)?,
-        brought: brought::Brought::load(tx)?,
+        brought: reported::Brought::load(tx)?,
         provider,
         ..State::default()
     })
@@ -140,12 +140,12 @@ fn shown(
     all: &Sources,
     held_up: &fetching::HeldUp,
 ) -> Vec<SkillSource> {
-    let mut wanted: BTreeMap<_, shown::WantedSince> = BTreeMap::new();
+    let mut wanted: BTreeMap<_, view_model::WantedSince> = BTreeMap::new();
     for (from, id, asked) in settings.wanted_skills() {
         let its = wanted.entry(from).or_default();
         its.insert(id.to_owned(), asked.at_ms);
     }
-    let none = shown::WantedSince::new();
+    let none = view_model::WantedSince::new();
     let each = all.iter().filter_map(|(from, source)| {
         let name = name(settings, from, source)?;
         let wanted = wanted.get(from).unwrap_or(&none);
@@ -154,7 +154,7 @@ fn shown(
             ..source.shown(from.clone(), name, wanted, held_up.get(from))
         })
     });
-    shown::in_order(each.collect())
+    view_model::in_order(each.collect())
 }
 
 fn name(settings: &shared::State, from: &SkillOrigin, source: &Source) -> Option<String> {
@@ -169,7 +169,7 @@ fn name(settings: &shared::State, from: &SkillOrigin, source: &Source) -> Option
 }
 
 pub fn fit(step: &mut Step) -> Result<()> {
-    brought::fit(step)?;
+    reported::fit(step)?;
     settle(step, |_| {})
 }
 
@@ -183,7 +183,7 @@ pub fn shows(view: &mut View) {
 }
 
 pub fn follow(view: &mut View) {
-    looking::follow(view);
+    polling::follow(view);
     fetching::follow(view);
     distribution::sync_all_devices(view);
     shows(view);
@@ -196,11 +196,11 @@ pub fn repository_ids(view: &View) -> impl Iterator<Item = u64> {
 
 pub fn github_changed(view: &mut View) {
     follow(view);
-    looking::all_of_github_again(view);
+    polling::all_of_github_again(view);
 }
 
 pub fn forget_devices(step: &mut Step, gone: &[DeviceId]) -> Result<()> {
-    brought::forget_devices(step, gone)?;
+    reported::forget_devices(step, gone)?;
     let gone = gone.to_vec();
     step.change(move |state: &mut State| {
         state

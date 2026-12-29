@@ -203,13 +203,13 @@ async fn what_becomes_of_the_sign_in_before_says_nothing_about_this_one() {
     let [before, now] = [before, now].map(Secret::new);
     let refused = || {
         let mut core = gateway.core();
-        hearing::was_refused(&core.view(), whose, &now)
+        auth_feedback::was_refused(&core.view(), whose, &now)
     };
-    hearing::wasnt_renewed(gateway, whose, &before);
+    auth_feedback::wasnt_renewed(gateway, whose, &before);
     assert!(!refused());
-    hearing::wasnt_renewed(gateway, whose, &now);
+    auth_feedback::wasnt_renewed(gateway, whose, &now);
     assert!(refused());
-    hearing::wasnt_renewed(gateway, whose, &before);
+    auth_feedback::wasnt_renewed(gateway, whose, &before);
     assert!(refused());
 }
 

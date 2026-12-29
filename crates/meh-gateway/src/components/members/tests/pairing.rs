@@ -1,6 +1,6 @@
 use crate::{
     GatewayError, Result,
-    bench::{Bench, Laptop, Worker, allow, allow_writes, at_once, code, half_paired, pairs},
+    test_harness::{Bench, Laptop, Worker, allow, allow_writes, at_once, code, half_paired, pairs},
     workflows::devices::finish_pairing,
 };
 use meh_link::{

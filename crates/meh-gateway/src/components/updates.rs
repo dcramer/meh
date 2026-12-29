@@ -1,11 +1,11 @@
-mod ages;
+mod build_sets;
 mod fetching;
-mod handing;
-mod joining;
+mod join_builds;
+mod progress;
 mod requests;
-mod sending;
-mod sets;
-mod underway;
+mod rollout;
+mod transfer;
+mod version_lag;
 
 use crate::{
     Gateway, Keep, Result, Step, View, While,
@@ -14,11 +14,10 @@ use crate::{
         stored_values::{ValueKind, load_all, set},
     },
     now_ms,
-    shared::finished::Finished,
+    shared::update_event::Finished,
 };
-use ages::Ages;
+use build_sets::Sets;
 use fetching::Fetches;
-use handing::{Fleet, Handed};
 use meh_daemon_common::update::{Updater, takes_own};
 use meh_link::{
     api::{Index, News, WorkerInfo, gateway_rpc},
@@ -26,19 +25,20 @@ use meh_link::{
     shared,
 };
 use meh_proto::id::DeviceId;
-use sets::Sets;
+use progress::Following;
+use rollout::{Fleet, Handed};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
     sync::Arc,
 };
 use tokio::sync::Notify;
-use underway::Following;
+use version_lag::Ages;
 
-use ages::is_current;
-pub use ages::{is_outdated, who_is_outdated};
 pub use requests::{look_for_release, routes};
-pub use sending::{hand_out, handed_out};
+pub use transfer::{hand_out, handed_out};
+use version_lag::is_current;
+pub use version_lag::{is_outdated, who_is_outdated};
 
 const MOST_FINISHED: usize = 500;
 
@@ -189,7 +189,7 @@ pub fn heard(step: &mut Step, worker: DeviceId, info: &WorkerInfo) -> Result<()>
     let now = step.now_ms();
     put_handed(step, worker, |handed| handed.heard(info, now))?;
     if worker == step.own() {
-        sets::settle(step, info)?;
+        build_sets::settle(step, info)?;
     }
     is_current(step, worker, info)
 }
@@ -232,7 +232,11 @@ pub fn has_heard_the_notice(view: &View) -> bool {
 pub fn is_proven(gateway: &Gateway) {
     gateway.with(|core| {
         core.view().mine_mut::<State>().is_proven = true;
-        if let Err(error) = core.save(While::ItsTheGateway, Keep::ForSure, sets::settle_itself) {
+        if let Err(error) = core.save(
+            While::ItsTheGateway,
+            Keep::ForSure,
+            build_sets::settle_itself,
+        ) {
             meh_telemetry::report!(error, "couldn't save which build the gateway runs");
         }
         changed(&mut core.view());

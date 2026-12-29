@@ -50,7 +50,7 @@ pub fn list_commands(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bench::summary;
+    use crate::test_harness::summary;
     use meh_link::api::{Listed, WorkerInfo};
     use meh_proto::{
         goal::{Goal, Stuck, StuckBy},

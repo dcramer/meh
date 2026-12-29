@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
-    bench::{Bench, Laptop, Worker, on_the_internet, summary},
     shared::{access::Caller, threads::Turned},
+    test_harness::{Bench, Laptop, Worker, on_the_internet, summary},
 };
 use axum::{
     extract::Request,
@@ -688,7 +688,7 @@ async fn what_a_provider_says_is_left_replaces_all_it_said_before() {
 
 fn reads(office: &Office, provider: &str, data: Value) -> Vec<ListedModel> {
     let (provider, _) = provider_of(&office.settings(), provider).unwrap();
-    super::listed::read(&provider, &json!({"data": data}), 1_797_900_000_000)
+    super::catalog::read(&provider, &json!({"data": data}), 1_797_900_000_000)
 }
 
 #[tokio::test]
@@ -825,7 +825,7 @@ async fn radius_models_are_read_as_pi_would_read_them() {
         one("gone", "Gone", json!({"enabled": false})),
         one("draws", "Draws", json!({"type": "image"})),
     ]);
-    let read = super::listed::read(&provider, &json!({"models": models}), 0);
+    let read = super::catalog::read(&provider, &json!({"models": models}), 0);
     let usual = ["minimal", "low", "medium", "high"].map(str::to_owned);
     let expected = ListedModel {
         id: "acme-2".to_owned(),
@@ -923,7 +923,7 @@ async fn a_provider_cant_fill_the_gateway_with_long_words() {
         listed(&format!("acme/{long}"), "Too long an ID", json!({})),
         listed("acme/two\n", "Two lines", json!({})),
     ]});
-    let read = super::listed::read(&provider, &answer, 0);
+    let read = super::catalog::read(&provider, &answer, 0);
     assert_eq!(read.len(), 1);
     assert!(serde_json::to_string(&read).unwrap().len() < 2000);
 }
@@ -964,7 +964,7 @@ fn whatever_a_provider_lists_each_model_is_there_once_and_has_a_name() {
             odd::spoil(&mut answer, &mut dice);
         }
         let provider = ours_in(meh_bundle::manifest(of)).unwrap().provider.unwrap();
-        let read = super::listed::read(&provider, &answer, 0);
+        let read = super::catalog::read(&provider, &answer, 0);
         let ids: BTreeSet<_> = read.iter().map(|its| &its.id).collect();
         assert_eq!(ids.len(), read.len(), "seed {seed}");
         for its in &read {

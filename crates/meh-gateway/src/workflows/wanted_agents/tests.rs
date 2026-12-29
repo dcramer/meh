@@ -1,7 +1,7 @@
 use crate::{
     Gateway,
-    bench::{Adds, Bench},
     components::extensions::only_the_chosen,
+    test_harness::{Adds, Bench},
 };
 use meh_link::{
     api::{

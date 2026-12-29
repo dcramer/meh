@@ -98,7 +98,7 @@ never spawns or sleeps.
 
 1. Add its `JobKind` in `meh-link/src/api/background_jobs.rs`, and how many may run at once to `most`.
 2. Ask the service without holding anything, then save. The save checks that it's still wanted. `components/skills` does.
-3. Want it where `workflows/start.rs` and `workflows/follow.rs` lead, and end what's gone with `keep_only`.
+3. Want it where `workflows/start.rs` and `workflows/sync.rs` lead, and end what's gone with `keep_only`.
 
 When the gateway moves, jobs are held before changes are, or a sign-in that was just renewed is lost.
 
@@ -164,7 +164,7 @@ can follow.
 
 ## Handing something to an agent
 
-When meh starts a thread to get something done for the person, it's an `Errand` in `meh-gateway/src/workflows/errands.rs`. Say what to do on which
+When meh starts a thread to get something done for the person, it's an `Errand` in `meh-gateway/src/workflows/setup_threads.rs`. Say what to do on which
 devices. It writes the prompt, picks the profile and device, and says what the agent may do without asking. From there it's a thread
 like any other.
 
@@ -212,7 +212,7 @@ What meh deletes on a device without being asked, so nobody has to look after th
 | **Archiving what's finished** | `janitor/archiving.rs` |
 | **Worktrees** | `janitor/worktrees.rs`, whatever the reason. Their snapshots in `janitor/snapshots.rs` |
 | **What an extension made** | `mehd/src/local_device/extensions/tidying.rs` |
-| **When an archived thread expires, and an expired one is deleted** | Not a `Chore`: the gateway decides, `meh-gateway/src/workflows/threads/expiring/by_itself.rs` with `meh-thread/src/retention.rs`. The worker refuses to expire one that was restored meanwhile. Deleting is the same as by hand |
+| **When an archived thread expires, and an expired one is deleted** | Not a `Chore`: the gateway decides, `meh-gateway/src/workflows/threads/expiring/auto_expire.rs` with `meh-thread/src/retention.rs`. The worker refuses to expire one that was restored meanwhile. Deleting is the same as by hand |
 | **An expired thread's output and attachments** | Not a `Chore`: `mehd/src/worker/output.rs`, which moves output between databases anyway |
 | **Which threads a chore is about** | `mehd/src/store/tidying.rs`, so no chore reads all of them every minute |
 | **How big it is, and what went** | `janitor/measuring.rs` and `janitor/cleanup_log.rs` |

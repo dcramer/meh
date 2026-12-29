@@ -12,8 +12,8 @@ mod switches;
 use super::requests::{leave, remove_device, resume_device, settle_question, suspend_device};
 use crate::{
     Gateway, GatewayError, Result,
-    bench::{Bench, Laptop, Worker},
     shared::access::Caller,
+    test_harness::{Bench, Laptop, Worker},
 };
 use meh_link::{
     api::{

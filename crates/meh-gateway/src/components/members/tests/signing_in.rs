@@ -1,8 +1,8 @@
 use super::super::{copied_keys, signing_in::sign_in};
 use crate::{
     Gateway, GatewayError, Keep, Result, While,
-    bench::{Adds, Bench, allow_writes, at_once},
     shared::{access::Moving, api::CameFrom, flags},
+    test_harness::{Adds, Bench, allow_writes, at_once},
 };
 use meh_link::{
     api::{

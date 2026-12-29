@@ -1,6 +1,6 @@
 use super::What;
 use crate::{base::stored_values::ValueKind, now_ms};
-use crate::{bench::summary, store::Store};
+use crate::{store::Store, test_harness::summary};
 use meh_daemon_common::mcp_servers::ServerConfig;
 use meh_link::{
     api::{HeldMessage, Listed},

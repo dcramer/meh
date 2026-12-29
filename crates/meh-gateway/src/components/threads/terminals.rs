@@ -1,4 +1,4 @@
-use super::{State, following::Wake};
+use super::{State, subscriptions::Wake};
 use crate::{
     Gateway, GatewayError, Result, View,
     shared::{

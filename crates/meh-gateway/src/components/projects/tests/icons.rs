@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     base::stored_values::{ValueKind, load_all},
-    bench::hello,
+    test_harness::hello,
 };
 use meh_daemon_common::icon_drawing::draw_upload;
 use meh_link::{

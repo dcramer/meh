@@ -1,4 +1,4 @@
-use super::{connectors_skills, counting, follow, permissions, tidying};
+use super::{cleanup, connectors_skills, install_telemetry, permissions, sync};
 use crate::{
     Components, Core, Keep, Result, View, While,
     base::Tx,
@@ -93,7 +93,7 @@ pub fn show(view: &mut View) {
         views: _,
     } = view.parts();
     agents::show(view);
-    follow::sign_ins(view);
+    sync::sign_ins(view);
     connectors::show(view);
     exports::follow(view);
     extensions::show(view);
@@ -102,9 +102,9 @@ pub fn show(view: &mut View) {
     github::show(view);
     notifications::show(view, now_ms());
     skills::follow(view);
-    tidying::follow(view);
-    super::threads::expiring::by_itself::follow(view);
-    counting::follow(view);
+    cleanup::follow(view);
+    super::threads::expiring::auto_expire::follow(view);
+    install_telemetry::follow(view);
     programs::follow(view);
     projects::follow_icons(view);
     updates::changed(view);

@@ -1,10 +1,10 @@
 use super::*;
 use crate::{
-    bench::{Adds, Bench, Laptop, Worker, connector, project},
     components::{
-        connectors::{requests::sign_out, skills::has_skills, trying},
+        connectors::{probe, requests::sign_out, skills::has_skills},
         skills::tests::{comes, given, reads, turns},
     },
+    test_harness::{Adds, Bench, Laptop, Worker, connector, project},
 };
 use axum::{
     Json, Router,
@@ -234,7 +234,7 @@ impl Shop {
     async fn until_asked(&self) {
         let gateway = &self.bench.gateway;
         let caller = gateway.lets_in(self.laptop.id, &[Scope::Admin]).unwrap();
-        let asking = gateway.with(|core| trying::now(&mut core.view(), &caller, whose()));
+        let asking = gateway.with(|core| probe::now(&mut core.view(), &caller, whose()));
         let _ = asking.ends().await;
     }
 
@@ -427,7 +427,7 @@ async fn signed_out_connector_is_probed_on_startup() {
         says.lets_nobody_in = false;
         says.asked
     };
-    trying::whats_unknown(&mut shop.bench.gateway.core().view());
+    probe::whats_unknown(&mut shop.bench.gateway.core().view());
     let asked = async || shop.says.lock().unwrap().asked;
     meh_testing::until(asked, |asked| *asked > before).await;
     shop.until_asked().await;

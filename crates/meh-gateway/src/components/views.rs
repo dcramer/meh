@@ -481,7 +481,7 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Keep, While, bench::Bench, now_ms};
+    use crate::{Keep, While, now_ms, test_harness::Bench};
 
     fn receipt_at(at_ms: u64, by: DeviceId) -> Receipt {
         Receipt {

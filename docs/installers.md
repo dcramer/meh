@@ -34,7 +34,7 @@ they see, and [releasing.md](releasing.md) how to make one.
 
 The gateway is the only one that downloads: first for itself, then for the others once that works. It keeps a whole set for
 every kind of device, described by one `release.txt`: the one it runs, and the one that's coming.
-[`handing.rs`](../crates/meh-gateway/src/components/updates/handing.rs) has every rule for who gets one and when, and
+[`rollout.rs`](../crates/meh-gateway/src/components/updates/rollout.rs) has every rule for who gets one and when, and
 [`build.rs`](../crates/meh-link/src/build.rs) says what a device can take. Only the build number says which is newer, and
 nothing goes to a lower one.
 

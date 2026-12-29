@@ -1,8 +1,8 @@
 use super::{
     State,
-    keeping::keep_offered,
-    offers::{Offer, yours},
+    catalog::{Offer, yours},
     repositories,
+    storage::keep_offered,
 };
 use crate::{
     Gateway, Keep, Result, Step, View, While,
