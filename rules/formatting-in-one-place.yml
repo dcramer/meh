@@ -1,0 +1,13 @@
+id: plural-count-in-one-place
+language: rust
+severity: error
+message: >-
+  Counting with a singular or plural noun is done once in meh_proto::formatting::count (re-exported as
+  meh_daemon_common::formatting::pluralize).
+ignores: ['crates/meh-proto/src/formatting.rs']
+rule:
+  any:
+    - pattern: 'if $N == 1 { "" } else { "s" }'
+    - pattern: 'if $N != 1 { "s" } else { "" }'
+    - pattern: 'if 1 == $N { "" } else { "s" }'
+    - pattern: 'if 1 != $N { "s" } else { "" }'

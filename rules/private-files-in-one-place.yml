@@ -1,0 +1,10 @@
+id: private-folders-in-one-place
+language: rust
+severity: error
+message: >-
+  A private folder in meh-client is created once in private_files::create_folder, with 0o700 permissions on Unix.
+files: ['crates/meh-client/src/**']
+ignores: ['crates/meh-client/src/private_files.rs']
+rule:
+  kind: identifier
+  regex: '^DirBuilder(Ext)?$'
