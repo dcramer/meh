@@ -102,7 +102,7 @@ fn folders(tree: &[TreeEntry]) -> Vec<Folder> {
 fn has_skills(tree: &[TreeEntry]) -> bool {
     tree.iter().any(|its| {
         let name = its.path.rsplit('/').next();
-        name == Some(SKILL) && !its.path.starts_with(FOLDER)
+        its.kind != EntryKind::Link && name == Some(SKILL) && !its.path.starts_with(FOLDER)
     })
 }
 
@@ -444,5 +444,20 @@ mod tests {
         assert_eq!(entry_18.unusable, None);
         assert_eq!(reading.packages[&entry_19.mark].migrations.len(), 1);
         assert!(reading.packages[&entry_18.mark].migrations.is_empty());
+    }
+
+    #[test]
+    fn has_skills_skips_links_and_extensions_folder() {
+        let entry = |path: &str, kind: EntryKind| TreeEntry {
+            path: path.to_owned(),
+            object: "obj".to_owned(),
+            kind,
+        };
+        assert!(!has_skills(&[entry("skills/a/SKILL.md", EntryKind::Link)]));
+        assert!(!has_skills(&[entry(
+            "extensions/toy/SKILL.md",
+            EntryKind::File
+        )]));
+        assert!(has_skills(&[entry("skills/a/SKILL.md", EntryKind::File)]));
     }
 }

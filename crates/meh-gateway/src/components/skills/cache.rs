@@ -1,4 +1,8 @@
-use crate::shared::partial_file::{PartialFile, is_partial_file};
+use super::{State, from_github::unsaved};
+use crate::{
+    Result, Step,
+    shared::partial_file::{PartialFile, is_partial_file},
+};
 use meh_daemon_common::{
     packs::{
         Saved,
@@ -15,6 +19,8 @@ use std::{
 };
 
 pub(super) const MOST_KEPT: u64 = 1024 * 1024 * 1024;
+pub(super) const NO_ROOM: &str = "the gateway already keeps 1 GB of skills. Turn one off first";
+const _: () = assert!(MOST_KEPT == 1024 * 1024 * 1024);
 const LONG_ENOUGH_TO_DIFFER: usize = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -140,6 +146,12 @@ impl Place {
         })
     }
 
+    pub fn write_durable(self, root: &Path, copy: &Copy) -> io::Result<Written> {
+        let written = self.write(root, copy)?;
+        written.reaches_disk()?;
+        Ok(written)
+    }
+
     pub fn read(&self, root: &Path) -> Saved<(Copy, Vec<u8>)> {
         Saved::at(&self.file(root), |written| {
             Ok((Copy::read(written, &self.sum)?, written.to_vec()))
@@ -248,6 +260,24 @@ impl Copies {
             false => private::remove(&gone.file(&self.folder)),
         }
     }
+}
+
+pub(super) fn keep_approved(step: &mut Step, all: Vec<Written>) -> Result<()> {
+    let mut kept = Vec::with_capacity(all.len());
+    for written in all {
+        kept.push(written.stays().map_err(unsaved)?);
+    }
+    let root = step.mine::<State>().copies.root();
+    let mut synced = BTreeSet::new();
+    for one in &kept {
+        if synced.insert(one.place().folder(root)) {
+            private::bring_folder_to_disk(&one.place().file(root)).map_err(unsaved)?;
+        }
+    }
+    step.change(move |state: &mut State| {
+        kept.into_iter().for_each(|its| state.copies.has_kept(its));
+    });
+    Ok(())
 }
 
 #[cfg(test)]

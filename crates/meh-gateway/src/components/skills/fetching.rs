@@ -1,6 +1,6 @@
 use super::{
     State,
-    cache::{Place, Written},
+    cache::{NO_ROOM, Place, Written, keep_approved},
     change_one,
     from_github::{self, LONGEST_LOOK, Unusable, unsaved},
     is_as_it_says,
@@ -39,7 +39,6 @@ use std::{
 const DAILY: Duration = Duration::from_secs(24 * 60 * 60);
 const HOURLY: Duration = Duration::from_secs(60 * 60);
 const LONGEST_TIDY: Duration = Duration::from_secs(60);
-const NO_ROOM: &str = "the gateway already keeps 1 GB of skills. Turn one off first";
 const NO_ACCOUNT: &str = "git on the gateway's computer can't read it, and GitHub isn't signed in to an account that can";
 const NOT_ALL_CAME: &str = "several of its skills couldn't be downloaded";
 const NOT_IN_IT: &str = "its repository doesn't have that version any more";
@@ -360,22 +359,24 @@ async fn approves(
 ) -> std::result::Result<(), Failed> {
     let root = gateway.with(|core| core.view().mine::<State>().copies.root().to_owned());
     let place = Place::approved(from, &its.is.sum);
-    let writing = meh_telemetry::blocking(move || place.write(&root, &copy));
+    let writing = meh_telemetry::blocking(move || place.write_durable(&root, &copy));
     let written = writing.await.map_err(|error| unsaved(error.into()))?;
     let written = written.map_err(unsaved)?;
-    let is_new = gateway.with(|core| {
-        let view = core.view();
-        let source = view.mine::<State>().sources.get(from).cloned();
-        source.is_some_and(|source| !source.has_had(&its.id, &its.is))
-    });
-    let has_room = gateway.with(|core| core.view().mine::<State>().copies.has_room_for([&written]));
-    if is_new && !has_room {
-        return gives_up(gateway, from, its, NO_ROOM.into());
-    }
     gateway.with(|core| {
-        let mut kept = None;
         let own = core.view().own();
         core.save_by(Some(own), While::ItsTheGateway, Keep::ForSure, |step| {
+            let state = step.mine::<State>();
+            let is_new = state
+                .sources
+                .get(from)
+                .is_some_and(|source| !source.has_had(&its.id, &its.is));
+            if is_new && !state.copies.has_room_for([&written]) {
+                return settle(step, |all| {
+                    change_one(all, from, |source| {
+                        source.cant_come(&its.id, &its.is, &its.mark, NO_ROOM.into());
+                    });
+                });
+            }
             let mut has_come = false;
             let mut unread = None;
             settle(step, |all| {
@@ -392,13 +393,10 @@ async fn approves(
                 step.log(format!("approved {what} from {of} without a review"));
             }
             if has_come {
-                kept = Some(written.stays().map_err(unsaved)?);
+                keep_approved(step, vec![written])?;
             }
             Ok(())
         })?;
-        if let Some(kept) = kept {
-            core.view().mine_mut::<State>().copies.has_kept(kept);
-        }
         super::follow(&mut core.view());
         Result::Ok(())
     })?;

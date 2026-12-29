@@ -1,6 +1,6 @@
 use super::{
     Sources, State,
-    cache::{Place, Written},
+    cache::{NO_ROOM, Place, Written, keep_approved},
     change_one,
     distribution::project_uses_source,
     from_github::unsaved,
@@ -20,7 +20,6 @@ use crate::{
 use meh_daemon_common::{
     mcp_servers::skill_sources::label_servers,
     packs::{copy::Copy, frontmatter::shortened, listed::Version},
-    private,
 };
 use meh_link::{
     api::{
@@ -49,7 +48,6 @@ const CONNECTOR_CHANGED: &str = "that connector, its sign-in or its key changed 
 const MAY_BE_ANOTHER: &str = "another repository may have that name now than the one in their extensions. If it's the right one, they can add it under Settings > Skills";
 const CANT_TELL_YET: &str = "GitHub can't say right now if that's the repository in their extensions. Ask again later, an hour at most";
 const HAS_NO_FILES: &str = "its files aren't there any more. Ask for it again";
-const NO_ROOM: &str = "the gateway already keeps 1 GB of skills. Turn one off first";
 const MOST_NAMED: usize = 5;
 const SHORT_COMMIT: usize = 7;
 
@@ -429,7 +427,9 @@ impl AddSkills {
     pub(super) fn asks_about(&self, github: &GitHub, source: &Source) -> BTreeSet<&str> {
         let is_from_there = match (&self.repository, &source.at) {
             (Some(repository), Some(at)) => {
-                repository.is_same_as(at) && at.mark(github).as_ref() == Some(&source.mark)
+                repository.mark(github).as_ref() == Some(&self.mark)
+                    && repository.is_same_as(at)
+                    && at.mark(github).as_ref() == Some(&source.mark)
             }
             (Some(_), None) => false,
             (None, _) => source.mark == self.mark,
@@ -776,9 +776,7 @@ impl GuardedAction for AddSkills {
             let kept = kept.ok_or_else(|| refused(HAS_NO_FILES))?;
             let (root, place) = (root.clone(), Place::approved(&action.from, &sum));
             let writing = meh_telemetry::blocking(move || {
-                let written = place.write(&root, &Copy::read(&kept, &sum)?)?;
-                written.reaches_disk()?;
-                Ok(written)
+                place.write_durable(&root, &Copy::read(&kept, &sum)?)
             });
             let written = writing.await.map_err(|error| unsaved(error.into()))?;
             all.insert(id, written.map_err(unsaved)?);
@@ -824,17 +822,7 @@ impl GuardedAction for AddSkills {
         }
         action.lists_its_repository(step)?;
         let ids: BTreeSet<_> = ready.keys().cloned().collect();
-        let mut kept = vec![];
-        for written in ready.into_values() {
-            kept.push(written.stays().map_err(unsaved)?);
-        }
-        if let Some(first) = kept.first() {
-            let file = first.place().file(step.mine::<State>().copies.root());
-            private::bring_folder_to_disk(&file).map_err(unsaved)?;
-        }
-        step.change(move |state: &mut State| {
-            kept.into_iter().for_each(|its| state.copies.has_kept(its));
-        });
+        keep_approved(step, ready.into_values().collect())?;
         settle(step, |all| {
             change_one(all, &action.from, |source| action.puts_in_use(source, &ids));
         })?;
