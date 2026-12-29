@@ -70,6 +70,9 @@ Put `mise x --` before any other `cargo`, `node`, `npm` or script, or it may lac
   it means. That's the gateway's API, the extensions' and adapters', and whatever else runs or is stored in another version. Add
   beside it, and keep the old way working by translating it to the new one in one place. Our own code moves at once. What you add
   stays, so think all of it through first.
+- **Don't bump the extension `API` version for backward-compatible additions.** Keep additive, optional changes on the current
+  `API` version—especially while it hasn't shipped in a release yet. Only increment `API` when a released version is frozen and
+  an extension must gate on the new capability.
 - The app and `mehd` can be different versions: a new field between them needs `#[serde(default)]`. Say so when a change
   needs both updated.
 - Never change a database step that's on `main`. Add one to the end of `STEPS`, and test it with old data.
