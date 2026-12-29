@@ -37,6 +37,15 @@ extension Look {
         }
     }
 
+    func pageUnread(_ tone: String) -> Color {
+        switch tone {
+        case "bad": failed
+        case "warn": needsYou
+        case "good": added
+        default: news
+        }
+    }
+
     func projectTint(_ index: Int) -> (bg: Color, fg: Color) {
         switch index % 6 {
         case 0: (project0Bg, project0Fg)

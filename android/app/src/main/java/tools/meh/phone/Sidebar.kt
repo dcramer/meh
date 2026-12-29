@@ -46,7 +46,14 @@ private object Edge {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun Sidebar(gateway: Gateway, acts: Acts, trail: Trail, hide: (() -> Unit)? = null) {
+fun Sidebar(
+    gateway: Gateway,
+    acts: Acts,
+    trail: Trail,
+    showsPages: Boolean = false,
+    showPages: () -> Unit = {},
+    hide: (() -> Unit)? = null
+) {
     val look = LocalLook.current
     val focus = LocalFocusManager.current
     val device = deviceKind()
@@ -116,6 +123,27 @@ fun Sidebar(gateway: Gateway, acts: Acts, trail: Trail, hide: (() -> Unit)? = nu
             Spacer(Modifier.width(Edge.words - Edge.icon - Edge.face))
             Text("meh", Modifier.weight(1f).semantics { heading() }, color = look.text, style = Type.name)
             Row(Modifier.offset(x = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (gateway.hasPages) {
+                    val unread = gateway.state.str("unpinned_pages_unread")
+                    val pagesLabel = when (unread) {
+                        "bad", "warn" -> "Pages, needs you"
+                        "" -> "Pages"
+                        else -> "Pages, new"
+                    }
+                    val onUnpinnedPage = (trail.place as? Place.Page)?.of?.let {
+                        gateway.pageFor(it)?.bool("pinned") == false
+                    } == true
+                    IconButton(
+                        icon = "layout-grid",
+                        name = pagesLabel,
+                        isOn = showsPages || onUnpinnedPage,
+                        unreadTone = unread,
+                        cutout = look.rail
+                    ) {
+                        stop()
+                        showPages()
+                    }
+                }
                 IconButton("settings", "Settings", trail.place is Place.Settings) { go(Place.Settings()) }
                 if (hide != null) IconButton("panel-left", "Hide the sidebar", action = hide)
             }
@@ -134,7 +162,7 @@ fun Sidebar(gateway: Gateway, acts: Acts, trail: Trail, hide: (() -> Unit)? = nu
                     item(key = "pages-top") { Spacer(Modifier.height(4.dp)) }
                     items(pages, key = { "page:" + it.str("id") }) { page ->
                         val target = page.obj("place")?.let(Place::found)
-                        PageRow(page, target != null && trail.place == target) {
+                        PageRow(gateway, page, target != null && trail.place == target) {
                             target?.let(::go)
                         }
                     }
@@ -296,50 +324,61 @@ private fun SectionHeading(name: String) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PageRow(page: JSONObject, active: Boolean, action: () -> Unit) {
+private fun PageRow(gateway: Gateway, page: JSONObject, active: Boolean, action: () -> Unit) {
     val look = LocalLook.current
     val unread = page.str("unread")
     val ground = if (active) look.pick else look.rail
-    val dotColor = when (unread) {
-        "bad" -> look.failed
-        "warn" -> look.needsYou
-        "good" -> look.added
-        else -> look.news
-    }
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = Size.thread.grown)
-            .padding(top = Size.betweenThreads)
-            .pick(active, look, Rounded.control)
-            .press(action = action)
-            .padding(horizontal = Edge.icon),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Box(Modifier.size(Size.projectTile), contentAlignment = Alignment.Center) {
-            Box(Modifier.size(Size.markColumn), contentAlignment = Alignment.Center) {
-                Icon(page.str("icon"), Size.markColumn, if (active) look.text else look.quiet)
-                if (unread.isNotEmpty()) {
-                    Box(
-                        Modifier.align(Alignment.TopEnd)
-                            .offset(x = 2.dp, y = (-2).dp)
-                            .size(9.dp)
-                            .background(ground, CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(Modifier.size(6.dp).background(dotColor, CircleShape))
+    var menu by remember { mutableStateOf(false) }
+    Box {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = Size.thread.grown)
+                .padding(top = Size.betweenThreads)
+                .pick(active, look, Rounded.control)
+                .combinedClickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = action,
+                    onLongClick = { menu = true }
+                )
+                .padding(horizontal = Edge.icon),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(Modifier.size(Size.projectTile), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(Size.markColumn), contentAlignment = Alignment.Center) {
+                    Icon(page.str("icon"), Size.markColumn, if (active) look.text else look.quiet)
+                    if (unread.isNotEmpty()) {
+                        Box(
+                            Modifier.align(Alignment.TopEnd)
+                                .offset(x = 2.dp, y = (-2).dp)
+                                .size(9.dp)
+                                .background(ground, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(Modifier.size(6.dp).background(look.pageUnread(unread), CircleShape))
+                        }
                     }
                 }
             }
+            Text(
+                page.str("name"),
+                Modifier.weight(1f),
+                style = Type.threadTitle,
+                color = if (active) look.text else look.thread,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
-        Text(
-            page.str("name"),
-            Modifier.weight(1f),
-            style = Type.threadTitle,
-            color = if (active) look.text else look.thread,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Menu(menu, { menu = false }) {
+            MenuChoice("Unpin", icon = { Icon("pin-off") }) {
+                menu = false
+                val ext = page.str("extension")
+                val named = page.str("page").ifEmpty { null }
+                gateway.pinPage(ext, named, false)
+            }
+        }
     }
 }
 

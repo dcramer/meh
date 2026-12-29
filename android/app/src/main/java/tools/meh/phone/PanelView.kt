@@ -144,7 +144,23 @@ fun PageScreen(gateway: Gateway, trail: Trail, showSidebar: (() -> Unit)?) {
             gateway, looking, pages, trail::looksInPage, trail::leave, back, trail::opensFromPage, column
         ) { shown, on, _ ->
             val name = shown?.str("title").orEmpty()
-            SettingsBar(name, back, shown?.str("subtitle").orEmpty(), showSidebar, backToThreads = true)
+            val page = gateway.pageFor(looking.where)
+            SettingsBar(name, back, shown?.str("subtitle").orEmpty(), showSidebar, backToThreads = true) {
+                if (page != null) {
+                    val pinned = page.bool("pinned")
+                    val pageName = page.str("name").ifEmpty { name }
+                    val label = "${if (pinned) "Unpin" else "Pin"} $pageName"
+                    IconButton(
+                        icon = if (pinned) "pinned" else "pin",
+                        name = label,
+                        isOn = pinned
+                    ) {
+                        val ext = page.str("extension")
+                        val named = page.str("page").ifEmpty { null }
+                        gateway.pinPage(ext, named, !pinned)
+                    }
+                }
+            }
             val picks = shown?.rows("picks").orEmpty()
             if (picks.isNotEmpty()) {
                 PickRow(on, picks, column.padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 8.dp))

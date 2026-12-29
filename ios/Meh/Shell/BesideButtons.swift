@@ -8,9 +8,11 @@ struct BesideButtons<Main: View, Panel: View>: View {
     @Binding var trail: Trail
     @Binding var listHidden: Bool
     @Binding var isLooking: Bool
+    let showsPages: Bool
     let isPushed: Bool
     let panelIsDeep: Bool
     let go: (Place) -> Void
+    let showPages: () -> Void
     let turnPanel: () -> Void
     let backToPanel: () -> Void
     @ViewBuilder let main: Main
@@ -26,7 +28,7 @@ struct BesideButtons<Main: View, Panel: View>: View {
             SidePane(step: .threads, side: side, isTyping: layout.isTyping, isLooking: isLooking) {
                 Sidebar(
                     place: isList ? .nothing : trail.place, form: side.isOpen ? .beside : .page, isLooking: $isLooking,
-                    choose: go)
+                    showsPages: showsPages, showPages: showPages, choose: go)
             }
             SidePane(step: .place, side: side, isTyping: layout.isTyping) {
                 main
@@ -50,7 +52,7 @@ struct BesideButtons<Main: View, Panel: View>: View {
                         ? min(barRoom.maxY, keyboard - SideLayout.gap) : keyboard - side.bottomLine
                     SideButtons(
                         trail: trail, side: side, height: max(end - barRoom.minY, SideButtons.slot),
-                        isTyping: layout.isTyping, isLooking: isLooking, act: act)
+                        isTyping: layout.isTyping, isLooking: isLooking, showsPages: showsPages, act: act)
                         .offset(x: barRoom.minX, y: barRoom.minY)
                 }
             }
@@ -71,6 +73,9 @@ struct BesideButtons<Main: View, Panel: View>: View {
         case .list: listHidden.toggle()
         case .look: isLooking.toggle()
         case .panel: turnPanel()
+        case .pages:
+            isLooking = false
+            showPages()
         case .go(let place): go(place)
         }
     }

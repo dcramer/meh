@@ -46,6 +46,8 @@ struct Sidebar: View {
     let place: Place
     let form: Form
     @Binding var isLooking: Bool
+    var showsPages = false
+    let showPages: () -> Void
     let choose: (Place) -> Void
     @State private var looking = ""
     @FocusState private var searching: Bool
@@ -84,6 +86,10 @@ struct Sidebar: View {
         case .settings, .profiles, .profile, .devices, .device, .speech, .words, .about, .credits, .licenses: true
         default: false
         }
+    }
+    private var isOnUnpinnedPage: Bool {
+        guard case .page(let on) = place else { return false }
+        return gateway.page(for: on)?.isPinned == false
     }
     private var fieldGround: Color { look.isDark ? look.raise : look.ink }
     private var barHeight: CGFloat { TalkSize.besideOthers.holding(scale).height }
@@ -412,6 +418,19 @@ struct Sidebar: View {
             Spacer(minLength: 0)
             if !isPage {
                 HStack(spacing: 0) {
+                    if gateway.hasPages {
+                        IconButton(
+                            icon: "layout-grid",
+                            name: "Pages",
+                            says: gateway.pagesLabel,
+                            isOn: showsPages || isOnUnpinnedPage,
+                            unreadTone: gateway.unpinnedPagesUnread,
+                            cutout: look.rail
+                        ) {
+                            stopLooking()
+                            showPages()
+                        }
+                    }
                     IconButton(icon: "settings", name: "Settings", isOn: isInSettings) { go(.settings) }
                     if let hide { IconButton(icon: "panel-left", name: "Hide the sidebar", action: hide) }
                 }
@@ -480,16 +499,8 @@ private struct PageRow: View {
     let page: SidebarPage
     let isOpen: Bool
     let action: () -> Void
+    @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
-
-    private func unreadColor(_ tone: String) -> Color {
-        switch tone {
-        case "bad": look.failed
-        case "warn": look.needsYou
-        case "good": look.added
-        default: look.news
-        }
-    }
 
     var body: some View {
         let ground = isOpen ? look.pick : look.rail
@@ -501,7 +512,7 @@ private struct PageRow: View {
                     .overlay(alignment: .topTrailing) {
                         if let unread = page.unread, !unread.isEmpty {
                             Circle()
-                                .fill(unreadColor(unread))
+                                .fill(look.pageUnread(unread))
                                 .frame(width: 6, height: 6)
                                 .background { Circle().fill(ground).frame(width: 9, height: 9) }
                                 .offset(x: 2, y: -2)
@@ -524,6 +535,15 @@ private struct PageRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .contextMenu {
+            Button {
+                gateway.pinPage(extension: page.extensionId, page: page.page, pinned: false)
+            } label: {
+                Text("Unpin")
+                Drawings.shared.inMenu("pin-off")
+            }
+            .named("Unpin")
+        }
         .accessibilityAddTraits(isOpen ? .isSelected : [])
         .named(page.name)
     }

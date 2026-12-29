@@ -5,8 +5,10 @@ struct Drawer<Main: View, Panel: View>: View {
     let layout: Layout
     @Binding var trail: Trail
     @Binding var isLooking: Bool
+    let showsPages: Bool
     let isPushed: Bool
     let go: (Place) -> Void
+    let showPages: () -> Void
     let backToPanel: () -> Void
     @ViewBuilder let main: Main
     @ViewBuilder let panel: Panel
@@ -32,7 +34,9 @@ struct Drawer<Main: View, Panel: View>: View {
                 .ignoresSafeArea()
                 .allowsHitTesting(isOut)
                 .accessibilityHidden(true)
-            Sidebar(place: trail.place, form: .drawer, isLooking: $isLooking, choose: go)
+            Sidebar(
+                place: trail.place, form: .drawer, isLooking: $isLooking, showsPages: showsPages,
+                showPages: showPages, choose: go)
                 .frame(width: width)
                 .background(look.rail.ignoresSafeArea())
                 .offset(x: shown - width - layout.reserved.leading * (1 - shown / max(width, 1)))

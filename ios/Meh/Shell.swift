@@ -95,6 +95,7 @@ struct Shell: View {
     @State private var navPath = NavigationPath()
     @State private var panelWide = false
     @State private var isLooking = false
+    @State private var showsPages = false
     @State private var reserved: EdgeInsets?
     @State private var keyboard = KeyboardWatch()
     @State private var card = ThreadCard()
@@ -113,7 +114,8 @@ struct Shell: View {
                     arrangement: Arrangement(
                         width: space.size.width, isShort: high == .compact, buttonsOn: edge, crease: Platform.crease(in: space)))
                 let isAway = !seen(in: layout).contains(.place)
-                let isCovered = gateway.showsUsage != nil || card.showsAll || isAway
+                let hasPagesSheet = showsPages && gateway.hasPages
+                let isCovered = gateway.showsUsage != nil || hasPagesSheet || card.showsAll || isAway
                 let hasModalPanel = layout.arrangement == .drawer && trail.panel != nil
                 let hasCoveringSheet = gateway.coveringSheets > 0 || card.showsAll
                 let toastsVisible = !hasCoveringSheet
@@ -121,23 +123,25 @@ struct Shell: View {
                     switch layout.arrangement {
                     case .drawer:
                         Drawer(
-                            layout: layout, trail: $trail, isLooking: $isLooking, isPushed: isPushed, go: go,
-                            backToPanel: backToPanel
+                            layout: layout, trail: $trail, isLooking: $isLooking, showsPages: showsPages,
+                            isPushed: isPushed, go: go, showPages: openPages, backToPanel: backToPanel
                         ) { main } panel: { panel(layout) }
                     case .columns:
                         Columns(
                             layout: layout, seen: seen(in: layout), trail: $trail, listHidden: $listHidden,
-                            isLooking: $isLooking, go: go
+                            isLooking: $isLooking, showsPages: showsPages, go: go, showPages: openPages
                         ) { main } panel: { panel(layout) }
                     case .aboveAndBelow(let crease):
                         AboveAndBelow(
-                            layout: layout, crease: crease, trail: trail, isLooking: $isLooking, go: go
+                            layout: layout, crease: crease, trail: trail, isLooking: $isLooking,
+                            showsPages: showsPages, go: go, showPages: openPages
                         ) { main } panel: { panel(layout) }
                     case .sideButtonsClosed(let edge), .sideButtonsOpen(let edge, _):
                         BesideButtons(
                             layout: layout, edge: edge, keyboard: space.size.height + all.top, seen: seen(in: layout),
-                            trail: $trail, listHidden: $listHidden, isLooking: $isLooking, isPushed: isPushed,
-                            panelIsDeep: trail.panel?.path.isEmpty == false, go: go, turnPanel: turnPanel, backToPanel: backToPanel
+                            trail: $trail, listHidden: $listHidden, isLooking: $isLooking, showsPages: showsPages,
+                            isPushed: isPushed, panelIsDeep: trail.panel?.path.isEmpty == false,
+                            go: go, showPages: openPages, turnPanel: turnPanel, backToPanel: backToPanel
                         ) { main } panel: { panel(layout) }
                     }
                 }
@@ -199,6 +203,18 @@ struct Shell: View {
             guard let wanted else { return }
             Notifications.shared.wantedSignIn = nil
             gateway.signIn(wanted)
+        }
+        .sheet(isPresented: Binding(get: { showsPages && gateway.hasPages }, set: { showsPages = $0 })) {
+            PagesSheet { chosen in
+                showsPages = false
+                go(to: chosen)
+            }
+            .coversToasts()
+            .environment(gateway)
+            .environment(\.look, look)
+        }
+        .onChange(of: gateway.hasPages) { _, has in
+            if !has { showsPages = false }
         }
         .sheet(item: Binding(get: { gateway.signInSheet }, set: { gateway.signInSheet = $0 })) { sheet in
             Group {
@@ -265,7 +281,7 @@ struct Shell: View {
     }
 
     private func isFullOfHtml(in layout: Layout) -> Bool {
-        guard !layout.arrangement.isWide, gateway.showsUsage == nil else { return false }
+        guard !layout.arrangement.isWide, gateway.showsUsage == nil, !showsPages else { return false }
         switch trail.last {
         case .threads: return false
         case .place: return trail.place.thread == nil && gateway.looks.isHtml(trail.page)
@@ -346,7 +362,7 @@ struct Shell: View {
                 }
             ) { trail.back() }
             .environment(\.hasKeyboard, keyboard.isShown)
-            .environment(\.isCovered, gateway.showsUsage != nil || !seen(in: layout).contains(.panel))
+            .environment(\.isCovered, gateway.showsUsage != nil || (showsPages && gateway.hasPages) || !seen(in: layout).contains(.panel))
         }
     }
 
@@ -371,6 +387,11 @@ struct Shell: View {
             if trail.panel == nil { panelWide = false }
             trail.open(OpenPanel(thread: thread))
         }
+    }
+
+    private func openPages() {
+        Keyboard.dismiss()
+        showsPages = true
     }
 
     private func go(to place: Place) {

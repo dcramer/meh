@@ -12,6 +12,13 @@ fun Look.colour(tone: String) = when (tone) {
     else -> quiet
 }
 
+fun Look.pageUnread(tone: String) = when (tone) {
+    "bad" -> failed
+    "warn" -> needsYou
+    "good" -> added
+    else -> news
+}
+
 fun Look.projectTint(index: Int) = when (index.mod(6)) {
     0 -> project0Bg to project0Fg
     1 -> project1Bg to project1Fg

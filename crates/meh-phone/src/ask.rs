@@ -15,6 +15,7 @@ use meh_client::{html_page, look::Theme, said, toasts::Kind as ToastKind};
 use meh_link::api::{Input, ScreenRef, notifications::PushRegistration};
 use meh_proto::{
     event::ModelChoice,
+    extension::{ExtensionId, PageId},
     id::{DeviceId, FileId, KeyId, ProfileId, ProjectId, QuestionId, ThreadId},
 };
 use serde::{Deserialize, Serialize};
@@ -319,6 +320,12 @@ pub enum Ask {
         thread: ThreadId,
         url: String,
     },
+    PinPage {
+        extension: ExtensionId,
+        #[serde(default)]
+        page: Option<PageId>,
+        pinned: bool,
+    },
     Click(Click),
     Picture {
         thread: ThreadId,
@@ -510,6 +517,7 @@ impl Ask {
             | Self::PutOff { .. }
             | Self::Click(_)
             | Self::OpenPrompt { .. }
+            | Self::PinPage { .. }
             | Self::AnswerHtmlConfirmation { .. }
             | Self::ClearNotifications { .. }
             | Self::CopyMessage

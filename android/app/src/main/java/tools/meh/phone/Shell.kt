@@ -46,6 +46,7 @@ fun Shell(gateway: Gateway) {
     val choosing = remember { Choosing(gateway) }
     val acts = remember { Acts(gateway) }
     val card = remember { ThreadCard() }
+    var showsPages by rememberSaveable { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     LaunchedEffect(gateway.state, trail.place) {
         if (trail.place == Place.Empty) {
@@ -146,6 +147,20 @@ fun Shell(gateway: Gateway) {
         gateway.showsUsage?.let { profile ->
             UsageSheet(gateway, profile, { trail.go(Place.Settings("profile:$it")) }) { gateway.showsUsage = null }
         }
+        LaunchedEffect(gateway.hasPages) {
+            if (!gateway.hasPages) showsPages = false
+        }
+        if (showsPages && gateway.hasPages) {
+            PagesSheet(
+                gateway = gateway,
+                choose = { chosen ->
+                    showsPages = false
+                    gateway.ask("chose", "thread" to null)
+                    trail.go(chosen)
+                },
+                dismiss = { showsPages = false }
+            )
+        }
         val kept = rememberSaveableStateHolder()
         trail.page?.id?.let { page -> DisposableEffect(page) { onDispose { kept.removeState(page) } } }
         BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -153,8 +168,9 @@ fun Shell(gateway: Gateway) {
             val phone = maxWidth < 600.dp || screenHeight < 480.dp
             val talkSize = if (phone) TalkSize.onItsOwn else TalkSize.besideOthers
             val three = maxWidth >= 1080.dp
+            val hasPagesSheet = showsPages && gateway.hasPages
             val isAway = phone && (trail.atThreads || trail.panel != null) || !phone && trail.expanded
-            val covered = isAway || card.showsAll || gateway.showsUsage != null
+            val covered = isAway || card.showsAll || gateway.showsUsage != null || hasPagesSheet
             val hasModalPanel = phone && trail.panel != null
             val hasCoveringSheet = gateway.coveringSheets > 0 || card.showsAll
             val toastsVisible = !hasCoveringSheet
@@ -189,8 +205,12 @@ fun Shell(gateway: Gateway) {
                 val back = if (choosing.isOpen) choosing::back else card::back
                 val isBehind = if (hasMenu) Modifier.interceptKeys(menu, back).leadsTo(menu).clearAndSetSemantics {} else Modifier
                 Box(isBehind.fillMaxSize()) {
-                    if (phone) Drawer(gateway, choosing, card, acts, trail, kept)
-                    else Columns(gateway, choosing, card, acts, trail, kept, three)
+                    val openPages = {
+                        focus.clearFocus()
+                        showsPages = true
+                    }
+                    if (phone) Drawer(gateway, choosing, card, acts, trail, kept, hasPagesSheet, openPages)
+                    else Columns(gateway, choosing, card, acts, trail, kept, three, hasPagesSheet, openPages)
                     if (!hasModalPanel && !hasCoveringSheet) {
                         val toastTop = Size.bar.grown + 8.dp
                         val toastMax = (screenHeight - toastTop - 80.dp).coerceAtLeast(80.dp)
@@ -234,7 +254,14 @@ fun Shell(gateway: Gateway) {
 
 @Composable
 private fun Drawer(
-    gateway: Gateway, choosing: Choosing, card: ThreadCard, acts: Acts, trail: Trail, kept: SaveableStateHolder
+    gateway: Gateway,
+    choosing: Choosing,
+    card: ThreadCard,
+    acts: Acts,
+    trail: Trail,
+    kept: SaveableStateHolder,
+    showsPages: Boolean,
+    showPages: () -> Unit
 ) {
     val look = LocalLook.current
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -269,7 +296,7 @@ private fun Drawer(
                     .fillMaxSize().background(look.rail).then(drag)
                     .safeDrawingPadding().padding(horizontal = 8.dp)
             ) {
-                Sidebar(gateway, acts, trail)
+                Sidebar(gateway, acts, trail, showsPages, showPages)
             }
         } else {
             val isHtml = trail.page?.takeIf { trail.place is Place.Page }?.let { gateway.look(it.now) }?.bool("html") == true
@@ -278,7 +305,7 @@ private fun Drawer(
         }
         if (trail.panel != null) {
             Sheet(trail::closePanel, large = true, handle = false, hasPages = true) {
-                Box(Modifier.fillMaxWidth().fillMaxHeight(0.94f)) { SidePanel(gateway, card, trail, false) }
+                Box(Modifier.fillMaxWidth().fillMaxHeight(0.94f)) { SidePanel(gateway, card, trail, false, showsPages) }
             }
         }
     }
@@ -286,8 +313,15 @@ private fun Drawer(
 
 @Composable
 private fun Columns(
-    gateway: Gateway, choosing: Choosing, card: ThreadCard, acts: Acts, trail: Trail, kept: SaveableStateHolder,
-    three: Boolean
+    gateway: Gateway,
+    choosing: Choosing,
+    card: ThreadCard,
+    acts: Acts,
+    trail: Trail,
+    kept: SaveableStateHolder,
+    three: Boolean,
+    showsPages: Boolean,
+    showPages: () -> Unit
 ) {
     val look = LocalLook.current
     val focus = LocalFocusManager.current
@@ -302,7 +336,7 @@ private fun Columns(
         ) {
             if (hasList) {
                 Box(Modifier.width(width).padding(bottom = column.besideGround)) {
-                    Sidebar(gateway, acts, trail) {
+                    Sidebar(gateway, acts, trail, showsPages, showPages) {
                         focus.clearFocus()
                         trail.listHidden = true
                     }
@@ -317,17 +351,17 @@ private fun Columns(
                     }
                 })
             }
-            if (trail.panel != null) Box(pane) { SidePanel(gateway, card, trail, true) }
+            if (trail.panel != null) Box(pane) { SidePanel(gateway, card, trail, true, showsPages) }
         }
     }
 }
 
 @Composable
-private fun SidePanel(gateway: Gateway, card: ThreadCard, trail: Trail, wide: Boolean) {
+private fun SidePanel(gateway: Gateway, card: ThreadCard, trail: Trail, wide: Boolean, showsPages: Boolean) {
     val thread = trail.thread ?: return
     val expand: (() -> Unit)? = if (wide) ({ trail.expanded = !trail.expanded }) else null
     val showMessage = { if (wide) trail.expanded = false else trail.closePanel() }
-    val covered = !wide && trail.atThreads || card.showsAll || gateway.showsUsage != null
+    val covered = !wide && trail.atThreads || card.showsAll || gateway.showsUsage != null || showsPages
     CompositionLocalProvider(LocalCovered provides covered) {
         PanelPane(gateway, thread, trail, expand, isModal = !wide, showMessage)
     }

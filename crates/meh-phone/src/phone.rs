@@ -76,6 +76,7 @@ use meh_link::{
     api::{
         InTurn, Said, Scope, ScreenRef, Whose,
         agents::InstallAgent,
+        extensions::PinPage,
         notifications::SayHere,
         profiles::{AddProfile, GetAccounts, GroupProfile, RemoveProfile, RenameProfile},
         settings::{Change, SetHeardAs, SetWord},
@@ -1389,6 +1390,15 @@ impl Actor {
                 self.board.change(GroupProfile { profile, group })
             }
             Ask::RemoveProfile { profile } => self.board.change(RemoveProfile { profile }),
+            Ask::PinPage {
+                extension,
+                page,
+                pinned,
+            } => self.board.change(PinPage {
+                extension,
+                page,
+                pinned,
+            }),
             Ask::GetAccounts { device } => {
                 let device_name = view::device_name(&self.board.index, device);
                 let state = self.board.index.state.clone();

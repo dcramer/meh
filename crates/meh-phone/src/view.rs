@@ -3,7 +3,7 @@ use meh_client::{
     board::Board,
     compose,
     devices::{self, Shows},
-    extensions::{InSidebar, Pages},
+    extensions::{InSidebar, Listed as ListedPage, Pages},
     limits,
     notifications::{self, History, Line, Security},
     now_ms,
@@ -263,6 +263,24 @@ fn unread_tone(unread: PageUnread) -> &'static str {
     }
 }
 
+fn sidebar_page(its: &ListedPage) -> Option<Value> {
+    let id = match its.page {
+        None => its.extension.to_string(),
+        Some(page) => format!("{}/{page}", its.extension),
+    };
+    Some(json!({
+        "id": id,
+        "extension": its.extension,
+        "page": its.page,
+        "name": its.name,
+        "by": its.by,
+        "icon": icon_or_puzzle(&its.icon),
+        "place": place(its.place)?,
+        "pinned": its.is_pinned,
+        "unread": its.unread.map(unread_tone),
+    }))
+}
+
 pub fn build(board: &Board, ctx: &Context<'_>) -> Value {
     let Context {
         own,
@@ -285,22 +303,23 @@ pub fn build(board: &Board, ctx: &Context<'_>) -> Value {
         .or(page_project);
     let all_pages = Pages::of(index, here);
     let in_sidebar = InSidebar::new(index, &all_pages, last_project);
-    let pages: Vec<Value> = in_sidebar
-        .pinned()
-        .filter_map(|its| {
-            let id = match its.page {
-                None => its.extension.to_string(),
-                Some(page) => format!("{}/{page}", its.extension),
-            };
-            Some(json!({
-                "id": id,
-                "name": its.name,
-                "icon": icon_or_puzzle(&its.icon),
-                "place": place(its.place)?,
-                "unread": its.unread.map(unread_tone),
-            }))
-        })
-        .collect();
+    let pages: Vec<Value> = in_sidebar.pinned().filter_map(sidebar_page).collect();
+    let project = in_sidebar.project.map(|id| project_name(index, id));
+    let page_groups: Vec<Value> = [
+        ("Across your projects".to_owned(), &in_sidebar.of_accounts),
+        (
+            format!("In {}", project.unwrap_or_default()),
+            &in_sidebar.of_a_project,
+        ),
+    ]
+    .into_iter()
+    .filter(|(_, its)| !its.is_empty())
+    .filter_map(|(name, its)| {
+        let pages: Vec<Value> = its.iter().filter_map(sidebar_page).collect();
+        (!pages.is_empty()).then(|| json!({"name": name, "pages": pages}))
+    })
+    .collect();
+    let unpinned_pages_unread = in_sidebar.unpinned_unread().map(unread_tone);
     let sections: Vec<Value> = sidebar::sections(index, showing, now)
         .into_iter()
         .map(|section| {
@@ -429,6 +448,8 @@ pub fn build(board: &Board, ctx: &Context<'_>) -> Value {
         "all_quiet": say(Moment::AllQuiet, now_ms()),
         "workers": index.workers.len(),
         "pages": pages,
+        "page_groups": page_groups,
+        "unpinned_pages_unread": unpinned_pages_unread,
         "sections": sections,
         "waiting": sidebar::waiting(index),
         "last": last,
@@ -775,6 +796,10 @@ mod tests {
             "circle-alert",
             "circle-check",
             "book-open",
+            "layout-grid",
+            "pin",
+            "pinned",
+            "pin-off",
         ];
         let pull_requests = PrStatus::ALL.map(meh_proto::pr::display::icon);
         let agents: Vec<String> = Harness::IN_MEH
@@ -971,5 +996,151 @@ mod tests {
             pages[0]["place"],
             json!({"page": ext_id, "project": second})
         );
+    }
+
+    #[test]
+    fn page_groups_and_unpinned_unread_are_listed_in_the_phone_view() {
+        let mut index = Index::default();
+        let project = ProjectId::made_at(1);
+        index.state.projects.insert(
+            project,
+            meh_link::shared::Project {
+                name: "meh".to_owned(),
+                ..meh_link::shared::Project::default()
+            },
+        );
+        let project_manifest = json!({
+            "extensions": {
+                "tools.meh": {
+                    "api": 17,
+                    "page": {
+                        "name": "Graph",
+                        "icon": "network"
+                    }
+                }
+            }
+        })
+        .to_string();
+        let account_manifest = json!({
+            "extensions": {
+                "tools.meh": {
+                    "api": 19,
+                    "name": "Sentry",
+                    "pages": {
+                        "issues": {
+                            "name": "Issues",
+                            "icon": "bug",
+                            "of": "account"
+                        },
+                        "traces": {
+                            "name": "Traces",
+                            "icon": "activity",
+                            "of": "account"
+                        }
+                    }
+                }
+            }
+        })
+        .to_string();
+        let graph_id: meh_proto::extension::ExtensionId = "graph".parse().unwrap();
+        let sentry_id: meh_proto::extension::ExtensionId = "sentry".parse().unwrap();
+        let issues_id: meh_proto::extension::PageId = "issues".parse().unwrap();
+        let traces_id: meh_proto::extension::PageId = "traces".parse().unwrap();
+        index.state.extensions.insert(
+            "graph".to_owned(),
+            InstalledExtension::without_files(&Package::new(project_manifest, "")),
+        );
+        index.state.extensions.insert(
+            "sentry".to_owned(),
+            InstalledExtension::without_files(&Package::new(account_manifest, "")),
+        );
+        index
+            .state
+            .accounts
+            .insert(sentry_id, meh_link::shared::SignedIn::default());
+        index
+            .state
+            .named_pages_pinned
+            .entry(sentry_id)
+            .or_default()
+            .insert(issues_id, true);
+        index.pages_unread.insert(
+            meh_proto::ui::PageKey::Account {
+                extension: sentry_id,
+                page: Some(issues_id),
+            },
+            PageUnread {
+                tone: Some(Tone::Bad),
+            },
+        );
+        index.pages_unread.insert(
+            meh_proto::ui::PageKey::Account {
+                extension: sentry_id,
+                page: Some(traces_id),
+            },
+            PageUnread {
+                tone: Some(Tone::Warn),
+            },
+        );
+        index.views = Some(index.state.views(&BTreeMap::new()));
+
+        let (showing, last) = (sidebar::Showing::default(), Last::default());
+        let view = build(
+            &board(&index),
+            &Context {
+                own: DeviceId::made_at(9),
+                showing: &showing,
+                page_project: None,
+                last_project: None,
+                history: None,
+                in_browser: None,
+                synced: true,
+                disconnected: false,
+                last: &last,
+            },
+        );
+
+        assert_eq!(view["unpinned_pages_unread"], "warn");
+        let groups = view["page_groups"].as_array().expect("page_groups");
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0]["name"], "Across your projects");
+        assert_eq!(groups[0]["pages"].as_array().map(Vec::len), Some(2));
+        assert_eq!(groups[0]["pages"][0]["name"], "Issues");
+        assert_eq!(groups[0]["pages"][0]["extension"], json!(sentry_id));
+        assert_eq!(groups[0]["pages"][0]["page"], json!(issues_id));
+        assert_eq!(groups[0]["pages"][0]["by"], "Sentry");
+        assert_eq!(groups[0]["pages"][0]["pinned"], true);
+        assert_eq!(groups[0]["pages"][0]["unread"], "bad");
+        assert_eq!(groups[0]["pages"][1]["name"], "Traces");
+        assert_eq!(groups[0]["pages"][1]["pinned"], false);
+        assert_eq!(groups[0]["pages"][1]["unread"], "warn");
+
+        assert_eq!(groups[1]["name"], "In meh");
+        assert_eq!(groups[1]["pages"][0]["name"], "Graph");
+        assert_eq!(groups[1]["pages"][0]["extension"], json!(graph_id));
+        assert_eq!(groups[1]["pages"][0]["page"], Value::Null);
+        assert_eq!(groups[1]["pages"][0]["pinned"], false);
+
+        index
+            .state
+            .named_pages_pinned
+            .entry(sentry_id)
+            .or_default()
+            .insert(traces_id, true);
+        let view = build(
+            &board(&index),
+            &Context {
+                own: DeviceId::made_at(9),
+                showing: &showing,
+                page_project: None,
+                last_project: None,
+                history: None,
+                in_browser: None,
+                synced: true,
+                disconnected: false,
+                last: &last,
+            },
+        );
+        assert_eq!(view["unpinned_pages_unread"], Value::Null);
     }
 }

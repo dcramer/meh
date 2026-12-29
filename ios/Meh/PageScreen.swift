@@ -53,12 +53,26 @@ private struct PageScreen: View {
     let again: () -> Void
     let back: (() -> Void)?
     let open: (String) -> Void
+    @Environment(Gateway.self) private var gateway
     @Environment(\.column) private var column
     @Environment(\.look) private var look
+    @Environment(\.hasSideButtons) private var hasSideButtons
 
     var body: some View {
         LooksAt(looking: $looking, number: number, again: again, open: open, inset: column.margin) { _, shown, on in
-            TopBar(title: shown?.title ?? "", note: shown?.subtitle, back: back, backToThreads: true) {}
+            TopBar(title: shown?.title ?? "", note: shown?.subtitle, back: back, backToThreads: true) {
+                if !hasSideButtons, let place = looking?.on, let page = gateway.page(for: place) {
+                    let actionName = page.isPinned ? "Unpin" : "Pin"
+                    IconButton(
+                        icon: page.isPinned ? "pinned" : "pin",
+                        name: actionName,
+                        says: "\(actionName) \(page.name)",
+                        isOn: page.isPinned
+                    ) {
+                        gateway.pinPage(extension: page.extensionId, page: page.page, pinned: !page.isPinned)
+                    }
+                }
+            }
             if let picks = shown?.picks, !picks.isEmpty {
                 PickRow(on: on, picks: picks)
                     .padding(.horizontal, column.margin)

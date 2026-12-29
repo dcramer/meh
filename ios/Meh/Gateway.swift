@@ -42,10 +42,26 @@ struct SidebarRow: Codable, Identifiable, Hashable, Sendable {
 
 struct SidebarPage: Codable, Identifiable, Equatable, Sendable {
     let id: String
+    let extensionId: String
+    let page: String?
     let name: String
+    let by: String?
     let icon: String
     let place: Where
+    let pinned: Bool?
     let unread: String?
+
+    var isPinned: Bool { pinned ?? false }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, extensionId = "extension", page, name, by, icon, place, pinned, unread
+    }
+}
+
+struct SidebarPageGroup: Codable, Identifiable, Equatable, Sendable {
+    let name: String
+    let pages: [SidebarPage]
+    var id: String { name }
 }
 
 struct SidebarSection: Codable, Identifiable, Equatable, Sendable {
@@ -290,6 +306,8 @@ private struct ViewHeard: Codable {
     let allQuiet: String
     let workers: Int
     let pages: [SidebarPage]?
+    let pageGroups: [SidebarPageGroup]?
+    let unpinnedPagesUnread: String?
     let sections: [SidebarSection]
     let waiting: [String]
     let last: LastOpen?
@@ -416,6 +434,8 @@ final class Gateway {
     private(set) var allQuiet = ""
     private(set) var workers = 0
     var pinnedPages: [SidebarPage] = []
+    var pageGroups: [SidebarPageGroup] = []
+    var unpinnedPagesUnread: String?
     var sections: [SidebarSection] = []
     var waiting: [String] = []
     var last: LastOpen?
@@ -564,6 +584,27 @@ final class Gateway {
 
     func lookAgain() {
         tell(["ask": "look_again"])
+    }
+
+    var hasPages: Bool { !pageGroups.isEmpty }
+    var allPagesCount: Int { pageGroups.reduce(0) { $0 + $1.pages.count } }
+    var pagesLabel: String {
+        switch unpinnedPagesUnread {
+        case "bad", "warn": "Pages, needs you"
+        case .some: "Pages, new"
+        case nil: "Pages"
+        }
+    }
+
+    func page(for on: Where) -> SidebarPage? {
+        guard let ext = on.page else { return nil }
+        return pageGroups.lazy.flatMap(\.pages).first { $0.extensionId == ext && $0.page == on.named }
+    }
+
+    func pinPage(extension id: String, page: String?, pinned: Bool) {
+        var ask: [String: Any] = ["ask": "pin_page", "extension": id, "pinned": pinned]
+        if let page { ask["page"] = page }
+        tell(ask)
     }
 
     func flushOutbox(for timeout: Duration) async -> Bool {
@@ -1053,6 +1094,8 @@ final class Gateway {
         hasView = false
         isSynced = false
         pinnedPages = []
+        pageGroups = []
+        unpinnedPagesUnread = nil
         newNeedsProject = false
         draftCursorAtStart = [:]
         sections = []
@@ -1093,6 +1136,8 @@ final class Gateway {
         allQuiet = view.allQuiet
         workers = view.workers
         pinnedPages = view.pages ?? []
+        pageGroups = view.pageGroups ?? []
+        unpinnedPagesUnread = view.unpinnedPagesUnread
         sections = view.sections
         waiting = view.waiting
         last = view.last

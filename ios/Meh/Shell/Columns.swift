@@ -6,7 +6,9 @@ struct Columns<Main: View, Panel: View>: View {
     @Binding var trail: Trail
     @Binding var listHidden: Bool
     @Binding var isLooking: Bool
+    let showsPages: Bool
     let go: (Place) -> Void
+    let showPages: () -> Void
     @ViewBuilder let main: Main
     @ViewBuilder let panel: Panel
     @Environment(\.look) private var look
@@ -20,7 +22,8 @@ struct Columns<Main: View, Panel: View>: View {
         HStack(spacing: 0) {
             if hasList {
                 Sidebar(
-                    place: trail.place, form: .column(hide: hideList), isLooking: $isLooking, choose: go)
+                    place: trail.place, form: .column(hide: hideList), isLooking: $isLooking, showsPages: showsPages,
+                    showPages: showPages, choose: go)
                     .environment(\.bottomLine, column.besideGround)
                     .frame(width: layout.sidebarWidth)
                     .padding(.leading, room.leading)

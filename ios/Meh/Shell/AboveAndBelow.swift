@@ -5,7 +5,9 @@ struct AboveAndBelow<Main: View, Panel: View>: View {
     let crease: ClosedRange<CGFloat>
     let trail: Trail
     @Binding var isLooking: Bool
+    let showsPages: Bool
     let go: (Place) -> Void
+    let showPages: () -> Void
     @ViewBuilder let main: Main
     @ViewBuilder let panel: Panel
     @Environment(\.look) private var look
@@ -23,7 +25,9 @@ struct AboveAndBelow<Main: View, Panel: View>: View {
                     panel
                         .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
                 } else {
-                    Sidebar(place: trail.place, form: .drawer, isLooking: $isLooking, choose: go)
+                    Sidebar(
+                        place: trail.place, form: .drawer, isLooking: $isLooking, showsPages: showsPages,
+                        showPages: showPages, choose: go)
                 }
             }
             .padding(.bottom, room.bottom)

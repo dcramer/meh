@@ -2080,6 +2080,81 @@ fn speech_words_change_at_once_sort_and_report_invalid_ones() {
     assert_eq!(view["words"], json!([{"word": "cramer", "heard_as": []}]));
 }
 
+#[test]
+fn pinning_and_unpinning_a_page_updates_the_view_even_without_manage_scope() {
+    let mut bench = bench();
+    let own = bench.actor.own().expect("paired");
+    let project = ProjectId::made_at(1);
+    let manifest = json!({
+        "extensions": {
+            "tools.meh": {
+                "api": 19,
+                "name": "Sentry",
+                "pages": {
+                    "issues": {
+                        "name": "Issues",
+                        "icon": "bug",
+                        "of": "account"
+                    }
+                }
+            }
+        }
+    })
+    .to_string();
+    let sentry: meh_proto::extension::ExtensionId = "sentry".parse().unwrap();
+    bench.actor.board.index.beneath(|index| {
+        let mut device = meh_link::shared::Device::new(
+            "phone".into(),
+            meh_link::pairing::DeviceKind::Phone,
+            DeviceKey::generate().public(),
+        );
+        device.turn(meh_link::api::Scope::Manage, false);
+        index.state.devices.insert(own, device);
+        index
+            .state
+            .projects
+            .insert(project, meh_link::shared::Project::default());
+        index.state.extension_facts = None;
+        index.state.extensions.insert(
+            "sentry".to_owned(),
+            meh_proto::extension::InstalledExtension::without_files(
+                &meh_proto::extension::Package::new(manifest, ""),
+            ),
+        );
+        index
+            .state
+            .accounts
+            .insert(sentry, meh_link::shared::SignedIn::default());
+        index.views = Some(index.state.views(&BTreeMap::new()));
+    });
+    bench.heard();
+    bench.actor.dirty = true;
+    let view = viewed(&mut bench);
+    assert_eq!(view["pages"].as_array().map(Vec::len), Some(0));
+    assert_eq!(view["page_groups"][0]["pages"][0]["pinned"], false);
+
+    bench.ask(json!({
+        "ask": "pin_page",
+        "extension": "sentry",
+        "page": "issues",
+        "pinned": true,
+    }));
+    let view = viewed(&mut bench);
+    assert_eq!(view["pages"].as_array().map(Vec::len), Some(1));
+    assert_eq!(view["pages"][0]["name"], "Issues");
+    assert_eq!(view["page_groups"][0]["pages"][0]["pinned"], true);
+
+    bench.ask(json!({
+        "ask": "pin_page",
+        "extension": "sentry",
+        "page": "issues",
+        "pinned": false,
+    }));
+    let view = viewed(&mut bench);
+    assert_eq!(view["pages"].as_array().map(Vec::len), Some(0));
+    assert_eq!(view["page_groups"][0]["pages"][0]["pinned"], false);
+}
+
 mod lock;
 mod notifications;
 mod outside;

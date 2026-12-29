@@ -255,6 +255,24 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
 
     val needsYou get() = state.strings("waiting").filter { info(it) != null }
 
+    val pageGroups get() = state.rows("page_groups")
+
+    val hasPages get() = pageGroups.isNotEmpty()
+
+    val allPagesCount get() = pageGroups.sumOf { it.rows("pages").size }
+
+    fun pageFor(where: Where): JSONObject? {
+        if (where.page.isEmpty()) return null
+        return pageGroups.asSequence()
+            .flatMap { it.rows("pages").asSequence() }
+            .firstOrNull { it.str("extension") == where.page && it.str("page") == where.named }
+    }
+
+    fun pinPage(extension: String, page: String?, pinned: Boolean) {
+        if (page.isNullOrEmpty()) ask("pin_page", "extension" to extension, "pinned" to pinned)
+        else ask("pin_page", "extension" to extension, "page" to page, "pinned" to pinned)
+    }
+
     val last get() = state.obj("last").takeIf { shot == null }
 
     fun signIn(to: String) = ask("sign_in", "to" to to)

@@ -376,13 +376,26 @@ struct IconButton: View {
     var says: String?
     var isOn = false
     var hasNews = false
+    var unreadTone: String?
+    var cutout: Color?
     let action: () -> Void
     @Environment(\.look) private var look
 
     var body: some View {
+        let dotCutout = isOn ? look.pick : (cutout ?? look.rail)
         Button(action: action) {
             Icon(name: icon, size: Size.iconAlone)
                 .foregroundStyle(isOn ? look.text : look.quiet)
+                .overlay(alignment: .topTrailing) {
+                    if let unreadTone, !unreadTone.isEmpty {
+                        Circle()
+                            .fill(look.pageUnread(unreadTone))
+                            .frame(width: 6, height: 6)
+                            .background { Circle().fill(dotCutout).frame(width: 9, height: 9) }
+                            .offset(x: 2, y: -2)
+                            .allowsHitTesting(false)
+                    }
+                }
                 .frame(width: Size.row, height: Size.row)
                 .background {
                     if isOn {

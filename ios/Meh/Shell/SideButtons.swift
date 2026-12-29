@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct SideButtons: View {
-    enum Act { case back, list, look, panel, go(Place) }
+    enum Act { case back, list, look, panel, pages, go(Place) }
 
     static let slot = TalkSize.besideOthers.height
     private static let gap: CGFloat = 10
@@ -13,6 +13,7 @@ struct SideButtons: View {
     let height: CGFloat
     let isTyping: Bool
     let isLooking: Bool
+    let showsPages: Bool
     let act: (Act) -> Void
     @Environment(Gateway.self) private var gateway
     @Environment(Choosing.self) private var choosing
@@ -26,6 +27,11 @@ struct SideButtons: View {
         guard !isList, let thread = trail.place.thread, gateway.threads[thread] != nil else { return nil }
         return thread
     }
+    private var openPage: SidebarPage? {
+        guard !isList, case .page(let on) = trail.place else { return nil }
+        return gateway.page(for: on)
+    }
+    private var hasPages: Bool { isList && gateway.hasPages }
     private var pr: PullRequests? { thread.flatMap { gateway.threads[$0]?.pr } }
     private var ground: Color { !look.isDark && (side.isOpen || isList) ? look.raise2 : look.raise }
     private var othersNeedYou: Bool { gateway.needsYou.contains { $0 != trail.place.thread } }
@@ -40,18 +46,20 @@ struct SideButtons: View {
     private var hasPullRequest: Bool { pr != nil && !isTyping && fits(top: [1, 3]) }
     private var hasNewsAndSettings: Bool {
         let isNewThreadAlone = !hasList && trail.place == .newThread && !isTyping
-        return (isList || isNewThreadAlone) && fits(top: isList ? [] : [1], bottom: [2])
+        return (isList || isNewThreadAlone) && fits(top: isList ? (hasPages ? [1] : []) : [1], bottom: [2])
     }
     private var hasNewThread: Bool {
         if isTyping || (!isList && trail.place == .newThread) { return false }
-        if isList { return fits(top: [], bottom: [2, 1]) }
-        return fits(top: thread == nil ? [1] : [1, pr == nil ? 2 : 3], bottom: [1])
+        if isList { return fits(top: hasPages ? [1] : [], bottom: [2, 1]) }
+        let top = thread != nil ? [1, pr == nil ? 2 : 3] : openPage != nil ? [1, 1] : [1]
+        return fits(top: top, bottom: [1])
     }
 
     var body: some View {
         VStack(spacing: Self.gap) {
-            if trail.last == .panel || !isList { group { top } }
+            if trail.last == .panel || !isList || hasPages { group { top } }
             if let thread { group { middle(thread) } }
+            else if let openPage { group { pagePin(openPage) } }
             Spacer(minLength: 0)
             if hasNewsAndSettings {
                 group {
@@ -80,6 +88,10 @@ struct SideButtons: View {
     private var top: some View {
         if trail.last == .panel {
             button("chevron-left", "Back") { act(.back) }
+        } else if isList {
+            button("layout-grid", "Pages", says: gateway.pagesLabel, isOn: showsPages, pageDot: gateway.unpinnedPagesUnread) {
+                act(.pages)
+            }
         } else if !side.isOpen {
             button("panel-left", "Threads", dot: othersNeedYou ? .needsYou : nil) { act(.back) }
         } else {
@@ -88,6 +100,19 @@ struct SideButtons: View {
                 dot: !hasList && othersNeedYou ? .needsYou : nil
             ) { act(.list) }
             .disabled(side.isFolded)
+        }
+    }
+
+    @ViewBuilder
+    private func pagePin(_ page: SidebarPage) -> some View {
+        let actionName = page.isPinned ? "Unpin" : "Pin"
+        button(
+            page.isPinned ? "pinned" : "pin",
+            actionName,
+            says: "\(actionName) \(page.name)",
+            isOn: page.isPinned
+        ) {
+            gateway.pinPage(extension: page.extensionId, page: page.page, pinned: !page.isPinned)
         }
     }
 
@@ -114,7 +139,8 @@ struct SideButtons: View {
     }
 
     private func button(
-        _ icon: String, _ name: String, isOn: Bool = false, dot: RowState? = nil, updating: UpdateMark? = nil,
+        _ icon: String, _ name: String, says customSays: String? = nil, isOn: Bool = false,
+        dot: RowState? = nil, pageDot: String? = nil, updating: UpdateMark? = nil,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
@@ -123,6 +149,14 @@ struct SideButtons: View {
                 .overlay(alignment: .topTrailing) {
                     if let dot {
                         StateMark(state: dot)
+                            .background { Circle().fill(isOn ? look.raise3 : ground).frame(width: 12, height: 12) }
+                            .padding(.top, 6)
+                            .padding(.trailing, 5)
+                    } else if let pageDot, !pageDot.isEmpty {
+                        Circle()
+                            .fill(look.pageUnread(pageDot))
+                            .frame(width: 8, height: 8)
+                            .frame(width: Size.icon, height: Size.icon)
                             .background { Circle().fill(isOn ? look.raise3 : ground).frame(width: 12, height: 12) }
                             .padding(.top, 6)
                             .padding(.trailing, 5)
@@ -135,7 +169,7 @@ struct SideButtons: View {
                 }
         }
         .buttonStyle(Press())
-        .accessibilityLabel(says(name, icon: icon, dot: dot))
+        .accessibilityLabel(customSays ?? says(name, icon: icon, dot: dot))
         .accessibilityAddTraits(isOn ? .isSelected : [])
         .named(name)
     }
