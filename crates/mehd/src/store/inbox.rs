@@ -867,15 +867,19 @@ impl Store {
                 | EventKind::UserMessage { content, .. } => (&content[..], None),
                 EventKind::Asked { question, .. } => (&[][..], Some(question)),
                 EventKind::Step(step) => {
-                    return Ok(step.files.iter().any(|file| {
+                    let in_files = step.files.iter().any(|file| {
                         let wsl = crate::habitat::in_wsl(&file.path);
                         paths.iter().any(|candidate| {
                             file.path == *candidate || wsl.as_deref() == Some(candidate.as_str())
                         })
-                    }));
+                    });
+                    return Ok(in_files || blocks_name_file(&step.result, paths));
                 }
                 _ => return Ok(false),
             };
+            if blocks_name_file(content, paths) {
+                return Ok(true);
+            }
             let question = question.map(String::as_str);
             Ok(texts(content)
                 .chain(question)
@@ -889,7 +893,10 @@ impl Store {
                      AND (
                          body ->> '$.kind' IN ('agent_message', 'replied', 'asked', 'user_message')
                          AND (body ->> '$.kind' != 'user_message' OR body ->> '$.from' IS NOT NULL)
-                         OR (body ->> '$.kind' = 'step' AND json_type(body, '$.files') = 'array')
+                         OR (body ->> '$.kind' = 'step' AND (
+                             json_type(body, '$.files') = 'array'
+                             OR json_type(body, '$.result') = 'array'
+                         ))
                      )
                      ORDER BY seq DESC",
                 )?;
@@ -908,7 +915,10 @@ impl Store {
                      AND (
                          body ->> '$.kind' IN ('agent_message', 'replied', 'asked', 'user_message')
                          AND (body ->> '$.kind' != 'user_message' OR body ->> '$.from' IS NOT NULL)
-                         OR (body ->> '$.kind' = 'step' AND json_type(body, '$.files') = 'array')
+                         OR (body ->> '$.kind' = 'step' AND (
+                             json_type(body, '$.files') = 'array'
+                             OR json_type(body, '$.result') = 'array'
+                         ))
                      )
                      ORDER BY seq DESC",
                 )?;
@@ -1289,6 +1299,31 @@ fn strip_windows_file_slash(path: &str) -> &str {
     if is_drive { &path[1..] } else { path }
 }
 
+fn file_uri_path(uri: &str) -> Option<String> {
+    let rest = uri
+        .strip_prefix("file://localhost")
+        .or_else(|| uri.strip_prefix("file://"))?;
+    let without_query = rest.split(['?', '#']).next()?;
+    let decoded = percent_decode_once(without_query);
+    let normalized = strip_windows_file_slash(&decoded);
+    (!normalized.is_empty()).then(|| normalized.to_owned())
+}
+
+fn blocks_name_file(blocks: &[Block], paths: &[String]) -> bool {
+    blocks.iter().any(|block| {
+        let Block::ResourceLink { uri, .. } = block else {
+            return false;
+        };
+        let Some(path) = file_uri_path(uri) else {
+            return false;
+        };
+        let wsl = crate::habitat::in_wsl(&path);
+        paths
+            .iter()
+            .any(|candidate| path == *candidate || wsl.as_deref() == Some(candidate.as_str()))
+    })
+}
+
 fn names_path(text: &str, path: &str) -> bool {
     if !path.contains(['/', '\\']) {
         return false;
@@ -1495,5 +1530,51 @@ mod tests {
             )
             .unwrap();
         assert!(store.has_started_subthreads(thread).unwrap());
+    }
+
+    #[test]
+    fn names_matches_result_only_step_file_resource_links_without_matching_prefixed_uris() {
+        use super::super::tests::with_thread;
+        use meh_proto::event::{Step, StepKind, StepStatus};
+
+        let mut store = super::super::Store::in_memory().unwrap();
+        let (thread, _) = with_thread(&mut store);
+        let step = EventKind::Step(Step {
+            id: "tool-1".into(),
+            kind: StepKind::Other,
+            subject: "browser.screenshot".into(),
+            status: StepStatus::Done,
+            files: vec![],
+            result: vec![
+                Block::ResourceLink {
+                    uri: "file:///tmp/tool%20shot.png".into(),
+                    name: "shot.png".into(),
+                    mime: Some("image/png".into()),
+                    bytes: Some(42),
+                },
+                Block::ResourceLink {
+                    uri: "notes+file:///tmp/prefixed.txt".into(),
+                    name: "prefixed.txt".into(),
+                    mime: Some("text/plain".into()),
+                    bytes: Some(10),
+                },
+            ],
+            helper: None,
+            tool: Some("screenshot".into()),
+            brief: None,
+            about: None,
+            mcp: None,
+        });
+        store.append(thread, 12, step).unwrap();
+        assert!(
+            store
+                .names(thread, &["/tmp/tool shot.png".to_owned()])
+                .unwrap()
+        );
+        assert!(
+            !store
+                .names(thread, &["/tmp/prefixed.txt".to_owned()])
+                .unwrap()
+        );
     }
 }

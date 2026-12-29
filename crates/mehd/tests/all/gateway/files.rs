@@ -723,6 +723,7 @@ async fn threads_open_referenced_artifact_files_without_exposing_meh_internals()
 
     let design = own_brain.join("native_ui_kit_and_traces.md");
     let edited_only = own_brain.join("edited_only.md");
+    let tool_returned = own_brain.join("tool_returned.md");
     let spilled_dir = own_brain.join(".system_generated/steps/1");
     let spilled_output = spilled_dir.join("output.txt");
     let hidden_linked = spilled_dir.join("linked_hidden.txt");
@@ -806,6 +807,7 @@ async fn threads_open_referenced_artifact_files_without_exposing_meh_internals()
     fs::create_dir_all(&spilled_dir).unwrap();
     fs::write(&design, "# Design\n").unwrap();
     fs::write(&edited_only, "from step").unwrap();
+    fs::write(&tool_returned, "# Returned by tool\n").unwrap();
     fs::write(&spilled_output, "spilled tool output").unwrap();
     fs::write(&hidden_linked, "hidden artifact").unwrap();
     fs::write(&shot, &png).unwrap();
@@ -893,12 +895,20 @@ async fn threads_open_referenced_artifact_files_without_exposing_meh_internals()
                 subject: "sentry.search_traces".into(),
                 status: StepStatus::Done,
                 files: vec![],
-                result: vec![Block::ResourceLink {
-                    uri: link_for(&spilled_output),
-                    name: "mcp_tool_output".into(),
-                    mime: Some("text/plain".into()),
-                    bytes: Some(19),
-                }],
+                result: vec![
+                    Block::ResourceLink {
+                        uri: link_for(&spilled_output),
+                        name: "mcp_tool_output".into(),
+                        mime: Some("text/plain".into()),
+                        bytes: Some(19),
+                    },
+                    Block::ResourceLink {
+                        uri: link_for(&tool_returned),
+                        name: "tool_returned.md".into(),
+                        mime: Some("text/markdown".into()),
+                        bytes: Some(19),
+                    },
+                ],
                 helper: None,
                 tool: Some("search_traces".into()),
                 brief: None,
@@ -964,6 +974,10 @@ async fn threads_open_referenced_artifact_files_without_exposing_meh_internals()
     assert_eq!(
         read(&edited_only).await,
         Found::Answer(json!({"text": "from step"}))
+    );
+    assert_eq!(
+        read(&tool_returned).await,
+        Found::Answer(json!({"text": "# Returned by tool\n"}))
     );
     assert_eq!(
         read(&other_file).await,
