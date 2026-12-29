@@ -513,7 +513,6 @@ private fun ThreadRow(
     val asks = if (state == "needs_you") row.str("asks") else ""
     val isTwoLine = asks.isNotEmpty()
     val height = if (isTwoLine) Size.needsYouThread else Size.thread
-    val subthreads = row.optInt("active_subthreads", 0)
     val detail = row.str("detail")
     val pr = row.obj("pr")
     var menu by remember { mutableStateOf(false) }
@@ -548,20 +547,11 @@ private fun ThreadRow(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (subthreads > 0 || pr != null || detail.isNotEmpty()) {
+                    if (pr != null || detail.isNotEmpty()) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (subthreads > 0) {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon("network", 12.dp, look.faint)
-                                    Beside(subthreads.toString(), Modifier)
-                                }
-                            }
                             pr?.let { PullRequestIcon(it) }
                             Beside(detail, Modifier)
                         }

@@ -36,7 +36,6 @@ struct SidebarRow: Codable, Identifiable, Hashable, Sendable {
     let projectId: String?
     let projectIcon: ProjectIconInfo?
     let asks: String?
-    let activeSubthreads: Int?
     let detail: String
     let pr: PullRequests?
 }

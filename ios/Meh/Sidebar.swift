@@ -846,7 +846,6 @@ private struct RowView: View {
 
     private var isTwoLine: Bool { asks != nil }
     private var height: CGFloat { isTwoLine ? Size.needsYouThread : Size.thread }
-    private var subthreads: Int { row.activeSubthreads ?? 0 }
 
     var body: some View {
         Button(action: action) {
@@ -866,15 +865,8 @@ private struct RowView: View {
                             .foregroundStyle(isOpen || row.forYou ? look.text : look.thread)
                             .lineLimit(1)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        if subthreads > 0 || row.pr != nil || !row.detail.isEmpty {
+                        if row.pr != nil || !row.detail.isEmpty {
                             HStack(spacing: 5) {
-                                if subthreads > 0 {
-                                    HStack(spacing: 2) {
-                                        Icon(name: "network", size: 12)
-                                            .foregroundStyle(look.faint)
-                                        Beside(words: "\(subthreads)")
-                                    }
-                                }
                                 if let pr = row.pr { PullRequestIcon(pr: pr) }
                                 if !row.detail.isEmpty { Beside(words: row.detail) }
                             }

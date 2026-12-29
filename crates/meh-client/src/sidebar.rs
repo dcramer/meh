@@ -116,7 +116,6 @@ pub struct Row {
     pub state: State,
     pub says: &'static str,
     pub asks: Option<String>,
-    pub active_subthreads: usize,
     pub detail: String,
     pub pr: Option<Together>,
 }
@@ -359,24 +358,6 @@ fn promoted(index: &Index, showing: &Showing, thread: ThreadId) -> Option<Promot
     }
 }
 
-fn active_subthread_count(index: &Index, showing: &Showing, below: &[ThreadId]) -> usize {
-    below
-        .iter()
-        .filter(|&&id| {
-            let Some(listed) = index.threads.get(&id) else {
-                return false;
-            };
-            if showing.is_put_away(id, listed) {
-                return false;
-            }
-            matches!(
-                listed.status.state(),
-                State::NeedsYou | State::Working | State::Later
-            )
-        })
-        .count()
-}
-
 fn family_row(
     index: &Index,
     showing: &Showing,
@@ -386,7 +367,6 @@ fn family_row(
     now: u64,
 ) -> Row {
     let mut first = row(index, showing, top, icons, now);
-    first.active_subthreads = active_subthread_count(index, showing, below);
     let hidden = below
         .iter()
         .filter_map(|id| promoted(index, showing, *id))
@@ -445,7 +425,6 @@ fn row(index: &Index, showing: &Showing, thread: ThreadId, icons: &Icons, now: u
             false => says(&listed.status),
         },
         asks,
-        active_subthreads: 0,
         detail: detail.unwrap_or_default(),
         pr,
     }
@@ -931,7 +910,6 @@ pub(crate) mod tests {
             );
             let working = &sections[0].rows[0];
             assert_eq!(working.state, State::Working);
-            assert_eq!(working.active_subthreads, 1);
             assert_eq!(working.pr.as_ref().map(|pr| pr.each[0].number), Some(482));
         }
         assert_eq!(top_of(&bench.index, &Showing::default(), child), Some(top));
@@ -1025,17 +1003,11 @@ pub(crate) mod tests {
             assert_eq!(list.len(), 1, "its thread isn't in another list");
             list[0].rows[0].clone()
         };
-        assert_eq!(
-            (of(&bench).state, of(&bench).active_subthreads),
-            (State::Quiet, 0)
-        );
+        assert_eq!(of(&bench).state, State::Quiet);
 
         let its = bench.index.threads.get_mut(&child).unwrap();
         its.changes(|s| s.question = Some(QuestionId::made_at(1)));
-        assert_eq!(
-            (of(&bench).state, of(&bench).active_subthreads),
-            (State::NeedsYou, 1)
-        );
+        assert_eq!(of(&bench).state, State::NeedsYou);
 
         bench.index.spaces.get_mut(&space).unwrap().unavailable = true;
         assert_eq!(of(&bench).detail, "unavailable");
@@ -1252,13 +1224,8 @@ pub(crate) mod tests {
         };
         let row = row_of(&bench, &Showing::default());
         assert_eq!(
-            (
-                row.state,
-                row.detail.as_str(),
-                row.asks.as_deref(),
-                row.active_subthreads,
-            ),
-            (State::NeedsYou, "5m", Some("Ship the migration?"), 2)
+            (row.state, row.detail.as_str(), row.asks.as_deref()),
+            (State::NeedsYou, "5m", Some("Ship the migration?"))
         );
 
         bench.index.threads.get_mut(&below).unwrap().changes(|s| {
@@ -1267,13 +1234,8 @@ pub(crate) mod tests {
         });
         let row = row_of(&bench, &Showing::default());
         assert_eq!(
-            (
-                row.state,
-                row.detail.as_str(),
-                row.asks.as_deref(),
-                row.active_subthreads,
-            ),
-            (State::Working, "", None, 1)
+            (row.state, row.detail.as_str(), row.asks.as_deref()),
+            (State::Working, "", None)
         );
 
         bench
@@ -1288,7 +1250,6 @@ pub(crate) mod tests {
             State::Quiet,
             "unread and failed subthreads leave main row quiet"
         );
-        assert_eq!(row.active_subthreads, 0);
 
         let unsent = Showing {
             unsent: [failed_child].into(),
@@ -1296,7 +1257,6 @@ pub(crate) mod tests {
         };
         let row = row_of(&bench, &unsent);
         assert_eq!((row.state, row.says), (State::Failed, "message not sent"));
-        assert_eq!(row.active_subthreads, 0);
 
         bench
             .index

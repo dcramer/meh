@@ -254,7 +254,7 @@ fn a_space_row_has_a_round_icon_and_what_happens_below_it() {
         (&monogram["label"], &monogram["glyph"]),
         (&json!("R"), &Value::Null)
     );
-    assert_eq!(its.row("Launch")["active_subthreads"], 2);
+    assert_eq!(its.row("Launch")["state"], json!("working"));
     let old = its.row("Old laptop");
     assert_eq!(old["detail"], "unavailable");
     assert!(

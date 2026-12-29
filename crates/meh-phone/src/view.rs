@@ -396,7 +396,6 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
                         "project_id": id_across_versions(row.target),
                         "project_icon": project_icon,
                         "asks": row.asks,
-                        "active_subthreads": row.active_subthreads,
                         "detail": row.detail,
                         "pr": row.pr,
                     })

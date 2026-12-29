@@ -511,16 +511,8 @@ impl Shell {
             is_live,
             cx,
         );
-        let subthreads = (row.active_subthreads > 0).then(|| {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(2.))
-                .child(ui::icon("network").size(px(11.)).text_color(look.faint))
-                .child(row.active_subthreads.to_string())
-        });
         let (pr, detail) = (row.pr.as_ref(), row.detail.clone());
-        let trailing = (subthreads.is_some() || pr.is_some() || !detail.is_empty()).then(|| {
+        let trailing = (pr.is_some() || !detail.is_empty()).then(|| {
             div()
                 .flex_none()
                 .text_size(px(12.))
@@ -530,7 +522,6 @@ impl Shell {
                 .flex()
                 .items_center()
                 .gap(px(5.))
-                .children(subthreads)
                 .children(pr.map(|pr| ui::pr(pr.icon, pr.tone, &look).size(px(12.))))
                 .when(!detail.is_empty(), |it| it.child(detail))
         });

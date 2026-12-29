@@ -1635,7 +1635,6 @@ fn subthreads_stay_out_of_the_sidebar_and_mark_the_parent() {
     let shown = rows(&mut bench);
     assert_eq!(shown.as_array().map(Vec::len), Some(1));
     assert_eq!(shown[0]["state"], json!("working"));
-    assert_eq!(shown[0]["active_subthreads"], json!(1));
 
     let legacy = bench.home.join("folded.json");
     std::fs::write(&legacy, "[]").unwrap();
