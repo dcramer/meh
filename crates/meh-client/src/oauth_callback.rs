@@ -7,6 +7,7 @@ use tokio::{
 };
 
 const DONE: &str = include_str!("oauth_callback/done.html");
+const REQUEST_LINE_LIMIT: u64 = 32 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(5);
 
 pub struct OAuthCallbackServer {
@@ -21,8 +22,8 @@ impl OAuthCallbackServer {
 
     async fn open_at_one_of(ports: &[u16]) -> io::Result<Self> {
         for port in ports {
-            if let Ok(door) = Self::open_at(*port).await {
-                return Ok(door);
+            if let Ok(server) = Self::open_at(*port).await {
+                return Ok(server);
             }
         }
         Self::open_at(0).await
@@ -60,7 +61,7 @@ fn state_in(address: &str) -> Option<&str> {
 
 async fn answer(stream: TcpStream, state: Option<&str>) -> io::Result<Option<String>> {
     let (reader, writer) = stream.into_split();
-    let mut reader = BufReader::new(reader.take(32 * 1024));
+    let mut reader = BufReader::new(reader.take(REQUEST_LINE_LIMIT));
     let mut line = String::new();
     reader.read_line(&mut line).await?;
     let target = line
@@ -73,6 +74,7 @@ async fn answer(stream: TcpStream, state: Option<&str>) -> io::Result<Option<Str
     } else {
         ("404 Not Found", "")
     };
+    reader.get_mut().set_limit(u64::MAX);
     tokio::spawn(timeout(TIMEOUT, reply(reader, writer, status, page)));
     Ok(target.map(str::to_owned))
 }
@@ -84,14 +86,20 @@ async fn reply(
     page: &'static str,
 ) -> io::Result<()> {
     let head = format!(
-        "HTTP/1.1 {status}\r\ncontent-type: text/html\r\ncontent-length: {}\r\n\
+        "HTTP/1.1 {status}\r\ncontent-type: text/html; charset=utf-8\r\ncontent-length: {}\r\n\
          referrer-policy: no-referrer\r\ncache-control: no-store\r\nconnection: close\r\n\r\n",
         page.len()
     );
-    writer.write_all(head.as_bytes()).await?;
-    writer.write_all(page.as_bytes()).await?;
-    writer.shutdown().await?;
-    tokio::io::copy(&mut reader, &mut tokio::io::sink()).await?;
+    let send = async {
+        writer.write_all(head.as_bytes()).await?;
+        writer.write_all(page.as_bytes()).await?;
+        writer.shutdown().await
+    };
+    let mut sink = tokio::io::sink();
+    let drain = tokio::io::copy(&mut reader, &mut sink);
+    let (sent, drained) = tokio::join!(send, drain);
+    sent?;
+    drained?;
     Ok(())
 }
 
@@ -124,10 +132,10 @@ mod tests {
         let second = OAuthCallbackServer::open_at(0).await.unwrap();
         let (taken, free) = (first.port, second.port);
         drop(second);
-        let door = OAuthCallbackServer::open_at_one_of(&[taken, free])
+        let server = OAuthCallbackServer::open_at_one_of(&[taken, free])
             .await
             .unwrap();
-        assert_eq!(door.redirect(), redirect(free));
+        assert_eq!(server.redirect(), redirect(free));
         let another = OAuthCallbackServer::open_at_one_of(&[taken, free])
             .await
             .unwrap();
@@ -136,10 +144,10 @@ mod tests {
 
     #[tokio::test]
     async fn only_the_answer_counts() {
-        let door = OAuthCallbackServer::open().await.unwrap();
-        let (address, redirect) = (door.address(), door.redirect());
+        let server = OAuthCallbackServer::open().await.unwrap();
+        let (address, redirect) = (server.address(), server.redirect());
         let page = "https://its.example/authorize?client_id=meh&state=b&scope=read";
-        let waiting = tokio::spawn(door.answer_to(page));
+        let waiting = tokio::spawn(server.answer_to(page));
         assert!(
             ask(&address, "/favicon.ico")
                 .await
@@ -160,11 +168,11 @@ mod tests {
 
     #[tokio::test]
     async fn all_of_the_page_arrives_however_much_the_browser_sends() {
-        let door = OAuthCallbackServer::open().await.unwrap();
-        let (address, redirect) = (door.address(), door.redirect());
-        let waiting = tokio::spawn(door.answer_to("https://its.example/authorize"));
+        let server = OAuthCallbackServer::open().await.unwrap();
+        let (address, redirect) = (server.address(), server.redirect());
+        let waiting = tokio::spawn(server.answer_to("https://its.example/authorize"));
         let mut stream = connect_with_small_buffer(&address).await;
-        let cookies = "a".repeat(24 * 1024);
+        let cookies = "a".repeat(64 * 1024);
         let ask = format!("GET {PATH}?code=a HTTP/1.1\r\nhost: x\r\ncookie: {cookies}\r\n\r\n");
         stream.write_all(ask.as_bytes()).await.unwrap();
         assert_eq!(
@@ -173,18 +181,19 @@ mod tests {
         );
         let mut reply = String::new();
         stream.read_to_string(&mut reply).await.unwrap();
+        assert!(reply.contains("content-type: text/html; charset=utf-8\r\n"));
         assert!(reply.ends_with(DONE), "{} bytes came", reply.len());
     }
 
     #[tokio::test]
     async fn a_tab_closed_before_the_page_came_still_signs_in() {
-        let door = OAuthCallbackServer::open().await.unwrap();
-        let (address, redirect) = (door.address(), door.redirect());
+        let server = OAuthCallbackServer::open().await.unwrap();
+        let (address, redirect) = (server.address(), server.redirect());
         let mut stream = connect_with_small_buffer(&address).await;
         let ask = format!("GET {PATH}?code=a HTTP/1.1\r\nhost: x\r\n\r\n");
         stream.write_all(ask.as_bytes()).await.unwrap();
         drop(stream);
-        let back = door.answer_to("https://its.example/authorize").await;
+        let back = server.answer_to("https://its.example/authorize").await;
         assert_eq!(back.unwrap(), format!("{redirect}?code=a"));
     }
 
