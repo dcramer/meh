@@ -1,9 +1,9 @@
 use super::*;
 use meh_link::{
     api::devices::GetLoad,
-    disk::{Own, Taken, Why},
-    load::{LoadReport, MOMENT_MS, Moment, ThreadLoad, moment_of},
     shared::advanced::{Limit, TemporaryLimit},
+    storage_usage::{CleanupReason, HostStorage, ThreadStorage},
+    system_load::{LoadReport, LoadSample, MOMENT_MS, ThreadLoad, moment_of},
 };
 use mehd::{local_device::RetryBackoff, runner::Uses};
 
@@ -54,14 +54,15 @@ async fn a_devices_day_is_there_while_its_off_with_what_it_measured_alone() {
         memory: [(thread, bytes), (ThreadId::made_at(9), GIB)].into(),
         cpu: Some([(thread, 20), (ThreadId::made_at(9), 3)].into()),
     };
-    let own = Own {
+    let own = HostStorage {
         agents_bytes: GIB,
-        ..Own::default()
+        ..HostStorage::default()
     };
     remote.local_device.set_load(load.clone());
-    remote
-        .local_device
-        .has_measured_folders([(thread, Taken::by_a_worktree(12 * GIB))].into(), own);
+    remote.local_device.has_measured_folders(
+        [(thread, ThreadStorage::by_a_worktree(12 * GIB))].into(),
+        own,
+    );
     remote
         .local_device
         .has_measured(at[0], &load, uses(9 * GIB));
@@ -70,10 +71,10 @@ async fn a_devices_day_is_there_while_its_off_with_what_it_measured_alone() {
         thread,
         cpu_percent: Some(20),
         memory_bytes,
-        taken: Taken::by_a_worktree(12 * GIB),
+        taken: ThreadStorage::by_a_worktree(12 * GIB),
         goes_at_ms: None,
     };
-    let moment = Moment {
+    let moment = LoadSample {
         at_ms: at[0],
         cpu_percent: 34,
         threads_cpu_percent: Some(23),
@@ -106,9 +107,10 @@ async fn what_a_thread_uses_goes_once_its_deleted() {
     let (thread, load) = (remote.start("hello").await, nearly_out_of_memory());
     settled(remote.local_device.worker()).await;
     remote.local_device.set_load(load.clone());
-    remote
-        .local_device
-        .has_measured_folders([(thread, Taken::by_a_worktree(GIB))].into(), Own::default());
+    remote.local_device.has_measured_folders(
+        [(thread, ThreadStorage::by_a_worktree(GIB))].into(),
+        HostStorage::default(),
+    );
     remote
         .local_device
         .has_measured(now_ms(), &load, of_memory([(thread, GIB)].into()));
@@ -161,9 +163,9 @@ async fn worktrees_over_the_limit_you_set_go_least_recently_used_first() {
     local_device.has_measured_folders(
         threads
             .iter()
-            .map(|it| (*it, Taken::by_a_worktree(2 * GB)))
+            .map(|it| (*it, ThreadStorage::by_a_worktree(2 * GB)))
             .collect(),
-        Own::default(),
+        HostStorage::default(),
     );
     local_device.has_measured(now_ms(), &nearly_out_of_memory(), Uses::default());
     let hours_later = now_ms() + 2 * 60 * 60 * 1000;
@@ -202,7 +204,10 @@ async fn a_finished_threads_worktree_goes_after_a_day_unless_someone_works_in_it
     settled(worker).await;
     limit_worktrees(&remote, TemporaryLimit::Unlimited).await;
     local_device.set_load(nearly_out_of_memory());
-    local_device.has_measured_folders([(thread, Taken::by_a_worktree(GIB))].into(), Own::default());
+    local_device.has_measured_folders(
+        [(thread, ThreadStorage::by_a_worktree(GIB))].into(),
+        HostStorage::default(),
+    );
     local_device.has_measured(now_ms(), &nearly_out_of_memory(), Uses::default());
     let folder = worker.habitat(thread).unwrap().runs_in();
     let edited = folder.join("notes.txt");
@@ -234,7 +239,7 @@ async fn a_finished_threads_worktree_goes_after_a_day_unless_someone_works_in_it
     let cleaned = meh_testing::until(report, is_all_told).await;
     let its = &cleaned.cleaned[0];
     let said = (its.thread, its.why, its.bytes, its.came_back);
-    assert_eq!(said, (thread, Why::Unused, GIB, false));
+    assert_eq!(said, (thread, CleanupReason::Unused, GIB, false));
     remote.send(thread, "Go on").await.unwrap();
     meh_testing::until(async || edited.exists(), |it| *it).await;
     let is_back = async || !worker.local(thread).unwrap().removed;
@@ -313,9 +318,9 @@ async fn clean_worktrees_handles_missing_and_unreachable_worktrees() {
     local_device.has_measured_folders(
         threads
             .iter()
-            .map(|it| (*it, Taken::by_a_worktree(2 * GB)))
+            .map(|it| (*it, ThreadStorage::by_a_worktree(2 * GB)))
             .collect(),
-        Own::default(),
+        HostStorage::default(),
     );
     local_device.has_measured(now_ms(), &nearly_out_of_memory(), Uses::default());
     let later = now_ms() + 25 * 60 * 60 * 1000;
@@ -406,11 +411,11 @@ async fn unreachable_worktree_parent_stays_under_disk_pressure_until_it_returns(
     limit_worktrees(&remote, TemporaryLimit::Bytes(GB)).await;
     local_device.has_measured_folders(
         [
-            (project_thread, Taken::by_a_worktree(2 * GB)),
-            (other_thread, Taken::by_a_worktree(2 * GB)),
+            (project_thread, ThreadStorage::by_a_worktree(2 * GB)),
+            (other_thread, ThreadStorage::by_a_worktree(2 * GB)),
         ]
         .into(),
-        Own::default(),
+        HostStorage::default(),
     );
     local_device.has_measured(now_ms(), &nearly_out_of_memory(), Uses::default());
 

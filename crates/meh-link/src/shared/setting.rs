@@ -2,7 +2,7 @@
 mod tests;
 
 use super::{AUTO_FIX, GITHUB, McpServer, Profile, State, Whose};
-use crate::{api::extensions::RunsOn, seen};
+use crate::{api::extensions::RunsOn, text_sanitize};
 use meh_proto::{
     extension::{ExtensionId, Origin, is_own, name_of},
     hlc::Stamp,
@@ -59,7 +59,7 @@ fn installed_after(gone: Stamp) -> String {
 }
 
 pub(crate) fn named(typed: &str) -> Result<String, CantSet> {
-    let name = seen::on_one_line(typed);
+    let name = text_sanitize::on_one_line(typed);
     if name.is_empty() {
         return Err(CantSet::because("Type a name."));
     }

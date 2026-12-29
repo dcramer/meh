@@ -1,4 +1,4 @@
-use crate::{api::Index, place, shared::Where};
+use crate::{api::Index, placement, shared::Where};
 use meh_proto::id::DeviceId;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,7 +18,7 @@ pub struct TagState {
 impl TagState {
     pub(in crate::api) fn named(index: &Index, tag: &str) -> Self {
         let state = &index.state;
-        let extension = place::wanted_by(tag, state);
+        let extension = placement::wanted_by(tag, state);
         let its = extension.as_ref().and_then(|id| state.about(id));
         let name = its.as_ref().map(|its| its.name.clone());
         let icon = its.as_ref().and_then(|its| its.icon.clone());
@@ -32,14 +32,14 @@ impl TagState {
     pub(in crate::api) fn all(index: &Index) -> BTreeMap<String, Self> {
         let mut all: BTreeMap<String, Self> = BTreeMap::new();
         for id in index.workers.keys() {
-            for tag in place::own_tags(index, *id) {
+            for tag in placement::own_tags(index, *id) {
                 all.entry(tag).or_default().by_itself.insert(*id);
             }
-            for tag in place::tags(index, *id) {
+            for tag in placement::tags(index, *id) {
                 all.entry(tag).or_default().on.insert(*id);
             }
         }
-        let takes_threads = place::matching(index, &Where::Anywhere);
+        let takes_threads = placement::matching(index, &Where::Anywhere);
         let takes_threads: BTreeSet<_> = takes_threads.into_iter().collect();
         for (tag, its) in &mut all {
             let mut devices = its.on.iter().filter_map(|id| index.state.devices.get(id));

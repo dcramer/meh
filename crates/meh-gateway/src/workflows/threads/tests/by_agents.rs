@@ -8,8 +8,8 @@ use crate::{
     workflows::for_agents::{self, AgentGateway},
 };
 use meh_link::{
-    answer::read,
     api::{Ask, PutAway, ask, threads::AnswerQuestion},
+    rpc::read,
 };
 use meh_proto::{event::Sender, id::QuestionId};
 
@@ -33,7 +33,7 @@ fn answer(from: ThreadId) -> ThreadCommand {
     }
 }
 
-type Telling = JoinHandle<std::result::Result<PutAway, Failure>>;
+type Telling = JoinHandle<std::result::Result<PutAway, RpcError>>;
 
 fn sender(thread: ThreadId) -> Sender {
     Sender {
@@ -201,9 +201,9 @@ async fn a_device_that_doesnt_know_a_threads_answer_refuses_it() {
     let mut its = Below::new();
     let telling = its.far_tells(answer(thread(7)));
     let came = its.queue.comes().await;
-    its.queue.refuses(came.order, FailureKind::TooOld).await;
+    its.queue.refuses(came.order, RpcErrorKind::TooOld).await;
     let refused = soon(telling).await.unwrap().unwrap_err();
-    assert_eq!(refused.kind, FailureKind::TooOld);
+    assert_eq!(refused.kind, RpcErrorKind::TooOld);
     its.queue.nothing_comes().await;
 }
 

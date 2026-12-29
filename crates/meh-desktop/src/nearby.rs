@@ -2,7 +2,7 @@ use crate::standing::ItsGateway;
 use mdns_sd::{ServiceDaemon, ServiceEvent};
 use meh_link::{
     api::{ANNOUNCED_AS, DEFAULT_PORT},
-    client, pretend,
+    client, dev_overrides,
 };
 use serde::Deserialize;
 use std::{
@@ -30,7 +30,7 @@ struct Maybe {
 pub async fn look(found: UnboundedSender<Found>) {
     let (say, mut addresses) = mpsc::unbounded_channel();
     let looks = async {
-        match pretend::nearby() {
+        match dev_overrides::nearby() {
             Some(all) => all.into_iter().for_each(|address| {
                 let is_beside = true;
                 let _ = say.send(Maybe { address, is_beside });

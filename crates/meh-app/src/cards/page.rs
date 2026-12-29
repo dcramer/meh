@@ -11,10 +11,10 @@ use meh_client::{
 };
 use meh_link::{
     api::{Fetch, threads::FetchFromPort},
+    copy::sentence,
     habitat::HabitatKind,
     listen::leads_near,
     pairing::Bytes,
-    words::sentence,
 };
 use meh_proto::id::ThreadId;
 use serde_json::{Value, json};

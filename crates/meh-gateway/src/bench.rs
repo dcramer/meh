@@ -38,16 +38,6 @@ use axum::{Router, extract::Request, response::Response};
 #[cfg(test)]
 use meh_daemon_common::agent_releases::{ReleaseSources, npm_registry::NpmRegistry};
 use meh_daemon_common::internet::Internet;
-use meh_link::{
-    answer::Failure,
-    api::{Index, Order, Report, What, WorkerInfo},
-    keys::DeviceKey,
-    pairing::{DeviceKind, Introduction},
-    shared::{
-        Connector, McpServer, Profile, State,
-        setting::{CantSet, Setting},
-    },
-};
 #[cfg(test)]
 use meh_link::{
     api::{
@@ -62,6 +52,16 @@ use meh_link::{
     },
     pairing::{Bytes, Code, Joining},
     tls::internet,
+};
+use meh_link::{
+    api::{Index, Order, Report, What, WorkerInfo},
+    keys::DeviceKey,
+    pairing::{DeviceKind, Introduction},
+    rpc::RpcError,
+    shared::{
+        Connector, McpServer, Profile, State,
+        setting::{CantSet, Setting},
+    },
 };
 #[cfg(test)]
 use meh_proto::{extension::Package, id::PermissionId};
@@ -784,7 +784,7 @@ impl Worker {
         self.reports(gateway, Report::Answer { order, result });
     }
 
-    pub fn refuses(&self, gateway: &Gateway, order: u64, why: Failure) {
+    pub fn refuses(&self, gateway: &Gateway, order: u64, why: RpcError) {
         let result = Err(why);
         self.reports(gateway, Report::Answer { order, result });
     }

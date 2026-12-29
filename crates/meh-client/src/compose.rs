@@ -15,7 +15,7 @@ use meh_link::{
         profiles::Room,
     },
     habitat::{HabitatKind, Wanted},
-    place, recent,
+    placement, recent_defaults,
     shared::{State, Where},
 };
 use meh_proto::{
@@ -77,16 +77,16 @@ pub struct Picked {
 impl Start {
     pub fn usual(index: &Index, project: ProjectId, last: Option<&Where>) -> Self {
         let could_run = |on: &Where| {
-            let may = place::may(index, project, on).unwrap_or_default();
+            let may = placement::may(index, project, on).unwrap_or_default();
             let mut online = may.into_iter().filter(|id| index.device(*id).is_there());
-            online.any(|id| place::can_start(index, id, project).is_ok())
+            online.any(|id| placement::can_start(index, id, project).is_ok())
         };
-        let recent = recent::device(index, project).map(|id| Where::Computer { id });
+        let recent = recent_defaults::device(index, project).map(|id| Where::Computer { id });
         let mut used = last.cloned().into_iter().chain(recent);
         let on = used.find(could_run).or_else(|| {
             let places = computers(index, project, last);
             let may = |place: &&Computer| {
-                place.is_there && place::runs(index, place.worker, project).is_ok()
+                place.is_there && placement::runs(index, place.worker, project).is_ok()
             };
             let place = places.iter().filter(may).find(|place| place.has_checkout);
             let place = place.or_else(|| places.iter().find(may)).or(places.first());
@@ -163,13 +163,13 @@ impl Start {
     pub fn for_project(&self, index: &Index, project: ProjectId, last: Option<&Where>) -> Self {
         let mut start = Self::usual(index, project, last);
         let profile = self.profile.filter(|_| self.picked.profile);
-        if let Some(profile) = profile.filter(|id| place::suits(&index.state, project, *id)) {
+        if let Some(profile) = profile.filter(|id| placement::suits(&index.state, project, *id)) {
             start.pick_profile(profile);
         }
         if let Some(on) = self.on.clone().filter(|_| self.picked.on) {
-            let may = place::may(index, project, &on).unwrap_or_default();
+            let may = placement::may(index, project, &on).unwrap_or_default();
             let mut may = may.into_iter();
-            if may.any(|id| place::can_start(index, id, project).is_ok()) {
+            if may.any(|id| placement::can_start(index, id, project).is_ok()) {
                 start.pick_place(on);
             }
         }
@@ -182,7 +182,7 @@ impl Start {
     pub fn complete(&mut self, index: &Index, project: ProjectId, last: Option<&Where>) -> bool {
         let guessed_wrong = self.guessed_before_its_folder_was_known(index, project);
         let before = self.clone();
-        let needs_a_model = |id| place::needs_a_model(index, id).is_some();
+        let needs_a_model = |id| placement::needs_a_model(index, id).is_some();
         if self.on.is_none() || self.profile.is_none() || guessed_wrong {
             let usual = Self::usual(index, project, last);
             if guessed_wrong {
@@ -231,21 +231,21 @@ impl Start {
         let choice = self.choice(index, project);
         let picked = self.profile.zip(choice).and_then(|(profile, choice)| {
             let model = Some(&*choice.model);
-            place::pick_or_wait_for_a_sign_in(index, project, profile, model, on).ok()
+            placement::pick_or_wait_for_a_sign_in(index, project, profile, model, on).ok()
         });
-        picked.or_else(|| place::sign_in_at(index, project, on))
+        picked.or_else(|| placement::sign_in_at(index, project, on))
     }
 }
 
 fn usual_profile(index: &Index, project: ProjectId, on: Option<&Where>) -> Option<ProfileId> {
-    let mut allowed = place::allowed(&index.state, project);
-    allowed.retain(|id| place::suits(&index.state, project, *id));
+    let mut allowed = placement::allowed(&index.state, project);
+    allowed.retain(|id| placement::suits(&index.state, project, *id));
     let ready = |id: &ProfileId| {
         let on = on.unwrap_or(&Where::Anywhere);
-        place::pick(index, project, *id, None, on).is_ok()
+        placement::pick(index, project, *id, None, on).is_ok()
     };
-    let has_a_model = |id: &ProfileId| place::needs_a_model(index, *id).is_none();
-    let last = recent::profile(index, project);
+    let has_a_model = |id: &ProfileId| placement::needs_a_model(index, *id).is_none();
+    let last = recent_defaults::profile(index, project);
     last.filter(has_a_model)
         .or_else(|| allowed.iter().copied().find(ready))
         .or_else(|| allowed.iter().copied().find(has_a_model))
@@ -375,9 +375,9 @@ pub struct Place {
 }
 
 pub fn places(index: &Index, project: ProjectId, last: Option<&Where>) -> [Vec<Place>; 3] {
-    let refused = |on: &Where| place::may(index, project, on).err();
+    let refused = |on: &Where| placement::may(index, project, on).err();
     let online = |on: &Where| {
-        place::matching(index, on)
+        placement::matching(index, on)
             .iter()
             .any(|id| index.device(*id).is_there())
     };
@@ -400,8 +400,8 @@ pub fn places(index: &Index, project: ProjectId, last: Option<&Where>) -> [Vec<P
     let offered = index.tags_where(|its| its.is_offered);
     let tags = offered.into_iter().map(|tag| {
         let on = Where::Tag { tag };
-        let could = place::may(index, project, &on);
-        let could = could.unwrap_or_else(|_| place::matching(index, &on));
+        let could = placement::may(index, project, &on);
+        let could = could.unwrap_or_else(|_| placement::matching(index, &on));
         let has = could
             .into_iter()
             .map(|id| name(index, id))
@@ -422,7 +422,8 @@ pub fn places(index: &Index, project: ProjectId, last: Option<&Where>) -> [Vec<P
             true => String::new(),
             false => "Offline".to_owned(),
         };
-        let why = refused(&on).or_else(|| place::can_start(index, computer.worker, project).err());
+        let why =
+            refused(&on).or_else(|| placement::can_start(index, computer.worker, project).err());
         place(on, about, why)
     });
     let one = one.collect();
@@ -463,7 +464,7 @@ fn is_only_missing_a_sign_in(
 ) -> bool {
     let its = index.state.profiles.get(&profile);
     its.is_some_and(|its| its.account.is_signed_in_on_each_device())
-        && place::allows(&index.state, project, profile)
+        && placement::allows(&index.state, project, profile)
         && !is_signed_in_at(index, project, profile, on)
 }
 
@@ -482,9 +483,10 @@ pub fn signs_in_on(
     on: &Where,
 ) -> Result<Option<DeviceId>, String> {
     let model = Some(model);
-    match place::pick_in(index, project, profile, model, on) {
+    match placement::pick_in(index, project, profile, model, on) {
         Err(why) if !why.may_be_later() => {
-            let waits = place::pick_in_or_wait_for_a_sign_in(index, project, profile, model, on);
+            let waits =
+                placement::pick_in_or_wait_for_a_sign_in(index, project, profile, model, on);
             waits.map(Some).map_err(|_| sentence(&why.words))
         }
         _ => Ok(None),
@@ -522,14 +524,14 @@ pub fn notice(index: &Index, project: ProjectId, start: &Start, now: u64) -> Opt
     if let Some(profile) = start.profile {
         let choice = start.choice(index, project);
         let model = choice.as_ref().map(|choice| &*choice.model);
-        let refused = place::pick(index, project, profile, model, on).err();
-        let gets_its_key = |id| place::gets_its_key(index, id, profile);
+        let refused = placement::pick(index, project, profile, model, on).err();
+        let gets_its_key = |id| placement::gets_its_key(index, id, profile);
         let may_be_later = refused.as_ref().is_some_and(|why| why.may_be_later());
         let waits_for_its_key = may_be_later && worker.is_some_and(gets_its_key);
         let refused = refused.filter(|_| !waits_for_its_key);
         let about_its_agent = worker
-            .filter(|id| place::runs(index, *id, project).is_ok())
-            .filter(|id| place::can_start(index, *id, project).is_ok())
+            .filter(|id| placement::runs(index, *id, project).is_ok())
+            .filter(|id| placement::can_start(index, *id, project).is_ok())
             .filter(|_| refused.is_none() || is_only_missing_a_sign_in(index, project, profile, on))
             .and_then(|id| {
                 about_its_agent(index, id, profile, refused.is_some(), waits_for_its_key)
@@ -670,19 +672,19 @@ pub fn candidates(
                 .collect()
         }
         false => {
-            let allowed = place::allowed(state, project).into_iter();
+            let allowed = placement::allowed(state, project).into_iter();
             allowed.map(|id| (id, project)).collect()
         }
     };
-    let there = on.and_then(|on| place::may(index, project, on).ok());
+    let there = on.and_then(|on| placement::may(index, project, on).ok());
     let is_off_there = |id: ProfileId| {
         let mut there = there.iter().flatten().peekable();
-        there.peek().is_some() && there.all(|on| place::why_off(index, Some(*on), id).is_some())
+        there.peek().is_some() && there.all(|on| placement::why_off(index, Some(*on), id).is_some())
     };
     let hidden = state.profiles_on().count() - allowed.len();
     let mut there = allowed;
     there.retain(|(id, _)| !is_off_there(*id));
-    there.retain(|(id, _)| place::needs_a_model(index, *id).is_none());
+    there.retain(|(id, _)| placement::needs_a_model(index, *id).is_none());
     let mut candidates: Vec<_> = there
         .into_iter()
         .map(|(id, project)| {
@@ -724,9 +726,9 @@ pub fn another_has_room(index: &Index, project: ProjectId, start: &Start, now: u
 }
 
 pub fn is_signed_in_at(index: &Index, project: ProjectId, profile: ProfileId, on: &Where) -> bool {
-    let may = place::may(index, project, on).unwrap_or_default();
+    let may = placement::may(index, project, on).unwrap_or_default();
     may.into_iter()
-        .any(|worker| place::is_ready(index, project, worker, profile))
+        .any(|worker| placement::is_ready(index, project, worker, profile))
 }
 
 #[cfg(test)]
@@ -745,12 +747,12 @@ mod tests {
             extensions::{ExtensionThere, RunsOn},
             settings::Change,
         },
+        disruption::would_stop,
         habitat::Sandboxes,
         keys::DeviceKey,
         pairing::DeviceKind,
-        place::Why,
+        placement::PlacementErrorKind,
         shared::{Device, Profile, Project, ProviderKey},
-        stops::would_stop,
     };
     use meh_proto::{
         event::Archived,
@@ -935,7 +937,7 @@ mod tests {
         let work = add_profile(&mut bench, 2, "Work");
         let of_work = bench.index.state.profiles.get_mut(&work).unwrap();
         of_work.group = Some("Work".into());
-        assert_eq!(recent::chats(&bench.index, Some(home)), None);
+        assert_eq!(recent_defaults::chats(&bench.index, Some(home)), None);
         let (own, of_work) = (bench.chats_in(None), bench.chats_in(Some("Work")));
         let info = WorkerInfo {
             online: true,
@@ -951,7 +953,7 @@ mod tests {
         };
         let laptop = add_computer(&mut bench, "laptop", info);
 
-        let usual = |picked| recent::chats(&bench.index, picked);
+        let usual = |picked| recent_defaults::chats(&bench.index, picked);
         assert_eq!(usual(Some(home)), Some(own));
         assert_eq!(usual(Some(work)), Some(of_work));
         assert_eq!(usual(None), Some(of_work), "only Work is signed in");
@@ -1752,8 +1754,9 @@ mod tests {
                 let (all, _) = candidates(&bench.index, project, None, NOW);
                 let offered: Vec<_> = all.iter().map(|its| its.profile).collect();
                 let can_start = |id: &ProfileId| {
-                    let picked = place::pick(&bench.index, project, *id, None, &Where::Anywhere);
-                    !picked.is_err_and(|its| its.why == Why::NoModel)
+                    let picked =
+                        placement::pick(&bench.index, project, *id, None, &Where::Anywhere);
+                    !picked.is_err_and(|its| its.why == PlacementErrorKind::NoModel)
                         && bench.index.state.is_on(*id)
                 };
                 let could: Vec<_> = both.into_iter().filter(can_start).collect();

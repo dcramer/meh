@@ -28,17 +28,6 @@ use crate::{
     shared::permissions::by_call,
     workflows::for_agents::{AgentGateway, answers},
 };
-use meh_link::{
-    answer::Failure,
-    api::{
-        Listed, Scope, WorkerInfo,
-        permissions::{
-            ApprovePermission, ChangedPermission, FORMAT, GetPermission, PermissionQuestion,
-            PermissionRequest, PermissionState, Question,
-        },
-    },
-    pairing::DeviceKind,
-};
 #[cfg(test)]
 use meh_link::{
     api::{
@@ -48,6 +37,17 @@ use meh_link::{
         permissions::{DeclinePermission, OutcomeReceipt, PermissionAnswer},
     },
     shared::State,
+};
+use meh_link::{
+    api::{
+        Listed, Scope, WorkerInfo,
+        permissions::{
+            ApprovePermission, ChangedPermission, FORMAT, GetPermission, PermissionQuestion,
+            PermissionRequest, PermissionState, Question,
+        },
+    },
+    pairing::DeviceKind,
+    rpc::RpcError,
 };
 #[cfg(test)]
 use meh_proto::event::PermissionEnd;
@@ -126,9 +126,9 @@ impl GuardedAction for RenameDevice {
             "slow" => MAY_PREPARE.acquire().await.unwrap().forget(),
             "fragile" => {
                 MAY_PREPARE.acquire().await.unwrap().forget();
-                return Err(Failure::from(BROKEN).into());
+                return Err(RpcError::from(BROKEN).into());
             }
-            "broken" => return Err(Failure::from(BROKEN).into()),
+            "broken" => return Err(RpcError::from(BROKEN).into()),
             _ => {}
         }
         Ok(())
@@ -164,7 +164,7 @@ pub fn changes() -> Vec<Change> {
             let its = all.find(|(_, its)| its.name == with.device);
             its.map(|(id, _)| *id)
         });
-        let device = device.ok_or_else(|| Failure::from("no device has that name"))?;
+        let device = device.ok_or_else(|| RpcError::from("no device has that name"))?;
         let name = with.name;
         if name == "?" {
             return Ok(Leads::Answers("Say which name.".to_owned()));

@@ -24,7 +24,7 @@ pub use links::Orders;
 use meh_daemon_common::log_error;
 use meh_harness::{now_ms, rpc, timed_command};
 #[cfg(test)]
-use meh_link::problem;
+use meh_link::cli_error;
 use shared::access::{Authenticated, WorkerCaller};
 pub use shared::streams::hand_on as hand_on_stream;
 pub use shared::{access::Caller, api::Routes};
@@ -46,13 +46,13 @@ use meh_daemon_common::{
     internet::Internet,
 };
 use meh_link::{
-    answer::{Failure, FailureKind},
     api::{
         Hidden, Index, Moved, Scope,
         members::{Did, NewCode},
     },
     keys::DeviceKey,
     pairing::{Code, DeviceKind, PairError},
+    rpc::{RpcError, RpcErrorKind},
     shared::{Device, setting::CantSet},
     tls::GatewayCertificate,
 };
@@ -115,7 +115,7 @@ pub enum GatewayError {
     #[error("{0} went offline before it answered. It may still have done it")]
     CutOff(String),
     #[error(transparent)]
-    Worker(#[from] Failure),
+    Worker(#[from] RpcError),
     #[error(transparent)]
     ChatGpt(#[from] components::agents::ChatGptError),
     #[error(transparent)]
@@ -134,14 +134,14 @@ impl GatewayError {
     }
 }
 
-impl From<GatewayError> for Failure {
+impl From<GatewayError> for RpcError {
     fn from(error: GatewayError) -> Self {
         let kind = match &error {
-            GatewayError::NoThread => FailureKind::NoThread,
-            GatewayError::Offline(_) | GatewayError::Moving(_) => FailureKind::Unreachable,
-            GatewayError::TooSlow(_) | GatewayError::CutOff(_) => FailureKind::TimedOut,
+            GatewayError::NoThread => RpcErrorKind::NoThread,
+            GatewayError::Offline(_) | GatewayError::Moving(_) => RpcErrorKind::Unreachable,
+            GatewayError::TooSlow(_) | GatewayError::CutOff(_) => RpcErrorKind::TimedOut,
             GatewayError::Worker(failure) => failure.kind,
-            _ => FailureKind::Other,
+            _ => RpcErrorKind::Other,
         };
         Self::new(kind, error.to_string())
     }
@@ -497,25 +497,25 @@ mod tests {
 
     #[test]
     fn a_failure_means_the_same_to_apps_and_to_agents() {
-        use crate::problem::{Exit, Problem};
+        use crate::cli_error::{CliError, ExitCode};
         use axum::{http::StatusCode, response::IntoResponse as _};
         let means = |error: &dyn Fn() -> GatewayError| {
-            let problem = Problem::from(Failure::from(error()));
+            let problem = CliError::from(RpcError::from(error()));
             assert_eq!(problem.text, error().to_string());
             (error().into_response().status(), problem.exit)
         };
-        let worker = |kind| means(&|| GatewayError::Worker(Failure::new(kind, "no")));
-        let offline = (StatusCode::SERVICE_UNAVAILABLE, Exit::Unreachable);
+        let worker = |kind| means(&|| GatewayError::Worker(RpcError::new(kind, "no")));
+        let offline = (StatusCode::SERVICE_UNAVAILABLE, ExitCode::Unreachable);
         assert_eq!(means(&|| GatewayError::Offline("atlas".into())), offline);
-        assert_eq!(worker(FailureKind::Unreachable), offline);
-        let slow = (StatusCode::GATEWAY_TIMEOUT, Exit::TimedOut);
+        assert_eq!(worker(RpcErrorKind::Unreachable), offline);
+        let slow = (StatusCode::GATEWAY_TIMEOUT, ExitCode::TimedOut);
         assert_eq!(means(&|| GatewayError::TooSlow("atlas".into())), slow);
-        assert_eq!(worker(FailureKind::TimedOut), slow);
-        let refused = (StatusCode::CONFLICT, Exit::Failed);
-        assert_eq!(worker(FailureKind::Other), refused);
-        assert_eq!(worker(FailureKind::TooOld), refused);
-        let gone = (StatusCode::NOT_FOUND, Exit::Failed);
+        assert_eq!(worker(RpcErrorKind::TimedOut), slow);
+        let refused = (StatusCode::CONFLICT, ExitCode::Failed);
+        assert_eq!(worker(RpcErrorKind::Other), refused);
+        assert_eq!(worker(RpcErrorKind::TooOld), refused);
+        let gone = (StatusCode::NOT_FOUND, ExitCode::Failed);
         assert_eq!(means(&|| GatewayError::NoThread), gone);
-        assert_eq!(worker(FailureKind::NoThread), gone);
+        assert_eq!(worker(RpcErrorKind::NoThread), gone);
     }
 }

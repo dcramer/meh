@@ -1,8 +1,8 @@
 use crate::words;
 use meh_link::{
     api::{Index, members, sign_ins::SignInTo, todos::What},
-    concern::{Concern, Suspended},
     pairing::DeviceKind,
+    trust_alert::{Suspended, TrustAlert},
 };
 use meh_proto::{
     id::{DeviceId, ProfileId},
@@ -11,7 +11,7 @@ use meh_proto::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum About {
-    Concern(Concern),
+    Concern(TrustAlert),
     SignIn(ProfileId),
 }
 
@@ -25,7 +25,7 @@ pub struct Ask {
 
 impl Ask {
     fn is_about_joining(&self) -> bool {
-        self.about == About::Concern(Concern::Joined)
+        self.about == About::Concern(TrustAlert::Joined)
     }
 }
 
@@ -34,7 +34,7 @@ pub enum Answer {
     Update,
     Remove,
     Suspend,
-    Settle(Concern),
+    Settle(TrustAlert),
     RunNoThreads,
     SignIn(ProfileId),
 }
@@ -64,30 +64,30 @@ fn words_for(about: About) -> Words {
     }
 }
 
-fn words_for_a_concern(concern: Concern) -> Words {
+fn words_for_a_concern(concern: TrustAlert) -> Words {
     match concern {
-        Concern::Joined => Words {
+        TrustAlert::Joined => Words {
             of_one: " joined",
             of_several: " joined",
             of_itself: "Joined",
             advice: "If it isn't yours, remove it in Settings.",
             settle: Some("It's mine"),
         },
-        Concern::CopiedKey => Words {
+        TrustAlert::CopiedKey => Words {
             of_one: "'s key is in two places",
             of_several: "' keys are in two places",
             of_itself: "Its key is in two places",
             advice: "Two devices use it. Block it in Settings.",
             settle: Some("Ignore"),
         },
-        Concern::Outdated => Words {
+        TrustAlert::Outdated => Words {
             of_one: " needs an update",
             of_several: " need an update",
             of_itself: "Needs an update",
             advice: NO_NEW_WORK,
             settle: None,
         },
-        Concern::Unknown => Words {
+        TrustAlert::Unknown => Words {
             of_one: " needs a look",
             of_several: " need a look",
             of_itself: "Needs a look",
@@ -174,11 +174,11 @@ pub fn detail(index: &Index, ask: &Ask, now: u64) -> String {
         Some(DeviceKind::Unknown) => "Another kind of device",
     };
     match ask.about {
-        About::Concern(Concern::Joined) => format!("{what}, {since}"),
-        About::Concern(Concern::CopiedKey) => {
+        About::Concern(TrustAlert::Joined) => format!("{what}, {since}"),
+        About::Concern(TrustAlert::CopiedKey) => {
             format!("Two devices use its key. Noticed {since}")
         }
-        About::Concern(Concern::Outdated | Concern::Unknown) => advice(ask.about).to_owned(),
+        About::Concern(TrustAlert::Outdated | TrustAlert::Unknown) => advice(ask.about).to_owned(),
         About::SignIn(profile) => {
             let Some(its) = index.state.profiles.get(&profile) else {
                 return String::new();
@@ -214,8 +214,10 @@ pub fn how_to_resume(gateway: &str) -> String {
 
 pub fn why_suspended(suspended: &Suspended) -> &'static str {
     match suspended.why {
-        Some(Concern::CopiedKey) => "Its key was copied. Remove it and add it again for a new one.",
-        Some(Concern::Joined | Concern::Outdated | Concern::Unknown) | None => {
+        Some(TrustAlert::CopiedKey) => {
+            "Its key was copied. Remove it and add it again for a new one."
+        }
+        Some(TrustAlert::Joined | TrustAlert::Outdated | TrustAlert::Unknown) | None => {
             "It's cut off until you unblock it."
         }
     }
@@ -231,7 +233,7 @@ mod tests {
     };
     use meh_proto::profile::Harness;
 
-    fn question(device: DeviceId, about: Concern, since_ms: u64) -> members::Question {
+    fn question(device: DeviceId, about: TrustAlert, since_ms: u64) -> members::Question {
         members::Question {
             device,
             about,
@@ -250,17 +252,17 @@ mod tests {
             all.map(|it| (it.device, it.answers)).collect::<Vec<_>>()
         };
         let settle = |id, about| (id, vec![Answer::Settle(about)]);
-        let copied = settle(worker, Concern::CopiedKey);
+        let copied = settle(worker, TrustAlert::CopiedKey);
         assert_eq!(
-            raised(worker, Concern::CopiedKey, 5),
+            raised(worker, TrustAlert::CopiedKey, 5),
             std::slice::from_ref(&copied),
             "what this app doesn't know it can't offer"
         );
-        let joined = settle(script, Concern::Joined);
-        assert_eq!(raised(script, Concern::Joined, 9), [copied, joined]);
-        assert_eq!(raised(own, Concern::Joined, 7), []);
+        let joined = settle(script, TrustAlert::Joined);
+        assert_eq!(raised(script, TrustAlert::Joined, 9), [copied, joined]);
+        assert_eq!(raised(own, TrustAlert::Joined, 7), []);
         let itself = (own, vec![Answer::Remove]);
-        assert_eq!(raised(own, Concern::CopiedKey, 8), [itself]);
+        assert_eq!(raised(own, TrustAlert::CopiedKey, 8), [itself]);
     }
 
     #[test]
@@ -315,29 +317,32 @@ mod tests {
     fn each_question_is_one_line_however_many_devices_it_is_about() {
         let names = |all: &[&str]| all.iter().map(ToString::to_string).collect::<Vec<_>>();
         let (one, two) = (names(&["gpu-01"]), names(&["gpu-01", "gpu-02"]));
-        assert_eq!(line(About::Concern(Concern::Joined), &one), "gpu-01 joined");
         assert_eq!(
-            line(About::Concern(Concern::Joined), &two),
+            line(About::Concern(TrustAlert::Joined), &one),
+            "gpu-01 joined"
+        );
+        assert_eq!(
+            line(About::Concern(TrustAlert::Joined), &two),
             "2 devices joined"
         );
         assert_eq!(
-            line(About::Concern(Concern::CopiedKey), &one),
+            line(About::Concern(TrustAlert::CopiedKey), &one),
             "gpu-01's key is in two places"
         );
         assert_eq!(
-            line(About::Concern(Concern::CopiedKey), &two),
+            line(About::Concern(TrustAlert::CopiedKey), &two),
             "2 devices' keys are in two places"
         );
         assert_eq!(
-            line(About::Concern(Concern::Outdated), &one),
+            line(About::Concern(TrustAlert::Outdated), &one),
             "gpu-01 needs an update"
         );
         assert_eq!(
-            line(About::Concern(Concern::Outdated), &two),
+            line(About::Concern(TrustAlert::Outdated), &two),
             "2 devices need an update"
         );
         assert_eq!(
-            line(About::Concern(Concern::Unknown), &one),
+            line(About::Concern(TrustAlert::Unknown), &one),
             "gpu-01 needs a look"
         );
         let sign_in = About::SignIn(ProfileId::made_at(1));

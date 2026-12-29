@@ -1,6 +1,6 @@
 use super::*;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header::CONTENT_TYPE};
-use meh_link::{api::members::Leave, concern::Concern, shared::Device};
+use meh_link::{api::members::Leave, shared::Device, trust_alert::TrustAlert};
 use std::{
     convert::Infallible,
     pin::Pin,
@@ -96,7 +96,7 @@ impl Net {
     }
 
     fn is_new(&self, who: &Client) -> bool {
-        self.device(who).concerns.contains_key(&Concern::Joined)
+        self.device(who).concerns.contains_key(&TrustAlert::Joined)
     }
 }
 
@@ -105,7 +105,7 @@ async fn says(who: &Client, asked: Asks) -> Result<(), ClientError> {
 }
 
 fn mine(who: &Client) -> Asks {
-    Asks::Settle(who.paired().device, Concern::Joined)
+    Asks::Settle(who.paired().device, TrustAlert::Joined)
 }
 
 fn suspends(who: &Client) -> Asks {

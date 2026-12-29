@@ -8,7 +8,7 @@ use meh_link::{
     },
     keys::DeviceKey,
     pairing::DeviceKind,
-    place,
+    placement,
     shared::Device as Paired,
 };
 use meh_proto::{
@@ -282,7 +282,7 @@ fn its_keys_say_which_step_comes_next() {
     group.at(1).agents.profiles.insert(first);
     assert_eq!(group.agent().starts_with, Some(first), "it has it");
     let mut runs_on = group.index.state.runs_on(PI).clone();
-    place::turn_device(&group.index, &mut runs_on, device(1), false);
+    placement::turn_device(&group.index, &mut runs_on, device(1), false);
     group.index.state.runs_on.insert(PI.to_owned(), runs_on);
     assert_eq!(group.agent().starts_with, None, "it's off there");
 }

@@ -1,5 +1,5 @@
 use crate::{
-    harness::{BillingKind, Key, Way, shown},
+    harness::{AuthMethodCopy, BillingKind, Key, shown},
     provider_keys::{Provider, providers},
     words,
 };
@@ -50,7 +50,7 @@ impl KeyFrom {
     }
 }
 
-pub fn plans(state: &State, agents: &[Harness]) -> Vec<(Harness, BillingKind, Way)> {
+pub fn plans(state: &State, agents: &[Harness]) -> Vec<(Harness, BillingKind, AuthMethodCopy)> {
     let ways = agents.iter().flat_map(|agent| {
         let shown = shown(state, *agent);
         let all = state.ways(*agent).signs_in_with.into_iter();

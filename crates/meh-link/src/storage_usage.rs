@@ -6,14 +6,14 @@ pub const CLEAN_UPS_KEPT_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Held {
+pub struct ExtensionStorage {
     pub goes_bytes: u64,
     pub stays_bytes: u64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Taken {
+pub struct ThreadStorage {
     #[serde(skip_serializing_if = "is_nothing")]
     pub worktree_bytes: u64,
     #[serde(skip_serializing_if = "is_nothing")]
@@ -25,14 +25,14 @@ pub struct Taken {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub worked_in_ms: Option<u64>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub extensions: BTreeMap<String, Held>,
+    pub extensions: BTreeMap<String, ExtensionStorage>,
 }
 
 fn is_nothing(bytes: &u64) -> bool {
     *bytes == 0
 }
 
-pub fn drop_the_smallest_records(all: &mut BTreeMap<ThreadId, Taken>, most: usize) {
+pub fn drop_the_smallest_records(all: &mut BTreeMap<ThreadId, ThreadStorage>, most: usize) {
     let just_a_record = all.iter().filter(|(_, its)| its.temporary_bytes() == 0);
     let mut sizes: Vec<_> = just_a_record
         .map(|(thread, its)| (Reverse(its.record_bytes()), *thread))
@@ -43,7 +43,7 @@ pub fn drop_the_smallest_records(all: &mut BTreeMap<ThreadId, Taken>, most: usiz
     }
 }
 
-impl Taken {
+impl ThreadStorage {
     pub fn by_a_worktree(worktree_bytes: u64) -> Self {
         Self {
             worktree_bytes,
@@ -77,7 +77,7 @@ impl Taken {
         let stays = stays.map(|(id, its)| {
             (
                 id.clone(),
-                Held {
+                ExtensionStorage {
                     goes_bytes: 0,
                     ..*its
                 },
@@ -94,7 +94,7 @@ impl Taken {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Own {
+pub struct HostStorage {
     pub worktrees_bytes: u64,
     pub repositories_bytes: u64,
     pub conversations_bytes: u64,
@@ -108,7 +108,7 @@ pub struct Own {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Why {
+pub enum CleanupReason {
     Archived,
     Unused,
     LowDisk,
@@ -119,7 +119,7 @@ pub enum Why {
 pub struct CleanUp {
     pub thread: ThreadId,
     pub at_ms: u64,
-    pub why: Why,
+    pub why: CleanupReason,
     pub bytes: u64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extensions: Vec<String>,
@@ -133,15 +133,20 @@ mod tests {
 
     #[test]
     fn the_biggest_records_are_kept_beside_everything_temporary() {
-        let record = |sessions_bytes| Taken {
+        let record = |sessions_bytes| ThreadStorage {
             sessions_bytes,
-            ..Taken::default()
+            ..ThreadStorage::default()
         };
-        let sizes = [record(5), record(9), Taken::by_a_worktree(1), record(7)];
+        let sizes = [
+            record(5),
+            record(9),
+            ThreadStorage::by_a_worktree(1),
+            record(7),
+        ];
         let ids = (0..).map(ThreadId::made_at);
         let mut all: BTreeMap<_, _> = ids.zip(sizes).collect();
         drop_the_smallest_records(&mut all, 2);
-        let mut left: Vec<_> = all.values().map(Taken::all_bytes).collect();
+        let mut left: Vec<_> = all.values().map(ThreadStorage::all_bytes).collect();
         left.sort_unstable();
         assert_eq!(left, [1, 7, 9]);
         let sent = serde_json::to_string(&record(5)).unwrap();
@@ -150,11 +155,11 @@ mod tests {
 
     #[test]
     fn what_an_extension_cant_make_again_stays_after_a_clean_up() {
-        let held = |goes_bytes, stays_bytes| Held {
+        let held = |goes_bytes, stays_bytes| ExtensionStorage {
             goes_bytes,
             stays_bytes,
         };
-        let taken = Taken {
+        let taken = ThreadStorage {
             worktree_bytes: 100,
             files_bytes: 10,
             output_bytes: 1_000,
@@ -166,7 +171,8 @@ mod tests {
             ]
             .into(),
         };
-        let sizes = |its: &Taken| (its.all_bytes(), its.temporary_bytes(), its.goes_bytes());
+        let sizes =
+            |its: &ThreadStorage| (its.all_bytes(), its.temporary_bytes(), its.goes_bytes());
         assert_eq!(sizes(&taken), (3_134, 134, 121));
         let after = taken.once_cleaned_up();
         assert_eq!(sizes(&after), (3_013, 13, 0));

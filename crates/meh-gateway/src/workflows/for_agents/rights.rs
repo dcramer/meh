@@ -1,7 +1,7 @@
 use crate::{GatewayError, Result, shared::access::is_for};
 use meh_link::{
     api::{Ask, Index, StartThread, ThreadCommand, ancestors, ask},
-    place,
+    placement,
 };
 use meh_proto::id::{DeviceId, ProjectId, ThreadId};
 
@@ -52,7 +52,9 @@ impl Rights<'_> {
     fn are_in_reach(&self, one: ThreadId, other: ThreadId) -> bool {
         let index = self.index;
         let both = index.threads.get(&one).zip(index.threads.get(&other));
-        both.is_none_or(|(one, other)| place::may_reach(&index.state, one.project, other.project))
+        both.is_none_or(|(one, other)| {
+            placement::may_reach(&index.state, one.project, other.project)
+        })
     }
 
     fn may_have(&self, project: ProjectId) -> Result<()> {
@@ -77,7 +79,7 @@ impl Rights<'_> {
         let parent = parent.and_then(|parent| self.index.threads.get(&parent));
         let state = &self.index.state;
         let is_beside = parent.is_none_or(|parent| {
-            let is_beside = || place::is_beside(state, parent.project, start.project);
+            let is_beside = || placement::is_beside(state, parent.project, start.project);
             parent.project == start.project || !parent.summary.is_sandboxed && is_beside()
         });
         let sender = start.sender.as_ref();
@@ -150,7 +152,7 @@ impl Rights<'_> {
                 only_if(!is_known || self.runs(news.thread), NOT_ITS_OWN)?;
                 let both = news.from_project.zip(index.threads.get(&news.parent));
                 let said_where = both.is_none_or(|(from, parent)| {
-                    place::may_reach(&index.state, from, parent.project)
+                    placement::may_reach(&index.state, from, parent.project)
                 });
                 let its = index.threads.get(&news.thread);
                 let is_below = its.is_none_or(|its| its.summary.parent == Some(news.parent));

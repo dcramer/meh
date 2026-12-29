@@ -32,7 +32,6 @@ use carrying_out::carries_out;
 use changes::{handler_of, is_unreadable};
 use delivering::delivers;
 use meh_link::{
-    answer::Failure,
     api::{
         Listed, News,
         permissions::{
@@ -40,6 +39,7 @@ use meh_link::{
             PermissionQuestion, PermissionState,
         },
     },
+    rpc::RpcError,
     shared::{Whose, setting::CantSet},
 };
 use meh_proto::id::{DeviceId, MessageId, PermissionId, ThreadId};
@@ -57,7 +57,7 @@ pub fn routes() -> Routes {
 }
 
 fn refused(why: impl Into<String>) -> GatewayError {
-    Failure::from(why.into()).into()
+    RpcError::from(why.into()).into()
 }
 
 fn found(view: &View, id: PermissionId) -> Result<StoredRequest> {

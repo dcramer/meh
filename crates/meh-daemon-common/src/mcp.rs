@@ -1,6 +1,6 @@
 use crate::rpc;
 use era::{Greeted, Speaks};
-use meh_link::names::{was_kept_from_cloud_metadata, was_kept_from_nearby};
+use meh_link::dns_guard::{was_kept_from_cloud_metadata, was_kept_from_nearby};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::{

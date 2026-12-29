@@ -3,32 +3,32 @@ use crate::{runner::Uses, system_load::LoadHistory};
 use meh_daemon_common::formatting::error_string;
 use meh_link::{
     api::{Report, ask},
-    disk::{CleanUp, Own, Taken},
-    load::Load,
+    storage_usage::{CleanUp, HostStorage, ThreadStorage},
+    system_load::SystemLoad,
 };
 use meh_proto::id::ThreadId;
 use std::collections::BTreeMap;
 
-type Sizes = BTreeMap<ThreadId, Taken>;
+type Sizes = BTreeMap<ThreadId, ThreadStorage>;
 
 #[derive(Default)]
 pub(super) struct Measured {
     history: LoadHistory,
     uses: Option<Uses>,
     folders: Option<Sizes>,
-    own: Option<Own>,
+    own: Option<HostStorage>,
     cleanup_log: Option<Vec<CleanUp>>,
 }
 
 #[derive(Default)]
 struct Had {
     folders: Option<Sizes>,
-    own: Option<Own>,
+    own: Option<HostStorage>,
     cleanup_log: Option<Vec<CleanUp>>,
 }
 
 impl LocalDevice {
-    pub fn set_load(&self, load: Load) {
+    pub fn set_load(&self, load: SystemLoad) {
         let mut held = self.0.held.lock().unwrap();
         if held.load.as_ref() != Some(&load) {
             held.load = Some(load.clone());
@@ -44,7 +44,7 @@ impl LocalDevice {
             let most_turns = self.0.worker.most_turns();
             let load = self.0.held.lock().unwrap().load.clone();
             if let Some(load) = load {
-                self.set_load(Load { most_turns, ..load });
+                self.set_load(SystemLoad { most_turns, ..load });
             }
             if room.changed().await.is_err() {
                 return;
@@ -52,7 +52,7 @@ impl LocalDevice {
         }
     }
 
-    pub fn has_measured(&self, now_ms: u64, load: &Load, uses: Uses) {
+    pub fn has_measured(&self, now_ms: u64, load: &SystemLoad, uses: Uses) {
         self.0.measured.send_modify(|measured| {
             measured.history.add(now_ms, load, &uses);
             measured.uses = Some(uses);
@@ -69,7 +69,7 @@ impl LocalDevice {
         Some(uses.memory.get(&thread).copied().unwrap_or(0))
     }
 
-    pub fn has_measured_folders(&self, mut sizes: Sizes, own: Own) {
+    pub fn has_measured_folders(&self, mut sizes: Sizes, own: HostStorage) {
         self.0.measured.send_modify(|measured| {
             for (thread, had) in measured.folders.take().unwrap_or_default() {
                 if let Some(its) = sizes.get_mut(&thread) {
@@ -84,7 +84,7 @@ impl LocalDevice {
 
     fn says_whats_taken(&self) {
         let sizes = self.folder_sizes().unwrap_or_default();
-        let bytes = sizes.values().map(Taken::temporary_bytes).sum();
+        let bytes = sizes.values().map(ThreadStorage::temporary_bytes).sum();
         self.set_info(|info| info.threads.disk_bytes = bytes);
     }
 

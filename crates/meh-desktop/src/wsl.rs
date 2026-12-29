@@ -280,7 +280,7 @@ fn failed(error: std::io::Error) -> LocalError {
 mod tests {
     use super::*;
     #[cfg(unix)]
-    use meh_link::{client::Paired, keys::DeviceKey, pairing::Bytes, problem::Reason};
+    use meh_link::{cli_error::ErrorReason, client::Paired, keys::DeviceKey, pairing::Bytes};
 
     #[test]
     fn only_systems_people_work_in_are_offered() {
@@ -348,7 +348,7 @@ echo "Joined atlas""#;
         };
         let refused = complaint(&join(&taken));
         assert_eq!(refused.to_string(), "it belongs to office");
-        let whose = Reason::HasAnotherGateway {
+        let whose = ErrorReason::HasAnotherGateway {
             gateway: "office".into(),
             answers: true,
         };

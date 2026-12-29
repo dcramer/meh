@@ -383,8 +383,8 @@ fn devices(db: &Connection, its: &Those) {
     });
     add(db, "models", models);
     let measured = json!({
-        "worker": its.device, "load": meh_link::load::Load::default(), "memory": {},
-        "disk": {}, "cpu": {}, "own": meh_link::disk::Own::default(),
+        "worker": its.device, "load": meh_link::system_load::SystemLoad::default(), "memory": {},
+        "disk": {}, "cpu": {}, "own": meh_link::storage_usage::HostStorage::default(),
     });
     add(db, "measured", measured);
     let moment = json!({

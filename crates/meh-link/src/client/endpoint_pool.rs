@@ -26,17 +26,17 @@ const BETWEEN_LOOKS: Duration = Duration::from_secs(1);
 pub const IN_FLIGHT_PER_STREAM: u32 = 128 * 1024;
 const IN_FLIGHT: u32 = 256 * 1024;
 
-pub(super) struct Way {
+pub(super) struct ActiveEndpoint {
     pub address: String,
     pub http: reqwest::Client,
     pub number: u64,
 }
 
-pub(super) struct Ways {
+pub(super) struct EndpointPool {
     tls: rustls::ClientConfig,
     addresses: std::sync::Mutex<Vec<String>>,
     on_a_vpn: std::sync::Mutex<Vec<String>>,
-    held: Mutex<Option<Arc<Way>>>,
+    held: Mutex<Option<Arc<ActiveEndpoint>>>,
     live: watch::Sender<u64>,
     hints: watch::Sender<u64>,
     looked: Mutex<Option<Instant>>,
@@ -53,7 +53,7 @@ async fn answers(http: &reqwest::Client, address: &str) -> Result<()> {
         .map(drop)
 }
 
-impl Ways {
+impl EndpointPool {
     pub fn new(mut tls: rustls::ClientConfig, addresses: Vec<String>) -> Self {
         tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
         Self {
@@ -106,7 +106,7 @@ impl Ways {
         self.hints.subscribe()
     }
 
-    pub async fn get(&self) -> Result<Arc<Way>> {
+    pub async fn get(&self) -> Result<Arc<ActiveEndpoint>> {
         let mut held = self.held.lock().await;
         if let Some(way) = held.as_ref()
             && *self.live.borrow() == way.number
@@ -123,7 +123,11 @@ impl Ways {
         Ok(self.keep(&mut held, way))
     }
 
-    fn keep(&self, held: &mut Option<Arc<Way>>, way: Way) -> Arc<Way> {
+    fn keep(
+        &self,
+        held: &mut Option<Arc<ActiveEndpoint>>,
+        way: ActiveEndpoint,
+    ) -> Arc<ActiveEndpoint> {
         self.change_addresses(|addresses| {
             if let Some(at) = addresses.iter().position(|known| *known == way.address) {
                 addresses[..=at].rotate_right(1);
@@ -136,7 +140,7 @@ impl Ways {
         way
     }
 
-    pub fn lost(&self, way: &Way) {
+    pub fn lost(&self, way: &ActiveEndpoint) {
         self.live.send_if_modified(|live| {
             let was_live = *live == way.number;
             if was_live {
@@ -156,7 +160,7 @@ impl Ways {
         built(client)
     }
 
-    async fn race(&self) -> Result<Way> {
+    async fn race(&self) -> Result<ActiveEndpoint> {
         let addresses = self.addresses();
         let Some(address) = addresses.first().cloned() else {
             return Err(ClientError::Lost);
@@ -167,7 +171,7 @@ impl Ways {
             .unwrap_or(Err(nobody))
     }
 
-    async fn first_to_answer(&self, addresses: Vec<String>) -> Result<Way> {
+    async fn first_to_answer(&self, addresses: Vec<String>) -> Result<ActiveEndpoint> {
         let mut waiting = addresses.into_iter();
         let mut racing = JoinSet::new();
         let mut why = None;
@@ -176,7 +180,7 @@ impl Ways {
                 let http = self.http()?;
                 let number = self.made.fetch_add(1, Ordering::Relaxed);
                 racing.spawn(async move {
-                    answers(&http, &address).await.map(|()| Way {
+                    answers(&http, &address).await.map(|()| ActiveEndpoint {
                         address,
                         http,
                         number,

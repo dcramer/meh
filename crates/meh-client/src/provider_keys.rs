@@ -13,9 +13,9 @@ use meh_link::{
         provider_keys::{CreditLeft, Family, KeysModel, KeysModels, Price},
         settings::Change,
     },
-    find::score,
-    place::needs_a_model,
+    placement::needs_a_model,
     shared::{MOST_MODELS, Profile, State},
+    thread_search::score,
 };
 use meh_proto::{
     id::{KeyId, ProfileId},

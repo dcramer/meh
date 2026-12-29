@@ -8,10 +8,10 @@ use crate::{
 };
 use meh_daemon_common::{files::CanSee, formatting::error_string};
 use meh_link::{
-    answer::Failure,
     api::{Commits, StartThread, order, parcels::Parcel},
     habitat::{HabitatKind, could_be_in},
-    place,
+    placement,
+    rpc::RpcError,
     shared::{Project, shares},
 };
 use meh_proto::{
@@ -38,7 +38,7 @@ impl LocalDevice {
         &self,
         asked: order::Start,
         device: Option<DeviceId>,
-    ) -> Result<ThreadId, Failure> {
+    ) -> Result<ThreadId, RpcError> {
         if let Some(extension) = &asked.extension {
             self.works_here(extension).await?;
         }
@@ -60,7 +60,7 @@ impl LocalDevice {
         from: Option<Commits>,
         parcel: Option<Parcel>,
         device: Option<DeviceId>,
-    ) -> Result<ThreadId, Failure> {
+    ) -> Result<ThreadId, RpcError> {
         self.start_from(start, Base::Parent(from), parcel, device)
             .await
     }
@@ -71,7 +71,7 @@ impl LocalDevice {
         base: Base,
         parcel: Option<Parcel>,
         device: Option<DeviceId>,
-    ) -> Result<ThreadId, Failure> {
+    ) -> Result<ThreadId, RpcError> {
         let only = self.0.worker.only_start(start.id).await;
         if self.0.worker.has_begun(start.id)? {
             return Ok(start.id);
@@ -207,7 +207,7 @@ impl LocalDevice {
     fn may_run(&self, project: &Project) -> Result<(), String> {
         let held = self.0.held.lock().unwrap();
         let own = held.settings.state().devices.get(&self.0.own);
-        place::may_run(own.ok_or("this device was removed")?, project)
+        placement::may_run(own.ok_or("this device was removed")?, project)
     }
 
     async fn new_sandbox(

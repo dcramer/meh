@@ -1,7 +1,7 @@
 use super::{Page, Server, ServerTarget, app_resource_uri};
 use crate::local_device::LocalDevice;
 use meh_cards::card_meta::{self, CARD, CardMeta};
-use meh_link::seen;
+use meh_link::text_sanitize;
 use meh_proto::{
     cards::Kind,
     content::{Block, Card, Data, Drawn, File},
@@ -225,7 +225,7 @@ impl ResultDisplayLoader<'_> {
         let answer = match timeout_at(deadline, request).await {
             Ok(Ok(answer)) => answer,
             Ok(Err(why)) => {
-                let why = seen::on_one_line(&why.message);
+                let why = text_sanitize::on_one_line(&why.message);
                 return Err(format!("its {which} couldn't be read: {why}"));
             }
             Err(_) => return Err(format!("reading its {which} took too long")),

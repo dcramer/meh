@@ -17,8 +17,10 @@ use meh_link::{
     client::Client,
     notice::{Notice, Notices, newest_nightly},
     pairing::Bytes,
-    release::{BuildNumber, Channel, Coming, Feed, FetchError, Keys, LOOK, ReleaseError, Version},
-    set::{Set, SetText},
+    release::{
+        BuildNumber, Channel, Coming, Feed, FetchError, LOOK, ReleaseError, ReleaseKeys, Version,
+    },
+    release_manifest::{ReleaseManifest, SignedManifest},
 };
 use meh_proto::system::System;
 use rollback::{Failed, LastFailure, Trial};
@@ -129,7 +131,7 @@ pub struct Updater {
     nightly: watch::Sender<Option<Notice>>,
     nightlies: Option<Notices>,
     feed: Feed,
-    keys: Option<Keys>,
+    keys: Option<ReleaseKeys>,
     running: watch::Sender<Option<Running>>,
     incoming_build: Arc<Mutex<Option<IncomingBuild>>>,
 }
@@ -149,7 +151,7 @@ impl Default for Updater {
             nightly: watch::Sender::new(None),
             nightlies: None,
             feed: Feed::default(),
-            keys: Keys::BUILT_IN,
+            keys: ReleaseKeys::BUILT_IN,
             running: watch::Sender::new(None),
             incoming_build: Arc::default(),
         }
@@ -158,7 +160,7 @@ impl Default for Updater {
 
 impl Updater {
     pub fn new(home: &Home) -> Self {
-        let updates = match Keys::BUILT_IN {
+        let updates = match ReleaseKeys::BUILT_IN {
             Some(keys) => Self::checked_with(keys, home),
             None => Self::default(),
         };
@@ -171,7 +173,7 @@ impl Updater {
         updates
     }
 
-    pub fn checked_with(keys: Keys, home: &Home) -> Self {
+    pub fn checked_with(keys: ReleaseKeys, home: &Home) -> Self {
         Self {
             keys: Some(keys),
             notices: Some(Notices::of_releases(keys, &home.0)),
@@ -198,7 +200,7 @@ impl Updater {
         });
     }
 
-    pub fn keys(&self) -> Option<Keys> {
+    pub fn keys(&self) -> Option<ReleaseKeys> {
         self.keys
     }
 
@@ -239,18 +241,21 @@ impl Updater {
         }
     }
 
-    pub async fn list_on(&self, channel: Channel) -> Result<Option<(SetText, Set)>, ReleaseError> {
+    pub async fn list_on(
+        &self,
+        channel: Channel,
+    ) -> Result<Option<(SignedManifest, ReleaseManifest)>, ReleaseError> {
         let (Some(offer), Some(keys)) = (self.offered(channel), self.keys) else {
             return Ok(None);
         };
         let (text, signature) = self.feed.signed(offer.version).await?;
-        let set = Set::signed(&text, &signature, keys)?;
+        let set = ReleaseManifest::signed(&text, &signature, keys)?;
         let is_it =
             set.version == offer.version && set.number == offer.build && set.is_for == offer.is_for;
         if !is_it {
             return Err(ReleaseError::Unreadable);
         }
-        let text = SetText {
+        let text = SignedManifest {
             text: String::from_utf8(text).map_err(|_| ReleaseError::Unreadable)?,
             signature: Some(Bytes(signature)),
             notice: offer.notice,
@@ -349,7 +354,9 @@ impl Updater {
         let wanted = Wanted {
             version,
             is_for: match &build.proof {
-                Some(proof) => Set::read(&proof.release).map_or(Channel::Nightly, |it| it.is_for),
+                Some(proof) => {
+                    ReleaseManifest::read(&proof.release).map_or(Channel::Nightly, |it| it.is_for)
+                }
                 None => Channel::Dev,
             },
             received: Arc::new(file),
@@ -755,7 +762,7 @@ mod tests {
 
     fn released() -> Updater {
         Updater {
-            keys: Some(Keys::of_releases("")),
+            keys: Some(ReleaseKeys::of_releases("")),
             ..Updater::default()
         }
     }
@@ -952,7 +959,7 @@ mod tests {
     #[tokio::test]
     async fn a_release_takes_the_one_thats_on_offer_from_anyone() {
         let (home, ours, other) = (new_home(), Signer::new(), Signer::new());
-        let keys = Keys::of_releases(ours.public().leak());
+        let keys = ReleaseKeys::of_releases(ours.public().leak());
         let notice = |at, version| ours.notice(at, version, 99_000);
         let updates = Updater::checked_with(keys, &home);
         updates.running.send_replace(Some(running()));

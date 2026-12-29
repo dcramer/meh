@@ -73,7 +73,7 @@ use meh_daemon_common::{
     formatting::error_string, home::Home, keyed_lock::KeyedLock, native_agents::uses_adapter,
     update::Updater,
 };
-use meh_link::{api::order, load::Load};
+use meh_link::{api::order, system_load::SystemLoad};
 use meh_proto::{
     compat_serde::PreserveUnknown,
     id::{DeviceId, ParcelId, ProfileId, ThreadId},
@@ -145,7 +145,7 @@ struct Held {
     settings: Settings,
     device_info: DeviceInfo,
     folders: Folders,
-    load: Option<Load>,
+    load: Option<SystemLoad>,
     checkouts: Checkouts,
     places: PreserveUnknown<Vec<Place>>,
     asked: Option<BTreeSet<Harness>>,

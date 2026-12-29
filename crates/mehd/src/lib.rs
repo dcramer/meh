@@ -22,7 +22,7 @@ mod names;
 pub mod open_files;
 mod panels;
 mod panics;
-pub use meh_link::problem;
+pub use meh_link::cli_error;
 #[cfg(test)]
 mod consistent_status_tests;
 #[cfg(test)]

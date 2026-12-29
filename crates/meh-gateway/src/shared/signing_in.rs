@@ -1,4 +1,4 @@
-use meh_link::coming_back::PATH;
+use meh_link::oauth_callback::PATH;
 
 pub const NOT_OPEN: &str = "that sign-in isn't open any more. Start again";
 

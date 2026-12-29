@@ -14,7 +14,9 @@ use super::{
     threads::{Held, ThreadsThere},
     updates::UpdateThere,
 };
-use crate::{habitat::HabitatsThere, hardware::Hardware, load::LoadReport, release::BuildNumber};
+use crate::{
+    habitat::HabitatsThere, hardware::Hardware, release::BuildNumber, system_load::LoadReport,
+};
 use meh_proto::{
     extension::API,
     id::{DeviceId, ThreadId},

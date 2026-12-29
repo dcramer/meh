@@ -2,21 +2,21 @@ use super::load::PANE;
 use crate::{look::look, shell::Shell, ui};
 use gpui_kit::*;
 use meh_client::{load::Step, words::clock};
-use meh_link::load::{Load, Moment, Short, memory_size};
+use meh_link::system_load::{LoadSample, ResourcePressure, SystemLoad, memory_size};
 
 const LABEL: f32 = 16.;
 const ABOVE_TIMES: f32 = 6.;
 const TALLEST: f32 = PANE - LABEL / 2. - ABOVE_TIMES - LABEL;
 const PARTS: usize = 4;
 
-fn shares(what: Short, moment: &Moment, load: &Load) -> (f32, f32) {
+fn shares(what: ResourcePressure, moment: &LoadSample, load: &SystemLoad) -> (f32, f32) {
     let of_memory = |bytes: u64| bytes as f32 / load.memory.all_bytes.max(1) as f32;
     match what {
-        Short::Memory => {
+        ResourcePressure::Memory => {
             let others = moment.memory_bytes.saturating_sub(moment.threads_bytes);
             (of_memory(moment.threads_bytes), of_memory(others))
         }
-        Short::Cpu | Short::Disk => {
+        ResourcePressure::Cpu | ResourcePressure::Disk => {
             let threads = moment.threads_cpu_percent.unwrap_or(0);
             let others = moment.cpu_percent.saturating_sub(threads);
             (f32::from(threads) / 100., f32::from(others) / 100.)
@@ -24,11 +24,11 @@ fn shares(what: Short, moment: &Moment, load: &Load) -> (f32, f32) {
     }
 }
 
-fn says(what: Short, moment: &Moment) -> String {
+fn says(what: ResourcePressure, moment: &LoadSample) -> String {
     let split =
         |threads: String, others: String| format!("Threads {threads}, everything else {others}");
     match (what, moment.threads_cpu_percent) {
-        (Short::Memory, _) => {
+        (ResourcePressure::Memory, _) => {
             let others = moment.memory_bytes.saturating_sub(moment.threads_bytes);
             split(memory_size(moment.threads_bytes), memory_size(others))
         }
@@ -40,28 +40,36 @@ fn says(what: Short, moment: &Moment) -> String {
     }
 }
 
-fn scale(what: Short, load: &Load) -> [String; 3] {
+fn scale(what: ResourcePressure, load: &SystemLoad) -> [String; 3] {
     match what {
-        Short::Memory => {
+        ResourcePressure::Memory => {
             let half = memory_size(load.memory.all_bytes.next_multiple_of(1 << 30) / 2);
             [load.memory_in_all(), half, "0".into()]
         }
-        Short::Cpu | Short::Disk => ["100%".into(), "50%".into(), "0".into()],
+        ResourcePressure::Cpu | ResourcePressure::Disk => ["100%".into(), "50%".into(), "0".into()],
     }
 }
 
-fn told(what: Short, day: &[Step]) -> String {
+fn told(what: ResourcePressure, day: &[Step]) -> String {
     let moments = day.iter().filter_map(|step| step.moment);
     let (name, most) = match what {
-        Short::Memory => ("Memory", moments.max_by_key(|it| it.memory_bytes)),
-        Short::Cpu | Short::Disk => ("CPU", moments.max_by_key(|it| it.cpu_percent)),
+        ResourcePressure::Memory => ("Memory", moments.max_by_key(|it| it.memory_bytes)),
+        ResourcePressure::Cpu | ResourcePressure::Disk => {
+            ("CPU", moments.max_by_key(|it| it.cpu_percent))
+        }
     };
     let most = most.map(|it| format!(". Most at {}: {}", clock(it.at_ms), says(what, &it)));
     format!("{name} over 24 hours{}", most.unwrap_or_default())
 }
 
 impl Shell {
-    pub(super) fn draw_day(&self, what: Short, load: &Load, day: &[Step], cx: &App) -> AnyElement {
+    pub(super) fn draw_day(
+        &self,
+        what: ResourcePressure,
+        load: &SystemLoad,
+        day: &[Step],
+        cx: &App,
+    ) -> AnyElement {
         let look = look(cx);
         let faint = |words: String| {
             ui::quiet(words, cx)
@@ -147,34 +155,40 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::load::Room;
+    use meh_link::system_load::Capacity;
     use std::prelude::v1::test;
 
     #[test]
     fn whats_used_is_split_into_threads_and_everything_else() {
-        let load = Load {
-            memory: Room {
+        let load = SystemLoad {
+            memory: Capacity {
                 left_bytes: 0,
                 all_bytes: 64 << 30,
             },
-            ..Load::default()
+            ..SystemLoad::default()
         };
-        let mut moment = Moment {
+        let mut moment = LoadSample {
             at_ms: 0,
             cpu_percent: 25,
             threads_cpu_percent: None,
             memory_bytes: 48 << 30,
             threads_bytes: 32 << 30,
         };
-        assert_eq!(shares(Short::Memory, &moment, &load), (0.5, 0.25));
-        assert_eq!(shares(Short::Cpu, &moment, &load), (0., 0.25));
-        let memory = says(Short::Memory, &moment);
+        assert_eq!(
+            shares(ResourcePressure::Memory, &moment, &load),
+            (0.5, 0.25)
+        );
+        assert_eq!(shares(ResourcePressure::Cpu, &moment, &load), (0., 0.25));
+        let memory = says(ResourcePressure::Memory, &moment);
         assert_eq!(memory, "Threads 32 GB, everything else 16 GB");
-        assert_eq!(scale(Short::Memory, &load), ["64 GB", "32 GB", "0"]);
-        assert_eq!(says(Short::Cpu, &moment), "25%");
+        assert_eq!(
+            scale(ResourcePressure::Memory, &load),
+            ["64 GB", "32 GB", "0"]
+        );
+        assert_eq!(says(ResourcePressure::Cpu, &moment), "25%");
         moment.threads_cpu_percent = Some(20);
-        assert_eq!(shares(Short::Cpu, &moment, &load), (0.2, 0.05));
-        let cpu = says(Short::Cpu, &moment);
+        assert_eq!(shares(ResourcePressure::Cpu, &moment, &load), (0.2, 0.05));
+        let cpu = says(ResourcePressure::Cpu, &moment);
         assert_eq!(cpu, "Threads 20%, everything else 5%");
     }
 }

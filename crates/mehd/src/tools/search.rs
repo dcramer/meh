@@ -1,5 +1,5 @@
 use super::{Answer, everyone, projects};
-use crate::{local_device::LocalDevice, names, now_ms, problem::Problem};
+use crate::{cli_error::CliError, local_device::LocalDevice, names, now_ms};
 use meh_daemon_common::formatting::{error_string, relative_time};
 use meh_link::{
     api::{ask, threads::SearchThreads},
@@ -45,7 +45,7 @@ pub async fn search(
 ) -> Answer {
     let has_file = file.as_ref().is_some_and(|file| !file.trim().is_empty());
     if !has_file && !words.contains(char::is_alphanumeric) {
-        return Err(Problem::usage("give a word or a file to look for"));
+        return Err(CliError::usage("give a word or a file to look for"));
     }
     let limit = limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     let search = SearchThreads {
@@ -99,5 +99,5 @@ pub async fn search(
         unsearched_devices,
     })
     .map_err(error_string)
-    .map_err(Problem::from)
+    .map_err(CliError::from)
 }

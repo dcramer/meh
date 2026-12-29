@@ -24,12 +24,12 @@ use crate::{
     shared::devices,
 };
 use meh_link::{
-    answer::{Failure, read},
     api::{
         KnownProject, Listed, News, Report, There, ThreadNews, WorkerInfo, agents::ModelsSaid, ask,
         order,
     },
-    place,
+    placement,
+    rpc::{RpcError, read},
     shared::Profile,
 };
 use meh_proto::{
@@ -62,7 +62,7 @@ pub fn take(gateway: &Gateway, core: &mut Core, worker: DeviceId, report: Report
                 used: used.collect(),
                 profiles: profiles.into_known(),
             };
-            let waits = place::is_chosen_by_what_it_says(core.view().index(), worker);
+            let waits = placement::is_chosen_by_what_it_says(core.view().index(), worker);
             threads::are_being_listed(&mut core.view(), true);
             let said = said_of_itself(core, worker, info, brought, Keep::ForSure);
             let left = said.and_then(|is_told| {
@@ -111,7 +111,7 @@ pub fn take(gateway: &Gateway, core: &mut Core, worker: DeviceId, report: Report
         Report::Ask { ask, what } => {
             let Some(place) = core.view().may_ask(worker) else {
                 let why = "too many agents on this device ask at once. Try again later";
-                let result = Err(Failure::from(why));
+                let result = Err(RpcError::from(why));
                 core.view().send(worker, order::Answered { ask, result });
                 return Ok(());
             };
@@ -165,7 +165,7 @@ fn said_of_itself(
 ) -> Result<bool> {
     connectors::hears(&mut core.view(), worker, &mut info.connectors);
     let github = core.view().github().clone();
-    let hidden = |core: &mut Core| place::not_chosen(core.view().index(), worker);
+    let hidden = |core: &mut Core| placement::not_chosen(core.view().index(), worker);
     let before = hidden(core);
     core.save(While::ItMoves, keep, |step| {
         take_in(step, worker, info, brought, &|name| github.now_called(name))
@@ -198,7 +198,7 @@ fn take_in(
     info = info.in_short();
     (info.online, info.gone_ms) = (true, None);
     connectors::cleaned(&mut info, step.settings());
-    place::forget_where_its_not_chosen(step.settings(), worker, &mut info);
+    placement::forget_where_its_not_chosen(step.settings(), worker, &mut info);
     connectors::nobody_looked_in_the_future(step, worker, &mut info);
     updates::heard(step, worker, &info)?;
     agents::brings_profiles(step, worker, brought.profiles, &brought.used)?;

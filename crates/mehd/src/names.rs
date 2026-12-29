@@ -1,4 +1,4 @@
-use crate::problem::Problem;
+use crate::cli_error::CliError;
 use meh_link::api::Listed;
 use meh_proto::{
     id::{THREAD_LINK, ThreadId},
@@ -92,7 +92,7 @@ fn matches<'a>(all: &'a [Named], wanted: &str) -> Vec<&'a Named> {
     pick(&|thread| !wanted.is_empty() && thread.summary().title.eq_ignore_ascii_case(wanted))
 }
 
-pub fn find<'a>(all: &'a [Named], wanted: &str) -> Result<&'a Named, Problem> {
+pub fn find<'a>(all: &'a [Named], wanted: &str) -> Result<&'a Named, CliError> {
     let wanted = wanted.trim();
     let mut found = matches(all, wanted);
     if found.iter().any(|thread| !thread.is_archived()) {
@@ -111,16 +111,16 @@ fn line(all: &[Named], thread: &Named) -> String {
     format!("{id}  {}, on {}: {title}", thread.project, thread.computer)
 }
 
-fn several(all: &[Named], wanted: &str, many: &[&Named]) -> Problem {
+fn several(all: &[Named], wanted: &str, many: &[&Named]) -> CliError {
     let listed = many.iter().take(MOST_LISTED);
     let left = many.len().saturating_sub(MOST_LISTED);
     let more = (left > 0).then(|| format!("and {left} more"));
-    Problem::usage(format!("{wanted} could be {} threads", many.len()))
+    CliError::usage(format!("{wanted} could be {} threads", many.len()))
         .details(listed.map(|thread| line(all, thread)).chain(more))
         .hint("the start of the ID of the one you mean")
 }
 
-fn nothing(all: &[Named], wanted: &str) -> Problem {
+fn nothing(all: &[Named], wanted: &str) -> CliError {
     let close = |thread: &&Named| {
         let branch = thread.branch.as_deref().unwrap_or_default();
         let wanted = without_prefix(wanted).to_lowercase();
@@ -129,7 +129,7 @@ fn nothing(all: &[Named], wanted: &str) -> Problem {
     };
     let close = all.iter().filter(close).take(3);
     let close: Vec<_> = close.map(|thread| name(all, thread)).collect();
-    let problem = Problem::from(format!("there's no thread called {wanted}"));
+    let problem = CliError::from(format!("there's no thread called {wanted}"));
     if close.is_empty() {
         problem.hint(LIST)
     } else {
@@ -141,7 +141,7 @@ fn nothing(all: &[Named], wanted: &str) -> Problem {
 pub mod tests {
     use super::*;
 
-    use crate::problem::Exit;
+    use crate::cli_error::ExitCode;
     use meh_proto::{
         event::{Archived, Checks, PrState, PrStatus, PullRequest},
         id::{DeviceId, ProfileId, ProjectId},
@@ -230,7 +230,7 @@ pub mod tests {
             thread(2_000_000, Some("fix-login-2"), "Fix login"),
         ];
         let problem = find(&all, "Fix login").unwrap_err();
-        assert_eq!(problem.exit, Exit::Usage);
+        assert_eq!(problem.exit, ExitCode::Usage);
         assert_eq!(problem.text, "Fix login could be 2 threads");
 
         all[0].listed.summary.archived = Some(Archived::Merged);
@@ -244,7 +244,7 @@ pub mod tests {
             thread(2_000_000, Some("fix-login"), "On gpu-01"),
         ];
         let problem = find(&all, "fix-login").unwrap_err();
-        assert_eq!(problem.exit, Exit::Usage);
+        assert_eq!(problem.exit, ExitCode::Usage);
         assert_eq!(problem.text, "fix-login could be 2 threads");
         assert!(problem.details[0].contains("On atlas"), "{problem}");
         let shown = name(&all, &all[1]);
@@ -262,7 +262,7 @@ pub mod tests {
             thread(2_000_000, Some("docs"), "Two"),
         ];
         let problem = find(&all, "fix-login").unwrap_err();
-        assert_eq!(problem.exit, Exit::Failed);
+        assert_eq!(problem.exit, ExitCode::Failed);
         assert_eq!(problem.text, "there's no thread called fix-login");
         assert_eq!(
             problem.hint.as_deref(),

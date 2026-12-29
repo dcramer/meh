@@ -20,8 +20,8 @@ use meh_daemon_common::{
 };
 use meh_link::{
     api::Hidden,
-    keyed::{Follows, Sender},
     release::downloads,
+    scoped_http::{RedirectPolicy, ScopedHttpClient},
     shared::{GITHUB, GITHUB_IS_OFF, Whose},
 };
 use meh_proto::extension::ExtensionId;
@@ -119,8 +119,8 @@ struct Called {
 }
 
 struct Inner {
-    http: Sender,
-    git: Sender,
+    http: ScopedHttpClient,
+    git: ScopedHttpClient,
     renamed: Mutex<BTreeMap<String, Called>>,
     places: Places,
     clones: Clones,
@@ -174,11 +174,11 @@ impl GitHub {
         let http = downloads(&places.api)
             .timeout(Duration::from_secs(30))
             .user_agent("meh");
-        let http = Sender::made(http, Follows::AnywhereWithoutTheKey);
+        let http = ScopedHttpClient::made(http, RedirectPolicy::AnywhereWithoutTheKey);
         let git = meh_link::tls::internet()
             .connect_timeout(Duration::from_secs(10))
             .tcp_keepalive(Duration::from_secs(15));
-        let git = Sender::made(git, Follows::Never);
+        let git = ScopedHttpClient::made(git, RedirectPolicy::Never);
         Self(Arc::new(Inner {
             git: git.expect("the client's settings are fixed"),
             renamed: Mutex::default(),
@@ -214,7 +214,7 @@ impl GitHub {
         &self.0.looks
     }
 
-    pub fn git_sender(&self) -> &Sender {
+    pub fn git_sender(&self) -> &ScopedHttpClient {
         &self.0.git
     }
 

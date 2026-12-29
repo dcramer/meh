@@ -97,7 +97,7 @@ impl Bench {
 async fn answers(
     local_device: &LocalDevice,
     reports: &mut mpsc::Receiver<Report>,
-    answer: Result<serde_json::Value, Failure>,
+    answer: Result<serde_json::Value, RpcError>,
 ) {
     loop {
         let report = meh_testing::soon(reports.recv()).await.unwrap();
@@ -111,7 +111,10 @@ async fn answers(
     }
 }
 
-async fn asks(bench: &Bench, answer: Result<PermissionAnswer, Failure>) -> Result<String, Failure> {
+async fn asks(
+    bench: &Bench,
+    answer: Result<PermissionAnswer, RpcError>,
+) -> Result<String, RpcError> {
     let (_session, mut reports) = bench.local_device.open(None).await;
     let answer = answer.map(|answer| serde_json::to_value(answer).unwrap());
     let with = json!({"name": "toy"});
@@ -189,11 +192,11 @@ async fn an_outcome_that_comes_before_the_answer_leaves_nothing_open() {
 #[tokio::test]
 async fn an_older_gateway_has_to_update_first() {
     let bench = Bench::new().await;
-    let older = Failure::new(FailureKind::TooOld, "what's that?");
+    let older = RpcError::new(RpcErrorKind::TooOld, "what's that?");
     let refused = asks(&bench, Err(older)).await.unwrap_err();
     assert_eq!(
         (refused.kind, refused.to_string()),
-        (FailureKind::TooOld, GATEWAY_IS_OLDER.to_owned())
+        (RpcErrorKind::TooOld, GATEWAY_IS_OLDER.to_owned())
     );
     assert_eq!(bench.notes(), []);
 }
@@ -232,7 +235,7 @@ async fn the_gateway_hears_at_once_that_an_outcome_is_saved() {
             }
         };
         let refused = result.err().map(|why| why.kind);
-        assert_eq!(refused, (order == 3).then_some(FailureKind::NoThread));
+        assert_eq!(refused, (order == 3).then_some(RpcErrorKind::NoThread));
     }
     bench.is_not_told().await;
     bench.local_device.set_state(State::default());

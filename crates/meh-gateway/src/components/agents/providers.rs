@@ -32,7 +32,7 @@ use meh_link::{
         provider_keys::{GetKeysModels, KeysModel, KeysModels, ListedModel},
         work::{Key, Kind},
     },
-    keyed::{Keyed, Sender},
+    scoped_http::{OriginBoundClient, ScopedHttpClient},
     shared::{Profile, State as Settings},
 };
 use meh_proto::{
@@ -76,7 +76,7 @@ pub(super) fn load(tx: &Tx) -> Stored<Lists> {
 }
 
 struct Asking {
-    http: Sender,
+    http: ScopedHttpClient,
     provider: Provider,
     name: String,
     secret: String,
@@ -100,7 +100,7 @@ fn provider_of(settings: &Settings, id: &str) -> Result<(Provider, String)> {
     }
 }
 
-fn guarded(view: &View) -> Result<Sender> {
+fn guarded(view: &View) -> Result<ScopedHttpClient> {
     sign_ins::guarded(view).map_err(refused)
 }
 
@@ -120,7 +120,7 @@ fn asking(view: &View, key: KeyId) -> Result<Asking> {
     })
 }
 
-fn keyed(http: &Sender, place: &Place, secret: &str) -> Option<(Url, Keyed)> {
+fn keyed(http: &ScopedHttpClient, place: &Place, secret: &str) -> Option<(Url, OriginBoundClient)> {
     let at = Url::parse(place.url()).ok()?;
     let headers = place.headers_with(secret);
     let headers = headers.map(|(name, value)| Some((name.parse::<HeaderName>().ok()?, value)));
@@ -129,7 +129,7 @@ fn keyed(http: &Sender, place: &Place, secret: &str) -> Option<(Url, Keyed)> {
     Some((at, keyed))
 }
 
-async fn ask(http: &Sender, place: &Place, secret: &str) -> Result<(StatusCode, Value)> {
+async fn ask(http: &ScopedHttpClient, place: &Place, secret: &str) -> Result<(StatusCode, Value)> {
     let host = place.host();
     let keyed = keyed(http, place, secret);
     let (at, keyed) = keyed.ok_or_else(|| refused("that isn't a key"))?;
@@ -154,7 +154,12 @@ async fn ask(http: &Sender, place: &Place, secret: &str) -> Result<(StatusCode, 
     answer.unwrap_or_else(|_| Err(refused(format!("{host} took too long"))))
 }
 
-async fn takes(http: &Sender, provider: &Provider, name: &str, secret: &str) -> Result<()> {
+async fn takes(
+    http: &ScopedHttpClient,
+    provider: &Provider,
+    name: &str,
+    secret: &str,
+) -> Result<()> {
     let (status, _) = ask(http, &provider.check, secret).await?;
     match status {
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
@@ -361,7 +366,12 @@ pub(super) fn follow(view: &mut View) {
     limits::follow(view);
 }
 
-async fn lists(http: &Sender, provider: &Provider, name: &str, secret: &str) -> Result<List> {
+async fn lists(
+    http: &ScopedHttpClient,
+    provider: &Provider,
+    name: &str,
+    secret: &str,
+) -> Result<List> {
     let (status, json) = ask(http, &provider.models, secret).await?;
     if !status.is_success() {
         return Err(refused(format!("{name} answered {}", status.as_u16())));

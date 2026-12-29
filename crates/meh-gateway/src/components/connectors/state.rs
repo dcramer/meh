@@ -13,9 +13,10 @@ use meh_link::{
             WayIn,
         },
     },
-    place, seen,
+    placement,
     servers::secrets,
     shared::{GITHUB, McpServer, State as Settings, Whose},
+    text_sanitize,
 };
 use meh_proto::{
     extension::{ExtensionId, InstalledExtension},
@@ -47,13 +48,13 @@ pub fn cleaned(info: &mut WorkerInfo, settings: &Settings) {
 }
 
 fn clean(its: &mut ConnectorUse) {
-    let cut = |text: &str, most| truncate(&seen::on_one_line(text), most);
+    let cut = |text: &str, most| truncate(&text_sanitize::on_one_line(text), most);
     its.tools.truncate(MOST_TOOLS);
     for name in &mut its.tools {
         *name = cut(name, LONGEST_NAME);
     }
     its.problem = its.problem.as_deref().map(|it| cut(it, LONGEST_PROBLEM));
-    let printed = seen::lines(&its.printed);
+    let printed = text_sanitize::lines(&its.printed);
     its.printed = truncate(printed.trim_matches('\n'), LONGEST_PRINTED);
     its.described = cut(&its.described, LONGEST_SUM);
     its.server = cut(&its.server, LONGEST_SUM);
@@ -75,7 +76,7 @@ impl<'a> Known<'a> {
     pub(super) fn of(view: &'a View<'a>) -> Self {
         let (index, state) = (view.index(), view.mine::<State>());
         let workers = index.workers.keys();
-        let get = workers.map(|id| (*id, place::connectors_of(index, *id)));
+        let get = workers.map(|id| (*id, placement::connectors_of(index, *id)));
         let services = serving::everyone(&index.state).filter_map(|whose| {
             let serving = serving::of(&index.state, whose)?;
             let mut its = state.services.use_of(&serving);
@@ -123,7 +124,7 @@ impl<'a> Known<'a> {
         }
         let id = whose.connector()?;
         let gets_it = |worker| self.gets(worker, id);
-        let looked = place::looked_at_the_tools(self.index, id, gets_it);
+        let looked = placement::looked_at_the_tools(self.index, id, gets_it);
         looked.first().map(|(_, its)| *its)
     }
 
@@ -370,7 +371,7 @@ fn shown_as(server: &McpServer, secret: &str) -> String {
 
 fn is_a_name(who: &str) -> bool {
     let length = who.chars().count();
-    (1..=LONGEST_WHO).contains(&length) && seen::on_one_line(who) == who
+    (1..=LONGEST_WHO).contains(&length) && text_sanitize::on_one_line(who) == who
 }
 
 fn is_an_address(who: &str) -> bool {
@@ -471,7 +472,7 @@ impl State {
 }
 
 pub(super) fn couldnt_try(view: &mut View, whose: Whose, why: &str) {
-    let why = truncate(&seen::on_one_line(why), LONGEST_PROBLEM);
+    let why = truncate(&text_sanitize::on_one_line(why), LONGEST_PROBLEM);
     let state = view.mine_mut::<State>();
     state.couldnt_try.insert(whose, why);
     show_each(view);

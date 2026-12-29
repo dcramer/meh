@@ -9,10 +9,10 @@ use challenges::Used;
 use meh_daemon_common::random_token::random_token;
 use meh_link::{
     api::{Endpoint, Hidden, Moved, Scope, members::SignIn, proof_of_key},
-    concern::how_to_settle,
     keys::{PublicKey, Purpose},
     pairing::{Bytes, DeviceKind, Fingerprint},
     shared::{Device, State, shares},
+    trust_alert::how_to_settle,
 };
 use meh_proto::id::{DeviceId, ProjectId};
 use std::{

@@ -4,8 +4,8 @@ use super::{
 };
 use meh_link::{
     api::{NewVersion, UpdateThere, updates::Updating},
-    concern::Concern,
     release::Version,
+    trust_alert::TrustAlert,
 };
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -66,7 +66,7 @@ async fn a_device_two_weeks_behind_takes_no_threads_until_its_updated() {
     assert!(!old.is_outdated(due + HOUR - 1));
     assert!(old.is_outdated(due + HOUR));
 
-    let itself = Asks::Settle(old.device.id, Concern::Outdated);
+    let itself = Asks::Settle(old.device.id, TrustAlert::Outdated);
     let refused = itself.by(&old.group.app).await;
     assert!(refusal(refused).contains("once the device is updated"));
 

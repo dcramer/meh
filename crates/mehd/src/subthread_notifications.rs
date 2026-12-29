@@ -5,8 +5,8 @@ use crate::{
     tools::in_another,
 };
 use meh_link::{
-    answer::{Failure, FailureKind},
     api::{Finished, Listed, order},
+    rpc::{RpcError, RpcErrorKind},
 };
 use meh_proto::{
     event::SubthreadEnd,
@@ -79,7 +79,7 @@ impl LocalDevice {
         let mark_unread = match &sent {
             Ok(()) => mark_unread,
             Err(why) => {
-                why.kind == FailureKind::NoThread
+                why.kind == RpcErrorKind::NoThread
                     && finished_by_itself
                     && self.worker().summary(thread).is_ok()
             }
@@ -90,7 +90,7 @@ impl LocalDevice {
         }
         let noted = match sent {
             Ok(()) => self.worker().letter_arrived(&letter),
-            Err(error) if error.kind == FailureKind::NoThread => {
+            Err(error) if error.kind == RpcErrorKind::NoThread => {
                 tracing::info!("gen_ai.conversation.id" = %letter.to, "nobody is left to tell");
                 self.worker().letter_arrived(&letter)
             }
@@ -122,7 +122,7 @@ impl LocalDevice {
         &self,
         project: ProjectId,
         thread: ThreadId,
-    ) -> Result<Option<Listed>, Failure> {
+    ) -> Result<Option<Listed>, RpcError> {
         if let Ok(summary) = self.worker().summary(thread) {
             let its = self.worker().project(thread)?;
             return Ok(Some(self.list_thread(thread, its, summary)));
@@ -131,7 +131,7 @@ impl LocalDevice {
         Ok(known.map(|known| known.listed))
     }
 
-    pub async fn receive_subthread_notification(&self, finished: Finished) -> Result<(), Failure> {
+    pub async fn receive_subthread_notification(&self, finished: Finished) -> Result<(), RpcError> {
         let worker = self.worker();
         let project = worker.project(finished.parent)?;
         if worker.summary(finished.parent)?.has_expired() || worker.has_news(&finished)? {

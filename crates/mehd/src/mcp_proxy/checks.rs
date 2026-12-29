@@ -10,8 +10,8 @@ use meh_daemon_common::{
     secrets::heard,
 };
 use meh_link::{
-    answer::{Failure, FailureKind},
     api::{ConnectorUse, order},
+    rpc::{RpcError, RpcErrorKind},
 };
 use std::{
     collections::HashMap,
@@ -140,8 +140,8 @@ pub async fn copy_of_a_skill(
     local_device: &LocalDevice,
     setup: &ServerSetup,
     asked: &order::CopyOfSkill,
-) -> Result<String, Failure> {
-    let gone = |why: &str| Failure::new(FailureKind::Gone, why);
+) -> Result<String, RpcError> {
+    let gone = |why: &str| RpcError::new(RpcErrorKind::Gone, why);
     let known = local_device.connectors().learned(&setup.config);
     let all = known.map(|known| known.skills).unwrap_or_default();
     let its = all.into_iter().find(|its| its.uri == asked.uri);
@@ -153,7 +153,7 @@ pub async fn copy_of_a_skill(
     let fetching = async {
         let (thread, target) = (crate::new_thread(), ServerTarget::for_config(&setup.config));
         let server = Server::start_direct(local_device, thread, setup, &run).await;
-        let server = server.map_err(|why| Failure::from(why.message))?;
+        let server = server.map_err(|why| RpcError::from(why.message))?;
         let reads = async |what| {
             let asked =
                 server
@@ -171,7 +171,7 @@ pub async fn copy_of_a_skill(
             NotWhole::Because(why) => why.message.into(),
         })
     };
-    let copy: Result<_, Failure> = timeout(LONGEST, fetching)
+    let copy: Result<_, RpcError> = timeout(LONGEST, fetching)
         .await
         .map_err(|_| "it took too long to answer")?;
     Ok(STANDARD.encode(copy?.written().map_err(error_string)?))

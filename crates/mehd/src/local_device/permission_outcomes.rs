@@ -7,11 +7,11 @@ use crate::{
     worker::{AskedPermission, WorkerError},
 };
 use meh_link::{
-    answer::{Failure, FailureKind},
     api::{
         ask,
         permissions::{OutcomeReceipt, PermissionOutcome},
     },
+    rpc::{RpcError, RpcErrorKind},
 };
 use meh_proto::id::{PermissionId, ThreadId};
 use serde_json::Value;
@@ -25,15 +25,15 @@ const IS_OVER_ALREADY: &str =
 
 type Unfinished = BTreeMap<(ThreadId, PermissionId), Instant>;
 
-fn in_plain_words(why: Failure) -> Failure {
+fn in_plain_words(why: RpcError) -> RpcError {
     match why.kind {
-        FailureKind::TooOld => Failure::new(FailureKind::TooOld, GATEWAY_IS_OLDER),
+        RpcErrorKind::TooOld => RpcError::new(RpcErrorKind::TooOld, GATEWAY_IS_OLDER),
         _ => why,
     }
 }
 
 impl LocalDevice {
-    pub async fn read_settings(&self, thread: ThreadId, about: &str) -> Result<String, Failure> {
+    pub async fn read_settings(&self, thread: ThreadId, about: &str) -> Result<String, RpcError> {
         let about = about.to_owned();
         let asked = ask::ReadSettings { thread, about };
         self.ask_with_retry(asked).await.map_err(in_plain_words)
@@ -45,7 +45,7 @@ impl LocalDevice {
         call: &str,
         change: String,
         with: Value,
-    ) -> Result<String, Failure> {
+    ) -> Result<String, RpcError> {
         let asked = ask::Permission {
             thread,
             call: call.to_owned(),

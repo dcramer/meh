@@ -32,7 +32,7 @@ use meh_client::{
 use meh_link::{
     api::{StartThread, profiles::Room, sign_ins::SignInTo},
     habitat::{self, Wanted},
-    place,
+    placement,
     shared::{PromptSource, Where},
 };
 use meh_proto::{
@@ -578,7 +578,7 @@ impl Shell {
         }
         let (worker, summary) = (listed.worker, listed.summary.clone());
         let profile = summary.profile;
-        if let Some(why) = place::why_off(&hub.index, Some(worker), profile) {
+        if let Some(why) = placement::why_off(&hub.index, Some(worker), profile) {
             let Some(undo) = turning_on(&hub.index, profile) else {
                 self.cant(why, cx);
                 return false;

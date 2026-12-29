@@ -15,7 +15,7 @@ use meh_client::{
 };
 use meh_link::{
     api::devices::DeviceState,
-    load::{Load, Short},
+    system_load::{ResourcePressure, SystemLoad},
 };
 use meh_proto::id::{DeviceId, ProfileId};
 
@@ -27,7 +27,7 @@ struct Gauge {
     is_short: bool,
 }
 
-fn gauges_of(load: &Load, its: &DeviceState) -> [Gauge; 3] {
+fn gauges_of(load: &SystemLoad, its: &DeviceState) -> [Gauge; 3] {
     let gauge = |what, name: &str, about, percent: u8| Gauge {
         name: name.into(),
         about,
@@ -39,9 +39,14 @@ fn gauges_of(load: &Load, its: &DeviceState) -> [Gauge; 3] {
     let (memory, disk) = (load.memory.percent_used(), load.disk.percent_used());
     let cores = words::count(load.cores.into(), "core");
     [
-        gauge(Short::Cpu, "CPU", cores, load.cpu_percent),
-        gauge(Short::Memory, "Memory", left(load.memory_left()), memory),
-        gauge(Short::Disk, "Disk", left(load.disk_left()), disk),
+        gauge(ResourcePressure::Cpu, "CPU", cores, load.cpu_percent),
+        gauge(
+            ResourcePressure::Memory,
+            "Memory",
+            left(load.memory_left()),
+            memory,
+        ),
+        gauge(ResourcePressure::Disk, "Disk", left(load.disk_left()), disk),
     ]
 }
 
@@ -253,16 +258,16 @@ fn render_head(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::load::Room;
+    use meh_link::system_load::Capacity;
     use std::prelude::v1::test;
 
     #[test]
     fn a_bar_and_its_number_say_the_same() {
-        let room = |left_bytes, all_bytes| Room {
+        let room = |left_bytes, all_bytes| Capacity {
             left_bytes,
             all_bytes,
         };
-        let load = Load {
+        let load = SystemLoad {
             cores: 16,
             cpu_percent: 98,
             average: 41.2,
@@ -271,7 +276,7 @@ mod tests {
             most_turns: 16,
         };
         let its = DeviceState {
-            short_of: vec![Short::Cpu],
+            short_of: vec![ResourcePressure::Cpu],
             ..DeviceState::default()
         };
         let said = gauges_of(&load, &its).map(|it| (it.about, it.percent, it.says, it.is_short));

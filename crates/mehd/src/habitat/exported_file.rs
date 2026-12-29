@@ -1,5 +1,5 @@
 use meh_daemon_common::temp_dir::TempDir;
-use meh_link::size::words;
+use meh_link::byte_size::format_bytes;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::File,
@@ -86,7 +86,7 @@ impl ExportError {
             Self::IsAFolder => format!("{path} is a folder"),
             Self::IsNoFile => format!("{path} isn't a file"),
             Self::IsTooBig { bytes, most } => {
-                let (actual, limit) = (words(*bytes), words(*most));
+                let (actual, limit) = (format_bytes(*bytes), format_bytes(*most));
                 format!("{path} is {actual}, and it can be {limit} at most")
             }
             Self::HasTooMany => format!("{path} has too many files in it"),

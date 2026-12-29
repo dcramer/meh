@@ -60,11 +60,11 @@ use meh_link::{
         profiles::{AddProfile, GetAccounts, ProfileSource, SignedInAccount},
         projects::{AddProject, AddProjectFrom, ProjectOffer, StartProject, UseProjectFolder},
     },
+    cli_error::ErrorReason,
     client::{self, Client, ClientError, Paired},
     habitat::{HabitatKind, is_signed_in_on},
     keys::DeviceKey,
     pairing::Code,
-    problem::Reason,
     shared::{GITHUB, UsedIn},
 };
 use meh_proto::{
@@ -1018,7 +1018,7 @@ impl Shell {
                 }
                 Err(error) => {
                     let words = match error.reason() {
-                        Some(Reason::HasAnotherGateway {
+                        Some(ErrorReason::HasAnotherGateway {
                             gateway,
                             answers: true,
                         }) => format!("It still belongs to {gateway}. Remove it there first."),

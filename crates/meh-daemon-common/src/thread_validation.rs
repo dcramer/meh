@@ -1,4 +1,4 @@
-use meh_link::answer::{Failure, FailureKind};
+use meh_link::rpc::{RpcError, RpcErrorKind};
 use meh_proto::{
     content::Block,
     goal::{self, Goal, GoalAction, GoalCommand},
@@ -89,14 +89,14 @@ fn too_late_message(reason: StaleReason) -> &'static str {
     }
 }
 
-impl From<ThreadValidationError> for Failure {
+impl From<ThreadValidationError> for RpcError {
     fn from(why: ThreadValidationError) -> Self {
         let kind = match why {
-            ThreadValidationError::Expired => FailureKind::Expired,
-            ThreadValidationError::NoMessage => FailureKind::NoMessage,
-            ThreadValidationError::TooLate(StaleReason::Archived) => FailureKind::Archived,
-            ThreadValidationError::TooLate(StaleReason::MovedOn) => FailureKind::MovedOn,
-            ThreadValidationError::TooLate(StaleReason::Asked) => FailureKind::Asked,
+            ThreadValidationError::Expired => RpcErrorKind::Expired,
+            ThreadValidationError::NoMessage => RpcErrorKind::NoMessage,
+            ThreadValidationError::TooLate(StaleReason::Archived) => RpcErrorKind::Archived,
+            ThreadValidationError::TooLate(StaleReason::MovedOn) => RpcErrorKind::MovedOn,
+            ThreadValidationError::TooLate(StaleReason::Asked) => RpcErrorKind::Asked,
             ThreadValidationError::NoQuestion
             | ThreadValidationError::EmptyMessage
             | ThreadValidationError::GoalTooLong
@@ -105,7 +105,7 @@ impl From<ThreadValidationError> for Failure {
             | ThreadValidationError::NotStuck
             | ThreadValidationError::AlreadyPaused
             | ThreadValidationError::GoalActionMustBeAlone(_)
-            | ThreadValidationError::StaysOpen(_) => FailureKind::Other,
+            | ThreadValidationError::StaysOpen(_) => RpcErrorKind::Other,
         };
         Self::new(kind, why.to_string())
     }

@@ -38,7 +38,7 @@ use meh_link::{
         error::{Detailed, PROBLEM},
         files::UNKNOWN_KIND,
     },
-    listen::Guest,
+    listen::UnauthSlot,
 };
 use std::{any::TypeId, io, net::IpAddr, sync::Arc};
 use tokio::{
@@ -264,7 +264,7 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
 }
 
 fn is_known_now(extensions: &Extensions) {
-    if let Some(ConnectInfo(guest)) = extensions.get::<ConnectInfo<Guest>>() {
+    if let Some(ConnectInfo(guest)) = extensions.get::<ConnectInfo<UnauthSlot>>() {
         guest.is_known_now();
     }
 }

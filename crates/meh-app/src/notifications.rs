@@ -25,7 +25,7 @@ use meh_link::{
         sign_ins::SignInTo,
         threads::{MarkUnread, RestoreThread},
     },
-    concern::Concern,
+    trust_alert::TrustAlert,
 };
 use meh_proto::{
     id::{DeviceId, ThreadId},
@@ -51,7 +51,7 @@ pub enum Tag {
     Several(ThreadId),
     Door(DeviceId),
     SignIn(SignInTo),
-    Device(DeviceId, Concern),
+    Device(DeviceId, TrustAlert),
 }
 
 impl Tag {
@@ -747,7 +747,7 @@ pub fn centred(content: Div) -> Div {
 #[cfg(test)]
 mod tests {
     use super::{At, Tag};
-    use meh_link::concern::Concern;
+    use meh_link::trust_alert::TrustAlert;
     use meh_proto::id::{DeviceId, ThreadId};
 
     #[test]
@@ -755,7 +755,7 @@ mod tests {
         let tag = Tag::Door(DeviceId::made_at(1));
         assert_eq!(Tag::read(&tag.to_string()), Some(tag));
         assert_eq!(tag.opens(), None);
-        let tag = Tag::Device(DeviceId::made_at(1), Concern::CopiedKey);
+        let tag = Tag::Device(DeviceId::made_at(1), TrustAlert::CopiedKey);
         assert_eq!(Tag::read(&tag.to_string()), Some(tag));
     }
 

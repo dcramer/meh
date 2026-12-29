@@ -1,5 +1,5 @@
 use crate::harness;
-pub use meh_link::words::{room, sentence, share_left};
+pub use meh_link::copy::{room, sentence, share_left};
 use meh_link::{
     api::{Index, agents::EVERY_DEVICE_TAKES},
     shared::{Profile, State},

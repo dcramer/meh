@@ -1,9 +1,9 @@
 use super::plumbing::{Thread, outside};
 use crate::{
+    cli_error::{CliError, Result},
     commands::{
         Around, AskToRun, METHOD, NO_PROXY_VARS, Run, proxies, proxy::connect_keepalive, shim,
     },
-    problem::{Problem, Result},
 };
 use meh_link::api::door::is_off_there;
 use rustix::io::{FdFlags, fcntl_setfd};
@@ -47,7 +47,7 @@ pub fn run(name: String, args: Vec<OsString>) -> Result<()> {
 
 fn runs_its_own(name: &str, args: &[OsString], or_why: String) -> Result<()> {
     let path = std::env::var("PATH").unwrap_or_default();
-    let its = shim::find_non_shim(&path, name).ok_or_else(|| Problem::usage(or_why))?;
+    let its = shim::find_non_shim(&path, name).ok_or_else(|| CliError::usage(or_why))?;
     Err(Command::new(its).args(args).exec().into())
 }
 

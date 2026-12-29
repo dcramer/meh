@@ -17,8 +17,8 @@ use crate::{
     shared::error::{Error, Result as Asked},
 };
 use meh_link::{
-    answer::Failure,
     api::{Hidden, News, Scope, work::Key},
+    rpc::RpcError,
 };
 use meh_proto::{cached::Cached, id::DeviceId};
 use std::time::Duration;
@@ -166,7 +166,7 @@ async fn found<T>(
     Err(Error::Refused(NO_ANSWER.into()).into())
 }
 
-async fn ends(asking: Asking) -> Asked<std::result::Result<(), Failure>> {
+async fn ends(asking: Asking) -> Asked<std::result::Result<(), RpcError>> {
     let ended = timeout(LONGEST_WAIT, asking.ends()).await;
     ended.map_err(|_| Error::Refused(TOO_SLOW.into()))
 }

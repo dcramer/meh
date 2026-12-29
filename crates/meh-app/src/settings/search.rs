@@ -4,7 +4,7 @@ use gpui_kit::{
     *,
 };
 use meh_client::{find::is_many, sidebar::Page};
-use meh_link::find::score;
+use meh_link::thread_search::score;
 use std::collections::BTreeMap;
 
 pub type Searches = BTreeMap<&'static str, Entity<InputState>>;

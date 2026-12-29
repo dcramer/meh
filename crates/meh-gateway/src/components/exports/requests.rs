@@ -15,11 +15,11 @@ use crate::{
     },
 };
 use meh_link::{
-    answer::{Failure, FailureKind},
     api::{
         exports::{EndDestination, Picked, RemoveExport, SendThreadsTo, SetExport, TryExport},
         usage::{Ended, TurnUsed},
     },
+    rpc::{RpcError, RpcErrorKind},
     shared::{self, setting::Setting},
 };
 use meh_proto::{
@@ -187,7 +187,7 @@ pub(super) async fn try_export(gateway: Gateway, _: Caller, _: TryExport) -> Res
         let (Trouble::ForNow { why, .. } | Trouble::WithThis(why)) = trouble;
         GatewayError::Worker(why.into())
     };
-    let nowhere = || Failure::new(FailureKind::Gone, "Say where threads go first.");
+    let nowhere = || RpcError::new(RpcErrorKind::Gone, "Say where threads go first.");
     let sender = sender.ok_or_else(nowhere)?.map_err(said)?;
     let mut packer = Packer::new(sender.dialect, &device);
     let full = packer.takes(a_test(now_ms(), user_id));

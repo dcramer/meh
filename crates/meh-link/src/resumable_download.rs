@@ -6,13 +6,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub struct Large<'a> {
+pub struct ResumableDownload<'a> {
     pub url: &'a str,
     pub sum: &'a str,
     pub bytes: u64,
 }
 
-impl Large<'_> {
+impl ResumableDownload<'_> {
     #[tracing::instrument(name = "download", skip_all, fields(bytes = self.bytes, had), err)]
     pub async fn fetch(&self, to: &Path, mut has: impl FnMut(u64)) -> Result<(), FetchError> {
         let part = part_of(to);
@@ -159,8 +159,8 @@ mod tests {
     }
 
     impl Site {
-        fn hello(&self) -> Large<'_> {
-            Large {
+        fn hello(&self) -> ResumableDownload<'_> {
+            ResumableDownload {
                 url: &self.url,
                 sum: HELLO,
                 bytes: 5,
@@ -232,7 +232,7 @@ mod tests {
     #[tokio::test]
     async fn more_than_there_should_be_is_thrown_away() {
         let (site, to) = (site(true, 5, Then::Closes).await, place());
-        let shorter = Large {
+        let shorter = ResumableDownload {
             bytes: 3,
             ..site.hello()
         };

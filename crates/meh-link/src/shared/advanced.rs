@@ -1,6 +1,6 @@
 use crate::{
+    byte_size::{GB, MB, format_bytes},
     shared::Archiving,
-    size::{GB, MB, words},
 };
 use meh_proto::{compat_serde::lenient_de, formatting::count};
 use serde::{Deserialize, Serialize};
@@ -144,7 +144,7 @@ impl Advanced {
             let why = || format!("{} is too {too}. It can be {least} to {most}.", words(it));
             all.contains(it).then_some(()).ok_or_else(why)
         }
-        let size = |bytes: &u64| words(*bytes);
+        let size = |bytes: &u64| format_bytes(*bytes);
         let number = |number: &u32| *number;
         match limit {
             Limit::FinishedDays(days) => {
@@ -229,7 +229,7 @@ impl Limit {
                 "let worktrees and sandboxes be removed sooner when a disk is low".to_owned()
             }
             Self::Temporary(TemporaryLimit::Bytes(bytes)) => {
-                let size = words(bytes);
+                let size = format_bytes(bytes);
                 format!("limited worktrees and sandboxes to {size} on each device")
             }
             Self::Temporary(TemporaryLimit::Unlimited) => {
@@ -260,7 +260,7 @@ impl Limit {
             Self::ArchivedBytes(Some(bytes)) => {
                 format!(
                     "limited archived threads to {} on each device",
-                    words(bytes)
+                    format_bytes(bytes)
                 )
             }
             Self::ArchivedBytes(None) => "took the size limit off archived threads".to_owned(),
@@ -269,10 +269,15 @@ impl Limit {
                 format!("let threads be deleted {after} after they expire")
             }
             Self::ExpiredDays(None) => "turned off deleting expired threads".to_owned(),
-            Self::AppCacheBytes(bytes) => format!("limited the app's cache to {}", words(bytes)),
+            Self::AppCacheBytes(bytes) => {
+                format!("limited the app's cache to {}", format_bytes(bytes))
+            }
             Self::Subthreads(most) => format!("let a thread run {most} subthreads at once"),
             Self::ParcelBytes(bytes) => {
-                format!("let agents send {} to another device at once", words(bytes))
+                format!(
+                    "let agents send {} to another device at once",
+                    format_bytes(bytes)
+                )
             }
             Self::FromAnOlderApp(_) => "asked for a limit that this meh doesn't have".to_owned(),
         }

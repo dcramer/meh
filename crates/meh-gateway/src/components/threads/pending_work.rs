@@ -4,11 +4,11 @@ use crate::{
     shared::api::Reached,
 };
 use meh_link::{
-    answer::FailureKind,
     api::{
         What,
         work::{Key, Kind},
     },
+    rpc::RpcErrorKind,
 };
 use meh_proto::id::{DeviceId, ThreadId};
 use std::time::Duration;
@@ -86,7 +86,7 @@ pub async fn dispatch_each<T>(
 }
 
 fn settles_command(error: &GatewayError) -> bool {
-    let is_too_late = matches!(error, GatewayError::Worker(error) if matches!(error.kind, FailureKind::Taken | FailureKind::NoMessage | FailureKind::Expired));
+    let is_too_late = matches!(error, GatewayError::Worker(error) if matches!(error.kind, RpcErrorKind::Taken | RpcErrorKind::NoMessage | RpcErrorKind::Expired));
     is_too_late || is_thread_missing(error)
 }
 
@@ -94,7 +94,7 @@ pub fn is_thread_missing(error: &GatewayError) -> bool {
     match error {
         GatewayError::NoThread => true,
         GatewayError::Worker(error) => {
-            matches!(error.kind, FailureKind::NoThread | FailureKind::Gone)
+            matches!(error.kind, RpcErrorKind::NoThread | RpcErrorKind::Gone)
         }
         _ => false,
     }

@@ -72,7 +72,7 @@ fn words(content: &[Block]) -> String {
 }
 
 impl Device {
-    fn hears(&mut self, command: ThreadCommand) -> std::result::Result<(), FailureKind> {
+    fn hears(&mut self, command: ThreadCommand) -> std::result::Result<(), RpcErrorKind> {
         match command {
             ThreadCommand::Send { id, content, .. } => {
                 let id = id.unwrap();
@@ -88,14 +88,14 @@ impl Device {
             ThreadCommand::Edit {
                 message, content, ..
             } => match self.got.iter_mut().find(|got| got.id == message) {
-                None => return Err(FailureKind::NoMessage),
-                Some(got) if got.is_read => return Err(FailureKind::Taken),
+                None => return Err(RpcErrorKind::NoMessage),
+                Some(got) if got.is_read => return Err(RpcErrorKind::Taken),
                 Some(got) => got.words = words(&content),
             },
             ThreadCommand::Remove { message } => {
                 let is_it = |got: &Got| got.id == message;
                 if self.got.iter().any(|got| is_it(got) && got.is_read) {
-                    return Err(FailureKind::Taken);
+                    return Err(RpcErrorKind::Taken);
                 }
                 self.got.retain(|got| !is_it(got));
                 self.removed.insert(message);
@@ -209,7 +209,7 @@ impl Story {
     fn went(&mut self, at: usize, does: Does, went: Option<Result<()>>) {
         let was_taken = matches!(
             &went,
-            Some(Err(GatewayError::Worker(why))) if why.kind == FailureKind::Taken
+            Some(Err(GatewayError::Worker(why))) if why.kind == RpcErrorKind::Taken
         );
         let its = &mut self.mine[at];
         match (does, went) {

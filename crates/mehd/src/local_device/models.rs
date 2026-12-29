@@ -1,7 +1,7 @@
 use super::{Held, LocalDevice, accounts::Place};
 use meh_link::{
     api::{Report, agents::ModelsSaid},
-    place,
+    placement,
     shared::Profile,
 };
 use meh_proto::{id::ProfileId, profile::Harness};
@@ -40,7 +40,7 @@ impl LocalDevice {
             .iter()
             .map(|(id, its)| (*id, its));
         all.filter(move |(id, profile)| {
-            !profile.account.is_shared() && place::could_use(held.settings.state(), own, *id)
+            !profile.account.is_shared() && placement::could_use(held.settings.state(), own, *id)
         })
     }
 

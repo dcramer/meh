@@ -4,9 +4,9 @@ use super::LocalDevice;
 use crate::{log_error, runner::Runtime, store::ends_a_turn, worker::Update};
 use meh_daemon_common::formatting::error_string;
 use meh_link::{
-    answer::Answer,
     api::{Ask, ErrorCode, Report, TerminalChunk},
     pairing::Bytes,
+    rpc::RpcResult,
     shared::Profile,
 };
 use meh_proto::id::{ProfileId, ThreadId};
@@ -509,7 +509,7 @@ impl Session {
         }
     }
 
-    pub(super) async fn answer(&self, order: u64, result: Answer) {
+    pub(super) async fn answer(&self, order: u64, result: RpcResult) {
         let after_what_it_changed = Report::Answer { order, result };
         if let Err(mpsc::error::SendError(answer)) = self.answers.send(after_what_it_changed).await
         {

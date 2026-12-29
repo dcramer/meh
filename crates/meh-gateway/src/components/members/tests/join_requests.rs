@@ -13,9 +13,9 @@ use meh_link::{
         Hidden, Index,
         members::{FinishPairing, Knock, Knocked, StartPairing, TurnAway, TypeCode},
     },
-    concern::Concern,
     keys::DeviceKey,
     pairing::{Code, DeviceKind, Introduction, Joining, PairError},
+    trust_alert::TrustAlert,
 };
 use meh_proto::id::DeviceId;
 
@@ -146,7 +146,7 @@ fn who_is_in_doubt_turns_nobody_away() {
     let its = Members::new();
     let device = DeviceId::made_at(1);
     its.request_join(device, "MacBook");
-    its.is_asked_about(its.laptop, Concern::CopiedKey);
+    its.is_asked_about(its.laptop, TrustAlert::CopiedKey);
     let caller = its.caller(its.laptop);
     let refused = at_once(turn_away(its.gateway(), caller, TurnAway { device }));
     assert!(why(refused).contains("this device itself"));

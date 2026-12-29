@@ -225,7 +225,7 @@ pub enum Setup {
 mod tests {
     use super::*;
     use clap::CommandFactory;
-    use meh_link::problem::Exit;
+    use meh_link::cli_error::ExitCode;
     use serde::Serialize;
     use std::{fs, path::Path};
 
@@ -344,15 +344,15 @@ mod tests {
         });
     }
 
-    fn exit_name(exit: Exit) -> &'static str {
+    fn exit_name(exit: ExitCode) -> &'static str {
         match exit {
-            Exit::Failed => "failed",
-            Exit::Usage => "usage",
-            Exit::Refused => "refused",
-            Exit::Unreachable => "unreachable",
-            Exit::TimedOut => "timed_out",
-            Exit::NotStarted => "not_started",
-            Exit::NotSetUp => "not_set_up",
+            ExitCode::Failed => "failed",
+            ExitCode::Usage => "usage",
+            ExitCode::Refused => "refused",
+            ExitCode::Unreachable => "unreachable",
+            ExitCode::TimedOut => "timed_out",
+            ExitCode::NotStarted => "not_started",
+            ExitCode::NotSetUp => "not_set_up",
         }
     }
 
@@ -364,13 +364,13 @@ mod tests {
             collect(sub.get_name(), sub, &mut commands);
         }
         let exits = [
-            Exit::Failed,
-            Exit::Usage,
-            Exit::Refused,
-            Exit::Unreachable,
-            Exit::TimedOut,
-            Exit::NotStarted,
-            Exit::NotSetUp,
+            ExitCode::Failed,
+            ExitCode::Usage,
+            ExitCode::Refused,
+            ExitCode::Unreachable,
+            ExitCode::TimedOut,
+            ExitCode::NotStarted,
+            ExitCode::NotSetUp,
         ]
         .into_iter()
         .map(|exit| ExitDoc {

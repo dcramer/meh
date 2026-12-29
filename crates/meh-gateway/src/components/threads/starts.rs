@@ -7,8 +7,8 @@ use crate::{
     },
 };
 use meh_link::{
-    answer::{Failure, FailureKind},
     habitat::HabitatKind,
+    rpc::{RpcError, RpcErrorKind},
 };
 use meh_proto::id::{DeviceId, ThreadId};
 use serde::{Deserialize, Serialize};
@@ -39,7 +39,7 @@ impl Starts {
         match self.placed.get(&thread) {
             Some(Placed {
                 is_deleted: true, ..
-            }) => Err(Failure::new(FailureKind::Gone, "this thread was deleted").into()),
+            }) => Err(RpcError::new(RpcErrorKind::Gone, "this thread was deleted").into()),
             its => Ok(its.and_then(|its| its.on)),
         }
     }

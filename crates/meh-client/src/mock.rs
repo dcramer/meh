@@ -77,12 +77,12 @@ use meh_link::{
     },
     archived::archived,
     client::{ClientError, Paired},
-    find::{titles, with_those_above},
     habitat::HabitatKind,
-    load::LoadReport,
     pairing::{Bytes, DeviceKind},
     search::{By, Hit, Results, Words},
     shared::Project,
+    system_load::LoadReport,
+    thread_search::{titles, with_those_above},
 };
 use meh_proto::{
     artifact::Artifact,

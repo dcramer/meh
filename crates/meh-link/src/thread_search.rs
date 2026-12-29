@@ -8,12 +8,12 @@ use std::{cmp::Reverse, iter::once};
 pub const MOST_TITLES: usize = 50;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Fits {
+pub struct SearchMatch {
     pub score: u32,
     pub recent: (bool, u64),
 }
 
-pub fn title_fits(state: &State, words: &str, listed: &Listed) -> Option<Fits> {
+pub fn title_fits(state: &State, words: &str, listed: &Listed) -> Option<SearchMatch> {
     let summary = &listed.summary;
     let is_open = summary.archived.is_none();
     let is = if is_open { "" } else { "archived" };
@@ -25,7 +25,7 @@ pub fn title_fits(state: &State, words: &str, listed: &Listed) -> Option<Fits> {
     }
     let project = state.projects.get(&listed.project);
     let project = project.map_or("", |project| &project.name);
-    Some(Fits {
+    Some(SearchMatch {
         score: score(words, &summary.title, &format!("{project} {is}"))?,
         recent: (is_open, summary.last_active_ms),
     })

@@ -1,5 +1,5 @@
 use super::{engine::Hears, *};
-use meh_link::large::part_of;
+use meh_link::resumable_download::part_of;
 use meh_testing::{soon, until};
 use std::sync::mpsc::Receiver;
 

@@ -15,13 +15,13 @@ use crate::{
     workflows::threads::{TOO_MUCH, does_whats_clicked, use_panel},
 };
 use meh_extensions::{Action, Say};
-use meh_link::answer::FailureKind;
 use meh_link::api::{
     threads::UsePanel,
     views::{
         ClickInPanel, ClickInSettings, Clicked, Did, LookAtPanel, LookAtSettings, Looked, mark_of,
     },
 };
+use meh_link::rpc::RpcErrorKind;
 use meh_proto::{
     extension::{ExtensionId, fits},
     id::{ClickId, ThreadId},
@@ -152,7 +152,7 @@ async fn in_mehs(
         Err(error @ (GatewayError::CutOff(_) | GatewayError::TooSlow(_))) => Did::MayHaveWorked {
             why: error.to_string(),
         },
-        Err(GatewayError::Worker(why)) if why.kind == FailureKind::TimedOut => {
+        Err(GatewayError::Worker(why)) if why.kind == RpcErrorKind::TimedOut => {
             Did::MayHaveWorked { why: why.words }
         }
         Err(GatewayError::Worker(why)) => Did::Refused { why: why.words },
@@ -167,7 +167,7 @@ async fn in_mehs(
 }
 
 fn is_gone(error: &GatewayError) -> bool {
-    matches!(error, GatewayError::Worker(why) if why.kind == FailureKind::Gone)
+    matches!(error, GatewayError::Worker(why) if why.kind == RpcErrorKind::Gone)
 }
 
 async fn in_an_extensions(

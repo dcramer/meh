@@ -12,9 +12,9 @@ use meh_link::api::{
     notifications::{ListNotifications, Notification, NotificationPage, SayWhatRings, Updated},
 };
 use meh_link::{
-    concern::Concern,
     keys::DeviceKey,
     pairing::{DeviceKind, Introduction},
+    trust_alert::TrustAlert,
 };
 use meh_proto::{
     event::{Event, EventKind, TurnEnd, Usage},
@@ -324,7 +324,7 @@ fn a_question_about_a_device_rings_once_in_an_app_that_can_answer_it() {
     let gateway = &home.bench.gateway;
     home.opens_another(DeviceKind::Phone);
     let (device, _) = home.worker;
-    let about = Concern::CopiedKey;
+    let about = TrustAlert::CopiedKey;
     gateway
         .with(|core| {
             core.save(While::ItsTheGateway, Keep::Soon, |step| {
@@ -666,14 +666,14 @@ fn a_device_in_doubt_sees_that_something_was_changed_but_never_the_evidence() {
         1,
         "it's still unread"
     );
-    doubts(worker, Concern::CopiedKey);
+    doubts(worker, TrustAlert::CopiedKey);
     let trusted = page();
     assert_eq!(trusted.flags[0].flag.evidence.len(), 1);
     assert!(trusted.copied_keys.contains_key(&worker));
     let shown = serde_json::to_string(&gateway.index()).unwrap();
     assert!(shown.contains("The skill ship") && !shown.contains("secret"));
 
-    doubts(home.laptop.id, Concern::CopiedKey);
+    doubts(home.laptop.id, TrustAlert::CopiedKey);
     let in_doubt = page();
     let without = trusted.flags[0].clone().without_evidence();
     assert_eq!(in_doubt.flags, [without]);

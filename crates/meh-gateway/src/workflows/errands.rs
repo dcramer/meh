@@ -1,9 +1,9 @@
 use super::threads::starts;
 use crate::{Gateway, Result, shared::access::Caller};
 use meh_link::{
-    answer::Failure,
     api::{Index, StartThread, agents},
-    place, recent,
+    placement, recent_defaults,
+    rpc::RpcError,
     shared::Where,
 };
 use meh_proto::{
@@ -90,16 +90,16 @@ impl Errand {
 
     fn goes(&self, index: &Index) -> Goes {
         let state = &index.state;
-        let usual = recent::chats(index, None);
+        let usual = recent_defaults::chats(index, None);
         let others = state.chats().filter(|id| Some(*id) != usual);
         let projects: Vec<_> = usual.into_iter().chain(others).collect();
         let could = || {
             self.jobs.iter().flat_map(|job| {
                 let projects = projects.iter().copied();
                 projects.flat_map(move |project| {
-                    let last = recent::profile(index, project);
-                    let all = place::allowed(state, project).into_iter();
-                    let all = all.filter(move |id| place::suits(state, project, *id));
+                    let last = recent_defaults::profile(index, project);
+                    let all = placement::allowed(state, project).into_iter();
+                    let all = all.filter(move |id| placement::suits(state, project, *id));
                     let others = all.filter(move |id| Some(*id) != last);
                     let all = last.into_iter().chain(others);
                     all.map(move |profile| (job.device, project, profile))
@@ -110,7 +110,7 @@ impl Errand {
         for (device, project, profile) in could() {
             let on = Where::Computer { id: device };
             let choice = agents::usual(index, project, profile, &on);
-            match place::pick(index, project, profile, Some(&choice.model), &on) {
+            match placement::pick(index, project, profile, Some(&choice.model), &on) {
                 Ok(device) => {
                     return Goes::To {
                         device,
@@ -123,7 +123,8 @@ impl Errand {
             }
         }
         let mut could = could();
-        let signs_in = could.find(|(device, _, its)| place::could_sign_in(index, *device, *its));
+        let signs_in =
+            could.find(|(device, _, its)| placement::could_sign_in(index, *device, *its));
         let first = self.jobs.first().map(|job| job.device);
         match (signs_in, why, first) {
             (Some((device, _, profile)), _, _) => Goes::Not(Handed::SignsIn { device, profile }),
@@ -151,7 +152,7 @@ pub async fn hands_over(
             choice,
         } => (device, project, profile, choice),
         Goes::Not(why) => return Ok(why),
-        Goes::Cant(why) => return Err(Failure::from(why).into()),
+        Goes::Cant(why) => return Err(RpcError::from(why).into()),
     };
     let start = StartThread {
         id: thread,

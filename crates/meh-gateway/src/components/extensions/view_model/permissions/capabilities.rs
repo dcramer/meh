@@ -1,5 +1,5 @@
 use super::{AgentCapabilities, append_detail, permission_line};
-use meh_link::{agent_words::shown_with, api::permissions::Line, shared::State};
+use meh_link::{agent_copy::shown_with, api::permissions::Line, shared::State};
 use meh_proto::{
     extension::{ExtensionCapabilities, Needs, ToolServer},
     profile::{Harness, OAuthSite},

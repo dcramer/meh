@@ -6,7 +6,7 @@ pub mod reading;
 mod terminal;
 
 use crate::{adapter::Reply, local_device::LocalDevice};
-use meh_link::answer::Failure;
+use meh_link::rpc::RpcError;
 use meh_proto::{
     id::{DeviceId, ThreadId},
     ui::{Shown, Tab, View},
@@ -27,8 +27,8 @@ pub trait Panel: Sync {
     fn tab(&self, _: &Context<'_>, tab: Tab) -> Option<Tab> {
         Some(tab)
     }
-    fn act<'a>(&'a self, context: Context<'a>, action: Value) -> Reply<'a, Shown, Failure>;
-    fn read<'a>(&'a self, context: Context<'a>) -> Reply<'a, String, Failure> {
+    fn act<'a>(&'a self, context: Context<'a>, action: Value) -> Reply<'a, Shown, RpcError>;
+    fn read<'a>(&'a self, context: Context<'a>) -> Reply<'a, String, RpcError> {
         Box::pin(async move { Ok(self.act(context, Value::Null).await?.view.to_plain_text()) })
     }
 }
@@ -69,7 +69,7 @@ pub async fn act(
     id: &str,
     action: Value,
     at: Value,
-) -> Result<Shown, Failure> {
+) -> Result<Shown, RpcError> {
     let panel = ALL.iter().find(|panel| panel.id() == id);
     panel
         .ok_or("this device's meh doesn't have that tool")?

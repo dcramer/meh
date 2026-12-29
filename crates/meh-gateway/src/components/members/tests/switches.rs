@@ -44,7 +44,7 @@ async fn an_app_turns_off_what_a_client_may_do_and_the_log_says_so() {
         let refused = refused.to_string();
         assert!(refused.contains("can't be changed"), "{refused}");
     }
-    its.is_asked_about(its.laptop, Concern::Joined);
+    its.is_asked_about(its.laptop, TrustAlert::Joined);
     let refused = turns(phone, Scope::Manage, false).await.unwrap_err();
     assert!(refused.to_string().contains("this device itself"));
     assert!(may(phone, Scope::Manage));

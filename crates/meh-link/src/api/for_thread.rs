@@ -2,7 +2,7 @@ use super::{
     Drew, Fetched, Hidden, InTurn, Input, Open, PutAway, Said, SuggestionAct,
     permissions::{OutcomeReceipt, PermissionOutcome},
 };
-use crate::answer::{Request, requests};
+use crate::rpc::{RpcRequest, requests};
 use meh_proto::{
     content::Block,
     event::{EventKind, ModelChoice, Sender, WaitEnd},
@@ -148,7 +148,7 @@ pub enum ThreadCommand {
     Delete,
 }
 
-impl Request for ThreadCommand {
+impl RpcRequest for ThreadCommand {
     type Reply = Option<PutAway>;
 }
 

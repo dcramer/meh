@@ -12,9 +12,9 @@ use meh_link::{
         },
         updates::Of,
     },
-    place::{could_run, gets_its_key, needs_a_model},
+    copy::sentence,
+    placement::{could_run, gets_its_key, needs_a_model},
     shared::Profile,
-    words::sentence,
 };
 use meh_proto::{
     extension::ExtensionId,

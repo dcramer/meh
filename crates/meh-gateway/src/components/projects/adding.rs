@@ -8,13 +8,13 @@ use crate::{
 };
 use meh_daemon_common::icon_drawing::{Drawn, draw_png_only};
 use meh_link::{
-    answer::Failure,
     api::{
         KnownProject, Scope, SeenFolder,
         for_worker::{Checkout, WorkerCommand},
         order,
         projects::{AddProject, AddProjectFrom, AddedProject},
     },
+    rpc::RpcError,
     shared::{ProjectIconOverride, repository_name},
 };
 use meh_proto::id::{DeviceId, ProjectId};
@@ -59,7 +59,7 @@ fn at_an_address(typed: &str) -> Result<KnownProject> {
     let remote = typed.trim().to_owned();
     let name = repository_name(&remote).to_owned();
     if name.is_empty() || !remote.contains(['/', ':']) {
-        return Err(Failure::from("that isn't a repository's address").into());
+        return Err(RpcError::from("that isn't a repository's address").into());
     }
     Ok(KnownProject {
         name,

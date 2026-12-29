@@ -6,7 +6,7 @@ use super::{
     guide::ProjectGuide,
     profiles::Began,
 };
-use crate::{answer::requests, build::Build, habitat::HabitatKind, pairing::Bytes};
+use crate::{build::Build, habitat::HabitatKind, pairing::Bytes, rpc::requests};
 use meh_proto::{
     compat_serde::PreserveUnknown,
     id::{ProfileId, ProjectId, ThreadId},

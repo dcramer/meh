@@ -4,15 +4,15 @@ use super::{
 };
 use crate::{
     habitat::HabitatKind,
-    load::MOST_TURNS,
-    place,
-    seen::on_one_line,
+    placement,
     shared::{
         ProjectIconOverride, SignInUse, State, Telemetry, UsedIn, Whose,
         advanced::{Expiry, Limit},
         setting::{CantSet, Setting, has_room, named, put_in, there},
         used_in::group_named,
     },
+    system_load::MOST_TURNS,
+    text_sanitize::on_one_line,
 };
 use meh_proto::{
     extension::{self, InstalledExtension, Needs, fits_a_project},
@@ -383,7 +383,7 @@ impl Setting for Change {
                     tags.remove(tag);
                     return Ok(());
                 }
-                tags.insert(place::tag(tag).map_err(CantSet::Refused)?);
+                tags.insert(placement::tag(tag).map_err(CantSet::Refused)?);
                 if tags.len() > MOST_TAGS {
                     let why = format!("A device can have {MOST_TAGS} tags at most.");
                     return Err(CantSet::Refused(why));

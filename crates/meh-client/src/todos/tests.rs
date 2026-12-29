@@ -78,12 +78,12 @@ impl Home {
         on.map(What::SignIn).collect()
     }
 
-    fn all_about(&self, about: Concern) -> Vec<What> {
+    fn all_about(&self, about: TrustAlert) -> Vec<What> {
         let all = self.devices.iter();
         all.map(|id| What::Device { device: *id, about }).collect()
     }
 
-    fn is_asked_about_itself(&mut self, about: Concern) {
+    fn is_asked_about_itself(&mut self, about: TrustAlert) {
         self.index.questions.push(Question {
             device: self.own,
             about,
@@ -229,7 +229,7 @@ fn twenty_things_are_a_row_for_each_kind_with_the_most_urgent_first() {
     );
     home.wants([skills]);
     home.wants(phones);
-    home.wants(home.all_about(Concern::Outdated));
+    home.wants(home.all_about(TrustAlert::Outdated));
     home.wants([What::FailedUpdate {
         failed_update: home.devices[2],
     }]);
@@ -241,8 +241,8 @@ fn twenty_things_are_a_row_for_each_kind_with_the_most_urgent_first() {
     );
     home.wants([What::SignIn(SignInTo::Connector { connector: linear })]);
     home.wants(home.signs_in_on(0..4));
-    home.wants(home.all_about(Concern::Joined));
-    home.wants([home.all_about(Concern::CopiedKey)[1]]);
+    home.wants(home.all_about(TrustAlert::Joined));
+    home.wants([home.all_about(TrustAlert::CopiedKey)[1]]);
     home.can_all_update();
     let expected = said(&[
         ("forge's key is in two places", "Review"),
@@ -319,13 +319,13 @@ fn an_app_in_doubt_isnt_told_of_devices_except_that_its_own_key_was_copied() {
     let mut home = Home::new(&["atlas"]);
     let device = home.own;
     let its_own = |about| What::Device { device, about };
-    home.wants(home.all_about(Concern::Joined));
+    home.wants(home.all_about(TrustAlert::Joined));
     assert_eq!(home.says(), said(&[("atlas joined", "Review")]));
-    home.wants([its_own(Concern::Joined)]);
-    home.is_asked_about_itself(Concern::Joined);
+    home.wants([its_own(TrustAlert::Joined)]);
+    home.is_asked_about_itself(TrustAlert::Joined);
     assert_eq!(home.says(), [], "it may not answer for the others");
-    home.wants([its_own(Concern::CopiedKey)]);
-    home.is_asked_about_itself(Concern::CopiedKey);
+    home.wants([its_own(TrustAlert::CopiedKey)]);
+    home.is_asked_about_itself(TrustAlert::CopiedKey);
     let own = said(&[("This app's key is in two places", "Review")]);
     assert_eq!(home.says(), own);
 }
@@ -358,7 +358,7 @@ fn a_key_that_stopped_working_is_one_thing_to_do_whichever_agents_use_it() {
 #[test]
 fn each_copied_key_is_a_row_since_each_gets_its_own_answer() {
     let mut home = Home::new(&["atlas", "forge"]);
-    home.wants(home.all_about(Concern::CopiedKey));
+    home.wants(home.all_about(TrustAlert::CopiedKey));
     let both = said(&[
         ("atlas's key is in two places", "Review"),
         ("forge's key is in two places", "Review"),

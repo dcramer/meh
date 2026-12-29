@@ -31,7 +31,7 @@ use meh_client::query::LiveQuery;
 use meh_client::skills::Usage;
 use meh_client::usage::EachDayKept;
 use meh_client::{search::Quoted, sidebar::Place};
-use meh_link::{api::permissions::Question, client::ClientError, find::score};
+use meh_link::{api::permissions::Question, client::ClientError, thread_search::score};
 use meh_proto::{
     extension::ExtensionId, id::ThreadId, pr::display::Tone, profile::Harness, thread::State,
 };

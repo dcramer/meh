@@ -6,7 +6,7 @@ use crate::{
 use gpui_kit::*;
 use meh_link::{
     api::settings::{self, Change},
-    place,
+    placement,
     shared::{SkillsFrom, SourceMark, State},
 };
 use meh_proto::id::{DeviceId, ProfileId, ProjectId};
@@ -92,7 +92,7 @@ impl Shell {
             }
         };
         let mut lines = vec![line(None, what_none_means)];
-        let mut groups = place::groups(&self.hub.read(cx).index.state);
+        let mut groups = placement::groups(&self.hub.read(cx).index.state);
         groups.extend(now.cloned());
         lines.extend(groups.into_iter().map(|group| line(Some(group), "")));
         below(lines, [new_group(pick.clone())])
@@ -101,7 +101,7 @@ impl Shell {
     pub fn group_of_new(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let state = &self.hub.read(cx).index.state;
         let setup = self.setup.as_ref()?;
-        if place::groups(state).is_empty() {
+        if placement::groups(state).is_empty() {
             return None;
         }
         let now = setup.group.clone();
@@ -153,7 +153,7 @@ fn new_group(pick: PickGroup) -> Line {
             "Add group",
             move |shell, typed, _, cx| {
                 let state = &shell.hub.read(cx).index.state;
-                match place::group(state, &typed) {
+                match placement::group(state, &typed) {
                     Ok(group) => {
                         pick(shell, Some(group), cx);
                         Ok(())

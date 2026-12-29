@@ -1,11 +1,11 @@
 use super::Answer;
-use crate::{local_device::LocalDevice, now_ms, problem, problem::Problem};
+use crate::{cli_error, cli_error::CliError, local_device::LocalDevice, now_ms};
 use meh_daemon_common::formatting::{error_string, relative_time};
 use meh_link::{
     api::{UsableProfile, ask, profiles::Room},
-    place,
+    copy::{room, sentence},
+    placement,
     shared::State,
-    words::{room, sentence},
 };
 use meh_proto::{
     event::ModelChoice,
@@ -54,10 +54,10 @@ async fn usable(
     local_device: &LocalDevice,
     project: ProjectId,
     only: Option<ProfileId>,
-) -> problem::Result<Vec<UsableProfile>> {
+) -> cli_error::Result<Vec<UsableProfile>> {
     let asked = local_device.ask(ask::Profiles { project, only });
     let answer = tokio::time::timeout(LONGEST, asked).await;
-    let answer = answer.map_err(|_| Problem::timed_out("the gateway took too long to answer"))?;
+    let answer = answer.map_err(|_| CliError::timed_out("the gateway took too long to answer"))?;
     Ok(answer?.into_known())
 }
 
@@ -72,7 +72,7 @@ pub async fn list(local_device: &LocalDevice, thread: ThreadId, project: Project
     let profiles: Vec<_> = all.iter().map(|its| described(its, own, now)).collect();
     serde_json::to_string(&ProfileList { profiles })
         .map_err(error_string)
-        .map_err(Problem::from)
+        .map_err(CliError::from)
 }
 
 pub async fn usual_choice(
@@ -80,17 +80,17 @@ pub async fn usual_choice(
     project: ProjectId,
     profile: ProfileId,
     effort: Option<String>,
-) -> problem::Result<ModelChoice> {
+) -> cli_error::Result<ModelChoice> {
     let found = usable(local_device, project, Some(profile)).await?.pop();
     let found = found.ok_or_else(|| {
-        Problem::from("that profile isn't signed in on any device that can run this project")
+        CliError::from("that profile isn't signed in on any device that can run this project")
             .hint("profile_list, to see the ones that are")
     })?;
     let usual = found.models.iter().find(|model| model.is_default);
     let Some(usual) = usual else {
         let why = found.no_models_because;
         let why = why.unwrap_or_else(|| format!("\"{}\" has no default model", found.name));
-        return Err(Problem::from(why).hint("again, with a model"));
+        return Err(CliError::from(why).hint("again, with a model"));
     };
     Ok(ModelChoice {
         model: usual.id.clone(),
@@ -98,10 +98,10 @@ pub async fn usual_choice(
     })
 }
 
-pub fn called(state: &State, project: ProjectId, wanted: &str) -> problem::Result<ProfileId> {
+pub fn called(state: &State, project: ProjectId, wanted: &str) -> cli_error::Result<ProfileId> {
     let all = state.profiles.keys().copied();
     let all: Vec<_> = all
-        .filter(|id| place::is_for(state, project, *id))
+        .filter(|id| placement::is_for(state, project, *id))
         .collect();
     let its = all.iter().copied();
     let mut its: Vec<_> = its
@@ -116,7 +116,7 @@ pub fn called(state: &State, project: ProjectId, wanted: &str) -> problem::Resul
         _ => {
             let ids = its.iter().map(ProfileId::to_string).collect::<Vec<_>>();
             let why = format!("{} profiles are called {wanted}", its.len());
-            return Err(Problem::usage(why).hint(format!("one of their IDs: {}", ids.join(", "))));
+            return Err(CliError::usage(why).hint(format!("one of their IDs: {}", ids.join(", "))));
         }
     }
     let of_one_key = |id: &&ProfileId| {
@@ -131,10 +131,10 @@ pub fn called(state: &State, project: ProjectId, wanted: &str) -> problem::Resul
     let names: Vec<_> = names.map(|name| format!("\"{name}\"")).collect();
     if names.is_empty() {
         let why = format!("this project has no profile called {wanted}");
-        return Err(Problem::refused(why).hint("profile_list, to see them"));
+        return Err(CliError::refused(why).hint("profile_list, to see them"));
     }
     let why = format!("{wanted} is for several agents");
-    Err(Problem::usage(why).hint(format!("one of {}", names.join(", "))))
+    Err(CliError::usage(why).hint(format!("one of {}", names.join(", "))))
 }
 
 fn left(its: &Room, now: u64) -> String {

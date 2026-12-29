@@ -4,7 +4,7 @@ use super::{
     endpoint::{Live, Means, Passed, endpoint},
     for_thread,
 };
-use crate::{answer::Request, search::Results, words::sentence};
+use crate::{copy::sentence, rpc::RpcRequest, search::Results};
 use meh_proto::{
     artifact::{Artifact, ArtifactRef},
     cached::Cached,
@@ -194,7 +194,7 @@ impl There {
 }
 
 pub trait AsksAThread: Endpoint + Clone {
-    type Command: Request + Into<ForThread>;
+    type Command: RpcRequest + Into<ForThread>;
 
     fn thread(&self) -> ThreadId;
 

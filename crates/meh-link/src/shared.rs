@@ -14,12 +14,12 @@ pub mod words;
 
 use crate::{
     api::{Scope, extensions::RunsOn},
-    concern::{Concern, Suspended},
     habitat::HabitatKind,
     icons::sum_of,
     keys::PublicKey,
     pairing::{Bytes, DeviceKind, Fingerprint, Introduction},
     release::Channel,
+    trust_alert::{Suspended, TrustAlert},
 };
 pub use asked_skill::{AskedFor, AskedSkill, AskedSkills, SkillsFrom, SourceMark};
 pub use facts::{AccountFacts, AgentFacts, Facts, ProviderFacts, SignsIn, Tools};
@@ -470,7 +470,7 @@ pub struct Device {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub habitat: Option<HabitatKind>,
     #[serde(default)]
-    pub concerns: BTreeMap<Concern, u64>,
+    pub concerns: BTreeMap<TrustAlert, u64>,
     #[serde(default)]
     pub suspended: Option<Suspended>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -537,7 +537,7 @@ impl Device {
 
     pub fn suspended_at(&self, since_ms: u64) -> Suspended {
         let mut reasons = self.concerns.keys().copied();
-        let why = reasons.find(|it| !matches!(it, Concern::Joined | Concern::Outdated));
+        let why = reasons.find(|it| !matches!(it, TrustAlert::Joined | TrustAlert::Outdated));
         Suspended { since_ms, why }
     }
 
@@ -550,7 +550,7 @@ impl Device {
     }
 
     pub fn is_outdated(&self) -> bool {
-        self.concerns.contains_key(&Concern::Outdated)
+        self.concerns.contains_key(&TrustAlert::Outdated)
     }
 
     pub fn has_to_update(&self) -> String {

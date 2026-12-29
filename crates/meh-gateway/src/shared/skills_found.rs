@@ -6,8 +6,8 @@ use meh_link::{
         flags::{Evidence, Flag, Icon},
         mismatches::{MOST_FILES, Mismatch, Was},
     },
-    seen,
     shared::SkillsFrom,
+    text_sanitize,
 };
 use meh_proto::id::{DeviceId, ThreadId};
 
@@ -41,7 +41,7 @@ fn word(was: Was) -> &'static str {
 fn text_to_show(lines: &[String], left: &mut usize) -> Vec<String> {
     let mut shown = vec![];
     for line in lines.iter().take(MOST_LINES) {
-        let line = shortened(seen::line(line), LONGEST_LINE);
+        let line = shortened(text_sanitize::line(line), LONGEST_LINE);
         let Some(after) = left.checked_sub(line.len()) else {
             break;
         };
@@ -83,7 +83,7 @@ pub fn flag_of(step: &Step, on: DeviceId, what: Mismatch) -> Option<Raised> {
         } => {
             let mut left = MOST_TEXT;
             let evidence = files.iter().take(MOST_FILES).map(|(path, was)| Evidence {
-                name: shortened(seen::on_one_line(path), LONGEST_PATH),
+                name: shortened(text_sanitize::on_one_line(path), LONGEST_PATH),
                 word: word(*was).to_owned(),
                 at_ms: None,
                 text: match (was, text.get(path)) {

@@ -6,8 +6,8 @@ use meh_link::{
         devices::{DeviceIs, DeviceState},
         updates::{Again, Blocked, Failing, UpdateState, Updating},
     },
-    load::Load,
     release::name as version_name,
+    system_load::SystemLoad,
 };
 use meh_proto::id::DeviceId;
 use std::time::Duration;
@@ -238,12 +238,12 @@ pub fn by_pc(index: &Index, devices: &[DeviceId]) -> Vec<Home> {
     homes
 }
 
-pub fn load_of_pc(index: &Index, systems: &[DeviceId]) -> Option<Load> {
+pub fn load_of_pc(index: &Index, systems: &[DeviceId]) -> Option<SystemLoad> {
     let loads = || systems.iter().filter_map(|id| index.loads.get(id));
     let disks = loads().map(|load| load.disk);
     let disk = disks.min_by_key(|disk| disk.left_bytes)?;
     let load = loads().next()?.clone();
-    Some(Load { disk, ..load })
+    Some(SystemLoad { disk, ..load })
 }
 
 pub fn without_its_pc(name: &str, pc: &str) -> String {
@@ -308,8 +308,8 @@ pub(crate) mod tests {
     use super::*;
     use meh_link::api::{AgentVersion, AgentsThere, AppInfo, NewVersion, UpdateThere};
     use meh_link::build::Running;
-    use meh_link::load::Room;
     use meh_link::shared::{Device, Project};
+    use meh_link::system_load::Capacity;
     use meh_proto::id::ProjectId;
 
     const NOW: u64 = 1_790_000_000_000;
@@ -568,13 +568,13 @@ pub(crate) mod tests {
         };
         assert_eq!(by_pc(&bench.index, &ids), [pc]);
         assert_eq!(load_of_pc(&bench.index, &ids), None);
-        let load = |cpu_percent, left_bytes| Load {
+        let load = |cpu_percent, left_bytes| SystemLoad {
             cpu_percent,
-            disk: Room {
+            disk: Capacity {
                 left_bytes,
                 all_bytes: 9,
             },
-            ..Load::default()
+            ..SystemLoad::default()
         };
         bench.index.loads.insert(first, load(40, 7));
         bench.index.loads.insert(second, load(41, 3));

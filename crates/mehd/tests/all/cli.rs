@@ -4,10 +4,10 @@ use crate::{
 };
 use meh_link::{
     api::settings::Change,
+    cli_error::ErrorReason,
     client::{Client, Paired},
     keys::DeviceKey,
     pairing::DeviceKind,
-    problem::Reason,
 };
 use serde_json::{Value, json};
 use std::{os::unix::fs::PermissionsExt, path::PathBuf};
@@ -341,7 +341,7 @@ async fn a_gateway_that_others_know_keeps_its_port() {
     let another_program = std::net::TcpListener::bind(("127.0.0.1", place.port.number)).unwrap();
     let said = place.run("meh setup gateway --code K7Q4M2 --json");
     assert_eq!(said.code, 4);
-    let Some(Reason::DidntStart { why: Some(why) }) = said.reason() else {
+    let Some(ErrorReason::DidntStart { why: Some(why) }) = said.reason() else {
         panic!("{}", said.problem);
     };
     let taken = format!("another program already uses port {}", place.port.number);
@@ -366,7 +366,7 @@ async fn a_device_says_which_gateway_it_has_and_if_that_answers() {
 
     let has = |answers| {
         let gateway = "atlas".to_owned();
-        Some(Reason::HasAnotherGateway { gateway, answers })
+        Some(ErrorReason::HasAnotherGateway { gateway, answers })
     };
     let become_one = "meh setup gateway --code K7Q4M2 --json";
     let refused = place.run_with(become_one, &on_worker);

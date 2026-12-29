@@ -1,7 +1,6 @@
 use super::*;
 use meh_daemon_common::update::Updater;
 use meh_link::{
-    answer::Answer,
     api::{
         AskedUpdate, NewVersion, Report, UpdateThere, What, WorkerInfo,
         agents::{AgentFile, AskForAgent},
@@ -14,9 +13,10 @@ use meh_link::{
         },
     },
     build::{Build, PART, Running as Runs, hex, pack, unpack},
-    concern::Concern,
     release::{BuildNumber, Channel, Feed},
-    set::Keys,
+    release_manifest::ReleaseKeys,
+    rpc::RpcResult,
+    trust_alert::TrustAlert,
 };
 use meh_proto::thread::Summary;
 use meh_testing::Signer;
@@ -58,8 +58,8 @@ fn number(version: &str) -> u32 {
     }
 }
 
-fn keys(of: &Signer) -> Keys {
-    Keys::of_releases(of.public().leak())
+fn keys(of: &Signer) -> ReleaseKeys {
+    ReleaseKeys::of_releases(of.public().leak())
 }
 
 fn list(version: &str, is_for: Channel, all: &[&New]) -> String {
@@ -212,7 +212,7 @@ impl Fake {
                 };
                 let mut after = None;
                 let mut whole = None;
-                let answer: Answer = match command {
+                let answer: RpcResult = match command {
                     WorkerCommand::TakeBuild(_) if how == How::Refuses => {
                         Err("the disk is full".to_owned().into())
                     }
@@ -357,7 +357,7 @@ impl Handed {
 
     async fn another_app(&self) -> Client {
         let app = self.net.join("tablet", DeviceKind::App).await;
-        let is_yours = Asks::Settle(app.paired().device, Concern::Joined);
+        let is_yours = Asks::Settle(app.paired().device, TrustAlert::Joined);
         change(&self.net.itself(), [is_yours]).await;
         app
     }
@@ -995,7 +995,7 @@ async fn looking_for_updates_works_while_there_are_no_nightlies() {
     assert!(its.is_none());
     let folder = meh_testing::TestDir::new();
     let release = keys(&us).release;
-    let keys = Keys {
+    let keys = ReleaseKeys {
         release,
         nightly: release,
     };

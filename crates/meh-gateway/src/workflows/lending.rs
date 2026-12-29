@@ -9,7 +9,7 @@ use meh_daemon_common::{
 };
 use meh_link::{
     api::{Lent, News, order::Lend},
-    place,
+    placement,
     shared::Profile,
 };
 use meh_proto::{
@@ -61,7 +61,7 @@ fn could_use<'a>(view: &'a View, worker: DeviceId) -> Vec<(&'a ProfileId, &'a Pr
     };
     let profiles = index.state.profiles.iter();
     profiles
-        .filter(|(id, _)| place::could_run(index, worker, **id))
+        .filter(|(id, _)| placement::could_run(index, worker, **id))
         .filter(|(_, its)| Harness::IN_MEH.contains(&its.harness) || knows(its.harness.slug()))
         .filter(|(_, its)| its.account.provider().is_none_or(knows_provider))
         .collect()
@@ -84,7 +84,7 @@ fn has_a_use_for(view: &View, worker: DeviceId, profiles: &Its) -> Lend {
     let connectors = index.state.connectors.iter();
     let connectors: Vec<_> = connectors
         .filter(|(_, connector)| connector.server.is_on_the_device())
-        .filter(|(id, _)| place::gets_connector(index, worker, **id))
+        .filter(|(id, _)| placement::gets_connector(index, worker, **id))
         .collect();
     let signed_in_ms = connectors.iter().filter_map(|(id, _)| {
         let at = sign_ins::signed_in_ms(view.secrets(), (**id).into())?;

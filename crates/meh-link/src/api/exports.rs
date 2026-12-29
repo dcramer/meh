@@ -1,10 +1,10 @@
 use super::{Hidden, endpoint::endpoint};
 use crate::{
-    seen,
     shared::{
         self, Export, ExportTo, State,
         setting::{CantSet, Setting},
     },
+    text_sanitize,
 };
 use meh_proto::{
     extension::{Account, ExtensionId, InstalledExtension},
@@ -214,7 +214,7 @@ impl Setting for Picked {
         let mut picked = shared::Destination {
             installation: state.installation(id.as_str()),
             signed_in_ms: state.accounts.get(&id).map_or(0, |its| its.since_ms),
-            label: seen::on_one_line(&self.label),
+            label: text_sanitize::on_one_line(&self.label),
             value: self.value.clone(),
             dsn: self.dsn.clone(),
             since_ms: now_ms,

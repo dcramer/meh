@@ -1,9 +1,9 @@
 use super::LocalDevice;
 use crate::{
+    cli_error::{self, CliError},
     habitat::within,
     log_error,
     panels::extension::not_from_the_gateway,
-    problem::{self, Problem},
     tools::html::{self, PageShots},
     worker::WorkerError,
 };
@@ -174,11 +174,11 @@ pub struct TrialResult {
     pub pictures: Vec<String>,
 }
 
-fn what_it_hears(tried: Tried) -> problem::Result<TriedReport> {
+fn what_it_hears(tried: Tried) -> cli_error::Result<TriedReport> {
     if !tried.report.is_empty() {
         let (ok, failed_checks, report) = in_words(&tried.report);
         if tried.problem.is_some() {
-            return Err(Problem::from(report));
+            return Err(CliError::from(report));
         }
         return Ok(TriedReport {
             status: if ok { "ok" } else { "failed" },
@@ -188,7 +188,7 @@ fn what_it_hears(tried: Tried) -> problem::Result<TriedReport> {
         });
     }
     if let Some(problem) = tried.problem {
-        return Err(Problem::from(shortened(&problem, LONGEST)));
+        return Err(CliError::from(shortened(&problem, LONGEST)));
     }
     Ok(TriedReport {
         status: "ok",
@@ -203,12 +203,12 @@ impl LocalDevice {
         &self,
         thread: ThreadId,
         folder: &str,
-    ) -> problem::Result<TrialResult> {
+    ) -> cli_error::Result<TrialResult> {
         let folder = folder.trim().trim_start_matches("./").trim_end_matches('/');
         let name = folder.rsplit('/').next().unwrap_or_default();
         if !is_name(name) {
             let words = "the folder's name can only have lowercase letters, digits and hyphens";
-            return Err(Problem::usage(words).hint("coverage"));
+            return Err(CliError::usage(words).hint("coverage"));
         }
         let habitat = self.worker().habitat(thread).map_err(error_string)?;
         let tree = habitat.opened().map_err(error_string)?;
@@ -300,7 +300,7 @@ impl LocalDevice {
         &self,
         thread: ThreadId,
         folder: &str,
-    ) -> problem::Result<(TriedReport, Vec<String>)> {
+    ) -> cli_error::Result<(TriedReport, Vec<String>)> {
         let asked = ask::TryExtension {
             thread,
             folder: folder.to_owned(),
@@ -308,7 +308,7 @@ impl LocalDevice {
         let tried = self.ask(asked).await;
         let mut tried = tried.map_err(|why| {
             let why = not_from_the_gateway(why).words;
-            Problem::from(format!("it hasn't run: {why}"))
+            CliError::from(format!("it hasn't run: {why}"))
         })?;
         let pages = std::mem::take(&mut tried.pages);
         let mut all = vec![];
@@ -491,7 +491,7 @@ impl LocalDevice {
         &self,
         thread: ThreadId,
         folder: &str,
-    ) -> problem::Result<Option<&'static str>> {
+    ) -> cli_error::Result<Option<&'static str>> {
         let package = self.package_in(thread, folder).await?;
         Ok(match package.server()? {
             None => None,

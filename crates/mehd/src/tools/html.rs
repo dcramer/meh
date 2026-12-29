@@ -3,8 +3,8 @@ mod page_shots;
 
 use super::{in_picture, in_text};
 use crate::{
+    cli_error::{self, CliError},
     local_device::LocalDevice,
-    problem::{self, Problem},
 };
 use chrome::{Drawn, Page};
 use meh_proto::{
@@ -70,18 +70,18 @@ async fn read_page(
     thread: ThreadId,
     html: Option<String>,
     file: Option<String>,
-) -> problem::Result<String> {
+) -> cli_error::Result<String> {
     let html = match (html, file) {
         (Some(html), None) => html,
         (None, Some(file)) => {
             let read = local_device.read_file(thread, &file, MOST_BYTES).await?;
             let read = String::from_utf8(read.bytes).ok();
-            read.ok_or_else(|| Problem::usage(format!("{file} isn't text")))?
+            read.ok_or_else(|| CliError::usage(format!("{file} isn't text")))?
         }
-        _ => return Err(Problem::usage("give either html or file")),
+        _ => return Err(CliError::usage("give either html or file")),
     };
     if html.trim().is_empty() {
-        return Err(Problem::usage("the page is empty"));
+        return Err(CliError::usage("the page is empty"));
     }
     Ok(html)
 }
@@ -90,7 +90,7 @@ pub async fn shown(
     local_device: &LocalDevice,
     thread: ThreadId,
     show: Show,
-) -> problem::Result<(Block, Option<String>)> {
+) -> cli_error::Result<(Block, Option<String>)> {
     let title = show
         .title
         .as_deref()
@@ -112,7 +112,7 @@ pub async fn check(
     local_device: &LocalDevice,
     thread: ThreadId,
     check: Check,
-) -> problem::Result<Vec<Value>> {
+) -> cli_error::Result<Vec<Value>> {
     let width = check.width.unwrap_or(CONVERSATION);
     let page = Page {
         html: read_page(local_device, thread, check.html, check.file).await?,

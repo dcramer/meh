@@ -7,9 +7,9 @@ use crate::{
         updates::{Stage, Underway},
     },
     keys::DeviceKey,
-    load::Load,
     pairing::DeviceKind,
     shared::{Profile, SignedIn, UsedIn},
+    system_load::SystemLoad,
 };
 use meh_proto::{
     extension::{ExtensionId, InstalledExtension, Package},
@@ -245,7 +245,7 @@ fn what_no_answer_reads_marks_nothing() {
             index.state.devices.insert(id, phone.clone());
         }),
         ("load", &|index| {
-            index.loads.insert(one, Load::default());
+            index.loads.insert(one, SystemLoad::default());
         }),
         ("a project's name", &|index| {
             index.state.projects.get_mut(&project).unwrap().name = "calc".to_owned();
@@ -354,7 +354,7 @@ fn news_that_no_answer_reads_makes_no_marks() {
     let device = *index.workers.keys().next().unwrap();
     let load = News::Load {
         worker: device,
-        load: Load::default(),
+        load: SystemLoad::default(),
     };
     assert_eq!(index.states_after(&[load], NOW), []);
     let info = index.workers[&device].clone();

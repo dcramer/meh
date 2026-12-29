@@ -17,14 +17,14 @@ use crate::{
 };
 use meh_daemon_common::native_agents::{AdditionalAccountKind, agent_accepting};
 use meh_link::{
-    answer::Failure,
     api::{
         FoundAccount, Hidden, Scope,
         agents::InstallAgent,
         for_worker::{FindAccounts, SetKey, UseAgent, UseAgentPlatform},
         profiles::{AddProfile, GetAccounts, ProfileSource, SignedInAccount},
     },
-    place,
+    placement,
+    rpc::RpcError,
     shared::Profile,
 };
 use meh_proto::{
@@ -60,8 +60,8 @@ pub(super) fn is_wanted(
 ) -> Result<()> {
     gateway.with(|core| {
         core.act(caller, Keep::ForSure, |step| {
-            if let Some(why) = place::why_agent_is_off(step.index(), Some(device), agent) {
-                return Err(Failure::from(why).into());
+            if let Some(why) = placement::why_agent_is_off(step.index(), Some(device), agent) {
+                return Err(RpcError::from(why).into());
             }
             is_set_up_again(step, device, agent)
         })
@@ -156,7 +156,7 @@ pub(super) async fn add(gateway: Gateway, caller: Caller, asked: AddProfile) -> 
         }
         ProfileSource::Found { harness, account } => {
             if account.is_shared() {
-                return Err(Failure::from(ISNT_TRIED).into());
+                return Err(RpcError::from(ISNT_TRIED).into());
             }
             let new = New {
                 id,
@@ -201,7 +201,7 @@ pub(super) async fn add(gateway: Gateway, caller: Caller, asked: AddProfile) -> 
             let tries = UseAgentPlatform { project, location };
             let tried = asks(&gateway, &caller, device, tries, ANSWERS_WITHIN).await?;
             if !matches!(tried.account, Account::AgentPlatform { .. }) {
-                return Err(Failure::from("that isn't a Google Cloud project").into());
+                return Err(RpcError::from("that isn't a Google Cloud project").into());
             }
             let new = New {
                 id,

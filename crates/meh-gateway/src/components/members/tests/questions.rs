@@ -2,8 +2,8 @@ use super::{super::questions, Members};
 use crate::{bench::at_once, shared::access::may_answer};
 use meh_link::{
     api::members::{Answer, RemoveDevice, SettleQuestion, SuspendDevice},
-    concern::{Concern, Suspended},
     pairing::DeviceKind,
+    trust_alert::{Suspended, TrustAlert},
 };
 
 #[test]
@@ -21,16 +21,16 @@ fn questions_come_oldest_first_and_a_suspended_device_has_none() {
         let all = index.questions.iter().map(|it| (it.device, it.about));
         (all.collect::<Vec<_>>(), index.may_answer.contains(&laptop))
     };
-    let joined = (worker, Concern::Joined);
+    let joined = (worker, TrustAlert::Joined);
     let asked = asks(&|state| {
         let its = state.devices.get_mut(&worker).unwrap();
-        its.concerns.insert(Concern::Joined, 9);
+        its.concerns.insert(TrustAlert::Joined, 9);
     });
     assert_eq!(asked, (vec![joined], true));
-    let copied = (laptop, Concern::CopiedKey);
+    let copied = (laptop, TrustAlert::CopiedKey);
     let asked = asks(&|state| {
         let its = state.devices.get_mut(&laptop).unwrap();
-        its.concerns.insert(Concern::CopiedKey, 5);
+        its.concerns.insert(TrustAlert::CopiedKey, 5);
     });
     assert_eq!(asked, (vec![copied, joined], false), "it can't say");
     let asked = asks(&|state| {
@@ -59,10 +59,10 @@ fn only_an_app_beyond_doubt_may_answer() {
 #[test]
 fn each_answer_offered_is_one_the_gateway_takes() {
     for concern in [
-        Concern::Joined,
-        Concern::CopiedKey,
-        Concern::Outdated,
-        Concern::Unknown,
+        TrustAlert::Joined,
+        TrustAlert::CopiedKey,
+        TrustAlert::Outdated,
+        TrustAlert::Unknown,
     ] {
         let offered = |its: &Members| {
             its.is_asked_about(its.worker.id, concern);
@@ -94,7 +94,7 @@ fn each_answer_offered_is_one_the_gateway_takes() {
                     at_once(super::remove_device(gateway, by, RemoveDevice { device }))
                 }
                 Answer::Update => {
-                    assert_eq!(concern, Concern::Outdated, "only an update ends that");
+                    assert_eq!(concern, TrustAlert::Outdated, "only an update ends that");
                     continue;
                 }
                 Answer::Unknown => panic!("nobody can answer that"),

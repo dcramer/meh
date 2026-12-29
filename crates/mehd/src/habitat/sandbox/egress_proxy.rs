@@ -30,7 +30,7 @@ use meh_daemon_common::{
     http_response::text_response,
     internet::{Internet, Unreached},
 };
-use meh_link::names;
+use meh_link::dns_guard;
 use meh_proto::id::{ProfileId, ThreadId};
 use policy::GITHUB;
 pub use policy::{BlockReason, BlockedRequest};
@@ -341,9 +341,9 @@ impl ProxyState {
         let (host, port) = (&target.host, target.port);
         let reason = match self.internet.reaches(host, port).await {
             Ok(upstream) => return Ok(upstream),
-            Err(Unreached::Names(names::Unreached::NotPublic)) => BlockReason::NotPublic,
+            Err(Unreached::Names(dns_guard::ConnectError::NotPublic)) => BlockReason::NotPublic,
             Err(Unreached::BehindAProxy) => BlockReason::BehindProxy,
-            Err(Unreached::Names(names::Unreached::Failed(why))) => {
+            Err(Unreached::Names(dns_guard::ConnectError::Failed(why))) => {
                 let why = format!("couldn't reach {host}: {why}");
                 return Err(text_response(StatusCode::BAD_GATEWAY, why));
             }

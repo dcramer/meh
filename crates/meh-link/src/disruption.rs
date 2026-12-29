@@ -1,6 +1,6 @@
 use crate::{
     api::{Index, Listed, settings::Change},
-    place::why_off,
+    placement::why_off,
     shared::setting::Setting as _,
 };
 use meh_proto::formatting;

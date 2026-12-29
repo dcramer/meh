@@ -7,7 +7,7 @@ use meh_link::{
         Index,
         connectors::{self as api, ConnectorPage, Failed},
     },
-    seen,
+    text_sanitize,
 };
 use meh_proto::id::DeviceId;
 
@@ -76,7 +76,7 @@ fn failed_there(index: &Index, its: &api::OnADevice, now: u64) -> Option<FailedO
 }
 
 fn what_failed(its: &Failed) -> String {
-    let problem = seen::line(&its.why);
+    let problem = text_sanitize::line(&its.why);
     let problem = problem.trim().trim_end_matches('.');
     match (its.was_refused, its.names_a_program) {
         (true, _) => NOT_LET_IN.to_owned(),

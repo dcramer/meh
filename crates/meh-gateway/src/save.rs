@@ -34,9 +34,9 @@ use meh_link::{
         members::{ReplaceDevice, SignIn},
         order,
     },
-    find::with_those_above,
     pairing::Bytes,
     shared::{self, Whose, setting::Setting},
+    thread_search::with_those_above,
 };
 use meh_proto::id::{DeviceId, KeyId, ProfileId, ProjectId, ThreadId};
 use rusqlite::Connection;
@@ -891,7 +891,6 @@ mod tests {
     };
     use meh_daemon_common::blocking_mutex::tests::runs_while_locked;
     use meh_link::{
-        answer::Failure,
         api::{
             Scope,
             agents::ModelsSaid,
@@ -899,6 +898,7 @@ mod tests {
             profiles::RemoveProfile,
             settings::{Change, Grouped},
         },
+        rpc::RpcError,
         shared::{Connector, McpServer, UsedIn},
     };
     use meh_proto::{
@@ -1118,7 +1118,7 @@ mod tests {
         let changed_its_mind = || {
             act(&|step| {
                 swaps(step)?;
-                Err(Failure::from("no").into())
+                Err(RpcError::from("no").into())
             })
         };
         assert!(office.bench.leaves_nothing(&before, changed_its_mind));
@@ -1240,7 +1240,7 @@ mod tests {
             }
             let refused: Result<()> = step.edit(|state| {
                 state.connectors.clear();
-                Err(Failure::from("no").into())
+                Err(RpcError::from("no").into())
             });
             refused.unwrap_err();
             step.secrets()
@@ -1270,7 +1270,7 @@ mod tests {
                     ends(step)
                 })
         };
-        let changed_its_mind = || then(|_| Err(Failure::from("no").into()));
+        let changed_its_mind = || then(|_| Err(RpcError::from("no").into()));
         assert!(office.bench.leaves_nothing(&before, changed_its_mind));
         let never_kept = || {
             then(|step| {

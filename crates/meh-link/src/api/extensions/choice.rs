@@ -3,12 +3,12 @@ mod tests;
 
 use crate::{
     pairing::DeviceKind,
-    seen::on_one_line,
     shared::{
         State,
         said::{all_but, but_not, some_of},
         setting::CantSet,
     },
+    text_sanitize::on_one_line,
 };
 use meh_proto::{extension::is_from_an_extension, id::DeviceId};
 use serde::{Deserialize, Serialize};

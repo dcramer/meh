@@ -11,8 +11,8 @@ use crate::{
 use meh_extension_db::{Cancellation, RenderBudget};
 use meh_extensions::{Ask, OfAccount, Say, ThreadInList};
 use meh_link::{
-    answer::read,
     api::{extensions::ReadAccount, for_thread, order, views::mark_of},
+    rpc::read,
 };
 use meh_proto::{
     extension::{ExtensionId, Migration},

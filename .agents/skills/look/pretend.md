@@ -82,4 +82,4 @@ code `wrong` is refused, and Agent Platform only knows the project `acme-1`.
   have none to show, and Context7's and Cloudflare's would vanish in light and in dark. `LOOK_ICONS=<folder>` uses your own
   pictures instead, named by host, such as `linear.app.png`. To see many connectors, add one and start with `--many 20`.
 - The device shows how busy this computer really is. For another load, start it with `MEH_PRETEND_LOAD` set to a
-  `Load` from `crates/meh-link/src/load.rs`, as JSON.
+  `SystemLoad` from `crates/meh-link/src/system_load.rs`, as JSON.

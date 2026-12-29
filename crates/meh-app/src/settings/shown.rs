@@ -26,8 +26,8 @@ use meh_link::{
         tools::GetConnectorTools,
         usage::UsageKept,
     },
-    load::LoadReport,
     shared::Whose,
+    system_load::LoadReport,
 };
 use meh_proto::{
     extension::ExtensionId,

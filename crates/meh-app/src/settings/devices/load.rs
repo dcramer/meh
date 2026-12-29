@@ -15,7 +15,7 @@ use meh_client::{
     query::Shows,
     words::bytes,
 };
-use meh_link::load::{Load, LoadReport, Short, disk_size};
+use meh_link::system_load::{LoadReport, ResourcePressure, SystemLoad, disk_size};
 use meh_proto::id::DeviceId;
 use std::time::Duration;
 
@@ -34,25 +34,25 @@ pub(super) struct Says {
     pub whole: String,
 }
 
-pub(super) fn says(load: &Load, what: Short) -> Says {
+pub(super) fn says(load: &SystemLoad, what: ResourcePressure) -> Says {
     let of = |name: &str, percent_used, left: String, all: String| Says {
         percent_used,
         whole: format!("{name}: {percent_used}% in use, {left} of {all} left"),
         number: left,
     };
     match what {
-        Short::Cpu => Says {
+        ResourcePressure::Cpu => Says {
             percent_used: load.cpu_percent,
             number: format!("{}%", load.cpu_percent),
             whole: format!("CPU: {}% in use. {}", load.cpu_percent, wanted(load)),
         },
-        Short::Memory => of(
+        ResourcePressure::Memory => of(
             "Memory",
             load.memory.percent_used(),
             load.memory_left(),
             load.memory_in_all(),
         ),
-        Short::Disk => of(
+        ResourcePressure::Disk => of(
             "Disk",
             load.disk.percent_used(),
             load.disk_left(),
@@ -61,16 +61,16 @@ pub(super) fn says(load: &Load, what: Short) -> Says {
     }
 }
 
-fn wanted(load: &Load) -> String {
+fn wanted(load: &SystemLoad) -> String {
     let cores = meh_client::words::count(load.cores.into(), "core");
     format!("Load {:.0} on {cores}", load.average)
 }
 
-fn meter(load: &Load, what: Short) -> (&'static str, &'static str, String) {
+fn meter(load: &SystemLoad, what: ResourcePressure) -> (&'static str, &'static str, String) {
     match what {
-        Short::Cpu => ("CPU", "", wanted(load)),
-        Short::Memory => ("Memory", " left", format!("Of {}", load.memory_in_all())),
-        Short::Disk => ("Disk", " left", format!("Of {}", load.disk_in_all())),
+        ResourcePressure::Cpu => ("CPU", "", wanted(load)),
+        ResourcePressure::Memory => ("Memory", " left", format!("Of {}", load.memory_in_all())),
+        ResourcePressure::Disk => ("Disk", " left", format!("Of {}", load.disk_in_all())),
     }
 }
 
@@ -137,9 +137,9 @@ impl Shell {
         }));
     }
 
-    fn meter_of(&self, id: DeviceId) -> Short {
+    fn meter_of(&self, id: DeviceId) -> ResourcePressure {
         let chosen = self.fields.meter.filter(|(device, _)| *device == id);
-        chosen.map_or(Short::Memory, |(_, what)| what)
+        chosen.map_or(ResourcePressure::Memory, |(_, what)| what)
     }
 
     pub(super) fn render_load(&self, id: DeviceId, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -153,7 +153,11 @@ impl Shell {
         };
         let turns = (numbers == Numbers::Live).then(|| load::agents_running(&hub.index, id, &load));
         let shown = self.meter_of(id);
-        let meters = [Short::Cpu, Short::Memory, Short::Disk];
+        let meters = [
+            ResourcePressure::Cpu,
+            ResourcePressure::Memory,
+            ResourcePressure::Disk,
+        ];
         let meters = meters.map(|what| self.meter(id, what, &load, numbers, cx));
         let card = panel(cx)
             .id("load")
@@ -170,8 +174,8 @@ impl Shell {
     fn meter(
         &self,
         id: DeviceId,
-        what: Short,
-        load: &Load,
+        what: ResourcePressure,
+        load: &SystemLoad,
         numbers: Numbers,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -194,7 +198,7 @@ impl Shell {
         };
         let share = says.as_ref().map_or(0, |says| says.percent_used);
         let number = says.as_ref().map(|says| format!("{}{left}", says.number));
-        let dot = (is_short && what == Short::Disk).then(|| needs_you(cx));
+        let dot = (is_short && what == ResourcePressure::Disk).then(|| needs_you(cx));
         let name_and_dot = div()
             .min_w(px(WIDEST_NAME))
             .flex()
@@ -211,7 +215,7 @@ impl Shell {
             .font_weight(FontWeight::SEMIBOLD)
             .when(numbers == Numbers::Old, |it| it.text_color(look.quiet))
             .children(number);
-        let note = if is_known || what != Short::Cpu {
+        let note = if is_known || what != ResourcePressure::Cpu {
             note
         } else {
             String::new()
@@ -260,8 +264,8 @@ impl Shell {
     fn render_pane(
         &self,
         its: &Shows<LoadReport>,
-        what: Short,
-        load: &Load,
+        what: ResourcePressure,
+        load: &SystemLoad,
         numbers: Numbers,
         cx: &App,
     ) -> Div {
@@ -270,7 +274,7 @@ impl Shell {
                 let why = its.why_not().unwrap_or_default();
                 ("", div(), ui::quiet(why, cx).into_any_element())
             }
-            Some(report) if what == Short::Disk => self.pane_of_the_disk(report, cx),
+            Some(report) if what == ResourcePressure::Disk => self.pane_of_the_disk(report, cx),
             Some(report) => self.pane_of_a_day(what, report, load, numbers, cx),
         };
         div()
@@ -311,9 +315,9 @@ impl Shell {
 
     fn pane_of_a_day(
         &self,
-        what: Short,
+        what: ResourcePressure,
         report: &LoadReport,
-        load: &Load,
+        load: &SystemLoad,
         numbers: Numbers,
         cx: &App,
     ) -> Pane {
@@ -368,7 +372,7 @@ impl Shell {
         };
         let height = most as f32 * (THREAD_ROW + BETWEEN_ROWS) - BETWEEN_ROWS;
         let rows = div().h(px(height)).child(group(rows));
-        let manage = (what == Short::Disk).then(|| {
+        let manage = (what == ResourcePressure::Disk).then(|| {
             ui::button("manage", "Manage", Weight::Quiet, cx)
                 .hangs_right()
                 .on_click(cx.listener(move |shell, _, window, cx| {
@@ -387,16 +391,16 @@ fn nothing_yet(cx: &App) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::load::Room;
+    use meh_link::system_load::Capacity;
     use std::prelude::v1::test;
 
     #[test]
     fn a_gauge_shows_whats_used_and_says_whats_left() {
-        let room = |left_bytes, all_bytes| Room {
+        let room = |left_bytes, all_bytes| Capacity {
             left_bytes,
             all_bytes,
         };
-        let load = Load {
+        let load = SystemLoad {
             cores: 16,
             cpu_percent: 98,
             average: 41.2,
@@ -404,12 +408,12 @@ mod tests {
             disk: room(395_000_000_000, 1_000_000_000_000),
             most_turns: 16,
         };
-        let cpu = says(&load, Short::Cpu);
+        let cpu = says(&load, ResourcePressure::Cpu);
         assert_eq!((cpu.percent_used, &*cpu.number), (98, "98%"));
         assert_eq!(cpu.whole, "CPU: 98% in use. Load 41 on 16 cores");
-        let memory = says(&load, Short::Memory);
+        let memory = says(&load, ResourcePressure::Memory);
         assert_eq!((memory.percent_used, &*memory.number), (75, "16 GB"));
-        let disk = says(&load, Short::Disk);
+        let disk = says(&load, ResourcePressure::Disk);
         assert_eq!(disk.whole, "Disk: 60% in use, 395 GB of 1 TB left");
     }
 }

@@ -5,8 +5,8 @@ use super::{
     updates,
 };
 use crate::{
+    cli_error::{CliError, ExitCode, Result},
     doctor, now_ms,
-    problem::{Exit, Problem, Result},
 };
 use meh_daemon_common::{
     config::{self, Config, Role},
@@ -102,7 +102,7 @@ fn what_its_set_up_as(home: &Home) -> Result<Option<Config>> {
         return Ok(None);
     }
     let config = Config::load(home).map_err(|error| {
-        Problem::from(format!("can't read meh's settings: {error}")).hint("meh doctor")
+        CliError::from(format!("can't read meh's settings: {error}")).hint("meh doctor")
     })?;
     Ok(config.belongs_to().is_some().then_some(config))
 }
@@ -150,13 +150,13 @@ fn is_connected(status: &Value, config: &Config) -> Result<()> {
         return Ok(());
     };
     Err(match why.exit {
-        Exit::Unreachable => why.hint("meh doctor"),
+        ExitCode::Unreachable => why.hint("meh doctor"),
         _ => why,
     })
 }
 
-fn what_that_means(problem: Problem, home: &Home, config: &Config) -> Problem {
-    let isnt_running = problem.exit == Exit::Unreachable;
+fn what_that_means(problem: CliError, home: &Home, config: &Config) -> CliError {
+    let isnt_running = problem.exit == ExitCode::Unreachable;
     if !isnt_running {
         return problem;
     }
@@ -176,7 +176,7 @@ async fn ask_the_gateway(is_connected: bool, out: Out) -> Option<Reach> {
     if !is_connected && (would_ask_itself || !knows_the_rest) {
         return None;
     }
-    let late = |_| Err(Problem::unreachable("it doesn't answer"));
+    let late = |_| Err(CliError::unreachable("it doesn't answer"));
     let asked = tokio::time::timeout(PATIENCE, way.reach()).await;
     match asked.unwrap_or_else(late) {
         Ok(reach) => Some(reach),

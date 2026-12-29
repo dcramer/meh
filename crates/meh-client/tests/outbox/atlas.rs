@@ -14,9 +14,9 @@ use meh_link::{
         threads::ListEvents,
     },
     client::{self, Client, Paired},
-    concern::Concern,
     keys::DeviceKey,
     pairing::{DeviceKind, Introduction},
+    trust_alert::TrustAlert,
 };
 use meh_proto::{
     content::Block,
@@ -368,7 +368,7 @@ impl Atlas {
     pub fn knows_its_theirs(&self, device: DeviceId) {
         let asked = self.app.ask(SettleQuestion {
             device,
-            question: Concern::Joined,
+            question: TrustAlert::Joined,
             since_ms: None,
         });
         self.time.block_on(asked).unwrap();

@@ -9,7 +9,7 @@ use meh_link::{
         Hidden,
         members::{Challenge, MakeChallenge, SignIn, Token},
     },
-    concern::Concern,
+    trust_alert::TrustAlert,
 };
 
 pub async fn make_challenge(gateway: Gateway, _: MakeChallenge) -> Result<Challenge> {
@@ -40,7 +40,7 @@ pub async fn sign_in(gateway: Gateway, from: CameFrom, asked: SignIn) -> Result<
         let saved = receipt.as_ref().map_or(Ok(()), |_| {
             core.save_by(Some(device), While::ItMoves, keep, |step| {
                 checked.keep(step, device)?;
-                if is_copied && raise(step, device, Concern::CopiedKey)? {
+                if is_copied && raise(step, device, TrustAlert::CopiedKey)? {
                     step.log("used a key that's in two places".into());
                 }
                 Ok(())

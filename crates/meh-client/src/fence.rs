@@ -1,5 +1,5 @@
 use crate::frames;
-use meh_link::names::{Names, Unreached};
+use meh_link::dns_guard::{ConnectError, PublicDnsResolver};
 use std::{collections::BTreeMap, net::Ipv4Addr, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional},
@@ -59,16 +59,16 @@ fn is_open(open: &Open, host: &str, port: u16) -> bool {
 pub struct Fence {
     port: u16,
     gates: Gates,
-    names: Names,
+    names: PublicDnsResolver,
     _down: Option<oneshot::Sender<()>>,
 }
 
 impl Fence {
     pub fn raise() -> Self {
-        Self::raise_by(Names::here(), Gates::default())
+        Self::raise_by(PublicDnsResolver::here(), Gates::default())
     }
 
-    fn raise_by(names: Names, gates: Gates) -> Self {
+    fn raise_by(names: PublicDnsResolver, gates: Gates) -> Self {
         let (port, down) = match raise(gates.clone(), names.clone()) {
             Ok((port, down)) => (port, Some(down)),
             Err(error) => {
@@ -97,7 +97,7 @@ impl Fence {
     }
 }
 
-fn raise(gates: Gates, names: Names) -> std::io::Result<(u16, oneshot::Sender<()>)> {
+fn raise(gates: Gates, names: PublicDnsResolver) -> std::io::Result<(u16, oneshot::Sender<()>)> {
     let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     listener.set_nonblocking(true)?;
     let port = listener.local_addr()?.port();
@@ -118,7 +118,7 @@ fn raise(gates: Gates, names: Names) -> std::io::Result<(u16, oneshot::Sender<()
     Ok((port, down))
 }
 
-async fn watch(listener: std::net::TcpListener, gates: Gates, names: Names) {
+async fn watch(listener: std::net::TcpListener, gates: Gates, names: PublicDnsResolver) {
     let Ok(listener) = TcpListener::from_std(listener) else {
         return;
     };
@@ -130,7 +130,7 @@ async fn watch(listener: std::net::TcpListener, gates: Gates, names: Names) {
     }
 }
 
-async fn pass(mut page: TcpStream, gates: Gates, names: Names) -> std::io::Result<()> {
+async fn pass(mut page: TcpStream, gates: Gates, names: PublicDnsResolver) -> std::io::Result<()> {
     let asked = tokio::time::timeout(PATIENCE, request(&mut page)).await??;
     let mut open = gates.0.subscribe();
     let to = destination(&asked).filter(|(host, port)| is_open(&open.borrow(), host, *port));
@@ -147,12 +147,12 @@ async fn through(
     page: &mut TcpStream,
     host: &str,
     port: u16,
-    names: &Names,
+    names: &PublicDnsResolver,
 ) -> std::io::Result<()> {
     let mut site = match tokio::time::timeout(PATIENCE, names.reaches(host, port)).await {
         Ok(Ok(site)) => site,
-        Ok(Err(Unreached::NotPublic)) => return page.write_all(FORBIDDEN).await,
-        Ok(Err(Unreached::Failed(_))) | Err(_) => return page.write_all(UNREACHED).await,
+        Ok(Err(ConnectError::NotPublic)) => return page.write_all(FORBIDDEN).await,
+        Ok(Err(ConnectError::Failed(_))) | Err(_) => return page.write_all(UNREACHED).await,
     };
     page.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await?;
     copy_bidirectional(page, &mut site).await?;
@@ -181,7 +181,7 @@ fn destination(request: &str) -> Option<(&str, u16)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::names::LookUp;
+    use meh_link::dns_guard::LookUp;
     use std::io::{Read, Write};
 
     fn ask(port: u16, request: &str) -> (std::net::TcpStream, String) {
@@ -210,7 +210,7 @@ mod tests {
     fn a_page_only_gets_to_what_its_connector_named() {
         let site = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let at = site.local_addr().unwrap();
-        let fence = Fence::raise_by(Names::pretend(at), Gates::default());
+        let fence = Fence::raise_by(PublicDnsResolver::pretend(at), Gates::default());
         let port = fence.port();
         let request = "CONNECT site.dev:443 HTTP/1.1\r\nHost: x\r\n\r\n";
         assert!(ask(port, request).1.starts_with("HTTP/1.1 403"));
@@ -237,7 +237,7 @@ mod tests {
     fn a_host_is_open_until_the_last_page_that_named_it_is_gone() {
         let site = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let at = site.local_addr().unwrap();
-        let fence = Fence::raise_by(Names::pretend(at), Gates::default());
+        let fence = Fence::raise_by(PublicDnsResolver::pretend(at), Gates::default());
         let request = "CONNECT site.dev:443 HTTP/1.1\r\n\r\n";
         let named = || vec!["https://site.dev".to_owned()];
         let [first, last] = [named(), named()].map(|domains| fence.gates().open(domains));
@@ -259,7 +259,10 @@ mod tests {
         let site = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let at = site.local_addr().unwrap();
         let home: LookUp = Arc::new(move |_| Box::pin(async move { Ok(vec![at.ip()]) }));
-        let fence = Fence::raise_by(Names::of(home, |_| false, None), Gates::default());
+        let fence = Fence::raise_by(
+            PublicDnsResolver::of(home, |_| false, None),
+            Gates::default(),
+        );
         let domain = format!("https://nas.site.dev:{}", at.port());
         let _gate = fence.gates().open(vec![domain]);
         let request = format!("CONNECT nas.site.dev:{} HTTP/1.1\r\n\r\n", at.port());
@@ -271,7 +274,7 @@ mod tests {
     async fn raised_again_it_is_somewhere_else_and_open_to_the_same() {
         let site = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let at = site.local_addr().unwrap();
-        let mut fence = Fence::raise_by(Names::pretend(at), Gates::default());
+        let mut fence = Fence::raise_by(PublicDnsResolver::pretend(at), Gates::default());
         let before = fence.port();
         let _gate = fence.gates().open(vec!["https://site.dev".to_owned()]);
         fence.raise_again();

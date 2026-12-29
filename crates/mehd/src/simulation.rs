@@ -19,8 +19,8 @@ use crate::{
 };
 use meh_daemon_common::home::Home;
 use meh_link::{
-    answer::{Failure, FailureKind, written},
     api::{Ask, HeardPr, Report, ask},
+    rpc::{RpcError, RpcErrorKind, written},
     shared::{AUTO_FIX, GITHUB, Setup, State},
 };
 use meh_proto::{
@@ -400,7 +400,7 @@ async fn be_its_gateway(local_device: LocalDevice, github: FakeGitHub) {
         };
         let answer = match what {
             Ask::Pr(its) => written::<ask::Pr>(github.look_at(its.pr.number()).unwrap()),
-            _ => Err(Failure::new(FailureKind::Unreachable, "not in this test")),
+            _ => Err(RpcError::new(RpcErrorKind::Unreachable, "not in this test")),
         };
         local_device.resolve_query(ask, Some(answer));
     }

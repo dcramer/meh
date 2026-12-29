@@ -10,8 +10,8 @@ use crate::{
 use meh_daemon_common::home::Home;
 use meh_gateway::bench::PermissionOffice as Office;
 use meh_link::{
-    answer::Failure,
     api::{Ask, ForThread, Report, What, permissions::PermissionState},
+    rpc::RpcError,
 };
 use meh_proto::{
     content::Block,
@@ -138,7 +138,7 @@ impl Both {
         })
     }
 
-    fn asks(&self) -> JoinHandle<std::result::Result<String, Failure>> {
+    fn asks(&self) -> JoinHandle<std::result::Result<String, RpcError>> {
         let (device, thread) = (self.device.clone(), self.office.thread);
         tokio::spawn(async move {
             let with = json!({"device": "gpu-2", "name": NEW_NAME});

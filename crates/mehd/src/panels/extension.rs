@@ -1,7 +1,7 @@
 use crate::local_device::LocalDevice;
 use meh_link::{
-    answer::{Failure, FailureKind},
     api::{ask, views::Inside},
+    rpc::{RpcError, RpcErrorKind},
 };
 use meh_proto::{
     extension::{ours_in, own_id},
@@ -38,11 +38,11 @@ pub async fn all(local_device: &LocalDevice, thread: ThreadId) -> Vec<Drawn> {
     all
 }
 
-pub fn not_from_the_gateway(why: Failure) -> Failure {
+pub fn not_from_the_gateway(why: RpcError) -> RpcError {
     match why.kind {
-        FailureKind::TooOld => {
+        RpcErrorKind::TooOld => {
             let words = "your gateway's meh needs an update first";
-            Failure::new(FailureKind::TooOld, words)
+            RpcError::new(RpcErrorKind::TooOld, words)
         }
         _ => why,
     }

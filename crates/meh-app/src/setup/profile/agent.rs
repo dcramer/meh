@@ -20,7 +20,7 @@ use meh_link::{
         profiles::ProfileSource,
         settings::Change,
     },
-    place,
+    placement,
     shared::Profile,
 };
 use meh_proto::{
@@ -43,7 +43,7 @@ pub(super) fn could_sign_in_on(index: &Index, id: DeviceId, agent: Harness) -> b
     let device = index.state.devices.get(&id);
     device.is_some_and(|its| its.takes_threads())
         && index.device(id).is_online()
-        && place::runs_agent(index, id, agent)
+        && placement::runs_agent(index, id, agent)
 }
 
 impl SetsUp {

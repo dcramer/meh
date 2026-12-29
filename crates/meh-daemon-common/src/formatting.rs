@@ -1,4 +1,4 @@
-use crate::problem::{Exit, Problem};
+use crate::cli_error::{CliError, ExitCode};
 use meh_link::{api::Asks, shared::Where};
 use meh_proto::formatting::local;
 pub use meh_proto::formatting::{all as join_list, when as relative_time};
@@ -74,11 +74,11 @@ pub fn no_device_problem(
     on: &Where,
     offline: Vec<(&str, Option<u64>)>,
     is_one_ready: bool,
-) -> Problem {
+) -> CliError {
     let exit = match (is_one_ready, offline.is_empty()) {
-        (true, _) => Exit::Refused,
-        (false, false) => Exit::Unreachable,
-        (false, true) => Exit::Failed,
+        (true, _) => ExitCode::Refused,
+        (false, false) => ExitCode::Unreachable,
+        (false, true) => ExitCode::Failed,
     };
     let tag = match on {
         Where::Tag { tag } => Some(tag.as_str()),
@@ -89,7 +89,7 @@ pub fn no_device_problem(
         .into_iter()
         .map(|(name, gone_ms)| format_offline_device(name, tag, gone_ms, now));
     let away: Vec<_> = if is_one_ready { vec![] } else { away.collect() };
-    Problem::new(exit, why).details(away)
+    CliError::new(exit, why).details(away)
 }
 
 pub fn parse_duration_minutes(text: &str) -> Result<f64, String> {
@@ -183,15 +183,15 @@ mod tests {
         let gpu = Where::Tag { tag: "gpu".into() };
         let why = || lowercase_leading_determiner("No gpu device is online");
         let problem = no_device_problem(why(), &gpu, vec![("linux-02", None)], false);
-        assert_eq!(problem.exit, Exit::Unreachable);
+        assert_eq!(problem.exit, ExitCode::Unreachable);
         assert_eq!(
             problem.to_string(),
             "no gpu device is online\n  linux-02 (gpu) is offline."
         );
         let problem = no_device_problem(why(), &gpu, vec![], false);
-        assert_eq!(problem.exit, Exit::Failed);
+        assert_eq!(problem.exit, ExitCode::Failed);
         let problem = no_device_problem(why(), &Where::Anywhere, vec![("a", None)], true);
-        assert_eq!((problem.exit, problem.details), (Exit::Refused, vec![]));
+        assert_eq!((problem.exit, problem.details), (ExitCode::Refused, vec![]));
         assert_eq!(
             lowercase_leading_determiner("Atlas is offline"),
             "Atlas is offline"

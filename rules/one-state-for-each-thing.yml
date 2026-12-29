@@ -44,5 +44,5 @@ rule:
             kind: scoped_identifier
         - pattern: States::of($$$)
         - pattern: Presence::of($$$)
-        - pattern: place::checked($$$)
+        - pattern: placement::checked($$$)
         - pattern: set_up_by($$$)

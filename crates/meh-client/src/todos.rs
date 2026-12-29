@@ -5,10 +5,10 @@ use meh_link::{
         sign_ins::SignInTo,
         todos::{Todo, What},
     },
-    concern::Concern,
     habitat::HabitatKind,
-    place,
+    placement,
     shared::{SkillsFrom, SourceMark, Whose},
+    trust_alert::TrustAlert,
 };
 use meh_proto::{
     id::{DeviceId, ProfileId},
@@ -50,7 +50,7 @@ impl Row {
             [
                 What::Device {
                     device,
-                    about: Concern::CopiedKey,
+                    about: TrustAlert::CopiedKey,
                 },
             ] => Some(device),
             _ => None,
@@ -90,10 +90,10 @@ impl Kind {
     fn of(what: What) -> Self {
         match what {
             What::Device { device, about } => match about {
-                Concern::CopiedKey => Self::CopiedKey(device),
-                Concern::Unknown => Self::Strange,
-                Concern::Joined => Self::Joined,
-                Concern::Outdated => Self::Outdated,
+                TrustAlert::CopiedKey => Self::CopiedKey(device),
+                TrustAlert::Unknown => Self::Strange,
+                TrustAlert::Joined => Self::Joined,
+                TrustAlert::Outdated => Self::Outdated,
             },
             What::SignIn(SignInTo::Profile { profile, .. }) => Self::Profile(profile),
             What::SignIn(SignInTo::Connector { connector }) => Self::Connector(connector),
@@ -121,10 +121,10 @@ impl Kind {
     }
 }
 
-fn of_devices(about: Concern, devices: &[DeviceId], names: &[String]) -> (Logo, String) {
+fn of_devices(about: TrustAlert, devices: &[DeviceId], names: &[String]) -> (Logo, String) {
     let logo = match (about, devices) {
-        (Concern::CopiedKey, _) => Logo::Key,
-        (Concern::Unknown, _) => Logo::Warning,
+        (TrustAlert::CopiedKey, _) => Logo::Key,
+        (TrustAlert::Unknown, _) => Logo::Warning,
         (_, [only]) => Logo::Device(*only),
         _ => Logo::Devices,
     };
@@ -191,7 +191,7 @@ fn of_profile(index: &Index, profile: ProfileId, on: &[DeviceId]) -> Option<(Log
         return Some((logo, words));
     }
     let mut could = index.workers.keys();
-    let has_others = could.any(|id| !on.contains(id) && place::could_run(index, *id, profile));
+    let has_others = could.any(|id| !on.contains(id) && placement::could_run(index, *id, profile));
     let place = match on {
         [only] if has_others => format!(" on {}", index.state.device_name(*only)),
         [] | [_] => String::new(),
@@ -261,9 +261,9 @@ fn row(index: &Index, own: DeviceId, kind: Kind, whats: Vec<What>) -> Option<Row
     let can_update = !can_update(index, &devices).is_empty();
     let of = |about| Some(of_devices(about, &devices, &names));
     let (said, button) = match kind {
-        Kind::CopiedKey(_) => (of(Concern::CopiedKey), "Review"),
-        Kind::Strange => (of(Concern::Unknown), "Review"),
-        Kind::Joined => (of(Concern::Joined), "Review"),
+        Kind::CopiedKey(_) => (of(TrustAlert::CopiedKey), "Review"),
+        Kind::Strange => (of(TrustAlert::Unknown), "Review"),
+        Kind::Joined => (of(TrustAlert::Joined), "Review"),
         Kind::Profile(profile) => {
             let its = index.state.profiles.get(&profile)?;
             (
@@ -292,9 +292,9 @@ fn row(index: &Index, own: DeviceId, kind: Kind, whats: Vec<What>) -> Option<Row
             };
             (Some(of_agent(index, agent, &devices, "install")), button)
         }
-        Kind::Outdated if !can_update => (of(Concern::Outdated), "Review"),
-        Kind::Outdated if is_one => (of(Concern::Outdated), "Update"),
-        Kind::Outdated => (of(Concern::Outdated), "Update all"),
+        Kind::Outdated if !can_update => (of(TrustAlert::Outdated), "Review"),
+        Kind::Outdated if is_one => (of(TrustAlert::Outdated), "Update"),
+        Kind::Outdated => (of(TrustAlert::Outdated), "Update all"),
         Kind::Extension if is_one => (Some(of_extensions(index, &row.whats)), "Set up"),
         Kind::Extension => (Some(of_extensions(index, &row.whats)), "Review"),
         Kind::Skills(from) => (of_skills(index, from), "Review"),

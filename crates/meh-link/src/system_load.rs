@@ -1,6 +1,6 @@
 use crate::{
     api::Threads,
-    disk::{CleanUp, Own, Taken},
+    storage_usage::{CleanUp, HostStorage, ThreadStorage},
 };
 use meh_proto::id::ThreadId;
 use serde::{Deserialize, Serialize};
@@ -29,18 +29,18 @@ pub fn turns(text: &str) -> Result<u32, String> {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Load {
+pub struct SystemLoad {
     pub cores: u32,
     pub cpu_percent: u8,
     pub average: f64,
-    pub memory: Room,
-    pub disk: Room,
+    pub memory: Capacity,
+    pub disk: Capacity,
     pub most_turns: u32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Room {
+pub struct Capacity {
     pub left_bytes: u64,
     pub all_bytes: u64,
 }
@@ -48,17 +48,17 @@ pub struct Room {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LoadReport {
-    pub load: Load,
-    pub moments: Vec<Moment>,
+    pub load: SystemLoad,
+    pub moments: Vec<LoadSample>,
     pub threads: Vec<ThreadLoad>,
-    pub own: Option<Own>,
+    pub own: Option<HostStorage>,
     pub cleaned: Vec<CleanUp>,
     pub not_on_the_list: Threads,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Moment {
+pub struct LoadSample {
     pub at_ms: u64,
     pub cpu_percent: u8,
     pub threads_cpu_percent: Option<u8>,
@@ -74,7 +74,7 @@ pub struct ThreadLoad {
     #[serde(default)]
     pub memory_bytes: u64,
     #[serde(default)]
-    pub taken: Taken,
+    pub taken: ThreadStorage,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goes_at_ms: Option<u64>,
 }
@@ -88,7 +88,7 @@ pub fn day_until(now_ms: u64) -> RangeInclusive<u64> {
     (last + MOMENT_MS).saturating_sub(DAY_MS)..=last
 }
 
-impl Room {
+impl Capacity {
     pub fn used_bytes(self) -> u64 {
         self.all_bytes.saturating_sub(self.left_bytes)
     }
@@ -105,13 +105,13 @@ impl Room {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Short {
+pub enum ResourcePressure {
     Disk,
     Memory,
     Cpu,
 }
 
-impl Short {
+impl ResourcePressure {
     pub fn words(self) -> &'static str {
         match self {
             Self::Disk => "Low disk",
@@ -121,20 +121,26 @@ impl Short {
     }
 }
 
-impl Load {
-    fn is_short_of(&self, what: Short) -> bool {
+impl SystemLoad {
+    fn is_short_of(&self, what: ResourcePressure) -> bool {
         match what {
-            Short::Disk => !self.disk.has_a_tenth_left() && self.disk.left_bytes < LOW_DISK,
-            Short::Memory => !self.memory.has_a_tenth_left(),
-            Short::Cpu => {
+            ResourcePressure::Disk => {
+                !self.disk.has_a_tenth_left() && self.disk.left_bytes < LOW_DISK
+            }
+            ResourcePressure::Memory => !self.memory.has_a_tenth_left(),
+            ResourcePressure::Cpu => {
                 let most = f64::from(self.cores) * WAITING_PER_CORE;
                 self.cpu_percent >= BUSY_CPU && self.average > most
             }
         }
     }
 
-    pub fn short_of(&self) -> Vec<Short> {
-        let all = [Short::Disk, Short::Memory, Short::Cpu];
+    pub fn short_of(&self) -> Vec<ResourcePressure> {
+        let all = [
+            ResourcePressure::Disk,
+            ResourcePressure::Memory,
+            ResourcePressure::Cpu,
+        ];
         all.into_iter().filter(|it| self.is_short_of(*it)).collect()
     }
 
@@ -179,16 +185,16 @@ fn size(bytes: u64, unit: u64) -> String {
 mod tests {
     use super::*;
 
-    fn quiet() -> Load {
-        Load {
+    fn quiet() -> SystemLoad {
+        SystemLoad {
             cores: 16,
             cpu_percent: 23,
             average: 4.2,
-            memory: Room {
+            memory: Capacity {
                 left_bytes: 41 * GIB,
                 all_bytes: 62 * GIB + GIB / 2,
             },
-            disk: Room {
+            disk: Capacity {
                 left_bytes: 395 * GB,
                 all_bytes: 1_000 * GB,
             },
@@ -196,8 +202,8 @@ mod tests {
         }
     }
 
-    fn room(left: u64, all: u64) -> Room {
-        Room {
+    fn room(left: u64, all: u64) -> Capacity {
+        Capacity {
             left_bytes: left * GB,
             all_bytes: all * GB,
         }
@@ -213,43 +219,50 @@ mod tests {
     #[test]
     fn a_device_with_room_for_everything_is_short_of_nothing() {
         assert_eq!(quiet().short_of(), []);
-        assert_eq!(Load::default().short_of(), [], "it never measured");
+        assert_eq!(SystemLoad::default().short_of(), [], "it never measured");
     }
 
     #[test]
     fn a_busy_cpu_is_only_short_when_work_is_waiting_for_it() {
-        let load = |cpu_percent, average| Load {
+        let load = |cpu_percent, average| SystemLoad {
             cpu_percent,
             average,
             ..quiet()
         };
         assert_eq!(load(100, 16.).short_of(), [], "it keeps up");
         assert_eq!(load(30, 41.).short_of(), [], "it waits for something else");
-        assert_eq!(load(98, 41.).short_of(), [Short::Cpu]);
+        assert_eq!(load(98, 41.).short_of(), [ResourcePressure::Cpu]);
     }
 
     #[test]
     fn disk_is_low_at_20_gb_or_at_a_tenth_of_a_small_one() {
-        let disk = |left, all| Load {
+        let disk = |left, all| SystemLoad {
             disk: room(left, all),
             ..quiet()
         };
-        assert_eq!(disk(9, 1_000).short_of(), [Short::Disk]);
+        assert_eq!(disk(9, 1_000).short_of(), [ResourcePressure::Disk]);
         assert_eq!(disk(60, 1_000).short_of(), [], "a tenth isn't low there");
         assert_eq!(disk(9, 64).short_of(), [], "it's a small disk");
-        assert_eq!(disk(5, 64).short_of(), [Short::Disk]);
+        assert_eq!(disk(5, 64).short_of(), [ResourcePressure::Disk]);
     }
 
     #[test]
     fn what_a_person_can_fix_is_named_first() {
-        let all = Load {
+        let all = SystemLoad {
             cpu_percent: 98,
             average: 41.,
             memory: room(3, 64),
             disk: room(9, 1_000),
             ..quiet()
         };
-        assert_eq!(all.short_of(), [Short::Disk, Short::Memory, Short::Cpu]);
+        assert_eq!(
+            all.short_of(),
+            [
+                ResourcePressure::Disk,
+                ResourcePressure::Memory,
+                ResourcePressure::Cpu
+            ]
+        );
     }
 
     #[test]

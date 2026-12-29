@@ -1,7 +1,7 @@
 use crate::{
     board::Problem,
     drafts::Posted,
-    link::{BoxFuture, Link, Patience},
+    link::{BoxFuture, Link, ReconnectBackoff},
     query::{Queries, Reads},
 };
 use meh_link::{
@@ -166,7 +166,7 @@ impl Goes {
         is_again: impl Fn(&ClientError) -> bool,
     ) -> Result<E::Answer> {
         let (began, was_unsure) = (Instant::now(), self.is_unsure());
-        let mut patience = Patience::of_an_app();
+        let mut patience = ReconnectBackoff::of_an_app();
         loop {
             let answer = self.link.tell(asked.clone()).while_its_wanted().await;
             let is_unsure = match &answer {

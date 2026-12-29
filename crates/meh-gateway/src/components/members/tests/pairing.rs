@@ -5,10 +5,10 @@ use crate::{
 };
 use meh_link::{
     api::{News, WorkerInfo, members::FinishPairing},
-    concern::Concern,
     keys::DeviceKey,
     pairing::{DeviceKind, Introduction, PairError},
     shared::State,
+    trust_alert::TrustAlert,
 };
 use meh_proto::id::DeviceId;
 use std::collections::BTreeMap;
@@ -55,7 +55,7 @@ fn a_device_is_never_there_without_the_question_about_it() {
     let device = device("gpu-01");
     let is_asked_about = |state: &State| {
         let its = state.devices.get(&device.id);
-        its.map(|its| its.concerns.contains_key(&Concern::Joined))
+        its.map(|its| its.concerns.contains_key(&TrustAlert::Joined))
     };
     let (_, mut news) = gateway.news();
     assert_eq!(bench.refused_at_each_write(|| pairs(gateway, &device)), 2);
@@ -82,7 +82,7 @@ fn nobody_is_asked_about_a_device_while_the_only_app_may_be_a_copy() {
     bench
         .edits(|state| {
             let its = state.devices.get_mut(&laptop.id).unwrap();
-            its.concerns.insert(Concern::CopiedKey, 2);
+            its.concerns.insert(TrustAlert::CopiedKey, 2);
         })
         .unwrap();
     gateway.offer(code());

@@ -13,13 +13,13 @@ use crate::{
 };
 use axum::body::to_bytes;
 use meh_link::{
-    answer::{Failure, FailureKind, Request, read},
     api::{
         What,
         files::{Had, Wanted},
         order,
         usage::TurnUsed,
     },
+    rpc::{RpcError, RpcErrorKind, RpcRequest, read},
 };
 use meh_proto::{
     content::{Block, Data},
@@ -179,9 +179,9 @@ struct Reader<'a> {
     worker: DeviceId,
 }
 
-fn unread(why: Failure) -> Unread {
+fn unread(why: RpcError) -> Unread {
     match why.kind {
-        FailureKind::NoThread | FailureKind::Gone => Unread::Gone,
+        RpcErrorKind::NoThread | RpcErrorKind::Gone => Unread::Gone,
         _ => {
             tracing::warn!("exception.message" = %why, "couldn't read a turn to send");
             Unread::Silent
@@ -190,13 +190,13 @@ fn unread(why: Failure) -> Unread {
 }
 
 impl Reader<'_> {
-    async fn asks<R: Request + Into<What>>(&self, what: R) -> Result<R::Reply, Unread> {
+    async fn asks<R: RpcRequest + Into<What>>(&self, what: R) -> Result<R::Reply, Unread> {
         let reached = self
             .gateway
             .reaches(None, self.worker, what.into(), ANSWERS_WITHIN);
         let answer = match reached.await {
             Reached::Not | Reached::Lost => return Err(Unread::Silent),
-            Reached::Answered(answer) => answer.map_err(Failure::from),
+            Reached::Answered(answer) => answer.map_err(RpcError::from),
         };
         answer.and_then(read::<R>).map_err(unread)
     }

@@ -58,7 +58,7 @@ impl From {
     ) -> Result<Said> {
         match self {
             Self::TheNewest(of) => {
-                if let Some(is) = meh_link::pretend::newest_agent() {
+                if let Some(is) = meh_link::dev_overrides::newest_agent() {
                     let elsewhere = BTreeMap::new();
                     return Ok(Said::TheNewest { is, elsewhere });
                 }

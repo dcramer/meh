@@ -27,7 +27,7 @@ impl DeviceInfo {
                 knows_wanted: true,
                 ..AgentsThere::default()
             },
-            system: meh_link::pretend::system(),
+            system: meh_link::dev_overrides::system(),
             tags: tags::automatic(&hardware),
             extensions: ExtensionsThere {
                 checked: Some(checked),

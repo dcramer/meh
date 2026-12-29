@@ -5,7 +5,7 @@ use meh_link::{
     build::{Build, PART, sum_of},
     client::ClientError,
     keys::remove,
-    release::{Feed, Keys, ReleaseError, Version},
+    release::{Feed, ReleaseError, ReleaseKeys, Version},
 };
 use std::{
     fs::File,
@@ -225,7 +225,7 @@ impl OfGateway {
     async fn fetches_what_it_runs(&self, file: &str) -> Result<Carried, BringError> {
         let runs = self.runs.clone().unwrap_or_default();
         let version = runs.parse::<Version>().ok().filter(|it| it.is_release());
-        let (Some(version), Some(keys)) = (version, Keys::BUILT_IN) else {
+        let (Some(version), Some(keys)) = (version, ReleaseKeys::BUILT_IN) else {
             let runs = meh_link::release::name(&runs);
             return Err(BringError::OnlyBuiltThere(runs));
         };
@@ -314,7 +314,7 @@ impl OfGateway {
 async fn downloads(build: &Build, to: &Path) -> Result<(), BringError> {
     let runs = || meh_link::release::name(&build.version);
     let version = build.version.parse::<Version>();
-    let keys = Keys::BUILT_IN.filter(|_| build.proof.is_some());
+    let keys = ReleaseKeys::BUILT_IN.filter(|_| build.proof.is_some());
     let (Ok(version), Some(keys)) = (version, keys) else {
         return Err(BringError::OnlyBuiltThere(runs()));
     };

@@ -8,8 +8,8 @@ use crate::{
     shared::permissions::{Applied, GuardedAction, Look, Moot, approved, one},
 };
 use meh_link::{
-    answer::Failure,
     api::work::{Key, Kind},
+    rpc::RpcError,
 };
 use meh_proto::id::PermissionId;
 use std::time::Duration;
@@ -38,7 +38,7 @@ pub async fn carry_out<A: GuardedAction>(gateway: Gateway, id: PermissionId) -> 
         }
     };
     let prepared = timeout(PREPARES_WITHIN, prepares).await;
-    let prepared = prepared.unwrap_or_else(|_| Err(Failure::from(TOOK_TOO_LONG).into()));
+    let prepared = prepared.unwrap_or_else(|_| Err(RpcError::from(TOOK_TOO_LONG).into()));
     let prepared = match prepared {
         Ok(Err(why)) => return Ok(CarriedOut::IsMoot(Moot::Gone(why))),
         Ok(Ok(prepared)) => Ok(prepared),

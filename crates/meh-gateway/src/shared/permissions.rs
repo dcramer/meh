@@ -28,11 +28,11 @@ pub use stored::{
 use super::access::Caller;
 use crate::{Gateway, Part, Result, Step, View};
 use meh_link::{
-    answer::Failure,
     api::{
         Scope,
         permissions::{ApprovePermission, PermissionQuestion, PermissionState, Question},
     },
+    rpc::RpcError,
     shared::{State, Whose, setting::CantSet},
 };
 use meh_proto::{
@@ -268,7 +268,7 @@ pub fn approve<A: GuardedAction>(
     approved.is_now(&prompt);
     let now = shown(view, request, action, prompt);
     if asked.format < now.format {
-        return Err(Failure::from(TOO_OLD_TO_SHOW).into());
+        return Err(RpcError::from(TOO_OLD_TO_SHOW).into());
     }
     if asked.hash != now.hash {
         return Ok(Approved::Changed(now));

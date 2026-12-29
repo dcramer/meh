@@ -1,5 +1,5 @@
 use super::{State, setting::CantSet};
-use crate::seen::on_one_line;
+use crate::text_sanitize::on_one_line;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 

@@ -9,7 +9,7 @@ use crate::{
     build::{Build, PART, Running},
     pairing::Bytes,
     release::{BuildNumber, Channel, Version},
-    set::{LARGEST_LIST, Set},
+    release_manifest::{LARGEST_LIST, ReleaseManifest},
     shared::{
         State,
         setting::{CantSet, Setting},
@@ -36,12 +36,12 @@ impl UpdateThere {
         self.number.or_else(|| BuildNumber::of(&self.release))
     }
 
-    pub fn runs(&self, set: &Set) -> bool {
+    pub fn runs(&self, set: &ReleaseManifest) -> bool {
         let running = self.build.as_ref();
         running.is_some_and(|it| set.sum_of(&it.file) == Some(it.sum.as_str()))
     }
 
-    pub fn has_settled_on(&self, set: &Set) -> bool {
+    pub fn has_settled_on(&self, set: &ReleaseManifest) -> bool {
         self.runs(set) && !self.is_proving
     }
 

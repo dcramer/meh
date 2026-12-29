@@ -1,6 +1,6 @@
 use crate::{
     api::{Index, Listed},
-    place,
+    placement,
     shared::Where,
 };
 use meh_proto::{
@@ -29,7 +29,7 @@ pub fn device(index: &Index, project: ProjectId) -> Option<DeviceId> {
 
 pub fn profile(index: &Index, project: ProjectId) -> Option<ProfileId> {
     let mut profiles = in_project(index, project).map(|listed| listed.summary.profile);
-    profiles.find(|profile| place::suits(&index.state, project, *profile))
+    profiles.find(|profile| placement::suits(&index.state, project, *profile))
 }
 
 fn profile_for_chats(index: &Index) -> Option<ProfileId> {
@@ -51,7 +51,9 @@ pub fn chats(index: &Index, picked: Option<ProfileId>) -> Option<ProjectId> {
         let mut profiles = state.profiles.keys();
         let ready = profiles.find(|id| {
             let chats = state.chats_of(**id);
-            chats.is_some_and(|its| place::pick(index, its, **id, None, &Where::Anywhere).is_ok())
+            chats.is_some_and(|its| {
+                placement::pick(index, its, **id, None, &Where::Anywhere).is_ok()
+            })
         });
         state.chats_of(*ready?)
     };

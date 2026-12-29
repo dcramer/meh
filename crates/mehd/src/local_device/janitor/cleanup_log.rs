@@ -1,5 +1,5 @@
 use crate::{local_device::LocalDevice, now_ms, worker::WorkerError};
-use meh_link::disk::{CLEAN_UPS_KEPT_MS, CleanUp, Why};
+use meh_link::storage_usage::{CLEAN_UPS_KEPT_MS, CleanUp, CleanupReason};
 use meh_proto::id::ThreadId;
 use std::collections::BTreeSet;
 
@@ -16,7 +16,7 @@ impl LocalDevice {
     pub(super) fn record_cleanup(
         &self,
         thread: ThreadId,
-        why: Why,
+        why: CleanupReason,
         at_ms: u64,
     ) -> Result<(), WorkerError> {
         let sizes = self.folder_sizes().unwrap_or_default();
@@ -77,7 +77,7 @@ mod tests {
         let clean_up = |at_ms| CleanUp {
             thread,
             at_ms,
-            why: Why::Unused,
+            why: CleanupReason::Unused,
             bytes: 1,
             extensions: vec![],
             came_back: false,

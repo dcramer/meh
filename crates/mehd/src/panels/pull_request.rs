@@ -2,7 +2,7 @@ use super::{Context, Panel, plural, show};
 use crate::adapter::Reply;
 use meh_daemon_common::formatting::{error_string, format_sentence};
 use meh_link::{
-    answer::Failure,
+    rpc::RpcError,
     shared::{GITHUB, State},
 };
 use meh_proto::{
@@ -101,7 +101,7 @@ impl Panel for PullRequest {
         })
     }
 
-    fn act<'a>(&'a self, context: Context<'a>, action: Value) -> Reply<'a, Shown, Failure> {
+    fn act<'a>(&'a self, context: Context<'a>, action: Value) -> Reply<'a, Shown, RpcError> {
         Box::pin(async move {
             let has_done_it = !action.is_null();
             if has_done_it {
@@ -229,7 +229,7 @@ fn to_not_merge(pr: &PrDetail, label: &str) -> Button {
     Button::new(label, does(pr, PrChange::DontMerge))
 }
 
-async fn perform(context: &Context<'_>, asked: Asked) -> Result<(), Failure> {
+async fn perform(context: &Context<'_>, asked: Asked) -> Result<(), RpcError> {
     let Context {
         local_device,
         thread,
@@ -245,7 +245,7 @@ async fn perform(context: &Context<'_>, asked: Asked) -> Result<(), Failure> {
         let pr = match (&asked.pr, its.next(), its.next()) {
             (Some(id), ..) => summary.pull_request(id),
             (None, one, None) => one,
-            (None, ..) => return Err(Failure::from(WHICH)),
+            (None, ..) => return Err(RpcError::from(WHICH)),
         };
         let pr = pr.ok_or("this thread has no such pull request")?;
         let id = pr.id().ok_or("this thread has no such pull request")?;
@@ -253,7 +253,7 @@ async fn perform(context: &Context<'_>, asked: Asked) -> Result<(), Failure> {
     };
     let known = || {
         let (_, known) = which()?;
-        known.ok_or_else(|| Failure::from("this thread has no pull request"))
+        known.ok_or_else(|| RpcError::from("this thread has no pull request"))
     };
     let text = match asked.what {
         Action::Change(change) => {
@@ -356,7 +356,7 @@ fn not_signed_in(settings: &State) -> Option<View> {
     })
 }
 
-async fn overview(context: &Context<'_>) -> Result<Shown, Failure> {
+async fn overview(context: &Context<'_>) -> Result<Shown, RpcError> {
     let Context {
         local_device,
         thread,

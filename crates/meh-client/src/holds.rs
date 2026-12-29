@@ -1,6 +1,6 @@
 use meh_link::{
     api::{Index, threads},
-    place,
+    placement,
 };
 use meh_proto::id::ThreadId;
 use serde::Serialize;
@@ -28,7 +28,7 @@ pub fn of(index: &Index, thread: ThreadId) -> Option<Held> {
     let profile = listed.summary.profile;
     let is_archived = listed.summary.archived.is_some();
     if let Some(words) =
-        place::why_off(index, Some(listed.worker), profile).filter(|_| !is_archived)
+        placement::why_off(index, Some(listed.worker), profile).filter(|_| !is_archived)
     {
         let off = index.state.whats_off(profile);
         let undone_with = off.map(|off| off.undone_with());

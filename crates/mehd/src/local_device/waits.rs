@@ -7,8 +7,8 @@ use crate::{
 };
 use meh_daemon_common::formatting::error_string;
 use meh_link::{
-    answer::{Failure, FailureKind},
     api::Listed,
+    rpc::{RpcError, RpcErrorKind},
 };
 use meh_proto::{
     ci_watch::WatchTarget,
@@ -119,7 +119,7 @@ impl LocalDevice {
         thread: ThreadId,
         wait: WaitFor,
         call_id: Option<&str>,
-    ) -> Result<String, Failure> {
+    ) -> Result<String, RpcError> {
         let now = now_ms();
         let minutes = wait.minutes.unwrap_or(USUAL_MINUTES);
         if !minutes.is_finite() || minutes <= 0.0 {
@@ -188,7 +188,7 @@ impl LocalDevice {
         Ok(ends)
     }
 
-    async fn on_threads(&self, thread: ThreadId, ids: Vec<ThreadId>) -> Result<For, Failure> {
+    async fn on_threads(&self, thread: ThreadId, ids: Vec<ThreadId>) -> Result<For, RpcError> {
         if ids.contains(&thread) {
             return Err("a thread can't wait for itself".into());
         }
@@ -200,7 +200,7 @@ impl LocalDevice {
         Ok((Awaited::Threads { threads: ids }, quoted(&titles)))
     }
 
-    async fn on_a_review(&self, thread: ThreadId) -> Result<For, Failure> {
+    async fn on_a_review(&self, thread: ThreadId) -> Result<For, RpcError> {
         self.uses_github()?;
         let pr = self.pr_at_hand(thread).await?;
         let pr = pr.ok_or("this thread has no pull request")?;
@@ -208,7 +208,7 @@ impl LocalDevice {
         Ok((what, format!("a review of #{}", pr.number)))
     }
 
-    async fn on_checks(&self, thread: ThreadId) -> Result<For, Failure> {
+    async fn on_checks(&self, thread: ThreadId) -> Result<For, RpcError> {
         self.uses_github()?;
         let pr = self.pr_at_hand(thread).await?;
         if let Some(pr) = pr.as_ref().filter(|pr| pr.is_open())
@@ -233,7 +233,7 @@ impl LocalDevice {
         branch.is_some_and(|branch| self.open_pr_from(thread, &branch).is_none())
     }
 
-    fn on_a_link(&self, thread: ThreadId, link: &str) -> Result<For, Failure> {
+    fn on_a_link(&self, thread: ThreadId, link: &str) -> Result<For, RpcError> {
         self.uses_github()?;
         let summary = self.worker().summary(thread).map_err(error_string)?;
         let of = WatchTarget::of_url(link).ok_or_else(|| {
@@ -246,7 +246,7 @@ impl LocalDevice {
         self.on_a_build(thread, of)
     }
 
-    fn on_a_build(&self, thread: ThreadId, of: WatchTarget) -> Result<For, Failure> {
+    fn on_a_build(&self, thread: ThreadId, of: WatchTarget) -> Result<For, RpcError> {
         let (its, asked) = (self.repository_of(thread), of.repository());
         let all = self.state().repositories_for(self.own());
         let mut watched = its.iter().chain(&all);
@@ -275,7 +275,7 @@ impl LocalDevice {
                 (!is_told_soon.unwrap_or(false)).then_some(Some(here))
             }
             Ok(None) => told?.are.get(id).cloned(),
-            Err(error) => (error.kind == FailureKind::NoThread).then_some(None),
+            Err(error) => (error.kind == RpcErrorKind::NoThread).then_some(None),
         };
         threads.iter().map(|id| Some((*id, is(id)?))).collect()
     }

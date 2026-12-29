@@ -6,9 +6,9 @@ use crate::{
     base::secrets::{Given, Secret, SecretId},
 };
 use meh_link::{
-    answer::Failure,
     api::WorkerInfo,
-    place::{self, could_use_one_in},
+    placement::{self, could_use_one_in},
+    rpc::RpcError,
     shared::{Profile, State},
 };
 use meh_proto::{
@@ -26,7 +26,7 @@ pub(super) struct New {
 }
 
 pub(super) fn was_removed() -> GatewayError {
-    Failure::from("that profile was removed. Add it again").into()
+    RpcError::from("that profile was removed. Add it again").into()
 }
 
 pub(super) fn no_keys_for(
@@ -43,7 +43,7 @@ pub(super) fn no_keys_for(
         true => format!("{name} isn't in the group {whose}. Use a device that is"),
         false => format!("{name} doesn't get any keys. Use another device"),
     };
-    Some(Failure::from(why).into())
+    Some(RpcError::from(why).into())
 }
 
 pub(super) fn can_use(state: &State, harness: Harness, account: &Account) -> Result<()> {
@@ -51,7 +51,7 @@ pub(super) fn can_use(state: &State, harness: Harness, account: &Account) -> Res
         return Ok(());
     }
     let why = format!("{} can't use that account", harness.name());
-    Err(Failure::from(why).into())
+    Err(RpcError::from(why).into())
 }
 
 pub(super) fn takes(step: &mut Step, new: New) -> Result<ProfileId> {
@@ -116,7 +116,7 @@ pub(super) fn is_another(its: &Profile, found: &Account) -> GatewayError {
         } => format!("that isn't {email}, the account {name} uses"),
         _ => format!("that isn't the account {name} uses"),
     };
-    Failure::from(why).into()
+    RpcError::from(why).into()
 }
 
 pub(super) fn secret_of(profile: ProfileId, account: &Account) -> Option<SecretId> {
@@ -253,7 +253,7 @@ pub fn learns_organizations(step: &mut Step, worker: DeviceId, info: &WorkerInfo
                 && theirs.account.organization().is_some()
                 && theirs.account.is(&account)
         };
-        if !place::could_use(state, worker, *id) || state.profiles.iter().any(is_anothers) {
+        if !placement::could_use(state, worker, *id) || state.profiles.iter().any(is_anothers) {
             continue;
         }
         step.edit(|state| {

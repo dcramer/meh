@@ -34,8 +34,8 @@ use meh_link::{
         work::Work,
     },
     release::Version,
-    seen::on_one_line,
     shared::SkillsFrom,
+    text_sanitize::on_one_line,
 };
 use meh_proto::{
     extension::{

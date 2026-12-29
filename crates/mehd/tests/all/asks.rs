@@ -12,9 +12,9 @@ use meh_link::{
         settings::{Change, ChangeSettings, Named},
     },
     client::{Client, ClientError, Paired},
-    concern::Concern,
     pairing::Bytes,
     shared::{McpServer, UsedIn},
+    trust_alert::TrustAlert,
 };
 use meh_proto::{
     extension::Package,
@@ -55,7 +55,7 @@ pub enum Asks {
     RemoveConnector(ConnectorId),
     Suspend(DeviceId),
     Resume(DeviceId),
-    Settle(DeviceId, Concern),
+    Settle(DeviceId, TrustAlert),
 }
 
 async fn sets(app: &Client, change: Change) -> Result<(), ClientError> {

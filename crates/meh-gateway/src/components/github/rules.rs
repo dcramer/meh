@@ -2,7 +2,7 @@
 mod tests;
 
 use crate::shared::access::is_for;
-use meh_link::{api::Index, place, shared::State};
+use meh_link::{api::Index, placement, shared::State};
 use meh_proto::{
     id::{DeviceId, ProjectId},
     pr::{PrDetail, PrId},
@@ -52,7 +52,7 @@ pub(super) fn works_on(index: &Index, worker: DeviceId, repository: &str) -> boo
     index.state.projects.iter().any(|(id, project)| {
         let its = project.on_github();
         its.is_some_and(|its| its.eq_ignore_ascii_case(repository))
-            && place::runs(index, worker, *id).is_ok()
+            && placement::runs(index, worker, *id).is_ok()
     })
 }
 

@@ -322,6 +322,6 @@ async fn only_the_one_that_coordinates_a_thread_now_hears_from_it() {
 
     its.detaches(adopted(), coordinator()).unwrap();
     let refused = soon(news()).await.unwrap_err();
-    assert_eq!(refused.kind, FailureKind::NoThread);
+    assert_eq!(refused.kind, RpcErrorKind::NoThread);
     assert!(its.home.near.wasnt_asked(is_news));
 }

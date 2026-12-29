@@ -9,15 +9,15 @@ use super::{
 use crate::{Gateway, GatewayError, Result, View, now_ms, shared::access::Caller};
 use meh_daemon_common::{formatting::truncate, mcp_servers::enabled_services, packs::sum_of};
 use meh_link::{
-    answer::read,
     api::{
         FoundServer, Index,
         connectors::{Agree, GetOffers, Needs, Offer, OfferFrom, Offers, Place},
         for_worker, order,
     },
-    seen,
+    rpc::read,
     servers::{quoted, readable, runs, secrets},
     shared::{For, McpServer, State as Settings, UsedIn},
+    text_sanitize,
 };
 use meh_proto::id::{DeviceId, ProjectId};
 use std::{collections::BTreeMap, time::Duration};
@@ -75,7 +75,7 @@ fn cleaned(mut is: FoundServer) -> Option<FoundServer> {
     let keys = secrets(&is.server);
     is.unset.retain(|name| keys.contains(name));
     is.name = readable(&is.name);
-    is.from = truncate(&seen::on_one_line(&is.from), LONGEST_FROM);
+    is.from = truncate(&text_sanitize::on_one_line(&is.from), LONGEST_FROM);
     Some(is)
 }
 

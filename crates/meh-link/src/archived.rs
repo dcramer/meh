@@ -3,8 +3,8 @@ use crate::{
         Families, Index, Listed,
         threads::{ArchivedThread, ArchivedThreads, First, ListArchived, PutAwayAs},
     },
-    disk::Taken,
-    find::score,
+    storage_usage::ThreadStorage,
+    thread_search::score,
 };
 use meh_proto::id::ThreadId;
 use std::{
@@ -16,7 +16,7 @@ pub const MOST_LISTED: usize = 500;
 
 pub fn archived(
     index: &Index,
-    sizes: &BTreeMap<ThreadId, Taken>,
+    sizes: &BTreeMap<ThreadId, ThreadStorage>,
     asked: &ListArchived,
 ) -> ArchivedThreads {
     let is_asked_for = |its: &Listed| {
@@ -37,7 +37,7 @@ pub fn archived(
             project: its.project,
             archived_at_ms,
             expired_at_ms,
-            bytes: taken.map(Taken::all_bytes),
+            bytes: taken.map(ThreadStorage::all_bytes),
             has_a_sandbox: its.summary.is_sandboxed,
             below: BTreeSet::new(),
         })

@@ -19,8 +19,8 @@ use meh_link::{
         views::KeepTried,
     },
     build::hex,
-    seen::{lines, on_one_line},
     shared::State,
+    text_sanitize::{lines, on_one_line},
 };
 use meh_proto::{
     extension::{GitSource, InstalledExtension, Origin, Package, name_of, ours_in},

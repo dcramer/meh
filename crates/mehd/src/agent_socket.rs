@@ -1,6 +1,6 @@
 use crate::{
     adapter::Work,
-    problem::{self, Problem},
+    cli_error::{self, CliError},
     processes::{self, Environment},
 };
 use meh_proto::id::ThreadId;
@@ -196,7 +196,7 @@ pub fn request(
     key: Option<&str>,
     method: &str,
     params: Value,
-) -> problem::Result<Value> {
+) -> cli_error::Result<Value> {
     let is_tool_call = key.is_some();
     let timeout = (!is_tool_call).then_some(READ_TIMEOUT);
     let stream = connect(socket)?;
@@ -204,7 +204,7 @@ pub fn request(
     request_on(stream, key, method, params)
 }
 
-pub fn connect(socket: &Path) -> problem::Result<BlockingStream> {
+pub fn connect(socket: &Path) -> cli_error::Result<BlockingStream> {
     BlockingStream::connect(socket).map_err(|_| not_running())
 }
 
@@ -213,7 +213,7 @@ pub fn request_on(
     key: Option<&str>,
     method: &str,
     params: Value,
-) -> problem::Result<Value> {
+) -> cli_error::Result<Value> {
     let req = Request {
         key: key.map(str::to_owned),
         method: method.to_owned(),
@@ -223,9 +223,9 @@ pub fn request_on(
     line.push('\n');
     let lost = |error: io::Error| match error.kind() {
         io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => {
-            Problem::timed_out("mehd runs, but it doesn't answer").hint("meh restart")
+            CliError::timed_out("mehd runs, but it doesn't answer").hint("meh restart")
         }
-        _ => Problem::unreachable(format!("lost the connection to mehd: {error}")),
+        _ => CliError::unreachable(format!("lost the connection to mehd: {error}")),
     };
     stream.write_all(line.as_bytes()).map_err(lost)?;
     let mut response = String::new();
@@ -235,12 +235,12 @@ pub fn request_on(
     match serde_json::from_str(&response) {
         Ok(Response::Ok(value)) => Ok(value),
         Ok(Response::Error(error)) => Err(error.into()),
-        Err(_) => Err(Problem::unreachable("mehd stopped before it answered")),
+        Err(_) => Err(CliError::unreachable("mehd stopped before it answered")),
     }
 }
 
-pub fn not_running() -> Problem {
-    Problem::unreachable("mehd isn't running on this device")
+pub fn not_running() -> CliError {
+    CliError::unreachable("mehd isn't running on this device")
         .hint("meh start, or meh doctor to find out why")
 }
 
@@ -304,7 +304,7 @@ mod tests {
         asks.set_read_timeout(Some(Duration::from_millis(1)))
             .unwrap();
         let problem = request_on(asks, None, "status", Value::Null).unwrap_err();
-        assert_eq!(problem.exit, problem::Exit::TimedOut);
+        assert_eq!(problem.exit, cli_error::ExitCode::TimedOut);
         assert_eq!(problem.hint.as_deref(), Some("meh restart"));
     }
 

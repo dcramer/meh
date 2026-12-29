@@ -7,7 +7,7 @@ use meh_link::{
         threads::{ChooseModel, PinThread, RenameThread},
         usage::{GetThreadUsage, GetUsage, Periods, UsageKept},
     },
-    concern::Concern,
+    trust_alert::TrustAlert,
 };
 
 const KINDS: [DeviceKind; 4] = [
@@ -36,7 +36,7 @@ async fn each_request_is_refused_without_its_scope_whatever_is_in_it() {
     for kind in KINDS {
         let member = net.join("one", kind).await;
         let device = member.paired().device;
-        let is_yours = Asks::Settle(device, Concern::Joined);
+        let is_yours = Asks::Settle(device, TrustAlert::Joined);
         change(&net.itself(), [is_yours]).await;
         for it in gateway_server::requests() {
             let segments = it.path.split('/').map(|part| match part.starts_with('{') {

@@ -7,7 +7,7 @@ use meh_link::{
         notifications::{ListNotifications, SeeNotifications},
         settings::ChangeSettings,
     },
-    concern::Concern,
+    trust_alert::TrustAlert,
 };
 
 const ONLY_THREADS: &str = "a phone can't do that";
@@ -107,7 +107,7 @@ async fn a_phone_isnt_somebody_who_can_say_whats_yours() {
     let phone = phone(&net, &laptop).await;
     let is_new = |who: &Client| {
         let device = &net.gateway.index().state.devices[&id_of(who)];
-        device.concerns.contains_key(&Concern::Joined)
+        device.concerns.contains_key(&TrustAlert::Joined)
     };
     assert!(!is_new(&phone), "the laptop let it in");
     let gone = Asks::RemoveDevice(id_of(&laptop));

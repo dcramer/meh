@@ -4,12 +4,12 @@ use crate::{
 };
 use meh_daemon_common::thread_validation::ThreadValidationError;
 use meh_link::{
-    answer::{Failure, Request as Asks, read},
     api::{
         Endpoint, ForThread, Index, PutAway, Starting, TerminalChunk, What,
         extensions::ExtensionThere, for_worker::WorkerCommand, order, threads::AsksAThread,
     },
-    place,
+    placement,
+    rpc::{RpcError, RpcRequest as Asks, read},
     shared::Where,
 };
 use meh_proto::id::{DeviceId, ProfileId, ThreadId};
@@ -220,21 +220,21 @@ pub fn where_it_runs(view: &View, thread: ThreadId) -> Result<DeviceId> {
     match index.threads.get(&thread) {
         Some(listed) => Ok(listed.worker),
         None if index.starting.contains_key(&thread) => {
-            Err(Failure::from("this thread hasn't started yet").into())
+            Err(RpcError::from("this thread hasn't started yet").into())
         }
         None => Err(GatewayError::NoThread),
     }
 }
 
 pub fn agent_is_on(view: &View, on: Option<DeviceId>, profile: ProfileId) -> Result<()> {
-    let why = place::why_off(view.index(), on, profile);
-    why.map_or(Ok(()), |why| Err(Failure::from(why).into()))
+    let why = placement::why_off(view.index(), on, profile);
+    why.map_or(Ok(()), |why| Err(RpcError::from(why).into()))
 }
 
 pub fn isnt_expired(view: &View, thread: ThreadId) -> Result<()> {
     let its = view.index().threads.get(&thread);
     match its.is_some_and(|its| its.summary.has_expired()) {
-        true => Err(Failure::from(ThreadValidationError::Expired).into()),
+        true => Err(RpcError::from(ThreadValidationError::Expired).into()),
         false => Ok(()),
     }
 }

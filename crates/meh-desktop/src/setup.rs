@@ -13,10 +13,10 @@ use meh_link::{
         Endpoint as _, Index,
         projects::{GetProjectOffers, LookIn, ProjectOffer, ProjectOffers},
     },
+    cli_error::{CliError, ErrorReason, ExitCode},
     client::{self, ClientError, Paired},
     keys::DeviceKey,
     pairing::{Code, DeviceKind, Introduction},
-    problem::{Exit, Problem, Reason},
     release::Version,
     shared::{State, same_remote},
 };
@@ -101,7 +101,7 @@ pub fn own_name() -> String {
             .iter()
             .find_map(|path| std::fs::read_to_string(path).ok())
     };
-    let named = meh_link::pretend::name()
+    let named = meh_link::dev_overrides::name()
         .or_else(read)
         .or_else(|| std::env::var("COMPUTERNAME").ok())
         .or_else(|| {
@@ -131,13 +131,13 @@ pub enum LocalError {
     #[error("couldn't put mehd in {at}: {error}")]
     Install { at: String, error: std::io::Error },
     #[error("{}", on_one_line(&.0.to_string()))]
-    Problem(Problem),
+    Problem(CliError),
     #[error("{0}")]
     Said(String),
 }
 
 impl LocalError {
-    pub fn reason(&self) -> Option<&Reason> {
+    pub fn reason(&self) -> Option<&ErrorReason> {
         match self {
             Self::Problem(problem) => problem.reason.as_ref(),
             _ => None,
@@ -146,7 +146,7 @@ impl LocalError {
 
     pub fn why_it_didnt_start(&self) -> String {
         match self.reason() {
-            Some(Reason::DidntStart { why: Some(why) }) => why.clone(),
+            Some(ErrorReason::DidntStart { why: Some(why) }) => why.clone(),
             _ => self.to_string(),
         }
     }
@@ -281,7 +281,7 @@ fn join_with(mehd: &Path, to: &Joining, leaves: bool) -> Result<(), LocalError> 
             return Ok(());
         }
         last = complaint(&output);
-        if !matches!(&last, LocalError::Problem(it) if it.exit == Exit::Unreachable) {
+        if !matches!(&last, LocalError::Problem(it) if it.exit == ExitCode::Unreachable) {
             break;
         }
     }

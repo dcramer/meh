@@ -5,8 +5,8 @@ use crate::{
     now_ms,
 };
 use meh_link::{
-    answer::Failure,
     api::work::{Key, Kind},
+    rpc::RpcError,
     shared::Telemetry,
 };
 use std::{collections::BTreeSet, time::Duration};
@@ -47,7 +47,7 @@ async fn counts(gateway: Gateway) -> Did {
     }
     if let Some(install) = install {
         let counted = meh_telemetry::report_install(install).await;
-        counted.map_err(Failure::from)?;
+        counted.map_err(RpcError::from)?;
     }
     Ok(Next::Usual)
 }

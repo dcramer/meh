@@ -1,7 +1,7 @@
 use crate::{
     pairing::Bytes,
-    release::{BuildNumber, Channel, Keys, ReleaseError, Version, name},
-    set::Set,
+    release::{BuildNumber, Channel, ReleaseError, ReleaseKeys, Version, name},
+    release_manifest::ReleaseManifest,
 };
 use flate2::{Compression, read::DeflateDecoder, write::DeflateEncoder};
 use serde::{Deserialize, Serialize};
@@ -95,9 +95,13 @@ impl Build {
         }
     }
 
-    pub fn is_signed_for(&self, channel: Channel, keys: Keys) -> Result<Set, Unfit> {
+    pub fn is_signed_for(
+        &self,
+        channel: Channel,
+        keys: ReleaseKeys,
+    ) -> Result<ReleaseManifest, Unfit> {
         let proof = self.proof.as_ref().ok_or(Unfit::Unsigned)?;
-        let set = Set::signed(proof.release.as_bytes(), &proof.signature.0, keys)?;
+        let set = ReleaseManifest::signed(proof.release.as_bytes(), &proof.signature.0, keys)?;
         if set.version != self.version().ok_or(Unfit::Unreadable)? || !set.has(self) {
             return Err(Unfit::Unsigned);
         }
@@ -231,7 +235,7 @@ mod tests {
     #[test]
     fn proof_covers_one_file_of_one_version_for_its_channel() {
         let (release, nightly, other) = (Signer::new(), Signer::new(), Signer::new());
-        let keys = Keys {
+        let keys = ReleaseKeys {
             release: release.public().leak(),
             nightly: nightly.public().leak(),
         };

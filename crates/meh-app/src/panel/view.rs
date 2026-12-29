@@ -18,7 +18,7 @@ use meh_client::{
     views::{Leads, SelectControl, To, leads_to},
     words,
 };
-use meh_link::find;
+use meh_link::thread_search;
 use meh_proto::{
     thread::State,
     ui::{Button, Does, Icon, Row, Tone, View},
@@ -716,7 +716,7 @@ fn icon_of(icon: Icon, look: &Look) -> AnyElement {
 
 fn has_words(row: &Row, words: &str) -> bool {
     let text = format!("{} {}", row.title, row.detail);
-    find::score(words, &text, "").is_some()
+    thread_search::score(words, &text, "").is_some()
 }
 
 fn row_of(its: AnyElement, key: &str, ground: Rgba, cx: &App) -> Stateful<Div> {

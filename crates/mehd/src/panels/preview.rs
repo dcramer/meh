@@ -2,9 +2,9 @@ use super::{Context, Panel, show};
 use crate::adapter::Reply;
 use meh_daemon_common::formatting::error_string;
 use meh_link::{
-    answer::Failure,
     api::{Fetch, Fetched},
     pairing::Bytes,
+    rpc::RpcError,
 };
 use meh_proto::{
     content::Block,
@@ -47,7 +47,7 @@ impl Panel for Preview {
             })
     }
 
-    fn act<'a>(&'a self, context: Context<'a>, action: Value) -> Reply<'a, Shown, Failure> {
+    fn act<'a>(&'a self, context: Context<'a>, action: Value) -> Reply<'a, Shown, RpcError> {
         Box::pin(async move {
             let worker = context.local_device.worker();
             if action["do"] == "stop" {
@@ -92,7 +92,7 @@ async fn serves(context: &Context<'_>, port: u16) -> Result<bool, String> {
     looks.await.map_err(error_string)?
 }
 
-async fn stop(context: &Context<'_>) -> Result<(), Failure> {
+async fn stop(context: &Context<'_>) -> Result<(), RpcError> {
     let local = context
         .local_device
         .worker()

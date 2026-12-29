@@ -7,8 +7,8 @@ use crate::{
 use gpui_kit::*;
 use meh_link::{
     api::settings::Change,
-    load::{turns, usual_turns},
     shared::Device,
+    system_load::{turns, usual_turns},
 };
 use meh_proto::id::DeviceId;
 

@@ -5,10 +5,10 @@ use crate::{
 };
 use meh_daemon_common::{formatting::error_string, thread_validation::ThreadValidationError};
 use meh_link::{
-    answer::Failure,
     api::{StartThread, SuggestionAct, ancestors, ask, threads::MOST_LEVELS_BELOW},
     habitat::{HabitatKind, Wanted},
-    place,
+    placement,
+    rpc::RpcError,
     shared::Where,
 };
 use meh_proto::{
@@ -26,7 +26,7 @@ impl LocalDevice {
         question: QuestionId,
         answer: String,
         device: Option<DeviceId>,
-    ) -> Result<(), Failure> {
+    ) -> Result<(), RpcError> {
         let _guard = self.lock_below(thread).await;
         let worker = self.worker();
         let person = device.unwrap_or(self.own());
@@ -118,7 +118,7 @@ impl LocalDevice {
         let own = worker.summary(thread).map_err(error_string)?;
         let its_own = worker.project(thread).map_err(error_string)?;
         let project = match &task.project {
-            Some(other) if !place::is_beside(&self.state(), its_own, other.id) => {
+            Some(other) if !placement::is_beside(&self.state(), its_own, other.id) => {
                 let name = &other.name;
                 return Err(format!(
                     "{name} was removed, or isn't in this project's group anymore"

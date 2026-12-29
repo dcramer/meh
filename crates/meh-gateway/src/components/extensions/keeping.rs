@@ -11,7 +11,7 @@ use meh_link::{
         extensions::{AddExtension, ExtensionFrom, KeepExtension, Yours},
         settings::Change,
     },
-    place,
+    placement,
     release::Version,
     shared::{self, setting::CantSet},
 };
@@ -58,7 +58,7 @@ pub fn fit(step: &mut Step) -> Result<()> {
     let workers = step.index().workers.iter();
     let changed = workers.filter_map(|(worker, info)| {
         let mut now = info.clone();
-        place::forget_where_its_not_chosen(step.settings(), *worker, &mut now);
+        placement::forget_where_its_not_chosen(step.settings(), *worker, &mut now);
         (now != *info).then_some((*worker, now))
     });
     for (worker, info) in changed.collect::<Vec<_>>() {

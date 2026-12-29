@@ -7,11 +7,11 @@ use super::{
 };
 use crate::{Gateway, GatewayError, Keep, Result, While, now_ms};
 use meh_link::{
-    answer::{Failure, FailureKind},
     api::{WorkerCommand, for_worker, order},
     build::{Build, PART, pack, sum_of},
     pairing::Bytes,
     release::name,
+    rpc::{RpcError, RpcErrorKind},
 };
 use meh_proto::id::DeviceId;
 use std::{
@@ -173,8 +173,8 @@ async fn tells(gateway: &Gateway, id: DeviceId, command: impl Into<WorkerCommand
 fn how(error: GatewayError) -> Ended {
     match error {
         GatewayError::TooSlow(_) => Ended::CutOff,
-        GatewayError::Worker(Failure {
-            kind: FailureKind::Unreachable | FailureKind::TimedOut,
+        GatewayError::Worker(RpcError {
+            kind: RpcErrorKind::Unreachable | RpcErrorKind::TimedOut,
             ..
         }) => Ended::CutOff,
         error if error.is_off() => Ended::CutOff,

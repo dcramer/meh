@@ -2,8 +2,8 @@ use super::LocalDevice;
 use crate::worker::WorkerError;
 use meh_daemon_common::update::rollback;
 use meh_link::{
-    answer::{Failure, FailureKind},
     api::PutAway,
+    rpc::{RpcError, RpcErrorKind},
 };
 use meh_proto::{event::Archived, id::ThreadId};
 use std::{collections::BTreeSet, future::Future, sync::Arc};
@@ -72,7 +72,7 @@ impl LocalDevice {
         &self,
         thread: ThreadId,
         archived_at_ms: u64,
-    ) -> Result<PutAway, Failure> {
+    ) -> Result<PutAway, RpcError> {
         self.isnt_on_trial()?;
         self.0.worker.expire(thread, archived_at_ms).await?;
         self.0.mcp_proxy.forget_thread(self, thread);
@@ -83,10 +83,10 @@ impl LocalDevice {
         })
     }
 
-    fn isnt_on_trial(&self) -> Result<(), Failure> {
+    fn isnt_on_trial(&self) -> Result<(), RpcError> {
         let why = "this device is being updated. Try again in a few minutes";
         match rollback::is_on_trial(self.home()) {
-            true => Err(Failure::new(FailureKind::NotYet, why)),
+            true => Err(RpcError::new(RpcErrorKind::NotYet, why)),
             false => Ok(()),
         }
     }

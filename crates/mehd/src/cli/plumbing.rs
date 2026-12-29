@@ -3,7 +3,7 @@ use super::{commanded, reach, runtime};
 use crate::habitat::sandbox::isolation::seatbelt;
 use crate::{
     agent_socket,
-    problem::{Problem, Result},
+    cli_error::{CliError, Result},
     search_path::shell,
     steps,
     tools::definitions::INSTRUCTIONS,
@@ -122,8 +122,8 @@ async fn what_gateway_runs() -> Result<String> {
     Ok(format!("{kind} {channel} {number}"))
 }
 
-pub(super) fn outside() -> Problem {
-    Problem::usage("this only works inside a thread")
+pub(super) fn outside() -> CliError {
+    CliError::usage("this only works inside a thread")
 }
 
 fn mcp(server: Option<String>) -> Result<()> {

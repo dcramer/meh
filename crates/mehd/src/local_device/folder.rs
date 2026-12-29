@@ -1,7 +1,7 @@
 use super::LocalDevice;
 use crate::habitat::{Question, is_external_spelling};
 use meh_daemon_common::formatting::error_string;
-use meh_link::answer::{Answer, FailureKind};
+use meh_link::rpc::{RpcErrorKind, RpcResult};
 use meh_proto::{
     folder::{Found, Look, Seen, Watched},
     id::ThreadId,
@@ -19,7 +19,7 @@ impl LocalDevice {
     pub async fn look_in_folder(&self, thread: ThreadId, look: Look) -> Result<Seen, String> {
         let local = self.worker().local(thread).map_err(error_string)?;
         let found = match self.looks_elsewhere(thread, &look).await {
-            Some(Err(why)) if local.removed && why.kind == FailureKind::Gone => Found::Gone,
+            Some(Err(why)) if local.removed && why.kind == RpcErrorKind::Gone => Found::Gone,
             Some(found) => found.map_or_else(|why| Found::Failed(why.words), Found::Answer),
             None if local.removed => Found::Gone,
             None => {
@@ -34,7 +34,7 @@ impl LocalDevice {
         })
     }
 
-    async fn looks_elsewhere(&self, thread: ThreadId, look: &Look) -> Option<Answer> {
+    async fn looks_elsewhere(&self, thread: ThreadId, look: &Look) -> Option<RpcResult> {
         match look {
             Look::Find { link } => {
                 let found = self.finds(thread, link).await;

@@ -36,7 +36,7 @@ use meh_link::{
         connectors::{FinishSignIn, SignInStarted, SignOut, SignedOut, StartSignIn},
         work::{Key, Kind},
     },
-    keyed::Sender,
+    scoped_http::ScopedHttpClient,
     servers::AUTHORIZATION,
     shared::{self, McpServer, Whose},
 };
@@ -271,7 +271,7 @@ pub fn identity_in_step(
     Some((user_id, session.who, scopes))
 }
 
-pub fn guarded(view: &View) -> std::result::Result<Sender, &'static str> {
+pub fn guarded(view: &View) -> std::result::Result<ScopedHttpClient, &'static str> {
     let http = view.mine::<State>().services.guarded().cloned();
     http.ok_or("meh can't reach the internet from here")
 }

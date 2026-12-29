@@ -1,4 +1,4 @@
-use meh_link::coming_back::{PATH, PORTS, redirect};
+use meh_link::oauth_callback::{PATH, PORTS, redirect};
 use std::io;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},

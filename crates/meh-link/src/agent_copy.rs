@@ -10,9 +10,9 @@ use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Shown {
+pub struct AgentCopy {
     pub maker: String,
-    ways: BTreeMap<String, Way>,
+    ways: BTreeMap<String, AuthMethodCopy>,
     pub key: Key,
     pub accounts: Accounts,
     pub limits_elsewhere: String,
@@ -21,7 +21,7 @@ pub struct Shown {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Way {
+pub struct AuthMethodCopy {
     pub name: String,
     pub detail: String,
 }
@@ -49,17 +49,17 @@ pub struct OwnPlan {
     pub signs_in: String,
 }
 
-impl Shown {
-    pub fn way(&self, by: BillingKind) -> Way {
+impl AgentCopy {
+    pub fn way(&self, by: BillingKind) -> AuthMethodCopy {
         self.ways.get(by.name()).cloned().unwrap_or_default()
     }
 }
 
-pub fn shown(state: &State, of: Harness) -> Shown {
+pub fn shown(state: &State, of: Harness) -> AgentCopy {
     state.about_agent(of).words
 }
 
-pub fn shown_with(state: &State, of: Harness, site: Option<OAuthSite>) -> Shown {
+pub fn shown_with(state: &State, of: Harness, site: Option<OAuthSite>) -> AgentCopy {
     let as_built = match of.built_in_manifest() {
         Some(manifest) => agent_in(manifest),
         None => by_its_site(site.clone()),
@@ -71,7 +71,7 @@ pub fn shown_with(state: &State, of: Harness, site: Option<OAuthSite>) -> Shown 
     if let Some(site) = site.filter(|_| !Harness::IN_MEH.contains(&of)) {
         all["own_plan"]["signs_in"] = json!(signs_in_at(&site));
     }
-    let shown = Shown::deserialize(all).or_else(|_| Shown::deserialize(as_built));
+    let shown = AgentCopy::deserialize(all).or_else(|_| AgentCopy::deserialize(as_built));
     shown.unwrap_or_default()
 }
 
@@ -140,7 +140,7 @@ mod tests {
                     "{of}: {by:?}"
                 );
             }
-            let Shown { key, own_plan, .. } = &shown;
+            let AgentCopy { key, own_plan, .. } = &shown;
             for words in [
                 &shown.maker,
                 &key.from,
@@ -215,6 +215,6 @@ mod tests {
             own.own_plan.signs_in, usual.own_plan.signs_in,
             "meh says itself where it signs in"
         );
-        assert_eq!(shown(&State::default(), acme), Shown::default());
+        assert_eq!(shown(&State::default(), acme), AgentCopy::default());
     }
 }

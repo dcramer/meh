@@ -1,4 +1,4 @@
-use meh_link::problem::Problem;
+use meh_link::cli_error::CliError;
 use serde::{Deserialize, de::DeserializeOwned};
 
 pub fn link(said: &str) -> Option<String> {
@@ -9,10 +9,10 @@ pub fn link(said: &str) -> Option<String> {
     read::<Invites>(said).map(|it| it.link)
 }
 
-pub fn problem(said: &str) -> Option<Problem> {
+pub fn problem(said: &str) -> Option<CliError> {
     #[derive(Deserialize)]
     struct Failed {
-        error: Problem,
+        error: CliError,
     }
     read::<Failed>(said).map(|it| it.error)
 }

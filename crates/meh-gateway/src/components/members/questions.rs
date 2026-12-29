@@ -1,15 +1,15 @@
 use meh_link::{
     api::members::{Answer, Question},
-    concern::Concern,
     shared::State,
+    trust_alert::TrustAlert,
 };
 
-fn answers(about: Concern) -> Vec<Answer> {
+fn answers(about: TrustAlert) -> Vec<Answer> {
     match about {
-        Concern::Joined => vec![Answer::Remove, Answer::Settle],
-        Concern::CopiedKey => vec![Answer::Settle, Answer::Suspend],
-        Concern::Outdated => vec![Answer::Update],
-        Concern::Unknown => vec![Answer::Suspend],
+        TrustAlert::Joined => vec![Answer::Remove, Answer::Settle],
+        TrustAlert::CopiedKey => vec![Answer::Settle, Answer::Suspend],
+        TrustAlert::Outdated => vec![Answer::Update],
+        TrustAlert::Unknown => vec![Answer::Suspend],
     }
 }
 

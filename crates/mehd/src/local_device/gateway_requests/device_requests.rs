@@ -5,15 +5,15 @@ use crate::{
 };
 use meh_daemon_common::formatting::error_string;
 use meh_link::{
-    answer::{Answer, answer, answer_now, fine},
     api::{TerminalAction, TerminalChunk, WorkerCommand},
     build::unpack,
     pairing::Bytes,
+    rpc::{RpcResult, answer, answer_now, fine},
 };
 use tracing::Instrument;
 
 impl LocalDevice {
-    pub(super) async fn handle_device_command(&self, command: WorkerCommand) -> Answer {
+    pub(super) async fn handle_device_command(&self, command: WorkerCommand) -> RpcResult {
         let updates = &self.0.updates;
         match command {
             WorkerCommand::KnownRepositories(known) => {

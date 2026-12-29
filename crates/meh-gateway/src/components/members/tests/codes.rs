@@ -17,8 +17,8 @@ use meh_link::{
         Hidden,
         members::{GetLog, MakeCode, RemoveDevice, StartPairing, TypeCode},
     },
-    concern::{Concern, Suspended},
     pairing::Joining,
+    trust_alert::{Suspended, TrustAlert},
 };
 
 #[test]
@@ -47,7 +47,7 @@ fn a_code_is_told_or_it_isnt_made() {
 #[test]
 fn who_is_in_doubt_makes_and_takes_no_code() {
     let its = Members::new();
-    its.is_asked_about(its.laptop, Concern::CopiedKey);
+    its.is_asked_about(its.laptop, TrustAlert::CopiedKey);
     let before = its.bench.everything();
     let caller = || its.caller(its.laptop);
     let makes = at_once(make_code(its.gateway(), caller(), MakeCode::default()));
@@ -116,7 +116,7 @@ fn a_code_doesnt_count_once_who_opened_it_may_be_a_copy() {
     let gateway = its.gateway();
     gateway.with(|core| takes(&mut core.view(), its.laptop, code(), None, now_ms()));
     starts_with_its_own(&gateway).unwrap();
-    its.is_asked_about(its.laptop, Concern::CopiedKey);
+    its.is_asked_about(its.laptop, TrustAlert::CopiedKey);
     assert!(is_over(starts_with_its_own(&gateway)));
 }
 

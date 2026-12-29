@@ -23,9 +23,9 @@ use crate::{
     shared::{access::Caller, api::Words},
 };
 use meh_link::{
-    answer::{Failure, Request, read},
     api::{KnownProject, What},
     pairing::DeviceKind,
+    rpc::{RpcError, RpcRequest, read},
     shared::{Project, State as Settings, same_owner, same_remote},
 };
 use meh_proto::id::{DeviceId, ProjectId};
@@ -58,7 +58,7 @@ impl State {
 }
 
 fn was_removed() -> GatewayError {
-    Failure::from("that project was removed. Add it again").into()
+    RpcError::from("that project was removed. Add it again").into()
 }
 
 fn device_was_removed() -> GatewayError {
@@ -76,7 +76,7 @@ fn is_a_worker(settings: &Settings, device: DeviceId) -> Result<String> {
     }
 }
 
-async fn asks<R: Request>(
+async fn asks<R: RpcRequest>(
     gateway: &Gateway,
     caller: &Caller,
     device: DeviceId,

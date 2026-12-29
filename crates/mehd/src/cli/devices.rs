@@ -5,8 +5,8 @@ use super::{
     reach::{self, Reach},
 };
 use crate::{
+    cli_error::{CliError, Result},
     doctor, now_ms,
-    problem::{Problem, Result},
 };
 use meh_daemon_common::{config, formatting};
 use meh_link::{
@@ -30,7 +30,7 @@ pub async fn run(what: Option<Device>, out: Out) -> Result<()> {
             let name = &device.name;
             if id == reach.gateway() {
                 let why = format!("{name} is your gateway, so it can't be blocked");
-                return Err(Problem::refused(why).hint("meh stop, on that device"));
+                return Err(CliError::refused(why).hint("meh stop, on that device"));
             }
             if device.suspended.is_none() {
                 reach.change(SuspendDevice { device: id }).await?;
@@ -61,7 +61,7 @@ pub async fn run(what: Option<Device>, out: Out) -> Result<()> {
             let name = &device.name;
             if id == reach.gateway() {
                 let why = format!("{name} is your gateway, so it can't be removed");
-                return Err(Problem::refused(why)
+                return Err(CliError::refused(why)
                     .hint("make another device the gateway first, under Settings, Devices"));
             }
             let (what_happens, again) = match device.kind {
@@ -149,12 +149,12 @@ fn list(reach: &Reach, tag: Option<&str>, out: Out) {
     out.data(&data);
 }
 
-pub fn isnt_there(name: &str, its: &DeviceState) -> Problem {
+pub fn isnt_there(name: &str, its: &DeviceState) -> CliError {
     if its.is == DeviceIs::Restarting {
-        return Problem::unreachable(format!("{name} is updating, and back soon"));
+        return CliError::unreachable(format!("{name} is updating, and back soon"));
     }
     let text = formatting::format_offline_device(name, None, its.seen_ms, now_ms());
-    Problem::unreachable(text.trim_end_matches('.'))
+    CliError::unreachable(text.trim_end_matches('.'))
         .detail("Check that it's on, and on the same network or VPN as your gateway.")
         .hint(format!(
             "meh doctor, on {name} itself. If meh is gone there, set it up again under Settings, Devices in the app"

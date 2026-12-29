@@ -1,6 +1,6 @@
 use crate::{look::look, names::Named as _, shell::Shell, ui};
 use gpui_kit::*;
-use meh_link::load::Short;
+use meh_link::system_load::ResourcePressure;
 use std::cmp::Reverse;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -19,11 +19,11 @@ impl Warnings {
         self.0.push((tone, words.into()));
     }
 
-    pub fn add_shortages(&mut self, short_of: &[Short]) {
+    pub fn add_shortages(&mut self, short_of: &[ResourcePressure]) {
         for what in short_of {
             let tone = match what {
-                Short::Disk => Tone::NeedsYou,
-                Short::Memory | Short::Cpu => Tone::Short,
+                ResourcePressure::Disk => Tone::NeedsYou,
+                ResourcePressure::Memory | ResourcePressure::Cpu => Tone::Short,
             };
             self.add(tone, what.words());
         }
@@ -72,7 +72,7 @@ mod tests {
     #[test]
     fn a_warning_looks_like_the_worst_of_them_and_names_that_first() {
         assert!(Warnings::default().worst_first().is_none());
-        let short_of = [Short::Disk, Short::Memory];
+        let short_of = [ResourcePressure::Disk, ResourcePressure::Memory];
         let mut warnings = Warnings::default();
         warnings.add(Tone::Note, "No autostart");
         warnings.add_shortages(&short_of);

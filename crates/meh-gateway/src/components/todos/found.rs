@@ -9,9 +9,9 @@ use meh_link::{
         todos::What,
         updates::{Of, Stage},
     },
-    concern::Concern,
-    place,
+    placement,
     shared::Whose,
+    trust_alert::TrustAlert,
 };
 use meh_proto::{
     extension::ExtensionId,
@@ -45,7 +45,7 @@ fn has_looked(index: &Index, device: DeviceId) -> bool {
 
 fn could_have(index: &Index, profile: ProfileId) -> impl Iterator<Item = DeviceId> {
     let devices = index.workers.keys().copied();
-    devices.filter(move |id| has_looked(index, *id) && place::could_run(index, *id, profile))
+    devices.filter(move |id| has_looked(index, *id) && placement::could_run(index, *id, profile))
 }
 
 fn of_devices(index: &Index, found: &mut Found) {
@@ -54,7 +54,7 @@ fn of_devices(index: &Index, found: &mut Found) {
             continue;
         }
         let refused = info.agents.refused.iter();
-        let refused = refused.filter(|its| place::could_run(index, *device, **its));
+        let refused = refused.filter(|its| placement::could_run(index, *device, **its));
         for to in refused.filter_map(|its| to(index, *its, *device)) {
             found.entry(What::SignIn(to)).or_default();
         }
@@ -71,7 +71,7 @@ fn of_threads(index: &Index, found: &mut Found) {
         let waits = listed.status.needs == Some(Needs::SignIn)
             && listed.summary.archived.is_none()
             && index.device(listed.worker).is_online()
-            && place::could_run(index, listed.worker, listed.summary.profile);
+            && placement::could_run(index, listed.worker, listed.summary.profile);
         let Some(to) = to(index, listed.summary.profile, listed.worker).filter(|_| waits) else {
             continue;
         };
@@ -161,7 +161,7 @@ fn of_the_devices_themselves(index: &Index, found: &mut Found) {
     }
     for question in &index.questions {
         let (device, about) = (question.device, question.about);
-        if about != Concern::Outdated || !is_updating.contains(&device) {
+        if about != TrustAlert::Outdated || !is_updating.contains(&device) {
             found.entry(What::Device { device, about }).or_default();
         }
     }
@@ -178,7 +178,7 @@ enum AgentIs {
 }
 
 fn agent_is(index: &Index, device: DeviceId, agent: Harness) -> AgentIs {
-    if !place::runs_agent(index, device, agent) {
+    if !placement::runs_agent(index, device, agent) {
         return AgentIs::Fine;
     }
     let state = index.device(device);
@@ -203,7 +203,7 @@ fn agent_is(index: &Index, device: DeviceId, agent: Harness) -> AgentIs {
         (None, Presence::Here) if !was_looked_for => AgentIs::Unsure,
         (None, Presence::Failed) if its.can_update => AgentIs::Failing { tries_again: true },
         (None, Presence::Failed)
-            if place::should_have(index, device, agent) && !its.is_given && knows_wanted =>
+            if placement::should_have(index, device, agent) && !its.is_given && knows_wanted =>
         {
             AgentIs::NotInstalled
         }
@@ -269,7 +269,7 @@ fn may_lack_something(index: &Index, id: ExtensionId) -> Vec<DeviceId> {
     let is_ready = |its: &OnDevice| its.is.is_ready();
     let works = state.chosen().any(|(_, its)| is_ready(its));
     let others = state.chosen().filter(|(device, its)| {
-        !is_ready(its) && (!works || place::is_picked(index, id.as_str(), *device))
+        !is_ready(its) && (!works || placement::is_picked(index, id.as_str(), *device))
     });
     others.map(|(device, _)| device).collect()
 }

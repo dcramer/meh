@@ -10,12 +10,12 @@ use crate::{
 };
 use meh_daemon_common::{formatting::error_string, home::Home};
 use meh_link::{
-    answer::{Failure, FailureKind},
     api::{
         FoundRepository, KnownProject, SeenFolder,
         projects::{FailedSetup, ProjectFolder},
     },
     pairing::Bytes,
+    rpc::{RpcError, RpcErrorKind},
     shared::same_remote,
 };
 use meh_proto::id::{ProjectId, ThreadId};
@@ -111,14 +111,14 @@ fn is_in(path: &Path, folder: &Path) -> bool {
     really(path).parent() == Some(&really(folder))
 }
 
-fn repository_at(path: &str, user: &Path) -> Result<PathBuf, Failure> {
+fn repository_at(path: &str, user: &Path) -> Result<PathBuf, RpcError> {
     let path = match path.strip_prefix("~/") {
         Some(rest) => user.join(rest),
         None => PathBuf::from(path),
     };
     repository::top(&path).map_err(|_| {
         let why = format!("{} isn't a git repository", path.display());
-        Failure::new(FailureKind::NotARepository, why)
+        RpcError::new(RpcErrorKind::NotARepository, why)
     })
 }
 
@@ -544,7 +544,7 @@ impl LocalDevice {
         self.set_checkout(project, top)
     }
 
-    pub(super) async fn look_at_folder(&self, path: String) -> Result<SeenFolder, Failure> {
+    pub(super) async fn look_at_folder(&self, path: String) -> Result<SeenFolder, RpcError> {
         let user = self.0.user.clone();
         if let Ok(read) = clones::read(&path, &user)
             && let Some((id, name)) = self.uses_folder(&read)
@@ -564,7 +564,7 @@ impl LocalDevice {
         let looking = meh_telemetry::blocking(move || {
             let top = repository_at(&path, &user)?;
             let remote = repository::remote(&top);
-            Ok::<_, Failure>((top, remote))
+            Ok::<_, RpcError>((top, remote))
         });
         let (top, remote) = looking.await.map_err(error_string)??;
         self.refuse_files_without_a_commit(&top).await?;

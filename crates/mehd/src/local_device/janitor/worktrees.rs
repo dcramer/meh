@@ -7,8 +7,8 @@ use crate::{
     worker::{Cleanup, OnUnsaved, WorkerError},
 };
 use meh_link::{
-    disk::{Taken, Why},
     shared::advanced::TemporaryLimit,
+    storage_usage::{CleanupReason, ThreadStorage},
 };
 use meh_proto::{
     id::{ProjectId, ThreadId},
@@ -46,10 +46,10 @@ fn sort_by_use(folders: &mut [Folder]) {
     folders.sort_by_key(|it| (!it.is_archived(), it.summary.last_active_ms, it.thread));
 }
 
-fn over(limit: TemporaryLimit) -> Why {
+fn over(limit: TemporaryLimit) -> CleanupReason {
     match limit {
-        TemporaryLimit::Bytes(_) => Why::OverLimit,
-        TemporaryLimit::Automatic | TemporaryLimit::Unlimited => Why::LowDisk,
+        TemporaryLimit::Bytes(_) => CleanupReason::OverLimit,
+        TemporaryLimit::Automatic | TemporaryLimit::Unlimited => CleanupReason::LowDisk,
     }
 }
 
@@ -66,12 +66,12 @@ fn removal_reason(
     activity: Activity,
     can_make_room: bool,
     limit: TemporaryLimit,
-) -> Option<Why> {
+) -> Option<CleanupReason> {
     if is_archived_and_due {
-        return Some(Why::Archived);
+        return Some(CleanupReason::Archived);
     }
     match activity {
-        Activity::Due => Some(Why::Unused),
+        Activity::Due => Some(CleanupReason::Unused),
         Activity::Failed => None,
         Activity::NotChecked | Activity::Active if can_make_room => Some(over(limit)),
         Activity::NotChecked | Activity::Active => None,
@@ -87,9 +87,9 @@ impl LocalDevice {
         let advanced = self.worker().advanced();
         let (limit, stays_ms) = (advanced.temporary, advanced.finished_stays_ms());
         let sizes = self.folder_sizes().unwrap_or_default();
-        let mut all_bytes = sizes.values().map(Taken::temporary_bytes).sum();
+        let mut all_bytes = sizes.values().map(ThreadStorage::temporary_bytes).sum();
         let mut is_short = self.is_short(limit, all_bytes).await?;
-        let size = |thread| sizes.get(&thread).map_or(0, Taken::goes_bytes);
+        let size = |thread| sizes.get(&thread).map_or(0, ThreadStorage::goes_bytes);
         let mut folders = self.folders_there(size).await?;
         sort_by_use(&mut folders);
         for mut folder in folders {
@@ -232,7 +232,7 @@ impl LocalDevice {
         }
     }
 
-    fn has_cleaned_up(&self, thread: ThreadId, why: Why) -> Result<(), WorkerError> {
+    fn has_cleaned_up(&self, thread: ThreadId, why: CleanupReason) -> Result<(), WorkerError> {
         self.record_cleanup(thread, why, now_ms())?;
         self.has_removed_the_folder_of(thread);
         Ok(())
@@ -374,19 +374,19 @@ mod tests {
         let limit = TemporaryLimit::Bytes(1_000_000_000);
         assert_eq!(
             removal_reason(true, Activity::Failed, true, limit),
-            Some(Why::Archived)
+            Some(CleanupReason::Archived)
         );
         assert_eq!(
             removal_reason(false, Activity::Due, false, limit),
-            Some(Why::Unused)
+            Some(CleanupReason::Unused)
         );
         assert_eq!(
             removal_reason(false, Activity::Active, true, limit),
-            Some(Why::OverLimit)
+            Some(CleanupReason::OverLimit)
         );
         assert_eq!(
             removal_reason(false, Activity::NotChecked, true, limit),
-            Some(Why::OverLimit)
+            Some(CleanupReason::OverLimit)
         );
         assert_eq!(removal_reason(false, Activity::Failed, true, limit), None);
     }

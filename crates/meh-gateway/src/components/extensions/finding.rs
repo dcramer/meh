@@ -14,11 +14,11 @@ use crate::{
     },
 };
 use meh_link::{
-    answer::Failure,
     api::extensions::Yours,
     release::Version,
-    seen::on_one_line,
+    rpc::RpcError,
     shared::{self, shares},
+    text_sanitize::on_one_line,
 };
 use meh_proto::{
     extension::{InstalledExtension, Origin, Package, is_own, name_of, own_id},
@@ -63,7 +63,7 @@ struct Candidate {
 }
 
 fn refused(why: impl Into<String>) -> GatewayError {
-    Failure::from(why.into()).into()
+    RpcError::from(why.into()).into()
 }
 
 fn is_same(one: &str, other: &str) -> bool {

@@ -33,7 +33,6 @@ use hyper_util::{
 };
 use meh_daemon_common::{git_request::GitRequest, ports, service_request::ServiceRequest};
 use meh_link::{
-    answer::{Failure, FailureKind},
     api::{
         ErrorCode, Linked, OLDEST_API, Problem, THREADS_AT_ONCE,
         agents::{self, AgentFile, AskForAgent},
@@ -43,8 +42,9 @@ use meh_link::{
         moving::DATABASE,
     },
     client::IN_FLIGHT_PER_STREAM,
-    listen::{Encrypted, Limits, Strangers, encrypt},
+    listen::{Encrypted, Limits, UnauthLimiter, encrypt},
     pairing::PairError,
+    rpc::{RpcError, RpcErrorKind},
     shared::setting::CantSet,
 };
 use meh_proto::id::DeviceId;
@@ -103,21 +103,21 @@ impl GatewayError {
             Self::Busy => ErrorCode::Busy,
             Self::TooSlow(_) | Self::CutOff(_) => ErrorCode::TooSlow,
             Self::Worker(failure) => match failure.kind {
-                FailureKind::NoThread => ErrorCode::NoThread,
-                FailureKind::Gone | FailureKind::Expired => ErrorCode::Gone,
-                FailureKind::Unreachable => ErrorCode::Offline,
-                FailureKind::TimedOut => ErrorCode::TooSlow,
-                FailureKind::TooOld => ErrorCode::DeviceTooOld,
-                FailureKind::NotARepository => ErrorCode::NotARepository,
-                FailureKind::NoModel => ErrorCode::NoModel,
-                FailureKind::NoPreview => ErrorCode::NoPreview,
-                FailureKind::Archived => ErrorCode::Archived,
-                FailureKind::Asked => ErrorCode::Asked,
-                FailureKind::MovedOn => ErrorCode::MovedOn,
-                FailureKind::NoMessage => ErrorCode::NoMessage,
-                FailureKind::Taken => ErrorCode::Taken,
-                FailureKind::NotYet => ErrorCode::Busy,
-                FailureKind::Other => ErrorCode::Refused,
+                RpcErrorKind::NoThread => ErrorCode::NoThread,
+                RpcErrorKind::Gone | RpcErrorKind::Expired => ErrorCode::Gone,
+                RpcErrorKind::Unreachable => ErrorCode::Offline,
+                RpcErrorKind::TimedOut => ErrorCode::TooSlow,
+                RpcErrorKind::TooOld => ErrorCode::DeviceTooOld,
+                RpcErrorKind::NotARepository => ErrorCode::NotARepository,
+                RpcErrorKind::NoModel => ErrorCode::NoModel,
+                RpcErrorKind::NoPreview => ErrorCode::NoPreview,
+                RpcErrorKind::Archived => ErrorCode::Archived,
+                RpcErrorKind::Asked => ErrorCode::Asked,
+                RpcErrorKind::MovedOn => ErrorCode::MovedOn,
+                RpcErrorKind::NoMessage => ErrorCode::NoMessage,
+                RpcErrorKind::Taken => ErrorCode::Taken,
+                RpcErrorKind::NotYet => ErrorCode::Busy,
+                RpcErrorKind::Other => ErrorCode::Refused,
             },
             Self::ChatGpt(_) | Self::SignIn(_) => ErrorCode::Refused,
             Self::Store(_) | Self::Io(_) => ErrorCode::Failed,
@@ -445,7 +445,7 @@ async fn reports(
         reports: Vec<Value>,
     }
     let Loose { link, reports } =
-        serde_json::from_slice(&body).map_err(|e| Failure::from(e.to_string()))?;
+        serde_json::from_slice(&body).map_err(|e| RpcError::from(e.to_string()))?;
     gateway.hears(worker, link, reports).map(Json)
 }
 
@@ -519,7 +519,7 @@ pub async fn serve(
         .map_err(io::Error::other)?;
     tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     let tls = TlsAcceptor::from(Arc::new(tls));
-    let strangers = Strangers::new(STRANGERS);
+    let strangers = UnauthLimiter::new(STRANGERS);
     let room = Arc::new(Semaphore::new(MOST_CONNECTIONS));
     let mut listening = vec![];
     for address in addresses {

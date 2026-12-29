@@ -10,7 +10,7 @@ use crate::{
     harness::on_device,
 };
 use meh_daemon_common::formatting::error_string;
-use meh_link::answer::{Failure, FailureKind};
+use meh_link::rpc::{RpcError, RpcErrorKind};
 use meh_proto::{
     cards::mime_of,
     folder::{File, Look, Place},
@@ -55,9 +55,9 @@ pub(super) struct Linked {
     is: Is,
 }
 
-pub(super) fn why_not(why: ExportError) -> Failure {
+pub(super) fn why_not(why: ExportError) -> RpcError {
     match why {
-        ExportError::IsMissing => Failure::new(FailureKind::Gone, GONE),
+        ExportError::IsMissing => RpcError::new(RpcErrorKind::Gone, GONE),
         ExportError::IsAFolder => "that's a folder".into(),
         ExportError::IsNoFile => "that isn't a file".into(),
         ExportError::IsASecret => SECRET.into(),
@@ -79,7 +79,7 @@ const DENIED_HOME_PATHS: &[&str] = &[
     ".kube/config",
 ];
 
-fn deny(thread: ThreadId, reason: Denied, failure: Failure) -> Failure {
+fn deny(thread: ThreadId, reason: Denied, failure: RpcError) -> RpcError {
     tracing::info!(%thread, ?reason, "refused thread file link");
     failure
 }
@@ -136,7 +136,7 @@ fn is_hidden_component(part: &OsStr) -> bool {
     part.to_str().is_none_or(|name| name.starts_with('.'))
 }
 
-fn is_a_file(thread: ThreadId, path: PathBuf) -> Result<ExportedFile, Failure> {
+fn is_a_file(thread: ThreadId, path: PathBuf) -> Result<ExportedFile, RpcError> {
     if is_procfs(&path) || path.canonicalize().is_ok_and(|real| is_procfs(&real)) {
         return Err(deny(thread, Denied::Procfs, why_not(ExportError::IsNoFile)));
     }
@@ -152,7 +152,7 @@ fn is_a_file(thread: ThreadId, path: PathBuf) -> Result<ExportedFile, Failure> {
     }
 }
 
-fn openable(thread: ThreadId, user: &Path, path: &Path) -> Result<PathBuf, Failure> {
+fn openable(thread: ThreadId, user: &Path, path: &Path) -> Result<PathBuf, RpcError> {
     if !cfg!(target_os = "macos") {
         return Ok(path.to_owned());
     }
@@ -261,7 +261,7 @@ impl LocalDevice {
         out
     }
 
-    pub(super) async fn linked(&self, thread: ThreadId, link: &str) -> Result<Linked, Failure> {
+    pub(super) async fn linked(&self, thread: ThreadId, link: &str) -> Result<Linked, RpcError> {
         let whole = std::iter::once((link, None));
         let ways = whole.chain(without_line(link).map(|(path, line)| (path, Some(line))));
         let ways: Vec<_> = ways.collect();
@@ -307,7 +307,7 @@ impl LocalDevice {
             }
         }
         Err(match local.removed {
-            true => Failure::new(FailureKind::Gone, "its folder is gone"),
+            true => RpcError::new(RpcErrorKind::Gone, "its folder is gone"),
             false => deny(thread, Denied::NotReferenced, OUTSIDE.into()),
         })
     }
@@ -439,7 +439,7 @@ impl LocalDevice {
             .any(|denied| is_under(path, &user.join(denied)))
     }
 
-    fn file_at(&self, thread: ThreadId, path: PathBuf) -> Result<ExportedFile, Failure> {
+    fn file_at(&self, thread: ThreadId, path: PathBuf) -> Result<ExportedFile, RpcError> {
         if self.holds_a_secret_at(&path) {
             return Err(deny(
                 thread,
@@ -486,7 +486,7 @@ impl LocalDevice {
         self.home().files().holds_a_secret_at(path)
     }
 
-    fn was_given(&self, thread: ThreadId, path: &str) -> Result<bool, Failure> {
+    fn was_given(&self, thread: ThreadId, path: &str) -> Result<bool, RpcError> {
         let path = in_wsl(path).unwrap_or_else(|| path.to_owned());
         let Ok(uri) = Url::from_file_path(path) else {
             return Ok(false);
@@ -502,7 +502,7 @@ impl LocalDevice {
         thread: ThreadId,
         linked: &Linked,
         most_bytes: u64,
-    ) -> Result<Result<ExportedFile, ExportError>, Failure> {
+    ) -> Result<Result<ExportedFile, ExportError>, RpcError> {
         let path = &linked.place.path;
         let on_it = in_wsl(path).unwrap_or_else(|| path.clone());
         if linked.is == Is::Given {
@@ -548,7 +548,7 @@ impl LocalDevice {
                                 true => Denied::GitInternal,
                                 false => Denied::OutsideWorktree,
                             };
-                            deny(thread, reason, Failure::from(OUTSIDE))
+                            deny(thread, reason, RpcError::from(OUTSIDE))
                         })?,
                         None => return Err(deny(thread, Denied::OutsideWorktree, OUTSIDE.into())),
                     };
@@ -564,7 +564,7 @@ impl LocalDevice {
         Ok(self.export_file(thread, &on_it, limits).await?)
     }
 
-    pub(super) async fn finds(&self, thread: ThreadId, link: &str) -> Result<Place, Failure> {
+    pub(super) async fn finds(&self, thread: ThreadId, link: &str) -> Result<Place, RpcError> {
         let linked = self.linked(thread, link).await?;
         if linked.is == Is::InTheFolder {
             return Ok(linked.place);
@@ -591,7 +591,7 @@ impl LocalDevice {
         &self,
         thread: ThreadId,
         path: &str,
-    ) -> Result<Option<File>, Failure> {
+    ) -> Result<Option<File>, RpcError> {
         let linked = self.linked(thread, path).await?;
         if linked.is == Is::InTheFolder {
             return Ok(None);

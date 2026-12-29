@@ -17,9 +17,9 @@ use crate::{
 };
 use meh_extensions::Say;
 use meh_link::{
-    answer::Failure,
     api::{Scope, StartThread, Starting, ThreadCommand, settings::Change},
-    place,
+    placement,
+    rpc::RpcError,
     shared::Where,
 };
 use meh_proto::{
@@ -66,7 +66,7 @@ fn starts_like(
     let choice = listed.summary.choice.clone();
     let wanted = index.split_off_from(thread);
     let habitat = wanted.on(&index.state, project, listed.worker);
-    let picked = place::pick_in_or_wait_for_a_sign_in(
+    let picked = placement::pick_in_or_wait_for_a_sign_in(
         index,
         (project, wanted),
         profile,
@@ -74,7 +74,7 @@ fn starts_like(
         &on,
     );
     if let Some(why) = picked.err().filter(|why| !why.may_be_later()) {
-        return Err(Failure::from(why).into());
+        return Err(RpcError::from(why).into());
     }
     Ok(StartThread {
         id: ThreadId::made_at(now_ms()),
@@ -124,7 +124,7 @@ fn wants(view: &View, caller: &Caller, (thread, by): (ThreadId, &str), say: Say)
         }
         Say::Keep { keep: note } => {
             isnt_expired(view, thread)?;
-            may_note(&its.summary.notes, by, &note).map_err(Failure::from)?;
+            may_note(&its.summary.notes, by, &note).map_err(RpcError::from)?;
             let by = by.to_owned();
             Does::Notes(Changed {
                 to: ThreadCommand::Note { by, note },

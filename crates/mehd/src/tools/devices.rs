@@ -3,8 +3,8 @@ use crate::local_device::LocalDevice;
 use meh_link::{
     api::ask::KnownComputer,
     hardware::Hardware,
-    load::{Load, Short},
     release::name_and_commit,
+    system_load::{ResourcePressure, SystemLoad},
 };
 use meh_proto::{extension::tags_which, id::ProjectId};
 use serde::Serialize;
@@ -39,7 +39,7 @@ pub struct Device<'a> {
     #[serde(flatten)]
     room: Option<Room>,
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
-    low: &'a [Short],
+    low: &'a [ResourcePressure],
     tags: &'a BTreeSet<String>,
     #[serde(skip_serializing_if = "Not::not")]
     in_wsl: bool,
@@ -76,7 +76,7 @@ fn left(bytes: u64, unit: u64) -> Number {
 }
 
 impl Room {
-    fn of(load: &Load) -> Self {
+    fn of(load: &SystemLoad) -> Self {
         Self {
             cpu_cores: load.cores,
             cpu_percent: load.cpu_percent,
@@ -146,13 +146,13 @@ pub async fn list(local_device: &LocalDevice, project: ProjectId, tag: Option<&s
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::{hardware::Gpu, load, place};
+    use meh_link::{hardware::Gpu, placement, system_load};
     use meh_proto::id::DeviceId;
     use serde_json::{Value, json};
 
     fn atlas() -> KnownComputer {
         KnownComputer {
-            its: place::Computer {
+            its: placement::Computer {
                 id: DeviceId::made_at(1),
                 name: "atlas".into(),
                 tags: ["linux".to_owned()].into(),
@@ -160,15 +160,15 @@ mod tests {
                 profiles: vec!["Codex".into()],
                 to_sign_in: vec![],
                 running: 6,
-                load: Some(Load {
+                load: Some(SystemLoad {
                     cores: 32,
                     cpu_percent: 17,
                     average: 1.,
-                    memory: load::Room {
+                    memory: system_load::Capacity {
                         left_bytes: 82 * GIB + 5,
                         all_bytes: 125 * GIB + 5,
                     },
-                    disk: load::Room {
+                    disk: system_load::Capacity {
                         left_bytes: 1_900 * GB,
                         all_bytes: 4_000 * GB,
                     },
@@ -203,7 +203,7 @@ mod tests {
         );
 
         let mut its = atlas();
-        its.its.short_of = vec![Short::Memory, Short::Cpu];
+        its.its.short_of = vec![ResourcePressure::Memory, ResourcePressure::Cpu];
         its.its.in_wsl = true;
         its.its.lacks = [("blender".to_owned(), "a restart".to_owned())].into();
         its.its.to_sign_in = vec!["Claude".into()];

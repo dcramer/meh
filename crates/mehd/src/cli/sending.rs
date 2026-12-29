@@ -4,7 +4,7 @@ use super::{
     reach::{self, Reach},
     updates,
 };
-use crate::problem::{Problem, Result};
+use crate::cli_error::{CliError, Result};
 use meh_daemon_common::update::rollback;
 use meh_link::{
     api::{
@@ -15,7 +15,7 @@ use meh_link::{
     client::ClientError,
     pairing::Bytes,
     release::{Channel, name as version_name},
-    set::{Set, SetText},
+    release_manifest::{ReleaseManifest, SignedManifest},
 };
 use meh_proto::id::DeviceId;
 use serde_json::json;
@@ -66,19 +66,19 @@ async fn give(reach: &Reach, build: &Build, from: &Path) -> Result<()> {
 
 struct Brought {
     text: String,
-    set: Set,
+    set: ReleaseManifest,
     builds: Vec<Build>,
 }
 
 fn brought(from: &Path) -> Result<Brought> {
     let list = from.join(LIST);
-    let cant = |why: String| Problem::from(format!("{} can't be used: {why}", from.display()));
+    let cant = |why: String| CliError::from(format!("{} can't be used: {why}", from.display()));
     let text = std::fs::read_to_string(&list).map_err(|_| {
         let what = "it needs a folder with a release.txt and the mehds it lists";
-        Problem::usage(what).hint("mise install-meh mehd")
+        CliError::usage(what).hint("mise install-meh mehd")
     })?;
-    let set = Set::read(&text).map_err(|why| cant(why.to_string()))?;
-    let own = SetText::own(text.clone());
+    let set = ReleaseManifest::read(&text).map_err(|why| cant(why.to_string()))?;
+    let own = SignedManifest::own(text.clone());
     let missing = set.mehds().find(|file| !from.join(file).is_file());
     if let Some(file) = missing {
         return Err(cant(format!("{file} is in its list, but not there")));
@@ -115,7 +115,7 @@ enum Whom {
 }
 
 struct Following<'a> {
-    set: &'a Set,
+    set: &'a ReleaseManifest,
     gateway: DeviceId,
     whom: Whom,
     failed_before: BTreeMap<DeviceId, Option<u64>>,
@@ -193,7 +193,12 @@ impl Following<'_> {
     }
 }
 
-async fn follow(reach: &Reach, set: &Set, whom: Whom, mut say: impl FnMut(String)) -> Result<()> {
+async fn follow(
+    reach: &Reach,
+    set: &ReleaseManifest,
+    whom: Whom,
+    mut say: impl FnMut(String),
+) -> Result<()> {
     let workers = reach.index.workers.iter();
     let mut following = Following {
         set,
@@ -323,10 +328,10 @@ mod tests {
 
     const ITS: &str = "mehd-linux-x64";
 
-    fn set() -> Set {
+    fn set() -> ReleaseManifest {
         let sum = "a".repeat(64);
         let list = format!("mehd 2.0.0-dev.8\nbuild 8\nfor dev\nkey ours\n{sum}  {ITS}  9\n");
-        Set::read(&list).unwrap()
+        ReleaseManifest::read(&list).unwrap()
     }
 
     fn runs(release: &str, sum: &str) -> WorkerInfo {

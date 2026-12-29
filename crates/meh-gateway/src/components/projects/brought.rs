@@ -5,7 +5,7 @@ use super::{
     store::was_brought_by,
 };
 use crate::{Result, Step, shared::access::is_for};
-use meh_link::{api::KnownProject, seen::on_one_line};
+use meh_link::{api::KnownProject, text_sanitize::on_one_line};
 use meh_proto::id::{DeviceId, ProjectId};
 use std::collections::{BTreeMap, BTreeSet};
 

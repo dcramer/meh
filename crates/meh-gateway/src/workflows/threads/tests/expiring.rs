@@ -14,9 +14,9 @@ use meh_link::{
         threads::CountExpiring,
         work::{Key, Kind},
     },
-    disk::Taken,
-    load::Load,
     shared::advanced::Advanced,
+    storage_usage::ThreadStorage,
+    system_load::SystemLoad,
 };
 
 use std::time::{Duration, Instant};
@@ -86,9 +86,9 @@ impl Clock {
         (thread, its)
     }
 
-    fn takes(&self, on: DeviceId, taken: Vec<(ThreadId, Taken)>) {
+    fn takes(&self, on: DeviceId, taken: Vec<(ThreadId, ThreadStorage)>) {
         let measured = Measured {
-            load: Load::default(),
+            load: SystemLoad::default(),
             moments: vec![],
             memory: Default::default(),
             cpu: None,
@@ -142,11 +142,11 @@ fn expires((thread, its): &(ThreadId, Summary)) -> impl Fn(&What) -> bool + use<
     move |what| matches!(what, What::Thread(its) if its.thread == thread && its.command == command)
 }
 
-fn taken(sessions_bytes: u64, worktree_bytes: u64) -> Taken {
-    Taken {
+fn taken(sessions_bytes: u64, worktree_bytes: u64) -> ThreadStorage {
+    ThreadStorage {
         sessions_bytes,
         worktree_bytes,
-        ..Taken::default()
+        ..ThreadStorage::default()
     }
 }
 
@@ -260,7 +260,7 @@ async fn a_refused_one_holds_up_no_other_and_a_device_that_is_off_is_asked_once_
     let its = clock.archived(&clock.home.near, 2, 31);
     let looks = clock.looks();
     let order = clock.home.near.is_asked(expires(&refused)).await;
-    let why = Failure::from("a thread takes no such request");
+    let why = RpcError::from("a thread takes no such request");
     clock.home.near.refuses(&clock.home.gateway, order, why);
     let order = clock.home.near.is_asked(expires(&its)).await;
     clock.home.near.answers(&clock.home.gateway, order, &yes());
@@ -307,7 +307,7 @@ async fn a_device_with_an_older_version_is_asked_once_a_round() {
     clock.archived(&clock.home.near, 2, 31);
     let looks = clock.looks();
     let order = clock.home.near.is_asked(expires(&first)).await;
-    let why = Failure::new(FailureKind::TooOld, "a thread takes no such request");
+    let why = RpcError::new(RpcErrorKind::TooOld, "a thread takes no such request");
     clock.home.near.refuses(&clock.home.gateway, order, why);
     soon(looks).await.unwrap();
     assert!(clock.home.near.orders.try_recv().is_err());

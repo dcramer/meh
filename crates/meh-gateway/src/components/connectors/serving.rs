@@ -35,8 +35,8 @@ use meh_link::{
         order::{CancelElicitation, Elicit},
         tools::ConnectorTools,
     },
-    keyed::Sender,
-    place,
+    placement,
+    scoped_http::ScopedHttpClient,
     shared::{McpServer, State as Settings, Whose},
 };
 use meh_proto::id::{ConnectorId, DeviceId, ProjectId, ThreadId};
@@ -383,7 +383,7 @@ struct Reached<'a> {
     secrets: ServerSecrets,
     known: Known,
     service: Arc<Service>,
-    through: Option<Sender>,
+    through: Option<ScopedHttpClient>,
 }
 
 impl<'a> Reached<'a> {
@@ -827,7 +827,7 @@ pub fn runs_there(
     let listed = index.threads.get(&thread);
     let listed = listed.filter(|listed| listed.worker == worker);
     let project = listed.ok_or("this device doesn't run that thread")?.project;
-    place::runs(index, worker, project)?;
+    placement::runs(index, worker, project)?;
     Ok(project)
 }
 

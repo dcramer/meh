@@ -8,11 +8,11 @@ fn names(look_up: impl Fn(&str) -> Vec<&'static str> + Send + Sync + 'static) ->
     })
 }
 
-fn far_away(look_up: LookUp) -> Names {
-    Names::of(look_up, |_| false, None)
+fn far_away(look_up: LookUp) -> PublicDnsResolver {
+    PublicDnsResolver::of(look_up, |_| false, None)
 }
 
-async fn led_to(names: &Names, name: &str) -> Vec<String> {
+async fn led_to(names: &PublicDnsResolver, name: &str) -> Vec<String> {
     let found = names.resolve(name.parse().unwrap()).await;
     let found = found.map(|all| all.map(|at| at.to_string()).collect());
     found.unwrap_or_default()
@@ -199,7 +199,7 @@ async fn an_address_beside_this_computer_is_nearby_even_if_nobody_can_say_what_i
             }
         })
     });
-    let names = Names::of(look_up, |_| true, None);
+    let names = PublicDnsResolver::of(look_up, |_| true, None);
     let found = names.resolve("home.example".parse().unwrap()).await;
     assert!(found.is_err_and(|why| was_kept_from_nearby(&*why)));
 }

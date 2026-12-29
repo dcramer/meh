@@ -2,11 +2,11 @@ use super::{LocalDevice, TRY_AGAIN};
 use crate::{log_error, now_ms, worker::WorkerError};
 use meh_daemon_common::formatting::error_string;
 use meh_link::{
-    answer::{Failure, FailureKind},
     api::{
         ask,
         mismatches::{Mismatch, NumberedMismatch},
     },
+    rpc::{RpcError, RpcErrorKind},
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, sync::Mutex};
@@ -126,7 +126,7 @@ impl LocalDevice {
             match self.hand_over_what_waits().await {
                 Ok(()) if more.changed().await.is_err() => return,
                 Ok(()) => {}
-                Err(error) if error.kind == FailureKind::TooOld => return,
+                Err(error) if error.kind == RpcErrorKind::TooOld => return,
                 Err(error) => {
                     tracing::warn!("exception.message" = %error, "couldn't hand over what it found");
                     tokio::time::sleep(TRY_AGAIN).await;
@@ -135,7 +135,7 @@ impl LocalDevice {
         }
     }
 
-    async fn hand_over_what_waits(&self) -> Result<(), Failure> {
+    async fn hand_over_what_waits(&self) -> Result<(), RpcError> {
         let found = self.change_waiting(|waiting, putting_back| {
             waiting.clone().before(putting_back.first().copied())
         });

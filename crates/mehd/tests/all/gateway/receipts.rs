@@ -1,5 +1,5 @@
 use super::*;
-use meh_link::{client::Paired, concern::Concern};
+use meh_link::{client::Paired, trust_alert::TrustAlert};
 use std::path::Path;
 use tokio::task::JoinSet;
 
@@ -20,7 +20,7 @@ impl Net {
     fn is_asked_about(&self, paired: &Paired) -> bool {
         let devices = self.gateway.index().state.devices;
         let concerns = &devices[&paired.device].concerns;
-        concerns.contains_key(&Concern::CopiedKey)
+        concerns.contains_key(&TrustAlert::CopiedKey)
     }
 }
 
@@ -97,7 +97,7 @@ async fn a_copied_key_is_noticed_and_still_let_in() {
     }
 
     let id = paired.device;
-    let why = Some(Concern::CopiedKey);
+    let why = Some(TrustAlert::CopiedKey);
     change(&net.itself(), [Asks::Suspend(id)]).await;
     assert!(!net.is_asked_about(&paired), "that was the answer");
     let device = net.gateway.index().state.devices[&id].clone();

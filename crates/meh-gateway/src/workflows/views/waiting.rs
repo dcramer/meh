@@ -12,11 +12,11 @@ use crate::{
     },
 };
 use meh_link::{
-    answer::read,
     api::{
         News, for_thread, order,
         views::{GetPanels, LookAtPanel, WaitForViews, What},
     },
+    rpc::read,
 };
 use meh_proto::{folder::Watched, id::ThreadId};
 use std::{future::pending, sync::Arc, time::Duration};

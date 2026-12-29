@@ -17,7 +17,7 @@ use meh_link::{
         order::LookAtConnector,
         work::{Key, Kind},
     },
-    place,
+    placement,
     shared::Whose,
 };
 use meh_proto::id::{ConnectorId, DeviceId};
@@ -135,7 +135,7 @@ pub fn looks_for_skills_now(view: &mut View, caller: &Caller) {
 
 pub(super) fn who_can(view: &View, connector: ConnectorId, needs_a_secret: bool) -> Vec<DeviceId> {
     let online = view.linked();
-    let may_try = |id: &DeviceId| place::may_try_connector(view.index(), *id, connector);
+    let may_try = |id: &DeviceId| placement::may_try_connector(view.index(), *id, connector);
     let all: Vec<_> = online.iter().copied().filter(may_try).collect();
     if !all.is_empty() {
         return all;
@@ -146,7 +146,7 @@ pub(super) fn who_can(view: &View, connector: ConnectorId, needs_a_secret: bool)
     };
     let could_get_it = |id: &&DeviceId| {
         let device = state.devices.get(*id);
-        device.is_some_and(|device| place::could_get_connector(device, its))
+        device.is_some_and(|device| placement::could_get_connector(device, its))
     };
     let own = view.own();
     let lists = view.mine::<State>().tools.get(&connector);

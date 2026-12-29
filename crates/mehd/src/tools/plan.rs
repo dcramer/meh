@@ -1,8 +1,8 @@
 use super::{Answer, projects, saved_call};
 use crate::{
+    cli_error::CliError,
     local_device::LocalDevice,
     now_ms,
-    problem::Problem,
     worker::{
         offers::{MOST_SUGGESTIONS, MayOffer},
         plans::advanced,
@@ -84,18 +84,18 @@ struct PlanReply<'a> {
     hint: Option<&'a str>,
 }
 
-fn filled(text: &str, name: &str) -> Result<String, Problem> {
+fn filled(text: &str, name: &str) -> Result<String, CliError> {
     let text = text.trim();
     if text.is_empty() {
-        return Err(Problem::usage(format!("{name} is empty")));
+        return Err(CliError::usage(format!("{name} is empty")));
     }
     Ok(text.to_owned())
 }
 
-fn whole(items: Vec<Step>) -> Result<Vec<PlanItem>, Problem> {
+fn whole(items: Vec<Step>) -> Result<Vec<PlanItem>, CliError> {
     if items.is_empty() || items.len() > MOST_STEPS {
         let why = format!("a plan has 1 to {MOST_STEPS} steps");
-        return Err(Problem::usage(why));
+        return Err(CliError::usage(why));
     }
     let item = |step: Step| {
         Ok(PlanItem {
@@ -110,28 +110,28 @@ fn whole(items: Vec<Step>) -> Result<Vec<PlanItem>, Problem> {
     items.into_iter().map(item).collect()
 }
 
-fn moved_on(mut steps: Vec<PlanItem>, update: &Update) -> Result<Vec<PlanItem>, Problem> {
+fn moved_on(mut steps: Vec<PlanItem>, update: &Update) -> Result<Vec<PlanItem>, CliError> {
     let all = steps.len();
     if all == 0 {
-        return Err(Problem::usage("there's no plan yet: send items"));
+        return Err(CliError::usage("there's no plan yet: send items"));
     }
     if !update.advance && update.done.is_empty() && update.start.is_none() {
-        return Err(Problem::usage("send items, advance, done, or start"));
+        return Err(CliError::usage("send items, advance, done, or start"));
     }
     if update.advance && (!update.done.is_empty() || update.start.is_some()) {
-        return Err(Problem::usage("don't combine advance with done or start"));
+        return Err(CliError::usage("don't combine advance with done or start"));
     }
     if let Some(start) = update.start
         && update.done.contains(&start)
     {
-        return Err(Problem::usage(
+        return Err(CliError::usage(
             "don't mark the same step in both done and start",
         ));
     }
     let numbers = update.done.iter().chain(&update.start);
     if numbers.into_iter().any(|step| !(1..=all).contains(step)) {
         let why = format!("the plan has {all} steps, counted from 1. Nothing changed");
-        return Err(Problem::usage(why));
+        return Err(CliError::usage(why));
     }
     for step in &update.done {
         steps[step - 1].status = PlanStatus::Done;
@@ -180,7 +180,7 @@ pub async fn update(
     let items = match update.items.take() {
         Some(items) => {
             if update.advance || !update.done.is_empty() || update.start.is_some() {
-                return Err(Problem::usage(
+                return Err(CliError::usage(
                     "don't combine items with advance, done, or start",
                 ));
             }
@@ -191,7 +191,7 @@ pub async fn update(
             {
                 let why = "a new task starts with a question, not a plan: the person decides \
                            if it gets a thread of its own";
-                return Err(Problem::refused(why)
+                return Err(CliError::refused(why)
                     .hint("thread_suggest with ask: true, and then end your turn"));
             }
             if update.scope.is_none() {
@@ -241,7 +241,9 @@ async fn ask_before_starting(
 ) -> Answer {
     let worker = local_device.worker();
     if worker.is_chat(thread) && offer.project.is_none() {
-        return Err(Problem::refused("a chat can be about anything. Do it here"));
+        return Err(CliError::refused(
+            "a chat can be about anything. Do it here",
+        ));
     }
     let why_not = match worker.may_offer(thread).map_err(error_string)? {
         MayOffer::NobodyAsked => Some("no person started this turn"),
@@ -293,11 +295,11 @@ pub async fn suggest(
         let place = |its: &Option<OtherProject>| its.as_ref().map(|its| its.id);
         if place(&same.project) != place(&project) {
             let why = "you suggested something with that title for another project";
-            return Err(Problem::refused(why).hint("a title that says which project it's for"));
+            return Err(CliError::refused(why).hint("a title that says which project it's for"));
         }
         if same.subthread != noticed.subthread {
             let why = "you suggested something with that title as another kind of thread";
-            return Err(Problem::refused(why)
+            return Err(CliError::refused(why)
                 .hint("a distinct title, or thread_unsuggest the old one first"));
         }
         return Ok(serde_json::json!({
@@ -313,7 +315,7 @@ pub async fn suggest(
         >= MOST_SUGGESTIONS
     {
         let why = format!("{MOST_SUGGESTIONS} suggestions in a turn are the most there can be");
-        return Err(Problem::refused(why).hint("mentioning it in your answer"));
+        return Err(CliError::refused(why).hint("mentioning it in your answer"));
     }
     let mut reply = serde_json::json!({
         "suggested": true,
@@ -352,7 +354,7 @@ pub async fn unsuggest(
         .find(|its| its.title.eq_ignore_ascii_case(title));
     let Some(its) = its else {
         let why = format!("no suggestion called \"{title}\" is open. It may have been started");
-        return Err(Problem::from(why));
+        return Err(CliError::from(why));
     };
     let end = SuggestionEnd::Withdrawn;
     let reply = serde_json::json!({

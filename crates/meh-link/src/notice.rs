@@ -1,6 +1,8 @@
 use crate::{
     keys::replace_private,
-    release::{BuildNumber, Channel, Feed, FetchError, Keys, ReleaseError, Version, is_signed},
+    release::{
+        BuildNumber, Channel, Feed, FetchError, ReleaseError, ReleaseKeys, Version, is_signed,
+    },
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use meh_proto::profile::Harness;
@@ -120,7 +122,7 @@ pub struct Notices {
 }
 
 impl Notices {
-    pub fn of_releases(keys: Keys, folder: &Path) -> Self {
+    pub fn of_releases(keys: ReleaseKeys, folder: &Path) -> Self {
         Self {
             feed: Feed::default(),
             keys: keys.release,
@@ -130,7 +132,7 @@ impl Notices {
         }
     }
 
-    pub fn of_nightlies(keys: Keys, folder: &Path) -> Option<Self> {
+    pub fn of_nightlies(keys: ReleaseKeys, folder: &Path) -> Option<Self> {
         keys.have_nightlies().then(|| Self {
             keys: keys.nightly,
             of: Channel::Nightly,
@@ -170,7 +172,7 @@ mod tests {
 
     fn notices(keys: String) -> meh_testing::Scoped<Notices> {
         meh_testing::TestDir::new()
-            .holds(|folder| Notices::of_releases(Keys::of_releases(keys.leak()), &folder))
+            .holds(|folder| Notices::of_releases(ReleaseKeys::of_releases(keys.leak()), &folder))
     }
 
     #[test]

@@ -3,13 +3,13 @@ use super::{
     endpoint::{Means, endpoint},
 };
 use crate::{
-    seen::on_one_line,
     servers::LeadsTo,
     shared::{
         Connector, For, McpServer, State, UsedIn, Whose, as_older_ones_read_it,
         setting::{CantSet, Setting, has_room, named, there},
         used_in::as_older_ones_read_it as goes_to,
     },
+    text_sanitize::on_one_line,
 };
 use meh_proto::id::{ConnectorId, DeviceId, ProjectId};
 use serde::{Deserialize, Serialize};

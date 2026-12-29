@@ -1,7 +1,7 @@
 use crate::brings::{BringError, Found, Next};
 use axum::body::{Body, Bytes};
 use futures_core::Stream;
-use meh_link::{build::hex, squeeze::Squeezes};
+use meh_link::{build::hex, compression::DeflateEncoder};
 use sha2::{Digest as _, Sha256};
 use std::{
     io,
@@ -27,7 +27,7 @@ pub fn body(found: Found, is_squeezed: bool) -> Body {
             found,
             at: 0,
             hash: Sha256::new(),
-            squeezes: is_squeezed.then(Squeezes::default),
+            squeezes: is_squeezed.then(DeflateEncoder::default),
         };
         if let Err(error) = passing.passes(&parts).await {
             super::couldnt_give(&file, &error);
@@ -57,7 +57,7 @@ struct Passing {
     found: Found,
     at: u64,
     hash: Sha256,
-    squeezes: Option<Squeezes>,
+    squeezes: Option<DeflateEncoder>,
 }
 
 impl Passing {

@@ -684,7 +684,7 @@ mod tests {
             ReadThread, RenameThread, RestoreThread, StopThread,
         },
     };
-    use meh_link::{concern::Concern, keys::DeviceKey, pairing::DeviceKind, shared::Device};
+    use meh_link::{keys::DeviceKey, pairing::DeviceKind, shared::Device, trust_alert::TrustAlert};
     use meh_proto::{event::ModelChoice, thread::State};
     use meh_testing::PatchSummary as _;
 
@@ -854,7 +854,7 @@ mod tests {
     #[test]
     fn a_question_goes_as_soon_as_its_answered() {
         let device = DeviceId::made_at(1);
-        let about = Concern::Joined;
+        let about = TrustAlert::Joined;
         let asked_ms = 3;
         let answers: [Wanted; 3] = [
             SettleQuestion {

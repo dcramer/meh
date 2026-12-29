@@ -21,8 +21,8 @@ use meh_link::{
         flags::{Evidence, Flag, Icon},
         members::ReplaceDevice,
     },
-    concern::Concern,
     shared::{Device, setting::CantSet},
+    trust_alert::TrustAlert,
 };
 use meh_proto::id::DeviceId;
 use std::collections::BTreeMap;
@@ -65,13 +65,13 @@ pub fn load(tx: &Tx) -> Result<State> {
 }
 
 fn is_over(step: &Step, device: DeviceId, before: &Device) -> Option<Raised> {
-    if !before.concerns.contains_key(&Concern::CopiedKey) {
+    if !before.concerns.contains_key(&TrustAlert::CopiedKey) {
         return None;
     }
     let evidence = || step.mine::<State>().receipts.signed_in_from(device);
     let (did, evidence) = match step.settings().devices.get(&device) {
         None => ("Removed", vec![]),
-        Some(now) if now.concerns.contains_key(&Concern::CopiedKey) => return None,
+        Some(now) if now.concerns.contains_key(&TrustAlert::CopiedKey) => return None,
         Some(now) if now.suspended.is_some() => ("Blocked", evidence()),
         Some(_) => ("Ignored", evidence()),
     };
@@ -95,7 +95,7 @@ fn is_over(step: &Step, device: DeviceId, before: &Device) -> Option<Raised> {
 pub fn copied_keys(view: &View) -> BTreeMap<DeviceId, Vec<Evidence>> {
     let receipts = &view.mine::<State>().receipts;
     let devices = view.index().state.devices.iter();
-    let copied = devices.filter(|(_, its)| its.concerns.contains_key(&Concern::CopiedKey));
+    let copied = devices.filter(|(_, its)| its.concerns.contains_key(&TrustAlert::CopiedKey));
     let each = copied.map(|(id, _)| (*id, receipts.signed_in_from(*id)));
     each.collect()
 }

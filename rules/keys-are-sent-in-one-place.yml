@@ -3,7 +3,7 @@ language: rust
 severity: error
 message: >-
   A key that's put in a request like this isn't checked, and may follow it to another address. Build the request without
-  it, and let meh_link::keyed::Sender::with(...).sends(...) add it.
+  it, and let meh_link::scoped_http::ScopedHttpClient::with(...).sends(...) add it.
 files: ['crates/**', 'extensions/*/native/**']
 ignores:
   - '**/tests.rs'

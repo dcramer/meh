@@ -40,9 +40,9 @@ use meh_link::{
         whats_new::SeeInPanel,
     },
     client::ClientError,
-    place::shown_to_live_in,
+    copy::sentence,
+    placement::shown_to_live_in,
     shared::{PromptSource, State},
-    words::sentence,
 };
 use meh_proto::{
     content::texts,

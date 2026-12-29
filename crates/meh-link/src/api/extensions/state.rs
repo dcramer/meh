@@ -1,7 +1,7 @@
 use super::{Check, ExtensionThere, RunsOn, setting_up};
 use crate::{
     api::{Index, WorkerInfo},
-    place,
+    placement,
     shared::Facts,
 };
 use meh_proto::{
@@ -154,7 +154,7 @@ impl ExtensionState {
         };
         let may_work = |its: &OnDevice| its.is.is_ready() || its.is == ExtensionOn::Checking;
         let works_nowhere = lacks(&|_| true).filter(|_| !on.values().any(may_work));
-        let lacks_where_picked = lacks(&|device| place::is_picked(index, id, device)).is_some();
+        let lacks_where_picked = lacks(&|device| placement::is_picked(index, id, device)).is_some();
         Self {
             works_nowhere: works_nowhere.map(str::to_owned),
             needs_setup: works_nowhere.is_some() || lacks_where_picked,
@@ -189,7 +189,7 @@ fn on_device(
         let why = needs.words().to_owned();
         return ExtensionOn::CantRun { why }.into();
     }
-    if !place::is_chosen(index, id, device) {
+    if !placement::is_chosen(index, id, device) {
         return ExtensionOn::NotChosen.into();
     }
     if !index.state.has_on(id) {
@@ -199,7 +199,7 @@ fn on_device(
         let why = "Update meh there".to_owned();
         return ExtensionOn::CantRun { why }.into();
     }
-    let mut all = place::checked(index, device);
+    let mut all = placement::checked(index, device);
     let there = all.find(|(its, _)| *its == id);
     let is_fetched = there.is_none_or(|(_, its)| its.check == Check::Over);
     if is_fetched && !facts.has_to_be_checked {

@@ -9,7 +9,6 @@ use meh_daemon_common::{
 };
 use meh_gateway::{App, Apps, Elsewhere, Gateway, github::Places, updates};
 use meh_link::{
-    answer::FailureKind,
     api::{
         AgentVersion, Drew, ErrorCode, FoundAccount, HeardPr, Hidden, InTurn, Index, Input, Moved,
         News, Open, Said, StartThread, SuggestionAct, Takes, ThreadCommand, ThreadNews, Why,
@@ -30,11 +29,12 @@ use meh_link::{
     client::{self, Client, ClientError, Paired, Stream},
     keys::DeviceKey,
     listen,
-    load::{Load, Room},
     pairing::{Bytes, DeviceKind, Introduction},
     release::{VERSION, name_and_commit},
+    rpc::RpcErrorKind,
     servers::CONNECTORS,
     shared::{Archiving, For, McpServer, State, UsedIn, Where},
+    system_load::{Capacity, SystemLoad},
 };
 use meh_proto::{
     cached::Cached,
@@ -53,9 +53,9 @@ use meh_proto::{
 use meh_testing::soon;
 use mehd::{
     adapter::{Catalog, Inspected, Launch, NotStarted, Prepared, Reply, Work},
+    cli_error::{CliError, ExitCode},
     gateway_server, install, link,
     local_device::{LocalDevice, ServerTarget},
-    problem::{Exit, Problem},
     runner::{
         Cloud, LocalServerSpec, ProgramMatch, Refusal, RunningScript, Runtime, SignInSpec,
         StartResult, StartScript, StartSession, StartedLocalServer, TerminalSpec, Used, Uses,
@@ -1821,12 +1821,12 @@ async fn a_thread_deleted_while_its_computer_is_off_goes_when_it_is_back() {
     .unwrap_err();
 }
 
-fn nearly_out_of_memory() -> Load {
-    let room = |left_bytes, all_bytes| Room {
+fn nearly_out_of_memory() -> SystemLoad {
+    let room = |left_bytes, all_bytes| Capacity {
         left_bytes,
         all_bytes,
     };
-    Load {
+    SystemLoad {
         cores: 16,
         cpu_percent: 34,
         average: 5.5,
@@ -3327,7 +3327,7 @@ async fn a_device_follows_the_limit_you_set_and_says_so() {
     let remote = remote_in(Net::new().await).await;
     let (mut news, mut index) = remote.ready().await;
     let (id, usual) = (remote.worker, remote.local_device.worker().most_turns());
-    remote.local_device.set_load(Load::default());
+    remote.local_device.set_load(SystemLoad::default());
     tokio::spawn(remote.local_device.clone().follow_room());
     for (most, expected) in [(Some(3), 3), (None, usual)] {
         change(
@@ -4131,10 +4131,10 @@ async fn an_agent_hears_that_its_device_cant_reach_the_gateway() {
     )
     .await
     .unwrap_err();
-    assert_eq!(refused.kind, FailureKind::Unreachable);
-    let refused = Problem::from(refused);
+    assert_eq!(refused.kind, RpcErrorKind::Unreachable);
+    let refused = CliError::from(refused);
     assert_eq!(refused.text, "meh can't reach its gateway right now");
-    assert_eq!(refused.exit, Exit::Unreachable);
+    assert_eq!(refused.exit, ExitCode::Unreachable);
 }
 
 #[tokio::test(flavor = "multi_thread")]

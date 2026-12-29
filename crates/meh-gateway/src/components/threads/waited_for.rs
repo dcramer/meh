@@ -3,7 +3,7 @@ use crate::{View, shared::access::is_for};
 use meh_link::{
     api::{Index, Listed, order},
     pairing::DeviceKind,
-    place,
+    placement,
 };
 use meh_proto::{
     event::Awaited,
@@ -46,7 +46,7 @@ fn all_of_others(
     hears: impl Fn(DeviceId) -> bool,
 ) -> Vec<(DeviceId, order::Others)> {
     let are_all_known = has_heard_from_all(index);
-    let reaches = |own, other| own == other || place::shares_a_group(&index.state, own, other);
+    let reaches = |own, other| own == other || placement::shares_a_group(&index.state, own, other);
     let mut all = vec![];
     for (thread, listed) in &index.threads {
         let mut waits = vec![];

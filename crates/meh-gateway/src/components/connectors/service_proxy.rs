@@ -23,8 +23,8 @@ use meh_daemon_common::{
 use meh_link::{
     address::is_usual,
     api::door::{AskThroughDoor, FROM_THE_SERVICE, opened_for},
-    keyed::Sender,
-    place,
+    placement,
+    scoped_http::ScopedHttpClient,
     shared::Whose,
 };
 use meh_proto::{extension::ours_in, id::DeviceId};
@@ -34,7 +34,7 @@ use url::Url;
 type AuthResult<T> = Result<T, String>;
 
 struct SignedTarget {
-    http: Sender,
+    http: ScopedHttpClient,
     token: Token,
 }
 
@@ -50,7 +50,7 @@ fn authorize_request(view: &View, worker: DeviceId, target: &AskThroughDoor) -> 
     let project = runs_there(view, worker, *thread)?;
     let settings = &view.index().state;
     let current = opened_for(settings, project, *id, command)?;
-    if !place::is_chosen(view.index(), id.as_str(), worker) {
+    if !placement::is_chosen(view.index(), id.as_str(), worker) {
         return Err(format!("{command} isn't for this device in meh"));
     }
     let kept = settings.extensions.get(id.as_str()).ok_or(CHANGED)?;

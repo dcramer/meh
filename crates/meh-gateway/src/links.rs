@@ -11,12 +11,12 @@ use super::{
 };
 use crate::now_ms;
 use meh_link::{
-    answer::{Answer, Failure, FailureKind, Request, read},
     api::{
         ForThread, Index, Order, Report, SuggestionAct, There, ThreadCommand, What, WorkerCommand,
         mcp, order,
     },
     habitat,
+    rpc::{RpcError, RpcErrorKind, RpcRequest, RpcResult, read},
 };
 use meh_proto::{
     event::Offer,
@@ -49,7 +49,7 @@ pub type Orders = mpsc::Receiver<Order>;
 struct Incomplete;
 
 pub(super) struct Awaited {
-    reply: oneshot::Sender<Answer>,
+    reply: oneshot::Sender<RpcResult>,
     _place: OwnedSemaphorePermit,
 }
 
@@ -170,7 +170,7 @@ impl Links {
         device: Option<DeviceId>,
         what: What,
         place: OwnedSemaphorePermit,
-    ) -> Option<oneshot::Receiver<Answer>> {
+    ) -> Option<oneshot::Receiver<RpcResult>> {
         let id = self.order(worker, device, what)?;
         let (reply, wait) = oneshot::channel();
         let awaited = Awaited {
@@ -181,7 +181,7 @@ impl Links {
         Some(wait)
     }
 
-    pub(super) fn answers(&mut self, worker: DeviceId, order: u64, result: Answer) {
+    pub(super) fn answers(&mut self, worker: DeviceId, order: u64, result: RpcResult) {
         let link = self.all.get_mut(&worker);
         if let Some(awaited) = link.and_then(|link| link.pending.remove(&order)) {
             let _ = awaited.reply.send(result);
@@ -223,7 +223,7 @@ impl Core {
         worker: DeviceId,
         device: Option<DeviceId>,
         what: impl Into<What>,
-    ) -> Result<oneshot::Receiver<Answer>> {
+    ) -> Result<oneshot::Receiver<RpcResult>> {
         let places = self.links.places(worker);
         let places = places.ok_or_else(|| GatewayError::Offline(self.device_name(worker)))?;
         let place = places.try_acquire_owned();
@@ -237,7 +237,7 @@ impl Core {
         worker: DeviceId,
         device: Option<DeviceId>,
         what: What,
-    ) -> Result<oneshot::Receiver<Answer>> {
+    ) -> Result<oneshot::Receiver<RpcResult>> {
         if let Some(wait) = self.links.ask(worker, device, what, place) {
             return Ok(wait);
         }
@@ -254,7 +254,7 @@ impl Core {
     }
 }
 
-fn starts_one_in_the_wrong_place(index: &Index, on: DeviceId, what: &What) -> Option<Failure> {
+fn starts_one_in_the_wrong_place(index: &Index, on: DeviceId, what: &What) -> Option<RpcError> {
     let What::Thread(order::Thread {
         thread,
         command: ForThread::ThreadCommand(command),
@@ -275,7 +275,7 @@ fn starts_one_in_the_wrong_place(index: &Index, on: DeviceId, what: &What) -> Op
     let its = index.workers.get(&on);
     let says_nothing = its.is_none_or(|its| its.habitats.sandboxes.is_none());
     let why = habitat::suits_device(index, kind, on).err();
-    why.filter(|_| says_nothing).map(Failure::from)
+    why.filter(|_| says_nothing).map(RpcError::from)
 }
 
 impl Gateway {
@@ -480,7 +480,7 @@ impl Gateway {
         answer.map_or(Reached::Lost, Reached::Answered)
     }
 
-    pub async fn ask_worker<R: Request + Into<WorkerCommand>>(
+    pub async fn ask_worker<R: RpcRequest + Into<WorkerCommand>>(
         &self,
         device: DeviceId,
         worker: DeviceId,
@@ -533,7 +533,7 @@ impl Gateway {
     pub(super) async fn answer_unless(
         &self,
         worker: DeviceId,
-        wait: oneshot::Receiver<Answer>,
+        wait: oneshot::Receiver<RpcResult>,
         gives_up: impl Future<Output = ()>,
     ) -> Option<Result<Value>> {
         let told = tokio::select! {
@@ -555,7 +555,7 @@ impl Gateway {
 fn error_type(error: &GatewayError) -> &'static str {
     match error {
         GatewayError::TooSlow(_) => "timeout",
-        GatewayError::Worker(failure) if failure.kind == FailureKind::TimedOut => "timeout",
+        GatewayError::Worker(failure) if failure.kind == RpcErrorKind::TimedOut => "timeout",
         GatewayError::Worker(_) => "refused",
         error if error.is_off() => "connection_error",
         _ => "_OTHER",

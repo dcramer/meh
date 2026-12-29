@@ -41,11 +41,11 @@ use meh_link::{
         settings::{Change, Named},
         updates::{Of, UpdateState},
     },
-    concern::{Concern, Suspended},
     pairing::DeviceKind,
-    place,
+    placement,
     release::{self, BuildNumber, Channel},
     shared::{Device, Gateway},
+    trust_alert::{Suspended, TrustAlert},
 };
 use meh_proto::id::DeviceId;
 use std::{collections::BTreeSet, time::Instant};
@@ -121,7 +121,7 @@ impl Shell {
         let hub = self.hub.read(cx);
         let (id, about) = (ask.device, ask.about);
         let update = self.update_of(id, cx);
-        let is_outdated = about == About::Concern(Concern::Outdated);
+        let is_outdated = about == About::Concern(TrustAlert::Outdated);
         let waits = self.what_it_waits_for(&update, cx);
         let detail = if is_outdated && update.can.is_none() && !waits.is_empty() {
             waits
@@ -185,7 +185,7 @@ impl Shell {
     ) -> Stateful<Div> {
         let resume = ui::button("resume", "Unblock", Weight::Plain, cx)
             .on_click(cx.listener(move |shell, _, _, cx| shell.change(resumes(id), cx)));
-        let is_copied = suspended.why == Some(Concern::CopiedKey);
+        let is_copied = suspended.why == Some(TrustAlert::CopiedKey);
         let remove = is_copied.then(|| {
             ui::button("suspended-remove", "Remove…", Weight::Plain, cx).on_click(
                 cx.listener(move |shell, _, window, cx| shell.ask_to_remove(id, window, cx)),
@@ -779,7 +779,7 @@ impl Shell {
                     "",
                     "Add tag",
                     move |shell, typed, _, cx| {
-                        let tag = place::tag(&typed).map_err(|why| sentence(&why))?;
+                        let tag = placement::tag(&typed).map_err(|why| sentence(&why))?;
                         if automatic.contains(&tag) {
                             return Err(format!("It's already tagged {tag}."));
                         }

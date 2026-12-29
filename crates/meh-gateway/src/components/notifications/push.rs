@@ -7,7 +7,6 @@ use crate::{
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use meh_link::{
-    answer::{Failure, FailureKind},
     api::{
         Index, News, Why,
         notifications::PushRegistration,
@@ -16,6 +15,7 @@ use meh_link::{
     },
     keys::{DeviceKey, Purpose},
     push::{PushAlert, canonical_push_body, seal_alert},
+    rpc::{RpcError, RpcErrorKind},
 };
 use meh_proto::id::{DeviceId, ThreadId};
 use reqwest::redirect::Policy;
@@ -451,7 +451,7 @@ async fn send_to(gateway: Gateway, url: &str) -> Did {
     }
 
     match retry_error {
-        Some(why) => Err(Failed::from(Failure::new(FailureKind::Other, why))),
+        Some(why) => Err(Failed::from(RpcError::new(RpcErrorKind::Other, why))),
         None => Ok(Next::Usual),
     }
 }

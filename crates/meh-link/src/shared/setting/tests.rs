@@ -8,7 +8,6 @@ use crate::{
         projects::RemoveProject,
         settings::{Change, ChangeSettings, Grouped, Named, SetupPart},
     },
-    concern::Concern,
     habitat::HabitatKind,
     keys::DeviceKey,
     pairing::DeviceKind,
@@ -17,6 +16,7 @@ use crate::{
         ProjectIconOverride, PromptSource, Setup, SignedIn, Telemetry, UsedIn,
         advanced::{Limit, TemporaryLimit},
     },
+    trust_alert::TrustAlert,
 };
 use meh_proto::{
     extension::{ExtensionId, InstalledExtension, Package},
@@ -449,9 +449,9 @@ fn each_change_says_how_it_should_be_and_what_it_did() {
 fn each_other_request_does_the_same_the_second_time() {
     let mut all = All::new();
     let (device, project, connector) = (all.device, all.project, all.connector);
-    let concerns = [(Concern::Joined, 1), (Concern::CopiedKey, 2)];
+    let concerns = [(TrustAlert::Joined, 1), (TrustAlert::CopiedKey, 2)];
     all.state.devices.get_mut(&device).unwrap().concerns = concerns.into();
-    let question = Concern::Joined;
+    let question = TrustAlert::Joined;
     let settled = SettleQuestion {
         device,
         question,
@@ -461,7 +461,7 @@ fn each_other_request_does_the_same_the_second_time() {
     let resume = |since_ms| ResumeDevice { device, since_ms };
     assert_eq!(all.does(&SuspendDevice { device }), "blocked gpu-01");
     let suspended = all.state.devices[&device].suspended.unwrap();
-    assert_eq!(suspended.why, Some(Concern::CopiedKey));
+    assert_eq!(suspended.why, Some(TrustAlert::CopiedKey));
     assert_eq!(suspended.since_ms, NOW, "not when it was sent again");
     assert_eq!(all.does(&resume(None)), "unblocked gpu-01");
 
@@ -775,7 +775,7 @@ fn connectors_and_skills_are_in_every_project_until_theyre_in_a_group() {
 fn an_answer_is_only_for_what_someone_saw() {
     let mut all = All::new();
     let device = all.device;
-    let concern = Concern::CopiedKey;
+    let concern = TrustAlert::CopiedKey;
     let settle = SettleQuestion {
         device,
         question: concern,

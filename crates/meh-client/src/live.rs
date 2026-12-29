@@ -1,6 +1,6 @@
 use crate::{
     acts::wasnt_sent,
-    link::{Asked, Following, Frames, Link, Patience},
+    link::{Asked, Following, Frames, Link, ReconnectBackoff},
 };
 use meh_link::{
     api::{
@@ -239,7 +239,7 @@ async fn until_it_leaves(
         }
     };
     let again = async {
-        let mut patience = Patience::of_an_app();
+        let mut patience = ReconnectBackoff::of_an_app();
         loop {
             match send().await {
                 Err(error) if wasnt_sent(&error) => {

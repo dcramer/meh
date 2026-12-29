@@ -31,7 +31,7 @@ use meh_link::{
         settings::{Change, Named},
         sign_ins::SignInTo,
     },
-    place,
+    placement,
     shared::Profile,
 };
 use meh_proto::{
@@ -128,7 +128,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let look = look(cx);
-        let left = match place::why_off(&self.hub.read(cx).index, None, id) {
+        let left = match placement::why_off(&self.hub.read(cx).index, None, id) {
             Some(why) => limits::Summary::plain(why),
             None => self.limit_summary(id, &profile, cx),
         };
@@ -308,7 +308,7 @@ impl Shell {
     fn why_its_off(&self, id: ProfileId, cx: &mut Context<Self>) -> Option<AnyElement> {
         let index = &self.hub.read(cx).index;
         let undo = turning_on(index, id)?;
-        let why = place::why_off(index, None, id)?;
+        let why = placement::why_off(index, None, id)?;
         let turn_on = ui::button("turn-on", undo.words, Weight::Plain, cx)
             .on_click(cx.listener(move |shell, _, _, cx| shell.change(undo.change.clone(), cx)));
         let row = Row::new(why).lead(needs_you(cx));
@@ -326,7 +326,7 @@ impl Shell {
         let rows = its.into_iter().map(|(id, its)| {
             let seen = index.profile(id, now);
             let key = its.account.provider_key();
-            let says = match place::why_off(index, None, id) {
+            let says = match placement::why_off(index, None, id) {
                 Some(why) => why,
                 None => match key {
                     Some(key) if why_its_refused(index, key).is_some() => {
@@ -387,7 +387,7 @@ impl Shell {
 
     pub fn new_thread_with(&mut self, id: ProfileId, window: &mut Window, cx: &mut Context<Self>) {
         let state = &self.hub.read(cx).index.state;
-        let suits = |project: &ProjectId| place::suits(state, *project, id);
+        let suits = |project: &ProjectId| placement::suits(state, *project, id);
         let suiting: Vec<_> = state.projects.keys().copied().filter(suits).collect();
         let last = self.hub.read(cx).prefs.last_project;
         let project = compose::likely_project(state, suiting.iter().copied(), last);

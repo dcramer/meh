@@ -1,4 +1,4 @@
-use crate::problem::Problem;
+use crate::cli_error::CliError;
 use meh_daemon_common::formatting::truncate;
 use meh_proto::{
     cached::Cached,
@@ -206,7 +206,7 @@ fn comments_view(comments: &[Comment]) -> (Vec<CommentView<'_>>, Option<usize>, 
     (shown, truncated, (resolved > 0).then_some(resolved))
 }
 
-pub fn render(known: &Cached<PrDetail>) -> Result<String, Problem> {
+pub fn render(known: &Cached<PrDetail>) -> Result<String, CliError> {
     let pr = &known.is;
     let (reviews, reviews_truncated) = reviews_view(&pr.reviews);
     let (comments, comments_truncated, resolved_comments_omitted) = comments_view(&pr.comments);
@@ -236,7 +236,7 @@ pub fn render(known: &Cached<PrDetail>) -> Result<String, Problem> {
         stale: known.trouble.is_some(),
         refresh_error: known.trouble.as_deref(),
     };
-    serde_json::to_string(&view).map_err(|e| Problem::from(e.to_string()))
+    serde_json::to_string(&view).map_err(|e| CliError::from(e.to_string()))
 }
 
 #[cfg(test)]

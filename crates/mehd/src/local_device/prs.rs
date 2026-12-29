@@ -9,8 +9,8 @@ use crate::{
 };
 use meh_daemon_common::formatting::error_string;
 use meh_link::{
-    answer::Failure,
     api::{HeardPr, ask},
+    rpc::RpcError,
     shared::GITHUB_IS_OFF,
 };
 use meh_proto::{
@@ -69,7 +69,7 @@ impl LocalDevice {
         its.find(|its| its.short().is_the_same_as(pr))
     }
 
-    pub async fn pr_at_hand(&self, thread: ThreadId) -> Result<Option<PullRequest>, Failure> {
+    pub async fn pr_at_hand(&self, thread: ThreadId) -> Result<Option<PullRequest>, RpcError> {
         let summary = self.worker().summary(thread).map_err(error_string)?;
         if let Some(only) = summary.works_on() {
             return Ok(Some(only.clone()));
@@ -94,7 +94,7 @@ impl LocalDevice {
         self.state().projects.get(&project)?.on_github()
     }
 
-    pub fn uses_github(&self) -> Result<(), Failure> {
+    pub fn uses_github(&self) -> Result<(), RpcError> {
         match self.state().github_is_off() {
             true => Err(GITHUB_IS_OFF.into()),
             false => Ok(()),
@@ -135,7 +135,7 @@ impl LocalDevice {
         title: &str,
         body: &str,
         draft: bool,
-    ) -> Result<(PrDetail, Opened), Failure> {
+    ) -> Result<(PrDetail, Opened), RpcError> {
         self.open_pr_for_tool(thread, Some(title), Some(body), draft)
             .await
     }
@@ -146,7 +146,7 @@ impl LocalDevice {
         title: Option<&str>,
         body: Option<&str>,
         draft: bool,
-    ) -> Result<(PrDetail, Opened), Failure> {
+    ) -> Result<(PrDetail, Opened), RpcError> {
         self.uses_github()?;
         let has_creation_args = title.is_some_and(|t| !t.trim().is_empty()) && body.is_some();
         if !has_creation_args {
@@ -242,7 +242,7 @@ impl LocalDevice {
         });
     }
 
-    pub async fn read_pr(&self, thread: ThreadId, pr: PrId) -> Result<Cached<PrDetail>, Failure> {
+    pub async fn read_pr(&self, thread: ThreadId, pr: PrId) -> Result<Cached<PrDetail>, RpcError> {
         self.pr_at_most(thread, pr, RECENT).await
     }
 
@@ -251,7 +251,7 @@ impl LocalDevice {
         thread: ThreadId,
         pr: PrId,
         old: Duration,
-    ) -> Result<Cached<PrDetail>, Failure> {
+    ) -> Result<Cached<PrDetail>, RpcError> {
         self.uses_github()?;
         let at_most_ms = old.as_millis() as u64;
         let known = self.ask(ask::Pr { pr, at_most_ms }).await?;
@@ -264,7 +264,7 @@ impl LocalDevice {
         thread: ThreadId,
         pr: PrId,
         change: PrChange,
-    ) -> Result<PrDetail, Failure> {
+    ) -> Result<PrDetail, RpcError> {
         self.uses_github()?;
         let known = self.ask(ask::ChangePr { pr, change }).await?;
         self.take_pr(thread, &known).await.map_err(error_string)?;

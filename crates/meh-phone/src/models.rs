@@ -6,7 +6,7 @@ use meh_client::{
 };
 use meh_link::{
     api::{Index, Listed, agents},
-    place::needs_a_model,
+    placement::needs_a_model,
 };
 use meh_proto::{
     event::ModelChoice,

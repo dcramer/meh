@@ -6,7 +6,7 @@ use crate::{
 use meh_daemon_common::packs::listed::Version;
 use meh_link::{
     api::order::{self, GivenSkill},
-    place,
+    placement,
     shared::{SkillsFrom, State as Settings, Whose, shares},
 };
 use meh_proto::id::{DeviceId, ProjectId};
@@ -42,7 +42,7 @@ fn sources_for_device<'a>(
     let settings = &index.state;
     let projects = settings.projects.keys().copied();
     let projects = projects.filter(|project| {
-        is_for(settings, worker, *project) && place::runs(index, worker, *project).is_ok()
+        is_for(settings, worker, *project) && placement::runs(index, worker, *project).is_ok()
     });
     let projects: Vec<_> = projects.collect();
     let sources = view.mine::<State>().sources.iter();

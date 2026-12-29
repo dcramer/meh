@@ -26,7 +26,7 @@ use meh_client::{
 };
 use meh_link::{
     api::views::{LookAtPanel, Looked, Saw},
-    find,
+    thread_search,
 };
 use meh_proto::ui::{Row, View};
 use serde_json::Value;
@@ -1352,7 +1352,7 @@ impl PanelView {
         for (at, row) in file_rows.iter().enumerate() {
             let this_file_ordinal = *file_ordinal;
             *file_ordinal += 1;
-            if !words.is_empty() && find::score(&words, &row.title, "").is_none() {
+            if !words.is_empty() && thread_search::score(&words, &row.title, "").is_none() {
                 continue;
             }
             matched_any = true;

@@ -11,8 +11,8 @@ use crate::{
 };
 use meh_link::{
     api::{Scope, permissions::Question},
-    seen::on_one_line,
     shared::SignInUse,
+    text_sanitize::on_one_line,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;

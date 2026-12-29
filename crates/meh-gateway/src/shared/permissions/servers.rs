@@ -4,7 +4,7 @@ use crate::{
     shared::sign_ins::{self, ServerAccess},
 };
 use meh_daemon_common::internet::Unreached;
-use meh_link::answer::Failure;
+use meh_link::rpc::RpcError;
 use std::time::Duration;
 use tokio::time::timeout;
 use url::Url;
@@ -26,9 +26,9 @@ impl Look {
         let checked = timeout(LOOKED_UP_WITHIN, internet.is_public(host)).await;
         match checked {
             Ok(Ok(is_public)) => Ok(is_public),
-            Ok(Err(why @ Unreached::BehindAProxy)) => Err(Failure::from(why.to_string()).into()),
+            Ok(Err(why @ Unreached::BehindAProxy)) => Err(RpcError::from(why.to_string()).into()),
             Ok(Err(_)) | Err(_) => {
-                Err(Failure::from(format!("the address of {host} couldn't be looked up")).into())
+                Err(RpcError::from(format!("the address of {host} couldn't be looked up")).into())
             }
         }
     }

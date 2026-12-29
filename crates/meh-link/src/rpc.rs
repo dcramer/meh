@@ -4,7 +4,7 @@ use std::fmt;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum FailureKind {
+pub enum RpcErrorKind {
     NoThread,
     Gone,
     Unreachable,
@@ -26,76 +26,76 @@ pub enum FailureKind {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Failure {
-    pub kind: FailureKind,
+pub struct RpcError {
+    pub kind: RpcErrorKind,
     pub words: String,
 }
 
-impl Failure {
-    pub fn new(kind: FailureKind, words: impl Into<String>) -> Self {
+impl RpcError {
+    pub fn new(kind: RpcErrorKind, words: impl Into<String>) -> Self {
         let words = words.into();
         Self { kind, words }
     }
 }
 
-impl fmt::Display for Failure {
+impl fmt::Display for RpcError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.words)
     }
 }
 
-impl std::error::Error for Failure {}
+impl std::error::Error for RpcError {}
 
-impl From<String> for Failure {
+impl From<String> for RpcError {
     fn from(words: String) -> Self {
-        Self::new(FailureKind::Other, words)
+        Self::new(RpcErrorKind::Other, words)
     }
 }
 
-impl From<&str> for Failure {
+impl From<&str> for RpcError {
     fn from(words: &str) -> Self {
         words.to_owned().into()
     }
 }
 
-pub type Answer = Result<Value, Failure>;
+pub type RpcResult = Result<Value, RpcError>;
 
-pub trait Request {
+pub trait RpcRequest {
     type Reply: Serialize + DeserializeOwned;
 }
 
-pub async fn answer<R, F, E>(request: R, by: impl FnOnce(R) -> F) -> Answer
+pub async fn answer<R, F, E>(request: R, by: impl FnOnce(R) -> F) -> RpcResult
 where
-    R: Request,
+    R: RpcRequest,
     F: Future<Output = Result<R::Reply, E>>,
-    E: Into<Failure>,
+    E: Into<RpcError>,
 {
     written::<R>(by(request).await.map_err(Into::into)?)
 }
 
-pub fn answer_now<R, E>(request: R, by: impl FnOnce(R) -> Result<R::Reply, E>) -> Answer
+pub fn answer_now<R, E>(request: R, by: impl FnOnce(R) -> Result<R::Reply, E>) -> RpcResult
 where
-    R: Request,
-    E: Into<Failure>,
+    R: RpcRequest,
+    E: Into<RpcError>,
 {
     written::<R>(by(request).map_err(Into::into)?)
 }
 
-pub fn written<R: Request>(reply: R::Reply) -> Answer {
+pub fn written<R: RpcRequest>(reply: R::Reply) -> RpcResult {
     serde_json::to_value(reply).map_err(|error| error.to_string().into())
 }
 
-pub fn fine<T>(reply: T) -> Result<T, Failure> {
+pub fn fine<T>(reply: T) -> Result<T, RpcError> {
     Ok(reply)
 }
 
-pub fn read<R: Request>(answer: Value) -> Result<R::Reply, Failure> {
+pub fn read<R: RpcRequest>(answer: Value) -> Result<R::Reply, RpcError> {
     serde_json::from_value(answer)
         .map_err(|error| format!("that device answered something else: {error}").into())
 }
 
 pub mod sent {
-    use super::{Answer, Failure, FailureKind};
+    use super::{RpcError, RpcErrorKind, RpcResult};
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
     use serde_json::Value;
 
@@ -103,23 +103,23 @@ pub mod sent {
     struct Sent<R> {
         result: R,
         #[serde(default, skip_serializing_if = "is_other")]
-        kind: FailureKind,
+        kind: RpcErrorKind,
     }
 
-    fn is_other(kind: &FailureKind) -> bool {
-        *kind == FailureKind::Other
+    fn is_other(kind: &RpcErrorKind) -> bool {
+        *kind == RpcErrorKind::Other
     }
 
-    pub fn serialize<S: Serializer>(answer: &Answer, to: S) -> Result<S::Ok, S::Error> {
+    pub fn serialize<S: Serializer>(answer: &RpcResult, to: S) -> Result<S::Ok, S::Error> {
         let kind = answer.as_ref().err().map(|failure| failure.kind);
         let kind = kind.unwrap_or_default();
         let result = answer.as_ref().map_err(|failure| failure.words.as_str());
         Sent { result, kind }.serialize(to)
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Answer, D::Error> {
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<RpcResult, D::Error> {
         let Sent { result, kind } = Sent::<Result<Value, String>>::deserialize(from)?;
-        Ok(result.map_err(|words| Failure { kind, words }))
+        Ok(result.map_err(|words| RpcError { kind, words }))
     }
 }
 
@@ -148,7 +148,7 @@ macro_rules! requests {
                 }
             )?
 
-            $(impl $crate::answer::Request for $one {
+            $(impl $crate::rpc::RpcRequest for $one {
                 type Reply = $reply;
             })?
 

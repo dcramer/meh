@@ -1,5 +1,5 @@
 use meh_harness::timed_command::answer_within;
-use meh_link::keyed::{Follows, Sender};
+use meh_link::scoped_http::{RedirectPolicy, ScopedHttpClient};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -221,7 +221,7 @@ async fn list(api: &str, token: &[String], version: &str) -> Result<Value, Strin
         return Err("this device has no ChatGPT sign-in".to_owned());
     }
     let http = meh_link::tls::internet().timeout(Duration::from_secs(20));
-    let http = Sender::made(http, Follows::Never).map_err(|e| e.to_string())?;
+    let http = ScopedHttpClient::made(http, RedirectPolicy::Never).map_err(|e| e.to_string())?;
     let at = format!("{api}/models?client_version={version}");
     let at = reqwest::Url::parse(&at).map_err(|e| e.to_string())?;
     let keyed = http.with_bearer(&at, String::from_utf8_lossy(&token.stdout).trim());

@@ -227,7 +227,7 @@ async fn an_app_that_doesnt_list_threads_that_wait_is_refused_as_before() {
     let mut queue = Queue::while_all_are_off();
     queue.home.start.may_wait = false;
     let refused = queue.starts_it().await;
-    assert_eq!(kind(refused.map(drop)), FailureKind::Unreachable);
+    assert_eq!(kind(refused.map(drop)), RpcErrorKind::Unreachable);
     queue.is_forgotten();
 }
 
@@ -418,7 +418,7 @@ async fn it_waits_for_a_key_only_as_long_as_its_device_gets_it() {
     };
     comes_back_as(&mut queue, older);
     let refused = queue.starts_it().await.map(drop);
-    assert_eq!(kind(refused), FailureKind::Other, "it can't know Pi");
+    assert_eq!(kind(refused), RpcErrorKind::Other, "it can't know Pi");
     comes_back_as(&mut queue, Links::OURS);
     assert_eq!(queue.starts_it().await.unwrap().device, None);
     assert_eq!(queue.why_not(), [None]);
@@ -433,7 +433,7 @@ async fn a_device_that_refuses_it_leaves_it_with_why_for_another() {
     let mut queue = Queue::waits_to_start().await;
     queue.near_is_back();
     let came = start_comes(&mut queue.home.near).await;
-    queue.refuses(came.order, FailureKind::Other).await;
+    queue.refuses(came.order, RpcErrorKind::Other).await;
     assert_eq!(queue.why_not(), [Some("No.".to_owned())]);
     assert_eq!(queue.starting().unwrap().on, None);
     queue.home.is_off();
@@ -485,7 +485,7 @@ async fn it_can_be_taken_back_until_it_went() {
         assert!(queue.home.near.wasnt_asked(is_about_it), "{how}");
 
         let again = queue.starts_it().await;
-        assert_eq!(kind(again.map(drop)), FailureKind::Gone, "{how}");
+        assert_eq!(kind(again.map(drop)), RpcErrorKind::Gone, "{how}");
         queue.is_forgotten();
         meh_testing::comes_to_rest().await;
         assert!(queue.home.near.wasnt_asked(is_about_it), "{how}");
@@ -501,7 +501,7 @@ async fn one_taken_back_while_its_device_starts_it_is_deleted_there_once_it_is_l
     queue.is_forgotten();
     let too_early = queue.comes().await;
     assert_eq!(too_early.command, ThreadCommand::Delete);
-    queue.refuses(too_early.order, FailureKind::NoThread).await;
+    queue.refuses(too_early.order, RpcErrorKind::NoThread).await;
 
     queue.home.lists();
     queue.it_started(start.order);

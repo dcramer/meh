@@ -18,11 +18,11 @@ use meh_daemon_common::{
     mcp_servers::{ServerCapabilities, ServerConfig, ServerLifetime, ServerSource},
 };
 use meh_link::{
-    answer::Failure,
     api::{ConnectorUse, order},
-    seen,
+    rpc::RpcError,
     servers::{CONNECTORS, CONNECTORS_BEFORE},
     shared::McpServer,
+    text_sanitize,
 };
 use meh_proto::{
     content::{Block, frame::Hosts},
@@ -379,7 +379,7 @@ impl McpProxy {
             .unwrap()
             .insert(key, error.clone());
         if previous.as_ref() != Some(&error) {
-            let text = format!("{}.", seen::on_one_line(&error));
+            let text = format!("{}.", text_sanitize::on_one_line(&error));
             let _ = local_device
                 .worker()
                 .record(thread, EventKind::note(text))
@@ -595,7 +595,7 @@ impl McpProxy {
         local_device: &LocalDevice,
         setup: &ServerSetup,
         asked: &order::CopyOfSkill,
-    ) -> Result<String, Failure> {
+    ) -> Result<String, RpcError> {
         checks::copy_of_a_skill(local_device, setup, asked).await
     }
 
@@ -872,7 +872,7 @@ impl McpProxy {
             return;
         };
         if self.reported_auth_errors.lock().unwrap().insert(key) {
-            let text = format!("{name}: {}.", seen::on_one_line(&refused.message));
+            let text = format!("{name}: {}.", text_sanitize::on_one_line(&refused.message));
             let _ = local_device
                 .worker()
                 .record(thread, EventKind::note(text))
@@ -1146,7 +1146,7 @@ async fn report_app_error(
     let text = format!(
         "Couldn't show {}'s app: {}",
         target.name,
-        seen::on_one_line(why)
+        text_sanitize::on_one_line(why)
     );
     let _ = local_device
         .worker()

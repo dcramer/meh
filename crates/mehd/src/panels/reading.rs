@@ -1,7 +1,7 @@
 use super::{ALL, Context, extension, tabs};
 use crate::{
+    cli_error::{self, CliError},
     local_device::LocalDevice,
-    problem::{self, Problem},
     tools::{in_picture, in_text},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -153,19 +153,19 @@ pub async fn read(
     local_device: &LocalDevice,
     thread: ThreadId,
     asked: Read,
-) -> problem::Result<Vec<Value>> {
+) -> cli_error::Result<Vec<Value>> {
     let all = beside(local_device, thread).await;
     let name = asked.panel.trim();
     let its = all.iter().find(|its| its.is_called(name));
     let its = its.ok_or_else(|| {
         if all.is_empty() {
-            Problem::usage("no panels are open beside this thread")
+            CliError::usage("no panels are open beside this thread")
         } else {
-            Problem::usage(format!("no panel here is called {name}")).hint(names(&all))
+            CliError::usage(format!("no panel here is called {name}")).hint(names(&all))
         }
     })?;
     let name = &its.name;
-    let couldnt = |why| Problem::from(format!("{name} couldn't be read: {why}"));
+    let couldnt = |why| CliError::from(format!("{name} couldn't be read: {why}"));
     let Reading { words, picture } = its.read(local_device, thread).await.map_err(couldnt)?;
     let (content, truncated) = shortened(words);
     let text = serde_json::to_string(&PanelRead {

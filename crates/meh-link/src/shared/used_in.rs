@@ -7,7 +7,7 @@ use super::{
     setting::CantSet,
 };
 use crate::{
-    place::{self, may_run},
+    placement::{self, may_run},
     servers::as_agents_know,
 };
 use meh_proto::id::{ConnectorId, DeviceId, ProjectId};
@@ -597,7 +597,7 @@ impl UsedIn {
         let chats = chats.then(|| "Chats".to_owned());
         let mut groups: BTreeSet<_> = self.groups.keys().cloned().collect();
         if self.groups_stay_off {
-            groups.extend(place::groups(state));
+            groups.extend(placement::groups(state));
         }
         let groups = groups.into_iter().filter_map(|group| {
             let has_projects = self.has_projects_in(Some(&group));
@@ -633,10 +633,10 @@ impl InGroup {
 }
 
 pub(crate) fn group_named(state: &State, typed: &str) -> Result<String, CantSet> {
-    if place::groups(state).contains(typed) {
+    if placement::groups(state).contains(typed) {
         return Ok(typed.to_owned());
     }
-    place::group(state, typed).map_err(CantSet::Refused)
+    placement::group(state, typed).map_err(CantSet::Refused)
 }
 
 fn those_of(

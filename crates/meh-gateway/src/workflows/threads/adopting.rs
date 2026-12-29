@@ -9,12 +9,12 @@ use crate::{
     },
 };
 use meh_link::{
-    answer::Failure,
     api::{
         ThreadCommand, order,
         threads::{DetachThread, MOST_LEVELS_BELOW},
     },
-    place,
+    placement,
+    rpc::RpcError,
 };
 use meh_proto::{
     event::Sender,
@@ -39,7 +39,7 @@ enum CantAdopt {
     TooDeep,
 }
 
-impl From<CantAdopt> for Failure {
+impl From<CantAdopt> for RpcError {
     fn from(why: CantAdopt) -> Self {
         Self::from(why.to_string())
     }
@@ -57,7 +57,7 @@ pub fn adopt_thread(
         return Ok(());
     }
     isnt_expired(&view, thread)?;
-    may_adopt(&view, coordinator.thread, thread).map_err(Failure::from)?;
+    may_adopt(&view, coordinator.thread, thread).map_err(RpcError::from)?;
     sets_parent(core, by, thread, Some(coordinator))
 }
 
@@ -101,7 +101,7 @@ fn may_adopt(
         ),
         (index.state.is_for_chats(its.project), CantAdopt::IsAChat),
         (
-            !is_in_its_project && !place::is_beside(&index.state, own.project, its.project),
+            !is_in_its_project && !placement::is_beside(&index.state, own.project, its.project),
             CantAdopt::NotBeside,
         ),
         (
@@ -128,7 +128,7 @@ fn sets_parent(
     if !sets_parents(&view, device) {
         let name = view.index().state.device_name(device);
         let why = format!("update meh on {name} first: it can't move a thread yet");
-        return Err(Failure::from(why).into());
+        return Err(RpcError::from(why).into());
     }
     let to = ThreadCommand::SetParent { parent };
     let what = order::Thread::new(thread, to.clone()).into();

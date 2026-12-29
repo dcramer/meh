@@ -264,7 +264,7 @@ mod tests {
             devices::DeviceIs,
             profiles::Room,
         },
-        load::Short,
+        system_load::ResourcePressure,
     };
     use meh_proto::profile::Harness;
     use serde_json::json;
@@ -291,7 +291,7 @@ mod tests {
         let its = &states.devices[&device];
         assert_eq!(
             (its.is, &its.short_of[..]),
-            (DeviceIs::Unknown, &[Short::Disk][..])
+            (DeviceIs::Unknown, &[ResourcePressure::Disk][..])
         );
         let agent = its.agent(Harness::Codex).unwrap();
         assert_eq!(agent.is, Presence::Unknown);

@@ -5,7 +5,7 @@ use crate::{
 use meh_link::{
     api::{HeldMessage, Index, Listed, NotSent, StartThread},
     habitat::HabitatKind,
-    place,
+    placement,
     shared::Where,
 };
 use meh_proto::{
@@ -976,7 +976,7 @@ fn named(on: &Where) -> Option<DeviceId> {
 
 fn shows_on(index: &Index, start: &StartThread) -> Option<DeviceId> {
     named(&start.on).or_else(|| {
-        let may = place::may(index, start.project, &start.on);
+        let may = placement::may(index, start.project, &start.on);
         let first = may.ok().and_then(|may| may.first().copied());
         first.or_else(|| index.workers.keys().next().copied())
     })

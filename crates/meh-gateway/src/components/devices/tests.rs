@@ -12,20 +12,20 @@ use meh_link::{
         for_worker::WorkerCommand,
         order,
     },
-    load::{Load, LoadReport, Moment, moment_of},
+    system_load::{LoadReport, LoadSample, SystemLoad, moment_of},
 };
 use meh_proto::id::{DeviceId, ThreadId};
 
 fn busy(cores: u32) -> Measured {
-    let moment = Moment {
+    let moment = LoadSample {
         at_ms: moment_of(crate::now_ms()),
         cpu_percent: 20,
-        ..Moment::default()
+        ..LoadSample::default()
     };
     Measured {
-        load: Load {
+        load: SystemLoad {
             cores,
-            ..Load::default()
+            ..SystemLoad::default()
         },
         moments: vec![moment],
         memory: [(ThreadId::made_at(1), 5)].into(),
@@ -33,7 +33,7 @@ fn busy(cores: u32) -> Measured {
         taken: Some(
             [(
                 ThreadId::made_at(1),
-                meh_link::disk::Taken::by_a_worktree(7),
+                meh_link::storage_usage::ThreadStorage::by_a_worktree(7),
             )]
             .into(),
         ),

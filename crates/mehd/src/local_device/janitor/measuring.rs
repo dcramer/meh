@@ -5,7 +5,7 @@ use crate::{
     worker::WorkerError,
 };
 use meh_daemon_common::home::Home;
-use meh_link::disk::{Own, Taken, drop_the_smallest_records};
+use meh_link::storage_usage::{HostStorage, ThreadStorage, drop_the_smallest_records};
 use meh_proto::id::ThreadId;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -30,7 +30,7 @@ pub enum Part {
 pub type Owners = HashMap<PathBuf, (ThreadId, Part)>;
 
 impl Part {
-    fn count(&self, taken: &mut Taken, bytes: u64) {
+    fn count(&self, taken: &mut ThreadStorage, bytes: u64) {
         match self {
             Self::Worktree => taken.worktree_bytes += bytes,
             Self::Files => taken.files_bytes += bytes,
@@ -109,14 +109,18 @@ impl LocalDevice {
     }
 }
 
-fn measure(home: &Home, owners: &Owners, records: &Records) -> (BTreeMap<ThreadId, Taken>, Own) {
+fn measure(
+    home: &Home,
+    owners: &Owners,
+    records: &Records,
+) -> (BTreeMap<ThreadId, ThreadStorage>, HostStorage) {
     let is_within_another = |path: &PathBuf| {
         let mut above = path.ancestors().skip(1);
         above.any(|above| owners.contains_key(above))
     };
     let roots = owners.iter().filter(|(path, _)| !is_within_another(path));
     let roots = roots.map(|(path, owner)| (path.clone(), owner)).collect();
-    let (mut each, mut own) = (BTreeMap::<_, Taken>::new(), Own::default());
+    let (mut each, mut own) = (BTreeMap::<_, ThreadStorage>::new(), HostStorage::default());
     let mut walk = Walk::default();
     walk.goes_through(
         roots,
@@ -233,7 +237,7 @@ impl Kept {
         }
     }
 
-    fn of_all(self, own: &mut Own) -> &mut u64 {
+    fn of_all(self, own: &mut HostStorage) -> &mut u64 {
         match self {
             Self::Worktrees => &mut own.worktrees_bytes,
             Self::Repositories => &mut own.repositories_bytes,
@@ -376,7 +380,7 @@ mod tests {
         let home = Home(all.to_path_buf());
         let (each, own) = measure(&home, &Owners::new(), &records);
         let mb = |bytes: u64| (bytes + 500_000) / 1_000_000;
-        let sizes = |its: &Taken| (mb(its.sessions_bytes), mb(its.output_bytes));
+        let sizes = |its: &ThreadStorage| (mb(its.sessions_bytes), mb(its.output_bytes));
         assert_eq!((sizes(&each[&one]), sizes(&each[&two])), ((4, 0), (4, 5)));
         assert_eq!((mb(own.sessions_bytes), mb(own.accounts_bytes)), (8, 32));
         assert_eq!(mb(own.repositories_bytes), 32);

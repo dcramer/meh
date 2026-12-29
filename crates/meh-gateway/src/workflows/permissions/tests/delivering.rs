@@ -1,6 +1,6 @@
 use super::*;
 use crate::workflows::permissions::delivering::{NOTED_WITHIN, outcome};
-use meh_link::answer::FailureKind;
+use meh_link::rpc::RpcErrorKind;
 use std::time::Duration;
 
 impl Office {
@@ -70,7 +70,7 @@ async fn an_older_device_hears_it_once_its_updated() {
     let mut office = Office::that_works();
     let id = declined(&office).await;
     let (order, _) = office.hears_outcome().await;
-    let too_old = Failure::new(FailureKind::TooOld, "Update meh.");
+    let too_old = RpcError::new(RpcErrorKind::TooOld, "Update meh.");
     office.worker.refuses(&office.gateway, order, too_old);
     office.is_off();
     office.comes_back();
@@ -84,7 +84,7 @@ async fn a_thread_that_isnt_there_is_forgotten_with_its_request() {
     let mut office = Office::that_works();
     let id = declined(&office).await;
     let (order, _) = office.hears_outcome().await;
-    let missing = Failure::new(FailureKind::NoThread, "No such thread.");
+    let missing = RpcError::new(RpcErrorKind::NoThread, "No such thread.");
     office.worker.refuses(&office.gateway, order, missing);
     office.until(id, None).await;
     assert!(!office.kept());

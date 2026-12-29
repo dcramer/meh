@@ -1,7 +1,7 @@
 use crate::{prefs::Folder, without_window};
 use meh_link::{
     notice::{Notice, Notices, newest_nightly},
-    release::{BuildNumber, Channel, Feed, Keys, ReleaseError, Version},
+    release::{BuildNumber, Channel, Feed, ReleaseError, ReleaseKeys, Version},
 };
 use std::{
     io,
@@ -106,7 +106,7 @@ pub struct Updater {
     notices: Notices,
     nightlies: Option<Notices>,
     feed: Feed,
-    keys: Keys,
+    keys: ReleaseKeys,
 }
 
 impl Updater {
@@ -114,7 +114,7 @@ impl Updater {
         if Channel::built_for() == Channel::Dev {
             return None;
         }
-        let keys = Keys::BUILT_IN?;
+        let keys = ReleaseKeys::BUILT_IN?;
         let program = std::env::current_exe().ok()?.canonicalize().ok()?;
         let updater = Self {
             place: Place::of(&program),

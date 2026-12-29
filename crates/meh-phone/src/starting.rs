@@ -9,7 +9,7 @@ use meh_client::{
     system::{System, device_icon, place_icon},
     words,
 };
-use meh_link::{api::Index, place, recent, shared::Where};
+use meh_link::{api::Index, placement, recent_defaults, shared::Where};
 use meh_proto::id::{ProfileId, ProjectId};
 use serde_json::{Value, json};
 
@@ -180,7 +180,7 @@ impl Starting {
             pick: Pick::Project { project: id },
         };
         let profile = self.start.profile.filter(|_| self.start.picked.profile);
-        let chats = recent::chats(index, profile);
+        let chats = recent_defaults::chats(index, profile);
         let is_chat = project.is_some_and(|id| state.is_for_chats(id));
         let chat = chats.map(|id| row(id, compose::starts_in(index, id), is_chat));
         let real = compose::projects(index).into_iter();
@@ -192,7 +192,7 @@ impl Starting {
         let many = Many {
             title: "Projects",
             count: rows.len(),
-            last_used: recent::each(index, |its| used(its.project)),
+            last_used: recent_defaults::each(index, |its| used(its.project)),
         };
         let (mark, says) = match project {
             Some(project) => (mark_of(project), compose::starts_in(index, project)),
@@ -227,7 +227,7 @@ impl Starting {
         let many = Many {
             title: "Devices",
             count,
-            last_used: recent::each(index, |its| Pick::Device {
+            last_used: recent_defaults::each(index, |its| Pick::Device {
                 device: Some(its.worker),
             }),
         };
@@ -259,7 +259,7 @@ impl Starting {
         let suits = |its: &Candidate| {
             let chats = state.chats_of(its.profile);
             let its_own = chats.filter(|_| state.is_for_chats(project));
-            place::suits(state, its_own.unwrap_or(project), its.profile)
+            placement::suits(state, its_own.unwrap_or(project), its.profile)
         };
         let row = |its: Candidate| Row {
             mark: Mark::icon(agent_icon(its.harness)),
@@ -279,7 +279,7 @@ impl Starting {
         let many = Many {
             title: "Profiles",
             count: rows.len(),
-            last_used: recent::each(index, |its| Pick::Profile {
+            last_used: recent_defaults::each(index, |its| Pick::Profile {
                 profile: its.summary.profile,
             }),
         };

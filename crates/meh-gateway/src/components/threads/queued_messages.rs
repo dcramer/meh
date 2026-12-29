@@ -11,8 +11,8 @@ use meh_daemon_common::{
     thread_validation::ThreadValidationError,
 };
 use meh_link::{
-    answer::Failure,
     api::{HeldAnswer, HeldMessage, Index, News, NotSent, ThreadCommand},
+    rpc::RpcError,
 };
 use meh_proto::{
     content::{Block, reworded, words},
@@ -239,7 +239,7 @@ fn check_queue_capacity(
     let divisor = if is_agent { 2 } else { 1 };
     let thread_messages = messages_for(step.index(), thread).iter();
     let all_messages = step.index().held_messages.values().flatten();
-    let refused = |why: &str| Err(Failure::from(why).into());
+    let refused = |why: &str| Err(RpcError::from(why).into());
     if is_queue_full(thread_messages, MAX_PER_THREAD, is_agent) {
         return refused(
             "too many messages wait for this thread already. Try again once it has them",
@@ -351,7 +351,7 @@ pub fn edit_queued_message(
     let before = before.map_or(&[][..], |msg| &msg.content);
     let content = reworded(before, &words(&content));
     if content.is_empty() {
-        return Err(Failure::from(ThreadValidationError::EmptyMessage).into());
+        return Err(RpcError::from(ThreadValidationError::EmptyMessage).into());
     }
     requeue_message(step, thread, id, by, Some(content))
 }
@@ -359,7 +359,7 @@ pub fn edit_queued_message(
 fn reject_agent_message(step: &Step, thread: ThreadId, id: MessageId) -> Result<()> {
     let mut messages = messages_for(step.index(), thread).iter();
     match messages.any(|msg| msg.id == id && msg.from.is_some()) {
-        true => Err(Failure::from("only its own thread can change what it wrote").into()),
+        true => Err(RpcError::from("only its own thread can change what it wrote").into()),
         false => Ok(()),
     }
 }

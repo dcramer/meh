@@ -8,7 +8,7 @@ use meh_link::{
             shown::{self, Button, OnceAdded, OneDevice, Says, Tone},
         },
     },
-    place,
+    placement,
 };
 use meh_proto::{
     extension::{ExtensionId, Needs, is_from_an_extension},
@@ -142,7 +142,7 @@ impl DevicePlacement {
         let all = state.on.iter().map(|(device, on_device)| {
             let is_offline = !index.device(*device).is_there();
             let is_expected =
-                state.works_nowhere.is_some() || place::is_picked(index, id.as_str(), *device);
+                state.works_nowhere.is_some() || placement::is_picked(index, id.as_str(), *device);
             let highlight_missing = is_expected && !is_offline;
             let (status, action) = device_status(on_device, highlight_missing, is_offline);
             DeviceRow {

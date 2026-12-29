@@ -4,8 +4,8 @@ use super::{
     reach::{self, Reach},
 };
 use crate::{
+    cli_error::{CliError, ExitCode, Result},
     now_ms,
-    problem::{Exit, Problem, Result},
 };
 use meh_daemon_common::formatting;
 use meh_link::{
@@ -16,7 +16,7 @@ use meh_link::{
             Again, Failing, LookForRelease, UpdateDevices, UpdateItself, UpdateState, Updating,
         },
     },
-    release::{Channel, Keys, name as version_name},
+    release::{Channel, ReleaseKeys, name as version_name},
 };
 use meh_proto::id::DeviceId;
 use serde_json::json;
@@ -79,7 +79,7 @@ fn could_start(Known { info, update, .. }: &Known) -> bool {
 }
 
 pub fn own(reach: &Reach) -> Result<DeviceId> {
-    let none = || Problem::usage("this device has the app, but doesn't run mehd");
+    let none = || CliError::usage("this device has the app, but doesn't run mehd");
     let own = reach.own();
     own.ok_or_else(|| none().hint("meh update <device>, or meh update --all"))
 }
@@ -140,7 +140,7 @@ pub async fn run(whose: Whose, check: bool, out: Out) -> Result<()> {
         let name = reach.device_name(*id);
         let answer = answers.remove(id).unwrap_or_default();
         if let Some(problem) = answer.problem {
-            failed.push((name, Problem::from(problem)));
+            failed.push((name, CliError::from(problem)));
             continue;
         }
         let known = update.as_ref().and_then(|update| update.is.version());
@@ -185,17 +185,19 @@ pub async fn run(whose: Whose, check: bool, out: Out) -> Result<()> {
         [(_, one)] => Err(one.clone()),
         many => {
             let names: Vec<_> = many.iter().map(|(name, _)| name.clone()).collect();
-            let is_away = many.iter().all(|(_, why)| why.exit == Exit::Unreachable);
+            let is_away = many
+                .iter()
+                .all(|(_, why)| why.exit == ExitCode::Unreachable);
             let exit = if is_away {
-                Exit::Unreachable
+                ExitCode::Unreachable
             } else {
-                Exit::Failed
+                ExitCode::Failed
             };
             let text = format!("{} couldn't be updated", formatting::join_list(&names));
             let why = many
                 .iter()
                 .map(|(name, why)| format!("{name}: {}", why.text));
-            Err(Problem::new(exit, text).details(why))
+            Err(CliError::new(exit, text).details(why))
         }
     }
 }
@@ -253,7 +255,7 @@ fn list(reach: &Reach, known: &[Known], out: Out) -> Result<()> {
     let is_none = known.iter().all(|it| it.update.is_none());
     if is_none && channel == Channel::Dev {
         out.say("You're on Dev, so your devices only get what you install.");
-    } else if is_none && Keys::BUILT_IN.is_some() {
+    } else if is_none && ReleaseKeys::BUILT_IN.is_some() {
         out.say("Your gateway checks every few hours, and it just did.");
     }
     Ok(())

@@ -45,10 +45,10 @@ use meh_link::{
         views::BeingTried,
     },
     client::Paired,
-    concern::Concern,
     keys::DeviceKey,
     pairing::DeviceKind,
     shared::PromptSource,
+    trust_alert::TrustAlert,
 };
 use meh_proto::id::{DeviceId, FileId, MessageId, QuestionId, ThreadId};
 use std::{
@@ -933,7 +933,12 @@ impl Hub {
         }
     }
 
-    fn alert_about_a_device(&mut self, device: DeviceId, about: Concern, cx: &mut Context<Self>) {
+    fn alert_about_a_device(
+        &mut self,
+        device: DeviceId,
+        about: TrustAlert,
+        cx: &mut Context<Self>,
+    ) {
         if self.shut_out().is_some() {
             return;
         }
@@ -1122,7 +1127,7 @@ impl Hub {
             waiting.any(|it| it.device == *device)
         };
         let asks = asks::all(&self.board.index, self.device);
-        let is_asked = |device: &DeviceId, about: &Concern| {
+        let is_asked = |device: &DeviceId, about: &TrustAlert| {
             let about = About::Concern(*about);
             asks.iter()
                 .any(|it| it.device == *device && it.about == about)

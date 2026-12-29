@@ -21,7 +21,6 @@ use meh_daemon_common::{
     thread_validation::{ThreadValidationError, parse_goal_action, validate_message},
 };
 use meh_link::{
-    answer::{Failure, FailureKind, read},
     api::{
         Index, PutAway, ThreadCommand, What, for_thread, order,
         parcels::Parcel,
@@ -30,7 +29,8 @@ use meh_link::{
             SendPaused, UsePanel,
         },
     },
-    size::MB,
+    byte_size::MB,
+    rpc::{RpcError, RpcErrorKind, read},
 };
 use meh_proto::{
     content::Block,
@@ -82,7 +82,7 @@ pub fn may_get(index: &Index, device: DeviceId, parcel: Option<&Parcel>) -> Resu
     }
     let name = index.state.device_name(device);
     let why = format!("{name} needs an update before it can get files");
-    Err(Failure::new(FailureKind::TooOld, why).into())
+    Err(RpcError::new(RpcErrorKind::TooOld, why).into())
 }
 
 pub fn can_run_goal_command(
@@ -90,7 +90,7 @@ pub fn can_run_goal_command(
     device: DeviceId,
     content: &[Block],
     sender: Option<&Sender>,
-) -> std::result::Result<(), Failure> {
+) -> std::result::Result<(), RpcError> {
     let command = goal::command_in(content).filter(|_| sender.is_none());
     let can = index.workers.get(&device).map(|info| &info.threads);
     let (is_able, what) = match command {
@@ -113,7 +113,7 @@ pub fn can_run_goal_command(
     }
     let name = index.state.device_name(device);
     let why = format!("{name} needs an update before it can {what}");
-    Err(Failure::new(FailureKind::Other, why))
+    Err(RpcError::new(RpcErrorKind::Other, why))
 }
 
 fn can_act_on_goal(
@@ -121,7 +121,7 @@ fn can_act_on_goal(
     thread: ThreadId,
     content: &[Block],
     sender: Option<&Sender>,
-) -> std::result::Result<(), Failure> {
+) -> std::result::Result<(), RpcError> {
     let action = parse_goal_action(content, sender.is_none())?;
     let listed = index.threads.get(&thread);
     let is_archived = listed.is_some_and(|its| its.summary.archived.is_some());
@@ -250,7 +250,7 @@ async fn is_settled_already(
     });
     let still_asks = |kind: &EventKind| summary.as_ref().is_some_and(|its| its.still_asks(kind));
     match meh_thread::check_stale(&since, writer.device(), &BTreeSet::new(), still_asks) {
-        Some(why) => Err(Failure::from(ThreadValidationError::TooLate(why)).into()),
+        Some(why) => Err(RpcError::from(ThreadValidationError::TooLate(why)).into()),
         None => Ok(false),
     }
 }
@@ -289,7 +289,7 @@ pub(super) async fn sends(
         ThreadCommand::Send {
             id: Some(id), seen, ..
         } => (*id, *seen),
-        _ => return Err(Failure::from("a message needs an ID").into()),
+        _ => return Err(RpcError::from("a message needs an ID").into()),
     };
     let _alone = waits_its_turn(gateway, message).await;
     let is_settled = match by.zip(seen).filter(|_| !hears_it_once) {
@@ -548,7 +548,7 @@ fn can_pause(gateway: &Gateway, thread: ThreadId) -> Result<()> {
         }
         let name = view.index().state.device_name(device);
         let why = format!("{name} needs an update before it can pause a message");
-        Err(Failure::new(FailureKind::TooOld, why).into())
+        Err(RpcError::new(RpcErrorKind::TooOld, why).into())
     })
 }
 
@@ -571,7 +571,7 @@ where
                 ThreadCommand::Remove { .. } | ThreadCommand::LeaveEdit { .. } => {
                     Ok(Some(T::default()))
                 }
-                _ => Err(Failure::from(ThreadValidationError::NoMessage).into()),
+                _ => Err(RpcError::from(ThreadValidationError::NoMessage).into()),
             };
         }
         if threads::queued_message(&view, thread, message).is_none() {
@@ -651,7 +651,7 @@ pub async fn send_paused(gateway: Gateway, caller: Caller, asked: SendPaused) ->
 pub async fn edit_message(gateway: Gateway, caller: Caller, asked: EditMessage) -> Result<()> {
     let (thread, message, by) = (asked.thread, asked.message, caller.device());
     let content = asked.content.clone();
-    validate_message(&content, true).map_err(Failure::from)?;
+    validate_message(&content, true).map_err(RpcError::from)?;
     gateway.with(|core| {
         let view = core.view();
         let index = view.index();

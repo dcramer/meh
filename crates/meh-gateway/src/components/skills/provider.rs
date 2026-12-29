@@ -3,12 +3,12 @@ use meh_daemon_common::packs::{
     copy::Copy,
     listed::{Listed, Version},
 };
-use meh_link::{answer::Failure, shared::Whose};
+use meh_link::{rpc::RpcError, shared::Whose};
 use std::{fmt, pin::Pin, sync::Arc};
 
 pub enum Unhad {
     IsAnother(String),
-    ForNow(Failure),
+    ForNow(RpcError),
 }
 
 pub type Fetching = Pin<Box<dyn Future<Output = Result<Copy, Unhad>> + Send>>;

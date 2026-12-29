@@ -41,7 +41,7 @@ use gpui_kit::{
     *,
 };
 use meh_client::{settings::Wanted, sidebar::Page};
-use meh_link::load::Short;
+use meh_link::system_load::ResourcePressure;
 use meh_proto::id::DeviceId;
 use page::page;
 use shown::Shown;
@@ -78,7 +78,7 @@ pub struct Fields {
     pub its_view: ItsView,
     pub in_view: InputsInView,
     pub asks_load: Option<Task<()>>,
-    pub meter: Option<(DeviceId, Short)>,
+    pub meter: Option<(DeviceId, ResourcePressure)>,
     pub manages: Option<devices::Manages>,
     pub check: Option<devices::Check>,
     pub turned: BTreeSet<String>,

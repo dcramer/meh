@@ -365,7 +365,7 @@ impl Installer {
             .into_iter()
             .filter_map(|of| Some((of, self.ready(of)?)));
         let ready: BTreeMap<_, _> = ready.collect();
-        let is_pretend = meh_link::pretend::newest_agent().is_some();
+        let is_pretend = meh_link::dev_overrides::newest_agent().is_some();
         let are_given = self.given && !is_pretend;
         let versions = ready.iter().filter_map(|(of, program)| {
             let version = program.version?;

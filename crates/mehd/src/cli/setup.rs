@@ -6,9 +6,8 @@ use super::{
     service::{is_already_up, owner, say_started, start_service, wait_for},
 };
 use crate::{
-    gateway_transfer, now_ms,
-    problem::{Problem, Reason, Result},
-    service,
+    cli_error::{CliError, ErrorReason, Result},
+    gateway_transfer, now_ms, service,
 };
 use meh_daemon_common::{
     config::{self, Config, JoinError, Role},
@@ -16,10 +15,10 @@ use meh_daemon_common::{
 };
 use meh_link::{
     client::{self, ClientError},
+    copy::CHECK_ITS_THERE,
     keys::{DeviceKey, replace_private},
     listen::{self, Through},
     pairing::{Code, DeviceKind, Introduction},
-    words::CHECK_ITS_THERE,
 };
 use meh_proto::id::DeviceId;
 use serde_json::{Value, json};
@@ -37,7 +36,7 @@ pub async fn run(what: Setup, out: Out) -> Result<()> {
             let mut config = Config::load(&home)?;
             leave_if_lost(&home, &mut config, leave).await?;
             let was = config.role.clone();
-            let listen = Listen::named(&listen).map_err(Problem::usage)?;
+            let listen = Listen::named(&listen).map_err(CliError::usage)?;
             config.become_gateway(&home, listen).map_err(taken)?;
             if config.role != was || !is_already_up(&home).await {
                 say_started(&start_service(&home)?, out);
@@ -77,16 +76,16 @@ pub async fn run(what: Setup, out: Out) -> Result<()> {
     }
 }
 
-fn taken(error: JoinError) -> Problem {
+fn taken(error: JoinError) -> CliError {
     match error {
         JoinError::Taken(gateway) => belongs_to(gateway, true),
         other => other.to_string().into(),
     }
 }
 
-fn belongs_to(gateway: String, answers: bool) -> Problem {
-    Problem::from(format!("this device already belongs to {gateway}"))
-        .because(Reason::HasAnotherGateway { gateway, answers })
+fn belongs_to(gateway: String, answers: bool) -> CliError {
+    CliError::from(format!("this device already belongs to {gateway}"))
+        .because(ErrorReason::HasAnotherGateway { gateway, answers })
         .hint("meh setup reset, to leave it first")
 }
 
@@ -120,21 +119,21 @@ async fn leave_if_lost(home: &Home, config: &mut Config, leave: bool) -> Result<
     Ok(gateway_transfer::leave_gateway(config, home)?)
 }
 
-fn lost(gateway: String) -> Problem {
-    Problem::from(format!(
+fn lost(gateway: String) -> CliError {
+    CliError::from(format!(
         "this device belongs to {gateway}, which doesn't answer"
     ))
-    .because(Reason::HasAnotherGateway {
+    .because(ErrorReason::HasAnotherGateway {
         gateway,
         answers: false,
     })
     .hint("meh setup reset, to leave it, and then this again")
 }
 
-fn cant_reach(tried: &[String]) -> Problem {
+fn cant_reach(tried: &[String]) -> CliError {
     let own = listen::entrances(&[], 0);
     let is_on_a_vpn = own.iter().any(|it| it.through == Through::Vpn);
-    Problem::unreachable(format!("can't reach {}", tried.join(" or "))).detail(why_not(
+    CliError::unreachable(format!("can't reach {}", tried.join(" or "))).detail(why_not(
         tried,
         is_on_a_vpn,
         cfg!(target_os = "macos"),
@@ -168,13 +167,13 @@ async fn the_one_that_answers(mut addresses: Vec<String>) -> Result<String> {
     Err(cant_reach(&addresses).hint("the same command again, once it's there"))
 }
 
-fn no_code() -> Problem {
-    Problem::usage("a script needs a code to join with")
+fn no_code() -> CliError {
+    CliError::usage("a script needs a code to join with")
         .hint("meh setup code, on your gateway, or Settings, Devices in the app")
 }
 
-fn which_gateway() -> Problem {
-    Problem::usage("which gateway?").hint("meh setup join <address>")
+fn which_gateway() -> CliError {
+    CliError::usage("which gateway?").hint("meh setup join <address>")
 }
 
 async fn show_gateway(home: &Home, config: &Config, code: Option<Code>, out: Out) -> Result<()> {
@@ -292,7 +291,7 @@ async fn join_as_script(address: &str, code: Option<Code>, name: &str, out: Out)
     let settings = folder.join("app.json");
     if settings.exists() {
         let why = format!("{} belongs to a client already", folder.display());
-        return Err(Problem::refused(why)
+        return Err(CliError::refused(why)
             .detail("A script needs a folder of its own, for its key.")
             .hint("the same command with MEH_APP_HOME set to a new folder"));
     }
@@ -337,7 +336,7 @@ async fn show_code(home: &Home, out: Out) -> Result<()> {
     match Config::load(home)?.role {
         Role::Gateway { .. } => {}
         Role::Worker { .. } => {
-            return Err(Problem::from("this device isn't a gateway")
+            return Err(CliError::from("this device isn't a gateway")
                 .hint("the same command on your gateway, or Settings, Devices in the app"));
         }
         Role::Undecided | Role::Joining { .. } => return Err(not_set_up()),
@@ -455,21 +454,21 @@ fn who_it_cuts_off(role: &Role, now: u64) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::problem::Exit;
+    use crate::cli_error::ExitCode;
     use meh_daemon_common::config::Hosted;
     use meh_link::{client::Paired, pairing::Bytes};
 
     #[test]
     fn a_computer_that_belongs_somewhere_says_how_to_leave() {
         let problem = taken(JoinError::Taken("atlas".to_owned()));
-        assert_eq!(problem.exit, Exit::Failed);
+        assert_eq!(problem.exit, ExitCode::Failed);
         assert_eq!(
             problem.to_string(),
             "this device already belongs to atlas\n  Try: meh setup reset, to leave it first"
         );
         let reason = |answers| {
             let gateway = "atlas".to_owned();
-            Some(Reason::HasAnotherGateway { gateway, answers })
+            Some(ErrorReason::HasAnotherGateway { gateway, answers })
         };
         assert_eq!(problem.reason, reason(true));
         assert_eq!(lost("atlas".to_owned()).reason, reason(false));

@@ -14,7 +14,7 @@ use meh_link::{
             shown::{Tone, Where},
         },
     },
-    place,
+    placement,
     shared::{Project, UsedIn},
 };
 use meh_proto::{
@@ -96,7 +96,9 @@ impl Choice {
         match (self, pick) {
             (Self::RunsOn(_, _, its), Pick::All) => its.turn_every(on),
             (Self::RunsOn(_, _, its), Pick::Tag(tag)) => its.turn_tag(tag, on),
-            (Self::RunsOn(_, _, its), Pick::Device(id)) => place::turn_device(index, its, *id, on),
+            (Self::RunsOn(_, _, its), Pick::Device(id)) => {
+                placement::turn_device(index, its, *id, on)
+            }
             (Self::UsedIn(its), Pick::All) => its.turn_every(on),
             (Self::UsedIn(its), Pick::Chats) => its.turn_chats(on),
             (Self::UsedIn(its), Pick::ChatsIn(group)) => its.turn_chats_in(group, on),
@@ -232,7 +234,7 @@ fn devices(index: &Index, its: &Where, runs_on: &RunsOn) -> Lines {
     };
     let each = its.devices.iter().map(|device| {
         let could_be_on = device.could_run;
-        let is_on = could_be_on && place::would_be_chosen(index, runs_on, device.id);
+        let is_on = could_be_on && placement::would_be_chosen(index, runs_on, device.id);
         let says = match &device.says.words {
             words if is_on && device.says.tone != Tone::Done || !could_be_on => words.clone(),
             _ => String::new(),
@@ -276,7 +278,7 @@ fn projects(index: &Index, used_in: &UsedIn) -> Lines {
         is_on,
         could_be_on: true,
     };
-    let mut groups = place::groups(state);
+    let mut groups = placement::groups(state);
     groups.extend(used_in.groups_that_differ().cloned());
     let rooms = state.projects.values().filter(|its| its.is_for_chats);
     let rooms = rooms.filter_map(|its| its.group.as_ref());

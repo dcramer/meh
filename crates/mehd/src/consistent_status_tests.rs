@@ -9,7 +9,7 @@ use meh_link::{
     api::{Index, Line, Listed, WorkerInfo, ask::KnownComputer, notifications::Notification},
     keys::DeviceKey,
     pairing::DeviceKind,
-    place,
+    placement,
     shared::{Device as Shared, Project},
 };
 use meh_proto::{
@@ -333,7 +333,7 @@ fn the_apps_the_command_and_the_agents_say_the_same_of_a_device() {
         index.workers.insert(id, info);
         let its = index.device(id);
         let known = KnownComputer {
-            its: place::computers(&index, project).remove(0),
+            its: placement::computers(&index, project).remove(0),
             gone_ms: its.seen_ms,
             streams_files: false,
             starts_in_others: false,

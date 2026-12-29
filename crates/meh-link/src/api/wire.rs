@@ -3,7 +3,7 @@ use super::{
     connectors::{Act, ConnectorState, WayIn},
     tools::{Claim, ConnectorTools, Kind},
 };
-use crate::answer::Failure;
+use crate::rpc::RpcError;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
@@ -308,7 +308,7 @@ fn a_kind_of_failure_from_a_newer_release_is_just_a_failure() {
     let Report::Answer { result, .. } = serde_json::from_value(sent).unwrap() else {
         panic!("not an answer");
     };
-    assert_eq!(result, Err(Failure::from("no room")));
+    assert_eq!(result, Err(RpcError::from("no room")));
 }
 
 #[test]

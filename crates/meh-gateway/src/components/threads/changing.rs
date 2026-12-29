@@ -8,8 +8,8 @@ use crate::{
     shared::threads::Turned,
 };
 use meh_link::{
-    answer::Failure,
     api::{Listed, ThreadCommand},
+    rpc::RpcError,
     shared::State as Settings,
 };
 use meh_proto::{
@@ -155,7 +155,7 @@ pub fn changes_after(
     let mut others = known(step, thread);
     others.retain(|its| !changed.is_instead_of(its));
     if others.len() >= MOST_FOR_A_THREAD {
-        return Err(Failure::from("too many changes wait for this thread already").into());
+        return Err(RpcError::from("too many changes wait for this thread already").into());
     }
     waits(step, thread, changed)?;
     put(step, thread, now.clone())?;

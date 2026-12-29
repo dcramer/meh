@@ -1,4 +1,6 @@
-use meh_link::{api::Index, listen::is_itself, pretend, shared::Gateway, words::CHECK_ITS_THERE};
+use meh_link::{
+    api::Index, copy::CHECK_ITS_THERE, dev_overrides, listen::is_itself, shared::Gateway,
+};
 use meh_proto::id::DeviceId;
 
 pub const ISNT_ON_A_NETWORK: &str = "It isn't on a network. Put it on yours, or on Tailscale.";
@@ -21,7 +23,7 @@ pub enum Reach {
 
 impl Reach {
     pub fn of(index: &Index, gateway: DeviceId, is_in_wsl_here: bool) -> Self {
-        if let Some(pretended) = pretend::reach() {
+        if let Some(pretended) = dev_overrides::reach() {
             return Self::pretended(&pretended);
         }
         let wsl = index.workers.get(&gateway).and_then(|it| it.wsl.as_ref());

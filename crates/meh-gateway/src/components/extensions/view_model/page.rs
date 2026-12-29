@@ -13,9 +13,9 @@ use meh_link::{
         settings::Change,
         updates::UpdateCommand,
     },
+    disruption::what_turning_off_stops,
     servers::quoted,
     shared::{GITHUB, State, UsedIn},
-    stops::what_turning_off_stops,
 };
 use meh_proto::{
     extension::{ExtensionId, InstalledExtension, is_own, ours_in},

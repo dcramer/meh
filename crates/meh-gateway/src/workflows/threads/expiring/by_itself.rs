@@ -8,14 +8,14 @@ use crate::{
     workflows::threads::deleting,
 };
 use meh_link::{
-    answer::{FailureKind, read},
     api::{
         ThreadCommand, order,
         threads::{CountExpiring, Expiring},
         work::{Key, Kind},
     },
-    disk::Taken,
+    rpc::{RpcErrorKind, read},
     shared::advanced::Expiry,
+    storage_usage::ThreadStorage,
 };
 use meh_proto::id::{DeviceId, ThreadId};
 use meh_thread::{RetentionCandidate, RetentionPolicy, is_purgeable, select_expired};
@@ -132,7 +132,9 @@ fn whats_due(view: &View, expiry: Expiry, now_ms: u64) -> Result<Due> {
         if rules.most_bytes.is_some() {
             let sizes = sizes_on(view, on)?;
             for its in &mut archived {
-                its.bytes = sizes.get(&its.thread).map_or(0, Taken::record_bytes);
+                its.bytes = sizes
+                    .get(&its.thread)
+                    .map_or(0, ThreadStorage::record_bytes);
             }
         }
         let goes = select_expired(archived, rules, now_ms).into_iter();
@@ -155,7 +157,7 @@ async fn expires(gateway: &Gateway, its: RetentionCandidate, on: DeviceId) -> Re
             tracing::info!(%thread, "exception.message" = %error, "a thread doesn't expire yet");
             Ok(!matches!(
                 error.kind,
-                FailureKind::TooOld | FailureKind::NotYet
+                RpcErrorKind::TooOld | RpcErrorKind::NotYet
             ))
         }
         Reached::Answered(Err(_)) | Reached::Not | Reached::Lost => Ok(false),

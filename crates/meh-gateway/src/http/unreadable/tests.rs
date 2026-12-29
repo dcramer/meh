@@ -51,7 +51,7 @@ async fn a_question_that_cant_be_read_is_answered_and_what_can_is_taken() {
     assert!(left.is_empty(), "{left:?}");
     let answered = |what: &What| match what {
         What::Answered(order::Answered { ask: 7, result }) => {
-            result.as_ref().unwrap_err().kind == FailureKind::TooOld
+            result.as_ref().unwrap_err().kind == RpcErrorKind::TooOld
         }
         _ => false,
     };
@@ -84,7 +84,7 @@ async fn whoever_asked_a_device_hears_that_its_answer_cant_be_read() {
     assert!(office.says(office.worker.link, vec![answer]));
     let failed = meh_testing::soon(asked).await.unwrap().unwrap_err();
     let is_too_old =
-        matches!(&failed, GatewayError::Worker(why) if why.kind == FailureKind::TooOld);
+        matches!(&failed, GatewayError::Worker(why) if why.kind == RpcErrorKind::TooOld);
     assert!(is_too_old, "{failed:?}");
 }
 

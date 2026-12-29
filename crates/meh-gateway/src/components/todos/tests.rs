@@ -17,10 +17,10 @@ use meh_link::{
         todos::PutOff,
         updates::{NewVersion, Of, Stage, Underway, Updates},
     },
-    concern::Concern,
     keys::DeviceKey,
     pairing::{DeviceKind, Introduction},
     shared::{AskedFor, GITHUB, SkillsFrom},
+    trust_alert::TrustAlert,
 };
 use meh_proto::{
     event::{Event, EventKind},
@@ -359,9 +359,9 @@ impl Home {
         others(&self.bench.gateway)
     }
 
-    fn asks_about(&self, about: &[Concern]) -> Vec<(What, bool)> {
+    fn asks_about(&self, about: &[TrustAlert]) -> Vec<(What, bool)> {
         let index = self.bench.gateway.index();
-        let ask = |about: &Concern| Question {
+        let ask = |about: &TrustAlert| Question {
             device: self.atlas.id,
             about: *about,
             since_ms: 1,
@@ -398,7 +398,7 @@ impl Home {
         })
     }
 
-    fn about_atlas(&self, about: Concern) -> What {
+    fn about_atlas(&self, about: TrustAlert) -> What {
         let device = self.atlas.id;
         What::Device { device, about }
     }
@@ -407,9 +407,12 @@ impl Home {
 #[test]
 fn a_device_that_needs_an_update_is_left_out_while_it_gets_one_and_says_if_it_failed() {
     let home = Home::new();
-    let outdated = home.about_atlas(Concern::Outdated);
+    let outdated = home.about_atlas(TrustAlert::Outdated);
     let failed_update = home.atlas.id;
-    assert_eq!(home.asks_about(&[Concern::Outdated]), [(outdated, false)]);
+    assert_eq!(
+        home.asks_about(&[TrustAlert::Outdated]),
+        [(outdated, false)]
+    );
     assert_eq!(home.is_updating(Stage::Going), []);
     let failed_update = What::FailedUpdate { failed_update };
     assert_eq!(home.is_updating(Stage::Failed), [(failed_update, false)]);
@@ -596,8 +599,8 @@ fn one_someone_asked_for_shows_at_once_that_it_failed_and_goes_when_its_tried_ag
 #[test]
 fn an_update_that_was_put_off_stays_so_while_it_goes_on_or_fails() {
     let home = Home::new();
-    let outdated = home.about_atlas(Concern::Outdated);
-    home.asks_about(&[Concern::Outdated]);
+    let outdated = home.about_atlas(TrustAlert::Outdated);
+    home.asks_about(&[TrustAlert::Outdated]);
     home.puts_off_what(home.laptop.id, outdated).unwrap();
     home.is_updating(Stage::Going);
     home.is_updating(Stage::Failed);
@@ -635,10 +638,10 @@ fn whats_put_off_stays_so_until_its_over_and_a_copied_key_never_is() {
     let home = Home::new();
     let gateway = &home.bench.gateway;
     let (joined, copied) = (
-        home.about_atlas(Concern::Joined),
-        home.about_atlas(Concern::CopiedKey),
+        home.about_atlas(TrustAlert::Joined),
+        home.about_atlas(TrustAlert::CopiedKey),
     );
-    let both = [Concern::Joined, Concern::CopiedKey];
+    let both = [TrustAlert::Joined, TrustAlert::CopiedKey];
     assert_eq!(home.asks_about(&both).len(), 2);
     let (_, mut news) = gateway.news();
     home.puts_off_what(home.laptop.id, joined).unwrap();
@@ -649,7 +652,7 @@ fn whats_put_off_stays_so_until_its_over_and_a_copied_key_never_is() {
     gateway.tick(now_ms() + MINUTE_MS);
     assert_eq!(rings(&mut news), [], "only a sign-in rings");
     home.asks_about(&[]);
-    assert_eq!(home.asks_about(&[Concern::Joined]), [(joined, false)]);
+    assert_eq!(home.asks_about(&[TrustAlert::Joined]), [(joined, false)]);
 }
 
 #[test]
@@ -658,13 +661,13 @@ fn a_device_in_doubt_cant_put_off_what_you_should_know_about_devices() {
     let own = home.laptop.id;
     let raised = home.bench.gateway.with(|core| {
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-            raise(step, own, Concern::Joined)
+            raise(step, own, TrustAlert::Joined)
         })
     });
     raised.unwrap();
     let joined = What::Device {
         device: own,
-        about: Concern::Joined,
+        about: TrustAlert::Joined,
     };
     assert_eq!(others(&home.bench.gateway), [(joined, false)]);
     home.puts_off_what(own, joined).unwrap_err();

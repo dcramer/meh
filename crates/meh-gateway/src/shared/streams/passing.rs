@@ -4,11 +4,11 @@ use axum::body::{Body, BodyDataStream, Bytes};
 use futures_core::Stream;
 use meh_daemon_common::http_stream::{ActivityTracker, StreamRewriter, cancel_on, rewrite_stream};
 use meh_link::{
-    answer::{Failure, FailureKind},
     api::{
         files::{About, Had, Wanted},
         order,
     },
+    rpc::{RpcError, RpcErrorKind},
 };
 use meh_proto::id::DeviceId;
 use std::{
@@ -56,7 +56,7 @@ impl Room {
         let turn = turn.ok().and_then(std::result::Result::ok);
         let busy = || {
             let why = "other files are still on their way. Try again in a moment";
-            Failure::new(FailureKind::TimedOut, why)
+            RpcError::new(RpcErrorKind::TimedOut, why)
         };
         Ok(turn.ok_or_else(busy)?)
     }
@@ -132,6 +132,6 @@ mod tests {
         assert!(came.is_ok(), "one ended, so its turn came");
         let busy = meh_testing::quickly(room.clone().takes(&link)).await;
         let busy = busy.unwrap_err();
-        assert_eq!(Failure::from(busy).kind, FailureKind::TimedOut);
+        assert_eq!(RpcError::from(busy).kind, RpcErrorKind::TimedOut);
     }
 }

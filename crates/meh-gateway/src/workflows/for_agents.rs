@@ -12,7 +12,6 @@ use super::{
 use crate::{Result, now_ms, shared::access::is_for};
 use axum::body::Body;
 use meh_link::{
-    answer::{Answer, Failure, FailureKind, answer, answer_now, fine, written},
     api::{
         Ask, Index, Listed, PutAway, ThreadCommand, UsableProfile,
         agents::{self, EVERY_DEVICE_TAKES, Has, Offered, has},
@@ -20,7 +19,8 @@ use meh_link::{
         files::{About, GetEnclosed},
         order, with_families,
     },
-    place::{self, Computer},
+    placement::{self, Computer},
+    rpc::{RpcError, RpcErrorKind, RpcResult, answer, answer_now, fine, written},
     shared::Where,
 };
 use meh_proto::{
@@ -65,7 +65,7 @@ fn whatever_the_agent_picks() -> Model {
     }
 }
 
-pub async fn answers(agent: &AgentGateway, what: Ask) -> Answer {
+pub async fn answers(agent: &AgentGateway, what: Ask) -> RpcResult {
     let device = agent.device();
     agent.read(|index| may_ask(index, device, &what))?;
     match what {
@@ -76,7 +76,7 @@ pub async fn answers(agent: &AgentGateway, what: Ask) -> Answer {
             fine(agent.read(|index| usable_profiles(index, device, &its).into()))
         }),
         Ask::Projects(projects) => answer_now(projects, |its| {
-            fine(agent.read(|index| place::projects_beside(index, device, its.project)))
+            fine(agent.read(|index| placement::projects_beside(index, device, its.project)))
         }),
         Ask::Threads(threads) => answer_now(threads, |its| {
             fine(agent.read(|index| known_threads(index, device, &its)))
@@ -168,19 +168,19 @@ async fn start_below(agent: &AgentGateway, its: ask::Start) -> Result<DeviceId> 
     let is_in_another = agent.read(|index| is_below_another_project(index, &start));
     let from = from.filter(|_| !is_in_another);
     if from.is_none() && !is_in_another && !is_its_own {
-        return Err(Failure::from(WITHOUT_COMMITS).into());
+        return Err(RpcError::from(WITHOUT_COMMITS).into());
     }
     agent.start_below(*start, from, parcel).await
 }
 
 fn usable_profiles(index: &Index, asker: DeviceId, asked: &ask::Profiles) -> Vec<UsableProfile> {
     let ask::Profiles { project, only } = *asked;
-    let all = place::profiles(index, project).into_iter();
+    let all = placement::profiles(index, project).into_iter();
     let all = all.filter(|(id, _)| only.is_none_or(|only| only == *id));
     let usable = |(id, devices): (ProfileId, Vec<DeviceId>)| {
         let profile = &index.state.profiles[&id];
         let models = usable_models(index, asker, project, id);
-        let no_models_because = match place::needs_a_model(index, id) {
+        let no_models_because = match placement::needs_a_model(index, id) {
             Some(_) => Some("no model is on"),
             None if index.models.contains_key(&id) => None,
             None => Some("no device it's signed in on has listed its models yet"),
@@ -199,10 +199,10 @@ fn usable_profiles(index: &Index, asker: DeviceId, asked: &ask::Profiles) -> Vec
     all.map(usable).collect()
 }
 
-async fn pass_on_news(agent: &AgentGateway, news: order::Finished) -> Answer {
+async fn pass_on_news(agent: &AgentGateway, news: order::Finished) -> RpcResult {
     let gives_up_when_told = news.finished.line.is_some();
     match agent.tell_parent(news).await {
-        Err(gone) if gone.kind == FailureKind::NoThread && !gives_up_when_told => {
+        Err(gone) if gone.kind == RpcErrorKind::NoThread && !gives_up_when_told => {
             written::<order::Finished>(())
         }
         answer => answer,
@@ -215,7 +215,7 @@ pub async fn enclosed(agent: &AgentGateway, asked: GetEnclosed) -> Result<(About
 }
 
 fn known_computers(index: &Index, project: ProjectId) -> Vec<KnownComputer> {
-    let all = place::computers(index, project).into_iter();
+    let all = placement::computers(index, project).into_iter();
     let known = |its: Computer| KnownComputer {
         gone_ms: index.device(its.id).seen_ms,
         streams_files: streams_files(index, its.id),
@@ -240,7 +240,7 @@ fn known_threads(
     let its = index.threads.iter();
     let is_in_reach = |id, its: ProjectId| {
         its == asked.project
-            || asked.in_its_group && place::shares_a_group(&index.state, asked.project, its)
+            || asked.in_its_group && placement::shares_a_group(&index.state, asked.project, its)
             || is_related(id) && is_for(&index.state, asker, its)
     };
     let its = its.filter(|(id, listed)| is_in_reach(id, listed.project) && is_asked(id));

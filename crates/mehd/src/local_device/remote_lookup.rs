@@ -7,12 +7,12 @@ use crate::{
 };
 use meh_daemon_common::formatting::error_string;
 use meh_link::{
-    answer::{Answer, Failure, FailureKind, Request, read},
     api::{
         Ask, Commits, Listed, There, Threads,
         ask::{self, KnownThread},
         order, with_families,
     },
+    rpc::{RpcError, RpcErrorKind, RpcRequest, RpcResult, read},
 };
 use meh_proto::{
     id::{ProjectId, ThreadId},
@@ -30,7 +30,7 @@ pub(super) const RETRY_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 struct QueryState {
     last: u64,
-    waiting: HashMap<u64, oneshot::Sender<Answer>>,
+    waiting: HashMap<u64, oneshot::Sender<RpcResult>>,
 }
 
 #[derive(Default)]
@@ -56,20 +56,20 @@ enum QueryError {
     UncertainDelivery,
 }
 
-fn gateway_unreachable() -> Failure {
+fn gateway_unreachable() -> RpcError {
     let why = "meh can't reach its gateway right now";
-    Failure::new(FailureKind::Unreachable, why)
+    RpcError::new(RpcErrorKind::Unreachable, why)
 }
 
-fn uncertain_delivery_error() -> Failure {
+fn uncertain_delivery_error() -> RpcError {
     let why = "meh lost the other device before it answered. It may have done that, so look before \
                you try again";
-    Failure::new(FailureKind::Unreachable, why)
+    RpcError::new(RpcErrorKind::Unreachable, why)
 }
 
-fn with_uncertain_delivery_note(why: &Failure) -> Failure {
+fn with_uncertain_delivery_note(why: &RpcError) -> RpcError {
     let text = format!("{why}. An earlier try may have arrived, so look before you try again");
-    Failure::new(why.kind, text)
+    RpcError::new(why.kind, text)
 }
 
 type KnownThreads = BTreeMap<ThreadId, KnownThread>;
@@ -85,11 +85,11 @@ fn threads_query(project: ProjectId, with_families: bool) -> ask::Threads {
 
 pub struct ProjectThreads {
     local: Threads,
-    remote: Result<KnownThreads, Failure>,
+    remote: Result<KnownThreads, RpcError>,
 }
 
 impl ProjectThreads {
-    pub fn remote_error(&self) -> Option<&Failure> {
+    pub fn remote_error(&self) -> Option<&RpcError> {
         self.remote.as_ref().err()
     }
 
@@ -99,7 +99,7 @@ impl ProjectThreads {
         self.local.into_iter().chain(remote).collect()
     }
 
-    pub fn into_all(self) -> Result<Threads, Failure> {
+    pub fn into_all(self) -> Result<Threads, RpcError> {
         match self.remote_error() {
             Some(why) => Err(why.clone()),
             None => Ok(self.into_known()),
@@ -108,7 +108,7 @@ impl ProjectThreads {
 }
 
 impl LocalDevice {
-    pub fn gateway_unreachable() -> Failure {
+    pub fn gateway_unreachable() -> RpcError {
         gateway_unreachable()
     }
 
@@ -125,7 +125,7 @@ impl LocalDevice {
         &self,
         project: ProjectId,
         thread: ThreadId,
-    ) -> Result<Option<KnownThread>, Failure> {
+    ) -> Result<Option<KnownThread>, RpcError> {
         self.lookup_thread(project, thread, false).await
     }
 
@@ -133,7 +133,7 @@ impl LocalDevice {
         &self,
         project: ProjectId,
         thread: ThreadId,
-    ) -> Result<Option<KnownThread>, Failure> {
+    ) -> Result<Option<KnownThread>, RpcError> {
         self.lookup_thread(project, thread, true).await
     }
 
@@ -142,7 +142,7 @@ impl LocalDevice {
         project: ProjectId,
         thread: ThreadId,
         in_its_group: bool,
-    ) -> Result<Option<KnownThread>, Failure> {
+    ) -> Result<Option<KnownThread>, RpcError> {
         let asked = ask::Threads {
             project,
             only: Some([thread].into()),
@@ -152,25 +152,25 @@ impl LocalDevice {
         Ok(self.ask(asked).await?.remove(&thread))
     }
 
-    pub async fn ask<R: Request + Into<Ask>>(&self, request: R) -> Result<R::Reply, Failure> {
+    pub async fn ask<R: RpcRequest + Into<Ask>>(&self, request: R) -> Result<R::Reply, RpcError> {
         let answer = self.send_query(request.into()).await;
         read::<R>(answer.map_err(|_| gateway_unreachable())??)
     }
 
-    pub async fn ask_with_retry<R: Request + Into<Ask>>(
+    pub async fn ask_with_retry<R: RpcRequest + Into<Ask>>(
         &self,
         request: R,
-    ) -> Result<R::Reply, Failure> {
+    ) -> Result<R::Reply, RpcError> {
         let what = request.into();
         let mut gives_up = Instant::now() + RETRY_TIMEOUT;
         let mut may_have_it = false;
         loop {
             let asked = Instant::now();
             match self.send_query(what.clone()).await {
-                Ok(Err(slow)) if slow.kind == FailureKind::TimedOut => {
+                Ok(Err(slow)) if slow.kind == RpcErrorKind::TimedOut => {
                     return Err(uncertain_delivery_error());
                 }
-                Ok(Err(lost)) if may_have_it && lost.kind == FailureKind::Unreachable => {}
+                Ok(Err(lost)) if may_have_it && lost.kind == RpcErrorKind::Unreachable => {}
                 Ok(Err(why)) if may_have_it => return Err(with_uncertain_delivery_note(&why)),
                 Ok(answer) => return read::<R>(answer?),
                 Err(QueryError::UncertainDelivery) => {
@@ -189,7 +189,7 @@ impl LocalDevice {
         }
     }
 
-    fn register_query(&self, reply: oneshot::Sender<Answer>) -> u64 {
+    fn register_query(&self, reply: oneshot::Sender<RpcResult>) -> u64 {
         let mut pending = self.0.pending_queries.0.lock().unwrap();
         pending.last += 1;
         let ask = pending.last;
@@ -197,7 +197,7 @@ impl LocalDevice {
         ask
     }
 
-    pub fn resolve_query(&self, ask: u64, result: Option<Answer>) {
+    pub fn resolve_query(&self, ask: u64, result: Option<RpcResult>) {
         let reply = self
             .0
             .pending_queries
@@ -211,7 +211,7 @@ impl LocalDevice {
         }
     }
 
-    async fn send_query(&self, what: Ask) -> Result<Answer, QueryError> {
+    async fn send_query(&self, what: Ask) -> Result<RpcResult, QueryError> {
         let line = self.line().ok_or(QueryError::NotSent)?;
         let (reply, answer) = oneshot::channel();
         let ask = self.register_query(reply);
@@ -258,7 +258,7 @@ impl LocalDevice {
     fn merge_project_threads(
         &self,
         local: Threads,
-        known: Result<KnownThreads, Failure>,
+        known: Result<KnownThreads, RpcError>,
     ) -> ProjectThreads {
         let remote = known.map(|mut known| {
             known.retain(|id, its| its.listed.worker != self.own() && !local.contains_key(id));
@@ -306,7 +306,7 @@ impl LocalDevice {
         here: ThreadId,
         thread: ThreadId,
         listed: &Listed,
-    ) -> Result<String, Failure> {
+    ) -> Result<String, RpcError> {
         let commits = self.ask(order::Commits { thread }).await?;
         let repo = self.worker().local(here).map_err(error_string)?.repo;
         let computer = habitat::slug(&self.device_name(listed));

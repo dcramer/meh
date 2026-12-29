@@ -1,4 +1,4 @@
-use crate::{api::Index, place};
+use crate::{api::Index, placement};
 use meh_proto::{id::ProfileId, profile::Model, quota::Reading};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -113,7 +113,7 @@ fn for_any_model(readings: &[Reading], now_ms: u64) -> Vec<&Reading> {
 fn needs_sign_in(index: &Index, profile: ProfileId) -> bool {
     let workers = index.workers.iter();
     let mut could = workers
-        .filter(|(id, _)| place::could_run(index, **id, profile))
+        .filter(|(id, _)| placement::could_run(index, **id, profile))
         .peekable();
     could.peek().is_some() && could.all(|(_, info)| !info.is_signed_in_somehow(profile))
 }

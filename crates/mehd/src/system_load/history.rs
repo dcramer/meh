@@ -1,28 +1,28 @@
 use crate::processes::Uses;
-use meh_link::load::{Load, Moment, day_until, moment_of};
+use meh_link::system_load::{LoadSample, SystemLoad, day_until, moment_of};
 
 #[derive(Default)]
 pub struct LoadHistory {
-    moments: Vec<Moment>,
+    moments: Vec<LoadSample>,
     cpu: Vec<u8>,
     threads_cpu: Vec<u8>,
 }
 
 impl LoadHistory {
-    pub fn moments(&self) -> &[Moment] {
+    pub fn moments(&self) -> &[LoadSample] {
         &self.moments
     }
 
-    pub fn add(&mut self, now_ms: u64, load: &Load, uses: &Uses) {
+    pub fn add(&mut self, now_ms: u64, load: &SystemLoad, uses: &Uses) {
         let at_ms = moment_of(now_ms);
         let is_new = self.moments.last().is_none_or(|last| last.at_ms != at_ms);
         if is_new {
             let day = day_until(now_ms);
             self.moments
                 .retain(|it| it.at_ms != at_ms && day.contains(&it.at_ms));
-            self.moments.push(Moment {
+            self.moments.push(LoadSample {
                 at_ms,
-                ..Moment::default()
+                ..LoadSample::default()
             });
             self.cpu.clear();
             self.threads_cpu.clear();
@@ -53,20 +53,20 @@ fn average(percents: &[u8]) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::load::{MOMENT_MS, MOMENTS, Room};
+    use meh_link::system_load::{Capacity, MOMENT_MS, MOMENTS};
     use meh_proto::id::ThreadId;
 
     const NOON: u64 = 1_797_300_000_000 / MOMENT_MS * MOMENT_MS;
     const MINUTE: u64 = 60_000;
 
-    fn load(cpu_percent: u8, used: u64) -> Load {
-        Load {
+    fn load(cpu_percent: u8, used: u64) -> SystemLoad {
+        SystemLoad {
             cpu_percent,
-            memory: Room {
+            memory: Capacity {
                 left_bytes: 100 - used,
                 all_bytes: 100,
             },
-            ..Load::default()
+            ..SystemLoad::default()
         }
     }
 
@@ -84,7 +84,7 @@ mod tests {
         history.add(NOON, &load(10, 40), &uses(5, None));
         history.add(NOON + MINUTE, &load(90, 80), &uses(60, Some(70)));
         history.add(NOON + 14 * MINUTE, &load(20, 50), &uses(50, Some(10)));
-        let only = Moment {
+        let only = LoadSample {
             at_ms: NOON,
             cpu_percent: 40,
             threads_cpu_percent: Some(40),

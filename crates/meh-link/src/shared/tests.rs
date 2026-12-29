@@ -10,10 +10,10 @@ fn computer(name: &str) -> Device {
 #[test]
 fn a_suspension_says_what_was_wrong_but_not_that_the_device_was_new() {
     let mut device = computer("gpu-01");
-    device.concerns.insert(Concern::Joined, 1);
+    device.concerns.insert(TrustAlert::Joined, 1);
     assert_eq!(device.suspended_at(2).why, None);
-    device.concerns.insert(Concern::CopiedKey, 1);
-    assert_eq!(device.suspended_at(2).why, Some(Concern::CopiedKey));
+    device.concerns.insert(TrustAlert::CopiedKey, 1);
+    assert_eq!(device.suspended_at(2).why, Some(TrustAlert::CopiedKey));
 }
 
 #[test]
@@ -32,14 +32,14 @@ fn a_profile_from_a_later_meh_isnt_taken_for_a_removed_one() {
 #[test]
 fn a_concern_from_a_newer_gateway_is_still_a_concern() {
     let concerns = json!({"joined": 1, "left_the_country": 2});
-    let concerns: BTreeMap<Concern, u64> = serde_json::from_value(concerns).unwrap();
+    let concerns: BTreeMap<TrustAlert, u64> = serde_json::from_value(concerns).unwrap();
     assert_eq!(
         concerns,
-        [(Concern::Joined, 1), (Concern::Unknown, 2)].into()
+        [(TrustAlert::Joined, 1), (TrustAlert::Unknown, 2)].into()
     );
     let text = r#"{"left_the_country": 2}"#;
-    let concerns: BTreeMap<Concern, u64> = serde_json::from_str(text).unwrap();
-    assert_eq!(concerns, [(Concern::Unknown, 2)].into());
+    let concerns: BTreeMap<TrustAlert, u64> = serde_json::from_str(text).unwrap();
+    assert_eq!(concerns, [(TrustAlert::Unknown, 2)].into());
 }
 
 #[test]
@@ -146,7 +146,7 @@ fn suspending_a_device_answers_what_was_asked_about_it() {
     let mut state = State::default();
     state.devices.insert(id, computer("gpu-01"));
     let its = |state: &State| state.devices[&id].concerns.len();
-    state.devices.get_mut(&id).unwrap().concerns = [(Concern::CopiedKey, 1)].into();
+    state.devices.get_mut(&id).unwrap().concerns = [(TrustAlert::CopiedKey, 1)].into();
     state.settle(1);
     assert_eq!(its(&state), 1);
     let suspended = state.devices[&id].suspended_at(2);
@@ -154,7 +154,7 @@ fn suspending_a_device_answers_what_was_asked_about_it() {
     state.settle(3);
     assert_eq!(its(&state), 0);
     let why = state.devices[&id].suspended.unwrap().why;
-    assert_eq!(why, Some(Concern::CopiedKey), "that's still told");
+    assert_eq!(why, Some(TrustAlert::CopiedKey), "that's still told");
 }
 
 #[test]

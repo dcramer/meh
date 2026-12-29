@@ -5,7 +5,7 @@ use meh_client::{
     disk::{self, Breakdown, NAMED},
     words::bytes,
 };
-use meh_link::load::LoadReport;
+use meh_link::system_load::LoadReport;
 use meh_proto::id::DeviceId;
 
 const LINE: f32 = PANE / (NAMED + 1) as f32;

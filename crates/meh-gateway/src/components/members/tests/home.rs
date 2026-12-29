@@ -9,9 +9,9 @@ use crate::{
 };
 use meh_link::{
     api::{Listed, Report, Scope, WorkerInfo, members::ReplaceDevice, threads::DeleteThread},
-    concern::Concern,
     habitat::HabitatKind,
     shared::Project,
+    trust_alert::TrustAlert,
 };
 use meh_proto::{
     event::{Event, EventKind},
@@ -105,7 +105,7 @@ impl Home {
         let is_new = bench.edits(|state| {
             let its = state.devices.get_mut(&new.id).unwrap();
             its.name = "tower 2".into();
-            its.concerns.insert(Concern::Joined, 1);
+            its.concerns.insert(TrustAlert::Joined, 1);
         });
         is_new.unwrap();
         Self {

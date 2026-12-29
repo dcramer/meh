@@ -20,7 +20,7 @@ use meh_link::{
         usage::TurnUsed,
         work::{Key, Kind},
     },
-    keyed::{Follows, Sender},
+    scoped_http::{RedirectPolicy, ScopedHttpClient},
     shared,
 };
 use std::{collections::BTreeSet, time::Duration};
@@ -32,12 +32,12 @@ const LONGEST_RUN: Duration = Duration::from_secs(30 * 60);
 const LONGEST_POST: Duration = Duration::from_secs(60);
 
 pub struct State {
-    http: Sender,
+    http: ScopedHttpClient,
 }
 
 pub fn load() -> Result<State> {
     let http = meh_link::tls::internet().user_agent("meh");
-    let http = Sender::made(http, Follows::Never);
+    let http = ScopedHttpClient::made(http, RedirectPolicy::Never);
     let http = http.map_err(|error| GatewayError::Worker(error.to_string().into()))?;
     Ok(State { http })
 }

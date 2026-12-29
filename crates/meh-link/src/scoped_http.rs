@@ -12,14 +12,14 @@ use url::{Origin, Url};
 const MOST_HOPS: usize = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Follows {
+pub enum RedirectPolicy {
     Never,
     SameOrigin,
     AnywhereWithoutTheKey,
 }
 
 #[derive(Debug, thiserror::Error)]
-pub enum Unsent {
+pub enum AuthHttpError {
     #[error("that key can't be sent")]
     NotAHeader,
     #[error("that key is for another address")]
@@ -28,7 +28,7 @@ pub enum Unsent {
     Failed(#[from] reqwest::Error),
 }
 
-impl Unsent {
+impl AuthHttpError {
     #[must_use]
     pub fn without_url(self) -> Self {
         match self {
@@ -43,13 +43,13 @@ impl Unsent {
 }
 
 #[derive(Clone, Debug)]
-pub struct Sender {
+pub struct ScopedHttpClient {
     client: Client,
-    follows: Follows,
+    follows: RedirectPolicy,
 }
 
 #[derive(Clone)]
-pub struct Keyed {
+pub struct OriginBoundClient {
     client: Client,
     origin: Origin,
     headers: HeaderMap,
@@ -66,12 +66,12 @@ fn only_there() -> Policy {
     })
 }
 
-impl Sender {
-    pub fn made(builder: ClientBuilder, follows: Follows) -> reqwest::Result<Self> {
+impl ScopedHttpClient {
+    pub fn made(builder: ClientBuilder, follows: RedirectPolicy) -> reqwest::Result<Self> {
         let policy = match follows {
-            Follows::Never => Policy::none(),
-            Follows::SameOrigin => only_there(),
-            Follows::AnywhereWithoutTheKey => Policy::limited(MOST_HOPS),
+            RedirectPolicy::Never => Policy::none(),
+            RedirectPolicy::SameOrigin => only_there(),
+            RedirectPolicy::AnywhereWithoutTheKey => Policy::limited(MOST_HOPS),
         };
         let client = builder.redirect(policy).build()?;
         Ok(Self { client, follows })
@@ -85,39 +85,44 @@ impl Sender {
         &self,
         its: &Url,
         headers: impl IntoIterator<Item = (HeaderName, String)>,
-    ) -> Result<Keyed, Unsent> {
+    ) -> Result<OriginBoundClient, AuthHttpError> {
         let mut all = HeaderMap::new();
         for (name, value) in headers {
-            if self.follows == Follows::AnywhereWithoutTheKey && name != AUTHORIZATION {
-                return Err(Unsent::Elsewhere);
+            if self.follows == RedirectPolicy::AnywhereWithoutTheKey && name != AUTHORIZATION {
+                return Err(AuthHttpError::Elsewhere);
             }
             let value = HeaderValue::try_from(value);
-            let mut value = value.map_err(|_| Unsent::NotAHeader)?;
+            let mut value = value.map_err(|_| AuthHttpError::NotAHeader)?;
             value.set_sensitive(true);
             all.insert(name, value);
         }
-        Ok(Keyed {
+        Ok(OriginBoundClient {
             client: self.client.clone(),
             origin: its.origin(),
             headers: all,
         })
     }
 
-    pub fn with_bearer(&self, its: &Url, key: &str) -> Result<Keyed, Unsent> {
+    pub fn with_bearer(&self, its: &Url, key: &str) -> Result<OriginBoundClient, AuthHttpError> {
         self.with(its, [(AUTHORIZATION, format!("Bearer {key}"))])
     }
 
-    pub fn with_basic(&self, its: &Url, name: &str, password: &str) -> Result<Keyed, Unsent> {
+    pub fn with_basic(
+        &self,
+        its: &Url,
+        name: &str,
+        password: &str,
+    ) -> Result<OriginBoundClient, AuthHttpError> {
         let both = STANDARD.encode(format!("{name}:{password}"));
         self.with(its, [(AUTHORIZATION, format!("Basic {both}"))])
     }
 }
 
-impl Keyed {
-    pub async fn sends(&self, asks: RequestBuilder) -> Result<Response, Unsent> {
+impl OriginBoundClient {
+    pub async fn sends(&self, asks: RequestBuilder) -> Result<Response, AuthHttpError> {
         let mut request = asks.build()?;
         if request.url().origin() != self.origin {
-            let error = Unsent::Elsewhere;
+            let error = AuthHttpError::Elsewhere;
             meh_telemetry::report!(error, "a key was about to go somewhere else");
             return Err(error);
         }

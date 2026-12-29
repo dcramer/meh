@@ -133,7 +133,7 @@ async fn behind_a_proxy_nothing_goes_around_it() {
 
 #[test]
 fn a_connector_behind_a_proxy_is_left_to_the_proxy() {
-    let leads = || Leads::By(Names::pretend(([127, 0, 0, 1], 443).into()));
+    let leads = || Leads::By(PublicDnsResolver::pretend(([127, 0, 0, 1], 443).into()));
     let looks_up = |proxies: ConnectorProxies, at: &str| {
         let internet = Internet {
             connector_proxies: proxies,

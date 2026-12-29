@@ -2,7 +2,7 @@ use crate::{connectors, harness::shown, words};
 use meh_link::{
     api::{Index, profiles::SignedInAccount, sign_ins::SignInTo},
     habitat::{HabitatKind, is_signed_in_on, suits_device},
-    place,
+    placement,
     shared::Profile,
 };
 use meh_proto::{
@@ -24,7 +24,7 @@ impl Row {
 
 fn on_which(index: &Index, profile: ProfileId, on: Option<DeviceId>) -> String {
     let mut could = index.workers.keys();
-    let has_others = could.any(|id| Some(*id) != on && place::could_run(index, *id, profile));
+    let has_others = could.any(|id| Some(*id) != on && placement::could_run(index, *id, profile));
     match on.filter(|_| has_others) {
         Some(on) => format!(" on {}", index.state.device_name(on)),
         None => String::new(),

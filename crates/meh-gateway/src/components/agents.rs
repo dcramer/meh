@@ -27,7 +27,7 @@ use meh_link::{
         FoundAccount, Index, News,
         agents::{ModelsOf, ModelsSaid, Offered},
     },
-    place,
+    placement,
     release::Version,
     shared::State as Settings,
 };
@@ -196,7 +196,7 @@ pub(super) fn models_found(
     harness: Harness,
     models: Vec<Model>,
 ) -> Result<()> {
-    if !place::could_use(step.settings(), device, profile) {
+    if !placement::could_use(step.settings(), device, profile) {
         return Ok(());
     }
     let agent = step
@@ -231,7 +231,7 @@ pub fn models_said(
     let is_its = |id: &ProfileId| {
         let its = settings.profiles.get(id);
         its.is_some_and(|its| its.account.provider().is_none())
-            && place::could_use(settings, device, *id)
+            && placement::could_use(settings, device, *id)
     };
     let is_shared = |id: &ProfileId| {
         let its = settings.profiles.get(id);

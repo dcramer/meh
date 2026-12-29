@@ -1,5 +1,5 @@
 use super::{endpoint::endpoint, sign_ins::SignInTo};
-use crate::{concern::Concern, shared::SourceMark};
+use crate::{shared::SourceMark, trust_alert::TrustAlert};
 use meh_proto::{extension::ExtensionId, id::DeviceId, profile::Harness};
 use serde::{Deserialize, Serialize};
 
@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 #[serde(untagged)]
 pub enum What {
     SignIn(SignInTo),
-    Device { device: DeviceId, about: Concern },
+    Device { device: DeviceId, about: TrustAlert },
     FailedUpdate { failed_update: DeviceId },
     FailedAgent { failed_on: DeviceId, agent: Harness },
     Extension { extension: ExtensionId },
@@ -19,7 +19,7 @@ impl What {
         !matches!(
             self,
             Self::Device {
-                about: Concern::CopiedKey,
+                about: TrustAlert::CopiedKey,
                 ..
             }
         )
@@ -79,7 +79,7 @@ mod tests {
         let all: Vec<_> = index.todos.iter().map(|its| its.what).collect();
         let joined = What::Device {
             device,
-            about: Concern::Joined,
+            about: TrustAlert::Joined,
         };
         let to = SignInTo::Profile { profile, on: None };
         assert_eq!(all, [What::SignIn(to), joined]);
@@ -95,7 +95,7 @@ mod tests {
             }),
             What::Device {
                 device,
-                about: Concern::Outdated,
+                about: TrustAlert::Outdated,
             },
             What::FailedUpdate {
                 failed_update: device,

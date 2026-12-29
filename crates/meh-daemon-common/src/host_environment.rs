@@ -1,13 +1,13 @@
 use crate::timed_command;
 use meh_link::{
     api::{DEFAULT_PORT, InWsl},
+    dev_overrides,
     listen::{Entrance, Through, entrances},
-    pretend,
 };
 use std::{net::IpAddr, process::Command, sync::LazyLock};
 
 pub fn is_wsl() -> bool {
-    if pretend::name().is_some() {
+    if dev_overrides::name().is_some() {
         return std::env::var_os("WSL_DISTRO_NAME").is_some();
     }
     let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
@@ -60,7 +60,7 @@ fn is_reachable(listen: &[IpAddr], entrances: &[Entrance]) -> bool {
 }
 
 pub fn host_name() -> String {
-    let name = pretend::name().or_else(|| run_stdout(&mut Command::new("hostname")));
+    let name = dev_overrides::name().or_else(|| run_stdout(&mut Command::new("hostname")));
     let name = name.unwrap_or_default();
     let name = name.trim();
     match name.split('.').next().filter(|name| !name.is_empty()) {

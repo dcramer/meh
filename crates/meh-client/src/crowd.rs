@@ -6,8 +6,8 @@ use meh_link::{
         todos::{Todo, What},
         updates::{Act, UpdateState},
     },
-    concern::Concern,
     hardware::{Compute, Gpu, Hardware, Maker, RunsOn, Use},
+    trust_alert::TrustAlert,
 };
 use meh_proto::{
     id::{ConnectorId, DeviceId, ProfileId, ProjectId},
@@ -112,7 +112,7 @@ struct Member {
 
 impl Crowd {
     pub fn pretended() -> Option<Self> {
-        let size = meh_link::pretend::crowd()?;
+        let size = meh_link::dev_overrides::crowd()?;
         Some(Self::of(size, AFTER_ANY_REAL_ONE_MS))
     }
 
@@ -227,10 +227,10 @@ impl Crowd {
         let extensions = extensions.filter_map(|id| id.parse().ok()).take(2);
         let extensions = extensions.map(|extension| What::Extension { extension });
         let all = of(0, 1)
-            .map(about(Concern::CopiedKey))
-            .chain(of(1, 4).map(about(Concern::Joined)))
+            .map(about(TrustAlert::CopiedKey))
+            .chain(of(1, 4).map(about(TrustAlert::Joined)))
             .chain(signed_out)
-            .chain(of(12, 5).map(about(Concern::Outdated)))
+            .chain(of(12, 5).map(about(TrustAlert::Outdated)))
             .chain(failed)
             .chain(agents)
             .chain(extensions);

@@ -11,7 +11,7 @@ use meh_link::{
         usage::Periods,
     },
     client::ClientError,
-    find::score,
+    thread_search::score,
 };
 use meh_proto::id::{DeviceId, ProfileId, ProjectId, ThreadId};
 

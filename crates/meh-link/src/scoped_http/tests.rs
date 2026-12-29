@@ -34,13 +34,13 @@ async fn a_service(leads_to: Option<String>) -> (Url, Heard) {
     (at.parse().unwrap(), heard)
 }
 
-fn sender(follows: Follows) -> Sender {
-    Sender::made(internet(), follows).unwrap()
+fn sender(follows: RedirectPolicy) -> ScopedHttpClient {
+    ScopedHttpClient::made(internet(), follows).unwrap()
 }
 
 #[tokio::test]
 async fn a_key_only_goes_where_its_for() {
-    let sender = sender(Follows::Never);
+    let sender = sender(RedirectPolicy::Never);
     let its = Url::parse("https://acme.dev/api").unwrap();
     let keyed = sender.with_bearer(&its, "sk-1").unwrap();
     for elsewhere in [
@@ -51,14 +51,14 @@ async fn a_key_only_goes_where_its_for() {
         "https://acme.dev@evil.dev/api",
     ] {
         let sent = keyed.sends(sender.client().get(elsewhere)).await;
-        assert!(matches!(sent, Err(Unsent::Elsewhere)), "{elsewhere}");
+        assert!(matches!(sent, Err(AuthHttpError::Elsewhere)), "{elsewhere}");
     }
 }
 
 #[tokio::test]
 async fn a_key_goes_in_last() {
     let (at, heard) = a_service(None).await;
-    let sender = sender(Follows::Never);
+    let sender = sender(RedirectPolicy::Never);
     let keyed = sender.with_bearer(&at, "sk-1").unwrap();
     let asks = sender.client().get(at).header(AUTHORIZATION, "another");
     keyed.sends(asks).await.unwrap();
@@ -71,12 +71,16 @@ async fn a_key_never_follows_to_somewhere_else() {
     let (other, others) = a_service(None).await;
     let elsewhere = || others.lock().unwrap().pop();
     for (leads_to, follows, arrives) in [
-        (other.to_string(), Follows::Never, 1),
-        (other.to_string(), Follows::SameOrigin, 1),
-        (other.to_string(), Follows::AnywhereWithoutTheKey, 1),
-        ("/there".to_owned(), Follows::AnywhereWithoutTheKey, 2),
-        ("/there".to_owned(), Follows::SameOrigin, 2),
-        ("/there".to_owned(), Follows::Never, 1),
+        (other.to_string(), RedirectPolicy::Never, 1),
+        (other.to_string(), RedirectPolicy::SameOrigin, 1),
+        (other.to_string(), RedirectPolicy::AnywhereWithoutTheKey, 1),
+        (
+            "/there".to_owned(),
+            RedirectPolicy::AnywhereWithoutTheKey,
+            2,
+        ),
+        ("/there".to_owned(), RedirectPolicy::SameOrigin, 2),
+        ("/there".to_owned(), RedirectPolicy::Never, 1),
     ] {
         let (at, heard) = a_service(Some(leads_to)).await;
         let sender = sender(follows);
@@ -86,7 +90,7 @@ async fn a_key_never_follows_to_somewhere_else() {
         let heard = heard.lock().unwrap();
         assert_eq!(heard.len(), arrives);
         assert!(heard.iter().all(|(_, key)| key.is_some()));
-        let came = follows == Follows::AnywhereWithoutTheKey && arrives == 1;
+        let came = follows == RedirectPolicy::AnywhereWithoutTheKey && arrives == 1;
         assert_eq!(elsewhere(), came.then(|| ("/".to_owned(), None)));
     }
 }
@@ -94,9 +98,9 @@ async fn a_key_never_follows_to_somewhere_else() {
 #[test]
 fn what_no_header_can_hold_is_refused_and_a_key_is_never_printed() {
     let at = Url::parse("https://acme.dev").unwrap();
-    let sender = sender(Follows::Never);
+    let sender = sender(RedirectPolicy::Never);
     let odd = sender.with_bearer(&at, "sk\n1");
-    assert!(matches!(odd, Err(Unsent::NotAHeader)));
+    assert!(matches!(odd, Err(AuthHttpError::NotAHeader)));
     let keyed = sender.with_bearer(&at, "sk-1").unwrap();
     assert!(!format!("{:?}", keyed.headers).contains("sk-1"));
 }

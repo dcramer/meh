@@ -4,9 +4,9 @@ use meh_link::{
         devices::FollowNews,
         moving::{CancelMove, MoveGateway},
     },
-    concern::{Concern, Suspended},
     keys::DeviceKey,
     shared::Device,
+    trust_alert::{Suspended, TrustAlert},
 };
 use std::collections::BTreeSet;
 
@@ -189,7 +189,7 @@ fn a_ticket_is_for_one_gateway_and_one_move() {
     let app = settings.joins(DeviceKind::App);
     let ticket = access.expect(app, before);
     access.begins_to_arrive(before, &ticket).unwrap();
-    settings.device(app).concerns = [(Concern::Joined, 1)].into();
+    settings.device(app).concerns = [(TrustAlert::Joined, 1)].into();
     access.ends_for_who_is_out(&settings.0);
     assert!(access.takes_from(before, &ticket).is_err(), "also halfway");
     settings.device(app).concerns.clear();
@@ -215,7 +215,7 @@ fn one_in_doubt_and_the_gateway_itself_are_told_so() {
     access.not_the_gateway(app).unwrap();
     not_itself(access.own(), app).unwrap();
 
-    settings.device(app).concerns = [(Concern::Joined, 1)].into();
+    settings.device(app).concerns = [(TrustAlert::Joined, 1)].into();
     let alone = why(access.beyond_doubt(&settings.0, app));
     assert!(alone.contains("this device itself"), "{alone}");
     assert!(!alone.contains("Answer it"), "nobody can: {alone}");
@@ -232,7 +232,7 @@ fn one_in_doubt_and_the_gateway_itself_are_told_so() {
     }
     let gone = DeviceId::made_at(1);
     assert!(access.beyond_doubt(&settings.0, gone).is_err());
-    settings.device(access.own()).concerns = [(Concern::Joined, 1)].into();
+    settings.device(access.own()).concerns = [(TrustAlert::Joined, 1)].into();
     let own = access.beyond_doubt(&settings.0, access.own());
     own.expect("whoever is at the gateway is you");
     assert!(why(access.not_the_gateway(access.own())).contains("your gateway"));

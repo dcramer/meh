@@ -1,5 +1,5 @@
 use crate::{
-    problem::{self, Exit, Problem},
+    cli_error::{self, CliError, ExitCode},
     process::{Process, pipes},
     program_lookup, search_path,
 };
@@ -90,12 +90,12 @@ pub struct Drawn {
 }
 
 impl Page {
-    pub async fn draw(&self) -> problem::Result<Drawn> {
+    pub async fn draw(&self) -> cli_error::Result<Drawn> {
         let program = installed().await.ok_or_else(no_chrome)?;
         self.draw_with(&program, DRAWS_WITHIN).await
     }
 
-    async fn draw_with(&self, program: &Path, within: Duration) -> problem::Result<Drawn> {
+    async fn draw_with(&self, program: &Path, within: Duration) -> cli_error::Result<Drawn> {
         within_chrome(program, within, async |chrome| chrome.draw(self).await).await
     }
 
@@ -125,7 +125,7 @@ pub async fn within_chrome<T>(
     program: &Path,
     within: Duration,
     does: impl AsyncFnOnce(&mut Chrome) -> Result<T, String>,
-) -> problem::Result<T> {
+) -> cli_error::Result<T> {
     let turn = DRAWING.acquire().await.map_err(error_string)?;
     let profile = Profile(TempDir::new().map_err(error_string)?);
     let errors = File::create(profile.0.join(ERRORS)).map_err(error_string)?;
@@ -178,10 +178,10 @@ pub async fn within_chrome<T>(
     })
 }
 
-fn no_chrome() -> Problem {
-    Problem {
-        exit: Exit::Refused,
-        ..Problem::from("there's no Chrome on this device to draw it with")
+fn no_chrome() -> CliError {
+    CliError {
+        exit: ExitCode::Refused,
+        ..CliError::from("there's no Chrome on this device to draw it with")
     }
     .hint("html_show without a check. Don't install one for this")
 }

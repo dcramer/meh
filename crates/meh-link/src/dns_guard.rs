@@ -3,8 +3,8 @@ mod nat64;
 mod tests;
 
 use crate::{
+    dev_overrides,
     listen::{is_nearby, is_public},
-    pretend,
 };
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use std::{
@@ -34,7 +34,7 @@ pub type Looking = Pin<Box<dyn Future<Output = io::Result<Vec<IpAddr>>> + Send>>
 pub type LookUp = Arc<dyn Fn(String) -> Looking + Send + Sync>;
 
 #[derive(Clone)]
-pub struct Names {
+pub struct PublicDnsResolver {
     look_up: LookUp,
     is_nearby: fn(IpAddr) -> bool,
     pretend: Option<SocketAddr>,
@@ -75,14 +75,14 @@ pub fn was_kept_from_cloud_metadata(error: &(dyn Error + 'static)) -> bool {
 }
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
-pub enum Unreached {
+pub enum ConnectError {
     #[error("{NotPublic}")]
     NotPublic,
     #[error("{0}")]
     Failed(String),
 }
 
-impl Names {
+impl PublicDnsResolver {
     pub fn of(look_up: LookUp, is_nearby: fn(IpAddr) -> bool, pretend: Option<SocketAddr>) -> Self {
         Self {
             look_up,
@@ -98,7 +98,7 @@ impl Names {
     }
 
     pub fn here() -> Self {
-        let pretends = pretend::internet().map(Self::pretend);
+        let pretends = dev_overrides::internet().map(Self::pretend);
         pretends.unwrap_or_else(|| {
             let look_up: LookUp = Arc::new(|name| Box::pin(addresses_of(name)));
             Self::of(look_up, is_nearby, None)
@@ -203,21 +203,21 @@ impl Names {
         true
     }
 
-    pub async fn reaches(&self, name: &str, port: u16) -> Result<TcpStream, Unreached> {
-        let failed = |why: io::Error| Unreached::Failed(why.to_string());
-        let mut ended = Unreached::NotPublic;
+    pub async fn reaches(&self, name: &str, port: u16) -> Result<TcpStream, ConnectError> {
+        let failed = |why: io::Error| ConnectError::Failed(why.to_string());
+        let mut ended = ConnectError::NotPublic;
         for address in self.safe_ones(name, port).await.map_err(failed)? {
             match timeout(CONNECTS_WITHIN, TcpStream::connect(address)).await {
                 Ok(Ok(stream)) => return Ok(stream),
                 Ok(Err(why)) => ended = failed(why),
-                Err(_) => ended = Unreached::Failed("it took too long".to_owned()),
+                Err(_) => ended = ConnectError::Failed("it took too long".to_owned()),
             }
         }
         Err(ended)
     }
 }
 
-impl Resolve for Names {
+impl Resolve for PublicDnsResolver {
     fn resolve(&self, name: Name) -> Resolving {
         let names = self.clone();
         Box::pin(async move {
@@ -240,7 +240,7 @@ impl AllButCloudMetadata {
         }
     }
 
-    pub fn as_looked_up_by(names: &Names) -> Self {
+    pub fn as_looked_up_by(names: &PublicDnsResolver) -> Self {
         Self {
             look_up: names.look_up.clone(),
         }

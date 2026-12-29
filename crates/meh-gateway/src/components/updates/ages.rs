@@ -9,8 +9,8 @@ use crate::{
 };
 use meh_link::{
     api::{Index, WorkerInfo, updates::Updating},
-    concern::Concern,
     release::{MAY_BE_BEHIND, Version},
+    trust_alert::TrustAlert,
 };
 use meh_proto::id::DeviceId;
 use std::{
@@ -144,11 +144,11 @@ pub fn is_current(step: &mut Step, worker: DeviceId, info: &WorkerInfo) -> Resul
 
 pub fn is_outdated(step: &mut Step, worker: DeviceId, is_outdated: bool) -> Result<()> {
     if is_outdated {
-        return raise(step, worker, Concern::Outdated).map(drop);
+        return raise(step, worker, TrustAlert::Outdated).map(drop);
     }
     step.edit(|state| {
         if let Some(device) = state.devices.get_mut(&worker) {
-            device.concerns.remove(&Concern::Outdated);
+            device.concerns.remove(&TrustAlert::Outdated);
         }
         Ok(())
     })

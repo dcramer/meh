@@ -12,7 +12,6 @@ use crate::{
 };
 use axum::body::to_bytes;
 use meh_link::{
-    answer::read,
     api::{
         Ask, HeldMessage, PutAway, ask,
         members::{RemoveDevice, ReplaceDevice, ResumeDevice, SuspendDevice},
@@ -20,6 +19,7 @@ use meh_link::{
     },
     icons::sum_of,
     pairing::DeviceKind,
+    rpc::read,
 };
 use meh_proto::{
     content::{Data, Looks},
@@ -303,8 +303,8 @@ impl Queue {
         meh_testing::comes_to_rest().await;
     }
 
-    pub(super) async fn refuses(&self, order: u64, kind: FailureKind) {
-        let why = Failure::new(kind, "no");
+    pub(super) async fn refuses(&self, order: u64, kind: RpcErrorKind) {
+        let why = RpcError::new(kind, "no");
         self.home.near.refuses(&self.home.gateway, order, why);
         meh_testing::comes_to_rest().await;
     }
@@ -384,7 +384,7 @@ async fn a_refusal_of_older_words_doesnt_count_against_newer_ones() {
     queue.comes_back_at(5);
     let came = queue.comes().await;
     queue.edits(laptop, 10, "Better").await.unwrap();
-    queue.refuses(came.order, FailureKind::MovedOn).await;
+    queue.refuses(came.order, RpcErrorKind::MovedOn).await;
     assert_eq!(queue.why_not(), [None]);
     queue.takes(laptop, send(10, "Better", Some(5))).await;
     queue.takes(laptop, rewords(10, "Better")).await;
@@ -508,7 +508,7 @@ async fn what_is_sent_again_doesnt_hide_a_question_from_the_one_behind_it() {
     queue.writes(phone, 11, "Second", None).await;
     queue.comes_back_at(7);
     let came = queue.comes().await;
-    queue.refuses(came.order, FailureKind::Asked).await;
+    queue.refuses(came.order, RpcErrorKind::Asked).await;
     let whys = [ASKED, BEHIND].map(|why| Some(why.to_owned()));
     assert_eq!(queue.why_not(), whys);
     queue.nothing_comes().await;
@@ -550,14 +550,14 @@ async fn new_words_the_agent_didnt_get_stay_and_hold_up_what_follows() {
     queue.edits(laptop, 10, "Better").await.unwrap();
     queue.answers(sent.order).await;
     let change = queue.comes().await;
-    queue.refuses(change.order, FailureKind::Taken).await;
+    queue.refuses(change.order, RpcErrorKind::Taken).await;
     let whys = ["It got this before you changed it.", BEHIND];
     assert_eq!(queue.why_not(), whys.map(|why| Some(why.to_owned())));
     queue.nothing_comes().await;
 
     queue.removes(10).await.unwrap();
     let removal = queue.comes().await;
-    queue.refuses(removal.order, FailureKind::Taken).await;
+    queue.refuses(removal.order, RpcErrorKind::Taken).await;
     assert_eq!(queue.why_not(), [Some(ALONE.to_owned())]);
     queue.sends_again(laptop, 11).await.unwrap();
     queue.takes(laptop, send_after(&[10], 11, "Second")).await;
@@ -611,7 +611,7 @@ async fn removing_what_wasnt_sent_leaves_the_next_alone_and_only_that() {
     );
     queue.comes_back_at(5);
     let came = queue.comes().await;
-    queue.refuses(came.order, FailureKind::MovedOn).await;
+    queue.refuses(came.order, RpcErrorKind::MovedOn).await;
     queue.removes(11).await.unwrap();
     let whys = |whys: &[&str]| -> Vec<_> { whys.iter().map(|it| Some((*it).into())).collect() };
     assert_eq!(queue.why_not(), whys(&[MOVED_ON, BEHIND, BEHIND]));
@@ -705,7 +705,7 @@ async fn new_words_it_didnt_get_go_as_a_new_message_which_isnt_news_to_the_next(
     queue.edits(laptop, 10, "Better").await.unwrap();
     queue.answers(sent.order).await;
     let change = queue.comes().await;
-    queue.refuses(change.order, FailureKind::Taken).await;
+    queue.refuses(change.order, RpcErrorKind::Taken).await;
 
     queue.sends_again(laptop, 10).await.unwrap();
     let again = queue.comes().await;
@@ -794,7 +794,7 @@ async fn sending_again_brings_an_archived_thread_back() {
     queue.writes(laptop, 10, "First", None).await;
     queue.comes_back_at(5);
     let came = queue.comes().await;
-    queue.refuses(came.order, FailureKind::Archived).await;
+    queue.refuses(came.order, RpcErrorKind::Archived).await;
     let mut archived = queue.at(6);
     archived.archived = Some(Archived::ByHand);
     let its = [(queue.home.start.id, archived)];
@@ -861,14 +861,14 @@ async fn people_can_only_remove_or_send_again_what_an_agent_wrote() {
     let before = queue.held();
     assert_eq!(
         kind(queue.edits(laptop, 10, "Better").await),
-        FailureKind::Other
+        RpcErrorKind::Other
     );
-    assert_eq!(kind(queue.begins(10, 1).await), FailureKind::Other);
+    assert_eq!(kind(queue.begins(10, 1).await), RpcErrorKind::Other);
     assert_eq!(queue.held(), before);
 
     queue.comes_back_at(5);
     let came = queue.comes().await;
-    queue.refuses(came.order, FailureKind::Other).await;
+    queue.refuses(came.order, RpcErrorKind::Other).await;
     let came = queue.comes().await;
     assert_eq!(came.command, tell(11, "Second"));
     queue.home.is_off();
@@ -887,12 +887,12 @@ async fn an_agents_message_isnt_in_line_with_peoples() {
     queue.writes(laptop, 12, "Third", None).await;
     queue.comes_back_at(5);
     let came = queue.comes().await;
-    queue.refuses(came.order, FailureKind::MovedOn).await;
+    queue.refuses(came.order, RpcErrorKind::MovedOn).await;
     let (moved_on, behind) = (Some(MOVED_ON.to_owned()), Some(BEHIND.to_owned()));
     assert_eq!(queue.why_not(), [moved_on.clone(), None, behind.clone()]);
     let came = queue.comes().await;
     assert_eq!(came.command, tell(11, "Second"));
-    queue.refuses(came.order, FailureKind::Other).await;
+    queue.refuses(came.order, RpcErrorKind::Other).await;
 
     let telling = queue.telling(13, "Fourth");
     let came = queue.comes().await;
@@ -1150,7 +1150,7 @@ async fn a_picture_goes_with_its_message_also_under_a_new_id() {
     let came = queue.comes().await;
     queue.answers(came.order).await;
     let came = queue.comes().await;
-    queue.refuses(came.order, FailureKind::Taken).await;
+    queue.refuses(came.order, RpcErrorKind::Taken).await;
     let before = queue.held()[0].id;
 
     queue.home.is_off();

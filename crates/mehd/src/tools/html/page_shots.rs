@@ -1,5 +1,5 @@
 use super::chrome::{Chrome, DRAWS_WITHIN, IS_DRAWN, LOOK, answers, installed, within_chrome};
-use crate::problem;
+use crate::cli_error;
 use meh_extensions::{PageState, render_sample};
 use meh_link::{
     api::views::{ActionResult, PageFiles},
@@ -116,7 +116,7 @@ async fn take_shots(
     program: &Path,
     page: &SampledPage,
     render: &RenderPage,
-) -> problem::Result<Outcome> {
+) -> cli_error::Result<Outcome> {
     let shoot = async |chrome: &mut Chrome| {
         let mut outcome = Outcome::default();
         for viewport in &VIEWPORTS {

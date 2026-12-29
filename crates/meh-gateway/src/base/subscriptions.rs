@@ -248,8 +248,8 @@ mod tests {
     use super::*;
     use meh_link::{
         api::{WorkerInfo, devices::DeviceIs, profiles::Room},
-        load::Load,
         shared::Profile,
+        system_load::SystemLoad,
     };
     use meh_proto::{
         id::ProfileId,
@@ -262,7 +262,7 @@ mod tests {
         let mut subscriptions = Subscriptions::new(Index::default());
         let (mut index, mut updates) = subscriptions.subscribe_with_snapshot();
         let (worker, client) = (DeviceId::made_at(1), DeviceId::made_at(2));
-        let load = Load::default();
+        let load = SystemLoad::default();
         subscriptions.publish(News::Load { worker, load });
         subscriptions.send_to_client(client, News::NotificationsSeen { at_ms: 7 });
         let (to, event) = updates.try_recv().unwrap();

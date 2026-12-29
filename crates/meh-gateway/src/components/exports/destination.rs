@@ -14,7 +14,7 @@ use crate::{
 use meh_daemon_common::{internet::at_most, mcp::Hidden};
 use meh_link::{
     api::exports::{Destination, GoesTo, key_as_sent},
-    keyed,
+    scoped_http,
     shared::ExportTo,
 };
 use prost::Message;
@@ -27,7 +27,7 @@ const LONGEST_REASON: usize = 200;
 const LARGEST_ANSWER: usize = 4 * 1024;
 
 pub(super) struct Sender {
-    http: keyed::Sender,
+    http: scoped_http::ScopedHttpClient,
     to: Destination,
     key: Option<String>,
     pub(super) dialect: Dialect,

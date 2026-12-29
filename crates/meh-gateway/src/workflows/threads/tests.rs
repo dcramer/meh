@@ -32,7 +32,6 @@ use crate::{
 use axum::http::HeaderMap;
 use futures_core::Stream as _;
 use meh_link::{
-    answer::{Failure, FailureKind},
     api::{
         ForThread, Listed, Report, Scope, StartThread, ThreadCommand, What, WorkerInfo, order,
         parcels::Parcel,
@@ -42,6 +41,7 @@ use meh_link::{
             SendMessage, StopThread, StopTrial, There,
         },
     },
+    rpc::{RpcError, RpcErrorKind},
     shared::{Profile, Project, Where},
 };
 use meh_proto::{
@@ -302,9 +302,9 @@ fn is_reading(what: &What) -> bool {
     matches!(what, What::Read(_))
 }
 
-fn kind<T: std::fmt::Debug>(refused: Result<T>) -> FailureKind {
+fn kind<T: std::fmt::Debug>(refused: Result<T>) -> RpcErrorKind {
     match refused {
-        Err(GatewayError::Worker(Failure { kind, .. })) => kind,
+        Err(GatewayError::Worker(RpcError { kind, .. })) => kind,
         other => panic!("{other:?}"),
     }
 }
@@ -339,7 +339,7 @@ async fn files_only_go_to_a_device_that_takes_them() {
     home.says_hello(&home.near, true);
     let start = home.start.clone();
     let refused = starts(&home.gateway, None, start, None, parcel()).await;
-    assert_eq!(kind(refused), FailureKind::TooOld);
+    assert_eq!(kind(refused), RpcErrorKind::TooOld);
     assert!(home.near.wasnt_asked(start_of(its)));
 
     home.is_older = false;
@@ -359,7 +359,7 @@ async fn files_only_go_to_a_device_that_takes_them() {
         seen: None,
     };
     let told = send_or_queue(&home.gateway, None, its, said, parcel());
-    assert_eq!(kind(told.await), FailureKind::TooOld);
+    assert_eq!(kind(told.await), RpcErrorKind::TooOld);
     assert!(
         home.near
             .wasnt_asked(|what| matches!(what, What::Thread(_)))
@@ -407,13 +407,13 @@ async fn an_edit_gets_through_a_link_that_drops_and_only_to_a_device_that_knows_
     home.near.is_asked(edits()).await;
     home.link_drops();
     let order = home.near.is_asked(edits()).await;
-    let why = Failure::new(FailureKind::Taken, "the agent has it");
+    let why = RpcError::new(RpcErrorKind::Taken, "the agent has it");
     home.near.refuses(&home.gateway, order, why);
-    assert_eq!(kind(soon(sending).await.unwrap()), FailureKind::Taken);
+    assert_eq!(kind(soon(sending).await.unwrap()), RpcErrorKind::Taken);
 
     home.is_not_updated();
     let refused = soon(begins(&home)).await.unwrap();
-    assert_eq!(kind(refused), FailureKind::TooOld);
+    assert_eq!(kind(refused), RpcErrorKind::TooOld);
     assert!(home.near.wasnt_asked(begin()));
 }
 
@@ -425,7 +425,7 @@ async fn a_start_its_device_refused_may_go_to_another() {
     let order = home.near.is_asked(start_of(its)).await;
     let why = "it couldn't be cloned".into();
     home.near.refuses(&home.gateway, order, why);
-    assert_eq!(kind(soon(starting).await.unwrap()), FailureKind::Other);
+    assert_eq!(kind(soon(starting).await.unwrap()), RpcErrorKind::Other);
 
     home.restarts();
     home.says_hello(&home.near, false);
@@ -481,7 +481,7 @@ async fn a_start_that_comes_after_its_thread_was_deleted_is_refused() {
     home.deletes().await.unwrap();
     for _ in 0..2 {
         let refused = soon(home.starts()).await.unwrap();
-        assert_eq!(kind(refused), FailureKind::Gone);
+        assert_eq!(kind(refused), RpcErrorKind::Gone);
         home.restarts();
         home.says_hello(&home.near, true);
     }
@@ -495,10 +495,10 @@ async fn what_a_device_says_was_deleted_isnt_started_elsewhere() {
     let its = home.start.id;
     let starting = home.starts();
     let order = home.near.is_asked(start_of(its)).await;
-    let why = Failure::new(FailureKind::Gone, "this thread was deleted");
+    let why = RpcError::new(RpcErrorKind::Gone, "this thread was deleted");
     home.near.refuses(&home.gateway, order, why);
     soon(starting).await.unwrap().unwrap_err();
-    assert_eq!(kind(soon(home.starts()).await.unwrap()), FailureKind::Gone);
+    assert_eq!(kind(soon(home.starts()).await.unwrap()), RpcErrorKind::Gone);
 }
 
 #[tokio::test]
@@ -573,7 +573,7 @@ async fn what_waited_for_an_older_device_goes_unless_it_came_or_the_thread_moved
     for (since, goes) in [
         (None, Ok(true)),
         (Some(came), Ok(false)),
-        (Some(archived), Err(FailureKind::Archived)),
+        (Some(archived), Err(RpcErrorKind::Archived)),
     ] {
         let mut home = Home::new();
         home.is_not_updated();
@@ -1418,7 +1418,7 @@ async fn a_held_message_refused_by_the_worker_is_marked_not_sent_and_holds_the_n
 
     let mut news = home.gateway.with(|core| core.index.subscribe());
     let order = home.near.is_asked(message(first)).await;
-    let why = Failure::new(FailureKind::MovedOn, "moved on");
+    let why = RpcError::new(RpcErrorKind::MovedOn, "moved on");
     home.near.refuses(&home.gateway, order, why);
 
     soon(async {

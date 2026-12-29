@@ -13,12 +13,12 @@ use axum::{
 };
 use meh_daemon_common::media::{Found, Its};
 use meh_link::{
-    answer::{Failure, FailureKind},
     api::{
         files::{ABOUT, About, GetEnclosed, GetFile, Had, Wanted},
         threads::{GetBlob, GetVersion, ThreadsThere, Version},
     },
     icons::sum_of,
+    rpc::{RpcError, RpcErrorKind},
 };
 use meh_proto::id::{BlobId, ThreadId};
 
@@ -90,7 +90,7 @@ pub(super) async fn get_version(
             Version::Preview if makes(|its| its.makes_previews) => Wanted::Preview { thread, blob },
             Version::Preview => {
                 let why = "that device makes no previews yet. Update meh there";
-                return Err(GatewayError::from(Failure::new(FailureKind::TooOld, why)));
+                return Err(GatewayError::from(RpcError::new(RpcErrorKind::TooOld, why)));
             }
             Version::Light if makes(|its| its.makes_light) => Wanted::Light { thread, blob },
             Version::Light => Wanted::Attached { thread, blob },

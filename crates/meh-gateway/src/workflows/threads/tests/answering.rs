@@ -187,7 +187,7 @@ async fn words_that_came_too_late_stay_and_hold_up_nothing() {
     queue.says(phone, "The one in the hall").await.unwrap();
     queue.comes_back_at(8);
     let came = queue.comes().await;
-    queue.refuses(came.order, FailureKind::Other).await;
+    queue.refuses(came.order, RpcErrorKind::Other).await;
     let [held] = &queue.held()[..] else {
         panic!("{:?}", queue.held());
     };
@@ -231,7 +231,7 @@ async fn a_choice_that_came_too_late_leaves_nothing() {
     queue.says(queue.phone, "Left").await.unwrap();
     queue.comes_back_at(8);
     let came = queue.comes().await;
-    queue.refuses(came.order, FailureKind::Other).await;
+    queue.refuses(came.order, RpcErrorKind::Other).await;
     assert_eq!((queue.held(), queue.held_answer()), (vec![], None));
 }
 
@@ -301,7 +301,7 @@ async fn a_question_opens_again_if_its_answer_wasnt_taken() {
     queue.comes_back_asking(5);
     let came = queue.comes().await;
     assert_eq!(queue.open(), None);
-    queue.refuses(came.order, FailureKind::Other).await;
+    queue.refuses(came.order, RpcErrorKind::Other).await;
     assert_eq!(queue.open(), Some(asked()));
     assert_eq!(queue.held_answer(), None);
 }
@@ -312,7 +312,7 @@ async fn a_question_opens_again_if_who_answered_is_removed_before_it_went() {
     queue.says(queue.phone, "Left").await.unwrap();
     queue.comes_back_asking(5);
     let came = queue.comes().await;
-    queue.refuses(came.order, FailureKind::Unreachable).await;
+    queue.refuses(came.order, RpcErrorKind::Unreachable).await;
     assert_eq!(queue.open(), None, "it goes again later");
     queue.sets(RemoveDevice {
         device: queue.phone,
@@ -354,7 +354,7 @@ async fn a_question_opens_again_also_on_the_device_that_took_its_thread_over() {
         let order = queue.home.far.is_asked(is_answer).await;
         assert_eq!(queue.home.listed().worker, far);
         assert_eq!(queue.open(), None);
-        let why = Failure::new(FailureKind::Other, "no");
+        let why = RpcError::new(RpcErrorKind::Other, "no");
         queue.home.far.refuses(&queue.home.gateway, order, why);
         meh_testing::comes_to_rest().await;
         assert_eq!(queue.open(), Some(asked()), "{is_replaced}");
@@ -381,7 +381,7 @@ async fn a_question_that_opens_again_rings_though_its_thread_is_unread() {
     queue.says(queue.phone, "Left").await.unwrap();
     queue.home.comes_back_with(&its);
     let came = queue.comes().await;
-    queue.refuses(came.order, FailureKind::Other).await;
+    queue.refuses(came.order, RpcErrorKind::Other).await;
     assert_eq!(queue.open(), Some(asked()));
     assert!(is_unread(&queue));
 }
@@ -404,7 +404,7 @@ async fn an_answer_to_the_next_question_waits_behind_the_one_before() {
     queue.home.comes_back_with(&next);
     let came = queue.comes().await;
     assert_eq!((came.by, came.command), (Some(phone), answers("The hall")));
-    queue.refuses(came.order, FailureKind::Other).await;
+    queue.refuses(came.order, RpcErrorKind::Other).await;
     queue.takes(laptop, answers_to(asked_next(), "Right")).await;
     let words = vec![Block::text("The hall")];
     assert_eq!(queue.words_not_sent(), [(words, Some("No.".to_owned()))]);
@@ -440,7 +440,7 @@ async fn a_choice_stays_one_though_its_question_closed_on_the_way() {
     soon(going).await.unwrap().unwrap();
     queue.comes_back_at(7);
     let came = queue.comes().await;
-    queue.refuses(came.order, FailureKind::Other).await;
+    queue.refuses(came.order, RpcErrorKind::Other).await;
     assert_eq!((queue.held(), queue.held_answer()), (vec![], None));
 }
 
@@ -453,7 +453,7 @@ async fn words_stay_though_their_thread_was_archived() {
     let its = [(queue.home.start.id, archived)];
     queue.home.comes_back_with(&its);
     let came = queue.comes().await;
-    queue.refuses(came.order, FailureKind::Archived).await;
+    queue.refuses(came.order, RpcErrorKind::Archived).await;
     let words = vec![Block::text("The hall")];
     let why = Some("This thread was archived.".to_owned());
     assert_eq!(queue.words_not_sent(), [(words, why)]);
@@ -468,9 +468,9 @@ async fn what_waits_behind_one_that_was_removed_isnt_sent_across_a_late_answer()
     queue.comes_back_at(8);
     let came = queue.comes().await;
     queue.writes(laptop, 11, "Two", None).await;
-    queue.refuses(came.order, FailureKind::Other).await;
+    queue.refuses(came.order, RpcErrorKind::Other).await;
     let came = queue.comes().await;
-    queue.refuses(came.order, FailureKind::MovedOn).await;
+    queue.refuses(came.order, RpcErrorKind::MovedOn).await;
     queue.removes(10).await.unwrap();
     let whys = queue.why_not();
     assert!(whys.iter().all(Option::is_some), "{whys:?}");

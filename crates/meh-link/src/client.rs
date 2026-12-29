@@ -10,16 +10,17 @@ use crate::{
         moving::SendGateway,
         proof_of_key,
     },
+    compression::{DeflateDecoder, ENCODING},
+    copy::CHECK_ITS_THERE,
     keys::{DeviceKey, PublicKey, Purpose},
     listen::{MOST_ADDRESSES, for_others, is_itself},
     pairing::{Bytes, CODE_LIFETIME_MS, Code, Fingerprint, Introduction, Joining, PairError},
     receipt::Receipts,
     release::{BuildNumber, Version},
     shared::State,
-    squeeze::{ENCODING, Unsqueezes},
     tls,
-    words::CHECK_ITS_THERE,
 };
+use endpoint_pool::{ActiveEndpoint, EndpointPool};
 use meh_proto::{compat_serde::lenient, id::DeviceId};
 use reqwest::{
     Method, Response, StatusCode,
@@ -36,13 +37,12 @@ use tokio::{
     time::timeout,
 };
 use tracing::{Instrument, Span, field::Empty};
-use ways::{Way, Ways};
 
-mod patience;
-mod ways;
+mod backoff;
+mod endpoint_pool;
 
-pub use patience::Patience;
-pub use ways::IN_FLIGHT_PER_STREAM;
+pub use backoff::ReconnectBackoff;
+pub use endpoint_pool::IN_FLIGHT_PER_STREAM;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Paired {
@@ -269,9 +269,9 @@ struct Answer {
     span: Span,
 }
 
-fn unsqueezes(response: &Response) -> Option<Unsqueezes> {
+fn unsqueezes(response: &Response) -> Option<DeflateDecoder> {
     let said = response.headers().get(CONTENT_ENCODING)?;
-    (said == ENCODING).then(Unsqueezes::default)
+    (said == ENCODING).then(DeflateDecoder::default)
 }
 
 impl Answer {
@@ -622,7 +622,7 @@ pub struct Client(Arc<Inner>);
 
 struct Inner {
     paired: Paired,
-    ways: Ways,
+    ways: EndpointPool,
     key: DeviceKey,
     patient: reqwest::Client,
     token: Mutex<Option<(String, Instant)>>,
@@ -636,7 +636,7 @@ impl Client {
         let token = Mutex::default();
         Ok(Self(Arc::new(Inner {
             patient: patient(tls.clone())?,
-            ways: Ways::new(tls, paired.addresses.clone()),
+            ways: EndpointPool::new(tls, paired.addresses.clone()),
             paired,
             key,
             token,
@@ -700,7 +700,7 @@ impl Client {
         read(self.request(&asks, Some(body)).await?.0).await
     }
 
-    async fn asks<E: Endpoint>(&self, asked: &E) -> Result<(Answer, Arc<Way>)> {
+    async fn asks<E: Endpoint>(&self, asked: &E) -> Result<(Answer, Arc<ActiveEndpoint>)> {
         self.asks_as(asked, E::METHOD.is_idempotent()).await
     }
 
@@ -708,7 +708,7 @@ impl Client {
         &self,
         asked: &E,
         is_safe_twice: bool,
-    ) -> Result<(Answer, Arc<Way>)> {
+    ) -> Result<(Answer, Arc<ActiveEndpoint>)> {
         let Written { path, body } = written(asked)?;
         if body.as_ref().is_some_and(|body| body.len() > E::MOST) {
             return Err(ClientError::Refused {
@@ -776,7 +776,7 @@ impl Client {
     async fn carry_through(
         &self,
         http: &reqwest::Client,
-        way: &Way,
+        way: &ActiveEndpoint,
         method: Method,
         path: &str,
         headers: HeaderMap,
@@ -837,7 +837,7 @@ impl Client {
         self.streams(self.asks(&asked).await?).await
     }
 
-    async fn streams<T>(&self, (answer, way): (Answer, Arc<Way>)) -> Result<Stream<T>> {
+    async fn streams<T>(&self, (answer, way): (Answer, Arc<ActiveEndpoint>)) -> Result<Stream<T>> {
         let response = check(answer).await?.response;
         Ok(Stream {
             unsqueezes: unsqueezes(&response),
@@ -852,7 +852,11 @@ impl Client {
         })
     }
 
-    async fn request(&self, asks: &Asks<'_>, body: Option<Vec<u8>>) -> Result<(Answer, Arc<Way>)> {
+    async fn request(
+        &self,
+        asks: &Asks<'_>,
+        body: Option<Vec<u8>>,
+    ) -> Result<(Answer, Arc<ActiveEndpoint>)> {
         let slowest = match asks.method == Method::GET {
             true => SLOWEST_READ,
             false => SLOWEST_WORK,
@@ -895,7 +899,12 @@ impl Client {
         }
     }
 
-    async fn request_on(&self, way: &Way, asks: &Asks<'_>, body: Option<&[u8]>) -> Result<Answer> {
+    async fn request_on(
+        &self,
+        way: &ActiveEndpoint,
+        asks: &Asks<'_>,
+        body: Option<&[u8]>,
+    ) -> Result<Answer> {
         let is_big = body.is_some_and(|body| body.len() > BIG);
         let http = match is_big {
             true => &self.0.patient,
@@ -907,7 +916,7 @@ impl Client {
     async fn request_through(
         &self,
         http: &reqwest::Client,
-        way: &Way,
+        way: &ActiveEndpoint,
         asks: &Asks<'_>,
         body: Option<&[u8]>,
     ) -> Result<Answer> {
@@ -935,7 +944,7 @@ impl Client {
         }
     }
 
-    async fn token(&self, way: &Way, fresh: bool) -> Result<String> {
+    async fn token(&self, way: &ActiveEndpoint, fresh: bool) -> Result<String> {
         let mut held = self.0.token.lock().await;
         if let Some((token, until)) = held.as_ref().filter(|_| !fresh)
             && *until > Instant::now()
@@ -955,8 +964,8 @@ impl Client {
         Ok(token)
     }
 
-    async fn sign_in(&self, way: &Way) -> Result<Token> {
-        let Way { http, address, .. } = way;
+    async fn sign_in(&self, way: &ActiveEndpoint) -> Result<Token> {
+        let ActiveEndpoint { http, address, .. } = way;
         let key = &self.0.key;
         let receipts = match key.file() {
             Some(file) => Some(Receipts::beside(file, key.public()).await),
@@ -1013,10 +1022,10 @@ impl Coming {
 
 pub struct Stream<T> {
     response: Response,
-    unsqueezes: Option<Unsqueezes>,
+    unsqueezes: Option<DeflateDecoder>,
     live: watch::Receiver<u64>,
     client: Client,
-    way: Arc<Way>,
+    way: Arc<ActiveEndpoint>,
     received: u64,
     buffer: Vec<u8>,
     searched: usize,

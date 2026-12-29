@@ -17,8 +17,8 @@ use crate::{
 };
 use meh_daemon_common::native_agents::uses_adapter;
 use meh_link::{
-    keyed::{Follows, Sender},
     release::Version,
+    scoped_http::{RedirectPolicy, ScopedHttpClient},
 };
 use meh_proto::{
     content::Block,
@@ -346,7 +346,7 @@ fn may_still_be_there(of: Harness, why: &str) -> String {
 
 async fn check_key(asks: &dyn Probes, key: &str) -> Result<(), String> {
     let http = meh_link::tls::internet().timeout(Duration::from_secs(20));
-    let http = Sender::made(http, Follows::Never).map_err(|e| e.to_string())?;
+    let http = ScopedHttpClient::made(http, RedirectPolicy::Never).map_err(|e| e.to_string())?;
     let check = asks.key_check(key);
     let KeyCheck {
         company,

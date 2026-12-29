@@ -12,11 +12,11 @@ use meh_link::{
         devices::{DeviceIs, DeviceState},
         sign_ins::SignInTo,
     },
-    concern::Concern,
-    load::Short,
     pairing::DeviceKind,
     release::name as version_name,
     shared::Device,
+    system_load::ResourcePressure,
+    trust_alert::TrustAlert,
 };
 use meh_proto::{id::DeviceId, profile::Harness, thread::State};
 use serde::Serialize;
@@ -66,7 +66,7 @@ fn sign_ins_on(index: &Index, id: DeviceId, its: &DeviceState) -> Vec<Need> {
 
 fn questions_about(index: &Index, id: DeviceId, own: DeviceId) -> Vec<Need> {
     let its = index.questions.iter().filter(|it| it.device == id);
-    let its = its.filter(|it| id != own || it.about != Concern::Joined);
+    let its = its.filter(|it| id != own || it.about != TrustAlert::Joined);
     let words = its.map(|it| asks::under_its_name(About::Concern(it.about)));
     words
         .map(|words| Need::of(State::NeedsYou, words.to_owned()))
@@ -96,8 +96,8 @@ fn needs(index: &Index, id: DeviceId, own: DeviceId, now: u64) -> Needs {
     }
     let mut all = sign_ins_on(index, id, &its);
     all.extend(questions_about(index, id, own));
-    let disk = its.is_short_of(Short::Disk);
-    let disk = disk.then(|| Need::of(State::NeedsYou, Short::Disk.words().to_owned()));
+    let disk = its.is_short_of(ResourcePressure::Disk);
+    let disk = disk.then(|| Need::of(State::NeedsYou, ResourcePressure::Disk.words().to_owned()));
     let failures = failures(index, id, &its, now);
     let first = all.first().cloned().or(disk);
     let first = first.or_else(|| failures.first().cloned());
@@ -233,10 +233,10 @@ mod tests {
     use meh_client::mock::{Mock, Pacing, Scenario};
     use meh_link::{
         api::{AppInfo, members::Question},
-        concern::Suspended,
         hardware::Hardware,
         keys::DeviceKey,
-        load::{Load, Room},
+        system_load::{Capacity, SystemLoad},
+        trust_alert::Suspended,
     };
 
     const NOW: u64 = 1_797_300_000_000;
@@ -352,11 +352,11 @@ mod tests {
             (laptop["says"].clone(), laptop["is_short"].clone())
         };
         assert_eq!(says(&bench), (json!("Nothing running"), json!(false)));
-        let gigabytes = |left: u64| Room {
+        let gigabytes = |left: u64| Capacity {
             left_bytes: left * 1_000_000_000,
             all_bytes: 1_000_000_000_000,
         };
-        let load = Load {
+        let load = SystemLoad {
             cores: 8,
             cpu_percent: 1,
             average: 0.1,
@@ -376,11 +376,11 @@ mod tests {
     #[test]
     fn low_disk_is_a_reason_that_the_page_has_under_load() {
         let mut bench = bench();
-        let room = |left_bytes| Room {
+        let room = |left_bytes| Capacity {
             left_bytes,
             all_bytes: 1_000_000_000_000,
         };
-        let load = Load {
+        let load = SystemLoad {
             cores: 8,
             cpu_percent: 1,
             average: 0.1,
@@ -401,8 +401,8 @@ mod tests {
     fn a_question_is_a_reason_but_not_whether_this_app_joined() {
         let mut bench = bench();
         for (device, about) in [
-            (bench.script, Concern::CopiedKey),
-            (bench.phone, Concern::Joined),
+            (bench.script, TrustAlert::CopiedKey),
+            (bench.phone, TrustAlert::Joined),
         ] {
             bench.index.questions.push(Question {
                 device,
@@ -429,7 +429,7 @@ mod tests {
         (worker.online, worker.gone_ms) = (false, Some(NOW - HOUR));
         bench.index.questions.push(Question {
             device: bench.laptop,
-            about: Concern::Outdated,
+            about: TrustAlert::Outdated,
             since_ms: 1,
             answers: vec![],
         });

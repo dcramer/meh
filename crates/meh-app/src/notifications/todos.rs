@@ -18,8 +18,8 @@ use meh_client::{
 };
 use meh_link::{
     api::{agents::InstallAgent, sign_ins::SignInTo, todos::What},
-    concern::Concern,
     shared::Whose,
+    trust_alert::TrustAlert,
 };
 use meh_proto::id::DeviceId;
 
@@ -99,7 +99,7 @@ impl Shell {
         match first {
             What::SignIn(_) => self.sign_in_on_each(row, window, cx),
             What::Device {
-                about: Concern::Outdated,
+                about: TrustAlert::Outdated,
                 ..
             }
             | What::FailedUpdate { .. } => {
@@ -139,13 +139,13 @@ impl Shell {
             }
             What::Device {
                 device,
-                about: Concern::CopiedKey,
+                about: TrustAlert::CopiedKey,
             } if self.is_asked_here(device, cx) => {
                 self.go_from_the_bell(At::Notifications, window, cx);
             }
             What::Device {
                 device,
-                about: Concern::CopiedKey,
+                about: TrustAlert::CopiedKey,
             } if is_one && self.has_a_page(device, cx) => {
                 self.go_from_the_bell(At::Device(device), window, cx);
             }
@@ -169,7 +169,7 @@ impl Shell {
     }
 
     fn answers_here(&self, device: DeviceId, cx: &App) -> Option<Ask> {
-        let about = About::Concern(Concern::CopiedKey);
+        let about = About::Concern(TrustAlert::CopiedKey);
         let mut asks = self.asks(cx).into_iter();
         let mut its = asks.find(|its| (its.device, its.about) == (device, about))?;
         its.answers

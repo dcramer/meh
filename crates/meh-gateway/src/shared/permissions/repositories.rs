@@ -7,7 +7,7 @@ use crate::{
         github::{Visit, Visited},
     },
 };
-use meh_link::{answer::Failure, shared::SignInUse};
+use meh_link::{rpc::RpcError, shared::SignInUse};
 use meh_proto::id::{ProjectId, ThreadId};
 use rusqlite::{Connection, OptionalExtension as _, params};
 
@@ -101,7 +101,7 @@ fn may_look(step: &Step, thread: ThreadId, repository: &str) -> Result<()> {
         Ok::<_, rusqlite::Error>(None)
     };
     match counted().map_err(StoreError::from)? {
-        Some(why) => Err(Failure::from(why).into()),
+        Some(why) => Err(RpcError::from(why).into()),
         None => Ok(()),
     }
 }
@@ -134,7 +134,7 @@ impl Look {
                 core.save(While::ItsTheGateway, Keep::ForSure, |step| {
                     let all = of_thread(step.tx(), by)?;
                     if let Some(why) = why_cant_ask(&all, asks_next) {
-                        return Err(Failure::from(why).into());
+                        return Err(RpcError::from(why).into());
                     }
                     then(step, by, repository)
                 })?;

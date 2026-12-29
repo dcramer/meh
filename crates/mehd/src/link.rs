@@ -8,7 +8,7 @@ use meh_link::{
     api::{
         ErrorCode, Linked, Moved, Order, Report, Reports, THREADS_AT_ONCE, What, mcp::Links, order,
     },
-    client::{Client, ClientError, Patience},
+    client::{Client, ClientError, ReconnectBackoff},
 };
 use serde_json::Value;
 use std::{
@@ -76,7 +76,7 @@ impl Here {
 
 pub async fn stay_here(here: Here) {
     let (gateway, local_device) = (&here.gateway, &here.local_device);
-    let mut patience = Patience::of_a_device();
+    let mut patience = ReconnectBackoff::of_a_device();
     loop {
         let (link, orders) = here.link();
         patience.connected();
@@ -124,7 +124,7 @@ pub async fn stay_linked(
     found: impl Fn(Vec<String>) + Sync,
 ) -> Moved {
     local_device.set_gateway_client(GatewayClient::Remote(client.clone()));
-    let mut patience = Patience::of_a_device();
+    let mut patience = ReconnectBackoff::of_a_device();
     let mut last_error = String::new();
     loop {
         let mut linked = false;
@@ -181,7 +181,7 @@ async fn link(
     local_device: &LocalDevice,
     updates: &Updater,
     found: &(impl Fn(Vec<String>) + Sync),
-    (linked, patience): (&mut bool, &mut Patience),
+    (linked, patience): (&mut bool, &mut ReconnectBackoff),
 ) -> Result<(), ClientError> {
     let mut stream = client.stream::<Value>(&Links::OURS.path()).await?;
     let unreadable = |error: serde_json::Error| ClientError::Unreadable(error.to_string());
@@ -239,7 +239,7 @@ async fn link(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::load::Load;
+    use meh_link::system_load::SystemLoad;
 
     #[test]
     fn a_gateway_that_cant_read_a_new_build_doesnt_prove_it() {
@@ -265,7 +265,7 @@ mod tests {
     async fn a_part_of_the_threads_is_the_last_of_its_request() {
         let (out, mut reports) = mpsc::channel(8);
         let load = || Report::Load {
-            load: Load::default(),
+            load: SystemLoad::default(),
         };
         let part = || Report::Threads {
             threads: Default::default(),

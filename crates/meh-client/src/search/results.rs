@@ -7,7 +7,7 @@ use crate::{
 };
 use meh_link::{
     api::{Index, Listed, views::Inside},
-    find::{Fits, score, title_fits},
+    thread_search::{SearchMatch, score, title_fits},
 };
 use meh_proto::{
     id::{ProjectId, ThreadId},
@@ -163,7 +163,7 @@ fn threads_named(index: &Index, looking: &Looking, read: &Typed, now: u64) -> Ve
     let all = looking.knows(index).all();
     let all = all.filter(|(_, its)| read.project.is_none_or(|only| only == its.project));
     let matches = all.filter_map(|(id, listed)| {
-        let Fits { score, recent } = title_fits(&index.state, &read.words, listed)?;
+        let SearchMatch { score, recent } = title_fits(&index.state, &read.words, listed)?;
         Some(Match {
             score,
             recent,

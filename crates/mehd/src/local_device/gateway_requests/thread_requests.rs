@@ -5,12 +5,12 @@ use crate::{
     worker::Said,
 };
 use meh_link::{
-    answer::{Answer, Failure, answer, fine},
     api::{
         PutAway, Report, ThreadCommand,
         for_thread::{self, ForThread},
         screen::FollowScreen,
     },
+    rpc::{RpcError, RpcResult, answer, fine},
 };
 use meh_proto::{
     event::Archived,
@@ -25,7 +25,7 @@ impl LocalDevice {
         thread: ThreadId,
         what: ForThread,
         device: Option<DeviceId>,
-    ) -> Answer {
+    ) -> RpcResult {
         match what {
             ForThread::ThreadCommand(command) => {
                 answer(command, |command| {
@@ -124,7 +124,7 @@ impl LocalDevice {
         thread: ThreadId,
         command: ThreadCommand,
         device: Option<DeviceId>,
-    ) -> Result<Option<PutAway>, Failure> {
+    ) -> Result<Option<PutAway>, RpcError> {
         let worker = &self.0.worker;
         let done = match command {
             ThreadCommand::Send {

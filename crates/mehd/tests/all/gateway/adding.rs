@@ -1,10 +1,10 @@
 use super::*;
 use meh_link::{
-    answer::Answer,
     api::{
         Order, Report, What, order,
         projects::{AddProject, AddProjectFrom},
     },
+    rpc::RpcResult,
 };
 
 const API: &str = "https://github.com/acme/api.git";
@@ -209,7 +209,7 @@ impl ByHand {
         .await
     }
 
-    pub fn answers(&self, order: &Order, result: Answer) {
+    pub fn answers(&self, order: &Order, result: RpcResult) {
         let order = order.id;
         let answer = vec![Report::Answer { order, result }];
         self.gateway.report(self.worker, self.link, answer).unwrap();

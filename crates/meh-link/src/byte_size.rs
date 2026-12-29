@@ -2,7 +2,7 @@ pub const MB: u64 = 1_000_000;
 pub const GB: u64 = 1000 * MB;
 const TB: u64 = 1000 * GB;
 
-pub fn words(bytes: u64) -> String {
+pub fn format_bytes(bytes: u64) -> String {
     let (unit, name) = match bytes {
         TB.. if bytes.is_multiple_of(GB) => (TB, "TB"),
         GB.. => (GB, "GB"),
@@ -46,7 +46,7 @@ fn number(typed: &str) -> Option<f64> {
     plain.parse().ok().filter(|_| is_plain)
 }
 
-pub fn typed(typed: &str) -> Option<u64> {
+pub fn parse_bytes(typed: &str) -> Option<u64> {
     let typed = typed.trim().to_lowercase();
     let end = typed.find(char::is_alphabetic).unwrap_or(typed.len());
     let (amount, name) = typed.split_at(end);
@@ -80,8 +80,8 @@ mod tests {
             ("1 GiB", "1.074 GB"),
             ("500000k", "500 MB"),
         ] {
-            let read = typed(written).unwrap_or_else(|| panic!("{written}"));
-            assert_eq!(words(read), shown, "{written}");
+            let read = parse_bytes(written).unwrap_or_else(|| panic!("{written}"));
+            assert_eq!(format_bytes(read), shown, "{written}");
         }
     }
 
@@ -90,9 +90,9 @@ mod tests {
         for written in [
             "", "gb", "lots", "-5 gb", "5 apples", "1.2.3 gb", "1e3 gb", "5 gb 3",
         ] {
-            assert_eq!(typed(written), None, "{written}");
+            assert_eq!(parse_bytes(written), None, "{written}");
         }
-        assert!(typed("99999999999999999999999 tb").is_some());
+        assert!(parse_bytes("99999999999999999999999 tb").is_some());
     }
 
     #[test]
@@ -110,7 +110,7 @@ mod tests {
             100_000_000,
         ] {
             let bytes = mb * MB;
-            assert_eq!(typed(&words(bytes)), Some(bytes), "{mb}");
+            assert_eq!(parse_bytes(&format_bytes(bytes)), Some(bytes), "{mb}");
         }
     }
 }

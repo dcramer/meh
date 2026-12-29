@@ -9,8 +9,8 @@ use meh_link::{
         devices::DeviceIs, members::RemoveDevice,
     },
     build::Running,
-    concern::Concern,
     release::Version,
+    trust_alert::TrustAlert,
 };
 use meh_proto::{
     id::ThreadId,
@@ -56,7 +56,7 @@ impl Held {
             let project = state.projects.entry(project).or_default();
             project.name = "api".into();
             let device = state.devices.get_mut(&worker.id).unwrap();
-            device.concerns.insert(Concern::Outdated, 1);
+            device.concerns.insert(TrustAlert::Outdated, 1);
         });
         says_more.unwrap();
         let version = AgentVersion {
@@ -284,7 +284,7 @@ fn only_threads_that_were_going_on_are_told_again_when_their_device_leaves() {
 fn a_device_that_went_leaves_the_index_of_those_who_only_hear_the_news() {
     let held = Held::new();
     let (gateway, worker) = (&held.bench.gateway, &held.worker);
-    let load = meh_link::load::Load::default();
+    let load = meh_link::system_load::SystemLoad::default();
     worker.reports(gateway, Report::Load { load });
     let (mut index, mut news) = gateway.news();
     assert!(index.loads.contains_key(&worker.id));

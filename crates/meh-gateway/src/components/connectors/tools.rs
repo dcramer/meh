@@ -4,13 +4,13 @@ use crate::{
     base::work::{Did, Every, Job, Next},
 };
 use meh_link::{
-    answer::read,
     api::{
         WorkerInfo, order,
         tools::ConnectorTools,
         work::{Key, Kind},
     },
-    place,
+    placement,
+    rpc::read,
 };
 use meh_proto::id::{ConnectorId, DeviceId};
 use std::{collections::BTreeMap, time::Duration};
@@ -66,7 +66,7 @@ pub fn nobody_looked_in_the_future(step: &mut Step, worker: DeviceId, info: &mut
 
 fn new_tools_of(view: &View, connector: ConnectorId) -> Option<New> {
     let (index, state) = (view.index(), view.mine::<State>());
-    let looked = place::looked_at_its_tools(index, connector);
+    let looked = placement::looked_at_its_tools(index, connector);
     let mut looked: Vec<_> = looked.into_iter().collect();
     looked.retain(|(_, its)| !its.described.is_empty() && !its.lacks_its_program);
     let before = state.tools.get(&connector).and_then(|its| its.by);
@@ -160,11 +160,11 @@ mod tests {
     };
     use meh_daemon_common::mcp::skills::NotWhole;
     use meh_link::{
-        answer::{Failure, FailureKind},
         api::{
             ConnectorUse, ConnectorsThere, Report, What, WorkerInfo, settings::Change,
             tools::ConnectorTool,
         },
+        rpc::{RpcError, RpcErrorKind},
         shared::McpServer,
     };
     use meh_proto::id::ProjectId;
@@ -353,7 +353,7 @@ mod tests {
             })
         };
         let to_copy = |what: &What| matches!(what, What::CopyOfSkill(_));
-        let no = || Failure::new(FailureKind::Gone, "it has another version now");
+        let no = || RpcError::new(RpcErrorKind::Gone, "it has another version now");
         gateway.unlink(one.id, one.link);
         let fetched = fetches();
         let order = other.is_asked(to_copy).await;

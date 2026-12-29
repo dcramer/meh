@@ -147,7 +147,7 @@ fn a_trace_says_how_asking_a_device_failed() {
 
             let refuses = async {
                 let order = worker.is_asked(is_watch).await;
-                let why = Failure::new(FailureKind::Other, "not in /home/mia");
+                let why = RpcError::new(RpcErrorKind::Other, "not in /home/mia");
                 worker.refuses(gateway, order, why);
             };
             let (relayed, ()) = tokio::join!(relays(), refuses);

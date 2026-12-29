@@ -1,7 +1,7 @@
 use super::{Context, Panel, show};
 use crate::{adapter::Reply, habitat::LivesIn};
 use meh_daemon_common::formatting::error_string;
-use meh_link::answer::Failure;
+use meh_link::rpc::RpcError;
 use meh_proto::ui::{Glance, Shown, Tab, View};
 use serde_json::Value;
 
@@ -30,7 +30,7 @@ impl Panel for Info {
         })
     }
 
-    fn act<'a>(&'a self, context: Context<'a>, _: Value) -> Reply<'a, Shown, Failure> {
+    fn act<'a>(&'a self, context: Context<'a>, _: Value) -> Reply<'a, Shown, RpcError> {
         Box::pin(async move {
             let Context {
                 local_device,

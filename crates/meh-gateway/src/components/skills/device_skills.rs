@@ -10,13 +10,13 @@ use crate::{
 };
 use meh_daemon_common::mcp_servers::skill_sources::{SkillSourceEntry, list_skill_sources};
 use meh_link::{
-    answer::read,
     api::{
         Index, OffSkill, Scope, SkillsThere, Whose, for_worker, order,
         skill_sources::SkillIsNow,
         work::{Key, Kind},
     },
-    place,
+    placement,
+    rpc::read,
     shared::Where,
 };
 use meh_proto::{
@@ -187,7 +187,8 @@ fn resolve_query(index: &Index, scope: &Whose) -> Result<ResolvedQuery> {
                 project: *project,
                 profile: *profile,
             };
-            let pick = || place::pick_or_wait_for_a_sign_in(index, *project, *profile, None, on);
+            let pick =
+                || placement::pick_or_wait_for_a_sign_in(index, *project, *profile, None, on);
             let (worker, is_worker_certain) = match on {
                 Where::Computer { id } => (Some(*id), true),
                 Where::Anywhere | Where::Tag { .. } => (pick().ok(), false),

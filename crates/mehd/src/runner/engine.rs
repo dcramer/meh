@@ -22,7 +22,7 @@ use crate::{
 };
 use meh_daemon_common::{home::Home, internet::Internet, mcp::Refusal};
 use meh_harness::Host;
-use meh_link::{api::Takes, pairing::Bytes, pretend, release::Version};
+use meh_link::{api::Takes, dev_overrides, pairing::Bytes, release::Version};
 use meh_proto::{
     event::EventKind,
     id::{MessageId, QuestionId, ThreadId},
@@ -1532,7 +1532,7 @@ impl Engine {
             let link = attached.as_ref();
             link.is_some_and(|link| link.began && link.says_may_go_on && !link.detaching)
         };
-        if will_say && pretend::mehd_always_says_go_on() {
+        if will_say && dev_overrides::mehd_always_says_go_on() {
             may_go_on.await;
         } else if will_say {
             let _ = timeout(GOES_ON_WITHIN, may_go_on).await;

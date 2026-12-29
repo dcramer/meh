@@ -4,7 +4,7 @@ use meh_link::{
     build::{Running, hex},
     pairing::Bytes,
     release::BuildNumber,
-    set::{Set, SetText},
+    release_manifest::{ReleaseManifest, SignedManifest},
 };
 use sha2::{Digest, Sha256};
 
@@ -39,8 +39,8 @@ fn listed(version: &str, files: &[&str], signature: Option<Bytes>, since_ms: u64
     for file in files {
         text.push_str(&format!("{}  {file}  10\n", sum(file, version)));
     }
-    let set = Set::read(&text).unwrap();
-    let of = SetText {
+    let set = ReleaseManifest::read(&text).unwrap();
+    let of = SignedManifest {
         text,
         signature,
         notice: String::new(),

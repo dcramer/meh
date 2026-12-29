@@ -2,8 +2,8 @@ use crate::link::{Link, forget_this_app};
 use meh_link::{
     api::{ErrorCode, devices::GetIndex},
     client::{Client, ClientError, Paired},
-    concern::how_to_settle,
     keys::DeviceKey,
+    trust_alert::how_to_settle,
 };
 use std::time::Duration;
 

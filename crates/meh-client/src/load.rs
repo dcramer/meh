@@ -1,7 +1,10 @@
 use crate::{Named, disk, project_name, words::bytes};
 use meh_link::{
     api::{Index, devices::DeviceState},
-    load::{Load, LoadReport, MOMENT_MS, MOMENTS, Moment, Short, ThreadLoad, memory_size},
+    system_load::{
+        LoadReport, LoadSample, MOMENT_MS, MOMENTS, ResourcePressure, SystemLoad, ThreadLoad,
+        memory_size,
+    },
 };
 use meh_proto::id::{DeviceId, ThreadId};
 use serde::Serialize;
@@ -14,7 +17,7 @@ pub fn last_load<'a>(
     index: &'a Index,
     id: DeviceId,
     report: Option<&'a LoadReport>,
-) -> Option<&'a Load> {
+) -> Option<&'a SystemLoad> {
     let measured = report.map(|report| &report.load);
     let measured = measured.filter(|load| load.cores > 0);
     index.loads.get(&id).or(measured)
@@ -22,7 +25,7 @@ pub fn last_load<'a>(
 
 pub struct Step {
     pub at_ms: u64,
-    pub moment: Option<Moment>,
+    pub moment: Option<LoadSample>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -50,21 +53,25 @@ pub fn day(report: &LoadReport, now_ms: u64) -> Vec<Step> {
     steps.map(step).collect()
 }
 
-pub fn agents_running(index: &Index, id: DeviceId, load: &Load) -> String {
+pub fn agents_running(index: &Index, id: DeviceId, load: &SystemLoad) -> String {
     let its = index.threads.values().filter(|it| it.worker == id);
     let running = its.filter(|it| it.status.is_in_a_turn()).count();
     format!("{running} of {} agents running", load.most_turns)
 }
 
-pub fn opens_on(device: &DeviceState) -> Short {
-    device.short_of.first().copied().unwrap_or(Short::Memory)
+pub fn opens_on(device: &DeviceState) -> ResourcePressure {
+    device
+        .short_of
+        .first()
+        .copied()
+        .unwrap_or(ResourcePressure::Memory)
 }
 
-pub fn heading(what: Short) -> &'static str {
+pub fn heading(what: ResourcePressure) -> &'static str {
     match what {
-        Short::Cpu => "Busiest threads",
-        Short::Memory => "Hungriest threads",
-        Short::Disk => "Biggest threads",
+        ResourcePressure::Cpu => "Busiest threads",
+        ResourcePressure::Memory => "Hungriest threads",
+        ResourcePressure::Disk => "Biggest threads",
     }
 }
 
@@ -73,19 +80,19 @@ pub fn knows_threads_cpu(report: &LoadReport) -> bool {
     last.is_some_and(|it| it.threads_cpu_percent.is_some())
 }
 
-pub fn says_none(report: &LoadReport, what: Short) -> &'static str {
+pub fn says_none(report: &LoadReport, what: ResourcePressure) -> &'static str {
     match what {
-        Short::Cpu if !knows_threads_cpu(report) => "Not measured yet",
-        Short::Cpu => "No thread is busy",
-        Short::Memory => "No thread uses much memory",
-        Short::Disk => "No thread takes up space",
+        ResourcePressure::Cpu if !knows_threads_cpu(report) => "Not measured yet",
+        ResourcePressure::Cpu => "No thread is busy",
+        ResourcePressure::Memory => "No thread uses much memory",
+        ResourcePressure::Disk => "No thread takes up space",
     }
 }
 
-pub fn split(report: &LoadReport, load: &Load, what: Short) -> Option<Split> {
+pub fn split(report: &LoadReport, load: &SystemLoad, what: ResourcePressure) -> Option<Split> {
     let threads = report.threads.iter();
     match what {
-        Short::Cpu if knows_threads_cpu(report) => {
+        ResourcePressure::Cpu if knows_threads_cpu(report) => {
             let each = threads.filter_map(|its| its.cpu_percent).map(u32::from);
             let threads = each.sum::<u32>().min(load.cpu_percent.into());
             Some(Split {
@@ -93,7 +100,7 @@ pub fn split(report: &LoadReport, load: &Load, what: Short) -> Option<Split> {
                 others: format!("{}%", u32::from(load.cpu_percent) - threads),
             })
         }
-        Short::Memory => {
+        ResourcePressure::Memory => {
             let used = load.memory.used_bytes();
             let threads = threads.map(|its| its.memory_bytes).sum::<u64>().min(used);
             Some(Split {
@@ -101,20 +108,25 @@ pub fn split(report: &LoadReport, load: &Load, what: Short) -> Option<Split> {
                 others: memory_size(used - threads),
             })
         }
-        Short::Cpu | Short::Disk => None,
+        ResourcePressure::Cpu | ResourcePressure::Disk => None,
     }
 }
 
-pub fn lines(index: &Index, report: &LoadReport, what: Short, now_ms: u64) -> Vec<ThreadLine> {
+pub fn lines(
+    index: &Index,
+    report: &LoadReport,
+    what: ResourcePressure,
+    now_ms: u64,
+) -> Vec<ThreadLine> {
     let uses = |its: &ThreadLoad| match what {
-        Short::Cpu => its.cpu_percent.unwrap_or(0).into(),
-        Short::Memory => its.memory_bytes,
-        Short::Disk => its.taken.all_bytes(),
+        ResourcePressure::Cpu => its.cpu_percent.unwrap_or(0).into(),
+        ResourcePressure::Memory => its.memory_bytes,
+        ResourcePressure::Disk => its.taken.all_bytes(),
     };
     let worth_saying = match what {
-        Short::Cpu => 1,
-        Short::Memory => MEMORY_WORTH_SAYING,
-        Short::Disk => disk::WORTH_SAYING,
+        ResourcePressure::Cpu => 1,
+        ResourcePressure::Memory => MEMORY_WORTH_SAYING,
+        ResourcePressure::Disk => disk::WORTH_SAYING,
     };
     let mut threads: Vec<_> = report.threads.iter().collect();
     threads.retain(|its| uses(its) >= worth_saying);
@@ -122,12 +134,12 @@ pub fn lines(index: &Index, report: &LoadReport, what: Short, now_ms: u64) -> Ve
     let named = Named::new(index, &report.not_on_the_list);
     let lines = threads.into_iter().filter_map(|its| {
         let listed = named.get(its.thread)?;
-        if what == Short::Disk && listed.summary.has_expired() {
+        if what == ResourcePressure::Disk && listed.summary.has_expired() {
             return None;
         }
         let project = project_name(index, listed.project);
         let about = match what {
-            Short::Disk => {
+            ResourcePressure::Disk => {
                 let how = Some(disk::how_it_is(listed, now_ms));
                 let words = [Some(project), disk::when_it_goes(its, now_ms), how];
                 words.into_iter().flatten().collect::<Vec<_>>().join(", ")
@@ -140,9 +152,9 @@ pub fn lines(index: &Index, report: &LoadReport, what: Short, now_ms: u64) -> Ve
             title: listed.summary.title.clone(),
             about,
             says: match what {
-                Short::Cpu => format!("{}%", uses(its)),
-                Short::Memory => memory_size(its.memory_bytes),
-                Short::Disk => bytes(its.taken.all_bytes()),
+                ResourcePressure::Cpu => format!("{}%", uses(its)),
+                ResourcePressure::Memory => memory_size(its.memory_bytes),
+                ResourcePressure::Disk => bytes(its.taken.all_bytes()),
             },
         })
     });
@@ -150,7 +162,11 @@ pub fn lines(index: &Index, report: &LoadReport, what: Short, now_ms: u64) -> Ve
 }
 
 pub fn most_lines(index: &Index, report: &LoadReport, now_ms: u64) -> usize {
-    let all = [Short::Cpu, Short::Memory, Short::Disk];
+    let all = [
+        ResourcePressure::Cpu,
+        ResourcePressure::Memory,
+        ResourcePressure::Disk,
+    ];
     let counts = all.map(|what| lines(index, report, what, now_ms).len());
     counts.into_iter().max().unwrap_or(0)
 }
@@ -159,7 +175,7 @@ pub fn most_lines(index: &Index, report: &LoadReport, now_ms: u64) -> usize {
 mod tests {
     use super::*;
     use crate::sidebar::tests::Bench;
-    use meh_link::{disk::Taken, load::Room};
+    use meh_link::{storage_usage::ThreadStorage, system_load::Capacity};
     use meh_proto::event::Archived;
 
     const GIB: u64 = 1 << 30;
@@ -167,10 +183,10 @@ mod tests {
     #[test]
     fn a_day_has_a_step_for_every_quarter_and_gaps_where_it_was_off() {
         let now = 1_797_300_000_000 / MOMENT_MS * MOMENT_MS;
-        let moment = |at_ms| Moment {
+        let moment = |at_ms| LoadSample {
             at_ms,
             cpu_percent: 40,
-            ..Moment::default()
+            ..LoadSample::default()
         };
         let moments = vec![moment(now - 2 * MOMENT_MS), moment(now)];
         let report = LoadReport {
@@ -189,9 +205,9 @@ mod tests {
     fn how_busy_it_is_now_comes_before_what_it_last_said() {
         let mut bench = Bench::new();
         let id = DeviceId::made_at(1);
-        let load = |cores| Load {
+        let load = |cores| SystemLoad {
             cores,
-            ..Load::default()
+            ..SystemLoad::default()
         };
         let report = |cores| LoadReport {
             load: load(cores),
@@ -211,7 +227,7 @@ mod tests {
             thread,
             cpu_percent: Some(cpu_percent),
             memory_bytes,
-            taken: Taken::default(),
+            taken: ThreadStorage::default(),
             goes_at_ms: None,
         }
     }
@@ -246,9 +262,9 @@ mod tests {
             "Fix a typo | api-server | 60%",
             "Port the parser | api-server | 5%",
         ];
-        assert_eq!(told(Short::Memory), hungriest);
-        assert_eq!(told(Short::Cpu), busiest);
-        assert_eq!(told(Short::Disk), [""; 0]);
+        assert_eq!(told(ResourcePressure::Memory), hungriest);
+        assert_eq!(told(ResourcePressure::Cpu), busiest);
+        assert_eq!(told(ResourcePressure::Disk), [""; 0]);
         assert_eq!(most_lines(&bench.index, &report, 0), 2);
     }
 
@@ -269,7 +285,7 @@ mod tests {
             threads,
             ..LoadReport::default()
         };
-        let lines = lines(&bench.index, &report, Short::Disk, 0);
+        let lines = lines(&bench.index, &report, ResourcePressure::Disk, 0);
         let titles: Vec<_> = lines.iter().map(|it| it.title.as_str()).collect();
         assert_eq!(titles, ["Try pnpm"]);
         assert_eq!(disk::breakdown(&bench.index, &report).bytes, 4 * GIB);
@@ -277,41 +293,57 @@ mod tests {
 
     #[test]
     fn what_threads_use_is_told_from_everything_else() {
-        let load = Load {
+        let load = SystemLoad {
             cpu_percent: 98,
-            memory: Room {
+            memory: Capacity {
                 left_bytes: 24 * GIB,
                 all_bytes: 64 * GIB,
             },
-            ..Load::default()
+            ..SystemLoad::default()
         };
         let thread = ThreadId::made_at(1);
         let mut report = LoadReport {
             threads: vec![uses(thread, 60, 30 * GIB)],
-            moments: vec![Moment::default()],
+            moments: vec![LoadSample::default()],
             ..LoadReport::default()
         };
         let told = |report: &LoadReport, what| {
             split(report, &load, what).map(|it| [it.threads, it.others].join(" and "))
         };
         let memory = Some("30 GB and 10 GB".to_owned());
-        assert_eq!(told(&report, Short::Memory), memory);
-        assert_eq!(told(&report, Short::Cpu), None, "an older mehd can't say");
-        assert_eq!(says_none(&report, Short::Cpu), "Not measured yet");
+        assert_eq!(told(&report, ResourcePressure::Memory), memory);
+        assert_eq!(
+            told(&report, ResourcePressure::Cpu),
+            None,
+            "an older mehd can't say"
+        );
+        assert_eq!(
+            says_none(&report, ResourcePressure::Cpu),
+            "Not measured yet"
+        );
         report.moments[0].threads_cpu_percent = Some(50);
-        assert_eq!(told(&report, Short::Cpu), Some("60% and 38%".to_owned()));
-        assert_eq!(says_none(&report, Short::Cpu), "No thread is busy");
+        assert_eq!(
+            told(&report, ResourcePressure::Cpu),
+            Some("60% and 38%".to_owned())
+        );
+        assert_eq!(
+            says_none(&report, ResourcePressure::Cpu),
+            "No thread is busy"
+        );
         report.threads[0] = uses(thread, 100, 90 * GIB);
-        assert_eq!(told(&report, Short::Cpu), Some("98% and 0%".to_owned()));
+        assert_eq!(
+            told(&report, ResourcePressure::Cpu),
+            Some("98% and 0%".to_owned())
+        );
         let all = Some("40 GB and 0 GB".to_owned());
-        assert_eq!(told(&report, Short::Memory), all);
+        assert_eq!(told(&report, ResourcePressure::Memory), all);
     }
 
     #[test]
     fn it_opens_on_what_the_device_is_short_of() {
         let mut device = DeviceState::default();
-        assert_eq!(opens_on(&device), Short::Memory);
-        device.short_of = vec![Short::Disk, Short::Cpu];
-        assert_eq!(opens_on(&device), Short::Disk);
+        assert_eq!(opens_on(&device), ResourcePressure::Memory);
+        device.short_of = vec![ResourcePressure::Disk, ResourcePressure::Cpu];
+        assert_eq!(opens_on(&device), ResourcePressure::Disk);
     }
 }

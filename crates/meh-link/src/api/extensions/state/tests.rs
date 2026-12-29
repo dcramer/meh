@@ -80,7 +80,7 @@ impl Bench {
 
     fn tick(&mut self, device: DeviceId, on: bool) {
         let mut runs_on = self.index.state.runs_on(PHONE).clone();
-        place::turn_device(&self.index, &mut runs_on, device, on);
+        placement::turn_device(&self.index, &mut runs_on, device, on);
         self.runs_on(runs_on);
     }
 
@@ -93,7 +93,7 @@ impl Bench {
     }
 
     fn tags(&self, id: DeviceId) -> bool {
-        place::tags(&self.index, id).contains("phone:ready")
+        placement::tags(&self.index, id).contains("phone:ready")
     }
 }
 
@@ -224,10 +224,10 @@ fn nothing_is_kept_of_a_check_where_its_not_chosen() {
     let mut info = bench.index.workers[&id].clone();
     info.tags.insert("phone:ready".to_owned());
     let before = info.clone();
-    place::forget_where_its_not_chosen(&bench.index.state, id, &mut info);
+    placement::forget_where_its_not_chosen(&bench.index.state, id, &mut info);
     assert_eq!(info, before);
     bench.tick(id, false);
-    place::forget_where_its_not_chosen(&bench.index.state, id, &mut info);
+    placement::forget_where_its_not_chosen(&bench.index.state, id, &mut info);
     let there = &info.extensions.checked.as_ref().unwrap()[PHONE];
     assert_eq!(there, &ExtensionThere::default());
     assert!(info.tags.is_empty());

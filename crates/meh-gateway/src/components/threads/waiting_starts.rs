@@ -4,8 +4,8 @@ use crate::{
     base::stored_values::{ValueKind, set},
 };
 use meh_link::{
-    answer::Failure,
     api::{HeldMessage, News, Starting},
+    rpc::RpcError,
     shared::Where,
 };
 use meh_proto::id::{DeviceId, MessageId, ThreadId};
@@ -52,7 +52,7 @@ pub fn holds_start(
     let thread = starting.start.id;
     if step.index().starting.len() >= MOST {
         let why = "too many new threads wait for a device already";
-        return Err(Failure::from(why).into());
+        return Err(RpcError::from(why).into());
     }
     put(step, thread, Some(starting))?;
     queued_messages::enqueue_message(step, thread, message, written)

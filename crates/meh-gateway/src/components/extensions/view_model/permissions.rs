@@ -2,7 +2,7 @@ mod capabilities;
 
 use capabilities::Capability;
 use meh_link::{
-    agent_words::shown_with,
+    agent_copy::shown_with,
     api::permissions::{Asked, Line},
     shared::State,
 };

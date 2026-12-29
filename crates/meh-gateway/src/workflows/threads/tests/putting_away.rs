@@ -21,7 +21,7 @@ use meh_link::api::{
     },
     work::{Key, Kind},
 };
-use meh_link::{disk::Taken, load::Load, search::Results};
+use meh_link::{search::Results, storage_usage::ThreadStorage, system_load::SystemLoad};
 use meh_proto::{
     event::{Checks, PrState, PrStatus, PullRequest},
     pr::{PrCard, PrId},
@@ -155,9 +155,9 @@ async fn deleting_is_one_save_and_its_device_hears_it_once_its_back() {
 #[tokio::test]
 async fn a_device_lists_many_sizes_but_its_load_only_the_biggest() {
     let home = Home::new();
-    let sessions = |sessions_bytes| Taken {
+    let sessions = |sessions_bytes| ThreadStorage {
         sessions_bytes,
-        ..Taken::default()
+        ..ThreadStorage::default()
     };
     let ids: Vec<_> = (1..=30).map(ThreadId::made_at).collect();
     for thread in &ids {
@@ -165,7 +165,7 @@ async fn a_device_lists_many_sizes_but_its_load_only_the_biggest() {
     }
     let sizes = (1..).map(|n| sessions(n * 1_000_000));
     let measured = Measured {
-        load: Load::default(),
+        load: SystemLoad::default(),
         moments: vec![],
         memory: Default::default(),
         cpu: None,
@@ -327,7 +327,7 @@ async fn a_subthread_that_was_only_starting_is_deleted_too() {
 
     home.start.id = ThreadId::made_at(3);
     let refused = soon(home.starts()).await.unwrap();
-    assert_eq!(kind(refused), FailureKind::Gone);
+    assert_eq!(kind(refused), RpcErrorKind::Gone);
 }
 
 #[tokio::test]
@@ -457,7 +457,7 @@ async fn restoring_or_writing_before_its_device_is_back_undoes_archiving() {
             home.restores(thread).await.unwrap();
             assert_eq!(home.both(), [None, None]);
         } else {
-            assert_eq!(kind(home.writes(Some(1)).await), FailureKind::Archived);
+            assert_eq!(kind(home.writes(Some(1)).await), RpcErrorKind::Archived);
             assert_eq!(home.archived(thread), Some(Archived::ByHand));
         }
         home.writes(None).await.unwrap();
@@ -608,7 +608,7 @@ async fn a_family_placed_long_ago_stays_deleted() {
     let placed = |thread| core.parts.threads.starts.placed_on(thread);
     assert_eq!(
         all.map(|thread| kind(placed(thread))),
-        [FailureKind::Gone; 2]
+        [RpcErrorKind::Gone; 2]
     );
 }
 
@@ -813,12 +813,12 @@ async fn the_gateway_lets_nothing_go_on_in_an_expired_thread_also_while_its_devi
         if is_off {
             home.is_off();
         }
-        assert_eq!(kind(home.writes(None).await), FailureKind::Expired);
-        assert_eq!(kind(home.writes(Some(1)).await), FailureKind::Expired);
+        assert_eq!(kind(home.writes(None).await), RpcErrorKind::Expired);
+        assert_eq!(kind(home.writes(Some(1)).await), RpcErrorKind::Expired);
         let unread = MarkUnread { thread };
         let unread = mark_unread(home.gateway.clone(), home.someone(), unread);
-        assert_eq!(kind(unread.await), FailureKind::Expired);
-        assert_eq!(kind(home.restores(thread).await), FailureKind::Expired);
+        assert_eq!(kind(unread.await), RpcErrorKind::Expired);
+        assert_eq!(kind(home.restores(thread).await), RpcErrorKind::Expired);
         let edits = EditMessage {
             thread,
             message: MessageId::made_at(3),
@@ -826,7 +826,7 @@ async fn the_gateway_lets_nothing_go_on_in_an_expired_thread_also_while_its_devi
             edit: None,
         };
         let edits = edit_message(home.gateway.clone(), home.someone(), edits);
-        assert_eq!(kind(edits.await), FailureKind::Expired);
+        assert_eq!(kind(edits.await), RpcErrorKind::Expired);
         let why = home.expires(20).await.unwrap().why;
         assert!(why.is_empty(), "it has already: {why:?}");
     }
@@ -836,9 +836,9 @@ async fn the_gateway_lets_nothing_go_on_in_an_expired_thread_also_while_its_devi
         ..home.start.clone()
     };
     let by_an_agent = starts(&home.gateway, None, below.clone(), None, None);
-    assert_eq!(kind(by_an_agent.await.map(drop)), FailureKind::Expired);
+    assert_eq!(kind(by_an_agent.await.map(drop)), RpcErrorKind::Expired);
     let below = start_thread(home.gateway.clone(), home.someone(), below);
-    assert_eq!(kind(below.await), FailureKind::Expired);
+    assert_eq!(kind(below.await), RpcErrorKind::Expired);
     assert!(!home.is_waiting_to_hear(thread));
     assert!(home.listed().summary.has_expired());
 }

@@ -1,7 +1,6 @@
 use super::asks;
 use crate::{Gateway, GatewayError, Result, shared::access::Caller};
 use meh_link::{
-    answer::Request,
     api::{
         Index, WorkerCommand,
         connector_skills::{SkillFile, SkillToReview},
@@ -9,6 +8,7 @@ use meh_link::{
         guide::{GetGuideFile, GetGuidePart, GetProjectGuide, ProjectGuide},
         order,
     },
+    rpc::RpcRequest,
 };
 use meh_proto::id::{DeviceId, ProjectId};
 
@@ -40,7 +40,7 @@ async fn reads<R>(
     asked: R,
 ) -> Result<R::Reply>
 where
-    R: Request + Into<WorkerCommand> + Clone,
+    R: RpcRequest + Into<WorkerCommand> + Clone,
 {
     let ask = async |device| {
         let command = asked.clone().into();

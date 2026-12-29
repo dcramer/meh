@@ -20,13 +20,13 @@ use crate::{
 };
 use meh_daemon_common::{blob_extraction::extract, thread_validation::validate_initial_message};
 use meh_link::{
-    answer::{Failure, FailureKind, read},
     api::{
         Commits, HeldMessage, Index, StartThread, Starting, What, WorkerInfo, agents, order,
         parcels::Parcel, threads::StartedThread,
     },
     habitat::{HabitatKind, Wanted},
-    place::{self, NotPlaced, Placing, Why},
+    placement::{self, PlacementError, PlacementErrorKind, PlacementRequest},
+    rpc::{RpcError, RpcErrorKind, read},
     shared::Where,
 };
 use meh_proto::id::{DeviceId, MessageId, ThreadId};
@@ -48,8 +48,8 @@ pub fn is_below_another_project(index: &Index, start: &StartThread) -> bool {
     above.is_some_and(|above| above.project != start.project)
 }
 
-fn placing(view: &View, start: &StartThread) -> Result<Placing> {
-    Ok(Placing {
+fn placing(view: &View, start: &StartThread) -> Result<PlacementRequest> {
+    Ok(PlacementRequest {
         project: start.project,
         habitat: wanted(view, start)?,
         is_below_another_project: is_below_another_project(view.index(), start),
@@ -66,7 +66,7 @@ fn wanted(view: &View, start: &StartThread) -> Result<Wanted> {
         Some(_) if is_below_another_project(index, start) => Ok(Wanted::AS_PICKED),
         Some(above) => {
             let its = its(above).map(Wanted::Exactly);
-            its.ok_or_else(|| Failure::from(NOT_THERE_YET).into())
+            its.ok_or_else(|| RpcError::from(NOT_THERE_YET).into())
         }
         None => Ok(start.wants()),
     }
@@ -82,7 +82,7 @@ fn places(
     view.still_works()?;
     let index = view.index();
     let extension = match &start.on {
-        Where::Tag { tag } => place::wanted_by(tag, &index.state),
+        Where::Tag { tag } => placement::wanted_by(tag, &index.state),
         Where::Anywhere | Where::Computer { .. } => None,
     };
     let listed = index.threads.get(&start.id);
@@ -110,14 +110,14 @@ fn places(
             (device, habitat_on(device))
         }
         None => {
-            let picked = place::pick_in_or_wait_for_a_sign_in(
+            let picked = placement::pick_in_or_wait_for_a_sign_in(
                 index,
                 placing,
                 start.profile,
                 Some(&start.choice.model),
                 &start.on,
             );
-            let device = picked.map_err(Failure::from)?;
+            let device = picked.map_err(RpcError::from)?;
             let habitat = habitat_on(device);
             may_get(index, device, parcel.as_ref())?;
             can_run_goal_command(index, device, &start.content, start.sender.as_ref())?;
@@ -172,7 +172,7 @@ fn has_answered(core: &mut Core, placed: &Goes, passed: Passed) -> Result<Device
     let starts = &mut view.mine_mut::<threads::State>().starts;
     let is_the_last = starts.has_ended(thread);
     let (is_deleted, didnt_start) = match &passed.answer {
-        Err(GatewayError::Worker(why)) if why.kind == FailureKind::Gone => (true, false),
+        Err(GatewayError::Worker(why)) if why.kind == RpcErrorKind::Gone => (true, false),
         Err(GatewayError::Worker(_)) => (false, is_the_last),
         Err(_) => (false, is_the_last && is_new && !passed.may_have_arrived),
         Ok(_) => (false, false),
@@ -221,12 +221,12 @@ pub async fn start_thread(
             ..start
         },
     );
-    validate_initial_message(&start.content, true).map_err(Failure::from)?;
+    validate_initial_message(&start.content, true).map_err(RpcError::from)?;
     gateway.with(|core| {
         let view = core.view();
         let above = start.parent.map(|parent| view.index().threads.get(&parent));
         if above.is_some_and(|above| above.is_none_or(|above| above.project != start.project)) {
-            return Err(Failure::from(NOT_BELOW).into());
+            return Err(RpcError::from(NOT_BELOW).into());
         }
         core.act(&caller, Keep::Soon, |step| {
             step.log_anyway(format!("started thread {thread}"));
@@ -259,7 +259,7 @@ async fn starts_or_waits(
         if threads::is_starting(&view, thread) {
             return Ok(None);
         }
-        let least = place::surely_lives_in(view.index(), start.project, &start.on);
+        let least = placement::surely_lives_in(view.index(), start.project, &start.on);
         Ok::<_, GatewayError>(Some(wanted(&view, &start)?.given(least)))
     })?;
     let Some(habitat) = habitat else {
@@ -297,7 +297,7 @@ async fn starts_or_waits(
 
 fn comes_later(error: &GatewayError) -> bool {
     let is_none_there =
-        |why: &Failure| matches!(why.kind, FailureKind::Unreachable | FailureKind::TimedOut);
+        |why: &RpcError| matches!(why.kind, RpcErrorKind::Unreachable | RpcErrorKind::TimedOut);
     error.is_off() || matches!(error, GatewayError::Worker(why) if is_none_there(why))
 }
 
@@ -328,10 +328,10 @@ fn waits(
     Ok(())
 }
 
-fn picks(view: &View, start: &StartThread) -> std::result::Result<DeviceId, NotPlaced> {
+fn picks(view: &View, start: &StartThread) -> std::result::Result<DeviceId, PlacementError> {
     let model = Some(&*start.choice.model);
     let placing = placing(view, start).map_err(|error| error.to_string())?;
-    place::pick_in_or_wait_for_a_sign_in(view.index(), placing, start.profile, model, &start.on)
+    placement::pick_in_or_wait_for_a_sign_in(view.index(), placing, start.profile, model, &start.on)
 }
 
 fn could_be(start: &StartThread, id: DeviceId) -> bool {
@@ -355,10 +355,12 @@ pub fn waits_for_a_check(view: &View, start: &StartThread) -> bool {
     let mut workers = view.index().workers.iter();
     let is_checking = |(id, info): (&DeviceId, &WorkerInfo)| {
         let checks_for_sandboxes = info.is_checking_for_sandboxes() && is_for_one(id);
-        let is_unsure = checks_for_sandboxes || place::waits_for_its_gpu(view.index(), start, *id);
+        let is_unsure =
+            checks_for_sandboxes || placement::waits_for_its_gpu(view.index(), start, *id);
         info.online && could_be(start, *id) && is_unsure
     };
-    workers.any(is_checking) && matches!(picks(view, start), Err(why) if why.why == Why::Offline)
+    workers.any(is_checking)
+        && matches!(picks(view, start), Err(why) if why.why == PlacementErrorKind::Offline)
 }
 
 pub fn can_start(view: &View, thread: ThreadId) -> bool {
@@ -369,7 +371,10 @@ pub fn can_start(view: &View, thread: ThreadId) -> bool {
         Some(on) => view.has_said_hello(on),
         None => match picks(view, &its.start) {
             Ok(on) => !view.index().workers[&on].is_getting_ready,
-            Err(why) => why.why != Why::Offline && !waits_for_one_to_get_ready(view, &its.start),
+            Err(why) => {
+                why.why != PlacementErrorKind::Offline
+                    && !waits_for_one_to_get_ready(view, &its.start)
+            }
         },
     })
 }

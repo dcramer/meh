@@ -11,11 +11,11 @@ use crate::{
     },
 };
 use meh_link::{
-    answer::Failure,
     api::{
         Listed, ThreadCommand, ThreadNews, order,
         threads::{AsksAThread as _, DeleteThread, DeleteThreads, ExpireThreads, LeftAlone},
     },
+    rpc::RpcError,
 };
 use meh_proto::id::{DeviceId, ThreadId};
 use std::collections::{BTreeMap, BTreeSet};
@@ -56,7 +56,7 @@ pub async fn delete_threads(
     asked: DeleteThreads,
 ) -> Result<LeftAlone> {
     if asked.archived_at_ms.len() > ExpireThreads::MOST_THREADS {
-        return Err(Failure::from(TOO_MANY).into());
+        return Err(RpcError::from(TOO_MANY).into());
     }
     gateway.with(|core| {
         let view = core.view();

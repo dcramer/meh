@@ -14,7 +14,6 @@ use meh_gateway::{
     proxy_service_request,
 };
 use meh_link::{
-    answer::{Failure, FailureKind},
     api::{
         ErrorCode, Problem,
         agents::{AgentFile, AskForAgent},
@@ -24,6 +23,7 @@ use meh_link::{
         moving::DATABASE,
     },
     client::{Client, ClientError},
+    rpc::{RpcError, RpcErrorKind},
 };
 use serde_json::{Value, json};
 
@@ -165,8 +165,8 @@ impl GatewayClient {
             Self::Local(gateway) => {
                 let sent = enclosed(&AgentGateway::new(gateway.clone(), gateway.id()), asked).await;
                 sent.map(|(_, body)| body).map_err(|error| {
-                    let failure = Failure::from(error);
-                    let kinds = [FailureKind::Unreachable, FailureKind::TimedOut];
+                    let failure = RpcError::from(error);
+                    let kinds = [RpcErrorKind::Unreachable, RpcErrorKind::TimedOut];
                     let retryable = kinds.contains(&failure.kind);
                     let message = failure.words;
                     DownloadError { message, retryable }

@@ -14,12 +14,12 @@ use crate::{
     },
 };
 use meh_link::{
-    answer::{FailureKind, read},
     api::{
         What, for_thread, order,
         permissions::OutcomeReceipt,
         work::{Key, Kind},
     },
+    rpc::{RpcErrorKind, read},
 };
 use meh_proto::id::{DeviceId, PermissionId, ThreadId};
 use std::time::Duration;
@@ -158,7 +158,7 @@ fn is_missing(gateway: &Gateway, id: PermissionId, device: DeviceId) -> Result<(
 }
 
 fn is_too_old(error: &GatewayError) -> bool {
-    matches!(error, GatewayError::Worker(why) if why.kind == FailureKind::TooOld)
+    matches!(error, GatewayError::Worker(why) if why.kind == RpcErrorKind::TooOld)
 }
 
 async fn deliver(gateway: Gateway, id: PermissionId) -> Did {

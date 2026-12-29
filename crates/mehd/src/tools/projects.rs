@@ -1,9 +1,9 @@
 use super::Answer;
-use crate::{local_device::LocalDevice, problem, problem::Problem};
+use crate::{cli_error, cli_error::CliError, local_device::LocalDevice};
 use meh_daemon_common::formatting::error_string;
 use meh_link::{
     api::ask::{self, ProjectBeside},
-    place,
+    placement,
 };
 use meh_proto::{
     event::OtherProject,
@@ -33,11 +33,11 @@ struct ProjectList<'a> {
 fn own_that_reaches_others(
     local_device: &LocalDevice,
     thread: ThreadId,
-) -> problem::Result<ProjectId> {
+) -> cli_error::Result<ProjectId> {
     let worker = local_device.worker();
     if worker.is_sandboxed(thread).map_err(error_string)? {
         let why = "a thread in a sandbox can't reach other projects";
-        return Err(Problem::refused(why).hint("the same without a project"));
+        return Err(CliError::refused(why).hint("the same without a project"));
     }
     Ok(worker.project(thread).map_err(error_string)?)
 }
@@ -45,7 +45,7 @@ fn own_that_reaches_others(
 async fn known(
     local_device: &LocalDevice,
     thread: ThreadId,
-) -> problem::Result<(ProjectId, Vec<ProjectBeside>)> {
+) -> cli_error::Result<(ProjectId, Vec<ProjectBeside>)> {
     let own = own_that_reaches_others(local_device, thread)?;
     Ok((own, local_device.ask(ask::Projects { project: own }).await?))
 }
@@ -58,7 +58,7 @@ pub fn looks_in(
     local_device: &LocalDevice,
     thread: ThreadId,
     wanted: Option<&str>,
-) -> problem::Result<ProjectId> {
+) -> cli_error::Result<ProjectId> {
     let Some(wanted) = named(wanted) else {
         return Ok(local_device
             .worker()
@@ -66,7 +66,7 @@ pub fn looks_in(
             .map_err(error_string)?);
     };
     let own = own_that_reaches_others(local_device, thread)?;
-    Ok(called(&place::all_beside(&local_device.state(), own), wanted)?.id)
+    Ok(called(&placement::all_beside(&local_device.state(), own), wanted)?.id)
 }
 
 pub fn name(local_device: &LocalDevice, project: ProjectId) -> String {
@@ -98,7 +98,7 @@ fn row(its: &ProjectBeside, own: ProjectId, on_this_device: Option<bool>) -> Pro
 
 pub async fn list(local_device: &LocalDevice, thread: ThreadId) -> Answer {
     let (own, here) = known(local_device, thread).await?;
-    let mut all = place::all_beside(&local_device.state(), own);
+    let mut all = placement::all_beside(&local_device.state(), own);
     all.retain(|its| here.iter().all(|here| here.id != its.id));
     let projects: Vec<_> = here
         .iter()
@@ -107,14 +107,14 @@ pub async fn list(local_device: &LocalDevice, thread: ThreadId) -> Answer {
         .collect();
     serde_json::to_string(&ProjectList { projects })
         .map_err(error_string)
-        .map_err(Problem::from)
+        .map_err(CliError::from)
 }
 
 pub async fn other(
     local_device: &LocalDevice,
     thread: ThreadId,
     wanted: Option<&str>,
-) -> problem::Result<Option<OtherProject>> {
+) -> cli_error::Result<Option<OtherProject>> {
     let Some(wanted) = named(wanted) else {
         return Ok(None);
     };
@@ -126,7 +126,7 @@ pub async fn other(
     }))
 }
 
-fn called<'a>(all: &'a [ProjectBeside], wanted: &str) -> problem::Result<&'a ProjectBeside> {
+fn called<'a>(all: &'a [ProjectBeside], wanted: &str) -> cli_error::Result<&'a ProjectBeside> {
     let is_it = |its: &&ProjectBeside| {
         let repository = its.repository.as_deref().unwrap_or_default();
         its.id.to_string().eq_ignore_ascii_case(wanted)
@@ -138,7 +138,7 @@ fn called<'a>(all: &'a [ProjectBeside], wanted: &str) -> problem::Result<&'a Pro
         [its] => Ok(its),
         [] => {
             let why = format!("no project here is called {wanted}");
-            Err(Problem::refused(why).hint("project_list, to see them"))
+            Err(CliError::refused(why).hint("project_list, to see them"))
         }
         _ => {
             let ids = found.iter().map(|its| {
@@ -147,7 +147,7 @@ fn called<'a>(all: &'a [ProjectBeside], wanted: &str) -> problem::Result<&'a Pro
             });
             let ids: Vec<_> = ids.collect();
             let why = format!("{} projects are called {wanted}", found.len());
-            Err(Problem::usage(why).hint(format!("one of their IDs: {}", ids.join(", "))))
+            Err(CliError::usage(why).hint(format!("one of their IDs: {}", ids.join(", "))))
         }
     }
 }

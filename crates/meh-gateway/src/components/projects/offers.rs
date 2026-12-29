@@ -1,10 +1,10 @@
 use super::{State, names::known_as};
 use crate::{Gateway, Result, View, now_ms, shared::access::Caller};
 use meh_link::{
-    answer::read,
     api::{FoundRepository, GitHubRepository, for_worker, order, projects::ProjectOffer},
-    seen::on_one_line,
+    rpc::read,
     shared::State as Settings,
+    text_sanitize::on_one_line,
 };
 use meh_proto::id::DeviceId;
 use std::{

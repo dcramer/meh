@@ -1,7 +1,7 @@
 use crate::{
+    dev_overrides,
     keys::remove,
-    pretend,
-    set::{LARGEST_LIST, Set},
+    release_manifest::{LARGEST_LIST, ReleaseManifest},
 };
 use aws_lc_rs::{
     digest,
@@ -16,7 +16,7 @@ use std::{
 };
 use url::Url;
 
-pub use crate::set::Keys;
+pub use crate::release_manifest::ReleaseKeys;
 pub use meh_version::{
     BuildNumber, Channel, VERSION, Version, name, name_and_commit, title_and_build,
     unsupported_os_message,
@@ -115,11 +115,11 @@ impl Feed {
         &self,
         version: Version,
         name: &str,
-        keys: Keys,
+        keys: ReleaseKeys,
         to: &Path,
     ) -> Result<(), ReleaseError> {
         let (text, signature) = self.signed(version).await?;
-        let release = Set::signed(&text, &signature, keys)?;
+        let release = ReleaseManifest::signed(&text, &signature, keys)?;
         if release.version != version {
             return Err(ReleaseError::Unreadable);
         }
@@ -156,7 +156,7 @@ fn only_encrypted(is_it: bool) -> ClientBuilder {
 }
 
 pub fn downloads(url: &str) -> ClientBuilder {
-    only_encrypted(!pretend::is_here(url))
+    only_encrypted(!dev_overrides::is_here(url))
 }
 
 async fn get(http: ClientBuilder, url: &str) -> reqwest::Result<reqwest::Response> {
@@ -254,8 +254,8 @@ mod tests {
         (signer.public(), signer.sign(text))
     }
 
-    fn of(keys: &str) -> Keys {
-        Keys::of_releases(keys.to_owned().leak())
+    fn of(keys: &str) -> ReleaseKeys {
+        ReleaseKeys::of_releases(keys.to_owned().leak())
     }
 
     #[test]
@@ -263,7 +263,7 @@ mod tests {
         let text =
             b"mehd 0.4.2\nbuild 7\nabc123  mehd-linux-x64  7\ndef456  mehd-darwin-arm64  8\n";
         let (key, signature) = sign(text);
-        let release = Set::signed(text, &signature, of(&key)).unwrap();
+        let release = ReleaseManifest::signed(text, &signature, of(&key)).unwrap();
         assert_eq!(release.version.to_string(), "0.4.2");
         let listed = release.listed("mehd-linux-x64").unwrap();
         assert_eq!((listed.sum.as_str(), listed.size), ("abc123", 7));
@@ -276,7 +276,7 @@ mod tests {
             (text, &signature, ""),
             (text, b"", &key),
         ] {
-            let read = Set::signed(text, signature, of(key));
+            let read = ReleaseManifest::signed(text, signature, of(key));
             assert!(matches!(read, Err(ReleaseError::Signature)));
         }
     }
@@ -287,8 +287,8 @@ mod tests {
         let (first, by_first) = sign(text);
         let (spare, by_spare) = sign(text);
         let keys = format!("{first} {spare}\n");
-        assert!(Set::signed(text, &by_first, of(&keys)).is_ok());
-        assert!(Set::signed(text, &by_spare, of(&keys)).is_ok());
+        assert!(ReleaseManifest::signed(text, &by_first, of(&keys)).is_ok());
+        assert!(ReleaseManifest::signed(text, &by_spare, of(&keys)).is_ok());
     }
 
     #[tokio::test]
@@ -351,8 +351,8 @@ mod tests {
         let stays = Feed(format!("HTTPS://{at}")).http();
         let refused = fetch_with(stays, &url).await;
         assert!(matches!(refused, Err(FetchError::Download { .. })));
-        assert!(!pretend::is_here("http://acme.dev/file"));
-        assert!(!pretend::is_here("https://127.0.0.1/file"));
+        assert!(!dev_overrides::is_here("http://acme.dev/file"));
+        assert!(!dev_overrides::is_here("https://127.0.0.1/file"));
         for elsewhere in ["http://acme.dev/file", "http://192.168.1.9/file"] {
             let refused = fetch(elsewhere).await.unwrap_err().to_string();
             assert!(refused.contains("not allowed"), "{refused}");

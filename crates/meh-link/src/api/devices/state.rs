@@ -3,9 +3,9 @@ use crate::{
         Index, Scope, WorkerInfo,
         agents::{AgentState, Presence},
     },
-    load::{Load, Short},
-    place,
+    placement,
     shared::Device,
+    system_load::{ResourcePressure, SystemLoad},
 };
 use meh_proto::{
     compat_serde::{known, those_known},
@@ -34,7 +34,7 @@ pub struct DeviceState {
     pub seen_ms: Option<u64>,
     pub problems: Vec<String>,
     #[serde(deserialize_with = "those_known")]
-    pub short_of: Vec<Short>,
+    pub short_of: Vec<ResourcePressure>,
     pub needs_you: bool,
     pub wants_sign_in: Option<ProfileId>,
     pub has_its_agents: bool,
@@ -56,7 +56,7 @@ impl DeviceState {
         self.switches.get(&scope) == Some(&false)
     }
 
-    pub fn is_short_of(&self, what: Short) -> bool {
+    pub fn is_short_of(&self, what: ResourcePressure) -> bool {
         self.short_of.contains(&what)
     }
 
@@ -108,16 +108,18 @@ impl DeviceState {
             false => vec![],
         };
         let load = index.loads.get(&worker);
-        let short_of = load.map(Load::short_of).unwrap_or_default();
+        let short_of = load.map(SystemLoad::short_of).unwrap_or_default();
         let update = index.update_of(worker);
         let has_failed = update.is_some_and(|update| update.has_failed());
         Self {
             is,
             seen_ms: info.gone_ms.filter(|_| !info.online),
-            needs_you: !problems.is_empty() || short_of.contains(&Short::Disk) || has_failed,
+            needs_you: !problems.is_empty()
+                || short_of.contains(&ResourcePressure::Disk)
+                || has_failed,
             problems,
             short_of,
-            wants_sign_in: place::sign_in_wanted(index, worker, info),
+            wants_sign_in: placement::sign_in_wanted(index, worker, info),
             has_its_agents: match &info.agents.installing {
                 Some(coming) => coming.is_empty(),
                 None => !info.agents.installed.is_empty(),
@@ -164,10 +166,10 @@ mod tests {
     use super::*;
     use crate::{
         api::members::Question,
-        concern::{Concern, Suspended},
         keys::DeviceKey,
         pairing::DeviceKind,
         shared::Device,
+        trust_alert::{Suspended, TrustAlert},
     };
 
     #[test]
@@ -184,7 +186,7 @@ mod tests {
             assert!(!needs_you(&index));
             index.questions.push(Question {
                 device: id,
-                about: Concern::Joined,
+                about: TrustAlert::Joined,
                 since_ms: 1,
                 answers: vec![],
             });

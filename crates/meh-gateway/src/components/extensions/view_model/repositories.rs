@@ -11,7 +11,7 @@ use meh_link::api::{
     },
     permissions::Question,
 };
-use meh_link::words::sentence;
+use meh_link::copy::sentence;
 use meh_proto::{
     extension::{ExtensionId, InstalledExtension, own_id},
     formatting,

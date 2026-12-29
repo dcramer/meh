@@ -12,12 +12,12 @@ use crate::{
 };
 use meh_daemon_common::thread_validation::ThreadValidationError;
 use meh_link::{
-    answer::{Failure, read},
     api::{
         PutAway, ThreadCommand, family,
         threads::{ArchiveThread, RestoreThread},
         work::Kind,
     },
+    rpc::{RpcError, read},
 };
 use meh_proto::{
     event::Archived,
@@ -93,7 +93,7 @@ fn takes_back_a_start(core: &mut Core, caller: &Caller, thread: ThreadId) -> Res
         None => Ok(false),
         Some(its) if its.on.is_some() => {
             let why = "this thread is just starting. Try again in a moment";
-            Err(Failure::from(why).into())
+            Err(RpcError::from(why).into())
         }
         Some(_) => core.act(caller, Keep::ForSure, |step| {
             step.log_anyway(format!("took back new thread {thread}"));
@@ -223,7 +223,7 @@ pub fn comes_back_for(
     let is_wanted_so = wanted.is_some_and(|wanted| wanted.archived.is_some());
     match seen {
         Some(_) if is_wanted_so => {
-            Err(Failure::from(ThreadValidationError::TooLate(StaleReason::Archived)).into())
+            Err(RpcError::from(ThreadValidationError::TooLate(StaleReason::Archived)).into())
         }
         None if is_archived && (is_wanted_so || has_to_wait) => {
             wants(core, While::ItsTheGateway, vec![(thread, since_now(None))])

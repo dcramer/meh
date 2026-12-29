@@ -43,7 +43,7 @@ mod surroundings;
 use absence::Absence;
 pub use fake::{BoxFuture, Fake, Pretends, unavailable};
 pub use frames::{Drawing, Frames};
-pub use meh_link::client::Patience;
+pub use meh_link::client::ReconnectBackoff;
 
 pub fn needs_a_newer_mehd(gateway: &str) -> String {
     let gateway = gateway.to_owned();
@@ -422,7 +422,7 @@ impl Link {
                     widgets_after,
                 } => (after, Some(TURNS_AT_FIRST), widgets_after),
             };
-            let mut patience = Patience::of_an_app();
+            let mut patience = ReconnectBackoff::of_an_app();
             loop {
                 let asked = FollowThread {
                     thread,
@@ -565,7 +565,7 @@ impl Link {
             Peer::Fake(fake) => return self.hands_on(fake.follow_terminal(device, &terminal)),
         };
         self.following(move |out| async move {
-            let (mut after, mut patience) = (start_after, Patience::of_an_app());
+            let (mut after, mut patience) = (start_after, ReconnectBackoff::of_an_app());
             loop {
                 let asked = FollowTerminal {
                     device,
@@ -602,7 +602,7 @@ impl Link {
         self.peer.passed(asked).await
     }
 
-    pub async fn waits(&self, patience: &mut Patience) {
+    pub async fn waits(&self, patience: &mut ReconnectBackoff) {
         if let Peer::Remote(client) = &self.peer {
             patience.wait(client).await;
         }
@@ -733,7 +733,7 @@ impl Link {
 }
 
 async fn stay(client: &Client, out: &UnboundedSender<Told>) {
-    let mut patience = Patience::of_an_app();
+    let mut patience = ReconnectBackoff::of_an_app();
     let mut absence = Absence::new(out.clone());
     while !out.is_closed() {
         let ended = listen(client, out, &mut patience, &mut absence).await;
@@ -774,7 +774,7 @@ async fn stay(client: &Client, out: &UnboundedSender<Told>) {
 async fn listen(
     client: &Client,
     out: &UnboundedSender<Told>,
-    patience: &mut Patience,
+    patience: &mut ReconnectBackoff,
     absence: &mut Absence,
 ) -> ClientError {
     let connecting = client.follow(FollowNews::OURS);

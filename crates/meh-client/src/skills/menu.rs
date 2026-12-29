@@ -1,5 +1,5 @@
 use meh_link::api::{OffSkill, SkillsThere};
-use meh_link::find::score;
+use meh_link::thread_search::score;
 use meh_proto::{
     command::{self, Command},
     skills::{Skill, being_named, called, short},

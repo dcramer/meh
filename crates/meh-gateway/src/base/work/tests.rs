@@ -41,7 +41,7 @@ async fn counts(runs: Runs, _: String) -> Did {
 }
 
 fn failed() -> Did {
-    Err(Failure::from("no").into())
+    Err(RpcError::from("no").into())
 }
 
 #[tokio::test]
@@ -431,7 +431,7 @@ async fn the_same_question_is_asked_once() {
     let mut office = Office::new();
     let who = Key::new(Kind::AgentSkills, "who");
     let limit = Duration::from_secs(1);
-    let asks = || std::future::ready(Ok::<(), Failure>(()));
+    let asks = || std::future::ready(Ok::<(), RpcError>(()));
     let one = office.work.once(who.clone(), limit, asks(), START);
     let same = office.work.once(who.clone(), limit, asks(), START);
     assert_eq!(office.begins(), ["who"]);
@@ -450,7 +450,7 @@ fn downloads_wait_for_room_and_devices_that_may_never_answer_take_none() {
     let mut office = Office::new();
     let mut asks = |of: Kind| {
         for at in 0..20 {
-            let ask = std::future::ready(Ok::<(), Failure>(()));
+            let ask = std::future::ready(Ok::<(), RpcError>(()));
             let key = Key::new(of, at.to_string());
             drop(office.work.once(key, Duration::from_secs(1), ask, START));
         }
@@ -494,7 +494,7 @@ fn one_thats_asked_for_by_hand_goes_on_while_its_kind_is_held() {
 fn one_thats_only_done_once_waits_while_its_kind_is_held() {
     let mut office = Office::new();
     let still = office.work.hold(&[Kind::Skills]);
-    let does = std::future::ready(Ok::<(), Failure>(()));
+    let does = std::future::ready(Ok::<(), RpcError>(()));
     let _asked = office
         .work
         .once(key("a"), Duration::from_secs(1), does, START);
@@ -737,7 +737,7 @@ proptest! {
             match it {
                 Happens::TimePasses(ms) => office.now_ms += ms,
                 Happens::ItEnds { is_put_off_by } if runs => {
-                    let mut failed = Failed::from(Failure::from("no"));
+                    let mut failed = Failed::from(RpcError::from("no"));
                     let until = is_put_off_by.map(|ms| now_ms + ms);
                     failed.then = until.map_or(Then::LessOften, Then::NotBefore);
                     office.work.ended(&its, End::Did(Err(failed)), now_ms);

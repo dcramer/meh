@@ -3,7 +3,7 @@ mod tests;
 
 use super::State;
 use crate::{
-    agent_words::{Shown, shown_with},
+    agent_copy::{AgentCopy, shown_with},
     api::ICON_OF_SCREENS,
 };
 use meh_proto::{
@@ -55,7 +55,7 @@ pub struct AgentFacts {
     #[serde(default)]
     pub ways: AuthMethods,
     #[serde(default)]
-    pub words: Shown,
+    pub words: AgentCopy,
     #[serde(default)]
     pub makers: BTreeSet<String>,
 }
@@ -231,7 +231,7 @@ impl AgentFacts {
             is,
             name: is.name().to_owned(),
             ways: AuthMethods::default(),
-            words: Shown::default(),
+            words: AgentCopy::default(),
             makers: BTreeSet::new(),
         }
     }

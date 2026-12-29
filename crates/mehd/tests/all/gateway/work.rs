@@ -167,10 +167,10 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
         assert!(why.contains("isn't for that project"), "{why}");
     }
     let gone = send(two, Some(one)).await.unwrap_err();
-    assert_eq!(gone.kind, FailureKind::NoThread, "{gone}");
+    assert_eq!(gone.kind, RpcErrorKind::NoThread, "{gone}");
     let commits = order::Commits { thread: two };
     let gone = local_device.ask(commits).await.unwrap_err();
-    assert_eq!(gone.kind, FailureKind::NoThread, "{gone}");
+    assert_eq!(gone.kind, RpcErrorKind::NoThread, "{gone}");
     let attachment = GetEnclosed {
         thread: two,
         parcel: ParcelId::made_at(1),
@@ -197,5 +197,5 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
     assert!(why.contains("isn't for that project"), "{why}");
     let commits = order::Commits { thread: two };
     let gone = local_device.ask(commits).await.unwrap_err();
-    assert_eq!(gone.kind, FailureKind::NoThread, "{gone}");
+    assert_eq!(gone.kind, RpcErrorKind::NoThread, "{gone}");
 }

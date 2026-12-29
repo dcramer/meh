@@ -16,7 +16,7 @@ use meh_link::{
         },
     },
     client::ClientError,
-    words::sentence,
+    copy::sentence,
 };
 use meh_proto::id::{ClickId, ThreadId};
 use serde_json::Value;

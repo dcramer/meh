@@ -1,8 +1,8 @@
 use meh_daemon_common::internet::Internet;
 use meh_link::{
-    keyed::{Follows, Sender},
+    dns_guard::{AllButCloudMetadata, BoxError, PublicDnsResolver, was_kept_from_nearby},
     listen::leads_near,
-    names::{AllButCloudMetadata, BoxError, Names, was_kept_from_nearby},
+    scoped_http::{RedirectPolicy, ScopedHttpClient},
     shared::is_this_device,
 };
 use reqwest::ClientBuilder;
@@ -46,8 +46,8 @@ impl fmt::Debug for ConnectorClients {
 
 #[derive(Clone)]
 pub struct ConnectorClient {
-    pub http: Sender,
-    names: Option<Names>,
+    pub http: ScopedHttpClient,
+    names: Option<PublicDnsResolver>,
     all_but_metadata: AllButCloudMetadata,
 }
 
@@ -106,7 +106,7 @@ impl ConnectorClients {
         );
         let builder = (self.build)().dns_resolver(names.clone());
         Ok(ConnectorClient {
-            http: Sender::made(builder, Follows::SameOrigin)?,
+            http: ScopedHttpClient::made(builder, RedirectPolicy::SameOrigin)?,
             names: None,
             all_but_metadata: names,
         })
@@ -118,7 +118,7 @@ impl ConnectorClients {
         };
         let builder = (self.build)().no_proxy().dns_resolver(names.clone());
         Ok(ConnectorClient {
-            http: Sender::made(builder, Follows::SameOrigin)?,
+            http: ScopedHttpClient::made(builder, RedirectPolicy::SameOrigin)?,
             all_but_metadata: AllButCloudMetadata::as_looked_up_by(&names),
             names: Some(names),
         })
@@ -126,7 +126,7 @@ impl ConnectorClients {
 }
 
 impl ConnectorClient {
-    pub fn strict(http: Sender) -> Self {
+    pub fn strict(http: ScopedHttpClient) -> Self {
         Self {
             http,
             names: None,

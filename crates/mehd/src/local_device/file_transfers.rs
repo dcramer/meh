@@ -15,15 +15,15 @@ use meh_daemon_common::{
     incoming_file::IncomingFile,
 };
 use meh_link::{
-    answer::Failure,
     api::{
         ForThread, ThreadCommand,
         files::GetEnclosed,
         parcels::{Enclosed, Parcel},
     },
     build::sum_of,
-    problem::Problem,
-    size::{MB, words},
+    byte_size::{MB, format_bytes},
+    cli_error::CliError,
+    rpc::RpcError,
 };
 use meh_proto::{
     content::Block,
@@ -79,11 +79,11 @@ pub struct FileContents {
     pub bytes: Vec<u8>,
 }
 
-fn export_error_to_problem(given: &str, why: ExportError) -> Problem {
-    let problem = Problem::usage(why.describe(given));
+fn export_error_to_problem(given: &str, why: ExportError) -> CliError {
+    let problem = CliError::usage(why.describe(given));
     match why {
         ExportError::IsAFolder => problem.hint("an archive of it"),
-        ExportError::IsASecret => Problem::refused(problem.text),
+        ExportError::IsASecret => CliError::refused(problem.text),
         _ => problem,
     }
 }
@@ -126,8 +126,8 @@ fn check_transfer_size_limit(files: &[TransferFile], most: u64) -> Result<(), St
         true => Ok(()),
         false => Err(format!(
             "that's {}, and at most {} goes to another device",
-            words(size.next_multiple_of(MB)),
-            words(most)
+            format_bytes(size.next_multiple_of(MB)),
+            format_bytes(most)
         )),
     }
 }
@@ -169,7 +169,7 @@ impl LocalDevice {
         thread: ThreadId,
         given: &str,
         most: u64,
-    ) -> Result<ExportedFile, Problem> {
+    ) -> Result<ExportedFile, CliError> {
         let exported = self
             .export_file(thread, given, ExportLimits::file(most))
             .await?;
@@ -180,7 +180,7 @@ impl LocalDevice {
         &self,
         thread: ThreadId,
         paths: &[String],
-    ) -> Result<Vec<TransferFile>, Problem> {
+    ) -> Result<Vec<TransferFile>, CliError> {
         let mut all = vec![];
         let mut left = self.worker().advanced().parcel_bytes;
         for given in paths {
@@ -209,7 +209,7 @@ impl LocalDevice {
         thread: ThreadId,
         given: &str,
         most: u64,
-    ) -> Result<FileContents, Problem> {
+    ) -> Result<FileContents, CliError> {
         let exported = self.export_single_file(thread, given, most).await?;
         let read = meh_telemetry::blocking(move || read_up_to(most, exported.path()));
         let (name, bytes) = (
@@ -363,7 +363,7 @@ impl LocalDevice {
         thread: ThreadId,
         command: &mut ForThread,
         parcel: &Parcel,
-    ) -> Result<(), Failure> {
+    ) -> Result<(), RpcError> {
         let ForThread::ThreadCommand(ThreadCommand::Send { id, content, .. }) = command else {
             return Err("only a message brings files".into());
         };

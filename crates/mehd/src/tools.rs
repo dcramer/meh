@@ -10,6 +10,7 @@ mod search;
 
 use crate::{
     adapter::Work,
+    cli_error::{self, CliError, ExitCode},
     commands::{AskToRun, Run},
     local_device::{
         LocalDevice, On, Opened, TrialResult,
@@ -21,7 +22,6 @@ use crate::{
     names::{self, Named},
     new_thread, now_ms,
     panels::{extension::not_from_the_gateway, reading},
-    problem::{self, Exit, Problem},
     processes::Environment,
     runner::{AdapterSpec, CallContext, CallId, HostCall, SessionSetup, SignInSpec},
     store::SavedToolCall,
@@ -34,14 +34,14 @@ use meh_daemon_common::{
     mcp::Refusal,
 };
 use meh_link::{
-    answer::{Failure, FailureKind},
     api::{
         Listed, PutAway, StartThread, ThreadCommand, Threads, ancestors,
         ask::{self, KnownComputer},
         family, order,
         threads::MOST_LEVELS_BELOW,
     },
-    place,
+    placement,
+    rpc::{RpcError, RpcErrorKind},
     shared::Where,
 };
 use meh_proto::{
@@ -70,13 +70,13 @@ pub struct Tools {
     local_device: OnceLock<LocalDevice>,
 }
 
-type Answer = problem::Result<String>;
+type Answer = cli_error::Result<String>;
 
 const REPLAYED_MAY_HAVE_HAPPENED: &str =
     "meh restarted while this ran. It may have happened anyway, so check before you call it again";
 
-fn read<T: for<'de> Deserialize<'de>>(arguments: Value) -> problem::Result<T> {
-    serde_json::from_value(arguments).map_err(|error| Problem::usage(error.to_string()))
+fn read<T: for<'de> Deserialize<'de>>(arguments: Value) -> cli_error::Result<T> {
+    serde_json::from_value(arguments).map_err(|error| CliError::usage(error.to_string()))
 }
 
 fn default_true() -> bool {
@@ -379,7 +379,7 @@ impl Tools {
             Value::Null => json!({}),
             other => other,
         };
-        let (name, mut arguments) = as_now(name, arguments).map_err(Problem::usage)?;
+        let (name, mut arguments) = as_now(name, arguments).map_err(CliError::usage)?;
         let project = match name {
             "thread_send" | "thread_read" | "thread_search" | "thread_list" | "thread_start"
             | "thread_adopt" | "profile_list" | "device_list" => {
@@ -389,7 +389,7 @@ impl Tools {
                 {
                     None | Some(Value::Null) => None,
                     Some(Value::String(text)) => Some(text),
-                    Some(_) => return Err(Problem::usage("project must be a string")),
+                    Some(_) => return Err(CliError::usage("project must be a string")),
                 };
                 projects::looks_in(local_device, thread, wanted.as_deref())?
             }
@@ -417,7 +417,7 @@ impl Tools {
                     files,
                 } = read(arguments)?;
                 if message.trim().is_empty() && files.is_empty() {
-                    return Err(Problem::usage("message can't be empty"));
+                    return Err(CliError::usage("message can't be empty"));
                 }
                 let listed = find(local_device, thread, project, to).await?;
                 let files = local_device.collect_transfer_files(thread, &files).await?;
@@ -482,7 +482,9 @@ impl Tools {
                         .await
                     {
                         true => local_device.ask_with_retry(asked).await?,
-                        false if replayed => return Err(Problem::from(REPLAYED_MAY_HAVE_HAPPENED)),
+                        false if replayed => {
+                            return Err(CliError::from(REPLAYED_MAY_HAVE_HAPPENED));
+                        }
                         false => local_device.ask(asked).await?,
                     };
                     match left.unwrap_or_default() {
@@ -529,7 +531,7 @@ impl Tools {
                     answer,
                 } = read(arguments)?;
                 if answer.trim().is_empty() {
-                    return Err(Problem::usage("an answer can't be empty"));
+                    return Err(CliError::usage("an answer can't be empty"));
                 }
                 let from = Sender {
                     thread,
@@ -582,7 +584,7 @@ impl Tools {
                     (Some(title), false) => {
                         let trimmed = title.trim();
                         if trimmed.is_empty() {
-                            return Err(Problem::usage("a title can't be empty"));
+                            return Err(CliError::usage("a title can't be empty"));
                         }
                         let reply = json!({
                             "updated": true,
@@ -599,13 +601,13 @@ impl Tools {
                         )
                     }
                     (None, true) if which == thread => {
-                        return Err(Problem::refused("a thread can't archive itself"));
+                        return Err(CliError::refused("a thread can't archive itself"));
                     }
                     (None, true) => (
                         ThreadCommand::ArchiveAsThread { from },
                         json!({"updated": true, "action": "archived"}).to_string(),
                     ),
-                    _ => return Err(Problem::usage("give either a title, or archive as true")),
+                    _ => return Err(CliError::usage("give either a title, or archive as true")),
                 };
                 tell_as_thread(local_device, which, command).await?;
                 if let Some(saved) = saved_call(call_id, &reply) {
@@ -628,7 +630,7 @@ impl Tools {
                     text_offset,
                 } = read(arguments)?;
                 if text_offset.is_some() && at.is_none() {
-                    return Err(Problem::usage("text_offset requires at"));
+                    return Err(CliError::usage("text_offset requires at"));
                 }
                 let limit = limit
                     .unwrap_or(if text_offset.is_some() { 1 } else { 3 })
@@ -716,7 +718,7 @@ impl Tools {
                     if let Some(why) = known.why_not_all {
                         return Err(why.into());
                     }
-                    let problem = Problem::refused("you can only stop your own subthreads");
+                    let problem = CliError::refused("you can only stop your own subthreads");
                     return Err(problem.hint("thread_list, to see them"));
                 };
                 if below.listed.worker == local_device.own() {
@@ -751,18 +753,18 @@ impl Tools {
                     pick,
                 } = read(arguments)?;
                 if question.trim().is_empty() {
-                    return Err(Problem::usage("question can't be empty"));
+                    return Err(CliError::usage("question can't be empty"));
                 }
                 if choices.len() > 9 {
-                    return Err(Problem::usage("give at most 9 choices"));
+                    return Err(CliError::usage("give at most 9 choices"));
                 }
                 let pick = match pick {
                     None => None,
                     Some(_) if choices.is_empty() => {
-                        return Err(Problem::usage("pick requires choices"));
+                        return Err(CliError::usage("pick requires choices"));
                     }
                     Some(pick) if pick == 0 || pick > choices.len() => {
-                        return Err(Problem::usage(format!(
+                        return Err(CliError::usage(format!(
                             "pick must be between 1 and {}",
                             choices.len()
                         )));
@@ -786,7 +788,7 @@ impl Tools {
                 let minutes = minutes.unwrap_or(SecretRequest::USUAL_MINUTES);
                 if why.chars().count() > SecretRequest::LONGEST_WHY {
                     let most = SecretRequest::LONGEST_WHY;
-                    return Err(Problem::usage(format!(
+                    return Err(CliError::usage(format!(
                         "say why in at most {most} characters"
                     )));
                 }
@@ -808,12 +810,12 @@ impl Tools {
                 let GoalUpdate { goal, status, note } = read(arguments)?;
                 let note = note.trim().to_owned();
                 if note.is_empty() {
-                    return Err(Problem::usage(
+                    return Err(CliError::usage(
                         "say in the note what proves it or what you need",
                     ));
                 }
                 if note.chars().count() > Goal::LONGEST_NOTE {
-                    return Err(Problem::usage(format!(
+                    return Err(CliError::usage(format!(
                         "say it in at most {} characters",
                         Goal::LONGEST_NOTE
                     )));
@@ -841,7 +843,7 @@ impl Tools {
             "user_reply" => {
                 let MessageArgs { message } = read(arguments)?;
                 if message.trim().is_empty() {
-                    return Err(Problem::usage("a reply can't be empty"));
+                    return Err(CliError::usage("a reply can't be empty"));
                 }
                 let reply = json!({"sent": true}).to_string();
                 let kind = EventKind::Replied {
@@ -859,7 +861,7 @@ impl Tools {
             "user_notify" => {
                 let MessageArgs { message } = read(arguments)?;
                 if message.trim().is_empty() {
-                    return Err(Problem::usage("message can't be empty"));
+                    return Err(CliError::usage("message can't be empty"));
                 }
                 let reply = json!({"noted": true}).to_string();
                 worker
@@ -908,11 +910,11 @@ impl Tools {
             "page_open" => {
                 let PageOpenArgs { url, title } = read(arguments)?;
                 let text = url.as_str().map_or_else(|| url.to_string(), str::to_owned);
-                let uri = page_address(&text).map_err(Problem::usage)?;
+                let uri = page_address(&text).map_err(CliError::usage)?;
                 local_device
                     .check_sandbox_url(thread, &uri)
                     .await
-                    .map_err(Problem::refused)?;
+                    .map_err(CliError::refused)?;
                 let title = title
                     .as_deref()
                     .map(str::trim)
@@ -951,7 +953,7 @@ impl Tools {
             "settings_change" => {
                 let SettingsChange { change, with } = read(arguments)?;
                 if replayed && call_id.is_none() {
-                    return Err(Problem::from(REPLAYED_MAY_HAVE_HAPPENED));
+                    return Err(CliError::from(REPLAYED_MAY_HAVE_HAPPENED));
                 }
                 let call =
                     call_id.map_or_else(|| MessageId::made_at(now_ms()).to_string(), str::to_owned);
@@ -969,10 +971,10 @@ impl Tools {
                 Ok(Box::pin(loads).await?)
             }
             "skill_list" => Ok(McpProxy::list_skills(local_device, thread, &arguments)?),
-            "pr_open" if worker.is_chat(thread) => Err(Problem::refused(
+            "pr_open" if worker.is_chat(thread) => Err(CliError::refused(
                 "a chat has no repository to open a pull request in",
             )),
-            "pr_open" if worker.is_folder(thread) => Err(Problem::refused(
+            "pr_open" if worker.is_folder(thread) => Err(CliError::refused(
                 "this project is a folder, not a repository, so it has no pull request of its own",
             )),
             "pr_open" => {
@@ -1004,7 +1006,7 @@ impl Tools {
             }
             "pr_status" => {
                 let of: Of = read(arguments)?;
-                let none = || Problem::from("this thread has no pull request").hint("pr_open");
+                let none = || CliError::from("this thread has no pull request").hint("pr_open");
                 let summary = worker.summary(thread).map_err(error_string)?;
                 let pr = match of.number {
                     Some(number) => {
@@ -1018,7 +1020,7 @@ impl Tools {
                                     .iter()
                                     .map(|pr| format!("#{}", pr.number))
                                     .collect();
-                                return Err(Problem::usage(format!(
+                                return Err(CliError::usage(format!(
                                     "#{number} isn't one of this thread's pull requests. This \
                                      thread has: {}",
                                     numbers.join(", ")
@@ -1032,7 +1034,7 @@ impl Tools {
                 let pr = local_device.read_pr(thread, id).await?;
                 pr_status::render(&pr)
             }
-            _ => Err(Problem::usage(format!("meh has no tool called {name}"))),
+            _ => Err(CliError::usage(format!("meh has no tool called {name}"))),
         }
     }
 
@@ -1041,9 +1043,9 @@ impl Tools {
         thread: ThreadId,
         replayed: bool,
         arguments: Value,
-    ) -> problem::Result<Vec<Value>> {
+    ) -> cli_error::Result<Vec<Value>> {
         if replayed {
-            return Err(Problem::from(REPLAYED_MAY_HAVE_HAPPENED));
+            return Err(CliError::from(REPLAYED_MAY_HAVE_HAPPENED));
         }
         let ExtensionTryArgs { folder } = read(arguments)?;
         let TrialResult { text, pictures } =
@@ -1059,7 +1061,7 @@ impl Tools {
         replayed: bool,
         name: &str,
         arguments: Value,
-    ) -> problem::Result<Vec<Value>> {
+    ) -> cli_error::Result<Vec<Value>> {
         let turn = self.local_device().ok();
         let turn = turn.and_then(|local_device| local_device.worker().traceparent(thread));
         let span = traced::mcp("server", "tools/call", Some(name), turn.as_deref());
@@ -1098,33 +1100,33 @@ impl Tools {
     }
 }
 
-fn tool_error_type(exit: Exit) -> Option<&'static str> {
+fn tool_error_type(exit: ExitCode) -> Option<&'static str> {
     match exit {
-        Exit::Usage | Exit::Refused => None,
-        Exit::TimedOut => Some("timeout"),
-        Exit::Unreachable => Some("unreachable"),
-        Exit::Failed | Exit::NotStarted | Exit::NotSetUp => Some("tool_error"),
+        ExitCode::Usage | ExitCode::Refused => None,
+        ExitCode::TimedOut => Some("timeout"),
+        ExitCode::Unreachable => Some("unreachable"),
+        ExitCode::Failed | ExitCode::NotStarted | ExitCode::NotSetUp => Some("tool_error"),
     }
 }
 
-fn failure_problem(error: Failure) -> Problem {
+fn failure_problem(error: RpcError) -> CliError {
     match error.kind {
-        FailureKind::NoThread
-        | FailureKind::Gone
-        | FailureKind::TooOld
-        | FailureKind::NotARepository
-        | FailureKind::NoModel
-        | FailureKind::NoPreview
-        | FailureKind::Archived
-        | FailureKind::Asked
-        | FailureKind::MovedOn
-        | FailureKind::NoMessage
-        | FailureKind::Taken
-        | FailureKind::Expired => Problem::refused(error.words),
-        FailureKind::Unreachable
-        | FailureKind::TimedOut
-        | FailureKind::NotYet
-        | FailureKind::Other => error.into(),
+        RpcErrorKind::NoThread
+        | RpcErrorKind::Gone
+        | RpcErrorKind::TooOld
+        | RpcErrorKind::NotARepository
+        | RpcErrorKind::NoModel
+        | RpcErrorKind::NoPreview
+        | RpcErrorKind::Archived
+        | RpcErrorKind::Asked
+        | RpcErrorKind::MovedOn
+        | RpcErrorKind::NoMessage
+        | RpcErrorKind::Taken
+        | RpcErrorKind::Expired => CliError::refused(error.words),
+        RpcErrorKind::Unreachable
+        | RpcErrorKind::TimedOut
+        | RpcErrorKind::NotYet
+        | RpcErrorKind::Other => error.into(),
     }
 }
 
@@ -1330,7 +1332,7 @@ async fn name_threads(
     own: ThreadId,
     project: ProjectId,
     arguments: &mut Value,
-) -> problem::Result<()> {
+) -> cli_error::Result<()> {
     let Some(arguments) = arguments.as_object_mut() else {
         return Ok(());
     };
@@ -1339,7 +1341,7 @@ async fn name_threads(
         match (argument.as_str(), value) {
             ("thread", one) => {
                 if !one.is_null() && !one.is_string() {
-                    return Err(Problem::usage(
+                    return Err(CliError::usage(
                         "thread must be a string (branch name, link, ID prefix, or \"#482\")",
                     ));
                 }
@@ -1369,11 +1371,11 @@ async fn name_threads(
     for value in names {
         let wanted = value.as_str().unwrap_or_default();
         let found = names::find(&known.all, wanted).or_else(|problem| match problem.exit {
-            Exit::Usage => names::find(known.in_project(), wanted).map_err(|_| problem),
+            ExitCode::Usage => names::find(known.in_project(), wanted).map_err(|_| problem),
             _ => Err(problem),
         });
         let found = found.map_err(|problem| match &known.why_not_all {
-            Some(why) if problem.exit != Exit::Usage => why.clone().into(),
+            Some(why) if problem.exit != ExitCode::Usage => why.clone().into(),
             _ => without_saying_if_another_project_has_it(problem, wanted, is_own),
         });
         *value = json!(found?.id);
@@ -1382,18 +1384,18 @@ async fn name_threads(
 }
 
 fn without_saying_if_another_project_has_it(
-    problem: Problem,
+    problem: CliError,
     wanted: &str,
     is_own: bool,
-) -> Problem {
+) -> CliError {
     let (its, hint) = match is_own {
         true => ("this", "thread_list, with the scope project"),
         false => ("that", "thread_list, with the same project"),
     };
     match problem.exit {
-        Exit::Usage => problem,
-        _ => Problem {
-            exit: Exit::Refused,
+        ExitCode::Usage => problem,
+        _ => CliError {
+            exit: ExitCode::Refused,
             text: format!("no thread in {its} project is called {wanted}"),
             hint: Some(hint.to_owned()),
             ..problem
@@ -1406,7 +1408,7 @@ struct Everyone {
     all: Vec<Named>,
     in_project: usize,
     family: BTreeSet<ThreadId>,
-    why_not_all: Option<Failure>,
+    why_not_all: Option<RpcError>,
 }
 
 impl Everyone {
@@ -1419,7 +1421,7 @@ async fn everyone(
     local_device: &LocalDevice,
     own: ThreadId,
     project: ProjectId,
-) -> problem::Result<Everyone> {
+) -> cli_error::Result<Everyone> {
     let is_own = local_device.worker().project(own).map_err(error_string)? == project;
     let known = match is_own {
         true => local_device.project_threads_with_families(project).await,
@@ -1435,7 +1437,7 @@ async fn everyone(
         .is_sandboxed(own)
         .map_err(error_string)?;
     threads.retain(|id, its| {
-        let is_beside = || place::shares_a_group(&state, project, its.project);
+        let is_beside = || placement::shares_a_group(&state, project, its.project);
         its.project == project || may_reach_others && family.contains(id) && is_beside()
     });
     family.retain(|id| threads.contains_key(id));
@@ -1464,7 +1466,7 @@ async fn everyone(
     })
 }
 
-fn with_minutes(mut arguments: Value) -> problem::Result<Value> {
+fn with_minutes(mut arguments: Value) -> cli_error::Result<Value> {
     let Some(all) = arguments.as_object_mut() else {
         return Ok(arguments);
     };
@@ -1473,10 +1475,10 @@ fn with_minutes(mut arguments: Value) -> problem::Result<Value> {
     };
     let deadline = match &raw {
         Value::Null => return Ok(arguments),
-        Value::String(text) => formatting::parse_duration_minutes(text).map_err(Problem::usage)?,
+        Value::String(text) => formatting::parse_duration_minutes(text).map_err(CliError::usage)?,
         other => other
             .as_f64()
-            .ok_or_else(|| Problem::usage("the deadline isn't a length of time"))?,
+            .ok_or_else(|| CliError::usage("the deadline isn't a length of time"))?,
     };
     all.insert("minutes".to_owned(), json!(deadline));
     Ok(arguments)
@@ -1535,7 +1537,7 @@ async fn tell(
     local_device: &LocalDevice,
     thread: ThreadId,
     command: ThreadCommand,
-) -> problem::Result<()> {
+) -> cli_error::Result<()> {
     let parcel = None;
     local_device
         .ask(ask::Thread {
@@ -1552,7 +1554,7 @@ async fn tell_as_thread(
     local_device: &LocalDevice,
     thread: ThreadId,
     command: ThreadCommand,
-) -> problem::Result<PutAway> {
+) -> cli_error::Result<PutAway> {
     let parcel = None;
     let told = local_device.ask_with_retry(ask::Thread {
         thread,
@@ -1567,28 +1569,28 @@ async fn offer(
     thread: ThreadId,
     project: ProjectId,
     files: Vec<TransferFile>,
-) -> problem::Result<Option<ActiveTransfer>> {
+) -> cli_error::Result<Option<ActiveTransfer>> {
     if files.is_empty() {
         return Ok(None);
     }
     let all = known_computers(local_device, project).await?;
     if !all.iter().any(|computer| computer.streams_files) {
         let why = "files can't go to another device yet. Update meh on the gateway first, then on this device and the other one";
-        return Err(Problem::refused(why));
+        return Err(CliError::refused(why));
     }
     Ok(Some(local_device.offer_transfer(thread, files).await?))
 }
 
-fn nothing() -> Failure {
-    Failure::new(
-        FailureKind::NoThread,
+fn nothing() -> RpcError {
+    RpcError::new(
+        RpcErrorKind::NoThread,
         "no such thread that this one can reach",
     )
 }
 
-fn may_be_away() -> Failure {
+fn may_be_away() -> RpcError {
     let why = "a device that may have that thread is off, or hasn't linked yet";
-    Failure::new(FailureKind::Unreachable, why)
+    RpcError::new(RpcErrorKind::Unreachable, why)
 }
 
 pub fn in_another(local_device: &LocalDevice, listed: &Listed) -> String {
@@ -1600,7 +1602,7 @@ pub fn find_here(
     local_device: &LocalDevice,
     from: ThreadId,
     to: ThreadId,
-) -> Result<Option<Listed>, Failure> {
+) -> Result<Option<Listed>, RpcError> {
     let worker = local_device.worker();
     let project = worker.project(from).map_err(error_string)?;
     if !worker.can_reach(from, to) {
@@ -1616,7 +1618,7 @@ pub fn find_here(
         let state = local_device
             .heard_state()
             .ok_or_else(LocalDevice::gateway_unreachable)?;
-        if !place::shares_a_group(&state, project, its) {
+        if !placement::shares_a_group(&state, project, its) {
             return Err(nothing());
         }
     }
@@ -1629,7 +1631,7 @@ pub async fn find_raw(
     from: ThreadId,
     project: ProjectId,
     to: ThreadId,
-) -> Result<Listed, Failure> {
+) -> Result<Listed, RpcError> {
     if let Some(here) = find_here(local_device, from, to)? {
         return Ok(here);
     }
@@ -1644,8 +1646,8 @@ pub async fn find_raw(
     };
     if let Err(error) = local_device.ask(is_there).await {
         return Err(match error.kind {
-            FailureKind::NoThread => nothing(),
-            FailureKind::Unreachable | FailureKind::TimedOut => may_be_away(),
+            RpcErrorKind::NoThread => nothing(),
+            RpcErrorKind::Unreachable | RpcErrorKind::TimedOut => may_be_away(),
             _ => error,
         });
     }
@@ -1658,7 +1660,7 @@ pub async fn find(
     from: ThreadId,
     project: ProjectId,
     to: ThreadId,
-) -> problem::Result<Listed> {
+) -> cli_error::Result<Listed> {
     find_raw(local_device, from, project, to)
         .await
         .map_err(failure_problem)
@@ -1686,7 +1688,7 @@ pub async fn work(
 async fn known_computers(
     local_device: &LocalDevice,
     project: ProjectId,
-) -> problem::Result<Vec<KnownComputer>> {
+) -> cli_error::Result<Vec<KnownComputer>> {
     Ok(local_device.ask(ask::Computers { project }).await?)
 }
 
@@ -1695,9 +1697,9 @@ async fn nowhere(
     project: ProjectId,
     on: &Where,
     wanted: &str,
-    why: Failure,
-) -> Problem {
-    let problem = Problem::from(Failure::new(
+    why: RpcError,
+) -> CliError {
+    let problem = CliError::from(RpcError::new(
         why.kind,
         formatting::lowercase_leading_determiner(&why.words),
     ));
@@ -1744,14 +1746,14 @@ async fn waits_for_a_sign_in(
 pub(crate) async fn can_start_there(
     local_device: &LocalDevice,
     project: ProjectId,
-) -> problem::Result<()> {
+) -> cli_error::Result<()> {
     let all = known_computers(local_device, project).await?;
     if all.is_empty() || all.iter().any(|computer| computer.starts_in_others) {
         return Ok(());
     }
     let why = "a thread can't start one in another project yet. Update meh on the gateway first, \
                then on the devices";
-    Err(Problem::refused(why).hint("thread_suggest with ask: true, so that the person starts it"))
+    Err(CliError::refused(why).hint("thread_suggest with ask: true, so that the person starts it"))
 }
 
 async fn start(
@@ -1784,12 +1786,12 @@ async fn start(
     let most = worker.advanced().subthreads as usize;
     if !all.contains_key(&new_id) && going_below(&all, parent) >= most {
         let why = format!("you already have {most} threads running, the most there can be");
-        return Err(Problem::refused(why).hint("end your turn; you'll hear when one finishes"));
+        return Err(CliError::refused(why).hint("end your turn; you'll hear when one finishes"));
     }
     let above = ancestors(parent, |id| all.get(&id)?.summary.parent);
     if above.count() >= MOST_LEVELS_BELOW {
         let why = "this thread is nested too deep to start more. Do the work yourself";
-        return Err(Problem::refused(why));
+        return Err(CliError::refused(why));
     }
     let profile = match &start.profile {
         None => own.profile,
@@ -1821,14 +1823,14 @@ async fn start(
     let on = start
         .on
         .as_deref()
-        .map_or_else(|| here.clone(), |on| place::named(&state, on));
+        .map_or_else(|| here.clone(), |on| placement::named(&state, on));
     if on != here && worker.is_sandboxed(parent).map_err(error_string)? {
         let why = "a thread in a sandbox only starts others on its own device";
-        return Err(Problem::refused(why).hint("the same without on"));
+        return Err(CliError::refused(why).hint("the same without on"));
     }
     if on != here && !is_in_another && worker.is_folder(parent) {
         let why = "a thread in a folder project only starts others on its own device";
-        return Err(Problem::refused(why).hint("the same without on"));
+        return Err(CliError::refused(why).hint("the same without on"));
     }
     let is_here = on == here;
     let (shared, from, transfer) = if is_in_another {
@@ -2357,7 +2359,7 @@ async fn list(
         partial_error: why_not_all.map(|why| why.to_string()),
     })
     .map_err(error_string)
-    .map_err(Problem::from)
+    .map_err(CliError::from)
 }
 
 fn mcp_call_error(method: &str, answer: &Result<Value, Refusal>) -> Option<String> {
@@ -2452,7 +2454,7 @@ mod tests {
         assert_eq!(waits(json!({"deadline": 5}))["minutes"], 5.0);
         assert_eq!(waits(json!({"on": ["a"]})), json!({"on": ["a"]}));
         let wrong = with_minutes(json!({"deadline": "soon"})).unwrap_err();
-        assert_eq!(wrong.exit, Exit::Usage);
+        assert_eq!(wrong.exit, ExitCode::Usage);
         let parsed = with_minutes(json!({"deadline": "30m"})).unwrap();
         assert!(parsed.get("deadline").is_none());
         assert_eq!(parsed["minutes"], 30.0);
@@ -2726,7 +2728,7 @@ mod tests {
                     json!({"thread": other, "message": "Hi"}),
                 ))
                 .unwrap_err();
-            assert_eq!(err.exit, Exit::Failed);
+            assert_eq!(err.exit, ExitCode::Failed);
         });
         assert_eq!(unready[0].data["error.type"], "tool_error");
         assert_eq!(unready[0].data["otel.status_code"], "ERROR");
@@ -2737,7 +2739,7 @@ mod tests {
                 let err = runtime
                     .block_on(tools.run_traced(thread, None, false, tool, arguments))
                     .unwrap_err();
-                assert_eq!(err.exit, Exit::Usage, "{tool}");
+                assert_eq!(err.exit, ExitCode::Usage, "{tool}");
             });
             assert!(
                 !usage[0].data.contains_key("error.type"),
@@ -2766,7 +2768,7 @@ mod tests {
                 let err = runtime
                     .block_on(tools.run_traced(thread, None, false, tool, arguments))
                     .unwrap_err();
-                assert_eq!(err.exit, Exit::Refused, "{tool}");
+                assert_eq!(err.exit, ExitCode::Refused, "{tool}");
             });
             assert!(
                 !refused[0].data.contains_key("error.type"),
@@ -2788,16 +2790,16 @@ mod tests {
                     json!({"thread": ThreadId::made_at(99), "message": "Hi"}),
                 ))
                 .unwrap_err();
-            assert_eq!(err.exit, Exit::Unreachable);
+            assert_eq!(err.exit, ExitCode::Unreachable);
         });
         assert_eq!(unreachable[0].data["error.type"], "unreachable");
         assert_eq!(unreachable[0].data["otel.status_code"], "ERROR");
 
-        assert_eq!(tool_error_type(Exit::Usage), None);
-        assert_eq!(tool_error_type(Exit::Refused), None);
-        assert_eq!(tool_error_type(Exit::TimedOut), Some("timeout"));
-        assert_eq!(tool_error_type(Exit::Unreachable), Some("unreachable"));
-        assert_eq!(tool_error_type(Exit::Failed), Some("tool_error"));
+        assert_eq!(tool_error_type(ExitCode::Usage), None);
+        assert_eq!(tool_error_type(ExitCode::Refused), None);
+        assert_eq!(tool_error_type(ExitCode::TimedOut), Some("timeout"));
+        assert_eq!(tool_error_type(ExitCode::Unreachable), Some("unreachable"));
+        assert_eq!(tool_error_type(ExitCode::Failed), Some("tool_error"));
     }
 
     #[tokio::test]

@@ -1,8 +1,8 @@
 use super::{out::Out, reach::not_set_up};
 use crate::{
-    agent_socket, log,
-    problem::{Exit, Problem, Reason, Result},
-    service,
+    agent_socket,
+    cli_error::{CliError, ErrorReason, ExitCode, Result},
+    log, service,
 };
 use meh_daemon_common::{
     config::{self, Config},
@@ -63,10 +63,10 @@ pub fn say_started(started: &service::Started, out: Out) {
     }
 }
 
-fn couldnt_start(why: &str) -> Problem {
+fn couldnt_start(why: &str) -> CliError {
     let why = why.to_owned();
-    Problem::new(Exit::NotStarted, format!("couldn't start mehd: {why}"))
-        .because(Reason::DidntStart { why: Some(why) })
+    CliError::new(ExitCode::NotStarted, format!("couldn't start mehd: {why}"))
+        .because(ErrorReason::DidntStart { why: Some(why) })
 }
 
 pub async fn is_already_up(home: &Home) -> bool {
@@ -88,7 +88,7 @@ pub async fn wait_for(home: &Home) -> Result<Value> {
     loop {
         match owner(home, "status", Value::Null).await {
             Ok(status) if is_up(&status) => return Ok(status),
-            Err(problem) if problem.exit == Exit::TimedOut => break,
+            Err(problem) if problem.exit == ExitCode::TimedOut => break,
             _ => {}
         }
         let has_failed = home.last_failure().is_some();
@@ -114,8 +114,8 @@ pub async fn wait_for(home: &Home) -> Result<Value> {
         || "mehd didn't start".to_owned(),
         |why| format!("mehd didn't start: {why}"),
     );
-    Err(Problem::unreachable(text)
-        .because(Reason::DidntStart { why })
+    Err(CliError::unreachable(text)
+        .because(ErrorReason::DidntStart { why })
         .detail(format!("Its log is {}", log::file(home).display()))
         .hint("meh logs, or meh doctor"))
 }

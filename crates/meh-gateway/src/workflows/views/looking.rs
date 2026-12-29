@@ -20,7 +20,6 @@ use crate::{
 use meh_extension_db::{Cancellation, RenderBudget};
 use meh_extensions::{Drawn, Extension, Glance as Said};
 use meh_link::{
-    answer::read,
     api::{
         Scope, for_thread, order,
         views::{
@@ -28,6 +27,7 @@ use meh_link::{
             Saw, mark_of, place_among_panels,
         },
     },
+    rpc::read,
 };
 use meh_proto::{
     extension::{ExtensionId, is_own},

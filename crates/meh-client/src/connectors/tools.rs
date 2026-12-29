@@ -3,7 +3,7 @@ use meh_link::{
         connectors::ConnectorPage,
         tools::{Claim, ConnectorTool, ConnectorTools, Kind, Parameter},
     },
-    seen,
+    text_sanitize,
 };
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -48,7 +48,7 @@ pub enum Only {
 impl Tools {
     pub fn named(page: &ConnectorPage) -> Self {
         let all = page.tools.iter().map(|name| Tool {
-            name: seen::on_one_line(name),
+            name: text_sanitize::on_one_line(name),
             ..Tool::default()
         });
         Self {
@@ -66,7 +66,7 @@ impl Tools {
     }
 
     fn are_named_as(&self, names: &[String]) -> bool {
-        let names = names.iter().map(|name| seen::on_one_line(name));
+        let names = names.iter().map(|name| text_sanitize::on_one_line(name));
         self.left_out == 0 && self.all.iter().map(|tool| tool.name.clone()).eq(names)
     }
 
@@ -106,10 +106,10 @@ impl From<&ConnectorTools> for Tools {
 
 impl From<ConnectorTool> for Tool {
     fn from(its: ConnectorTool) -> Self {
-        let about = seen::lines(&its.about).trim().to_owned();
+        let about = text_sanitize::lines(&its.about).trim().to_owned();
         Self {
-            name: seen::on_one_line(&its.name),
-            in_brief: seen::on_one_line(about.lines().next().unwrap_or_default()),
+            name: text_sanitize::on_one_line(&its.name),
+            in_brief: text_sanitize::on_one_line(about.lines().next().unwrap_or_default()),
             details: Some(Details {
                 about,
                 claims: its.claims,
@@ -131,15 +131,18 @@ impl From<Parameter> for Taken {
             Kind::Unsaid => "",
         };
         let is = [kind, if its.is_optional { "optional" } else { "" }];
-        let choices = its.choices.iter().map(|choice| seen::on_one_line(choice));
+        let choices = its
+            .choices
+            .iter()
+            .map(|choice| text_sanitize::on_one_line(choice));
         Self {
-            name: seen::on_one_line(&its.name),
+            name: text_sanitize::on_one_line(&its.name),
             is: is
                 .into_iter()
                 .filter(|it| !it.is_empty())
                 .collect::<Vec<_>>()
                 .join(", "),
-            about: seen::lines(&its.about).trim().to_owned(),
+            about: text_sanitize::lines(&its.about).trim().to_owned(),
             choices: choices.collect::<Vec<_>>().join(", "),
         }
     }

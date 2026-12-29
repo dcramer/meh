@@ -9,8 +9,8 @@ use crate::{
     shared::{access::is_in, threads::Turned},
 };
 use meh_link::{
-    answer::Failure,
     api::{HeldAnswer, Index, Listed, News, NotSent},
+    rpc::RpcError,
 };
 use meh_proto::{
     event::EventKind,
@@ -98,7 +98,7 @@ pub fn hold_answer(
     let mut all = waiting_answers(step.index(), thread).to_vec();
     all.retain(|its| its.question != answer.question);
     if all.len() >= MOST_FOR_A_THREAD {
-        return Err(Failure::from("too many answers wait for this thread already").into());
+        return Err(RpcError::from("too many answers wait for this thread already").into());
     }
     all.push(answer.clone());
     keeps(step, thread, all)?;

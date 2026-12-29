@@ -5,7 +5,7 @@ use meh_link::{
         permissions::{Asker, Question},
     },
     build::hex,
-    seen::on_one_line,
+    text_sanitize::on_one_line,
 };
 use meh_proto::id::ThreadId;
 use serde_json::json;

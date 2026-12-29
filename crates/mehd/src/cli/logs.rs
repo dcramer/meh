@@ -3,8 +3,8 @@ use super::{
     reach::{self, Reach},
 };
 use crate::{
+    cli_error::{CliError, Result},
     log,
-    problem::{Problem, Result},
 };
 use meh_daemon_common::{config, formatting};
 use meh_link::api::members::{Did, GetLog};
@@ -18,7 +18,7 @@ pub async fn show(follow: bool, lines: usize, out: Out) -> Result<()> {
     let home = config::home();
     let none = |_| {
         let text = format!("there's no log at {}", log::file(&home).display());
-        Problem::from(text).hint("meh doctor")
+        CliError::from(text).hint("meh doctor")
     };
     let (mut reader, text) = log::Reader::open(&home, MOST).map_err(none)?;
     let mut rest = vec![];

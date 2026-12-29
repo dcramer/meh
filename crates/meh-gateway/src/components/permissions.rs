@@ -6,8 +6,8 @@ use crate::{
     },
 };
 use meh_link::{
-    answer::Failure,
     api::permissions::{OutcomeReceipt, PermissionState},
+    rpc::RpcError,
 };
 use meh_proto::{
     id::{MessageId, PermissionId, ThreadId},
@@ -19,7 +19,7 @@ const IS_GONE: &str = "the thread is gone";
 const A_SUBTHREAD: &str = "it became a subthread, and those can't ask";
 
 fn refused(why: impl Into<String>) -> GatewayError {
-    Failure::from(why.into()).into()
+    RpcError::from(why.into()).into()
 }
 
 pub fn is_subthread(view: &View, thread: ThreadId) -> Result<bool> {

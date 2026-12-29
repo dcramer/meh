@@ -1,6 +1,6 @@
 use crate::{
     agent_socket,
-    problem::{Exit, Problem, Result},
+    cli_error::{CliError, ExitCode, Result},
 };
 use meh_daemon_common::{
     config::{self, Config, Role},
@@ -69,7 +69,7 @@ pub fn way() -> Result<Option<Way>> {
         let folder = app_folder();
         let client = app().ok_or_else(|| {
             let why = format!("nothing has joined from {}", folder.display());
-            Problem::from(why).hint("meh setup join <link> --script <name>")
+            CliError::from(why).hint("meh setup join <link> --script <name>")
         })?;
         return Ok(Some(Way::of_a_client(client)));
     }
@@ -133,8 +133,8 @@ fn computer() -> Result<Option<Way>> {
     }))
 }
 
-pub fn not_set_up() -> Problem {
-    Problem::new(Exit::NotSetUp, "this device isn't set up")
+pub fn not_set_up() -> CliError {
+    CliError::new(ExitCode::NotSetUp, "this device isn't set up")
         .hint("meh setup gateway, or meh setup join <address>")
 }
 
@@ -146,25 +146,25 @@ pub struct Reach {
 
 const INSTALL_AGAIN: &str = "curl -fsSL https://meh.tools/install | sh";
 
-pub fn problem(error: ClientError, gateway_is_here: bool) -> Problem {
+pub fn problem(error: ClientError, gateway_is_here: bool) -> CliError {
     let text = error.to_string();
     match error {
         ClientError::Unreachable { .. } | ClientError::Lost if gateway_is_here => {
             agent_socket::not_running()
         }
         ClientError::Unreachable { .. } | ClientError::WrongGateway { .. } | ClientError::Lost => {
-            Problem::unreachable(text).hint("meh doctor")
+            CliError::unreachable(text).hint("meh doctor")
         }
         ClientError::Refused { code, .. } => match code {
             ErrorCode::SignedOut
             | ErrorCode::NotPaired
             | ErrorCode::Suspended
-            | ErrorCode::WrongCode => Problem::refused(text),
-            ErrorCode::Offline | ErrorCode::Moving => Problem::unreachable(text),
-            ErrorCode::TooSlow => Problem::timed_out(text),
+            | ErrorCode::WrongCode => CliError::refused(text),
+            ErrorCode::Offline | ErrorCode::Moving => CliError::unreachable(text),
+            ErrorCode::TooSlow => CliError::timed_out(text),
             _ => text.into(),
         },
-        ClientError::TooOld => Problem::from(text).hint(INSTALL_AGAIN),
+        ClientError::TooOld => CliError::from(text).hint(INSTALL_AGAIN),
         ClientError::GaveUp(_)
         | ClientError::OlderGateway { .. }
         | ClientError::Moved(_)
@@ -195,7 +195,7 @@ impl Way {
                 }
             }
         };
-        let late = |_| Problem::unreachable("the gateway doesn't answer").hint("meh doctor");
+        let late = |_| CliError::unreachable("the gateway doesn't answer").hint("meh doctor");
         let (client, index) = tokio::time::timeout(REACH, reaching)
             .await
             .map_err(late)??;
@@ -207,8 +207,8 @@ impl Way {
     }
 }
 
-fn only_runs_threads(gateway: &str) -> Problem {
-    Problem::refused("this device only runs threads, so it can't look after your devices")
+fn only_runs_threads(gateway: &str) -> CliError {
+    CliError::refused("this device only runs threads, so it can't look after your devices")
         .hint(format!("the same command on {gateway}, your gateway"))
 }
 
@@ -311,7 +311,7 @@ impl Reach {
                 let which = |(id, device): &(&DeviceId, &Device)| {
                     format!("{id}  {}, {}", device.name, kind(device.kind))
                 };
-                Err(Problem::usage(several).details(fits.iter().map(which)))
+                Err(CliError::usage(several).details(fits.iter().map(which)))
             }
         }
     }
@@ -340,10 +340,10 @@ fn one<K: Copy + ToString>(all: impl Iterator<Item = (K, String)>, wanted: &str)
         (Some((first, name)), Some((second, _))) => {
             let ids = [first, second].map(|id| format!("{}  {name}", id.to_string()));
             let several = format!("more than one device is called {wanted}. Use its ID");
-            Err(Problem::usage(several).details(ids))
+            Err(CliError::usage(several).details(ids))
         }
         (None, _) => {
-            let none = Problem::from(format!("no device is called {wanted}"));
+            let none = CliError::from(format!("no device is called {wanted}"));
             let known: Vec<_> = all.into_iter().map(|(_, name)| name).collect();
             let none = if known.is_empty() {
                 none
@@ -361,7 +361,7 @@ fn one<K: Copy + ToString>(all: impl Iterator<Item = (K, String)>, wanted: &str)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::problem::Exit;
+    use crate::cli_error::ExitCode;
 
     #[test]
     fn what_went_wrong_decides_the_exit_code() {
@@ -373,29 +373,32 @@ mod tests {
             address: "atlas:7433".to_owned(),
         };
         for (error, exit) in [
-            (away(), Exit::Unreachable),
-            (ClientError::Lost, Exit::Unreachable),
+            (away(), ExitCode::Unreachable),
+            (ClientError::Lost, ExitCode::Unreachable),
             (
                 refused(ErrorCode::Offline, "gpu-01 is offline"),
-                Exit::Unreachable,
+                ExitCode::Unreachable,
             ),
             (
                 refused(ErrorCode::NotPaired, "this device was removed"),
-                Exit::Refused,
+                ExitCode::Refused,
             ),
             (
                 refused(ErrorCode::Suspended, "this device is suspended"),
-                Exit::Refused,
+                ExitCode::Refused,
             ),
             (
                 refused(ErrorCode::TooSlow, "gpu-01 took too long to answer"),
-                Exit::TimedOut,
+                ExitCode::TimedOut,
             ),
             (
                 refused(ErrorCode::Refused, "it has no question"),
-                Exit::Failed,
+                ExitCode::Failed,
             ),
-            (refused(ErrorCode::NoThread, "no such thread"), Exit::Failed),
+            (
+                refused(ErrorCode::NoThread, "no such thread"),
+                ExitCode::Failed,
+            ),
         ] {
             let text = error.to_string();
             assert_eq!(problem(error, false).exit, exit, "{text}");
@@ -413,6 +416,6 @@ mod tests {
             "no device is called gpu\n  There's atlas and gpu-01.\n  Try: meh device"
         );
         let twice = [(1, "api".to_owned()), (2, "api".to_owned())].into_iter();
-        assert_eq!(one(twice, "api").unwrap_err().exit, Exit::Usage);
+        assert_eq!(one(twice, "api").unwrap_err().exit, ExitCode::Usage);
     }
 }

@@ -38,7 +38,7 @@ use meh_link::{
         sign_ins::SignInTo,
         todos::What,
     },
-    place,
+    placement,
     shared::Profile,
 };
 use meh_proto::{
@@ -216,12 +216,12 @@ impl Shell {
         let is_online = |id: &DeviceId, hub: &Hub| hub.index.device(*id).is_online();
         let hub = self.hub.read(cx);
         let here = match (self.at, &self.composer.start().on) {
-            (At::New(Some(project)), Some(on)) => place::sign_in_at(&hub.index, project, on),
+            (At::New(Some(project)), Some(on)) => placement::sign_in_at(&hub.index, project, on),
             _ => self.worker(cx),
         };
         let runs_one = |id: &DeviceId| {
             let mut all = hub.index.state.agents();
-            is_online(id, hub) && all.any(|agent| place::runs_agent(&hub.index, *id, agent))
+            is_online(id, hub) && all.any(|agent| placement::runs_agent(&hub.index, *id, agent))
         };
         let all = || hub.index.workers.keys().copied();
         let worker = here.or(gateway).filter(runs_one);
@@ -249,7 +249,7 @@ impl Shell {
         let its = index.device(worker);
         let used = |harness: &Harness| its.presence(*harness) == Presence::Here;
         let on = index.state.agents();
-        let on = on.filter(|agent| place::runs_agent(index, worker, *agent));
+        let on = on.filter(|agent| placement::runs_agent(index, worker, *agent));
         let on: Vec<_> = on.collect();
         let first = on.iter().copied().find(used);
         let Some(first) = first.or_else(|| on.first().copied()) else {
@@ -269,8 +269,9 @@ impl Shell {
         if its.is_some_and(|its| its.account.provider_key().is_some()) {
             return self.ask_for_another_key(profile, window, cx);
         }
-        let could =
-            |id: &DeviceId| place::could_run(index, *id, profile) && index.device(*id).is_online();
+        let could = |id: &DeviceId| {
+            placement::could_run(index, *id, profile) && index.device(*id).is_online()
+        };
         let gateway = self.link(cx).map(|link| link.paired().gateway);
         let worker = self
             .worker(cx)
@@ -967,7 +968,7 @@ impl Shell {
         let all = all.filter(|agent| only.is_none_or(|only| only == *agent));
         let all = all.filter_map(|agent| {
             let mut devices = devices.iter().copied();
-            let on = devices.find(|id| place::runs_agent(index, *id, agent))?;
+            let on = devices.find(|id| placement::runs_agent(index, *id, agent))?;
             Some((agent, on))
         });
         all.collect()

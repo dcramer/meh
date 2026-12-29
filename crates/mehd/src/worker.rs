@@ -40,9 +40,9 @@ use meh_link::{
         threads::{SearchThreads, Version},
         usage::TurnUsed,
     },
-    load::usual_turns,
     search::Hit,
     shared::{Setup, advanced::Advanced},
+    system_load::usual_turns,
 };
 use meh_proto::{
     compact_events::Turn,

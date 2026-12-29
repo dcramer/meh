@@ -6,7 +6,7 @@ use meh_client::{
 };
 use meh_link::{
     api::{Index, devices::GetLoad},
-    load::{Load, LoadReport, Moment, Short, disk_size, memory_size},
+    system_load::{LoadReport, LoadSample, ResourcePressure, SystemLoad, disk_size, memory_size},
 };
 use meh_proto::id::DeviceId;
 use serde_json::{Value, json};
@@ -40,24 +40,30 @@ impl DeviceLoad {
     }
 }
 
-fn short_name(what: Short) -> &'static str {
+fn short_name(what: ResourcePressure) -> &'static str {
     match what {
-        Short::Cpu => "cpu",
-        Short::Memory => "memory",
-        Short::Disk => "disk",
+        ResourcePressure::Cpu => "cpu",
+        ResourcePressure::Memory => "memory",
+        ResourcePressure::Disk => "disk",
     }
 }
 
-fn wanted(load: &Load) -> String {
+fn wanted(load: &SystemLoad) -> String {
     let cores = count(load.cores.into(), "core");
     format!("Load {:.0} on {cores}", load.average)
 }
 
-fn meter(index: &Index, id: DeviceId, load: &Load, is_now: bool, what: Short) -> Value {
+fn meter(
+    index: &Index,
+    id: DeviceId,
+    load: &SystemLoad,
+    is_now: bool,
+    what: ResourcePressure,
+) -> Value {
     let device = index.device(id);
     let is_short = is_now && device.is_short_of(what);
     let (name, value, percent, note) = match what {
-        Short::Cpu => (
+        ResourcePressure::Cpu => (
             "CPU",
             if is_now {
                 format!("{}%", load.cpu_percent)
@@ -67,7 +73,7 @@ fn meter(index: &Index, id: DeviceId, load: &Load, is_now: bool, what: Short) ->
             if is_now { load.cpu_percent } else { 0 },
             if is_now { wanted(load) } else { String::new() },
         ),
-        Short::Memory => (
+        ResourcePressure::Memory => (
             "Memory",
             if is_now {
                 format!("{} left", load.memory_left())
@@ -81,7 +87,7 @@ fn meter(index: &Index, id: DeviceId, load: &Load, is_now: bool, what: Short) ->
             },
             format!("Of {}", load.memory_in_all()),
         ),
-        Short::Disk => (
+        ResourcePressure::Disk => (
             "Disk",
             if is_now {
                 format!("{} left", load.disk_left())
@@ -99,18 +105,18 @@ fn meter(index: &Index, id: DeviceId, load: &Load, is_now: bool, what: Short) ->
         "percent": percent,
         "note": note,
         "is_short": is_short,
-        "needs_you": is_short && what == Short::Disk,
+        "needs_you": is_short && what == ResourcePressure::Disk,
     })
 }
 
-fn shares(what: Short, moment: &Moment, load: &Load) -> [f32; 2] {
+fn shares(what: ResourcePressure, moment: &LoadSample, load: &SystemLoad) -> [f32; 2] {
     let of_memory = |amount: u64| amount as f32 / load.memory.all_bytes.max(1) as f32;
     match what {
-        Short::Memory => {
+        ResourcePressure::Memory => {
             let others = moment.memory_bytes.saturating_sub(moment.threads_bytes);
             [of_memory(moment.threads_bytes), of_memory(others)]
         }
-        Short::Cpu | Short::Disk => {
+        ResourcePressure::Cpu | ResourcePressure::Disk => {
             let threads = moment.threads_cpu_percent.unwrap_or(0);
             let others = moment.cpu_percent.saturating_sub(threads);
             [f32::from(threads) / 100., f32::from(others) / 100.]
@@ -118,22 +124,22 @@ fn shares(what: Short, moment: &Moment, load: &Load) -> [f32; 2] {
     }
 }
 
-fn scale(what: Short, load: &Load) -> [String; 3] {
+fn scale(what: ResourcePressure, load: &SystemLoad) -> [String; 3] {
     match what {
-        Short::Memory => {
+        ResourcePressure::Memory => {
             let half = memory_size(load.memory.all_bytes.next_multiple_of(1 << 30) / 2);
             [load.memory_in_all(), half, "0".into()]
         }
-        Short::Cpu | Short::Disk => ["100%".into(), "50%".into(), "0".into()],
+        ResourcePressure::Cpu | ResourcePressure::Disk => ["100%".into(), "50%".into(), "0".into()],
     }
 }
 
 fn day_pane(
     index: &Index,
     report: &LoadReport,
-    load: &Load,
+    load: &SystemLoad,
     is_now: bool,
-    what: Short,
+    what: ResourcePressure,
     now_ms: u64,
 ) -> Value {
     let day = load::day(report, now_ms);
@@ -185,9 +191,9 @@ fn disk_pane(index: &Index, report: &LoadReport, now_ms: u64) -> Value {
         "total": bytes(its.bytes),
         "of_used": format!("of {used} used"),
         "parts": parts,
-        "heading": load::heading(Short::Disk),
-        "none": load::says_none(report, Short::Disk),
-        "threads": load::lines(index, report, Short::Disk, now_ms),
+        "heading": load::heading(ResourcePressure::Disk),
+        "none": load::says_none(report, ResourcePressure::Disk),
+        "threads": load::lines(index, report, ResourcePressure::Disk, now_ms),
     })
 }
 
@@ -204,17 +210,21 @@ fn said(
     let as_of = as_of.filter(|_| is_now);
     let device = index.device(id);
     let meters: Vec<Value> = match load {
-        Some(load) => [Short::Cpu, Short::Memory, Short::Disk]
-            .into_iter()
-            .map(|what| {
-                let mut meter = meter(index, id, load, is_now, what);
-                if as_of.is_some() {
-                    meter["is_short"] = json!(false);
-                    meter["needs_you"] = json!(false);
-                }
-                meter
-            })
-            .collect(),
+        Some(load) => [
+            ResourcePressure::Cpu,
+            ResourcePressure::Memory,
+            ResourcePressure::Disk,
+        ]
+        .into_iter()
+        .map(|what| {
+            let mut meter = meter(index, id, load, is_now, what);
+            if as_of.is_some() {
+                meter["is_short"] = json!(false);
+                meter["needs_you"] = json!(false);
+            }
+            meter
+        })
+        .collect(),
         None => vec![],
     };
     let running = load
@@ -229,8 +239,22 @@ fn said(
                 })
             });
             (
-                Some(day_pane(index, report, load, is_now, Short::Cpu, now_ms)),
-                Some(day_pane(index, report, load, is_now, Short::Memory, now_ms)),
+                Some(day_pane(
+                    index,
+                    report,
+                    load,
+                    is_now,
+                    ResourcePressure::Cpu,
+                    now_ms,
+                )),
+                Some(day_pane(
+                    index,
+                    report,
+                    load,
+                    is_now,
+                    ResourcePressure::Memory,
+                    now_ms,
+                )),
                 Some(disk_pane(index, report, now_ms)),
                 cleaned,
                 load::most_lines(index, report, now_ms) > 0,
@@ -261,8 +285,8 @@ mod tests {
     use meh_client::{board::Stores, link::says::Says, query::Fresh};
     use meh_link::{
         api::{News, endpoint::Endpoint},
-        disk::{Own, Taken},
-        load::{Moment, Room, ThreadLoad},
+        storage_usage::{HostStorage, ThreadStorage},
+        system_load::{Capacity, LoadSample, ThreadLoad},
     };
     use meh_proto::id::ThreadId;
     use std::sync::{
@@ -279,15 +303,15 @@ mod tests {
         let id = DeviceId::made_at(1);
         index.loads.insert(
             id,
-            Load {
+            SystemLoad {
                 cores: 14,
                 cpu_percent: 42,
                 average: 6.0,
-                memory: Room {
+                memory: Capacity {
                     left_bytes: 18 * GIB,
                     all_bytes: 64 * GIB,
                 },
-                disk: Room {
+                disk: Capacity {
                     left_bytes: 395_000_000_000,
                     all_bytes: 1_000_000_000_000,
                 },
@@ -351,22 +375,22 @@ mod tests {
         let index = Index::default();
         let id = DeviceId::made_at(2);
         let report = LoadReport {
-            load: Load {
+            load: SystemLoad {
                 cores: 8,
                 cpu_percent: 50,
                 average: 4.0,
-                memory: Room {
+                memory: Capacity {
                     left_bytes: 16 * GIB,
                     all_bytes: 32 * GIB,
                 },
-                disk: Room {
+                disk: Capacity {
                     left_bytes: 200_000_000_000,
                     all_bytes: 500_000_000_000,
                 },
                 most_turns: 4,
             },
-            moments: vec![Moment {
-                at_ms: NOW / meh_link::load::MOMENT_MS * meh_link::load::MOMENT_MS,
+            moments: vec![LoadSample {
+                at_ms: NOW / meh_link::system_load::MOMENT_MS * meh_link::system_load::MOMENT_MS,
                 cpu_percent: 50,
                 threads_cpu_percent: Some(20),
                 memory_bytes: 16 * GIB,
@@ -376,15 +400,15 @@ mod tests {
                 thread: ThreadId::made_at(3),
                 cpu_percent: Some(20),
                 memory_bytes: 6 * GIB,
-                taken: Taken {
+                taken: ThreadStorage {
                     worktree_bytes: 2 * GIB,
-                    ..Taken::default()
+                    ..ThreadStorage::default()
                 },
                 goes_at_ms: None,
             }],
-            own: Some(Own {
+            own: Some(HostStorage {
                 conversations_bytes: GIB,
-                ..Own::default()
+                ..HostStorage::default()
             }),
             ..LoadReport::default()
         };

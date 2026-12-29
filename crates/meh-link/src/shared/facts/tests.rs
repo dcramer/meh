@@ -64,7 +64,7 @@ fn a_gateway_that_says_nothing_about_the_agents_in_meh_still_has_them() {
     for of in Harness::IN_MEH {
         let its = app.about_agent(of);
         assert_eq!(its, State::default().about_agent(of));
-        assert_ne!(its.words, Shown::default());
+        assert_ne!(its.words, AgentCopy::default());
         assert!(!app.has_on(of.slug()), "it's only known, not there");
     }
 }

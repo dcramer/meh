@@ -2,7 +2,7 @@ use super::devices::ServiceStatus;
 use crate::shared::permissions::AskedBy;
 use meh_link::{
     api::Index,
-    place::would_be_chosen,
+    placement::would_be_chosen,
     shared::{State, Whose},
 };
 use meh_proto::{

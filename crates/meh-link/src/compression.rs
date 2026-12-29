@@ -5,15 +5,15 @@ pub const ENCODING: &str = "deflate";
 
 const ROOM_TO_END: usize = 1024;
 
-pub struct Squeezes(Compress);
+pub struct DeflateEncoder(Compress);
 
-impl Default for Squeezes {
+impl Default for DeflateEncoder {
     fn default() -> Self {
         Self(Compress::new(Compression::fast(), true))
     }
 }
 
-impl Squeezes {
+impl DeflateEncoder {
     pub fn more(&mut self, bytes: &[u8]) -> io::Result<Vec<u8>> {
         self.all_at_once(bytes, FlushCompress::Sync)
     }
@@ -36,15 +36,15 @@ impl Squeezes {
     }
 }
 
-pub struct Unsqueezes(ZlibDecoder<Vec<u8>>);
+pub struct DeflateDecoder(ZlibDecoder<Vec<u8>>);
 
-impl Default for Unsqueezes {
+impl Default for DeflateDecoder {
     fn default() -> Self {
         Self(ZlibDecoder::new(vec![]))
     }
 }
 
-impl Unsqueezes {
+impl DeflateDecoder {
     pub fn more(&mut self, bytes: &[u8]) -> io::Result<Vec<u8>> {
         self.0.write_all(bytes)?;
         self.0.flush()?;
@@ -63,7 +63,7 @@ mod tests {
 
     #[test]
     fn each_message_can_be_read_as_soon_as_its_there() {
-        let (mut squeezes, mut unsqueezes) = (Squeezes::default(), Unsqueezes::default());
+        let (mut squeezes, mut unsqueezes) = (DeflateEncoder::default(), DeflateDecoder::default());
         for said in [
             a_list(20_000),
             ": here\n\n".into(),
@@ -80,7 +80,7 @@ mod tests {
 
     #[test]
     fn messages_of_every_size_come_through_whole_and_at_once() {
-        let (mut squeezes, mut unsqueezes) = (Squeezes::default(), Unsqueezes::default());
+        let (mut squeezes, mut unsqueezes) = (DeflateEncoder::default(), DeflateDecoder::default());
         let mut number = 7_u32;
         let sizes = (0..80_000)
             .step_by(997)
@@ -101,14 +101,14 @@ mod tests {
     #[test]
     fn it_comes_in_whatever_pieces_the_network_makes() {
         let said = a_list(2_000);
-        let sent = Squeezes::default().more(said.as_bytes()).unwrap();
-        let mut unsqueezes = Unsqueezes::default();
+        let sent = DeflateEncoder::default().more(said.as_bytes()).unwrap();
+        let mut unsqueezes = DeflateDecoder::default();
         let pieces = sent.chunks(7).map(|piece| unsqueezes.more(piece).unwrap());
         assert!(pieces.collect::<Vec<_>>().concat() == said.as_bytes());
     }
 
     #[test]
     fn what_isnt_squeezed_is_an_error() {
-        assert!(Unsqueezes::default().more(b"data: {}\n\n").is_err());
+        assert!(DeflateDecoder::default().more(b"data: {}\n\n").is_err());
     }
 }

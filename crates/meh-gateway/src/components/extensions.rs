@@ -46,7 +46,7 @@ use crate::{
 };
 use meh_link::{
     api::{Index, News, devices::BEFORE_CLIENTS_SAID},
-    place, shared,
+    placement, shared,
 };
 use meh_proto::{
     extension::{API, InstalledExtension, Migration, Package, ours_in},
@@ -314,7 +314,7 @@ pub fn only_the_chosen(state: &mut shared::State, index: &Index, worker: DeviceI
     };
     let mut threads = index.threads.values();
     let has_threads = threads.any(|listed| listed.worker == worker);
-    let not_chosen = place::not_chosen(index, worker).into_iter();
+    let not_chosen = placement::not_chosen(index, worker).into_iter();
     let not_chosen: Vec<_> = not_chosen
         .filter(|id| state.extensions.contains_key(id))
         .collect();

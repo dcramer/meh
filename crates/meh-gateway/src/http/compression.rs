@@ -10,7 +10,7 @@ use axum::{
     response::Response,
 };
 use futures_core::Stream;
-use meh_link::squeeze::{ENCODING, Squeezes};
+use meh_link::compression::{DeflateEncoder, ENCODING};
 use std::{
     pin::Pin,
     task::{Context, Poll, ready},
@@ -62,14 +62,14 @@ fn compress(response: Response) -> Response {
     parts.headers.insert(CONTENT_ENCODING, encoding);
     let body = Body::from_stream(CompressedStream {
         body: Some(body.into_data_stream()),
-        compressor: Squeezes::default(),
+        compressor: DeflateEncoder::default(),
     });
     Response::from_parts(parts, body)
 }
 
 struct CompressedStream {
     body: Option<BodyDataStream>,
-    compressor: Squeezes,
+    compressor: DeflateEncoder,
 }
 
 impl Stream for CompressedStream {

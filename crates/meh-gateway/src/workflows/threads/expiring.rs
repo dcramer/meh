@@ -9,11 +9,11 @@ use crate::{
     },
 };
 use meh_link::{
-    answer::{Failure, read},
     api::{
         ThreadCommand, order,
         threads::{ExpireThreads, LeftAlone},
     },
+    rpc::{RpcError, read},
 };
 use meh_proto::id::{DeviceId, ThreadId};
 use std::{sync::Arc, time::Duration};
@@ -31,7 +31,7 @@ pub async fn expire_threads(
     asked: ExpireThreads,
 ) -> Result<LeftAlone> {
     if asked.archived_at_ms.len() > ExpireThreads::MOST_THREADS {
-        return Err(Failure::from(TOO_MANY).into());
+        return Err(RpcError::from(TOO_MANY).into());
     }
     let room = Arc::new(Semaphore::new(AT_ONCE));
     let mut all = JoinSet::new();
@@ -92,7 +92,7 @@ fn is_archived_there(
     archived_at_ms: u64,
 ) -> Result<bool> {
     if where_it_runs(view, thread)? != device {
-        return Err(Failure::from(MOVED).into());
+        return Err(RpcError::from(MOVED).into());
     }
     if isnt_expired(view, thread).is_err() {
         return Ok(false);
@@ -100,6 +100,6 @@ fn is_archived_there(
     let summary = view.index().threads.get(&thread).map(|its| &its.summary);
     match summary.and_then(|its| its.archived.and(its.archived_at_ms)) {
         Some(at_ms) if at_ms == archived_at_ms => Ok(true),
-        _ => Err(Failure::from(ARCHIVED_AGAIN).into()),
+        _ => Err(RpcError::from(ARCHIVED_AGAIN).into()),
     }
 }

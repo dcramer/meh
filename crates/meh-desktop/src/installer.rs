@@ -13,10 +13,10 @@ use axum::{
 };
 use meh_link::{
     client,
+    compression::ENCODING,
     listen::{Encrypted, addresses, encrypt, for_others},
     pairing::Code,
     release::Version,
-    squeeze::ENCODING,
     tls::GatewayCertificate,
 };
 use serde::Deserialize;

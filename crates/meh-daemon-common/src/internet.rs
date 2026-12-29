@@ -4,9 +4,10 @@ mod tests;
 use axum::http::Uri;
 use hyper_util::client::proxy::matcher::Matcher;
 use meh_link::{
-    keyed::{Follows, Sender},
-    names::{self, CONNECTS_WITHIN, Names},
-    pretend, tls,
+    dev_overrides,
+    dns_guard::{self, CONNECTS_WITHIN, PublicDnsResolver},
+    scoped_http::{RedirectPolicy, ScopedHttpClient},
+    tls,
 };
 use reqwest::{Client, ClientBuilder, Proxy, Response};
 use std::{
@@ -29,7 +30,7 @@ pub enum Unreached {
     )]
     BehindAProxy,
     #[error(transparent)]
-    Names(#[from] names::Unreached),
+    Names(#[from] dns_guard::ConnectError),
 }
 
 pub async fn at_most(most: usize, mut reply: Response) -> Option<Vec<u8>> {
@@ -45,8 +46,8 @@ pub async fn at_most(most: usize, mut reply: Response) -> Option<Vec<u8>> {
 
 #[derive(Clone)]
 pub struct Internet {
-    sender: Option<Sender>,
-    names: Option<Names>,
+    sender: Option<ScopedHttpClient>,
+    names: Option<PublicDnsResolver>,
     connector_proxies: ConnectorProxies,
 }
 
@@ -86,7 +87,7 @@ impl Default for Internet {
 
 #[derive(Clone)]
 enum Leads {
-    By(Names),
+    By(PublicDnsResolver),
     Through(OsString),
 }
 
@@ -126,8 +127,8 @@ fn through(proxy: &OsStr) -> Result<Proxy, NotReady> {
 impl Leads {
     fn here() -> Self {
         let proxy = the_proxy(|name| std::env::var_os(name));
-        let proxy = proxy.filter(|_| pretend::internet().is_none());
-        proxy.map_or_else(|| Self::By(Names::here()), Self::Through)
+        let proxy = proxy.filter(|_| dev_overrides::internet().is_none());
+        proxy.map_or_else(|| Self::By(PublicDnsResolver::here()), Self::Through)
     }
 }
 
@@ -172,7 +173,7 @@ impl Internet {
     }
 
     pub fn through_sandbox_proxy() -> Self {
-        let sender = Sender::made(as_meh_asks(tls::internet()), Follows::Never);
+        let sender = ScopedHttpClient::made(as_meh_asks(tls::internet()), RedirectPolicy::Never);
         Self {
             sender: sender.ok(),
             names: None,
@@ -189,7 +190,7 @@ impl Internet {
     }
 
     pub fn pretend(at: SocketAddr, builder: ClientBuilder) -> Self {
-        Self::with(builder, Leads::By(Names::pretend(at)))
+        Self::with(builder, Leads::By(PublicDnsResolver::pretend(at)))
     }
 
     fn with(builder: ClientBuilder, leads: Leads) -> Self {
@@ -201,7 +202,8 @@ impl Internet {
                 (proxy.map(|proxy| builder.proxy(proxy)), None)
             }
         };
-        let sender = builder.and_then(|builder| Ok(Sender::made(builder, Follows::Never)?));
+        let sender =
+            builder.and_then(|builder| Ok(ScopedHttpClient::made(builder, RedirectPolicy::Never)?));
         if let Err(error) = &sender {
             meh_telemetry::report!(error, "couldn't get ready to ask the internet");
         }
@@ -213,10 +215,10 @@ impl Internet {
     }
 
     pub fn client(&self) -> Option<&Client> {
-        self.sender().map(Sender::client)
+        self.sender().map(ScopedHttpClient::client)
     }
 
-    pub fn sender(&self) -> Option<&Sender> {
+    pub fn sender(&self) -> Option<&ScopedHttpClient> {
         self.sender.as_ref()
     }
 
@@ -225,18 +227,18 @@ impl Internet {
         Ok(names.reaches(name, port).await?)
     }
 
-    pub fn names_for_a_connector(&self, at: &Url) -> Option<Names> {
+    pub fn names_for_a_connector(&self, at: &Url) -> Option<PublicDnsResolver> {
         let is_behind_a_proxy = match at.scheme() {
             "http" => self.connector_proxies.http,
             _ => self.connector_proxies.https,
         };
         let names = self.names.clone().filter(|_| !is_behind_a_proxy);
-        names.map(Names::at_any_port)
+        names.map(PublicDnsResolver::at_any_port)
     }
 
     pub async fn is_public(&self, name: &str) -> Result<bool, Unreached> {
         let names = self.names.as_ref().ok_or(Unreached::BehindAProxy)?;
-        let failed = |why: std::io::Error| names::Unreached::Failed(why.to_string());
+        let failed = |why: std::io::Error| dns_guard::ConnectError::Failed(why.to_string());
         Ok(names.is_public(name).await.map_err(failed)?)
     }
 
@@ -254,7 +256,7 @@ impl Internet {
         look_up: impl Fn(&str) -> Vec<&'static str> + Send + Sync + 'static,
         pretend: Option<SocketAddr>,
     ) -> Self {
-        let look_up: meh_link::names::LookUp = std::sync::Arc::new(move |name| {
+        let look_up: meh_link::dns_guard::LookUp = std::sync::Arc::new(move |name| {
             let found = look_up(&name).into_iter().map(|at| at.parse().unwrap());
             let found: Vec<_> = found.collect();
             Box::pin(async move {
@@ -264,7 +266,10 @@ impl Internet {
                 }
             })
         });
-        Self::with(builder, Leads::By(Names::of(look_up, |_| false, pretend)))
+        Self::with(
+            builder,
+            Leads::By(PublicDnsResolver::of(look_up, |_| false, pretend)),
+        )
     }
 
     #[cfg(any(test, feature = "test"))]

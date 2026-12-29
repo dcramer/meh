@@ -8,7 +8,7 @@ files:
   - 'crates/meh-app/src/**'
   - 'crates/meh-client/src/**'
   - 'crates/meh-desktop/src/**'
-  - 'crates/meh-link/src/place.rs'
+  - 'crates/meh-link/src/placement.rs'
   - 'crates/meh-phone/src/**'
   - 'crates/mehd/src/cli/**'
   - 'crates/meh-gateway/src/**'

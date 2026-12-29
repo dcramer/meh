@@ -14,8 +14,8 @@ use meh_link::{
         connectors::WayIn,
         work::{Key, Kind},
     },
-    seen::on_one_line,
     shared::{ProjectAccess, Whose},
+    text_sanitize::on_one_line,
 };
 use meh_proto::id::{PermissionId, ThreadId};
 

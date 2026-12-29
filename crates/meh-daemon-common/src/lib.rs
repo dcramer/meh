@@ -38,7 +38,7 @@ pub mod thread_validation;
 pub mod update;
 
 pub use meh_harness::{notes, now_ms, process, processes, rpc, timed_command};
-pub use meh_link::problem;
+pub use meh_link::cli_error;
 
 use std::fmt::{Debug, Display};
 

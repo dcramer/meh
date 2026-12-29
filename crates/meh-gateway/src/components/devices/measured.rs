@@ -4,9 +4,9 @@ use crate::{
 };
 use meh_link::{
     api::ask,
-    disk::{CleanUp, Own, Taken, drop_the_smallest_records},
-    load::{DAY_MS, Load, LoadReport, Moment, ThreadLoad, day_until, moment_of},
     pairing::DeviceKind,
+    storage_usage::{CleanUp, HostStorage, ThreadStorage, drop_the_smallest_records},
+    system_load::{DAY_MS, LoadReport, LoadSample, SystemLoad, ThreadLoad, day_until, moment_of},
 };
 use meh_proto::id::{DeviceId, ThreadId};
 use meh_thread::when_it_goes;
@@ -38,11 +38,11 @@ pub const CPU_AND_OWN: &str = "ALTER TABLE measured ADD COLUMN cpu TEXT;
 const MOST_WITH_JUST_A_RECORD: usize = 20;
 
 struct Measured {
-    load: Load,
+    load: SystemLoad,
     memory: BTreeMap<ThreadId, u64>,
     cpu: Option<BTreeMap<ThreadId, u8>>,
-    taken: BTreeMap<ThreadId, Taken>,
-    own: Option<Own>,
+    taken: BTreeMap<ThreadId, ThreadStorage>,
+    own: Option<HostStorage>,
     cleaned: Vec<CleanUp>,
 }
 
@@ -72,7 +72,7 @@ pub fn load_of(view: &View, worker: DeviceId, now_ms: u64) -> Result<LoadReport>
     let cpu = measured.cpu.as_ref();
     let threads: BTreeSet<ThreadId> = memory.keys().chain(taken.keys()).copied().collect();
     let stays_ms = view.index().state.advanced.finished_stays_ms();
-    let goes_at_ms = |thread: &ThreadId, taken: &Taken| {
+    let goes_at_ms = |thread: &ThreadId, taken: &ThreadStorage| {
         let listed = view.index().threads.get(thread)?;
         let is_archived = listed.summary.archived.is_some();
         let is_used = memory.get(thread).is_some_and(|bytes| *bytes > 0);
@@ -107,11 +107,11 @@ pub fn load_of(view: &View, worker: DeviceId, now_ms: u64) -> Result<LoadReport>
     })
 }
 
-pub fn sizes_on(view: &View, worker: DeviceId) -> Result<BTreeMap<ThreadId, Taken>> {
+pub fn sizes_on(view: &View, worker: DeviceId) -> Result<BTreeMap<ThreadId, ThreadStorage>> {
     let its = "SELECT disk FROM measured WHERE worker = ?1";
     let read = |(taken,): (String,)| parse(&taken);
     let its = view.read(|db| those_read(db, "measured", its, [worker.to_string()], read))?;
-    let its: Vec<BTreeMap<ThreadId, Taken>> = its;
+    let its: Vec<BTreeMap<ThreadId, ThreadStorage>> = its;
     Ok(its.into_iter().next().unwrap_or_default())
 }
 
@@ -119,7 +119,7 @@ fn put(db: &Connection, worker: DeviceId, its: &ask::Measured, now_ms: u64) -> S
     let id = worker.to_string();
     let day = day_until(now_ms);
     let kept = *day.start()..=day.end().saturating_add(DAY_MS);
-    let is_kept = |it: &&Moment| kept.contains(&it.at_ms) && moment_of(it.at_ms) == it.at_ms;
+    let is_kept = |it: &&LoadSample| kept.contains(&it.at_ms) && moment_of(it.at_ms) == it.at_ms;
     let taken = its.taken.as_ref().map(json);
     let cleaned = its.cleaned.as_ref().map(json);
     let (cpu, own) = (its.cpu.as_ref().map(json), its.own.as_ref().map(json));
@@ -191,14 +191,14 @@ fn measured(db: &Connection, worker: DeviceId) -> Stored<Option<Measured>> {
     Ok(found.into_iter().next())
 }
 
-fn moments(db: &Connection, worker: DeviceId, now_ms: u64) -> Stored<Vec<Moment>> {
+fn moments(db: &Connection, worker: DeviceId, now_ms: u64) -> Stored<Vec<LoadSample>> {
     let mut query = db.prepare(
         "SELECT at_ms, cpu_percent, memory_bytes, threads_bytes, threads_cpu_percent FROM moments
          WHERE worker = ?1 AND at_ms >= ?2 ORDER BY at_ms",
     )?;
     let since = whole(*day_until(now_ms).start());
     let rows = query.query_map(params![worker.to_string(), since], |row| {
-        Ok(Moment {
+        Ok(LoadSample {
             at_ms: row.get::<_, i64>(0)? as u64,
             cpu_percent: row.get(1)?,
             memory_bytes: row.get::<_, i64>(2)? as u64,

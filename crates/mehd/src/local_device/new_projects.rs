@@ -4,8 +4,8 @@ use crate::{
     repository::{self, FoundInFolder},
 };
 use meh_link::{
-    answer::{Failure, FailureKind},
     api::{MadeProject, Unstarted, order::MakeProject},
+    rpc::{RpcError, RpcErrorKind},
 };
 use meh_proto::id::ProjectId;
 use std::{
@@ -196,7 +196,7 @@ impl LocalDevice {
         Ok(self.look_on(path).await?.1)
     }
 
-    pub(super) async fn refuse_files_without_a_commit(&self, top: &Path) -> Result<(), Failure> {
+    pub(super) async fn refuse_files_without_a_commit(&self, top: &Path) -> Result<(), RpcError> {
         if self.uses(top).is_some() {
             return Ok(());
         }
@@ -214,7 +214,7 @@ impl LocalDevice {
         }
         let shown = clones::shown(top, &self.0.user);
         let why = format!("{shown} has files, but no commit yet");
-        Err(Failure::new(FailureKind::NotARepository, why))
+        Err(RpcError::new(RpcErrorKind::NotARepository, why))
     }
 
     pub(super) async fn make_project(&self, make: MakeProject) -> Result<MadeProject, String> {

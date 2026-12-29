@@ -9,7 +9,7 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::connectors::{self, Offer};
-use meh_link::{api::connectors::Agree, place, shared::UsedIn};
+use meh_link::{api::connectors::Agree, placement, shared::UsedIn};
 
 const WIDE_ENOUGH_FOR_TWO: f32 = 560.;
 const BETWEEN_CELLS: f32 = 2.;
@@ -75,7 +75,7 @@ impl Shell {
     fn could_go_elsewhere(&self, cx: &App) -> bool {
         let index = &self.hub.read(cx).index;
         let state = &index.state;
-        state.real_projects().next().is_some() || !place::groups(state).is_empty()
+        state.real_projects().next().is_some() || !placement::groups(state).is_empty()
     }
 
     pub(super) fn who_uses_the_new_one(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

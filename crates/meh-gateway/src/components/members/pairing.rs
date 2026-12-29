@@ -12,11 +12,11 @@ use meh_link::{
         Hidden, Index, WorkerInfo,
         members::{FinishPairing, NewCode, PairingFinished, PairingStarted, StartPairing},
     },
-    concern::Concern,
     pairing::{
         Attempt, CODE_LIFETIME_MS, Code, DeviceKind, Introduction, Offer, PairError, Welcome,
     },
     shared,
+    trust_alert::TrustAlert,
 };
 use meh_proto::id::DeviceId;
 use std::collections::HashMap;
@@ -132,12 +132,12 @@ pub fn finish(step: &mut Step, tried: Tried, asked: FinishPairing) -> Result<Pai
         }
         state.add_device(Introduction { name, ..device });
         if let Some(its) = state.devices.get_mut(&id).filter(|_| is_asked_about) {
-            its.concerns.insert(Concern::Joined, now_ms);
+            its.concerns.insert(TrustAlert::Joined, now_ms);
         }
         Ok(())
     })?;
     if is_asked_about {
-        let concern = Concern::Joined.name();
+        let concern = TrustAlert::Joined.name();
         tracing::warn!(device = %id, concern, "a device needs a look");
     }
     step.change(|its: &mut State| its.codes.close());

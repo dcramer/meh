@@ -1,7 +1,7 @@
 use crate::{local_device::LocalDevice, now_ms, worker::WorkerError};
 use meh_link::{
-    answer::Failure,
     api::{Threads, ancestors, family},
+    rpc::RpcError,
     shared::Archiving,
 };
 use meh_proto::{
@@ -177,7 +177,7 @@ impl LocalDevice {
         Ok(is_busy(thread) || self.family(thread)?.into_iter().any(is_busy))
     }
 
-    pub async fn archives_after(&self, thread: ThreadId) -> Result<Option<u64>, Failure> {
+    pub async fn archives_after(&self, thread: ThreadId) -> Result<Option<u64>, RpcError> {
         let mut summary = self.worker().summary(thread)?;
         let rules = self.worker().advanced().archiving();
         if summary.archived.is_some()

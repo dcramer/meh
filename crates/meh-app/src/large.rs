@@ -12,7 +12,7 @@ use meh_client::{
     query::SAYS_LOADING_AFTER,
     said::{BlockRef, GalleryItem},
 };
-use meh_link::words::sentence;
+use meh_link::copy::sentence;
 use meh_proto::id::ThreadId;
 use std::rc::Rc;
 

@@ -1,6 +1,6 @@
 use crate::{
+    cli_error::{self, CliError},
     local_device::{LocalDevice, file_transfers::FileContents},
-    problem::{self, Problem},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use meh_cards::{card_meta::LARGEST_FILE, check, detect_image_mime, is_one};
@@ -26,9 +26,9 @@ pub async fn shown(
     local_device: &LocalDevice,
     thread: ThreadId,
     show: &Show,
-) -> problem::Result<(Vec<Block>, Option<String>, Vec<String>)> {
+) -> cli_error::Result<(Vec<Block>, Option<String>, Vec<String>)> {
     if show.files.is_empty() {
-        return Err(Problem::usage("give at least one file"));
+        return Err(CliError::usage("give at least one file"));
     }
     let title = show
         .title
@@ -199,7 +199,7 @@ fn shown_uri(rel: &str) -> String {
     format!("meh://shown/{}", encoded.join("/"))
 }
 
-fn block_of(FileContents { name, bytes }: FileContents) -> problem::Result<Block> {
+fn block_of(FileContents { name, bytes }: FileContents) -> cli_error::Result<Block> {
     if let Some(mime) = detect_image_mime(&bytes) {
         return Ok(Block::Image {
             mime: mime.to_owned(),
@@ -209,7 +209,7 @@ fn block_of(FileContents { name, bytes }: FileContents) -> problem::Result<Block
         });
     }
     if is_one(&bytes) {
-        check(&bytes).map_err(|why| Problem::usage(format!("{name} {why}")))?;
+        check(&bytes).map_err(|why| CliError::usage(format!("{name} {why}")))?;
         return Ok(Block::Resource {
             uri: shown_uri(&name),
             mime: MODEL.to_owned(),

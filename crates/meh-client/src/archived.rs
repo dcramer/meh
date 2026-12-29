@@ -275,7 +275,7 @@ impl Managed {
 mod tests {
     use super::*;
     use crate::sidebar::tests::Bench;
-    use meh_link::{archived::archived, disk::Taken};
+    use meh_link::{archived::archived, storage_usage::ThreadStorage};
     use meh_proto::{event::Archived, thread::Summary};
 
     const DAY: u64 = 24 * 60 * 60 * 1000;
@@ -288,10 +288,10 @@ mod tests {
         }
     }
 
-    fn takes(sizes: &[(ThreadId, u64)]) -> BTreeMap<ThreadId, Taken> {
+    fn takes(sizes: &[(ThreadId, u64)]) -> BTreeMap<ThreadId, ThreadStorage> {
         let sizes = sizes.iter().copied();
         sizes
-            .map(|(id, mb)| (id, Taken::by_a_worktree(mb * 1_000_000)))
+            .map(|(id, mb)| (id, ThreadStorage::by_a_worktree(mb * 1_000_000)))
             .collect()
     }
 

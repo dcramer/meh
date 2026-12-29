@@ -3,7 +3,6 @@ use crate::habitat::{ExportedFile, sniff_mime};
 use axum::body::{Body, Bytes};
 use meh_daemon_common::{formatting::error_string, http_stream::file_range_body};
 use meh_link::{
-    answer::{Failure, FailureKind},
     api::{
         files::{About, UNKNOWN_KIND, Wanted},
         order::SendFile,
@@ -11,6 +10,7 @@ use meh_link::{
     },
     build::sum_of,
     icons,
+    rpc::{RpcError, RpcErrorKind},
 };
 use meh_proto::id::{BlobId, ThreadId};
 use std::{
@@ -84,7 +84,7 @@ impl Outgoing {
 }
 
 impl LocalDevice {
-    pub(super) async fn send_file(&self, asked: SendFile) -> Result<About, Failure> {
+    pub(super) async fn send_file(&self, asked: SendFile) -> Result<About, RpcError> {
         let SendFile { file, had, to } = asked;
         let its = self.outgoing(file).await?;
         let is_the_same = had.mark == its.mark && had.bytes <= its.size;
@@ -107,7 +107,7 @@ impl LocalDevice {
         thread: ThreadId,
         blob: BlobId,
         version: Version,
-    ) -> Result<Outgoing, Failure> {
+    ) -> Result<Outgoing, RpcError> {
         let its = self.worker().version(thread, blob, version).await?.here()?;
         Ok(Outgoing {
             is_original: its.is_original,
@@ -115,7 +115,7 @@ impl LocalDevice {
         })
     }
 
-    async fn outgoing(&self, file: Wanted) -> Result<Outgoing, Failure> {
+    async fn outgoing(&self, file: Wanted) -> Result<Outgoing, RpcError> {
         match file {
             Wanted::Linked { thread, link } => {
                 let linked = self.linked(thread, &link).await?;
@@ -127,7 +127,7 @@ impl LocalDevice {
                 Ok(opened.await.map_err(error_string)?.map_err(error_string)?)
             }
             Wanted::Attached { thread, blob } => {
-                let gone = || Failure::new(FailureKind::Gone, "that file is gone");
+                let gone = || RpcError::new(RpcErrorKind::Gone, "that file is gone");
                 let (mime, bytes) = self.worker().blob(thread, blob)?.ok_or_else(gone)?;
                 Ok(Outgoing::in_memory(blob.to_string(), mime, bytes))
             }
@@ -138,7 +138,7 @@ impl LocalDevice {
                 parcel,
                 file,
             } => {
-                let gone = || Failure::new(FailureKind::Gone, "it isn't being sent any more");
+                let gone = || RpcError::new(RpcErrorKind::Gone, "it isn't being sent any more");
                 let (its, file) = self.offered_file(thread, parcel, file).ok_or_else(gone)?;
                 Ok(Outgoing {
                     name: its.name,

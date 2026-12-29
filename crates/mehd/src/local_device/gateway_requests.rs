@@ -5,12 +5,12 @@ use super::reporting::Session;
 use crate::{gateway_transfer, log_error, store::StoreError, tools, worker::WorkerError};
 use meh_daemon_common::formatting::error_string;
 use meh_link::{
-    answer::{Answer, Failure, FailureKind, answer, answer_now, fine},
     api::{
         HeardPr, Order, What,
         for_thread::{self, ForThread},
         order,
     },
+    rpc::{RpcError, RpcErrorKind, RpcResult, answer, answer_now, fine},
 };
 use meh_proto::event::Archived;
 use serde_json::Value;
@@ -28,7 +28,7 @@ impl Session {
         let session = self.clone();
         let span = request_span(&order);
         let timed = order.traceparent.is_some().then(|| order.what.method());
-        let mut work: Pin<Box<dyn Future<Output = Answer> + Send>> = Box::pin(
+        let mut work: Pin<Box<dyn Future<Output = RpcResult> + Send>> = Box::pin(
             async move {
                 let began = Instant::now();
                 let answer = session.dispatch_request(order).await;
@@ -55,12 +55,12 @@ impl Session {
     pub async fn reject_unknown_request(&self, order: &Value) {
         if let Some(id) = order["id"].as_u64() {
             let why = "that device's meh needs an update first";
-            let failure = Failure::new(FailureKind::TooOld, why);
+            let failure = RpcError::new(RpcErrorKind::TooOld, why);
             self.answer(id, Err(failure)).await;
         }
     }
 
-    async fn dispatch_request(&self, order: Order) -> Answer {
+    async fn dispatch_request(&self, order: Order) -> RpcResult {
         let (local_device, device) = (self.local_device(), order.device);
         let worker = local_device.worker();
         match order.what {
@@ -250,14 +250,14 @@ impl Session {
     }
 }
 
-impl From<WorkerError> for Failure {
+impl From<WorkerError> for RpcError {
     fn from(error: WorkerError) -> Self {
         let kind = match &error {
             WorkerError::Refuses(why) => return (*why).into(),
-            WorkerError::Store(StoreError::NoThread) => FailureKind::NoThread,
-            WorkerError::Deleted => FailureKind::Gone,
-            WorkerError::Taken => FailureKind::Taken,
-            _ => FailureKind::Other,
+            WorkerError::Store(StoreError::NoThread) => RpcErrorKind::NoThread,
+            WorkerError::Deleted => RpcErrorKind::Gone,
+            WorkerError::Taken => RpcErrorKind::Taken,
+            _ => RpcErrorKind::Other,
         };
         Self::new(kind, error.to_string())
     }

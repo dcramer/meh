@@ -20,7 +20,7 @@ use meh_client::{
 };
 use meh_link::{
     api::{agents, profiles::Room, threads::ChooseModel},
-    place::needs_a_model,
+    placement::needs_a_model,
     shared::Where,
 };
 use meh_proto::{

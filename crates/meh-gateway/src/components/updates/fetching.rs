@@ -13,10 +13,10 @@ use meh_daemon_common::{
     incoming_file::IncomingBuild, update::Updater,
 };
 use meh_link::{
-    answer::Failure,
     api::work::{Key, Kind},
     build::Build,
     release::Version,
+    rpc::RpcError,
 };
 use std::time::Duration;
 use tokio::time::Instant;
@@ -78,8 +78,8 @@ pub fn try_again(view: &mut View) {
     }
 }
 
-fn why_not(error: impl ToString) -> Failure {
-    Failure::from(error.to_string())
+fn why_not(error: impl ToString) -> RpcError {
+    RpcError::from(error.to_string())
 }
 
 async fn fetch(gateway: Gateway) -> Did {
@@ -88,7 +88,7 @@ async fn fetch(gateway: Gateway) -> Did {
     if lacks().list {
         let channel = gateway.with(|core| channel_of(&core.view().index().state));
         if let Some((of, set)) = itself.list_on(channel).await.map_err(why_not)? {
-            takes_list(&gateway, of, set).map_err(Failure::from)?;
+            takes_list(&gateway, of, set).map_err(RpcError::from)?;
         }
     }
     let mut trouble = None;
@@ -107,7 +107,7 @@ async fn fetch_one(
     gateway: &Gateway,
     itself: &Updater,
     file: &str,
-) -> std::result::Result<(), Failure> {
+) -> std::result::Result<(), RpcError> {
     let begun = gateway.with(|core| {
         let mut view = core.view();
         let build = fleet(&view).lacks(file)?;
@@ -149,7 +149,7 @@ async fn fetch_one(
     let (build, file) = block_in_place(|| incoming.finish())?;
     was_fetched(gateway, &build, &file)
         .await
-        .map_err(Failure::from)
+        .map_err(RpcError::from)
 }
 
 struct Fetching<'a>(&'a Gateway, &'a Build);

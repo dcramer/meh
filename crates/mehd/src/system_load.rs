@@ -5,8 +5,8 @@ pub use history::LoadHistory;
 use crate::{local_device::LocalDevice, log_error, now_ms};
 use meh_daemon_common::host_environment::is_wsl;
 use meh_link::{
-    load::{Load, Room, Short},
-    pretend,
+    dev_overrides,
+    system_load::{Capacity, ResourcePressure, SystemLoad},
 };
 use std::{
     collections::VecDeque,
@@ -39,9 +39,9 @@ pub async fn measure(local_device: LocalDevice) {
             true => local_device.runtime().uses().await.ok(),
             false => None,
         };
-        let load = Load {
+        let load = SystemLoad {
             most_turns: local_device.worker().most_turns(),
-            ..pretend::load().unwrap_or(load)
+            ..dev_overrides::load().unwrap_or(load)
         };
         local_device.set_load(load.clone());
         if let Some(mut uses) = uses {
@@ -75,7 +75,7 @@ impl Sampler {
         }
     }
 
-    fn read(&mut self) -> Load {
+    fn read(&mut self) -> SystemLoad {
         self.system.refresh_cpu_usage();
         self.system.refresh_memory();
         self.cpu_samples.push_back(self.system.global_cpu_usage());
@@ -84,11 +84,11 @@ impl Sampler {
         }
         let cpu = self.cpu_samples.iter().sum::<f32>() / self.cpu_samples.len() as f32;
         let average = System::load_average().map_or(0., |average| average.five);
-        Load {
+        SystemLoad {
             cores: self.system.cpus().len() as u32,
             cpu_percent: cpu.round().clamp(0., 100.) as u8,
             average: (average * 10.).round() / 10.,
-            memory: Room {
+            memory: Capacity {
                 left_bytes: round_bytes(self.system.available_memory()),
                 all_bytes: self.system.total_memory(),
             },
@@ -99,14 +99,14 @@ impl Sampler {
 }
 
 pub fn is_disk_low(folder: &Path) -> bool {
-    let load = Load {
+    let load = SystemLoad {
         disk: disk_usage(folder),
-        ..Load::default()
+        ..SystemLoad::default()
     };
-    load.short_of().contains(&Short::Disk)
+    load.short_of().contains(&ResourcePressure::Disk)
 }
 
-fn disk_usage(folder: &Path) -> Room {
+fn disk_usage(folder: &Path) -> Capacity {
     let own = filesystem_space(folder).unwrap_or_default();
     let windows = is_wsl()
         .then(|| filesystem_space(Path::new(WINDOWS_DRIVE)))
@@ -117,9 +117,9 @@ fn disk_usage(folder: &Path) -> Room {
     }
 }
 
-fn filesystem_space(folder: &Path) -> Option<Room> {
+fn filesystem_space(folder: &Path) -> Option<Capacity> {
     let disk = rustix::fs::statvfs(folder).ok()?;
-    Some(Room {
+    Some(Capacity {
         left_bytes: round_bytes(disk.f_bavail.saturating_mul(disk.f_frsize)),
         all_bytes: disk.f_blocks.saturating_mul(disk.f_frsize),
     })

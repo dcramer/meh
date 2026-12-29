@@ -86,7 +86,7 @@ computer and the old one off.
 A code that a device made doesn't count while there's a question about it. A worker two weeks behind isn't in doubt: it
 gets no new threads until it's updated, after an hour to do so.
 
-**To add a doubt:** a name in `Concern`, a call to `raise` in `meh-gateway/src/shared/devices.rs`, and its words in
+**To add a doubt:** a name in `TrustAlert`, a call to `raise` in `meh-gateway/src/shared/devices.rs`, and its words in
 `meh-client/src/asks.rs`. The gateway works out what can be answered, in `components/members/questions.rs`. What notices
 something reports a fact, and neither asks nor suspends. What a device only lacks, such as a sign-in, is a kind of
 `About` there. After every save, `workflows/follow.rs` cuts off whoever is out, whatever did it.

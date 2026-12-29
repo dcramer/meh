@@ -17,7 +17,7 @@ pub use reach::with_itself;
 pub use setup::join;
 
 use crate::{
-    problem::{Problem, Result},
+    cli_error::{CliError, Result},
     runner::server::{Part, RunnerArgs},
 };
 use clap::{Parser, error::ErrorKind};
@@ -127,8 +127,8 @@ fn is_command(first: &OsStr, error: &clap::Error) -> bool {
     error.kind() == ErrorKind::UnknownArgument && !is_flag
 }
 
-fn no_commands() -> Problem {
-    Problem::usage("mehd takes no commands. Everything you type is meh").hint("meh --help")
+fn no_commands() -> CliError {
+    CliError::usage("mehd takes no commands. Everything you type is meh").hint("meh --help")
 }
 
 fn is_started_by_launchd_under_its_old_name() -> bool {
@@ -193,7 +193,7 @@ fn help(topic: &[String], out: Out) -> Result<()> {
         }
         _ => {
             let text = format!("meh has no command called {}", topic.join(" "));
-            Err(Problem::usage(text).hint("meh --help"))
+            Err(CliError::usage(text).hint("meh --help"))
         }
     }
 }
@@ -205,7 +205,7 @@ fn confirm(question: &str, yes: bool) -> Result<bool> {
     }
     if !stdin().is_terminal() {
         let why = "this needs a yes, and there's no terminal to ask in";
-        return Err(Problem::usage(why).hint("the same command with --yes"));
+        return Err(CliError::usage(why).hint("the same command with --yes"));
     }
     eprint!("{question}. Continue? [y/N] ");
     let mut answer = String::new();

@@ -6,13 +6,13 @@ use crate::{
     shared::{access::Caller, api::DeviceRelay},
 };
 use meh_link::{
-    answer::Failure,
     api::{
         KnownProject, Scope,
         for_worker::LookForNew,
         order,
         projects::{AddedProject, GetUnstarted, StartProject},
     },
+    rpc::RpcError,
 };
 use meh_proto::id::{DeviceId, ProjectId};
 use std::time::Duration;
@@ -44,7 +44,7 @@ pub async fn start_project(
         path,
         commit,
     } = asked;
-    let name = StartProject::read_name(&name).map_err(Failure::from)?;
+    let name = StartProject::read_name(&name).map_err(RpcError::from)?;
     let is = AddedProject {
         project,
         was_there: false,

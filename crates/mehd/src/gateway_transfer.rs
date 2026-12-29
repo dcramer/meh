@@ -23,10 +23,10 @@ use meh_gateway::{
 use meh_link::{
     api::{ErrorCode, Index, Moved, devices::GetIndex, for_worker, order::TakeOver},
     client::{Client, ClientError, Paired, can_reach},
+    dev_overrides,
     keys::DeviceKey,
     listen,
     pairing::Bytes,
-    pretend,
     tls::GatewayCertificate,
 };
 use meh_proto::id::DeviceId;
@@ -523,7 +523,7 @@ pub(crate) async fn wait_for_start(
 }
 
 fn start_timeout() -> Duration {
-    pretend::wait_for_start().unwrap_or(START)
+    dev_overrides::wait_for_start().unwrap_or(START)
 }
 
 async fn wait_for_answer(

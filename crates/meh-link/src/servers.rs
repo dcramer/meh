@@ -1,4 +1,4 @@
-use crate::{seen::on_one_line, shared::McpServer};
+use crate::{shared::McpServer, text_sanitize::on_one_line};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;

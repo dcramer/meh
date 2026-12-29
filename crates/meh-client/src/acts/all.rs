@@ -37,8 +37,8 @@ use meh_link::{
         views::KeepTried,
     },
     client::ClientError,
+    copy::sentence,
     shared::Whose,
-    words::sentence,
 };
 use meh_proto::id::{DeviceId, ThreadId};
 use std::{any::Any, collections::BTreeMap, time::Duration};

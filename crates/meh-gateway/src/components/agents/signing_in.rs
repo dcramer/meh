@@ -14,7 +14,6 @@ use crate::{
     shared::{access::Caller, api::asks, signing_in::NOT_OPEN},
 };
 use meh_link::{
-    answer::{Failure, Request as Asks},
     api::{
         FoundAccount, News, TerminalAction, TerminalChunk, WorkerCommand,
         for_worker::{BeginAgentSignIn, Terminal, WhoSignedIn, terminal_of_sign_in},
@@ -25,6 +24,7 @@ use meh_link::{
     },
     habitat::HabitatKind,
     pairing::Bytes,
+    rpc::{RpcError, RpcRequest as Asks},
 };
 use meh_proto::{
     id::{DeviceId, ProfileId},
@@ -301,9 +301,9 @@ pub async fn start(
         if let Some(its) = state.profiles.get(&profile)
             && its.harness != harness
         {
-            return Err(Failure::from(its.is_not_for(harness)));
+            return Err(RpcError::from(its.is_not_for(harness)));
         }
-        let no_site = || Failure::from(format!("{} has no sign-in of its own", harness.name()));
+        let no_site = || RpcError::from(format!("{} has no sign-in of its own", harness.name()));
         let site = state.ways(harness).site.ok_or_else(no_site)?;
         Ok((site, state.mark_of_agent(harness)))
     })?;
@@ -327,7 +327,7 @@ pub async fn start(
             return Ok(same.number);
         }
         if before.is_none() && all.count(false) >= MOST_OPEN {
-            return Err(Failure::from("too many sign-ins are open. Finish one first").into());
+            return Err(RpcError::from("too many sign-ins are open. Finish one first").into());
         }
         takes(&mut view, profile);
         let mine = &mut view.mine_mut::<State>().sign_ins;
@@ -726,9 +726,9 @@ fn cleaned(code: &str) -> Result<String> {
     let line = code.trim().lines().next().unwrap_or_default();
     let line: String = line.chars().filter(|c| !c.is_control()).collect();
     match line.len() {
-        0 => Err(Failure::from("paste the code from the sign-in page").into()),
+        0 => Err(RpcError::from("paste the code from the sign-in page").into()),
         1..=LONGEST_SENT => Ok(line),
-        _ => Err(Failure::from("that's too long for a code").into()),
+        _ => Err(RpcError::from("that's too long for a code").into()),
     }
 }
 
@@ -744,12 +744,12 @@ pub(super) async fn send_code(
         let was = view.index().agent_sign_ins.get(&profile).cloned();
         let was = was.filter(|its| asked.run.is_none_or(|run| run == its.run));
         let was = was.filter(|its| matches!(its.is, AgentSignInIs::Open { code: None, .. }));
-        let was = was.ok_or_else(|| Failure::from(NOT_OPEN))?;
+        let was = was.ok_or_else(|| RpcError::from(NOT_OPEN))?;
         let terminal = was.terminal.clone();
-        let terminal = terminal.ok_or_else(|| Failure::from(NOT_OPEN))?;
+        let terminal = terminal.ok_or_else(|| RpcError::from(NOT_OPEN))?;
         let runs = &mut view.mine_mut::<State>().sign_ins.runs;
         let run = runs.get_mut(&profile).filter(|run| !run.is_typing);
-        let run = run.ok_or_else(|| Failure::from(NOT_OPEN))?;
+        let run = run.ok_or_else(|| RpcError::from(NOT_OPEN))?;
         (run.is_typing, run.codes_sent) = (true, run.codes_sent + 1);
         let _ = run.wakes.0.send(Wake::SentACode);
         Result::Ok((was, terminal))

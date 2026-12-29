@@ -1,5 +1,5 @@
 use super::Token;
-use meh_link::seen;
+use meh_link::text_sanitize;
 use regex::Regex;
 use serde_json::Value;
 use std::{
@@ -55,7 +55,7 @@ impl Hidden {
     }
 
     pub fn out_of(&self, text: &str) -> String {
-        self.0.lock().unwrap().out_of(&seen::lines(text))
+        self.0.lock().unwrap().out_of(&text_sanitize::lines(text))
     }
 
     pub fn leave(&self, answer: &mut Value) {
@@ -66,7 +66,7 @@ impl Hidden {
         let known = self.0.lock().unwrap();
         let reaches = text.char_indices().nth(most + known.longest);
         let read = reaches.map_or(text.len(), |(end, _)| end);
-        let said = known.out_of(&seen::lines(&text[..read]));
+        let said = known.out_of(&text_sanitize::lines(&text[..read]));
         let length = said.chars().count();
         let is_cut = reaches.is_some() || length > most;
         let may_be_half_of_one = reaches.map_or(0, |_| known.longest);
@@ -80,7 +80,7 @@ impl Hidden {
 
     pub fn out_of_the_start_of(&self, longer: &str) -> String {
         let known = self.0.lock().unwrap();
-        let text = known.out_of(&seen::lines(longer));
+        let text = known.out_of(&text_sanitize::lines(longer));
         let may_be_half_of_one = known.longest;
         let kept = text.chars().count().saturating_sub(may_be_half_of_one);
         let kept: String = text.chars().take(kept).collect();
@@ -92,7 +92,7 @@ impl Known {
     fn learn_how_theyre_written(&mut self) {
         let mut all = vec![];
         for secret in self.secrets.iter().chain(&self.tokens) {
-            let seen = seen::lines(secret);
+            let seen = text_sanitize::lines(secret);
             for whole in [secret.trim(), seen.trim()] {
                 let parts: Vec<_> = whole.split_whitespace().collect();
                 let after_a_word_like_bearer = match parts[..] {

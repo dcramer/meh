@@ -15,9 +15,9 @@ use meh_daemon_common::{
 };
 use meh_link::{
     address,
-    coming_back::is_published,
-    keyed::Sender,
-    names::{was_kept_from_cloud_metadata, was_kept_from_nearby},
+    dns_guard::{was_kept_from_cloud_metadata, was_kept_from_nearby},
+    oauth_callback::is_published,
+    scoped_http::ScopedHttpClient,
     shared::{Whose, is_this_device},
 };
 use meh_proto::extension::{Account, saved_with_a_sign_in};
@@ -574,7 +574,7 @@ impl Services {
         &self.internet
     }
 
-    pub fn guarded(&self) -> Option<&Sender> {
+    pub fn guarded(&self) -> Option<&ScopedHttpClient> {
         self.internet.sender()
     }
 
@@ -1363,8 +1363,8 @@ mod tests {
         routing::{get, post},
     };
     use meh_link::{
-        coming_back::{PORTS, redirect},
         listen::encrypt,
+        oauth_callback::{PORTS, redirect},
         tls::GatewayCertificate,
     };
     use std::{

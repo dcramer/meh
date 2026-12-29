@@ -20,7 +20,7 @@ use meh_link::{
         Scope,
         members::{Leave, RemoveDevice, ResumeDevice, SettleQuestion, SuspendDevice},
     },
-    concern::Concern,
+    trust_alert::TrustAlert,
 };
 use meh_proto::id::DeviceId;
 
@@ -50,7 +50,7 @@ impl Members {
         self.gateway().lets_in(device, &[Scope::Member]).unwrap()
     }
 
-    fn is_asked_about(&self, device: DeviceId, question: Concern) {
+    fn is_asked_about(&self, device: DeviceId, question: TrustAlert) {
         let asks = self.bench.edits(|state| {
             let its = state.devices.get_mut(&device).unwrap();
             its.concerns.insert(question, 1);
@@ -75,13 +75,13 @@ async fn a_device_is_suspended_until_its_resumed_and_each_is_in_the_log_once() {
     let its = Members::new();
     let (gateway, device) = (its.gateway(), its.worker.id);
     let by = || its.caller(its.laptop);
-    its.is_asked_about(device, Concern::CopiedKey);
+    its.is_asked_about(device, TrustAlert::CopiedKey);
     for _ in 0..2 {
         let asked = SuspendDevice { device };
         suspend_device(gateway.clone(), by(), asked).await.unwrap();
     }
     let suspended = gateway.index().state.devices[&device].suspended.unwrap();
-    assert_eq!(suspended.why, Some(Concern::CopiedKey));
+    assert_eq!(suspended.why, Some(TrustAlert::CopiedKey));
     assert!(!gateway.is_linked(device), "it's out at once");
     for _ in 0..2 {
         let asked = ResumeDevice {
@@ -98,8 +98,8 @@ async fn nobody_answers_a_question_about_itself_or_while_theres_one() {
     let its = Members::new();
     let (gateway, device) = (its.gateway(), its.worker.id);
     let by = || its.caller(its.laptop);
-    its.is_asked_about(its.laptop, Concern::Joined);
-    its.is_asked_about(device, Concern::Joined);
+    its.is_asked_about(its.laptop, TrustAlert::Joined);
+    its.is_asked_about(device, TrustAlert::Joined);
     let settles = |device, question| {
         let asked = SettleQuestion {
             device,
@@ -109,7 +109,7 @@ async fn nobody_answers_a_question_about_itself_or_while_theres_one() {
         settle_question(gateway.clone(), by(), asked)
     };
     for device in [its.laptop, device] {
-        let refused = why(settles(device, Concern::Joined).await);
+        let refused = why(settles(device, TrustAlert::Joined).await);
         assert!(refused.contains("this device itself"), "{refused}");
     }
     let asked = SuspendDevice { device };
@@ -124,11 +124,11 @@ async fn nobody_answers_a_question_about_itself_or_while_theres_one() {
         laptop.concerns.clear();
     });
     trusted.unwrap();
-    settles(device, Concern::Joined).await.unwrap();
-    settles(device, Concern::Joined).await.unwrap();
+    settles(device, TrustAlert::Joined).await.unwrap();
+    settles(device, TrustAlert::Joined).await.unwrap();
     assert_eq!(its.bench.audited(), ["said gpu-2 is theirs"]);
-    its.is_asked_about(device, Concern::Outdated);
-    let outdated = settles(device, Concern::Outdated).await.unwrap_err();
+    its.is_asked_about(device, TrustAlert::Outdated);
+    let outdated = settles(device, TrustAlert::Outdated).await.unwrap_err();
     assert!(outdated.to_string().contains("once the device is updated"));
 }
 
@@ -159,7 +159,7 @@ async fn a_device_can_always_leave_but_the_gateway_stays() {
         remove_device(gateway.clone(), by, asked).await.unwrap();
     }
     assert!(!its.is_there(device));
-    its.is_asked_about(its.laptop, Concern::Joined);
+    its.is_asked_about(its.laptop, TrustAlert::Joined);
     let itself = its.caller(its.laptop);
     leave(gateway.clone(), itself, Leave {}).await.unwrap();
     assert!(!its.is_there(its.laptop));

@@ -5,8 +5,8 @@ use crate::{
 };
 use meh_link::{
     api::{Index, Listed},
-    disk::Why,
-    load::{LoadReport, ThreadLoad},
+    storage_usage::CleanupReason,
+    system_load::{LoadReport, ThreadLoad},
 };
 use meh_proto::thread::Does;
 use std::{cmp::Reverse, collections::BTreeMap};
@@ -149,12 +149,12 @@ pub(crate) fn when_it_goes(its: &ThreadLoad, now_ms: u64) -> Option<String> {
     })
 }
 
-fn because(why: Why) -> &'static str {
+fn because(why: CleanupReason) -> &'static str {
     match why {
-        Why::Archived => "archived",
-        Why::Unused => "finished and unused",
-        Why::LowDisk => "the disk was low",
-        Why::OverLimit => "past the limit",
+        CleanupReason::Archived => "archived",
+        CleanupReason::Unused => "finished and unused",
+        CleanupReason::LowDisk => "the disk was low",
+        CleanupReason::OverLimit => "past the limit",
     }
 }
 
@@ -201,8 +201,8 @@ mod tests {
     use super::*;
     use crate::{load::lines, sidebar::tests::Bench};
     use meh_link::{
-        disk::{CleanUp, Held, Own, Taken},
-        load::Short,
+        storage_usage::{CleanUp, ExtensionStorage, HostStorage, ThreadStorage},
+        system_load::ResourcePressure,
     };
     use meh_proto::{
         event::Archived,
@@ -217,7 +217,7 @@ mod tests {
     const DAY_MS: u64 = 24 * HOUR;
     const NOW: u64 = 1_797_300_000_000;
 
-    fn load(thread: ThreadId, taken: Taken, goes_at_ms: Option<u64>) -> ThreadLoad {
+    fn load(thread: ThreadId, taken: ThreadStorage, goes_at_ms: Option<u64>) -> ThreadLoad {
         ThreadLoad {
             thread,
             cpu_percent: None,
@@ -245,16 +245,16 @@ mod tests {
 
     #[test]
     fn what_meh_uses_is_told_by_its_five_biggest_parts() {
-        let held = |goes_bytes, stays_bytes| Held {
+        let held = |goes_bytes, stays_bytes| ExtensionStorage {
             goes_bytes: goes_bytes * GB,
             stays_bytes: stays_bytes * GB,
         };
-        let taken = Taken {
+        let taken = ThreadStorage {
             worktree_bytes: 50 * GB,
             extensions: [("a".to_owned(), held(2, 4)), ("b".to_owned(), held(1, 0))].into(),
-            ..Taken::default()
+            ..ThreadStorage::default()
         };
-        let own = Own {
+        let own = HostStorage {
             worktrees_bytes: 10 * GB,
             conversations_bytes: 5 * GB,
             output_bytes: 4 * GB,
@@ -307,8 +307,8 @@ mod tests {
             it.archived_at_ms = Some(NOW - 2 * HOUR);
         });
         let pinned = bench.thread("Main work", |it| it.last_active_ms = NOW - HOUR);
-        let gb = |size| Taken::by_a_worktree(size * GB);
-        let with_a_record = Taken {
+        let gb = |size| ThreadStorage::by_a_worktree(size * GB);
+        let with_a_record = ThreadStorage {
             sessions_bytes: GB,
             output_bytes: GB,
             ..gb(1)
@@ -322,7 +322,7 @@ mod tests {
             ],
             ..LoadReport::default()
         };
-        let big = lines(&bench.index, &report, Short::Disk, NOW);
+        let big = lines(&bench.index, &report, ResourcePressure::Disk, NOW);
         let said: Vec<_> = big.iter().map(|it| (&*it.about, &*it.says)).collect();
         let wanted = [
             (
@@ -362,9 +362,9 @@ mod tests {
         };
         let report = LoadReport {
             cleaned: vec![
-                clean_up(20 * DAY_MS, Why::LowDisk, 90, false),
-                clean_up(DAY_MS, Why::Archived, 2, true),
-                clean_up(DAY_MS, Why::Unused, 30, false),
+                clean_up(20 * DAY_MS, CleanupReason::LowDisk, 90, false),
+                clean_up(DAY_MS, CleanupReason::Archived, 2, true),
+                clean_up(DAY_MS, CleanupReason::Unused, 30, false),
             ],
             ..LoadReport::default()
         };

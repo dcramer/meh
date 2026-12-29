@@ -9,13 +9,13 @@ use crate::{
 };
 use meh_extensions::{Account, Extension, InAccount, Project, SendsTo, Thread, ThreadInList};
 use meh_link::{
-    answer::{Failure, FailureKind},
     api::{
         Index, Listed, Scope,
         extensions::GetAccountUser,
         threads_below, threads_in,
         views::{GetPanels, Inside, PageOf, What, mark_of},
     },
+    rpc::{RpcError, RpcErrorKind},
 };
 use meh_proto::{
     extension::{
@@ -104,9 +104,9 @@ pub fn page_key(id: &str, of: Of) -> Option<PageKey> {
     }
 }
 
-fn isnt_there(id: &str) -> Failure {
+fn isnt_there(id: &str) -> RpcError {
     let name = meh_proto::extension::name_of(id);
-    Failure::new(FailureKind::Gone, format!("{name} shows nothing here"))
+    RpcError::new(RpcErrorKind::Gone, format!("{name} shows nothing here"))
 }
 
 pub fn who_tries(trial: &Trial) -> String {
@@ -435,7 +435,7 @@ pub fn now(view: &View, asker: &Asker, what: &What, was: &RestsOn) -> Result<Now
 
 fn named(id: &str) -> Result<ExtensionId> {
     let id = id.parse::<ExtensionId>();
-    Ok(id.map_err(|_| Failure::from("that isn't an extension"))?)
+    Ok(id.map_err(|_| RpcError::from("that isn't an extension"))?)
 }
 
 fn in_account(view: &View, id: &str, of: Of) -> Result<InAccount> {

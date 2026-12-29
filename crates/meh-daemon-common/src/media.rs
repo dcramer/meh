@@ -6,9 +6,9 @@ pub use kept::{Kept, Previews};
 use line::{For, Line};
 use meh_cards::{Preview, compress_textures, make};
 use meh_link::{
-    answer::{Failure, FailureKind},
     api::threads::Version,
     icons::sum_of,
+    rpc::{RpcError, RpcErrorKind},
 };
 use meh_proto::{
     cards::Kind,
@@ -40,12 +40,12 @@ pub enum Found {
 }
 
 impl Found {
-    pub fn here(self) -> Result<Its, Failure> {
+    pub fn here(self) -> Result<Its, RpcError> {
         match self {
             Self::Here(its) => Ok(its),
-            Self::Gone => Err(Failure::new(FailureKind::Gone, "that file is gone")),
-            Self::NoPreview => Err(Failure::new(
-                FailureKind::NoPreview,
+            Self::Gone => Err(RpcError::new(RpcErrorKind::Gone, "that file is gone")),
+            Self::NoPreview => Err(RpcError::new(
+                RpcErrorKind::NoPreview,
                 "that file has no preview",
             )),
         }

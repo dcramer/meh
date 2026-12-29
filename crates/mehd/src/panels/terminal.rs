@@ -6,7 +6,7 @@ use crate::{
     runner::{TerminalSpec, multi_runtime::thread_terminal_id},
 };
 use meh_daemon_common::formatting::error_string;
-use meh_link::answer::Failure;
+use meh_link::rpc::RpcError;
 use meh_proto::ui::{Shown, TERMINAL_PANEL, View};
 use serde_json::Value;
 
@@ -25,7 +25,7 @@ impl Panel for Terminal {
         "terminal"
     }
 
-    fn act<'a>(&'a self, context: Context<'a>, _: Value) -> Reply<'a, Shown, Failure> {
+    fn act<'a>(&'a self, context: Context<'a>, _: Value) -> Reply<'a, Shown, RpcError> {
         Box::pin(async move {
             let Context {
                 local_device,
@@ -57,7 +57,7 @@ impl Panel for Terminal {
         })
     }
 
-    fn read<'a>(&'a self, context: Context<'a>) -> Reply<'a, String, Failure> {
+    fn read<'a>(&'a self, context: Context<'a>) -> Reply<'a, String, RpcError> {
         Box::pin(async move {
             let local = context.local_device.worker().local(context.thread);
             if local.map_err(error_string)?.removed {

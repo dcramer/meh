@@ -37,7 +37,7 @@ impl Home {
     }
 
     fn is_too_late_for(&self, order: u64) {
-        let why = Failure::new(FailureKind::Taken, "it's taken");
+        let why = RpcError::new(RpcErrorKind::Taken, "it's taken");
         self.near.refuses(&self.gateway, order, why);
     }
 

@@ -16,12 +16,12 @@ Ask in this order:
 1. **Would it still have to happen with every client closed,** or be wrong if two clients answered differently? The gateway
    or a worker decides, and says so in a field. Clients show it.
 2. **Does a client need the answer before it can ask?** The rule goes in `meh-proto` or `meh-link` and both sides call it,
-   as with `place::pick`. The gateway still decides.
+   as with `placement::pick`. The gateway still decides.
 3. **Is it only how something looks or reads?** `meh-client` if both apps could show it, `meh-desktop` for what only a
    desktop can do, else the app.
 
 - **A client sends what someone wants,** in one request, not the steps to get there.
-- **It never reads meaning out of a sentence,** only a field, an `ErrorCode` or a `Reason`.
+- **It never reads meaning out of a sentence,** only a field, an `ErrorCode` or an `ErrorReason`.
 - **A change shows before it's confirmed,** through `Board`: [motion.md](motion.md#what-you-change-shows-right-away).
 
 ## Clients and devices

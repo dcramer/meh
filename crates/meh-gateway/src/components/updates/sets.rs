@@ -16,14 +16,14 @@ use meh_daemon_common::{
     incoming_file::{self, IncomingBuild, ReceivedFile},
 };
 use meh_link::{
-    answer::{Failure, FailureKind},
     api::{
         WorkerInfo,
         updates::{BuildTaken, GiveBuildPart, OfferBuilds, Offered, Percent},
     },
     build::{Build, MOST, PART, unpack},
     release::{Channel, name},
-    set::{Set, SetText},
+    release_manifest::{ReleaseManifest, SignedManifest},
+    rpc::{RpcError, RpcErrorKind},
 };
 use meh_proto::system::System;
 use serde::{Deserialize, Serialize};
@@ -43,19 +43,19 @@ type Place = Arc<Mutex<Option<IncomingBuild>>>;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct KeptSet {
-    of: SetText,
+    of: SignedManifest,
     since_ms: u64,
     files: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Held {
-    pub set: Set,
+    pub set: ReleaseManifest,
     kept: KeptSet,
 }
 
 impl Held {
-    pub fn new(of: SetText, set: Set, since_ms: u64) -> Self {
+    pub fn new(of: SignedManifest, set: ReleaseManifest, since_ms: u64) -> Self {
         let files = BTreeSet::new();
         Self {
             set,
@@ -68,7 +68,7 @@ impl Held {
     }
 
     fn read(kept: KeptSet) -> Option<Self> {
-        let set = Set::read(&kept.of.text).ok()?;
+        let set = ReleaseManifest::read(&kept.of.text).ok()?;
         Some(Self { set, kept })
     }
 
@@ -255,7 +255,7 @@ impl Sets {
 }
 
 pub fn say(error: impl ToString) -> GatewayError {
-    Failure::from(error.to_string()).into()
+    RpcError::from(error.to_string()).into()
 }
 
 fn put(step: &mut Step, which: &'static str, held: Option<Held>) -> Result<()> {
@@ -305,8 +305,8 @@ fn is_whole(build: &Build) -> bool {
     is_sum && build.size > 0 && build.size <= MOST
 }
 
-fn why_not(view: &View, set: &Set) -> std::result::Result<(), Failure> {
-    let not_yet = |why: &str| Failure::new(FailureKind::NotYet, why);
+fn why_not(view: &View, set: &ReleaseManifest) -> std::result::Result<(), RpcError> {
+    let not_yet = |why: &str| RpcError::new(RpcErrorKind::NotYet, why);
     let state = view.mine::<State>();
     if let Some(keys) = state.itself.keys()
         && !set.trusts_one_of(keys)
@@ -358,7 +358,7 @@ pub async fn offer(gateway: Gateway, caller: Caller, offer: OfferBuilds) -> Resu
     }
     let older = "that meh is older than your gateway, so it can't give it a build. Update it first";
     let text = text.ok_or_else(|| say(older))?;
-    let set = Set::read(&text).map_err(say)?;
+    let set = ReleaseManifest::read(&text).map_err(say)?;
     let is_a_mehd = |build: &Build| System::that_runs(&build.file).is_some();
     let offered = |build: &Build| is_a_mehd(build) && set.has(build) && is_whole(build);
     let is_brought = |file: &str| builds.iter().any(|build| build.file == file);
@@ -371,7 +371,7 @@ pub async fn offer(gateway: Gateway, caller: Caller, offer: OfferBuilds) -> Resu
         let mut view = core.view();
         let sets = &mut view.mine_mut::<State>().sets;
         let again = sets.bringing.take_if(|it| it.held.set == set);
-        let held = Held::new(SetText::own(text), set, 0);
+        let held = Held::new(SignedManifest::own(text), set, 0);
         let mut held = again.map_or(held, |again| again.held);
         let is_there = |build: &&Build| sets.is_on_disk(build);
         let there: Vec<_> = builds.iter().filter(is_there).collect();
@@ -580,7 +580,7 @@ fn each_with(step: &mut Step, build: &Build, change: impl Fn(&mut Held)) -> Resu
     Ok(())
 }
 
-pub fn takes_list(gateway: &Gateway, of: SetText, set: Set) -> Result<()> {
+pub fn takes_list(gateway: &Gateway, of: SignedManifest, set: ReleaseManifest) -> Result<()> {
     gateway.with(|core| {
         let view = core.view();
         if !fleet(&view).lacking().list {

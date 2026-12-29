@@ -17,8 +17,8 @@ use meh_link::{
         threads::{FollowThread, There},
         whats_new::SeeInPanel,
     },
-    concern::Concern,
     shared::{Profile, Project, State},
+    trust_alert::TrustAlert,
 };
 use meh_proto::{
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
@@ -463,13 +463,13 @@ async fn a_new_one_that_isnt_trusted_stays_out() {
     let home = Home::whose_new_one_has(&OURS);
     let is_out = home.bench.edits(|state| {
         let its = state.devices.get_mut(&home.new.id).unwrap();
-        its.concerns.insert(Concern::CopiedKey, 2);
+        its.concerns.insert(TrustAlert::CopiedKey, 2);
         its.suspended = Some(its.suspended_at(2));
     });
     is_out.unwrap();
     let its = || home.gateway().index().state.devices[&home.new.id].clone();
     let suspended = its().suspended;
-    assert_eq!(suspended.unwrap().why, Some(Concern::CopiedKey));
+    assert_eq!(suspended.unwrap().why, Some(TrustAlert::CopiedKey));
     home.replaces().unwrap();
     assert_eq!((its().name.as_str(), its().suspended), ("tower", suspended));
 }

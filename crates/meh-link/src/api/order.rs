@@ -4,7 +4,7 @@ use super::{
     parcels::Parcel,
 };
 use crate::{
-    answer::{Answer, requests, sent},
+    rpc::{RpcResult, requests, sent},
     search,
     shared::{self, SkillsFrom},
 };
@@ -178,7 +178,7 @@ requests! {
         Answered {
             ask: u64,
             #[serde(flatten, with = "sent")]
-            result: Answer,
+            result: RpcResult,
         } => ();
         Describe {
             thread: ThreadId,

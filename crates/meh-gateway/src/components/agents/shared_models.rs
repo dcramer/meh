@@ -5,14 +5,14 @@ use crate::{
     shared::access::Caller,
 };
 use meh_link::{
-    answer::{Failure, read},
     api::{
         Index, WorkerInfo,
         agents::ModelsSaid,
         for_worker, order,
         work::{Key, Kind},
     },
-    place,
+    placement,
+    rpc::{RpcError, read},
     shared::State as Settings,
 };
 use meh_proto::{
@@ -76,7 +76,7 @@ pub(super) fn on_each_device(
     let devices = by.keys().chain(index.workers.keys());
     let devices: BTreeSet<_> = devices
         .copied()
-        .filter(|device| place::could_use(settings, *device, profile))
+        .filter(|device| placement::could_use(settings, *device, profile))
         .collect();
     let on = |device: DeviceId| {
         let info = index.workers.get(&device);
@@ -107,7 +107,7 @@ pub(super) fn for_all_alike(
     let devices: BTreeSet<_> = alike.map(|(id, _)| *id).chain([device]).collect();
     let devices = devices.into_iter();
     devices
-        .filter(|device| place::could_use(settings, *device, profile))
+        .filter(|device| placement::could_use(settings, *device, profile))
         .map(|device| Change {
             device,
             profile,
@@ -210,7 +210,7 @@ async fn asks(
 async fn look(gateway: Gateway, lookup: Lookup) -> Did {
     let devices = gateway.with(|core| who_to_ask(&core.view(), &lookup));
     let (profile, with) = lookup.clone();
-    let mut failed = GatewayError::from(Failure::from(NOBODY_COULD));
+    let mut failed = GatewayError::from(RpcError::from(NOBODY_COULD));
     for device in devices {
         match asks(&gateway, device, profile).await {
             Ok(models) => {

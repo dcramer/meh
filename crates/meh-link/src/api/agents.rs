@@ -9,8 +9,8 @@ use super::{
     endpoint::{Means, endpoint},
 };
 use crate::{
-    place::{self, Why},
-    recent,
+    placement::{self, PlacementErrorKind},
+    recent_defaults,
     shared::Where,
 };
 use meh_proto::{
@@ -169,11 +169,11 @@ pub fn offered(index: &Index, project: ProjectId, profile: ProfileId, on: &Where
     let Some(models) = index.models.get(&profile) else {
         return vec![];
     };
-    let could_run = place::may(index, project, on).unwrap_or_default();
+    let could_run = placement::may(index, project, on).unwrap_or_default();
     let could_run = could_run.into_iter();
     let could_run = could_run.filter(|id| {
-        place::can_start(index, *id, project).is_ok()
-            && place::why_off(index, Some(*id), profile).is_none()
+        placement::can_start(index, *id, project).is_ok()
+            && placement::why_off(index, Some(*id), profile).is_none()
     });
     let said_it: BTreeSet<_> = could_run.filter(|id| models.said_by.contains(id)).collect();
     if said_it.is_empty() {
@@ -250,14 +250,14 @@ pub fn resolved(
 }
 
 pub fn usual(index: &Index, project: ProjectId, profile: ProfileId, on: &Where) -> ModelChoice {
-    let last = recent::choice(index, project, profile);
+    let last = recent_defaults::choice(index, project, profile);
     let Some(models) = index.models.get(&profile) else {
         return last.unwrap_or_else(whatever_the_agent_picks);
     };
     let is_there = |its: &Offered| {
         let model = Some(&*its.model.id);
-        let picked = place::pick_or_wait_for_a_sign_in(index, project, profile, model, on);
-        !picked.is_err_and(|its| its.why == Why::NoModel)
+        let picked = placement::pick_or_wait_for_a_sign_in(index, project, profile, model, on);
+        !picked.is_err_and(|its| its.why == PlacementErrorKind::NoModel)
     };
     let again = last.as_ref().and_then(|last| {
         let mut all = models.all.iter();

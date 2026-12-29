@@ -5,7 +5,7 @@ use std::{convert::Infallible, fmt, str::FromStr};
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
 )]
 #[serde(rename_all = "snake_case")]
-pub enum Concern {
+pub enum TrustAlert {
     #[default]
     Joined,
     CopiedKey,
@@ -14,7 +14,7 @@ pub enum Concern {
     Unknown,
 }
 
-impl Concern {
+impl TrustAlert {
     pub fn name(self) -> &'static str {
         match self {
             Self::Joined => "joined",
@@ -25,13 +25,13 @@ impl Concern {
     }
 }
 
-impl fmt::Display for Concern {
+impl fmt::Display for TrustAlert {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.name())
     }
 }
 
-impl FromStr for Concern {
+impl FromStr for TrustAlert {
     type Err = Infallible;
 
     fn from_str(name: &str) -> Result<Self, Infallible> {
@@ -59,5 +59,5 @@ pub fn how_to_settle(apps: &[String], gateway: &str) -> String {
 pub struct Suspended {
     pub since_ms: u64,
     #[serde(default)]
-    pub why: Option<Concern>,
+    pub why: Option<TrustAlert>,
 }

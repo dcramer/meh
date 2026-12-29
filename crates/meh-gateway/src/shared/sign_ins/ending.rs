@@ -18,8 +18,8 @@ use crate::{
 use meh_daemon_common::secrets::whose_sign_in;
 use meh_link::shared::Whose;
 use meh_link::{
-    answer::Failure,
     api::work::{Key, Kind},
+    rpc::RpcError,
 };
 use std::time::Duration;
 
@@ -79,7 +79,7 @@ async fn ends(gateway: Gateway, which: String) -> Did {
             Ok(Ended::OnlyHere) => Some(open),
             Err(error) => {
                 tracing::warn!("exception.message" = %error, "couldn't end a sign-in");
-                return Err(Failed::from(Failure::from(error.to_string())));
+                return Err(Failed::from(RpcError::from(error.to_string())));
             }
         },
     };

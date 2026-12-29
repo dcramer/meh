@@ -1,9 +1,9 @@
 use crate::{archived::Asks, words};
 use meh_link::{
     api::{settings::Change, threads::CountExpiring},
+    byte_size::{GB, MB, format_bytes as size, parse_bytes},
+    copy::sentence,
     shared::advanced::{Advanced, Limit, TemporaryLimit},
-    size::{GB, MB, typed, words as size},
-    words::sentence,
 };
 
 const FINISHED_DAYS: [u32; 3] = [1, 3, 7];
@@ -147,7 +147,9 @@ impl Sized {
 
     pub fn read(self, words: &str) -> Result<Limit, String> {
         let why = || format!("That isn't a size, such as {}.", self.placeholder());
-        typed(words).map(|bytes| self.limit(bytes)).ok_or_else(why)
+        parse_bytes(words)
+            .map(|bytes| self.limit(bytes))
+            .ok_or_else(why)
     }
 
     fn among(self, usual: &[u64], now: Option<u64>) -> impl Iterator<Item = Pick> {

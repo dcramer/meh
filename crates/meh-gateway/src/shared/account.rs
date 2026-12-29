@@ -13,7 +13,7 @@ use meh_daemon_common::mcp::{Hidden, Token};
 use meh_link::{
     address::{self, LARGEST_ANSWER, is_usual},
     api::extensions::{AccountAnswer, AccountUser, GetAccountUser, ReadAccount},
-    keyed::{Keyed, Sender},
+    scoped_http::{OriginBoundClient, ScopedHttpClient},
     shared::{State as Settings, Whose, setting::CantSet},
 };
 use meh_proto::extension::{Account, ExtensionId, Ours, ours_in};
@@ -63,8 +63,8 @@ pub fn is_still(settings: &Settings, id: ExtensionId, drawn_for: &str) -> Result
 }
 
 struct Asking {
-    http: Sender,
-    keyed: Keyed,
+    http: ScopedHttpClient,
+    keyed: OriginBoundClient,
     token: Token,
 }
 

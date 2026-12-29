@@ -72,14 +72,14 @@ pub use updates::{AskedUpdate, NewVersion, UpdateThere};
 pub use whats_new::{InPanel, WhatsNew};
 
 use crate::{
-    answer::{Answer, sent},
-    concern::Concern,
     habitat::HabitatKind,
     icons::Icon,
     keys::PublicKey,
-    load::Load,
     pairing::Bytes,
+    rpc::{RpcResult, sent},
     shared::{McpServer, Profile, PromptSource, State, Where},
+    system_load::SystemLoad,
+    trust_alert::TrustAlert,
 };
 use meh_proto::{
     command::Command,
@@ -135,7 +135,7 @@ pub struct Index {
     #[serde(default)]
     pub apps: BTreeMap<DeviceId, AppInfo>,
     #[serde(default)]
-    pub loads: BTreeMap<DeviceId, Load>,
+    pub loads: BTreeMap<DeviceId, SystemLoad>,
     #[serde(default, deserialize_with = "known")]
     pub prs: BTreeMap<PrId, PrCard>,
     #[serde(default)]
@@ -799,7 +799,7 @@ pub enum News {
     },
     Load {
         worker: DeviceId,
-        load: Load,
+        load: SystemLoad,
     },
     Quota {
         profile: ProfileId,
@@ -901,7 +901,7 @@ pub enum News {
     },
     DeviceAlert {
         device: DeviceId,
-        about: Concern,
+        about: TrustAlert,
     },
     DoorAlert {
         device: DeviceId,
@@ -1325,12 +1325,12 @@ pub enum Report {
         info: WorkerInfo,
     },
     Load {
-        load: Load,
+        load: SystemLoad,
     },
     Answer {
         order: u64,
         #[serde(flatten, with = "sent")]
-        result: Answer,
+        result: RpcResult,
     },
     Thread {
         thread: ThreadId,

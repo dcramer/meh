@@ -14,15 +14,15 @@ use crate::{
     },
 };
 use meh_link::{
-    answer::Failure,
     api::{
         Index,
         connectors::{ConnectorState, Needs, NewConnector, WayIn},
         permissions::{Asked, Line, Question},
     },
-    seen::on_one_line,
+    rpc::RpcError,
     servers::{host_in_sight, plain_name},
     shared::{Connector, McpServer, Project, ProjectAccess, State as Settings, UsedIn, Whose},
+    text_sanitize::on_one_line,
 };
 use meh_proto::{
     extension::name_of,
@@ -63,7 +63,7 @@ pub struct ConnectorWanted {
 }
 
 fn refused(why: impl Into<String>) -> GatewayError {
-    Failure::from(why.into()).into()
+    RpcError::from(why.into()).into()
 }
 
 fn offered() -> String {

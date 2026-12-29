@@ -19,8 +19,8 @@ use meh_client::{
 };
 use meh_link::{
     api::devices::DeviceIs,
-    load::{Load, Short},
     pairing::DeviceKind,
+    system_load::{ResourcePressure, SystemLoad},
 };
 use meh_proto::{id::DeviceId, thread::State};
 use std::iter;
@@ -57,11 +57,11 @@ impl Columns {
         }
     }
 
-    fn of(self, what: Short) -> Pixels {
+    fn of(self, what: ResourcePressure) -> Pixels {
         match what {
-            Short::Cpu => self.cpu,
-            Short::Memory => self.memory,
-            Short::Disk => self.disk,
+            ResourcePressure::Cpu => self.cpu,
+            ResourcePressure::Memory => self.memory,
+            ResourcePressure::Disk => self.disk,
         }
     }
 }
@@ -73,8 +73,8 @@ struct Line {
     beside: Vec<AnyElement>,
     warnings: Warnings,
     running: usize,
-    load: Option<Load>,
-    short_of: Vec<Short>,
+    load: Option<SystemLoad>,
+    short_of: Vec<ResourcePressure>,
     is_nested: bool,
     is_faint: bool,
     chevron: &'static str,
@@ -255,7 +255,12 @@ impl Shell {
         let there = systems.iter().map(|id| hub.index.device(*id));
         let there: Vec<_> = there.filter(|its| its.is_there()).collect();
         let online = there.len();
-        let all_short = [Short::Disk, Short::Memory, Short::Cpu].into_iter();
+        let all_short = [
+            ResourcePressure::Disk,
+            ResourcePressure::Memory,
+            ResourcePressure::Cpu,
+        ]
+        .into_iter();
         let short_of: Vec<_> = all_short
             .filter(|what| there.iter().any(|its| its.is_short_of(*what)))
             .collect();
@@ -332,7 +337,12 @@ impl Shell {
                     .aria_label(words.clone())
                     .tooltip(ui::tip(words, &self.holes))
             });
-        let gauges = [Short::Cpu, Short::Memory, Short::Disk].map(|what| {
+        let gauges = [
+            ResourcePressure::Cpu,
+            ResourcePressure::Memory,
+            ResourcePressure::Disk,
+        ]
+        .map(|what| {
             let gauge = line.load.as_ref().map(|load| {
                 let id = SharedString::from(format!("{what:?}-{}", line.id));
                 let is_short = line.short_of.contains(&what);
@@ -359,8 +369,8 @@ impl Shell {
     fn gauge(
         &self,
         id: SharedString,
-        load: &Load,
-        what: Short,
+        load: &SystemLoad,
+        what: ResourcePressure,
         is_short: bool,
         has_number: bool,
         cx: &App,

@@ -7,9 +7,9 @@ use meh_link::{
         threads::{AnswerQuestion, ArchiveThread, ListEvents},
     },
     build::sum_of,
+    cli_error::{CliError, ErrorReason},
     client::{Client, Paired},
     keys::DeviceKey,
-    problem::{Problem, Reason},
     release::{BuildNumber, VERSION, Version},
     shared::Where,
 };
@@ -96,9 +96,9 @@ impl Said {
         serde_json::from_str(&self.out).unwrap_or_else(|_| panic!("{}{}", self.out, self.problem))
     }
 
-    pub fn reason(&self) -> Option<Reason> {
+    pub fn reason(&self) -> Option<ErrorReason> {
         let said: Value = serde_json::from_str(&self.problem).unwrap();
-        let problem: Problem = serde_json::from_value(said["error"].clone()).unwrap();
+        let problem: CliError = serde_json::from_value(said["error"].clone()).unwrap();
         assert_eq!(problem.exit as i32, self.code, "{}", self.problem);
         problem.reason
     }

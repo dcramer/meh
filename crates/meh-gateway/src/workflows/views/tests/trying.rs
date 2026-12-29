@@ -5,12 +5,12 @@ use super::{
     },
     *,
 };
-use meh_link::answer::FailureKind;
 use meh_link::api::{
     extensions::shown::{Another, Button, Does},
     settings::Grouped,
     views::{BeingTried, ClickInPanel, Did, Inside, KeepTried, Panels},
 };
+use meh_link::rpc::RpcErrorKind;
 use meh_proto::{
     extension::{self, CODE, MANIFEST, Reported, TEST},
     id::ClickId,
@@ -304,7 +304,7 @@ async fn an_agent_hears_what_it_drew_or_what_is_wrong_with_no_app_open() {
     for asked in asks {
         let answer =
             for_agents::answers(&AgentGateway::new(gateway.clone(), desk.worker.0), asked).await;
-        assert_eq!(answer.unwrap_err().kind, FailureKind::NoThread);
+        assert_eq!(answer.unwrap_err().kind, RpcErrorKind::NoThread);
     }
 }
 

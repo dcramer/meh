@@ -24,8 +24,8 @@ use meh_link::{
         extensions::shown::{Extensions, Row as Listed, Says, Tone, Update, UpdateAll},
         settings::Change,
     },
+    disruption::what_turning_off_stops,
     shared::State,
-    stops::what_turning_off_stops,
 };
 use meh_proto::extension::ExtensionId;
 

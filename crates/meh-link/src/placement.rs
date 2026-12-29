@@ -1,5 +1,4 @@
 use crate::{
-    answer::{Failure, FailureKind},
     api::{
         ConnectorUse, Index, StartThread, WorkerInfo,
         agents::{self, EVERY_DEVICE_TAKES, Has, Presence, has},
@@ -9,9 +8,10 @@ use crate::{
     },
     habitat::{self, HabitatKind, Sandboxes, Wanted},
     hardware::{self, Hardware},
-    load::{Load, Short},
     pairing::DeviceKind,
+    rpc::{RpcError, RpcErrorKind},
     shared::{Connector, Device, Project, State, Where, shares},
+    system_load::{ResourcePressure, SystemLoad},
 };
 use meh_proto::{
     compat_serde::those_known,
@@ -27,43 +27,43 @@ use std::{
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Why {
+pub enum PlacementErrorKind {
     NoModel,
     Offline,
     Other,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NotPlaced {
-    pub why: Why,
+pub struct PlacementError {
+    pub why: PlacementErrorKind,
     pub words: String,
 }
 
-impl fmt::Display for NotPlaced {
+impl fmt::Display for PlacementError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.words)
     }
 }
 
-impl NotPlaced {
+impl PlacementError {
     pub fn may_be_later(&self) -> bool {
-        self.why == Why::Offline
+        self.why == PlacementErrorKind::Offline
     }
 }
 
-impl From<String> for NotPlaced {
+impl From<String> for PlacementError {
     fn from(words: String) -> Self {
-        let why = Why::Other;
+        let why = PlacementErrorKind::Other;
         Self { why, words }
     }
 }
 
-impl From<NotPlaced> for Failure {
-    fn from(NotPlaced { why, words }: NotPlaced) -> Self {
+impl From<PlacementError> for RpcError {
+    fn from(PlacementError { why, words }: PlacementError) -> Self {
         let kind = match why {
-            Why::NoModel => FailureKind::NoModel,
-            Why::Offline => FailureKind::Unreachable,
-            Why::Other => FailureKind::Other,
+            PlacementErrorKind::NoModel => RpcErrorKind::NoModel,
+            PlacementErrorKind::Offline => RpcErrorKind::Unreachable,
+            PlacementErrorKind::Other => RpcErrorKind::Other,
         };
         Self::new(kind, words)
     }
@@ -563,7 +563,7 @@ pub fn pick(
     profile: ProfileId,
     model: Option<&str>,
     on: &Where,
-) -> Result<DeviceId, NotPlaced> {
+) -> Result<DeviceId, PlacementError> {
     pick_in(index, (project, Wanted::AS_PICKED), profile, model, on)
 }
 
@@ -573,7 +573,7 @@ pub fn pick_in(
     profile: ProfileId,
     model: Option<&str>,
     on: &Where,
-) -> Result<DeviceId, NotPlaced> {
+) -> Result<DeviceId, PlacementError> {
     choose(index, project.into(), profile, model, on, |_| false)
 }
 
@@ -583,17 +583,17 @@ pub fn pick_or_wait_for_a_sign_in(
     profile: ProfileId,
     model: Option<&str>,
     on: &Where,
-) -> Result<DeviceId, NotPlaced> {
+) -> Result<DeviceId, PlacementError> {
     pick_in_or_wait_for_a_sign_in(index, (project, Wanted::AS_PICKED), profile, model, on)
 }
 
 pub fn pick_in_or_wait_for_a_sign_in(
     index: &Index,
-    placing: impl Into<Placing>,
+    placing: impl Into<PlacementRequest>,
     profile: ProfileId,
     model: Option<&str>,
     on: &Where,
-) -> Result<DeviceId, NotPlaced> {
+) -> Result<DeviceId, PlacementError> {
     let could = |id| could_sign_in(index, id, profile);
     choose(index, placing.into(), profile, model, on, could)
 }
@@ -621,7 +621,7 @@ pub fn takes_model(
     id: DeviceId,
     profile: ProfileId,
     model: &str,
-) -> Result<(), NotPlaced> {
+) -> Result<(), PlacementError> {
     its_provider_has(index, profile, model)?;
     match has(index, id, profile, model) {
         Has::Yes | Has::Unknown => Ok(()),
@@ -639,15 +639,15 @@ pub fn needs_a_model(index: &Index, profile: ProfileId) -> Option<KeyId> {
     its.is_none_or(|its| its.all.is_empty()).then_some(key)
 }
 
-fn its_provider_has(index: &Index, profile: ProfileId, model: &str) -> Result<(), NotPlaced> {
+fn its_provider_has(index: &Index, profile: ProfileId, model: &str) -> Result<(), PlacementError> {
     let its = index.state.profiles.get(&profile);
     let Some(its) = its.filter(|its| its.account.provider().is_some()) else {
         return Ok(());
     };
     let name = &its.name;
     let refused = |words| {
-        let why = Why::NoModel;
-        Err(NotPlaced { why, words })
+        let why = PlacementErrorKind::NoModel;
+        Err(PlacementError { why, words })
     };
     if needs_a_model(index, profile).is_some() {
         return refused(format!("Turn on a model for {name} first"));
@@ -664,22 +664,22 @@ fn its_provider_has(index: &Index, profile: ProfileId, model: &str) -> Result<()
     }
 }
 
-fn lacks_model(index: &Index, profile: ProfileId, model: &str, place: &str) -> NotPlaced {
+fn lacks_model(index: &Index, profile: ProfileId, model: &str, place: &str) -> PlacementError {
     let model = agents::name(index, profile, model);
-    NotPlaced {
-        why: Why::NoModel,
+    PlacementError {
+        why: PlacementErrorKind::NoModel,
         words: format!("{model} isn't on {place} yet"),
     }
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct Placing {
+pub struct PlacementRequest {
     pub project: ProjectId,
     pub habitat: Wanted,
     pub is_below_another_project: bool,
 }
 
-impl From<(ProjectId, Wanted)> for Placing {
+impl From<(ProjectId, Wanted)> for PlacementRequest {
     fn from((project, habitat): (ProjectId, Wanted)) -> Self {
         Self {
             project,
@@ -697,21 +697,21 @@ enum Counts {
 
 fn choose(
     index: &Index,
-    placing: Placing,
+    placing: PlacementRequest,
     profile: ProfileId,
     model: Option<&str>,
     on: &Where,
     may_wait: impl Fn(DeviceId) -> bool,
-) -> Result<DeviceId, NotPlaced> {
+) -> Result<DeviceId, PlacementError> {
     let among = |counts| choose_among(index, placing, profile, model, on, (&may_wait, counts));
     let refused = match among(Counts::WhatIs) {
         Err(why) if !why.may_be_later() => why,
         picked => return picked,
     };
     let could = among(Counts::WhatMayCome);
-    Err(NotPlaced {
+    Err(PlacementError {
         why: match could.map_or_else(|why| why.may_be_later(), |_| true) {
-            true => Why::Offline,
+            true => PlacementErrorKind::Offline,
             false => refused.why,
         },
         ..refused
@@ -720,13 +720,13 @@ fn choose(
 
 fn choose_among(
     index: &Index,
-    placing: Placing,
+    placing: PlacementRequest,
     profile: ProfileId,
     model: Option<&str>,
     on: &Where,
     (may_wait, counts): (&dyn Fn(DeviceId) -> bool, Counts),
-) -> Result<DeviceId, NotPlaced> {
-    let Placing {
+) -> Result<DeviceId, PlacementError> {
+    let PlacementRequest {
         project,
         habitat: wanted,
         is_below_another_project,
@@ -823,8 +823,8 @@ fn choose_among(
         } else {
             format!("{} is online", kind_of(on, "No"))
         };
-        let why = Why::Offline;
-        return Err(NotPlaced { why, words });
+        let why = PlacementErrorKind::Offline;
+        return Err(PlacementError { why, words });
     }
     let is_away = |id: &&DeviceId| !online(id) && signed_in(id);
     let away: Vec<_> = left.iter().filter(is_away).copied().collect();
@@ -853,9 +853,9 @@ fn choose_among(
             };
             let lacks = lacks_model(index, profile, model, &place);
             let is_on_one_thats_away = away.iter().any(takes_it);
-            return Err(NotPlaced {
+            return Err(PlacementError {
                 why: match is_on_one_thats_away {
-                    true => Why::Offline,
+                    true => PlacementErrorKind::Offline,
                     false => lacks.why,
                 },
                 ..lacks
@@ -883,8 +883,8 @@ fn choose_among(
             name(*id),
         )
     });
-    best.ok_or_else(|| NotPlaced {
-        why: Why::Offline,
+    best.ok_or_else(|| PlacementError {
+        why: PlacementErrorKind::Offline,
         words: format!(
             "{} where {} is signed in is offline",
             kind_of(on, "Every"),
@@ -904,9 +904,9 @@ pub struct Computer {
     pub to_sign_in: Vec<String>,
     pub running: usize,
     #[serde(default)]
-    pub load: Option<Load>,
+    pub load: Option<SystemLoad>,
     #[serde(default, deserialize_with = "those_known")]
-    pub short_of: Vec<Short>,
+    pub short_of: Vec<ResourcePressure>,
     #[serde(default)]
     pub is_updating: bool,
     #[serde(default)]
@@ -1251,14 +1251,14 @@ mod tests {
         assert_eq!(on("Haiku", &Where::Anywhere), Ok(idle));
         assert_eq!(on("Opus", &Where::Anywhere), Ok(busy));
         assert_eq!(on("an-alias", &Where::Anywhere), Ok(idle));
-        let no_model = |words: &str| NotPlaced {
-            why: Why::NoModel,
+        let no_model = |words: &str| PlacementError {
+            why: PlacementErrorKind::NoModel,
             words: words.into(),
         };
         let itself = Where::Computer { id: idle };
         let refused = on("Opus", &itself).unwrap_err();
         assert_eq!(refused, no_model("Opus 5.5 isn't on idle yet"));
-        assert_eq!(Failure::from(refused).kind, FailureKind::NoModel);
+        assert_eq!(RpcError::from(refused).kind, RpcErrorKind::NoModel);
         let refused = on("Sonnet", &Where::Anywhere).unwrap_err();
         assert_eq!(
             refused,
@@ -1471,7 +1471,7 @@ mod tests {
         let old = bench.computer("old", &["big"]);
         let profile = bench.profile("OpenAI", None, &[old]);
         let concerns = &mut bench.device(old).concerns;
-        concerns.insert(crate::concern::Concern::Outdated, 1);
+        concerns.insert(crate::trust_alert::TrustAlert::Outdated, 1);
         assert!(could_use(&bench.index.state, old, profile));
         let big = Where::Tag { tag: "big".into() };
         let itself = Where::Computer { id: old };

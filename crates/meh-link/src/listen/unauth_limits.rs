@@ -15,7 +15,7 @@ pub struct Limits {
 }
 
 #[derive(Clone)]
-pub struct Strangers(Arc<Inner>);
+pub struct UnauthLimiter(Arc<Inner>);
 
 struct Inner {
     limits: Limits,
@@ -23,7 +23,7 @@ struct Inner {
 }
 
 struct Place {
-    strangers: Strangers,
+    strangers: UnauthLimiter,
     from: IpAddr,
 }
 
@@ -40,9 +40,9 @@ impl Drop for Place {
 }
 
 #[derive(Clone, Default)]
-pub struct Guest(Arc<Mutex<Option<Place>>>);
+pub struct UnauthSlot(Arc<Mutex<Option<Place>>>);
 
-impl Guest {
+impl UnauthSlot {
     pub fn is_known_now(&self) {
         drop(self.0.lock().unwrap().take());
     }
@@ -52,13 +52,13 @@ impl Guest {
     }
 }
 
-impl Connected<IncomingStream<'_, Encrypted>> for Guest {
+impl Connected<IncomingStream<'_, Encrypted>> for UnauthSlot {
     fn connect_info(stream: IncomingStream<'_, Encrypted>) -> Self {
         stream.io().guest().clone()
     }
 }
 
-impl Strangers {
+impl UnauthLimiter {
     pub fn new(limits: Limits) -> Self {
         let here = Mutex::default();
         Self(Arc::new(Inner { limits, here }))
@@ -68,7 +68,7 @@ impl Strangers {
         self.0.limits.time
     }
 
-    pub(super) fn let_wait(&self, from: IpAddr) -> Option<Guest> {
+    pub(super) fn let_wait(&self, from: IpAddr) -> Option<UnauthSlot> {
         let from = network(from);
         let limits = self.0.limits;
         let mut here = self.0.here.lock().unwrap();
@@ -79,7 +79,10 @@ impl Strangers {
         }
         here.insert(from, count + 1);
         let strangers = self.clone();
-        Some(Guest(Arc::new(Mutex::new(Some(Place { strangers, from })))))
+        Some(UnauthSlot(Arc::new(Mutex::new(Some(Place {
+            strangers,
+            from,
+        })))))
     }
 }
 
@@ -97,8 +100,8 @@ fn network(address: IpAddr) -> IpAddr {
 mod tests {
     use super::*;
 
-    fn strangers() -> Strangers {
-        Strangers::new(Limits {
+    fn strangers() -> UnauthLimiter {
+        UnauthLimiter::new(Limits {
             from_one_address: 2,
             from_everywhere: 3,
             time: Duration::from_secs(1),

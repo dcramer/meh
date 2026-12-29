@@ -1,4 +1,4 @@
-use crate::problem::{Problem, Result};
+use crate::cli_error::{CliError, Result};
 use serde::Serialize;
 use serde_json::json;
 use std::{
@@ -99,7 +99,7 @@ impl Out {
         }
     }
 
-    pub fn problem(&self, problem: &Problem) -> ExitCode {
+    pub fn problem(&self, problem: &CliError) -> ExitCode {
         if self.json {
             eprintln!("{}", json!({"error": problem}));
         } else {
@@ -113,7 +113,7 @@ impl Out {
         let text = error.to_string();
         if error.use_stderr() {
             let text = text.strip_prefix("error: ").unwrap_or(&text);
-            return Err(Problem::usage(text.trim_end()));
+            return Err(CliError::usage(text.trim_end()));
         }
         put(text.trim_end());
         Ok(())

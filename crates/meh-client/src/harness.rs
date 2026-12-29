@@ -1,4 +1,4 @@
-pub use meh_link::agent_words::{Key, OwnPlan, Shown, Way, shown};
+pub use meh_link::agent_copy::{AgentCopy, AuthMethodCopy, Key, OwnPlan, shown};
 use meh_proto::profile::{Account, Harness};
 pub use meh_proto::profile::{BillingKind, OAuthFlow, OAuthSite};
 

@@ -1,7 +1,7 @@
 use crate::{permissions, project_elsewhere, project_name, pull_request::Together, sidebar, words};
 use meh_link::{
     api::{Index, Listed, ancestors},
-    find,
+    thread_search,
 };
 use meh_proto::{
     id::ThreadId,
@@ -335,7 +335,7 @@ pub fn all(
         total += 1;
         let (row, order_ms) = panel_row(id, listed, promoted.get(&id), unsent, now);
         if !typed.is_empty()
-            && find::score(typed, &row.title, row.asks.as_deref().unwrap_or("")).is_none()
+            && thread_search::score(typed, &row.title, row.asks.as_deref().unwrap_or("")).is_none()
         {
             continue;
         }

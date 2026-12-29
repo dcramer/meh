@@ -1,10 +1,10 @@
 mod networks;
-mod strangers;
+mod unauth_limits;
 
 pub use networks::Through;
-pub use strangers::{Guest, Limits, Strangers};
+pub use unauth_limits::{Limits, UnauthLimiter, UnauthSlot};
 
-use crate::pretend;
+use crate::dev_overrides;
 use axum::serve::Listener;
 use meh_proto::content::frame::is_only_nearby;
 use networks::Networks;
@@ -34,12 +34,12 @@ pub struct Encrypted {
 
 pub struct Connection {
     stream: TlsStream<TcpStream>,
-    guest: Guest,
+    guest: UnauthSlot,
     leaves: Option<Pin<Box<Sleep>>>,
 }
 
 impl Connection {
-    pub fn guest(&self) -> &Guest {
+    pub fn guest(&self) -> &UnauthSlot {
         &self.guest
     }
 
@@ -122,7 +122,7 @@ impl Listener for Encrypted {
 pub fn encrypt(
     listener: TcpListener,
     tls: TlsAcceptor,
-    strangers: Option<Strangers>,
+    strangers: Option<UnauthLimiter>,
 ) -> io::Result<Encrypted> {
     let address = listener.local_addr()?;
     let (out, ready) = mpsc::channel(64);
@@ -141,10 +141,10 @@ pub fn encrypt(
                 }
             };
             let guest = strangers.as_ref().map(|all| all.let_wait(from.ip()));
-            let Some(guest) = guest.unwrap_or_else(|| Some(Guest::default())) else {
+            let Some(guest) = guest.unwrap_or_else(|| Some(UnauthSlot::default())) else {
                 continue;
             };
-            let time = strangers.as_ref().map(Strangers::time);
+            let time = strangers.as_ref().map(UnauthLimiter::time);
             let leaves = time.map(|time| Box::pin(tokio::time::sleep(time)));
             let (tls, out) = (tls.clone(), out.clone());
             tokio::spawn(async move {
@@ -173,7 +173,7 @@ pub struct Entrance {
 }
 
 pub fn entrances(listen: &[IpAddr], port: u16) -> Vec<Entrance> {
-    let is_alone = pretend::name().is_some();
+    let is_alone = dev_overrides::name().is_some();
     let networks = Networks::here();
     let mut found = match listen {
         [] if is_alone => vec![],
@@ -519,18 +519,19 @@ mod tests {
         let tls = TlsAcceptor::from(Arc::new(certificate.server_config().unwrap()));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let time = Duration::from_secs(60);
-        let strangers = Strangers::new(Limits {
+        let strangers = UnauthLimiter::new(Limits {
             from_one_address: 1,
             from_everywhere: 1,
             time,
         });
         let encrypted = encrypt(listener, tls, Some(strangers)).unwrap();
         let address = encrypted.address;
-        let let_in = |ConnectInfo(guest): ConnectInfo<Guest>| async move { guest.is_known_now() };
+        let let_in =
+            |ConnectInfo(guest): ConnectInfo<UnauthSlot>| async move { guest.is_known_now() };
         let router = Router::new()
             .route("/in", get(let_in))
             .route("/", get(|| async {}))
-            .into_make_service_with_connect_info::<Guest>();
+            .into_make_service_with_connect_info::<UnauthSlot>();
         tokio::spawn(async move { axum::serve(encrypted, router).await });
 
         let connect = async || {

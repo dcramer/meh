@@ -18,7 +18,7 @@ use meh_client::{
 };
 use meh_link::{
     api::{profiles::Room, usage::UsageKept},
-    place::needs_a_model,
+    placement::needs_a_model,
 };
 use meh_proto::{event::ModelChoice, id::ProfileId, profile::Harness};
 use std::sync::Arc;

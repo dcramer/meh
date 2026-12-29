@@ -1020,7 +1020,7 @@ async fn only_a_message_written_after_the_no_lifts_it() {
     assert!(why.contains("they said no"), "a message from before: {why}");
     let sent = tokio::spawn(office.message(MessageId::made_at(6), "Hm"));
     let order = office.is_sent_a_message().await;
-    let why = Failure::from("it has no room");
+    let why = RpcError::from("it has no room");
     office.worker.refuses(&office.gateway, order, why);
     soon(sent).await.unwrap().unwrap_err();
     let why = office.asks("2", "Den").await.unwrap_err();

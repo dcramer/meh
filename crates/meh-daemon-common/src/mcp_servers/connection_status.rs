@@ -2,7 +2,7 @@ use crate::{
     formatting::truncate,
     mcp::{Cause, Refusal},
 };
-use meh_link::{api::ConnectorUse, seen};
+use meh_link::{api::ConnectorUse, text_sanitize};
 use serde::{Deserialize, Serialize};
 
 pub const REPEAT_AFTER_MS: u64 = 60 * 1000;
@@ -43,7 +43,7 @@ impl ConnectionStatus {
     pub fn failed(&mut self, now: u64, why: &Refusal) {
         self.failed = Some(Failure {
             at_ms: now,
-            problem: truncate(&seen::on_one_line(&why.message), MAX_PROBLEM_BYTES),
+            problem: truncate(&text_sanitize::on_one_line(&why.message), MAX_PROBLEM_BYTES),
             cause: why.cause,
             printed: why.printed.clone(),
         });

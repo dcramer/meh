@@ -1,8 +1,8 @@
 use super::NewVersion;
 use crate::{
     api::Index,
+    copy::sentence,
     release::{Channel, name as version_name},
-    words::sentence,
 };
 use meh_proto::{compat_serde::if_known, id::DeviceId};
 use serde::{Deserialize, Serialize};

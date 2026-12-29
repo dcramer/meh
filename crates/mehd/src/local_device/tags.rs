@@ -3,7 +3,7 @@ use meh_link::hardware::{self, Hardware};
 use std::collections::BTreeSet;
 
 pub fn automatic(hardware: &Hardware) -> BTreeSet<String> {
-    let system = meh_link::pretend::system();
+    let system = meh_link::dev_overrides::system();
     let system = match system.as_str() {
         "macos" => "mac",
         other => other,
@@ -41,7 +41,7 @@ mod tests {
         let tags = automatic(&gpu(&[Use::Compute]));
         assert!(tags.len() >= 3 && tags.contains("gpu"), "{tags:?}");
         for tag in tags {
-            assert_eq!(meh_link::place::tag(&tag).as_ref(), Ok(&tag));
+            assert_eq!(meh_link::placement::tag(&tag).as_ref(), Ok(&tag));
         }
         let tags = automatic(&gpu(&[]));
         assert!(!tags.contains("gpu"), "threads can't open it: {tags:?}");

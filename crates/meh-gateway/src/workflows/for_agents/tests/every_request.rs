@@ -14,8 +14,8 @@ use meh_link::{
         threads::{SearchThreads, UsePanel},
         usage::{Ended, TurnUsed},
     },
-    load::Load,
     shared::{AskedFor, Export, ExportTo, McpServer, SkillsFrom, State, Where},
+    system_load::SystemLoad,
 };
 use meh_proto::{
     content::Block,
@@ -328,7 +328,7 @@ fn next(last: Option<&Ask>, project: ProjectId, by: DeviceId) -> Vec<Ask> {
             ask::Mismatches { found }.into()
         }
         Some(Ask::Mismatches(_)) => ask::Measured {
-            load: Load::default(),
+            load: SystemLoad::default(),
             moments: vec![],
             memory: BTreeMap::new(),
             cpu: None,

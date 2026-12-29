@@ -3,8 +3,8 @@ mod tests;
 
 use crate::GatewayError;
 use meh_link::{
-    answer::Failure,
     api::work::{Doing, Key, Kind},
+    rpc::RpcError,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -119,12 +119,12 @@ pub enum Then {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Failed {
-    pub why: Failure,
+    pub why: RpcError,
     pub then: Then,
 }
 
-impl From<Failure> for Failed {
-    fn from(why: Failure) -> Self {
+impl From<RpcError> for Failed {
+    fn from(why: RpcError) -> Self {
         Self {
             why,
             then: Then::LessOften,
@@ -134,7 +134,7 @@ impl From<Failure> for Failed {
 
 impl From<GatewayError> for Failed {
     fn from(error: GatewayError) -> Self {
-        Failure::from(error).into()
+        RpcError::from(error).into()
     }
 }
 
@@ -145,7 +145,7 @@ pub enum End {
     Stopped,
 }
 
-type Outcome = Result<(), Failure>;
+type Outcome = Result<(), RpcError>;
 type Ends = watch::Sender<Option<Outcome>>;
 type Running = Pin<Box<dyn Future<Output = Did> + Send>>;
 type Does<G> = Arc<dyn Fn(G, String) -> Running + Send + Sync>;

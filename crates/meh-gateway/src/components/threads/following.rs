@@ -453,7 +453,7 @@ impl Following {
 
     async fn asks<R>(&mut self, request: R) -> Result<R::Reply>
     where
-        R: meh_link::answer::Request + Into<meh_link::api::What>,
+        R: meh_link::rpc::RpcRequest + Into<meh_link::api::What>,
     {
         asks_about(&self.gateway, &self.caller, self.asked.thread, request).await
     }

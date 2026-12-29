@@ -23,13 +23,13 @@ use meh_daemon_common::{
     secrets::chatgpt_name,
 };
 use meh_link::{
-    answer::read,
     api::{
         FoundAccount, Lent, Scope,
         order::TryChatGpt,
         profiles::{ChatGptSignInStarted, FinishChatGptSignIn, StartChatGptSignIn},
         work::{Key, Kind},
     },
+    rpc::read,
 };
 use meh_proto::{
     id::{DeviceId, ProfileId},

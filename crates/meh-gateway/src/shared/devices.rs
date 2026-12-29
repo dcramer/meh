@@ -8,11 +8,11 @@ use crate::{
     },
 };
 use meh_link::{
-    answer::{Failure, FailureKind},
     api::{AppInfo, Index, News, WorkerInfo},
-    concern::Concern,
     pairing::Introduction,
+    rpc::{RpcError, RpcErrorKind},
     shared::State,
+    trust_alert::TrustAlert,
 };
 use meh_proto::id::DeviceId;
 use std::collections::{BTreeMap, HashMap};
@@ -112,7 +112,7 @@ pub fn app_is(step: &mut Step, app: DeviceId, info: AppInfo) -> Result<()> {
     Ok(())
 }
 
-pub fn raise(step: &mut Step, device: DeviceId, concern: Concern) -> Result<bool> {
+pub fn raise(step: &mut Step, device: DeviceId, concern: TrustAlert) -> Result<bool> {
     let its = step.settings().devices.get(&device);
     if its.is_none_or(|its| its.concerns.contains_key(&concern)) {
         return Ok(false);
@@ -187,7 +187,7 @@ pub fn others_on_its_computer(index: &Index, worker: DeviceId) -> Vec<DeviceId> 
 pub fn is_up_to_date(state: &State, device: DeviceId) -> Result<()> {
     let device = state.devices.get(&device);
     match device.filter(|device| device.is_outdated()) {
-        Some(device) => Err(Failure::new(FailureKind::TooOld, device.has_to_update()).into()),
+        Some(device) => Err(RpcError::new(RpcErrorKind::TooOld, device.has_to_update()).into()),
         None => Ok(()),
     }
 }

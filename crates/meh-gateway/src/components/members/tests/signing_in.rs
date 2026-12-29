@@ -10,9 +10,9 @@ use meh_link::{
         members::{SignIn, Token},
         proof_of_key,
     },
-    concern::{Concern, Suspended},
     keys::{DeviceKey, Purpose},
     pairing::{Bytes, DeviceKind, Introduction},
+    trust_alert::{Suspended, TrustAlert},
 };
 use meh_proto::id::DeviceId;
 
@@ -89,7 +89,9 @@ impl Member {
 
     fn is_asked_about(&self) -> bool {
         let devices = self.gateway().index().state.devices;
-        devices[&self.id].concerns.contains_key(&Concern::CopiedKey)
+        devices[&self.id]
+            .concerns
+            .contains_key(&TrustAlert::CopiedKey)
     }
 
     fn whose_copy_showed_one_old_receipt() -> (Self, String) {
@@ -208,12 +210,12 @@ fn a_copied_key_is_noted_once_with_how_it_ended_and_where_it_was_used() {
         let edited = member.bench.edits(|state| {
             let its = state.devices.get_mut(&device).unwrap();
             match answer {
-                "settles" => drop(its.concerns.remove(&Concern::CopiedKey)),
+                "settles" => drop(its.concerns.remove(&TrustAlert::CopiedKey)),
                 "suspends" => {
-                    its.concerns.remove(&Concern::CopiedKey);
+                    its.concerns.remove(&TrustAlert::CopiedKey);
                     its.suspended = Some(Suspended {
                         since_ms: 5,
-                        why: Some(Concern::CopiedKey),
+                        why: Some(TrustAlert::CopiedKey),
                     });
                 }
                 _ => drop(state.devices.remove(&device)),

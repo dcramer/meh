@@ -20,7 +20,7 @@ use meh_link::{
         threads::ThingPage,
         views::{GetPanels, Inside},
     },
-    find,
+    thread_search,
 };
 use meh_proto::{
     artifact::{Artifact, ArtifactRef, Kind},
@@ -144,7 +144,7 @@ fn known(things: &Shows<ThingPage>) -> Option<ThingPage> {
 
 fn has(row: &Row, words: &str) -> bool {
     let its = format!("{}\n{}", row.tab.name, row.about);
-    find::score(words, &its, "").is_some()
+    thread_search::score(words, &its, "").is_some()
 }
 
 impl Overview {

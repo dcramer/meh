@@ -8,7 +8,7 @@ use meh_link::{
         settings::Change,
         threads::{ActOnSuggestion, GiveSecret},
     },
-    place,
+    placement,
 };
 use meh_proto::{
     extension::SINCE_AGENTS,
@@ -175,7 +175,7 @@ async fn an_agent_isnt_set_up_where_its_off() {
     home.runs_on(&[home.far.id]);
     let view = |on: DeviceId| {
         let index = home.gateway.with(|core| core.view().index().clone());
-        place::why_agent_is_off(&index, Some(on), Harness::Codex)
+        placement::why_agent_is_off(&index, Some(on), Harness::Codex)
     };
     assert_eq!(view(home.near.id).unwrap(), "Codex is off on gpu-2");
     assert_eq!(view(home.far.id), None);

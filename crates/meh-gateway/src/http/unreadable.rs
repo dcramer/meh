@@ -3,8 +3,8 @@ mod tests;
 
 use crate::{Core, Gateway, Result};
 use meh_link::{
-    answer::{Failure, FailureKind},
     api::{Report, order},
+    rpc::{RpcError, RpcErrorKind},
 };
 use meh_proto::id::DeviceId;
 use serde::Deserialize;
@@ -70,7 +70,7 @@ fn takes(core: &mut Core, worker: DeviceId, link: u64, unreadable: Vec<Unreadabl
         }
         let failure = |whose: &str| {
             let why = format!("{whose} meh needs an update first");
-            Failure::new(FailureKind::TooOld, why)
+            RpcError::new(RpcErrorKind::TooOld, why)
         };
         if let Some(ask) = its.asks {
             let result = Err(failure("this device's"));

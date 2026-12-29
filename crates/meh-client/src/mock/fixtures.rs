@@ -23,12 +23,12 @@ use meh_link::{
         usage::{UsageKept, Used},
     },
     client::Paired,
-    concern::Concern,
-    disk::{CleanUp, Held, Own, Taken, Why},
     keys::DeviceKey,
-    load::{Load, LoadReport, MOMENT_MS, Moment, Room, ThreadLoad, moment_of},
     pairing::{Bytes, DeviceKind},
     shared::{Connector, Device, Gateway, McpServer, Profile, Project, Skills, SkillsFrom, UsedIn},
+    storage_usage::{CleanUp, CleanupReason, ExtensionStorage, HostStorage, ThreadStorage},
+    system_load::{Capacity, LoadReport, LoadSample, MOMENT_MS, SystemLoad, ThreadLoad, moment_of},
+    trust_alert::TrustAlert,
 };
 use meh_proto::{
     artifact::Artifact,
@@ -1222,7 +1222,7 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
             }),
             What::Device {
                 device: studio_id,
-                about: Concern::Joined,
+                about: TrustAlert::Joined,
             },
         ];
         index.todos = all
@@ -1286,29 +1286,29 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
         }
     }
 
-    let mac_load = Load {
+    let mac_load = SystemLoad {
         cores: 12,
         cpu_percent: 28,
         average: 2.4,
-        memory: Room {
+        memory: Capacity {
             left_bytes: 18 * (1 << 30),
             all_bytes: 36 * (1 << 30),
         },
-        disk: Room {
+        disk: Capacity {
             left_bytes: 310_000_000_000,
             all_bytes: 1_000_000_000_000,
         },
         most_turns: 8,
     };
-    let studio_load = Load {
+    let studio_load = SystemLoad {
         cores: 16,
         cpu_percent: 61,
         average: 5.8,
-        memory: Room {
+        memory: Capacity {
             left_bytes: 24 * (1 << 30),
             all_bytes: 64 * (1 << 30),
         },
-        disk: Room {
+        disk: Capacity {
             left_bytes: 620_000_000_000,
             all_bytes: 2_000_000_000_000,
         },
@@ -1325,7 +1325,7 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
     loads.insert(
         home_id,
         sample_load_report(
-            Load {
+            SystemLoad {
                 cores: 4,
                 ..mac_load.clone()
             },
@@ -1339,9 +1339,9 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
     );
     let on_the_studio = loads.entry(studio_id).or_default();
     let put_away = sizes_put_away.into_iter().map(|(thread, sessions_bytes)| {
-        let taken = Taken {
+        let taken = ThreadStorage {
             sessions_bytes,
-            ..Taken::default()
+            ..ThreadStorage::default()
         };
         ThreadLoad {
             thread,
@@ -1432,7 +1432,7 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
         index.todos.push(Todo {
             what: What::Device {
                 device: studio_id,
-                about: Concern::CopiedKey,
+                about: TrustAlert::CopiedKey,
             },
             since_ms: now.saturating_sub(4 * MINUTE),
             is_put_off: false,
@@ -1441,7 +1441,7 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
         });
         index.questions.push(Question {
             device: studio_id,
-            about: Concern::CopiedKey,
+            about: TrustAlert::CopiedKey,
             since_ms: now.saturating_sub(4 * MINUTE),
             answers: vec![Answer::Settle, Answer::Suspend],
         });
@@ -1524,7 +1524,7 @@ pub fn copied_keys(index: &Index, now: u64) -> BTreeMap<DeviceId, Vec<Evidence>>
     let copied = index.todos.iter().filter_map(|its| match its.what {
         What::Device {
             device,
-            about: Concern::CopiedKey,
+            about: TrustAlert::CopiedKey,
         } => Some((device, places(now))),
         _ => None,
     });
@@ -1735,13 +1735,13 @@ fn worker_info(
     }
 }
 
-fn sample_load_report(load: Load, thread_ids: &[ThreadId], now: u64) -> LoadReport {
+fn sample_load_report(load: SystemLoad, thread_ids: &[ThreadId], now: u64) -> LoadReport {
     let moments = (0..24u64)
         .rev()
         .map(|back| {
             let at_ms = moment_of(now).saturating_sub(back * MOMENT_MS);
             let wave = ((back * 17) % 30) as u8;
-            Moment {
+            LoadSample {
                 at_ms,
                 cpu_percent: load.cpu_percent.saturating_sub(15).saturating_add(wave),
                 threads_cpu_percent: Some(load.cpu_percent.saturating_sub(15) / 2 + wave / 2),
@@ -1755,8 +1755,8 @@ fn sample_load_report(load: Load, thread_ids: &[ThreadId], now: u64) -> LoadRepo
         .enumerate()
         .map(|(i, &thread)| {
             let i = i as u64;
-            let mut taken = Taken::by_a_worktree((9 + i * 14) * 1_000_000_000);
-            let phone = Held {
+            let mut taken = ThreadStorage::by_a_worktree((9 + i * 14) * 1_000_000_000);
+            let phone = ExtensionStorage {
                 goes_bytes: (1 - i.min(1)) * 1_200_000_000,
                 stays_bytes: 0,
             };
@@ -1773,10 +1773,10 @@ fn sample_load_report(load: Load, thread_ids: &[ThreadId], now: u64) -> LoadRepo
         })
         .collect();
     let cleaned = [
-        (9, Why::LowDisk),
-        (4, Why::Unused),
-        (3, Why::Archived),
-        (1, Why::Unused),
+        (9, CleanupReason::LowDisk),
+        (4, CleanupReason::Unused),
+        (3, CleanupReason::Archived),
+        (1, CleanupReason::Unused),
     ];
     let cleaned = cleaned
         .into_iter()
@@ -1794,7 +1794,7 @@ fn sample_load_report(load: Load, thread_ids: &[ThreadId], now: u64) -> LoadRepo
         load,
         moments,
         threads,
-        own: Some(Own {
+        own: Some(HostStorage {
             repositories_bytes: 160_000_000,
             conversations_bytes: 3_000_000_000,
             output_bytes: 2_700_000_000,
@@ -1803,7 +1803,7 @@ fn sample_load_report(load: Load, thread_ids: &[ThreadId], now: u64) -> LoadRepo
             accounts_bytes: 6_330_000_000,
             updates_bytes: 750_000_000,
             other_bytes: 20_000_000,
-            ..Own::default()
+            ..HostStorage::default()
         }),
         cleaned: cleaned.collect(),
         ..LoadReport::default()

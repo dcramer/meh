@@ -20,13 +20,13 @@ use meh_daemon_common::{
     native_agents::uses_adapter,
 };
 use meh_link::{
-    answer::Failure,
     api::{
         NewestAgent, News, WorkerInfo,
         agents::{AgentFile, AskForAgent},
         for_worker, order,
     },
     release::Version,
+    rpc::RpcError,
     shared,
 };
 use meh_proto::{
@@ -388,7 +388,7 @@ async fn find(gateway: &Gateway, asked: AskForAgent) -> std::result::Result<Agen
 pub async fn file(gateway: &Gateway, asked: AskForAgent) -> Result<AgentFile> {
     let found = tokio::time::timeout(LONGEST_LOOK, find(gateway, asked)).await;
     let found = found.unwrap_or_else(|_| Err(NOT_KNOWN.to_owned()));
-    Ok(found.map_err(Failure::from)?)
+    Ok(found.map_err(RpcError::from)?)
 }
 
 fn behind_with(view: &View, of: Harness) -> Vec<DeviceId> {

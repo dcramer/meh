@@ -9,8 +9,8 @@ use crate::{
 };
 use meh_daemon_common::secrets::chatgpt_account;
 use meh_link::{
-    answer::Failure,
     api::work::{Key, Kind},
+    rpc::RpcError,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -127,7 +127,7 @@ async fn renews(gateway: &Gateway, account: &str, its: Renewing) -> Result<()> {
         Err(Error::Over) => session.end(),
         Err(error) => {
             tracing::warn!("exception.message" = %error, "couldn't renew a ChatGPT sign-in");
-            return Err(Failure::from(error.to_string()).into());
+            return Err(RpcError::from(error.to_string()).into());
         }
     }
     let is = Secret::new(session.kept());

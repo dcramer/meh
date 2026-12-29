@@ -14,9 +14,9 @@ use crate::{
     },
 };
 use meh_link::{
-    answer::Failure,
     api::permissions::{ApprovePermission, PermissionQuestion, PermissionState},
-    seen,
+    rpc::RpcError,
+    text_sanitize,
 };
 use meh_proto::id::PermissionId;
 use serde::{
@@ -51,7 +51,7 @@ pub struct Change {
 }
 
 fn unreadable(error: &serde_json::Error) -> GatewayError {
-    Failure::from(format!("those values can't be used: {error}")).into()
+    RpcError::from(format!("those values can't be used: {error}")).into()
 }
 
 impl ActionKind {
@@ -106,7 +106,7 @@ impl Change {
         if let Leads::Asks(action) = &leads
             && !self.kinds.iter().any(|kind| kind.name == action.name())
         {
-            return Err(Failure::from("that change leads to something else").into());
+            return Err(RpcError::from("that change leads to something else").into());
         }
         Ok(leads)
     }
@@ -178,21 +178,21 @@ fn read_strictly(with: Value) -> Result<Value> {
         its => its,
     };
     if with.to_string().len() > LONGEST {
-        return Err(Failure::from("those values are too long").into());
+        return Err(RpcError::from("those values are too long").into());
     }
     match has_unseen(&with) {
-        true => Err(Failure::from(UNSEEN).into()),
+        true => Err(RpcError::from(UNSEEN).into()),
         false => Ok(with),
     }
 }
 
 fn has_unseen(value: &Value) -> bool {
     match value {
-        Value::String(text) => seen::has_unseen(text),
+        Value::String(text) => text_sanitize::has_unseen(text),
         Value::Array(all) => all.iter().any(has_unseen),
         Value::Object(all) => all
             .iter()
-            .any(|(name, value)| seen::has_unseen(name) || has_unseen(value)),
+            .any(|(name, value)| text_sanitize::has_unseen(name) || has_unseen(value)),
         Value::Null | Value::Bool(_) | Value::Number(_) => false,
     }
 }

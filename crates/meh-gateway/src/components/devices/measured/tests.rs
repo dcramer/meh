@@ -1,7 +1,7 @@
 use super::*;
 use meh_link::{
-    disk::Why,
-    load::{MOMENT_MS, MOMENTS},
+    storage_usage::CleanupReason,
+    system_load::{MOMENT_MS, MOMENTS},
 };
 
 const NOW: u64 = 1_797_300_000_000 / MOMENT_MS * MOMENT_MS;
@@ -14,8 +14,8 @@ fn database() -> Connection {
     db
 }
 
-fn moment(at_ms: u64, cpu_percent: u8, memory_bytes: u64, threads_bytes: u64) -> Moment {
-    Moment {
+fn moment(at_ms: u64, cpu_percent: u8, memory_bytes: u64, threads_bytes: u64) -> LoadSample {
+    LoadSample {
         at_ms,
         cpu_percent,
         threads_cpu_percent: Some(cpu_percent / 2),
@@ -24,11 +24,11 @@ fn moment(at_ms: u64, cpu_percent: u8, memory_bytes: u64, threads_bytes: u64) ->
     }
 }
 
-fn with(moments: Vec<Moment>) -> ask::Measured {
+fn with(moments: Vec<LoadSample>) -> ask::Measured {
     ask::Measured {
-        load: Load {
+        load: SystemLoad {
             cores: 8,
-            ..Load::default()
+            ..SystemLoad::default()
         },
         moments,
         memory: BTreeMap::new(),
@@ -80,14 +80,14 @@ fn folders_stay_as_they_were_until_theyre_measured_again() {
     let sends = |memory: u64, disk: Option<u64>| {
         let its = ask::Measured {
             memory: [(one, memory)].into(),
-            taken: disk.map(|bytes| [(other, Taken::by_a_worktree(bytes))].into()),
+            taken: disk.map(|bytes| [(other, ThreadStorage::by_a_worktree(bytes))].into()),
             ..with(vec![])
         };
         put(&db, worker, &its, NOW).unwrap();
         let kept = measured(&db, worker).unwrap().unwrap();
         (
             kept.memory[&one],
-            kept.taken.get(&other).map(Taken::all_bytes),
+            kept.taken.get(&other).map(ThreadStorage::all_bytes),
         )
     };
     assert_eq!(sends(1, None), (1, None));
@@ -103,7 +103,7 @@ fn clean_ups_stay_until_a_device_sends_others() {
     let clean_up = |at_ms| CleanUp {
         thread,
         at_ms,
-        why: Why::Unused,
+        why: CleanupReason::Unused,
         bytes: 7,
         extensions: vec![],
         came_back: false,
@@ -126,7 +126,7 @@ fn clean_ups_stay_until_a_device_sends_others() {
 fn sizes_from_before_extensions_counted_are_measured_again() {
     let (db, worker) = (Connection::open_in_memory().unwrap(), DeviceId::made_at(1));
     db.execute_batch(TABLES).unwrap();
-    let load = json(&Load::default());
+    let load = json(&SystemLoad::default());
     let old = params![
         worker.to_string(),
         load,
@@ -147,7 +147,7 @@ fn a_device_that_cant_measure_its_cpu_and_own_space_says_nothing_of_it() {
     db.execute_batch(TABLES).unwrap();
     db.execute_batch(CLEAN_UPS).unwrap();
     let id = worker.to_string();
-    let load = json(&Load::default());
+    let load = json(&SystemLoad::default());
     db.execute(
         "INSERT INTO measured VALUES (?1, ?2, '{}', '{}', '[]')",
         params![id, load],
@@ -166,9 +166,9 @@ fn a_device_that_cant_measure_its_cpu_and_own_space_says_nothing_of_it() {
 
     let (thread, own) = (
         ThreadId::made_at(1),
-        Own {
+        HostStorage {
             agents_bytes: 7,
-            ..Own::default()
+            ..HostStorage::default()
         },
     );
     let cpu = BTreeMap::from([(thread, 40)]);

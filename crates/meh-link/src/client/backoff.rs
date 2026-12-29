@@ -9,14 +9,14 @@ const LONGEST_FOR_A_DEVICE: Duration = Duration::from_secs(30);
 const DOUBLES_AT_MOST: u32 = 16;
 const SHAKY: u32 = 3;
 
-pub struct Patience {
+pub struct ReconnectBackoff {
     longest: Duration,
     tries: u32,
     short_lived: u32,
     since: Option<Instant>,
 }
 
-impl Patience {
+impl ReconnectBackoff {
     fn up_to(longest: Duration) -> Self {
         Self {
             longest,
@@ -96,7 +96,7 @@ mod tests {
 
     #[test]
     fn it_waits_longer_each_time_until_a_connection_holds() {
-        let mut patience = Patience::of_an_app();
+        let mut patience = ReconnectBackoff::of_an_app();
         let mut waits = || patience.at_most().as_millis();
         let first: Vec<_> = (0..6).map(|_| waits()).collect();
         assert_eq!(first, [500, 1000, 2000, 4000, 8000, 8000]);
@@ -111,7 +111,7 @@ mod tests {
 
     #[test]
     fn a_device_that_loses_each_link_at_once_ends_up_waiting_half_a_minute() {
-        let mut patience = Patience::of_a_device();
+        let mut patience = ReconnectBackoff::of_a_device();
         let mut waits = || {
             patience.connected();
             patience.at_most().as_millis()

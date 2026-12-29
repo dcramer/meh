@@ -11,7 +11,7 @@ use axum::{
     },
     response::{IntoResponse, Response},
 };
-use meh_link::keyed::{Keyed, Sender};
+use meh_link::scoped_http::{OriginBoundClient, ScopedHttpClient};
 use url::Url;
 
 const INTERNAL_HEADER_PREFIX: &str = "meh-";
@@ -44,9 +44,9 @@ const STRIPPED_RESPONSE_HEADERS: [HeaderName; 9] = [
 ];
 
 pub struct CredentialProxy<'a> {
-    sender: &'a Sender,
+    sender: &'a ScopedHttpClient,
     url: &'a Url,
-    keyed: Keyed,
+    keyed: OriginBoundClient,
     redactor: StreamRewriter,
 }
 
@@ -95,7 +95,7 @@ pub struct ProxyRequest<'a> {
 
 impl<'a> CredentialProxy<'a> {
     pub fn new(
-        sender: &'a Sender,
+        sender: &'a ScopedHttpClient,
         url: &'a Url,
         headers: impl IntoIterator<Item = (HeaderName, String)>,
         secrets: impl IntoIterator<Item = String>,

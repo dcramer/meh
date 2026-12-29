@@ -1,11 +1,11 @@
 use super::{Hidden, Scope, endpoint::endpoint};
 use crate::{
-    concern::Concern,
     pairing::{Bytes, DeviceKind, Introduction, Welcome},
     shared::{
         Device, State,
         setting::{CantSet, Setting, there},
     },
+    trust_alert::TrustAlert,
 };
 use meh_proto::id::DeviceId;
 use serde::{Deserialize, Serialize};
@@ -177,7 +177,7 @@ pub enum Answer {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Question {
     pub device: DeviceId,
-    pub about: Concern,
+    pub about: TrustAlert,
     pub since_ms: u64,
     #[serde(default)]
     pub answers: Vec<Answer>,
@@ -246,7 +246,7 @@ impl Setting for ResumeDevice {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SettleQuestion {
     pub device: DeviceId,
-    pub question: Concern,
+    pub question: TrustAlert,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since_ms: Option<u64>,
 }
@@ -267,7 +267,7 @@ endpoint!(SettleQuestion:
 
 impl Setting for SettleQuestion {
     fn apply(&self, state: &mut State, _: u64) -> Result<(), CantSet> {
-        if self.question == Concern::Outdated {
+        if self.question == TrustAlert::Outdated {
             let why = "that's over once the device is updated";
             return Err(CantSet::because(why));
         }
@@ -284,10 +284,10 @@ impl Setting for SettleQuestion {
     fn describe(&self, state: &State) -> String {
         let device = state.device_name(self.device);
         match self.question {
-            Concern::Joined => format!("said {device} is theirs"),
-            Concern::CopiedKey => format!("said the key of {device} is fine"),
-            Concern::Outdated => format!("updated {device}"),
-            Concern::Unknown => format!("settled a question about {device}"),
+            TrustAlert::Joined => format!("said {device} is theirs"),
+            TrustAlert::CopiedKey => format!("said the key of {device} is fine"),
+            TrustAlert::Outdated => format!("updated {device}"),
+            TrustAlert::Unknown => format!("settled a question about {device}"),
         }
     }
 }
@@ -358,7 +358,7 @@ impl Setting for ReplaceDevice {
             return Err(CantSet::because(why));
         }
         let mut concerns = device.concerns;
-        concerns.remove(&Concern::Joined);
+        concerns.remove(&TrustAlert::Joined);
         let device = Device {
             kind: device.kind,
             key: device.key,

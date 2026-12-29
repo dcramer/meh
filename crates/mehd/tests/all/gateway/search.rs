@@ -159,7 +159,7 @@ async fn an_agent_finds_what_was_tried_and_reads_around_it() {
     .unwrap();
     assert_eq!(nothing, json!({"matches": []}));
     let refused = use_tool("thread_search", json!({"words": " - "})).await;
-    assert_eq!(refused.unwrap_err().exit, Exit::Usage);
+    assert_eq!(refused.unwrap_err().exit, ExitCode::Usage);
 
     two.remote.link.abort();
     let is_off = |index: &Index| !index.workers[&two.remote.worker].online;
@@ -196,7 +196,7 @@ async fn an_agent_reaches_the_threads_of_another_project_in_its_group() {
         let tools = tools.clone();
         async move { soon(tools.run(here, name, arguments)).await }
     };
-    let refused = |answer: Result<String, Problem>| answer.unwrap_err().text;
+    let refused = |answer: Result<String, CliError>| answer.unwrap_err().text;
     let link = format!("meh://thread/{there}");
 
     let projects: Value =
@@ -296,7 +296,7 @@ async fn an_agent_reaches_the_threads_of_another_project_in_its_group() {
     let started_again =
         LocalDevice::new(near, Home(home), user, worker, echoes.clone(), echoes).unwrap();
     let unsure = mehd::tools::find_here(&started_again, here, beside).unwrap_err();
-    assert_eq!(unsure.kind, FailureKind::Unreachable, "it isn't gone");
+    assert_eq!(unsure.kind, RpcErrorKind::Unreachable, "it isn't gone");
 
     let group = Some("Work".to_owned());
     let of = Grouped::Project(web);
@@ -305,7 +305,7 @@ async fn an_agent_reaches_the_threads_of_another_project_in_its_group() {
     let has_moved = async || own.state().projects[&web].group.is_some();
     meh_testing::until(has_moved, |has_moved| *has_moved).await;
     let gone = mehd::tools::find_here(&two.own, here, beside).unwrap_err();
-    assert_eq!(gone.kind, FailureKind::NoThread);
+    assert_eq!(gone.kind, RpcErrorKind::NoThread);
     let read = json!({"thread": link});
     let alike = "no such thread that this one can reach";
     for (tool, asked) in [

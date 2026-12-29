@@ -19,7 +19,6 @@ use crate::{
 use axum::body::Body;
 use meh_daemon_common::{mcp::Refusal, thread_validation::ThreadValidationError};
 use meh_link::{
-    answer::{Answer, Failure, FailureKind},
     api::{
         Commits, Index, PutAway, StartThread, ThreadCommand, What, ask,
         files::{About, GetEnclosed},
@@ -28,6 +27,7 @@ use meh_link::{
         permissions::PermissionAnswer,
         threads::SearchThreads,
     },
+    rpc::{RpcError, RpcErrorKind, RpcResult},
     search::Searched,
     shared::{AskedFor, SkillsFrom, Where, Whose},
 };
@@ -126,7 +126,7 @@ impl AgentGateway {
             held.any(|its| its.question == question && threads::may_go(index, its))
         });
         if is_answered {
-            return Err(Failure::from(ThreadValidationError::NoQuestion).into());
+            return Err(RpcError::from(ThreadValidationError::NoQuestion).into());
         }
         let command = ThreadCommand::AnswerAsThread {
             question,
@@ -150,7 +150,7 @@ impl AgentGateway {
         let Self { gateway, .. } = self;
         let why = gateway.with(|core| stays_open_at_the_gateway(&core.view(), thread));
         if let Some(why) = why {
-            return Err(Failure::from(ThreadValidationError::StaysOpen(why)).into());
+            return Err(RpcError::from(ThreadValidationError::StaysOpen(why)).into());
         }
         passes(gateway, thread, ThreadCommand::ArchiveAsThread { from }).await
     }
@@ -161,26 +161,26 @@ impl AgentGateway {
         gateway.with(|core| adopt_thread(core, by.device(), thread, coordinator))
     }
 
-    pub async fn describe_thread(&self, asked: order::Describe) -> Answer {
+    pub async fn describe_thread(&self, asked: order::Describe) -> RpcResult {
         self.relay(asked.thread, asked).await
     }
 
-    pub async fn commits_of(&self, asked: order::Commits) -> Answer {
+    pub async fn commits_of(&self, asked: order::Commits) -> RpcResult {
         self.relay(asked.thread, asked).await
     }
 
-    pub async fn tell_parent(&self, news: order::Finished) -> Answer {
+    pub async fn tell_parent(&self, news: order::Finished) -> RpcResult {
         self.relay(news.finished.parent, news).await
     }
 
-    async fn relay(&self, thread: ThreadId, what: impl Into<What>) -> Answer {
+    async fn relay(&self, thread: ThreadId, what: impl Into<What>) -> RpcResult {
         let Self { gateway, .. } = self;
         let device = gateway.with(|core| {
             let view = core.view();
             where_it_runs(&view, thread).map_err(|gone| match has_heard_from_all(view.index()) {
                 true => gone.into(),
-                false => Failure::new(
-                    FailureKind::Unreachable,
+                false => RpcError::new(
+                    RpcErrorKind::Unreachable,
                     "a device that may have that thread hasn't linked yet",
                 ),
             })

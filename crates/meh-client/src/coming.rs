@@ -1,4 +1,4 @@
-use crate::link::{Link, Patience};
+use crate::link::{Link, ReconnectBackoff};
 use meh_link::{
     api::{
         Endpoint, ErrorCode,
@@ -195,7 +195,7 @@ pub async fn bring(
     tell: &mut impl FnMut(u64, u64),
 ) -> Result<About, ClientError> {
     let mut has_begun = false;
-    let mut patience = Patience::of_an_app();
+    let mut patience = ReconnectBackoff::of_an_app();
     let mut gives_up = Instant::now() + GIVES_UP_AFTER;
     loop {
         let had = part.at;

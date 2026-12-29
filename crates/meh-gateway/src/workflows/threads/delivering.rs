@@ -11,12 +11,12 @@ use crate::{
 };
 use meh_daemon_common::blob_extraction::inline_blobs;
 use meh_link::{
-    answer::FailureKind,
     api::{
         HeldAnswer, NotSent, ThreadCommand, order,
         threads::HeldMessage,
         work::{Key, Kind},
     },
+    rpc::RpcErrorKind,
 };
 use meh_proto::{
     content::Block,
@@ -88,22 +88,22 @@ pub(super) fn for_good(error: &GatewayError) -> Option<NotSent> {
         return None;
     };
     Some(match failure.kind {
-        FailureKind::Archived => NotSent::Archived,
-        FailureKind::Asked => NotSent::Asked,
-        FailureKind::Taken => NotSent::Taken,
-        FailureKind::MovedOn => NotSent::MovedOn,
-        FailureKind::Unreachable
-        | FailureKind::TimedOut
-        | FailureKind::NotYet
-        | FailureKind::TooOld
-        | FailureKind::NoThread
-        | FailureKind::Gone => return None,
-        FailureKind::NotARepository
-        | FailureKind::NoModel
-        | FailureKind::NoMessage
-        | FailureKind::NoPreview
-        | FailureKind::Expired
-        | FailureKind::Other => match failure.words.trim() {
+        RpcErrorKind::Archived => NotSent::Archived,
+        RpcErrorKind::Asked => NotSent::Asked,
+        RpcErrorKind::Taken => NotSent::Taken,
+        RpcErrorKind::MovedOn => NotSent::MovedOn,
+        RpcErrorKind::Unreachable
+        | RpcErrorKind::TimedOut
+        | RpcErrorKind::NotYet
+        | RpcErrorKind::TooOld
+        | RpcErrorKind::NoThread
+        | RpcErrorKind::Gone => return None,
+        RpcErrorKind::NotARepository
+        | RpcErrorKind::NoModel
+        | RpcErrorKind::NoMessage
+        | RpcErrorKind::NoPreview
+        | RpcErrorKind::Expired
+        | RpcErrorKind::Other => match failure.words.trim() {
             "" => NotSent::Refused("Couldn't send this message".into()),
             words => NotSent::Refused(words.into()),
         },

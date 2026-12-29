@@ -1,8 +1,8 @@
-use crate::{load::Load, release::Version, shared::is_this_device};
+use crate::{release::Version, shared::is_this_device, system_load::SystemLoad};
 use std::{net::SocketAddr, time::Duration};
 use url::Url;
 
-pub fn load() -> Option<Load> {
+pub fn load() -> Option<SystemLoad> {
     let load = std::env::var("MEH_PRETEND_LOAD").ok()?;
     let load = cfg!(debug_assertions).then(|| serde_json::from_str(&load))?;
     Some(load.expect("MEH_PRETEND_LOAD is a load"))

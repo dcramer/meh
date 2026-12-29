@@ -8,7 +8,7 @@ use meh_link::{
         skill_sources::{SkillIsNow, SkillSource},
         updates::{Of, Stage, Underway, UpdateState, Updates, Updating},
     },
-    place,
+    placement,
     release::Version,
     shared::SkillsFrom,
 };
@@ -290,7 +290,7 @@ fn is_there(index: &Index, of: &Of) -> bool {
 }
 
 fn is_wanted(index: &Index, of: &Of) -> bool {
-    matches!(of, Of::Agent { agent, on } if place::should_have(index, *on, *agent))
+    matches!(of, Of::Agent { agent, on } if placement::should_have(index, *on, *agent))
 }
 
 fn is_going(row: &Underway) -> bool {
@@ -347,7 +347,7 @@ fn installing(index: &Index) -> impl Iterator<Item = (DeviceId, Harness)> {
     online.flat_map(move |(id, info)| {
         let its = index.state.agents_on().filter(|agent| {
             let is_coming = Presence::of(info, *agent).is_on_its_way();
-            is_coming && place::should_have(index, *id, *agent)
+            is_coming && placement::should_have(index, *id, *agent)
         });
         its.map(|agent| (*id, agent))
     })

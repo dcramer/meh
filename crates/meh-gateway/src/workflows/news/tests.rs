@@ -12,7 +12,7 @@ use meh_link::{
         extensions::{GetExtensionPackage, GetOfferedExtensions},
         settings::Change,
     },
-    load::Load,
+    system_load::SystemLoad,
 };
 use meh_proto::extension::{Ours, Package};
 use std::pin::Pin;
@@ -91,7 +91,7 @@ async fn an_app_that_falls_behind_gets_all_of_it_again_after_a_pause() {
             wholes.push(Instant::now());
             for _ in 0..3000 {
                 let worker = gateway.id();
-                let load = Load::default();
+                let load = SystemLoad::default();
                 gateway.core().view().show(News::Load { worker, load });
             }
         }

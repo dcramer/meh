@@ -6,7 +6,7 @@ pub use meh_harness::skills::frontmatter;
 use meh_link::{
     build::{hex, unpack_at_most},
     pairing::Bytes,
-    seen,
+    text_sanitize,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -41,7 +41,7 @@ pub fn as_text(content: Vec<u8>) -> Result<String, String> {
 }
 
 pub fn as_shown(text: &str) -> String {
-    truncate(&seen::lines(text), LONGEST_SHOWN)
+    truncate(&text_sanitize::lines(text), LONGEST_SHOWN)
 }
 
 pub fn is_a_sum(text: &str) -> bool {

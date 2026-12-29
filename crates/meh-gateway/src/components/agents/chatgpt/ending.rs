@@ -9,8 +9,8 @@ use crate::{
 };
 use meh_daemon_common::secrets::is_chatgpt;
 use meh_link::{
-    answer::Failure,
     api::work::{Key, Kind},
+    rpc::RpcError,
 };
 use std::time::Duration;
 
@@ -51,7 +51,7 @@ async fn ends(gateway: Gateway, which: String) -> Did {
         && let Err(error) = openai.revoke(&session).await
     {
         tracing::warn!("exception.message" = %error, "couldn't end a ChatGPT sign-in");
-        return Err(Failed::from(Failure::from(error.to_string())));
+        return Err(Failed::from(RpcError::from(error.to_string())));
     }
     gateway.with(|core| {
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {

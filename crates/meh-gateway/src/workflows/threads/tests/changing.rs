@@ -381,7 +381,7 @@ async fn a_device_that_keeps_no_goals_never_gets_the_command() {
         let Err(GatewayError::Worker(why)) = refused else {
             panic!("{refused:?}");
         };
-        assert_eq!(why.kind, FailureKind::Other, "an app never tries it again");
+        assert_eq!(why.kind, RpcErrorKind::Other, "an app never tries it again");
     }
     assert!(
         home.near

@@ -11,7 +11,7 @@ use crate::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use meh_link::{
     address,
-    keyed::{Follows, Keyed, Sender, Unsent},
+    scoped_http::{AuthHttpError, OriginBoundClient, RedirectPolicy, ScopedHttpClient},
 };
 use meh_proto::extension::name_in;
 use reqwest::{
@@ -106,7 +106,7 @@ pub struct Address {
     pub hears: Option<Hears>,
     pub settings: &'static str,
     pub room: Option<Room>,
-    pub through: Option<Sender>,
+    pub through: Option<ScopedHttpClient>,
 }
 
 impl Address {
@@ -122,7 +122,7 @@ impl Address {
 }
 
 pub struct Web {
-    http: Sender,
+    http: ScopedHttpClient,
     url: Url,
     settings: &'static str,
     secrets: Vec<(HeaderName, String)>,
@@ -135,7 +135,7 @@ pub struct Web {
 }
 
 struct Asks {
-    keyed: Keyed,
+    keyed: OriginBoundClient,
     request: RequestBuilder,
 }
 
@@ -145,7 +145,7 @@ impl Asks {
         Self { request, ..self }
     }
 
-    async fn sends(self) -> Result<Response, Unsent> {
+    async fn sends(self) -> Result<Response, AuthHttpError> {
         self.keyed.sends(self.request).await
     }
 }
@@ -184,7 +184,8 @@ impl Web {
         let http = match &address.through {
             Some(sender) => sender.clone(),
             None => {
-                let sender = Sender::made(meh_link::tls::internet(), Follows::SameOrigin);
+                let sender =
+                    ScopedHttpClient::made(meh_link::tls::internet(), RedirectPolicy::SameOrigin);
                 sender.map_err(|error| error.to_string())?
             }
         };

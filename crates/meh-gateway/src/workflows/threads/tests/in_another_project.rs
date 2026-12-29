@@ -1,9 +1,9 @@
 use super::{habitats::says, *};
 use crate::workflows::for_agents::{self, AgentGateway};
 use meh_link::{
-    answer::read,
     api::{Ask, Finished, ask},
     habitat::{HabitatKind, Sandboxes},
+    rpc::read,
 };
 use meh_proto::event::Sender;
 use std::cell::Cell;
@@ -85,7 +85,7 @@ impl Both {
         &self,
         by: DeviceId,
         what: impl Into<Ask>,
-    ) -> JoinHandle<std::result::Result<Value, Failure>> {
+    ) -> JoinHandle<std::result::Result<Value, RpcError>> {
         let (gateway, what) = (self.home.gateway.clone(), what.into());
         tokio::spawn(
             async move { for_agents::answers(&AgentGateway::new(gateway, by), what).await },
@@ -100,7 +100,7 @@ impl Both {
         }
     }
 
-    fn starts(&self) -> JoinHandle<std::result::Result<Value, Failure>> {
+    fn starts(&self) -> JoinHandle<std::result::Result<Value, RpcError>> {
         self.asks(self.home.near.id, self.start())
     }
 
@@ -225,7 +225,7 @@ async fn neither_reaches_the_other_once_a_project_is_in_another_group() {
     }
     for news in [listed, deleted] {
         let refused = soon(its.asks(far, news)).await.unwrap().unwrap_err();
-        assert_eq!(refused.kind, FailureKind::NoThread);
+        assert_eq!(refused.kind, RpcErrorKind::NoThread);
     }
     assert!(its.home.near.wasnt_asked(is_news));
 }

@@ -8,11 +8,11 @@ use super::{
     usage::TurnUsed,
 };
 use crate::{
-    answer::{Request, requests},
-    disk::{CleanUp, Own, Taken},
-    load::{Load, Moment},
-    place::Computer,
+    placement::Computer,
+    rpc::{RpcRequest, requests},
     search,
+    storage_usage::{CleanUp, HostStorage, ThreadStorage},
+    system_load::{LoadSample, SystemLoad},
 };
 use meh_proto::{
     cached::Cached,
@@ -83,7 +83,7 @@ requests! {
             command: ThreadCommand,
             #[serde(default, skip_serializing_if = "Option::is_none")]
             parcel: Option<Parcel>,
-        } => <ThreadCommand as Request>::Reply;
+        } => <ThreadCommand as RpcRequest>::Reply;
         Search { search: super::threads::SearchThreads } => search::Searched;
         Pr { pr: PrId, at_most_ms: u64 } => Cached<PrDetail>;
         OpenPr { new: Box<NewPr> } => Cached<PrDetail>;
@@ -109,15 +109,15 @@ requests! {
             found: Vec<NumberedMismatch>,
         } => u64;
         Measured {
-            load: Load,
-            moments: Vec<Moment>,
+            load: SystemLoad,
+            moments: Vec<LoadSample>,
             memory: BTreeMap<ThreadId, u64>,
             #[serde(default)]
             cpu: Option<BTreeMap<ThreadId, u8>>,
             #[serde(default)]
-            taken: Option<BTreeMap<ThreadId, Taken>>,
+            taken: Option<BTreeMap<ThreadId, ThreadStorage>>,
             #[serde(default)]
-            own: Option<Own>,
+            own: Option<HostStorage>,
             #[serde(default)]
             cleaned: Option<Vec<CleanUp>>,
         } => ();

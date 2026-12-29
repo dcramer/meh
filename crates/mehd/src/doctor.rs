@@ -1,9 +1,10 @@
 use crate::{
     adapter::agents::Programs,
-    agent_socket, install,
+    agent_socket,
+    cli_error::{CliError, ExitCode},
+    install,
     local_device::Refused,
     log,
-    problem::{Exit, Problem},
     search_path::{self, Answer},
     service::{self, Starts},
     timed_command::answer_within,
@@ -14,7 +15,7 @@ use meh_daemon_common::{
 };
 use meh_link::{
     api::{Diagnosis, OwnSignIn, WorkerInfo},
-    words::CHECK_ITS_THERE,
+    copy::CHECK_ITS_THERE,
 };
 use meh_proto::profile::Harness;
 use serde_json::{Value, json};
@@ -194,7 +195,7 @@ fn about_its_start(starts: Starts) -> Check {
     (false, wrong)
 }
 
-pub fn why_not_connected(status: &Value, config: &Config) -> Option<Problem> {
+pub fn why_not_connected(status: &Value, config: &Config) -> Option<CliError> {
     if !status["gateway"].is_null() || status["linked"] == true {
         return None;
     }
@@ -203,16 +204,16 @@ pub fn why_not_connected(status: &Value, config: &Config) -> Option<Problem> {
         serde_json::from_value(status["refused"].clone()).unwrap_or_default();
     let Some(refused) = refused else {
         let text = format!("not connected to {gateway}");
-        return Some(Problem::unreachable(text).detail(format!("{CHECK_ITS_THERE}.")));
+        return Some(CliError::unreachable(text).detail(format!("{CHECK_ITS_THERE}.")));
     };
-    let said = Problem::refused(format!("{gateway} says {}", refused.message));
+    let said = CliError::refused(format!("{gateway} says {}", refused.message));
     Some(match refused.way_back() {
         Some(back) => said.hint(back),
         None => said,
     })
 }
 
-fn in_a_line(why: &Problem) -> String {
+fn in_a_line(why: &CliError) -> String {
     let said = std::iter::once(&why.text).chain(&why.details);
     let mut said: Vec<_> = said.map(|it| it.trim_end_matches('.').to_owned()).collect();
     said.extend(why.hint.as_ref().map(|hint| format!("Run: {hint}")));
@@ -279,7 +280,7 @@ pub async fn check(home: &Home) -> Vec<Check> {
                 ));
             }
         }
-        Ok(Err(problem)) if problem.exit == Exit::TimedOut => {
+        Ok(Err(problem)) if problem.exit == ExitCode::TimedOut => {
             checks.push((false, format!("{}. Run: meh restart", problem.text)));
         }
         _ if config.belongs_to().is_some() => {
@@ -404,14 +405,14 @@ mod tests {
         assert_eq!(line(json!({"linked": true})), None);
         assert_eq!(line(json!({"gateway": ["127.0.0.1:7433"]})), None);
         let (exit, said) = line(json!({"linked": false})).unwrap();
-        assert_eq!(exit, Exit::Unreachable);
+        assert_eq!(exit, ExitCode::Unreachable);
         assert_eq!(
             said,
             "not connected to its gateway. Check that it's on, and on the same network or VPN as this device"
         );
         let refused = json!({"refused": {"code": "not_paired", "message": "you were removed"}});
         let (exit, said) = line(refused).unwrap();
-        assert_eq!(exit, Exit::Refused);
+        assert_eq!(exit, ExitCode::Refused);
         assert_eq!(
             said,
             "its gateway says you were removed. Run: meh setup reset, and then meh setup join <address>"

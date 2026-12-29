@@ -2,7 +2,6 @@ use super::{asks, guide::who_have_it, store};
 use crate::{Gateway, Keep, Result, shared::access::Caller};
 use meh_daemon_common::icon_drawing::{draw_png_only, draw_upload};
 use meh_link::{
-    answer::Failure,
     api::{
         Scope,
         for_worker::FindProjectIcon,
@@ -10,6 +9,7 @@ use meh_link::{
         projects::{DiscoverProjectIcon, DiscoveredProjectIcon, SetProjectIcon},
     },
     icons::Icon,
+    rpc::RpcError,
     shared::{ProjectIconOverride, setting::CantSet},
 };
 use meh_proto::id::ProjectId;
@@ -23,8 +23,8 @@ pub(super) async fn set_project_icon(
     gateway.with(|core| can_have_icon(&core.view().index().state, project))?;
     let found = meh_telemetry::blocking(move || draw_upload(&bytes.0))
         .await
-        .map_err(|_| Failure::from("couldn't read that image"))?
-        .map_err(Failure::from)?;
+        .map_err(|_| RpcError::from("couldn't read that image"))?
+        .map_err(RpcError::from)?;
     let caller = gateway.admits_again(&caller, &[Scope::Admin])?;
     let drawn = found.drawn;
     let icon = drawn.icon.clone();

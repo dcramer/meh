@@ -5,10 +5,10 @@ pub use config::configured_hosts;
 use crate::{brings::Brings, carried::Carried, said, setup::Joining, without_window};
 use meh_client::link::Following;
 use meh_link::{
+    cli_error::{CliError, ErrorReason, ExitCode},
     client,
     listen::is_itself,
     pairing::Code,
-    problem::{Exit, Problem, Reason},
     release::Version,
 };
 use meh_proto::{id::DeviceId, system::System};
@@ -468,17 +468,17 @@ fn why_it_failed(status: &str, said: &str, goal: &Goal, there: &There) -> SshErr
         let first = said.lines().map(str::trim).find(|line| !line.is_empty());
         return SshError::Said(first.unwrap_or("it stopped without saying why").to_owned());
     };
-    let is_out_of_reach = status.parse() == Ok(Exit::Unreachable as u8);
+    let is_out_of_reach = status.parse() == Ok(ExitCode::Unreachable as u8);
     match (&problem.reason, goal) {
         (
-            Some(Reason::HasAnotherGateway { gateway, answers }),
+            Some(ErrorReason::HasAnotherGateway { gateway, answers }),
             Goal::Join { leaves: false, .. },
         ) => SshError::Elsewhere {
             gateway: gateway.clone(),
             answers: *answers,
         },
         (
-            Some(Reason::HasAnotherGateway {
+            Some(ErrorReason::HasAnotherGateway {
                 gateway,
                 answers: true,
             }),
@@ -512,7 +512,7 @@ fn addresses(link: &str, reached_at: Option<&str>) -> Vec<String> {
     all
 }
 
-fn from_there(problem: &Problem) -> String {
+fn from_there(problem: &CliError) -> String {
     let text = problem.text.replace("this device", "that device");
     match &problem.hint {
         Some(hint) => format!("{text}. Try there: {hint}"),
@@ -1079,8 +1079,8 @@ esac
         };
         let its = |answers| {
             let gateway = "my atlas".to_owned();
-            let problem = Problem::from("this device is taken")
-                .because(Reason::HasAnotherGateway { gateway, answers });
+            let problem = CliError::from("this device is taken")
+                .because(ErrorReason::HasAnotherGateway { gateway, answers });
             serde_json::json!({ "error": problem }).to_string()
         };
         let refused = end("1", &its(true), "10.0.0.2").unwrap_err();

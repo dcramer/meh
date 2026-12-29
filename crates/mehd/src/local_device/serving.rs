@@ -10,8 +10,8 @@ use meh_daemon_common::{
     secrets::Hears,
 };
 use meh_link::{
-    answer::Failure,
     api::{ConnectorUse, ConnectorsThere, Lent, order::CopyOfSkill, tools::ConnectorTools},
+    rpc::RpcError,
     servers::CONNECTORS,
 };
 use meh_proto::id::{ConnectorId, ThreadId};
@@ -190,7 +190,7 @@ impl LocalDevice {
         used
     }
 
-    pub(super) async fn copy_of_a_skill(&self, asked: CopyOfSkill) -> Result<String, Failure> {
+    pub(super) async fn copy_of_a_skill(&self, asked: CopyOfSkill) -> Result<String, RpcError> {
         let setup = self.set_up_by_itself(asked.connector, &asked.lent)?;
         self.0
             .mcp_proxy

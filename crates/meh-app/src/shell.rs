@@ -63,7 +63,7 @@ use meh_client::{
 use meh_desktop::prefs;
 use meh_link::{
     api::{Index, threads::MarkUnread},
-    recent,
+    recent_defaults,
     shared::{SourceMark, Whose},
 };
 use meh_proto::{
@@ -1317,7 +1317,7 @@ impl Shell {
         let start = self.composer.start();
         let picked = start.profile.filter(|_| start.picked.profile);
         let picked = picked.filter(|_| matches!(self.at, At::New(_)));
-        let chats = recent::chats(&self.hub.read(cx).index, picked);
+        let chats = recent_defaults::chats(&self.hub.read(cx).index, picked);
         if chats.is_some() {
             self.go(At::New(chats), window, cx);
         }

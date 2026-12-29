@@ -14,7 +14,6 @@ use crate::{
 };
 use meh_daemon_common::thread_validation::{ThreadValidationError, validate_goal};
 use meh_link::{
-    answer::Failure,
     api::{
         ThreadCommand, agents, order,
         threads::{
@@ -23,7 +22,8 @@ use meh_link::{
         },
         work::Kind,
     },
-    place,
+    placement,
+    rpc::RpcError,
 };
 use meh_proto::{
     excerpt,
@@ -41,7 +41,7 @@ pub async fn pin_thread(gateway: Gateway, caller: Caller, asked: PinThread) -> R
 
 pub async fn rename_thread(gateway: Gateway, caller: Caller, asked: RenameThread) -> Result<()> {
     if excerpt::given(&asked.title).is_none() {
-        return Err(Failure::from(ThreadValidationError::EmptyMessage).into());
+        return Err(RpcError::from(ThreadValidationError::EmptyMessage).into());
     }
     gateway.with(|core| {
         let title = asked.title.trim();
@@ -64,7 +64,7 @@ pub async fn choose_model(gateway: Gateway, caller: Caller, asked: ChooseModel) 
         let index = view.index();
         let device = where_it_runs(&view, thread)?;
         let profile = index.threads[&thread].summary.profile;
-        place::takes_model(index, device, profile, &choice.model).map_err(Failure::from)?;
+        placement::takes_model(index, device, profile, &choice.model).map_err(RpcError::from)?;
         let choice = agents::resolved(index, device, profile, choice);
         isnt_decided_since(&view, thread, "given another model", |now| {
             let is_new = was.as_ref().is_some_and(|was| *was != now.choice);
@@ -83,7 +83,7 @@ pub(super) fn isnt_decided_since(
 ) -> Result<()> {
     let listed = view.index().threads.get(&thread);
     match listed.is_some_and(|listed| is_new(&listed.summary)) {
-        true => Err(Failure::from(format!("it was {what} since")).into()),
+        true => Err(RpcError::from(format!("it was {what} since")).into()),
         false => Ok(()),
     }
 }
@@ -114,7 +114,7 @@ pub async fn cancel_wait(gateway: Gateway, caller: Caller, asked: CancelWait) ->
 }
 
 pub async fn edit_goal(gateway: Gateway, caller: Caller, asked: EditGoal) -> Result<()> {
-    validate_goal(&asked.text).map_err(Failure::from)?;
+    validate_goal(&asked.text).map_err(RpcError::from)?;
     changes(gateway, caller, asked.thread, asked.command()).await
 }
 
@@ -154,7 +154,7 @@ pub async fn keep_note(gateway: Gateway, caller: Caller, asked: KeepNote) -> Res
         let view = core.view();
         where_it_runs(&view, asked.thread)?;
         let notes = &view.index().threads[&asked.thread].summary.notes;
-        may_note(notes, &asked.by, &asked.note).map_err(Failure::from)?;
+        may_note(notes, &asked.by, &asked.note).map_err(RpcError::from)?;
         Result::Ok(())
     })?;
     let thread = asked.thread;

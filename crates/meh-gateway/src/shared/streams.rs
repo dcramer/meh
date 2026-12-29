@@ -8,8 +8,8 @@ use axum::body::{Body, BodyDataStream, Bytes};
 use futures_core::Stream;
 use meh_daemon_common::random_token::random_token;
 use meh_link::{
-    answer::{Request, read},
     api::What,
+    rpc::{RpcRequest, read},
 };
 use meh_proto::id::DeviceId;
 use passing::Room;
@@ -68,7 +68,7 @@ impl Stream for Handed {
     }
 }
 
-pub async fn comes<R: Request + Into<What>>(
+pub async fn comes<R: RpcRequest + Into<What>>(
     gateway: &Gateway,
     by: Option<&Caller>,
     device: DeviceId,

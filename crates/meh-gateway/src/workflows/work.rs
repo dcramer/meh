@@ -5,7 +5,7 @@ use crate::{
     now_ms,
     workflows::{follow, lending, permissions, threads::follow_their_pull_requests},
 };
-use meh_link::{answer::Failure, api::work::Kind};
+use meh_link::{api::work::Kind, rpc::RpcError};
 use std::time::Duration;
 use tokio::time::{sleep, timeout};
 use tracing::Instrument;
@@ -36,7 +36,7 @@ fn begin(gateway: &Gateway, view: &mut View) -> Option<Duration> {
 }
 
 fn broke(why: &str) -> Failed {
-    Failure::from(why).into()
+    RpcError::from(why).into()
 }
 
 fn run(gateway: Gateway, view: &mut View, begun: Begun) {

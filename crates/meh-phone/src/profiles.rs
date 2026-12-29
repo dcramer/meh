@@ -15,7 +15,7 @@ use meh_link::{
     api::{Index, agents::Presence, profiles::SignedInAccount},
     habitat::{HabitatKind, is_signed_in_on},
     pairing::DeviceKind,
-    place,
+    placement,
     shared::{Profile, State},
 };
 use meh_proto::{
@@ -46,7 +46,7 @@ pub fn or_a_new_one(profile: Option<ProfileId>) -> ProfileId {
 }
 
 pub fn groups(index: &Index) -> Vec<String> {
-    place::groups(&index.state).into_iter().collect()
+    placement::groups(&index.state).into_iter().collect()
 }
 
 pub fn agent_choices(state: &State) -> Vec<Value> {
@@ -315,7 +315,7 @@ fn devices_for(
         .devices
         .iter()
         .filter(|(device_id, device)| {
-            device.kind == DeviceKind::Computer && place::could_run(index, **device_id, id)
+            device.kind == DeviceKind::Computer && placement::could_run(index, **device_id, id)
         })
         .map(|(device_id, device)| (*device_id, device))
         .collect();

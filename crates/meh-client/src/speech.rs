@@ -6,8 +6,8 @@ pub use words::Words;
 pub use written::Written;
 
 use meh_link::{
-    large::{Large, part_of},
     release::FetchError,
+    resumable_download::{ResumableDownload, part_of},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -153,7 +153,7 @@ impl Models {
                     tokio::fs::create_dir_all(folder).await?;
                 }
                 let url = format!("{from}/{}", file.path);
-                let large = Large {
+                let large = ResumableDownload {
                     url: &url,
                     sum: file.sum,
                     bytes: file.bytes,

@@ -13,10 +13,10 @@ use meh_daemon_common::{
     },
 };
 use meh_link::{
-    answer::{FailureKind, read},
     api::{connector_skills::ListedSkill, order::CopyOfSkill, tools::ConnectorTools},
     icons::sum_of,
-    place,
+    placement,
+    rpc::{RpcErrorKind, read},
     shared::{SkillsFrom, State as Settings, Whose},
 };
 use meh_proto::id::{ConnectorId, DeviceId};
@@ -193,7 +193,7 @@ pub fn without_secrets(view: &View, whose: Whose, text: &str) -> String {
 }
 
 fn that_have_it(view: &View, connector: ConnectorId) -> Vec<DeviceId> {
-    let looked = place::looked_at_its_tools(view.index(), connector);
+    let looked = placement::looked_at_its_tools(view.index(), connector);
     let looked = looked.into_iter().map(|(worker, _)| worker);
     let needs_a_secret = trying::lent(view, connector).is_ok_and(|lent| !lent.0.is_empty());
     let may_have_it = trying::who_can(view, connector, needs_a_secret);
@@ -271,7 +271,7 @@ async fn from_a_device(
         match said.await.and_then(reads) {
             Ok(its) => return Ok(its),
             Err(GatewayError::Worker(why))
-                if why.kind == FailureKind::Gone && lists == Some(worker) =>
+                if why.kind == RpcErrorKind::Gone && lists == Some(worker) =>
             {
                 is_another = Some(why.words);
             }
