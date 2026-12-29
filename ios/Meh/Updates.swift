@@ -28,21 +28,14 @@ struct Turning<Content: View>: View {
 
     var body: some View {
         if turns && !reduceMotion && !isOutOfSight && !Motion.still {
-            content.modifier(Turns())
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+                let elapsed = max((context.date.timeIntervalSinceReferenceDate - Motion.ringEpoch) * 1000, 0)
+                let degrees = (elapsed.truncatingRemainder(dividingBy: 1600) / 1600) * 360
+                content.rotationEffect(.degrees(degrees))
+            }
         } else {
             content
         }
-    }
-}
-
-private struct Turns: ViewModifier {
-    @State private var isTurned = false
-
-    func body(content: Content) -> some View {
-        content
-            .rotationEffect(.degrees(isTurned ? 360 : 0))
-            .animation(.linear(duration: 1.6).repeatForever(autoreverses: false), value: isTurned)
-            .onAppear { isTurned = true }
     }
 }
 
