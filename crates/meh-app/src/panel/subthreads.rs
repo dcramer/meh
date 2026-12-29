@@ -369,7 +369,7 @@ impl Shell {
             .child(words)
             .children(right)
             .on_click(cx.listener(move |shell, _, window, cx| {
-                shell.select_row_tab(meh_client::tabs::RowTab::Thread(thread), window, cx);
+                shell.go(crate::shell::At::Thread(thread), window, cx);
             }))
             .into_any_element()
     }

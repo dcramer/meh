@@ -30,7 +30,7 @@ use crate::{
     over::{Line as MenuLine, Sits, then},
     page::Page,
     page_keys::KeySource,
-    shell::{At, GAP, Shell},
+    shell::{At, GAP, Shell, TabFocus},
     titlebar,
     ui::{self, sentence},
     web::Web,
@@ -520,12 +520,12 @@ impl Shell {
     }
 
     pub fn side_opened(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.side_opened_at(None, window, cx);
+        self.side_opened_at(TabFocus::Restore, window, cx);
     }
 
     pub(crate) fn side_opened_at(
         &mut self,
-        select_main_key: Option<Key>,
+        focus: TabFocus,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -534,6 +534,13 @@ impl Shell {
             _ => None,
         };
         if self.side.thread == thread {
+            if thread.is_some() {
+                match focus {
+                    TabFocus::Restore => {}
+                    TabFocus::Conversation => self.select_tab(None, window, cx),
+                    TabFocus::Tab(key) => self.select_tab(Some(key), window, cx),
+                }
+            }
             return;
         }
         let stored = thread.and_then(|thread| self.hub.read(cx).prefs.tabs.get(&thread).cloned());
@@ -554,12 +561,28 @@ impl Shell {
                 })
             })
         });
-        tabs.main_at = None;
-        if let Some(key) = select_main_key {
-            tabs.select_main(Some(key));
+        let preserved_pending_subthread = matches!(focus, TabFocus::Restore)
+            && tabs.active_subthread.is_some_and(|sub| {
+                let hub = self.hub.read(cx);
+                hub.status != Status::Online && !hub.index.threads.contains_key(&sub)
+            });
+        tabs.active_subthread = None;
+        let quiet = matches!(focus, TabFocus::Restore);
+        match focus {
+            TabFocus::Restore => {}
+            TabFocus::Conversation => {
+                tabs.main_at = None;
+            }
+            TabFocus::Tab(key) => {
+                tabs.main_at = None;
+                tabs.select_main(Some(key));
+            }
         }
         self.side.switch_thread(thread, tabs);
         self.side.last_kept_tabs = stored;
+        if !preserved_pending_subthread {
+            self.keep_tabs(cx);
+        }
         if let (Some(thread), Some(id)) = (thread, restored_pr) {
             self.cards.put_saved(
                 CardId::new(thread, Key::Tool(PULL_REQUEST_PANEL.to_owned())),
@@ -567,7 +590,11 @@ impl Shell {
             );
         }
         if let (Some(thread), Some(key)) = (thread, self.side.tabs.main_at.clone()) {
-            self.ensure_card(&CardId::new(thread, key), None, false, window, cx);
+            let id = CardId::new(thread, key);
+            self.ensure_card(&id, None, quiet, window, cx);
+            if let Some(card) = self.cards.get_mut(&id) {
+                card.set_quiet(quiet, cx);
+            }
             self.let_go_of_page(cx);
         }
         if thread.is_some() {
@@ -837,11 +864,15 @@ impl Shell {
             }
         });
         self.side.on_screen = all.collect();
+        let mut tabs_changed = false;
         if let Some(thread) = self.side.thread {
             let open = self.side.on_screen.iter().map(OnScreen::which).collect();
             self.page.update(cx, |page, _| page.has_open(thread, open));
-            for closed in self.side.tabs.shows(&self.side.on_screen) {
-                self.leave_closed(&closed, window, cx);
+            let before = self.side.tabs.kept();
+            let closed = self.side.tabs.shows(&self.side.on_screen);
+            tabs_changed = self.side.tabs.kept() != before;
+            for key in closed {
+                self.leave_closed(&key, window, cx);
             }
             let closed_screens: Vec<CardId> = self
                 .cards
@@ -864,7 +895,9 @@ impl Shell {
                 self.cards.forget(&id);
             }
         }
-        self.keep_tabs(cx);
+        if tabs_changed {
+            self.keep_tabs(cx);
+        }
         cx.notify();
     }
 

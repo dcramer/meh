@@ -322,8 +322,10 @@ pub struct Tabs {
     pub main: Vec<Tab>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub subthreads: Vec<OpenSubthread>,
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub main_at: Option<Key>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_subthread: Option<ThreadId>,
     looked: u64,
     tried: u64,
     met: Vec<Key>,
@@ -438,6 +440,7 @@ impl Tabs {
     pub fn open(&mut self, tab: Tab) {
         if let Some(existing) = self.main.iter().find(|t| is_same_key(&t.key, &tab.key)) {
             self.main_at = Some(existing.key.clone());
+            self.active_subthread = None;
             return;
         }
         self.at = Some(tab.key.clone());
@@ -455,6 +458,7 @@ impl Tabs {
         if let Some(existing) = self.main.iter().find(|t| is_same_key(&t.key, &tab.key)) {
             let key = existing.key.clone();
             self.main_at = Some(key.clone());
+            self.active_subthread = None;
             return key;
         }
         let end = self.main.len();
@@ -471,6 +475,7 @@ impl Tabs {
             let dest = at.min(self.main.len());
             self.insert_main_at(dest, existing);
             self.main_at = Some(key.clone());
+            self.active_subthread = None;
             return key;
         }
         let key = tab.key.clone();
@@ -478,6 +483,7 @@ impl Tabs {
         self.insert_main_at(dest, tab);
         self.trim_open_subthreads(None);
         self.main_at = Some(key.clone());
+        self.active_subthread = None;
         key
     }
 
@@ -537,18 +543,56 @@ impl Tabs {
             };
             self.subthreads.remove(pos);
         }
+        self.clear_missing_active_subthread();
     }
 
     pub fn close_subthread(&mut self, thread: ThreadId) -> bool {
         let before = self.subthreads.len();
         self.subthreads.retain(|sub| sub.thread != thread);
-        self.subthreads.len() != before
+        let cleared = self.clear_missing_active_subthread();
+        self.subthreads.len() != before || cleared
     }
 
     pub fn prune_subthreads(&mut self, keep: impl Fn(ThreadId) -> bool) -> bool {
         let before = self.subthreads.len();
         self.subthreads.retain(|sub| keep(sub.thread));
-        self.subthreads.len() != before
+        let cleared = self.clear_missing_active_subthread();
+        self.subthreads.len() != before || cleared
+    }
+
+    pub fn set_active_subthread(&mut self, thread: Option<ThreadId>) -> bool {
+        match thread {
+            None => self.active_subthread.take().is_some(),
+            Some(sub) => {
+                if !self.has_subthread(sub) {
+                    return false;
+                }
+                let changed = self.active_subthread != Some(sub) || self.main_at.is_some();
+                self.active_subthread = Some(sub);
+                self.main_at = None;
+                changed
+            }
+        }
+    }
+
+    pub fn active_subthread_in(
+        &self,
+        root: ThreadId,
+        valid_subthread: impl Fn(ThreadId) -> bool,
+    ) -> Option<ThreadId> {
+        self.active_subthread
+            .filter(|&sub| sub != root && self.has_subthread(sub) && valid_subthread(sub))
+    }
+
+    fn clear_missing_active_subthread(&mut self) -> bool {
+        if self
+            .active_subthread
+            .is_some_and(|sub| !self.has_subthread(sub))
+        {
+            self.active_subthread = None;
+            return true;
+        }
+        false
     }
 
     pub fn root_units(&self) -> Vec<RootUnit> {
@@ -622,6 +666,7 @@ impl Tabs {
         self.apply_root_units(&units);
         self.trim_open_subthreads(None);
         self.main_at = Some(key.clone());
+        self.active_subthread = None;
         key
     }
 
@@ -637,20 +682,26 @@ impl Tabs {
         self.at = Some(tab.key.clone());
         self.open = vec![tab.clone()];
         self.main_at = None;
+        self.active_subthread = None;
         Some(tab)
     }
 
     pub fn select_main(&mut self, key: Option<Key>) -> bool {
         match key {
-            None => self.main_at.take().is_some(),
+            None => {
+                let main_changed = self.main_at.take().is_some();
+                let sub_changed = self.active_subthread.take().is_some();
+                main_changed || sub_changed
+            }
             Some(key) => {
                 let Some(found) = self.main.iter().find(|t| is_same_key(&t.key, &key)) else {
                     return false;
                 };
                 let next = Some(found.key.clone());
-                let changed = self.main_at != next;
+                let main_changed = self.main_at != next;
+                let sub_changed = self.active_subthread.take().is_some();
                 self.main_at = next;
-                changed
+                main_changed || sub_changed
             }
         }
     }
@@ -684,6 +735,7 @@ impl Tabs {
             (current + total - 1) % total
         };
         self.main_at = next.checked_sub(1).map(|idx| self.main[idx].key.clone());
+        self.active_subthread = None;
         true
     }
 
@@ -702,6 +754,7 @@ impl Tabs {
             {
                 self.go_home();
                 self.main_at = Some(existing);
+                self.active_subthread = None;
             } else {
                 self.at = Some(to.key.clone());
                 self.open = vec![to];
@@ -728,12 +781,14 @@ impl Tabs {
             self.remove_main_at(pos);
             if was_active {
                 self.main_at = Some(keep);
+                self.active_subthread = None;
             }
         } else {
             let new_key = to.key.clone();
             self.main[pos] = to;
             if was_active {
                 self.main_at = Some(new_key);
+                self.active_subthread = None;
             }
         }
     }
@@ -748,7 +803,11 @@ impl Tabs {
         };
         if has_pr(&id) {
             let key = Key::Tool(PULL_REQUEST_PANEL.to_owned());
-            self.open(Tab::new(key, name, "git-pull-request"));
+            if self.has_main(&key) {
+                self.go_home();
+            } else {
+                self.open(Tab::new(key, name, "git-pull-request"));
+            }
             Some(id)
         } else {
             self.go_home();
@@ -826,12 +885,26 @@ impl Tabs {
                 }
             }
         }
+        let active_subthread = self
+            .active_subthread
+            .filter(|sub| subthreads.iter().any(|open| open.thread == *sub));
+        let main_at = if active_subthread.is_some() {
+            None
+        } else {
+            self.main_at.as_ref().and_then(|at| {
+                main.iter()
+                    .find(|t| is_same_key(&t.key, at))
+                    .map(|t| t.key.clone())
+            })
+        };
         let mut kept = Self {
             looked: self.looked,
             tried: self.tried,
             met: self.met.clone(),
             main,
             subthreads,
+            main_at,
+            active_subthread,
             ..Self::default()
         };
         let Some(current) = self.current().filter(|tab| tab.key != Key::Things) else {
@@ -869,6 +942,9 @@ impl Tabs {
         }
         if let Some(Key::Picture(path)) = &self.at {
             self.at = Some(Key::File(path.clone()));
+        }
+        if let Some(Key::Picture(path)) = &self.main_at {
+            self.main_at = Some(Key::File(path.clone()));
         }
         let mut extras: Vec<(usize, Tab, bool)> = std::mem::take(&mut self.pull_requests)
             .into_iter()
@@ -934,7 +1010,19 @@ impl Tabs {
         }
         self.main = main;
         self.subthreads = subthreads;
-        self.main_at = None;
+        self.active_subthread = self
+            .active_subthread
+            .filter(|sub| self.subthreads.iter().any(|open| open.thread == *sub));
+        self.main_at = if self.active_subthread.is_some() {
+            None
+        } else {
+            self.main_at.as_ref().and_then(|at| {
+                self.main
+                    .iter()
+                    .find(|tab| is_same_key(&tab.key, at))
+                    .map(|tab| tab.key.clone())
+            })
+        };
         self
     }
 
@@ -1340,8 +1428,9 @@ mod tests {
         assert_eq!(restored.main.len(), 1);
         assert_eq!(restored.main[0].key, term.key);
         assert_eq!(
-            restored.main_at, None,
-            "reopening a thread starts on conversation"
+            restored.main_at,
+            Some(term.key),
+            "reopening a thread restores its active tab"
         );
         assert_eq!(restored.at, Some(files.key));
     }
@@ -1967,5 +2056,132 @@ mod tests {
         assert!(full_main.open_subthread(front));
         assert!(full_main.has_subthread(front));
         assert_eq!(full_main.subthreads.len(), 1);
+    }
+
+    #[test]
+    fn active_main_tab_and_subthread_persist_validate_and_stay_compatible() {
+        let root = ThreadId::made_at(1);
+        let sub_a = ThreadId::made_at(2);
+        let sub_b = ThreadId::made_at(3);
+        let changes = tool("changes");
+        let files = tool("files");
+        let things_tab = Tab::new(Key::Things, "From Claude", "list");
+
+        let mut tabs = Tabs::default();
+        tabs.open_in_main(changes.clone());
+        tabs.open_in_main(things_tab);
+        let kept = tabs.kept();
+        assert_eq!(kept.main.len(), 1);
+        assert_eq!(
+            kept.main_at, None,
+            "ephemeral Things tab is not kept as active"
+        );
+
+        assert!(tabs.select_main(Some(changes.key.clone())));
+        assert!(tabs.open_subthread(sub_a));
+        assert!(tabs.set_active_subthread(Some(sub_a)));
+        assert_eq!(tabs.active_subthread, Some(sub_a));
+        assert_eq!(
+            tabs.main_at, None,
+            "activating a subthread clears main_at on the root"
+        );
+        assert!(!tabs.set_active_subthread(Some(sub_b)), "must be open");
+
+        let saved = serde_json::to_value(tabs.kept()).unwrap();
+        let restored = serde_json::from_value::<Tabs>(saved.clone())
+            .unwrap()
+            .restored();
+        assert_eq!(restored.active_subthread, Some(sub_a));
+        assert_eq!(restored.main_at, None);
+        assert_eq!(restored.active_subthread_in(root, |_| true), Some(sub_a));
+        assert_eq!(restored.active_subthread_in(root, |_| false), None);
+
+        #[derive(Default, Deserialize)]
+        #[serde(default)]
+        struct PreviousTabsShape {
+            open: Vec<Tab>,
+            at: Option<Key>,
+            main: Vec<Tab>,
+            subthreads: Vec<OpenSubthread>,
+        }
+        let older = serde_json::from_value::<PreviousTabsShape>(saved).unwrap();
+        assert_eq!(older.main.len(), 1);
+        assert_eq!(older.subthreads.len(), 1);
+
+        let mut cleared = restored.clone();
+        assert!(cleared.select_main(None));
+        assert_eq!(cleared.active_subthread, None);
+        assert!(!cleared.select_main(None));
+
+        let mut switched = restored.clone();
+        assert!(switched.select_main(Some(changes.key.clone())));
+        assert_eq!(switched.active_subthread, None);
+        assert_eq!(switched.main_at, Some(changes.key.clone()));
+
+        let mut closed = restored.clone();
+        assert!(closed.close_subthread(sub_a));
+        assert_eq!(closed.active_subthread, None);
+
+        let mut pruned = restored.clone();
+        assert!(pruned.prune_subthreads(|_| false));
+        assert_eq!(pruned.active_subthread, None);
+
+        let mut trimmed = restored;
+        for i in 0..MOST_OPEN {
+            trimmed.open_in_main(Tab::new(
+                Key::File(format!("t{i}.rs")),
+                format!("t{i}.rs"),
+                "file",
+            ));
+        }
+        assert_eq!(trimmed.active_subthread, None);
+
+        let stale = serde_json::json!({
+            "main": [
+                {"key": {"picture": "/tmp/shot.png"}, "name": "shot.png", "icon": "image"},
+                {"key": {"tool": "files"}, "name": "files", "icon": ""}
+            ],
+            "main_at": {"picture": "/tmp/shot.png"}
+        });
+        let migrated = serde_json::from_value::<Tabs>(stale).unwrap().restored();
+        assert_eq!(migrated.main_at, Some(Key::File("/tmp/shot.png".into())));
+
+        let missing = serde_json::json!({
+            "main": [files],
+            "main_at": {"tool": "gone"}
+        });
+        let validated = serde_json::from_value::<Tabs>(missing).unwrap().restored();
+        assert_eq!(validated.main_at, None);
+
+        let both = serde_json::json!({
+            "main": [changes],
+            "subthreads": [{"thread": sub_a, "place": 0}],
+            "main_at": {"tool": "changes"},
+            "active_subthread": sub_a
+        });
+        let resolved = serde_json::from_value::<Tabs>(both).unwrap().restored();
+        assert_eq!(resolved.active_subthread, Some(sub_a));
+        assert_eq!(resolved.main_at, None);
+    }
+
+    #[test]
+    fn restore_pull_request_keeps_active_main_tab_when_pr_is_already_in_main() {
+        let id = PrId::new("acme/api", 482).unwrap();
+        let pr_panel = tool(PULL_REQUEST_PANEL);
+        let files = tool("files");
+        let saved = serde_json::json!({
+            "main": [pr_panel, files],
+            "main_at": {"tool": "files"},
+            "pull_requests": [
+                {"id": "acme/api#482", "name": "#482 Retry", "place": 0, "is_here": true}
+            ]
+        });
+        let mut tabs = serde_json::from_value::<Tabs>(saved).unwrap().restored();
+        assert_eq!(
+            tabs.restore_pull_request("Pull request", |pr| *pr == id),
+            Some(id)
+        );
+        assert_eq!(tabs.at, None);
+        assert_eq!(tabs.main_at, Some(Key::Tool("files".into())));
     }
 }

@@ -627,7 +627,11 @@ impl Shell {
                 }
             }))
             .on_click(cx.listener(move |shell, _, window, cx| {
-                shell.go(At::Thread(thread), window, cx);
+                if selected {
+                    shell.go_to_conversation(thread, window, cx);
+                } else {
+                    shell.go(At::Thread(thread), window, cx);
+                }
             }))
             .on_mouse_down(
                 MouseButton::Right,

@@ -91,6 +91,9 @@ impl Shell {
         if side_moved || main_closed {
             self.show_tab(window, cx);
             self.see_if_its_front(window, cx);
+            if main_closed && self.side.tabs.main_at.is_none() {
+                self.read_open(window, cx);
+            }
         }
     }
 
@@ -167,7 +170,7 @@ impl Shell {
                 if self.at == At::Thread(thread) {
                     self.select_tab(None, window, cx);
                 } else {
-                    self.go(At::Thread(thread), window, cx);
+                    self.go_to_conversation(thread, window, cx);
                 }
             }
             RowTab::Item { owner, key } => {
@@ -345,10 +348,15 @@ impl Shell {
             return;
         }
         self.let_go_of_page(cx);
+        self.keep_tabs(cx);
         if let Some(thread) = self.side.thread
             && let Some(key) = &self.side.tabs.main_at
         {
-            self.ensure_card(&CardId::new(thread, key.clone()), None, false, window, cx);
+            let id = CardId::new(thread, key.clone());
+            self.ensure_card(&id, None, false, window, cx);
+            if let Some(card) = self.cards.get_mut(&id) {
+                card.set_quiet(false, cx);
+            }
         }
         self.show_tab(window, cx);
         self.see_if_its_front(window, cx);
@@ -458,8 +466,13 @@ impl Shell {
         }
         if self.side.tabs.has_main(&key) {
             self.side.tabs.select_main(Some(key.clone()));
-            self.ensure_card(&CardId::new(thread, key), initial_at, false, window, cx);
+            let id = CardId::new(thread, key);
+            self.ensure_card(&id, initial_at, false, window, cx);
+            if let Some(card) = self.cards.get_mut(&id) {
+                card.set_quiet(false, cx);
+            }
             self.let_go_of_page(cx);
+            self.keep_tabs(cx);
             self.show_tab(window, cx);
             self.see_if_its_front(window, cx);
             return;
@@ -670,6 +683,12 @@ impl Shell {
         if let Key::File(path) | Key::Picture(path) = key {
             self.side.file_meta.remove(path);
         }
+        let was_active_main = self
+            .side
+            .tabs
+            .main_at
+            .as_ref()
+            .is_some_and(|at| is_same_key(at, key));
         let was_main = self.side.tabs.close_main(key).is_some();
         let was_side = self
             .side
@@ -687,7 +706,7 @@ impl Shell {
         self.keep_tabs(cx);
         self.show_tab(window, cx);
         self.see_if_its_front(window, cx);
-        if self.side.tabs.main_at.is_none() {
+        if (was_side || was_active_main) && self.side.tabs.main_at.is_none() {
             self.read_open(window, cx);
             self.focus_main(window, cx);
         }
@@ -913,5 +932,176 @@ mod tests {
         assert!(!is_gone(&index, &nobody, None, "preview"));
         assert!(is_gone(&index, &nobody, Some(&there), "preview"));
         assert!(!is_gone(&index, &nobody, Some(&there), TERMINAL));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn returning_to_a_thread_restores_its_active_tab() {
+        use crate::linux::mock_shell::{draws, runs_in_a_window, until};
+        use meh_client::mock::Scenario;
+
+        runs_in_a_window(
+            "panel::tabs::tests::returning_to_a_thread_restores_its_active_tab",
+            Scenario::default(),
+            async |shell, window, cx| {
+                let (root, sub, other) = until(cx, "threads with a subthread", |cx| {
+                    let index = &shell.read(cx).hub.read(cx).index;
+                    let (&sub, _) = index
+                        .threads
+                        .iter()
+                        .find(|(_, its)| its.summary.parent.is_some())?;
+                    let root = root_of(index, sub);
+                    let (&other, _) = index.threads.iter().find(|(id, its)| {
+                        **id != root
+                            && root_of(index, **id) == **id
+                            && !its.summary.has_expired()
+                            && its.summary.archived.is_none()
+                    })?;
+                    Some((root, sub, other))
+                })
+                .await;
+
+                fn run(
+                    shell: &Entity<Shell>,
+                    window: AnyWindowHandle,
+                    cx: &mut AsyncApp,
+                    f: impl FnOnce(&mut Shell, &mut Window, &mut Context<Shell>),
+                ) {
+                    let shell = shell.clone();
+                    window
+                        .update(cx, |_, window, cx| {
+                            shell.update(cx, |shell, cx| f(shell, window, cx));
+                        })
+                        .unwrap();
+                }
+
+                let changes = Key::Tool("changes".to_owned());
+                let files = Key::Tool("files".to_owned());
+
+                run(&shell, window, cx, |shell, window, cx| {
+                    shell.go(At::Thread(root), window, cx);
+                    shell.open_tool_where("changes", Value::Null, true, window, cx);
+                });
+                draws(2, window, cx).await;
+                let (at, main_at) = cx.update(|cx| {
+                    let s = shell.read(cx);
+                    (s.at, s.side.tabs.main_at.clone())
+                });
+                assert_eq!(at, At::Thread(root));
+                assert_eq!(main_at, Some(changes.clone()));
+
+                run(&shell, window, cx, |shell, window, cx| {
+                    shell.go(At::Thread(other), window, cx);
+                    shell.go(At::Thread(root), window, cx);
+                });
+                draws(2, window, cx).await;
+                let (at, main_at) = cx.update(|cx| {
+                    let s = shell.read(cx);
+                    (s.at, s.side.tabs.main_at.clone())
+                });
+                assert_eq!(at, At::Thread(root));
+                assert_eq!(main_at, Some(changes.clone()));
+
+                run(&shell, window, cx, |shell, window, cx| {
+                    shell.shows_trouble = true;
+                    shell.go(At::Thread(root), window, cx);
+                });
+                draws(2, window, cx).await;
+                let (shows_trouble, main_at) = cx.update(|cx| {
+                    let s = shell.read(cx);
+                    (s.shows_trouble, s.side.tabs.main_at.clone())
+                });
+                assert!(!shows_trouble);
+                assert_eq!(main_at, Some(changes.clone()));
+
+                run(&shell, window, cx, |shell, window, cx| {
+                    shell.go(At::Thread(root), window, cx);
+                });
+                draws(2, window, cx).await;
+                let main_at = cx.update(|cx| shell.read(cx).side.tabs.main_at.clone());
+                assert_eq!(
+                    main_at,
+                    Some(changes.clone()),
+                    "re-entering via go keeps the active tab"
+                );
+
+                run(&shell, window, cx, |shell, window, cx| {
+                    shell.select_tab(None, window, cx);
+                    let on_screen = shell.thread_on_screen(cx);
+                    assert_eq!(on_screen, Some(root));
+                    shell.hub.update(cx, |hub, _| {
+                        hub.you.shows(on_screen, std::time::Instant::now());
+                    });
+                });
+                draws(2, window, cx).await;
+                let (main_at, has_chosen) = cx.update(|cx| {
+                    let s = shell.read(cx);
+                    (
+                        s.side.tabs.main_at.clone(),
+                        s.hub
+                            .read(cx)
+                            .you
+                            .says_in(std::time::Instant::now())
+                            .is_some(),
+                    )
+                });
+                assert_eq!(main_at, None);
+                assert!(
+                    has_chosen,
+                    "returning to a thread with an active tab preserves Here::chooses until conversation is revealed"
+                );
+
+                run(&shell, window, cx, |shell, window, cx| {
+                    shell.go(At::Thread(sub), window, cx);
+                    shell.open_tool_where("files", Value::Null, true, window, cx);
+                    shell.go(At::Thread(other), window, cx);
+                    shell.go(At::Thread(root), window, cx);
+                });
+                draws(2, window, cx).await;
+                let (at, main_at) = cx.update(|cx| {
+                    let s = shell.read(cx);
+                    (s.at, s.side.tabs.main_at.clone())
+                });
+                assert_eq!(at, At::Thread(sub));
+                assert_eq!(main_at, Some(files.clone()));
+
+                run(&shell, window, cx, |shell, window, cx| {
+                    shell.select_row_tab(RowTab::Thread(root), window, cx);
+                });
+                draws(2, window, cx).await;
+                let (at, main_at) = cx.update(|cx| {
+                    let s = shell.read(cx);
+                    (s.at, s.side.tabs.main_at.clone())
+                });
+                assert_eq!(at, At::Thread(root));
+                assert_eq!(main_at, None);
+
+                run(&shell, window, cx, |shell, window, cx| {
+                    shell.go(At::Thread(sub), window, cx);
+                    shell.go(At::Thread(other), window, cx);
+                    shell.set_goal(root, window, cx);
+                });
+                draws(2, window, cx).await;
+                let (at, main_at) = cx.update(|cx| {
+                    let s = shell.read(cx);
+                    (s.at, s.side.tabs.main_at.clone())
+                });
+                assert_eq!(at, At::Thread(root));
+                assert_eq!(main_at, None);
+
+                run(&shell, window, cx, |shell, window, cx| {
+                    shell.select_tab(Some(changes.clone()), window, cx);
+                    shell.go(At::Thread(other), window, cx);
+                    shell.go_to_conversation(root, window, cx);
+                });
+                draws(2, window, cx).await;
+                let (at, main_at) = cx.update(|cx| {
+                    let s = shell.read(cx);
+                    (s.at, s.side.tabs.main_at.clone())
+                });
+                assert_eq!(at, At::Thread(root));
+                assert_eq!(main_at, None);
+            },
+        );
     }
 }

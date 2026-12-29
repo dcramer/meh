@@ -900,7 +900,7 @@ impl Shell {
     }
 
     pub fn set_goal(&mut self, thread: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
-        self.go(At::Thread(thread), window, cx);
+        self.go_to_conversation(thread, window, cx);
         let text = goal::to_command(&self.composer.field.read(cx).value());
         self.write_on(text, window, cx);
     }

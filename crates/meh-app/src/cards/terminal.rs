@@ -67,10 +67,7 @@ impl TerminalView {
         self.is_shown = true;
         if let Some(terminal) = self.terminal.clone() {
             self.needs_resume = true;
-            if !self.has_an_old_terminal
-                && !terminal.read(cx).closed
-                && !std::mem::take(&mut self.quiet)
-            {
+            if !self.has_an_old_terminal && !terminal.read(cx).closed && !self.quiet {
                 terminal.focus_handle(cx).focus(window, cx);
             }
         }
@@ -231,6 +228,10 @@ impl OpenCard for TerminalCard {
 
     fn hidden(&mut self, _window: &mut Window, cx: &mut App) {
         self.entity.update(cx, |view, cx| view.hidden(cx));
+    }
+
+    fn set_quiet(&mut self, quiet: bool, cx: &mut App) {
+        self.entity.update(cx, |view, _| view.quiet = quiet);
     }
 
     fn render(

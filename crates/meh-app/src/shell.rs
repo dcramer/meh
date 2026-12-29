@@ -188,6 +188,13 @@ impl At {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum TabFocus {
+    Restore,
+    Conversation,
+    Tab(Key),
+}
+
 pub const GAP: f32 = 8.;
 
 pub struct Shell {
@@ -239,7 +246,7 @@ pub struct Shell {
     under: Rc<Cell<Pixels>>,
     pub can_join: bool,
     pub chips: Rc<Cell<Bounds<Pixels>>>,
-    wanted: Option<(At, By)>,
+    wanted: Option<(At, By, TabFocus)>,
     returning: Option<Returning>,
     coming: Option<Coming>,
     pub shows_trouble: bool,
@@ -270,7 +277,11 @@ pub fn come_back(to: Option<At>, cx: &mut App) {
     let to = to.filter(|_| hub(cx).read(cx).shut_out().is_none());
     if cx.windows().is_empty() {
         if !cx.has_global::<Opening>() {
-            Shell::open(to, cx);
+            let focus = match to {
+                Some(At::Thread(_)) => TabFocus::Conversation,
+                _ => TabFocus::Restore,
+            };
+            Shell::open_as(Role::Main, to, focus, cx);
         }
         return cx.activate(true);
     }
@@ -294,14 +305,14 @@ impl Focusable for Shell {
 
 impl Shell {
     pub fn open(at: Option<At>, cx: &mut App) {
-        Self::open_as(Role::Main, at, cx);
+        Self::open_as(Role::Main, at, TabFocus::Restore, cx);
     }
 
     pub fn open_beside(at: At, cx: &mut App) {
-        Self::open_as(Role::Beside, Some(at), cx);
+        Self::open_as(Role::Beside, Some(at), TabFocus::Restore, cx);
     }
 
-    fn open_as(role: Role, at: Option<At>, cx: &mut App) {
+    fn open_as(role: Role, at: Option<At>, focus: TabFocus, cx: &mut App) {
         let is_main = role == Role::Main;
         let kept = hub(cx).read(cx).prefs.window.clone();
         let titlebar = TitlebarOptions {
@@ -326,7 +337,7 @@ impl Shell {
             if is_main {
                 bounds::restore(&kept, window, cx);
             }
-            cx.new(|cx| Self::new(role, at, kept, window, cx))
+            cx.new(|cx| Self::new(role, at, focus, kept, window, cx))
         };
         let opened = gpui_kit::open_window(options, cx, build);
         if is_main {
@@ -345,6 +356,7 @@ impl Shell {
     fn new(
         role: Role,
         at: Option<At>,
+        focus: TabFocus,
         kept: prefs::Window,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -391,7 +403,12 @@ impl Shell {
                     HubEvent::Open(at, by) => {
                         if *by == window.window_handle().window_id() {
                             window.activate_window();
-                            shell.go(*at, window, cx);
+                            match *at {
+                                At::Thread(thread) => {
+                                    shell.go_to_conversation(thread, window, cx);
+                                }
+                                at => shell.go(at, window, cx),
+                            }
                         }
                     }
                 },
@@ -473,8 +490,8 @@ impl Shell {
                 returning_to(&hub.prefs)
             }),
         };
-        let wanted = at.map(|at| (at, By::Someone));
-        let wanted = wanted.or(last.map(|at| (at, By::Itself)));
+        let wanted = at.map(|at| (at, By::Someone, focus));
+        let wanted = wanted.or(last.map(|at| (at, By::Itself, TabFocus::Restore)));
         let ticking = cx.spawn(async |shell, cx| {
             loop {
                 cx.background_executor()
@@ -811,8 +828,10 @@ impl Shell {
         let is_nowhere = self.at == At::Nothing && self.coming.is_none();
         if known && self.setup.is_none() && is_nowhere {
             match self.wanted.take() {
-                Some((At::Thread(thread), by)) => self.waits_for(thread, by, window, cx),
-                Some((at, _)) => self.go(at, window, cx),
+                Some((At::Thread(thread), by, focus)) => {
+                    self.waits_for(thread, by, focus, window, cx);
+                }
+                Some((at, _, _)) => self.go(at, window, cx),
                 None => {}
             }
             if self.at == At::Nothing && self.coming.is_none() {
@@ -853,12 +872,15 @@ impl Shell {
                     {
                         self.update_thread_tabs(old_root, |tabs| tabs.close_subthread(thread), cx);
                     }
-                    if root != thread
-                        && !self
-                            .tabs_of_thread(root, self.hub.read(cx))
-                            .is_some_and(|tabs| tabs.has_subthread(thread))
-                    {
-                        self.update_thread_tabs(root, |tabs| tabs.open_subthread(thread), cx);
+                    if root != thread {
+                        self.update_thread_tabs(
+                            root,
+                            |tabs| {
+                                tabs.open_subthread(thread);
+                                tabs.set_active_subthread(Some(thread));
+                            },
+                            cx,
+                        );
                     }
                 } else if root != thread
                     && !self
@@ -980,12 +1002,66 @@ impl Shell {
         self.page.update(cx, |page, cx| page.shows(cx));
     }
 
+    fn resolve_thread_target(&self, at: At, focus: TabFocus, cx: &App) -> (At, TabFocus) {
+        let At::Thread(thread) = at else {
+            return (at, focus);
+        };
+        if focus != TabFocus::Restore {
+            return (at, focus);
+        }
+        let hub = self.hub.read(cx);
+        if !hub.index.threads.contains_key(&thread) {
+            return (at, focus);
+        }
+        let root = root_of(&hub.index, thread);
+        let is_sidebar_top =
+            thread == root || sidebar::top_of(&hub.index, &self.showing, thread) == Some(thread);
+        if is_sidebar_top {
+            let active_sub = self.tabs_of_thread(root, hub).and_then(|tabs| {
+                tabs.active_subthread_in(root, |sub| {
+                    hub.index.threads.contains_key(&sub)
+                        && root_of(&hub.index, sub) == root
+                        && (thread == root
+                            || sub == thread
+                            || meh_link::api::ancestors(sub, |id| {
+                                hub.index.threads.get(&id)?.summary.parent
+                            })
+                            .any(|ancestor| ancestor == thread))
+                })
+            });
+            if let Some(sub) = active_sub {
+                return (At::Thread(sub), TabFocus::Restore);
+            }
+        }
+        (at, focus)
+    }
+
     pub fn go(&mut self, at: At, window: &mut Window, cx: &mut Context<Self>) {
+        self.go_with_focus(at, TabFocus::Restore, window, cx);
+    }
+
+    pub(crate) fn go_to_conversation(
+        &mut self,
+        thread: ThreadId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.go_with_focus(At::Thread(thread), TabFocus::Conversation, window, cx);
+    }
+
+    pub(super) fn go_with_focus(
+        &mut self,
+        at: At,
+        focus: TabFocus,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.hub.read(cx).shut_out().is_some() {
             return;
         }
+        let (at, focus) = self.resolve_thread_target(at, focus, cx);
         self.chooses(at, cx);
-        self.moves_to(at, window, cx);
+        self.moves_to_resolved(at, None, focus, window, cx);
     }
 
     pub(super) fn go_with_tab(
@@ -1005,7 +1081,7 @@ impl Shell {
             self.open_tab_in(thread, tab, in_tab, window, cx);
             return;
         }
-        self.moves_to_with(at, Some((tab, in_tab)), window, cx);
+        self.moves_to_resolved(at, Some((tab, in_tab)), TabFocus::Conversation, window, cx);
     }
 
     pub(crate) fn go_with_main_key(
@@ -1024,11 +1100,11 @@ impl Shell {
             self.select_tab(Some(key), window, cx);
             return;
         }
-        self.moves_to_with_key(at, None, Some(key), window, cx);
+        self.moves_to_resolved(at, None, TabFocus::Tab(key), window, cx);
     }
 
     fn moves_to(&mut self, at: At, window: &mut Window, cx: &mut Context<Self>) {
-        self.moves_to_with_key(at, None, None, window, cx);
+        self.moves_to_with_focus(at, None, TabFocus::Restore, window, cx);
     }
 
     fn moves_to_with(
@@ -1038,14 +1114,26 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.moves_to_with_key(at, open_in_tab, None, window, cx);
+        self.moves_to_resolved(at, open_in_tab, TabFocus::Conversation, window, cx);
     }
 
-    fn moves_to_with_key(
+    fn moves_to_with_focus(
         &mut self,
         at: At,
         open_in_tab: Option<(meh_client::tabs::Tab, bool)>,
-        select_main_key: Option<Key>,
+        focus: TabFocus,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (at, focus) = self.resolve_thread_target(at, focus, cx);
+        self.moves_to_resolved(at, open_in_tab, focus, window, cx);
+    }
+
+    fn moves_to_resolved(
+        &mut self,
+        at: At,
+        open_in_tab: Option<(meh_client::tabs::Tab, bool)>,
+        focus: TabFocus,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1061,15 +1149,20 @@ impl Shell {
                     }
                     return;
                 }
-                if let Some(key) = select_main_key {
-                    self.select_tab(Some(key), window, cx);
-                    return;
-                }
-                if self.has_active_tab() {
-                    self.select_tab(None, window, cx);
-                }
-                if self.is_side_alone(window) {
-                    self.close_side(window, cx);
+                match focus {
+                    TabFocus::Tab(key) => {
+                        self.select_tab(Some(key), window, cx);
+                        return;
+                    }
+                    TabFocus::Conversation => {
+                        if self.has_active_tab() {
+                            self.select_tab(None, window, cx);
+                        }
+                        if self.is_side_alone(window) {
+                            self.close_side(window, cx);
+                        }
+                    }
+                    TabFocus::Restore => {}
                 }
             }
             return self.focus_main(window, cx);
@@ -1083,7 +1176,7 @@ impl Shell {
         if let At::Thread(thread) = at
             && !self.is_there(at, cx)
         {
-            self.waits_for(thread, By::Someone, window, cx);
+            self.waits_for(thread, By::Someone, focus, window, cx);
             if let (Some(coming), Some((tab, in_tab))) = (&mut self.coming, open_in_tab) {
                 coming.set_opens(tab, in_tab);
             }
@@ -1092,7 +1185,7 @@ impl Shell {
         if self.at != At::Nothing {
             self.back.push(self.at);
         }
-        self.arrive_with_key(at, open_in_tab, select_main_key, window, cx);
+        self.arrive_with_focus(at, open_in_tab, focus, window, cx);
     }
 
     pub fn leave_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1198,21 +1291,21 @@ impl Shell {
         if let At::Thread(thread) = at
             && !self.is_there(at, cx)
         {
-            self.waits_for(thread, By::Someone, window, cx);
+            self.waits_for(thread, By::Someone, TabFocus::Conversation, window, cx);
             return;
         }
-        self.arrive(at, window, cx);
+        self.arrive_with_focus(at, None, TabFocus::Conversation, window, cx);
     }
 
     fn arrive(&mut self, at: At, window: &mut Window, cx: &mut Context<Self>) {
-        self.arrive_with_key(at, None, None, window, cx);
+        self.arrive_with_focus(at, None, TabFocus::Restore, window, cx);
     }
 
-    fn arrive_with_key(
+    fn arrive_with_focus(
         &mut self,
         at: At,
         open_in_tab: Option<(meh_client::tabs::Tab, bool)>,
-        select_main_key: Option<Key>,
+        focus: TabFocus,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1224,7 +1317,14 @@ impl Shell {
             let root = root_of(&self.hub.read(cx).index, thread);
             self.tab_row_root = Some(root);
             if root != thread {
-                self.update_thread_tabs(root, |tabs| tabs.open_subthread(thread), cx);
+                self.update_thread_tabs(
+                    root,
+                    |tabs| {
+                        tabs.open_subthread(thread);
+                        tabs.set_active_subthread(Some(thread));
+                    },
+                    cx,
+                );
             }
         } else {
             self.tab_row_root = None;
@@ -1241,7 +1341,6 @@ impl Shell {
         });
         self.shows_trouble = false;
         self.leave_over(window, cx);
-        self.see_if_its_front(window, cx);
         self.hub.update(cx, |hub, cx| {
             let index = &hub.board.index;
             let thread = to_reopen(index, at.thread(), hub.prefs.thread);
@@ -1264,7 +1363,15 @@ impl Shell {
         self.fill_composer(window, cx);
         self.fields = std::mem::take(&mut self.fields).start_over();
         self.arrive_at_settings(window, cx);
-        self.side_opened_at(select_main_key, window, cx);
+        if matches!(focus, TabFocus::Conversation)
+            && matches!(at, At::Thread(_))
+            && !self.widths(window).has_room_for_both()
+            && self.kept.panel_open
+        {
+            self.side.covers_main = false;
+            self.keep(cx, |kept| kept.panel_open = false);
+        }
+        self.side_opened_at(focus, window, cx);
         if let (At::Thread(thread), Some((tab, in_tab))) = (at, open_in_tab) {
             self.open_tab_in(thread, tab, in_tab, window, cx);
         }
@@ -1407,15 +1514,20 @@ impl Shell {
     }
 
     fn next_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let on_screen = self.thread_on_screen(cx);
         let index = &self.hub.read(cx).index;
         let mut waiting = sidebar::waiting(index);
         waiting.extend(sidebar::unread(index));
-        let here = waiting
-            .iter()
-            .position(|thread| self.at == At::Thread(*thread));
+        let here = waiting.iter().position(|thread| on_screen == Some(*thread));
         let next = waiting.get(here.map_or(0, |at| (at + 1) % waiting.len()));
         match next {
-            Some(thread) => self.open_listed(Some(*thread), window, cx),
+            Some(thread) => {
+                if self.setup.is_none() {
+                    self.leave_over(window, cx);
+                    self.go_to_conversation(*thread, window, cx);
+                    cx.notify();
+                }
+            }
             None => self.cant(say(Moment::AllQuiet, meh_client::now_ms()), cx),
         }
     }

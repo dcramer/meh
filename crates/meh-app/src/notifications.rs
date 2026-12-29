@@ -275,14 +275,8 @@ impl Shell {
 
     fn open_notification(&mut self, thread: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
         self.over = None;
-        self.go(At::Thread(thread), window, cx);
+        self.go_to_conversation(thread, window, cx);
         if self.at == At::Thread(thread) {
-            if self.has_active_tab() {
-                self.select_tab(None, window, cx);
-            }
-            if self.is_side_alone(window) {
-                self.close_side(window, cx);
-            }
             self.read_open(window, cx);
         }
         cx.notify();

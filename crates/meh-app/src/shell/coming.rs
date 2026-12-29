@@ -1,4 +1,4 @@
-use super::{At, Shell};
+use super::{At, Shell, TabFocus};
 use crate::hub::Status;
 use gpui_kit::*;
 use meh_client::{
@@ -19,6 +19,7 @@ pub(super) enum By {
 pub(super) struct Coming {
     thread: ThreadId,
     by: By,
+    focus: TabFocus,
     finds: Option<(u64, Vec<String>)>,
     opens: Option<(Tab, bool)>,
 }
@@ -70,6 +71,7 @@ impl Shell {
         &mut self,
         thread: ThreadId,
         by: By,
+        focus: TabFocus,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -77,6 +79,7 @@ impl Shell {
         self.coming = Some(Coming {
             thread,
             by,
+            focus,
             finds: None,
             opens: None,
         });
@@ -117,29 +120,29 @@ impl Shell {
         let Some(Coming {
             thread,
             by,
+            focus,
             finds,
             opens,
         }) = self.coming.take()
         else {
             return;
         };
+        let focus = if finds.is_some() {
+            TabFocus::Conversation
+        } else {
+            focus
+        };
         match (by, opens) {
             (By::Someone, Some((tab, in_tab))) => self.go_with_tab(thread, tab, in_tab, window, cx),
             (By::Itself, Some((tab, in_tab))) => {
                 self.moves_to_with(At::Thread(thread), Some((tab, in_tab)), window, cx);
             }
-            (By::Someone, None) => self.go(At::Thread(thread), window, cx),
-            (By::Itself, None) => self.moves_to(At::Thread(thread), window, cx),
+            (By::Someone, None) => self.go_with_focus(At::Thread(thread), focus, window, cx),
+            (By::Itself, None) => {
+                self.moves_to_with_focus(At::Thread(thread), None, focus, window, cx);
+            }
         }
         if let Some((seq, words)) = finds {
-            if self.at == At::Thread(thread) {
-                if self.has_active_tab() {
-                    self.select_tab(None, window, cx);
-                }
-                if self.is_side_alone(window) {
-                    self.close_side(window, cx);
-                }
-            }
             self.page
                 .update(cx, |page, _| page.find(thread, seq, words));
         }
@@ -164,15 +167,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.go(At::Thread(thread), window, cx);
-        if self.at == At::Thread(thread) {
-            if self.has_active_tab() {
-                self.select_tab(None, window, cx);
-            }
-            if self.is_side_alone(window) {
-                self.close_side(window, cx);
-            }
-        }
+        self.go_to_conversation(thread, window, cx);
         match &mut self.coming {
             Some(coming) => coming.finds = Some((seq, words)),
             None => self
