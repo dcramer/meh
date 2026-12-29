@@ -1,7 +1,7 @@
 use crate::usage::windows;
 use meh_client::{
-    board::Board,
-    find::is_many,
+    client_state::ClientState,
+    filter_threshold::is_many,
     harness::agent_icon,
     limits, now_ms,
     provider_keys::{
@@ -45,7 +45,7 @@ struct Shown {
 }
 
 impl Keys {
-    pub fn looks_at(&mut self, board: &Board, key: Option<KeyId>) {
+    pub fn looks_at(&mut self, board: &ClientState, key: Option<KeyId>) {
         self.shown = key.map(|key| Shown {
             key,
             models: board.shows(GetKeysModels { key, agent: None }),
@@ -61,7 +61,7 @@ impl Keys {
         }
     }
 
-    pub fn news(&mut self, board: &Board, is_looked_at: bool, now_ms: u64) -> Option<Value> {
+    pub fn news(&mut self, board: &ClientState, is_looked_at: bool, now_ms: u64) -> Option<Value> {
         let said = said(board, self.shown.as_ref()?, is_looked_at, now_ms);
         if self.told == said {
             return None;
@@ -71,7 +71,7 @@ impl Keys {
     }
 }
 
-pub fn turns(board: &mut Board, turn: Turn) -> Option<Value> {
+pub fn turns(board: &mut ClientState, turn: Turn) -> Option<Value> {
     let Turn {
         key,
         harness,
@@ -103,7 +103,7 @@ fn turning(index: &Index, key: KeyId, agent: &str, on: bool) -> (Vec<Change>, Op
     (changes, asks)
 }
 
-fn said(board: &Board, shown: &Shown, is_looked_at: bool, now_ms: u64) -> Value {
+fn said(board: &ClientState, shown: &Shown, is_looked_at: bool, now_ms: u64) -> Value {
     let (state, key) = (&board.index.state, shown.key);
     let models = shown.models.seen(is_looked_at);
     let listed = models.here().map(|its| &**its);
@@ -188,16 +188,16 @@ mod tests {
     use super::*;
     use crate::profiles::{list, listed_as, ways_to_pay};
     use meh_client::{
-        board::Stores,
+        client_state::Stores,
         mock::{Mock, Pacing, Scenario},
     };
     use meh_proto::extension::{InstalledExtension, Package};
 
-    async fn board() -> Board {
+    async fn board() -> ClientState {
         let mock = Mock::new(Scenario::Typical, Pacing::Instant);
         let link = mock.link(tokio::runtime::Handle::current());
         let index = link.index().await.unwrap();
-        let (mut board, _) = Board::new(Stores::memory());
+        let (mut board, _) = ClientState::new(Stores::memory());
         board.index.beneath(|its| its.clone_from(&index));
         board
     }

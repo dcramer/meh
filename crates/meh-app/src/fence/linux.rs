@@ -10,7 +10,7 @@ use gtk::{
         translate::{ToGlibPtr as _, from_glib_full},
     },
 };
-use meh_client::fence::ONLY_NAMES;
+use meh_client::domain_proxy::ONLY_NAMES;
 use std::{
     ffi::{CStr, c_char, c_int, c_void},
     mem::transmute_copy,

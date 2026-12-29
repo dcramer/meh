@@ -10,13 +10,12 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     compose::{self, Place, ProjectChoice},
-    harness, limits,
+    formatting, harness, limits,
     models::{Effort, Menu, NOT_LISTED_YET, Offer},
     project_icon,
     provider_keys::no_model_is_on,
     sidebar::Page,
     sign_ins::{self, key_refused},
-    words,
 };
 use meh_link::{
     api::{agents, profiles::Room, threads::ChooseModel},
@@ -203,7 +202,7 @@ impl Shell {
                 }
             } else {
                 let about = match &candidate.room {
-                    Room::Left { .. } => words::room(&candidate.room, now),
+                    Room::Left { .. } => formatting::room(&candidate.room, now),
                     Room::Out { .. } | Room::PerUse | Room::Unknown => String::new(),
                 };
                 Line {
@@ -225,7 +224,7 @@ impl Shell {
             })
         }];
         if hidden > 0 {
-            let words = words::count(hidden as u64, "more profile");
+            let words = formatting::count(hidden as u64, "more profile");
             let are = if hidden == 1 { "is" } else { "are" };
             last.push(Line::default());
             last.push(Line {

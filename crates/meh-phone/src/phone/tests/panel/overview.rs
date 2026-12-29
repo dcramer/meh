@@ -130,7 +130,7 @@ impl Shown {
         let index = &self.bench.actor.board.index;
         let mut summary = index.threads[&thread].summary.clone();
         summary.last_shown = Some(event.seq);
-        let mut copy = meh_client::copies::Copy::starting(summary);
+        let mut copy = meh_client::thread_cache::Copy::starting(summary);
         copy.events.push(event);
         self.bench.actor.page.close();
         self.bench.actor.copies.open(thread).1.closes(Some(copy));

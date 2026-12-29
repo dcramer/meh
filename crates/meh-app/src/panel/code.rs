@@ -12,8 +12,8 @@ use gpui_kit::{
 };
 use meh_client::{
     diff::{self, LineKind, ParsedDiff, Span},
-    look::{Colour, Syntax},
     syntax::{self, Language, State as SyntaxState, Token, TokenKind},
+    theme::{Colour, Syntax},
 };
 use std::{
     cell::RefCell,
@@ -1229,8 +1229,8 @@ mod tests {
     use crate::look::Look;
     use meh_client::{
         diff::Span,
-        look::{self, Theme},
         syntax::{Token, TokenKind},
+        theme::{self, Theme},
     };
 
     #[test]
@@ -1247,7 +1247,7 @@ mod tests {
 
     #[test]
     fn merged_highlights_stay_ordered_and_non_overlapping() {
-        let look = Look::from(look::Look::of(Theme::SentryDark, true));
+        let look = Look::from(theme::ThemePalette::of(Theme::SentryDark, true));
         let tokens = [
             Token {
                 start: 0,
@@ -1272,7 +1272,7 @@ mod tests {
 
     #[test]
     fn removed_markdown_fence_does_not_invert_added_fence_state() {
-        let look = Look::from(look::Look::of(Theme::SentryDark, true));
+        let look = Look::from(theme::ThemePalette::of(Theme::SentryDark, true));
         let raw = "@@ -1,3 +1,3 @@\n-```js\n+```ts\n const x = 1;\n ```\n";
         let prepared = PreparedDiff::new("notes.md", raw);
         let line = prepared.line(0, 2, &look);
@@ -1285,8 +1285,8 @@ mod tests {
 
     #[test]
     fn lazy_chunk_jump_preserves_block_comment_and_theme_switches() {
-        let dark = Look::from(look::Look::of(Theme::SentryDark, true));
-        let light = Look::from(look::Look::of(Theme::SentryLight, false));
+        let dark = Look::from(theme::ThemePalette::of(Theme::SentryDark, true));
+        let light = Look::from(theme::ThemePalette::of(Theme::SentryLight, false));
         let mut raw = String::from("@@ -1,600 +1,600 @@\n");
         raw.push_str(" /* open comment\n");
         for i in 1..CHUNK_LINES * 2 {
@@ -1324,7 +1324,7 @@ mod tests {
 
     #[test]
     fn prepared_diff_matches_eager_parse_and_highlight_on_modified_hunks() {
-        let look = Look::from(look::Look::of(Theme::SentryDark, true));
+        let look = Look::from(theme::ThemePalette::of(Theme::SentryDark, true));
         let mut raw = String::from("@@ -1,600 +1,600 @@ fn handle()\n");
         for i in 0..300 {
             raw.push_str(&format!(

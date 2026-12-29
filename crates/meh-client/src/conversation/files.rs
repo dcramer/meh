@@ -1,9 +1,9 @@
 use crate::{
-    copies::Now,
     files::{self, Linked},
     link::{Following, Link},
     local::collections::Picture,
     now_ms,
+    thread_cache::Now,
 };
 use meh_link::{api::files::UNKNOWN_KIND, client::ClientError};
 use meh_proto::{

@@ -22,7 +22,7 @@ pub use found::SEARCH as FOUND;
 use gpui_kit::*;
 use lines::Pointed;
 use meh_client::{
-    acts::{Ended, NotDone, SignedIn, SignsIn},
+    actions::{Ended, NotDone, SignedIn, SignsIn},
     connectors::{self, Act, JustAdded, Offer, Row as Connector, Shown},
     query::Fresh,
     servers,

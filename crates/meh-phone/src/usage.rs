@@ -1,12 +1,12 @@
 use crate::keys;
 use meh_client::{
-    board::Board,
+    client_state::ClientState,
+    formatting,
     harness::agent_icon,
     limits::{self, LOW, Limits},
     provider_keys::listed,
     query::{LiveQuery, Shows},
     usage::{self, DAYS_SHOWN, EachDayKept, Used},
-    words,
 };
 use meh_link::{
     api::{Index, profiles::Room, usage::UsageKept},
@@ -33,7 +33,7 @@ pub struct Usage {
 }
 
 impl Usage {
-    pub fn is_shown(&mut self, board: &Board, by: ShownBy, on: bool) {
+    pub fn is_shown(&mut self, board: &ClientState, by: ShownBy, on: bool) {
         let _ = match on {
             true => self.shown_by.insert(by),
             false => self.shown_by.remove(&by),
@@ -145,7 +145,7 @@ fn card(
     json!({
         "id": id,
         "name": profile.name,
-        "account": words::pays_with(&index.state, profile),
+        "account": formatting::pays_with(&index.state, profile),
         "icon": match profile.account.provider() {
             Some(provider) => keys::icon(&index.state, provider),
             None => agent_icon(profile.harness),
@@ -161,7 +161,7 @@ fn card(
 pub fn beside_its_name(name: &str, room: &Room, now: u64) -> String {
     match room {
         Room::Left { .. } => format!("{name}, {} left", limits::in_short(room, now)),
-        Room::Out { until_ms } => format!("{name}, out until {}", words::when(*until_ms, now)),
+        Room::Out { until_ms } => format!("{name}, out until {}", formatting::when(*until_ms, now)),
         Room::PerUse | Room::Unknown => name.to_owned(),
     }
 }
@@ -182,7 +182,7 @@ fn total(tokens: u64) -> String {
     if tokens == 0 {
         "Nothing used".to_owned()
     } else {
-        format!("{} tokens", words::tokens(tokens))
+        format!("{} tokens", formatting::tokens(tokens))
     }
 }
 
@@ -193,7 +193,7 @@ fn days(used: &[Used]) -> Vec<Value> {
     let days = first.days.iter().enumerate();
     days.map(|(at, day)| {
         let tokens: u64 = used.iter().map(|its| its.days[at].tokens).sum();
-        json!({"name": day.name, "tokens": tokens, "said": words::tokens(tokens)})
+        json!({"name": day.name, "tokens": tokens, "said": formatting::tokens(tokens)})
     })
     .collect()
 }
@@ -274,7 +274,7 @@ mod tests {
             resets_at_ms: None,
         };
         let until_ms = NOW + 3 * 86_400_000;
-        let until = words::when(until_ms, NOW);
+        let until = formatting::when(until_ms, NOW);
         let said = |room| {
             let menu = beside_its_name("Work", &room, NOW);
             (menu, limits::thread_notice("Work", &room, NOW))

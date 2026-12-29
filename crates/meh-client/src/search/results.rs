@@ -1,9 +1,9 @@
 use super::{Looking, MOST_THREADS, Quoted, Typed};
 use crate::{
     extensions::{Page, PageOfAccount, Pages},
-    project_name,
+    formatting, project_name,
     sidebar::{self, Place},
-    skills, views, words,
+    skills, views,
 };
 use meh_link::{
     api::{Index, Listed, views::Inside},
@@ -192,7 +192,7 @@ pub(super) fn found_thread(
                 .knows(index)
                 .parent(id)
                 .map_or_else(|| project_name(index, listed.project), |(_, title)| title),
-            age: words::age(summary.last_active_ms, now),
+            age: formatting::age(summary.last_active_ms, now),
             is_archived,
             mark: listed.status.state(),
             said,

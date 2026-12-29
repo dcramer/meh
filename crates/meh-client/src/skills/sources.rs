@@ -5,8 +5,8 @@ use super::details::Which;
 use crate::{
     connectors::{self, limited_to},
     extensions::icon_of,
+    formatting::{ago, count, sentence},
     project_page::Icon,
-    words::{ago, count, sentence},
 };
 use meh_link::{
     api::{

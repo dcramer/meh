@@ -4,9 +4,9 @@ use gpui_kit::*;
 use meh_client::{
     cards::CardId,
     files::Opened,
-    said::{BlockRef, GalleryItem, Opens},
     tabs::{Key, Tab},
     views::{CHANGE, FILE, what_opens},
+    webview_inbound::{BlockRef, GalleryItem, Opens},
 };
 use meh_proto::{
     cards::{self, Kind},

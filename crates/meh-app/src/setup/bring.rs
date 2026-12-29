@@ -10,7 +10,7 @@ use crate::{
     ui::{self, Hangs as _, Weight, sentence, text},
 };
 use gpui_kit::*;
-use meh_client::{devices, link, words};
+use meh_client::{devices, formatting, link};
 use meh_desktop::{
     gateway_migration, setup,
     update_retry::{Here, UpdateRetry},
@@ -435,7 +435,7 @@ impl Shell {
             if !others.is_empty() {
                 let words = format!(
                     "{} {} {old} as the gateway too. If {old} joins {new}, you'll have to add {} there yourself.",
-                    words::all(&others),
+                    formatting::all(&others),
                     if others.len() == 1 { "uses" } else { "use" },
                     if others.len() == 1 { "it" } else { "them" },
                 );

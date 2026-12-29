@@ -5,18 +5,18 @@ use crate::{
 };
 use meh_client::{
     answers::Answer,
-    board::{Changed, FilledIn, Problem},
+    client_state::{Changed, FilledIn, Problem},
     compose,
     conversation::Wants,
     drafts::{self, Brings, Of, Written},
     files::Linked,
     now_ms,
     outbox::is_starting,
-    said::Opens,
     sidebar,
     tabs::Key,
-    to_thread::ToThread,
+    thread_commands::ToThread,
     views::CHANGE,
+    webview_inbound::Opens,
 };
 use meh_link::{
     api::{

@@ -9,10 +9,9 @@ use crate::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
-    now_ms,
+    formatting, now_ms,
     query::{LiveQuery, Shows},
     usage::{OfThread, OneBelow, Waited, of_thread},
-    words,
 };
 use meh_link::api::usage::SpentOn;
 use meh_proto::ui::View;
@@ -132,10 +131,10 @@ impl Shell {
             let turns = latest(&used.turns, TURNS);
             let first = match used.turns.len() - turns.len() {
                 0 => "First turn".to_owned(),
-                _ => format!("{} back", words::count(turns.len() as u64, "turn")),
+                _ => format!("{} back", formatting::count(turns.len() as u64, "turn")),
             };
             let values: Vec<_> = turns.iter().map(|turn| *turn as f64).collect();
-            let say = |at: usize| words::tokens(turns[at]);
+            let say = |at: usize| formatting::tokens(turns[at]);
             let ends = [first.as_str(), "Latest"];
             bars("Tokens per turn", &values, ends, say, &self.holes, cx)
         });
@@ -344,7 +343,7 @@ fn render_below(at: usize, it: &OneBelow, cx: &mut Context<Shell>) -> AnyElement
         .ring(look.focus)
         .text_size(ui::CONTROL)
         .child(div().flex_1().min_w_0().truncate().child(it.title.clone()))
-        .child(note(words::tokens(it.tokens), &look));
+        .child(note(formatting::tokens(it.tokens), &look));
     let Some(thread) = it.thread else {
         return row.text_color(look.quiet).into_any_element();
     };

@@ -14,14 +14,16 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-mod drawn;
+mod components;
 pub mod html_page;
-mod parts;
+mod usage_page;
 
 use html_page::PageLocation;
 
-pub use drawn::{fails, fails_once, look as look_at_page, signs_in, signs_in_elsewhere, takes};
-pub use parts::{Page, adds as adds_every_part, pages};
+pub use components::{Page, adds as adds_every_part, pages};
+pub use usage_page::{
+    fails, fails_once, look as look_at_page, signs_in, signs_in_elsewhere, takes,
+};
 
 const THERE: [(&str, &str, &str, &str); 3] = [
     ("changes", "Changes", "diff", CHANGE),
@@ -127,8 +129,8 @@ pub fn look(index: &Index, log: &ThreadLog, asked: &LookAtPanel, now_ms: u64) ->
     let mut there = index.views.iter().flatten();
     let its = there.find(|its| its.extension == asked.panel && its.inside == Inside::Thread);
     let at = asked.at.clone().unwrap_or_default();
-    if let Some(its) = its.filter(|its| its.extension == parts::EVERY_PART) {
-        return parts::look(&at, its.from.clone());
+    if let Some(its) = its.filter(|its| its.extension == components::EVERY_PART) {
+        return components::look(&at, its.from.clone());
     }
     let on = log.worker;
     let html_page = its.and_then(|its| {
@@ -142,7 +144,9 @@ pub fn look(index: &Index, log: &ThreadLog, asked: &LookAtPanel, now_ms: u64) ->
     let (view, around) = match its {
         _ if is_away => (None, Around::default()),
         Some(its) if its.opens == [CHANGE] => (changed(log, &at), Around::default()),
-        Some(its) if its.extension == SLOW => (Some(drawn::slow_requests(&at)), Around::default()),
+        Some(its) if its.extension == SLOW => {
+            (Some(usage_page::slow_requests(&at)), Around::default())
+        }
         Some(_) => files(log, &index.state.project_name(log.project), &at),
         None => (None, Around::default()),
     };

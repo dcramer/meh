@@ -1,7 +1,7 @@
 mod preview;
 mod results;
 
-use crate::{Named, sidebar::Place, words};
+use crate::{Named, formatting, sidebar::Place};
 use meh_link::{
     api::{
         Index, Listed, Threads,
@@ -130,7 +130,7 @@ impl Quoted {
             seq: its.seq,
             by: whose(index, listed, its.by),
             icon: what_it_did(its.by),
-            age: words::age(its.at_ms, now),
+            age: formatting::age(its.at_ms, now),
             line: its.line.clone(),
             found: its.found.clone(),
         }

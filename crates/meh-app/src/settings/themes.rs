@@ -7,7 +7,7 @@ use crate::{
     ui,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
-use meh_client::look::Theme;
+use meh_client::theme::Theme;
 
 pub const WIDTH: Pixels = px(340.);
 const CORNER: Pixels = px(5.);
@@ -71,7 +71,7 @@ impl Shell {
 }
 
 fn worn(theme: Theme, cx: &App) -> Look {
-    Look::from(meh_client::look::Look::of(theme, look(cx).dark))
+    Look::from(meh_client::theme::ThemePalette::of(theme, look(cx).dark))
 }
 
 pub fn dots(theme: Theme, ground: Rgba, cx: &App) -> Div {
@@ -101,7 +101,7 @@ pub fn dots(theme: Theme, ground: Rgba, cx: &App) -> Div {
 }
 
 pub fn picture(theme: Theme, cx: &App) -> Div {
-    let look_of = |is_dark| Look::from(meh_client::look::Look::of(theme, is_dark));
+    let look_of = |is_dark| Look::from(meh_client::theme::ThemePalette::of(theme, is_dark));
     div().flex().flex_none().map(|picture| match theme {
         Theme::System => picture
             .child(small_window(&look_of(true)).rounded_l(CORNER))

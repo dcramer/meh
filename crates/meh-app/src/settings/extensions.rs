@@ -18,7 +18,7 @@ use crate::{
     update_ring,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
-use meh_client::{acts::LooksForUpdates, devices::Shows as Ring, query::Shows, sidebar::Page};
+use meh_client::{actions::LooksForUpdates, devices::Shows as Ring, query::Shows, sidebar::Page};
 use meh_link::{
     api::{
         extensions::view_model::{

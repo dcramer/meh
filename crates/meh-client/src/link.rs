@@ -1,4 +1,4 @@
-use crate::{copies::TURNS_AT_FIRST, query::Reads};
+use crate::{query::Reads, thread_cache::TURNS_AT_FIRST};
 use meh_link::{
     api::{
         Endpoint, ErrorCode, Index, News, OnScreen, ThreadNews,
@@ -33,14 +33,14 @@ const TOO_OLD_RETRY: Duration = Duration::from_secs(5 * 60);
 const LISTS_AGAIN_AFTER: Duration = Duration::from_secs(60);
 const NOTHING_HEARD_YET: u64 = u64::MAX;
 
-mod absence;
+mod disconnect_tracker;
 mod fake;
 mod frames;
+mod network_watch;
 #[cfg(any(test, feature = "test"))]
-pub mod says;
-mod surroundings;
+pub mod stub_gateway;
 
-use absence::Absence;
+use disconnect_tracker::Absence;
 pub use fake::{BoxFuture, Fake, Pretends, unavailable};
 pub use frames::{Drawing, Frames};
 pub use meh_link::client::ReconnectBackoff;
@@ -403,7 +403,7 @@ impl Link {
         self.following(move |out| async move {
             tokio::select! {
                 () = stay(&client, &out) => {}
-                () = surroundings::watch(client.clone()) => {}
+                () = network_watch::watch(client.clone()) => {}
             }
         })
     }

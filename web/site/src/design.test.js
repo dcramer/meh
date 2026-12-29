@@ -55,7 +55,7 @@ test("the files the design names are there", () => {
 
 test("the site greets people as the app does, with the moon in the evening and the sun before it", () => {
   const page = read("web/site/src/pages/index.astro");
-  const app = [...read("crates/meh-client/src/pleasantries.rs").matchAll(/\(Self::NewThread, (?:(\d+)\.\.=(\d+)|_)\) => &\["Good (\w+)\."\]/g)];
+  const app = [...read("crates/meh-client/src/empty_states.rs").matchAll(/\(Self::NewThread, (?:(\d+)\.\.=(\d+)|_)\) => &\["Good (\w+)\."\]/g)];
   assert.equal(app.length, 3);
   for (const [, , , name] of app) assert.ok(page.includes(`<span class="${name}">${name}.</span>`), name);
   const script = read("web/site/src/Splash.astro").match(/<script is:inline>(.*?)<\/script>/s)[1];

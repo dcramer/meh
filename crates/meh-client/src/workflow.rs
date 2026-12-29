@@ -1,4 +1,4 @@
-use crate::words::count;
+use crate::formatting::count;
 use meh_proto::event::workflow::{Workflow, WorkflowStep};
 use serde::Serialize;
 

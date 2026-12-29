@@ -1,5 +1,5 @@
 use meh_client::{
-    board::Board,
+    client_state::ClientState,
     skills::{Menu, Offers, details::since, source},
 };
 use meh_link::{
@@ -88,7 +88,7 @@ fn files(files: &[FileToReview]) -> Vec<Value> {
 
 pub fn read(
     offers: &mut Offers,
-    board: &Board,
+    board: &ClientState,
     of: Option<Whose>,
     text: &str,
     cursor: usize,
@@ -142,7 +142,7 @@ fn shown(index: &Index, place: Range<usize>, menu: Option<&Menu>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_client::board::Stores;
+    use meh_client::client_state::Stores;
     use meh_link::{api::SkillsThere, shared::Skills};
     use meh_proto::{id::ThreadId, skills::Skill};
 
@@ -151,8 +151,8 @@ mod tests {
         Whose::Thread { thread }
     }
 
-    fn board() -> Board {
-        Board::new(Stores::memory()).0
+    fn board() -> ClientState {
+        ClientState::new(Stores::memory()).0
     }
 
     fn offers(of: &Whose) -> Offers {

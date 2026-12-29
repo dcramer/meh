@@ -1,11 +1,11 @@
 use super::*;
 use crate::{older_drafts, panel::overview::is_only_for_a_computer};
 use meh_client::{
+    empty_states::{Moment, say},
     link::needs_a_newer_mehd,
     local::LocalStore,
     mock::{Pacing, Scenario},
     outbox::{self, Outbox},
-    pleasantries::{Moment, say},
     views::{CHANGE, FILE},
 };
 use meh_link::{
@@ -247,7 +247,7 @@ impl Bench {
             "seq": 1, "at_ms": 1, "kind": "user_message", "id": id,
             "content": content, "device": self.actor.own(),
         }));
-        let mut copy = meh_client::copies::Copy::starting(summary);
+        let mut copy = meh_client::thread_cache::Copy::starting(summary);
         copy.events.push(event.expect("an event"));
         self.actor.copies.open(thread).1.closes(Some(copy));
         self.actor.page.open(&self.actor.board, thread, None);
@@ -257,9 +257,10 @@ impl Bench {
     }
 
     fn is_ready(&mut self) {
-        self.actor
-            .page
-            .set_up(&self.actor.board, around(Look::of(Theme::System, true)));
+        self.actor.page.set_up(
+            &self.actor.board,
+            around(ThemePalette::of(Theme::System, true)),
+        );
         self.heard();
         let ready = json!({"ask": "page_said", "said": {"call": "ready"}});
         self.ask(ready);
@@ -652,7 +653,7 @@ fn skills_come_from_the_gateway_for_a_new_thread_and_for_an_open_one() {
         new.whose_skills(project).is_some(),
         "a place and an account"
     );
-    let says = Arc::<meh_client::link::says::Says>::default();
+    let says = Arc::<meh_client::link::stub_gateway::Says>::default();
     let within = bench._runtime.enter();
     bench.actor.board.connects(says.link());
     drop(within);
@@ -892,7 +893,7 @@ fn a_blocked_phone_stays_covered_keeps_copies_and_recovers_when_unblocked() {
     bench.heard();
     let thread = bench.thread(None);
     let summary = bench.actor.board.index.threads[&thread].summary.clone();
-    let mut copy = meh_client::copies::Copy::starting(summary);
+    let mut copy = meh_client::thread_cache::Copy::starting(summary);
     copy.events.push(meh_proto::event::Event {
         seq: 1,
         at_ms: 1,
@@ -908,7 +909,7 @@ fn a_blocked_phone_stays_covered_keeps_copies_and_recovers_when_unblocked() {
     assert_eq!(said["standing"], "suspended");
     assert_eq!(said["shut_out"], "blocked");
     bench.actor.told(Told::Offline("no internet".into()));
-    assert_eq!(bench.actor.shut_out.get(), Some(ShutOut::Blocked));
+    assert_eq!(bench.actor.shut_out.get(), Some(AccessRevoked::Blocked));
     bench.actor.flush();
     assert!(
         !bench.heard().iter().any(|said| said["heard"] == "view"),
@@ -943,7 +944,7 @@ fn cancelling_a_pairing_ignores_late_completion_and_keeps_data() {
         Ok(Box::new((other_paired, other_key))),
         Some(42),
     ));
-    assert_eq!(bench.actor.shut_out.get(), Some(ShutOut::Blocked));
+    assert_eq!(bench.actor.shut_out.get(), Some(AccessRevoked::Blocked));
     assert_eq!(bench.actor.board.drafts().text(&Of::New), "Keep me");
     assert_eq!(
         paired::kept_in(&bench.home).unwrap().gateway,
@@ -972,7 +973,7 @@ fn drafts_notes_and_attachments_still_save_while_blocked_or_removed() {
     bench.ask(json!({"ask": "draft", "key": &key, "text": "Before block"}));
 
     bench.actor.told(Told::Suspended);
-    assert_eq!(bench.actor.shut_out.get(), Some(ShutOut::Blocked));
+    assert_eq!(bench.actor.shut_out.get(), Some(AccessRevoked::Blocked));
     bench.heard();
 
     bench.ask(json!({"ask": "draft", "key": &key, "text": "Typed right before block"}));
@@ -1019,7 +1020,7 @@ fn drafts_notes_and_attachments_still_save_while_blocked_or_removed() {
     );
 
     bench.actor.told(Told::Refused("removed".into()));
-    assert_eq!(bench.actor.shut_out.get(), Some(ShutOut::Removed));
+    assert_eq!(bench.actor.shut_out.get(), Some(AccessRevoked::Removed));
     bench.ask(json!({"ask": "detach", "key": &key, "file": attached_id}));
     assert!(
         bench
@@ -1109,7 +1110,7 @@ fn pairing_with_same_gateway_keeps_data_and_different_gateway_erases_it() {
     std::fs::write(saved_dir.join("file.txt"), b"hello").unwrap();
 
     bench.actor.told(Told::Refused("removed".into()));
-    assert_eq!(bench.actor.shut_out.get(), Some(ShutOut::Removed));
+    assert_eq!(bench.actor.shut_out.get(), Some(AccessRevoked::Removed));
     assert_eq!(bench.actor.board.drafts().text(&Of::New), "Unsent draft");
 
     bench.actor.pairing_attempt += 1;
@@ -1759,7 +1760,7 @@ fn what_an_agent_has_open_is_followed_while_you_see_its_card() {
 
     let thread = bench.thread(None);
     let summary = bench.actor.board.index.threads[&thread].summary.clone();
-    let mut copy = meh_client::copies::Copy::starting(summary);
+    let mut copy = meh_client::thread_cache::Copy::starting(summary);
     let used = json!({
         "seq": 1, "at_ms": 1, "kind": "screen_used",
         "by": "browser", "id": "a", "title": "To-dos", "content": [],

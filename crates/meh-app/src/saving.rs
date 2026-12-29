@@ -9,8 +9,8 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{
+    file_download::{self, To, Went},
     files::{self, Linked, Opened},
-    saving::{self, To, Went},
 };
 use meh_link::client::ClientError;
 use meh_proto::id::ThreadId;
@@ -164,7 +164,7 @@ impl Shell {
         cx.spawn_in(window, async move |shell, cx| {
             let Some(to) = asked.await else { return };
             let its = name.clone();
-            let write = async move { saving::write(&to, &its, &bytes) };
+            let write = async move { file_download::write(&to, &its, &bytes) };
             let written = cx.background_spawn(write).await;
             let _ = shell.update(cx, |shell, cx| match written {
                 Ok(path) => shell.saved(path, cx),
@@ -183,8 +183,8 @@ impl Shell {
         let savings = self.savings.iter();
         let cards = savings.map(|saving| {
             let (got, of) = saving.got;
-            let so_far = saving::so_far(got, of);
-            let part = saving::part(got, of);
+            let so_far = file_download::so_far(got, of);
+            let part = file_download::part(got, of);
             let linked = saving.linked.clone();
             let key = SharedString::from(format!("{}/{}", linked.thread, linked.path));
             let stop = div()

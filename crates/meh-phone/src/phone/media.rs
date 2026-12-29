@@ -7,8 +7,8 @@ use meh_client::{
     files::{self, Linked, Opened},
     link::Link,
     overview::Row,
-    said::{BlockRef, GalleryItem},
     views::FILE,
+    webview_inbound::{BlockRef, GalleryItem},
 };
 use meh_link::client::ClientError;
 use meh_proto::{

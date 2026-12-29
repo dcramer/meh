@@ -206,7 +206,7 @@ async fn it_listens_for_your_words_and_writes_what_you_meant() {
     let word = meh_link::shared::vocabulary::VocabularyEntry { heard_as };
     state.words.insert("Cramer".into(), word);
     let mut it = trial(true, USUAL);
-    *it.words.lock().unwrap() = Words::of(&state);
+    *it.words.lock().unwrap() = Vocabulary::of(&state);
     it.does(&json!({"does": "start", "talk": 1}));
     it.talks_until("so_far", 0.5).await;
     it.does(&json!({"does": "stop"}));

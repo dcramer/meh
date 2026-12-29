@@ -24,7 +24,7 @@ mise trace --home meh-moving-2a0100c6   what one mehd did
   Everything but `meh.install` goes out through `Outbox`, which cleans it.
 - **A thing somebody did is a log line,** not a trace: `meh_telemetry::event("open thread").took(…).tell()`. Its name has
   to be in `EVENTS`. Nothing else that's logged is sent.
-- **A new screen gets its timing from `Opening`** in `meh-client/src/opening.rs`. Start what it needs inside `within`: a span
+- **A new screen gets its timing from `LoadTrace`** in `meh-client/src/load_trace.rs`. Start what it needs inside `within`: a span
   nests only in the active one.
 - **Log an error with `meh_telemetry::report!(error, "couldn't save")`.** Only its kind is sent, such as `Git(Git(…))`,
   never its text.

@@ -1,10 +1,10 @@
 pub mod glass;
 
 use meh_client::{
+    formatting::sentence,
     link::{Following, Frames},
-    live::Live,
+    live_sessions::LiveSessions,
     tabs::read_url,
-    words::sentence,
 };
 use meh_link::{
     api::{AgentIsAt, Frame, InTurn, Input, OnScreen, Picture, screen::FollowScreen},
@@ -134,7 +134,7 @@ impl Screens {
         self.open.as_ref().map(|(thread, _)| *thread)
     }
 
-    pub fn follow(&mut self, of: Option<(ThreadId, Live)>) {
+    pub fn follow(&mut self, of: Option<(ThreadId, LiveSessions)>) {
         self.open = of.map(|(thread, live)| (thread, live.screens(thread)));
         (self.heard, self.failed) = (None, None);
         self.viewers.clear();
@@ -184,7 +184,7 @@ impl Screens {
     pub fn watch(
         &mut self,
         runtime: &Handle,
-        live: &Live,
+        live: &LiveSessions,
         watching: u64,
         asked: FollowScreen,
         eye: Eye,
@@ -248,7 +248,7 @@ impl Screens {
 mod tests {
     use super::*;
     use meh_client::{
-        board::{Board, Stores},
+        client_state::{ClientState, Stores},
         mock::{Mock, Pacing, Scenario},
     };
     use meh_link::api::Pointed;
@@ -259,7 +259,7 @@ mod tests {
     #[tokio::test]
     async fn a_view_held_still_for_a_note_isnt_sent_pictures_until_it_goes_on() {
         let mock = Mock::new(Scenario::Typical, Pacing::Instant);
-        let (mut board, _) = Board::new(Stores::memory());
+        let (mut board, _) = ClientState::new(Stores::memory());
         board.link = Some(mock.link(Handle::current()));
         let live = board.live().unwrap();
         let mut screens = Screens::default();

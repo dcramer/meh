@@ -1,7 +1,7 @@
 use crate::{
     Named,
+    formatting::{ago, all, bytes, capital, local, span},
     load::ThreadLine,
-    words::{ago, all, bytes, capital, local, span},
 };
 use meh_link::{
     api::{Index, Listed},

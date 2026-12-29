@@ -8,14 +8,14 @@ use crate::{
     },
 };
 use meh_client::{
-    acts::Ended,
-    board::Problem,
+    actions::Ended,
+    client_state::Problem,
     conversation::Came,
+    formatting::sentence,
     link::needs_a_newer_mehd,
     query::SAYS_LOADING_AFTER,
     tabs::Key,
     views::{needs_a_newer_gateway, what_opens},
-    words::sentence,
 };
 use meh_link::api::views::{Clicked, Did};
 use meh_proto::{artifact::ArtifactRef, id::ThreadId};

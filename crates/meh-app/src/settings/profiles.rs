@@ -18,12 +18,11 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     agents::turning_on,
-    compose, harness, limits,
+    compose, formatting, harness, limits,
     provider_keys::{self, no_agent_has_a_model, why_its_refused},
     sidebar::Page,
     sign_ins,
     usage::DAYS_SHOWN,
-    words,
 };
 use meh_link::{
     api::{
@@ -88,7 +87,7 @@ impl Shell {
         let mut profiles: Vec<_> = profiles.map(|(id, its)| (id, its.clone())).collect();
         let search = self.search_page(Page::Profiles, profiles.len(), window, cx);
         profiles.retain(|(_, profile)| {
-            let account = words::pays_with(&self.hub.read(cx).index.state, profile);
+            let account = formatting::pays_with(&self.hub.read(cx).index.state, profile);
             search.finds(&profile.name, &[Some(&account), profile.group.as_deref()])
         });
         let columns = Columns::for_width(self.room_on_a_page(window));
@@ -152,7 +151,7 @@ impl Shell {
             })
             .child(left.words);
         let used = self.used(id, cx).filter(|used| used.tokens > 0);
-        let used = used.map(|used| words::tokens(used.tokens));
+        let used = used.map(|used| formatting::tokens(used.tokens));
         let used = columns.table.is_wide.then(|| {
             small(used.unwrap_or_default(), cx)
                 .flex_none()
@@ -173,8 +172,8 @@ impl Shell {
                 .id(SharedString::from(format!("plan-{id}")))
                 .min_w_0()
                 .truncate()
-                .tooltip(ui::tip(words::pays_with(state, &profile), &self.holes))
-                .child(small(words::plan_or_key(state, &profile), cx).truncate())
+                .tooltip(ui::tip(formatting::pays_with(state, &profile), &self.holes))
+                .child(small(formatting::plan_or_key(state, &profile), cx).truncate())
         });
         let group = profile.group.clone();
         let mark = match profile.account.provider_key() {
@@ -290,7 +289,7 @@ impl Shell {
         });
         let sign_ins: Vec<_> = sign_ins.collect();
         let sign_in = (!sign_ins.is_empty()).then(|| group(sign_ins));
-        let who = words::pays_with(&self.hub.read(cx).index.state, &profile);
+        let who = formatting::pays_with(&self.hub.read(cx).index.state, &profile);
         let head = Head::new(profile.name.clone())
             .below(self.at, &cx.weak_entity(), cx)
             .lead(big_logo(profile.harness, cx))
@@ -338,7 +337,7 @@ impl Shell {
             };
             Row::new(its.name.clone())
                 .lead(self.key_logo(its, cx))
-                .detail(words::pays_with(&index.state, its))
+                .detail(formatting::pays_with(&index.state, its))
                 .show_some(its.group.clone().map(|group| ui::tag(group, true, cx)))
                 .state(says, cx)
                 .opens(

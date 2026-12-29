@@ -70,9 +70,9 @@ mod zoom;
 
 use gpui_kit::*;
 use meh_client::{
-    look::Theme,
     mock::{Pacing, Scenario},
     sidebar::Page,
+    theme::Theme,
 };
 use meh_desktop::{prefs::Folder, single_instance::Openings};
 

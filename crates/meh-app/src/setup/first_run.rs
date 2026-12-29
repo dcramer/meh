@@ -17,8 +17,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     connectors::{self, Act},
-    find::is_many,
-    words,
+    filter_threshold::is_many,
+    formatting,
 };
 use meh_desktop::{
     device_role::DeviceRole,
@@ -303,8 +303,8 @@ impl Shell {
         }
         let waiting = setup.waiting;
         let is_leaving = setup.leaving.is_some();
-        let is_removed =
-            self.hub.read(cx).shut_out() == Some(meh_client::shut_out::ShutOut::Removed);
+        let is_removed = self.hub.read(cx).shut_out()
+            == Some(meh_client::access_revoked::AccessRevoked::Removed);
         let shows_another = is_leaving || is_removed;
         let (title, detail) = match shows_another {
             true => ("Another device", ""),
@@ -706,7 +706,7 @@ impl Shell {
                     .flex_none()
                     .text_color(look.quiet)
                     .text_size(px(12.))
-                    .child(words::ago(used_ms, now))
+                    .child(formatting::ago(used_ms, now))
             });
             let is_next = at == 0 && is_typed;
             answer(("offer", at), title, detail, waiting, cx)

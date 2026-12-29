@@ -1,7 +1,7 @@
 use meh_client::{
+    file_download::{self, To, Went},
     files::Linked,
     link::Link,
-    saving::{self, To, Went},
 };
 use meh_link::client::ClientError;
 use serde::Serialize;
@@ -140,8 +140,8 @@ impl Savings {
             Shown {
                 id: saving.id,
                 name: saving.linked.name(),
-                words: saving::so_far(got, of),
-                part: saving::part(got, of),
+                words: file_download::so_far(got, of),
+                part: file_download::part(got, of),
             }
         });
         json!({"heard": "savings", "savings": shown.collect::<Vec<_>>()})
@@ -149,5 +149,5 @@ impl Savings {
 }
 
 pub fn keeps(folder: PathBuf, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
-    saving::write(&To::Folder(folder), name, bytes)
+    file_download::write(&To::Folder(folder), name, bytes)
 }

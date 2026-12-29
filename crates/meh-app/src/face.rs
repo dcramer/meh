@@ -3,7 +3,7 @@ use crate::{
     look::look,
 };
 use gpui_kit::*;
-use meh_client::sky;
+use meh_client::day_night;
 use std::time::{Duration, Instant};
 
 const ROOM_FOR_WORD_AND_BUTTON: Pixels = px(172.);
@@ -75,7 +75,7 @@ pub struct Face {
 
 impl Face {
     pub fn new() -> Self {
-        let is_day_shown = sky::is_day(meh_client::now_ms());
+        let is_day_shown = day_night::is_day(meh_client::now_ms());
         Self {
             stands: Stands::Alone,
             is_day_shown,
@@ -199,7 +199,7 @@ impl Face {
 
 impl Render for Face {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let clock_says_day = sky::is_day(meh_client::now_ms());
+        let clock_says_day = day_night::is_day(meh_client::now_ms());
         if std::mem::replace(&mut self.clock_says_day, clock_says_day) != clock_says_day {
             self.is_day_shown = clock_says_day;
         }

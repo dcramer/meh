@@ -1,4 +1,4 @@
-use crate::words;
+use crate::formatting;
 use meh_link::{
     api::WorkerInfo,
     hardware::{Gpu, Hardware, Maker},
@@ -62,7 +62,7 @@ fn all(gpus: &[Gpu]) -> String {
         0 | 1 => name,
         more => format!("{more} × {name}"),
     });
-    words::all(&kinds.collect::<Vec<_>>())
+    formatting::all(&kinds.collect::<Vec<_>>())
 }
 
 fn name(gpu: &Gpu) -> String {
@@ -136,7 +136,7 @@ fn cpu(said: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::crowd;
+    use crate::fleet_fixture;
 
     fn gpu(maker: Maker, name: &str) -> Gpu {
         Gpu {
@@ -157,7 +157,7 @@ mod tests {
 
     #[test]
     fn a_line_says_it_all_and_the_phones_say_the_same_in_rows() {
-        let lines: Vec<_> = crowd::hardware()
+        let lines: Vec<_> = fleet_fixture::hardware()
             .into_iter()
             .map(|its| {
                 let info = with(its);

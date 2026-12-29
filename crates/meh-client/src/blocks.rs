@@ -1,6 +1,6 @@
 use crate::{
-    copies::{Copies, Mark, Which},
     link::{Asked, Link},
+    thread_cache::{Mark, ThreadCache, Which},
 };
 use base64::{Engine as _, prelude::BASE64_STANDARD_NO_PAD};
 use meh_proto::{
@@ -92,7 +92,7 @@ pub fn clip(block: &Block, bytes: Vec<u8>) -> Clip {
     }
 }
 
-pub fn bytes(whole: Whole, copies: &Copies, link: &Link, thread: ThreadId) -> Asked<Vec<u8>> {
+pub fn bytes(whole: Whole, copies: &ThreadCache, link: &Link, thread: ThreadId) -> Asked<Vec<u8>> {
     let Whole { data, mark } = whole;
     let blob = match data {
         Data::Text(text) => return link.run(async { Ok(text.into_bytes()) }),

@@ -9,9 +9,9 @@ use crate::{
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
-    acts::Act,
+    actions::Act,
     archived::{self, Asks, Managed},
-    now_ms, words,
+    formatting, now_ms,
 };
 use meh_link::api::threads::{ArchivedThreads, DeleteThreads, ExpireThreads, LeftAlone, PutAwayAs};
 use meh_proto::id::DeviceId;
@@ -178,7 +178,7 @@ impl Shell {
         };
         let (threads, left_out) = (&listed.all.threads, listed.all.left_out);
         let Some(its) = threads.get(at).cloned() else {
-            let left_out = words::count(left_out as u64, "more thread");
+            let left_out = formatting::count(left_out as u64, "more thread");
             let left_out = ui::quiet(format!("And {left_out}"), cx);
             let left_out = left_out.px(px(16.)).pt(px(10.)).pb(px(20.));
             return centred(left_out).into_any_element();
@@ -198,7 +198,7 @@ impl Shell {
                 shell.manages(cx, |managed| managed.picks(&its));
             }
         }));
-        let size = its.bytes.map(words::bytes).unwrap_or_default();
+        let size = its.bytes.map(formatting::bytes).unwrap_or_default();
         let raised = look(cx).raise_2;
         let row = Row::new(its.title.clone())
             .detail(about)

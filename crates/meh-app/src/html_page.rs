@@ -307,7 +307,7 @@ impl HtmlView {
         self.frame()?.read(cx).key().cloned()
     }
 
-    fn page_look(&self, cx: &App) -> meh_client::look::Look {
+    fn page_look(&self, cx: &App) -> meh_client::theme::ThemePalette {
         let look = crate::look::look(cx).its;
         if self.on_panel {
             look.for_panel_page()

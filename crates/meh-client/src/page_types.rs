@@ -1,22 +1,24 @@
-mod looks;
+mod themes;
 
 use crate::{
-    absent::{Absent, Why},
-    board::Ended,
+    client_state::Ended,
     column::Column,
+    conversation_status::{OnPage, OutOfReach},
     corners::{Bubble, Corners},
-    holds::Held,
+    display_names::{Names, ProfileName},
+    hold_reason::Held,
     html_page::{FrameCommand, FrameEvent},
-    look::{Look, Theme},
-    names::{Names, ProfileName},
-    on_page::{OnPage, OutOfReach},
     outbox::{Item, Row},
     permissions::{PermissionRow, PermissionStage},
-    printed::{Printed, Says, tests::every as every_printed},
     pull_request::Together,
-    said::{About, BlockRef, Place, Said},
     sidebar, subthreads,
-    tells::{Answering, AppReply, BesideBlock, Comes, GalleryEntry, Host, Platform, Tells},
+    task_output::{Printed, Says, tests::every as every_printed},
+    theme::{Theme, ThemePalette},
+    unavailable::{Absent, Why},
+    webview_inbound::{About, BlockRef, Place, WebviewCall},
+    webview_outbound::{
+        Answering, AppReply, BesideBlock, Comes, GalleryEntry, Host, Platform, WebviewMessage,
+    },
     workflow::WorkflowProgress,
 };
 use meh_link::{
@@ -707,9 +709,9 @@ fn tells() -> String {
     let printed = Printed::new(None, "text", "text", Some(1));
     let progress = WorkflowProgress::new(samples::workflow());
     let permissions = permission_rows();
-    let (look, seq) = (&Look::of(Theme::System, true), 1);
+    let (look, seq) = (&ThemePalette::of(Theme::System, true), 1);
     let every = [
-        Tells::Start {
+        WebviewMessage::Start {
             token: "token",
             host,
             look,
@@ -717,7 +719,7 @@ fn tells() -> String {
             names,
             on_panel: false,
         },
-        Tells::Load {
+        WebviewMessage::Load {
             thread,
             summary,
             events,
@@ -726,11 +728,11 @@ fn tells() -> String {
             pictures_here: &BTreeSet::from(["text".to_owned()]),
             widgets: &BTreeMap::new(),
         },
-        Tells::Media {
+        WebviewMessage::Media {
             file: "text",
             comes: &Comes::Here,
         },
-        Tells::Only {
+        WebviewMessage::Only {
             thread,
             has_expired: false,
             at: BlockRef { seq, index: 0 },
@@ -741,7 +743,7 @@ fn tells() -> String {
                 at: BlockRef { seq, index: 1 },
             }]),
         },
-        Tells::Gallery {
+        WebviewMessage::Gallery {
             thread,
             has_expired: false,
             pictures: &[GalleryEntry {
@@ -756,7 +758,7 @@ fn tells() -> String {
             }],
             at: 0,
         },
-        Tells::ViewPictures {
+        WebviewMessage::ViewPictures {
             pictures: &[GalleryEntry {
                 at: BlockRef { seq, index: 0 },
                 block: Block::Image {
@@ -769,27 +771,27 @@ fn tells() -> String {
             }],
             at: 0,
         },
-        Tells::ShowAt { at: 0 },
-        Tells::Append {
+        WebviewMessage::ShowAt { at: 0 },
+        WebviewMessage::Append {
             event: &events[0],
             summary,
         },
-        Tells::Older {
+        WebviewMessage::Older {
             events,
             widgets: &BTreeMap::new(),
             complete: false,
             range: None,
         },
-        Tells::Widgets {
+        WebviewMessage::Widgets {
             widgets: &BTreeMap::new(),
             complete: false,
             range: None,
         },
-        Tells::Turn {
+        WebviewMessage::Turn {
             seq,
             events: Some(events),
         },
-        Tells::Step {
+        WebviewMessage::Step {
             seq,
             step,
             widget: Some(&Widget {
@@ -829,96 +831,96 @@ fn tells() -> String {
                 ],
             }),
         },
-        Tells::Live { live: &live[0] },
-        Tells::Printed {
+        WebviewMessage::Live { live: &live[0] },
+        WebviewMessage::Printed {
             task: "text",
             printed: &printed,
         },
-        Tells::Workflow {
+        WebviewMessage::Workflow {
             task: "text",
             progress: &progress,
         },
-        Tells::Summary { summary },
-        Tells::Sending { messages },
-        Tells::Made {
+        WebviewMessage::Summary { summary },
+        WebviewMessage::Sending { messages },
+        WebviewMessage::Made {
             thread,
             made: &made,
         },
-        Tells::Subthreads {
+        WebviewMessage::Subthreads {
             thread,
             now: subthreads,
         },
-        Tells::Absent {
+        WebviewMessage::Absent {
             thread,
             absent: Some(&absent),
         },
-        Tells::Held {
+        WebviewMessage::Held {
             thread,
             held: held.first(),
         },
-        Tells::Permissions {
+        WebviewMessage::Permissions {
             thread,
             rows: &permissions,
         },
-        Tells::Look { look },
-        Tells::Names { names },
-        Tells::Computer {
+        WebviewMessage::Look { look },
+        WebviewMessage::Names { names },
+        WebviewMessage::Computer {
             name: Some("desk"),
             is_offline: true,
         },
-        Tells::Inset {
+        WebviewMessage::Inset {
             bottom: 8.,
             joined: true,
         },
-        Tells::Strip { on: true },
-        Tells::Corners {
+        WebviewMessage::Strip { on: true },
+        WebviewMessage::Corners {
             bottom_left: true,
             bottom_right: false,
         },
-        Tells::OnPanel { on: true },
-        Tells::Screens {
+        WebviewMessage::OnPanel { on: true },
+        WebviewMessage::Screens {
             thread: id(1),
             open: &[ScreenRef {
                 by: "text".into(),
                 id: "text".into(),
             }],
         },
-        Tells::Choose { number: Some(1) },
-        Tells::Answering {
+        WebviewMessage::Choose { number: Some(1) },
+        WebviewMessage::Answering {
             answer: Some(&Answering {
                 question: id(1),
                 text: "text".into(),
                 waits: Some("text".into()),
             }),
         },
-        Tells::Reply { text: "text" },
-        Tells::Find {
+        WebviewMessage::Reply { text: "text" },
+        WebviewMessage::Find {
             seq,
             words: &["text".into()],
         },
-        Tells::Settled {
+        WebviewMessage::Settled {
             about: About::Message,
             message: Some(id(1)),
             ended: Ended::Taken,
         },
-        Tells::SendNow,
-        Tells::Latest,
-        Tells::CopyMessage,
-        Tells::Dismiss,
-        Tells::SecretTold {
+        WebviewMessage::SendNow,
+        WebviewMessage::Latest,
+        WebviewMessage::CopyMessage,
+        WebviewMessage::Dismiss,
+        WebviewMessage::SecretTold {
             request: id(1),
             error: Some("text".into()),
         },
-        Tells::Frame {
+        WebviewMessage::Frame {
             id: 1,
             address: Some("text"),
         },
-        Tells::AppReply {
+        WebviewMessage::AppReply {
             id: 1,
             reply: &AppReply::Result(Value::Null),
         },
     ];
-    let written = Tells::inline(&Config::new());
+    let written = WebviewMessage::inline(&Config::new());
     assert_eq!(every.len(), split(&written, " | ").len(), "one of each");
     listed("tells", &every)
 }
@@ -950,7 +952,7 @@ fn views() -> String {
         html: "%HTML%".into(),
         code: "%CODE%".into(),
     };
-    let looks = [true, false].map(|is_dark| Look::of(Theme::System, is_dark));
+    let looks = [true, false].map(|is_dark| ThemePalette::of(Theme::System, is_dark));
     let options = looks.map(|look| (look.page_theme(), look.page_style()));
     let mut documents = json!(options.each_ref().map(|(theme, style)| {
         let document = files.document(&DocumentOptions {
@@ -980,8 +982,8 @@ fn types() -> String {
         .with::<PrCardView>()
         .with::<subthreads::Now>()
         .with::<Tone>()
-        .with::<Said>()
-        .with::<Tells<'static>>()
+        .with::<WebviewCall>()
+        .with::<WebviewMessage<'static>>()
         .with::<FrameCommand<'static>>()
         .with::<FrameEvent>()
         .with::<PageEvent>()

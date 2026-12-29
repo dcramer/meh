@@ -3,7 +3,7 @@ use gpui_kit::{
     component::input::{InputEvent, InputState},
     *,
 };
-use meh_client::{find::is_many, sidebar::Page};
+use meh_client::{filter_threshold::is_many, sidebar::Page};
 use meh_link::thread_search::score;
 use std::collections::BTreeMap;
 

@@ -11,9 +11,8 @@ use crate::{
 };
 use gpui_kit::{component::scroll::ScrollableElement as _, prelude::FluentBuilder as _, *};
 use meh_client::{
-    devices,
-    reach::{self, Reach},
-    words,
+    devices, formatting,
+    reachability::{self, Reachability},
 };
 use meh_desktop::{
     device_role::DeviceRole,
@@ -614,7 +613,7 @@ impl Shell {
         let new = self.adding.iter().filter(is_new);
         let names: Vec<_> = new.map(|it| self.name_of_added(it, cx)).collect();
         if !names.is_empty() {
-            self.done_unseen(format!("{} added", words::all(&names)), cx);
+            self.done_unseen(format!("{} added", formatting::all(&names)), cx);
         }
     }
 
@@ -772,7 +771,9 @@ impl Shell {
         let Some((_, new)) = self.adds_a_device() else {
             return (title, vec![]);
         };
-        if self.hub.read(cx).reach() == Reach::OnlyItself && new.view.needs_others_to_connect() {
+        if self.hub.read(cx).reach() == Reachability::OnlyItself
+            && new.view.needs_others_to_connect()
+        {
             return (title, self.render_only_itself(cx));
         }
         match &new.view {
@@ -841,7 +842,7 @@ impl Shell {
             "Other devices can't connect to {}",
             self.hub.read(cx).gateway_name()
         );
-        let mut content = vec![notice(title, reach::ISNT_ON_A_NETWORK, cx)];
+        let mut content = vec![notice(title, reachability::ISNT_ON_A_NETWORK, cx)];
         content.extend(self.render_here(cx));
         content.push(self.foot(None, vec![ui::get_tailscale(cx).into_any_element()], cx));
         content
@@ -863,7 +864,7 @@ impl Shell {
     fn ways_in(&self, code: &NewCode, cx: &App) -> Vec<String> {
         let hub = self.hub.read(cx);
         let gateway = hub.link.as_ref().map(|link| link.paired().gateway);
-        let now = gateway.map_or(&[][..], |id| reach::addresses(&hub.index, id));
+        let now = gateway.map_or(&[][..], |id| reachability::addresses(&hub.index, id));
         match now {
             [] => code.addresses.clone(),
             now => now.to_vec(),

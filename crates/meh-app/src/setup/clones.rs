@@ -10,8 +10,8 @@ use crate::{
     ui::{self, Weight, busy, field, text, trouble_line},
 };
 use gpui_kit::*;
-use meh_client::acts::{Ended, NotDone};
-use meh_client::{query::Shows, words};
+use meh_client::actions::{Ended, NotDone};
+use meh_client::{formatting, query::Shows};
 use meh_link::api::{
     CloneFolders, WorkerInfo,
     devices::{GetCloneFolders, UseCloneFolder},
@@ -148,7 +148,7 @@ impl Shell {
             (None, Some(why)) => content.push(trouble_line(&why, cx)),
             (Some(folders), _) => {
                 let found = folders.found.iter().map(|folder| {
-                    let has = words::count(folder.repositories as u64, "repo");
+                    let has = formatting::count(folder.repositories as u64, "repo");
                     (folder.path.clone(), format!("{has} there now"))
                 });
                 let own = (!folders.own.is_empty())
@@ -194,11 +194,14 @@ impl Shell {
         its.sort_by_key(|name| name.to_lowercase());
         let label = match &its[..] {
             [name] => format!("Move {name} there"),
-            several => format!("Move {} there", words::count(several.len() as u64, "repo")),
+            several => format!(
+                "Move {} there",
+                formatting::count(several.len() as u64, "repo")
+            ),
         };
         let names = match its.len() {
             1 => String::new(),
-            _ => words::all(&its),
+            _ => formatting::all(&its),
         };
         Some(self.move_switch(label, names, moves, cx))
     }

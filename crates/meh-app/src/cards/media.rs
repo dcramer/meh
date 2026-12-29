@@ -10,9 +10,9 @@ use gpui_kit::*;
 use meh_client::{
     blocks,
     files::{self, Linked},
-    frames,
-    said::BlockRef,
+    html_frames,
     tabs::Key,
+    webview_inbound::BlockRef,
 };
 use meh_proto::{cards::Kind, id::ThreadId};
 use serde_json::{Value, json};
@@ -206,7 +206,7 @@ impl MediaView {
                     seq: *seq,
                     index: *index,
                 };
-                let name = format!("Save {}", frames::file_name(block));
+                let name = format!("Save {}", html_frames::file_name(block));
                 Some(
                     ui::icon_button("save-file", "download", name, ctx.holes, cx)
                         .occlude()

@@ -1,4 +1,4 @@
-use crate::words;
+use crate::formatting;
 use meh_link::api::usage::{SpentOn, Stretch};
 
 const MINUTE: u64 = 60_000;
@@ -61,10 +61,12 @@ pub fn of_time(all: &[Stretch], now: u64) -> Option<Time> {
         (heading(SpentOn::Waiting), on(SpentOn::Waiting)),
     ];
     let waits = waits.into_iter().filter(|(_, ms)| *ms >= MINUTE);
-    let waits: Vec<_> = waits.map(|(name, ms)| (name, words::spent(ms))).collect();
+    let waits: Vec<_> = waits
+        .map(|(name, ms)| (name, formatting::spent(ms)))
+        .collect();
     if waits.is_empty() {
         return Some(Time {
-            says: format!("Worked {}", words::spent(worked)),
+            says: format!("Worked {}", formatting::spent(worked)),
             waited: None,
         });
     }
@@ -72,18 +74,18 @@ pub fn of_time(all: &[Stretch], now: u64) -> Option<Time> {
     let end = if is_going {
         "Now".to_owned()
     } else {
-        words::when(to_ms, now)
+        formatting::when(to_ms, now)
     };
-    let first = (heading(SpentOn::Work), words::spent(worked));
+    let first = (heading(SpentOn::Work), formatting::spent(worked));
     Some(Time {
         says: format!(
             "Worked {} of {}",
-            words::spent(worked),
-            words::spent(to_ms.saturating_sub(from_ms))
+            formatting::spent(worked),
+            formatting::spent(to_ms.saturating_sub(from_ms))
         ),
         waited: Some(Waited {
             rows: std::iter::once(first).chain(waits).collect(),
-            ends: [words::when(from_ms, now), end],
+            ends: [formatting::when(from_ms, now), end],
             parts,
             is_going,
         }),
@@ -130,7 +132,7 @@ impl Waited {
                 spent,
                 share: (to - from) as f32 / most as f32,
                 needs_you: self.is_going && at == is_last && last.spent == SpentOn::You,
-                says: format!("{}: {}", heading(spent), words::spent(ms)),
+                says: format!("{}: {}", heading(spent), formatting::spent(ms)),
             }
         });
         slices.collect()

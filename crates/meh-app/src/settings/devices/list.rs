@@ -15,7 +15,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     devices::{self, Home, Shows},
-    words::{self, capital},
+    formatting::{self, capital},
 };
 use meh_link::{
     api::devices::DeviceIs,
@@ -276,7 +276,7 @@ impl Shell {
             about.push(format!("{online} of {} online", systems.len()));
         }
         if updates > 0 && !is_open {
-            about.push(words::count(updates, "update"));
+            about.push(formatting::count(updates, "update"));
         }
         let mut warnings = Warnings::default();
         warnings.add_shortages(&short_of);

@@ -1,14 +1,14 @@
 use super::*;
 use crate::{
-    board::{Happened, Stores, tests::board},
+    client_state::{Happened, Stores, tests::board},
     crashes::{CRASH_WINDOW, MAX_CRASHES},
-    link::says::Says,
+    link::stub_gateway::Says,
     local::LocalStore,
-    look::Theme,
     mock::{Mock, Pacing, Scenario},
     models::tests::model,
     sidebar::tests::Bench as Threads,
-    tells::Platform,
+    theme::Theme,
+    webview_outbound::Platform,
 };
 use meh_link::{
     api::{ErrorCode, WorkerInfo, agents::ModelsOf},
@@ -45,7 +45,7 @@ impl View for Page {
 
 struct Bench {
     page: Conversation<Page>,
-    board: Board,
+    board: ClientState,
     came: UnboundedReceiver<Came>,
     gates: Gates,
     asked: u64,
@@ -64,7 +64,7 @@ fn bench(threads: Threads) -> Bench {
         this_device: "this device",
         traces: true,
     };
-    let (page, came) = Conversation::new(Page::default(), own, Copies::default());
+    let (page, came) = Conversation::new(Page::default(), own, ThreadCache::default());
     let (board, happened) = board(threads);
     let mut bench = Bench {
         page,
@@ -80,7 +80,7 @@ fn bench(threads: Threads) -> Bench {
 
 fn around() -> Around {
     Around {
-        look: Look::of(Theme::System, true),
+        look: ThemePalette::of(Theme::System, true),
         pace: 1.,
         workers_here: BTreeSet::new(),
     }
@@ -679,7 +679,7 @@ async fn a_turn_that_runs_is_still_here_when_the_app_starts_again_without_a_gate
     let thread = threads.thread("a", |_| {});
     let mut bench = bench(threads);
     let local = LocalStore::open(&folder);
-    bench.page.copies = Copies::on(&local);
+    bench.page.copies = ThreadCache::on(&local);
     bench.ready();
     bench.lists(thread, |summary| {
         summary.patch("running", true);
@@ -701,7 +701,7 @@ async fn a_turn_that_runs_is_still_here_when_the_app_starts_again_without_a_gate
     assert_eq!(whole.events.len(), 5);
     local.waits();
 
-    let again = Copies::on(&LocalStore::open(&folder));
+    let again = ThreadCache::on(&LocalStore::open(&folder));
     assert_eq!(
         again.open(thread).0,
         Some(whole),
@@ -834,7 +834,7 @@ async fn a_large_cached_thread_loads_only_its_tail_and_pages_older_from_local_th
     assert_eq!(loaded.len(), 1);
     let initial_events = loaded[0]["events"].as_array().unwrap();
     assert!(
-        initial_events.len() <= crate::copies::INITIAL_EVENTS,
+        initial_events.len() <= crate::thread_cache::INITIAL_EVENTS,
         "got {} events",
         initial_events.len()
     );
@@ -1311,7 +1311,7 @@ async fn a_page_hears_only_what_changed_around_it() {
     bench.told_all();
     bench.is_in(around());
     assert_eq!(bench.told_all(), [] as [Value; 0]);
-    let look = Look::of(Theme::System, false);
+    let look = ThemePalette::of(Theme::System, false);
     bench.is_in(Around { look, ..around() });
     let light = json!({"tell": "look", "look": look});
     assert_eq!(bench.told_all(), [light]);
@@ -1425,14 +1425,14 @@ async fn a_key_you_type_is_only_in_its_request_and_the_page_hears_how_it_went() 
     let folder = meh_testing::TestDir::new();
     let index = std::mem::take(&mut bench.board.index);
     let link = bench.board.link.clone();
-    let (mut board, _happened) = Board::new(Stores::open(&folder).unwrap());
+    let (mut board, _happened) = ClientState::new(Stores::open(&folder).unwrap());
     (board.index, board.link) = (index, link);
     bench.board = board;
     bench.ready();
     bench.shows(thread, vec![skips(1, 1)]);
     let give = json!({"call": "giveSecret", "request": request, "value": value});
-    let read = |said: &Value| serde_json::from_value::<Said>(said.clone());
-    assert!(said::decides(&give));
+    let read = |said: &Value| serde_json::from_value::<WebviewCall>(said.clone());
+    assert!(webview_inbound::decides(&give));
     assert!(!format!("{:?}", read(&give).unwrap()).contains(value));
     let odd = json!({"call": "giveSecret", "request": 5, "value": value});
     let why = read(&odd).unwrap_err().to_string();
@@ -1721,9 +1721,12 @@ async fn a_page_made_again_after_it_kept_crashing_shows() {
 async fn an_edit_thats_refused_goes_on_so_leaving_it_lets_the_message_go() {
     let mut bench = bench(Threads::new());
     let message = MessageId::made_at(1);
-    let (begins, leaves) = (Said::BeginEdit { message }, Said::LeaveEdit { message });
+    let (begins, leaves) = (
+        WebviewCall::BeginEdit { message },
+        WebviewCall::LeaveEdit { message },
+    );
     let text = "/goal clear".to_owned();
-    let saves = Said::EditMessage { message, text };
+    let saves = WebviewCall::EditMessage { message, text };
     let edit = bench.page.edit_of(&begins);
     assert_eq!(bench.page.edit_of(&saves), edit);
     bench.comes(What::Settled(saves.about(), Ended::Refused, edit));

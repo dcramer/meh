@@ -15,9 +15,9 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
-    compose, extensions, project_name, questions,
+    compose, extensions, formatting, project_name, questions,
     sidebar::{self, Group, Marks, Page, Row, Section},
-    skills, words,
+    skills,
 };
 use meh_link::api::threads::{
     ArchiveThread, DeleteThread, DetachThread, PinThread, RenameThread, RestoreThread,
@@ -778,7 +778,7 @@ impl Shell {
         let what = match below {
             0 => "Its conversation".to_owned(),
             1 => "It and its subthread".to_owned(),
-            _ => format!("It and its {}", words::count(below, "subthread")),
+            _ => format!("It and its {}", formatting::count(below, "subthread")),
         };
         let commits = questions::commits_after_deleting(&hub.index, thread);
         let when = if online {

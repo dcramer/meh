@@ -9,8 +9,8 @@ use crate::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
-    acts::Ended,
-    board::Board,
+    actions::Ended,
+    client_state::ClientState,
     connectors,
     query::{Fresh, LiveQuery, SAYS_LOADING_AFTER, Shows},
     sidebar::Page,
@@ -85,7 +85,7 @@ fn page(extension: ExtensionId, page: Option<PageId>, at: Option<Value>) -> Look
 }
 
 impl Look {
-    fn new(board: &Board, Of { id, part }: Of, at: Option<Value>) -> Self {
+    fn new(board: &ClientState, Of { id, part }: Of, at: Option<Value>) -> Self {
         match part {
             Part::Settings => Self::Settings(board.shows(settings(id, at))),
             Part::Page(its) => Self::Page(board.shows(page(id, its, at))),

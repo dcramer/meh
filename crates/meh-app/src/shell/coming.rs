@@ -2,8 +2,8 @@ use super::{At, Shell, TabFocus};
 use crate::hub::Status;
 use gpui_kit::*;
 use meh_client::{
-    board::Brought,
-    returning::{Left, Place, Returning},
+    client_state::Brought,
+    session_restore::{Left, Place, SessionRestore},
     tabs::Tab,
 };
 use meh_desktop::prefs::Prefs;
@@ -30,14 +30,14 @@ impl Coming {
     }
 }
 
-pub(super) fn returning_to(prefs: &Prefs) -> Option<Returning> {
+pub(super) fn returning_to(prefs: &Prefs) -> Option<SessionRestore> {
     let used_ms = prefs.used_ms?;
     let left = Left {
         at_ms: used_ms,
         used_ms,
         was_over: prefs.was_over,
     };
-    Returning::after(left, meh_client::now_ms())
+    SessionRestore::after(left, meh_client::now_ms())
 }
 
 impl Shell {
@@ -59,7 +59,7 @@ impl Shell {
             returning.has_a_fresh_list();
         }
         let now = Instant::now();
-        let to = Returning::goes_to(&mut self.returning, &hub.board, hub.device, open, now);
+        let to = SessionRestore::goes_to(&mut self.returning, &hub.board, hub.device, open, now);
         match to {
             Some(Place::Thread(thread)) => self.moves_to(At::Thread(thread), window, cx),
             Some(Place::New(project)) => self.moves_to(At::New(Some(project)), window, cx),

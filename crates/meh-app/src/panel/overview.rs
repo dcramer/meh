@@ -14,10 +14,10 @@ use crate::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
+    formatting,
     overview::{self, Buttons, NOTHING_YET, Row, icon_or_puzzle},
     tabs::{Key, Tab, is_same_key, read_url},
     views::CHANGE,
-    words,
 };
 use meh_proto::{
     artifact::Artifact,
@@ -212,7 +212,7 @@ impl Shell {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let when = row.when(words::ago);
+        let when = row.when(formatting::ago);
         let Row { tab, about, .. } = row;
         self.render_opens(
             id,

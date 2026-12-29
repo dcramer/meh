@@ -111,14 +111,14 @@ the same screen size.
 
 | | Desktop | iOS and Android |
 | --- | --- | --- |
-| Colours | [`meh-client`](crates/meh-client/src/look.rs) | The same, which `mise types` writes |
+| Colours | [`meh-client`](crates/meh-client/src/theme.rs) | The same, which `mise types` writes |
 | Type, marks, buttons | [`ui.rs`](crates/meh-app/src/ui.rs) | [`Type.swift`](ios/Meh/Type.swift), [`Kit.swift`](ios/Meh/Kit.swift), [`Type.kt`](android/app/src/main/java/tools/meh/phone/Type.kt), [`Kit.kt`](android/app/src/main/java/tools/meh/phone/Kit.kt) |
 | Corners | [`ui.rs`](crates/meh-app/src/ui.rs) | [`corners.rs`](crates/meh-client/src/corners.rs), which `mise types` writes |
 | Icons | Lucide, and [`logos`](crates/meh-app/logos) | The same Lucide pack, and meh's drawings in [`Icons`](ios/Meh/Assets.xcassets/Icons). An extension brings its own as `icon.svg` |
 
 ## Colors
 
-- **A theme is nine colours,** in [`palettes.rs`](crates/meh-client/src/look/palettes.rs), and each app has its own choice. The
+- **A theme is nine colours,** in [`palettes.rs`](crates/meh-client/src/theme/palettes.rs), and each app has its own choice. The
   rest follows from them, so never write a colour in an app. The ones above are Meh Dark and Meh Light.
 - **Night and day** (`primary`, `secondary`) are for the site, the drawings and the icon. There, amber is a ground to draw
   on, not for links or lines.
@@ -154,7 +154,7 @@ the same screen size.
 - **What doesn't fit ends in "…",** with all of it in the tooltip. A mark always stays, and a host loses its start, since half
   a name could pass for another.
 - **Up to eight things are a plain list.** More get a search, and a menu then shows five. `is_many` in
-  [`find.rs`](crates/meh-client/src/find.rs) decides.
+  [`filter_threshold.rs`](crates/meh-client/src/filter_threshold.rs) decides.
 
 ## Elevation & Depth
 

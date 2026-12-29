@@ -1,4 +1,7 @@
-use crate::{asks, connectors, extensions, provider_keys::provider_icon, sign_ins, skills, words};
+use crate::{
+    connectors, device_alerts, extensions, formatting, provider_keys::provider_icon, sign_ins,
+    skills,
+};
 use meh_link::{
     api::{
         Index,
@@ -128,14 +131,17 @@ fn of_devices(about: TrustAlert, devices: &[DeviceId], names: &[String]) -> (Log
         (_, [only]) => Logo::Device(*only),
         _ => Logo::Devices,
     };
-    (logo, asks::line(asks::About::Concern(about), names))
+    (
+        logo,
+        device_alerts::line(device_alerts::About::Concern(about), names),
+    )
 }
 
 fn of_updates(devices: &[DeviceId], names: &[String]) -> (Logo, String) {
     match (devices, names) {
         ([only], [name]) => (Logo::Device(*only), format!("{name} didn't update")),
         _ => {
-            let devices = words::count(names.len() as u64, "device");
+            let devices = formatting::count(names.len() as u64, "device");
             (Logo::Devices, format!("{devices} didn't update"))
         }
     }
@@ -144,7 +150,7 @@ fn of_updates(devices: &[DeviceId], names: &[String]) -> (Logo, String) {
 pub(crate) fn which(index: &Index, devices: &[DeviceId]) -> String {
     match devices {
         [only] => index.state.device_name(*only),
-        several => words::count(several.len() as u64, "device"),
+        several => formatting::count(several.len() as u64, "device"),
     }
 }
 
@@ -195,7 +201,7 @@ fn of_profile(index: &Index, profile: ProfileId, on: &[DeviceId]) -> Option<(Log
     let place = match on {
         [only] if has_others => format!(" on {}", index.state.device_name(*only)),
         [] | [_] => String::new(),
-        several => format!(" on {}", words::count(several.len() as u64, "device")),
+        several => format!(" on {}", formatting::count(several.len() as u64, "device")),
     };
     Some((Logo::Agent(its.harness), format!("{words}{place}")))
 }
@@ -217,7 +223,7 @@ fn of_extensions(index: &Index, whats: &[What]) -> (Logo, String) {
             (logo, format!("{name} isn't set up"))
         }
         several => {
-            let extensions = words::count(several.len() as u64, "extension");
+            let extensions = formatting::count(several.len() as u64, "extension");
             (Logo::Extensions, format!("{extensions} aren't set up"))
         }
     }

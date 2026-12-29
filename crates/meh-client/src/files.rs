@@ -1,4 +1,4 @@
-pub mod in_view;
+pub mod view_files;
 
 use crate::link::Link;
 use meh_link::{

@@ -1,9 +1,8 @@
 use crate::{
-    board::Ended,
-    changes::{Change, Shown},
+    client_state::Ended,
     link::{Asked, Link},
+    pending_changes::{Change, Shown},
 };
-use kept::Kept;
 use meh_link::{api::ErrorCode, client::ClientError};
 use meh_proto::id::ThreadId;
 use serde::{Deserialize, Serialize};
@@ -11,9 +10,10 @@ use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
 };
+use storage::Kept;
 use tokio::sync::oneshot;
 
-mod kept;
+mod storage;
 #[cfg(test)]
 mod tests;
 

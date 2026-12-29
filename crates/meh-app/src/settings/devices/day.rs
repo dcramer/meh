@@ -1,7 +1,7 @@
 use super::load::PANE;
 use crate::{look::look, shell::Shell, ui};
 use gpui_kit::*;
-use meh_client::{load::Step, words::clock};
+use meh_client::{formatting::clock, load::Step};
 use meh_link::system_load::{LoadSample, ResourcePressure, SystemLoad, memory_size};
 
 const LABEL: f32 = 16.;

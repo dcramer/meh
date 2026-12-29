@@ -11,9 +11,9 @@ use crate::{
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
+    formatting::bytes,
     load::{self, ThreadLine},
     query::Shows,
-    words::bytes,
 };
 use meh_link::system_load::{LoadReport, ResourcePressure, SystemLoad, disk_size};
 use meh_proto::id::DeviceId;
@@ -62,7 +62,7 @@ pub(super) fn says(load: &SystemLoad, what: ResourcePressure) -> Says {
 }
 
 fn wanted(load: &SystemLoad) -> String {
-    let cores = meh_client::words::count(load.cores.into(), "core");
+    let cores = meh_client::formatting::count(load.cores.into(), "core");
     format!("Load {:.0} on {cores}", load.average)
 }
 

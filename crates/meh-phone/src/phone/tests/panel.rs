@@ -3,7 +3,7 @@ mod overview;
 mod page;
 
 use super::*;
-use meh_client::link::says::Says;
+use meh_client::link::stub_gateway::Says;
 use meh_link::api::views::{Inside, Looked, Place, Saw};
 use meh_proto::ui::{Around, Button, Icon, Row, Search, View};
 

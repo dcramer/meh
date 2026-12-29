@@ -1,4 +1,4 @@
-use meh_client::{board::Board, drafts::Of};
+use meh_client::{client_state::ClientState, drafts::Of};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -12,7 +12,7 @@ impl Writing {
         self.set
     }
 
-    pub fn starts_over(&mut self, board: &Board) -> Value {
+    pub fn starts_over(&mut self, board: &ClientState) -> Value {
         self.set += 1;
         let drafts = board.drafts();
         let all = || drafts.iter().filter_map(|(of, _)| Some((of.key()?, of)));
@@ -27,13 +27,13 @@ impl Writing {
     }
 }
 
-fn files(board: &Board, of: &Of) -> Value {
+fn files(board: &ClientState, of: &Of) -> Value {
     let all = board.drafts().attached(of).iter();
     all.map(|file| json!({"id": file.id, "name": file.name, "path": file.path()}))
         .collect()
 }
 
-pub fn attached(board: &Board, of: &Of) -> Value {
+pub fn attached(board: &ClientState, of: &Of) -> Value {
     json!({"heard": "attached", "key": of.key(), "attached": files(board, of)})
 }
 
@@ -41,12 +41,12 @@ pub fn back(of: &Of, words: &str) -> Value {
     json!({"heard": "put_back", "key": of.key(), "words": words})
 }
 
-pub fn taken(board: &Board, of: &Of, words: &str) -> [Value; 2] {
+pub fn taken(board: &ClientState, of: &Of, words: &str) -> [Value; 2] {
     let take = json!({"heard": "take", "key": of.key(), "words": words});
     [take, attached(board, of)]
 }
 
-pub fn replaced(board: &Board, of: &Of, text: &str) -> [Value; 2] {
+pub fn replaced(board: &ClientState, of: &Of, text: &str) -> [Value; 2] {
     let draft = json!({"heard": "replace_draft", "key": of.key(), "text": text});
     [draft, attached(board, of)]
 }

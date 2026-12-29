@@ -8,9 +8,9 @@ use crate::{
 use gpui_kit::*;
 use meh_client::{
     activity::Asked,
+    formatting,
     provider_keys::could_start_with,
     usage::{self, DAYS_SHOWN, Day, Used},
-    words,
 };
 use meh_proto::id::ProfileId;
 
@@ -44,7 +44,7 @@ impl Shell {
             let row = row.child(ui::quiet("Nothing used", cx)).children(start);
             return section_with(title, div(), [row.id("used")]);
         }
-        let tokens = format!("{} tokens", words::tokens(used.tokens));
+        let tokens = format!("{} tokens", formatting::tokens(used.tokens));
         let mut all = match &used.billed {
             Some(cost) => format!("{cost}, {tokens}"),
             None => tokens,
@@ -80,7 +80,7 @@ impl Shell {
             let to = At::Thread(heavy.thread);
             Row::new(heavy.title)
                 .detail(heavy.project)
-                .state(words::tokens(heavy.tokens), cx)
+                .state(formatting::tokens(heavy.tokens), cx)
                 .opens(
                     ("heavy", at),
                     cx.listener(move |shell, _, window, cx| shell.go(to, window, cx)),
@@ -98,7 +98,7 @@ impl Shell {
         let peak = days.iter().position(|day| day.tokens == most);
         let columns = days.iter().enumerate().map(|(at, day)| {
             let share = day.tokens as f32 / most.max(1) as f32;
-            let tokens = words::tokens(day.tokens);
+            let tokens = formatting::tokens(day.tokens);
             let label = (peak == Some(at)).then(|| {
                 ui::quiet(tokens.clone(), cx)
                     .text_size(px(12.))
@@ -133,7 +133,7 @@ impl Shell {
         });
         let told: Vec<_> = days
             .iter()
-            .map(|day| format!("{} on {}", words::tokens(day.tokens), day.name))
+            .map(|day| format!("{} on {}", formatting::tokens(day.tokens), day.name))
             .collect();
         div()
             .id("days")

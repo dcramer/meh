@@ -2,7 +2,7 @@ use crate::shell::{At, Shell};
 use gpui_kit::*;
 use meh_client::{
     answers::Answer,
-    board::{Changed, FilledIn, Problem},
+    client_state::{Changed, FilledIn, Problem},
 };
 use meh_proto::id::{MessageId, ProjectId, ThreadId};
 

@@ -11,8 +11,8 @@ use gpui_kit::*;
 use meh_client::{
     connectors::{self, Row as SignIn},
     extensions::icon_of,
+    formatting,
     link::needs_a_newer_mehd,
-    words,
 };
 use meh_link::{
     api::{
@@ -482,7 +482,7 @@ impl Shell {
             if matches!(test, Some(TestReport::Sending)) {
                 *test = answer.map(|answer| {
                     TestReport::Done(match answer {
-                        Ok(_) => format!("Arrived at {}.", words::clock(meh_client::now_ms())),
+                        Ok(_) => format!("Arrived at {}.", formatting::clock(meh_client::now_ms())),
                         Err(why) => sentence(&why.words()),
                     })
                 });

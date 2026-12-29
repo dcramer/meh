@@ -2,7 +2,7 @@
 mod tests;
 
 use crate::{
-    find::is_many,
+    filter_threshold::is_many,
     skills::Chosen,
     system::{System, device_icon},
 };

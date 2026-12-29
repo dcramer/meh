@@ -15,8 +15,8 @@ use crate::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{component::input::InputState, *};
 use meh_client::{
+    formatting,
     views::{Leads, SelectControl, To, leads_to},
-    words,
 };
 use meh_link::thread_search;
 use meh_proto::{
@@ -154,7 +154,7 @@ pub(crate) fn render_view<H: ViewHost>(
             first,
             last,
         } => {
-            let say = |at: usize| words::tokens(values[at].max(0.) as u64);
+            let say = |at: usize| formatting::tokens(values[at].max(0.) as u64);
             let holes = host.holes();
             numbers::bars(label, values, [first, last], say, &holes, cx)
         }

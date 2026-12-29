@@ -2,10 +2,11 @@
 mod tests;
 
 use crate::{
+    formatting,
     harness::models_by,
     now_ms,
     query::{Fresh, Shows},
-    sign_ins, words,
+    sign_ins,
 };
 use meh_link::{
     api::{
@@ -28,7 +29,7 @@ pub const WHAT_MODELS_ARE_FOR: &str =
     "What you and your agents can pick. Prices are per million tokens.";
 pub const KEPT_BY_THE_GATEWAY: &str =
     "Your gateway keeps it for all your devices. It can't be read back.";
-const NEW_FOR_MS: u64 = 30 * words::DAY_MS;
+const NEW_FOR_MS: u64 = 30 * formatting::DAY_MS;
 const OPEN_AT_ONCE: usize = 2;
 const MICROS: u64 = 1_000_000;
 const TRAINS: &str = "Trains on what you send";
@@ -156,7 +157,7 @@ fn only(state: &State, agent: Harness) -> Option<String> {
     let makers = state.about(agent.slug())?.agent.as_ref()?.makers.clone();
     let makes = makers.iter().map(|maker| models_by(maker));
     let makes: Vec<_> = makes.map(str::to_owned).collect();
-    (!makes.is_empty()).then(|| format!("Its {} models", words::all(&makes)))
+    (!makes.is_empty()).then(|| format!("Its {} models", formatting::all(&makes)))
 }
 
 pub fn about_agent(index: &Index, its: &KeysAgent) -> Option<String> {

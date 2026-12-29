@@ -1,6 +1,6 @@
 use crate::sign_ins;
 use meh_client::{
-    board::Board,
+    client_state::ClientState,
     notifications::{History, many_finished},
 };
 use meh_link::api::{
@@ -18,25 +18,25 @@ pub struct Notifications {
 }
 
 impl Notifications {
-    pub fn may_ring(&mut self, board: &Board, on: bool) {
+    pub fn may_ring(&mut self, board: &ClientState, on: bool) {
         if self.may_ring.replace(on) != Some(on) {
             self.say_what_rings(board);
         }
     }
 
-    pub fn registers(&mut self, board: &Board, push: Option<PushRegistration>) {
+    pub fn registers(&mut self, board: &ClientState, push: Option<PushRegistration>) {
         if self.push.as_ref() != Some(&push) {
             self.push = Some(push);
             self.send_push_registration(board);
         }
     }
 
-    pub fn is_back(&self, board: &Board) {
+    pub fn is_back(&self, board: &ClientState) {
         self.say_what_rings(board);
         self.send_push_registration(board);
     }
 
-    fn say_what_rings(&self, board: &Board) {
+    fn say_what_rings(&self, board: &ClientState) {
         if let Some(on) = self.may_ring {
             board.says(SayWhatRings {
                 needs_you: on,
@@ -45,7 +45,7 @@ impl Notifications {
         }
     }
 
-    fn send_push_registration(&self, board: &Board) {
+    fn send_push_registration(&self, board: &ClientState) {
         if let Some(push) = self.push.clone() {
             board.says(RegisterPush { push });
         }
@@ -75,7 +75,7 @@ impl Notifications {
         }
     }
 
-    pub fn follow(&mut self, board: &Board, is_looked_at: bool, now_ms: u64) {
+    pub fn follow(&mut self, board: &ClientState, is_looked_at: bool, now_ms: u64) {
         if let Some(history) = &mut self.history {
             history.follow(board, now_ms);
             if is_looked_at {
@@ -84,11 +84,11 @@ impl Notifications {
         }
     }
 
-    pub fn reads(&self, board: &mut Board, ids: Vec<String>) {
+    pub fn reads(&self, board: &mut ClientState, ids: Vec<String>) {
         board.read_notifications(ids, self.history.as_ref());
     }
 
-    pub fn turns(&mut self, board: &mut Board, entry: String) {
+    pub fn turns(&mut self, board: &mut ClientState, entry: String) {
         let turned = self.history.as_mut().map(|all| all.turns(&entry));
         if turned.unwrap_or_default() {
             self.reads(board, vec![entry]);

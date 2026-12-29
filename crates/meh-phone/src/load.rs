@@ -1,8 +1,9 @@
 use meh_client::{
-    board::Board,
-    disk, load,
+    client_state::ClientState,
+    disk,
+    formatting::{bytes, clock, count},
+    load,
     query::{LiveQuery, Shows},
-    words::{bytes, clock, count},
 };
 use meh_link::{
     api::{Index, devices::GetLoad},
@@ -19,7 +20,7 @@ pub struct DeviceLoad {
 }
 
 impl DeviceLoad {
-    pub fn looks_at(&mut self, board: &Board, device: Option<DeviceId>) {
+    pub fn looks_at(&mut self, board: &ClientState, device: Option<DeviceId>) {
         let shown = self.shown.as_ref();
         match shown.filter(|its| Some(its.of().device) == device) {
             Some(shown) => shown.is_old(),
@@ -33,7 +34,7 @@ impl DeviceLoad {
         }
     }
 
-    pub fn news(&self, board: &Board, is_looked_at: bool, now_ms: u64) -> Option<Value> {
+    pub fn news(&self, board: &ClientState, is_looked_at: bool, now_ms: u64) -> Option<Value> {
         let shown = self.shown.as_ref()?;
         let (device, load) = (shown.of().device, shown.seen(is_looked_at));
         Some(said(&board.index, device, &load, board.as_of(), now_ms))
@@ -282,7 +283,7 @@ fn said(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_client::{board::Stores, link::says::Says, query::Fresh};
+    use meh_client::{client_state::Stores, link::stub_gateway::Says, query::Fresh};
     use meh_link::{
         api::{News, endpoint::Endpoint},
         storage_usage::{HostStorage, ThreadStorage},
@@ -343,7 +344,7 @@ mod tests {
             counts.fetch_add(1, Ordering::Relaxed);
             Ok(json!(LoadReport::default()))
         });
-        let (mut board, mut happened) = Board::new(Stores::memory());
+        let (mut board, mut happened) = ClientState::new(Stores::memory());
         board.connects(says.link());
         board.hears(News::All {
             index: Box::default(),

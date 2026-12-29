@@ -5,8 +5,8 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{
-    board::Problem,
-    devices::{Asked, Trials},
+    client_state::Problem,
+    devices::{Asked, UpdateProving},
 };
 use meh_desktop::{
     bundled_builds::{self, BundledBuild},
@@ -64,7 +64,7 @@ pub struct AppUpdates {
     updater: Option<Arc<Updater>>,
     pub standing: Standing,
     pub carried: Vec<BundledBuild>,
-    pub trials: Trials,
+    pub trials: UpdateProving,
     asked: BTreeMap<DeviceId, (Asked, Task<()>)>,
     prepared: Option<(Prepared, Newer)>,
     unprepared: Option<Unprepared>,
@@ -82,7 +82,7 @@ impl AppUpdates {
             updater: updater.map(Arc::new),
             standing,
             carried: vec![],
-            trials: Trials::default(),
+            trials: UpdateProving::default(),
             asked: BTreeMap::new(),
             prepared: None,
             unprepared: None,

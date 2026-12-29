@@ -10,7 +10,7 @@ use crate::{
     ui::{self, Weight},
 };
 use gpui_kit::*;
-use meh_client::{activity::Asked, project_icon, sidebar::Page, words};
+use meh_client::{activity::Asked, formatting, project_icon, sidebar::Page};
 use meh_link::{
     api::{
         projects::RemoveProject,
@@ -91,13 +91,13 @@ impl Shell {
             return if on.is_empty() {
                 "Folder".into()
             } else {
-                format!("Folder on {}", words::all(&on))
+                format!("Folder on {}", formatting::all(&on))
             };
         }
         if on.is_empty() {
             "No remote".into()
         } else {
-            format!("Only on {}, because it has no remote", words::all(&on))
+            format!("Only on {}, because it has no remote", formatting::all(&on))
         }
     }
 
@@ -164,7 +164,7 @@ fn what_goes_with_it(mut connectors: Vec<String>) -> String {
     let also = match connectors.len() {
         0 => String::new(),
         1 => format!(" Its connector {} goes too.", connectors[0]),
-        _ => format!(" Its connectors {} go too.", words::all(&connectors)),
+        _ => format!(" Its connectors {} go too.", formatting::all(&connectors)),
     };
     format!(
         "It's gone from meh on every device.{also} Its folders and its threads' branches stay put."

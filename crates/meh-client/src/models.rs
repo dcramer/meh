@@ -1,4 +1,4 @@
-use crate::{compose, words};
+use crate::{compose, formatting};
 use meh_link::api::{Index, agents::Offered, profiles::Room};
 use meh_proto::{event::ModelChoice, id::ProfileId, profile::Model};
 
@@ -30,7 +30,7 @@ impl Offer {
     }
 
     pub fn aside(&self, now_ms: u64) -> String {
-        let both = [words::room(&self.room, now_ms), self.only_on.clone()];
+        let both = [formatting::room(&self.room, now_ms), self.only_on.clone()];
         let both = both.into_iter().filter(|words| !words.is_empty());
         both.collect::<Vec<_>>().join(", ")
     }
@@ -68,7 +68,7 @@ impl Menu {
             only_on: its.only_on.map_or_else(String::new, |on| {
                 let mut names: Vec<_> = on.iter().map(|id| compose::name(index, *id)).collect();
                 names.sort();
-                words::some(&names, MOST_NAMED)
+                formatting::some(&names, MOST_NAMED)
             }),
             lost_effort: lost_effort(&its.model, chosen),
             is_chosen: its.model.id == chosen.model,
@@ -99,7 +99,7 @@ fn switched(to: &Model, from: &ModelChoice) -> ModelChoice {
 }
 
 fn in_words(effort: &str) -> String {
-    words::effort_name(effort).to_lowercase()
+    formatting::effort_name(effort).to_lowercase()
 }
 
 fn lost_effort(to: &Model, from: &ModelChoice) -> Option<String> {
@@ -125,7 +125,7 @@ fn efforts(model: &Model, chosen: &ModelChoice) -> Vec<Effort> {
     };
     let unsaid = usual.is_none().then(|| effort("Default".into(), None));
     let said = model.efforts.iter();
-    let said = said.map(|its| effort(words::effort_name(its), Some(its)));
+    let said = said.map(|its| effort(formatting::effort_name(its), Some(its)));
     unsaid.into_iter().chain(said).collect()
 }
 

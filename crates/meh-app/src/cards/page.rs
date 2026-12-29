@@ -5,8 +5,8 @@ use gpui_kit::{
     *,
 };
 use meh_client::{
-    live::Live,
-    opening::{Opening, Screen},
+    live_sessions::LiveSessions,
+    load_trace::{LoadTrace, Screen},
     tabs::{Key, address, local_port},
 };
 use meh_link::{
@@ -30,7 +30,7 @@ use wry::{
 const SCHEME: &str = "meh-preview";
 const BY_HTTP: bool = cfg!(windows);
 
-type Loading = Arc<Mutex<Option<Opening>>>;
+type Loading = Arc<Mutex<Option<LoadTrace>>>;
 
 struct PageView {
     thread: ThreadId,
@@ -66,7 +66,7 @@ fn take_shortcut(
 
 impl PageView {
     fn new(
-        live: Live,
+        live: LiveSessions,
         hub: Entity<Hub>,
         thread: ThreadId,
         url: String,
@@ -77,7 +77,7 @@ impl PageView {
         let web = Rc::<Web>::default();
         let (making, first) = (Rc::downgrade(&web), inside(&url));
         let port = local_port(&url);
-        let loading: Loading = Arc::new(Mutex::new(Some(Opening::of(Screen::Page))));
+        let loading: Loading = Arc::new(Mutex::new(Some(LoadTrace::of(Screen::Page))));
         let serves = loading.clone();
         cx.spawn_in(window, async move |view, cx| {
             let mut context = None;
@@ -329,7 +329,7 @@ fn port_of(uri: &Uri) -> Option<u16> {
 }
 
 fn serve(
-    live: Live,
+    live: LiveSessions,
     thread: ThreadId,
     own: u16,
     loading: Loading,

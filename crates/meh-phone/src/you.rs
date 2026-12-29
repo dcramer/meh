@@ -1,8 +1,8 @@
 use crate::last::Last;
 use meh_client::{
-    board::Board,
-    here::Here,
-    returning::{Place, Returning, is_a_while_ago},
+    client_state::ClientState,
+    presence::PresenceTracker,
+    session_restore::{Place, SessionRestore, is_a_while_ago},
 };
 use meh_link::api::Index;
 use meh_proto::id::{DeviceId, ThreadId};
@@ -15,8 +15,8 @@ pub struct You {
     is_covered: bool,
     is_placed: bool,
     was_seen: bool,
-    here: Here,
-    returning: Option<Returning>,
+    here: PresenceTracker,
+    returning: Option<SessionRestore>,
     chose_ms: Option<u64>,
     brings: Option<ThreadId>,
     left_unread: Option<ThreadId>,
@@ -44,7 +44,7 @@ impl You {
     }
 
     pub fn leaves_its_gateway(&mut self) {
-        (self.here, self.returning, self.brings) = (Here::default(), None, None);
+        (self.here, self.returning, self.brings) = (PresenceTracker::default(), None, None);
         (self.is_placed, self.chose_ms) = (false, None);
     }
 
@@ -70,7 +70,7 @@ impl You {
             return false;
         }
         let left = self.last.left();
-        self.returning = left.and_then(|left| Returning::after(left, now_ms));
+        self.returning = left.and_then(|left| SessionRestore::after(left, now_ms));
         self.returning.is_some()
     }
 
@@ -178,7 +178,7 @@ impl You {
 
     pub fn finds_your_place(
         &mut self,
-        board: &Board,
+        board: &ClientState,
         own: DeviceId,
         from: Option<ThreadId>,
         now: Instant,
@@ -186,7 +186,7 @@ impl You {
         if !self.is_placed {
             return None;
         }
-        let to = Returning::goes_to(&mut self.returning, board, own, from, now)?;
+        let to = SessionRestore::goes_to(&mut self.returning, board, own, from, now)?;
         let (thread, project) = match to {
             Place::Thread(thread) => (Some(thread), None),
             Place::New(project) => (None, Some(project)),

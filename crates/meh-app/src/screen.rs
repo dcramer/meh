@@ -19,7 +19,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     *,
 };
-use meh_client::{live::Live, tabs::read_url};
+use meh_client::{live_sessions::LiveSessions, tabs::read_url};
 use meh_link::api::{AgentIsAt, Input, OnScreen, Said, screen::FollowScreen, threads::UseScreen};
 use meh_proto::id::ThreadId;
 use meh_screens::{
@@ -72,7 +72,7 @@ enum Asks {
 }
 
 pub struct Screen {
-    live: Live,
+    live: LiveSessions,
     pub thread: ThreadId,
     pub by: String,
     pub id: String,
@@ -115,7 +115,7 @@ impl Focusable for Screen {
 
 impl Screen {
     pub fn new(
-        live: Live,
+        live: LiveSessions,
         thread: ThreadId,
         its: OnScreen,
         unsaid: String,
@@ -247,7 +247,12 @@ impl Screen {
         }
     }
 
-    pub fn resume(&mut self, live: Option<Live>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn resume(
+        &mut self,
+        live: Option<LiveSessions>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(live) = live {
             self.live = live;
         }

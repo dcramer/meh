@@ -3,29 +3,29 @@ use crate::{
     speech::Speech, toasts, updates::AppUpdates,
 };
 use gpui_kit::*;
-use meh_client::acts::{Act, Doing};
+use meh_client::actions::{Act, Doing};
 use meh_client::{
+    access_revoked::{AccessRevoked, AccessRevokedStore},
     answers::Answer,
-    asks::{self, About, Ask},
-    board::{Board, FilledIn, Happened, Notice, Problem, Stores},
-    changes::Change,
-    copies::Copies,
-    crowd::Crowd,
+    client_state::{ClientState, FilledIn, Happened, Notice, Problem, Stores},
+    conversation_status::OutOfReach,
+    device_alerts::{self, About, Ask},
     devices::{self, RESTARTS_WITHIN},
     drafts::{self, Arrived, Brings, Of},
-    here::Here,
+    fleet_fixture::FleetFixture,
     link::{Link, Network, Told},
-    look::Theme,
     mock::{Mock, Pacing, Scenario},
     notifications::{self, History},
-    on_page::OutOfReach,
-    reach::Reach,
+    pending_changes::Change,
+    presence::PresenceTracker,
+    reachability::Reachability,
     settings::Wanted,
-    shut_out::{ShutOut, ShutOutStore},
     sidebar::is_archived,
     sign_ins,
     tabs::Key,
-    to_thread::ToThread,
+    theme::Theme,
+    thread_cache::ThreadCache,
+    thread_commands::ToThread,
 };
 use meh_desktop::{
     prefs::{Folder, Prefs},
@@ -103,16 +103,16 @@ pub struct Hub {
     pub key: DeviceKey,
     pub device: DeviceId,
     network: Network,
-    pub board: Board,
+    pub board: ClientState,
     arriving: BTreeMap<Of, usize>,
     draft_generations: BTreeMap<Of, u64>,
     hearing: Option<Task<()>>,
-    pub copies: Copies,
+    pub copies: ThreadCache,
     pub(crate) icons: Icons,
     untold: VecDeque<Problem>,
-    crowd: Option<Crowd>,
+    crowd: Option<FleetFixture>,
     pub status: Status,
-    shut_out: ShutOutStore,
+    shut_out: AccessRevokedStore,
     pub updates: AppUpdates,
     pub speech: Entity<Speech>,
     pub starting: bool,
@@ -127,7 +127,7 @@ pub struct Hub {
     saving: Option<Task<()>>,
     notified: BTreeMap<Tag, Vec<ThreadId>>,
     used: Option<Instant>,
-    pub you: Here,
+    pub you: PresenceTracker,
     saying_here: Option<(Instant, Task<()>)>,
     pub approving: Option<DeviceId>,
     pub signs_in_to: Option<SignInTo>,
@@ -142,9 +142,9 @@ pub struct Hub {
 impl EventEmitter<HubEvent> for Hub {}
 
 impl Deref for Hub {
-    type Target = Board;
+    type Target = ClientState;
 
-    fn deref(&self) -> &Board {
+    fn deref(&self) -> &ClientState {
         &self.board
     }
 }
@@ -176,7 +176,7 @@ impl Hub {
             .get_or_insert_with(|| DeviceId::made_at(meh_client::now_ms()));
         prefs.diagnostics.apply(prefs.install);
         let network = Network::start()?;
-        let crowd = Crowd::pretended();
+        let crowd = FleetFixture::pretended();
         let stores = match crowd {
             Some(_) => Stores::memory(),
             None => Stores::open_after(&folder.0, |_| Ok(prefs.older_drafts()))?,
@@ -185,17 +185,17 @@ impl Hub {
             prefs.forgets_older_drafts();
         }
         folder.save(&prefs)?;
-        let copies = Copies::on(&stores.local);
+        let copies = ThreadCache::on(&stores.local);
         let updates = AppUpdates::new(Updater::new(&folder));
         let speech = cx.new(|cx| Speech::new(&folder, network.handle(), cx));
-        let (board, mut happened) = Board::new(stores);
+        let (board, mut happened) = ClientState::new(stores);
         let shut_out = match crowd {
-            Some(_) => ShutOutStore::memory(),
-            None => ShutOutStore::open(&folder.0),
+            Some(_) => AccessRevokedStore::memory(),
+            None => AccessRevokedStore::open(&folder.0),
         };
         let initial_status = match shut_out.get() {
-            Some(ShutOut::Blocked) => Status::Suspended,
-            Some(ShutOut::Removed) => Status::Refused("This computer was removed.".into()),
+            Some(AccessRevoked::Blocked) => Status::Suspended,
+            Some(AccessRevoked::Removed) => Status::Refused("This computer was removed.".into()),
             None => Status::Connecting,
         };
         let hub = cx.new(|_| Self {
@@ -229,7 +229,7 @@ impl Hub {
             saving: None,
             notified: BTreeMap::new(),
             used: None,
-            you: Here::default(),
+            you: PresenceTracker::default(),
             saying_here: None,
             approving: None,
             signs_in_to: None,
@@ -251,8 +251,8 @@ impl Hub {
             }));
             if let Some(paired) = hub.prefs.paired.clone() {
                 match hub.shut_out.get() {
-                    Some(ShutOut::Removed) => {}
-                    Some(ShutOut::Blocked) => {
+                    Some(AccessRevoked::Removed) => {}
+                    Some(AccessRevoked::Blocked) => {
                         hub.connect(paired, cx);
                     }
                     None => {
@@ -290,8 +290,8 @@ impl Hub {
         let updates = AppUpdates::new(None);
         let speech = cx.new(|cx| Speech::new(&folder, network.handle(), cx));
         let stores = Stores::memory();
-        let copies = Copies::on(&stores.local);
-        let (board, mut happened) = Board::new(stores);
+        let copies = ThreadCache::on(&stores.local);
+        let (board, mut happened) = ClientState::new(stores);
         let link = mock.link(network.handle());
         let mut following = link.follow();
         let hub = cx.new(|_| Self {
@@ -310,7 +310,7 @@ impl Hub {
             untold: VecDeque::new(),
             crowd: None,
             status: Status::Connecting,
-            shut_out: ShutOutStore::memory(),
+            shut_out: AccessRevokedStore::memory(),
             updates,
             speech,
             starting: false,
@@ -325,7 +325,7 @@ impl Hub {
             saving: None,
             notified: BTreeMap::new(),
             used: None,
-            you: Here::default(),
+            you: PresenceTracker::default(),
             saying_here: None,
             approving: None,
             signs_in_to: None,
@@ -391,7 +391,7 @@ impl Hub {
         let link = mock.link(self.network.handle());
         let mut following = link.follow();
         self.board.connects(link);
-        self.shut_out = ShutOutStore::memory();
+        self.shut_out = AccessRevokedStore::memory();
         self.status = Status::Connecting;
         self.following = Some(cx.spawn(async move |hub, cx| {
             while let Some(told) = following.news.recv().await {
@@ -414,7 +414,7 @@ impl Hub {
         }
     }
 
-    pub fn shut_out(&self) -> Option<ShutOut> {
+    pub fn shut_out(&self) -> Option<AccessRevoked> {
         self.shut_out.get()
     }
 
@@ -685,16 +685,16 @@ impl Hub {
         .detach();
     }
 
-    pub fn reach(&self) -> Reach {
+    pub fn reach(&self) -> Reachability {
         let Some(gateway) = self.board.link.as_ref().map(|link| link.paired().gateway) else {
-            return Reach::ItsNetwork;
+            return Reachability::ItsNetwork;
         };
         let is_in_wsl_here = self.in_wsl(gateway).is_some();
-        Reach::of(&self.board.index, gateway, is_in_wsl_here)
+        Reachability::of(&self.board.index, gateway, is_in_wsl_here)
     }
 
     pub fn is_shut_in(&self) -> bool {
-        self.reach() == Reach::OnlyItsPc
+        self.reach() == Reachability::OnlyItsPc
     }
 
     pub(crate) fn told(&mut self, told: Told, cx: &mut Context<Self>) {
@@ -775,13 +775,13 @@ impl Hub {
                 self.start_here(cx);
             }
             Told::Refused(why) => {
-                self.shut_out.set(Some(ShutOut::Removed));
+                self.shut_out.set(Some(AccessRevoked::Removed));
                 self.status = Status::Refused(why);
                 self.clear_delivered_notifications(cx);
                 self.board.was_refused();
             }
             Told::Suspended => {
-                self.shut_out.set(Some(ShutOut::Blocked));
+                self.shut_out.set(Some(AccessRevoked::Blocked));
                 self.status = Status::Suspended;
                 self.clear_delivered_notifications(cx);
             }
@@ -949,7 +949,12 @@ impl Hub {
             return;
         }
         let tag = Tag::Device(device, about);
-        ring(tag, self.ask_line(its, &[device]), asks::advice(its), cx);
+        ring(
+            tag,
+            self.ask_line(its, &[device]),
+            device_alerts::advice(its),
+            cx,
+        );
         self.notified.insert(tag, vec![]);
     }
 
@@ -1036,7 +1041,7 @@ impl Hub {
     }
 
     pub fn asks(&self) -> Vec<Ask> {
-        asks::all(&self.board.index, self.device)
+        device_alerts::all(&self.board.index, self.device)
     }
 
     pub fn ask_line(&self, about: About, devices: &[DeviceId]) -> String {
@@ -1045,7 +1050,7 @@ impl Hub {
             false => self.device_name(*id),
         };
         let names: Vec<_> = devices.iter().map(name).collect();
-        asks::line(about, &names)
+        device_alerts::line(about, &names)
     }
 
     pub fn approve(&mut self, device: DeviceId, cx: &mut Context<Self>) {
@@ -1126,7 +1131,7 @@ impl Hub {
             let mut waiting = self.board.index.waiting.iter();
             waiting.any(|it| it.device == *device)
         };
-        let asks = asks::all(&self.board.index, self.device);
+        let asks = device_alerts::all(&self.board.index, self.device);
         let is_asked = |device: &DeviceId, about: &TrustAlert| {
             let about = About::Concern(*about);
             asks.iter()

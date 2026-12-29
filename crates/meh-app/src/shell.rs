@@ -39,26 +39,25 @@ use crate::{
 use coming::{By, Coming, returning_to};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use meh_client::acts::{Act, Ended, NotDone};
-use meh_client::live::Live;
-use meh_client::returning::{Returning, to_reopen};
+use meh_client::actions::{Act, Ended, NotDone};
+use meh_client::live_sessions::LiveSessions;
+use meh_client::session_restore::{SessionRestore, to_reopen};
 use meh_client::{
+    access_revoked::AccessRevoked,
     agents::turning_on,
-    asks::how_to_resume,
     blocks::{self, Clip},
-    board::Problem,
     cards::Cards,
+    client_state::Problem,
     compose, connectors,
     conversation::{Around, Waiting, Wants},
+    device_alerts::how_to_resume,
+    empty_states::{Moment, say},
     link::{Asked, Link},
-    notes,
-    pleasantries::{Moment, say},
-    said,
-    shut_out::ShutOut,
     sidebar::{self, Page, Showing, Way},
-    skills,
+    skills, stale_prompts,
     tabs::{Key, local_port, root_of},
-    to_thread::ToThread,
+    thread_commands::ToThread,
+    webview_inbound,
 };
 use meh_desktop::prefs;
 use meh_link::{
@@ -232,7 +231,7 @@ pub struct Shell {
     pub(crate) composer_bounds: Region,
     pub setup: Option<Setup>,
     pub pairing_from_shut_out: bool,
-    was_shut_out: Option<ShutOut>,
+    was_shut_out: Option<AccessRevoked>,
     pub adding: Vec<Added>,
     pub settling: Option<Settling>,
     pub fields: Fields,
@@ -247,7 +246,7 @@ pub struct Shell {
     pub can_join: bool,
     pub chips: Rc<Cell<Bounds<Pixels>>>,
     wanted: Option<(At, By, TabFocus)>,
-    returning: Option<Returning>,
+    returning: Option<SessionRestore>,
     coming: Option<Coming>,
     pub shows_trouble: bool,
     left_unread: Option<ThreadId>,
@@ -659,7 +658,7 @@ impl Shell {
         self.hub.read(cx).link.clone()
     }
 
-    pub fn live(&self, cx: &App) -> Option<Live> {
+    pub fn live(&self, cx: &App) -> Option<LiveSessions> {
         self.hub.read(cx).board.live()
     }
 
@@ -786,7 +785,7 @@ impl Shell {
             self.leave_over(window, cx);
             self.let_go_of_page(cx);
             self.tell_whats_open(window, cx);
-            if shut_out == ShutOut::Removed && !self.pairing_from_shut_out {
+            if shut_out == AccessRevoked::Removed && !self.pairing_from_shut_out {
                 self.pairing_from_shut_out = true;
                 self.setup = Some(Setup::removed(&self.hub, window, cx));
                 self.setup_shown(window, cx);
@@ -1606,7 +1605,7 @@ impl Shell {
             }
             Wants::Link(url) => self.open_link(url, window, cx),
             Wants::LinkOutside(url) => {
-                if said::opens_outside(url) {
+                if webview_inbound::opens_outside(url) {
                     cx.open_url(url);
                 }
             }
@@ -1749,7 +1748,7 @@ impl Shell {
         if local_port(url).is_some() && self.side.has_a_thread() {
             return self.open_page(url, window, cx);
         }
-        if said::opens_outside(url) {
+        if webview_inbound::opens_outside(url) {
             cx.open_url(url);
         }
     }
@@ -1805,7 +1804,7 @@ impl Shell {
         let since = self.hub.read(cx).board.cut_off_since_ms()?;
         let now = meh_client::now_ms();
         let is_worth_saying = now.saturating_sub(since) >= MINUTE_MS;
-        is_worth_saying.then(|| meh_client::words::age(since, now))
+        is_worth_saying.then(|| meh_client::formatting::age(since, now))
     }
 
     pub fn show_trouble(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1888,7 +1887,7 @@ impl Shell {
     fn render_note(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let look = look(cx);
         let hub = self.hub.read(cx);
-        let note = notes::current(&hub.index)?;
+        let note = stale_prompts::current(&hub.index)?;
         let mut row = div()
             .flex()
             .flex_none()
@@ -2406,7 +2405,7 @@ impl Render for Shell {
         let sky = self.sky_in_the_corner(window, cx);
         let shut_out = self.hub.read(cx).shut_out();
         if let Some(shut_out) = shut_out {
-            let show_pairing = self.pairing_from_shut_out || shut_out == ShutOut::Removed;
+            let show_pairing = self.pairing_from_shut_out || shut_out == AccessRevoked::Removed;
             let bg = if show_pairing { look.rail } else { look.ink };
             let place = {
                 let (region, holes) = (self.region.clone(), self.holes.clone());

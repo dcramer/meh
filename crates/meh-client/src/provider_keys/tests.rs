@@ -121,7 +121,7 @@ fn a_provider_that_an_agent_brings_goes_by_its_own_name() {
         account: Account::at_provider("pi", key, "sk-radius-4f2a"),
         group: None,
     };
-    let pays = words::pays_with(&state, &profile);
+    let pays = formatting::pays_with(&state, &profile);
     assert_eq!(pays, "Radius, key ending in 4f2a");
     state.add_key(key, vec![(id, profile)]).unwrap();
     assert_eq!(with_extension(&state, "pi").len(), 1);

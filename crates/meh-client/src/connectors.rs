@@ -1,14 +1,16 @@
+mod auth;
 mod page;
 mod query;
 mod source;
 pub mod tools;
-mod way_in;
 
 use crate::{
+    formatting::{self, capital},
     now_ms,
     servers::{self, LeadsTo},
-    words::{self, capital},
 };
+pub use auth::{Act, WayIn};
+use auth::{cant_sign_in, in_the_menu, way_in};
 use meh_link::{
     api::{
         Index,
@@ -23,8 +25,6 @@ use meh_proto::{
 pub use page::{FailedOn, failed_on, scopes};
 pub use query::{OffersFor, page_of, tools_of};
 pub use source::{Source, by_source};
-pub use way_in::{Act, WayIn};
-use way_in::{cant_sign_in, in_the_menu, way_in};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
@@ -255,7 +255,7 @@ fn problems(index: &Index, trouble: &[Trouble]) -> Vec<String> {
         match is_only_computer || names.is_empty() {
             true if its.names_a_program => its.what.clone(),
             true => capital(&its.what),
-            false => format!("On {}, {}", words::all(&names), its.what),
+            false => format!("On {}, {}", formatting::all(&names), its.what),
         }
     });
     words.collect()

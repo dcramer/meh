@@ -1,14 +1,15 @@
 use super::{Looking, Quoted, results::name};
 use crate::{
+    billing_options,
     connectors::{self, WayIn},
     devices,
+    formatting::{age, ago, capital},
     limits::meters,
-    paying, project_name,
+    project_name,
     provider_keys::agents_on,
     sidebar::{Page, Place},
     skills,
     system::{System, device_icon},
-    words::{age, ago, capital},
 };
 use meh_link::api::{Index, Listed};
 use meh_proto::{formatting::when, id::ThreadId, thread::State};
@@ -219,7 +220,7 @@ fn of_page(index: &Index, page: Page) -> Preview {
             let profiles = state.once_for_each_key();
             let profiles = profiles.map(|(_, its)| {
                 let key = its.account.provider_key();
-                let agents = key.map(|key| paying::names(&agents_on(state, key)));
+                let agents = key.map(|key| billing_options::names(&agents_on(state, key)));
                 let agents = agents.unwrap_or_else(|| its.harness.name().to_owned());
                 near("settings", &its.name, agents)
             });

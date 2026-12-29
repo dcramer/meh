@@ -2,7 +2,7 @@ mod licenses;
 
 use crate::{
     harness::agent_icon,
-    look::{Colour, Look, Palette, Theme},
+    theme::{Colour, Palette, Theme, ThemePalette},
 };
 pub use licenses::{Group, LICENSES, Licenses, Package};
 use meh_link::release::Channel;
@@ -211,7 +211,7 @@ const COLLAR: &str = "M 30.5 17.3 Q 40 27 49.5 17.3";
 const NEEDS_NO_SEAM: f64 = 3.;
 
 impl Garment {
-    fn shirt(&self, seen_in: &Look) -> Shirt {
+    fn shirt(&self, seen_in: &ThemePalette) -> Shirt {
         let its: &Palette = self.theme.palette();
         let (page, quiet) = (seen_in.colours.ink, seen_in.colours.quiet);
         let line = |path, width, colour| Cloth {
@@ -246,7 +246,7 @@ impl Garment {
     }
 }
 
-pub fn credits(seen_in: &Look) -> Credits {
+pub fn credits(seen_in: &ThemePalette) -> Credits {
     let stars = Harness::IN_MEH.into_iter().zip(MAKERS);
     let stars = stars.map(|(harness, by)| Star {
         icon: agent_icon(harness),
@@ -315,7 +315,7 @@ mod tests {
     #[test]
     fn a_shirt_is_seen_on_any_page() {
         for theme in Theme::ALL {
-            let look = Look::of(theme, true);
+            let look = ThemePalette::of(theme, true);
             for shirt in credits(&look).wardrobe {
                 let has_seam = shirt
                     .cloth
@@ -352,7 +352,7 @@ mod tests {
 
     #[test]
     fn says_who_makes_each_star() {
-        let starring = credits(&Look::of(Theme::MehDark, true)).starring;
+        let starring = credits(&ThemePalette::of(Theme::MehDark, true)).starring;
         let by: Vec<_> = starring.iter().map(|star| star.by).collect();
         let makers = Harness::IN_MEH.map(|of| shown(&State::default(), of).maker);
         assert_eq!(by, makers);

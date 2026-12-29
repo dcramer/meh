@@ -1,15 +1,15 @@
 use crate::panel::large::ShownId;
 use meh_client::{
-    attached,
+    attachments,
     files::{
         self,
-        in_view::{ToBring, to_bring},
+        view_files::{ToBring, to_bring},
     },
-    find::is_many,
+    filter_threshold::is_many,
     views::{
-        CHANGE, FILE, Leads, SelectAction, SelectControl, To, leads_to,
-        numbers::{chart_layout, last_said, placed},
-        unfolding_rows,
+        CHANGE, FILE, Leads, SelectAction, SelectControl, To,
+        charts::{chart_layout, last_said, placed},
+        leads_to, unfolding_rows,
     },
 };
 use meh_link::api::{Index, views::Place};
@@ -146,7 +146,7 @@ pub fn page(view: &View, around: &Around, asked: Option<&Value>) -> Drawn {
 pub fn whole(view: &View, around: &Around) -> Value {
     if let [View::File { path }] = parts(view)
         && around.pictures.is_some()
-        && attached::picture(path).is_none()
+        && attachments::picture(path).is_none()
         && files::viewed_kind(path).is_some()
     {
         return json!({
@@ -406,7 +406,7 @@ pub fn title(place: &Place, at: Option<&Value>, view: Option<&View>) -> (String,
 mod tests {
     use super::*;
     use meh_client::{
-        files::in_view::{CANT_SHOW, MOST, TOO_MANY},
+        files::view_files::{CANT_SHOW, MOST, TOO_MANY},
         mock::{Page, pages},
     };
     use meh_link::api::views::{Clicked, Looked, Saw};

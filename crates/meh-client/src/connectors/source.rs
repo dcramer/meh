@@ -1,5 +1,5 @@
 use super::Offer;
-use crate::{servers::readable, words::capital};
+use crate::{formatting::capital, servers::readable};
 use meh_link::api::{Index, connectors::OfferFrom};
 use meh_proto::id::ProjectId;
 

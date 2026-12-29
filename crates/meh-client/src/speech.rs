@@ -1,9 +1,9 @@
 mod neural;
-mod words;
-mod written;
+mod transcript_edit;
+mod vocabulary;
 
-pub use words::Words;
-pub use written::Written;
+pub use transcript_edit::TranscriptBuffer;
+pub use vocabulary::Vocabulary;
 
 use meh_link::{
     release::FetchError,

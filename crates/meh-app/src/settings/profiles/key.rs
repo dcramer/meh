@@ -8,13 +8,13 @@ use crate::{
     ui::{self, Weight},
 };
 use gpui_kit::*;
-use meh_client::acts::InWords as _;
+use meh_client::actions::InWords as _;
 use meh_client::{
+    formatting,
     provider_keys::{
         self, KeysAgent, ProviderOff, how_many_on, no_agent_has_a_model, turning_agent,
         turning_provider_on,
     },
-    words,
 };
 use meh_link::{
     api::{
@@ -49,7 +49,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let state = &self.hub.read(cx).index.state;
-        let who = words::pays_with(state, profile);
+        let who = formatting::pays_with(state, profile);
         let head = Head::new(profile.name.clone())
             .below(self.at, &cx.weak_entity(), cx)
             .lead(self.key_logo(profile, cx))

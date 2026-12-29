@@ -1,6 +1,6 @@
 use crate::{
     drafts::{Origin, Written},
-    to_thread::ToThread,
+    thread_commands::ToThread,
 };
 use meh_link::{
     api::{HeldMessage, Index, Listed, NotSent, StartThread},
@@ -17,19 +17,19 @@ use meh_proto::{
     thread::{Needs, Status, Summary},
 };
 use serde::{Deserialize, Serialize};
-use shelf::Shelf;
 use std::{
     collections::{BTreeMap, BTreeSet, btree_map::Entry},
     hash::{DefaultHasher, Hash as _, Hasher as _},
     path::{Path, PathBuf},
 };
+use storage::Shelf;
 
-mod errand;
-mod shelf;
+mod delivery;
+mod storage;
 #[cfg(test)]
 mod tests;
 
-pub use errand::{Errand, Outcome};
+pub use delivery::{Errand, Outcome};
 
 const MAY_STILL_START_FOR_MS: u64 = 60 * 60 * 1000;
 const SENT_AT_ONCE_MS: u64 = 10 * 1000;

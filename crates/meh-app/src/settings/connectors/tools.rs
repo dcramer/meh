@@ -15,8 +15,8 @@ use meh_client::{
         Row as Connector,
         tools::{Details, Only, Taken, Tool, Tools},
     },
-    find::is_many,
-    words,
+    filter_threshold::is_many,
+    formatting,
 };
 use meh_link::api::{connectors::ConnectorPage, tools::ConnectorTools};
 use std::{rc::Rc, sync::Arc};
@@ -97,7 +97,7 @@ impl Shell {
                     its => Some(format!("{its} say they can change things")),
                 };
                 let id = it.id;
-                let row = Row::new(words::count(count as u64, "tool"))
+                let row = Row::new(formatting::count(count as u64, "tool"))
                     .icon("wrench", cx)
                     .detail(can_change.unwrap_or_default())
                     .opens(

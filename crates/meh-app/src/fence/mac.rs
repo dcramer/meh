@@ -1,7 +1,7 @@
 use anyhow::Context as _;
 use block2::RcBlock;
 use futures_channel::oneshot;
-use meh_client::fence::ONLY_NAMES;
+use meh_client::domain_proxy::ONLY_NAMES;
 use objc2::{ClassType as _, MainThreadMarker, msg_send, rc::Retained, sel};
 use objc2_foundation::{NSArray, NSError, NSObject, NSObjectProtocol as _, NSString, ns_string};
 use objc2_web_kit::{

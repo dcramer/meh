@@ -7,12 +7,12 @@ mod step;
 use drawn::{Around as Drawing, MOST_UNFOLDED, Pictures, read, text_of};
 use html_page::{Source, Visible};
 use meh_client::{
-    board::Board,
-    files::in_view::the_one_that_saves,
+    client_state::ClientState,
+    files::view_files::the_one_that_saves,
+    formatting::sentence,
     project_name,
     query::{LiveQueries, LiveQuery, Shows},
     views::{Clicks, Leads, is_being_tried, needs_a_newer_gateway},
-    words::sentence,
 };
 use meh_link::api::{
     Index,
@@ -398,7 +398,7 @@ impl Panel {
         };
     }
 
-    pub fn open_html_step(&mut self, board: &Board, at: Value, replace: bool) {
+    pub fn open_html_step(&mut self, board: &ClientState, at: Value, replace: bool) {
         let Some(on) = self.on.as_ref().filter(|_| self.is_held) else {
             return;
         };
@@ -511,7 +511,7 @@ impl Panel {
         all.any(|looked| !looked.from.is_empty() && looked.from != on.since)
     }
 
-    pub fn follows(&mut self, board: &Board, is_looked_at: bool) {
+    pub fn follows(&mut self, board: &ClientState, is_looked_at: bool) {
         self.overview.follows(board, is_looked_at);
         let index = &board.index;
         let is_there = |on: &&OnScreen| {
@@ -535,7 +535,7 @@ impl Panel {
         self.finds(board);
     }
 
-    fn finds(&mut self, board: &Board) {
+    fn finds(&mut self, board: &ClientState) {
         let on = self.on.as_ref();
         let on = on.filter(|on| self.is_held && !on.typed.trim().is_empty());
         let next = on.and_then(|on| {
@@ -670,7 +670,7 @@ impl Panel {
     }
 }
 
-pub fn is_clicking(board: &Board, thread: ThreadId, panel: &str) -> bool {
+pub fn is_clicking(board: &ClientState, thread: ThreadId, panel: &str) -> bool {
     board.is_doing(|its: &Clicks<ClickInPanel>| {
         its.asked.thread == thread && its.asked.panel == panel
     })

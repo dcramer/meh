@@ -15,15 +15,15 @@ use gpui_kit::{
     },
     *,
 };
-pub use meh_client::words::sentence;
+pub use meh_client::formatting::sentence;
 use meh_client::{
+    empty_states::{Moment, say},
     harness::agent_icon,
-    look::Colours,
-    pleasantries::{Moment, say},
     sidebar::{
         RING_DIAMETER, RING_REST_OPACITY, RING_REST_SCALE, RING_SIZE, RING_STROKE, ring_next_ms,
         ring_turn,
     },
+    theme::Colours,
 };
 use meh_proto::{pr::display::Tone, profile::Harness, thread::State};
 use std::{
@@ -1166,7 +1166,7 @@ pub fn gets(words: &'static str, cx: &App) -> AnyElement {
 
 pub fn get_tailscale(cx: &App) -> Stateful<Div> {
     button("tailscale", "Get Tailscale", Weight::Plain, cx)
-        .on_click(|_, _, cx| cx.open_url(meh_client::reach::TAILSCALE))
+        .on_click(|_, _, cx| cx.open_url(meh_client::reachability::TAILSCALE))
 }
 
 #[derive(IntoElement)]

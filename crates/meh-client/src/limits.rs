@@ -1,6 +1,6 @@
 use crate::{
+    formatting::{self, ago, capital, clock, when},
     harness,
-    words::{self, ago, capital, clock, when},
 };
 use meh_link::api::{
     Index,
@@ -88,7 +88,7 @@ fn window(its: &Meter, now: u64) -> Window {
 }
 
 fn at_or_on(at: u64, now: u64) -> String {
-    if words::same_day(at, now) {
+    if formatting::same_day(at, now) {
         format!("at {}", clock(at))
     } else {
         when(at, now)
@@ -127,7 +127,7 @@ fn pace(its: &Meter, past: &[Reading], now: u64) -> Option<String> {
     Some(format!(
         "At this pace the {window} runs out around {}, {} before it resets.",
         when(out.max(now), now),
-        words::span(early)
+        formatting::span(early)
     ))
 }
 
@@ -147,7 +147,7 @@ pub fn meters(its: &ProfileState, now: u64) -> Vec<(String, f64, bool)> {
 pub fn in_short(room: &Room, now: u64) -> String {
     match room {
         Room::Left { percent, .. } => format!("{percent:.0}%"),
-        Room::Out { .. } => words::room(room, now),
+        Room::Out { .. } => formatting::room(room, now),
         Room::PerUse | Room::Unknown => String::new(),
     }
 }
@@ -183,18 +183,18 @@ pub fn summary(its: &ProfileState, credit: Option<String>, now: u64) -> Summary 
             as_of_ms,
             ..
         }) => Summary {
-            words: words::share_left(percent, &window),
+            words: formatting::share_left(percent, &window),
             age: is_old(as_of_ms, now).then(|| ago(as_of_ms, now)),
             is_low: percent < LOW,
         },
         Some(room) => Summary {
             is_low: room.is_out(),
-            ..Summary::plain(words::room(&room, now))
+            ..Summary::plain(formatting::room(&room, now))
         },
         None => Summary::plain(
             credit
                 .or_else(|| last_reset(its, now))
-                .unwrap_or_else(|| words::room(&its.room, now)),
+                .unwrap_or_else(|| formatting::room(&its.room, now)),
         ),
     }
 }
@@ -223,7 +223,7 @@ pub fn notice(name: &str, room: &Room, others: bool, now: u64) -> Option<String>
 pub fn thread_notice(name: &str, room: &Room, now: u64) -> Option<String> {
     match room {
         _ if room.has_reset(now) => None,
-        Room::Left { percent, .. } if *percent < LOW => Some(words::room(room, now)),
+        Room::Left { percent, .. } if *percent < LOW => Some(formatting::room(room, now)),
         _ => notice(name, room, false, now),
     }
 }

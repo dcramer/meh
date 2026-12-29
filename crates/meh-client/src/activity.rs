@@ -1,8 +1,8 @@
 use crate::{
-    find::is_many,
+    filter_threshold::is_many,
+    formatting,
     link::BoxFuture,
     query::{Gets, Query, Version},
-    words,
 };
 use meh_link::{
     api::{
@@ -18,7 +18,7 @@ use meh_proto::id::{DeviceId, ProfileId, ProjectId, ThreadId};
 const MINUTE: u64 = 60 * 1000;
 const HOUR: u64 = 60 * MINUTE;
 const A_DAY_AT_MOST: u64 = 25 * HOUR;
-const A_WEEK_AT_MOST: u64 = 8 * words::DAY_MS;
+const A_WEEK_AT_MOST: u64 = 8 * formatting::DAY_MS;
 const MONTHS: usize = 120;
 const FEWEST_MONTHS: usize = 12;
 const EACH_MONTH_NAMED: usize = 18;
@@ -48,14 +48,14 @@ impl Range {
     }
 
     pub fn starts(self, now: u64) -> Vec<u64> {
-        let noon = words::start_of_day(now) + words::DAY_MS / 2;
-        let day = |back: u64| words::start_of_day(noon - back * words::DAY_MS);
+        let noon = formatting::start_of_day(now) + formatting::DAY_MS / 2;
+        let day = |back: u64| formatting::start_of_day(noon - back * formatting::DAY_MS);
         match self {
             Self::Week => (0..7).rev().map(day).collect(),
             Self::Month => (0..30).rev().map(day).collect(),
             Self::Year => (0..52).rev().map(|week| day(week * 7 + 6)).collect(),
             Self::All => {
-                let before = |start: &u64| Some(start_of_month(start - words::DAY_MS / 2));
+                let before = |start: &u64| Some(start_of_month(start - formatting::DAY_MS / 2));
                 let months = std::iter::successors(Some(start_of_month(now)), before);
                 let mut months: Vec<_> = months.take(MONTHS).collect();
                 months.reverse();
@@ -65,8 +65,8 @@ impl Range {
     }
 
     pub fn hourly_starts(self, now: u64) -> Vec<u64> {
-        let noon = words::start_of_day(now) + words::DAY_MS / 2;
-        let start = words::start_of_day(noon - 6 * words::DAY_MS);
+        let noon = formatting::start_of_day(now) + formatting::DAY_MS / 2;
+        let start = formatting::start_of_day(noon - 6 * formatting::DAY_MS);
         (start..=now).step_by(HOUR as usize).collect()
     }
 }
@@ -137,7 +137,7 @@ impl PeriodScale {
             Self::Week => "Week of %-d %b",
             Self::Month => "%b %Y",
         };
-        words::local(start).strftime(how).to_string()
+        formatting::local(start).strftime(how).to_string()
     }
 
     fn chip_label(self, start: u64) -> String {
@@ -147,11 +147,11 @@ impl PeriodScale {
             Self::Week => "Week of %-d %b",
             Self::Month => "%b %Y",
         };
-        words::local(start).strftime(how).to_string()
+        formatting::local(start).strftime(how).to_string()
     }
 
     fn marks(self, start: u64, bars: usize) -> Option<String> {
-        let at = words::local(start);
+        let at = formatting::local(start);
         let how = match self {
             Self::Hour if bars <= 25 && at.hour() % 4 == 0 => "%H:%M",
             Self::Hour if bars > 25 && at.hour() == 0 => "%a %-d",
@@ -176,21 +176,21 @@ impl PeriodScale {
 }
 
 fn start_of_month(ms: u64) -> u64 {
-    let day = words::local(ms).day().unsigned_abs();
-    let noon = words::start_of_day(ms) + words::DAY_MS / 2;
-    words::start_of_day(noon - u64::from(day - 1) * words::DAY_MS)
+    let day = formatting::local(ms).day().unsigned_abs();
+    let noon = formatting::start_of_day(ms) + formatting::DAY_MS / 2;
+    formatting::start_of_day(noon - u64::from(day - 1) * formatting::DAY_MS)
 }
 
 fn next_day(start: u64) -> u64 {
-    words::start_of_day(start + words::DAY_MS + words::DAY_MS / 2)
+    formatting::start_of_day(start + formatting::DAY_MS + formatting::DAY_MS / 2)
 }
 
 fn days_after(start: u64, days: u64) -> u64 {
-    words::start_of_day(start + days * words::DAY_MS + words::DAY_MS / 2)
+    formatting::start_of_day(start + days * formatting::DAY_MS + formatting::DAY_MS / 2)
 }
 
 fn next_month(start: u64) -> u64 {
-    start_of_month(start + 32 * words::DAY_MS)
+    start_of_month(start + 32 * formatting::DAY_MS)
 }
 
 fn day_hourly_starts(day_ms: u64, now: u64) -> (Vec<u64>, u64) {
@@ -257,11 +257,11 @@ impl Measure {
     pub fn says(self, amount: u64) -> String {
         match self {
             Self::Work if amount >= 10 * HOUR => {
-                format!("{} h", words::grouped((amount + HOUR / 2) / HOUR))
+                format!("{} h", formatting::grouped((amount + HOUR / 2) / HOUR))
             }
-            Self::Work => words::spent(amount),
-            Self::Tokens => words::tokens(amount),
-            Self::Messages | Self::Threads | Self::Commits => words::grouped(amount),
+            Self::Work => formatting::spent(amount),
+            Self::Tokens => formatting::tokens(amount),
+            Self::Messages | Self::Threads | Self::Commits => formatting::grouped(amount),
         }
     }
 
@@ -396,7 +396,7 @@ impl Asked {
             Granularity::Daily => {
                 let focused_day = self
                     .day_ms
-                    .or_else(|| self.focus.map(|it| words::start_of_day(it.from_ms)));
+                    .or_else(|| self.focus.map(|it| formatting::start_of_day(it.from_ms)));
                 self.granularity = Granularity::Daily;
                 self.day_ms = None;
                 self.focus = focused_day.map(|from_ms| Interval {
@@ -407,7 +407,7 @@ impl Asked {
             Granularity::Hourly => {
                 let drilled_day = self
                     .focus
-                    .map(|it| words::start_of_day(it.from_ms))
+                    .map(|it| formatting::start_of_day(it.from_ms))
                     .or(self.day_ms);
                 self.granularity = Granularity::Hourly;
                 self.day_ms = drilled_day;
@@ -438,7 +438,7 @@ impl Asked {
                 if let Some(day_ms) = self.day_ms {
                     let day_end = next_day(day_ms);
                     if bar.from_ms < day_ms || bar.from_ms >= day_end {
-                        self.day_ms = Some(words::start_of_day(bar.from_ms));
+                        self.day_ms = Some(formatting::start_of_day(bar.from_ms));
                     }
                 }
                 if self.focus == Some(interval) {
@@ -534,7 +534,7 @@ impl Asked {
         let model = self
             .model
             .as_deref()
-            .map(|model| (By::Model, words::any_model(index, model)));
+            .map(|model| (By::Model, formatting::any_model(index, model)));
         [project, profile, model, device]
             .into_iter()
             .flatten()
@@ -695,7 +695,7 @@ pub fn breakdown(
             format!(
                 "Showing top {} of {} {} — search covers the top {}",
                 rows.len(),
-                words::grouped(total_rows as u64),
+                formatting::grouped(total_rows as u64),
                 by.plural(),
                 MOST_PARTS
             )
@@ -703,7 +703,7 @@ pub fn breakdown(
             format!(
                 "Showing top {} of {} matches — narrow your search",
                 rows.len(),
-                words::grouped(matched_total as u64)
+                formatting::grouped(matched_total as u64)
             )
         } else {
             default_hint(asked, by)
@@ -846,7 +846,7 @@ fn raw_rows(
         }),
         By::Model => {
             let named = found.models.iter().map(|part| Part {
-                name: Some(words::any_model(index, &part.id)),
+                name: Some(formatting::any_model(index, &part.id)),
                 ..part.clone()
             });
             sorted_parts(&named.collect::<Vec<_>>(), measure, "", |id| {
@@ -1008,7 +1008,7 @@ fn chart_description(
     match (scale, starts.len()) {
         (PeriodScale::Hour, ..=25) => {
             let label = PeriodScale::Day.says(first);
-            if words::same_day(first, now) {
+            if formatting::same_day(first, now) {
                 format!("{label} · Today so far")
             } else {
                 label
@@ -1016,8 +1016,8 @@ fn chart_description(
         }
         (PeriodScale::Hour, _) | (PeriodScale::Day, ..=7) => {
             let span = format_date_span(first, last);
-            if words::same_day(last, now) {
-                let today = words::local(now).strftime("%A").to_string();
+            if formatting::same_day(last, now) {
+                let today = formatting::local(now).strftime("%A").to_string();
                 format!("{span} · {today} so far")
             } else {
                 span
@@ -1026,7 +1026,7 @@ fn chart_description(
         (PeriodScale::Day, _) => format_date_span(first, last),
         (PeriodScale::Week, _) => "Last 52 weeks".into(),
         (PeriodScale::Month, _) => {
-            let (a, b) = (words::local(first), words::local(last));
+            let (a, b) = (formatting::local(first), formatting::local(last));
             if a.year() == b.year() {
                 a.strftime("%Y").to_string()
             } else {
@@ -1037,7 +1037,7 @@ fn chart_description(
 }
 
 fn format_date_span(first: u64, last: u64) -> String {
-    let (a, b) = (words::local(first), words::local(last));
+    let (a, b) = (formatting::local(first), formatting::local(last));
     if a.year() == b.year() && a.month() == b.month() {
         format!("{}–{}", a.strftime("%b %-d"), b.strftime("%-d"))
     } else if a.year() == b.year() {
@@ -1134,7 +1134,7 @@ pub fn beside(found: &Activity, measure: Measure) -> String {
         ),
         Measure::Messages => "Sent to agents".into(),
         Measure::Threads if details.subthreads == 1 => "1 subthread".into(),
-        Measure::Threads => format!("{} subthreads", words::grouped(details.subthreads)),
+        Measure::Threads => format!("{} subthreads", formatting::grouped(details.subthreads)),
         Measure::Commits => format!(
             "+{} −{}",
             compact_count(details.added),
@@ -1153,8 +1153,8 @@ pub fn measure_tooltip(found: &Activity, measure: Measure) -> String {
         Measure::Commits => {
             let lines = format!(
                 "+{} −{} lines.",
-                words::grouped(its.added),
-                words::grouped(its.removed)
+                formatting::grouped(its.added),
+                formatting::grouped(its.removed)
             );
             if its.turns > 0 && its.turns_with_commits_counted < its.turns {
                 let cov = coverage_percent(its.turns_with_commits_counted, its.turns);
@@ -1168,7 +1168,7 @@ pub fn measure_tooltip(found: &Activity, measure: Measure) -> String {
 
 fn compact_count(n: u64) -> String {
     match n {
-        0..1_000 => words::grouped(n),
+        0..1_000 => formatting::grouped(n),
         1_000..999_500 => trim_zeros(format!("{:.1}", n as f64 / 1e3)) + "k",
         999_500..999_995_000 => trim_zeros(format!("{:.2}", n as f64 / 1e6)) + "M",
         _ => trim_zeros(format!("{:.2}", n as f64 / 1e9)) + "B",
@@ -1258,7 +1258,7 @@ pub fn token_parts(found: &Activity) -> Vec<TokenPart> {
     .map(|(name, amount, tone)| TokenPart {
         name,
         amount,
-        says: words::tokens(amount),
+        says: formatting::tokens(amount),
         percent: share_percent(amount, total),
         tone,
     })
@@ -1267,29 +1267,29 @@ pub fn token_parts(found: &Activity) -> Vec<TokenPart> {
 
 pub fn estimated_cost(found: &Activity) -> Option<String> {
     let cost = found.details.cost_micros.filter(|cost| *cost > 0)?;
-    Some(words::dollars(cost))
+    Some(formatting::dollars(cost))
 }
 
 pub fn agent_facts(found: &Activity) -> Vec<Fact> {
     let its = &found.details;
     let mut facts = vec![
-        ("Turns", words::grouped(its.turns)),
-        ("Longest turn", words::spent(its.longest_ms)),
+        ("Turns", formatting::grouped(its.turns)),
+        ("Longest turn", formatting::spent(its.longest_ms)),
     ];
     if its.turns_counted > 0 {
         facts.extend([
-            ("Steps", words::grouped(its.steps)),
+            ("Steps", formatting::grouped(its.steps)),
             ("Failed steps", percent(its.failed, its.steps)),
         ]);
     }
     if its.turns_with_blocks_counted > 0 {
-        let share = words::capital(&percent(its.turns_blocked, its.turns_with_blocks_counted));
+        let share = formatting::capital(&percent(its.turns_blocked, its.turns_with_blocks_counted));
         facts.push(("Blocked turns", share));
     }
     if its.turns_counted > 0 {
         facts.extend([
-            ("Context compactions", words::grouped(its.compacted)),
-            ("Questions for you", words::grouped(its.asked)),
+            ("Context compactions", formatting::grouped(its.compacted)),
+            ("Questions for you", formatting::grouped(its.asked)),
         ]);
     }
     facts

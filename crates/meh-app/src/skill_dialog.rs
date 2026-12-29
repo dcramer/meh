@@ -6,7 +6,7 @@ use crate::{
     ui::{self, Ring as _, Weight},
 };
 use gpui_kit::{component::FocusTrapElement as _, prelude::FluentBuilder as _, *};
-use meh_client::acts::InWords as _;
+use meh_client::actions::InWords as _;
 use meh_client::skills::details::{File, SHEET, Which, as_markdown, folders, is_a_page, leads_to};
 use meh_link::api::{
     connector_skills::SkillToReview,

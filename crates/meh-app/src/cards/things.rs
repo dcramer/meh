@@ -13,10 +13,10 @@ use gpui_kit::component::{
 };
 use gpui_kit::*;
 use meh_client::{
+    formatting,
     overview::{ASKS_BEFORE_THE_END, Row, SEARCH, searches},
     query::{Fresh, LiveQuery, Shows},
-    things::ThingsIn,
-    words,
+    thread_artifacts::ThreadArtifacts,
 };
 use meh_link::api::threads::ThingPage;
 use meh_proto::id::ThreadId;
@@ -34,7 +34,7 @@ struct ThingsView {
     thread: ThreadId,
     hub: Entity<Hub>,
     field: Entity<InputState>,
-    shown: Option<LiveQuery<ThingsIn>>,
+    shown: Option<LiveQuery<ThreadArtifacts>>,
     words: String,
     at_least: usize,
     total: usize,
@@ -87,11 +87,11 @@ impl ThingsView {
         }
     }
 
-    fn query(&self) -> ThingsIn {
-        ThingsIn {
+    fn query(&self) -> ThreadArtifacts {
+        ThreadArtifacts {
             words: self.words.clone(),
             at_least: self.at_least.max(1),
-            ..ThingsIn::newest(self.thread)
+            ..ThreadArtifacts::newest(self.thread)
         }
     }
 
@@ -180,7 +180,7 @@ impl ThingsView {
         if is == Fresh::Now && answer.next.is_some() {
             let next_at_least = answer.items.len() + 1;
             self.at_least = self.at_least.max(next_at_least);
-            shown.turns_to(ThingsIn {
+            shown.turns_to(ThreadArtifacts {
                 at_least: self.at_least,
                 ..shown.of().clone()
             });
@@ -221,7 +221,7 @@ impl ThingsView {
             range
                 .zip(shown)
                 .map(|(at, (row, is_new))| {
-                    let when = row.when(words::ago);
+                    let when = row.when(formatting::ago);
                     let tab = row.tab.clone();
                     let tab_in_new = tab.clone();
                     let look = look(cx);

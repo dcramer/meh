@@ -15,7 +15,7 @@ use alacritty_terminal::{
 use gpui_kit::*;
 use meh_client::{
     link::Following,
-    live::{self, Keys, Live},
+    live_sessions::{self, Keys, LiveSessions},
 };
 use meh_link::api::terminals::TerminalNews;
 use meh_proto::id::DeviceId;
@@ -144,8 +144,8 @@ fn apply_output(state: TermState<'_>, chunk: OutputChunk<'_>) -> Fed {
 }
 
 impl Terminal {
-    pub fn new(live: &Live, device: DeviceId, id: String, cx: &mut Context<Self>) -> Self {
-        let live::Terminal { news, keys } = live.terminal(device, id.clone());
+    pub fn new(live: &LiveSessions, device: DeviceId, id: String, cx: &mut Context<Self>) -> Self {
+        let live_sessions::Terminal { news, keys } = live.terminal(device, id.clone());
         let following = cx.spawn(async move |terminal, cx| follow(news, terminal, cx).await);
         let asked = Asked::default();
         let dims = Dims {
@@ -177,7 +177,7 @@ impl Terminal {
         self.following = None;
     }
 
-    pub fn resume(&mut self, live: &Live, cx: &mut Context<Self>) {
+    pub fn resume(&mut self, live: &LiveSessions, cx: &mut Context<Self>) {
         if self.closed || self.following.is_some() {
             return;
         }

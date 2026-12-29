@@ -1,10 +1,10 @@
 use crate::{
+    formatting,
     project_icon::{self, ProjectIcon},
     project_name,
     pull_request::Together,
     subthreads,
     system::{System, device_icon},
-    words,
 };
 use meh_link::{
     api::{Index, Listed, ancestors, family},
@@ -357,7 +357,7 @@ fn row(
     let pr = Together::of(summary);
     let age = || {
         (state != State::Working && summary.last_active_ms > 0)
-            .then(|| words::age(summary.last_active_ms, now))
+            .then(|| formatting::age(summary.last_active_ms, now))
     };
     let detail = more_urgent_than_its_pr(&listed.status).or_else(age);
     let project_icon = icons
@@ -454,7 +454,7 @@ pub(crate) fn says(status: &Status) -> &'static str {
 }
 
 fn more_urgent_than_its_pr(status: &Status) -> Option<String> {
-    let at = || status.goes_on_ms.map(words::clock);
+    let at = || status.goes_on_ms.map(formatting::clock);
     match status.does {
         Does::Archived => Some("archived".into()),
         _ if status.is_away => Some("offline".into()),
@@ -538,7 +538,7 @@ pub fn archiving_stops(index: &Index, thread: ThreadId) -> Option<String> {
     };
     let below = family(&index.threads, thread);
     let below = below.iter().filter(|id| stops(id)).count() as u64;
-    let subthreads = words::count(below, "subthread");
+    let subthreads = formatting::count(below, "subthread");
     let are = if below == 1 { "is" } else { "are" };
     let its = index.threads.get(&thread);
     let starts = its.is_some_and(|listed| !listed.status.is_running);
@@ -1219,7 +1219,7 @@ pub(crate) mod tests {
             open: Some(older),
             ..Showing::default()
         };
-        let older_age = words::age(now - day - 60_000, now);
+        let older_age = formatting::age(now - day - 60_000, now);
         let with_open = sections(&bench.index, &open_older, now);
         assert_eq!(
             lines(&with_open),
@@ -1639,7 +1639,7 @@ pub(crate) mod tests {
             });
             single_row(&bench.index, &Showing::default(), thread, 0).detail
         };
-        assert_eq!(says(Awaited::Time), words::clock(9));
+        assert_eq!(says(Awaited::Time), formatting::clock(9));
         assert_eq!(says(Awaited::Checks { pr: None }), "");
         assert_eq!(says(Awaited::Threads { threads: vec![] }), "");
     }
@@ -1693,7 +1693,10 @@ pub(crate) mod tests {
             s.patch("cut_off", CutOff::Meh);
         };
         assert_eq!(shown(&tries_again), (Some(239), "5m".to_owned()));
-        assert_eq!(shown(&waits(Awaited::Time)), (Some(239), words::clock(9)));
+        assert_eq!(
+            shown(&waits(Awaited::Time)),
+            (Some(239), formatting::clock(9))
+        );
         let had_another = |s: &mut Summary| s.other_prs = vec![pr(7)];
         assert_eq!(shown(&had_another), (Some(239), "5m".to_owned()));
     }
@@ -1837,7 +1840,10 @@ pub(crate) mod tests {
             let row = single_row(&bench.index, &Showing::default(), thread, 0);
             (row.says, row.state, row.detail)
         };
-        assert_eq!(says(Some(9)), ("waiting", State::Later, words::clock(9)));
+        assert_eq!(
+            says(Some(9)),
+            ("waiting", State::Later, formatting::clock(9))
+        );
         assert_eq!(says(None), ("waiting", State::Later, String::new()));
     }
 

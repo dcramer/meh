@@ -1,8 +1,8 @@
 use super::*;
 use crate::{hub::Status, look::Look, update_ring, updates::Standing};
 use meh_client::{
+    active_updates::{self, Mark, Row, What},
     sidebar::Page,
-    underway::{self, Mark, Row, What},
 };
 use meh_link::{api::Index, shared::Profile};
 use meh_proto::profile::Harness;
@@ -22,7 +22,7 @@ impl Shell {
             Standing::Getting(version) => Some(version),
             _ => None,
         };
-        underway::rows(is_current.then_some(&hub.index), app_goes_to)
+        active_updates::rows(is_current.then_some(&hub.index), app_goes_to)
     }
 
     pub(super) fn render_underway(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

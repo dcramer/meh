@@ -4,7 +4,7 @@ use crate::{
     device_role::{self, DeviceRole},
 };
 use meh_client::{
-    board::Board,
+    client_state::ClientState,
     link::BoxFuture,
     query::{Fresh, Gets, LiveQueries, Query, Shows, Version as OfAnswer},
 };
@@ -472,7 +472,12 @@ pub struct Listed {
 }
 
 impl Listing {
-    pub fn follow(&mut self, board: &Board, device: Option<DeviceId>, github: Option<String>) {
+    pub fn follow(
+        &mut self,
+        board: &ClientState,
+        device: Option<DeviceId>,
+        github: Option<String>,
+    ) {
         let of = Sources { device, github };
         let had = self.of.as_ref();
         if had == Some(&of) {

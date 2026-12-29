@@ -1,5 +1,5 @@
 use super::*;
-use crate::look::Theme as Choice;
+use crate::theme::Theme as Choice;
 use meh_link::api::views::Did;
 use std::{cell::RefCell, sync::OnceLock};
 
@@ -67,7 +67,7 @@ impl Harness {
             HEAD,
             Platform::Desktop,
         );
-        host.set_look(&Look::of(Choice::System, true));
+        host.set_look(&ThemePalette::of(Choice::System, true));
         host.handle_message(&json!({"type": "ready"}));
         Self { host, ids: 0 }
     }
@@ -483,7 +483,9 @@ async fn a_page_that_crashes_loads_again_until_it_keeps_crashing() {
 #[test]
 fn another_look_doesnt_load_it_again() {
     let mut harness = Harness::with(in_a_panel("looks"));
-    harness.host.set_look(&Look::of(Choice::System, false));
+    harness
+        .host
+        .set_look(&ThemePalette::of(Choice::System, false));
     let commands = harness.commands();
     assert_eq!(commands[0]["type"], "set_theme");
     assert_eq!(commands.len(), 2, "the host and the page: {commands:?}");
@@ -530,7 +532,7 @@ fn document_marks_its_platform() {
         HEAD,
         Platform::Mobile,
     );
-    host.set_look(&Look::of(Choice::System, true));
+    host.set_look(&ThemePalette::of(Choice::System, true));
     host.handle_message(&json!({"type": "ready"}));
     host.show(in_a_panel("mobile"));
     let commands = host.view().0.take();
@@ -759,8 +761,12 @@ fn paused_host_coalesces_look_and_render_and_delivers_answers_in_order() {
     };
 
     harness.host.pause();
-    harness.host.set_look(&Look::of(Choice::System, false));
-    harness.host.set_look(&Look::of(Choice::System, true));
+    harness
+        .host
+        .set_look(&ThemePalette::of(Choice::System, false));
+    harness
+        .host
+        .set_look(&ThemePalette::of(Choice::System, true));
     let mut page = in_a_panel("one");
     page.data = json!({"step": 1});
     harness.host.show_fresh(page.clone(), true);

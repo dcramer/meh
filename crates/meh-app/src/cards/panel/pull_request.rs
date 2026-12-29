@@ -13,7 +13,7 @@ use crate::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use meh_client::{find::is_many, views::what_opens, words};
+use meh_client::{filter_threshold::is_many, formatting, views::what_opens};
 use meh_proto::{
     pr::{Size as PrSize, display::PrDisplay},
     ui::{CheckRow, Gate, PrGroup, PullRequestView, Said, Standing},
@@ -284,7 +284,7 @@ impl PanelView {
                 (size.added, size.removed),
                 &look,
             ))
-            .child(words::count(size.files, "file"));
+            .child(formatting::count(size.files, "file"));
         if what_opens(&self.hub.read(cx).index, "change").is_none() {
             return words;
         }
@@ -437,7 +437,10 @@ impl PanelView {
 
     fn render_check(&self, check: &CheckRow, id: String, cx: &mut Context<Self>) -> Stateful<Div> {
         let look = look(cx);
-        let took = check.took_ms.filter(|ms| *ms >= 1000).map(words::spent);
+        let took = check
+            .took_ms
+            .filter(|ms| *ms >= 1000)
+            .map(formatting::spent);
         let row = row(id)
             .min_h(px(28.))
             .child(mark(check.stands, &look))

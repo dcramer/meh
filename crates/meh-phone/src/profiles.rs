@@ -3,13 +3,11 @@ pub mod adding;
 use crate::{keys, usage::windows};
 use meh_client::{
     agents::{self, Act, Behind},
-    compose, devices,
+    billing_options::{self, KeyFrom},
+    compose, devices, formatting,
     harness::{BillingKind, agent_icon, limits_seen_elsewhere},
-    limits,
-    paying::{self, KeyFrom},
-    provider_keys, sign_ins,
+    limits, provider_keys, sign_ins,
     system::{System, device_icon},
-    words,
 };
 use meh_link::{
     api::{Index, agents::Presence, profiles::SignedInAccount},
@@ -63,7 +61,7 @@ pub fn agent_choices(state: &State) -> Vec<Value> {
 
 pub fn ways_to_pay(state: &State) -> Value {
     let agents: Vec<_> = state.agents_on().collect();
-    let plans = paying::plans(state, &agents)
+    let plans = billing_options::plans(state, &agents)
         .into_iter()
         .map(|(harness, by, way)| {
             json!({
@@ -74,10 +72,10 @@ pub fn ways_to_pay(state: &State) -> Value {
                 "detail": way.detail,
             })
         });
-    let keys = paying::keys(state, &agents);
+    let keys = billing_options::keys(state, &agents);
     json!({
         "plans": plans.collect::<Vec<_>>(),
-        "whose_keys": (!keys.is_empty()).then(|| paying::whose_keys(&keys)),
+        "whose_keys": (!keys.is_empty()).then(|| billing_options::whose_keys(&keys)),
         "keys": keys.iter().map(|from| key_from(state, from)).collect::<Vec<_>>(),
     })
 }
@@ -98,7 +96,7 @@ fn key_from(state: &State, from: &KeyFrom) -> Value {
         "icon": icon,
         "starts": starts,
         "needs_a_name": needs_a_name,
-        "says": paying::names(from.agents()),
+        "says": billing_options::names(from.agents()),
         "agents": agents.collect::<Vec<_>>(),
     })
 }
@@ -116,7 +114,7 @@ pub fn found_accounts(
                 "harness": its.harness.slug(),
                 "icon": agent_icon(its.harness),
                 "account": its.account,
-                "name": words::account(state, its.harness, &its.account),
+                "name": formatting::account(state, its.harness, &its.account),
                 "detail": format!("Already signed in on {device_name}"),
             })
         })
@@ -142,7 +140,7 @@ fn profile_view(index: &Index, id: ProfileId, profile: &Profile) -> Value {
         None => None,
     };
     let left = limits::summary(&index.profile(id, now), None, now);
-    let account = words::pays_with(state, profile);
+    let account = formatting::pays_with(state, profile);
     let says = match (&needs, left.in_full()) {
         (Some(needs), _) => needs.clone(),
         (None, left) if left.is_empty() => account.clone(),

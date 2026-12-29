@@ -29,7 +29,7 @@ impl EventEmitter<CardEvent> for ScreenCardView {}
 
 impl ScreenCardView {
     fn new(
-        live: meh_client::live::Live,
+        live: meh_client::live_sessions::LiveSessions,
         thread: ThreadId,
         by: String,
         id: String,

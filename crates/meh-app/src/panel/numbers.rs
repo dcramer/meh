@@ -6,7 +6,7 @@ use crate::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use meh_client::views::numbers::{chart_bucket_tooltip, chart_layout, placed};
+use meh_client::views::charts::{chart_bucket_tooltip, chart_layout, placed};
 use meh_proto::ui::{ChartMarker, ChartSeries, ChartUnit, Point as Told, Share, Stat, Tone};
 
 const TREND: Size<Pixels> = size(px(180.), px(36.));
@@ -704,8 +704,8 @@ mod tests {
 
     #[test]
     fn stat_tone_applies_to_value_when_detail_is_empty() {
-        let look = Look::from(meh_client::look::Look::of(
-            meh_client::look::Theme::default(),
+        let look = Look::from(meh_client::theme::ThemePalette::of(
+            meh_client::theme::Theme::default(),
             true,
         ));
         let stat = |detail: &str, tone: Option<Tone>| Stat {

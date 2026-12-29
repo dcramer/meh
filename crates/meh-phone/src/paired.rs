@@ -1,11 +1,11 @@
 use crate::older_drafts::{self, OlderDrafts};
 use meh_client::{
-    board::Stores,
+    client_state::Stores,
     drafts::{self, Of},
+    formatting::capital,
     now_ms,
     outbox::Outbox,
-    reach::nobody_answers_at,
-    words::capital,
+    reachability::nobody_answers_at,
 };
 use meh_link::{
     client::{self, ClientError, Paired},

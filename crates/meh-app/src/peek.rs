@@ -4,7 +4,7 @@ use crate::{
     look::look,
 };
 use gpui_kit::*;
-use meh_client::sky;
+use meh_client::day_night;
 use std::time::{Duration, Instant};
 
 pub const WIDTH: f32 = 172.;
@@ -159,7 +159,7 @@ impl Peek {
     }
 
     fn draw(&mut self, sky: Sky, bounds: Bounds<Pixels>) -> Vec<(Path, Rgba)> {
-        let is_moon = !sky::is_day(meh_client::now_ms());
+        let is_moon = !day_night::is_day(meh_client::now_ms());
         let center = [
             f32::from(bounds.center().x),
             f32::from(bounds.bottom()) - self.pose.radii_above_edge * RADIUS,

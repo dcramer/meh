@@ -7,7 +7,7 @@ pub use talk::Talk;
 
 use crate::{hub::hub, shell::Shell};
 use gpui_kit::*;
-use meh_client::speech::{Listener, Models, Words, used, why_not};
+use meh_client::speech::{Listener, Models, Vocabulary, used, why_not};
 use meh_desktop::{
     prefs::Folder,
     speech::{Helper, program},
@@ -233,8 +233,8 @@ impl Speech {
     }
 }
 
-fn your_words(cx: &App) -> Words {
-    Words::of(&hub(cx).read(cx).index.state)
+fn your_words(cx: &App) -> Vocabulary {
+    Vocabulary::of(&hub(cx).read(cx).index.state)
 }
 
 fn there(models: &Models) -> Vec<Listener> {

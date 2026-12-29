@@ -9,9 +9,9 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{
-    compose, devices,
+    compose, devices, formatting,
     limits::{self, LOW},
-    load, usage, words,
+    load, usage,
 };
 use meh_link::{
     api::devices::DeviceState,
@@ -37,7 +37,7 @@ fn gauges_of(load: &SystemLoad, its: &DeviceState) -> [Gauge; 3] {
     };
     let left = |size: String| format!("{size} left");
     let (memory, disk) = (load.memory.percent_used(), load.disk.percent_used());
-    let cores = words::count(load.cores.into(), "core");
+    let cores = formatting::count(load.cores.into(), "core");
     [
         gauge(ResourcePressure::Cpu, "CPU", cores, load.cpu_percent),
         gauge(
@@ -169,7 +169,7 @@ impl Shell {
                 .truncate()
                 .into_any_element(),
             false => {
-                let account = words::account(&index.state, profile.harness, &profile.account);
+                let account = formatting::account(&index.state, profile.harness, &profile.account);
                 let icon = ui::agent(profile.harness, &look);
                 render_head(icon, name, account, At::Profile(id), cx)
             }

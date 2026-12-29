@@ -9,12 +9,12 @@ use crate::{
     starting::Starting,
 };
 use meh_client::{
-    board::Stores,
+    access_revoked::{AccessRevoked, AccessRevokedStore},
+    client_state::Stores,
     link::{Link, Told, forget_this_app},
     mock::{Mock, Pacing, Scenario},
     now_ms,
     search::Looking,
-    shut_out::{ShutOut, ShutOutStore},
     skills::Offers,
 };
 use meh_link::{api::News, client::Paired, keys::DeviceKey, reporting};
@@ -24,10 +24,10 @@ use std::time::Duration;
 impl Actor {
     pub(super) fn resume(&mut self) {
         match (paired::with(&self.home), self.shut_out.get()) {
-            (Some(_), Some(ShutOut::Removed)) => {
+            (Some(_), Some(AccessRevoked::Removed)) => {
                 self.standing = Standing::Removed("This device was removed.".into());
             }
-            (Some(paired), Some(ShutOut::Blocked)) => {
+            (Some(paired), Some(AccessRevoked::Blocked)) => {
                 self.standing = Standing::Suspended;
                 self.connect(paired);
             }
@@ -149,7 +149,7 @@ impl Actor {
         };
         let mock = Mock::for_device(scenario, pacing, meh_link::pairing::DeviceKind::Phone);
         self.leaves_its_gateway();
-        self.shut_out = ShutOutStore::memory();
+        self.shut_out = AccessRevokedStore::memory();
         self.lock.turns_into(Lock::memory());
         self.you.remembers(Last::default());
         self.board.swap_stores(Stores::memory());
@@ -172,7 +172,7 @@ impl Actor {
         };
         self.board.swap_stores(stores);
         self.copies.moves_to(self.board.local());
-        self.shut_out = ShutOutStore::open(&self.home);
+        self.shut_out = AccessRevokedStore::open(&self.home);
         self.lock.turns_into(Lock::load(lock::file(&self.home)));
         self.you.remembers(Last::load(last::file(&self.home)));
         self.tell_drafts();
@@ -378,7 +378,7 @@ impl Actor {
             Told::Offline(why) => self.set_standing(Standing::Offline(why)),
             Told::Refused(why) => {
                 let was_removed = self.shut_out.is_removed();
-                self.shut_out.set(Some(ShutOut::Removed));
+                self.shut_out.set(Some(AccessRevoked::Removed));
                 self.operation_generation += 1;
                 self.clear_toasts();
                 self.board.was_refused();
@@ -391,7 +391,7 @@ impl Actor {
             }
             Told::Suspended => {
                 let was_blocked = self.shut_out.is_blocked();
-                self.shut_out.set(Some(ShutOut::Blocked));
+                self.shut_out.set(Some(AccessRevoked::Blocked));
                 self.operation_generation += 1;
                 self.clear_toasts();
                 if self.standing == Standing::Suspended && !was_blocked {

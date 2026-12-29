@@ -1,5 +1,5 @@
 use meh_client::{
-    board::Board,
+    client_state::ClientState,
     drafts::{Of, Wrote},
 };
 use meh_link::api::threads::AnswerQuestion;
@@ -30,7 +30,7 @@ impl Outside {
 
     pub fn sends(
         &mut self,
-        board: &mut Board,
+        board: &mut ClientState,
         answer: &FromOutside,
         is_in_the_composer: bool,
     ) -> Result<(), &'static str> {

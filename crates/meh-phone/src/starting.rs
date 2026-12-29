@@ -4,10 +4,10 @@ use crate::{
 };
 use meh_client::{
     compose::{self, Candidate, Place, Start},
+    formatting,
     harness::agent_icon,
     limits, now_ms, project_icon, sign_ins,
     system::{System, device_icon, place_icon},
-    words,
 };
 use meh_link::{api::Index, placement, recent_defaults, shared::Where};
 use meh_proto::id::{ProfileId, ProjectId};
@@ -138,7 +138,7 @@ impl Starting {
             json!({"mark": mark, "name": its.says})
         });
         let choice = self.start.profile.zip(self.start.choice(index, project));
-        let model = choice.map(|(profile, choice)| words::choice(index, profile, &choice));
+        let model = choice.map(|(profile, choice)| formatting::choice(index, profile, &choice));
         let said = lists
             .iter()
             .filter(|its| its.name != models::MODEL)

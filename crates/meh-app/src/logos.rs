@@ -2,7 +2,7 @@ use crate::{hub::Hub, ui};
 use base64::{Engine as _, prelude::BASE64_STANDARD as STANDARD};
 use gpui_kit::{AssetSource, Result, SharedString, assets::AllAssets};
 use meh_client::{
-    drawings::Pictures,
+    image_cache::Pictures,
     system::{System, device_icon, place_icon},
 };
 use meh_link::shared::Where;

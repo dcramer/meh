@@ -1,4 +1,4 @@
-use crate::{connectors, harness::shown, words};
+use crate::{connectors, formatting, harness::shown};
 use meh_link::{
     api::{Index, profiles::SignedInAccount, sign_ins::SignInTo},
     habitat::{HabitatKind, is_signed_in_on, suits_device},
@@ -97,7 +97,7 @@ pub fn is_set_up(profile: ProfileId, found: &[SignedInAccount]) -> bool {
 
 pub fn not_set_up(index: &Index, its: &Profile, on: DeviceId) -> String {
     let (agent, on) = (its.harness.name(), index.state.device_name(on));
-    let way = words::account(&index.state, its.harness, &its.account);
+    let way = formatting::account(&index.state, its.harness, &its.account);
     format!("{agent} on {on} isn't set up for {way}. Do that there, then try again.")
 }
 

@@ -1,7 +1,7 @@
 use meh_client::{
     credits::{LICENSE, LICENSES, changelog, credits},
-    look::{Look, Theme},
-    words,
+    formatting,
+    theme::{Theme, ThemePalette},
 };
 use meh_link::release::Channel;
 use serde::Deserialize;
@@ -21,7 +21,7 @@ pub fn answer(asked: &str) -> Option<String> {
         Ask::About => {
             json!({"changelog": changelog(Channel::built_for()), "license": LICENSE})
         }
-        Ask::Credits { theme, dark } => json!(credits(&Look::of(theme, dark))),
+        Ask::Credits { theme, dark } => json!(credits(&ThemePalette::of(theme, dark))),
         Ask::Licenses { search } => licenses(&search),
         Ask::License { package } => license(package)?,
     };
@@ -41,7 +41,7 @@ fn licenses(search: &str) -> Value {
         });
         json!({"name": group.name, "packages": packages.collect::<Vec<_>>()})
     });
-    let count = words::count(LICENSES.packages.len() as u64, "package");
+    let count = formatting::count(LICENSES.packages.len() as u64, "package");
     json!({"groups": groups.collect::<Vec<_>>(), "prompt": format!("Search {count}")})
 }
 

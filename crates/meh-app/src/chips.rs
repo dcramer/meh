@@ -12,9 +12,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     compose::{self, Fit},
+    formatting,
     project_icon::{self, ProjectIcon},
     usage::EachDayKept,
-    words,
 };
 use meh_link::{
     api::{profiles::Room, usage::UsageKept},
@@ -137,8 +137,8 @@ impl Shell {
                 let words = "Choose models".to_owned();
                 return (words.clone(), words);
             }
-            let model = words::model(&hub.index, *profile, &choice.model);
-            (model, words::choice(&hub.index, *profile, choice))
+            let model = formatting::model(&hub.index, *profile, &choice.model);
+            (model, formatting::choice(&hub.index, *profile, choice))
         };
         let (short, model) = choice.as_ref().map(of).unzip();
         let project = match self.at {
@@ -241,7 +241,7 @@ impl Shell {
             let effort = choice.and_then(|(choice, _)| choice.effort);
             chip.aside = effort
                 .filter(|_| !shorter(Fit::ModelAlone))
-                .map(|effort| words::effort_name(&effort));
+                .map(|effort| formatting::effort_name(&effort));
             chip.name = full;
             chips.push(chip);
         }

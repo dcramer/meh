@@ -1,4 +1,4 @@
-use crate::{archived::Asks, words};
+use crate::{archived::Asks, formatting};
 use meh_link::{
     api::{settings::Change, threads::CountExpiring},
     byte_size::{GB, MB, format_bytes as size, parse_bytes},
@@ -81,13 +81,13 @@ impl Row {
 fn said(limit: LimitChange) -> String {
     let days = |days: u32| match days {
         365 => "1 year".to_owned(),
-        days => words::count(u64::from(days), "day"),
+        days => formatting::count(u64::from(days), "day"),
     };
     match limit {
         LimitChange::HideReadHours(Some(hours)) => {
             let after = match hours {
                 hours if hours > 24 && hours % 24 == 0 => days(hours / 24),
-                hours => words::count(u64::from(hours), "hour"),
+                hours => formatting::count(u64::from(hours), "hour"),
             };
             format!("After {after}")
         }
@@ -97,7 +97,7 @@ fn said(limit: LimitChange) -> String {
         LimitChange::CompletedHours(Some(hours)) => {
             let after = match hours % 24 {
                 0 => days(hours / 24),
-                _ => words::count(u64::from(hours), "hour"),
+                _ => formatting::count(u64::from(hours), "hour"),
             };
             format!("After {after} idle")
         }
@@ -357,7 +357,7 @@ pub fn asks_to_go(limit: LimitChange, threads: Option<usize>) -> Option<Asks> {
 }
 
 fn asks_to_delete(limit: LimitChange, threads: Option<usize>) -> Option<Asks> {
-    let counted = threads.map(|threads| words::count(threads as u64, "thread"));
+    let counted = threads.map(|threads| formatting::count(threads as u64, "thread"));
     let which = counted.as_deref().unwrap_or("Threads expired longer ago");
     let conversations = match threads {
         Some(1) => "its conversation",
@@ -376,7 +376,7 @@ fn asks_to_expire(limit: LimitChange, threads: Option<usize>) -> Option<Asks> {
         LimitChange::ArchivedDays(_) => format!("Expire threads {}?", said(limit)),
         _ => format!("Limit archived threads to {}?", said(limit)),
     };
-    let counted = threads.map(|threads| words::count(threads as u64, "thread"));
+    let counted = threads.map(|threads| formatting::count(threads as u64, "thread"));
     let (which, button) = match (counted, limit) {
         (Some(counted), _) => (counted.clone(), format!("Expire {counted}")),
         (None, LimitChange::ArchivedDays(_)) => {

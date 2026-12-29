@@ -1,9 +1,9 @@
 use super::permissions::Permissions;
 use super::{keys, screen};
 use crate::{
-    crowd::{self, Crowd},
+    fleet_fixture::{self, FleetFixture},
     now_ms,
-    things::in_events,
+    thread_artifacts::in_events,
 };
 use meh_link::{
     api::{
@@ -1107,13 +1107,13 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
     let mut shown_log = start_log(
         gateway_id,
         web_id,
-        super::shown::TITLE,
+        super::rich_thread::TITLE,
         primary_profile,
         primary_choice.clone(),
         None,
         started,
     );
-    for (at, kind) in super::shown::events(app_id, started) {
+    for (at, kind) in super::rich_thread::events(app_id, started) {
         shown_log.push(at, kind);
     }
     index.threads.insert(shown_thread, shown_log.listed());
@@ -1239,7 +1239,7 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
     }
 
     if scenario == Scenario::Crowd {
-        Crowd::of(100, now.saturating_sub(DAY)).join(&mut index);
+        FleetFixture::of(100, now.saturating_sub(DAY)).join(&mut index);
         let mut family = vec![parent_thread];
         for (title, project, under, runs) in [
             ("Parse compound units", calc_id, 0, true),
@@ -1696,7 +1696,7 @@ fn worker_info(
     projects: &BTreeSet<ProjectId>,
     now: u64,
 ) -> WorkerInfo {
-    let [amds, .., a_mac, _] = crowd::hardware();
+    let [amds, .., a_mac, _] = fleet_fixture::hardware();
     let installed: Vec<String> = Harness::IN_MEH
         .into_iter()
         .take(2)

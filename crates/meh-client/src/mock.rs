@@ -1,12 +1,12 @@
 mod agent;
 mod fixtures;
 mod folder;
-mod keys;
 #[cfg(test)]
-mod later;
+mod forward_compat;
+mod keys;
 mod permissions;
+mod rich_thread;
 mod screen;
-mod shown;
 mod skills;
 #[cfg(test)]
 mod tests;
@@ -27,7 +27,7 @@ pub fn parse_link(text: &str) -> Option<Scenario> {
 use crate::{
     link::{BoxFuture, Fake, Link, Pretends, Since, Told, unavailable},
     now_ms,
-    things::in_events,
+    thread_artifacts::in_events,
 };
 use fixtures::{Seed, ThreadLog};
 use meh_link::{
@@ -989,7 +989,7 @@ impl Mock {
             }
             ListTurns::NAME => {
                 let ListTurns { before, limit, .. } = parse(body)?;
-                let limit = limit.unwrap_or(crate::copies::TURNS_AT_FIRST);
+                let limit = limit.unwrap_or(crate::thread_cache::TURNS_AT_FIRST);
                 reply(&Self::turn_page(self.lock().log(thread)?, before, limit))
             }
             ReadTurn::NAME => {
@@ -1394,7 +1394,7 @@ impl Fake for Mock {
                 }
                 Since::Newest { after, .. } => {
                     if after == 0 {
-                        let page = Self::turn_page(log, None, crate::copies::TURNS_AT_FIRST);
+                        let page = Self::turn_page(log, None, crate::thread_cache::TURNS_AT_FIRST);
                         let _ = tx.send(ThreadNews::Turns {
                             page: Box::new(page),
                         });

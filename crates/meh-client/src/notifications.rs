@@ -3,12 +3,11 @@ mod security;
 pub use security::{Mark, Proof, Security, Text};
 
 use crate::{
-    NONE, Named,
-    board::Board,
-    extensions,
+    NONE, Named, active_updates,
+    client_state::ClientState,
+    extensions, formatting,
     query::LiveQueries,
     todos::{self, Logo},
-    underway, words,
 };
 use meh_link::api::{
     Index, Threads,
@@ -214,7 +213,7 @@ fn line_of_update(index: &Index, is: &FinishedUpdate, when: String) -> Option<Li
     let version = is.version.clone();
     let (logo, title, version) = match &is.what {
         Updated::Meh => {
-            let logo = Logo::Extension(underway::MEH.to_owned());
+            let logo = Logo::Extension(active_updates::MEH.to_owned());
             (
                 logo,
                 "meh".to_owned(),
@@ -228,7 +227,7 @@ fn line_of_update(index: &Index, is: &FinishedUpdate, when: String) -> Option<Li
         }
         Updated::Skills { from } => {
             let logo = todos::logo_of_skills(index, from);
-            (logo, underway::source_name(index, from), version)
+            (logo, active_updates::source_name(index, from), version)
         }
         Updated::Unknown => return None,
     };
@@ -238,9 +237,9 @@ fn line_of_update(index: &Index, is: &FinishedUpdate, when: String) -> Option<Li
         title,
         version,
         within: None,
-        what: underway::DONE.into(),
+        what: active_updates::DONE.into(),
         words: None,
-        detail: underway::DONE.into(),
+        detail: active_updates::DONE.into(),
         icon: "circle-check",
         logo: Some(logo),
         tone: None,
@@ -396,7 +395,7 @@ impl History {
         self.page_after(None)
     }
 
-    pub fn follow(&mut self, board: &Board, now_ms: u64) {
+    pub fn follow(&mut self, board: &ClientState, now_ms: u64) {
         self.asks(board);
         if let Some(page) = self.pages.without_drawing(&self.newest()).here() {
             self.starts_with(page.clone());
@@ -413,7 +412,7 @@ impl History {
         self.learn(&board.index.notifications, now_ms);
     }
 
-    fn asks(&mut self, board: &Board) {
+    fn asks(&mut self, board: &ClientState) {
         let all = [self.newest()].into_iter().chain(self.reaches());
         self.pages.are(board, all);
     }
@@ -601,11 +600,11 @@ impl History {
     }
 
     fn lines(&self, index: &Index, now: u64) -> Vec<(u64, Line)> {
-        let today = words::start_of_day(now);
+        let today = formatting::start_of_day(now);
         let cleared_ms = self.cleared_ms.unwrap_or_default();
-        let when = |at_ms| match words::start_of_day(at_ms) == today {
+        let when = |at_ms| match formatting::start_of_day(at_ms) == today {
             true => short(at_ms, now),
-            false => words::clock(at_ms),
+            false => formatting::clock(at_ms),
         };
         let mut lines = vec![];
         let mut had = BTreeSet::new();
@@ -645,10 +644,10 @@ impl History {
     }
 
     pub fn days(&self, index: &Index, now: u64) -> Vec<Day> {
-        let today = words::start_of_day(now);
+        let today = formatting::start_of_day(now);
         let mut days: Vec<(u64, Day)> = vec![];
         for (at_ms, line) in self.lines(index, now) {
-            let day = words::start_of_day(at_ms);
+            let day = formatting::start_of_day(at_ms);
             match days.last_mut().filter(|(at, _)| *at == day) {
                 Some((_, last)) => last.lines.push(line),
                 None => {
@@ -663,11 +662,11 @@ impl History {
 }
 
 fn name_of_day(day: u64, today: u64) -> String {
-    let past = (words::local(today).date() - words::local(day).date()).get_days();
+    let past = (formatting::local(today).date() - formatting::local(day).date()).get_days();
     match past {
         ..=0 => "Today".into(),
         1 => "Yesterday".into(),
-        _ => words::local(day).strftime("%A %-d %B").to_string(),
+        _ => formatting::local(day).strftime("%A %-d %B").to_string(),
     }
 }
 
@@ -766,7 +765,7 @@ mod tests {
         let mut bench = Bench::new();
         let one = bench.thread("a", |_| {});
         let two = bench.thread("b", |s| s.archived = Some(Archived::Merged));
-        let yesterday = words::start_of_day(NOW) - HOUR;
+        let yesterday = formatting::start_of_day(NOW) - HOUR;
         let old = note(one, yesterday, Happened::Finished);
         let gone = note(two, yesterday - HOUR, merged());
         let mut history = History::default();

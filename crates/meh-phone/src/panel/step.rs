@@ -1,5 +1,5 @@
 use meh_client::{
-    board::Board,
+    client_state::ClientState,
     query::{Fresh, LiveQuery, Shows},
     views,
 };
@@ -77,7 +77,7 @@ impl Look {
         }
     }
 
-    fn new(board: &Board, on: &Where, at: Option<Value>) -> Self {
+    fn new(board: &ClientState, on: &Where, at: Option<Value>) -> Self {
         match on.clone() {
             Where::Panel { thread, panel } => Self::Panel(board.shows(LookAtPanel {
                 thread,
@@ -173,7 +173,7 @@ pub fn view_of(looked: &Looked) -> Option<&View> {
 }
 
 impl Step {
-    pub fn looks(&mut self, board: &Board, on: &Where, at: Option<Value>) {
+    pub fn looks(&mut self, board: &ClientState, on: &Where, at: Option<Value>) {
         match &mut self.look {
             Some(look) if look.at() == at.as_ref() => {}
             Some(look) => look.turns_to(at),

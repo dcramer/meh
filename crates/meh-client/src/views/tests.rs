@@ -1,8 +1,8 @@
 use super::*;
 use crate::{
-    board::{Board, Happened, Notice, Problem, Stores},
+    client_state::{ClientState, Happened, Notice, Problem, Stores},
     drafts::Of,
-    link::says::Says,
+    link::stub_gateway::Says,
     local::LocalStore,
     query::{Fresh, LiveQuery, Shows},
     sidebar::tests::Bench as Threads,
@@ -30,7 +30,7 @@ const LOOK: &str = "LookAtPanel";
 const WAIT: &str = "WaitForViews";
 
 struct Bench {
-    board: Board,
+    board: ClientState,
     happened: UnboundedReceiver<Happened>,
     says: Arc<Says>,
     index: Index,
@@ -88,7 +88,7 @@ impl Bench {
         for name in ["ClickInPanel", "ClickInSettings"] {
             says.holds(name);
         }
-        let (mut board, happened) = Board::new(stores);
+        let (mut board, happened) = ClientState::new(stores);
         board.connects(says.link());
         let mut bench = Self {
             board,

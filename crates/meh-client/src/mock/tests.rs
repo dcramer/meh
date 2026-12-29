@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    board::{Board, Stores},
+    client_state::{ClientState, Stores},
     permissions::approval,
     usage::each_day_kept,
 };
@@ -81,7 +81,7 @@ async fn board_drives_a_mock_gateway_for_pin_rename_start_and_answer() {
     let mock = Mock::new(Scenario::Typical, Pacing::Instant);
     let link = mock.link(runtime.clone());
     let mut following = link.follow();
-    let (mut board, _happened) = Board::new(Stores::memory());
+    let (mut board, _happened) = ClientState::new(Stores::memory());
     board.connects(link.clone());
 
     let Told::News(initial) = soon(following.news.recv()).await.unwrap() else {
@@ -366,13 +366,13 @@ async fn it_says_whats_new_until_one_app_opened_it() {
     let mock = Mock::new(Scenario::Typical, Pacing::Instant);
     let link = mock.link(Handle::current());
     let mut following = link.follow();
-    let (mut board, _happened) = Board::new(Stores::memory());
+    let (mut board, _happened) = ClientState::new(Stores::memory());
     board.connects(link);
     let Told::News(first) = soon(following.news.recv()).await.unwrap() else {
         panic!("expected online news");
     };
     board.hears(first);
-    let is_new = |board: &Board, thread| {
+    let is_new = |board: &ClientState, thread| {
         let new = board.index.threads[&thread].whats_new.as_ref().unwrap();
         !new.things().is_empty()
     };
@@ -395,7 +395,7 @@ async fn it_says_whats_new_until_one_app_opened_it() {
         },
     );
     let mut other = mock.link(Handle::current()).follow();
-    let mut hears = async |board: &mut Board, is_it: bool| {
+    let mut hears = async |board: &mut ClientState, is_it: bool| {
         while is_new(board, thread) != is_it {
             if let Told::News(news) = soon(following.news.recv()).await.unwrap() {
                 board.hears(news);

@@ -17,17 +17,17 @@ use gpui_kit::{
 };
 use meh_client::{
     agents::turning_on,
-    attached,
-    board::FilledIn,
+    attachments,
+    client_state::FilledIn,
     column::Column,
     compose::{self, Start},
     drafts::{Attached, Of, Origin, Written},
-    limits,
+    empty_states::{Moment, say},
+    formatting, limits,
     outbox::is_starting,
-    pleasantries::{Moment, say},
     prompts,
     provider_keys::{could_start_with, has_a_model_on},
-    sign_ins, words,
+    sign_ins,
 };
 use meh_link::{
     api::{StartThread, profiles::Room, sign_ins::SignInTo},
@@ -223,14 +223,14 @@ pub fn draft_of(at: At) -> Option<Of> {
 }
 
 fn card(file: &Attached) -> Card {
-    let format = attached::picture(&file.name).and_then(ImageFormat::from_mime_type);
-    let is_read = format.is_some() || file.name == attached::PASTED;
+    let format = attachments::picture(&file.name).and_then(ImageFormat::from_mime_type);
+    let is_read = format.is_some() || file.name == attachments::PASTED;
     let read = is_read.then(|| file.read().unwrap_or_default());
     let read = read.unwrap_or_default();
     let label = match &*file.name {
-        attached::PASTED => {
+        attachments::PASTED => {
             let lines = String::from_utf8_lossy(&read).lines().count();
-            format!("Pasted text, {}", words::count(lines as u64, "line"))
+            format!("Pasted text, {}", formatting::count(lines as u64, "line"))
         }
         name => name.to_owned(),
     };
@@ -885,7 +885,7 @@ impl Shell {
             .filter(|text| !taken && text.chars().nth(LONG_PASTE).is_some());
         if let Some(text) = text {
             self.attach(
-                vec![move || Ok((attached::PASTED.into(), text.into_bytes()))],
+                vec![move || Ok((attachments::PASTED.into(), text.into_bytes()))],
                 cx,
             );
             taken = true;
@@ -1100,7 +1100,7 @@ impl Shell {
                     .text_size(ui::CONTROL)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(if looks_off { look.faint } else { look.ink })
-                    .child(format!("Send at {}", words::when(until, now)))
+                    .child(format!("Send at {}", formatting::when(until, now)))
             })
             .when(send_at.is_none(), |button| {
                 button.child(ui::icon("arrow-up").text_color(if looks_off {
@@ -1381,7 +1381,7 @@ impl Shell {
                             .object_fit(ObjectFit::Cover)
                             .into_any_element(),
                     ),
-                    None => attached::picture(&file.name)
+                    None => attachments::picture(&file.name)
                         .map(|_| div().size(px(34.)).into_any_element()),
                 };
                 let label = card.map_or(file.name, |card| card.label);
@@ -1424,12 +1424,12 @@ fn read_file(path: &std::path::Path) -> Result<(String, Vec<u8>), String> {
         .unwrap_or_default()
         .to_string_lossy()
         .into_owned();
-    let failed = |why: &dyn std::fmt::Display| attached::failed(&name, &why.to_string());
+    let failed = |why: &dyn std::fmt::Display| attachments::failed(&name, &why.to_string());
     let about = std::fs::metadata(path).map_err(|error| failed(&error))?;
     if about.is_dir() {
         return Err(failed(&"it's a folder"));
     }
-    attached::fits(&name, about.len())?;
+    attachments::fits(&name, about.len())?;
     let bytes = std::fs::read(path).map_err(|error| failed(&error))?;
     Ok((name, bytes))
 }

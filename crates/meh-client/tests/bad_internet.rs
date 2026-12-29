@@ -9,13 +9,13 @@ use axum::{
     routing::{get, post, put},
 };
 use meh_client::{
-    board::{Board, Notice, Stores},
-    copies::{Copies, Mark, Now, Which},
+    client_state::{ClientState, Notice, Stores},
+    file_download::{To, Went},
     files::Linked,
     link::{Following, Link, Told},
     local::LocalStore,
     reconnect,
-    saving::{To, Went},
+    thread_cache::{Mark, Now, ThreadCache, Which},
 };
 use meh_link::{
     api::{
@@ -619,7 +619,7 @@ async fn an_older_gateway_is_named_when_a_setting_changes_and_can_still_be_updat
         let gateway = Gateway::open(false).await;
         let link = gateway.link(&[&gateway.address]);
         let folder = meh_testing::TestDir::new();
-        let (mut board, mut happened) = Board::new(Stores::open(&folder).unwrap());
+        let (mut board, mut happened) = ClientState::new(Stores::open(&folder).unwrap());
         board.connects(link.clone());
         let mut index = Index::default();
         let atlas = link.paired().gateway;
@@ -794,7 +794,7 @@ async fn a_picture_two_places_want_comes_once_and_goes_on_where_it_stopped() {
     quickly(async {
         let (gateway, which) = sends_a_picture().await;
         let link = gateway.link(&[&gateway.address]);
-        let copies = Copies::on(&LocalStore::memory());
+        let copies = ThreadCache::on(&LocalStore::memory());
         let both = tokio::join!(
             copies.hold(&link, which).whole(),
             copies.hold(&link, which).whole()
@@ -820,7 +820,7 @@ async fn whats_here_isnt_cleared_when_only_its_preview_is_gone() {
     quickly(async {
         let (gateway, which) = sends_a_picture().await;
         let link = gateway.link(&[&gateway.address]);
-        let copies = Copies::on(&LocalStore::memory());
+        let copies = ThreadCache::on(&LocalStore::memory());
         let refused = async || match copies.preview(&link, which).await {
             Err(ClientError::Refused { code, .. }) => code,
             its => panic!("{:?}", its.map(|its| its.mime)),
@@ -838,7 +838,7 @@ async fn a_picture_you_left_goes_on_when_youre_back() {
         let (gateway, which) = sends_a_picture().await;
         gateway.seen.file.lock().unwrap().is_off_after = Some(1);
         let link = gateway.link(&[&gateway.address]);
-        let copies = Copies::on(&LocalStore::memory());
+        let copies = ThreadCache::on(&LocalStore::memory());
         let mut held = copies.hold(&link, which);
         let has_some = |now: &Now| matches!(now, Now::Comes { bytes: 400_000, .. });
         drop(held.now.wait_for(has_some).await.unwrap());
@@ -875,7 +875,7 @@ async fn a_picture_thats_not_the_one_in_the_message_is_never_shown() {
             (right, std::mem::replace(&mut file.mark, mark))
         };
         let link = gateway.link(&[&gateway.address]);
-        let copies = Copies::on(&LocalStore::memory());
+        let copies = ThreadCache::on(&LocalStore::memory());
         let why = copies.hold(&link, which).whole().await.unwrap_err();
         assert!(matches!(why, ClientError::Unreadable(_)), "{why:?}");
         {

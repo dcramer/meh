@@ -7,7 +7,7 @@ use crate::{
     ui::{self, Weight, sentence},
 };
 use gpui_kit::*;
-use meh_client::opening::Opening;
+use meh_client::load_trace::LoadTrace;
 use meh_client::outbox::is_starting;
 use meh_proto::{
     id::ThreadId,
@@ -104,7 +104,7 @@ impl TerminalView {
         if !self.is_shown || !self.has_started(cx) {
             return;
         }
-        let opening = Opening::of_panel(TERMINAL_PANEL, self.terminal.is_none());
+        let opening = LoadTrace::of_panel(TERMINAL_PANEL, self.terminal.is_none());
         let asked = opening.within(|| live.opens_terminal(self.thread));
         self.starting = Some(cx.spawn_in(window, async move |this, cx| {
             let answer = asked.await;

@@ -183,5 +183,5 @@ pub fn add_pages(index: &mut Index, now_ms: u64) {
         "scopes": {"html": true},
     }}});
     super::keeps(index, HOURS, &hours);
-    super::drawn::signs_in_to(index, HOURS, now_ms);
+    super::usage_page::signs_in_to(index, HOURS, now_ms);
 }

@@ -1,6 +1,6 @@
 use crate::{
     devices::Shows,
-    words::{self, capital},
+    formatting::{self, capital},
 };
 use meh_link::{
     api::{
@@ -81,7 +81,7 @@ pub fn standing(index: &Index, of: Harness, now: u64) -> Option<Standing> {
 }
 
 fn checked(newest: &NewestAgent, is_newest: bool, now: u64) -> String {
-    let at = words::ago(newest.as_of_ms, now);
+    let at = formatting::ago(newest.as_of_ms, now);
     match (&newest.trouble, newest.as_of_ms) {
         (Some(why), 0) => format!("Couldn't check: {why}"),
         (Some(why), _) => format!("Couldn't check: {why}. Last checked {at}"),
@@ -103,7 +103,7 @@ fn behind_on(index: &Index, device: DeviceId, its: &AgentState, now: u64) -> Opt
         AgentUpdate::Failed { why, .. } => capital(why),
         AgentUpdate::Waits { by_ms } => format!(
             "Updates once no turn is running, or by {}",
-            words::when(*by_ms, now)
+            formatting::when(*by_ms, now)
         ),
         AgentUpdate::Downloads => "Downloading".to_owned(),
         AgentUpdate::Soon => "Updates soon".to_owned(),
@@ -289,7 +289,7 @@ mod tests {
         bench.has(first, "2.1.353", next(None, None));
         assert_eq!(bench.waits_for(), ["Downloading"]);
         bench.has(first, "2.1.353", next(Some(NOW + 60_000), None));
-        let by = words::when(NOW + 60_000, NOW);
+        let by = formatting::when(NOW + 60_000, NOW);
         assert_eq!(
             bench.waits_for(),
             [format!("Updates once no turn is running, or by {by}")]

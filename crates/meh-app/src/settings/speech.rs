@@ -7,7 +7,7 @@ use crate::{
     ui::{self, Weight, sentence},
 };
 use gpui_kit::*;
-use meh_client::{speech::Listener, words};
+use meh_client::{formatting, speech::Listener};
 
 fn name(choice: Option<Listener>) -> &'static str {
     choice.map_or("Off", Listener::name)
@@ -50,7 +50,7 @@ impl Shell {
             let to_get = choice.filter(|listener| !speech.read(cx).has(*listener));
             Line {
                 detail: choice.map_or("", Listener::about).to_owned(),
-                right: to_get.map_or_else(String::new, |it| words::bytes(it.bytes())),
+                right: to_get.map_or_else(String::new, |it| formatting::bytes(it.bytes())),
                 on: choice == now,
                 ..Line::new(name(choice), move |shell, _, cx| {
                     shell.choose_listener(choice, cx);

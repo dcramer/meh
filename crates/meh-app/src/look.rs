@@ -1,13 +1,13 @@
 use crate::engraving::Sky;
 use gpui_kit::{component::Theme as Component, *};
-use meh_client::look::{self, Colour, Colours, Engraved, Syntax, Theme};
+use meh_client::theme::{self, Colour, Colours, Engraved, Syntax, Theme};
 use meh_proto::pr::display::Tone;
 use std::ops::Deref;
 
 #[derive(Clone, Copy)]
 pub struct Look {
     pub dark: bool,
-    pub its: look::Look,
+    pub its: theme::ThemePalette,
     pub terminal: [Rgba; 16],
     pub syntax: Syntax<Rgba>,
     pub moon: Sky,
@@ -33,8 +33,8 @@ fn drawn(Colour(colour): Colour) -> Rgba {
     rgb(colour)
 }
 
-impl From<look::Look> for Look {
-    fn from(its: look::Look) -> Self {
+impl From<theme::ThemePalette> for Look {
+    fn from(its: theme::ThemePalette) -> Self {
         let sky = |Engraved { ground, ink }| Sky {
             ground: drawn(ground),
             ink: drawn(ink),
@@ -133,7 +133,7 @@ pub fn apply(theme: Theme, cx: &mut App) {
         cx.window_appearance(),
         WindowAppearance::Dark | WindowAppearance::VibrantDark
     );
-    let look = Look::from(look::Look::of(theme, system_is_dark));
+    let look = Look::from(theme::ThemePalette::of(theme, system_is_dark));
     cx.set_global(look);
     let mode = if look.dark {
         component::ThemeMode::Dark
@@ -166,9 +166,9 @@ pub fn apply(theme: Theme, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Look, Theme, button_ground, button_pointed_at, look};
+    use super::{Look, Theme, button_ground, button_pointed_at, theme};
     use gpui_kit::Rgba;
-    use meh_client::look::Colour;
+    use meh_client::theme::Colour;
 
     fn seen(over: Rgba, ground: Rgba) -> Colour {
         let part = |over_it: f32, under: f32| {
@@ -187,7 +187,7 @@ mod tests {
     fn a_button_can_be_told_from_all_it_is_on_and_read_there() {
         for theme in Theme::ALL {
             for system_is_dark in [false, true] {
-                let look = Look::from(look::Look::of(theme, system_is_dark));
+                let look = Look::from(theme::ThemePalette::of(theme, system_is_dark));
                 let grounds = [look.ink, look.panel, look.raise, look.pop, look.raise_2];
                 let paper = look.other_way_round();
                 let all = grounds.map(|ground| (*look, ground));

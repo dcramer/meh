@@ -5,7 +5,7 @@ use atlas::{ASKS, Atlas, TAKES_LONG};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use meh_client::{
     answers,
-    board::{self, Board, Changed, Happened, Stores},
+    client_state::{self, Changed, ClientState, Happened, Stores},
     drafts::{Brings, Of, Written, Wrote},
     link::{Following, Link, Told},
     now_ms,
@@ -13,9 +13,9 @@ use meh_client::{
     query::{Fresh, Shows},
     queue,
     reconnect::Connected,
-    said::Said,
-    to_thread::ToThread,
+    thread_commands::ToThread,
     usage::EachDayKept,
+    webview_inbound::WebviewCall,
 };
 use meh_link::{
     api::{
@@ -659,13 +659,13 @@ fn an_edit_whose_own_reply_is_lost_isnt_repeated_harmfully() {
 
 struct Driven<'a> {
     atlas: &'a Atlas,
-    board: Board,
+    board: ClientState,
     happened: UnboundedReceiver<Happened>,
     news: Following<Told>,
     is_online: bool,
     is_suspended: bool,
     is_refused: bool,
-    said: Vec<board::Notice>,
+    said: Vec<client_state::Notice>,
 }
 
 impl<'a> Driven<'a> {
@@ -674,7 +674,7 @@ impl<'a> Driven<'a> {
     }
 
     fn open_with(atlas: &'a Atlas, link: Link, stores: Stores) -> Self {
-        let (mut board, happened) = Board::new(stores);
+        let (mut board, happened) = ClientState::new(stores);
         let news = link.follow();
         board.connects(link);
         Self {
@@ -719,7 +719,7 @@ impl<'a> Driven<'a> {
             }
             while let Ok(happened) = self.happened.try_recv() {
                 let said = self.board.happened(happened).into_iter();
-                let isnt_a_drawing = |it: &_| !matches!(it, board::Notice::Drawings(_));
+                let isnt_a_drawing = |it: &_| !matches!(it, client_state::Notice::Drawings(_));
                 self.said.extend(said.filter(isnt_a_drawing));
             }
             is_so(self)
@@ -759,7 +759,7 @@ fn an_answer_whose_reply_was_lost_is_found_in_its_thread() {
         }
         atlas.is_back();
         driven.until("it's found", |it| !it.said.is_empty());
-        let [board::Notice::Answered(answer)] = &driven.said[..] else {
+        let [client_state::Notice::Answered(answer)] = &driven.said[..] else {
             panic!("{:?}", driven.said);
         };
         assert_eq!(answer.question, question);
@@ -784,7 +784,10 @@ fn an_answer_given_offline_arrives_once_after_a_quit() {
         atlas.is_back();
         driven.until("it arrives", |it| !it.said.is_empty());
         let said = &driven.said[..];
-        assert!(matches!(said, [board::Notice::Answered(_)]), "{said:?}");
+        assert!(
+            matches!(said, [client_state::Notice::Answered(_)]),
+            "{said:?}"
+        );
         assert_eq!(atlas.answers(thread), ["Yes"]);
         assert!(!answers::file(&home).exists());
     }
@@ -805,7 +808,7 @@ fn an_answer_another_device_was_quicker_with_comes_back() {
     assert!(driven.board.answer(yes(thread, question), typed));
     assert_eq!(driven.board.drafts().text(&of), "Then this");
     driven.until("it says so", |it| !it.said.is_empty());
-    let [board::Notice::NotAnswered(answer, _)] = &driven.said[..] else {
+    let [client_state::Notice::NotAnswered(answer, _)] = &driven.said[..] else {
         panic!("{:?}", driven.said);
     };
     assert_eq!(answer.typed.as_deref(), Some("Yes"));
@@ -813,7 +816,7 @@ fn an_answer_another_device_was_quicker_with_comes_back() {
     assert_eq!(atlas.answers(thread), ["No"]);
 }
 
-fn attaches(board: &mut Board, of: &Of, name: &str, bytes: &[u8]) -> FileId {
+fn attaches(board: &mut ClientState, of: &Of, name: &str, bytes: &[u8]) -> FileId {
     let keeper = board.drafts().keeper();
     let file = keeper.keep(name, Brings::Bytes(bytes.to_vec()), now_ms());
     let file = file.unwrap();
@@ -837,7 +840,7 @@ fn what_you_wrote_offline_is_in_one_place_after_a_quit() {
     driven.board.types(&of, "Read this\n\nAnd then");
     let written = driven.board.drafts().written(&of, "Read this", &[goes]);
     let message = driven.board.write(thread, written.unwrap()).unwrap();
-    let is_right = |board: &Board| {
+    let is_right = |board: &ClientState| {
         let (drafts, sent) = (board.drafts(), board.outbox().get(message).unwrap());
         let left: Vec<_> = drafts.attached(&of).iter().map(|file| file.id).collect();
         assert_eq!((drafts.text(&of), &*left), ("And then", &[stays][..]));
@@ -956,7 +959,7 @@ fn a_board_sends_what_was_written_offline_and_says_what_wasnt_sent() {
     let second = write(&mut driven, "And the docs");
     let text = "And the site".to_owned();
     let changed = driven.board.change_unsent(
-        &Said::EditMessage {
+        &WebviewCall::EditMessage {
             message: second,
             text,
         },
@@ -974,7 +977,7 @@ fn a_board_sends_what_was_written_offline_and_says_what_wasnt_sent() {
     atlas.hears(ArchiveThread { thread });
     atlas.is_back();
     driven.until("it says so", |it| !it.said.is_empty());
-    let [board::Notice::NotSent(its, problem)] = &driven.said[..] else {
+    let [client_state::Notice::NotSent(its, problem)] = &driven.said[..] else {
         panic!("{:?}", driven.said);
     };
     assert_eq!((*its, &*problem.why), (thread, "This thread was archived."));
@@ -1021,7 +1024,7 @@ fn what_another_outbox_left_is_taken_over_and_never_sent_twice() {
         atlas.told(thread),
         ["First", "Now the tests", "And the docs"]
     );
-    let send = Said::SendNow { message: came_back };
+    let send = WebviewCall::SendNow { message: came_back };
     assert_eq!(
         driven.board.change_unsent(&send, None),
         Some(Changed::Stays)
@@ -1101,8 +1104,8 @@ fn a_refused_setting_is_undone_with_why_and_the_next_one_still_goes() {
     atlas.is_back();
     driven.until("it says so", |it| !it.said.is_empty());
     let [
-        board::Notice::SettingsAreBack,
-        board::Notice::Problem(problem),
+        client_state::Notice::SettingsAreBack,
+        client_state::Notice::Problem(problem),
     ] = &driven.said[..]
     else {
         panic!("{:?}", driven.said);
@@ -1126,7 +1129,7 @@ fn a_change_to_what_was_removed_meanwhile_says_so() {
     atlas.removes_its_project();
     atlas.is_back();
     driven.until("it says so", |it| !it.said.is_empty());
-    let Some(board::Notice::Problem(problem)) = driven.said.last() else {
+    let Some(client_state::Notice::Problem(problem)) = driven.said.last() else {
         panic!("{:?}", driven.said);
     };
     assert_eq!(problem.why, "that project was removed");
@@ -1136,7 +1139,7 @@ fn a_change_to_what_was_removed_meanwhile_says_so() {
 fn why_it_was_undone(driven: &mut Driven) -> String {
     driven.until("it says so", |it| !it.said.is_empty());
     let said = driven.said.drain(..).next_back();
-    let Some(board::Notice::Problem(problem)) = said else {
+    let Some(client_state::Notice::Problem(problem)) = said else {
         panic!("{said:?}");
     };
     problem.why
@@ -1264,7 +1267,7 @@ fn an_interrupt_whose_request_was_lost_goes_again_and_nobody_says_it_failed() {
         keeps_what_runs: true,
     };
     let ended = RefCell::new(driven.board.tell_and_hear(interrupt.into()));
-    let is_kept = || ended.borrow_mut().try_recv() == Ok(board::Ended::Done);
+    let is_kept = || ended.borrow_mut().try_recv() == Ok(client_state::Ended::Done);
     driven.until("the page may keep it as sent", |it| {
         !it.is_online && is_kept()
     });

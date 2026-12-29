@@ -1,5 +1,5 @@
 use meh_client::{
-    returning::{Left, to_reopen},
+    session_restore::{Left, to_reopen},
     sidebar::is_archived,
 };
 use meh_link::{api::Index, keys::replace_private};

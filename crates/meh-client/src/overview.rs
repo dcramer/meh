@@ -1,5 +1,5 @@
 use crate::{
-    find::is_many,
+    filter_threshold::is_many,
     now_ms,
     tabs::{Tab, address, not_on},
 };
@@ -133,7 +133,7 @@ pub fn icon_or_puzzle(icon: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::words;
+    use crate::formatting;
     use meh_proto::{
         artifact::{ArtifactRef, ArtifactScreen, Kind},
         content::{Block, Data, Looks},
@@ -195,7 +195,7 @@ mod tests {
         assert_eq!(
             (
                 now.live[0].about.as_str(),
-                now.live[0].when(words::age).as_str()
+                now.live[0].when(formatting::age).as_str()
             ),
             ("localhost:5173/login", "Live")
         );

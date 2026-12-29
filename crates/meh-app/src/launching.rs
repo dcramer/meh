@@ -1,11 +1,11 @@
 use gpui_kit::{App, Window};
-use meh_client::opening::{Opening, Screen};
+use meh_client::load_trace::{LoadTrace, Screen};
 use std::{cell::Cell, rc::Rc, time::Duration};
 use tracing::Span;
 
 const DRAWS_WITHIN: Duration = Duration::from_secs(5);
 
-pub fn shown_once_drawn(opening: Opening, window: &Window, cx: &App) {
+pub fn shown_once_drawn(opening: LoadTrace, window: &Window, cx: &App) {
     let waits = Rc::new(Cell::new(Some(opening)));
     let hidden = waits.clone();
     window.on_next_frame(move |window, _| {
@@ -26,14 +26,14 @@ pub fn shown_once_drawn(opening: Opening, window: &Window, cx: &App) {
 }
 
 pub struct Launching {
-    opening: Opening,
+    opening: LoadTrace,
     window: Option<Span>,
     connecting: Option<Span>,
 }
 
 impl Launching {
     pub fn start() -> Self {
-        let opening = Opening::of(Screen::App);
+        let opening = LoadTrace::of(Screen::App);
         Self {
             window: Some(opening.step("open window")),
             connecting: None,

@@ -1,7 +1,7 @@
 use crate::now_ms;
 use database::{Database, told};
+use eviction::CacheEviction;
 use flate2::{Compression, read::DeflateDecoder, write::DeflateEncoder};
-use janitor::Janitor;
 use meh_link::release::VERSION;
 use meh_proto::id::ThreadId;
 use rusqlite::{Connection, OptionalExtension as _, params};
@@ -21,12 +21,12 @@ use std::{
 
 pub mod collections;
 mod database;
-mod janitor;
+mod eviction;
 mod log;
 #[cfg(test)]
 mod tests;
 
-pub use janitor::{Limit, Most, share_of};
+pub use eviction::{Limit, Most, share_of};
 pub use log::{Log, LogOf, Logged};
 
 const FLUSHES_WITHIN: Duration = Duration::from_secs(1);
@@ -267,7 +267,7 @@ impl LocalStore {
             db: Arc::new(db),
             generation: Arc::default(),
             clearing: Arc::default(),
-            janitor: Janitor::new(limits),
+            janitor: CacheEviction::new(limits),
         };
         Self {
             db: writer.db.clone(),
@@ -316,7 +316,7 @@ impl LocalStore {
     pub fn forgets_thread(&self, thread: ThreadId) {
         self.threads().deleted.insert(thread);
         self.writes(self.generation(), move |tx| {
-            janitor::forgets_thread(tx, &thread.to_string())
+            eviction::forgets_thread(tx, &thread.to_string())
         });
     }
 
@@ -325,7 +325,7 @@ impl LocalStore {
             .deleted
             .retain(|thread| !threads.contains(thread));
         self.writes(self.generation(), move |tx| {
-            janitor::drop_deleted_threads(tx, &threads)
+            eviction::drop_deleted_threads(tx, &threads)
         });
     }
 
@@ -511,7 +511,7 @@ struct Writer {
     db: Arc<Database>,
     generation: Arc<AtomicU64>,
     clearing: Arc<AtomicUsize>,
-    janitor: Janitor,
+    janitor: CacheEviction,
 }
 
 impl Writer {

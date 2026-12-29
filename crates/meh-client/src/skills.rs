@@ -1,10 +1,10 @@
-mod chosen;
 pub mod details;
 mod menu;
-mod offers;
+mod query;
+mod selection;
 mod sources;
 
-pub use chosen::Chosen;
 pub use menu::{Choice, Menu, Usage};
-pub use offers::Offers;
+pub use query::Offers;
+pub use selection::Chosen;
 pub use sources::{Source, last_checked, marked, says, source, sources};

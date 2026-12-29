@@ -34,8 +34,8 @@ The app's are in `meh-app/src/motion.rs`, and the page's in `web/conversation/sr
 
 ## What you change shows right away
 
-`Board::tell` and `Board::change` show what will come of it at once, and put it back with a word of why if it's refused.
-The build checks it: a new command doesn't compile until `changes.rs` says what it shows. When nobody can know what comes
+`ClientState::tell` and `ClientState::change` show what will come of it at once, and put it back with a word of why if it's refused.
+The build checks it: a new command doesn't compile until `pending_changes.rs` says what it shows. When nobody can know what comes
 of it, such as a sign-in, `ui::working` shows on the button that it's under way.
 
 ## When to say something
@@ -54,7 +54,7 @@ A toast covers what someone is reading, so it's for what they can't see. The fir
 
 ## Greetings and tips
 
-**A line** goes in `meh-client/src/pleasantries.rs`. It's true, dry and brief, never cheers, and never replaces something
+**A line** goes in `meh-client/src/empty_states.rs`. It's true, dry and brief, never cheers, and never replaces something
 you need to know. Errors and questions don't get one.
 
 **A tip** goes in `meh-app/src/tips.rs`, between two about something else. It's for what meh does that an agent alone

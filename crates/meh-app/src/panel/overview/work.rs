@@ -11,12 +11,11 @@ use crate::{
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
-    now_ms,
+    formatting, now_ms,
     overview::icon_or_puzzle,
-    printed::Says,
     pull_request::Together,
     tabs::{Key, Tab, address, local_port},
-    words,
+    task_output::Says,
     workflow::WorkflowProgress,
 };
 use meh_link::api::threads::StopTask;
@@ -153,7 +152,7 @@ impl Shell {
             .child(ui::label("Running", cx).flex_1())
             .children(self.memory().map(|memory| note(memory, &look)));
         let rows = up.iter().enumerate().map(|(at, up)| {
-            let since = up.since_ms.map(|since| words::ago(since, now));
+            let since = up.since_ms.map(|since| formatting::ago(since, now));
             let since = since.unwrap_or_default();
             if let Some(tab) = &up.opens {
                 let mut tab = tab.clone();

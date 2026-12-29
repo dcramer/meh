@@ -30,8 +30,8 @@ A new state only needs a scene in [`dev/scenes.ts`](dev/scenes.ts): tests open e
 
 ## What an app and the page tell each other
 
-`window.meh.hear(tell)` goes in and `window.ipc.postMessage(json)` comes out. Both are Rust types: `Tells` in
-[`tells.rs`](../../crates/meh-client/src/tells.rs) and `Said` in [`said.rs`](../../crates/meh-client/src/said.rs). Change
+`window.meh.hear(tell)` goes in and `window.ipc.postMessage(json)` comes out. Both are Rust types: `WebviewMessage` in
+[`webview_outbound.rs`](../../crates/meh-client/src/webview_outbound.rs) and `WebviewCall` in [`webview_inbound.rs`](../../crates/meh-client/src/webview_inbound.rs). Change
 those and run `mise types`, which writes [`src/proto.ts`](src/proto.ts). `npm run check` fails until the page handles it.
 
 **No app writes or reads these itself.** `Conversation` in

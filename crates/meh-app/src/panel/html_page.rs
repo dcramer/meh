@@ -8,7 +8,7 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{
-    board::Board,
+    client_state::ClientState,
     drafts::Of,
     html_page::{
         GATEWAY_IS_AWAY, PAGE_IS_COVERED, PAGE_IS_GONE, Page, PageAction, PageHost, PageKey,
@@ -40,7 +40,7 @@ struct Source {
     is_fresh: bool,
 }
 
-fn is_gone(key: Option<&PageKey>, board: &Board) -> bool {
+fn is_gone(key: Option<&PageKey>, board: &ClientState) -> bool {
     key.is_some_and(|key| !key.is_available(board))
 }
 
@@ -402,13 +402,13 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_client::board::Stores;
+    use meh_client::client_state::Stores;
     use meh_proto::id::DeviceId;
     use std::prelude::v1::test;
 
     #[test]
     fn a_page_that_could_not_be_made_is_not_taken_for_one_that_is_gone() {
-        let board = Board::new(Stores::memory()).0;
+        let board = ClientState::new(Stores::memory()).0;
         let removed = PageKey {
             gateway: DeviceId::made_at(1),
             extension: "graph".into(),

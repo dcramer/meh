@@ -1,5 +1,5 @@
 use super::{Line, Named, short, state_of};
-use crate::words;
+use crate::formatting;
 use meh_link::api::{
     Index,
     flags::{Evidence, Flag, FlagEntry, Icon},
@@ -79,7 +79,7 @@ pub(super) fn proof(all: &[Evidence], now: u64) -> Vec<Proof> {
 }
 
 fn did(flag: &Flag, times: u32) -> Option<String> {
-    let several = (times > 1).then(|| words::count(times.into(), "time"));
+    let several = (times > 1).then(|| formatting::count(times.into(), "time"));
     let said: Vec<_> = flag.did.clone().into_iter().chain(several).collect();
     (!said.is_empty()).then(|| said.join(" "))
 }

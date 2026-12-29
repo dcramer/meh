@@ -10,7 +10,7 @@ use meh_client::{
     conversation::{Waiting, Wants},
     link::Link,
     query::SAYS_LOADING_AFTER,
-    said::{BlockRef, GalleryItem},
+    webview_inbound::{BlockRef, GalleryItem},
 };
 use meh_link::copy::sentence;
 use meh_proto::id::ThreadId;

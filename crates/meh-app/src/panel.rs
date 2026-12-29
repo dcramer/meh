@@ -43,7 +43,7 @@ use meh_client::{
     outbox::is_starting,
     query::{LiveQueries, LiveQuery, Shows},
     tabs::{Key, Tabs, is_same_key},
-    things::ThingsIn,
+    thread_artifacts::ThreadArtifacts,
     views::{CHANGE, needs_a_newer_gateway, what_opens},
 };
 use meh_link::api::{
@@ -84,7 +84,7 @@ pub struct Side {
     there: Arc<Panels>,
     pub(crate) tabs: Tabs,
     things: Arc<ThingPage>,
-    newest: LiveQueries<ThingsIn>,
+    newest: LiveQueries<ThreadArtifacts>,
     used: LiveQueries<GetThreadUsage>,
     info_look: Option<LiveQuery<LookAtPanel>>,
     info_view: Option<Arc<Looked>>,

@@ -11,7 +11,7 @@ use crate::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use meh_client::{now_ms, words};
+use meh_client::{formatting, now_ms};
 use meh_link::{
     api::{
         LooseFile, LooseFiles, Unstarted,
@@ -298,9 +298,9 @@ fn whats_there(at: &Unstarted, on: &str) -> String {
             format!("{shown} on {on} isn't in git, and has too many files to commit from here.")
         }
         Some(files) => {
-            let count = words::count(files.count as u64, "file");
+            let count = formatting::count(files.count as u64, "file");
             let isnt = if files.count == 1 { "isn't" } else { "aren't" };
-            let size = words::bytes(files.bytes);
+            let size = formatting::bytes(files.bytes);
             format!("{shown} on {on} has {count} ({size}) that {isnt} in git.")
         }
     }
@@ -310,7 +310,7 @@ fn named(files: &[LooseFile]) -> Option<String> {
     const BIG: u64 = 1_000_000;
     let name = |file: &LooseFile| match file.bytes {
         bytes if bytes < BIG => file.path.clone(),
-        bytes => format!("{} ({})", file.path, words::bytes(bytes)),
+        bytes => format!("{} ({})", file.path, formatting::bytes(bytes)),
     };
     let mut names: Vec<_> = files.iter().take(MOST_NAMED).map(name).collect();
     if files.len() > MOST_NAMED {

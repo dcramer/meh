@@ -14,11 +14,11 @@ use crate::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
+    formatting::count,
     now_ms,
     picker::Choice,
     sidebar::Page,
     skills::{self, Chosen, Source, details::Which, says},
-    words::count,
 };
 use meh_link::{
     api::{

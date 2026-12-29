@@ -1,4 +1,4 @@
-use crate::words::sentence;
+use crate::formatting::sentence;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 

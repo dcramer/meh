@@ -1,4 +1,4 @@
-use crate::{find::is_many, words};
+use crate::{filter_threshold::is_many, formatting};
 use meh_proto::{
     event::{PrState, PrStatus, PullRequest},
     pr::display::{PrDisplay, Tone, icon, tone},
@@ -64,7 +64,10 @@ impl Together {
             icon: icon(looks_like),
             tone: tone(looks_like),
             words: all.len().to_string(),
-            says: format!("{}, {how}", words::count(all.len() as u64, "pull request")),
+            says: format!(
+                "{}, {how}",
+                formatting::count(all.len() as u64, "pull request")
+            ),
             is_many: is_many(all.len()),
             each: all.into_iter().map(PrDisplay::from).collect(),
         }

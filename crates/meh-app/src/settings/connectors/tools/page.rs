@@ -11,7 +11,7 @@ use meh_client::{
         self,
         tools::{Only, Tools},
     },
-    words,
+    formatting,
 };
 use meh_link::shared::ToolOwner;
 use std::rc::Rc;
@@ -198,7 +198,7 @@ impl Shell {
                     .into_any_element()
             }
             None => {
-                let left_out = words::count(tools.left_out as u64, "more tool");
+                let left_out = formatting::count(tools.left_out as u64, "more tool");
                 let left_out = ui::quiet(format!("And {left_out}"), cx);
                 left_out.px(px(16.)).pt(px(10.)).into_any_element()
             }

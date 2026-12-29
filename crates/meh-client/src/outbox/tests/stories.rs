@@ -1,5 +1,5 @@
 use super::*;
-use crate::link::says::Says;
+use crate::link::stub_gateway::Says;
 use meh_link::api::{
     endpoint::Endpoint as _,
     threads::{RemoveMessage, SendMessage},

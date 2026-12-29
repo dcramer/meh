@@ -35,13 +35,13 @@ use meh_client::{
     drafts::{Of, Posted},
     files::{
         self, Linked,
-        in_view::{ToBring, the_one_that_saves, to_bring},
+        view_files::{ToBring, the_one_that_saves, to_bring},
     },
     html_page::{
         CONTINUE, GATEWAY_IS_AWAY, PAGE_IS_GONE, Page as HtmlPage, PageAction, PageHost,
         PageLocation, RequestRef,
     },
-    opening::Opening,
+    load_trace::LoadTrace,
     outbox::is_starting,
     query::{Fresh, LiveQueries, LiveQuery, Shows},
     views::{Clicks, FILE, SelectAction, SelectControl, To, needs_a_newer_gateway, what_opens},
@@ -128,7 +128,7 @@ pub(super) struct PanelView {
     pub(super) around: Around,
     finding: Finding,
     places: Places,
-    opening: Option<Opening>,
+    opening: Option<LoadTrace>,
     pub(super) trouble: Option<String>,
     pub(super) looking: Value,
     pub(super) shown_at: Value,
@@ -382,7 +382,7 @@ impl PanelView {
         }
         if let Some(look) = self.look.as_ref().filter(|_| is_new) {
             let is_first = self.view.is_none();
-            let mut opening = Opening::of_panel(&look.of().panel, is_first);
+            let mut opening = LoadTrace::of_panel(&look.of().panel, is_first);
             if look.without_drawing().here().is_some() {
                 opening.was_here(true);
             }

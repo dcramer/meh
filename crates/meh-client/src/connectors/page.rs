@@ -1,6 +1,6 @@
 use crate::{
+    formatting::{self, capital},
     servers,
-    words::{self, capital},
 };
 use meh_link::{
     api::{
@@ -62,7 +62,7 @@ fn failed_there(index: &Index, its: &api::OnADevice, now: u64) -> Option<FailedO
     };
     let device = index.state.devices.get(&its.worker);
     let why = what_failed(failed);
-    let when = failed.at_ms.map(|ms| words::ago(ms, now));
+    let when = failed.at_ms.map(|ms| formatting::ago(ms, now));
     Some(FailedOn {
         worker: its.worker,
         name: servers::readable(device.map_or("", |device| &device.name)),

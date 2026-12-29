@@ -7,7 +7,7 @@ use crate::{
     ui::{self, Hangs as _, Weight, busy, field, text},
 };
 use gpui_kit::*;
-use meh_client::{acts::Ended, agent_sign_in::AgentSignIn, sign_ins};
+use meh_client::{actions::Ended, agent_sign_in::AgentSignIn, sign_ins};
 use meh_link::{
     api::profiles::{AgentSignInIs, EndAgentSignIn, SignInToAgent},
     habitat::HabitatKind,

@@ -1,4 +1,4 @@
-use meh_client::{find::is_many, project_icon::ProjectIcon};
+use meh_client::{filter_threshold::is_many, project_icon::ProjectIcon};
 use meh_link::thread_search::score;
 use meh_proto::{
     event::ModelChoice,

@@ -8,10 +8,9 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{
-    now_ms,
-    paying::{self, KeyFrom},
+    billing_options::{self, KeyFrom},
+    formatting, now_ms,
     provider_keys::{self, cant_list, turning_agent},
-    words,
 };
 use meh_link::{
     api::{
@@ -246,13 +245,13 @@ impl Shell {
             .collect();
         let on = self.agents_that_run(adding, cx);
         let state = &self.hub.read(cx).index.state;
-        let from = paying::keys(state, &[its.agent]).into_iter();
+        let from = billing_options::keys(state, &[its.agent]).into_iter();
         let from = from.filter(|from| match from {
             KeyFrom::Maker(agent, _) => on.contains_key(agent),
             KeyFrom::Provider(provider) => provider.agents.contains(&its.agent),
         });
         let from: Vec<_> = from.collect();
-        let has_plans = !paying::plans(state, &[its.agent]).is_empty();
+        let has_plans = !billing_options::plans(state, &[its.agent]).is_empty();
         let tiles = from.into_iter().map(|from| {
             let (icon, device) = match &from {
                 KeyFrom::Maker(agent, _) => (ui::agent(*agent, &look(cx)), on.get(agent).copied()),
@@ -313,7 +312,7 @@ impl Shell {
         let state = &self.hub.read(cx).index.state;
         let (_, profile) = state.paid_with(its.key).next()?;
         let name = state.key_name(its.key);
-        let who = words::pays_with(state, profile);
+        let who = formatting::pays_with(state, profile);
         let icon = self.icon_of_key(profile, cx);
         let YourKey { key, is_on, .. } = its;
         let id = SharedString::from(format!("may-use-{key}"));

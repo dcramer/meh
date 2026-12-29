@@ -2,17 +2,17 @@
 mod tests;
 
 use crate::{
-    acts::Ended,
+    actions::Ended,
     addresses::{Addresses, LEFT},
-    board::Board,
+    client_state::ClientState,
     conversation::{Framed, View},
     crashes::Crashes,
-    fence::Gates,
-    look::Look,
+    domain_proxy::Gates,
     read_extension_page, read_link,
-    said::opens_outside,
     tabs::local_port,
+    theme::ThemePalette,
     views::{SharedDid, is_being_tried, place},
+    webview_inbound::opens_outside,
 };
 use meh_link::{
     api::views::{
@@ -82,7 +82,7 @@ pub struct PageKey {
 }
 
 impl PageKey {
-    pub fn is_available(&self, board: &Board) -> bool {
+    pub fn is_available(&self, board: &ClientState) -> bool {
         let gateway = board.link.as_ref().map(|link| link.paired().gateway);
         let is_from = |inside| {
             let its = place(&board.index, &self.extension, self.page, inside);
@@ -348,7 +348,7 @@ pub struct PageHost<V> {
     server: PageServer,
     token: String,
     is_ready: bool,
-    look: Option<Look>,
+    look: Option<ThemePalette>,
     loaded: Option<LoadedPage>,
     closed: Option<(PageKey, &'static str)>,
     crashes: Crashes,
@@ -483,7 +483,7 @@ impl<V: View> PageHost<V> {
         self.post_now(event);
     }
 
-    pub fn set_look(&mut self, look: &Look) {
+    pub fn set_look(&mut self, look: &ThemePalette) {
         if self.look.as_ref() == Some(look) {
             return;
         }

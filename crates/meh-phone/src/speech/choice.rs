@@ -1,4 +1,4 @@
-use meh_client::words;
+use meh_client::formatting;
 use meh_link::keys::replace_private;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -98,7 +98,7 @@ impl Fetch {
             Self::Waits => "Waits for Wi-Fi.".into(),
             Self::Getting(percent) => format!("Downloading, {percent}%"),
             Self::Preparing => "Getting ready".into(),
-            Self::Failed(why) => words::sentence(why),
+            Self::Failed(why) => formatting::sentence(why),
         }
     }
 }

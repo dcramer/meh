@@ -12,19 +12,20 @@ use crate::{
 };
 use agent::{SetsUp, could_sign_in_on};
 use gpui_kit::{component::input::InputState, *};
-use meh_client::acts::NotDone;
+use meh_client::actions::NotDone;
 use meh_client::{
-    board::Board,
-    door::Door,
+    billing_options::{self, KeyFrom},
+    client_state::ClientState,
+    formatting,
     harness::{BillingKind, CHATGPT, shown},
     now_ms,
-    paying::{self, KeyFrom},
+    oauth_callback::OAuthCallbackServer,
     provider_keys::{
         KEPT_BY_THE_GATEWAY, Provider, WHAT_MODELS_ARE_FOR, how_many_listed_on, how_many_on,
     },
     query::LiveQuery,
     sidebar::Page,
-    sign_ins, words,
+    sign_ins,
 };
 use meh_desktop::setup;
 use meh_link::{
@@ -174,7 +175,7 @@ impl Adding {
         matches!(self.stage, Stage::Models(_)) && self.sets_up.is_none()
     }
 
-    fn new(board: &Board, worker: DeviceId, harness: Harness) -> Self {
+    fn new(board: &ClientState, worker: DeviceId, harness: Harness) -> Self {
         Self {
             worker,
             harness,
@@ -492,7 +493,9 @@ impl Shell {
             let say = |error: meh_link::client::ClientError| error.to_string();
             let lost = |error: std::io::Error| format!("couldn't wait for your browser: {error}");
             let work = async {
-                let door = link.run(async { Ok(Door::open().await) }).await;
+                let door = link
+                    .run(async { Ok(OAuthCallbackServer::open().await) })
+                    .await;
                 let door = door.map_err(say)?.map_err(lost)?;
                 let starts = StartChatGptSignIn {
                     redirect: door.redirect(),
@@ -900,11 +903,11 @@ impl Shell {
     fn render_kind(&self, adding: &Adding, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let on = self.agents_that_run(adding, cx);
         let agents: Vec<_> = on.keys().copied().collect();
-        let keys = paying::keys(&self.hub.read(cx).index.state, &agents);
+        let keys = billing_options::keys(&self.hub.read(cx).index.state, &agents);
         let mut ways = self.ways(adding, &on, cx);
         if !keys.is_empty() {
             let open = cx.listener(|shell, _, _, cx| shell.shows(Stage::Keys, cx));
-            let row = Row::new("API key").detail(paying::whose_keys(&keys));
+            let row = Row::new("API key").detail(billing_options::whose_keys(&keys));
             ways.push(row.opens("keys", open).render(cx));
         }
         let mut content = vec![group(ways)];
@@ -926,11 +929,11 @@ impl Shell {
         let here = here.iter().filter(|its| its.profiles.is_empty());
         let here = here.filter(|its| on.contains_key(&its.harness));
         let here = here.map(|its| {
-            let who = words::account(state, its.harness, &its.account);
+            let who = formatting::account(state, its.harness, &its.account);
             let detail = format!("Already signed in on {device}");
             (How::Here(its.clone()), its.harness, who, detail)
         });
-        let plans = paying::plans(state, &agents)
+        let plans = billing_options::plans(state, &agents)
             .into_iter()
             .map(|(agent, by, way)| (How::Signing(by), agent, way.name, way.detail));
         let ways = here.chain(plans).enumerate();
@@ -977,14 +980,14 @@ impl Shell {
     fn render_keys(&self, adding: &Adding, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let on = self.agents_that_run(adding, cx);
         let agents: Vec<_> = on.keys().copied().collect();
-        let keys = paying::keys(&self.hub.read(cx).index.state, &agents);
+        let keys = billing_options::keys(&self.hub.read(cx).index.state, &agents);
         let tiles = keys.into_iter().map(|from| {
             let device = match &from {
                 KeyFrom::Maker(agent, _) => on.get(agent).copied(),
                 KeyFrom::Provider(_) => None,
             };
             let name = SharedString::from(from.name().to_owned());
-            let runs = ui::quiet(paying::names(from.agents()), cx).truncate();
+            let runs = ui::quiet(billing_options::names(from.agents()), cx).truncate();
             let shown = div()
                 .flex()
                 .flex_col()
@@ -1202,13 +1205,13 @@ fn secret_field(
 #[cfg(test)]
 mod tests {
     use super::{Adding, Stage};
-    use meh_client::board::{Board, Stores};
+    use meh_client::client_state::{ClientState, Stores};
     use meh_link::api::{Hidden, profiles::ProfileSource};
     use meh_proto::{id::DeviceId, profile::Harness};
     use std::collections::BTreeSet;
 
     fn adding() -> Adding {
-        let board = Board::new(Stores::memory()).0;
+        let board = ClientState::new(Stores::memory()).0;
         Adding::new(&board, DeviceId::made_at(1), Harness::Codex)
     }
 

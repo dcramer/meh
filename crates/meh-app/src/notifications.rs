@@ -162,7 +162,7 @@ impl Shell {
         let hub = self.hub.read(cx);
         let news = notifications::news(&hub.index, hub.device);
         let is_open = matches!(self.over, Some(Over::Notifications(_)));
-        let updating = meh_client::underway::mark(&self.underway(cx));
+        let updating = meh_client::active_updates::mark(&self.underway(cx));
         let says = match news {
             Some(State::NeedsYou) => "Inbox, needs you",
             Some(_) => "Inbox, new",

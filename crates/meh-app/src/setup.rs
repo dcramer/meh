@@ -35,14 +35,14 @@ use gpui_kit::{
     component::input::{InputEvent, InputState},
     *,
 };
-use meh_client::acts::{AddsProfiles, NotDone};
+use meh_client::actions::{AddsProfiles, NotDone};
 use meh_client::{
-    asks::how_to_resume,
-    connectors, now_ms,
+    connectors,
+    device_alerts::how_to_resume,
+    formatting, now_ms,
     query::LiveQuery,
-    reach::nobody_answers_at,
+    reachability::nobody_answers_at,
     reconnect::{self, Connected},
-    words,
 };
 use meh_desktop::{
     device_role::DeviceRole,
@@ -727,7 +727,7 @@ impl Shell {
 
     pub fn stay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let shut_out = self.hub.read(cx).shut_out();
-        if shut_out == Some(meh_client::shut_out::ShutOut::Removed) {
+        if shut_out == Some(meh_client::access_revoked::AccessRevoked::Removed) {
             return;
         }
         if self.setup.as_ref().is_some_and(|setup| !setup.waiting) {
@@ -1159,7 +1159,7 @@ impl Shell {
                         None => shell.switch_to(paired, new_key, wsl, cx),
                     }
                 }
-                Err(error) => shell.setup_failed(words::sentence(&error), cx),
+                Err(error) => shell.setup_failed(formatting::sentence(&error), cx),
             });
         })
         .detach();
@@ -1590,7 +1590,7 @@ impl Shell {
         };
         let mine = found.iter().filter(|account| account.harness == harness);
         let mine: Vec<_> = mine
-            .map(|found| words::signed_in(&index.state, harness, &found.account))
+            .map(|found| formatting::signed_in(&index.state, harness, &found.account))
             .collect();
         if !mine.is_empty() {
             return Some(mine.join(". "));

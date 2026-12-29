@@ -2,7 +2,7 @@ mod stories;
 
 use super::*;
 use crate::sidebar::tests::Bench;
-use errand::why_not;
+use delivery::why_not;
 use meh_link::api::threads::{ArchiveThread, DeleteThread, EditMessage, MarkUnread};
 use meh_link::{
     api::{ErrorCode, Starting},

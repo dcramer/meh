@@ -5,7 +5,7 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{
-    acts::{Ended, NotDone},
+    actions::{Ended, NotDone},
     cards::CardId,
     drafts::Posted,
     html_page::RequestRef,

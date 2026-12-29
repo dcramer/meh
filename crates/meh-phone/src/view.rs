@@ -1,20 +1,20 @@
 use crate::{last::Last, profiles, sign_ins, todos, usage};
 use meh_client::{
-    board::Board,
+    active_updates::{self, Mark, Row},
+    client_state::ClientState,
     compose,
     devices::{self, Shows},
+    empty_states::{Moment, say},
     extensions::{InSidebar, Listed as ListedPage, Pages},
     limits,
     notifications::{self, History, Line, Security},
     now_ms,
     overview::icon_or_puzzle,
-    pleasantries::{Moment, say},
     project_icon::ProjectIcon,
     project_name,
     pull_request::Together,
     questions, search, sidebar,
     system::{System, device_icon},
-    underway::{self, Mark, Row},
 };
 use meh_link::{
     api::{Index, Scope, profiles::Room},
@@ -281,7 +281,7 @@ fn sidebar_page(its: &ListedPage) -> Option<Value> {
     }))
 }
 
-pub fn build(board: &Board, ctx: &Context<'_>) -> Value {
+pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
     let Context {
         own,
         showing,
@@ -295,7 +295,7 @@ pub fn build(board: &Board, ctx: &Context<'_>) -> Value {
     } = *ctx;
     let (index, now) = (&*board.index, now_ms());
     let as_of = board.as_of();
-    let underway = underway::rows(as_of.is_none().then_some(index), None);
+    let underway = active_updates::rows(as_of.is_none().then_some(index), None);
     let here = showing
         .open
         .and_then(|id| index.threads.get(&id))
@@ -471,7 +471,7 @@ pub fn build(board: &Board, ctx: &Context<'_>) -> Value {
         "ways_to_pay": profiles::ways_to_pay(&index.state),
         "news": notifications::news(index, own).map(state),
         "updates": updates(index, &underway),
-        "updating": underway::mark(&underway).map(mark),
+        "updating": active_updates::mark(&underway).map(mark),
         "unread": lines(index, notifications::unread(index, now)),
         "push_relay": !index.state.no_push_relay,
         "new_needs_project": board.drafts().needs_project(),
@@ -493,7 +493,7 @@ pub fn build(board: &Board, ctx: &Context<'_>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_client::board::Stores;
+    use meh_client::client_state::Stores;
     use meh_link::api::{DerivedStates, Listed, WorkerInfo, profiles::ProfileState, views::Inside};
     use meh_proto::{
         event::PrStatus,
@@ -504,8 +504,8 @@ mod tests {
     use meh_testing::PatchSummary as _;
     use std::collections::BTreeMap;
 
-    fn board(index: &Index) -> Board {
-        let (mut board, _) = Board::new(Stores::memory());
+    fn board(index: &Index) -> ClientState {
+        let (mut board, _) = ClientState::new(Stores::memory());
         board.index.beneath(|its| its.clone_from(index));
         board
     }
@@ -717,7 +717,10 @@ mod tests {
             );
             view["threads"][id.to_string()]["prompt"].clone()
         };
-        let waits = format!("Reply. It'll go out at {}", meh_client::words::clock(9));
+        let waits = format!(
+            "Reply. It'll go out at {}",
+            meh_client::formatting::clock(9)
+        );
         assert_eq!(goes_out(|_| {}), json!(waits));
         assert_eq!(goes_out(|s| s.patch("auto_resume", false)), json!("Reply"));
         assert_eq!(goes_out(|s| s.patch("tries_again", true)), json!("Reply"));

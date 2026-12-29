@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 use meh_client::{
     credits::{LICENSES, Package},
-    words,
+    formatting,
 };
 use std::collections::BTreeSet;
 
@@ -38,7 +38,7 @@ pub struct LicenseList {
 
 impl LicenseList {
     pub fn new(shell: WeakEntity<Shell>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let count = words::count(LICENSES.packages.len() as u64, "package");
+        let count = formatting::count(LICENSES.packages.len() as u64, "package");
         let search =
             cx.new(|cx| InputState::new(window, cx).placeholder(format!("Search {count}")));
         cx.subscribe(&search, |list, _, event, cx| {

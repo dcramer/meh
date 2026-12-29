@@ -45,32 +45,32 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use jiff::tz::TimeZone;
 use media::Attachments;
 use meh_client::{
-    acts::{Act, Ended},
-    asks::how_to_resume,
-    board::{Board, Happened, Notice, Problem, Stores},
+    access_revoked::{AccessRevoked, AccessRevokedStore},
+    actions::{Act, Ended},
+    client_state::{ClientState, Happened, Notice, Problem, Stores},
     conversation::{Around, Came, Conversation, Own, View, Waiting},
-    copies::Copies,
-    door::Door,
+    device_alerts::how_to_resume,
+    domain_proxy::{DomainProxy, Gates},
     drafts::{self, Brings, Of},
-    fence::{Fence, Gates},
+    file_download::Went,
     files::{Linked, Opened},
+    formatting::sentence,
     html_page::RequestRef,
     link::{Following, Link, Network, Told},
-    look::{Look, Theme},
     mock::Mock,
     now_ms,
-    said::{self, BlockRef},
-    saving::Went,
+    oauth_callback::OAuthCallbackServer,
     search::{Looking, Typed},
-    shut_out::{ShutOut, ShutOutStore},
     sidebar,
     skills::Offers,
-    speech::Words,
+    speech::Vocabulary,
     tabs::Key,
-    tells::{Host, Platform},
+    theme::{Theme, ThemePalette},
+    thread_cache::ThreadCache,
     toasts::{Kind as ToastKind, Words as ToastWords},
     views::SharedDid,
-    words::sentence,
+    webview_inbound::{self, BlockRef},
+    webview_outbound::{Host, Platform},
 };
 use meh_link::{
     api::{
@@ -118,7 +118,7 @@ pub type Ear = Arc<dyn Fn(String) + Send + Sync>;
 pub struct Phone {
     asks: UnboundedSender<Asked>,
     ear: Ear,
-    fence: Arc<Mutex<Fence>>,
+    fence: Arc<Mutex<DomainProxy>>,
     glass: Arc<Mutex<Glass>>,
     speech: Speech,
     _network: Network,
@@ -140,7 +140,11 @@ enum Done {
         Result<Option<Said>, ClientError>,
     ),
     Titles(String, Result<ThreadsFound, ClientError>),
-    DoorOpened(Option<u64>, Option<ProfileId>, Result<Door, String>),
+    DoorOpened(
+        Option<u64>,
+        Option<ProfileId>,
+        Result<OAuthCallbackServer, String>,
+    ),
     AgentSignInBegan(ProfileId, Option<Ended<u64>>),
     CodeSent(ProfileId, Option<u64>, Option<Ended<()>>),
     Opened(u64, ThreadId, Result<Opened, (String, String)>),
@@ -277,7 +281,7 @@ impl View for ToApp {
 
 fn conversation(
     ear: Ear,
-    copies: Copies,
+    copies: ThreadCache,
     gates: Gates,
 ) -> (Conversation<ToApp>, UnboundedReceiver<Came>) {
     let (mut page, came) = page(ToApp { ear, of: None }, copies, gates);
@@ -285,7 +289,11 @@ fn conversation(
     (page, came)
 }
 
-fn page(to: ToApp, copies: Copies, gates: Gates) -> (Conversation<ToApp>, UnboundedReceiver<Came>) {
+fn page(
+    to: ToApp,
+    copies: ThreadCache,
+    gates: Gates,
+) -> (Conversation<ToApp>, UnboundedReceiver<Came>) {
     let own = Own {
         host: Host {
             platform: Platform::Mobile,
@@ -310,7 +318,7 @@ fn waits(waiting: Waiting, is_shown: bool) -> &'static str {
     }
 }
 
-fn around(look: Look) -> Around {
+fn around(look: ThemePalette) -> Around {
     Around {
         look,
         pace: 1.,
@@ -320,7 +328,7 @@ fn around(look: Look) -> Around {
 
 struct Actor {
     words: YourWords,
-    fence: Arc<Mutex<Fence>>,
+    fence: Arc<Mutex<DomainProxy>>,
     lock: Lock,
     you: You,
     told_new: Option<Value>,
@@ -333,7 +341,7 @@ struct Actor {
     screens: Screens,
     lacks: Vec<Option<String>>,
     runtime: Handle,
-    board: Board,
+    board: ClientState,
     starting: Starting,
     models: Models,
     looking: Looking,
@@ -346,7 +354,7 @@ struct Actor {
     draft_generations: BTreeMap<Of, u64>,
     offers: Offers,
     standing: Standing,
-    shut_out: ShutOutStore,
+    shut_out: AccessRevokedStore,
     pairing_attempt: u64,
     last_heard_ms: Option<u64>,
     writing: Writing,
@@ -356,12 +364,12 @@ struct Actor {
     page: Conversation<ToApp>,
     waiting: Option<(ThreadId, &'static str)>,
     can_dismiss: bool,
-    copies: Copies,
+    copies: ThreadCache,
     done: UnboundedSender<Done>,
     outside: Outside,
     dirty: bool,
     notifications: Notifications,
-    look: Look,
+    look: ThemePalette,
     other_threads_open: bool,
     project_icons: ProjectIcons,
     sign_ins: SignIns,
@@ -414,9 +422,9 @@ impl Actor {
         stores: Stores,
         screens: Screens,
     ) -> (Self, Outcomes) {
-        let copies = Copies::ahead(&stores.local, EARLY);
-        let (board, happened) = Board::new(stores);
-        let fence = Fence::raise();
+        let copies = ThreadCache::ahead(&stores.local, EARLY);
+        let (board, happened) = ClientState::new(stores);
+        let fence = DomainProxy::raise();
         let (page, came) = conversation(ear.clone(), copies.clone(), fence.gates());
         let html = ear.clone();
         let (done, finished) = unbounded_channel();
@@ -456,7 +464,7 @@ impl Actor {
             draft_generations: BTreeMap::new(),
             offers: Offers::default(),
             standing: Standing::Unpaired,
-            shut_out: ShutOutStore::open(&home),
+            shut_out: AccessRevokedStore::open(&home),
             pairing_attempt: 0,
             last_heard_ms: None,
             writing: Writing::default(),
@@ -471,7 +479,7 @@ impl Actor {
             outside: Outside::default(),
             dirty: false,
             notifications: Notifications::default(),
-            look: Look::of(Theme::System, true),
+            look: ThemePalette::of(Theme::System, true),
             other_threads_open: false,
             project_icons: ProjectIcons::default(),
             sign_ins: SignIns::default(),
@@ -542,7 +550,7 @@ impl Actor {
         self.tell(json!({
             "heard": "standing",
             "standing": standing,
-            "shut_out": self.shut_out.get().map(ShutOut::as_str),
+            "shut_out": self.shut_out.get().map(AccessRevoked::as_str),
             "why": why,
             "gateway": gateway,
             "gateway_key": gateway_key,
@@ -738,7 +746,7 @@ impl Actor {
             return;
         }
         *self.words.lock().unwrap_or_else(PoisonError::into_inner) =
-            Words::of(&self.board.index.state);
+            Vocabulary::of(&self.board.index.state);
         if self.board.waiting() != self.told_outbox {
             self.tell_standing();
         }
@@ -946,7 +954,12 @@ impl Actor {
         });
     }
 
-    fn starts_chatgpt_sign_in(&mut self, id: Option<u64>, profile: Option<ProfileId>, door: Door) {
+    fn starts_chatgpt_sign_in(
+        &mut self,
+        id: Option<u64>,
+        profile: Option<ProfileId>,
+        door: OAuthCallbackServer,
+    ) {
         let (hears_reply, hears) = (self.ear.clone(), self.ear.clone());
         let replies = move |said| hears_reply(answer_to(id, said).to_string());
         let tells = move |said: Value| hears(said.to_string());
@@ -1071,7 +1084,7 @@ impl Actor {
                 return self.reply(id, Ok(Value::Null));
             }
             Ask::Theme { theme, dark } => {
-                self.look = Look::of(theme, dark);
+                self.look = ThemePalette::of(theme, dark);
                 self.dirty = true;
             }
             Ask::OtherThreads { open } => {
@@ -1453,7 +1466,9 @@ impl Actor {
             Ask::StartChatGptSignIn { profile } => {
                 let done = self.done.clone();
                 self.runtime.spawn(async move {
-                    let door = Door::open().await.map_err(|error| error.to_string());
+                    let door = OAuthCallbackServer::open()
+                        .await
+                        .map_err(|error| error.to_string());
                     let _ = done.send(Done::DoorOpened(id, profile, door));
                 });
                 return;
@@ -1612,7 +1627,7 @@ impl Actor {
         if let Some(thread) = meh_client::read_link(url) {
             return self.go(thread);
         }
-        if said::opens_outside(url) {
+        if webview_inbound::opens_outside(url) {
             self.tell(json!({"heard": "open_link", "url": url}));
         }
     }

@@ -1,4 +1,6 @@
-use crate::{permissions, project_elsewhere, project_name, pull_request::Together, sidebar, words};
+use crate::{
+    formatting, permissions, project_elsewhere, project_name, pull_request::Together, sidebar,
+};
 use meh_link::{
     api::{Index, Listed, ancestors},
     thread_search,
@@ -236,7 +238,7 @@ fn panel_row(
     let age = if listed.status.is_away {
         "offline".to_owned()
     } else if summary.last_active_ms > 0 {
-        words::age(summary.last_active_ms, now)
+        formatting::age(summary.last_active_ms, now)
     } else {
         String::new()
     };

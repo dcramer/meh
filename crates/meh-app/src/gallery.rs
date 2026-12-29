@@ -8,8 +8,8 @@ use crate::{
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::*;
-use meh_client::look::Theme;
-use meh_client::{devices::Shows, pleasantries::Moment};
+use meh_client::theme::Theme;
+use meh_client::{devices::Shows, empty_states::Moment};
 use meh_proto::thread::State;
 
 const MARKS: [(State, bool, &str); 7] = [

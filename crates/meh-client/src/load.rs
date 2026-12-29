@@ -1,4 +1,4 @@
-use crate::{Named, disk, project_name, words::bytes};
+use crate::{Named, disk, formatting::bytes, project_name};
 use meh_link::{
     api::{Index, devices::DeviceState},
     system_load::{

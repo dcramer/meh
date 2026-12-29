@@ -6,11 +6,11 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{
-    board::Board,
+    client_state::ClientState,
     conversation::{Around, Conversation, Framed, Own, Serves, View, Wants},
-    copies::Copies,
-    said::Place,
-    tells::{Host, Platform},
+    thread_cache::ThreadCache,
+    webview_inbound::Place,
+    webview_outbound::{Host, Platform},
 };
 use meh_proto::id::ThreadId;
 use rand::RngExt as _;
@@ -80,7 +80,7 @@ impl EventEmitter<PageEvent> for Page {}
 impl Page {
     pub fn new(
         hub: Entity<Hub>,
-        copies: Copies,
+        copies: ThreadCache,
         on_panel: bool,
         window: &Window,
         cx: &mut App,
@@ -176,7 +176,7 @@ impl Page {
     pub fn with_board<T>(
         &mut self,
         cx: &mut Context<Self>,
-        does: impl FnOnce(&mut Conversation<InWindow>, &mut Board) -> T,
+        does: impl FnOnce(&mut Conversation<InWindow>, &mut ClientState) -> T,
     ) -> T {
         let conversation = &mut self.conversation;
         self.hub.update(cx, |hub, cx| {
@@ -239,7 +239,7 @@ impl Page {
     }
 }
 
-pub fn colour_rgba(colour: meh_client::look::Colour) -> (u8, u8, u8, u8) {
+pub fn colour_rgba(colour: meh_client::theme::Colour) -> (u8, u8, u8, u8) {
     let [_, red, green, blue] = colour.0.to_be_bytes();
     (red, green, blue, 0xff)
 }
@@ -466,9 +466,12 @@ mod tests {
             panic!("it's checked where the token is known");
         };
         let open = Some(ThreadId::made_at(1));
-        assert_eq!(meh_client::said::hear(passed, "the-token", open), None);
+        assert_eq!(
+            meh_client::webview_inbound::hear(passed, "the-token", open),
+            None
+        );
         let own = json!({"call": "resume", "token": "the-token"});
-        assert!(meh_client::said::hear(own, "the-token", open).is_some());
+        assert!(meh_client::webview_inbound::hear(own, "the-token", open).is_some());
     }
 
     #[test]

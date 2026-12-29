@@ -10,9 +10,9 @@ use crate::{
 use futures_channel::oneshot;
 use gpui_kit::{base::Root, *};
 use meh_client::{
+    access_revoked::AccessRevoked,
     link::Told,
     mock::{Mock, Pacing, Scenario},
-    shut_out::ShutOut,
 };
 use meh_desktop::{device_role::DeviceRole, setup::standing_here};
 use meh_link::{
@@ -231,7 +231,7 @@ async fn verify_flows(cx: &mut AsyncApp) {
             shell.setup.as_ref().is_some_and(|setup| setup.waiting),
         )
     });
-    assert_eq!(shut_out, Some(ShutOut::Removed));
+    assert_eq!(shut_out, Some(AccessRevoked::Removed));
     assert!(
         step_is_choose,
         "removed desktop app must stay on pairing choices"

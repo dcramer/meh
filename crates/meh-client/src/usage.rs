@@ -3,10 +3,10 @@ mod time;
 pub use time::{Slice, Time, Waited};
 
 use crate::{
+    formatting,
     link::BoxFuture,
     now_ms, project_name,
     query::{Gets, Query, Version},
-    words,
 };
 use meh_link::{
     api::{
@@ -38,7 +38,7 @@ impl Query for EachDayKept {
     }
 
     fn version(&self, _: &Index) -> Version {
-        Version::newest_of(words::start_of_day(now_ms()))
+        Version::newest_of(formatting::start_of_day(now_ms()))
     }
 
     fn ask(&self, _: &Index, gets: Gets<UsageKept>) -> BoxFuture<Result<UsageKept, ClientError>> {
@@ -53,9 +53,9 @@ pub fn each_day_kept(now: u64) -> GetUsage {
 }
 
 fn days(now: u64, most: u64) -> Vec<u64> {
-    let noon = words::start_of_day(now) + words::DAY_MS / 2;
+    let noon = formatting::start_of_day(now) + formatting::DAY_MS / 2;
     let back = (0..most).rev();
-    back.map(|back| words::start_of_day(noon - back * words::DAY_MS))
+    back.map(|back| formatting::start_of_day(noon - back * formatting::DAY_MS))
         .collect()
 }
 
@@ -75,7 +75,7 @@ fn is_billed(index: &Index, id: ProfileId) -> bool {
 fn dollars<'a>(used: impl IntoIterator<Item = &'a Usage>) -> Option<String> {
     let costs = used.into_iter().filter_map(|used| used.cost_micros);
     let micros: u64 = costs.sum();
-    (micros > 0).then(|| words::dollars(micros))
+    (micros > 0).then(|| formatting::dollars(micros))
 }
 
 fn billed<'a>(
@@ -88,7 +88,7 @@ fn billed<'a>(
 }
 
 pub fn spent(index: &Index, kept: &[usage::Used], id: ProfileId, now: u64) -> Option<String> {
-    let month = |at_ms| words::local(at_ms).strftime("%Y-%m").to_string();
+    let month = |at_ms| formatting::local(at_ms).strftime("%Y-%m").to_string();
     let same = index.state.with_the_same_key(id);
     let its = kept.iter().filter(|used| same.contains(&used.profile));
     let its = its.filter(|used| month(used.since_ms) == month(now));
@@ -117,7 +117,7 @@ pub fn used(index: &Index, kept: &UsageKept, id: ProfileId, now: u64) -> Used {
     let (mut all, mut counted) = (0, vec![]);
     let same = index.state.with_the_same_key(id);
     for its in kept.used.iter().filter(|its| same.contains(&its.profile)) {
-        let Some(day) = by_day.get_mut(&words::start_of_day(its.since_ms)) else {
+        let Some(day) = by_day.get_mut(&formatting::start_of_day(its.since_ms)) else {
             continue;
         };
         let tokens = its.usage.total();
@@ -145,7 +145,7 @@ pub fn used(index: &Index, kept: &UsageKept, id: ProfileId, now: u64) -> Used {
     heaviest.sort_by_key(|thread| Reverse(thread.tokens));
     heaviest.truncate(HEAVIEST);
     let named = |(day, tokens)| Day {
-        name: words::local(day).strftime("%-d %b").to_string(),
+        name: formatting::local(day).strftime("%-d %b").to_string(),
         tokens,
     };
     Used {
@@ -200,7 +200,7 @@ pub fn of_thread(index: &Index, kept: &usage::ThreadUsed, now: u64) -> Option<Of
     let shown: u64 = named.iter().map(|it| it.tokens).sum();
     let rest = (others > 0).then(|| OneBelow {
         thread: None,
-        title: words::count(others, "other"),
+        title: formatting::count(others, "other"),
         tokens: in_below - shown,
     });
     Some(OfThread {
@@ -208,14 +208,14 @@ pub fn of_thread(index: &Index, kept: &usage::ThreadUsed, now: u64) -> Option<Of
         tokens: (tokens > 0).then(|| match count {
             0 => format!(
                 "{} tokens in {}",
-                words::tokens(tokens),
-                words::count(turns.len() as u64, "turn")
+                formatting::tokens(tokens),
+                formatting::count(turns.len() as u64, "turn")
             ),
             _ => format!(
                 "{} tokens, {} in {}",
-                words::tokens(tokens),
-                words::tokens(in_below),
-                words::count(count, "subthread")
+                formatting::tokens(tokens),
+                formatting::tokens(in_below),
+                formatting::count(count, "subthread")
             ),
         }),
         billed: billed_in_all(index, &kept.by_profile),
@@ -238,7 +238,7 @@ pub fn uncounted(index: &Index, kept: &UsageKept, id: ProfileId) -> Vec<DeviceId
 }
 
 pub fn without(devices: &[String]) -> Option<String> {
-    (!devices.is_empty()).then(|| words::some(devices, MOST_NAMED))
+    (!devices.is_empty()).then(|| formatting::some(devices, MOST_NAMED))
 }
 
 #[cfg(test)]
@@ -278,7 +278,7 @@ mod tests {
         input: u64,
     ) -> usage::Used {
         usage::Used {
-            since_ms: words::start_of_day(at_ms),
+            since_ms: formatting::start_of_day(at_ms),
             thread,
             project: bench.project,
             profile,
@@ -301,10 +301,10 @@ mod tests {
         let (a, b) = (bench.thread("Small", |_| {}), bench.thread("Big", |_| {}));
         let kept = [
             on_a_day(&bench, id, b, NOW, 500),
-            on_a_day(&bench, id, a, NOW - words::DAY_MS, 20),
+            on_a_day(&bench, id, a, NOW - formatting::DAY_MS, 20),
             on_a_day(&bench, id, b, NOW, 100),
             on_a_day(&bench, other, a, NOW, 9_000),
-            on_a_day(&bench, id, a, NOW - DAYS_SHOWN * words::DAY_MS, 70_000),
+            on_a_day(&bench, id, a, NOW - DAYS_SHOWN * formatting::DAY_MS, 70_000),
         ];
         let used = used(&bench.index, &whole(&kept), id, NOW);
         assert_eq!((used.tokens, used.billed), (620, None));
@@ -467,8 +467,8 @@ mod tests {
             let thread = bench.thread("One", |_| {});
             let kept = [
                 on_a_day(&bench, id, thread, NOW, 1),
-                on_a_day(&bench, id, thread, NOW - words::DAY_MS, 1),
-                on_a_day(&bench, id, thread, NOW - 31 * words::DAY_MS, 1),
+                on_a_day(&bench, id, thread, NOW - formatting::DAY_MS, 1),
+                on_a_day(&bench, id, thread, NOW - 31 * formatting::DAY_MS, 1),
                 on_a_day(&bench, ProfileId::made_at(2), thread, NOW, 1),
             ];
             spent(&bench.index, &kept, id, NOW)
@@ -492,6 +492,6 @@ mod tests {
         let days = kept.since.starts();
         assert_eq!(days.len() as u64, DAYS_KEPT);
         assert!(days.is_sorted_by(|one, next| one < next));
-        assert_eq!(days.last(), Some(&words::start_of_day(NOW)));
+        assert_eq!(days.last(), Some(&formatting::start_of_day(NOW)));
     }
 }

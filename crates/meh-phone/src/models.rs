@@ -1,8 +1,9 @@
 use crate::menu::{self, List, Many, Mark, Pick, Row, TurnsOn};
 use meh_client::{
+    formatting,
     harness::agent_icon,
     models::{Effort, Menu, NOT_LISTED_YET, Offer},
-    now_ms, words,
+    now_ms,
 };
 use meh_link::{
     api::{Index, Listed, agents},
@@ -34,8 +35,8 @@ pub const MODEL: &str = "Model";
 const MORE: &str = "More models";
 
 pub fn says(index: &Index, profile: ProfileId, chosen: &ModelChoice) -> String {
-    let name = words::model(index, profile, &chosen.model);
-    let effort = chosen.effort.as_deref().map(words::effort_name);
+    let name = formatting::model(index, profile, &chosen.model);
+    let effort = chosen.effort.as_deref().map(formatting::effort_name);
     [Some(name), effort]
         .into_iter()
         .flatten()
@@ -74,7 +75,7 @@ pub fn list(
             name: offer.model.name,
         }
     };
-    let name = words::model(index, profile, &chosen.model);
+    let name = formatting::model(index, profile, &chosen.model);
     let mut front: Vec<_> = menu.front.into_iter().map(row).collect();
     let more: Vec<_> = menu.more.into_iter().map(row).collect();
     if front.is_empty() && more.is_empty() {

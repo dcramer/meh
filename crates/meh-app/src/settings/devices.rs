@@ -21,15 +21,15 @@ use crate::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use meh_client::acts::LooksForUpdates;
+use meh_client::actions::LooksForUpdates;
 use meh_client::{
-    asks::{self, About, Answer, Ask},
     compose,
+    device_alerts::{self, About, Answer, Ask},
     devices::{self, Act, Shows, Sign},
-    found,
-    reach::{ISNT_ON_A_NETWORK, Reach},
+    formatting::{self, capital},
+    reachability::{ISNT_ON_A_NETWORK, Reachability},
     sidebar::Page,
-    words::{self, capital},
+    update_summary,
 };
 use meh_desktop::gateway_migration;
 use meh_link::{
@@ -106,7 +106,7 @@ impl Shell {
     fn asks_here(&self, cx: &App) -> Vec<Ask> {
         let idle = match self.is_adding_a_device() {
             true => vec![],
-            false => asks::run_nothing(&self.hub.read(cx).index),
+            false => device_alerts::run_nothing(&self.hub.read(cx).index),
         };
         self.asks(cx).into_iter().chain(idle).collect()
     }
@@ -126,7 +126,7 @@ impl Shell {
         let detail = if is_outdated && update.can.is_none() && !waits.is_empty() {
             waits
         } else {
-            asks::detail(&hub.index, &ask, meh_client::now_ms())
+            device_alerts::detail(&hub.index, &ask, meh_client::now_ms())
         };
         let row = Row::new(hub.ask_line(about, &[id]))
             .icon(logos::device(hub, id), cx)
@@ -148,7 +148,7 @@ impl Shell {
                     return Some(self.update_button(id, act, cx));
                 }
                 let key = format!("{answer:?}-{about:?}-{id}");
-                let label = asks::label(answer, about);
+                let label = device_alerts::label(answer, about);
                 let button = ui::button(SharedString::from(key), label, Weight::Plain, cx);
                 Some(
                     button.on_click(cx.listener(move |shell, _, window, cx| match answer {
@@ -192,9 +192,9 @@ impl Shell {
             )
         });
         let controls = div().flex().gap(px(8.)).child(resume).children(remove);
-        let since = words::when(suspended.since_ms, meh_client::now_ms());
+        let since = formatting::when(suspended.since_ms, meh_client::now_ms());
         Row::new(format!("Blocked {since}"))
-            .detail(asks::why_suspended(&suspended))
+            .detail(device_alerts::why_suspended(&suspended))
             .control(controls)
             .render(cx)
     }
@@ -451,11 +451,11 @@ impl Shell {
         self.fields.check = Some(Check::Looking);
         self.hub.update(cx, |hub, cx| hub.check_for_update(cx));
         self.does_then(LooksForUpdates, window, cx, |shell, found, _, cx| {
-            let at = words::clock(meh_client::now_ms());
+            let at = formatting::clock(meh_client::now_ms());
             shell.fields.check = found.map(|found| {
                 Check::Done(match found {
                     Ok(found) => {
-                        let said = found::said(&shell.hub.read(cx).index, &found);
+                        let said = update_summary::said(&shell.hub.read(cx).index, &found);
                         format!("{said}. Checked at {at}.")
                     }
                     Err(why) => sentence(&why.words()),
@@ -491,7 +491,7 @@ impl Shell {
         if let Some(load) =
             meh_client::load::last_load(&hub.index, id, report.here().map(|its| &**its))
         {
-            let cores = words::count(load.cores.into(), "core");
+            let cores = formatting::count(load.cores.into(), "core");
             about.push(format!("{cores} and {} of memory", load.memory_in_all()));
         }
         let more = ui::more("device", &self.spots, &self.holes, cx)
@@ -651,10 +651,10 @@ impl Shell {
             .map(|(its, address)| {
                 let detail = match reach {
                     _ if its.on_a_vpn.contains(address) => "On a VPN, from anywhere",
-                    Reach::OnlyItsPc => "Only from this PC",
-                    Reach::OnlyItself => "Only from itself",
+                    Reachability::OnlyItsPc => "Only from this PC",
+                    Reachability::OnlyItself => "Only from itself",
                     _ if its.only_lead_out.contains(address) => "On a VPN",
-                    Reach::ItsNetwork | Reach::Anywhere => "On its local network",
+                    Reachability::ItsNetwork | Reachability::Anywhere => "On its local network",
                 };
                 let row = Row::new(address.trim_end_matches(":7433").to_owned()).detail(detail);
                 match ours.as_ref() == Some(address) {
@@ -664,16 +664,16 @@ impl Shell {
             })
             .collect();
         let missing = match reach {
-            Reach::Anywhere => None,
-            Reach::ItsNetwork => Some((
+            Reachability::Anywhere => None,
+            Reachability::ItsNetwork => Some((
                 "Only on its network",
                 "With Tailscale, you can reach it from anywhere.",
             )),
-            Reach::OnlyItsPc => Some((
+            Reachability::OnlyItsPc => Some((
                 "Other computers can't connect",
                 "It's in WSL. Install Tailscale in it, or move the gateway to a device that stays on.",
             )),
-            Reach::OnlyItself => Some(("Other devices can't connect", ISNT_ON_A_NETWORK)),
+            Reachability::OnlyItself => Some(("Other devices can't connect", ISNT_ON_A_NETWORK)),
         };
         if let Some((title, detail)) = missing {
             let row = Row::new(title).detail(detail);

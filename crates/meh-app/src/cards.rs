@@ -16,8 +16,8 @@ use meh_client::{
     drafts::Posted,
     files::Linked,
     html_page::RequestRef,
-    said::BlockRef,
     tabs::{Key, Tab},
+    webview_inbound::BlockRef,
 };
 use meh_link::api::{OnScreen, views::ReadThreadDetails};
 use meh_proto::{extension::ExtensionId, id::ThreadId, pr::PULL_REQUEST_PANEL, ui::TERMINAL_PANEL};

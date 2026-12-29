@@ -1,8 +1,8 @@
-mod clicks;
-mod leads;
-mod looks;
-pub mod numbers;
+mod actions;
+pub mod charts;
 mod page_cache;
+mod queries;
+mod row_targets;
 #[cfg(test)]
 mod tests;
 
@@ -16,9 +16,9 @@ use meh_proto::{
     ui::{MEHS_PANELS, Row, View},
 };
 
-pub use clicks::{ClickIn, Clicks, SharedDid};
-pub use leads::{Leads, To, leads_to};
+pub use actions::{ClickIn, Clicks, SharedDid};
 pub use meh_proto::ui::select::{SelectAction, SelectControl, SelectOption};
+pub use row_targets::{Leads, To, leads_to};
 
 pub const FILE: &str = "file";
 pub const CHANGE: &str = "change";

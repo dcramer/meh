@@ -1,9 +1,9 @@
 use super::step::Where;
 use crate::phone::ToApp;
 use meh_client::{
-    board::Board,
+    client_state::ClientState,
     html_page::{CONTINUE, Page, PageHost, PageLocation, RequestRef},
-    look::Look,
+    theme::ThemePalette,
     views::Clicks,
 };
 use meh_link::{
@@ -69,7 +69,7 @@ impl DerefMut for HtmlView {
     }
 }
 
-fn page(board: &Board, source: &Source) -> Option<Page> {
+fn page(board: &ClientState, source: &Source) -> Option<Page> {
     let gateway = board.link.as_ref()?.paired().gateway;
     let (extension, named, location) = match &source.place {
         Where::Panel { thread, panel } => (panel, None, PageLocation::Thread(*thread)),
@@ -107,7 +107,12 @@ impl HtmlView {
         }
     }
 
-    pub fn sync(&mut self, visible: Visible, board: &Board, look: &Look) -> Option<Value> {
+    pub fn sync(
+        &mut self,
+        visible: Visible,
+        board: &ClientState,
+        look: &ThemePalette,
+    ) -> Option<Value> {
         let is_the_same = match (&visible, &self.source) {
             (Visible::Loading(place), Some(shown)) => *place == shown.place,
             (Visible::Page(its), Some(shown)) => {

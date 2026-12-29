@@ -1,32 +1,36 @@
 use crate::{
-    absent::{self, Absent},
     addresses::{self, Addresses},
-    asking::Asking,
     blocks::{self, decode},
-    board::{Board, Changed, Ended},
-    copies::{Copies, Copy, Mark, Now, OLDER_TURNS, Saves, Which},
+    client_state::{Changed, ClientState, Ended},
+    conversation_status::{AwaitedThread, OnPage, OutOfReach},
     crashes::Crashes,
+    display_names::Names,
+    domain_proxy::Gates,
     drafts::{Of, Origin, Written, Wrote},
-    fence::Gates,
+    file_download,
     files::Linked,
-    frames,
-    holds::{self, Held},
+    hold_reason::{self, Held},
+    html_frames,
     link::{Asked, Following, Link, Since},
+    load_trace::{LoadTrace, Screen},
     local::collections::Picture,
-    look::Look,
-    names::Names,
     now_ms,
-    on_page::{AwaitedThread, OnPage, OutOfReach},
-    opening::{Opening, Screen},
     outbox::is_starting,
+    pending_messages::Sending,
     permissions::{self, PermissionRow, PermissionStage},
-    printed::Printed,
     read_link,
-    said::{self, About, BlockRef, FrameOf, GalleryItem, Heard, MediaIs, Opens, Place, Said},
-    saving,
-    sending::Sending,
+    send_trace::SendTrace,
     subthreads,
-    tells::{Answering, AppReply, BesideBlock, Comes, GalleryEntry, Host, Tells},
+    task_output::Printed,
+    theme::ThemePalette,
+    thread_cache::{Copy, Mark, Now, OLDER_TURNS, Saves, ThreadCache, Which},
+    unavailable::{self, Absent},
+    webview_inbound::{
+        self, About, BlockRef, FrameOf, GalleryItem, Heard, MediaIs, Opens, Place, WebviewCall,
+    },
+    webview_outbound::{
+        Answering, AppReply, BesideBlock, Comes, GalleryEntry, Host, WebviewMessage,
+    },
     workflow::WorkflowProgress,
 };
 use meh_link::{
@@ -125,13 +129,13 @@ pub struct Own {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Around {
-    pub look: Look,
+    pub look: ThemePalette,
     pub pace: f32,
     pub workers_here: BTreeSet<DeviceId>,
 }
 
 struct Setup {
-    look: Look,
+    look: ThemePalette,
     pace: f32,
     names: Names,
 }
@@ -238,7 +242,7 @@ impl Mail {
 
 struct Open {
     addresses: Addresses<FrameOf>,
-    copies: Copies,
+    copies: ThreadCache,
     files: LinkedFiles,
     link: Option<Link>,
     thread: Option<ThreadId>,
@@ -419,7 +423,7 @@ impl Serves {
             let from = open.link.clone().zip(open.thread);
             from.and_then(|(link, thread)| {
                 let (hosts, before, data) = {
-                    let frame = frames::at(at, open.events())?;
+                    let frame = html_frames::at(at, open.events())?;
                     let before = match frame.is_shown {
                         true => meh_pages::BEFORE_A_SHOWN_PAGE,
                         false => "",
@@ -496,7 +500,7 @@ pub struct Conversation<V> {
     crashes: Crashes,
     page_generation: u64,
     serves: Serves,
-    copies: Copies,
+    copies: ThreadCache,
     shown: bool,
     waiting: Waiting,
     place: Option<Place>,
@@ -539,10 +543,10 @@ pub struct Conversation<V> {
     has_expired: bool,
     cant_show: Option<String>,
     answering: Option<Answering>,
-    opening: Option<Opening>,
+    opening: Option<LoadTrace>,
     starting_view: Option<Span>,
     drawing: Option<Span>,
-    asking: Option<Asking>,
+    asking: Option<SendTrace>,
     printed: BTreeMap<String, Printed>,
     workflows: BTreeMap<String, WorkflowProgress>,
     live_status: Option<Live>,
@@ -550,12 +554,15 @@ pub struct Conversation<V> {
 }
 
 fn comes(now: &Now, (bytes, of): (u64, u64), is_stalled: bool) -> Option<Comes> {
-    let (part, words) = (saving::part(bytes, of), saving::so_far(bytes, of));
+    let (part, words) = (
+        file_download::part(bytes, of),
+        file_download::so_far(bytes, of),
+    );
     Some(match now {
         Now::Asked | Now::Comes { .. } if is_stalled => Comes::Stalled {
             part,
             words: match of {
-                0 => crate::words::bytes(bytes),
+                0 => crate::formatting::bytes(bytes),
                 _ => words,
             },
         },
@@ -585,7 +592,7 @@ async fn asks_until_it_answers(link: Link, older: ListTurns) -> Option<TurnPage>
 }
 
 impl<V: View> Conversation<V> {
-    pub fn new(view: V, own: Own, copies: Copies) -> (Self, UnboundedReceiver<Came>) {
+    pub fn new(view: V, own: Own, copies: ThreadCache) -> (Self, UnboundedReceiver<Came>) {
         let (comes, came) = unbounded_channel();
         let open = Open {
             addresses: Addresses::new(own.gates.clone()),
@@ -771,13 +778,13 @@ impl<V: View> Conversation<V> {
 
     pub fn stops(&self, thread: ThreadId) -> Option<StopThread> {
         if self.sends_when_stopped() && self.thread() == Some(thread) {
-            self.tell(&Tells::SendNow);
+            self.tell(&WebviewMessage::SendNow);
             return None;
         }
         Some(StopThread { thread })
     }
 
-    fn tell(&self, tells: &Tells) {
+    fn tell(&self, tells: &WebviewMessage) {
         if self.ready {
             self.run(tells.script());
         }
@@ -789,7 +796,7 @@ impl<V: View> Conversation<V> {
         }
     }
 
-    pub fn set_up(&mut self, board: &Board, around: Around) {
+    pub fn set_up(&mut self, board: &ClientState, around: Around) {
         let own = board.link.as_ref().map(|link| link.paired().device);
         let own = own.map(|own| (own, self.own.this_device));
         let names = Names::of(&board.index, own);
@@ -798,11 +805,11 @@ impl<V: View> Conversation<V> {
         let has_new_names = self.setup.as_ref().is_some_and(|was| was.names != names);
         match self.setup.replace(Setup { look, pace, names }) {
             None => self.begin(),
-            Some(was) if was.look != look => self.tell(&Tells::Look { look: &look }),
+            Some(was) if was.look != look => self.tell(&WebviewMessage::Look { look: &look }),
             Some(_) => {}
         }
         if let Some(Setup { names, .. }) = self.setup.as_ref().filter(|_| has_new_names) {
-            self.tell(&Tells::Names { names });
+            self.tell(&WebviewMessage::Names { names });
         }
         self.names_the_computer(board);
         let listed = self.thread().and_then(|id| board.index.threads.get(&id));
@@ -822,7 +829,7 @@ impl<V: View> Conversation<V> {
         let Some(Setup { look, pace, names }) = &self.setup else {
             return;
         };
-        self.tell(&Tells::Start {
+        self.tell(&WebviewMessage::Start {
             token: &self.token,
             host: &self.own.host,
             look,
@@ -858,26 +865,26 @@ impl<V: View> Conversation<V> {
 
     fn tell_inset(&self) {
         let (bottom, joined) = self.inset;
-        self.tell(&Tells::Inset { bottom, joined });
+        self.tell(&WebviewMessage::Inset { bottom, joined });
     }
 
     fn tell_strip(&self) {
-        self.tell(&Tells::Strip { on: self.strip });
+        self.tell(&WebviewMessage::Strip { on: self.strip });
     }
 
     fn tell_bottom_corners(&self) {
         let (bottom_left, bottom_right) = self.bottom_corners;
-        self.tell(&Tells::Corners {
+        self.tell(&WebviewMessage::Corners {
             bottom_left,
             bottom_right,
         });
     }
 
     fn tell_on_panel(&self) {
-        self.tell(&Tells::OnPanel { on: self.on_panel });
+        self.tell(&WebviewMessage::OnPanel { on: self.on_panel });
     }
 
-    fn names_the_computer(&mut self, board: &Board) {
+    fn names_the_computer(&mut self, board: &ClientState) {
         let thread = self.thread();
         let listed = thread.and_then(|thread| board.index.threads.get(&thread));
         let worker = listed.map(|listed| listed.worker);
@@ -896,7 +903,7 @@ impl<V: View> Conversation<V> {
 
     fn tell_computer(&self) {
         let computer = self.computer.as_ref();
-        self.tell(&Tells::Computer {
+        self.tell(&WebviewMessage::Computer {
             name: computer.map(|its| its.name.as_str()),
             is_offline: computer.is_some_and(|its| its.is_offline),
         });
@@ -911,12 +918,12 @@ impl<V: View> Conversation<V> {
 
     fn tell_number(&self) {
         let number = self.number;
-        self.tell(&Tells::Choose { number });
+        self.tell(&WebviewMessage::Choose { number });
     }
 
     fn tell_made(&self) {
         if let Some((thread, made)) = &self.made {
-            self.tell(&Tells::Made {
+            self.tell(&WebviewMessage::Made {
                 thread: *thread,
                 made,
             });
@@ -940,20 +947,20 @@ impl<V: View> Conversation<V> {
     fn tell_screens(&self) {
         if let Some((thread, open)) = &self.screens {
             let thread = *thread;
-            self.tell(&Tells::Screens { thread, open });
+            self.tell(&WebviewMessage::Screens { thread, open });
         }
     }
 
     fn tell_subthreads(&self) {
         if let Some((thread, now)) = &self.subthreads {
             let thread = *thread;
-            self.tell(&Tells::Subthreads { thread, now });
+            self.tell(&WebviewMessage::Subthreads { thread, now });
         }
     }
 
     fn tell_held(&self) {
         if let Some((thread, held)) = &self.held {
-            self.tell(&Tells::Held {
+            self.tell(&WebviewMessage::Held {
                 thread: *thread,
                 held: held.as_ref(),
             });
@@ -963,13 +970,13 @@ impl<V: View> Conversation<V> {
     fn tell_permissions(&self) {
         if let Some((thread, rows)) = &self.permissions {
             let thread = *thread;
-            self.tell(&Tells::Permissions { thread, rows });
+            self.tell(&WebviewMessage::Permissions { thread, rows });
         }
     }
 
     fn tell_absent(&self) {
         if let Some((thread, absent)) = &self.absent {
-            self.tell(&Tells::Absent {
+            self.tell(&WebviewMessage::Absent {
                 thread: *thread,
                 absent: absent.as_ref(),
             });
@@ -987,7 +994,7 @@ impl<V: View> Conversation<V> {
         }
     }
 
-    pub fn shows(&mut self, board: &Board) {
+    pub fn shows(&mut self, board: &ClientState) {
         self.names_the_computer(board);
         let Some(thread) = self.thread().filter(|_| self.only.is_none()) else {
             return;
@@ -1035,7 +1042,7 @@ impl<V: View> Conversation<V> {
         if awaited_changed {
             self.awaited_threads = awaited_threads;
         }
-        let held = Some((thread, holds::of(index, thread)));
+        let held = Some((thread, hold_reason::of(index, thread)));
         if self.held != held {
             self.held = held;
             self.tell_held();
@@ -1046,7 +1053,7 @@ impl<V: View> Conversation<V> {
             self.permissions = permissions;
             self.tell_permissions();
         }
-        let absent = Some((thread, absent::of(board, thread)));
+        let absent = Some((thread, unavailable::of(board, thread)));
         if self.absent != absent {
             self.absent = absent;
             self.tell_absent();
@@ -1069,7 +1076,7 @@ impl<V: View> Conversation<V> {
         }
     }
 
-    fn show_answering(&mut self, thread: ThreadId, board: &Board) {
+    fn show_answering(&mut self, thread: ThreadId, board: &ClientState) {
         let answering = board.answering(thread);
         let asks = self.read(|copy| copy.summary.question).flatten();
         let is_still_here = self
@@ -1089,12 +1096,12 @@ impl<V: View> Conversation<V> {
 
     fn tell_answering(&self) {
         let answer = self.answering.as_ref();
-        self.tell(&Tells::Answering { answer });
+        self.tell(&WebviewMessage::Answering { answer });
     }
 
-    fn show_unsent(&mut self, thread: ThreadId, board: &Board) {
+    fn show_unsent(&mut self, thread: ThreadId, board: &ClientState) {
         let rows = board.unsent(thread);
-        let isnt_going = |asking: &mut Asking| rows.iter().any(|row| asking.waits_as(row));
+        let isnt_going = |asking: &mut SendTrace| rows.iter().any(|row| asking.waits_as(row));
         if let Some(asking) = self.asking.take_if(isnt_going) {
             asking.failed("not_sent");
         }
@@ -1120,7 +1127,7 @@ impl<V: View> Conversation<V> {
             let script = {
                 let open = self.lock();
                 let messages = &open.sending.items(thread);
-                Tells::Sending { messages }.script()
+                WebviewMessage::Sending { messages }.script()
             };
             self.run(script);
         }
@@ -1165,13 +1172,13 @@ impl<V: View> Conversation<V> {
         let now = self.on_page();
         if self.shown && self.told != now {
             if let Some(summary) = &now {
-                self.tell(&Tells::Summary { summary });
+                self.tell(&WebviewMessage::Summary { summary });
             }
             self.told = now;
         }
     }
 
-    pub fn open(&mut self, board: &Board, thread: ThreadId, place: Option<Place>) {
+    pub fn open(&mut self, board: &ClientState, thread: ThreadId, place: Option<Place>) {
         let Some(link) = board
             .link
             .as_ref()
@@ -1194,7 +1201,7 @@ impl<V: View> Conversation<V> {
             self.shows(board);
             return self.load();
         }
-        self.opens(|| Opening::of_thread(thread));
+        self.opens(|| LoadTrace::of_thread(thread));
         let reading = self
             .opening
             .as_ref()
@@ -1264,7 +1271,7 @@ impl<V: View> Conversation<V> {
         self.only_file = None;
         self.gallery = None;
         self.serve(link, thread, None);
-        self.opens(|| Opening::of(Screen::Block));
+        self.opens(|| LoadTrace::of(Screen::Block));
         if let Some(event) = known {
             return self.shows_only(at, event);
         }
@@ -1290,7 +1297,7 @@ impl<V: View> Conversation<V> {
         self.only_file = None;
         self.gallery = None;
         self.serve(link, thread, None);
-        self.opens(|| Opening::of(Screen::Block));
+        self.opens(|| LoadTrace::of(Screen::Block));
         let linked = Linked {
             thread,
             path: path.clone(),
@@ -1336,7 +1343,7 @@ impl<V: View> Conversation<V> {
         self.only_file = None;
         self.gallery = None;
         self.serve(link, thread, None);
-        self.opens(|| Opening::of(Screen::Block));
+        self.opens(|| LoadTrace::of(Screen::Block));
         let mut missing: Vec<u64> = items
             .iter()
             .filter_map(|item| match item {
@@ -1444,7 +1451,7 @@ impl<V: View> Conversation<V> {
         {
             let at = at.min(pictures.len() - 1);
             *current = at;
-            self.tell(&Tells::ShowAt { at });
+            self.tell(&WebviewMessage::ShowAt { at });
         }
     }
 
@@ -1464,7 +1471,7 @@ impl<V: View> Conversation<V> {
             block,
             path: Some(path),
         };
-        self.tell(&Tells::ViewPictures {
+        self.tell(&WebviewMessage::ViewPictures {
             pictures: &[entry],
             at: 0,
         });
@@ -1552,7 +1559,7 @@ impl<V: View> Conversation<V> {
             .collect()
     }
 
-    fn opens(&mut self, opening: impl FnOnce() -> Opening) {
+    fn opens(&mut self, opening: impl FnOnce() -> LoadTrace) {
         if !self.own.traces {
             return;
         }
@@ -1561,7 +1568,7 @@ impl<V: View> Conversation<V> {
         self.opening = Some(opening);
     }
 
-    fn stops_opening(&mut self) -> Option<Opening> {
+    fn stops_opening(&mut self) -> Option<LoadTrace> {
         (self.starting_view, self.drawing) = (None, None);
         self.opening.take()
     }
@@ -1601,7 +1608,7 @@ impl<V: View> Conversation<V> {
         };
         if let Some((seq, words)) = found {
             let words = &words;
-            self.tell(&Tells::Find { seq, words });
+            self.tell(&WebviewMessage::Find { seq, words });
         }
     }
 
@@ -1649,7 +1656,7 @@ impl<V: View> Conversation<V> {
             };
             let path = self.only_file.as_deref();
             let beside = (!beside.is_empty()).then_some(beside.as_slice());
-            self.tell(&Tells::Only {
+            self.tell(&WebviewMessage::Only {
                 thread,
                 has_expired,
                 at,
@@ -1662,7 +1669,7 @@ impl<V: View> Conversation<V> {
         }
         if let (Some((pictures, at)), Some(thread)) = (&self.gallery, self.thread()) {
             let has_expired = self.has_expired;
-            self.tell(&Tells::Gallery {
+            self.tell(&WebviewMessage::Gallery {
                 thread,
                 has_expired,
                 pictures,
@@ -1684,7 +1691,7 @@ impl<V: View> Conversation<V> {
             let (Some(thread), Some(copy)) = (open.thread, &open.copy) else {
                 return;
             };
-            let load = Tells::Load {
+            let load = WebviewMessage::Load {
                 thread,
                 summary: &summary,
                 events: &copy.events,
@@ -1715,7 +1722,7 @@ impl<V: View> Conversation<V> {
             self.tell_workflow(task);
         }
         if let Some(live) = &self.live_status {
-            self.tell(&Tells::Live { live });
+            self.tell(&WebviewMessage::Live { live });
         }
         if self.ready {
             self.tell_what_to_find();
@@ -1723,7 +1730,7 @@ impl<V: View> Conversation<V> {
         self.shown = true;
     }
 
-    pub fn came(&mut self, Came { opened, what }: Came, board: &Board) {
+    pub fn came(&mut self, Came { opened, what }: Came, board: &ClientState) {
         if opened != self.opened {
             return;
         }
@@ -1754,18 +1761,18 @@ impl<V: View> Conversation<V> {
                     Some((step, widget)) => (Some(step), widget.as_ref()),
                     None => (None, None),
                 };
-                self.tell(&Tells::Step { seq, step, widget });
+                self.tell(&WebviewMessage::Step { seq, step, widget });
             }
             What::Turn(seq, turn) => {
                 let whole = turn.and_then(|turn| self.change(|copy| copy.put_turn(turn)));
                 self.adds(whole.clone().unwrap_or_default());
                 let events = whole.as_deref();
-                self.tell(&Tells::Turn { seq, events });
+                self.tell(&WebviewMessage::Turn { seq, events });
             }
             What::TurnLocal(seq, turn) => {
                 let whole = self.change(|copy| copy.put_turn(turn));
                 let events = whole.as_deref();
-                self.tell(&Tells::Turn { seq, events });
+                self.tell(&WebviewMessage::Turn { seq, events });
             }
             What::Only(at, events) => match events {
                 Ok(events) => match events.items.into_iter().next() {
@@ -1780,7 +1787,7 @@ impl<V: View> Conversation<V> {
             },
             What::Media(file, comes) => {
                 let (file, comes) = (&file, &comes);
-                self.tell(&Tells::Media { file, comes });
+                self.tell(&WebviewMessage::Media { file, comes });
             }
             What::Settled(about, ended, edit) => {
                 self.keeps_edit(about, ended, edit);
@@ -1788,7 +1795,7 @@ impl<V: View> Conversation<V> {
             }
             What::SecretTold(request, told) => {
                 let error = told.err().map(|error| board.why(&error));
-                self.tell(&Tells::SecretTold { request, error });
+                self.tell(&WebviewMessage::SecretTold { request, error });
             }
             What::AppAnswered(call, _) if call.page != self.page_generation => {}
             What::AppAnswered(AppCall { id, .. }, answer) => {
@@ -1796,7 +1803,7 @@ impl<V: View> Conversation<V> {
                     Ok(result) => AppReply::Result(result),
                     Err(error) => AppReply::Error(board.why(&error)),
                 };
-                self.tell(&Tells::AppReply { id, reply });
+                self.tell(&WebviewMessage::AppReply { id, reply });
             }
         }
     }
@@ -1810,7 +1817,7 @@ impl<V: View> Conversation<V> {
                 self.asked_before = None;
                 self.brings_older = None;
                 let complete = page.widgets_complete;
-                let range = crate::copies::page_range(&page);
+                let range = crate::thread_cache::page_range(&page);
                 let incoming = page.widgets.clone();
                 let saved = self
                     .saves
@@ -1865,7 +1872,7 @@ impl<V: View> Conversation<V> {
                     saves.merge_widgets(&widgets, complete, range, through);
                 }
                 if self.shown && (!widgets.is_empty() || (complete && range.is_some())) {
-                    self.tell(&Tells::Widgets {
+                    self.tell(&WebviewMessage::Widgets {
                         widgets: &widgets,
                         complete,
                         range,
@@ -1896,7 +1903,7 @@ impl<V: View> Conversation<V> {
                 }
                 live => {
                     if let Some(live) = live.apply_status(&mut self.live_status) {
-                        self.tell(&Tells::Live { live: &live });
+                        self.tell(&WebviewMessage::Live { live: &live });
                     }
                 }
             },
@@ -1937,13 +1944,13 @@ impl<V: View> Conversation<V> {
 
     fn tell_printed(&self, task: &str) {
         if let Some(printed) = self.printed(task) {
-            self.tell(&Tells::Printed { task, printed });
+            self.tell(&WebviewMessage::Printed { task, printed });
         }
     }
 
     fn tell_workflow(&self, task: &str) {
         if let Some(progress) = self.workflow(task) {
-            self.tell(&Tells::Workflow { task, progress });
+            self.tell(&WebviewMessage::Workflow { task, progress });
         }
     }
 
@@ -1972,7 +1979,7 @@ impl<V: View> Conversation<V> {
         }
     }
 
-    fn saves_again(&mut self, board: &Board) {
+    fn saves_again(&mut self, board: &ClientState) {
         let (Some(link), Some(thread)) = (self.link(), self.thread()) else {
             return;
         };
@@ -2037,7 +2044,7 @@ impl<V: View> Conversation<V> {
             let now = self.on_page();
             if let Some(summary) = &now {
                 let event = &event;
-                self.tell(&Tells::Append { event, summary });
+                self.tell(&WebviewMessage::Append { event, summary });
             }
             self.told = now;
         }
@@ -2106,7 +2113,7 @@ impl<V: View> Conversation<V> {
 
     fn take_older(&mut self, page: TurnPage) {
         let complete = page.widgets_complete;
-        let range = crate::copies::page_range(&page);
+        let range = crate::thread_cache::page_range(&page);
         let widgets = page.widgets.clone();
         let older = self.change(|copy| copy.put_older(page)).unwrap_or_default();
         self.finish_older(older, &widgets, true, complete, range);
@@ -2151,7 +2158,7 @@ impl<V: View> Conversation<V> {
             }
         }
         if self.shown {
-            self.tell(&Tells::Older {
+            self.tell(&WebviewMessage::Older {
                 events: &older,
                 widgets,
                 complete,
@@ -2173,9 +2180,9 @@ impl<V: View> Conversation<V> {
         }
     }
 
-    pub fn heard(&mut self, message: Value, board: &mut Board) -> Option<Wants> {
+    pub fn heard(&mut self, message: Value, board: &mut ClientState) -> Option<Wants> {
         let thread = self.thread();
-        let (from, said) = match said::hear(message, &self.token, thread)? {
+        let (from, said) = match webview_inbound::hear(message, &self.token, thread)? {
             Heard::Said(from, said) => (from, said),
             Heard::Ready => {
                 self.is_ready();
@@ -2189,7 +2196,7 @@ impl<V: View> Conversation<V> {
         let runs = self.own.host.runs_pages || of == FrameOf::Model;
         let path = runs.then(|| self.lock().addresses.make(id, of));
         let address = path.map(|path| format!("{}{path}", self.own.frames));
-        self.tell(&Tells::Frame {
+        self.tell(&WebviewMessage::Frame {
             id,
             address: address.as_deref(),
         });
@@ -2217,10 +2224,15 @@ impl<V: View> Conversation<V> {
         self.strip_height = 0.;
     }
 
-    fn said(&mut self, thread: ThreadId, said: Said, board: &mut Board) -> Option<Wants> {
+    fn said(
+        &mut self,
+        thread: ThreadId,
+        said: WebviewCall,
+        board: &mut ClientState,
+    ) -> Option<Wants> {
         let edit = self.edit_of(&said);
-        if let Said::BeginEdit { message } | Said::LeaveEdit { message } = &said
-            && said::has(self.lock().events(), *message)
+        if let WebviewCall::BeginEdit { message } | WebviewCall::LeaveEdit { message } = &said
+            && webview_inbound::has(self.lock().events(), *message)
         {
             board.has_arrived(*message);
         }
@@ -2231,7 +2243,7 @@ impl<V: View> Conversation<V> {
         }
         let link = self.link()?;
         Some(match said {
-            Said::Answer {
+            WebviewCall::Answer {
                 question,
                 text,
                 typed,
@@ -2253,41 +2265,41 @@ impl<V: View> Conversation<V> {
                     typed: typed?,
                 }
             }
-            Said::DontResume
-            | Said::Interrupt { .. }
-            | Said::EditMessage { .. }
-            | Said::RemoveMessage { .. }
-            | Said::BeginEdit { .. }
-            | Said::LeaveEdit { .. }
-            | Said::SendNow { .. }
-            | Said::MoveMessage { .. }
-            | Said::CancelWait { .. }
-            | Said::EditGoal { .. }
-            | Said::ResumeGoal { .. }
-            | Said::ClearGoal { .. }
-            | Said::DismissQuestion { .. }
-            | Said::Suggestion { .. }
-            | Said::StopTask { .. } => {
+            WebviewCall::DontResume
+            | WebviewCall::Interrupt { .. }
+            | WebviewCall::EditMessage { .. }
+            | WebviewCall::RemoveMessage { .. }
+            | WebviewCall::BeginEdit { .. }
+            | WebviewCall::LeaveEdit { .. }
+            | WebviewCall::SendNow { .. }
+            | WebviewCall::MoveMessage { .. }
+            | WebviewCall::CancelWait { .. }
+            | WebviewCall::EditGoal { .. }
+            | WebviewCall::ResumeGoal { .. }
+            | WebviewCall::ClearGoal { .. }
+            | WebviewCall::DismissQuestion { .. }
+            | WebviewCall::Suggestion { .. }
+            | WebviewCall::StopTask { .. } => {
                 self.asks_for(thread, &said, edit, board);
                 return None;
             }
-            Said::Resume | Said::AskToFix { .. } => {
+            WebviewCall::Resume | WebviewCall::AskToFix { .. } => {
                 let content = said.message(self.lock().events());
                 self.write(board, thread, content?);
                 return None;
             }
-            Said::ReviewPermission { .. } | Said::DeclinePermission { .. }
+            WebviewCall::ReviewPermission { .. } | WebviewCall::DeclinePermission { .. }
                 if !self.shows_a_thread() =>
             {
                 return None;
             }
-            Said::ReviewPermission { permission } => {
+            WebviewCall::ReviewPermission { permission } => {
                 let its = permissions::rows(&board.index, board.this_app(), thread);
                 let mut can_review = its.iter().filter(|row| row.can_review);
                 can_review.find(|row| row.id == permission)?;
                 Wants::ReviewPermission(permission)
             }
-            Said::DeclinePermission { permission } => {
+            WebviewCall::DeclinePermission { permission } => {
                 let its = board.index.permissions.get(&permission);
                 if its.is_some_and(|its| its.thread == thread)
                     && board.decline_permission(permission)
@@ -2296,7 +2308,7 @@ impl<V: View> Conversation<V> {
                 }
                 return None;
             }
-            Said::NeedEvents { after } => {
+            WebviewCall::NeedEvents { after } => {
                 let is_missing = |event: &&Event| event.seq > after;
                 let missed = |copy: &Copy| {
                     let events: Vec<_> = copy.events.iter().filter(is_missing).cloned().collect();
@@ -2310,10 +2322,10 @@ impl<V: View> Conversation<V> {
                 let summary = &self.on_page()?;
                 let (events, widgets) = self.read(missed)?;
                 for event in &events {
-                    self.tell(&Tells::Append { event, summary });
+                    self.tell(&WebviewMessage::Append { event, summary });
                 }
                 if !widgets.is_empty() {
-                    self.tell(&Tells::Widgets {
+                    self.tell(&WebviewMessage::Widgets {
                         widgets: &widgets,
                         complete: false,
                         range: None,
@@ -2321,13 +2333,13 @@ impl<V: View> Conversation<V> {
                 }
                 return None;
             }
-            Said::NeedOlder { before, until } => {
+            WebviewCall::NeedOlder { before, until } => {
                 if self.read(Copy::before).flatten() == Some(before) {
                     self.bring_older(until);
                 }
                 return None;
             }
-            Said::NeedStep { seq } => {
+            WebviewCall::NeedStep { seq } => {
                 let asked = link.ask(ListEvents {
                     thread,
                     after: seq.saturating_sub(1),
@@ -2340,7 +2352,7 @@ impl<V: View> Conversation<V> {
                 });
                 return None;
             }
-            Said::NeedTurn { seq } => {
+            WebviewCall::NeedTurn { seq } => {
                 let (copies, asks, mail) = (self.copies.clone(), link.clone(), self.mail());
                 link.spawn(async move {
                     let local = meh_telemetry::blocking(move || copies.turn_at(thread, seq))
@@ -2356,15 +2368,15 @@ impl<V: View> Conversation<V> {
                 });
                 return None;
             }
-            Said::Frame { id, of } => {
+            WebviewCall::Frame { id, of } => {
                 self.gives_an_address(id, of);
                 return None;
             }
-            Said::LeaveFrame { id } => {
+            WebviewCall::LeaveFrame { id } => {
                 self.lock().addresses.leave(id);
                 return None;
             }
-            Said::App {
+            WebviewCall::App {
                 id,
                 block,
                 method,
@@ -2384,7 +2396,7 @@ impl<V: View> Conversation<V> {
                 self.bring(asked, move |answer| What::AppAnswered(call, answer));
                 return None;
             }
-            Said::GiveSecret { request, value } => {
+            WebviewCall::GiveSecret { request, value } => {
                 let asked = link.tell(GiveSecret {
                     thread,
                     request,
@@ -2393,15 +2405,15 @@ impl<V: View> Conversation<V> {
                 self.bring(asked, move |told| What::SecretTold(request, told));
                 return None;
             }
-            Said::BringMedia { file, bytes, again } => {
+            WebviewCall::BringMedia { file, bytes, again } => {
                 self.brings_media(&link, thread, file, bytes, again);
                 return None;
             }
-            Said::LeaveMedia { file } => {
+            WebviewCall::LeaveMedia { file } => {
                 self.brings_media.retain(|(its, _)| *its != file);
                 return None;
             }
-            Said::MediaDrawn { what, ms, was_here } => {
+            WebviewCall::MediaDrawn { what, ms, was_here } => {
                 let was_here = if was_here { "yes" } else { "no" };
                 let what = match what {
                     MediaIs::Preview => "preview",
@@ -2413,28 +2425,28 @@ impl<V: View> Conversation<V> {
                 meh_telemetry::timed("meh.ui.media.duration", took, &about);
                 return None;
             }
-            Said::Drawn { script } => {
+            WebviewCall::Drawn { script } => {
                 self.drawn(script);
                 return None;
             }
-            Said::Broke { kind, error, stack } => {
-                said::broke(&kind, &error, &stack);
+            WebviewCall::Broke { kind, error, stack } => {
+                webview_inbound::broke(&kind, &error, &stack);
                 return None;
             }
-            Said::TakeBack { .. } => return None,
-            Said::Place { place } => {
+            WebviewCall::TakeBack { .. } => return None,
+            WebviewCall::Place { place } => {
                 self.place.clone_from(&place);
                 Wants::Place(place)
             }
-            Said::Closable { on } => {
+            WebviewCall::Closable { on } => {
                 self.closable = on;
                 Wants::Closable
             }
-            Said::Queues { on, goes } => {
+            WebviewCall::Queues { on, goes } => {
                 (self.queues, self.sends_when_stopped) = (on, goes);
                 Wants::Queues { goes }
             }
-            Said::Strip { height } => {
+            WebviewCall::Strip { height } => {
                 if self.thread() == Some(thread) {
                     self.strip_height = if height.is_finite() {
                         height.max(0.)
@@ -2444,12 +2456,12 @@ impl<V: View> Conversation<V> {
                 }
                 return None;
             }
-            Said::OpenLink { url, outside: true } => Wants::LinkOutside(url),
-            Said::OpenLink { url, .. } => match read_link(&url) {
+            WebviewCall::OpenLink { url, outside: true } => Wants::LinkOutside(url),
+            WebviewCall::OpenLink { url, .. } => match read_link(&url) {
                 Some(thread) => Wants::Thread(thread),
                 None => Wants::Link(url),
             },
-            Said::OpenPanel {
+            WebviewCall::OpenPanel {
                 name,
                 detail,
                 in_tab,
@@ -2457,7 +2469,7 @@ impl<V: View> Conversation<V> {
                 Opens::Thread => Wants::Thread(detail.parse().ok()?),
                 name => Wants::Panel(name, detail, in_tab.unwrap_or(false)),
             },
-            Said::OpenSubthreadThing {
+            WebviewCall::OpenSubthreadThing {
                 subthread,
                 at,
                 title,
@@ -2470,21 +2482,23 @@ impl<V: View> Conversation<V> {
                 kind,
                 in_tab: in_tab.unwrap_or(false),
             },
-            Said::OpenGallery { items, at, in_tab } => Wants::Gallery {
+            WebviewCall::OpenGallery { items, at, in_tab } => Wants::Gallery {
                 items,
                 at,
                 in_tab: in_tab.unwrap_or(false),
             },
-            Said::OpenScreen { screen, in_tab } => Wants::Screen(screen, in_tab.unwrap_or(false)),
-            Said::SignIn => Wants::SignIn,
-            Said::TurnOn => Wants::TurnOn,
-            Said::ChangeLimit => Wants::ChangeLimit,
-            Said::Copy { text } => Wants::Copy(text),
-            Said::CopyBlock { block } => Wants::CopyBlock(block),
-            Said::SaveBlock { block } => Wants::SaveBlock(block),
-            Said::CopyFile { path } => Wants::CopyFile(path),
-            Said::SaveFile { path } => Wants::SaveFile(path),
-            Said::Key {
+            WebviewCall::OpenScreen { screen, in_tab } => {
+                Wants::Screen(screen, in_tab.unwrap_or(false))
+            }
+            WebviewCall::SignIn => Wants::SignIn,
+            WebviewCall::TurnOn => Wants::TurnOn,
+            WebviewCall::ChangeLimit => Wants::ChangeLimit,
+            WebviewCall::Copy { text } => Wants::Copy(text),
+            WebviewCall::CopyBlock { block } => Wants::CopyBlock(block),
+            WebviewCall::SaveBlock { block } => Wants::SaveBlock(block),
+            WebviewCall::CopyFile { path } => Wants::CopyFile(path),
+            WebviewCall::SaveFile { path } => Wants::SaveFile(path),
+            WebviewCall::Key {
                 key,
                 ctrl,
                 meta,
@@ -2497,17 +2511,17 @@ impl<V: View> Conversation<V> {
                 alt,
                 shift,
             },
-            Said::Released { key } => Wants::Released(key),
-            Said::System { less_motion } => Wants::System { less_motion },
-            Said::Pressed => Wants::Pressed,
-            Said::Entered => Wants::Entered,
+            WebviewCall::Released { key } => Wants::Released(key),
+            WebviewCall::System { less_motion } => Wants::System { less_motion },
+            WebviewCall::Pressed => Wants::Pressed,
+            WebviewCall::Entered => Wants::Entered,
         })
     }
 
     fn brings_media(&mut self, link: &Link, of: ThreadId, file: String, size: u64, again: bool) {
         self.brings_media.retain(|(its, _)| *its != file);
         enum MediaFeed {
-            Blob(crate::copies::Holds),
+            Blob(crate::thread_cache::Holds),
             File(tokio::sync::watch::Receiver<Now>),
         }
         let feed = if let Some(linked) = parse_url(&file).filter(|it| it.thread == of) {
@@ -2516,11 +2530,11 @@ impl<V: View> Conversation<V> {
             let which = file_at(&file).filter(|which| which.thread == of);
             let Some(which) = which else {
                 let (file, comes) = (&file, &Comes::Failed);
-                return self.tell(&Tells::Media { file, comes });
+                return self.tell(&WebviewMessage::Media { file, comes });
             };
             if self.lock().sending.blob(which.blob).is_some() {
                 let (file, comes) = (&file, &Comes::Here);
-                return self.tell(&Tells::Media { file, comes });
+                return self.tell(&WebviewMessage::Media { file, comes });
             }
             let linked = self.lock().files.by_id(which.blob);
             match linked {
@@ -2585,23 +2599,31 @@ impl<V: View> Conversation<V> {
             && let Some((file, _)) = self.brings_media.pop_front()
         {
             let (file, comes) = (&file, &Comes::Failed);
-            self.tell(&Tells::Media { file, comes });
+            self.tell(&WebviewMessage::Media { file, comes });
         }
     }
 
-    fn edit_of(&mut self, said: &Said) -> Option<EditId> {
+    fn edit_of(&mut self, said: &WebviewCall) -> Option<EditId> {
         let new = || EditId::made_at(now_ms());
         match said {
-            Said::BeginEdit { message } => Some(*self.edits.entry(*message).or_insert_with(new)),
-            Said::LeaveEdit { message }
-            | Said::EditMessage { message, .. }
-            | Said::SendNow { message }
-            | Said::RemoveMessage { message } => self.edits.remove(message),
+            WebviewCall::BeginEdit { message } => {
+                Some(*self.edits.entry(*message).or_insert_with(new))
+            }
+            WebviewCall::LeaveEdit { message }
+            | WebviewCall::EditMessage { message, .. }
+            | WebviewCall::SendNow { message }
+            | WebviewCall::RemoveMessage { message } => self.edits.remove(message),
             _ => None,
         }
     }
 
-    fn asks_for(&mut self, thread: ThreadId, said: &Said, edit: Option<EditId>, board: &mut Board) {
+    fn asks_for(
+        &mut self,
+        thread: ThreadId,
+        said: &WebviewCall,
+        edit: Option<EditId>,
+        board: &mut ClientState,
+    ) {
         let about = said.about();
         let held = board
             .index
@@ -2638,7 +2660,7 @@ impl<V: View> Conversation<V> {
 
     fn settled(&self, about: Option<(About, Option<MessageId>)>, ended: Ended) {
         if let Some((about, message)) = about {
-            self.tell(&Tells::Settled {
+            self.tell(&WebviewMessage::Settled {
                 about,
                 message,
                 ended,
@@ -2648,7 +2670,7 @@ impl<V: View> Conversation<V> {
 
     pub fn write(
         &mut self,
-        board: &mut Board,
+        board: &mut ClientState,
         thread: ThreadId,
         written: impl Into<Written>,
     ) -> Option<MessageId> {
@@ -2657,7 +2679,7 @@ impl<V: View> Conversation<V> {
 
     pub fn write_without_scrolling(
         &mut self,
-        board: &mut Board,
+        board: &mut ClientState,
         thread: ThreadId,
         written: impl Into<Written>,
     ) -> Option<MessageId> {
@@ -2666,13 +2688,13 @@ impl<V: View> Conversation<V> {
 
     fn write_with_scroll(
         &mut self,
-        board: &mut Board,
+        board: &mut ClientState,
         thread: ThreadId,
         written: impl Into<Written>,
         scroll: bool,
     ) -> Option<MessageId> {
         let id = board.write(thread, written)?;
-        self.sends(board, id, || Asking::message(thread, id));
+        self.sends(board, id, || SendTrace::message(thread, id));
         if self.thread() == Some(thread) {
             self.shows(board);
             if scroll {
@@ -2684,17 +2706,22 @@ impl<V: View> Conversation<V> {
 
     pub fn start(
         &mut self,
-        board: &mut Board,
+        board: &mut ClientState,
         start: StartThread,
         origin: Option<Origin>,
     ) -> Option<MessageId> {
         let thread = start.id;
         let id = board.start(start, origin)?;
-        self.sends(board, id, || Asking::thread(thread));
+        self.sends(board, id, || SendTrace::thread(thread));
         Some(id)
     }
 
-    fn sends(&mut self, board: &mut Board, id: MessageId, asking: impl FnOnce() -> Asking) {
+    fn sends(
+        &mut self,
+        board: &mut ClientState,
+        id: MessageId,
+        asking: impl FnOnce() -> SendTrace,
+    ) {
         if !self.own.traces {
             return board.send_what_waits();
         }
@@ -2707,7 +2734,7 @@ impl<V: View> Conversation<V> {
         }
     }
 
-    pub fn reply(&self, board: &Board, text: &str) -> Result<(), String> {
+    pub fn reply(&self, board: &ClientState, text: &str) -> Result<(), String> {
         let asked = self.thread().and_then(|thread| {
             let listed = board.index.threads.get(&thread)?;
             listed.summary.question
@@ -2722,20 +2749,20 @@ impl<V: View> Conversation<V> {
         if board.answers().is_going(question) {
             return Err("Your answer is on its way".into());
         }
-        self.tell(&Tells::Reply { text });
+        self.tell(&WebviewMessage::Reply { text });
         Ok(())
     }
 
     pub fn copy_message(&self) {
-        self.tell(&Tells::CopyMessage);
+        self.tell(&WebviewMessage::CopyMessage);
     }
 
     pub fn latest(&self) {
-        self.tell(&Tells::Latest);
+        self.tell(&WebviewMessage::Latest);
     }
 
     pub fn dismiss(&self) {
-        self.tell(&Tells::Dismiss);
+        self.tell(&WebviewMessage::Dismiss);
     }
 
     pub fn choice(&self, question: QuestionId, number: usize) -> Option<String> {
@@ -2750,7 +2777,7 @@ impl<V: View> Conversation<V> {
     }
 
     pub fn block(&self, at: BlockRef) -> Option<Block> {
-        frames::block(self.lock().events(), at.seq, at.index).cloned()
+        html_frames::block(self.lock().events(), at.seq, at.index).cloned()
     }
 
     pub fn copies_block(&self, at: BlockRef) -> Option<(Block, Asked<Vec<u8>>)> {
@@ -2762,7 +2789,7 @@ impl<V: View> Conversation<V> {
     pub fn saves_block(&self, at: BlockRef) -> Option<(String, Asked<Vec<u8>>)> {
         let block = self.block(at)?;
         let asked = self.bytes(blocks::saved(&block)?)?;
-        Some((frames::file_name(&block), asked))
+        Some((html_frames::file_name(&block), asked))
     }
 
     pub fn copies_file(&self, path: String) -> Option<(Block, Asked<Vec<u8>>)> {

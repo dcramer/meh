@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
-    board::Stores, connectors::OffersFor, link::says::Says, sidebar::tests::summary,
-    things::ThingsIn,
+    client_state::Stores, connectors::OffersFor, link::stub_gateway::Says, sidebar::tests::summary,
+    thread_artifacts::ThreadArtifacts,
 };
 use meh_link::{
     api::{
@@ -331,7 +331,7 @@ async fn a_list_grows_without_shrinking_first_and_asks_again_once_more_was_shown
         })
     };
     let more = Some(ArtifactRef { seq: 1, index: 0 });
-    let things = |at_least| ThingsIn {
+    let things = |at_least| ThreadArtifacts {
         thread: thread(),
         words: String::new(),
         at_least,
@@ -628,8 +628,8 @@ async fn whats_only_partly_there_shows_and_isnt_kept() {
 
 #[test]
 fn whats_shown_twice_at_once_is_looked_at_once_and_then_its_quiet() {
-    let (mut board, mut happened) = Board::new(Stores::memory());
-    let mut settle = |board: &mut Board| {
+    let (mut board, mut happened) = ClientState::new(Stores::memory());
+    let mut settle = |board: &mut ClientState| {
         let mut all = 0;
         while let Ok(what) = happened.try_recv() {
             all += 1;

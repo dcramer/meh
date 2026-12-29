@@ -1,4 +1,4 @@
-use crate::{attached, compose};
+use crate::{attachments, compose};
 use meh_link::shared::PromptSource;
 use meh_proto::{
     content::Block,
@@ -6,7 +6,6 @@ use meh_proto::{
     id::{DraftId, FileId, MessageId, QuestionId, ThreadId},
 };
 use serde::{Deserialize, Serialize};
-use shelf::Shelf;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
@@ -14,10 +13,11 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+use storage::Shelf;
 
-pub use shelf::{Arrived, Keeper};
+pub use storage::{Arrived, Keeper};
 
-mod shelf;
+mod storage;
 #[cfg(test)]
 mod tests;
 
@@ -68,7 +68,7 @@ impl Of {
 #[derive(Clone, Debug)]
 enum Kept {
     At(PathBuf),
-    Brought(Arc<shelf::Brought>),
+    Brought(Arc<storage::Brought>),
     Here(Arc<[u8]>),
 }
 
@@ -455,7 +455,7 @@ impl Drafts {
         now_ms: u64,
     ) -> Result<(), String> {
         let keeper = self.keeper();
-        let files = content.iter().filter_map(attached::bytes);
+        let files = content.iter().filter_map(attachments::bytes);
         let files = files.map(|(name, bytes)| keeper.keep(&name, Brings::Bytes(bytes), now_ms));
         let files = files.map(|kept| kept.map(|brought| brought.file));
         let files: Vec<_> = files.collect::<Result<_, _>>()?;
@@ -529,15 +529,15 @@ impl Drafts {
         let its = self.attached(of).iter();
         let its = its.filter(|file| files.contains(&file.id));
         let blocks = its.map(|file| match file.read() {
-            Ok(bytes) => Ok(attached::block(&file.name, bytes)),
-            Err(error) => Err(attached::failed(&file.name, &error.to_string())),
+            Ok(bytes) => Ok(attachments::block(&file.name, bytes)),
+            Err(error) => Err(attachments::failed(&file.name, &error.to_string())),
         });
         let blocks: Vec<_> = blocks.collect::<Result<_, _>>()?;
         if blocks.len() != files.len() {
             return Err("a file you attached isn't there any more".into());
         }
         Ok(Written {
-            content: attached::with_text(blocks, text),
+            content: attachments::with_text(blocks, text),
             origin: self.of(of).map(|draft| Origin {
                 of: of.clone(),
                 draft: draft.id,
@@ -548,9 +548,9 @@ impl Drafts {
     }
 
     pub fn noted(&self, thread: ThreadId, things: &[String], text: &str) -> Written {
-        let things = things.iter().filter_map(|said| attached::pointed(said));
+        let things = things.iter().filter_map(|said| attachments::pointed(said));
         Written {
-            content: attached::with_text(things, text),
+            content: attachments::with_text(things, text),
             origin: self.typed(&Of::note(thread), text),
         }
     }

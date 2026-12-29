@@ -1,18 +1,18 @@
 use crate::view::state;
 use meh_client::{
-    board::Board,
+    client_state::ClientState,
+    empty_states::{Moment, say},
+    formatting::{age, sentence},
     now_ms,
     outbox::is_starting,
     overview::{
         ASKS_BEFORE_THE_END, NOTHING_YET, Row, SEARCH, icon_or_puzzle, made, searches, shown_by,
     },
-    pleasantries::{Moment, say},
     query::{Fresh, LiveQueries, SAYS_LOADING_AFTER, Shows},
     subthreads,
     tabs::{Key, Tab, not_on},
-    things::ThingsIn,
+    thread_artifacts::ThreadArtifacts,
     views::{needs_a_newer_gateway, places},
-    words::{age, sentence},
 };
 use meh_link::{
     api::{
@@ -46,8 +46,8 @@ pub struct Listing {
 #[derive(Clone, PartialEq)]
 struct Held {
     has_panels: bool,
-    newest: ThingsIn,
-    all: Option<ThingsIn>,
+    newest: ThreadArtifacts,
+    all: Option<ThreadArtifacts>,
 }
 
 #[derive(Default)]
@@ -57,14 +57,14 @@ pub struct Overview {
     held: Option<Held>,
     is_away: bool,
     panels: LiveQueries<GetPanels>,
-    newest: LiveQueries<ThingsIn>,
-    all: LiveQueries<ThingsIn>,
+    newest: LiveQueries<ThreadArtifacts>,
+    all: LiveQueries<ThreadArtifacts>,
     told: Value,
     had: Option<(ThreadId, Vec<OnScreen>)>,
 }
 
 pub struct Around<'a> {
-    pub board: &'a Board,
+    pub board: &'a ClientState,
     pub why_none: Option<&'a str>,
     pub screens: Option<&'a [OnScreen]>,
     pub why_no_screens: Option<&'a str>,
@@ -72,9 +72,9 @@ pub struct Around<'a> {
 }
 
 impl Listing {
-    fn all(&self) -> Option<ThingsIn> {
+    fn all(&self) -> Option<ThreadArtifacts> {
         let words = self.words.as_ref()?.trim().to_owned();
-        Some(ThingsIn {
+        Some(ThreadArtifacts {
             thread: self.thread,
             words,
             at_least: self.at_least,
@@ -118,15 +118,15 @@ fn lacks_rows(page: &ThingPage) -> bool {
 }
 
 fn with_enough(
-    asked: ThingsIn,
-    had: Option<&ThingsIn>,
-    things: &LiveQueries<ThingsIn>,
-) -> ThingsIn {
+    asked: ThreadArtifacts,
+    had: Option<&ThreadArtifacts>,
+    things: &LiveQueries<ThreadArtifacts>,
+) -> ThreadArtifacts {
     let had = had.filter(|had| (had.thread, &had.words) == (asked.thread, &asked.words));
     let at_least = had.map_or(0, |had| had.at_least).max(asked.at_least);
-    let asked = ThingsIn { at_least, ..asked };
+    let asked = ThreadArtifacts { at_least, ..asked };
     match things.without_drawing(&asked) {
-        Shows::Here { answer, is } if is == Fresh::Now && lacks_rows(&answer) => ThingsIn {
+        Shows::Here { answer, is } if is == Fresh::Now && lacks_rows(&answer) => ThreadArtifacts {
             at_least: answer.items.len() + 1,
             ..asked
         },
@@ -171,7 +171,7 @@ impl Overview {
         self.on.as_ref().map(|on| on.thread)
     }
 
-    pub fn follows(&mut self, board: &Board, is_looked_at: bool) {
+    pub fn follows(&mut self, board: &ClientState, is_looked_at: bool) {
         let has_started = |on: &&Listing| {
             let listed = board.index.threads.get(&on.thread);
             listed.is_some_and(|listed| !is_starting(listed))
@@ -181,7 +181,7 @@ impl Overview {
         let on = on.filter(|on| !on.subthreads).filter(has_started);
         let had = self.held.as_ref();
         let held = on.map(|on| {
-            let (newest, all) = (ThingsIn::newest(on.thread), on.all());
+            let (newest, all) = (ThreadArtifacts::newest(on.thread), on.all());
             let had_all = had.and_then(|had| had.all.as_ref());
             Held {
                 has_panels: on.words.is_none() && !needs_a_newer_gateway(&board.index),
@@ -366,7 +366,7 @@ impl Overview {
     fn everything(
         &self,
         on: &Listing,
-        asked: &ThingsIn,
+        asked: &ThreadArtifacts,
         around: &Around,
         screens: Option<&[OnScreen]>,
         is_new: impl Fn(&Key) -> bool,

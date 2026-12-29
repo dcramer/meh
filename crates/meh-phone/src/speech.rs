@@ -8,8 +8,8 @@ use choice::{Choice, Fetch, Pick, Row, has_the_neural_engine_for_it};
 use engine::{Engine, Listens, Opens, Order, opens_the_model};
 use gate::Gate;
 use meh_client::{
-    speech::{Listener, Models, Words, why_not},
-    words,
+    formatting,
+    speech::{Listener, Models, Vocabulary, why_not},
 };
 use meh_link::release::FetchError;
 use meh_proto::speech::{Heard, Trouble};
@@ -35,7 +35,7 @@ use tokio::{
 const LONGEST: Duration = Duration::from_secs(5 * 60);
 const RESTS_AFTER: Duration = Duration::from_secs(60);
 
-pub type YourWords = Arc<Mutex<Words>>;
+pub type YourWords = Arc<Mutex<Vocabulary>>;
 type Microphone = Arc<Mutex<Option<mpsc::Sender<AudioChunk>>>>;
 
 pub struct Speech {
@@ -204,7 +204,7 @@ impl Speech {
     }
 }
 
-fn locked(words: &YourWords) -> MutexGuard<'_, Words> {
+fn locked(words: &YourWords) -> MutexGuard<'_, Vocabulary> {
     words.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -690,7 +690,7 @@ impl Actor {
         let rows = rows.map(|engine| {
             let is_used = used == Some(engine);
             let size = self.listener(engine).filter(|_| !self.has(engine));
-            let size = size.map(|it| words::bytes(it.bytes()));
+            let size = size.map(|it| formatting::bytes(it.bytes()));
             Row::new(engine, is_used, size, fetches(engine))
         });
         let offers = if self.has_apple.is_some() {

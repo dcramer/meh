@@ -2,9 +2,9 @@ use super::{Actor, Done};
 use crate::{paired, panel::html_page::Confirmed, writing};
 use meh_client::{
     drafts::Of,
+    formatting::sentence,
     html_page::{GATEWAY_IS_AWAY, PAGE_IS_GONE, PageAction, PageLocation, RequestRef},
     views::Clicks,
-    words::sentence,
 };
 use meh_link::{api::views::ClickInPanel, shared::PromptSource};
 use meh_proto::{

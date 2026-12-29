@@ -1,9 +1,9 @@
 use crate::profiles;
 use meh_client::{
-    acts::{Ended, SignsIn},
+    actions::{Ended, SignsIn},
     agent_sign_in::AgentSignIn,
-    board::Board,
-    door::Door,
+    client_state::ClientState,
+    oauth_callback::OAuthCallbackServer,
     sign_ins,
 };
 use meh_link::{
@@ -51,7 +51,11 @@ impl SignIns {
         self.in_browser
     }
 
-    pub fn opens_its_page(&mut self, board: &mut Board, connector: ToolOwner) -> Option<Value> {
+    pub fn opens_its_page(
+        &mut self,
+        board: &mut ClientState,
+        connector: ToolOwner,
+    ) -> Option<Value> {
         board.stops(|its: &SignsIn| its.connector != connector);
         let is_it = |its: &SignsIn| its.connector == connector;
         let url = board.page_of(is_it).map(str::to_owned);
@@ -61,7 +65,7 @@ impl SignIns {
         url.map(|url| json!({"heard": "sign_in_page", "url": url}))
     }
 
-    pub fn follows_the_browser(&mut self, board: &Board) -> Option<Value> {
+    pub fn follows_the_browser(&mut self, board: &ClientState) -> Option<Value> {
         let connector = self.in_browser?;
         if board.is_doing(|its: &SignsIn| its.connector == connector) {
             return None;
@@ -70,7 +74,7 @@ impl SignIns {
         Some(json!({"heard": "sign_in_page", "url": null}))
     }
 
-    pub fn stops(&mut self, board: &mut Board) {
+    pub fn stops(&mut self, board: &mut ClientState) {
         self.in_browser = None;
         board.stops(|_: &SignsIn| true);
     }
@@ -82,7 +86,7 @@ impl SignIns {
 
     pub fn began(
         &mut self,
-        board: &mut Board,
+        board: &mut ClientState,
         profile: ProfileId,
         began: Option<Ended<u64>>,
     ) -> Option<Value> {
@@ -123,7 +127,7 @@ impl SignIns {
         self.said(state)
     }
 
-    pub fn ends(&mut self, board: &mut Board) {
+    pub fn ends(&mut self, board: &mut ClientState) {
         if let Some(ending) = self.agent.take().and_then(|its| its.ends()) {
             board.ends_agent_sign_in(ending);
         }
@@ -196,9 +200,9 @@ impl BackFromChatGpt {
 }
 
 pub fn to_chatgpt(
-    board: &mut Board,
+    board: &mut ClientState,
     profile: Option<ProfileId>,
-    door: Door,
+    door: OAuthCallbackServer,
     replies: impl Fn(Result<Value, String>) + Send + 'static,
     tells: impl Fn(Value) + Send + 'static,
 ) -> impl Future<Output = ()> + Send + 'static {
@@ -245,7 +249,7 @@ pub fn on_the_sheet(
 type LooksThere = Result<Option<String>, ClientError>;
 
 pub fn looks_where_its_set_up(
-    board: &Board,
+    board: &ClientState,
     profile: ProfileId,
     device: Option<DeviceId>,
 ) -> Option<impl Future<Output = LooksThere> + Send + 'static> {

@@ -19,10 +19,10 @@ use gpui_kit::{
     *,
 };
 use meh_client::{
-    find::is_many,
+    filter_threshold::is_many,
+    formatting,
     query::Shows,
     views::{FILE, unfolding_rows, what_opens},
-    words,
 };
 use meh_link::{
     api::views::{LookAtPanel, Looked, Saw},
@@ -1493,7 +1493,7 @@ impl PanelView {
                     .child(
                         div()
                             .text_color(look.quiet)
-                            .child(words::count(*file_count as u64, "file")),
+                            .child(formatting::count(*file_count as u64, "file")),
                     )
                     .child(
                         div()

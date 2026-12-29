@@ -1,4 +1,4 @@
-use crate::words::{self, capital};
+use crate::formatting::{self, capital};
 use meh_link::pairing::DeviceKind;
 use meh_link::{
     api::{
@@ -13,9 +13,9 @@ use meh_proto::id::DeviceId;
 use std::time::Duration;
 
 pub mod hardware;
-mod trials;
+mod update_proving;
 pub use meh_link::api::updates::{Act, Percent};
-pub use trials::Trials;
+pub use update_proving::UpdateProving;
 
 const WHEN_ITS_BACK: &str = "Updates when it's back";
 
@@ -24,7 +24,7 @@ pub fn what_it_waits_for(index: &Index, update: &UpdateState, now: u64) -> Strin
         return WHEN_ITS_BACK.to_owned();
     }
     let named = |version: &str| capital(&version_name(version));
-    let next_try = |at| format!("Next try: {}", words::when(at, now));
+    let next_try = |at| format!("Next try: {}", formatting::when(at, now));
     match &update.is {
         Updating::Ready {
             version,
@@ -189,7 +189,7 @@ pub fn versions(info: &WorkerInfo) -> String {
 pub fn seen(app: &DeviceState, now: u64) -> String {
     match (app.is, app.seen_ms) {
         (DeviceIs::Online, _) => "Connected".to_owned(),
-        (DeviceIs::Offline, Some(seen)) => format!("Seen {}", words::ago(seen, now)),
+        (DeviceIs::Offline, Some(seen)) => format!("Seen {}", formatting::ago(seen, now)),
         (is, _) => in_a_word(is).to_owned(),
     }
 }
@@ -206,7 +206,9 @@ pub fn in_a_word(is: DeviceIs) -> &'static str {
 
 pub fn since_when(device: &DeviceState, now: u64) -> String {
     match (device.is, device.seen_ms) {
-        (DeviceIs::Offline, Some(since)) => format!("Offline since {}", words::when(since, now)),
+        (DeviceIs::Offline, Some(since)) => {
+            format!("Offline since {}", formatting::when(since, now))
+        }
         (is, _) => in_a_word(is).to_owned(),
     }
 }
@@ -298,9 +300,9 @@ pub fn own_settings(index: &Index, gateway: DeviceId) -> Option<String> {
     ];
     let has = counted.into_iter().filter(|(count, _)| *count > 0);
     let has: Vec<_> = has
-        .map(|(count, what)| words::count(count as u64, what))
+        .map(|(count, what)| formatting::count(count as u64, what))
         .collect();
-    (!has.is_empty()).then(|| words::all(&has))
+    (!has.is_empty()).then(|| formatting::all(&has))
 }
 
 #[cfg(test)]

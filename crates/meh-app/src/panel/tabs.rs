@@ -10,13 +10,13 @@ use meh_client::{
     cards::CardId,
     overview::icon_or_puzzle,
     query::{Fresh, LiveQuery, Shows},
-    said::BlockRef,
     tabs::{
         Key, RowTab, Tab, Tabs, is_same_key, local_port, news, read_url, root_of, row_entries,
         step_row,
     },
-    things::ThingsIn,
+    thread_artifacts::ThreadArtifacts,
     views::{needs_a_newer_gateway, place},
+    webview_inbound::BlockRef,
 };
 use meh_link::api::{
     Index, ScreenRef,
@@ -739,7 +739,7 @@ impl Shell {
         let Some(thread) = self.side.thread else {
             return;
         };
-        let newest = ThingsIn::newest(thread);
+        let newest = ThreadArtifacts::newest(thread);
         let board = &self.hub.read(cx).board;
         let has_started = self.has_started(cx);
         let its = has_started.then(|| newest.clone());

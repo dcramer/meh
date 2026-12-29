@@ -8,7 +8,7 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{
-    acts::{InWords as _, NotDone},
+    actions::{InWords as _, NotDone},
     query::Fresh,
 };
 use meh_link::api::{

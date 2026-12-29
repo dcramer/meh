@@ -1,9 +1,9 @@
 use crate::{sign_ins, view::icon};
 use meh_client::{
-    asks::{self, About},
+    device_alerts::{self, About},
     devices::{self, hardware},
+    formatting::capital,
     todos,
-    words::capital,
 };
 use meh_link::{
     api::{
@@ -67,7 +67,7 @@ fn sign_ins_on(index: &Index, id: DeviceId, its: &DeviceState) -> Vec<Need> {
 fn questions_about(index: &Index, id: DeviceId, own: DeviceId) -> Vec<Need> {
     let its = index.questions.iter().filter(|it| it.device == id);
     let its = its.filter(|it| id != own || it.about != TrustAlert::Joined);
-    let words = its.map(|it| asks::under_its_name(About::Concern(it.about)));
+    let words = its.map(|it| device_alerts::under_its_name(About::Concern(it.about)));
     words
         .map(|words| Need::of(State::NeedsYou, words.to_owned()))
         .collect()

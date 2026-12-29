@@ -11,7 +11,7 @@ use crate::{
     skills,
     usage::ShownBy,
 };
-use meh_client::{html_page, look::Theme, said, toasts::Kind as ToastKind};
+use meh_client::{html_page, theme::Theme, toasts::Kind as ToastKind, webview_inbound};
 use meh_link::api::{Input, ScreenRef, notifications::PushRegistration};
 use meh_proto::{
     event::ModelChoice,
@@ -470,7 +470,7 @@ impl Ask {
                 of: Some(PageOf::Html),
                 ..
             } if html_page::runs_an_action(said) => WhileLocked::IsRefused,
-            Self::PageSaid { said, .. } if said::decides(said) => WhileLocked::IsRefused,
+            Self::PageSaid { said, .. } if webview_inbound::decides(said) => WhileLocked::IsRefused,
             Self::PageSaid { .. }
             | Self::PageCrashed { .. }
             | Self::Served { .. }

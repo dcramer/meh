@@ -3,7 +3,7 @@ use crate::{look::look, rows::section_with, shell::Shell, ui};
 use gpui_kit::*;
 use meh_client::{
     disk::{self, Breakdown, NAMED},
-    words::bytes,
+    formatting::bytes,
 };
 use meh_link::system_load::LoadReport;
 use meh_proto::id::DeviceId;

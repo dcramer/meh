@@ -8,7 +8,7 @@ mod mac;
 #[cfg(target_os = "linux")]
 pub use linux::close_ways_out;
 
-use meh_client::fence::{Fence, Gates};
+use meh_client::domain_proxy::{DomainProxy, Gates};
 use std::{path::PathBuf, sync::LazyLock};
 use wry::{WebContext, WebViewBuilder};
 
@@ -23,8 +23,8 @@ const NO_WAYS_OUT: &str = "
     }
 ";
 
-static FENCE: LazyLock<Fence> = LazyLock::new(Fence::raise);
-static WITHOUT_GATES: LazyLock<Fence> = LazyLock::new(Fence::raise);
+static FENCE: LazyLock<DomainProxy> = LazyLock::new(DomainProxy::raise);
+static WITHOUT_GATES: LazyLock<DomainProxy> = LazyLock::new(DomainProxy::raise);
 
 pub fn gates() -> Gates {
     FENCE.gates()

@@ -1,5 +1,6 @@
 use crate::{
-    board::Board,
+    client_state::ClientState,
+    formatting::ago,
     link::{BoxFuture, Link},
     local::{
         LocalStore,
@@ -7,9 +8,8 @@ use crate::{
         pack_json, unpack_json,
     },
     now_ms,
-    words::ago,
 };
-use look::{Has, Look};
+use latency::{Has, Look};
 use meh_link::{
     api::{
         Endpoint, Index,
@@ -32,11 +32,11 @@ use std::{
 };
 use tokio::sync::oneshot;
 
-pub use stands::Who;
+pub use ownership::Who;
 
-mod look;
-mod reads;
-mod stands;
+mod endpoints;
+mod latency;
+mod ownership;
 #[cfg(test)]
 mod tests;
 
@@ -258,7 +258,7 @@ struct Answered {
     is_from_this_app: bool,
     is_whole: bool,
     bytes: usize,
-    who: stands::Whose,
+    who: ownership::Whose,
 }
 
 impl Answered {
@@ -473,7 +473,7 @@ fn kept<K: Query>(local: &LocalStore, its: &K, name: &str) -> Option<Answered> {
     let json = unpack_json(&packed?)?;
     let kept: Written<K::Answer> = serde_json::from_str(&json).ok()?;
     Some(Answered {
-        who: stands::Whose::kept(its.answered_by(&kept.answer)),
+        who: ownership::Whose::kept(its.answered_by(&kept.answer)),
         its: Arc::new(kept.answer),
         at_ms: kept.at_ms,
         version: kept.version,
@@ -744,7 +744,7 @@ impl Queries {
     }
 
     pub(crate) fn shows_now<K: Query>(&self, its: &K, answer: K::Answer, was: Who, index: &Index) {
-        let mut who = stands::Whose::heard(its.answered_by(&answer), was);
+        let mut who = ownership::Whose::heard(its.answered_by(&answer), was);
         if !who.still_stands(&its.who_answers(index)) {
             return;
         }
@@ -975,7 +975,7 @@ impl Queries {
         match came.answer {
             Ok(got) => {
                 entry.answered = Some(Answered {
-                    who: stands::Whose::heard(entry.asks.answered_by(&got.its), was),
+                    who: ownership::Whose::heard(entry.asks.answered_by(&got.its), was),
                     its: got.its,
                     at_ms: got.at_ms,
                     version: came.version,
@@ -1173,7 +1173,7 @@ impl<K: Query> Default for LiveQueries<K> {
 }
 
 impl<K: Query + PartialEq> LiveQueries<K> {
-    pub fn are(&mut self, board: &Board, all: impl IntoIterator<Item = K>) {
+    pub fn are(&mut self, board: &ClientState, all: impl IntoIterator<Item = K>) {
         let all: BTreeMap<_, _> = all.into_iter().map(|its| (name_of(&its), its)).collect();
         let mut had = std::mem::take(&mut self.0);
         self.0 = all

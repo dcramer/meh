@@ -1,9 +1,9 @@
 use crate::{
     connectors::{self, Offer, Row},
     extensions::icon_of,
+    formatting::{all, count},
     servers,
     skills::{self, Source},
-    words::{all, count},
 };
 use meh_link::{
     api::{

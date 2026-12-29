@@ -22,13 +22,13 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{component::input::InputState, *};
-use meh_client::acts::{Act, NotDone};
-use meh_client::find::is_many;
-use meh_client::look::Theme;
-use meh_client::pleasantries::{Moment, say};
+use meh_client::actions::{Act, NotDone};
+use meh_client::empty_states::{Moment, say};
+use meh_client::filter_threshold::is_many;
 use meh_client::project_icon::ProjectIcon;
 use meh_client::query::LiveQuery;
 use meh_client::skills::Usage;
+use meh_client::theme::Theme;
 use meh_client::usage::EachDayKept;
 use meh_client::{search::Quoted, sidebar::Place};
 use meh_link::{api::permissions::Question, client::ClientError, thread_search::score};

@@ -1,7 +1,7 @@
 use gpui_kit::*;
 use meh_client::{
     credits::{Cloth, Shirt, Size},
-    look::Colour,
+    theme::Colour,
 };
 
 const RAIL: f32 = 2.;
@@ -74,14 +74,14 @@ mod tests {
     use super::*;
     use meh_client::{
         credits::credits,
-        look::{Look, Theme},
+        theme::{Theme, ThemePalette},
     };
     use std::prelude::v1::test;
 
     #[test]
     fn every_piece_of_every_shirt_can_be_cut() {
         for theme in [Theme::MehDark, Theme::MehLight] {
-            for shirt in credits(&Look::of(theme, true)).wardrobe {
+            for shirt in credits(&ThemePalette::of(theme, true)).wardrobe {
                 for piece in &shirt.cloth {
                     assert!(cut(piece, Point::default()).is_some(), "{}", piece.path);
                 }

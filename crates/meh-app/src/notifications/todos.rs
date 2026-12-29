@@ -11,7 +11,7 @@ use crate::{
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
-    asks::{About, Answer, Ask},
+    device_alerts::{About, Answer, Ask},
     sidebar::Page,
     sign_ins, skills,
     todos::{self, Logo, Row},

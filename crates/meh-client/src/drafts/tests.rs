@@ -107,7 +107,7 @@ fn whats_sent_goes_and_whats_beside_it_stays() {
     let one = attach(&mut drafts, &of, "one.txt", b"1");
     attach(&mut drafts, &of, "two.txt", b"2");
     let written = drafts.written(&of, "Go on", &[one]).unwrap();
-    let file = attached::block("one.txt", b"1".into());
+    let file = attachments::block("one.txt", b"1".into());
     assert_eq!(written.content, [file, Block::text("Go on")]);
     drafts.takes(written.origin, true, NOW);
     assert_eq!(drafts.text(&of), "And then?");
@@ -200,7 +200,7 @@ fn what_comes_back_goes_above_whats_typed() {
     drafts.types(&Of::New, "Second", NOW);
     attach(&mut drafts, &Of::New, "two.txt", b"2");
     let content = [
-        attached::block("one.png", b"\x89PNG".into()),
+        attachments::block("one.png", b"\x89PNG".into()),
         Block::text("First"),
     ];
     drafts

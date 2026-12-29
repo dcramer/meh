@@ -3,7 +3,7 @@ use crate::{
     Talk as TalkAction, composer::draft_of, keys, look::look, names::Named as _, shell::Shell, ui,
 };
 use gpui_kit::*;
-use meh_client::{drafts::Of, speech::Written};
+use meh_client::{drafts::Of, speech::TranscriptBuffer};
 use meh_proto::speech::Trouble;
 use std::time::{Duration, Instant};
 
@@ -12,7 +12,7 @@ const LONGEST: Duration = Duration::from_secs(5 * 60);
 
 pub struct Talk {
     draft: Of,
-    written: Written,
+    written: TranscriptBuffer,
     held_since: Option<Instant>,
     is_over: bool,
     _hears: Subscription,
@@ -55,7 +55,7 @@ impl Shell {
         }
         self.focus_main(window, cx);
         let field = self.composer.field.read(cx);
-        let written = Written::over(field.selected_range(), &field.value());
+        let written = TranscriptBuffer::over(field.selected_range(), &field.value());
         let hears = cx.subscribe_in(&speech, window, |shell, _, event, window, cx| {
             shell.heard(event, window, cx);
         });

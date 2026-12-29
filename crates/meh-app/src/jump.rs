@@ -17,7 +17,7 @@ use gpui_kit::{
 use meh_client::{
     activity::Asked,
     link::Link,
-    opening::{Opening, Screen},
+    load_trace::{LoadTrace, Screen},
     queue::is_an_older_gateways,
     search::{Found, Is, Looking, Typed, groups},
     sidebar::Place,
@@ -127,7 +127,7 @@ impl Shell {
     fn ask_what_was_said(link: Link, said: SearchThreads, cx: &mut Context<Self>) -> Task<()> {
         cx.spawn(async move |shell, cx| {
             cx.background_executor().timer(TYPING_RESTS).await;
-            let opening = Opening::of(Screen::Search);
+            let opening = LoadTrace::of(Screen::Search);
             let mut answers = opening.within(|| link.search(said));
             let mut failed = false;
             while let Some(results) = answers.news.recv().await {

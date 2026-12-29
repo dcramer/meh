@@ -1,10 +1,10 @@
 use meh_client::{
     blocks,
-    board::Board,
+    client_state::ClientState,
     conversation::{Came, Conversation, View},
+    formatting::sentence,
     query::SAYS_LOADING_AFTER,
-    said::{BlockRef, GalleryItem},
-    words::sentence,
+    webview_inbound::{BlockRef, GalleryItem},
 };
 use meh_proto::{artifact::ArtifactRef, cards::Kind, content::Block, event::Event, id::ThreadId};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
@@ -84,7 +84,7 @@ pub struct Large<V> {
 
 impl<V: View> Large<V> {
     pub fn new(
-        board: &Board,
+        board: &ClientState,
         its: Opens,
         known: Option<Event>,
         (mut page, came): (Conversation<V>, UnboundedReceiver<Came>),
@@ -102,7 +102,7 @@ impl<V: View> Large<V> {
     }
 
     pub fn new_file(
-        board: &Board,
+        board: &ClientState,
         its: Opens,
         path: String,
         mime: String,
@@ -121,7 +121,7 @@ impl<V: View> Large<V> {
     }
 
     pub fn new_gallery(
-        board: &Board,
+        board: &ClientState,
         its: Opens,
         items: Vec<GalleryItem>,
         at: usize,

@@ -1,4 +1,4 @@
-use crate::fence::{Gate, Gates};
+use crate::domain_proxy::{Gate, Gates};
 use rand::RngExt as _;
 use std::collections::BTreeMap;
 

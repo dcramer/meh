@@ -131,7 +131,11 @@ fn asking_twice_to_sign_in_to_chatgpt_opens_one_page() {
     let link = mock.link(bench.actor.runtime.clone());
     bench.actor.board.connects(link);
     for id in [1, 2] {
-        let door = bench.actor.runtime.block_on(Door::open()).expect("a door");
+        let door = bench
+            .actor
+            .runtime
+            .block_on(OAuthCallbackServer::open())
+            .expect("a door");
         bench
             .actor
             .finished(Done::DoorOpened(Some(id), None, Ok(door)));

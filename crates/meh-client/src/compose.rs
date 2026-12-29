@@ -3,10 +3,10 @@ mod bullets;
 pub use bullets::{Edit, ListMarker, MarkerKind, after_newline, list_markers, newline};
 
 use crate::{
+    formatting::{self, sentence},
     link_to,
     outbox::{To, Unsent},
     provider_keys,
-    words::{self, sentence},
 };
 use meh_link::{
     api::{
@@ -503,7 +503,7 @@ pub fn can_set_a_goal(index: &Index, listed: &Listed) -> bool {
 pub fn prompt(index: &Index, listed: &Listed) -> String {
     let (summary, status) = (&listed.summary, &listed.status);
     if let Some(until) = status.your_message_goes_out_ms {
-        return format!("Reply. It'll go out at {}", words::clock(until));
+        return format!("Reply. It'll go out at {}", formatting::clock(until));
     }
     let Some(profile) = index.state.profiles.get(&summary.profile) else {
         return "Reply".to_owned();
@@ -643,7 +643,7 @@ pub fn what_stays(account: &Account) -> &'static str {
 
 fn names(agents: &[Harness]) -> String {
     let names = agents.iter().map(|agent| agent.name().to_owned());
-    crate::words::all(&names.collect::<Vec<_>>())
+    crate::formatting::all(&names.collect::<Vec<_>>())
 }
 
 fn last_of(index: &Index, id: ProfileId) -> Vec<Harness> {
@@ -693,7 +693,7 @@ pub fn candidates(
                 profile: id,
                 name: profile.name.clone(),
                 harness: profile.harness,
-                account: crate::words::pays_with(state, profile),
+                account: crate::formatting::pays_with(state, profile),
                 room: index.profile(id, now).room.clone(),
                 signed_in: on.is_none_or(|on| is_signed_in_at(index, project, id, on)),
             }
