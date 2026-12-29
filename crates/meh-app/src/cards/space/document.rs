@@ -7,7 +7,10 @@ use crate::{
     ui::{self, Weight},
     ui_inspector,
 };
-use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::component::{
+    input::{InputEvent, Textarea, TextareaState},
+    text::TextViewState,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
@@ -73,6 +76,14 @@ impl Stands {
     }
 }
 
+struct ParsedMarkdown {
+    shows_preview: bool,
+    hash: String,
+    text: String,
+    view: Entity<TextViewState>,
+    _watching: Subscription,
+}
+
 pub(super) struct DocumentView {
     is: Document,
     thread: ThreadId,
@@ -85,7 +96,10 @@ pub(super) struct DocumentView {
     edited: Option<Edited>,
     in_field: String,
     is_saving: bool,
+    editing: bool,
+    wants_focus: bool,
     shows_preview: bool,
+    parsed: Option<ParsedMarkdown>,
     trouble: Option<String>,
     scroll: ScrollHandle,
 }
@@ -97,6 +111,7 @@ impl DocumentView {
         is: Document,
         thread: ThreadId,
         space: SpaceId,
+        edit: bool,
         hub: Entity<AppState>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -117,6 +132,7 @@ impl DocumentView {
         cx.observe(&hub, |_, _, cx| cx.notify()).detach();
         let draft = hub.read(cx).board.drafts().text(&is.draft(thread));
         let edited = Edited::read(draft);
+        let editing = edit || edited.is_some();
         Self {
             is,
             thread,
@@ -129,10 +145,104 @@ impl DocumentView {
             edited,
             in_field: String::new(),
             is_saving: false,
+            editing,
+            wants_focus: edit,
             shows_preview: false,
+            parsed: None,
             trouble: None,
             scroll: ScrollHandle::new(),
         }
+    }
+
+    pub(super) fn set_editing(&mut self, edit: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if edit {
+            self.start_editing(window, cx);
+        } else if self.edited.is_none() {
+            self.editing = false;
+            self.shows_preview = false;
+            self.wants_focus = false;
+            cx.notify();
+        }
+    }
+
+    fn start_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.editing = true;
+        self.shows_preview = false;
+        self.trouble = None;
+        if self.stands.can_edit() {
+            self.wants_focus = false;
+            self.field.update(cx, |field, cx| field.focus(window, cx));
+        } else {
+            self.wants_focus = true;
+        }
+        cx.notify();
+    }
+
+    fn cancel_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_saving {
+            return;
+        }
+        self.trouble = None;
+        if self.edited.is_some() {
+            self.follows_draft(None, cx);
+        }
+        if let Some(saved) = self.stands.saved()
+            && self.in_field != saved.text
+        {
+            self.in_field = saved.text.clone();
+            let text = saved.text.clone();
+            self.field
+                .update(cx, |field, cx| field.set_value(text, window, cx));
+        }
+        self.editing = false;
+        self.wants_focus = false;
+        cx.notify();
+    }
+
+    fn shows_markdown(&self) -> bool {
+        self.shows_preview || !self.editing || !self.stands.can_edit()
+    }
+
+    fn sync_markdown(&mut self, cx: &mut Context<Self>) {
+        if !self.shows_markdown() {
+            return;
+        }
+        let Some(saved) = self.stands.saved() else {
+            return;
+        };
+        let shows_preview = self.shows_preview;
+        let source = match shows_preview {
+            true => &saved.preview,
+            false => &saved.text,
+        };
+        if source.trim().is_empty() {
+            self.parsed = None;
+            return;
+        }
+        let hash = &saved.hash;
+        if let Some(parsed) = &mut self.parsed
+            && parsed.shows_preview == shows_preview
+        {
+            if parsed.hash == *hash && parsed.text == *source {
+                return;
+            }
+            parsed.hash = hash.clone();
+            parsed.text = source.clone();
+            let text = source.clone();
+            parsed
+                .view
+                .update(cx, |state, cx| state.set_text(&text, cx));
+            return;
+        }
+        let view = cx.new(|cx| TextViewState::markdown(source, cx));
+        let watching = cx.observe(&view, |_, _, cx| cx.notify());
+        self.parsed = Some(ParsedMarkdown {
+            shows_preview,
+            hash: hash.clone(),
+            text: source.clone(),
+            view,
+            _watching: watching,
+        });
     }
 
     pub(super) fn shown(&mut self, cx: &mut Context<Self>) {
@@ -216,6 +326,11 @@ impl DocumentView {
             let text = text.clone();
             self.field
                 .update(cx, |field, cx| field.set_value(text, window, cx));
+        }
+        self.sync_markdown(cx);
+        if self.wants_focus && self.editing && !self.shows_preview && self.stands.can_edit() {
+            self.wants_focus = false;
+            self.field.update(cx, |field, cx| field.focus(window, cx));
         }
     }
 
@@ -368,10 +483,19 @@ impl DocumentView {
             Some(Ok(saved)) => {
                 let since = self.edited.clone().filter(|now| Some(now) != sent.as_ref());
                 let since = since.map(|now| Edited {
-                    base_hash: saved.hash,
+                    base_hash: saved.hash.clone(),
                     ..now
                 });
+                let saved_clean = since.is_none();
                 self.follows_draft(since, cx);
+                if saved_clean {
+                    self.editing = false;
+                    self.wants_focus = false;
+                }
+                if let Stands::Editable { saved: current, .. } = &mut self.stands {
+                    *current = saved;
+                }
+                self.sync_markdown(cx);
             }
             Some(Err(why)) => {
                 if why.code == Some(ErrorCode::MovedOn) {
@@ -404,45 +528,73 @@ impl DocumentView {
         })
     }
 
-    fn render_top(&self, cx: &mut Context<Self>) -> AnyElement {
-        let says = match &self.stands {
+    fn status_note(&self) -> Option<String> {
+        if self.shows_preview && self.edited.is_some() {
+            return Some(SAVE_FIRST.to_owned());
+        }
+        match &self.stands {
             Stands::ReadOnly { says, .. } => Some(says.clone()),
-            Stands::Editable { says, .. } => says.clone(),
-            _ => None,
-        };
-        let is_preview = self.shows_preview;
-        let says = match (is_preview, &self.edited) {
-            (true, Some(_)) => Some(SAVE_FIRST.to_owned()),
-            _ => says,
-        };
-        let name = (self.is == Document::Memory && says.is_none())
-            .then(|| ui::quiet(MEMORY_FILE, cx).flex_1().min_w_0());
-        let says = says.map(|says| ui::quiet(says, cx).flex_1().min_w_0());
-        let can_edit = self.stands.can_edit() && !is_preview;
-        let save = (can_edit && self.edited.is_some()).then(|| {
+            Stands::Editable { says, is_held, .. } => match self.is {
+                Document::Brief => says.clone(),
+                Document::Memory => {
+                    (self.editing && !self.shows_preview && *is_held).then(|| says.clone())?
+                }
+            },
+            Stands::Loading { .. } | Stands::Not { .. } => None,
+        }
+    }
+
+    fn render_top(&self, cx: &mut Context<Self>) -> AnyElement {
+        let name =
+            (self.is == Document::Memory).then(|| ui::quiet(MEMORY_FILE, cx).flex_1().min_w_0());
+        let controls = if !self.stands.can_edit() {
+            None
+        } else if self.shows_preview || !self.editing {
+            let edit = ui::button("edit-document", "Edit", Weight::Plain, cx)
+                .on_click(cx.listener(|view, _, window, cx| view.start_editing(window, cx)));
+            Some(edit.into_any_element())
+        } else if self.edited.is_some() {
             let can_save = self.can_save();
-            ui::button("save-document", "Save", Weight::Main, cx)
+            let cancel = ui::button("cancel-document", "Cancel", Weight::Quiet, cx)
+                .when(self.is_saving, |button| button.opacity(0.5))
+                .on_click(cx.listener(|view, _, window, cx| view.cancel_editing(window, cx)));
+            let save = ui::button("save-document", "Save", Weight::Main, cx)
                 .children(ui_inspector::off(!can_save))
                 .children(ui::working(self.is_saving, Weight::Main, cx))
                 .when(!can_save, |button| button.opacity(0.5))
-                .on_click(cx.listener(|view, _, window, cx| view.saves(window, cx)))
-        });
+                .on_click(cx.listener(|view, _, window, cx| view.saves(window, cx)));
+            Some(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(cancel)
+                    .child(save)
+                    .into_any_element(),
+            )
+        } else {
+            let done = ui::button("done-document", "Done", Weight::Plain, cx)
+                .on_click(cx.listener(|view, _, window, cx| view.cancel_editing(window, cx)));
+            Some(done.into_any_element())
+        };
         div()
             .flex()
             .flex_none()
+            .flex_wrap()
             .items_center()
             .justify_between()
-            .gap(px(10.))
+            .gap_x(px(10.))
+            .gap_y(px(6.))
             .min_h(px(30.))
             .children(self.render_segments(cx))
-            .children(says)
             .children(name)
-            .children(save)
+            .children(controls)
             .into_any_element()
     }
 
     fn render_behind(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        (self.is_behind() && !self.shows_preview && !self.is_saving).then(|| {
+        (self.is_behind() && self.editing && !self.shows_preview && !self.is_saving).then(|| {
             let theirs = ui::button("take-theirs", "Show theirs", Weight::Plain, cx)
                 .on_click(cx.listener(|view, _, _, cx| view.follows_draft(None, cx)));
             let mine = ui::button("keep-mine", "Keep yours", Weight::Plain, cx)
@@ -460,21 +612,32 @@ impl DocumentView {
         })
     }
 
-    fn render_preview(&self, saved: &Saved, cx: &mut Context<Self>) -> AnyElement {
+    fn render_markdown(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(parsed) = &self.parsed else {
+            let empty = match self.is {
+                Document::Brief => "No brief yet.",
+                Document::Memory => "Nothing in MEMORY.md yet.",
+            };
+            return ui::quiet(empty, cx).pt(px(4.)).into_any_element();
+        };
         let view = cx.weak_entity();
         let follow = move |url: &str, _: &mut Window, cx: &mut App| {
             let url = url.to_owned();
             let _ = view.update(cx, |_, cx| cx.emit(CardEvent::OpenLink(url)));
         };
-        let id = SharedString::from(format!("agents-md-{}", self.space));
         let heading = |level: u8| match level {
             1 => px(18.),
             2 => px(16.),
             _ => ui::CONTROL,
         };
         let ground = Some(look(cx).raise_2);
-        let text = ui::markdown(id, saved.preview.clone(), heading, ground, cx, follow);
-        ui::vertical_scroll("brief-preview", &self.scroll, text)
+        let text = ui::parsed_markdown(&parsed.view, heading, ground, cx, follow);
+        let scroll_id = match (self.is, self.shows_preview) {
+            (Document::Brief, true) => "brief-preview",
+            (Document::Brief, false) => "brief-markdown",
+            (Document::Memory, _) => "memory-markdown",
+        };
+        ui::vertical_scroll(scroll_id, &self.scroll, text)
             .flex_1()
             .into_any_element()
     }
@@ -505,13 +668,13 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         self.follows(window, cx);
+        let note = self
+            .status_note()
+            .map(|says| ui::quiet(says, cx).flex_none().line_height(relative(1.45)));
         let content = match &self.stands {
             Stands::Loading { is_slow } => is_slow.then(|| ui::busy("Loading", cx)),
             Stands::Not { why } => Some(ui::quiet(why.clone(), cx).into_any_element()),
-            _ if self.shows_preview => self
-                .stands
-                .saved()
-                .map(|saved| self.render_preview(saved, cx)),
+            _ if self.shows_markdown() => Some(self.render_markdown(cx)),
             _ => Some(self.render_field()),
         };
         let trouble = self.trouble.as_deref();
@@ -525,6 +688,7 @@ impl DocumentView {
             .pb(px(AROUND))
             .text_size(ui::CONTROL)
             .child(self.render_top(cx))
+            .children(note)
             .children(self.render_behind(cx))
             .children(trouble)
             .children(content)
@@ -623,7 +787,7 @@ mod tests {
             let view = window.update(cx, |_, window, cx| {
                 cx.new(|cx| {
                     let is = Document::Brief;
-                    let mut view = DocumentView::new(is, thread, space, hub, window, cx);
+                    let mut view = DocumentView::new(is, thread, space, true, hub, window, cx);
                     view.shown(cx);
                     view
                 })
@@ -685,6 +849,121 @@ mod tests {
             let drafts = view.hub.read(cx).board.drafts();
             let kept = drafts.text(&Document::Brief.draft(thread));
             assert_eq!(Edited::read(kept).unwrap().text, "Typed next to it");
+        });
+    }
+
+    #[test]
+    fn memory_opens_as_cached_markdown_and_edits_cleanly() {
+        let name =
+            "cards::space::document::tests::memory_opens_as_cached_markdown_and_edits_cleanly";
+        runs_in_a_window(name, Scenario::Spaces, memory_markdown_and_edit);
+    }
+
+    async fn memory_markdown_and_edit(
+        shell: Entity<Shell>,
+        window: AnyWindowHandle,
+        cx: &mut AsyncApp,
+    ) {
+        let hub = cx.update(|cx| shell.read(cx).hub.clone());
+        let find_space = |name: &str, cx: &mut AsyncApp| {
+            cx.update(|cx| {
+                let spaces = &hub.read(cx).index.spaces;
+                let found = spaces.iter().find(|(_, its)| its.name == name).unwrap();
+                (*found.0, found.1.thread_id)
+            })
+        };
+        let open_doc =
+            |is: Document, space: SpaceId, thread: ThreadId, edit: bool, cx: &mut AsyncApp| {
+                let hub = hub.clone();
+                let view = window
+                    .update(cx, |_, window, cx| {
+                        cx.new(|cx| {
+                            let mut view =
+                                DocumentView::new(is, thread, space, edit, hub, window, cx);
+                            view.shown(cx);
+                            view
+                        })
+                    })
+                    .unwrap();
+                Its { view, window }
+            };
+
+        let (home_space, home_thread) = find_space("Home", cx);
+        let mem = open_doc(Document::Memory, home_space, home_thread, false, cx);
+        mem.waits("home memory", cx, |view, _| view.stands.can_edit())
+            .await;
+        let first_id = mem.does(cx, |view, _, _| {
+            assert!(!view.editing);
+            assert!(view.shows_markdown());
+            assert!(view.status_note().is_none());
+            let parsed = view.parsed.as_ref().expect("parsed markdown cached");
+            assert!(parsed.text.contains("Boiler serviced"));
+            parsed.view.entity_id()
+        });
+        let second_id = mem.does(cx, |view, _, _| {
+            view.parsed.as_ref().unwrap().view.entity_id()
+        });
+        assert_eq!(
+            first_id, second_id,
+            "unchanged markdown reuses TextViewState"
+        );
+
+        mem.does(cx, |view, window, cx| view.start_editing(window, cx));
+        mem.types("Temporary draft", cx);
+        mem.does(cx, |view, window, cx| {
+            assert!(view.editing);
+            assert!(view.can_save());
+            view.cancel_editing(window, cx);
+        });
+        mem.does(cx, |view, _, cx| {
+            assert!(!view.editing);
+            assert!(view.edited.is_none());
+            assert!(Its::text(view, cx).contains("Boiler serviced"));
+            assert!(view.shows_markdown());
+        });
+
+        mem.does(cx, |view, window, cx| view.set_editing(true, window, cx));
+        mem.types("# Updated\n\n- Fresh note", cx);
+        mem.does(cx, |view, window, cx| view.saves(window, cx));
+        mem.waits("memory saved", cx, |view, _| {
+            !view.is_saving && view.edited.is_none()
+        })
+        .await;
+        mem.does(cx, |view, _, _| {
+            assert!(!view.editing, "saving cleanly returns to rendered markdown");
+            let parsed = view.parsed.as_ref().expect("markdown updated");
+            assert_eq!(parsed.text, "# Updated\n\n- Fresh note");
+            assert_eq!(parsed.view.entity_id(), first_id);
+        });
+
+        let (launch_space, launch_thread) = find_space("Launch", cx);
+        let held = open_doc(Document::Memory, launch_space, launch_thread, false, cx);
+        held.waits("launch memory", cx, |view, _| view.stands.can_edit())
+            .await;
+        held.does(cx, |view, window, cx| {
+            assert!(!view.editing);
+            assert!(
+                view.status_note().is_none(),
+                "read-only markdown view hides AGENT_IS_WORKING"
+            );
+            view.start_editing(window, cx);
+            assert_eq!(view.status_note().as_deref(), Some(AGENT_IS_WORKING));
+        });
+        held.types("Blocked while agent works", cx);
+        held.does(cx, |view, _, _| assert!(!view.can_save()));
+
+        let (old_space, old_thread) = find_space("Old laptop", cx);
+        let readonly = open_doc(Document::Memory, old_space, old_thread, false, cx);
+        readonly
+            .waits("old laptop memory", cx, |view, _| {
+                view.stands.saved().is_some()
+            })
+            .await;
+        readonly.does(cx, |view, _, _| {
+            assert!(!view.stands.can_edit());
+            assert!(view.shows_markdown());
+            assert!(view.parsed.is_some());
+            assert!(view.status_note().is_some());
         });
     }
 }

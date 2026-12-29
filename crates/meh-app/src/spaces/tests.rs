@@ -7,7 +7,8 @@ use crate::{
 use gpui_kit::*;
 use meh_client::{
     drafts::Of,
-    tabs::{SpacePanel, Tab},
+    spaces,
+    tabs::{Key, SpacePanel, Tab},
 };
 use meh_client_mock::Scenario;
 use meh_link::{
@@ -359,5 +360,118 @@ fn ctrl_enter_submits_dialogs() {
             },
         )
         .await;
+    });
+}
+
+#[test]
+fn overview_follows_space_documents_and_opens_settings_from_menu_path() {
+    let name = "spaces::tests::overview_follows_space_documents_and_opens_settings_from_menu_path";
+    runs_in_a_window(name, Scenario::Spaces, async |shell, window, cx| {
+        let its = Its { shell, window };
+        let (home_space, home_thread) = its.opens("Home", cx).await;
+        its.does(cx, |shell, window, cx| shell.show_side(window, cx));
+        its.waits("space brief and memory on overview", cx, |shell, _| {
+            let has_brief = shell
+                .side
+                .space_brief
+                .all()
+                .next()
+                .and_then(|live| live.now().here().cloned())
+                .is_some();
+            let has_memory = shell
+                .side
+                .space_memory
+                .all()
+                .next()
+                .and_then(|live| live.now().here().cloned())
+                .is_some();
+            has_brief && has_memory
+        })
+        .await;
+        its.does(cx, |shell, _, cx| {
+            let home = &shell.hub.read(cx).index.spaces[&home_space];
+            assert!(!spaces::panels(home).contains(&SpacePanel::Settings));
+            assert!(shell.side.space_brief_preview.is_some());
+            assert!(shell.side.space_memory_preview.is_some());
+        });
+        let (brief_id, memory_id) = its.does(cx, |shell, _, _| {
+            (
+                shell
+                    .side
+                    .space_brief_preview
+                    .as_ref()
+                    .unwrap()
+                    .view
+                    .entity_id(),
+                shell
+                    .side
+                    .space_memory_preview
+                    .as_ref()
+                    .unwrap()
+                    .view
+                    .entity_id(),
+            )
+        });
+        draws(2, window, cx).await;
+        its.does(cx, |shell, _, _| {
+            assert_eq!(
+                shell
+                    .side
+                    .space_brief_preview
+                    .as_ref()
+                    .unwrap()
+                    .view
+                    .entity_id(),
+                brief_id
+            );
+            assert_eq!(
+                shell
+                    .side
+                    .space_memory_preview
+                    .as_ref()
+                    .unwrap()
+                    .view
+                    .entity_id(),
+                memory_id
+            );
+        });
+        let open_key = |shell: &Shell| {
+            shell
+                .side
+                .tabs
+                .at
+                .clone()
+                .or_else(|| shell.side.tabs.main_at.clone())
+        };
+        its.does(cx, |shell, window, cx| {
+            shell.open_space_document(SpacePanel::Memory, false, false, window, cx);
+        });
+        draws(2, window, cx).await;
+        its.does(cx, |shell, window, cx| {
+            assert_eq!(open_key(shell), Some(Key::Space(SpacePanel::Memory)));
+            shell.open_space_document(SpacePanel::Memory, true, false, window, cx);
+        });
+        draws(2, window, cx).await;
+        its.does(cx, |shell, window, cx| {
+            shell.open_space_document(SpacePanel::Brief, true, false, window, cx);
+        });
+        draws(2, window, cx).await;
+        its.does(cx, |shell, window, cx| {
+            assert_eq!(open_key(shell), Some(Key::Space(SpacePanel::Brief)));
+            shell.show_space_settings(home_space, window, cx);
+        });
+        draws(2, window, cx).await;
+        its.does(cx, |shell, window, cx| {
+            assert_eq!(shell.at, At::Thread(home_thread));
+            assert_eq!(open_key(shell), Some(Key::Space(SpacePanel::Settings)));
+            shell.new_thread(window, cx);
+        });
+        draws(2, window, cx).await;
+        its.does(cx, |shell, _, _| {
+            assert!(shell.side.space_brief.all().next().is_none());
+            assert!(shell.side.space_memory.all().next().is_none());
+            assert!(shell.side.space_brief_preview.is_none());
+            assert!(shell.side.space_memory_preview.is_none());
+        });
     });
 }

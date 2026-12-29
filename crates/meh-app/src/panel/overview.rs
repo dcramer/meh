@@ -3,21 +3,22 @@ mod tasks;
 
 use self::tasks::Up;
 pub(crate) use self::tasks::render_pull_request_row;
+use super::MarkdownPreview;
 use crate::{
     overlays::{Kind, Line},
     shell::Shell,
     tab_drag::DragFrom,
     theme::{AppTheme, MONO, button_ground, button_pointed_at, look},
-    ui::{self, Ring as _},
+    ui::{self, Ring as _, Weight},
     ui_inspector::Named as _,
 };
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::*;
+use gpui_kit::{component::text::TextViewState, prelude::FluentBuilder as _, *};
 use meh_client::{
     formatting,
     overview::{self, Buttons, NOTHING_YET, Row, icon_or_puzzle},
-    spaces,
-    tabs::{Key, Tab, is_same_key, read_url},
+    query::{LiveQuery, Shows},
+    spaces::{self, Document, Edited, Memory},
+    tabs::{Key, SpacePanel, Tab, is_same_key, read_url},
     views::CHANGE,
 };
 use meh_link::api::SpaceSummary;
@@ -32,6 +33,26 @@ use std::fmt::Display;
 
 pub(crate) const BESIDE_A_ROW: f32 = 8.;
 const ALL_PANELS: &str = "all-panels";
+const PREVIEW_MAX_HEIGHT: f32 = 94.;
+const PREVIEW_FADE_HEIGHT: f32 = 28.;
+const PREVIEW_SNIPPET_BYTES: usize = 2048;
+const PREVIEW_SNIPPET_LINES: usize = 24;
+
+enum SpaceDocumentPreview {
+    Markdown {
+        view: Entity<TextViewState>,
+        truncated: bool,
+    },
+    Message(String),
+    Empty,
+}
+
+struct SpaceDocumentCard {
+    panel: SpacePanel,
+    preview: SpaceDocumentPreview,
+    can_edit: bool,
+    has_draft: bool,
+}
 
 pub(super) struct OpenRow {
     pub tab: Tab,
@@ -46,6 +67,7 @@ impl Shell {
         let new_items = self.side_news(cx);
         let up = self.what_is_up(cx);
         let changes = self.that_opens(CHANGE, cx);
+        let space_docs = self.render_space_documents(window, cx);
         let (say, tools) = self.without_a_place(changes.as_ref());
         let tools = self.render_buttons(&tools, &new_items, window, cx);
         let say: Vec<_> = say
@@ -79,6 +101,7 @@ impl Shell {
             .gap(px(18.))
             .px(px(16.))
             .pb(px(18.))
+            .children(space_docs)
             .children(only_its_own)
             .when(is_heard, |body| {
                 body.children(tools)
@@ -151,9 +174,296 @@ impl Shell {
         Some((space, its.clone()))
     }
 
+    fn render_space_documents(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let (_, _) = self.space_shown(cx)?;
+        let thread = self.side.thread?;
+        let (brief_draft, memory_draft, brief_now, memory_now) = {
+            let hub = self.hub.read(cx);
+            let has_draft = |doc: Document| {
+                let text = hub.board.drafts().text(&doc.draft(thread));
+                Edited::read(text).is_some()
+            };
+            let brief_now = self.side.space_brief.all().next().map(LiveQuery::now);
+            let memory_now = self
+                .side
+                .space_memory
+                .all()
+                .next()
+                .map(|live| Memory::now(&hub.index, live));
+            (
+                has_draft(Document::Brief),
+                has_draft(Document::Memory),
+                brief_now,
+                memory_now,
+            )
+        };
+        let (brief_preview, brief_can_edit) = match brief_now {
+            Some(Shows::Here { answer, .. }) => match sync_preview(
+                &mut self.side.space_brief_preview,
+                &answer.content_hash,
+                &answer.text,
+                cx,
+            ) {
+                Some((view, truncated)) => {
+                    (SpaceDocumentPreview::Markdown { view, truncated }, true)
+                }
+                None => (
+                    SpaceDocumentPreview::Message("No brief yet.".to_owned()),
+                    true,
+                ),
+            },
+            Some(Shows::Not { why }) => {
+                self.side.space_brief_preview = None;
+                (SpaceDocumentPreview::Message(why), false)
+            }
+            Some(Shows::NotYet { is_slow: true } | Shows::Before { is_slow: true, .. }) => {
+                self.side.space_brief_preview = None;
+                (SpaceDocumentPreview::Message("Loading…".to_owned()), false)
+            }
+            _ => {
+                self.side.space_brief_preview = None;
+                (SpaceDocumentPreview::Empty, true)
+            }
+        };
+        let (memory_preview, memory_can_edit) = match memory_now {
+            Some(Memory::Live { memory, .. }) => match sync_preview(
+                &mut self.side.space_memory_preview,
+                &memory.content_hash,
+                &memory.text,
+                cx,
+            ) {
+                Some((view, truncated)) => {
+                    (SpaceDocumentPreview::Markdown { view, truncated }, true)
+                }
+                None => (
+                    SpaceDocumentPreview::Message("Nothing in MEMORY.md yet.".to_owned()),
+                    true,
+                ),
+            },
+            Some(Memory::Snapshot { memory, says }) => match sync_preview(
+                &mut self.side.space_memory_preview,
+                &memory.content_hash,
+                &memory.text,
+                cx,
+            ) {
+                Some((view, truncated)) => {
+                    (SpaceDocumentPreview::Markdown { view, truncated }, false)
+                }
+                None => (SpaceDocumentPreview::Message(says), false),
+            },
+            Some(Memory::Unknown { why } | Memory::Not { why }) => {
+                self.side.space_memory_preview = None;
+                (SpaceDocumentPreview::Message(why), false)
+            }
+            Some(Memory::NotYet { is_slow: true }) => {
+                self.side.space_memory_preview = None;
+                (SpaceDocumentPreview::Message("Loading…".to_owned()), false)
+            }
+            _ => {
+                self.side.space_memory_preview = None;
+                (SpaceDocumentPreview::Empty, false)
+            }
+        };
+        let brief = self.render_space_document_card(
+            SpaceDocumentCard {
+                panel: SpacePanel::Brief,
+                preview: brief_preview,
+                can_edit: brief_can_edit,
+                has_draft: brief_draft,
+            },
+            window,
+            cx,
+        );
+        let memory = self.render_space_document_card(
+            SpaceDocumentCard {
+                panel: SpacePanel::Memory,
+                preview: memory_preview,
+                can_edit: memory_can_edit,
+                has_draft: memory_draft,
+            },
+            window,
+            cx,
+        );
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(brief)
+                .child(memory)
+                .into_any_element(),
+        )
+    }
+
+    fn render_space_document_card(
+        &self,
+        card: SpaceDocumentCard,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let SpaceDocumentCard {
+            panel,
+            preview,
+            can_edit,
+            has_draft,
+        } = card;
+        let look = look(cx);
+        let name = panel.name();
+        let tab = Tab::space(panel);
+        let group = SharedString::from(format!("space-doc-group-{name}"));
+        let to_tab = open_in_tab_button(
+            SharedString::from(format!("space-panel-tab-{name}")),
+            group.clone(),
+            &self.holes,
+            cx,
+        )
+        .on_click(cx.listener(move |shell, _, window, cx| {
+            cx.stop_propagation();
+            shell.open_space_document(panel, false, true, window, cx);
+        }));
+        let edit = can_edit.then(|| {
+            ui::button_named(
+                SharedString::from(format!("space-panel-edit-{name}")),
+                format!("Edit {}", name.to_lowercase()),
+                "Edit",
+                Weight::Quiet,
+                cx,
+            )
+            .h(px(22.))
+            .px(px(7.))
+            .text_size(px(12.))
+            .text_color(look.quiet)
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
+                cx.stop_propagation();
+                shell.open_space_document(panel, true, event.modifiers().secondary(cx), window, cx);
+            }))
+        });
+        let head = div()
+            .flex()
+            .items_center()
+            .gap(px(7.))
+            .child(ui::icon(panel.icon()).size(px(14.)).text_color(look.quiet))
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(ui::CONTROL)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(look.text)
+                    .child(name),
+            )
+            .when(has_draft, |head| {
+                head.child(note("Draft".to_owned(), &look))
+            })
+            .child(div().flex_1())
+            .child(to_tab)
+            .children(edit);
+        let body = match preview {
+            SpaceDocumentPreview::Markdown { view, truncated } => {
+                let was_overflowing =
+                    truncated || view.read(cx).bounds().size.height > px(PREVIEW_MAX_HEIGHT + 1.);
+                let rest_fade = linear_gradient(
+                    180.,
+                    linear_color_stop(look.ink.opacity(0.), 0.),
+                    linear_color_stop(look.ink, 1.),
+                );
+                let hover_fade = linear_gradient(
+                    180.,
+                    linear_color_stop(look.raise_2.opacity(0.), 0.),
+                    linear_color_stop(look.raise_2, 1.),
+                );
+                let fade_group = group.clone();
+                let watched = view.clone();
+                let watch_overflow = canvas(
+                    move |_, _, cx| {
+                        let overflows = truncated
+                            || watched.read(cx).bounds().size.height > px(PREVIEW_MAX_HEIGHT + 1.);
+                        overflows != was_overflowing
+                    },
+                    |_, changed, window, _| {
+                        if changed {
+                            window.refresh();
+                        }
+                    },
+                )
+                .absolute()
+                .size_0();
+                Some(
+                    div()
+                        .relative()
+                        .w_full()
+                        .max_h(px(PREVIEW_MAX_HEIGHT))
+                        .overflow_hidden()
+                        .child(ui::compact_markdown(&view, cx))
+                        .child(watch_overflow)
+                        .when(was_overflowing, |box_div| {
+                            box_div.child(
+                                div()
+                                    .absolute()
+                                    .left_0()
+                                    .right_0()
+                                    .bottom_0()
+                                    .h(px(PREVIEW_FADE_HEIGHT))
+                                    .bg(rest_fade)
+                                    .group_hover(fade_group, move |style| style.bg(hover_fade)),
+                            )
+                        })
+                        .into_any_element(),
+                )
+            }
+            SpaceDocumentPreview::Message(message) => Some(
+                div()
+                    .text_size(px(12.))
+                    .line_height(px(17.))
+                    .text_color(look.faint)
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .line_clamp(2)
+                    .child(message)
+                    .into_any_element(),
+            ),
+            SpaceDocumentPreview::Empty => None,
+        };
+        let drag = self.make_dragged_tab(tab, DragFrom::Overview, None, None, window, cx);
+        div()
+            .id(SharedString::from(format!("space-panel-{name}")))
+            .role(Role::Button)
+            .named(name)
+            .tab_index(0)
+            .group(group)
+            .flex()
+            .flex_col()
+            .gap(px(5.))
+            .px(px(11.))
+            .py(px(9.))
+            .rounded(px(8.))
+            .bg(look.ink)
+            .cursor_pointer()
+            .hover(move |style| style.bg(look.raise_2))
+            .ring(look.focus)
+            .child(head)
+            .children(body)
+            .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
+                let in_tab = event.modifiers().secondary(cx);
+                shell.open_space_document(panel, false, in_tab, window, cx);
+            }))
+            .when_some(drag, |card, drag| {
+                card.on_drag(drag, self.tab_drag_constructor(cx))
+            })
+            .into_any_element()
+    }
+
     fn render_space_buttons(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let panels = self.space_shown(cx).map(|(_, its)| spaces::panels(&its));
-        let panels = panels.into_iter().flatten();
+        let panels = panels
+            .into_iter()
+            .flatten()
+            .filter(|panel| !matches!(panel, SpacePanel::Brief | SpacePanel::Memory));
         let buttons = panels.map(|panel| {
             let tab = Tab::space(panel);
             let name = panel.name();
@@ -679,4 +989,81 @@ pub(crate) fn arrow(is_open: bool, look: &AppTheme) -> Svg {
 
 pub(crate) fn line(id: impl Into<ElementId>, name: String, cx: &App) -> Stateful<Div> {
     clickable(row(id), name, &look(cx))
+}
+
+fn sync_preview(
+    slot: &mut Option<MarkdownPreview>,
+    hash: &str,
+    raw: &str,
+    cx: &mut Context<Shell>,
+) -> Option<(Entity<TextViewState>, bool)> {
+    if raw.trim().is_empty() {
+        *slot = None;
+        return None;
+    }
+    let (snippet, truncated) = preview_snippet(raw);
+    if let Some(cached) = slot.as_mut() {
+        if cached.hash == hash && cached.text == snippet {
+            return Some((cached.view.clone(), cached.truncated));
+        }
+        cached.hash = hash.to_owned();
+        cached.text = snippet.to_owned();
+        cached.truncated = truncated;
+        let text = snippet.to_owned();
+        cached
+            .view
+            .update(cx, |state, cx| state.set_text(&text, cx));
+        return Some((cached.view.clone(), cached.truncated));
+    }
+    let view = cx.new(|cx| TextViewState::markdown(snippet, cx));
+    let watching = cx.observe(&view, |_, _, cx| cx.notify());
+    *slot = Some(MarkdownPreview {
+        hash: hash.to_owned(),
+        text: snippet.to_owned(),
+        truncated,
+        view: view.clone(),
+        _watching: watching,
+    });
+    Some((view, truncated))
+}
+
+fn preview_snippet(raw: &str) -> (&str, bool) {
+    let mut end = 0usize;
+    for (lines, line) in raw.split_inclusive('\n').enumerate() {
+        let next = end + line.len();
+        if next > PREVIEW_SNIPPET_BYTES || lines >= PREVIEW_SNIPPET_LINES {
+            if end == 0 {
+                let mut cap = PREVIEW_SNIPPET_BYTES.min(raw.len());
+                while cap > 0 && !raw.is_char_boundary(cap) {
+                    cap -= 1;
+                }
+                return (&raw[..cap], cap < raw.len());
+            }
+            return (&raw[..end], true);
+        }
+        end = next;
+    }
+    (raw, false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::prelude::v1::test;
+
+    #[test]
+    fn preview_snippet_keeps_short_docs_and_bounds_large_ones() {
+        let short = "# House\n\n- Boiler serviced.\n";
+        assert_eq!(preview_snippet(short), (short, false));
+
+        let many_lines = (0..40).map(|i| format!("- line {i}\n")).collect::<String>();
+        let (snippet, truncated) = preview_snippet(&many_lines);
+        assert!(truncated);
+        assert_eq!(snippet.lines().count(), PREVIEW_SNIPPET_LINES);
+
+        let one_huge_line = "é".repeat(PREVIEW_SNIPPET_BYTES);
+        let (snippet, truncated) = preview_snippet(&one_huge_line);
+        assert!(truncated);
+        assert!(snippet.len() <= PREVIEW_SNIPPET_BYTES);
+    }
 }

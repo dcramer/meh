@@ -34,8 +34,7 @@ use crate::{
     ui::{self, sentence},
     ui_inspector::InPage,
 };
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::*;
+use gpui_kit::{component::text::TextViewState, prelude::FluentBuilder as _, *};
 use meh_app_web::web::Web;
 use meh_client::{
     cards::{CardId, MOST_LOADED, MOST_OPEN},
@@ -48,6 +47,7 @@ use meh_client::{
 };
 use meh_link::api::{
     ICON_OF_SCREENS, OnScreen,
+    spaces::{GetSpaceBrief, GetSpaceMemory},
     threads::ThingPage,
     usage::GetThreadUsage,
     views::{GetPanels, LookAtPanel, Looked, Panels, Saw},
@@ -77,6 +77,14 @@ struct OverviewState {
     prints: BTreeSet<String>,
 }
 
+pub(crate) struct MarkdownPreview {
+    pub hash: String,
+    pub text: String,
+    pub truncated: bool,
+    pub view: Entity<TextViewState>,
+    pub _watching: Subscription,
+}
+
 #[derive(Default)]
 pub struct Side {
     pub(crate) thread: Option<ThreadId>,
@@ -86,6 +94,10 @@ pub struct Side {
     things: Arc<ThingPage>,
     newest: LiveQueries<ThreadArtifacts>,
     used: LiveQueries<GetThreadUsage>,
+    pub(crate) space_brief: LiveQueries<GetSpaceBrief>,
+    pub(crate) space_memory: LiveQueries<GetSpaceMemory>,
+    pub(crate) space_brief_preview: Option<MarkdownPreview>,
+    pub(crate) space_memory_preview: Option<MarkdownPreview>,
     info_look: Option<LiveQuery<LookAtPanel>>,
     info_view: Option<Arc<Looked>>,
     pub(crate) subthreads: AllSubthreads,
@@ -167,6 +179,10 @@ impl Side {
         self.things = Arc::default();
         self.newest = LiveQueries::default();
         self.used = LiveQueries::default();
+        self.space_brief = LiveQueries::default();
+        self.space_memory = LiveQueries::default();
+        self.space_brief_preview = None;
+        self.space_memory_preview = None;
         self.info_look = None;
         self.info_view = None;
         self.subthreads = AllSubthreads::default();
@@ -600,6 +616,7 @@ impl Shell {
             self.follow_screens(window, cx);
             self.follow_panels(window, cx);
             self.follow_usage(cx);
+            self.follow_space_documents(cx);
             self.things_changed(window, cx);
         }
         if self.has_started(cx) {
@@ -636,6 +653,8 @@ impl Shell {
     fn side_back(&mut self, worker: Option<DeviceId>, window: &mut Window, cx: &mut Context<Self>) {
         let all_workers = std::mem::take(&mut self.side.lost_gateway);
         self.side.panels.asks_again();
+        self.side.space_brief.asks_again();
+        self.side.space_memory.asks_again();
         if let Some(look) = &self.side.info_look {
             look.asks_again();
         }
@@ -684,6 +703,7 @@ impl Shell {
         };
         self.things_changed(window, cx);
         self.follow_usage(cx);
+        self.follow_space_documents(cx);
         let hub = self.hub.read(cx);
         let worker = hub.index.threads.get(&thread).map(|listed| listed.worker);
         let is_online = worker.is_some_and(|id| hub.index.device(id).is_online());
@@ -820,6 +840,20 @@ impl Shell {
         self.side.used.are(&self.hub.read(cx).board, its);
     }
 
+    pub(super) fn follow_space_documents(&mut self, cx: &App) {
+        let space = self
+            .is_side_open()
+            .then(|| self.space_shown(cx).map(|(space, _)| space))
+            .flatten();
+        let board = &self.hub.read(cx).board;
+        self.side
+            .space_brief
+            .are(board, space.map(|space| GetSpaceBrief { space }));
+        self.side
+            .space_memory
+            .are(board, space.map(|space| GetSpaceMemory { space }));
+    }
+
     pub(super) fn follow_screens(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.has_started(cx) {
             self.side.following = None;
@@ -907,6 +941,7 @@ impl Shell {
         self.keep(cx, |kept| kept.panel_open = false);
         self.sync_visible_cards(window, cx);
         self.follow_usage(cx);
+        self.follow_space_documents(cx);
         self.follow_panels(window, cx);
         self.see_if_its_front(window, cx);
         self.read_open(window, cx);

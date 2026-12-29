@@ -11,8 +11,8 @@ use meh_client::{
     overview::icon_or_puzzle,
     query::{Fresh, LiveQuery, Shows},
     tabs::{
-        Key, RowTab, Tab, Tabs, is_same_key, local_port, news, read_url, root_of, row_entries,
-        step_row,
+        Key, RowTab, SpacePanel, Tab, Tabs, is_same_key, local_port, news, read_url, root_of,
+        row_entries, step_row,
     },
     thread_artifacts::ThreadArtifacts,
     views::{needs_a_newer_gateway, place},
@@ -259,6 +259,34 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_tab_at(tab, None, in_tab, window, cx);
+    }
+
+    pub(crate) fn open_space_document(
+        &mut self,
+        panel: SpacePanel,
+        edit: bool,
+        in_tab: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_tab_at(
+            Tab::space(panel),
+            Some(json!({ "edit": edit })),
+            in_tab,
+            window,
+            cx,
+        );
+    }
+
+    fn open_tab_at(
+        &mut self,
+        tab: Tab,
+        initial_at: Option<Value>,
+        in_tab: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.side.clicked = None;
         self.side.subthreads = AllSubthreads::default();
         let narrow = !self.widths(window).has_room_for_both();
@@ -269,7 +297,7 @@ impl Shell {
                 self.keep(cx, |kept| kept.panel_open = false);
             }
             if let Some(thread) = self.side.thread {
-                self.ensure_card(&CardId::new(thread, key), None, false, window, cx);
+                self.ensure_card(&CardId::new(thread, key), initial_at, false, window, cx);
             }
             self.let_go_of_page(cx);
             self.keep_tabs(cx);
@@ -286,14 +314,19 @@ impl Shell {
             .find(|open| is_same_key(&open.key, &tab.key))
             .map(|open| open.key.clone())
         {
-            self.select_tab(Some(existing), window, cx);
+            self.select_tab(Some(existing.clone()), window, cx);
+            if let (Some(thread), Some(at)) = (self.side.thread, initial_at)
+                && let Some(card) = self.cards.get_mut(&CardId::new(thread, existing))
+            {
+                card.open_at(at, window, cx);
+            }
             return;
         }
         self.side.is_brief = !self.kept.panel_open;
         let key = tab.key.clone();
         self.side.tabs.open(tab);
         if let Some(thread) = self.side.thread {
-            self.ensure_card(&CardId::new(thread, key), None, false, window, cx);
+            self.ensure_card(&CardId::new(thread, key), initial_at, false, window, cx);
         }
         self.show_side(window, cx);
     }
@@ -734,6 +767,7 @@ impl Shell {
     pub(crate) fn show_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_visible_cards(window, cx);
         self.follow_usage(cx);
+        self.follow_space_documents(cx);
         self.follow_info(cx);
         self.see_panel(window, cx);
         cx.notify();

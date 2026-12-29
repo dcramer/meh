@@ -39,13 +39,19 @@ impl SpaceCard {
             holes,
             spots,
             saved,
+            initial_at,
             ..
         } = args;
         let index = &hub.read(cx).index;
         let (space, its) = spaces::of_thread(index, thread)?;
         let its = its.clone();
+        let edit = initial_at
+            .as_ref()
+            .and_then(|at| at.get("edit")?.as_bool())
+            .unwrap_or(false);
         let document = |is, window: &mut Window, cx: &mut Context<Shell>| {
-            let view = cx.new(|cx| DocumentView::new(is, thread, space, hub.clone(), window, cx));
+            let view =
+                cx.new(|cx| DocumentView::new(is, thread, space, edit, hub.clone(), window, cx));
             (watch(&view, window, cx), View::Document(view))
         };
         let (watching, view) = match panel {
@@ -107,6 +113,14 @@ impl OpenCard for SpaceCard {
                     .size_full()
                     .into_any_element()
             }
+        }
+    }
+
+    fn open_at(&mut self, at: Value, window: &mut Window, cx: &mut App) {
+        if let View::Document(view) = &self.view
+            && let Some(edit) = at.get("edit").and_then(Value::as_bool)
+        {
+            view.update(cx, |view, cx| view.set_editing(edit, window, cx));
         }
     }
 

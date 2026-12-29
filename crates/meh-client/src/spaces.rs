@@ -49,9 +49,10 @@ pub fn unavailable(index: &Index, thread: ThreadId) -> Option<String> {
 
 pub fn panels(its: &SpaceSummary) -> Vec<SpacePanel> {
     let files = (!its.has_begun && !its.unavailable).then_some(SpacePanel::Files);
-    let first = [SpacePanel::Brief, SpacePanel::Memory];
-    let panels = first.into_iter().chain(files);
-    panels.chain([SpacePanel::Settings]).collect()
+    [SpacePanel::Brief, SpacePanel::Memory]
+        .into_iter()
+        .chain(files)
+        .collect()
 }
 
 pub fn linked_names(index: &Index, its: &SpaceSummary) -> Vec<String> {
@@ -775,6 +776,30 @@ mod tests {
         assert_eq!(
             crate::outbox::why_cant_write_to(&bench.index, thread).as_deref(),
             Some("Home isn't available. The device its folder was on was removed.")
+        );
+    }
+
+    #[test]
+    fn space_panels_omit_settings_and_include_files_only_before_begun() {
+        let mut bench = Bench::new();
+        let (space, _) = bench.space("Home");
+        let mut summary = bench.index.spaces[&space].clone();
+        summary.has_begun = false;
+        summary.unavailable = false;
+        assert_eq!(
+            panels(&summary),
+            vec![SpacePanel::Brief, SpacePanel::Memory, SpacePanel::Files]
+        );
+        summary.has_begun = true;
+        assert_eq!(
+            panels(&summary),
+            vec![SpacePanel::Brief, SpacePanel::Memory]
+        );
+        summary.has_begun = false;
+        summary.unavailable = true;
+        assert_eq!(
+            panels(&summary),
+            vec![SpacePanel::Brief, SpacePanel::Memory]
         );
     }
 }

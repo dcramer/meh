@@ -1095,6 +1095,38 @@ pub fn parsed_markdown(
     styled_markdown(TextView::new(state), heading, under_code, cx, follow)
 }
 
+pub fn compact_markdown(state: &Entity<TextViewState>, cx: &App) -> AnyElement {
+    let look = look(cx);
+    let under_code = crate::theme::faint_ground(&look);
+    let code = StyleRefinement::default()
+        .border_0()
+        .bg(under_code)
+        .px(px(6.))
+        .py(px(4.));
+    let style = TextViewStyle::default()
+        .paragraph_gap(rems(0.25))
+        .heading_font_size(|level, _| match level {
+            1 => px(13.),
+            _ => px(12.),
+        })
+        .code_block(code)
+        .inline_code(HighlightStyle {
+            background_color: Some(Hsla::from(under_code)),
+            ..Default::default()
+        })
+        .table_head(StyleRefinement::default().text_color(look.quiet));
+    TextView::new(state)
+        .image_source(|_| ImageSource::Custom(Arc::new(|_, _| None)))
+        .link(|_, _| None)
+        .style(style)
+        .selectable(false)
+        .cursor_pointer()
+        .text_size(px(12.))
+        .line_height(px(17.))
+        .text_color(look.quiet)
+        .into_any_element()
+}
+
 fn styled_markdown(
     view: TextView,
     heading: fn(u8) -> Pixels,
