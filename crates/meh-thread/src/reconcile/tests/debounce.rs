@@ -464,15 +464,6 @@ fn an_older_look_that_comes_late_and_a_clock_set_back_settle_nothing_early() {
 }
 
 #[test]
-fn what_was_saved_before_commits_were_known_isnt_told_again() {
-    let mut its = Thread::new(true);
-    its.its = vec![super::its(at("", &["lint"], &[]))];
-    let now = at("a1", &["lint"], &[]);
-    its.sees(1, &now);
-    assert_eq!(its.sees(9, &now).starts(), 0);
-}
-
-#[test]
 fn what_failed_before_you_turned_it_on_starts_nothing_also_if_its_not_settled() {
     let mut its = Thread::new(false);
     let lint = at("a1", &["lint"], &["test"]);

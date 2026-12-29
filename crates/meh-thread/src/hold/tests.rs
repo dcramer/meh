@@ -154,16 +154,6 @@ fn a_thread_restored_before_its_sure_what_was_read_holds_only_what_comes_back() 
 }
 
 #[test]
-fn an_older_mehd_reads_that_its_stopping() {
-    let mut hold = Hold::default();
-    hold.stop(YouStoppedIt, true, &[]);
-    let saved = |hold: &Hold| serde_json::to_value(hold).unwrap()["is_stopping"].clone();
-    assert_eq!(saved(&hold), true);
-    hold.is_over(&[]);
-    assert_eq!(saved(&hold), false);
-}
-
-#[test]
 #[rustfmt::skip]
 fn a_stop_an_older_mehd_saved_is_one() {
     for (saved, is_stopping, archives) in [

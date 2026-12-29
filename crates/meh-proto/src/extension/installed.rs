@@ -1,9 +1,8 @@
 use super::{
     API, Account, Agent, Api, Commands, Migration, Options, Ours, Package, PageSource, Provider,
-    Runs, SINCE_ACCOUNT_PAGES, SINCE_ACCOUNTS, SINCE_ARTIFACT_FOLDERS, SINCE_COMMANDS,
-    SINCE_DATABASE, SINCE_FILES, SINCE_HTML, SINCE_NAMED_PROVIDERS, SINCE_NPM, SINCE_OPTIONS,
-    SINCE_PAGES, SINCE_PROGRAMS_OF_OURS, SINCE_WHOLE_FOLDERS, SINCE_WIDGETS, SINCE_WRITES, Service,
-    ToFetch,
+    Runs, SINCE_ACCOUNTS, SINCE_ARTIFACT_FOLDERS, SINCE_DATABASE, SINCE_FILES, SINCE_HTML,
+    SINCE_NAMED_PROVIDERS, SINCE_NPM, SINCE_OPTIONS, SINCE_PAGES, SINCE_PROGRAMS_OF_OURS,
+    SINCE_WHOLE_FOLDERS, SINCE_WIDGETS, Service, ToFetch,
     manifest_compat::{
         Manifest, NormalizedManifest, ONE_SHAPE, as_an_older_engine_loads_it, as_written,
         first_that_says, its_provider_says,
@@ -99,12 +98,6 @@ fn leaves_out_what_is_newer(
         let its = all.get_mut(part).and_then(Value::as_object_mut);
         its.and_then(|its| its.remove(field));
     };
-    if api < SINCE_COMMANDS {
-        leaves_out("account", "commands");
-    }
-    if api < SINCE_WRITES {
-        leaves_out("settings", "writes");
-    }
     if api < SINCE_HTML || drop_html {
         leaves_out("scopes", "html");
     }
@@ -156,9 +149,6 @@ fn leaves_out_what_is_newer(
         && let Some(its) = all.get_mut("agent").and_then(|its| its.get_mut("program"))
     {
         *its = program;
-    }
-    if api < SINCE_ACCOUNT_PAGES && ours.page_of_its_account().is_some() {
-        all.remove("page");
     }
     for kind in newer {
         let kind = serde_json::to_value(kind).ok()?;
@@ -388,9 +378,6 @@ impl InstalledExtension {
                 return Err(true);
             }
             package.fits_its_api().map_err(|_| false)?;
-            if api < SINCE_COMMANDS && !package.uses_its_account().map_err(|_| false)? {
-                return Err(false);
-            }
             Ok(package)
         };
         match build(false) {

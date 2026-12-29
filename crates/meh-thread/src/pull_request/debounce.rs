@@ -50,7 +50,7 @@ impl PrFailure {
     }
 
     fn is_of_the_commit_of(&self, told: &Self) -> bool {
-        self.head == told.head || told.head.is_empty()
+        self.head == told.head
     }
 
     fn adds(&mut self, now: &Self) {

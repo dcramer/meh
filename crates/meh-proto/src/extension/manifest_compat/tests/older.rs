@@ -60,7 +60,7 @@ fn settings_use_an_account_and_only_they_say_where_threads_go() {
 }
 
 #[test]
-fn settings_that_write_need_settings_and_an_older_meh_gets_them_without() {
+fn settings_that_write_need_settings() {
     let account = json!({"authorize": "https://acme.dev/a", "token": "https://acme.dev/t",
         "client": "1", "hosts": {"acme.dev": "Bearer"}});
     let its = |api: u32, settings: bool| {
@@ -80,10 +80,6 @@ fn settings_that_write_need_settings_and_an_older_meh_gets_them_without() {
             "{said}"
         );
     }
-    let kept = InstalledExtension::without_files(&its(3, true)).with_files_of(&its(3, true));
-    let older = kept.as_known_to(2).unwrap();
-    let settings = ours_in(&older.manifest).unwrap().settings;
-    assert!(settings.is_some_and(|its| !its.writes));
 }
 
 #[test]
@@ -132,21 +128,6 @@ fn a_page_of_an_account_needs_a_newer_meh() {
     let its = with_a_page_of_its_account(json!({"api": 2}));
     let why = its.is_all_known().unwrap_err();
     assert!(why.contains(r#""api": 3"#), "{why}");
-}
-
-#[test]
-fn an_older_meh_gets_no_page_of_an_account_but_every_other_one() {
-    let older = |also: Value| {
-        let its = with_a_page_of_its_account(also);
-        let kept = InstalledExtension::without_files(&its).with_files_of(&its);
-        kept.as_known_to(2)
-    };
-    assert_eq!(older(json!({})), None, "nothing is left of it");
-    let kept = older(json!({"settings": true})).unwrap();
-    let ours = ours_in(&kept.manifest).unwrap();
-    assert!(ours.settings.is_some() && ours.page.is_none());
-    let kept = older(json!({"settings": true, "page": {"name": "Issues"}}));
-    assert!(ours_in(&kept.unwrap().manifest).unwrap().page.is_some());
 }
 
 #[test]
@@ -215,25 +196,6 @@ fn a_command_needs_an_account_and_a_newer_meh() {
 
 #[test]
 fn an_older_meh_gets_one_without_its_command_and_keeps_the_rest() {
-    let its = with_a_command();
-    let manifest = json!({"extensions": {"tools.meh": its}}).to_string();
-    let mut package = Package::new(manifest, "");
-    let server = json!({"type": "http", "url": "https://mcp.acme.dev/mcp"});
-    let servers = json!({"mcpServers": {"acme": server}}).to_string();
-    package.files.insert(SERVERS.to_owned(), servers.into());
-    let mut kept = InstalledExtension::without_files(&package).with_files_of(&package);
-    kept.installation = Some("one".to_owned());
-    assert_eq!(kept.commands().keys().collect::<Vec<_>>(), ["acme"]);
-    let older = kept.as_known_to(2).unwrap();
-    assert!(older.is_known_to(2) && older.commands().is_empty());
-    assert_eq!(
-        (&older.installation, &older.service, older.account()),
-        (&kept.installation, &kept.service, kept.account())
-    );
-    assert_eq!(older.mark, older.package().unwrap().mark());
-    assert_eq!(kept.as_known_to(1), None, "it has an account");
-    assert_eq!(kept.as_known_to(3).unwrap().commands(), kept.commands());
-
     let mut its = with_a_command();
     its["api"] = json!(API);
     let at_npm = json!({"npm": "acme", "since": "1.2.3"});
@@ -242,17 +204,25 @@ fn an_older_meh_gets_one_without_its_command_and_keeps_the_rest() {
         json!({"github": "acme/cli", "since": "1.2.3", "file": {"linux-x64": "acme"}});
     let commands = its.as_object_mut().unwrap().remove("commands");
     its["account"]["commands"] = commands.unwrap();
-    let mut both = package.clone();
-    both.manifest = json!({"extensions": {"tools.meh": its}}).to_string().into();
+    let manifest = json!({"extensions": {"tools.meh": its}}).to_string();
+    let mut both = Package::new(manifest, "");
+    let server = json!({"type": "http", "url": "https://mcp.acme.dev/mcp"});
+    let servers = json!({"mcpServers": {"acme": server}}).to_string();
+    both.files.insert(SERVERS.to_owned(), servers.into());
     assert_eq!(both.is_all_known(), Ok(()));
-    let both = InstalledExtension::without_files(&both).with_files_of(&both);
-    for (api, has) in [(API, 3), (14, 2), (13, 1), (3, 1), (2, 0)] {
+    let mut both = InstalledExtension::without_files(&both).with_files_of(&both);
+    both.installation = Some("one".to_owned());
+    let older = both.as_known_to(13).unwrap();
+    assert!(older.is_known_to(13));
+    assert_eq!(older.commands().keys().collect::<Vec<_>>(), ["acme"]);
+    assert_eq!(
+        (&older.installation, &older.service, older.account()),
+        (&both.installation, &both.service, both.account())
+    );
+    assert_eq!(older.mark, older.package().unwrap().mark());
+    for (api, has) in [(API, 3), (14, 2), (13, 1), (3, 1)] {
         assert_eq!(both.as_known_to(api).unwrap().commands().len(), has);
     }
-
-    let only_a_command = Package::new(package.manifest.clone(), "");
-    let kept = InstalledExtension::without_files(&only_a_command).with_files_of(&only_a_command);
-    assert_eq!(kept.as_known_to(2), None, "nothing is left of it");
 
     let mut its = with_a_command();
     its["api"] = json!(API);

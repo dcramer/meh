@@ -119,7 +119,6 @@ pub enum PrChange {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         seen: Option<String>,
     },
-    #[serde(alias = "reply")]
     Comment {
         text: String,
     },
@@ -520,7 +519,7 @@ impl PrDetail {
     }
 
     fn is_a_newer_commit_than(&self, old: &Self) -> bool {
-        !old.head.is_empty() && old.head != self.head
+        old.head != self.head
     }
 
     fn news_of_merging(&self, old: &Self) -> Option<String> {
@@ -826,8 +825,6 @@ mod tests {
             ["The check passed on #482."]
         );
         assert_eq!(new.news(Some(&new)), [""; 0]);
-        let before_heads_were_kept = at("", passed);
-        assert_eq!(new.news(Some(&before_heads_were_kept)), [""; 0]);
     }
 
     #[test]
@@ -992,14 +989,6 @@ mod tests {
         assert_eq!(moved_up.news(Some(&with(waits))), [""; 0]);
         let merged = with(|it| it.state = PrState::Merged);
         assert_eq!(merged.news(Some(&with(waits))), ["#482 was merged."]);
-    }
-
-    #[test]
-    fn a_comment_from_a_panel_of_an_older_mehd_is_still_one() {
-        let clicked = r#"{"do":"reply","text":"Looks good"}"#;
-        let text = "Looks good".into();
-        let change = serde_json::from_str::<PrChange>(clicked).unwrap();
-        assert_eq!(change, PrChange::Comment { text });
     }
 
     #[test]

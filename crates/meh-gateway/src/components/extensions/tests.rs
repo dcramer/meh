@@ -939,41 +939,6 @@ async fn a_device_that_isnt_chosen_gets_the_view_and_never_the_program() {
     worker.is_asked(hears(false, false)).await;
 }
 
-#[tokio::test]
-async fn a_device_that_doesnt_know_commands_keeps_the_rest_of_one_that_got_one() {
-    let its = Office::offering(toy(&json!({}), "1"));
-    let gateway = &its.bench.gateway;
-    let mut worker = Worker::joins(gateway, 2);
-    let before = reaching("https://mcp.toy.dev/mcp", "org:read");
-    its.has(with_a_command(before.clone(), "1.2.3"));
-    let kept = gateway.index().state.extensions[TOY].clone();
-    let hears = |commands: usize| {
-        let kept = kept.clone();
-        let account = ours_in(&before.manifest).unwrap().account;
-        move |what: &GatewayRequest| {
-            let GatewayRequest::State(order) = what else {
-                return false;
-            };
-            let Some(its) = order.state.extensions.get(TOY) else {
-                return false;
-            };
-            let is_whole = its.package().unwrap().mark() == its.mark;
-            let has_the_rest = its.service == kept.service && its.account() == account;
-            order.state.has_on(TOY)
-                && (is_whole && has_the_rest && its.installation == kept.installation)
-                && its.commands().len() == commands
-        }
-    };
-    let from_before = Links {
-        knows_extensions: 2,
-        ..Links::OURS
-    };
-    worker.comes_back_as(gateway, from_before);
-    worker.is_asked(hears(0)).await;
-    worker.comes_back(gateway);
-    worker.is_asked(hears(1)).await;
-}
-
 #[test]
 fn another_command_is_more_than_it_had() {
     let before = reaching("https://mcp.toy.dev/mcp", "org:read");

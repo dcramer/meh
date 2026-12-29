@@ -8,7 +8,7 @@ pub use messages::{now_waits_for_you, waits_for_you};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-#[serde(from = "Saved", into = "Saved")]
+#[serde(from = "Saved")]
 pub struct Hold {
     waits_for_you: Option<WaitsForYou>,
     pub next_turn_is_free: bool,
@@ -24,7 +24,7 @@ struct Stop {
     stays: Vec<String>,
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Default, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(default)]
 struct Saved {
@@ -48,17 +48,6 @@ impl From<Saved> for Hold {
             waits_for_you: why,
             next_turn_is_free: saved.next_turn_is_free,
             stop: saved.stop.or(by_an_older_mehd),
-        }
-    }
-}
-
-impl From<Hold> for Saved {
-    fn from(hold: Hold) -> Self {
-        Self {
-            waits_for_you: hold.waits_for_you,
-            next_turn_is_free: hold.next_turn_is_free,
-            is_stopping_for_an_older_mehd: hold.is_stopping(),
-            stop: hold.stop,
         }
     }
 }
