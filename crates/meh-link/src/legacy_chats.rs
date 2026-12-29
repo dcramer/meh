@@ -269,7 +269,14 @@ macro_rules! has_a_target_filter {
     )+};
 }
 
-has_a_target_filter!(ListThreads, SearchThreads, SearchTitles, GetActivity);
+has_a_target_filter!(ListThreads, SearchTitles, GetActivity);
+
+impl Retarget for SearchThreads {
+    fn retarget(&mut self, change: &impl Fn(ThreadTarget) -> ThreadTarget) {
+        let target = self.target().map(change);
+        self.only_in(target);
+    }
+}
 
 impl Retarget for Starting {
     fn retarget(&mut self, change: &impl Fn(ThreadTarget) -> ThreadTarget) {
@@ -316,7 +323,10 @@ impl Retarget for WorkerRequest {
             Self::Projects(its) => its.target.retarget(change),
             Self::Threads(its) => its.target.retarget(change),
             Self::Start(its) => its.start.retarget(change),
-            Self::Search(its) => its.search.retarget(change),
+            Self::Search(its) => {
+                its.search.retarget(change);
+                its.in_group_of.retarget(change);
+            }
             Self::Finished(its) => its.finished.retarget(change),
             Self::TurnsUsed(its) => its.turns.retarget(change),
             Self::Thread(_)
@@ -368,7 +378,10 @@ impl Retarget for GatewayRequest {
             Self::Others(its) => its.are.retarget(change),
             Self::Start(its) => its.start.retarget(change),
             Self::StartInSandbox(its) => its.start.start.retarget(change),
-            Self::Search(its) => its.search.retarget(change),
+            Self::Search(its) => {
+                its.search.retarget(change);
+                its.targets.retarget(change);
+            }
             Self::Finished(its) => its.finished.retarget(change),
             Self::Worker(gateway_rpc::Worker {
                 command: WorkerCommand::Skills(its),

@@ -297,9 +297,12 @@ fn next(last: Option<&WorkerRequest>, project: ProjectId, by: DeviceId) -> Vec<W
                 knows_chats: true,
                 words: "race".into(),
                 project: Some(project),
+                space: None,
+                kind: None,
                 file: None,
                 knows_spaces: true,
             },
+            in_group_of: None,
         }
         .into(),
         Some(WorkerRequest::Search(_)) => worker_rpc::OpenPr {

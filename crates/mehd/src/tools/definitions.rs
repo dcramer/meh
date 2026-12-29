@@ -373,12 +373,14 @@ const THREAD: Argument = text(
 
 const ITS_PROJECT: Argument = text(
     "project",
-    "Project name or repo (from project_list) if not yours. Optional for links or full IDs",
+    "Project name or repo (from project_list), \"chats\", or a Space name if not yours. Optional \
+     for links, full IDs, or from a Space",
 );
 
 const IN_PROJECT: Argument = text(
     "project",
-    "Project name or repo (from project_list) to query instead of yours",
+    "Project name or repo (from project_list), \"chats\", or a Space name to query instead of \
+     yours",
 );
 
 const FILES: Argument = argument(
@@ -728,8 +730,8 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "thread_search",
-        about: "Search a project's open and archived threads (messages, answers, commands, \
-                changed files, PRs), newest first. Pass words, file, or both.",
+        about: "Search open and archived threads (messages, answers, commands, changed files, \
+                PRs), newest first. Pass words, file, or both.",
         arguments: &[
             text(
                 "words",
@@ -739,6 +741,12 @@ pub const TOOLS: &[Tool] = &[
             text(
                 "file",
                 "Path substring of a changed file to filter by. Required if words is omitted",
+            ),
+            argument(
+                "scope",
+                Kind::OneOf(&["project", "chats", "spaces", "all"]),
+                "\"project\" (default in a project), \"chats\", \"spaces\", or \"all\" (default \
+                 in a Space)",
             ),
             IN_PROJECT,
             argument(
@@ -755,17 +763,21 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "thread_list",
-        about: "List open subthreads or all open threads in a project, with their thread \
-                identifiers and states. For archived threads, use thread_search.",
+        about: "List open subthreads, project threads, standalone chats, spaces, or all \
+                accessible threads, with their identifiers and states. For archived threads, use \
+                thread_search.",
         arguments: &[
             argument(
                 "scope",
-                Kind::OneOf(&["children", "project"]),
-                "\"children\" (your subthreads, default) or \"project\" (all open threads). \
-                 Always \"project\" when querying another project",
-            )
-            .default_text("children"),
+                Kind::OneOf(&["children", "project", "chats", "spaces", "all"]),
+                "\"children\" (your subthreads, default), \"project\", \"chats\", \"spaces\", or \
+                 \"all\". Defaults to \"project\" with project, or \"all\" with device",
+            ),
             IN_PROJECT,
+            text(
+                "device",
+                "Filter to threads running on this device (name or ID)",
+            ),
             argument(
                 "limit",
                 Kind::Number,
@@ -787,9 +799,9 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "thread_adopt",
-        about: "Take ownership of an open thread (and its subthreads) so its results and \
-                questions come to you. Only use when the person asks you to coordinate it. To \
-                message a thread, use thread_send.",
+        about: "Take ownership of an open thread or standalone chat (and its subthreads) so its \
+                results and questions come to you. Only use when the person asks you to \
+                coordinate it. To message a thread, use thread_send.",
         arguments: &[THREAD, ITS_PROJECT],
         before: &[],
         loading: ToolLoading::Default,

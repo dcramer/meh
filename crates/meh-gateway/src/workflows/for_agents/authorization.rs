@@ -143,9 +143,18 @@ impl Rights<'_> {
             WorkerRequest::Profiles(its) => self.may_have(its.target),
             WorkerRequest::Projects(its) => self.may_have(its.target),
             WorkerRequest::Threads(its) => self.may_have(its.target),
-            WorkerRequest::Search(its) => match its.search.target() {
-                Some(target) => self.may_have(target),
-                None => only_if(false, NOT_FOR_IT),
+            WorkerRequest::Search(its) => match (its.search.target(), its.in_group_of) {
+                (Some(target), None) => self.may_have(target),
+                (None, Some(group_of)) => self.may_have(group_of),
+                (Some(target), Some(group_of)) => {
+                    self.may_have(group_of)?;
+                    only_if(
+                        placement::may_reach(&self.index.state, group_of, target),
+                        NOT_FOR_IT,
+                    )?;
+                    self.may_have(target)
+                }
+                (None, None) => only_if(false, NOT_FOR_IT),
             },
             WorkerRequest::Start(its) => self.may_start(&its.start),
             WorkerRequest::Thread(its) => self.may_tell(its),

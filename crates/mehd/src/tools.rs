@@ -53,7 +53,7 @@ use meh_proto::{
     profile::Harness,
     thread::{Does, Needs, ThreadTarget, WaitsForYou, Went},
 };
-use search::search;
+use search::{Look, search};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
@@ -93,19 +93,33 @@ struct DeviceArgs {
     tag: Option<String>,
 }
 
-#[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 enum ListScope {
-    #[default]
     Children,
     Project,
+    Chats,
+    Spaces,
+    All,
+}
+
+impl ListScope {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Children => "children",
+            Self::Project => "project",
+            Self::Chats => "chats",
+            Self::Spaces => "spaces",
+            Self::All => "all",
+        }
+    }
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ListArgs {
-    #[serde(default)]
-    scope: ListScope,
+    scope: Option<ListScope>,
+    device: Option<String>,
     limit: Option<usize>,
     #[serde(default)]
     offset: usize,
@@ -137,15 +151,6 @@ struct One {
 #[serde(deny_unknown_fields)]
 struct OnlyThread {
     thread: ThreadId,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Look {
-    #[serde(default)]
-    words: String,
-    file: Option<String>,
-    limit: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -380,9 +385,8 @@ impl Tools {
             other => other,
         };
         let (name, mut arguments) = as_now(name, arguments).map_err(CliError::usage)?;
-        let target = match name {
-            "thread_send" | "thread_read" | "thread_search" | "thread_list" | "thread_start"
-            | "thread_adopt" | "profile_list" | "device_list" => {
+        let (target, explicit_project) = match name {
+            "thread_start" | "profile_list" | "device_list" => {
                 let wanted = match arguments
                     .as_object_mut()
                     .and_then(|map| map.remove("project"))
@@ -391,14 +395,35 @@ impl Tools {
                     Some(Value::String(text)) => Some(text),
                     Some(_) => return Err(CliError::usage("project must be a string")),
                 };
-                projects::looks_in(local_device, thread, wanted.as_deref())?
+                let explicit = wanted
+                    .as_deref()
+                    .is_some_and(|text| !text.trim().is_empty());
+                (
+                    projects::looks_in(local_device, thread, wanted.as_deref())?,
+                    explicit,
+                )
             }
-            _ => worker.target(thread).map_err(error_string)?,
+            "thread_send" | "thread_read" | "thread_search" | "thread_list" | "thread_adopt" => {
+                let wanted = match arguments
+                    .as_object_mut()
+                    .and_then(|map| map.remove("project"))
+                {
+                    None | Some(Value::Null) => None,
+                    Some(Value::String(text)) => Some(text),
+                    Some(_) => return Err(CliError::usage("project must be a string")),
+                };
+                let explicit = wanted
+                    .as_deref()
+                    .is_some_and(|text| !text.trim().is_empty());
+                (
+                    projects::looks_in_for_threads(local_device, thread, wanted.as_deref())?,
+                    explicit,
+                )
+            }
+            _ => (worker.target(thread).map_err(error_string)?, false),
         };
-        let uses_chats_without_a_project = matches!(
-            name,
-            "thread_start" | "thread_search" | "profile_list" | "device_list"
-        );
+        let uses_chats_without_a_project =
+            matches!(name, "thread_start" | "profile_list" | "device_list");
         let target = if uses_chats_without_a_project && target.space().is_some() {
             match local_device.state().chat_for(target) {
                 Some(chat) => chat.into(),
@@ -412,7 +437,14 @@ impl Tools {
         } else {
             target
         };
-        name_threads(local_device, thread, target, &mut arguments).await?;
+        name_threads(
+            local_device,
+            thread,
+            target,
+            explicit_project,
+            &mut arguments,
+        )
+        .await?;
         match name {
             "thread_start" => start(local_device, thread, target, read(arguments)?, call_id).await,
             "project_list" => {
@@ -658,9 +690,9 @@ impl Tools {
                         worker.brings_commits(which, thread).await,
                     );
                     let said = describe(local_device, which, limit, at, text_offset).await?;
-                    let other_project = (is_other_project && listed.target.project().is_some())
-                        .then(|| projects::short_name(local_device, listed.target));
-                    merge_thread_read(said, other_project, None, None, None, caller_is_parent)
+                    let other_target =
+                        is_other_project.then(|| projects::label(local_device, listed.target));
+                    merge_thread_read(said, other_target, None, None, None, caller_is_parent)
                 } else {
                     let what = gateway_rpc::Describe {
                         thread: which,
@@ -670,8 +702,8 @@ impl Tools {
                     };
                     let said = local_device.ask(what).await?;
                     let device = Some(local_device.device_name(&listed));
-                    let other_project = (is_other_project && listed.target.project().is_some())
-                        .then(|| projects::short_name(local_device, listed.target));
+                    let other_target =
+                        is_other_project.then(|| projects::label(local_device, listed.target));
                     let (fetched_branch, fetch_error) = if is_other_project {
                         (None, None)
                     } else {
@@ -685,7 +717,7 @@ impl Tools {
                     };
                     merge_thread_read(
                         said,
-                        other_project,
+                        other_target,
                         device,
                         fetched_branch,
                         fetch_error,
@@ -703,22 +735,22 @@ impl Tools {
                 Ok(said)
             }
             "thread_search" => {
-                let Look { words, file, limit } = read(arguments)?;
-                search(local_device, thread, target, words, file, limit).await
+                search(
+                    local_device,
+                    thread,
+                    target,
+                    explicit_project,
+                    read::<Look>(arguments)?,
+                )
+                .await
             }
             "thread_list" => {
-                let ListArgs {
-                    scope,
-                    limit,
-                    offset,
-                } = read(arguments)?;
                 list(
                     local_device,
                     thread,
                     target,
-                    scope == ListScope::Project,
-                    limit,
-                    offset,
+                    explicit_project,
+                    read::<ListArgs>(arguments)?,
                 )
                 .await
             }
@@ -1327,6 +1359,7 @@ async fn name_threads(
     local_device: &LocalDevice,
     own: ThreadId,
     target: ThreadTarget,
+    explicit_project: bool,
     arguments: &mut Value,
 ) -> cli_error::Result<()> {
     let Some(arguments) = arguments.as_object_mut() else {
@@ -1362,42 +1395,30 @@ async fn name_threads(
     if names.is_empty() {
         return Ok(());
     }
-    let known = everyone(local_device, own, target).await?;
-    let is_own = local_device.worker().target(own).map_err(error_string)? == target;
-    let mut chats: Option<Everyone> = None;
+    let own_target = local_device.worker().target(own).map_err(error_string)?;
+    let is_own = own_target == target;
+    let known = if !explicit_project && own_target.space().is_some() {
+        everyone_in_group(local_device, own, own_target).await?
+    } else {
+        everyone(local_device, own, target).await?
+    };
     for value in names {
         let wanted = value.as_str().unwrap_or_default();
-        let find_in = |known: &Everyone| {
-            names::find(&known.all, wanted)
-                .or_else(|problem| match problem.exit {
-                    ExitCode::Usage => names::find(known.in_project(), wanted).map_err(|_| problem),
-                    _ => Err(problem),
-                })
-                .map(|found| found.id)
-        };
-        let found = match find_in(&known) {
-            Ok(found) => Ok(found),
-            Err(problem) if problem.exit != ExitCode::Usage && target.space().is_some() => {
-                if chats.is_none()
-                    && let Some(chat) = local_device.state().chat_for(target)
-                {
-                    chats = Some(everyone(local_device, own, chat.into()).await?);
-                }
-                match chats.as_ref().map(find_in) {
-                    Some(Ok(found)) => Ok(found),
-                    Some(Err(chat_problem)) if chat_problem.exit == ExitCode::Usage => {
-                        Err(chat_problem)
-                    }
-                    _ => Err(problem),
-                }
-            }
-            Err(problem) => Err(problem),
-        };
+        let found = names::find(&known.all, wanted).or_else(|problem| match problem.exit {
+            ExitCode::Usage => names::find(known.in_project(), wanted).map_err(|_| problem),
+            _ => Err(problem),
+        });
         let found = found.map_err(|problem| match &known.why_not_all {
             Some(why) if problem.exit != ExitCode::Usage => why.clone().into(),
-            _ => without_saying_if_another_project_has_it(problem, wanted, is_own),
+            _ => without_saying_if_another_project_has_it(
+                problem,
+                wanted,
+                target,
+                is_own,
+                explicit_project,
+            ),
         });
-        *value = json!(found?);
+        *value = json!(found?.id);
     }
     Ok(())
 }
@@ -1405,17 +1426,37 @@ async fn name_threads(
 fn without_saying_if_another_project_has_it(
     problem: CliError,
     wanted: &str,
+    target: ThreadTarget,
     is_own: bool,
+    explicit_project: bool,
 ) -> CliError {
-    let (its, hint) = match is_own {
-        true => ("this", "thread_list, with the scope project"),
-        false => ("that", "thread_list, with the same project"),
+    let (text, hint) = match (target, is_own, explicit_project) {
+        (ThreadTarget::Space(_), true, false) => (
+            format!("no thread here is called {wanted}"),
+            "thread_list, with scope all, chats, or spaces",
+        ),
+        (ThreadTarget::Chat(_), false, _) => (
+            format!("no chat is called {wanted}"),
+            "thread_list, with the scope chats",
+        ),
+        (ThreadTarget::Space(_), false, _) => (
+            format!("no thread in that space is called {wanted}"),
+            "thread_list, with the scope spaces",
+        ),
+        (_, true, _) => (
+            format!("no thread in this project is called {wanted}"),
+            "thread_list, with the scope project",
+        ),
+        (_, false, _) => (
+            format!("no thread in that project is called {wanted}"),
+            "thread_list, with the same project",
+        ),
     };
     match problem.exit {
         ExitCode::Usage => problem,
         _ => CliError {
             exit: ExitCode::Refused,
-            text: format!("no thread in {its} project is called {wanted}"),
+            text,
             hint: Some(hint.to_owned()),
             ..problem
         },
@@ -1436,17 +1477,24 @@ impl Everyone {
     }
 }
 
-async fn everyone(
+fn thread_identifier(own_target: ThreadTarget, all: &[Named], thread: &Named) -> String {
+    if thread.listed.target != own_target
+        && (thread.branch.is_none()
+            || thread.listed.target.is_chat()
+            || thread.listed.target.space().is_some())
+    {
+        return thread.id.to_string();
+    }
+    names::name(all, thread)
+}
+
+fn build_everyone(
     local_device: &LocalDevice,
     own: ThreadId,
     target: ThreadTarget,
+    known: crate::local_device::ProjectThreads,
+    in_group: bool,
 ) -> cli_error::Result<Everyone> {
-    let is_own = local_device.worker().target(own).map_err(error_string)? == target;
-    let known = match is_own {
-        true => local_device.project_threads_with_families(target).await,
-        false => local_device.project_threads(target).await,
-    };
-    let known = known.map_err(error_string)?;
     let why_not_all = known.remote_error().cloned();
     let state = local_device.state();
     let mut threads = known.into_known();
@@ -1457,14 +1505,19 @@ async fn everyone(
         .map_err(error_string)?;
     threads.retain(|id, its| {
         let is_beside = || placement::shares_a_group(&state, target, its.target);
-        its.target == target || may_reach_others && family.contains(id) && is_beside()
+        let space_ok =
+            its.target.space().is_none() || state.advanced.spaces || its.target == target;
+        space_ok
+            && (its.target == target
+                || may_reach_others && (in_group || family.contains(id)) && is_beside())
     });
     family.retain(|id| threads.contains_key(id));
     let threads = threads.into_iter();
     let named = |target: ThreadTarget| {
-        let shared = Some(target).filter(|its| its.space().is_none());
-        let name = shared.and_then(|its| state.target_name(its));
-        name.map(Cow::into_owned).unwrap_or_default()
+        state
+            .target_name(target)
+            .map(Cow::into_owned)
+            .unwrap_or_default()
     };
     let in_reach = threads.filter(|(id, _)| local_device.worker().can_reach(own, *id));
     let all = in_reach.map(|(id, listed)| {
@@ -1478,14 +1531,50 @@ async fn everyone(
         }
     });
     let mut all: Vec<_> = all.collect();
-    all.sort_by_key(|its: &Named| its.listed.target != target);
-    let in_project = all.partition_point(|its| its.listed.target == target);
+    let in_project = if in_group && target.space().is_some() {
+        all.sort_by_key(|its: &Named| (!family.contains(&its.id), its.listed.target != target));
+        all.partition_point(|its| family.contains(&its.id))
+    } else {
+        all.sort_by_key(|its: &Named| its.listed.target != target);
+        all.partition_point(|its| its.listed.target == target)
+    };
     Ok(Everyone {
         all,
         in_project,
         family,
         why_not_all,
     })
+}
+
+async fn everyone(
+    local_device: &LocalDevice,
+    own: ThreadId,
+    target: ThreadTarget,
+) -> cli_error::Result<Everyone> {
+    let is_own = local_device.worker().target(own).map_err(error_string)? == target;
+    let known = match is_own {
+        true => local_device.project_threads_with_families(target).await,
+        false => local_device.project_threads(target).await,
+    };
+    build_everyone(
+        local_device,
+        own,
+        target,
+        known.map_err(error_string)?,
+        false,
+    )
+}
+
+async fn everyone_in_group(
+    local_device: &LocalDevice,
+    own: ThreadId,
+    target: ThreadTarget,
+) -> cli_error::Result<Everyone> {
+    let known = local_device
+        .group_threads(target)
+        .await
+        .map_err(error_string)?;
+    build_everyone(local_device, own, target, known, true)
 }
 
 fn with_minutes(mut arguments: Value) -> cli_error::Result<Value> {
@@ -1640,7 +1729,9 @@ pub fn find_here(
         let state = local_device
             .heard_state()
             .ok_or_else(LocalDevice::gateway_unreachable)?;
-        if !placement::shares_a_group(&state, target, its) {
+        if (its.space().is_some() && !state.advanced.spaces)
+            || !placement::shares_a_group(&state, target, its)
+        {
             return Err(nothing());
         }
     }
@@ -2069,7 +2160,7 @@ struct ThreadReadView<'a> {
 
 fn merge_thread_read(
     said: String,
-    project: Option<String>,
+    other_target: Option<projects::TargetLabel>,
     device: Option<String>,
     fetched_branch: Option<String>,
     fetch_error: Option<String>,
@@ -2099,8 +2190,17 @@ fn merge_thread_read(
             .unwrap_or(false);
         question.insert("can_answer".to_owned(), json!(can && caller_is_parent));
     }
-    if let Some(project) = project {
-        map.insert("project".to_owned(), json!(project));
+    match other_target {
+        Some(projects::TargetLabel::Project(project)) => {
+            map.insert("project".to_owned(), json!(project));
+        }
+        Some(projects::TargetLabel::Space(space)) => {
+            map.insert("space".to_owned(), json!(space));
+        }
+        Some(projects::TargetLabel::Chat) => {
+            map.insert("chat".to_owned(), json!(true));
+        }
+        None => {}
     }
     if let Some(device) = device {
         map.insert("device".to_owned(), json!(device));
@@ -2314,6 +2414,10 @@ struct ThreadListItem<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     project: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    space: Option<String>,
+    #[serde(skip_serializing_if = "Not::not")]
+    chat: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
     device: Option<&'a str>,
 }
 
@@ -2323,6 +2427,12 @@ struct ThreadListView<'a> {
     total: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     project: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    space: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scope: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    device: Option<String>,
     #[serde(skip_serializing_if = "Not::not")]
     truncated: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2331,32 +2441,128 @@ struct ThreadListView<'a> {
     partial_error: Option<String>,
 }
 
+fn device_called(
+    local_device: &LocalDevice,
+    own_target: ThreadTarget,
+    is_sandboxed: bool,
+    wanted: Option<&str>,
+) -> cli_error::Result<Option<(DeviceId, String)>> {
+    let Some(wanted) = wanted.map(str::trim).filter(|wanted| !wanted.is_empty()) else {
+        return Ok(None);
+    };
+    let state = local_device.state();
+    let own_group = state.group_of(own_target);
+    let own_device = local_device.own();
+    let found: Vec<(DeviceId, &str)> = state
+        .devices
+        .iter()
+        .filter(|(id, device)| {
+            let reachable = if is_sandboxed {
+                **id == own_device
+            } else {
+                device.kind == meh_link::pairing::DeviceKind::Computer
+                    && device.takes_threads()
+                    && own_group.is_some_and(|group| meh_link::shared::shares(group, &device.group))
+            };
+            reachable
+                && (id.to_string().eq_ignore_ascii_case(wanted)
+                    || device.name.eq_ignore_ascii_case(wanted))
+        })
+        .map(|(id, device)| (*id, device.name.as_str()))
+        .collect();
+    match found.as_slice() {
+        [(id, name)] => Ok(Some((*id, (*name).to_owned()))),
+        [] => Err(CliError::refused(format!("no device is called {wanted}"))),
+        many => {
+            let ids: Vec<_> = many.iter().map(|(id, _)| id.to_string()).collect();
+            let why = format!("{} devices are called {wanted}", many.len());
+            Err(CliError::usage(why).hint(format!("one of their IDs: {}", ids.join(", "))))
+        }
+    }
+}
+
+fn list_scope_matches_target(scope: ListScope, target: ThreadTarget) -> bool {
+    match scope {
+        ListScope::Children => true,
+        ListScope::Project => target.project().is_some(),
+        ListScope::Chats => target.is_chat(),
+        ListScope::Spaces => target.space().is_some(),
+        ListScope::All => false,
+    }
+}
+
 async fn list(
     local_device: &LocalDevice,
     own: ThreadId,
     target: ThreadTarget,
-    whole_project: bool,
-    limit: Option<usize>,
-    offset: usize,
+    explicit_project: bool,
+    asked: ListArgs,
 ) -> Answer {
+    let ListArgs {
+        scope,
+        device,
+        limit,
+        offset,
+    } = asked;
+    let device = device.as_deref();
+    if explicit_project && scope.is_some_and(|scope| !list_scope_matches_target(scope, target)) {
+        return Err(CliError::usage("don't combine project with that scope"));
+    }
+    let own_target = local_device.worker().target(own).map_err(error_string)?;
+    let is_sandboxed = local_device
+        .worker()
+        .is_sandboxed(own)
+        .map_err(error_string)?;
+    let device_filter = device_called(local_device, own_target, is_sandboxed, device)?;
+    let effective_scope = if explicit_project {
+        ListScope::Project
+    } else {
+        scope.unwrap_or_else(|| match (device_filter.is_some(), is_sandboxed) {
+            (true, false) => ListScope::All,
+            (true, true) => ListScope::Project,
+            (false, _) => ListScope::Children,
+        })
+    };
+    if !explicit_project
+        && matches!(
+            effective_scope,
+            ListScope::Chats | ListScope::Spaces | ListScope::All
+        )
+        && !(own_target.is_chat() && effective_scope == ListScope::Chats)
+    {
+        projects::own_that_reaches_others(local_device, own)?;
+    }
+    if !explicit_project && effective_scope == ListScope::Project && own_target.space().is_some() {
+        return Err(CliError::refused("a space has no project of its own")
+            .hint("pass project, or use scope children, chats, spaces, or all"));
+    }
     let Everyone {
         all,
         family,
         why_not_all,
         ..
-    } = everyone(local_device, own, target).await?;
-    let is_own = local_device.worker().target(own).map_err(error_string)? == target;
-    let whole_project = whole_project || !is_own;
+    } = match effective_scope {
+        ListScope::Chats | ListScope::Spaces | ListScope::All => {
+            everyone_in_group(local_device, own, own_target).await?
+        }
+        ListScope::Children | ListScope::Project => everyone(local_device, own, target).await?,
+    };
+    let is_own = own_target == target;
     let limit = limit.unwrap_or(DEFAULT_LIST_LIMIT).clamp(1, MAX_LIST_LIMIT);
     let mut matching: Vec<&Named> = all
         .iter()
         .filter(|thread| {
-            let is_in_reach = if whole_project {
-                thread.id != own
-            } else {
-                family.contains(&thread.id)
+            let is_in_reach = match effective_scope {
+                ListScope::Children => family.contains(&thread.id),
+                ListScope::Project => thread.id != own && thread.listed.target == target,
+                ListScope::Chats => thread.id != own && thread.listed.target.is_chat(),
+                ListScope::Spaces => thread.id != own && thread.listed.target.space().is_some(),
+                ListScope::All => thread.id != own,
             };
-            is_in_reach && thread.summary().archived.is_none()
+            let matches_device = device_filter
+                .as_ref()
+                .is_none_or(|(id, _)| thread.listed.worker == *id);
+            is_in_reach && matches_device && thread.summary().archived.is_none()
         })
         .collect();
     matching.sort_by_key(|thread| std::cmp::Reverse(thread.summary().last_active_ms));
@@ -2364,24 +2570,56 @@ async fn list(
     let shown_end = offset.saturating_add(limit).min(total);
     let truncated = shown_end < total;
     let next_offset = truncated.then_some(shown_end);
+    let show_every_target = matches!(
+        effective_scope,
+        ListScope::Chats | ListScope::Spaces | ListScope::All
+    );
     let threads: Vec<ThreadListItem<'_>> = matching
         .into_iter()
         .skip(offset)
         .take(limit)
-        .map(|thread| ThreadListItem {
-            thread: names::name(&all, thread),
-            title: &thread.summary().title,
-            state: state(&thread.listed),
-            project: (thread.listed.target != target && thread.listed.target.project().is_some())
-                .then(|| projects::short_name(local_device, thread.listed.target)),
-            device: (thread.listed.worker != local_device.own())
-                .then_some(thread.computer.as_str()),
+        .map(|thread| {
+            let (project, space, chat) = if show_every_target || thread.listed.target != target {
+                match projects::label(local_device, thread.listed.target) {
+                    projects::TargetLabel::Project(name) => (Some(name), None, false),
+                    projects::TargetLabel::Space(name) => (None, Some(name), false),
+                    projects::TargetLabel::Chat => (None, None, true),
+                }
+            } else {
+                (None, None, false)
+            };
+            ThreadListItem {
+                thread: thread_identifier(own_target, &all, thread),
+                title: &thread.summary().title,
+                state: state(&thread.listed),
+                project,
+                space,
+                chat,
+                device: (thread.listed.worker != local_device.own())
+                    .then_some(thread.computer.as_str()),
+            }
         })
         .collect();
+    let (top_project, top_space, top_scope) = match effective_scope {
+        ListScope::Chats | ListScope::Spaces | ListScope::All => {
+            (None, None, Some(effective_scope.as_str()))
+        }
+        ListScope::Children | ListScope::Project => match !is_own {
+            true => match projects::label(local_device, target) {
+                projects::TargetLabel::Project(name) => (Some(name), None, None),
+                projects::TargetLabel::Space(name) => (None, Some(name), None),
+                projects::TargetLabel::Chat => (None, None, Some("chats")),
+            },
+            false => (None, None, None),
+        },
+    };
     serde_json::to_string(&ThreadListView {
         threads,
         total,
-        project: (!is_own).then(|| projects::short_name(local_device, target)),
+        project: top_project,
+        space: top_space,
+        scope: top_scope,
+        device: device_filter.map(|(_, name)| name),
         truncated,
         next_offset,
         partial_error: why_not_all.map(|why| why.to_string()),
@@ -2499,7 +2737,7 @@ mod tests {
         .to_string();
         let as_parent: Value = serde_json::from_str(&merge_thread_read(
             json_body.clone(),
-            Some("web".into()),
+            Some(projects::TargetLabel::Project("web".into())),
             Some("gpu-01".into()),
             Some("devices/gpu-01/fix".into()),
             None,

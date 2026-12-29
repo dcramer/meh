@@ -295,6 +295,8 @@ async fn an_older_app_searches_a_chat_by_its_project_and_finds_only_what_is_ther
         words: "race".into(),
         project: Some(office.chat.as_project()),
         chat: None,
+        space: None,
+        kind: None,
         file: None,
         knows_spaces: true,
         knows_chats: false,

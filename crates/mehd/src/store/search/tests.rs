@@ -4,9 +4,10 @@ use super::{
 };
 use crate::store::{Local, STEPS, Store};
 use meh_daemon_common::migrate::migrate;
+use meh_link::api::threads::TargetKind;
 use meh_proto::{
     event::{Checks, FileChange, PrState, PrStatus, PullRequest, Sender, StepKind},
-    id::{ChatId, DeviceId, ProfileId, ProjectId, QuestionId},
+    id::{ChatId, DeviceId, ProfileId, ProjectId, QuestionId, SpaceId},
     thread::ThreadTarget,
 };
 
@@ -47,6 +48,8 @@ impl Bench {
             knows_chats: true,
             words: words.into(),
             project: None,
+            space: None,
+            kind: None,
             file: None,
             knows_spaces: true,
         };
@@ -263,6 +266,8 @@ fn a_file_narrows_it_to_the_threads_that_changed_it() {
             knows_chats: true,
             words: words.into(),
             project: None,
+            space: None,
+            kind: None,
             file: Some(file.into()),
             knows_spaces: true,
         };
@@ -370,6 +375,8 @@ fn an_agent_finds_only_its_own_project() {
         knows_chats: true,
         words: "sqlx".into(),
         project: Some(project),
+        space: None,
+        kind: None,
         file: None,
         knows_spaces: true,
     };
@@ -395,6 +402,8 @@ fn a_chat_is_searched_without_what_newer_projects_say() {
             knows_chats: true,
             words: words.into(),
             project: None,
+            space: None,
+            kind: None,
             file: file.map(str::to_owned),
             knows_spaces: true,
         };
@@ -402,6 +411,91 @@ fn a_chat_is_searched_without_what_newer_projects_say() {
         let found: Vec<_> = found.iter().map(|hit| hit.thread).collect();
         assert_eq!(found, [own], "{words:?} {file:?}");
     }
+}
+
+#[test]
+fn a_space_or_target_kind_is_searched_without_newer_projects_crowding_it_out() {
+    let mut bench = Bench::new();
+    let (project, chat) = (ProjectId::made_at(1), ChatId::made_at(2));
+    let [space_a, space_b] = [3, 4].map(SpaceId::made_at);
+    let in_space_a = bench.thread_in(space_a, 1);
+    let in_space_b = bench.thread_in(space_b, 2);
+    let in_chat = bench.thread_in(chat, 3);
+    let in_projects: Vec<_> = (4..=MOST_THREADS as u64 + 5)
+        .map(|at| bench.thread_in(project, at))
+        .collect();
+    for thread in [in_space_a, in_space_b, in_chat]
+        .into_iter()
+        .chain(in_projects.iter().copied())
+    {
+        bench.log(thread, says("Bump sqlx"));
+        bench.log(thread, step(StepStatus::Done));
+    }
+    let find = |space: Option<SpaceId>, kind: Option<TargetKind>, file: Option<&str>| {
+        let search = SearchThreads {
+            words: if file.is_some() { "" } else { "sqlx" }.into(),
+            project: None,
+            chat: None,
+            space,
+            kind,
+            file: file.map(str::to_owned),
+            knows_spaces: true,
+            knows_chats: true,
+        };
+        bench
+            .store
+            .reads()
+            .search(&search)
+            .unwrap()
+            .into_iter()
+            .map(|hit| hit.thread)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(find(Some(space_a), None, None), [in_space_a]);
+    assert_eq!(
+        find(Some(space_a), None, Some("refresh_token.rs")),
+        [in_space_a]
+    );
+    assert_eq!(
+        find(None, Some(TargetKind::Space), None),
+        [in_space_b, in_space_a]
+    );
+    assert_eq!(
+        find(None, Some(TargetKind::Space), Some("refresh_token.rs")),
+        [in_space_b, in_space_a]
+    );
+    assert_eq!(find(None, Some(TargetKind::Chat), None), [in_chat]);
+    let projects_only = find(None, Some(TargetKind::Project), None);
+    assert!(!projects_only.is_empty());
+    assert!(projects_only.iter().all(|id| in_projects.contains(id)));
+
+    let search_all = SearchThreads {
+        words: "sqlx".into(),
+        knows_spaces: true,
+        knows_chats: true,
+        ..SearchThreads::default()
+    };
+    let narrowed = bench
+        .store
+        .reads()
+        .search_in(&search_all, Some(&[space_a.into(), chat.into()]))
+        .unwrap();
+    let narrowed: Vec<_> = narrowed.iter().map(|hit| hit.thread).collect();
+    assert_eq!(narrowed, [in_chat, in_space_a]);
+
+    let without_spaces = SearchThreads {
+        words: "sqlx".into(),
+        knows_spaces: false,
+        knows_chats: true,
+        ..SearchThreads::default()
+    };
+    let no_spaces = bench
+        .store
+        .reads()
+        .search_in(&without_spaces, Some(&[space_a.into(), chat.into()]))
+        .unwrap();
+    let no_spaces: Vec<_> = no_spaces.iter().map(|hit| hit.thread).collect();
+    assert_eq!(no_spaces, [in_chat]);
 }
 
 #[test]

@@ -93,7 +93,11 @@ requests! {
             #[serde(default, skip_serializing_if = "Option::is_none")]
             parcel: Option<FileBundle>,
         } => <ThreadCommand as RpcRequest>::Reply;
-        Search { search: super::threads::SearchThreads } => search::Searched;
+        Search {
+            search: super::threads::SearchThreads,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            in_group_of: Option<ThreadTarget>,
+        } => search::Searched;
         Pr { pr: PrId, at_most_ms: u64 } => Cached<PrDetail>;
         OpenPr { new: Box<NewPr> } => Cached<PrDetail>;
         Pushed {

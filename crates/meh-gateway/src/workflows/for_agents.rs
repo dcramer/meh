@@ -123,7 +123,10 @@ pub async fn answers(agent: &AgentGateway, what: WorkerRequest) -> RpcResult {
         WorkerRequest::Commits(commits) => agent.commits_of(commits).await,
         WorkerRequest::Finished(finished) => pass_on_news(agent, finished).await,
         WorkerRequest::Search(search) => {
-            answer(search, async |its| agent.search(&its.search).await).await
+            answer(search, async |its| {
+                agent.search(&its.search, its.in_group_of).await
+            })
+            .await
         }
         WorkerRequest::Pr(pr) => {
             answer(pr, async |its| {
@@ -274,7 +277,9 @@ fn known_threads(
     let is_related = |id| related.as_ref().is_some_and(|its| its.contains(id));
     let its = index.threads.iter();
     let is_in_reach = |id, its: ThreadTarget| {
-        if its.space().is_some() && !knows_spaces {
+        if its.space().is_some()
+            && !(knows_spaces && (index.state.advanced.spaces || its == asked.target))
+        {
             return false;
         }
         its == asked.target

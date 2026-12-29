@@ -82,6 +82,7 @@ use meh_proto::{
 };
 pub use prs::Opened;
 use remote_lookup::PendingQueries;
+pub use remote_lookup::ProjectThreads;
 use reporting::Reporting;
 pub use reporting::{Refused, Session};
 use repos::{Checkouts, Repos};

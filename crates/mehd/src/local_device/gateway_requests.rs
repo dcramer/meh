@@ -228,7 +228,9 @@ impl Session {
                 })
                 .await
             }
-            GatewayRequest::Search(search) => answer_now(search, |its| worker.search(&its.search)),
+            GatewayRequest::Search(search) => answer_now(search, |its| {
+                worker.search_in(&its.search, its.targets.as_deref())
+            }),
             GatewayRequest::Commits(commits) => {
                 answer(commits, |its| local_device.pack_thread_commits(its.thread)).await
             }

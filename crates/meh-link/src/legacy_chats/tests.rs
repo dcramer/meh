@@ -145,6 +145,8 @@ fn what_a_device_asks_is_translated_wherever_it_names_a_target() {
         words: "race".to_owned(),
         chat: Some(chat()),
         project: None,
+        space: None,
+        kind: None,
         file: None,
         knows_spaces: true,
         knows_chats: true,
@@ -161,8 +163,22 @@ fn what_a_device_asks_is_translated_wherever_it_names_a_target() {
     };
     let chats = BTreeSet::from([chat()]);
     let to_chat = as_chat_in(&chats);
-    let asks: [WorkerRequest; 3] = [
-        worker_rpc::Search { search }.into(),
+    let asks: [WorkerRequest; 4] = [
+        worker_rpc::Search {
+            search: search.clone(),
+            in_group_of: None,
+        }
+        .into(),
+        worker_rpc::Search {
+            search: SearchThreads {
+                words: "race".to_owned(),
+                knows_spaces: true,
+                knows_chats: true,
+                ..SearchThreads::default()
+            },
+            in_group_of: Some(chat().into()),
+        }
+        .into(),
         worker_rpc::Computers {
             target: chat().into(),
         }
@@ -214,6 +230,8 @@ fn every_chat_order_round_trips_through_an_old_peer() {
     let search = SearchThreads {
         chat: Some(chat()),
         project: None,
+        space: None,
+        kind: None,
         file: None,
         words: "race".into(),
         knows_spaces: true,
@@ -224,7 +242,11 @@ fn every_chat_order_round_trips_through_an_old_peer() {
         gateway_rpc::StartInSandbox { start }.into(),
         worker.into(),
         others.into(),
-        gateway_rpc::Search { search }.into(),
+        gateway_rpc::Search {
+            search,
+            targets: Some(vec![chat().into()]),
+        }
+        .into(),
     ];
     for order in orders {
         let mut sent = order.clone();

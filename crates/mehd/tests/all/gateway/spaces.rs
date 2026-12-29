@@ -613,3 +613,414 @@ async fn a_space_sends_files_to_a_remote_chat_subthread() {
     let saw_file = async || told(&own, child).contains("itinerary.txt");
     meh_testing::until(saw_file, |saw| *saw).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_space_lists_searches_looks_up_and_adopts_standalone_chats_and_spaces() {
+    use meh_link::api::settings::Grouped;
+    use meh_link::api::threads::{ArchiveThread, DetachThread};
+    use std::collections::BTreeSet;
+
+    let s = Spaces::new().await;
+    let app = &s.remote.app;
+    let launch_thread = s.says(s.message("Plan Launch")).await;
+
+    let design = SpaceId::made_at(2);
+    let design_made = app
+        .ask(CreateSpace {
+            id: design,
+            name: "Design".into(),
+            owner_device_id: s.remote.worker,
+            group: None,
+            linked_projects: Default::default(),
+            icon: None,
+            brief: Some("Design notes".into()),
+        })
+        .await
+        .unwrap();
+    app.ask(SendToSpace {
+        space: design,
+        id: MessageId::made_at(2),
+        content: vec![Block::text("Design syx roadmap")],
+        profile: Some(s.remote.profile),
+        choice: Some(ModelChoice {
+            model: "m".into(),
+            effort: None,
+        }),
+        seen: None,
+    })
+    .await
+    .unwrap();
+    let worker = s.remote.local_device.worker();
+    settled(worker).await;
+    let design_thread = design_made.thread_id;
+
+    let work_profile = ProfileId::made_at(99);
+    change(
+        app,
+        [
+            Asks::Profile {
+                id: work_profile,
+                harness: Harness::Codex,
+                account: Account::Subscription {
+                    email: Some("work@acme.dev".into()),
+                    plan: None,
+                    organization: None,
+                },
+            },
+            Asks::Set(Change::Group {
+                of: Grouped::Profile(work_profile),
+                group: Some("Work".into()),
+            }),
+        ],
+    )
+    .await;
+    let work_space = SpaceId::made_at(3);
+    let work_made = app
+        .ask(CreateSpace {
+            id: work_space,
+            name: "Work Space".into(),
+            owner_device_id: s.remote.worker,
+            group: Some("Work".into()),
+            linked_projects: Default::default(),
+            icon: None,
+            brief: None,
+        })
+        .await
+        .unwrap();
+    let index_now = s.remote.net.gateway.index();
+    let work_chat = index_now.state.chat_of(work_profile).unwrap();
+    let own_chat = *index_now
+        .state
+        .chats
+        .iter()
+        .find(|(_, its)| its.group.is_none())
+        .unwrap()
+        .0;
+
+    let start_thread = async |target: ThreadTarget, profile: ProfileId, title: &str, text: &str| {
+        let start = StartThread {
+            on: Where::Computer {
+                id: s.remote.worker,
+            },
+            target,
+            profile,
+            title: Some(title.into()),
+            ..s.remote.new_thread(text)
+        };
+        let id = start.id;
+        app.ask(start).await.unwrap();
+        settled(worker).await;
+        meh_testing::until(
+            async || s.remote.net.gateway.index(),
+            |index| index.threads.contains_key(&id),
+        )
+        .await;
+        id
+    };
+
+    let songs = start_thread(
+        own_chat.into(),
+        s.remote.profile,
+        "songs-of-syx",
+        "Review syx save file",
+    )
+    .await;
+    let old_chat = start_thread(
+        own_chat.into(),
+        s.remote.profile,
+        "archived-syx",
+        "Older syx notes",
+    )
+    .await;
+    app.ask(ArchiveThread { thread: old_chat }).await.unwrap();
+    meh_testing::until(
+        async || s.remote.net.gateway.index(),
+        |index| index.threads[&old_chat].summary.archived.is_some(),
+    )
+    .await;
+    let api_thread = start_thread(
+        s.remote.project.into(),
+        s.remote.profile,
+        "Fix syx",
+        "Fix syx in api",
+    )
+    .await;
+    let _work_thread = start_thread(
+        work_chat.into(),
+        work_profile,
+        "Secret work chat",
+        "Work syx secret",
+    )
+    .await;
+
+    meh_testing::until(
+        async || s.remote.local_device.state(),
+        |state| {
+            state.spaces.contains_key(&design)
+                && state.spaces.contains_key(&work_space)
+                && state.chats.contains_key(&work_chat)
+        },
+    )
+    .await;
+
+    let tools = Tools::new();
+    tools.connect(s.remote.local_device.clone());
+    let run = |from: ThreadId, name: &'static str, arguments: Value| {
+        let tools = tools.clone();
+        Box::pin(async move { soon(tools.run(from, name, arguments)).await })
+    };
+
+    let chats: Value = serde_json::from_str(
+        &run(launch_thread, "thread_list", json!({"scope": "chats"}))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(chats["scope"], "chats", "{chats}");
+    let chat_rows = chats["threads"].as_array().unwrap();
+    assert_eq!(chat_rows.len(), 1, "{chats}");
+    assert_eq!(chat_rows[0]["title"], "songs-of-syx", "{chats}");
+    assert_eq!(chat_rows[0]["chat"], true, "{chats}");
+    assert_eq!(chat_rows[0]["thread"], songs.to_string(), "{chats}");
+
+    let spaces: Value = serde_json::from_str(
+        &run(launch_thread, "thread_list", json!({"scope": "spaces"}))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(spaces["scope"], "spaces", "{spaces}");
+    let space_rows = spaces["threads"].as_array().unwrap();
+    assert_eq!(space_rows.len(), 1, "{spaces}");
+    assert_eq!(space_rows[0]["space"], "Design", "{spaces}");
+    assert_eq!(
+        space_rows[0]["thread"],
+        design_thread.to_string(),
+        "{spaces}"
+    );
+    assert!(!spaces.to_string().contains("Work Space"), "{spaces}");
+
+    let all: Value = serde_json::from_str(
+        &run(launch_thread, "thread_list", json!({"scope": "all"}))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(all["total"], 3, "{all}");
+    assert!(!all.to_string().contains("Secret work chat"), "{all}");
+    assert!(!all.to_string().contains("Work Space"), "{all}");
+
+    let by_device: Value = serde_json::from_str(
+        &run(launch_thread, "thread_list", json!({"device": "gpu-01"}))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(by_device["device"], "gpu-01", "{by_device}");
+    assert_eq!(by_device["scope"], "all", "{by_device}");
+    assert_eq!(by_device["total"], 3, "{by_device}");
+
+    let phone_refused = run(launch_thread, "thread_list", json!({"device": "laptop"}))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        phone_refused.contains("no device is called laptop"),
+        "{phone_refused}"
+    );
+
+    let compat_list: Value = serde_json::from_str(
+        &run(
+            launch_thread,
+            "thread_list",
+            json!({"project": "api", "scope": "children"}),
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(compat_list["project"], "api", "{compat_list}");
+    assert_eq!(compat_list["total"], 1, "{compat_list}");
+
+    let chats_with_scope: Value = serde_json::from_str(
+        &run(
+            launch_thread,
+            "thread_list",
+            json!({"project": "chats", "scope": "chats"}),
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(chats_with_scope["total"], 1, "{chats_with_scope}");
+
+    let read_chat: Value = serde_json::from_str(
+        &run(
+            launch_thread,
+            "thread_read",
+            json!({"thread": "songs-of-syx"}),
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(read_chat["title"], "songs-of-syx", "{read_chat}");
+    assert_eq!(read_chat["chat"], true, "{read_chat}");
+
+    let read_space: Value = serde_json::from_str(
+        &run(launch_thread, "thread_read", json!({"thread": "Design"}))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(read_space["space"], "Design", "{read_space}");
+
+    let adopted: Value = serde_json::from_str(
+        &run(
+            launch_thread,
+            "thread_adopt",
+            json!({"thread": "songs-of-syx"}),
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(adopted["adopted"], true, "{adopted}");
+    assert_eq!(adopted["title"], "songs-of-syx", "{adopted}");
+    meh_testing::until(
+        async || s.remote.net.gateway.index(),
+        |index| index.threads[&songs].summary.parent == Some(launch_thread),
+    )
+    .await;
+
+    let children: Value =
+        serde_json::from_str(&run(launch_thread, "thread_list", json!({})).await.unwrap()).unwrap();
+    let child_rows = children["threads"].as_array().unwrap();
+    assert_eq!(child_rows.len(), 1, "{children}");
+    assert_eq!(child_rows[0]["title"], "songs-of-syx", "{children}");
+    assert_eq!(child_rows[0]["chat"], true, "{children}");
+
+    let refuse_space_adopt = run(launch_thread, "thread_adopt", json!({"thread": "Design"}))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refuse_space_adopt.contains("a space can't be adopted"),
+        "{refuse_space_adopt}"
+    );
+
+    let sent: Value = serde_json::from_str(
+        &run(
+            launch_thread,
+            "thread_send",
+            json!({"thread": "songs-of-syx", "message": "Check save version"}),
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(sent["sent"], true, "{sent}");
+    assert_eq!(sent["auto_wake"], true, "{sent}");
+    settled(worker).await;
+    meh_testing::until(async || s.told(), |told| told.contains("SubthreadFinished")).await;
+
+    app.ask(DetachThread {
+        thread: songs,
+        was: Some(launch_thread),
+    })
+    .await
+    .unwrap();
+    meh_testing::until(
+        async || s.remote.net.gateway.index(),
+        |index| index.threads[&songs].summary.parent.is_none(),
+    )
+    .await;
+
+    let search_all: Value = serde_json::from_str(
+        &run(launch_thread, "thread_search", json!({"words": "syx"}))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(search_all["scope"], "all", "{search_all}");
+    let all_titles: BTreeSet<&str> = search_all["matches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["title"].as_str().unwrap())
+        .collect();
+    assert!(all_titles.contains("songs-of-syx"), "{search_all}");
+    assert!(all_titles.contains("archived-syx"), "{search_all}");
+    assert!(all_titles.contains("Fix syx"), "{search_all}");
+    assert!(all_titles.contains("Design"), "{search_all}");
+    assert!(!all_titles.contains("Secret work chat"), "{search_all}");
+
+    let search_chats: Value = serde_json::from_str(
+        &run(
+            launch_thread,
+            "thread_search",
+            json!({"words": "syx", "scope": "chats"}),
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(search_chats["scope"], "chats", "{search_chats}");
+    let chat_titles: BTreeSet<&str> = search_chats["matches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        chat_titles,
+        BTreeSet::from(["songs-of-syx", "archived-syx"]),
+        "{search_chats}"
+    );
+
+    let search_spaces: Value = serde_json::from_str(
+        &run(
+            launch_thread,
+            "thread_search",
+            json!({"words": "syx", "scope": "spaces"}),
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(search_spaces["scope"], "spaces", "{search_spaces}");
+    let space_matches = search_spaces["matches"].as_array().unwrap();
+    assert_eq!(space_matches.len(), 1, "{search_spaces}");
+    assert_eq!(space_matches[0]["space"], "Design", "{search_spaces}");
+
+    let from_project_list: Value = serde_json::from_str(
+        &run(api_thread, "thread_list", json!({"scope": "chats"}))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let chat_id = from_project_list["threads"][0]["thread"].as_str().unwrap();
+    assert_eq!(chat_id, songs.to_string());
+    let read_from_project: Value = serde_json::from_str(
+        &run(api_thread, "thread_read", json!({"thread": chat_id}))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(read_from_project["chat"], true, "{read_from_project}");
+    let by_chat_project: Value = serde_json::from_str(
+        &run(
+            api_thread,
+            "thread_read",
+            json!({"thread": "songs-of-syx", "project": "chats"}),
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        by_chat_project["title"], "songs-of-syx",
+        "{by_chat_project}"
+    );
+    let _ = work_made;
+}

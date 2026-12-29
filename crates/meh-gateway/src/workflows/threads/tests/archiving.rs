@@ -572,6 +572,8 @@ async fn a_deleted_thread_isnt_found_by_its_words() {
         knows_chats: true,
         words: "race".into(),
         project: None,
+        space: None,
+        kind: None,
         file: None,
         knows_spaces: true,
     };

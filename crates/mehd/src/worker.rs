@@ -1170,7 +1170,17 @@ impl Worker {
     }
 
     pub fn search(&self, search: &SearchThreads) -> Result<Vec<Hit>> {
-        Ok(self.shared.look_up(|reads| reads.search(search))?)
+        self.search_in(search, None)
+    }
+
+    pub fn search_in(
+        &self,
+        search: &SearchThreads,
+        targets: Option<&[ThreadTarget]>,
+    ) -> Result<Vec<Hit>> {
+        Ok(self
+            .shared
+            .look_up(|reads| reads.search_in(search, targets))?)
     }
 
     pub fn last_message(&self, thread: ThreadId) -> Result<Option<String>> {

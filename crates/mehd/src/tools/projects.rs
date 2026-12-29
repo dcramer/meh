@@ -5,7 +5,11 @@ use meh_link::{
     api::worker_rpc::{self, ProjectBeside},
     placement,
 };
-use meh_proto::{event::OtherProject, id::ThreadId, thread::ThreadTarget};
+use meh_proto::{
+    event::OtherProject,
+    id::{ChatId, SpaceId, ThreadId},
+    thread::ThreadTarget,
+};
 use serde::Serialize;
 use std::ops::Not;
 
@@ -27,7 +31,7 @@ struct ProjectList<'a> {
     projects: Vec<ProjectRow<'a>>,
 }
 
-fn own_that_reaches_others(
+pub(super) fn own_that_reaches_others(
     local_device: &LocalDevice,
     thread: ThreadId,
 ) -> cli_error::Result<ThreadTarget> {
@@ -37,6 +41,104 @@ fn own_that_reaches_others(
         return Err(CliError::refused(why).hint("the same without a project"));
     }
     Ok(worker.target(thread).map_err(error_string)?)
+}
+
+pub enum TargetLabel {
+    Project(String),
+    Space(String),
+    Chat,
+}
+
+pub fn label(local_device: &LocalDevice, target: impl Into<ThreadTarget>) -> TargetLabel {
+    let (state, target) = (local_device.state(), target.into());
+    match target {
+        ThreadTarget::Chat(_) => TargetLabel::Chat,
+        ThreadTarget::Space(_) => TargetLabel::Space(
+            state
+                .target_name(target)
+                .map_or_else(|| "another space".to_owned(), std::borrow::Cow::into_owned),
+        ),
+        ThreadTarget::Project(_) => TargetLabel::Project(state.target_name(target).map_or_else(
+            || "another project".to_owned(),
+            std::borrow::Cow::into_owned,
+        )),
+    }
+}
+
+pub fn chats_in_group(local_device: &LocalDevice, own: ThreadTarget) -> Vec<ChatId> {
+    let state = local_device.state();
+    state
+        .chats
+        .keys()
+        .copied()
+        .filter(|chat| placement::shares_a_group(&state, own, *chat))
+        .collect()
+}
+
+pub fn looks_in_for_threads(
+    local_device: &LocalDevice,
+    thread: ThreadId,
+    wanted: Option<&str>,
+) -> cli_error::Result<ThreadTarget> {
+    let Some(wanted) = named(wanted) else {
+        return Ok(local_device.worker().target(thread).map_err(error_string)?);
+    };
+    let own = own_that_reaches_others(local_device, thread)?;
+    let state = local_device.state();
+    let projects = placement::all_beside(&state, own);
+    match called(&projects, wanted) {
+        Ok(its) => Ok(its.id.into()),
+        Err(problem) if problem.exit == crate::cli_error::ExitCode::Usage => Err(problem),
+        Err(problem) => {
+            let chats: Vec<ChatId> = state
+                .chats
+                .keys()
+                .copied()
+                .filter(|chat| placement::shares_a_group(&state, own, *chat))
+                .collect();
+            if let Some(&chat) = chats
+                .iter()
+                .find(|id| id.to_string().eq_ignore_ascii_case(wanted))
+            {
+                return Ok(chat.into());
+            }
+            if wanted.eq_ignore_ascii_case("chats") {
+                return match chats.as_slice() {
+                    [chat] => Ok((*chat).into()),
+                    [] => Err(CliError::refused("no chats are available in this group")),
+                    many => {
+                        let ids: Vec<_> = many.iter().map(ChatId::to_string).collect();
+                        let why = format!("{} chat rooms exist in this group", many.len());
+                        Err(CliError::usage(why)
+                            .hint(format!("one of their IDs: {}", ids.join(", "))))
+                    }
+                };
+            }
+            if state.advanced.spaces {
+                let spaces: Vec<(SpaceId, &str)> = state
+                    .spaces
+                    .iter()
+                    .filter(|(id, its)| {
+                        placement::shares_a_group(&state, own, **id)
+                            && (id.to_string().eq_ignore_ascii_case(wanted)
+                                || its.name.eq_ignore_ascii_case(wanted))
+                    })
+                    .map(|(id, its)| (*id, its.name.as_str()))
+                    .collect();
+                match spaces.as_slice() {
+                    [(id, _)] => return Ok((*id).into()),
+                    [] => {}
+                    many => {
+                        let ids: Vec<_> = many.iter().map(|(id, _)| id.to_string()).collect();
+                        let why = format!("{} spaces are called {wanted}", many.len());
+                        return Err(CliError::usage(why)
+                            .hint(format!("one of their IDs: {}", ids.join(", "))));
+                    }
+                }
+            }
+            Err(problem)
+        }
+    }
 }
 
 async fn known(

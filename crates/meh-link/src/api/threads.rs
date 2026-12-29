@@ -17,7 +17,7 @@ use meh_proto::{
     folder::{Look, Seen, Watched},
     id::{
         BlobId, ChatId, DeviceId, EditId, MessageId, ProjectId, QuestionId, SecretRequestId,
-        SuggestionId, ThreadId, WaitId,
+        SpaceId, SuggestionId, ThreadId, WaitId,
     },
     pr::PrDetail,
     thread::{ActivityLog, Summary, ThreadTarget},
@@ -453,7 +453,33 @@ pub struct GetVersion {
 
 endpoint!(GetVersion: GET "/v2/threads/{thread}/blobs/{blob}/{version}" (thread, blob, version), Read => Passed);
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TargetKind {
+    Project,
+    Chat,
+    Space,
+}
+
+impl TargetKind {
+    pub fn matches(self, target: ThreadTarget) -> bool {
+        match self {
+            Self::Project => target.project().is_some(),
+            Self::Chat => target.is_chat(),
+            Self::Space => target.space().is_some(),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Project => "project",
+            Self::Chat => "chat",
+            Self::Space => "space",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchThreads {
     #[serde(default)]
     pub words: String,
@@ -461,6 +487,10 @@ pub struct SearchThreads {
     pub project: Option<ProjectId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat: Option<ChatId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space: Option<SpaceId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<TargetKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -471,12 +501,20 @@ pub struct SearchThreads {
 
 impl SearchThreads {
     pub fn target(&self) -> Option<ThreadTarget> {
-        only_target(self.project, self.chat)
+        self.space
+            .map(ThreadTarget::Space)
+            .or_else(|| only_target(self.project, self.chat))
+    }
+
+    pub fn matches_target(&self, target: ThreadTarget) -> bool {
+        self.target().is_none_or(|only| target == only)
+            && self.kind.is_none_or(|kind| kind.matches(target))
     }
 
     pub fn only_in(&mut self, target: Option<ThreadTarget>) {
         self.project = target.and_then(|its| its.project());
         self.chat = target.and_then(|its| its.chat());
+        self.space = target.and_then(|its| its.space());
     }
 }
 

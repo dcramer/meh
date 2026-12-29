@@ -165,6 +165,21 @@ fn a_chat_is_only_reached_by_a_device_that_has_it() {
         let its = Listed::new(gpu, work, summary);
         index.threads.insert(thread, its);
     }
+    let [own_space, work_space] = [5, 6].map(SpaceId::made_at);
+    index.state.spaces.insert(
+        own_space,
+        meh_link::shared::SpaceRef {
+            name: "Personal".into(),
+            group: None,
+        },
+    );
+    index.state.spaces.insert(
+        work_space,
+        meh_link::shared::SpaceRef {
+            name: "Work".into(),
+            group: Some("Work".into()),
+        },
+    );
     let may = |what: WorkerRequest| authorization::may_ask(&index, gpu, &what).is_ok();
 
     let searches = |chat: Option<ChatId>| {
@@ -172,15 +187,41 @@ fn a_chat_is_only_reached_by_a_device_that_has_it() {
             words: "race".into(),
             chat,
             project: None,
+            space: None,
+            kind: None,
             file: None,
             knows_spaces: true,
             knows_chats: true,
         };
-        may(worker_rpc::Search { search }.into())
+        may(worker_rpc::Search {
+            search,
+            in_group_of: None,
+        }
+        .into())
     };
     assert!(searches(Some(work)));
     assert!(!searches(Some(own)));
     assert!(!searches(None), "it never searches everywhere");
+
+    let searches_space = |space: Option<SpaceId>, in_group_of: Option<ThreadTarget>| {
+        let search = SearchThreads {
+            words: "race".into(),
+            space,
+            knows_spaces: true,
+            knows_chats: true,
+            ..SearchThreads::default()
+        };
+        may(worker_rpc::Search {
+            search,
+            in_group_of,
+        }
+        .into())
+    };
+    assert!(searches_space(Some(work_space), None));
+    assert!(!searches_space(Some(own_space), None));
+    assert!(searches_space(None, Some(work_space.into())));
+    assert!(!searches_space(None, Some(own_space.into())));
+    assert!(!searches_space(Some(own_space), Some(work_space.into())));
 
     let finishes = |from_chat: ChatId| {
         let finished = Finished {

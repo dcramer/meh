@@ -2032,4 +2032,66 @@ pub(crate) mod tests {
         assert_eq!(say(None).unwrap(), "1 needs you");
         assert_eq!(say(Some(late)), None);
     }
+
+    #[test]
+    fn an_adopted_chat_nests_under_its_space_and_returns_top_level_when_detached() {
+        let mut bench = Bench::new();
+        bench.index.state.advanced.spaces = true;
+        let (_space_id, space_thread) = bench.space("Launch");
+        let chat_room = bench.chats_in(None);
+        let chat_thread = bench.chat(chat_room, "songs-of-syx");
+        bench
+            .index
+            .threads
+            .get_mut(&chat_thread)
+            .unwrap()
+            .summary
+            .patch("running", true);
+        let info = bench.index.workers[&bench.worker].clone();
+        let updated = bench.index.threads[&chat_thread]
+            .clone()
+            .on(chat_thread, Some(&info));
+        bench.index.threads.insert(chat_thread, updated);
+
+        let showing = Showing {
+            other_expanded: true,
+            ..Showing::default()
+        };
+        assert_eq!(
+            lines(&sections(&bench.index, &showing, 0)),
+            ["spaces", "  Launch", "recent", "  songs-of-syx"]
+        );
+
+        bench
+            .index
+            .threads
+            .get_mut(&chat_thread)
+            .unwrap()
+            .summary
+            .parent = Some(space_thread);
+        let nested = sections(&bench.index, &showing, 0);
+        assert_eq!(lines(&nested), ["spaces", "  Launch"]);
+        assert_eq!(nested[0].rows[0].state, State::Working);
+        let children = subthreads::of(&bench.index, space_thread);
+        assert_eq!(children[&chat_thread].title, "songs-of-syx");
+        assert_eq!(children[&chat_thread].project.as_deref(), Some("Chats"));
+        assert_eq!(
+            subthreads::section(&bench.index, space_thread, &BTreeSet::new(), 0)
+                .unwrap()
+                .total,
+            1
+        );
+
+        bench
+            .index
+            .threads
+            .get_mut(&chat_thread)
+            .unwrap()
+            .summary
+            .parent = None;
+        assert_eq!(
+            lines(&sections(&bench.index, &showing, 0)),
+            ["spaces", "  Launch", "recent", "  songs-of-syx"]
+        );
+    }
 }

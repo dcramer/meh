@@ -8,7 +8,10 @@ use meh_link::api::{
     threads::{ArchiveThread, DetachThread},
     worker_rpc,
 };
-use meh_proto::event::{Archived, Sender};
+use meh_proto::{
+    event::{Archived, Sender},
+    id::SpaceId,
+};
 use std::cell::Cell;
 
 fn id_of(at: u64) -> ThreadId {
@@ -220,15 +223,76 @@ async fn a_coordinator_only_adopts_what_it_could_have_started() {
     let refused = its.adopts(in_web).await.unwrap_err();
     assert!(refused.ends_with("in one of the same group"), "{refused}");
     let chat = ChatId::made_at(3);
+    let work_chat = ChatId::made_at(4);
+    let space = SpaceId::made_at(5);
+    let space_on_far = SpaceId::made_at(6);
+    let in_space = id_of(20);
+    let space_thread = id_of(16);
     let edited = its.home.bench.edits(|state| {
         state
             .chats
             .insert(chat, meh_link::shared::ChatRoom::default());
+        state.chats.insert(
+            work_chat,
+            meh_link::shared::ChatRoom {
+                group: Some("Work".into()),
+                ..meh_link::shared::ChatRoom::default()
+            },
+        );
     });
     edited.unwrap();
-    its.has_in(chat, &its.home.far, in_web, |_| {});
-    let refused = its.adopts(in_web).await.unwrap_err();
-    assert_eq!(refused, "a chat can't be adopted");
+    its.home
+        .gateway
+        .with(|core| {
+            core.save(crate::While::ItsTheGateway, crate::Keep::ForSure, |step| {
+                let put = |step: &mut crate::Step,
+                           id: SpaceId,
+                           thread_id: ThreadId,
+                           owner_device_id: DeviceId,
+                           name: &str| {
+                    crate::components::spaces::put(
+                        step,
+                        id,
+                        &meh_link::api::SpaceSummary {
+                            thread_id,
+                            group: None,
+                            owner_device_id,
+                            name: name.into(),
+                            icon: None,
+                            linked_projects: Default::default(),
+                            inputs_rev: 1,
+                            has_begun: true,
+                            unavailable: false,
+                            deleting: false,
+                        },
+                    )
+                };
+                put(step, space, space_thread, its.home.near.id, "Launch")?;
+                put(step, space_on_far, in_space, its.home.far.id, "Other")
+            })
+        })
+        .unwrap();
+    let in_work_chat = id_of(19);
+    its.has_in(work_chat, &its.home.far, in_work_chat, |_| {});
+    let refused = its.adopts(in_work_chat).await.unwrap_err();
+    assert!(refused.ends_with("in one of the same group"), "{refused}");
+
+    its.has_in(space_on_far, &its.home.far, in_space, |_| {});
+    let refused = its.adopts(in_space).await.unwrap_err();
+    assert_eq!(refused, "a space can't be adopted");
+
+    let chat_thread = id_of(15);
+    its.has_in(chat, &its.home.far, chat_thread, |_| {});
+    its.adopts(chat_thread).await.unwrap();
+    assert_eq!(its.parent_of(chat_thread), Some(coordinator()));
+
+    let chat_for_space = id_of(17);
+    its.has_in(space, &its.home.near, space_thread, |_| {});
+    its.has_in(chat, &its.home.far, chat_for_space, |_| {});
+    its.asks(its.home.near.id, chat_for_space, Some(space_thread))
+        .await
+        .unwrap();
+    assert_eq!(its.parent_of(chat_for_space), Some(space_thread));
 
     web_is(|_| {});
     its.has_in(web, &its.home.far, in_web, |_| {});
@@ -237,6 +301,10 @@ async fn a_coordinator_only_adopts_what_it_could_have_started() {
         let refused = its.adopts(thread).await.unwrap_err();
         assert!(refused.contains("a thread in a sandbox"), "{refused}");
     }
+    let sandbox_chat = id_of(18);
+    its.has_in(chat, &its.home.far, sandbox_chat, |_| {});
+    let refused = its.adopts(sandbox_chat).await.unwrap_err();
+    assert!(refused.contains("a thread in a sandbox"), "{refused}");
     its.near_has(below(), |its| its.is_sandboxed = true);
     its.adopts(below()).await.unwrap();
     its.near_has(coordinator(), |_| {});

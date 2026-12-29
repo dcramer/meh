@@ -11,6 +11,7 @@ use meh_proto::{
     event::{Event, EventKind, Step, StepKind, StepStatus},
     excerpt,
     id::{MessageId, ThreadId},
+    thread::ThreadTarget,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use std::{cell::OnceCell, collections::HashMap, ops::Range};
@@ -233,21 +234,35 @@ fn query(words: &str) -> Option<String> {
     (!words.is_empty()).then(|| words.join(" "))
 }
 
-const SAID: &str = "SELECT said.id, said.thread, said.seq, said.at_ms, said.by
+const SAID: &str = "SELECT said.id, said.thread, said.seq, said.at_ms, said.by,
+         threads.project, threads.chat, threads.space
      FROM said_index CROSS JOIN said ON said.id = said_index.rowid
      CROSS JOIN threads ON threads.id = said.thread
      WHERE said_index MATCH ?1 AND (?2 IS NULL OR threads.project = ?2)
          AND (?4 IS NULL OR threads.chat = ?4)
+         AND (?5 IS NULL OR threads.space = ?5)
+         AND (?6 IS NULL
+             OR (?6 = 'project' AND threads.project IS NOT NULL)
+             OR (?6 = 'chat' AND threads.chat IS NOT NULL)
+             OR (?6 = 'space' AND threads.space IS NOT NULL))
+         AND (?7 = 1 OR threads.space IS NULL)
          AND (?3 IS NULL OR said.thread IN (
              SELECT thread FROM said INDEXED BY said_by_file
              WHERE files IS NOT NULL AND instr(lower(files), lower(?3))
          ))
      ORDER BY said_index.rowid DESC";
 
-const CHANGED: &str = "SELECT said.id, said.thread, said.seq, said.at_ms, said.by
+const CHANGED: &str = "SELECT said.id, said.thread, said.seq, said.at_ms, said.by,
+         threads.project, threads.chat, threads.space
      FROM said INDEXED BY said_by_file CROSS JOIN threads ON threads.id = said.thread
      WHERE ?1 IS NULL AND (?2 IS NULL OR threads.project = ?2)
          AND (?4 IS NULL OR threads.chat = ?4)
+         AND (?5 IS NULL OR threads.space = ?5)
+         AND (?6 IS NULL
+             OR (?6 = 'project' AND threads.project IS NOT NULL)
+             OR (?6 = 'chat' AND threads.chat IS NOT NULL)
+             OR (?6 = 'space' AND threads.space IS NOT NULL))
+         AND (?7 = 1 OR threads.space IS NULL)
          AND files IS NOT NULL AND instr(lower(files), lower(?3))
      ORDER BY said.id DESC";
 
@@ -337,13 +352,36 @@ impl Marks {
     }
 }
 
+fn row_target(row: &rusqlite::Row<'_>) -> Result<Option<ThreadTarget>> {
+    let project: Option<String> = row.get(5)?;
+    let chat: Option<String> = row.get(6)?;
+    let space: Option<String> = row.get(7)?;
+    Ok(match (project, chat, space) {
+        (Some(id), None, None) => id.parse().ok().map(ThreadTarget::Project),
+        (None, Some(id), None) => id.parse().ok().map(ThreadTarget::Chat),
+        (None, None, Some(id)) => id.parse().ok().map(ThreadTarget::Space),
+        _ => None,
+    })
+}
+
 impl Reads<'_> {
     pub fn search(&self, search: &SearchThreads) -> Result<Vec<Hit>> {
+        self.search_in(search, None)
+    }
+
+    pub fn search_in(
+        &self,
+        search: &SearchThreads,
+        targets: Option<&[ThreadTarget]>,
+    ) -> Result<Vec<Hit>> {
         let wanted = query(&search.words);
         let file = search.file.as_deref().map(str::trim);
         let file = file.filter(|file| !file.is_empty());
         let project = search.project.map(|project| project.to_string());
         let chat = search.chat.map(|chat| chat.to_string());
+        let space = search.space.map(|space| space.to_string());
+        let kind = search.kind.map(|kind| kind.as_str());
+        let knows_spaces = i64::from(search.knows_spaces);
         let all = match (&wanted, file) {
             (Some(_), _) => SAID,
             (None, Some(_)) => CHANGED,
@@ -351,11 +389,24 @@ impl Reads<'_> {
         };
         let _at_one_moment = self.db.unchecked_transaction()?;
         let mut all = self.db.prepare_cached(all)?;
-        let mut rows = all.query(params![wanted, project, file, chat])?;
+        let mut rows = all.query(params![
+            wanted,
+            project,
+            file,
+            chat,
+            space,
+            kind,
+            knows_spaces
+        ])?;
         let mut found = Found::default();
         while !found.is_enough()
             && let Some(row) = rows.next()?
         {
+            if let Some(allowed) = targets
+                && !row_target(row)?.is_some_and(|target| allowed.contains(&target))
+            {
+                continue;
+            }
             let Ok(thread) = row.get::<_, String>(1)?.parse() else {
                 continue;
             };

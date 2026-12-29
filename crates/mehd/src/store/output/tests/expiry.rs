@@ -91,6 +91,8 @@ fn finds(store: &Store, words: &str) -> bool {
         knows_chats: true,
         words: words.into(),
         project: None,
+        space: None,
+        kind: None,
         file: None,
         knows_spaces: true,
     };

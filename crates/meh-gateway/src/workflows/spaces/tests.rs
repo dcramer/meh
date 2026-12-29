@@ -951,6 +951,8 @@ async fn an_older_app_finds_words_only_where_it_can_look() {
             knows_chats: true,
             words: "race".into(),
             project: None,
+            space: None,
+            kind: None,
             file: None,
             knows_spaces,
         };

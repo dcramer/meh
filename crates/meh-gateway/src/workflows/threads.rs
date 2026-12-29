@@ -30,7 +30,9 @@ pub use panel_actions::{TOO_MUCH, does_whats_clicked};
 pub use read_state::{Unheard, hear, read, read_thread, see_in_panel};
 pub use reading::{follow_thread, list_events, list_turns};
 pub use reparent::{adopt_thread, detach_thread, detaches};
-pub use searching::{search_threads, searches};
+#[cfg(test)]
+pub use searching::searches;
+pub use searching::{search_threads, searches_in_group};
 pub use sending::{
     GIVES_UP_AFTER, Sent, begin_edit, edit_message, leave_edit, passes, passes_once_its_back,
     remove_message, send_message, send_or_queue, send_paused, starts_in_others, streams_files,

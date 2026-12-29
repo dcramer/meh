@@ -211,7 +211,7 @@
           "name": "project",
           "kind": "string",
           "required": false,
-          "about": "Project name or repo (from project_list) if not yours. Optional for links or full IDs"
+          "about": "Project name or repo (from project_list), \"chats\", or a Space name if not yours. Optional for links, full IDs, or from a Space"
         }
       ]
     },
@@ -271,13 +271,13 @@
           "name": "project",
           "kind": "string",
           "required": false,
-          "about": "Project name or repo (from project_list) if not yours. Optional for links or full IDs"
+          "about": "Project name or repo (from project_list), \"chats\", or a Space name if not yours. Optional for links, full IDs, or from a Space"
         }
       ]
     },
     {
       "name": "thread_search",
-      "about": "Search a project's open and archived threads (messages, answers, commands, changed files, PRs), newest first. Pass words, file, or both.",
+      "about": "Search open and archived threads (messages, answers, commands, changed files, PRs), newest first. Pass words, file, or both.",
       "arguments": [
         {
           "name": "words",
@@ -292,10 +292,22 @@
           "about": "Path substring of a changed file to filter by. Required if words is omitted"
         },
         {
+          "name": "scope",
+          "kind": "enum",
+          "required": false,
+          "about": "\"project\" (default in a project), \"chats\", \"spaces\", or \"all\" (default in a Space)",
+          "values": [
+            "project",
+            "chats",
+            "spaces",
+            "all"
+          ]
+        },
+        {
           "name": "project",
           "kind": "string",
           "required": false,
-          "about": "Project name or repo (from project_list) to query instead of yours"
+          "about": "Project name or repo (from project_list), \"chats\", or a Space name to query instead of yours"
         },
         {
           "name": "limit",
@@ -307,23 +319,32 @@
     },
     {
       "name": "thread_list",
-      "about": "List open subthreads or all open threads in a project, with their thread identifiers and states. For archived threads, use thread_search.",
+      "about": "List open subthreads, project threads, standalone chats, spaces, or all accessible threads, with their identifiers and states. For archived threads, use thread_search.",
       "arguments": [
         {
           "name": "scope",
           "kind": "enum",
           "required": false,
-          "about": "\"children\" (your subthreads, default) or \"project\" (all open threads). Always \"project\" when querying another project",
+          "about": "\"children\" (your subthreads, default), \"project\", \"chats\", \"spaces\", or \"all\". Defaults to \"project\" with project, or \"all\" with device",
           "values": [
             "children",
-            "project"
+            "project",
+            "chats",
+            "spaces",
+            "all"
           ]
         },
         {
           "name": "project",
           "kind": "string",
           "required": false,
-          "about": "Project name or repo (from project_list) to query instead of yours"
+          "about": "Project name or repo (from project_list), \"chats\", or a Space name to query instead of yours"
+        },
+        {
+          "name": "device",
+          "kind": "string",
+          "required": false,
+          "about": "Filter to threads running on this device (name or ID)"
         },
         {
           "name": "limit",
@@ -341,7 +362,7 @@
     },
     {
       "name": "thread_adopt",
-      "about": "Take ownership of an open thread (and its subthreads) so its results and questions come to you. Only use when the person asks you to coordinate it. To message a thread, use thread_send.",
+      "about": "Take ownership of an open thread or standalone chat (and its subthreads) so its results and questions come to you. Only use when the person asks you to coordinate it. To message a thread, use thread_send.",
       "arguments": [
         {
           "name": "thread",
@@ -353,7 +374,7 @@
           "name": "project",
           "kind": "string",
           "required": false,
-          "about": "Project name or repo (from project_list) if not yours. Optional for links or full IDs"
+          "about": "Project name or repo (from project_list), \"chats\", or a Space name if not yours. Optional for links, full IDs, or from a Space"
         }
       ]
     },

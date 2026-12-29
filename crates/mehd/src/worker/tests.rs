@@ -1479,6 +1479,8 @@ async fn looking_something_up_never_waits_for_what_is_being_saved() {
         knows_chats: true,
         words: "axe".into(),
         project: None,
+        space: None,
+        kind: None,
         file: None,
         knows_spaces: true,
     };

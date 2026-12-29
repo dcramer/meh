@@ -12,6 +12,7 @@ use meh_link::{
         worker_rpc::{self, KnownThread},
     },
     legacy_chats::Retarget,
+    placement,
     rpc::{RpcError, RpcErrorKind, RpcRequest, RpcResult, read},
 };
 use meh_proto::{
@@ -264,6 +265,32 @@ impl LocalDevice {
         }
         let related = with_families(&all, target);
         local.retain(|id, _| related.contains(id));
+        Ok(self.merge_project_threads(self.list_threads(local), known))
+    }
+
+    pub async fn group_threads(
+        &self,
+        target: impl Into<ThreadTarget>,
+    ) -> Result<ProjectThreads, WorkerError> {
+        let target = target.into();
+        let asked = worker_rpc::Threads {
+            target,
+            only: None,
+            in_its_group: true,
+            with_families: true,
+        };
+        let known = self.ask_threads(asked).await;
+        let state = self.state();
+        let mut local = self.worker().all()?;
+        for (id, its) in known.iter().flatten() {
+            if let Some((_, summary)) = local.get_mut(id) {
+                summary.parent = its.listed.summary.parent;
+            }
+        }
+        local.retain(|_, (its, _)| {
+            (*its == target || placement::shares_a_group(&state, target, *its))
+                && (its.space().is_none() || state.advanced.spaces || *its == target)
+        });
         Ok(self.merge_project_threads(self.list_threads(local), known))
     }
 

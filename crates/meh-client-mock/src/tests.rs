@@ -253,6 +253,8 @@ async fn mock_serves_search_usage_load_notifications_blobs_and_settings() {
         knows_chats: true,
         words: "invoice".into(),
         project: None,
+        space: None,
+        kind: None,
         file: None,
         knows_spaces: true,
     });

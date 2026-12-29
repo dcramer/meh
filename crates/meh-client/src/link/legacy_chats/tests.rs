@@ -79,6 +79,8 @@ async fn an_older_gateway_sees_project_filters_and_returns_chats_everywhere() {
         file: None,
         project: None,
         chat: Some(chat),
+        space: None,
+        kind: None,
         knows_spaces: true,
         knows_chats: true,
     };

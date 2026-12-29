@@ -1349,7 +1349,7 @@ impl Fake for Mock {
             if !log.target.is_shown_if(search.knows_spaces) {
                 continue;
             }
-            if search.target().is_some_and(|only| log.target != only) {
+            if !search.matches_target(log.target) {
                 continue;
             }
             let mut matches = vec![];

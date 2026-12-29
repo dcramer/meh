@@ -98,6 +98,8 @@ fn search(reads: Reads<'_>, words: &str) -> Vec<Hit> {
         knows_chats: true,
         words: words.into(),
         project: None,
+        space: None,
+        kind: None,
         file: None,
         knows_spaces: true,
     };

@@ -189,7 +189,11 @@ requests! {
             #[serde(default, skip_serializing_if = "Option::is_none")]
             text_offset: Option<usize>,
         } => String;
-        Search { search: super::threads::SearchThreads } => Vec<search::Hit>;
+        Search {
+            search: super::threads::SearchThreads,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            targets: Option<Vec<thread::ThreadTarget>>,
+        } => Vec<search::Hit>;
         Commits { thread: ThreadId } => super::Commits;
         Finished { finished: super::Finished } => ();
         ArchiveWithParent { thread: ThreadId } => ();

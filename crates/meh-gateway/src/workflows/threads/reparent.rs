@@ -29,8 +29,6 @@ enum CantAdopt {
     HasAParent,
     #[error("a thread can't adopt itself or one above it")]
     IsAbove,
-    #[error("a chat can't be adopted")]
-    IsAChat,
     #[error("a space can't be adopted")]
     IsASpace,
     #[error("a thread can only adopt others in its project, or in one of the same group")]
@@ -110,10 +108,9 @@ fn may_adopt(
             has_a_parent.is_some_and(|parent| index.threads.contains_key(&parent)),
             CantAdopt::HasAParent,
         ),
-        (its.target.is_chat(), CantAdopt::IsAChat),
         (its.target.space().is_some(), CantAdopt::IsASpace),
         (
-            !is_in_its_project && !placement::is_beside(&index.state, own.target, its.target),
+            !is_in_its_project && !placement::shares_a_group(&index.state, own.target, its.target),
             CantAdopt::NotBeside,
         ),
         (

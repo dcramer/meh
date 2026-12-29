@@ -11,7 +11,7 @@ use crate::{
         notifications, permissions, reports, settings_areas,
         spaces::takes_snapshot,
         threads::{
-            GIVES_UP_AFTER, Sent, adopt_thread, passes, searches, send_or_queue, starts,
+            GIVES_UP_AFTER, Sent, adopt_thread, passes, searches_in_group, send_or_queue, starts,
             stays_open_at_the_gateway, waits_for_a_check,
         },
         views::{reads_panel, tries_extension},
@@ -197,10 +197,14 @@ impl AgentGateway {
         threads::enclosed(&self.gateway, asked).await
     }
 
-    pub async fn search(&self, search: &SearchThreads) -> Result<Searched> {
+    pub async fn search(
+        &self,
+        search: &SearchThreads,
+        in_group_of: Option<ThreadTarget>,
+    ) -> Result<Searched> {
         let Self { gateway, device } = self;
         let by = gateway.admits_worker(*device)?;
-        let mut answers = searches(gateway, &by.into(), search);
+        let mut answers = searches_in_group(gateway, &by.into(), search, in_group_of);
         let mut searched = Searched::default();
         while let Some(results) = answers.recv().await {
             searched.take(results);

@@ -83,15 +83,18 @@ impl Shell {
                 (Some(within), opens)
             }
         };
-        let elsewhere = meh_client::target_elsewhere(index, thread);
-        let elsewhere = elsewhere
-            .and_then(|target| target.project())
-            .map(|project| {
-                let name = meh_client::project_name(index, project);
-                let aloud = format!("{name} settings");
-                let part = part("project", project_mark(project.into()), name, aloud);
-                (part.flex_none().max_w(relative(0.35)), At::Project(project))
-            });
+        let elsewhere = meh_client::target_elsewhere(index, thread).map(|target| {
+            let name = meh_client::project_name(index, target);
+            let aloud = match target.project() {
+                Some(_) => format!("{name} settings"),
+                None => name.clone(),
+            };
+            let part = part("project", project_mark(target), name, aloud);
+            (
+                part.flex_none().max_w(relative(0.35)),
+                target.project().map(At::Project),
+            )
+        });
         let is_in_one = index.lives_in(thread) == Some(HabitatKind::Sandbox);
         let room = is_in_one.then(|| {
             div()
@@ -136,7 +139,10 @@ impl Shell {
             Some(to) => go(within, to),
             None => within,
         });
-        let elsewhere = elsewhere.map(|(part, to)| go(part, to));
+        let elsewhere = elsewhere.map(|(part, opens)| match opens {
+            Some(to) => go(part, to),
+            None => part,
+        });
         let device = device.map(|(part, to)| go(part, to));
         let pr = pr.map(|(part, has_several)| {
             self.lead(part, cx).on_click(cx.listener(

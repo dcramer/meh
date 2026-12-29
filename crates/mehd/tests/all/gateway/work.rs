@@ -63,10 +63,17 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
             knows_chats: true,
             words: "one".into(),
             project,
+            space: None,
+            kind: None,
             file: None,
             knows_spaces: true,
         };
-        local_device.ask(worker_rpc::Search { search }).await
+        local_device
+            .ask(worker_rpc::Search {
+                search,
+                in_group_of: None,
+            })
+            .await
     };
     let send = async |thread, from: Option<ThreadId>| {
         let from = from.map(|thread| Sender {
