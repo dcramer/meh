@@ -12,7 +12,10 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use tokio::{sync::Mutex, time::timeout};
+use tokio::{
+    sync::Mutex,
+    time::{Instant, timeout},
+};
 
 const LONGEST_VISIT: Duration = Duration::from_secs(60);
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
@@ -40,6 +43,7 @@ pub struct Visits {
 pub struct Visited {
     pub known: KnownRepository,
     pub clone: RepositoryClone,
+    pub began: Instant,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -139,7 +143,7 @@ impl GitHub {
             folder,
             removed,
         } = turn;
-        let kept = removed.clone();
+        let (kept, began) = (removed.clone(), Instant::now());
         let visit = async {
             let unknown = KnownRepository::default();
             let known = match self.look(repository, &unknown, sign_in, true).await {
@@ -162,7 +166,13 @@ impl GitHub {
             let clone = Clones::new(folder).open(remote, known.id).await;
             let clone = clone.map_err(|error| Error::Refused(error.to_string()))?;
             let clone = clone.removed_with(kept);
-            reads(Visited { known, clone }).await.map(Visit::Read)
+            reads(Visited {
+                known,
+                clone,
+                began,
+            })
+            .await
+            .map(Visit::Read)
         };
         let visited = timeout(LONGEST_VISIT, visit).await;
         if let Err(error) = meh_telemetry::blocking(move || drop(removed)).await {

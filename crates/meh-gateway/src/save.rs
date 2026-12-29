@@ -39,7 +39,11 @@ use meh_link::{
 };
 use meh_proto::id::{DeviceId, KeyId, ProfileId, ProjectId, ThreadId};
 use rusqlite::Connection;
-use std::{collections::BTreeSet, time::Duration};
+use std::{
+    any::{Any, TypeId},
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 use tokio::sync::{OwnedSemaphorePermit, broadcast::Receiver, watch};
 
 pub trait Part: Sized + 'static {
@@ -100,6 +104,7 @@ pub struct Step<'a> {
     links: &'a Links,
     replaced: Option<ReplaceDevice>,
     later: Vec<Later>,
+    staged: BTreeMap<TypeId, Box<dyn Any>>,
     ended: Vec<DeviceId>,
     news: Vec<News>,
     lines: Vec<String>,
@@ -224,6 +229,14 @@ impl<'a> Step<'a> {
     pub fn change<P: Part>(&mut self, change: impl FnOnce(&mut P) + 'static) {
         let later = |all: &mut Components| change(P::of_mut(all));
         self.later.push(Box::new(later));
+    }
+
+    pub fn stage<T: Any>(&mut self, now: T) {
+        self.staged.insert(TypeId::of::<T>(), Box::new(now));
+    }
+
+    pub fn staged<T: Any>(&self) -> Option<&T> {
+        self.staged.get(&TypeId::of::<T>())?.downcast_ref()
     }
 
     pub fn tx(&self) -> &Tx<'a> {
@@ -606,6 +619,7 @@ impl Core {
                 links,
                 replaced: None,
                 later: vec![],
+                staged: BTreeMap::new(),
                 ended: vec![],
                 news: vec![],
                 lines: vec![],

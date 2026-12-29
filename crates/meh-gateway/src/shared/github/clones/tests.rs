@@ -256,9 +256,10 @@ async fn a_visit_nobody_waits_for_leaves_no_files_once_its_last_read_ends() {
     let (ends, is_over) = std::sync::mpsc::channel::<()>();
     let (kept, was_there) = std::sync::mpsc::channel();
     let turn = home.github.waits_for_turn(SignInUse::Never).await.unwrap();
-    let visit = home
-        .github
-        .visit(turn, "acme/tools", async |Visited { known, clone }| {
+    let visit = home.github.visit(
+        turn,
+        "acme/tools",
+        async |Visited { known, clone, .. }| {
             clone.tree(&known.commit).await.unwrap();
             let work = clone.blocking(move |folder| {
                 is_reading.send(()).unwrap();
@@ -269,7 +270,8 @@ async fn a_visit_nobody_waits_for_leaves_no_files_once_its_last_read_ends() {
             });
             work.await.unwrap();
             Ok(())
-        });
+        },
+    );
     tokio::select! {
         _ = visit => panic!("it's still reading"),
         begun = reads => begun.unwrap(),
@@ -298,7 +300,7 @@ async fn a_visit_they_said_yes_to_doesnt_wait_for_one_without_a_yes() {
     let turn = github.waits_for_turn(SignInUse::Never);
     let turn = turn.await.unwrap();
     let visit = github.visit(turn, "acme/tools", async |its| {
-        let Visited { known, clone } = its;
+        let Visited { known, clone, .. } = its;
         clone.tree(&known.commit).await.unwrap();
         let turn = github.waits_for_turn(SignInUse::Always).await.unwrap();
         let approved = github.visit(turn, "acme/tools", async |its| {

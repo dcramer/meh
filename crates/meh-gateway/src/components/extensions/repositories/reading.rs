@@ -26,15 +26,16 @@ pub enum RunsSql {
 
 pub enum Unreadable {
     ForNow(Error),
-    AsLongAsItsThis(String),
+    AsLongAsItsThis { why: String, has_skills: bool },
 }
 
 impl From<CloneError> for Unreadable {
     fn from(error: CloneError) -> Self {
         match error {
-            CloneError::TooBig | CloneError::TooManyFiles => {
-                Self::AsLongAsItsThis(error.to_string())
-            }
+            CloneError::TooBig | CloneError::TooManyFiles => Self::AsLongAsItsThis {
+                why: error.to_string(),
+                has_skills: false,
+            },
             CloneError::NoSuchCommit => Self::ForNow(Error::NotFound(error.to_string())),
             CloneError::ForNow(error) => Self::ForNow(error),
         }
@@ -45,7 +46,7 @@ impl From<Unreadable> for Error {
     fn from(why: Unreadable) -> Self {
         match why {
             Unreadable::ForNow(error) => error,
-            Unreadable::AsLongAsItsThis(why) => Self::Refused(why),
+            Unreadable::AsLongAsItsThis { why, .. } => Self::Refused(why),
         }
     }
 }
@@ -252,13 +253,13 @@ pub async fn read(
     let mut folders = folders(&tree);
     if folders.len() > MOST_EXTENSIONS {
         let why = format!("it has over {MOST_EXTENSIONS} extensions");
-        return Err(Unreadable::AsLongAsItsThis(why));
+        return Err(Unreadable::AsLongAsItsThis { why, has_skills });
     }
     let together = |error| match error {
         CloneError::TooBig => {
             let most = LARGEST_REPOSITORY / 1024 / 1024;
             let why = format!("its extensions are over {most} MB together");
-            Unreadable::AsLongAsItsThis(why)
+            Unreadable::AsLongAsItsThis { why, has_skills }
         }
         error => error.into(),
     };

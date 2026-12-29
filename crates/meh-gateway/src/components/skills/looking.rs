@@ -2,14 +2,19 @@ use super::{
     State, change_one, copies,
     copies::{Place, Written},
     from_github::{self, LONGEST_LOOK, Opened, Unusable, unsaved},
+    is_there,
     model::{self, AtGitHub, WITH_ITS_ACCOUNT},
     settle, whose,
 };
 use crate::{
-    Gateway, Keep, Result, View, While,
+    Gateway, Keep, Result, Step, View, While,
     base::work::{Did, Every, Failed, Job, Next, Then},
     now_ms,
-    shared::repositories::{self, Head, Reader},
+    shared::{
+        github::Visited,
+        permissions::Look,
+        repositories::{self, Head, Reader},
+    },
 };
 use meh_daemon_common::packs::listed::Listed;
 use meh_link::{
@@ -213,6 +218,7 @@ fn as_long_as_its_this(why: String, looked_ms: u64) -> Failed {
 }
 
 type Found = (Listed, Vec<Written>);
+type Kept = (Listed, Vec<(Place, u64)>);
 
 fn has_looked(
     gateway: &Gateway,
@@ -229,51 +235,137 @@ fn has_looked(
             core.view().work(|work| work.again(&key(from)));
             return Ok(());
         }
-        let mut kept = vec![];
         core.save(While::ItsTheGateway, Keep::Soon, |step| {
-            let at = AtGitHub {
-                id: head.id,
-                is_private: head.needs_sign_in(),
-                name: head.name,
-                commit: head.commit,
-                looked_ms: head.looked_ms,
-                refused,
-            };
-            let listed = found.map(|(listed, copies)| {
-                let copies = copies.into_iter().map(Written::stays);
-                let copies = copies.collect::<std::io::Result<Vec<_>>>();
-                copies.map(|copies| (listed, copies)).map_err(unsaved)
+            let kept = found.map(|(listed, copies)| {
+                let kept = copies.into_iter().map(Written::stays);
+                let kept = kept.collect::<std::io::Result<Vec<_>>>();
+                kept.map(|kept| (listed, kept)).map_err(unsaved)
             });
-            let listed = listed.transpose()?.map(|(listed, copies)| {
-                kept = copies;
-                listed
-            });
-            settle(step, |all| {
-                change_one(all, from, |source| {
-                    source.leads_to(at.id.to_string());
-                    source.was_from(if at.is_private {
-                        WITH_ITS_ACCOUNT
-                    } else {
-                        &mark
-                    });
-                    source.at = Some(at);
-                    source.is_now_from(mark);
-                    match listed {
-                        Some(mut listed) => {
-                            listed.gone = source.not_in(&listed);
-                            source.lists(listed);
-                        }
-                        None => source.settles(),
-                    }
-                });
-            })
+            keeps_look(step, from, mark, head, (kept.transpose()?, refused))
         })?;
-        let mut view = core.view();
-        let copies = &mut view.mine_mut::<State>().copies;
-        kept.into_iter().for_each(|its| copies.has_kept(its));
         super::follow(&mut core.view());
         Ok(())
     })
+}
+
+fn keeps_look(
+    step: &mut Step,
+    from: &SkillOrigin,
+    mark: String,
+    head: Head,
+    (found, refused): (Option<Kept>, Option<String>),
+) -> Result<()> {
+    let at = AtGitHub {
+        id: head.id,
+        is_private: head.needs_sign_in(),
+        name: head.name,
+        commit: head.commit,
+        looked_ms: head.looked_ms,
+        refused,
+    };
+    let listed = found.map(|(listed, kept)| {
+        step.change(move |state: &mut State| {
+            kept.into_iter().for_each(|its| state.copies.has_kept(its));
+        });
+        listed
+    });
+    settle(step, |all| {
+        change_one(all, from, |source| {
+            source.leads_to(at.id.to_string());
+            source.was_from(if at.is_private {
+                WITH_ITS_ACCOUNT
+            } else {
+                &mark
+            });
+            source.at = Some(at);
+            source.is_now_from(mark);
+            match listed {
+                Some(mut listed) => {
+                    listed.gone = source.not_in(&listed);
+                    source.lists(listed);
+                }
+                None => source.settles(),
+            }
+        });
+    })
+}
+
+pub struct SkillsRead {
+    from: SkillOrigin,
+    mark: String,
+    head: Head,
+    before: Option<AtGitHub>,
+    found: Option<Found>,
+    refused: Option<String>,
+}
+
+fn stays_if_possible(written: Written) -> Option<(Place, u64)> {
+    let kept = written.stays();
+    kept.inspect_err(|error| {
+        tracing::warn!("exception.message" = %error, "couldn't keep a skill's files yet");
+    })
+    .ok()
+}
+
+impl SkillsRead {
+    pub async fn of(
+        look: &Look,
+        repository: &str,
+        Visited { known, clone, .. }: &Visited,
+    ) -> Option<Self> {
+        let head = Head {
+            id: known.id,
+            name: known.name.clone(),
+            commit: known.commit.clone(),
+            source: known.source?,
+            looked_ms: now_ms(),
+        };
+        let from = SkillOrigin::Repository(repository.to_owned());
+        let (mark, root, before) = look.view(|view| {
+            let mark = model::mark(head.id, head.needs_sign_in(), &view.index().github);
+            let state = view.mine::<State>();
+            let before = state.sources.get(&from).and_then(|its| its.at.clone());
+            (mark, state.copies.root().to_owned(), before)
+        });
+        let mark = mark?;
+        let read = from_github::read(clone, repository, &head.commit).await;
+        let (found, refused) = match read {
+            Ok(opened) => {
+                let written = written(&root, &from, &mark, opened).await;
+                (Some(written.ok()?), None)
+            }
+            Err(Unusable::HasNone(why)) => (Some(Found::default()), Some(why)),
+            Err(Unusable::AsLongAsItsThis(why)) => (None, Some(why)),
+            Err(Unusable::ForNow(_) | Unusable::CantSee(_)) => {
+                return None;
+            }
+        };
+        Some(Self {
+            from,
+            mark,
+            head,
+            before,
+            found,
+            refused,
+        })
+    }
+
+    pub fn keep(self, step: &mut Step) -> Result<()> {
+        let source = step.mine::<State>().sources.get(&self.from);
+        let now = source.and_then(|its| its.at.as_ref());
+        let is_another = now.is_some_and(|its| its.id != self.head.id);
+        let has_changed = is_another || now != self.before.as_ref();
+        let github = &step.index().github;
+        let mark = model::mark(self.head.id, self.head.needs_sign_in(), github);
+        if has_changed || !is_there(step, &self.from) || mark.as_ref() != Some(&self.mark) {
+            return Ok(());
+        }
+        let kept = self.found.map(|(listed, copies)| {
+            let kept = copies.into_iter().filter_map(stays_if_possible);
+            (listed, kept.collect())
+        });
+        keeps_look(step, &self.from, self.mark, self.head, (kept, self.refused))
+    }
 }
 
 pub(super) async fn written(

@@ -1,9 +1,12 @@
-use super::carrying_out::{CarriedOut, carry_out};
+use super::{
+    carrying_out::{CarriedOut, carry_out},
+    repository_look::{LookForRepository, install},
+};
 use crate::{
     Gateway, GatewayError, Result, View,
     components::{
         connectors::{self, AddServer},
-        extensions::{InstallExtension, InstallOffered, LookForRepository, install},
+        extensions::{InstallExtension, InstallOffered},
     },
     shared::{
         access::Caller,

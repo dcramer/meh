@@ -33,9 +33,9 @@ use std::{
 };
 
 pub use distribution::skill_archive_for_device;
-pub use looking::follows_a_connector;
 #[cfg(test)]
 pub use looking::look;
+pub use looking::{SkillsRead, follows_a_connector};
 pub use older::INTO_ONE_SYSTEM;
 pub use provider::{Fetching, Provider, Says, Unhad};
 pub use requests::{check, look_now, routes};
@@ -98,7 +98,8 @@ fn follows_github(all: &mut Sources, github: &GitHub) {
 }
 
 fn settle(step: &mut Step, change: impl FnOnce(&mut Sources)) -> Result<()> {
-    let before = step.mine::<State>().sources.clone();
+    let staged = step.staged::<Sources>().cloned();
+    let before = staged.unwrap_or_else(|| step.mine::<State>().sources.clone());
     let mut all = before.clone();
     change(&mut all);
     all.retain(|from, _| is_there(step, from));
@@ -119,6 +120,7 @@ fn settle(step: &mut Step, change: impl FnOnce(&mut Sources)) -> Result<()> {
         store::put(step.tx(), &before, &all)?;
         let now = all.clone();
         step.change(move |state: &mut State| state.sources = now);
+        step.stage(all.clone());
     }
     let held_up = &step.mine::<State>().held_up;
     let shown = shown(step.settings(), &step.index().github, &all, held_up);

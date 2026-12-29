@@ -649,6 +649,20 @@ async fn a_commit_that_cant_be_used_leaves_everything_at_the_one_before() {
 }
 
 #[tokio::test]
+async fn too_many_extensions_dont_keep_a_repositorys_skills_from_being_listed() {
+    let home = Home::with(Folder::new().panel("toy", "1")).await;
+    let has_skills = || home.gateway().index().state.skills.contains_key(ITS);
+    assert!(!has_skills());
+    let mut too_many = Folder::new().skill("ship");
+    for at in 0..=MOST_EXTENSIONS {
+        too_many = too_many.panel(&format!("t{at}"), "1");
+    }
+    home.commits(&too_many);
+    home.looks().await.unwrap_err();
+    assert!(has_skills());
+}
+
+#[tokio::test]
 async fn whats_offered_without_its_package_is_read_again() {
     let home = Home::with(Folder::new().panel("toy", "1")).await;
     home.changes(|step| {

@@ -5,7 +5,6 @@ mod installing;
 mod keeping;
 mod offers;
 mod repositories;
-mod repository_look;
 mod requests;
 mod shipped;
 mod store;
@@ -23,12 +22,12 @@ pub use databases::{
     live_revisions_from_view, validate_account_db_access, validate_package_migrations,
 };
 pub use drawings::sums as drawings;
-pub use finding::{install, listed_for_agents};
+pub use finding::{ExtensionWanted, Found, listed_for_agents};
 pub use installing::{InstallExtension, InstallOffered};
 #[cfg(test)]
 pub use keeping::put_files;
 pub use keeping::{fit, is_yours, keep_tried};
-pub use repository_look::LookForRepository;
+pub use repositories::{ToList, list as list_repository, skills_listing};
 #[cfg(test)]
 pub use requests::add_repository;
 pub use requests::{files_for_device, routes};

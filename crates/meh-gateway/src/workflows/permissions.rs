@@ -2,6 +2,7 @@ mod asking;
 mod carrying_out;
 mod changes;
 mod delivering;
+mod repository_look;
 mod signed_in;
 #[cfg(any(test, feature = "test"))]
 pub(crate) mod tests;

@@ -3,13 +3,12 @@ use super::{
     installing::{InstallExtension, InstallOffered, is_there},
     offers::{self, Offer},
     repositories::{self, Catalog, Entry, ISNT_THERE, ToList, trouble},
-    repository_look::{LookForRepository, read_for_agents},
     view_model::{is_hidden, state_for_agents},
 };
 use crate::{
     GatewayError, Result, View,
     shared::{
-        permissions::{AnyAction, AskedBy, Leads, Look},
+        permissions::{AnyAction, AskedBy, Leads},
         repositories::all_listed,
     },
 };
@@ -224,6 +223,7 @@ fn visited(its: ToList) -> Vec<Candidate> {
         has_skills,
         entries,
         mut packages,
+        refused: _,
     } = its;
     let mut all: Vec<_> = unusable(&entries, &known.name).collect();
     let catalog = Catalog {
@@ -405,33 +405,45 @@ fn chooses(
     }
 }
 
-pub async fn install(look: Look, by: AskedBy, wanted: ExtensionWanted) -> Result<Leads> {
-    let filled = |text: Option<String>| text.filter(|its| !its.trim().is_empty());
-    let extension = filled(wanted.extension);
-    let extension = extension.as_deref();
-    let Some(repository) = filled(wanted.repository) else {
-        let extension = Some(extension.ok_or_else(|| refused(NAME_ONE))?);
-        return look.view(|view| chooses(view, by, everywhere(view, by), (extension, None)));
-    };
-    let repository = repository_of(&repository).ok_or_else(|| refused(ISNT_A_REPOSITORY))?;
-    let which = (extension, Some(repository.as_str()));
-    let listed = look.view(|view| {
-        let listed = listed_as(view, by, &repository)?;
-        Some(in_listed(view, by, &listed).and_then(|all| chooses(view, by, all, which)))
-    });
-    if let Some(leads) = listed {
-        return leads;
+pub enum Found {
+    Leads(Leads),
+    IsntListed(String),
+}
+
+impl ExtensionWanted {
+    fn extension(&self) -> Option<&str> {
+        let its = self.extension.as_deref();
+        its.filter(|its| !its.trim().is_empty())
     }
-    let asks_next = AnyAction::new(&LookForRepository {
-        repository: repository.clone(),
-        asked_in: Some(by.project),
-    });
-    let wanted = (&*repository, &asks_next);
-    let found = look.read_public_repository(by.thread, wanted, read_for_agents);
-    let Some(found) = found.await? else {
-        return Ok(Leads::Asks(asks_next));
-    };
-    look.view(|view| chooses(view, by, visited(found), which))
+
+    pub fn find(&self, view: &View, by: AskedBy) -> Result<Found> {
+        let extension = self.extension();
+        let repository = self.repository.as_deref();
+        let Some(repository) = repository.filter(|its| !its.trim().is_empty()) else {
+            let extension = Some(extension.ok_or_else(|| refused(NAME_ONE))?);
+            let leads = chooses(view, by, everywhere(view, by), (extension, None));
+            return leads.map(Found::Leads);
+        };
+        let repository = repository_of(repository).ok_or_else(|| refused(ISNT_A_REPOSITORY))?;
+        let Some(listed) = listed_as(view, by, &repository) else {
+            return Ok(Found::IsntListed(repository));
+        };
+        let all = in_listed(view, by, &listed)?;
+        chooses(view, by, all, (extension, Some(&repository))).map(Found::Leads)
+    }
+
+    pub fn choose(
+        &self,
+        view: &View,
+        by: AskedBy,
+        (repository, found): (&str, ToList),
+    ) -> Result<Leads> {
+        if let Some(why) = &found.refused {
+            return Err(refused(why.clone()));
+        }
+        let which = (self.extension(), Some(repository));
+        chooses(view, by, visited(found), which)
+    }
 }
 
 pub fn listed_for_agents(view: &View, by: AskedBy) -> Vec<Value> {

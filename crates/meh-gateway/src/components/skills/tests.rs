@@ -7,9 +7,9 @@ use crate::{
     Gateway, Keep, While,
     base::work::{Next, Then},
     bench::{Adds, Bench, Worker, at_once, project, remote_repository::RemoteRepository},
-    shared::{access::Caller, error::Error},
+    shared::{access::Caller, error::Error, github::Visit, permissions::Look},
 };
-use meh_daemon_common::packs::copy::Copy;
+use meh_daemon_common::packs::copy::{Copy, sum_of_all, tests::files};
 use meh_link::api::{
     GatewayRequest, Hidden, Scope,
     connector_skills::{Difference, SkillToReview},
@@ -20,6 +20,7 @@ use meh_link::api::{
     skill_sources::{ReadSkill, ReadSkillFile, Review, SetSkills, SetSource, SkillIsNow},
     skills::CheckSkills,
 };
+use meh_link::shared::SignInUse;
 use meh_proto::{
     id::{ProfileId, ProjectId},
     profile::{Account, Harness},
@@ -745,4 +746,98 @@ fn what_a_project_brings_is_known_after_a_restart_until_its_gone() {
     let profile = by.profile;
     again.set(RemoveProfile { profile }).unwrap();
     assert!(known(&again, None, &[]).is_empty());
+}
+
+impl Home {
+    async fn read_in_a_visit(&self) -> SkillsRead {
+        let look = Look::new(self.gateway().clone());
+        let github = look.view(|view| view.github().clone());
+        let turn = github.waits_for_turn(SignInUse::Never).await.unwrap();
+        let reads = async |visited| Ok(SkillsRead::of(&look, ITS, &visited).await.unwrap());
+        match github.visit(turn, ITS, reads).await.unwrap() {
+            Visit::Read(read) => read,
+            _ => panic!("it's there"),
+        }
+    }
+
+    fn keeps(&self, read: SkillsRead) {
+        let kept = self
+            .gateway()
+            .with(|core| core.save(While::ItsTheGateway, Keep::ForSure, |step| read.keep(step)));
+        kept.unwrap();
+    }
+
+    fn names(&self) -> Vec<String> {
+        let shown = self.shown();
+        shown.skills.into_iter().map(|its| its.name).collect()
+    }
+}
+
+#[tokio::test]
+async fn skills_of_a_visit_are_listed_even_if_a_file_cant_be_kept() {
+    let home = Home::new().await;
+    home.push(&[("ship", "1"), ("tidy", "1")]);
+    let read = home.read_in_a_visit().await;
+    let sheet = "---\nname: ship\ndescription: For ship\n---\n1";
+    let copy = Copy::of(files(&[("SKILL.md", sheet, false)])).unwrap();
+    let newest = home.gateway().folder().join("skills/newest");
+    let source = fs::read_dir(newest).unwrap().next().unwrap().unwrap();
+    let in_its_place = source.path().join(sum_of_all(&copy.sums()));
+    fs::create_dir_all(in_its_place.join("a")).unwrap();
+    home.keeps(read);
+    assert_eq!(home.names(), ["ship", "tidy"]);
+    let kept = home.gateway().with(|core| {
+        let view = core.view();
+        let state = view.mine::<State>();
+        let source = &state.sources[&home.from];
+        let is_kept = |id| {
+            let sum = &source.now(id).unwrap().sum;
+            state
+                .copies
+                .has(&Place::newest(&home.from, &source.mark, sum))
+        };
+        ["ship", "tidy"].map(is_kept)
+    });
+    assert_eq!(kept, [false, true]);
+    fs::remove_dir_all(in_its_place).unwrap();
+    let sum = sum_of_all(&copy.sums());
+    let turned = turns(home.gateway(), &home.from, "ship", Some(&sum));
+    turned.await.unwrap();
+    home.comes_on(home.gateway()).await;
+    assert_eq!(home.is("ship").0, SkillIsNow::On);
+}
+
+#[tokio::test]
+async fn a_visit_updates_a_known_source_unless_it_changed_meanwhile() {
+    let home = Home::with_two().await;
+    home.push(&[("new", "1")]);
+    let read = home.read_in_a_visit().await;
+    home.keeps(read);
+    assert_eq!(home.names(), ["new"]);
+    home.push(&[("older", "1")]);
+    let read = home.read_in_a_visit().await;
+    home.push(&[("newest", "1")]);
+    home.looks().await.unwrap();
+    home.keeps(read);
+    assert_eq!(home.names(), ["newest"]);
+}
+
+#[tokio::test]
+async fn several_changes_in_one_save_are_all_kept() {
+    let home = Home::with_two().await;
+    let changed = home.gateway().with(|core| {
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            settle(step, |all| {
+                change_one(all, &home.from, |its| its.is_trusted(true))
+            })?;
+            settle(step, |all| {
+                change_one(all, &home.from, |its| its.takes_all(true))
+            })
+        })
+    });
+    changed.unwrap();
+    for gateway in [home.gateway(), &home.bench.opened_again()] {
+        let shown = home.shown_on(gateway);
+        assert_eq!((shown.is_trusted, shown.takes_all), (true, true));
+    }
 }

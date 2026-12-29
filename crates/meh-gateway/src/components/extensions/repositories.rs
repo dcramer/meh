@@ -12,7 +12,8 @@ use crate::{
     base::work::{Asking, Did, Every, Failed, Job, Next, Then},
     now_ms,
     shared::{
-        github::{KnownRepository, github_id},
+        error,
+        github::{KnownRepository, Visited, github_id},
         permissions::Moot,
         repositories::{self as shared_repositories, Head, LastRead, Reader, all_listed},
     },
@@ -301,8 +302,11 @@ pub(super) async fn look(gateway: Gateway, repository: String) -> Did {
     let reader = Reader::Extensions;
     let head = shared_repositories::look(&gateway, &repository, reader, last_read).await?;
     let looked_ms = head.looked_ms;
-    let (reading, refused) = match has_its_packages && known.is_newest(&head) {
-        true => (None, known.refused.as_ref().map(|its| its.why.clone())),
+    let (reading, has_skills, refused) = match has_its_packages && known.is_newest(&head) {
+        true => {
+            let refused = known.refused.as_ref().map(|its| its.why.clone());
+            (None, false, refused)
+        }
         false => {
             let clone = github.clone_of(head.id, &head.name, head.source).await;
             let read = match clone.map_err(Unreadable::from) {
@@ -313,8 +317,13 @@ pub(super) async fn look(gateway: Gateway, repository: String) -> Did {
                 Err(error) => Err(error),
             };
             match read {
-                Ok(reading) => (Some(reading), None),
-                Err(Unreadable::AsLongAsItsThis(why)) => (None, Some(why)),
+                Ok(reading) => {
+                    let has_skills = reading.has_skills;
+                    (Some(reading), has_skills, None)
+                }
+                Err(Unreadable::AsLongAsItsThis { why, has_skills }) => {
+                    (None, has_skills, Some(why))
+                }
                 Err(Unreadable::ForNow(trouble)) => return Err(trouble.into()),
             }
         }
@@ -335,7 +344,7 @@ pub(super) async fn look(gateway: Gateway, repository: String) -> Did {
         looked_ms,
         ..Catalog::clone(&known)
     };
-    has_looked(&gateway, &repository, catalog, reading)?;
+    has_looked(&gateway, &repository, catalog, (reading, has_skills))?;
     match refused {
         Some(why) => Err(as_long_as_its_this(why, looked_ms)),
         None => Ok(Next::UsualSince(looked_ms)),
@@ -346,7 +355,7 @@ fn has_looked(
     gateway: &Gateway,
     repository: &str,
     mut catalog: Catalog,
-    reading: Option<Reading>,
+    (reading, has_skills): (Option<Reading>, bool),
 ) -> Result<()> {
     gateway.with(|core| {
         core.save(While::ItsTheGateway, Keep::Soon, |step| {
@@ -364,11 +373,11 @@ fn has_looked(
                 for (mark, package) in &reading.packages {
                     super::keeping::put_package(step, mark, package)?;
                 }
-                if reading.has_skills && !catalog.had_skills {
-                    let group = catalog.skills_group.clone();
-                    catalog.had_skills = add_its_skills(step, repository, group)?;
-                }
                 catalog.entries = reading.entries;
+            }
+            if has_skills && !catalog.had_skills {
+                let group = catalog.skills_group.clone();
+                catalog.had_skills = add_its_skills(step, repository, group)?;
             }
             put(step, repository, catalog)?;
             super::fit(step)
@@ -457,9 +466,39 @@ pub struct ToList {
     pub has_skills: bool,
     pub entries: Vec<Entry>,
     pub packages: BTreeMap<String, Package>,
+    pub refused: Option<String>,
 }
 
 impl ToList {
+    pub async fn read(Visited { known, clone, .. }: &Visited) -> error::Result<Self> {
+        let its = (&*known.name, &*known.commit);
+        let (reading, refused) = match read(clone, its, RunsSql::Never).await {
+            Ok(reading) => (reading, None),
+            Err(Unreadable::AsLongAsItsThis { why, has_skills }) => {
+                let nothing = Reading {
+                    has_skills,
+                    ..Reading::default()
+                };
+                (nothing, Some(why))
+            }
+            Err(Unreadable::ForNow(trouble)) => return Err(trouble),
+        };
+        Ok(Self {
+            known: known.clone(),
+            has_skills: reading.has_skills,
+            entries: reading.entries,
+            packages: reading.packages,
+            refused,
+        })
+    }
+
+    pub fn names(&self, is_usable: bool) -> String {
+        let all = self.entries.iter().filter(|its| !its.name.is_empty());
+        let all = all.filter(|its| its.unusable.is_none() == is_usable);
+        let names: BTreeSet<_> = all.map(|its| on_one_line(&its.name)).collect();
+        names.into_iter().collect::<Vec<_>>().join(", ")
+    }
+
     pub fn with_one(source: &GitSource, has_skills: bool, package: &Package) -> Result<Self> {
         let kept = InstalledExtension::without_files(package);
         let name = package.name().map_err(|why| refused(&why))?;
@@ -482,6 +521,7 @@ impl ToList {
             has_skills,
             entries: vec![entry],
             packages: BTreeMap::new(),
+            refused: None,
         })
     }
 }
@@ -542,6 +582,7 @@ pub fn list(
         has_skills,
         entries,
         packages,
+        refused: unreadable,
     } = its;
     let listing = skills_listing(step.mine(), step.settings(), repository, asked_in);
     let listing = listing.map_err(|_| refused(PROJECT_IS_GONE))?;
@@ -560,10 +601,21 @@ pub fn list(
     }
     let has_its_skills = has_skills && add_its_skills(step, repository, skills_group.clone())?;
     shared_repositories::keep(step, repository, &known)?;
+    let (commit, entries, refused) = match unreadable {
+        Some(why) => {
+            let commit = known.commit;
+            let refused = Some(RefusedCommit { commit, why });
+            let last = before.map(|its| (its.commit.clone(), its.entries.clone()));
+            let (commit, entries) = last.unwrap_or_default();
+            (commit, entries, refused)
+        }
+        None => (known.commit, entries, None),
+    };
     let mut catalog = Catalog {
         id: before.map_or(known.id, |its| its.id),
         name: known.name,
-        commit: known.commit,
+        commit,
+        refused,
         had_skills: has_its_skills || before.is_some_and(|its| its.had_skills),
         skills_group,
         entries,

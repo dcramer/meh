@@ -3,10 +3,14 @@ use crate::{
     base::secrets::SecretId,
     bench::remote_repository::RemoteRepository,
     components::extensions::{add_repository, get_extensions},
-    shared::{permissions::PACKAGES, repositories::look_again},
+    shared::{
+        github::{Visit, Visited},
+        permissions::PACKAGES,
+        repositories::look_again,
+    },
     store::STEPS,
     workflows::{
-        permissions::{message_arrives, message_is_delivered},
+        permissions::{message_arrives, message_is_delivered, repository_look::read_both},
         threads::delete_thread,
     },
 };
@@ -1234,6 +1238,52 @@ async fn a_gateway_that_moves_takes_the_files_along_waiting_or_approved() {
     }
 }
 
+impl Shop {
+    fn skills_there(&self) -> Vec<String> {
+        let index = self.office.gateway.index();
+        let sources = index.skill_sources.iter();
+        let skills = sources.flat_map(|its| its.skills.iter().map(|its| its.name.clone()));
+        skills.collect()
+    }
+}
+
+#[tokio::test]
+async fn too_many_extensions_dont_stop_skills_in_the_same_look() {
+    let mut files = Files::new().file("skills/ship/SKILL.md", SHIP);
+    for at in 0..=100 {
+        files = files.extension(&format!("t{at}"));
+    }
+    let shop = Shop::with(files).await;
+    shop.needs_a_sign_in(true);
+    let look = shop.asked("1", json!({"repository": PUBLIC})).await;
+    let heard = shop.says_yes_and_hears(look).await;
+    assert!(heard.contains("Now acme/tools is in"), "{heard}");
+    assert!(heard.contains("it has over 100 extensions"), "{heard}");
+    assert_eq!(shop.skills_there(), ["ship"]);
+    assert_eq!(shop.count("repository_looks"), 1);
+}
+
+#[tokio::test]
+async fn too_many_skills_dont_stop_an_extension_in_the_same_look() {
+    let mut files = Files::new().extension("toy");
+    for at in 0..=1000 {
+        files = files.file(
+            &format!("skills/s{at}/SKILL.md"),
+            &SHIP.replace("ship", &format!("s{at}")),
+        );
+    }
+    let shop = Shop::with(files).await;
+    shop.needs_a_sign_in(true);
+    let look = shop.asked_for_toy("1").await;
+    let heard = shop.says_yes_and_hears(look).await;
+    assert!(heard.contains("Its extensions: toy."), "{heard}");
+    assert_eq!(shop.skills_there(), Vec::<String>::new());
+    assert_eq!(shop.count("repository_looks"), 1);
+    let install = shop.asked_for_toy("2").await;
+    shop.says_yes_and_hears(install).await;
+    assert!(shop.has(TOY));
+}
+
 fn toy_and_ship() -> Files {
     let toy = Files::new().extension("toy");
     toy.file("skills/ship/SKILL.md", SHIP)
@@ -1362,4 +1412,24 @@ async fn a_look_that_doesnt_say_which_project_asked_is_over() {
     let heard = shop.hears(id).await;
     assert!(heard.contains("Ask again"), "{heard}");
     assert!(!shop.lists_repository() && !shop.sign_in_was_used());
+}
+
+#[tokio::test]
+async fn a_look_that_took_long_leaves_the_skills_for_later() {
+    let shop = Shop::with(toy_and_ship()).await;
+    let look = Look::new(shop.office.gateway.clone());
+    let github = look.view(|view| view.github().clone());
+    for (took, has_skills) in [(0, true), (46, false)] {
+        let turn = github.waits_for_turn(SignInUse::Never).await.unwrap();
+        let reads = async |mut visited: Visited| {
+            visited.began -= Duration::from_secs(took);
+            read_both(&look, PUBLIC, visited).await
+        };
+        let read = match github.visit(turn, PUBLIC, reads).await.unwrap() {
+            Visit::Read(read) => read,
+            _ => panic!("it's there"),
+        };
+        assert_eq!(read.extensions.names(true), "toy");
+        assert_eq!(read.skills.is_some(), has_skills, "{took}");
+    }
 }

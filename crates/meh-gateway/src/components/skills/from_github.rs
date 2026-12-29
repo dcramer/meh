@@ -1,7 +1,7 @@
 use super::repository_files::{self, Listing};
 use crate::shared::{
     error::Error,
-    github::{CloneError, GitHub},
+    github::{CloneError, GitHub, RepositoryClone},
 };
 use meh_daemon_common::{
     git_credentials::CredentialSource,
@@ -66,6 +66,14 @@ pub(super) async fn fetch(
     commit: &str,
 ) -> std::result::Result<Opened, Unusable> {
     let clone = github.clone_of(id, name, source).await?;
+    read(&clone, listed_as, commit).await
+}
+
+pub(super) async fn read(
+    clone: &RepositoryClone,
+    listed_as: &str,
+    commit: &str,
+) -> std::result::Result<Opened, Unusable> {
     let listing = Listing::of(clone.tree(commit).await?)?;
     let sheets = clone
         .contents(listing.needs_to_choose(), MOST_BYTES)

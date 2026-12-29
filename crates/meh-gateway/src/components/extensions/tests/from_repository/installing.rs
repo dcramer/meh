@@ -1,4 +1,9 @@
-use super::super::super::{finding, store, view_model::is_hidden};
+use super::super::super::{
+    finding::{self, ExtensionWanted, Found},
+    keeping::refused,
+    store,
+    view_model::is_hidden,
+};
 use super::{
     super::super::{
         installing::{CheckedPackage, InstallExtension},
@@ -21,6 +26,8 @@ use meh_link::{
 };
 use meh_proto::id::{PermissionId, ProjectId};
 use std::{collections::BTreeMap, sync::Arc};
+
+const ISNT_LISTED: &str = "isn't listed";
 
 impl Home {
     fn wants(&self, name: &str) -> InstallExtension {
@@ -375,10 +382,8 @@ async fn an_installed_one_is_found_under_its_repositorys_new_name() {
     let its: Vec<_> = its.collect();
     assert_eq!(its.len(), 1, "{its:?}");
     assert_eq!(its[0]["from"], "Acme/better");
-    let look = Look::new(home.gateway().clone());
     let with = json!({"extension": "toy", "repository": "acme/better"});
-    let with = serde_json::from_value(with).unwrap();
-    match finding::install(look, by, with).await.unwrap() {
+    match home.agent_asks(by, with).unwrap() {
         Leads::IsDone(its) => assert!(its.says.contains("nothing to install"), "{its:?}"),
         _ => panic!("it's there already"),
     }
@@ -411,9 +416,13 @@ impl Home {
         toys.map(|its| its.replace('"', "")).collect()
     }
 
-    async fn agent_asks(&self, by: AskedBy, with: serde_json::Value) -> Result<Leads> {
-        let look = Look::new(self.gateway().clone());
-        finding::install(look, by, serde_json::from_value(with).unwrap()).await
+    fn agent_asks(&self, by: AskedBy, with: serde_json::Value) -> Result<Leads> {
+        let wanted: ExtensionWanted = serde_json::from_value(with).unwrap();
+        let core = &mut *self.gateway().core();
+        match wanted.find(&core.view(), by)? {
+            Found::Leads(leads) => Ok(leads),
+            Found::IsntListed(repository) => Err(refused(&format!("{repository} {ISNT_LISTED}"))),
+        }
     }
 }
 
@@ -432,15 +441,13 @@ async fn a_repository_for_another_groups_skills_is_unknown_to_an_agent() {
     let elsewhere = home.asker(Some("Home"));
     assert!(home.agents_see(elsewhere).is_empty());
     let why = home.agent_asks(elsewhere, json!({"extension": "toy"}));
-    let why = why.await.err().unwrap().to_string();
+    let why = why.err().unwrap().to_string();
     assert!(!why.contains("toy") && !why.contains("Acme/tools"), "{why}");
-    match home.agent_asks(elsewhere, with()).await.unwrap() {
-        Leads::Asks(action) => assert_eq!(action.name(), "repository_look"),
-        _ => panic!("it has to ask"),
-    }
+    let why = home.agent_asks(elsewhere, with()).err().unwrap();
+    assert!(why.to_string().contains(ISNT_LISTED), "{why}");
     let there = home.asker(Some("Work"));
     assert_eq!(home.agents_see(there), ["Acme/tools offered"]);
-    match home.agent_asks(there, with()).await.unwrap() {
+    match home.agent_asks(there, with()).unwrap() {
         Leads::Asks(action) => assert_eq!(action.name(), "extension_install"),
         _ => panic!("it has to ask"),
     }
@@ -561,7 +568,7 @@ async fn a_hidden_one_newer_than_its_list_is_still_offered() {
     });
     assert_eq!(home.agents_see(by), ["Acme/tools offered"]);
     let with = json!({"extension": "toy", "repository": ITS});
-    match home.agent_asks(by, with).await.unwrap() {
+    match home.agent_asks(by, with).unwrap() {
         Leads::Asks(action) => assert_eq!(action.name(), "extension_install"),
         _ => panic!("it has to ask"),
     }
@@ -575,7 +582,7 @@ async fn one_thats_on_stays_so_for_an_agent_when_its_newer_version_cant_be_used(
     home.pushes(Folder::new().file("extensions/toy/plugin.json", "{"))
         .await;
     assert_eq!(home.agents_see(by), ["Acme/tools on"]);
-    match home.agent_asks(by, json!({"extension": "toy"})).await {
+    match home.agent_asks(by, json!({"extension": "toy"})) {
         Ok(Leads::IsDone(its)) => assert!(its.says.contains("is on"), "{its:?}"),
         other => panic!("{:?}", other.map(|_| ())),
     }
@@ -589,7 +596,7 @@ async fn an_agent_gets_the_one_with_that_name_before_one_with_that_title() {
     }
     let home = Home::with(folder).await;
     let asked = home.agent_asks(home.asker(None), json!({"extension": "toy"}));
-    match asked.await.unwrap() {
+    match asked.unwrap() {
         Leads::Asks(action) => assert_eq!(action.values()["extension"], TOY),
         _ => panic!("it has to ask"),
     }
@@ -625,12 +632,12 @@ async fn what_was_found_with_a_yes_replaces_an_older_list_of_the_same_repository
         let view = core.view();
         view.mine::<State>().catalogs[ITS].clone()
     });
-    let lists = |id: u64| {
+    let lists = |id: u64, commit: &str, refused: Option<&str>| {
         let known = KnownRepository {
             id,
             github_id: Some(id),
             name: before.name.clone(),
-            commit: "newer".to_owned(),
+            commit: commit.to_owned(),
             ..KnownRepository::default()
         };
         let its = ToList {
@@ -638,14 +645,19 @@ async fn what_was_found_with_a_yes_replaces_an_older_list_of_the_same_repository
             has_skills: false,
             entries: vec![],
             packages: BTreeMap::new(),
+            refused: refused.map(str::to_owned),
         };
         home.changes(|step| repositories::list(step, ITS, (SignInUse::Never, None), its));
         home.gateway().with(|core| {
             let view = core.view();
             let its = &view.mine::<State>().catalogs[ITS];
-            (its.id, its.commit.clone())
+            let refused = its.refused.as_ref().map(|its| its.commit.clone());
+            (its.id, its.commit.clone(), its.entries.len(), refused)
         })
     };
-    assert_eq!(lists(999), (before.id, before.commit.clone()));
-    assert_eq!(lists(before.id), (before.id, "newer".to_owned()));
+    let (id, commit) = (before.id, before.commit.clone());
+    assert_eq!(lists(999, "newer", None), (id, commit.clone(), 1, None));
+    let refused = lists(id, "broken", Some("it has over 100 extensions"));
+    assert_eq!(refused, (id, commit, 1, Some("broken".to_owned())));
+    assert_eq!(lists(id, "newer", None), (id, "newer".to_owned(), 0, None));
 }
