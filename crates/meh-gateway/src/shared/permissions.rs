@@ -125,6 +125,7 @@ pub struct AnyAction {
     scopes: &'static [Scope],
     package: Option<Box<Package>>,
     skills: WrittenSkills,
+    note: String,
     is_same: fn(&Value, &Value) -> bool,
 }
 
@@ -137,6 +138,7 @@ impl AnyAction {
             scopes: A::SCOPES,
             package: None,
             skills: WrittenSkills::new(),
+            note: String::new(),
             is_same: |one, other| {
                 let read = |its: &Value| serde_json::from_value::<A>(its.clone()).ok();
                 let both = read(one).zip(read(other));
@@ -156,6 +158,14 @@ impl AnyAction {
 
     pub fn with_skills(self, skills: WrittenSkills) -> Self {
         Self { skills, ..self }
+    }
+
+    pub fn with_note(self, note: String) -> Self {
+        Self { note, ..self }
+    }
+
+    pub fn note(&self) -> &str {
+        &self.note
     }
 
     pub fn has_files(&self) -> bool {

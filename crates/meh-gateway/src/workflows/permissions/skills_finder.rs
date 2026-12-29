@@ -7,6 +7,7 @@ use crate::{
         permissions::{AnyAction, AskedBy, Leads, Look},
     },
 };
+use meh_link::shared::SkillOrigin;
 
 pub async fn add(look: Look, by: AskedBy, wanted: SkillsWanted) -> Result<Leads> {
     let repository = match look.view(|view| wanted.find(view, by))? {
@@ -14,7 +15,10 @@ pub async fn add(look: Look, by: AskedBy, wanted: SkillsWanted) -> Result<Leads>
         SkillsFound::CanTurnOn(skills) => return asks(&look, by, *skills).await,
         SkillsFound::IsntListed(repository) => repository,
     };
-    look.may_ask(by.thread, &AddSkills::any_from(&repository, by.project))?;
+    look.may_ask(
+        by.thread,
+        &AddSkills::any_from(SkillOrigin::Repository(repository.clone()), by.project),
+    )?;
     let asks_next = AnyAction::new(&LookForRepository {
         repository: repository.clone(),
         asked_in: Some(by.project),

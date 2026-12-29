@@ -6,7 +6,7 @@ use super::{
     },
     from_github::{self, Opened, Unusable},
     is_as_it_says,
-    model::{CAN_CHANGE, Source},
+    model::{AtGitHub, CAN_CHANGE, Source},
     polling,
     reading::copy_to_request,
     refused,
@@ -21,7 +21,10 @@ use crate::{
     },
 };
 use meh_daemon_common::git_credentials::CredentialSource;
-use meh_daemon_common::packs::{copy::Copy, listed::Version};
+use meh_daemon_common::{
+    mcp_servers::skill_sources::{list_skill_sources, strip_mcp_suffix},
+    packs::{copy::Copy, listed::Version},
+};
 use meh_link::{
     api::{background_jobs::JobStatus, skill_sources::SkillIsNow},
     shared::SkillOrigin,
@@ -40,9 +43,16 @@ const MOST_LISTED: usize = 100;
 const SAY_WHICH: &str = "say which skills, the repository they're from, or both";
 const ONE_PLACE_AT_A_TIME: &str =
     "those are from several places. Ask for the skills of one place at a time";
-const ISNT_A_REPOSITORY: &str = "that isn't a repository on GitHub, such as acme/skills";
+const ISNT_A_REPOSITORY: &str =
+    "that's neither a repository on GitHub, such as acme/skills, nor a connector of this project";
 const ANOTHER_ACCOUNT: &str = "can't be read with the account that's signed in to GitHub, or with git on the gateway's computer. The person can change that under Settings > Extensions";
 const CANT_BE_READ: &str = "can't be read from here. The person sees why under Settings > Skills";
+const NEEDS_A_SIGN_IN: &str =
+    "can't be read until the person signs in to it, in Settings under Connectors";
+const HAS_LISTED_NONE: &str = "hasn't listed any skills yet";
+const MAY_HAVE_MORE: &str = ", and there may be more";
+const LISTED_A_PART: &str = "It didn't list all of its skills, so there may be more";
+const CONNECTOR_CANT_SEND: &str = "the files of its skills can't be read now, so the person wasn't asked. They see why under Settings > Skills";
 const IS_BEING_READ: &str = "is still being read. Try again in a minute";
 
 #[derive(Debug, Deserialize)]
@@ -69,9 +79,11 @@ pub enum SkillsFound {
 
 pub struct SkillsToTurnOn {
     from: SkillOrigin,
+    called: String,
     mark: String,
-    repository: RequestedRepository,
+    repository: Option<RequestedRepository>,
     skills: BTreeMap<String, Version>,
+    note: String,
     copies: BTreeMap<String, Copy>,
 }
 
@@ -85,13 +97,19 @@ struct NamedSkill<'a> {
     name: &'a str,
 }
 
+struct VisibleSource {
+    from: SkillOrigin,
+    label: String,
+    is_signed_out: bool,
+}
+
 enum Place {
-    Listed(String),
+    Listed(VisibleSource),
     IsntListed(String),
 }
 
 struct Offered<'a> {
-    from: &'a SkillOrigin,
+    called: String,
     source: Option<&'a Source>,
     skills: BTreeMap<&'a str, &'a Version>,
     has_more: bool,
@@ -100,7 +118,10 @@ struct Offered<'a> {
 
 enum Choice {
     Leads(Leads),
-    TurnsOn(BTreeMap<String, Version>),
+    TurnsOn {
+        skills: BTreeMap<String, Version>,
+        note: String,
+    },
 }
 
 pub(super) fn listed_names(names: impl IntoIterator<Item = String>) -> String {
@@ -116,7 +137,8 @@ fn is_same(one: &str, other: &str) -> bool {
 }
 
 impl<'a> Offered<'a> {
-    fn of_listed(view: &'a View, from: &'a SkillOrigin) -> Option<Self> {
+    fn of_listed(view: &'a View, its: &'a VisibleSource) -> Option<Self> {
+        let from = &its.from;
         let state = view.mine::<State>();
         let source = &**state.sources.get(from)?;
         let now = source.listed.iter().flat_map(|its| &its.skills);
@@ -129,7 +151,7 @@ impl<'a> Offered<'a> {
             }
         }
         Some(Self {
-            from,
+            called: its.called(),
             source: Some(source),
             skills,
             has_more: source.listed.as_ref().is_some_and(|its| its.has_more),
@@ -137,10 +159,10 @@ impl<'a> Offered<'a> {
         })
     }
 
-    fn of_visited(from: &'a SkillOrigin, opened: &'a Opened) -> Self {
+    fn of_visited(listed_as: &str, opened: &'a Opened) -> Self {
         let skills = opened.listed.skills.iter();
         Self {
-            from,
+            called: listed_as.to_owned(),
             source: None,
             skills: skills.map(|(id, is)| (id.as_str(), is)).collect(),
             has_more: opened.listed.has_more,
@@ -157,7 +179,10 @@ impl<'a> Offered<'a> {
         }
     }
 
-    fn called(&self, name: &str) -> Option<&'a str> {
+    fn id_of(&self, name: &str) -> Option<&'a str> {
+        if let Some((id, _)) = self.skills.get_key_value(name) {
+            return Some(id);
+        }
         let mut all = self.skills.iter();
         let exact = all.find(|(_, its)| its.name == name);
         let mut all = self.skills.iter();
@@ -179,10 +204,7 @@ impl<'a> Offered<'a> {
         if self.skills.is_empty() {
             return String::new();
         }
-        let more = match self.has_more {
-            true => ", and there may be more",
-            false => "",
-        };
+        let more = if self.has_more { MAY_HAVE_MORE } else { "" };
         let names = listed_names(self.names(self.skills.keys().copied()));
         format!(". There's {names}{more}")
     }
@@ -191,7 +213,7 @@ impl<'a> Offered<'a> {
         let mut says = vec![];
         if !on.is_empty() {
             let names = self.names(on.iter().copied()).into_iter();
-            let names: Vec<_> = names.map(|its| full_name(self.from, &its)).collect();
+            let names: Vec<_> = names.map(|its| full_name(&self.called, &its)).collect();
             says.push(says_theyre_on(&names));
         }
         if !coming.is_empty() {
@@ -207,11 +229,11 @@ impl<'a> Offered<'a> {
     }
 
     fn choose(&self, names: &[&str]) -> Result<Choice> {
-        let from = self.from;
+        let from = &self.called;
         let ids: BTreeSet<_> = match names {
             [] => self.skills.keys().copied().collect(),
             names => {
-                let missing = names.iter().filter(|its| self.called(its).is_none());
+                let missing = names.iter().filter(|its| self.id_of(its).is_none());
                 let missing: Vec<_> = missing.map(|its| on_one_line(its)).collect();
                 if !missing.is_empty() {
                     let (names, there) = (joined(&missing), self.there_are());
@@ -219,7 +241,7 @@ impl<'a> Offered<'a> {
                         "{from} has no skill called {names}{there}"
                     )));
                 }
-                names.iter().filter_map(|its| self.called(its)).collect()
+                names.iter().filter_map(|its| self.id_of(its)).collect()
             }
         };
         let which = |is: SkillIsNow| {
@@ -234,33 +256,79 @@ impl<'a> Offered<'a> {
             return Err(refused(format!("{names} can't be used: {CAN_CHANGE}")));
         }
         if off.is_empty() && on.is_empty() && coming.is_empty() {
-            return Err(refused(format!("{from} has no skills")));
+            let more = if self.has_more { MAY_HAVE_MORE } else { "" };
+            return Err(refused(format!("{from} has no skills{more}")));
         }
         if off.is_empty() {
-            return Ok(Choice::Leads(self.says_what_is_on(&on, &coming)));
+            let mut leads = self.says_what_is_on(&on, &coming);
+            if let (Leads::IsDone(its), true) = (&mut leads, names.is_empty() && self.has_more) {
+                its.says.push_str(". ");
+                its.says.push_str(LISTED_A_PART);
+            }
+            return Ok(Choice::Leads(leads));
         }
         if off.len() > MOST_AT_ONCE {
             let (count, names) = (off.len(), listed_names(self.names(off)));
+            let more = if self.has_more { MAY_HAVE_MORE } else { "" };
             return Ok(Choice::Leads(Leads::Answers(format!(
-                "{from} has {count} skills that are off: {names}. Ask the person which ones they \
+                "{from} has {count} skills that are off: {names}{more}. Ask the person which ones they \
                  want, and call this again with those as skills, at most {MOST_AT_ONCE} at once."
             ))));
+        }
+        let mut note = vec![];
+        if !unusable.is_empty() {
+            let names = listed_names(self.names(unusable));
+            note.push(format!(
+                "This is left out, since its files can change at any time: {names}."
+            ));
+        }
+        if names.is_empty() && self.has_more {
+            note.push(format!("{LISTED_A_PART}."));
         }
         let versions = off.into_iter().filter_map(|id| {
             let is = *self.skills.get(id)?;
             Some((id.to_owned(), is.clone()))
         });
-        Ok(Choice::TurnsOn(versions.collect()))
+        Ok(Choice::TurnsOn {
+            skills: versions.collect(),
+            note: note.join(" "),
+        })
     }
 }
 
-fn visible(view: &View, by: AskedBy) -> Vec<SkillOrigin> {
-    let all = view.index().state.skills_for(by.project);
-    all.map(|its| SkillOrigin::Repository(its.to_owned()))
-        .collect()
+impl VisibleSource {
+    fn called(&self) -> String {
+        match &self.from {
+            SkillOrigin::Repository(repository) => repository.clone(),
+            SkillOrigin::Connector(_) => self.label.clone(),
+        }
+    }
 }
 
-fn why_unreadable(view: &View, from: &SkillOrigin) -> Option<&'static str> {
+fn visible(view: &View, by: AskedBy) -> Vec<VisibleSource> {
+    let all = list_skill_sources(view.index(), by.project).into_iter();
+    let all = all.map(|its| VisibleSource {
+        is_signed_out: its.serving.is_some() && its.is_signed_out,
+        from: its.from,
+        label: its.label,
+    });
+    all.collect()
+}
+
+fn why_connector_is_unreadable(view: &View, its: &VisibleSource) -> Option<&'static str> {
+    if its.is_signed_out {
+        return Some(NEEDS_A_SIGN_IN);
+    }
+    let source = view.mine::<State>().sources.get(&its.from)?;
+    let is_read = source.listed.is_some() && is_as_it_says(view, &its.from, source);
+    (!is_read).then_some(HAS_LISTED_NONE)
+}
+
+fn why_unreadable(view: &View, its: &VisibleSource) -> Option<&'static str> {
+    let from = &its.from;
+    if matches!(from, SkillOrigin::Connector(_)) {
+        return why_connector_is_unreadable(view, its);
+    }
     let source = view.mine::<State>().sources.get(from);
     let is_known = source.is_some_and(|its| its.listed.is_some());
     let lacks_its_account = source.is_some_and(|its| {
@@ -278,31 +346,39 @@ fn why_unreadable(view: &View, from: &SkillOrigin) -> Option<&'static str> {
 }
 
 fn place_of(view: &View, by: AskedBy, text: &str) -> Result<Place> {
-    let labels = view.index().state.skill_sources();
     let sources = &view.mine::<State>().sources;
     let repository = repository_of(text);
-    for from in visible(view, by) {
-        let SkillOrigin::Repository(listed) = &from else {
-            continue;
-        };
-        let at = sources.get(&from).and_then(|its| its.at.as_ref());
-        let is_it = match &repository {
-            Some(asked) => asked == listed || at.is_some_and(|at| is_same(&at.name, asked)),
-            None => labels.get(listed.as_str()) == Some(&pack_name(text)),
-        };
-        if is_it {
-            return Ok(Place::Listed(listed.clone()));
+    let label = pack_name(text);
+    let is_it = |its: &VisibleSource| match (&repository, &its.from) {
+        (Some(asked), SkillOrigin::Repository(listed)) => {
+            let at = sources.get(&its.from).and_then(|its| its.at.as_ref());
+            asked == listed || at.is_some_and(|at| is_same(&at.name, asked))
         }
+        (Some(_), SkillOrigin::Connector(_)) => false,
+        (None, _) => its.label == label,
+    };
+    let mut all = visible(view, by);
+    if let Some(at) = all.iter().position(is_it) {
+        return Ok(Place::Listed(all.swap_remove(at)));
     }
-    let repository = repository.ok_or_else(|| refused(ISNT_A_REPOSITORY))?;
-    Ok(Place::IsntListed(repository))
+    if let Some(repository) = repository {
+        return Ok(Place::IsntListed(repository));
+    }
+    all.retain(|its| {
+        let is_connector = matches!(its.from, SkillOrigin::Connector(_));
+        is_connector && strip_mcp_suffix(&its.label) == strip_mcp_suffix(&label)
+    });
+    match all.len() {
+        1 => Ok(Place::Listed(all.remove(0))),
+        _ => Err(refused(ISNT_A_REPOSITORY)),
+    }
 }
 
 impl Place {
     fn is_same(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Listed(one), Self::Listed(other))
-            | (Self::IsntListed(one), Self::IsntListed(other)) => one == other,
+            (Self::Listed(one), Self::Listed(other)) => one.from == other.from,
+            (Self::IsntListed(one), Self::IsntListed(other)) => one == other,
             _ => false,
         }
     }
@@ -353,9 +429,7 @@ impl SkillsWanted {
         let place = self.place(view, by, &named)?;
         let names: Vec<_> = named.iter().map(|its| its.name).collect();
         match place {
-            Some(Place::Listed(repository)) => {
-                in_listed(view, &SkillOrigin::Repository(repository), &names)
-            }
+            Some(Place::Listed(its)) => in_listed(view, &its, &names),
             Some(Place::IsntListed(repository)) => Ok(SkillsFound::IsntListed(repository)),
             None if names.is_empty() => Err(refused(SAY_WHICH)),
             None => everywhere(view, by, &names),
@@ -369,47 +443,62 @@ impl SkillsWanted {
                 "nothing from {listed_as} can be turned on, because {why}"
             ))
         })?;
-        let from = SkillOrigin::Repository(listed_as.to_owned());
         let named = self.named()?;
         let names: Vec<_> = named.iter().map(|its| its.name).collect();
-        let skills = match Offered::of_visited(&from, &opened).choose(&names)? {
+        let (skills, note) = match Offered::of_visited(listed_as, &opened).choose(&names)? {
             Choice::Leads(leads) => return Ok(SkillsFound::Leads(leads)),
-            Choice::TurnsOn(skills) => skills,
+            Choice::TurnsOn { skills, note } => (skills, note),
         };
         let mut copies = opened.copies;
         copies.retain(|id, _| skills.contains_key(id));
         Ok(SkillsFound::CanTurnOn(Box::new(SkillsToTurnOn {
+            from: SkillOrigin::Repository(listed_as.to_owned()),
+            called: listed_as.to_owned(),
             mark: repository.id.to_string(),
-            from,
-            repository,
+            repository: Some(repository),
             skills,
+            note,
             copies,
         })))
     }
 }
 
-fn in_listed(view: &View, from: &SkillOrigin, names: &[&str]) -> Result<SkillsFound> {
-    if let Some(why) = why_unreadable(view, from) {
-        return Err(refused(format!("{from} {why}")));
+fn repository_at(view: &View, listed: &str, at: &AtGitHub) -> Result<RequestedRepository> {
+    let source = source_of(view, listed, &at.name)?;
+    Ok(RequestedRepository {
+        id: at.id,
+        name: at.name.clone(),
+        commit: at.commit.clone(),
+        is_private: at.is_private,
+        is_public: source == Some(CredentialSource::Anonymous),
+    })
+}
+
+fn in_listed(view: &View, its: &VisibleSource, names: &[&str]) -> Result<SkillsFound> {
+    let (from, called) = (&its.from, its.called());
+    if let Some(why) = why_unreadable(view, its) {
+        return Err(refused(format!("{called} {why}")));
     }
     let source = view.mine::<State>().sources.get(from);
-    let its = source.and_then(|its| Some((its, its.at.as_ref()?)));
-    let its = its.zip(Offered::of_listed(view, from));
-    let ((source, at), offered) = its.ok_or_else(|| refused(format!("{from} {IS_BEING_READ}")))?;
+    let known = source.zip(Offered::of_listed(view, its));
+    let (source, offered) = known.ok_or_else(|| refused(format!("{called} has no skills")))?;
+    let repository = match from {
+        SkillOrigin::Connector(_) => None,
+        SkillOrigin::Repository(listed) => {
+            let at = source.at.as_ref();
+            let at = at.ok_or_else(|| refused(format!("{called} {IS_BEING_READ}")))?;
+            Some(repository_at(view, listed, at)?)
+        }
+    };
     Ok(match offered.choose(names)? {
         Choice::Leads(leads) => SkillsFound::Leads(leads),
-        Choice::TurnsOn(skills) => SkillsFound::CanTurnOn(Box::new(SkillsToTurnOn {
+        Choice::TurnsOn { skills, note } => SkillsFound::CanTurnOn(Box::new(SkillsToTurnOn {
             from: from.clone(),
+            called,
             mark: source.mark.clone(),
-            repository: RequestedRepository {
-                id: at.id,
-                name: at.name.clone(),
-                commit: at.commit.clone(),
-                is_private: at.is_private,
-                is_public: source_of(view, &from.to_string(), &at.name)?
-                    == Some(CredentialSource::Anonymous),
-            },
+            repository,
             skills,
+            note,
             copies: BTreeMap::new(),
         })),
     })
@@ -417,19 +506,19 @@ fn in_listed(view: &View, from: &SkillOrigin, names: &[&str]) -> Result<SkillsFo
 
 fn everywhere(view: &View, by: AskedBy, names: &[&str]) -> Result<SkillsFound> {
     let mut all = visible(view, by);
-    all.retain(|from| why_unreadable(view, from).is_none());
-    let offered: Vec<_> = all
-        .iter()
-        .filter_map(|from| Offered::of_listed(view, from))
-        .collect();
-    let has = |its: &&Offered| names.iter().all(|name| its.called(name).is_some());
+    all.retain(|its| why_unreadable(view, its).is_none());
+    let offered = all.iter();
+    let offered = offered.filter_map(|its| Some((its, Offered::of_listed(view, its)?)));
+    let offered: Vec<_> = offered.collect();
+    let has =
+        |(_, its): &&(&VisibleSource, Offered)| names.iter().all(|name| its.id_of(name).is_some());
     let with_all: Vec<_> = offered.iter().filter(has).collect();
     let quoted: Vec<_> = names.iter().map(|its| on_one_line(its)).collect();
-    if let [only] = with_all[..] {
-        return in_listed(view, only.from, names);
+    if let [(only, _)] = with_all[..] {
+        return in_listed(view, only, names);
     }
     if !with_all.is_empty() {
-        let places: Vec<_> = with_all.iter().map(|its| its.from.to_string()).collect();
+        let places: Vec<_> = with_all.iter().map(|(its, _)| its.called()).collect();
         let is = if quoted.len() == 1 { "is" } else { "are" };
         return Ok(SkillsFound::Leads(Leads::Answers(format!(
             "{} {is} in several places: {}. Ask the person which one they mean, and call this \
@@ -438,15 +527,15 @@ fn everywhere(view: &View, by: AskedBy, names: &[&str]) -> Result<SkillsFound> {
             listed_names(places)
         ))));
     }
-    let is_somewhere = |name: &&&str| offered.iter().any(|its| its.called(name).is_some());
+    let is_somewhere = |name: &&&str| offered.iter().any(|(_, its)| its.id_of(name).is_some());
     let missing = names.iter().filter(|name| !is_somewhere(name));
     let missing: Vec<_> = missing.map(|its| on_one_line(its)).collect();
     if missing.is_empty() {
         return Err(refused(ONE_PLACE_AT_A_TIME));
     }
-    let there = offered.iter().flat_map(|its| {
+    let there = offered.iter().flat_map(|(_, its)| {
         let names = its.names(its.skills.keys().copied()).into_iter();
-        names.map(|name| full_name(its.from, &name))
+        names.map(|name| full_name(&its.called, &name))
     });
     let there = listed_names(there);
     let there = match there.is_empty() {
@@ -485,17 +574,20 @@ impl VisitedSkills {
 
 impl SkillsToTurnOn {
     pub fn any_from_there(&self, asked_in: ProjectId) -> AnyAction {
-        AddSkills::any_from(&self.from.to_string(), asked_in)
+        AddSkills::any_from(self.from.clone(), asked_in)
     }
 
     pub async fn asks(self, look: &Look, by: AskedBy) -> Result<Leads> {
         let Self {
             from,
+            called,
             mark,
             repository,
             skills: versions,
+            note,
             mut copies,
         } = self;
+        let is_connector = matches!(from, SkillOrigin::Connector(_));
         let mut files = look.skill_files(by.thread)?;
         let mut skills = BTreeMap::new();
         for (id, is) in versions {
@@ -504,8 +596,11 @@ impl SkillsToTurnOn {
                 Some(copy) => copy,
                 None => {
                     let its = (from.clone(), id.clone(), is.clone(), mark.clone());
-                    look.copy_of_a_skill(|gateway| copy_to_request(gateway, its))
-                        .await?
+                    let copy = look.copy_of_a_skill(|gateway| copy_to_request(gateway, its));
+                    copy.await.map_err(|why| match is_connector {
+                        true => refused(format!("{called}: {CONNECTOR_CANT_SEND}")),
+                        false => why,
+                    })?
                 }
             };
             let sum = is.sum.clone();
@@ -517,21 +612,28 @@ impl SkillsToTurnOn {
             }
             skills.insert(id, version);
         }
-        let action = AddSkills::new((from, mark), Some(repository), by.project, skills);
+        let action = AddSkills::new((from, mark), repository, by.project, skills);
         Ok(Leads::Asks(
-            AnyAction::new(&action).with_skills(files.written()),
+            AnyAction::new(&action)
+                .with_skills(files.written())
+                .with_note(note),
         ))
     }
 }
 
 pub fn listed_for_agents(view: &View, by: AskedBy) -> Vec<Value> {
     let mut all = vec![];
-    for from in visible(view, by) {
-        if let Some(why) = why_unreadable(view, &from) {
+    for its in visible(view, by) {
+        let is_known = view.mine::<State>().sources.contains_key(&its.from);
+        if matches!(its.from, SkillOrigin::Connector(_)) && !is_known {
+            continue;
+        }
+        let from = its.called();
+        if let Some(why) = why_unreadable(view, &its) {
             all.push(json!({"from": from, "state": why}));
             continue;
         }
-        let Some(offered) = Offered::of_listed(view, &from) else {
+        let Some(offered) = Offered::of_listed(view, &its) else {
             continue;
         };
         for id in offered.skills.keys() {
@@ -542,6 +644,9 @@ pub fn listed_for_agents(view: &View, by: AskedBy) -> Vec<Value> {
                 SkillIsNow::Off => "off".to_owned(),
             };
             all.push(json!({"name": offered.name(id), "from": from, "state": state}));
+        }
+        if offered.has_more {
+            all.push(json!({"from": from, "state": LISTED_A_PART}));
         }
     }
     all

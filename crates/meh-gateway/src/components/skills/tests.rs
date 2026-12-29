@@ -105,6 +105,21 @@ pub fn leaves_no_room(gateway: &Gateway, from: &SkillOrigin, sum: &str) {
     });
 }
 
+pub fn lists(
+    gateway: &Gateway,
+    from: &SkillOrigin,
+    change: impl FnOnce(&mut meh_daemon_common::packs::listed::Listed),
+) {
+    let saved = gateway.with(|core| {
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            settle(step, |all| {
+                change_one(all, from, |source| change(source.listed.as_mut().unwrap()));
+            })
+        })
+    });
+    saved.unwrap();
+}
+
 pub fn also_has(gateway: &Gateway, one: &SkillOrigin, other: &SkillOrigin) {
     let saved = gateway.with(|core| {
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {

@@ -33,7 +33,9 @@ fn said(asked: &str, is: SkillIs) -> String {
             };
             format!(
                 "{name} isn't on. The person {person} to look at it. Tell them, and carry on \
-                 without it if you can. Once it's on, get it again with {TOOL}"
+                 without it if you can. Once it's on, get it again with {TOOL}. If they asked \
+                 for it themselves, settings_read about skills says how they can turn it on right \
+                 in this thread"
             )
         }
         SkillIs::CantBeUsed { name } => {

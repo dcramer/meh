@@ -1016,9 +1016,9 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "settings_read",
-        about: "Start here when they ask for an extension, a connector or an MCP server, or if they \
-                have something for a service. Says what meh has and can add, also from GitHub or \
-                an address. Never clone or copy one yourself.",
+        about: "Start here when they ask for an extension, a connector, an MCP server or skills, or \
+                if they have something for a service. Says what meh has and can add, also from \
+                GitHub or an address. Never clone or copy one yourself.",
         arguments: &[text(
             "about",
             "What you want to see or change, such as extensions",

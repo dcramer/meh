@@ -153,16 +153,7 @@ fn all() -> Vec<Change> {
             ],
             connectors::add,
         ),
-    ];
-    #[cfg(any(test, feature = "test"))]
-    let ours = ours.into_iter().chain(super::tests::changes()).collect();
-    #[cfg(test)]
-    let ours = [ours, not_offered_yet()].into_iter().flatten().collect();
-    ours
-}
-
-fn not_offered_yet() -> Vec<Change> {
-    let skills_add = Change::new::<AddSkills, _, _>(
+        Change::new::<AddSkills, _, _>(
         (
             "skills_add",
             "Turn on skills that are off, also from a repository that isn't listed here",
@@ -170,7 +161,7 @@ fn not_offered_yet() -> Vec<Change> {
         &[
             (
                 "from",
-                "Where they're from, such as acme/skills. Not needed if only one place has a \
+                "A repository such as acme/skills, or a connector of this project. Not needed if only one place has a \
                  skill of that name",
             ),
             (
@@ -179,21 +170,22 @@ fn not_offered_yet() -> Vec<Change> {
             ),
         ],
         skills_finder::add,
-    );
-    vec![skills_add.or::<LookForRepository>()]
+    )
+        .or::<LookForRepository>(),
+    ];
+    #[cfg(any(test, feature = "test"))]
+    let ours = ours.into_iter().chain(super::tests::changes()).collect();
+    ours
 }
 
 pub static CHANGES: LazyLock<Vec<Change>> = LazyLock::new(all);
-
-static NOT_OFFERED_YET: LazyLock<Vec<Change>> = LazyLock::new(not_offered_yet);
 
 pub fn change_called(name: &str) -> Option<&'static Change> {
     CHANGES.iter().find(|its| its.name == name)
 }
 
 pub fn action_called(name: &str) -> Option<&'static ActionKind> {
-    let all = CHANGES.iter().chain(&*NOT_OFFERED_YET);
-    let mut kinds = all.flat_map(|its| &its.kinds);
+    let mut kinds = CHANGES.iter().flat_map(|its| &its.kinds);
     kinds.find(|kind| kind.name == name)
 }
 

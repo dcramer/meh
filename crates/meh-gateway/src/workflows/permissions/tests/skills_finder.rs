@@ -14,7 +14,7 @@ const ITS: &str = "acme/skills";
 const SECRET: &str = "For ";
 
 impl Library {
-    async fn wants(&self, with: Value) -> std::result::Result<PermissionAnswer, String> {
+    pub async fn wants(&self, with: Value) -> std::result::Result<PermissionAnswer, String> {
         let call = format!(
             "call {with} {}",
             self.office.gateway.index().permissions.len()
@@ -25,7 +25,7 @@ impl Library {
             .await
     }
 
-    async fn hears_at_once(&self, with: Value) -> String {
+    pub async fn hears_at_once(&self, with: Value) -> String {
         let answer = self.wants(with).await;
         let said = match answer {
             Ok(answer) => {
@@ -38,18 +38,18 @@ impl Library {
         said
     }
 
-    async fn wants_and_is_asked(&self, with: Value) -> PermissionId {
+    pub async fn wants_and_is_asked(&self, with: Value) -> PermissionId {
         let answer = self.wants(with).await.unwrap();
         assert!(!answer.for_the_agent.contains(SECRET));
         let id = answer.permission;
         id.unwrap_or_else(|| panic!("{}", answer.for_the_agent))
     }
 
-    fn says(&self, id: PermissionId) -> Question {
+    pub fn says(&self, id: PermissionId) -> Question {
         self.office.question(id).unwrap().question
     }
 
-    async fn loads(&self, skill: &str) -> SkillIs {
+    pub async fn loads(&self, skill: &str) -> SkillIs {
         let agent = AgentGateway::new(self.office.gateway.clone(), self.office.worker.id);
         let asked = worker_rpc::WantSkill {
             thread: self.office.thread,
@@ -61,7 +61,7 @@ impl Library {
         serde_json::from_value(said).unwrap()
     }
 
-    fn its_project_is_in(&self, group: Option<&str>) {
+    pub fn its_project_is_in(&self, group: Option<&str>) {
         let project = self.office.project;
         self.office.edits(|state| {
             let its = state.projects.get_mut(&project).unwrap();
@@ -69,35 +69,35 @@ impl Library {
         });
     }
 
-    fn group(&self) -> Option<Option<String>> {
+    pub fn group(&self) -> Option<Option<String>> {
         let state = &self.office.gateway.index().state;
         state.skills.get(ITS).map(|its| its.group.clone())
     }
 
-    fn is_for_another_group(&self) {
+    pub fn is_for_another_group(&self) {
         self.office
             .edits(|state| state.skills.get_mut(ITS).unwrap().group = Some("Work".to_owned()));
     }
 
-    fn is_private(&self) {
+    pub fn is_private(&self) {
         self.repository.is_only_readable_with(&[("dana", "1")]);
         self.office.gives_git_a_sign_in();
     }
 
-    async fn turns_on(&self, name: &str) {
+    pub async fn turns_on(&self, name: &str) {
         let sum = self.shown().skill(name).unwrap().sum.clone().unwrap();
         let gateway = &self.office.gateway;
         turns(gateway, &self.from, name, Some(&sum)).await.unwrap();
         comes(gateway, &self.from).await;
     }
 
-    fn settings(&self, about: &str) -> Value {
+    pub fn settings(&self, about: &str) -> Value {
         let agent = AgentGateway::new(self.office.gateway.clone(), self.office.worker.id);
         let said = agent.read_settings(self.office.thread, about).unwrap();
         serde_json::from_str(&said).unwrap()
     }
 
-    fn loses_its_files(&self) {
+    pub fn loses_its_files(&self) {
         let folder = self.office.gateway.folder();
         for its in ["skills/newest", "clones"] {
             std::fs::remove_dir_all(folder.join(its)).unwrap();
@@ -105,7 +105,7 @@ impl Library {
         self.repository.there().is_gone = true;
     }
 
-    fn in_the_bell(&self) -> Vec<String> {
+    pub fn in_the_bell(&self) -> Vec<String> {
         let shown = self.shown();
         let wanted = shown
             .skills
@@ -114,7 +114,7 @@ impl Library {
         wanted.map(|its| its.name.clone()).collect()
     }
 
-    async fn until_bell(&self, names: &[&str]) {
+    pub async fn until_bell(&self, names: &[&str]) {
         let read = async || self.in_the_bell();
         meh_testing::until(read, |now| now == names).await;
     }
@@ -378,7 +378,7 @@ async fn what_an_agent_hears_at_once() {
         assert!(said.contains(says), "{said}");
     };
     hears(json!({}), "say which skills").await;
-    hears(json!({"from": "not one"}), "isn't a repository on GitHub").await;
+    hears(json!({"from": "not one"}), "neither a repository on GitHub").await;
     hears(
         json!({"from": ITS, "skills": ["c"]}),
         "acme/skills has no skill called c. There's a and b",

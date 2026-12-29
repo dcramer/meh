@@ -137,7 +137,14 @@ pub async fn ask(gateway: &Gateway, asked: worker_rpc::Permission) -> Result<Per
             may_ask(&core.view(), thread)?;
             is_done_already(core, thread, outcome)
         }),
-        Leads::Asks(action) => gateway.with(|core| asks(core, (thread, call), action)),
+        Leads::Asks(action) => {
+            let note = action.note().to_owned();
+            let mut answer = gateway.with(|core| asks(core, (thread, call), action))?;
+            if !note.is_empty() {
+                answer.for_the_agent = format!("{} {note}", answer.for_the_agent);
+            }
+            Ok(answer)
+        }
     }
 }
 

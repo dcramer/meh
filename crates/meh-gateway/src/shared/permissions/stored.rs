@@ -154,6 +154,7 @@ impl StoredRequest {
             package: _,
             skills: _,
             is_same: _,
+            note: _,
         } = action;
         let mut its = Self(Row {
             id,

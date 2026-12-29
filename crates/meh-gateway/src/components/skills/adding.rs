@@ -18,6 +18,7 @@ use crate::{
     },
 };
 use meh_daemon_common::{
+    mcp_servers::skill_sources::label_servers,
     packs::{copy::Copy, frontmatter::shortened, listed::Version},
     private,
 };
@@ -45,6 +46,8 @@ const ANOTHER_ACCOUNT: &str = "it was read with another account than the one tha
      one may have it";
 const ISNT_LISTED: &str = "that repository isn't in their skills any more";
 const CHANGED_MEANWHILE: &str = "one of them was turned on or off meanwhile";
+const CONNECTOR_IS_GONE: &str = "that connector isn't used in this project any more";
+const CONNECTOR_CHANGED: &str = "that connector, its sign-in or its key changed since";
 const HAS_NO_FILES: &str = "its files aren't there any more. Ask for it again";
 const NO_ROOM: &str = "the gateway already keeps 1 GB of skills. Turn one off first";
 const MOST_NAMED: usize = 5;
@@ -139,6 +142,7 @@ struct Now<'a> {
 
 struct Where {
     group: Option<String>,
+    connector_is_used_in: Option<String>,
     is_listed: bool,
     is_used_there: bool,
     project: String,
@@ -166,8 +170,32 @@ fn summarized(names: &[String]) -> String {
     }
 }
 
-pub(super) fn full_name(from: &SkillOrigin, name: &str) -> String {
+pub(super) fn full_name(from: &str, name: &str) -> String {
     format!("{from}:{}", on_one_line(name))
+}
+
+fn called_in(settings: &shared::State, project: ProjectId, from: &SkillOrigin) -> String {
+    let SkillOrigin::Connector(whose) = from else {
+        return from.to_string();
+    };
+    let mut all = label_servers(settings, project, &BTreeSet::new()).into_iter();
+    let its = all.find(|its| its.serving.whose() == Some(*whose));
+    its.map_or_else(|| from.to_string(), |its| its.label)
+}
+
+fn projects_that_use(settings: &shared::State, from: &SkillOrigin) -> String {
+    let all = settings.projects.iter();
+    let all = all.filter(|(id, _)| project_uses_source(settings, **id, from));
+    let names = all.map(|(_, its)| match its.is_for_chats {
+        true => "chats".to_owned(),
+        false => on_one_line(&its.name),
+    });
+    let mut names: Vec<_> = names.collect();
+    names.sort_by_key(|its| its.to_lowercase());
+    match names.len() {
+        ..=MOST_NAMED => joined(&names),
+        many => format!("{many} projects"),
+    }
 }
 
 fn they_are(names: &[String]) -> &'static str {
@@ -269,8 +297,7 @@ impl AddSkills {
         }
     }
 
-    pub fn any_from(repository: &str, asked_in: ProjectId) -> AnyAction {
-        let from = SkillOrigin::Repository(repository.to_owned());
+    pub fn any_from(from: SkillOrigin, asked_in: ProjectId) -> AnyAction {
         let nothing = Self::new((from, String::new()), None, asked_in, BTreeMap::new());
         AnyAction::new(&nothing)
     }
@@ -287,6 +314,11 @@ impl AddSkills {
         let project = settings.projects.get(&self.asked_in);
         let project = project.ok_or_else(|| Moot::Gone(PROJECT_IS_GONE.to_owned()))?;
         let is_listed = settings.has_source(&self.from);
+        let is_used = project_uses_source(settings, self.asked_in, &self.from);
+        let is_connector = matches!(self.from, SkillOrigin::Connector(_));
+        if is_connector && !is_used {
+            return Err(Moot::Gone(CONNECTOR_IS_GONE.to_owned()));
+        }
         let listed = match &self.from {
             SkillOrigin::Repository(repository) => settings.skills.get(repository),
             SkillOrigin::Connector(_) => None,
@@ -298,7 +330,8 @@ impl AddSkills {
         Ok(Where {
             group,
             is_listed,
-            is_used_there: !is_listed || project_uses_source(settings, self.asked_in, &self.from),
+            is_used_there: !is_listed || is_used,
+            connector_is_used_in: is_connector.then(|| projects_that_use(settings, &self.from)),
             project: on_one_line(&project.name),
         })
     }
@@ -311,7 +344,10 @@ impl AddSkills {
         };
         let Some(repository) = &self.repository else {
             let now = mark_now(view, &self.from, source.unwrap_or(&Source::default()));
-            return is_its_account(now, &self.mark);
+            return match now.as_ref() == Some(&self.mark) {
+                true => Ok(()),
+                false => Err(Moot::Gone(CONNECTOR_CHANGED.to_owned())),
+            };
         };
         is_its_account(repository.mark(github), &self.mark)?;
         let settings = &view.index().state;
@@ -367,14 +403,20 @@ impl AddSkills {
             .collect()
     }
 
-    fn says(&self, coming: &BTreeSet<&str>, is_used_there: bool) -> String {
+    fn says(
+        &self,
+        settings: &shared::State,
+        coming: &BTreeSet<&str>,
+        is_used_there: bool,
+    ) -> String {
+        let from = called_in(settings, self.asked_in, &self.from);
         let named = |is_coming: bool| {
             let its = self.skills.iter();
             let its = its.filter(|(id, _)| coming.contains(id.as_str()) == is_coming);
             let full = |RequestedVersion { is, .. }: &RequestedVersion| match is_used_there
                 && !is_coming
             {
-                true => full_name(&self.from, &is.name),
+                true => full_name(&from, &is.name),
                 false => on_one_line(&is.name),
             };
             let its: Vec<_> = its.map(|(_, is)| full(is)).collect();
@@ -440,6 +482,10 @@ impl AddSkills {
         let is_one = names.len() == 1;
         let group = group_of(there.group.as_ref());
         let first = match (&there.is_used_there, is_one) {
+            (true, _) if let Some(used_in) = &there.connector_is_used_in => {
+                let them = if is_one { "it" } else { "them" };
+                format!("Agents can use {them} where {from} is used: {used_in}.")
+            }
             (true, true) => format!("Agents can use it in {group}."),
             (true, false) => format!("Agents can use them in {group}."),
             (false, _) => {
@@ -569,7 +615,7 @@ impl GuardedAction for AddSkills {
             let coming = states.iter().filter(|(_, is)| **is == SkillIsNow::Coming);
             let coming = coming.map(|(id, _)| *id).collect();
             return Err(Moot::Done(Outcome {
-                says: self.says(&coming, true),
+                says: self.says(settings, &coming, true),
                 renews_agent: false,
                 awaits: None,
             }));
@@ -638,6 +684,7 @@ impl GuardedAction for AddSkills {
                 there.is_listed,
                 there.group,
                 there.is_used_there,
+                there.connector_is_used_in,
                 is_trusted,
                 states,
                 now.is_another
@@ -714,7 +761,7 @@ impl GuardedAction for AddSkills {
         let is_used_there = there.is_ok_and(|its| its.is_used_there);
         if ready.is_empty() {
             return Ok(Outcome {
-                says: action.says(&coming, is_used_there),
+                says: action.says(step.settings(), &coming, is_used_there),
                 renews_agent: false,
                 awaits: None,
             });
@@ -735,13 +782,16 @@ impl GuardedAction for AddSkills {
         settle(step, |all| {
             change_one(all, &action.from, |source| action.puts_in_use(source, &ids));
         })?;
+        let source = step.mine::<State>().sources.get(&action.from).cloned();
+        let of = name(step.settings(), &action.from, &source.unwrap_or_default());
+        let of = of.unwrap_or_else(|| action.from.to_string());
         for id in &ids {
             let name = on_one_line(&action.skills[id].is.name);
-            step.log(format!("approved {name} from {}", action.from));
+            step.log(format!("approved {name} from {of}"));
         }
         step.is_followed_anyway();
         Ok(Outcome {
-            says: action.says(&coming, is_used_there),
+            says: action.says(step.settings(), &coming, is_used_there),
             renews_agent: false,
             awaits: None,
         })
