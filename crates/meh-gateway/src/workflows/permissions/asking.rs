@@ -9,7 +9,7 @@ use crate::{
     now_ms,
     shared::permissions::{
         AnyAction, Asked, AskedBy, Leads, Look, Moot, Outcome, StoredRequest, asker, await_sign_in,
-        by_call, forget_packages_without_request, has_room_for, keep_package, of_thread, sentence,
+        by_call, forget_files_without_request, keep_files, of_thread, sentence,
     },
 };
 use meh_link::api::{
@@ -28,7 +28,6 @@ const FROM_A_SUBTHREAD: &str = "a subthread can't ask for permission. Say in you
 const IS_ARCHIVED: &str = "this thread is archived";
 const THEY_WERE_ASKED: &str = "They've been asked, with a button in this thread, and may answer much later. Only that button counts, not a yes in a message. You'll hear how it went, so do something else or end your turn.";
 const NEEDS_A_NEWER_GATEWAY: &str = "An earlier request of yours is kept, but the gateway needs a newer meh to go on with it. Don't ask for anything else: do something else or end your turn.";
-const TOO_MUCH_IS_KEPT: &str = "too much waits for an answer in all threads together. Tell the person, and ask again once they answered some of it";
 const TOOLS_COME_AFTER_THIS_TURN: &str = "If you don't have its tools, meh starts you again with them after this turn, before the next message.";
 const ITS_BEING_DONE: &str = "They said yes, and it's being done. You'll hear how it went.";
 
@@ -166,19 +165,16 @@ fn asks(
     }
     let kind = action_called(action.name()).ok_or_else(|| refused("nothing does that"))?;
     let id = PermissionId::made_at(now_ms());
-    if let Some(package) = action.package() {
+    if action.has_files() {
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-            if !has_room_for(step.tx(), thread, package)? {
-                return Err(refused(TOO_MUCH_IS_KEPT));
-            }
-            Ok(keep_package(step.tx(), id, package)?)
+            keep_files(step.tx(), (id, thread), &action)
         })?;
     }
     let answer = opens_with(core, kind, (id, thread, call), &action);
     let is_open = answer.as_ref().is_ok_and(|its| its.permission.is_some());
-    if action.package().is_some() && !is_open {
+    if action.has_files() && !is_open {
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-            Ok(forget_packages_without_request(step.tx())?)
+            Ok(forget_files_without_request(step.tx())?)
         })?;
     }
     answer

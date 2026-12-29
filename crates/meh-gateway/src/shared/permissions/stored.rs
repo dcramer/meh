@@ -1,6 +1,6 @@
 use super::{
     AnyAction, Approval, GuardedAction, Moot, Outcome, Prompt, awaited::await_sign_in,
-    packages::forget_package, prompted::sentence,
+    kept_files::forget_files, prompted::sentence,
 };
 use crate::{
     Result, Step,
@@ -143,6 +143,7 @@ impl StoredRequest {
             subject,
             scopes,
             package: _,
+            skills: _,
             is_same: _,
         } = action;
         let mut its = Self(Row {
@@ -491,7 +492,7 @@ impl StoredRequest {
             )
             .map_err(crate::StoreError::from)?;
         if self.outcome().is_some() {
-            forget_package(step.tx(), row.id)?;
+            forget_files(step.tx(), row.id)?;
         }
         let listed = step.index().threads.get(&row.thread);
         let agent = listed.map(|its| super::prompted::agent_name(step.index(), its));
@@ -647,7 +648,7 @@ pub fn open(db: &Connection) -> Stored<Vec<StoredRequest>> {
 }
 
 fn forget(db: &Connection, id: PermissionId) -> Stored<()> {
-    forget_package(db, id)?;
+    forget_files(db, id)?;
     let id = id.to_string();
     let calls = "DELETE FROM repeated_calls WHERE permission = ?1
          AND thread = (SELECT thread FROM permissions WHERE id = ?1)";

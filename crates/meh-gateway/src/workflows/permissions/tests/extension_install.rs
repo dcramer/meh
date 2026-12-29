@@ -3,7 +3,8 @@ use crate::{
     base::secrets::SecretId,
     bench::remote_repository::RemoteRepository,
     components::extensions::{add_repository, get_extensions},
-    shared::repositories::look_again,
+    shared::{permissions::PACKAGES, repositories::look_again},
+    store::STEPS,
     workflows::{
         permissions::{message_arrives, message_is_delivered},
         threads::delete_thread,
@@ -415,7 +416,7 @@ impl Shop {
     }
 
     fn left_nothing(&self) {
-        assert_eq!(self.count("permission_packages"), 0);
+        assert_eq!(self.count("permission_files"), 0);
         let mut folders = vec![self.office.gateway.folder().to_path_buf()];
         while let Some(folder) = folders.pop() {
             for its in std::fs::read_dir(folder).unwrap() {
@@ -446,7 +447,7 @@ async fn a_yes_installs_from_a_public_repository_without_any_sign_in() {
     shop.repository.refuses("x-access-token", "no-such-token");
     let id = shop.asked_for_toy("1").await;
     assert!(!shop.has(TOY) && !shop.lists_repository(), "nothing yet");
-    assert_eq!(shop.count("permission_packages"), 1);
+    assert_eq!(shop.count("permission_files"), 1);
     let looked = shop.office.question(id).unwrap();
     let source = looked.question.source.clone().unwrap();
     assert!(source.detail.starts_with("Commit "), "{source:?}");
@@ -532,7 +533,7 @@ async fn whats_installed_is_what_was_shown_also_after_a_push() {
     let id = shop.asked_for_toy("1").await;
     let hash = shop.office.question(id).unwrap().hash;
     let kept: String = shop.office.gateway.with(|core| {
-        let sql = "SELECT mark FROM permission_packages";
+        let sql = "SELECT mark FROM permission_files";
         let view = core.view();
         view.read(|db| Ok(db.query_row(sql, [], |row| row.get(0))?))
             .unwrap()
@@ -550,7 +551,7 @@ async fn a_restart_keeps_what_was_shown_and_deleting_the_thread_forgets_it() {
     let id = shop.asked_for_toy("1").await;
     shop.office.restarts();
     shop.office.works();
-    assert_eq!(shop.count("permission_packages"), 1);
+    assert_eq!(shop.count("permission_files"), 1);
     shop.says_yes_and_hears(id).await;
     assert!(shop.has(TOY));
 
@@ -1147,8 +1148,8 @@ async fn whats_kept_for_all_requests_together_has_a_limit() {
     let big = shop.asks_in(other, "1").await.unwrap().permission.unwrap();
     shop.office.gateway.with(|core| {
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-            let fills = "UPDATE permission_packages
-                SET package = package || replace(hex(zeroblob(33554432)), '0', ' ')";
+            let fills = "UPDATE permission_files SET content =
+                CAST(CAST(content AS TEXT) || replace(hex(zeroblob(33554432)), '0', ' ') AS BLOB)";
             step.tx().execute(fills, []).unwrap();
             Ok(())
         })
@@ -1157,7 +1158,7 @@ async fn whats_kept_for_all_requests_together_has_a_limit() {
     let thread = shop.office.thread;
     let why = shop.asks_in(thread, "2").await.unwrap_err();
     assert!(why.contains("too much waits for an answer"), "{why}");
-    assert_eq!(shop.count("permission_packages"), 1);
+    assert_eq!(shop.count("permission_files"), 1);
     shop.office.says_no(big).unwrap();
     shop.asks_in(thread, "3").await.unwrap().permission.unwrap();
 }
@@ -1179,6 +1180,58 @@ async fn a_look_that_waits_for_its_turn_isnt_counted_before_it_begins() {
     drop(turn);
     shop.asked_for_toy("2").await;
     assert_eq!(shop.count("repository_looks"), 1);
+}
+
+#[tokio::test]
+async fn one_that_waited_before_files_had_a_table_is_installed_after_it() {
+    let mut shop = Shop::toy().await;
+    let id = shop.asked_for_toy("1").await;
+    let looked = shop.office.question(id).unwrap();
+    let is_older = format!(
+        "{PACKAGES}
+         INSERT INTO permission_packages (permission, mark, package)
+             SELECT permission, mark, CAST(content AS TEXT) FROM permission_files;
+         DROP TABLE permission_files;
+         PRAGMA user_version = {};",
+        STEPS.len() - 1
+    );
+    shop.office.gateway.with(|core| {
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            step.tx().execute_batch(&is_older).unwrap();
+            Ok(())
+        })
+        .unwrap();
+    });
+    shop.office.restarts();
+    shop.office.works();
+    assert_eq!(shop.count("permission_files"), 1);
+    assert_eq!(shop.office.question(id).unwrap(), looked);
+    shop.says_yes_and_hears(id).await;
+    assert!(shop.has(TOY));
+    shop.left_nothing();
+}
+
+#[tokio::test]
+async fn a_gateway_that_moves_takes_the_files_along_waiting_or_approved() {
+    for is_approved in [false, true] {
+        let mut shop = Shop::toy().await;
+        let id = shop.asked_for_toy("1").await;
+        if is_approved {
+            shop.office.says_yes(id);
+        }
+        let (new, _folder) = shop.office.bench.moved_from(&shop.office.gateway);
+        shop.office.gateway = new;
+        assert_eq!(shop.count("permission_files"), 1, "{is_approved}");
+        shop.office.comes_back();
+        shop.office.works();
+        let heard = match is_approved {
+            true => shop.hears(id).await,
+            false => shop.says_yes_and_hears(id).await,
+        };
+        assert!(heard.contains("TOY is on"), "{heard}");
+        assert!(shop.has(TOY));
+        shop.left_nothing();
+    }
 }
 
 fn toy_and_ship() -> Files {

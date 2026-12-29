@@ -8,7 +8,7 @@ use crate::{
         skills, threads, todos, updates, usage, views,
     },
     now_ms,
-    shared::{account, flags, permissions::forget_packages_without_request, sign_ins, streams},
+    shared::{account, flags, permissions::forget_files_without_request, sign_ins, streams},
 };
 use meh_daemon_common::{agent_releases::ReleaseSources, internet::Internet};
 use meh_link::keys::DeviceKey;
@@ -59,7 +59,7 @@ pub fn settle(core: &mut Core) {
         extensions::put_in(step)?;
         extensions::forget_what_acts_while_off(step)?;
         sign_ins::forget(step)?;
-        forget_packages_without_request(step.tx())?;
+        forget_files_without_request(step.tx())?;
         exports::forget(step)
     });
     if let Err(error) = settled {

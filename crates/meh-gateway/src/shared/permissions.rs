@@ -1,5 +1,5 @@
 mod awaited;
-mod packages;
+mod kept_files;
 mod prompted;
 mod repositories;
 mod servers;
@@ -11,8 +11,11 @@ pub use awaited::{
     AWAITED, HEARS_OF_IT, await_sign_in, awaited, forget_all_awaited, forget_awaited,
     forget_awaited_of_removed,
 };
-pub use packages::{
-    PACKAGES, forget_packages_without_request, has_room_for, keep_package, package_of_a_request,
+#[cfg(test)]
+pub use kept_files::keep_package;
+pub use kept_files::{
+    KEPT_FILES, PACKAGES, WrittenSkills, forget_files_without_request, keep_files,
+    package_of_a_request,
 };
 pub use prompted::{asker, sentence};
 pub use repositories::{
@@ -110,6 +113,7 @@ pub struct AnyAction {
     subject: String,
     scopes: &'static [Scope],
     package: Option<Box<Package>>,
+    skills: WrittenSkills,
     is_same: fn(&Value, &Value) -> bool,
 }
 
@@ -121,6 +125,7 @@ impl AnyAction {
             subject: action.subject(),
             scopes: A::SCOPES,
             package: None,
+            skills: WrittenSkills::new(),
             is_same: |one, other| {
                 let read = |its: &Value| serde_json::from_value::<A>(its.clone()).ok();
                 let both = read(one).zip(read(other));
@@ -136,6 +141,14 @@ impl AnyAction {
 
     pub fn package(&self) -> Option<&Package> {
         self.package.as_deref()
+    }
+
+    pub fn with_skills(self, skills: WrittenSkills) -> Self {
+        Self { skills, ..self }
+    }
+
+    pub fn has_files(&self) -> bool {
+        self.package.is_some() || !self.skills.is_empty()
     }
 
     pub fn name(&self) -> &'static str {

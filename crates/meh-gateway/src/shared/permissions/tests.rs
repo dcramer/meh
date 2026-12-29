@@ -5,6 +5,7 @@ use crate::{
     components::notifications,
     shared::access::Moving,
 };
+use meh_daemon_common::packs::copy::{Copy, sum_of_all, tests::files};
 use meh_link::{api::members::RemoveDevice, pairing::DeviceKind};
 use meh_proto::id::ThreadId;
 use serde::Deserialize;
@@ -359,5 +360,80 @@ fn whats_done_for_a_thread_thats_gone_leaves_no_request_at_once() {
         let approval = approved::<Rename>(&core.view(), id).unwrap().unwrap();
         core.apply_approved(approval, String::new()).unwrap();
         assert_eq!(core.view().read(|db| one(db, id)).unwrap(), None);
+    });
+}
+
+#[test]
+fn files_of_extensions_and_skills_share_the_room_and_go_with_their_request() {
+    let bench = Bench::new();
+    let large = |byte: u8| vec![byte; 40 * 1024 * 1024];
+    let keeps = |id, thread, action: &AnyAction| {
+        bench.gateway.with(|core| {
+            core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+                keep_files(step.tx(), (id, thread), action)
+            })
+        })
+    };
+    let counts = || {
+        bench.gateway.with(|core| {
+            let sql = "SELECT count(*) FROM permission_files";
+            let count =
+                |db: &rusqlite::Connection| Ok(db.query_row(sql, [], |row| row.get::<_, u32>(0))?);
+            core.view().read(count).unwrap()
+        })
+    };
+    let skills = |byte| [("sum".to_owned(), large(byte).into())].into();
+    let has_skills = |byte| AnyAction::new(&rename()).with_skills(skills(byte));
+    let mut request = bench.gateway.with(|core| asked(&core.view()));
+    let (first, second) = (request.id(), PermissionId::made_at(2));
+    let (one, other) = (request.thread(), ThreadId::made_at(2));
+    let saves = |request: &StoredRequest, is: &str| {
+        bench.gateway.with(|core| {
+            core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+                let row = "INSERT INTO permissions VALUES (?1, ?2, '1', 1, ?3)";
+                let (id, thread) = (request.id().to_string(), request.thread().to_string());
+                let progress = serde_json::json!({"progress": {"is": is}}).to_string();
+                step.tx().execute(row, (id, thread, progress)).unwrap();
+                Ok(())
+            })
+        })
+    };
+    keeps(first, one, &has_skills(1)).unwrap();
+    saves(&request, "waiting").unwrap();
+    let package = Package::new("{}", "x".repeat(40 * 1024 * 1024));
+    let has_package = AnyAction::new(&rename()).with_package(package);
+    let why = keeps(second, other, &has_package).unwrap_err().to_string();
+    assert!(why.contains("too much waits for an answer"), "{why}");
+    assert_eq!(counts(), 1);
+    let copy = Copy::of(files(&[("SKILL.md", "Hi", false)])).unwrap();
+    let mut others = Look::new(bench.gateway.clone()).skill_files(other).unwrap();
+    others.add(&sum_of_all(&copy.sums()), &copy).unwrap();
+    let why = others.add("another", &copy).unwrap_err().to_string();
+    assert!(why.contains("another version"), "{why}");
+    let is_now = |is: &str| {
+        let sql = "UPDATE permissions SET request = json_set(request, '$.progress.is', ?1)";
+        let changed = bench.gateway.with(|core| {
+            core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+                Ok(step.tx().execute(sql, [is]).unwrap())
+            })
+        });
+        assert_eq!(changed.unwrap(), 1);
+    };
+    is_now("approved");
+    let why = keeps(second, one, &has_package).unwrap_err().to_string();
+    assert!(why.contains("too much waits for an answer"), "{why}");
+    is_now("waiting");
+    keeps(second, one, &has_package).unwrap();
+    assert_eq!(counts(), 2);
+    request.is_over("it's over");
+    bench.gateway.with(|core| {
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            request.goes(step)
+        })
+        .unwrap();
+        let left = core
+            .view()
+            .read(|db| kept_files::skill_of_a_request(db, first, "sum"));
+        assert_eq!(left.unwrap(), None);
     });
 }

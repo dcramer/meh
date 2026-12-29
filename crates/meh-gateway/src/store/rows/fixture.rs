@@ -331,8 +331,11 @@ fn threads(db: &Connection, its: &Those) {
     });
     add(db, "permissions", row);
     let package = Package::new("{}", its.named("asked"));
-    let kept = json!({"permission": id, "mark": package.mark(), "package": package});
-    add(db, "permission_packages", kept);
+    let keep = "INSERT INTO permission_files (permission, kind, mark, content)
+                VALUES (?1, 'extension', ?2, ?3)";
+    let row = (id.to_string(), package.mark(), json!(package).to_string());
+    db.execute(keep, (row.0, row.1, row.2.into_bytes()))
+        .unwrap();
     let look = json!({
         "id": its.number, "thread": its.thread, "repository": "acme/tools", "at_ms": 1,
         "counts_for_thread": 1,
