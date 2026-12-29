@@ -27,9 +27,8 @@ use meh_link::{
     pairing::Bytes,
 };
 use meh_proto::id::{DeviceId, ProjectId, SpaceId};
-use std::{io::Read as _, path::Path, rc::Rc, sync::Arc};
+use std::{rc::Rc, sync::Arc};
 
-const LARGEST_IMAGE: u64 = 1024 * 1024;
 const EXAMPLE_NAME: &str = "Home";
 const PREVIEW: Pixels = px(40.);
 const SWATCH: Pixels = px(20.);
@@ -81,18 +80,6 @@ fn glyph_name(glyph: &str) -> String {
     let mut letters = first.chars();
     let start = letters.next().map(|it| it.to_ascii_uppercase());
     start.into_iter().chain(letters).collect()
-}
-
-fn read_image(path: &Path) -> Result<Vec<u8>, String> {
-    let file = std::fs::File::open(path).map_err(|_| "Couldn't open that file.".to_owned())?;
-    let mut bytes = vec![];
-    file.take(LARGEST_IMAGE + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| "Couldn't read that file.".to_owned())?;
-    match bytes.len() as u64 > LARGEST_IMAGE {
-        true => Err("That image is too large (1 MB max).".to_owned()),
-        false => Ok(bytes),
-    }
 }
 
 impl SpaceForm {
@@ -456,7 +443,9 @@ impl SpaceForm {
             let Some(path) = paths.pop() else {
                 return;
             };
-            let read = cx.background_spawn(async move { read_image(&path) }).await;
+            let read = cx
+                .background_spawn(async move { crate::icons::read_icon_upload(&path) })
+                .await;
             let _ = form.update_in(cx, |form, window, cx| match read {
                 Ok(bytes) => form.takes_an_image(bytes, window, cx),
                 Err(why) => {

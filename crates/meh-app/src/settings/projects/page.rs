@@ -35,9 +35,6 @@ use meh_link::{
     shared::{ProjectIconOverride, Setup, ToolOwner},
 };
 use meh_proto::id::ProjectId;
-use std::io::Read as _;
-
-const LARGEST_ICON_UPLOAD: u64 = 1024 * 1024;
 
 pub const ITS_SKILLS: &str = "a project's skills";
 pub const ITS_CONNECTORS: &str = "a project's connectors";
@@ -398,18 +395,7 @@ impl Shell {
                 return;
             };
             let read = cx
-                .background_spawn(async move {
-                    let file = std::fs::File::open(&path)
-                        .map_err(|_| "Couldn't open that file.".to_owned())?;
-                    let mut bytes = Vec::new();
-                    file.take(LARGEST_ICON_UPLOAD + 1)
-                        .read_to_end(&mut bytes)
-                        .map_err(|_| "Couldn't read that file.".to_owned())?;
-                    if bytes.len() as u64 > LARGEST_ICON_UPLOAD {
-                        return Err("That image is too large (1 MB max).".to_owned());
-                    }
-                    Ok(bytes)
-                })
+                .background_spawn(async move { crate::icons::read_icon_upload(&path) })
                 .await;
             let outcome = match read {
                 Ok(bytes) => link

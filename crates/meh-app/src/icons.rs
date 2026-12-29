@@ -4,9 +4,25 @@ use meh_client::link::Link;
 use meh_link::{api::icons::LookForIcons, client::ClientError, icons::Icon};
 use std::{
     collections::{BTreeSet, HashMap},
+    io::Read as _,
+    path::Path,
     sync::Arc,
     time::Instant,
 };
+
+const LARGEST_ICON_UPLOAD: u64 = 1024 * 1024;
+
+pub fn read_icon_upload(path: &Path) -> Result<Vec<u8>, String> {
+    let file = std::fs::File::open(path).map_err(|_| "Couldn't open that file.".to_owned())?;
+    let mut bytes = Vec::new();
+    file.take(LARGEST_ICON_UPLOAD + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "Couldn't read that file.".to_owned())?;
+    match bytes.len() as u64 > LARGEST_ICON_UPLOAD {
+        true => Err("That image is too large (1 MB max).".to_owned()),
+        false => Ok(bytes),
+    }
+}
 
 #[derive(Clone)]
 pub struct Picture {
@@ -62,8 +78,9 @@ impl AppState {
         let space_icons = self
             .index
             .spaces
-            .values()
-            .filter_map(|space| space.icon.as_ref()?.base.image.as_ref());
+            .iter()
+            .filter(|(id, _)| meh_client::spaces::is_shown(&self.index, (**id).into()))
+            .filter_map(|(_, space)| space.icon.as_ref()?.base.image.as_ref());
         let icons = self.index.icons.values();
         let icons = icons.chain(project_icons).chain(space_icons);
         let wanted: HashMap<_, _> = icons.map(|it| (it.sum.clone(), it.clone())).collect();
