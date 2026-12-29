@@ -7,8 +7,8 @@ use meh_link::api::{
 use meh_proto::{
     extension::{Kept, Package},
     folder::{Entry, File, Found, Look},
+    formatting,
     ui::{Around, Button, Glance, Icon, Row, Search, Step, Tab, View},
-    words,
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -103,7 +103,7 @@ pub fn panels(index: &Index, log: &ThreadLog) -> Panels {
     let count = changes.len() as u32;
     let sum = |of: fn(&Changed) -> u32| changes.iter().map(of).sum::<u32>();
     let glance = Glance {
-        more: words::count(u64::from(count), "file"),
+        more: formatting::count(u64::from(count), "file"),
         counts: Some((sum(|its| its.added), sum(|its| its.removed))),
         ..Glance::default()
     };

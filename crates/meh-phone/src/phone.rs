@@ -90,8 +90,8 @@ use meh_link::{
     reporting,
 };
 use meh_proto::{
+    formatting,
     id::{DeviceId, ProfileId, ThreadId},
-    words,
 };
 use project_icons::ProjectIcons;
 use serde_json::{Value, json};
@@ -1170,11 +1170,11 @@ impl Actor {
             }
             Ask::Zone { name, is_24_hour } => {
                 if let Some(on) = is_24_hour {
-                    words::use_24_hour(on);
+                    formatting::use_24_hour(on);
                     self.dirty = true;
                 }
                 match TimeZone::get(&name) {
-                    Ok(zone) => words::use_zone(zone),
+                    Ok(zone) => formatting::use_zone(zone),
                     Err(error) => return self.reply(id, Err(error.to_string())),
                 }
                 self.dirty = true;

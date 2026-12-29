@@ -6,9 +6,9 @@ use crate::{
     habitat::{LivesIn, Worktree, sandbox::Lodgers},
 };
 use meh_proto::{
-    brief::in_brief,
     event::{Event, EventKind, Usage},
     id::{ProjectId, ThreadId},
+    step_summary::summarize_steps,
     thread::Summary,
 };
 use rusqlite::{Connection, params};
@@ -62,7 +62,7 @@ impl Reads<'_> {
             |row| row.get::<_, String>(0),
         )?;
         let events = rows.map(|body| Ok(serde_json::from_str(&body?)?));
-        Ok(in_brief(events.collect::<Result<_>>()?))
+        Ok(summarize_steps(events.collect::<Result<_>>()?))
     }
 
     pub fn turns_that_finished(&self, thread: ThreadId) -> Result<usize> {

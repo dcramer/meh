@@ -746,7 +746,7 @@ mod tests {
         event::{TurnEnd, Usage},
         extension::Fix,
     };
-    use meh_proto::{extension::OfferedModel, tally::Tally};
+    use meh_proto::{extension::OfferedModel, usage_totals::UsageTotals};
     use serde_json::json;
     use std::collections::BTreeSet;
 
@@ -846,7 +846,7 @@ mod tests {
             folder: PathBuf::from("/work/tree"),
             title: Some("Fix bug".to_owned()),
             resume: Some("session-1".to_owned()),
-            counted: Tally::from(Usage {
+            counted: UsageTotals::from(Usage {
                 output: 42,
                 ..Usage::default()
             }),
@@ -1162,7 +1162,7 @@ mod tests {
                     folder: PathBuf::from("/work"),
                     title: Some("Fix".to_owned()),
                     resume: Some("s1".to_owned()),
-                    counted: Tally::from(Usage {
+                    counted: UsageTotals::from(Usage {
                         input: 1,
                         output: 2,
                         cache_read: 0,
@@ -1893,7 +1893,7 @@ mod tests {
                     TurnEnd::Failed {
                         error: "boom".to_owned(),
                     },
-                    Tally::from(Usage {
+                    UsageTotals::from(Usage {
                         input: 10,
                         output: 5,
                         cache_read: 0,

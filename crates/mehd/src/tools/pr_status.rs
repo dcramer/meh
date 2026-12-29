@@ -1,6 +1,6 @@
 use crate::{formatting::truncate, problem::Problem};
 use meh_proto::{
-    known::Known,
+    cached::Cached,
     pr::{Check, CheckState, Comment, Dropped, Mergeable, PrDetail, Review, Verdict},
 };
 use serde::Serialize;
@@ -205,7 +205,7 @@ fn comments_view(comments: &[Comment]) -> (Vec<CommentView<'_>>, Option<usize>, 
     (shown, truncated, (resolved > 0).then_some(resolved))
 }
 
-pub fn render(known: &Known<PrDetail>) -> Result<String, Problem> {
+pub fn render(known: &Cached<PrDetail>) -> Result<String, Problem> {
     let pr = &known.is;
     let (reviews, reviews_truncated) = reviews_view(&pr.reviews);
     let (comments, comments_truncated, resolved_comments_omitted) = comments_view(&pr.comments);
@@ -247,8 +247,8 @@ mod tests {
     };
     use serde_json::{Value, json};
 
-    fn sample() -> Known<PrDetail> {
-        Known {
+    fn sample() -> Cached<PrDetail> {
+        Cached {
             is: PrDetail {
                 node: "PR_kwDO123".into(),
                 number: 482,

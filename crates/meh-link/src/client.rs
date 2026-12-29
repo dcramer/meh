@@ -20,7 +20,7 @@ use crate::{
     tls,
     words::CHECK_ITS_THERE,
 };
-use meh_proto::{id::DeviceId, readable::as_an_app};
+use meh_proto::{compat_serde::lenient, id::DeviceId};
 use reqwest::{
     Method, Response, StatusCode,
     header::{ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue},
@@ -300,7 +300,7 @@ async fn read<T: DeserializeOwned>(answer: Answer) -> Result<T> {
         [] => b"null",
         body => body,
     };
-    as_an_app(|| serde_json::from_slice(body)).map_err(unreadable)
+    lenient(|| serde_json::from_slice(body)).map_err(unreadable)
 }
 
 async fn check(answer: Answer) -> Result<Answer> {
@@ -1034,7 +1034,7 @@ impl<T: DeserializeOwned> Stream<T> {
     }
 
     pub fn read(&self, message: &[u8]) -> Result<T> {
-        let read = as_an_app(|| serde_json::from_slice(message));
+        let read = lenient(|| serde_json::from_slice(message));
         read.map_err(unreadable)
     }
 

@@ -4,7 +4,7 @@ use crate::{
         BackgroundTask, Event, EventKind, FileChange, PlanItem, PlanStatus, Step, StepKind,
         StepStatus, TurnEnd,
     },
-    gist,
+    excerpt,
     id::{MessageId, QuestionId, SecretRequestId},
 };
 use serde::{Deserialize, Serialize};
@@ -154,8 +154,8 @@ impl Did {
         Self {
             id: step.id.clone(),
             kind: step.kind,
-            what: gist::subject(step).unwrap_or_default(),
-            about: step.about.as_deref().and_then(gist::line),
+            what: excerpt::subject(step).unwrap_or_default(),
+            about: step.about.as_deref().and_then(excerpt::line),
             from_ms: at_ms,
             to_ms: None,
             failed: false,
@@ -169,7 +169,7 @@ impl Did {
         }
         self.to_ms = Some(at_ms);
         self.failed = step.status == StepStatus::Failed;
-        self.result = gist::result(step);
+        self.result = excerpt::result(step);
     }
 }
 
@@ -230,7 +230,7 @@ impl Trail {
                 queued,
                 ..
             } => {
-                let text = gist::asked(content);
+                let text = excerpt::asked(content);
                 if device.is_some() && !queued {
                     self.now.asks_nothing();
                 }
@@ -245,7 +245,7 @@ impl Trail {
             }
             EventKind::MessageEdited { id, content } => {
                 if let Some(text) = self.now.unheard.get_mut(id) {
-                    *text = gist::asked(content);
+                    *text = excerpt::asked(content);
                 }
             }
             EventKind::MessageRemoved { id } => drop(self.now.unheard.remove(id)),
@@ -276,9 +276,9 @@ impl Trail {
                 self.answer = None;
             }
             EventKind::AgentMessage { content, .. } => {
-                self.answer = gist::said(content);
+                self.answer = excerpt::said(content);
                 self.ask(event.seq, at_ms).to_ms = None;
-                self.now.says = gist::opens_with(content);
+                self.now.says = excerpt::opens_with(content);
                 self.now.is_new = true;
             }
             EventKind::Plan { items } => self.plan.clone_from(items),
@@ -386,7 +386,7 @@ impl Trail {
 
     fn part(&mut self, seq: u64, at_ms: u64) -> &mut Part {
         let doing = self.plan.iter().find(|it| it.status == PlanStatus::Doing);
-        let doing = doing.and_then(|it| gist::line(&it.text));
+        let doing = doing.and_then(|it| excerpt::line(&it.text));
         let is_new = std::mem::take(&mut self.now.is_new);
         let says = self.now.says.clone().unwrap_or_default();
         let ask = self.ask(seq, at_ms);
@@ -419,7 +419,7 @@ impl Trail {
             if step.status != StepStatus::Running {
                 helper.to_ms = Some(at_ms);
                 helper.failed = step.status == StepStatus::Failed;
-                helper.found = gist::opens_with(&step.result);
+                helper.found = excerpt::opens_with(&step.result);
             }
             return;
         }

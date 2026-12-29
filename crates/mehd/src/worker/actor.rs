@@ -43,7 +43,7 @@ use meh_proto::{
     event::{
         Archived, CutOff, Event, EventKind, SETUP_STEP, SecretRequest, Sender, StepStatus, TurnEnd,
     },
-    gist,
+    excerpt,
     id::{DeviceId, EditId, MessageId, QuestionId, SecretRequestId, ThreadId},
     quota::keep_newest,
     thread::{Summary, WaitsForYou},
@@ -636,11 +636,11 @@ impl Actor {
             }
             Command::Choose(_) => {}
             Command::Rename(title) => {
-                let title = gist::given(&title).ok_or(ThreadValidationError::EmptyMessage)?;
+                let title = excerpt::given(&title).ok_or(ThreadValidationError::EmptyMessage)?;
                 self.rename(title, false)?;
             }
             Command::RenameAsThread(title) => {
-                let title = gist::given(&title).ok_or(ThreadValidationError::EmptyMessage)?;
+                let title = excerpt::given(&title).ok_or(ThreadValidationError::EmptyMessage)?;
                 if !self.next_local().agents_may_rename {
                     return Err(WorkerError::NamedByThePerson);
                 }

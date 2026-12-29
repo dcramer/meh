@@ -340,11 +340,11 @@ mod tests {
     use crate::gateway::bench::{Adds, Bench, Laptop, Worker, hello, summary};
     use meh_link::api::{Scope, WorkerInfo, order::What, settings::Change};
     use meh_proto::{
-        brief::Brief,
         content::Block,
         event::{Step, StepKind, StepMcp, StepStatus},
         extension::{Package, SERVERS, own_id},
         id::{ProfileId, ProjectId},
+        step_summary::StepSummary,
         widget::WidgetBlock,
     };
     use serde_json::json;
@@ -423,9 +423,9 @@ export default extension({
                 result: vec![Block::text("42")],
                 helper: None,
                 tool: Some(format!("mcp__meh_connectors__toy_{tool}")),
-                brief: gone.then_some(Brief {
+                brief: gone.then_some(StepSummary {
                     is_gone: true,
-                    ..Brief::default()
+                    ..StepSummary::default()
                 }),
                 about: None,
                 mcp: Some(Box::new(StepMcp {
@@ -565,7 +565,7 @@ export default extension({
         page_summary.seq = 10;
         let turn_page = TurnPage {
             summary: page_summary,
-            turns: vec![meh_proto::outline::Turn {
+            turns: vec![meh_proto::compact_events::Turn {
                 first: 1,
                 last: 10,
                 events: vec![],

@@ -1,7 +1,7 @@
 use meh_harness::{SignInSpec, percent, timed_command::answer_within};
 use meh_proto::{
+    formatting::read_time,
     quota::{Reading, window_name},
-    words::read_time,
 };
 use serde::Deserialize;
 use std::{

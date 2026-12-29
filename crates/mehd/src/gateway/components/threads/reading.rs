@@ -15,7 +15,7 @@ use meh_link::{
     },
     find::{titles, with_those_above},
 };
-use meh_proto::{brief::in_brief, id::ThreadId, outline::Turn, thread::Trail};
+use meh_proto::{compact_events::Turn, id::ThreadId, step_summary::summarize_steps, thread::Trail};
 use std::{
     collections::BTreeMap,
     ops::Bound::{Excluded, Unbounded},
@@ -188,7 +188,7 @@ pub async fn list_events(gateway: Gateway, caller: Caller, asked: ListEvents) ->
     let page = asks_about(&gateway, &caller, thread, read).await?;
     let is_full = page.len() >= limit;
     let next = page.last().filter(|_| is_full).map(|last| last.seq);
-    let items = if whole { page } else { in_brief(page) };
+    let items = if whole { page } else { summarize_steps(page) };
     Ok(EventList {
         items,
         next,

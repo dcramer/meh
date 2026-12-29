@@ -13,7 +13,7 @@ use meh_proto::{
     id::{MessageId, QuestionId},
     profile::Harness,
     quota::{Reading, window_name},
-    tally::Tally,
+    usage_totals::UsageTotals,
 };
 use meh_thread::Question;
 use serde_json::Value;
@@ -359,7 +359,7 @@ impl Translator {
             _ => Tokens::default(),
         };
         let used = used.and(std::mem::take(&mut self.helped));
-        let usage = Tally::from(used.usage());
+        let usage = UsageTotals::from(used.usage());
         let left = self
             .was_cut_off(now_ms)
             .filter(|_| turn["status"] != "completed");

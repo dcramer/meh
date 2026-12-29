@@ -1,5 +1,5 @@
 use crate::{ProgramSpec, SignInSpec, StartSession};
-use meh_proto::{event::ModelChoice, id::ThreadId, profile::Harness, tally::Tally};
+use meh_proto::{event::ModelChoice, id::ThreadId, profile::Harness, usage_totals::UsageTotals};
 use serde_json::Value;
 use std::path::PathBuf;
 
@@ -17,7 +17,7 @@ impl StartSession {
             folder,
             title: None,
             resume: None,
-            counted: Tally::default(),
+            counted: UsageTotals::default(),
             has_no_plans: false,
             choice: ModelChoice {
                 model: "m".into(),

@@ -1,6 +1,6 @@
 use super::{Hidden, endpoint::endpoint};
 use meh_proto::{
-    known::Known,
+    cached::Cached,
     pr::{NotAPr, PrDetail, PrId},
 };
 use serde::{Deserialize, Serialize};
@@ -77,7 +77,7 @@ impl Default for GetRepositories {
 }
 
 endpoint!(
-    GetRepositories: GET "/v2/github/repositories" (), Admin => Known<Vec<GitHubRepository>>
+    GetRepositories: GET "/v2/github/repositories" (), Admin => Cached<Vec<GitHubRepository>>
 );
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,7 +112,7 @@ impl GetPullRequest {
 endpoint!(
     GetPullRequest:
         GET "/v2/pulls/{owner}/{repository}/{number}" (owner, repository, number),
-        Admin => Known<PrDetail>
+        Admin => Cached<PrDetail>
 );
 
 #[cfg(test)]

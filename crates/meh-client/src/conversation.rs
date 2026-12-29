@@ -41,14 +41,14 @@ use meh_link::{
 };
 use meh_proto::{
     cards::{self, Kind},
+    compact_events::Turn,
     content::{
         Block, Data, Looks,
         frame::{Hosts, policy},
     },
     event::{Awaited, Event, EventKind, Live, Step},
     id::{DeviceId, EditId, MessageId, PermissionId, QuestionId, SecretRequestId, ThreadId},
-    made::Made,
-    outline::Turn,
+    pr_card_view::PrCardView,
     thread::Does,
     widget::Widget,
 };
@@ -158,7 +158,7 @@ pub enum Wants {
         thread: ThreadId,
         at: BlockRef,
         title: String,
-        kind: meh_proto::thing::Kind,
+        kind: meh_proto::artifact::Kind,
         in_tab: bool,
     },
     Link(String),
@@ -526,7 +526,7 @@ pub struct Conversation<V> {
     queues: bool,
     sends_when_stopped: bool,
     computer: Option<Computer>,
-    made: Option<(ThreadId, Vec<Made>)>,
+    made: Option<(ThreadId, Vec<PrCardView>)>,
     screens: Option<(ThreadId, Vec<ScreenRef>)>,
     subthreads: Option<(ThreadId, BTreeMap<ThreadId, subthreads::Now>)>,
     awaited_threads: BTreeMap<ThreadId, AwaitedThread>,
@@ -996,7 +996,7 @@ impl<V: View> Conversation<V> {
         let listed = index.threads.get(&thread);
         let all = listed.into_iter();
         let all = all.flat_map(|listed| listed.summary.pull_requests());
-        let made = all.filter_map(|pr| Made::by(pr, index.card_of(pr)));
+        let made = all.filter_map(|pr| PrCardView::by(pr, index.card_of(pr)));
         let made = Some((thread, made.collect()));
         if self.made != made {
             self.made = made;

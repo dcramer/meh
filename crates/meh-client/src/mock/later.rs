@@ -8,12 +8,12 @@ use meh_link::{
     shared::State,
 };
 use meh_proto::{
+    compact_events::Turn,
+    compat_serde::lenient,
     event::{Archived, Event, EventKind, samples::every_kind},
     extension::Kept,
     id::{KeyId, MessageId, ThreadId},
-    outline::Turn,
     profile::Harness,
-    readable::as_an_app,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -356,7 +356,7 @@ fn a_value_from_a_later_version_costs_an_app_nothing_but_itself() {
         its.filter(|its| its.summary.archived.is_some()).count()
     };
     for (path, later) in each_from_later(&serde_json::to_value(&index).unwrap()) {
-        let read = as_an_app(|| serde_json::from_value::<Index>(later));
+        let read = lenient(|| serde_json::from_value::<Index>(later));
         let read = read.unwrap_or_else(|error| panic!("{path}: {error}"));
         assert!(read.threads.keys().eq(index.threads.keys()), "{path}");
         assert!(read.workers.keys().eq(index.workers.keys()), "{path}");
@@ -392,7 +392,7 @@ fn one_waiting_message_that_cant_be_read_doesnt_hide_the_others() {
     let first = messages[0].id;
     let mut news = serde_json::to_value(News::HeldMessages { thread, messages }).unwrap();
     news["messages"][1]["content"][0]["type"] = LATER.into();
-    let News::HeldMessages { messages, .. } = as_an_app(|| serde_json::from_value(news)).unwrap()
+    let News::HeldMessages { messages, .. } = lenient(|| serde_json::from_value(news)).unwrap()
     else {
         panic!("it's about messages");
     };
@@ -408,7 +408,7 @@ fn why_a_message_wasnt_sent_is_never_taken_for_one_that_may_go() {
     });
     let read = || HeldMessage::deserialize(&message);
     assert!(read().is_err());
-    assert_eq!(as_an_app(read).unwrap().why, Some(NotSent::Unknown));
+    assert_eq!(lenient(read).unwrap().why, Some(NotSent::Unknown));
 }
 
 #[test]
@@ -430,13 +430,13 @@ fn an_event_that_cant_be_read_keeps_its_place() {
             };
             let news = json!({"type": "event", "event": later});
             let Ok(ThreadNews::Event { event: read, .. }) =
-                as_an_app(|| serde_json::from_value(news))
+                lenient(|| serde_json::from_value(news))
             else {
                 panic!("{name} of {said}");
             };
             assert_eq!((read.seq, read.at_ms), (1, 9), "{name} of {said}");
             let turn = json!({"first": 1, "last": 2, "events": [later, said]});
-            let turn: Turn = as_an_app(|| serde_json::from_value(turn)).unwrap();
+            let turn: Turn = lenient(|| serde_json::from_value(turn)).unwrap();
             assert_eq!(turn.events, [read.clone(), event.clone()]);
             if name != "kind" {
                 assert_eq!(read.last_seq(), event.last_seq(), "{name} of {said}");

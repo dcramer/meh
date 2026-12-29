@@ -1,9 +1,9 @@
 use super::{Result, last_message, last_of};
 use meh_link::api::{Asks, Finished};
 use meh_proto::{
+    artifact::{ArtifactRef, Kind},
     event::{Delivered, EventKind, SubthreadEnd, TurnEnd},
     id::ThreadId,
-    thing::{At, Kind},
     thread::{Summary, WaitsForYou},
 };
 use rusqlite::{Connection, OptionalExtension, params};
@@ -57,7 +57,7 @@ fn last_shown_in_turn(db: &Connection, thread: ThreadId) -> Result<Option<Delive
             let index = row.get::<_, i64>(1)? as usize;
             let kind: String = row.get(2)?;
             let title: Option<String> = row.get(3)?;
-            Ok((At { seq, index }, kind, title))
+            Ok((ArtifactRef { seq, index }, kind, title))
         })
         .optional()?;
     Ok(row.map(|(at, kind, title)| {
@@ -319,7 +319,7 @@ mod tests {
         assert_eq!(
             finished.shown.as_deref(),
             Some(&Delivered {
-                at: At {
+                at: ArtifactRef {
                     seq: shown_ev.seq,
                     index: 0,
                 },

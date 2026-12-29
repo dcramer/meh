@@ -9,15 +9,15 @@ use std::fmt;
 const SHORT: usize = 7;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "Watched"))]
 #[serde(tag = "is", rename_all = "snake_case")]
-pub enum Watched {
+pub enum WatchTarget {
     Commit { repository: String, commit: String },
     Run { repository: String, run: u64 },
     PullRequest { repository: String, number: u64 },
 }
 
-impl Watched {
+impl WatchTarget {
     pub fn commit(repository: &str, commit: &str) -> Option<Self> {
         let is_whole = matches!(commit.len(), 40 | 64);
         let is_one = is_whole && commit.bytes().all(|byte| byte.is_ascii_hexdigit());
@@ -64,7 +64,7 @@ impl Watched {
     }
 }
 
-impl fmt::Display for Watched {
+impl fmt::Display for WatchTarget {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Commit { commit, .. } => f.write_str(&commit[..SHORT.min(commit.len())]),
@@ -75,14 +75,14 @@ impl fmt::Display for Watched {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Built {
-    pub of: Watched,
+pub struct BuildStatus {
+    pub of: WatchTarget,
     #[serde(default)]
     pub name: String,
     #[serde(default)]
     pub checks: Vec<Check>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ended: Option<Ended>,
+    pub ended: Option<BuildOutcome>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval: Option<Vec<String>>,
     #[serde(default)]
@@ -91,27 +91,29 @@ pub struct Built {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Ended {
+pub enum BuildOutcome {
     Passed,
     Failed,
     Cancelled,
     NotFound,
 }
 
-impl Built {
+impl BuildStatus {
     pub fn state(&self) -> Checks {
         if self.approval.is_some() {
             return Checks::Pending;
         }
         match (self.ended, &self.of) {
-            (Some(Ended::Failed), _) => Checks::Failing,
-            (Some(Ended::Passed), _) => Checks::Passing,
-            (Some(Ended::Cancelled | Ended::NotFound), _) => Checks::None,
-            (None, Watched::Run { .. }) => match state_of(&self.checks) {
+            (Some(BuildOutcome::Failed), _) => Checks::Failing,
+            (Some(BuildOutcome::Passed), _) => Checks::Passing,
+            (Some(BuildOutcome::Cancelled | BuildOutcome::NotFound), _) => Checks::None,
+            (None, WatchTarget::Run { .. }) => match state_of(&self.checks) {
                 Checks::Failing => Checks::Failing,
                 Checks::None | Checks::Pending | Checks::Passing => Checks::Pending,
             },
-            (None, Watched::Commit { .. } | Watched::PullRequest { .. }) => state_of(&self.checks),
+            (None, WatchTarget::Commit { .. } | WatchTarget::PullRequest { .. }) => {
+                state_of(&self.checks)
+            }
         }
     }
 
@@ -125,7 +127,7 @@ impl Built {
 
     pub fn says(&self) -> String {
         let of = match (&self.of, &*self.name) {
-            (Watched::Run { .. }, name) if !name.is_empty() => name.to_owned(),
+            (WatchTarget::Run { .. }, name) if !name.is_empty() => name.to_owned(),
             (of, _) => of.to_string(),
         };
         match self.approval.as_deref() {
@@ -142,16 +144,16 @@ impl Built {
             }
             (Checks::Failing, _) if failed.is_empty() => format!("{of} failed."),
             (Checks::Failing, _) => format!("{of} failed: {}.", failed.join(", ")),
-            (Checks::Passing, Watched::Run { .. }) => format!("{of} passed."),
-            (Checks::Passing, Watched::Commit { .. } | Watched::PullRequest { .. }) => {
+            (Checks::Passing, WatchTarget::Run { .. }) => format!("{of} passed."),
+            (Checks::Passing, WatchTarget::Commit { .. } | WatchTarget::PullRequest { .. }) => {
                 let ran = self.checks.iter();
                 let passed = ran.filter(|check| check.state == CheckState::Passed);
                 format!("{of}: {}", all_passed(passed.count()))
             }
             (Checks::Pending, _) => format!("{of} is still running."),
             (Checks::None, _) => match self.ended {
-                Some(Ended::Cancelled) => format!("{of} was cancelled."),
-                Some(Ended::NotFound) => format!("GitHub can't find {of}."),
+                Some(BuildOutcome::Cancelled) => format!("{of} was cancelled."),
+                Some(BuildOutcome::NotFound) => format!("GitHub can't find {of}."),
                 _ => format!("{of} has no checks."),
             },
         }
@@ -184,15 +186,15 @@ mod tests {
     #[test]
     fn a_build_says_how_it_went() {
         use CheckState::{Failed, Passed, Running, Skipped};
-        let commit = Watched::commit("acme/api", &"a".repeat(40)).unwrap();
-        let run = Watched::of_url("https://github.com/acme/api/actions/runs/7").unwrap();
-        let says = |of: &Watched, ended, checks: &[(&str, CheckState)]| {
+        let commit = WatchTarget::commit("acme/api", &"a".repeat(40)).unwrap();
+        let run = WatchTarget::of_url("https://github.com/acme/api/actions/runs/7").unwrap();
+        let says = |of: &WatchTarget, ended, checks: &[(&str, CheckState)]| {
             let checks = checks.iter().map(|(name, state)| check(name, *state));
             let name = match of {
-                Watched::Run { .. } => "Release",
-                Watched::Commit { .. } | Watched::PullRequest { .. } => "",
+                WatchTarget::Run { .. } => "Release",
+                WatchTarget::Commit { .. } | WatchTarget::PullRequest { .. } => "",
             };
-            let built = Built {
+            let built = BuildStatus {
                 of: of.clone(),
                 name: name.into(),
                 checks: checks.collect(),
@@ -226,22 +228,22 @@ mod tests {
             "it waits in the queue"
         );
         assert_eq!(
-            says(&run, Some(Ended::Cancelled), &[("test", Passed)]),
+            says(&run, Some(BuildOutcome::Cancelled), &[("test", Passed)]),
             is(Checks::None, "Release was cancelled.")
         );
         assert_eq!(
-            says(&run, Some(Ended::Passed), &[("test", Passed)]),
+            says(&run, Some(BuildOutcome::Passed), &[("test", Passed)]),
             is(Checks::Passing, "Release passed.")
         );
         assert_eq!(
-            says(&run, Some(Ended::Failed), &[]),
+            says(&run, Some(BuildOutcome::Failed), &[]),
             is(Checks::Failing, "Release failed.")
         );
     }
 
     #[test]
     fn a_run_that_waits_for_an_approval_isnt_over_and_says_for_what() {
-        let its = |approval: serde_json::Value| -> Built {
+        let its = |approval: serde_json::Value| -> BuildStatus {
             let of = serde_json::json!({"is": "run", "repository": "acme/api", "run": 7});
             let its = serde_json::json!({
                 "of": of, "name": "Release v0.3.0", "ended": "failed", "approval": approval,
@@ -267,14 +269,14 @@ mod tests {
     #[test]
     fn a_link_says_which_commit_or_run_it_is() {
         let commit = "FF9B5478c0123456789abcdef0123456789abcde";
-        let run = Watched::Run {
+        let run = WatchTarget::Run {
             repository: "acme/api".into(),
             run: 50_964_112_450,
         };
-        let is = |path: &str| Watched::of_url(&format!("https://github.com/{path}"));
+        let is = |path: &str| WatchTarget::of_url(&format!("https://github.com/{path}"));
         let its = is(&format!("Acme/api/commit/{commit}")).unwrap();
         assert_eq!(its.to_string(), "ff9b547");
-        assert_eq!(Watched::of_url(&its.url()), Some(its));
+        assert_eq!(WatchTarget::of_url(&its.url()), Some(its));
         for rest in ["", "/", "/job/12", "/attempts/2", "?pr=1", "#summary"] {
             let link = format!("acme/api/actions/runs/50964112450{rest}");
             assert_eq!(is(&link), Some(run.clone()), "{link}");
@@ -284,7 +286,7 @@ mod tests {
             (pr.to_string(), pr.repository()),
             ("#482".into(), "acme/api")
         );
-        assert_eq!(Watched::of_url(&pr.url()), Some(pr));
+        assert_eq!(WatchTarget::of_url(&pr.url()), Some(pr));
         for other in [
             "acme/api/commit/ff9b547",
             "acme/api/pull/0",
@@ -296,7 +298,7 @@ mod tests {
             assert_eq!(is(other), None, "{other}");
         }
         assert_eq!(
-            Watched::of_url("https://example.com/acme/api/actions/runs/1"),
+            WatchTarget::of_url("https://example.com/acme/api/actions/runs/1"),
             None
         );
     }

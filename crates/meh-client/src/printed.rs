@@ -1,5 +1,5 @@
 use crate::words::count;
-use meh_proto::words::without_ansi_codes;
+use meh_proto::formatting::without_ansi_codes;
 use serde::Serialize;
 
 const LINES: usize = 20;

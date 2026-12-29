@@ -12,9 +12,9 @@ use crate::{
 use meh_link::api::{Asks, Finished};
 use meh_proto::{
     event::{CutOff, Offer, Sender, SubthreadEnd},
+    formatting,
     id::ThreadId,
     profile::Harness,
-    words,
 };
 
 const EMPTIED: &str = "This chat was archived so long ago that meh deleted what was in \
@@ -234,7 +234,7 @@ fn format_lost_background_tasks(by: CutOff, tasks: &[String]) -> String {
     format!(
         "This ran in the background and stopped when {when}: {}. Start it again if you still need \
          it.",
-        words::all(tasks)
+        formatting::all(tasks)
     )
 }
 
@@ -243,7 +243,7 @@ fn format_lost_wake_ups(plans: &[String], harness: Option<Harness>) -> String {
     let what = if texts.is_empty() {
         String::new()
     } else {
-        format!(": {}", words::all(&texts))
+        format!(": {}", formatting::all(&texts))
     };
     let with = harness.and_then(|of| on_device(of).shows_plans_with());
     let with = with.map(|tool| format!(" with {tool}")).unwrap_or_default();

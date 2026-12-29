@@ -22,7 +22,7 @@ use meh_link::{
     answer::Failure,
     api::{Hidden, News, Scope, work::Key},
 };
-use meh_proto::{id::DeviceId, known::Known};
+use meh_proto::{cached::Cached, id::DeviceId};
 use std::time::Duration;
 use tokio::time::timeout;
 
@@ -138,14 +138,14 @@ impl Wanted {
         }
     }
 
-    fn is_met_by<T>(self, known: &Known<T>, look: u64, now_ms: u64) -> bool {
+    fn is_met_by<T>(self, known: &Cached<T>, look: u64, now_ms: u64) -> bool {
         let is_recent = known.as_of_ms > self.after_ms && known.as_of_ms <= now_ms;
         is_recent || look > self.after_look
     }
 }
 
 enum Found<T> {
-    There(Known<T>),
+    There(Cached<T>),
     Comes(Asking),
     Asked(Asking),
 }
@@ -153,7 +153,7 @@ enum Found<T> {
 async fn found<T>(
     gateway: &Gateway,
     find: impl Fn(&mut View) -> Result<Found<T>>,
-) -> Result<Known<T>> {
+) -> Result<Cached<T>> {
     let mut may_be_older = true;
     for _ in 0..MOST_LOOKS {
         match gateway.with(|core| find(&mut core.view()))? {

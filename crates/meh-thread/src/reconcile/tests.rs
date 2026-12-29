@@ -3,11 +3,11 @@ use crate::{
     FailureTracker, News, Other, PrFailure, Seen as SeenThread, waits_for_its_pull_request,
 };
 use meh_proto::{
+    ci_watch::{BuildOutcome, WatchTarget},
     event::{PrState, Usage, Wait, WaitEnd},
     id::{ProfileId, QuestionId, ThreadId, WaitId},
     pr::{CheckState, Dropped, Mergeable, PrId},
     thread::WaitsForYou,
-    watched::{Ended, Watched},
 };
 use serde_json::{Value, json};
 
@@ -728,8 +728,8 @@ fn a_newer_fact_takes_the_place_of_what_it_covers() {
     let both =
         || ExternalUpdate::PullRequests(vec![saw(running(), None), saw(second(running()), None)]);
     let built = |ended| {
-        let of = Watched::of_url("https://github.com/acme/api/actions/runs/7").unwrap();
-        let is = Built {
+        let of = WatchTarget::of_url("https://github.com/acme/api/actions/runs/7").unwrap();
+        let is = BuildStatus {
             of,
             name: "Release".into(),
             checks: vec![],
@@ -740,7 +740,7 @@ fn a_newer_fact_takes_the_place_of_what_it_covers() {
         let (at_ms, is) = (SOON, Box::new(is));
         ExternalUpdate::Built { at_ms, is }
     };
-    let (failed, passed_since) = (Some(Ended::Failed), Some(Ended::Passed));
+    let (failed, passed_since) = (Some(BuildOutcome::Failed), Some(BuildOutcome::Passed));
     for (newer, older, replaces) in [
         (built(failed), built(None), true),
         (built(passed_since), built(failed), true),
@@ -759,15 +759,15 @@ fn a_newer_fact_takes_the_place_of_what_it_covers() {
 
 #[test]
 fn a_wait_for_a_build_ends_with_how_it_went_and_no_other_does() {
-    use Ended::{Failed, NotFound, Passed};
-    let run = |at: u64| Watched::Run {
+    use BuildOutcome::{Failed, NotFound, Passed};
+    let run = |at: u64| WatchTarget::Run {
         repository: "acme/api".into(),
         run: at,
     };
-    let commit = Watched::commit("acme/api", &"a".repeat(40)).unwrap();
-    let ends = |of: &Watched, said_of: &Watched, ended, now_ms| {
+    let commit = WatchTarget::commit("acme/api", &"a".repeat(40)).unwrap();
+    let ends = |of: &WatchTarget, said_of: &WatchTarget, ended, now_ms| {
         let waits = vec![wait(Awaited::Build { of: of.clone() })];
-        let is = Box::new(Built {
+        let is = Box::new(BuildStatus {
             of: said_of.clone(),
             name: "Release".into(),
             checks: vec![],

@@ -23,9 +23,9 @@ use crate::{
 };
 use meh_link::api::work::{Key, Kind};
 use meh_proto::{
+    cached::Cached,
     event::PullRequest,
     id::{DeviceId, WaitId},
-    known::Known,
     pr::{NewPr, PrChange, PrDetail, PrId},
     thread::Summary,
 };
@@ -131,7 +131,7 @@ fn has_to_plan_for(
         || builds::has_changed(before, now)
 }
 
-pub async fn get(gateway: &Gateway, id: &PrId, at_most: Duration) -> Result<Known<PrDetail>> {
+pub async fn get(gateway: &Gateway, id: &PrId, at_most: Duration) -> Result<Cached<PrDetail>> {
     asking::is_on_github(id)?;
     let wanted = gateway.with(|core| Wanted::since(&core.view(), at_most, now_ms()));
     let find = |view: &mut View| {
@@ -156,7 +156,7 @@ pub async fn that_a_device_asks_for(
     worker: DeviceId,
     id: &PrId,
     at_most: Duration,
-) -> Result<Known<PrDetail>> {
+) -> Result<Cached<PrDetail>> {
     let pace = gateway.with(|core| core.view().github().pace());
     for_device(gateway, worker, id, at_most.max(looking::between(pace))).await
 }
@@ -166,7 +166,7 @@ async fn for_device(
     worker: DeviceId,
     id: &PrId,
     at_most: Duration,
-) -> Result<Known<PrDetail>> {
+) -> Result<Cached<PrDetail>> {
     let known = get(gateway, id, at_most).await?;
     let into = repository_of(id);
     reaches(gateway, worker, &[&into, &known.is.from], &into).await?;
@@ -191,14 +191,14 @@ fn not_a_project(repository: &str) -> String {
     format!("{repository} isn't one of this device's projects in meh. Add it as a project first")
 }
 
-async fn after_a_change(gateway: &Gateway, id: &PrId) -> Result<Known<PrDetail>> {
+async fn after_a_change(gateway: &Gateway, id: &PrId) -> Result<Cached<PrDetail>> {
     match get(gateway, id, Duration::ZERO).await {
         Err(_) => looking::only_reads(gateway, id).await,
         known => known,
     }
 }
 
-pub async fn open(gateway: &Gateway, worker: DeviceId, new: NewPr) -> Result<Known<PrDetail>> {
+pub async fn open(gateway: &Gateway, worker: DeviceId, new: NewPr) -> Result<Cached<PrDetail>> {
     may_act(gateway, worker)?;
     let github = gateway.with(|core| core.view().github().clone());
     github.token()?;
@@ -219,7 +219,7 @@ pub async fn change(
     worker: DeviceId,
     id: &PrId,
     change: PrChange,
-) -> Result<Known<PrDetail>> {
+) -> Result<Cached<PrDetail>> {
     may_act(gateway, worker)?;
     let click = Click {
         worker,

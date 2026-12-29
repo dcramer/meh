@@ -6,9 +6,9 @@ use crate::answer::{Request, requests};
 use meh_proto::{
     content::Block,
     event::{EventKind, ModelChoice, Sender, WaitEnd},
+    excerpt,
     extension::Tried,
     folder::{Look, Seen, Watched},
-    gist,
     goal::GoalEnd,
     id::{EditId, MessageId, PermissionId, QuestionId, SecretRequestId, SuggestionId, WaitId},
     thread::Summary,
@@ -159,7 +159,7 @@ impl ThreadCommand {
                 (summary.pinned != *pinned).then_some(EventKind::Pinned { pinned: *pinned })
             }
             Self::Rename { title } => {
-                let title = gist::given(title)?;
+                let title = excerpt::given(title)?;
                 (summary.title != title).then(|| EventKind::Renamed {
                     title: title.to_owned(),
                 })

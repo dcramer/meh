@@ -1,5 +1,5 @@
 use crate::param_allowlist::{self, Rules};
-use meh_proto::{json_lines, words::without_ansi_codes};
+use meh_proto::{formatting::without_ansi_codes, json_lines};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},

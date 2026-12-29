@@ -10,8 +10,8 @@ use meh_proto::{
     content::Block,
     event::ModelChoice,
     extension::Notes,
+    formatting,
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
-    words,
 };
 
 const ONE_FOR_EACH: &str = "Start a subthread on each of these devices with thread_start, all at \
@@ -65,7 +65,7 @@ impl Errand {
     fn asks(&self, index: &Index) -> String {
         let named = |jobs: &mut dyn Iterator<Item = &Job>| {
             let names = jobs.map(|job| index.state.device_name(job.device));
-            words::all(&names.collect::<Vec<_>>())
+            formatting::all(&names.collect::<Vec<_>>())
         };
         let mut all = vec![format!(
             "{} on {}.",

@@ -83,6 +83,8 @@ use crate::{
 };
 use meh_proto::{
     command::Command,
+    compact_events::Turn,
+    compat_serde::{PreserveUnknown, known, lenient_de, those_known},
     content::Block,
     event::{
         Archived, Event, EventKind, Live, ModelChoice, PullRequest, Sender, SubthreadEnd, TurnEnd,
@@ -92,11 +94,9 @@ use meh_proto::{
     id::{
         ConnectorId, DeviceId, MessageId, PermissionId, ProfileId, ProjectId, QuestionId, ThreadId,
     },
-    outline::Turn,
     pr::{PrCard, PrId},
     profile::{Account, Harness, Model},
     quota::Reading,
-    readable::{WithLater, in_an_app, known, those_known},
     skills::Skill,
     thread::{OnItsDevice, Status, Summary, Trail, WaitsForYou},
     ui::{PageKey, PageUnread},
@@ -156,7 +156,7 @@ pub struct Index {
     pub notifications: Notifications,
     #[serde(
         default,
-        deserialize_with = "meh_proto::readable::if_known",
+        deserialize_with = "meh_proto::compat_serde::if_known",
         skip_serializing_if = "Option::is_none"
     )]
     pub last_here: Option<LastHere>,
@@ -176,7 +176,7 @@ pub struct Index {
     pub views: Option<Vec<views::Place>>,
     #[serde(
         default,
-        deserialize_with = "meh_proto::readable::if_known",
+        deserialize_with = "meh_proto::compat_serde::if_known",
         skip_serializing_if = "Option::is_none"
     )]
     pub panels_opened: Option<Vec<String>>,
@@ -216,13 +216,13 @@ pub struct Index {
     pub holds_messages: bool,
     #[serde(
         default,
-        deserialize_with = "in_an_app::those_known_of_each",
+        deserialize_with = "lenient_de::those_known_of_each",
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub held_messages: BTreeMap<ThreadId, Vec<HeldMessage>>,
     #[serde(
         default,
-        deserialize_with = "in_an_app::those_known_of_each",
+        deserialize_with = "lenient_de::those_known_of_each",
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub held_answers: BTreeMap<ThreadId, Vec<HeldAnswer>>,
@@ -240,7 +240,7 @@ pub struct Index {
     pub starting: BTreeMap<ThreadId, Starting>,
     #[serde(
         default,
-        deserialize_with = "meh_proto::readable::if_known",
+        deserialize_with = "meh_proto::compat_serde::if_known",
         skip_serializing_if = "Option::is_none"
     )]
     pub slow_move: Option<moving::SlowMove>,
@@ -981,7 +981,7 @@ pub enum ThreadNews {
         page: Box<TurnPage>,
     },
     Event {
-        #[serde(deserialize_with = "in_an_app::event")]
+        #[serde(deserialize_with = "lenient_de::event")]
         event: Event,
     },
     Widgets {
@@ -1310,7 +1310,7 @@ pub enum Report {
         #[serde(default)]
         projects: BTreeMap<ProjectId, KnownProject>,
         #[serde(default)]
-        profiles: WithLater<BTreeMap<ProfileId, Profile>>,
+        profiles: PreserveUnknown<BTreeMap<ProfileId, Profile>>,
         #[serde(default)]
         there: BTreeMap<ThreadId, There>,
         #[serde(default)]

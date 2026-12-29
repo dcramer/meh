@@ -131,7 +131,7 @@ pub enum Said {
         subthread: ThreadId,
         at: BlockRef,
         title: String,
-        kind: meh_proto::thing::Kind,
+        kind: meh_proto::artifact::Kind,
         #[serde(default)]
         #[cfg_attr(test, ts(optional))]
         in_tab: Option<bool>,

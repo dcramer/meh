@@ -9,7 +9,7 @@ use crate::{
 };
 use axum::{Json, Router, routing::get};
 use meh_link::api::settings::Change;
-use meh_proto::words::read_time;
+use meh_proto::formatting::read_time;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, OnceLock};
 use tokio::net::TcpListener;

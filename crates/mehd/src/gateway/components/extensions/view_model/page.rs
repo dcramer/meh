@@ -19,8 +19,8 @@ use meh_link::{
 };
 use meh_proto::{
     extension::{ExtensionId, Kept, is_own, ours_in},
+    formatting,
     id::{ConnectorId, DeviceId},
-    words,
 };
 
 const MAX_NAMED_DEVICES: usize = 3;
@@ -75,7 +75,7 @@ impl ExtensionViewModel {
                 .into_iter()
                 .filter_map(|button| self.if_admin(button))
                 .collect(),
-            also_used_at: (!also.is_empty()).then(|| words::all(&also)),
+            also_used_at: (!also.is_empty()).then(|| formatting::all(&also)),
             runs_on: placement,
             gets: service.map_or_else(Vec::new, |service| self.provided_items(id, kept, &service)),
             options: self.extension_options(kept),
@@ -223,7 +223,7 @@ fn command_description(index: &Index, id: ExtensionId, name: &str) -> String {
         1 => format!("{note}. {} uses its own", own[0]),
         _ => format!(
             "{note}. {} use their own",
-            words::some(&own, MAX_NAMED_DEVICES)
+            formatting::some(&own, MAX_NAMED_DEVICES)
         ),
     }
 }

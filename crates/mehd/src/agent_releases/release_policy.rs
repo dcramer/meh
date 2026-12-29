@@ -1,5 +1,5 @@
 use meh_link::{release::Version, shared::is_newer_than};
-use meh_proto::words::read_time;
+use meh_proto::formatting::read_time;
 use std::time::Duration;
 
 const MINIMUM_AGE: Duration = Duration::from_secs(60 * 60);

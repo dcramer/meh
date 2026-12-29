@@ -14,7 +14,7 @@ use meh_link::api::{
 use meh_link::words::sentence;
 use meh_proto::{
     extension::{ExtensionId, Kept, own_id},
-    words,
+    formatting,
 };
 use std::collections::BTreeSet;
 
@@ -150,7 +150,7 @@ impl ExtensionViewModel {
             ([_], 0) => format!("{} goes too, with its sign-in and notes.", named[0]),
             (_, 0) => format!(
                 "{} go too, with their sign-ins and notes.",
-                words::all(&named)
+                formatting::all(&named)
             ),
             _ => format!(
                 "{} and its skills go too, on all your devices. So do their sign-ins and notes.",

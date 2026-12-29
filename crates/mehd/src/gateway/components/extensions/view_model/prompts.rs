@@ -24,8 +24,8 @@ use meh_link::{
 };
 use meh_proto::{
     extension::{GitSource, Kept, Origin, Package, name_of, ours_in},
+    formatting,
     id::ThreadId,
-    words,
 };
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::json;
@@ -64,7 +64,7 @@ fn replacement_warning(settings: &State, replaced: &[String]) -> String {
         })
     });
     let origins: BTreeSet<_> = origins.collect();
-    let origins = words::all(&origins.into_iter().collect::<Vec<String>>());
+    let origins = formatting::all(&origins.into_iter().collect::<Vec<String>>());
     let lead = match replaced.len() {
         1 => format!("The one you have is from {origins}. It goes, with its sign-in"),
         _ => format!("Those you have are from {origins}. They go, with their sign-ins"),
@@ -251,7 +251,7 @@ impl ExtensionViewModel {
             .iter()
             .any(|entry| entry.needs_approval())
             .then(|| Question {
-                title: format!("Update {}?", words::all(&names)),
+                title: format!("Update {}?", formatting::all(&names)),
                 text: text.to_owned(),
                 button: "Update".to_owned(),
                 extensions: extensions.collect(),
@@ -495,7 +495,7 @@ fn source_diff_info(previous: &GitSource, current: &GitSource, changed: Option<u
     let detail = match changed {
         Some(n) => format!(
             "{} changed, now at commit {commit}",
-            words::count(n as u64, "file")
+            formatting::count(n as u64, "file")
         ),
         None => format!("Now at commit {commit}"),
     };

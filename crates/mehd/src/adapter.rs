@@ -19,7 +19,7 @@ use meh_proto::{
     id::{ProfileId, ThreadId},
     profile::Harness,
     quota::Reading,
-    tally::Tally,
+    usage_totals::UsageTotals,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -32,7 +32,7 @@ pub struct Launch {
     pub profile: ProfileId,
     pub folder: PathBuf,
     pub resume: Option<String>,
-    pub counted: Tally,
+    pub counted: UsageTotals,
     pub has_no_plans: bool,
     pub choice: ModelChoice,
     pub port: Option<u16>,

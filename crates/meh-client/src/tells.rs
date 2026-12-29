@@ -17,7 +17,7 @@ use meh_proto::{
     content::Block,
     event::{Event, Live, Step},
     id::{MessageId, QuestionId, SecretRequestId, ThreadId},
-    made::Made,
+    pr_card_view::PrCardView,
     widget::Widget,
 };
 use serde::Serialize;
@@ -195,7 +195,7 @@ pub enum Tells<'a> {
     },
     Made {
         thread: ThreadId,
-        made: &'a [Made],
+        made: &'a [PrCardView],
     },
     Screens {
         thread: ThreadId,

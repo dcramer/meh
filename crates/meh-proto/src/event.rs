@@ -1,17 +1,17 @@
 use crate::{
-    brief::Brief,
+    ci_watch::WatchTarget,
+    compact_events::Skipped,
     content::Block,
+    formatting,
     goal::{GoalEnd, StuckBy},
     id::{
         DeviceId, MessageId, PermissionId, ProfileId, ProjectId, QuestionId, SecretRequestId,
         SuggestionId, THREAD_LINK, ThreadId, WaitId,
     },
-    outline::Skipped,
     pr::{FIND_OUT_WHY, ONLY_ITS_OWN, PrId, READ_THE_REVIEWS, RESOLVE},
     remote::are_at_one_site,
-    tally::Tally,
-    watched::Watched,
-    words,
+    step_summary::StepSummary,
+    usage_totals::UsageTotals,
 };
 use serde::{Deserialize, Serialize};
 use std::{cmp::Ordering, collections::BTreeMap};
@@ -142,7 +142,7 @@ pub struct Step {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub brief: Option<Brief>,
+    pub brief: Option<StepSummary>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub about: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -531,7 +531,7 @@ pub enum Awaited {
         pr: Option<PrId>,
     },
     Build {
-        of: Watched,
+        of: WatchTarget,
     },
     Time,
     #[serde(other)]
@@ -540,7 +540,7 @@ pub enum Awaited {
 
 impl Wait {
     pub fn lasts(&self) -> String {
-        words::minutes(self.until_ms.saturating_sub(self.id.created_ms()))
+        formatting::minutes(self.until_ms.saturating_sub(self.id.created_ms()))
     }
 
     pub fn reason(&self) -> Option<&str> {
@@ -558,7 +558,7 @@ impl EventKind {
         Self::Archived { why, by: None }
     }
 
-    pub fn turn_finished(end: TurnEnd, usage: impl Into<Tally>) -> Self {
+    pub fn turn_finished(end: TurnEnd, usage: impl Into<UsageTotals>) -> Self {
         Self::TurnFinished {
             end,
             usage: usage.into(),
@@ -569,7 +569,7 @@ impl EventKind {
 }
 
 impl Awaited {
-    pub fn is_the_build(&self, one: &Watched) -> bool {
+    pub fn is_the_build(&self, one: &WatchTarget) -> bool {
         matches!(self, Self::Build { of } if of == one)
     }
 
@@ -865,10 +865,10 @@ impl PullRequest {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 pub struct Delivered {
-    pub at: crate::thing::At,
+    pub at: crate::artifact::ArtifactRef,
     pub title: String,
     #[serde(default)]
-    pub kind: crate::thing::Kind,
+    pub kind: crate::artifact::Kind,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1090,7 +1090,7 @@ pub enum EventKind {
         #[serde(flatten)]
         end: TurnEnd,
         #[cfg_attr(feature = "typescript", ts(as = "Usage"))]
-        usage: Tally,
+        usage: UsageTotals,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         nothing_for_you: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]

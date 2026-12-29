@@ -1,4 +1,4 @@
-use meh_proto::gist;
+use meh_proto::excerpt;
 use std::{
     collections::HashMap,
     ops::Range,
@@ -35,7 +35,7 @@ struct Command {
 }
 
 pub fn command_title(script: &str) -> Option<String> {
-    let line = gist::line(main_command(script).unwrap_or(script))?;
+    let line = excerpt::line(main_command(script).unwrap_or(script))?;
     Some(line.trim_end_matches(['\\', ' ']).to_owned())
 }
 

@@ -6,9 +6,9 @@ use meh_link::{
     shared::{GITHUB, State},
 };
 use meh_proto::{
+    cached::Cached,
     content::Block,
     event::{PrState, PrStatus, PullRequest as PullRequestIs},
-    known::Known,
     pr::{
         Check, CheckState, Comment, Dropped, Mergeable, PULL_REQUEST_PANEL, PrChange, PrDetail,
         PrId, Review, Verdict,
@@ -385,7 +385,7 @@ async fn overview(context: &Context<'_>) -> Result<Shown, Failure> {
         (None, [leading, ..]) => leading,
     };
     let id = pr.id().ok_or("this thread has no such pull request")?;
-    let Known {
+    let Cached {
         is: pr, trouble, ..
     } = local_device.read_pr(*thread, id).await?;
     let after_ms = local_device.archives_after(*thread).await?;

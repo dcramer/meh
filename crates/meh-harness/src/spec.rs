@@ -5,7 +5,7 @@ use meh_proto::{
     extension::{Api, OfferedModel},
     id::ThreadId,
     profile::{Account, Harness},
-    tally::Tally,
+    usage_totals::UsageTotals,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -212,7 +212,7 @@ pub struct StartSession {
     #[serde(default)]
     pub resume: Option<String>,
     #[serde(default)]
-    pub counted: Tally,
+    pub counted: UsageTotals,
     #[serde(default)]
     pub has_no_plans: bool,
     pub choice: ModelChoice,

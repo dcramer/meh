@@ -3,8 +3,8 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use hkdf::Hkdf;
 use hmac::{Hmac, KeyInit, Mac};
 use meh_proto::{
+    compat_serde::{lenient, lenient_de},
     id::DeviceId,
-    readable::{as_an_app, in_an_app},
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use sha2::Sha256;
@@ -74,11 +74,11 @@ pub enum DeviceKind {
 
 impl DeviceKind {
     pub fn in_an_app<'de, D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
-        in_an_app::or(from, Self::Unknown)
+        lenient_de::or(from, Self::Unknown)
     }
 
     fn if_known<'de, D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
-        as_an_app(|| Self::in_an_app(from))
+        lenient(|| Self::in_an_app(from))
     }
 }
 

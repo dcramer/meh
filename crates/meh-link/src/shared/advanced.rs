@@ -2,7 +2,7 @@ use crate::{
     shared::Archiving,
     size::{GB, MB, words},
 };
-use meh_proto::{readable::in_an_app, words::count};
+use meh_proto::{compat_serde::lenient_de, formatting::count};
 use serde::{Deserialize, Serialize};
 use std::{fmt::Display, ops::RangeInclusive};
 
@@ -34,7 +34,7 @@ pub enum TemporaryLimit {
 #[serde(default)]
 pub struct Advanced {
     pub finished_days: Option<u32>,
-    #[serde(rename = "worktrees", deserialize_with = "in_an_app::or_usual")]
+    #[serde(rename = "worktrees", deserialize_with = "lenient_de::or_usual")]
     pub temporary: TemporaryLimit,
     pub hide_read_hours: Option<u32>,
     pub unused_days: Option<u32>,

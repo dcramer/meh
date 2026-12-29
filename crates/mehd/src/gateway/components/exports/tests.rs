@@ -29,10 +29,10 @@ use meh_link::{
     shared::{ExportTo, State},
 };
 use meh_proto::{
+    compact_events::Turn,
     content::Block,
     event::{CheckedOut, Event, EventKind, TurnEnd, Usage},
     id::{MessageId, ProfileId, ProjectId, ThreadId},
-    outline::Turn,
 };
 use prost::Message;
 use std::sync::{Arc, LazyLock, Mutex};

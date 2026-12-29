@@ -7,7 +7,7 @@ use meh_proto::{
     },
     extension::{Api, OfferedModel},
     profile::{Model, Organization},
-    tally::Tally,
+    usage_totals::UsageTotals,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use std::{collections::BTreeMap, fmt, path::PathBuf};
@@ -68,7 +68,7 @@ pub struct Start {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Before {
-    pub used: Tally,
+    pub used: UsageTotals,
     pub plans_nothing: bool,
 }
 
@@ -287,7 +287,7 @@ pub struct TurnEnded {
     #[serde(flatten)]
     pub how: Ended,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub used: Option<Tally>,
+    pub used: Option<UsageTotals>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

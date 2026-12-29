@@ -5,9 +5,9 @@ use crate::{
     shared::Facts,
 };
 use meh_proto::{
+    compat_serde::if_known,
     extension::{Fix, Lack, Works, ready_tag},
     id::{DeviceId, ThreadId},
-    readable::if_known,
     thread,
 };
 use serde::{Deserialize, Serialize};

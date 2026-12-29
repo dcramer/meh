@@ -6,10 +6,10 @@ use crate::{
 };
 use meh_link::api::{AlsoPushed, MOST_ALSO_PUSHED, Pushed};
 use meh_proto::{
+    ci_watch::{BuildStatus, WatchTarget},
     event::{Awaited, EventKind, StepStatus},
     id::ThreadId,
     remote::github_repository,
-    watched::{Built, Watched},
 };
 use meh_thread::ExternalUpdate;
 use std::{
@@ -139,7 +139,7 @@ impl LocalDevice {
         Ok((pushed, also.collect()))
     }
 
-    pub fn last_push(&self, thread: ThreadId) -> Result<Option<Watched>, WorkerError> {
+    pub fn last_push(&self, thread: ThreadId) -> Result<Option<WatchTarget>, WorkerError> {
         let worker = self.worker();
         let local = worker.local(thread)?;
         if local.is_chat {
@@ -152,10 +152,14 @@ impl LocalDevice {
         let origin = repository::remote_called(&local.repo, "origin");
         let origin = origin.as_deref().and_then(github_repository);
         let push = push.zip(origin);
-        Ok(push.and_then(|(push, origin)| Watched::commit(&origin, &push)))
+        Ok(push.and_then(|(push, origin)| WatchTarget::commit(&origin, &push)))
     }
 
-    pub async fn hears_of_a_build(&self, at_ms: u64, is: Box<Built>) -> Result<(), WorkerError> {
+    pub async fn hears_of_a_build(
+        &self,
+        at_ms: u64,
+        is: Box<BuildStatus>,
+    ) -> Result<(), WorkerError> {
         let what = Awaited::Build { of: is.of.clone() };
         let mut told = Ok(());
         for open in self.worker().look_up(|reads| reads.open_threads())? {
@@ -183,11 +187,11 @@ mod tests {
         shared::{Device, Project},
     };
     use meh_proto::{
+        cached::Cached,
+        ci_watch::BuildOutcome,
         event::{Archived, PrState},
         id::ProjectId,
-        known::Known,
         pr::{Check, CheckState, PrDetail},
-        watched::Ended,
     };
     use serde_json::json;
 
@@ -240,7 +244,7 @@ mod tests {
                 state,
                 ..crate::simulation::pull_requests::sample_open_pr()
             };
-            let pr = Known {
+            let pr = Cached {
                 is: pr,
                 as_of_ms: at,
                 trouble: None,
@@ -272,8 +276,8 @@ mod tests {
             tools.run(thread, "wait", run).await.unwrap();
         };
         let hears = async |approval: Option<&str>, ended| {
-            let built = Built {
-                of: Watched::of_url(link).unwrap(),
+            let built = BuildStatus {
+                of: WatchTarget::of_url(link).unwrap(),
                 name: "Release v0.3.0".into(),
                 checks: vec![],
                 ended,
@@ -312,7 +316,7 @@ mod tests {
         waits().await;
         assert_eq!(hears(Some("site"), None).await.0, 1);
         let passed = (0, Some("Release v0.3.0 passed.".to_owned()));
-        assert_eq!(hears(None, Some(Ended::Passed)).await, passed);
+        assert_eq!(hears(None, Some(BuildOutcome::Passed)).await, passed);
     }
 
     #[tokio::test]
@@ -343,9 +347,9 @@ mod tests {
             )
             .unwrap();
             let commit = git(&tree, ["rev-parse", "HEAD"]).unwrap();
-            Watched::commit("acme/api", &commit).unwrap()
+            WatchTarget::commit("acme/api", &commit).unwrap()
         };
-        let fails = async |of: &Watched| {
+        let fails = async |of: &WatchTarget| {
             let check = Check {
                 name: "build".into(),
                 state: CheckState::Failed,
@@ -353,7 +357,7 @@ mod tests {
                 took_ms: None,
                 was_cancelled: false,
             };
-            let built = Built {
+            let built = BuildStatus {
                 of: of.clone(),
                 name: String::new(),
                 checks: vec![check],
@@ -366,7 +370,7 @@ mod tests {
                 .await;
             told.unwrap();
         };
-        let notes = |of: &Watched| {
+        let notes = |of: &WatchTarget| {
             let log = worker.after(thread, 0, 1000).unwrap().into_iter();
             let is_it = |text: &str| text == format!("{of} failed: build.");
             log.filter(|event| match &event.kind {

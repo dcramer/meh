@@ -18,9 +18,9 @@ use meh_link::{
 };
 use meh_proto::{
     extension::ExtensionId,
+    formatting::count,
     id::{DeviceId, ProfileId},
     profile::Harness,
-    words::count,
 };
 
 const INSTALLING: &str = "Installing";

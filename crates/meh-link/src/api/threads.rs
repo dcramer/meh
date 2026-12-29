@@ -6,6 +6,10 @@ use super::{
 };
 use crate::{answer::Request, search::Results, words::sentence};
 use meh_proto::{
+    artifact::{Artifact, ArtifactRef},
+    cached::Cached,
+    compact_events::Turn,
+    compat_serde::lenient_de,
     content::Block,
     event::{Event, ModelChoice, Sender},
     extension::Tried,
@@ -14,11 +18,7 @@ use meh_proto::{
         BlobId, DeviceId, EditId, MessageId, ProjectId, QuestionId, SecretRequestId, SuggestionId,
         ThreadId, WaitId,
     },
-    known::Known,
-    outline::Turn,
     pr::PrDetail,
-    readable::in_an_app,
-    thing::{At, Thing},
     thread::{Summary, Trail},
     ui::{Shown, Tab},
     widget::Widget,
@@ -140,7 +140,7 @@ impl InOne {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct HeardPr {
-    pub pr: Box<Known<PrDetail>>,
+    pub pr: Box<Cached<PrDetail>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub looked_for: BTreeMap<ThreadId, Vec<WaitId>>,
 }
@@ -162,7 +162,7 @@ pub enum Held {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct There {
-    #[serde(deserialize_with = "in_an_app::if_known")]
+    #[serde(deserialize_with = "lenient_de::if_known")]
     pub held: Option<Held>,
     pub is_stale: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -174,7 +174,7 @@ pub struct There {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub also_pushed: Vec<AlsoPushed>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub newest: Vec<Thing>,
+    pub newest: Vec<Artifact>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub screens: Vec<ScreenRef>,
 }
@@ -327,7 +327,7 @@ pub struct ListThings {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub words: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub before: Option<At>,
+    pub before: Option<ArtifactRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<usize>,
 }
@@ -347,10 +347,10 @@ impl ListThings {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ThingPage {
-    pub items: Vec<Thing>,
+    pub items: Vec<Artifact>,
     pub total: usize,
     #[serde(default)]
-    pub next: Option<At>,
+    pub next: Option<ArtifactRef>,
 }
 
 endpoint!(ListThings: GET "/v2/threads/{thread}/things" (thread), Read => ThingPage);
@@ -370,7 +370,7 @@ pub struct ListEvents {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct EventList {
-    #[serde(deserialize_with = "in_an_app::events")]
+    #[serde(deserialize_with = "lenient_de::events")]
     pub items: Vec<Event>,
     #[serde(default)]
     pub next: Option<u64>,
@@ -472,7 +472,7 @@ pub enum NotSent {
 
 impl NotSent {
     fn in_an_app<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Self>, D::Error> {
-        in_an_app::or(from, Some(Self::Unknown))
+        lenient_de::or(from, Some(Self::Unknown))
     }
 
     pub fn why(&self) -> String {

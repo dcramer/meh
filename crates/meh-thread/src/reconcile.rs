@@ -5,18 +5,18 @@ use crate::{
     waits::{Looked, Others, Unheard, over, over_for_its},
 };
 use meh_proto::{
+    ci_watch::BuildStatus,
     event::{Awaited, EventKind, PullRequest, Wait},
     id::{ThreadId, WaitId},
     pr::PrDetail,
     thread::Summary,
-    watched::Built,
 };
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ExternalUpdate {
     PullRequests(Vec<PrSnapshot>),
     Others { waits: Vec<WaitId>, are: Others },
-    Built { at_ms: u64, is: Box<Built> },
+    Built { at_ms: u64, is: Box<BuildStatus> },
     GitHubIsOff,
     AutoFixIsOff,
 }

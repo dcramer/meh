@@ -24,8 +24,8 @@ use meh_link::api::{
     work::{Key, Kind},
 };
 use meh_proto::{
+    cached::Cached,
     event::PullRequest,
-    known::Known,
     pr::{PrDetail, PrId},
     thread::Summary,
 };
@@ -275,12 +275,12 @@ pub async fn looks_at_one(gateway: Gateway, id: PrId) -> Result<()> {
     }
 }
 
-pub async fn only_reads(gateway: &Gateway, id: &PrId) -> crate::gateway::Result<Known<PrDetail>> {
+pub async fn only_reads(gateway: &Gateway, id: &PrId) -> crate::gateway::Result<Cached<PrDetail>> {
     let github = gateway.with(|core| core.view().github().clone());
     let as_of_ms = now_ms();
     let mut read = asking::read(&github, std::slice::from_ref(id)).await?;
     let is = read.remove(id).unwrap_or(Err(refused(NO_ANSWER)))?;
-    Ok(Known {
+    Ok(Cached {
         is,
         as_of_ms,
         trouble: None,

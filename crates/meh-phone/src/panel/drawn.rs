@@ -14,9 +14,9 @@ use meh_client::{
 };
 use meh_link::api::{Index, views::Place};
 use meh_proto::{
+    formatting::count,
     id::ThreadId,
     ui::{Row, View},
-    words::count,
 };
 use serde::Serialize;
 use serde_json::{Value, json};

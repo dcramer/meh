@@ -18,7 +18,7 @@ use meh_proto::{
         StepStatus, TurnEnd, Usage,
     },
     id::{MessageId, QuestionId, ThreadId},
-    tally::Tally,
+    usage_totals::UsageTotals,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
@@ -59,7 +59,7 @@ pub(super) struct Turn {
     last_chat: Option<Chat>,
     chats: usize,
     tells_each_response: bool,
-    told: Option<Tally>,
+    told: Option<UsageTotals>,
     may_respond_since_ms: u64,
     meh_calls: Vec<(u64, Value)>,
     meh_tools: usize,
@@ -130,7 +130,7 @@ impl Queued {
 }
 
 impl Turn {
-    pub(super) fn new(about: About, first_seq: u64, told: Option<Tally>) -> Self {
+    pub(super) fn new(about: About, first_seq: u64, told: Option<UsageTotals>) -> Self {
         let trace = trace_of(about.used.thread, first_seq);
         Self {
             root: span_of(&trace, ROOT),

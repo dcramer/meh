@@ -4,8 +4,8 @@ use super::{
 };
 use crate::gateway::shared::error::Error;
 use meh_proto::{
+    cached::Cached,
     id::{DeviceId, ThreadId, WaitId},
-    known::Known,
     pr::{PrDetail, PrId},
 };
 use serde::{Deserialize, Serialize};
@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Held {
     #[serde(flatten)]
-    pub known: Known<PrDetail>,
+    pub known: Cached<PrDetail>,
     mark: String,
     #[serde(default)]
     changed_ms: u64,
@@ -89,7 +89,7 @@ impl Pulls {
         self.held.get(id).map_or(0, |its| its.held.changed_ms)
     }
 
-    pub fn known(&self, id: &PrId) -> Option<&Known<PrDetail>> {
+    pub fn known(&self, id: &PrId) -> Option<&Cached<PrDetail>> {
         self.held.get(id).map(|its| &its.held.known)
     }
 
@@ -99,7 +99,7 @@ impl Pulls {
         (!has_failed_since).then_some(&its.looked_for)
     }
 
-    pub fn that_meets(&self, id: &PrId, wanted: Wanted, now_ms: u64) -> Option<Known<PrDetail>> {
+    pub fn that_meets(&self, id: &PrId, wanted: Wanted, now_ms: u64) -> Option<Cached<PrDetail>> {
         let its = self.held.get(id)?;
         let is_met = wanted.is_met_by(&its.held.known, its.look, now_ms);
         is_met.then(|| its.held.known.clone())
@@ -139,7 +139,7 @@ impl Pulls {
                 changed_ms: before
                     .filter(|before| before.known.is == is)
                     .map_or(look.asked_ms, |before| before.changed_ms),
-                known: Known {
+                known: Cached {
                     is,
                     as_of_ms: look.asked_ms,
                     trouble: failed_since.clone(),

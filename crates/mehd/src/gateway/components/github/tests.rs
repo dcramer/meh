@@ -835,7 +835,7 @@ impl Desk {
         }
     }
 
-    fn opens(&self) -> impl Future<Output = Result<Known<meh_proto::pr::PrDetail>>> {
+    fn opens(&self) -> impl Future<Output = Result<Cached<meh_proto::pr::PrDetail>>> {
         let new = NewPr {
             repository: "acme/api".into(),
             from: "acme/api".into(),

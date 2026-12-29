@@ -31,6 +31,7 @@ use meh_link::{
     document::DocumentOptions,
 };
 use meh_proto::{
+    compact_events::outline,
     content::{Block, Data, Looks},
     event::{
         Awaited, BackgroundTask, Checks, Event, EventKind, FileChange, Live, LiveStatusEffect,
@@ -38,12 +39,11 @@ use meh_proto::{
         WakeUp,
         samples::{self, every_kind, every_live, id},
     },
-    made::Made,
-    outline::outline,
     pr::{
         PrCard, Size,
         drawn::{Drawn, Tone, icon, samples::every as every_pull_request, tone},
     },
+    pr_card_view::PrCardView,
     thread::{Needs, State},
     ui::html_page::{MAX_MESSAGE_BYTES, MAX_STATE_BYTES, PageEvent, PageRequest},
     widget::{Widget, WidgetBlock, WidgetLink, WidgetRow, WidgetStat, WidgetTone},
@@ -404,7 +404,7 @@ export type PrStatusName = keyof typeof PR_STATUS;
     )
 }
 
-fn made() -> Vec<Made> {
+fn made() -> Vec<PrCardView> {
     let pr = PullRequest {
         title: "Title".into(),
         ..asked_for_changes().unwrap()
@@ -427,10 +427,13 @@ fn made() -> Vec<Made> {
         status: PrStatus::Merged,
         ..pr.clone()
     };
-    [Made::by(&pr, Some(&card)), Made::by(&merged, None)]
-        .into_iter()
-        .flatten()
-        .collect()
+    [
+        PrCardView::by(&pr, Some(&card)),
+        PrCardView::by(&merged, None),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 fn subthreads_now() -> Vec<subthreads::Now> {
@@ -972,7 +975,7 @@ fn types() -> String {
         .with::<Live>()
         .with::<OnPage>()
         .with::<OutOfReach>()
-        .with::<Made>()
+        .with::<PrCardView>()
         .with::<subthreads::Now>()
         .with::<Tone>()
         .with::<Said>()

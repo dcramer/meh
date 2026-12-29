@@ -9,11 +9,11 @@ use meh_proto::{
         BackgroundTask, Blocked, EventKind, FileChange, Live, PlanItem, PlanStatus, Response, Step,
         StepKind, StepStatus, TurnEnd, Usage, WakeUp, workflow::Workflow,
     },
-    gist,
+    excerpt,
     id::MessageId,
     profile::Harness,
     quota::Reading,
-    tally::Tally,
+    usage_totals::UsageTotals,
 };
 use serde_json::Value;
 use std::{
@@ -111,7 +111,7 @@ pub struct Translator {
     commands_started_ms: HashMap<String, u64>,
     tasks: BTreeMap<u64, PlanItem>,
     planning: HashMap<String, Value>,
-    total: Tally,
+    total: UsageTotals,
     readings: BTreeMap<String, Reading>,
     full: Option<(String, u64)>,
     signed_out: bool,
@@ -177,7 +177,7 @@ impl Translator {
             commands_started_ms: HashMap::new(),
             tasks: BTreeMap::new(),
             planning: HashMap::new(),
-            total: Tally::default(),
+            total: UsageTotals::default(),
             readings: BTreeMap::new(),
             full: None,
             signed_out: false,
@@ -203,7 +203,7 @@ impl Translator {
         }
     }
 
-    pub fn going_on(folder: impl Into<PathBuf>, counted: Tally, has_no_plans: bool) -> Self {
+    pub fn going_on(folder: impl Into<PathBuf>, counted: UsageTotals, has_no_plans: bool) -> Self {
         Self {
             total: counted,
             knows_its_plans: has_no_plans,
@@ -641,7 +641,7 @@ impl Translator {
         let is_command = is_step || jobs.any(|it| it.task == id && it.command == description);
         let title = match is_command {
             true => command_title(description),
-            false => gist::line(description),
+            false => excerpt::line(description),
         };
         title.unwrap_or_else(|| "something".to_owned())
     }
@@ -997,9 +997,9 @@ impl Translator {
         out
     }
 
-    fn count(&mut self, total: Tally) -> Tally {
+    fn count(&mut self, total: UsageTotals) -> UsageTotals {
         if Usage::default().includes(&total.all) {
-            return Tally::default();
+            return UsageTotals::default();
         }
         let before = std::mem::replace(&mut self.total, total.clone());
         if total.all.includes(&before.all) {
@@ -1017,7 +1017,7 @@ impl Translator {
 fn wake_up(planned: &Value) -> Option<WakeUp> {
     let prompt = planned["prompt"].as_str().unwrap_or_default();
     let is_for_people = !prompt.starts_with("<<");
-    let text = is_for_people.then(|| gist::line(prompt)).flatten();
+    let text = is_for_people.then(|| excerpt::line(prompt)).flatten();
     Some(WakeUp {
         id: planned["id"].as_str()?.to_owned(),
         text: text.unwrap_or_default(),
@@ -1061,7 +1061,7 @@ fn error_text(result: &Value) -> String {
     }
 }
 
-fn read_total(result: &Value) -> Tally {
+fn read_total(result: &Value) -> UsageTotals {
     let micros = |usd: &Value| usd.as_f64().map(|usd| (usd * 1e6).round() as u64);
     let models = result["modelUsage"].as_object().into_iter().flatten();
     let by_model: BTreeMap<_, _> = models
@@ -1077,7 +1077,7 @@ fn read_total(result: &Value) -> Tally {
             (name.clone(), usage)
         })
         .collect();
-    Tally {
+    UsageTotals {
         all: Usage {
             cost_micros: micros(&result["total_cost_usd"]),
             ..by_model.values().copied().sum()
@@ -2406,7 +2406,7 @@ mod tests {
         );
         for seed in odd::SEEDS {
             let mut dice = odd::dice(seed);
-            let mut claude = Translator::going_on("/work", Tally::default(), seed % 2 == 0);
+            let mut claude = Translator::going_on("/work", UsageTotals::default(), seed % 2 == 0);
             let mut in_turn = false;
             for message in odd::conversation(&usual, &mut dice) {
                 let mut said = match dice.random_range(0..12) {

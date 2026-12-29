@@ -9,16 +9,16 @@ use crate::{
     shared::{self, SkillsFrom},
 };
 use meh_proto::{
+    artifact::ArtifactRef,
+    cached::Cached,
+    ci_watch::BuildStatus,
+    compact_events,
     event::Event,
     extension::OfferedModel,
     id::{ConnectorId, DeviceId, ProjectId, ThreadId, WaitId},
-    known::Known,
-    outline,
     pr::PrDetail,
     profile::Account,
-    thing::At,
     thread,
-    watched::Built,
 };
 use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use std::collections::BTreeMap;
@@ -101,18 +101,18 @@ requests! {
         TakeOver { to: Box<super::Moved>, size: u64 } => ();
         Moved { to: Box<super::Moved> } => ();
         Pr {
-            pr: Box<Known<PrDetail>>,
+            pr: Box<Cached<PrDetail>>,
             #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
             looked_for: BTreeMap<ThreadId, Vec<WaitId>>,
         } => ();
         Prs { each: Vec<super::HeardPr> } => ();
-        Checked { at_ms: u64, is: Box<Built> } => ();
+        Checked { at_ms: u64, is: Box<BuildStatus> } => ();
         Others {
             thread: ThreadId,
             waits: Vec<WaitId>,
             are: BTreeMap<ThreadId, Option<super::Listed>>,
         } => ();
-        FoundPr { thread: ThreadId, pr: Box<Known<PrDetail>> } => ();
+        FoundPr { thread: ThreadId, pr: Box<Cached<PrDetail>> } => ();
         Skills {
             #[serde(default, deserialize_with = "none_as_it_was_before")]
             skills: Vec<GivenSkill>,
@@ -150,7 +150,7 @@ requests! {
             before: Option<u64>,
             limit: usize,
         } => super::TurnPage;
-        Turn { thread: ThreadId, at: u64 } => Option<outline::Turn>;
+        Turn { thread: ThreadId, at: u64 } => Option<compact_events::Turn>;
         WidgetSteps {
             thread: ThreadId,
             first: u64,
@@ -165,7 +165,7 @@ requests! {
             #[serde(default, skip_serializing_if = "String::is_empty")]
             words: String,
             #[serde(default, skip_serializing_if = "Option::is_none")]
-            before: Option<At>,
+            before: Option<ArtifactRef>,
             limit: usize,
         } => super::threads::ThingPage;
         SendFile {

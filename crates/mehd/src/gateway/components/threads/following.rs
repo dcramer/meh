@@ -8,9 +8,9 @@ use crate::gateway::{
 };
 use meh_link::api::{ThreadNews, order, threads::FollowThread};
 use meh_proto::{
-    brief::in_brief,
     event::{Event, EventKind, Live, StepStatus},
     id::{DeviceId, ThreadId},
+    step_summary::summarize_steps,
     widget::Widget,
 };
 use std::{
@@ -499,7 +499,7 @@ impl Following {
                 limit: PAGE,
                 brief: true,
             };
-            let page = in_brief(self.asks(read).await?);
+            let page = summarize_steps(self.asks(read).await?);
             let Some(end) = page.last() else {
                 if self.asked.widgets
                     && let Some(from) = self.asked.widgets_after

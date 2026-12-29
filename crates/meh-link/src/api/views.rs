@@ -7,10 +7,10 @@ use super::{
 use crate::{build::hex, shared::State};
 use graph_rows::with_rows_for_graphs;
 use meh_proto::{
+    compat_serde::lenient_de,
     extension::{API, ExtensionId, Kept, Named, Ours, PageId, PageOf as ManifestPageOf, ours_in},
     id::{ClickId, ProjectId, ThreadId},
     pr::PULL_REQUEST_PANEL,
-    readable::in_an_app,
     ui::{Around, MEHS_PANELS, TERMINAL_PANEL, Tab, View, that_is_there},
 };
 use serde::{Deserialize, Deserializer, Serialize};
@@ -43,7 +43,7 @@ pub fn mark_of(what: &impl Serialize) -> String {
 }
 
 pub(super) fn if_there<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Vec<Place>>, D::Error> {
-    in_an_app::those_known(from).map(Some)
+    lenient_de::those_known(from).map(Some)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -181,7 +181,7 @@ impl NoteOpened {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Panels {
-    #[serde(deserialize_with = "in_an_app::those_known")]
+    #[serde(deserialize_with = "lenient_de::those_known")]
     pub tabs: Vec<Tab>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub is_away: bool,
@@ -318,7 +318,7 @@ pub struct Looked {
 }
 
 fn if_supported<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Box<HtmlPage>>, D::Error> {
-    let page: Option<Box<HtmlPage>> = meh_proto::readable::if_known(from)?;
+    let page: Option<Box<HtmlPage>> = meh_proto::compat_serde::if_known(from)?;
     Ok(page.filter(|page| page.api <= API))
 }
 

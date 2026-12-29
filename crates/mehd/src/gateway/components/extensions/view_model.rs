@@ -41,8 +41,8 @@ use meh_proto::{
     extension::{
         ExtensionId, Kept, Needs, Ours, is_experimental, is_own, name_of, ours_in, shortened,
     },
+    formatting,
     profile::Harness,
-    words,
 };
 use repositories::row_id;
 use serde_json::Value;
@@ -534,7 +534,7 @@ fn onboarding_permissions_note(entries: &[&OfferEntry]) -> String {
     match on_host.is_empty() {
         true => runs.to_owned(),
         false => {
-            let names = words::all(&on_host);
+            let names = formatting::all(&on_host);
             format!("{runs} Apps in {names} aren't sandboxed.")
         }
     }

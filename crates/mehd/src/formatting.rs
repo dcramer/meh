@@ -1,7 +1,7 @@
 use crate::problem::{Exit, Problem};
 use meh_link::{api::Asks, shared::Where};
-use meh_proto::words::local;
-pub use meh_proto::words::{all as join_list, when as relative_time};
+use meh_proto::formatting::local;
+pub use meh_proto::formatting::{all as join_list, when as relative_time};
 
 pub fn error_string(error: impl std::fmt::Display) -> String {
     error.to_string()

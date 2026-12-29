@@ -7,12 +7,12 @@ use crate::{
     api::ICON_OF_SCREENS,
 };
 use meh_proto::{
+    compat_serde::lenient_de,
     extension::{
         API, Agent, ExtensionId, Kept, Needs, Ours, PageId, Provider, is_experimental, name_of,
         ours_in,
     },
     profile::{Harness, Ways},
-    readable::in_an_app,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use std::{
@@ -29,7 +29,7 @@ pub struct Facts {
     pub is_known: bool,
     pub installation: Option<String>,
     pub on_since_ms: u64,
-    #[serde(deserialize_with = "in_an_app::if_known")]
+    #[serde(deserialize_with = "lenient_de::if_known")]
     pub agent: Option<AgentFacts>,
     pub provider: Option<ProviderFacts>,
     pub tools: Option<Tools>,
@@ -38,7 +38,7 @@ pub struct Facts {
     pub commands: BTreeSet<String>,
     pub runs_on_devices: bool,
     pub has_to_be_checked: bool,
-    #[serde(deserialize_with = "in_an_app::if_known")]
+    #[serde(deserialize_with = "lenient_de::if_known")]
     pub needs: Option<Needs>,
     pub may_export: bool,
     pub opens: Option<String>,
@@ -65,7 +65,7 @@ pub struct AgentFacts {
 pub struct ProviderFacts {
     pub name: String,
     pub icon: Option<String>,
-    #[serde(deserialize_with = "in_an_app::those_known")]
+    #[serde(deserialize_with = "lenient_de::those_known")]
     pub agents: Vec<Harness>,
     pub tells_credit: bool,
     pub add_credit: Option<String>,
@@ -97,7 +97,7 @@ pub struct SignsIn {
 pub(super) fn said<'de, D: Deserializer<'de>>(
     from: D,
 ) -> Result<Option<BTreeMap<String, Facts>>, D::Error> {
-    let all: BTreeMap<String, Facts> = in_an_app::known(from)?;
+    let all: BTreeMap<String, Facts> = lenient_de::known(from)?;
     for its in all.values().filter_map(|its| its.agent.as_ref()) {
         Harness::is_called(its.is.slug(), &its.name);
     }

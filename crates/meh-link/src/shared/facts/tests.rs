@@ -1,6 +1,6 @@
 use super::*;
 use crate::api::{Index, News};
-use meh_proto::{extension::Package, readable::as_an_app};
+use meh_proto::{compat_serde::lenient, extension::Package};
 use serde_json::{Value, from_value, json};
 
 fn with_all() -> State {
@@ -119,7 +119,7 @@ fn what_a_newer_gateway_says_is_read_as_far_as_its_known() {
     }});
     let mut state = json!(State::default());
     state["extension_facts"] = facts;
-    let state: State = as_an_app(|| from_value(state)).unwrap();
+    let state: State = lenient(|| from_value(state)).unwrap();
     let toy = state.about("toy").unwrap();
     assert_eq!(toy.name, "Toy");
     let its = toy.agent.as_ref().unwrap().is;

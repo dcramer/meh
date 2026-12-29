@@ -24,11 +24,11 @@ use crate::{
 pub use asked_skill::{AskedFor, AskedSkill, AskedSkills, SkillsFrom, SourceMark};
 pub use facts::{AccountFacts, AgentFacts, Facts, ProviderFacts, SignsIn, Tools};
 use meh_proto::{
+    compat_serde::{PreserveUnknown, lenient_de},
     extension::{ExtensionId, Kept, Notes},
     hlc::Stamp,
     id::{ConnectorId, DeviceId, KeyId, ProfileId, ProjectId},
     profile::{Account, Harness},
-    readable::{WithLater, in_an_app},
     remote::{github_repository, without_a_user},
     skills::pack_name,
     ui::html_page::is_valid_prompt_source,
@@ -733,14 +733,14 @@ impl State {
 pub struct State {
     pub devices: BTreeMap<DeviceId, Device>,
     pub projects: BTreeMap<ProjectId, Project>,
-    pub profiles: WithLater<BTreeMap<ProfileId, Profile>>,
+    pub profiles: PreserveUnknown<BTreeMap<ProfileId, Profile>>,
     #[serde(
         default,
-        deserialize_with = "in_an_app::known",
+        deserialize_with = "lenient_de::known",
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub keys: BTreeMap<KeyId, ProviderKey>,
-    #[serde(default, deserialize_with = "in_an_app::known")]
+    #[serde(default, deserialize_with = "lenient_de::known")]
     pub connectors: BTreeMap<ConnectorId, Connector>,
     #[serde(default)]
     pub diagnostics: Diagnostics,
@@ -754,7 +754,7 @@ pub struct State {
     pub no_basic_telemetry: bool,
     #[serde(
         default,
-        deserialize_with = "in_an_app::if_known",
+        deserialize_with = "lenient_de::if_known",
         skip_serializing_if = "Option::is_none"
     )]
     pub channel: Option<Channel>,
@@ -766,7 +766,7 @@ pub struct State {
     pub off_only_here: BTreeSet<String>,
     #[serde(
         default,
-        deserialize_with = "in_an_app::known",
+        deserialize_with = "lenient_de::known",
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub extensions: BTreeMap<String, Kept>,
@@ -778,13 +778,13 @@ pub struct State {
     pub extension_facts: Option<BTreeMap<String, Facts>>,
     #[serde(
         default,
-        deserialize_with = "in_an_app::known",
+        deserialize_with = "lenient_de::known",
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub runs_on: BTreeMap<String, RunsOn>,
     #[serde(
         default,
-        deserialize_with = "in_an_app::known",
+        deserialize_with = "lenient_de::known",
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub extensions_used_in: BTreeMap<String, UsedIn>,
@@ -794,55 +794,55 @@ pub struct State {
     pub agents_wanted: BTreeSet<String>,
     #[serde(
         default,
-        deserialize_with = "in_an_app::known",
+        deserialize_with = "lenient_de::known",
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub accounts: BTreeMap<ExtensionId, SignedIn>,
     #[serde(
         default,
-        deserialize_with = "in_an_app::known",
+        deserialize_with = "lenient_de::known",
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub destinations: BTreeMap<ExtensionId, Destination>,
     #[serde(
         default,
-        deserialize_with = "in_an_app::known",
+        deserialize_with = "lenient_de::known",
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub pages_pinned: BTreeMap<ExtensionId, bool>,
     #[serde(
         default,
-        deserialize_with = "in_an_app::known",
+        deserialize_with = "lenient_de::known",
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub named_pages_pinned: BTreeMap<ExtensionId, BTreeMap<meh_proto::extension::PageId, bool>>,
     #[serde(
         default,
-        deserialize_with = "in_an_app::known",
+        deserialize_with = "lenient_de::known",
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub options_on: BTreeMap<ExtensionId, BTreeSet<String>>,
     #[serde(
         default,
-        deserialize_with = "in_an_app::known",
+        deserialize_with = "lenient_de::known",
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub prompt_projects: BTreeMap<ExtensionId, PromptProjects>,
     #[serde(
         default,
-        deserialize_with = "in_an_app::known",
+        deserialize_with = "lenient_de::known",
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub skills: BTreeMap<String, Skills>,
     #[serde(
         default,
-        deserialize_with = "in_an_app::known",
+        deserialize_with = "lenient_de::known",
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub asked_skills: AskedSkills,
     #[serde(
         default,
-        deserialize_with = "in_an_app::known",
+        deserialize_with = "lenient_de::known",
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub extension_repositories: BTreeMap<String, ExtensionRepository>,
@@ -850,7 +850,7 @@ pub struct State {
     pub newer_commands: NewerCommands,
     #[serde(
         default,
-        deserialize_with = "in_an_app::known",
+        deserialize_with = "lenient_de::known",
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub words: BTreeMap<String, words::Word>,

@@ -14,8 +14,8 @@ use crate::{
 use meh_link::api::ThreadCommand;
 use meh_proto::{
     event::{Archived, EventKind, NotePermission, Sender},
+    formatting,
     thread::{Stored, WaitsForYou},
-    words,
 };
 use meh_thread::{ArchiveBlocker, Hold, archive_blocker, now_waits_for_you};
 
@@ -170,7 +170,10 @@ impl Actor {
         if stopped.is_empty() {
             return Err(WorkerError::NotRunning);
         }
-        let text = format!("Stopped what it left running: {}.", words::all(&stopped));
+        let text = format!(
+            "Stopped what it left running: {}.",
+            formatting::all(&stopped)
+        );
         self.record(EventKind::note(text));
         Ok(())
     }

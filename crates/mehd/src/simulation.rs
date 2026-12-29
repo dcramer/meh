@@ -24,11 +24,11 @@ use meh_link::{
     shared::{AUTO_FIX, GITHUB, Setup, State},
 };
 use meh_proto::{
+    cached::Cached as KnownAt,
     content::{Block, texts},
     event::{EventKind, ModelChoice, SubthreadEnd, TurnEnd, Usage},
     extension::Kept,
     id::{DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId, WaitId},
-    known::Known as KnownAt,
     pr::PrDetail,
     profile::Harness,
     thread::Summary,

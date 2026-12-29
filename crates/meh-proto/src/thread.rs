@@ -12,16 +12,16 @@ pub use stored::Stored;
 pub use trail::{Ask, Did, Helper, Part, Span, Spent, Trail};
 
 use crate::{
+    compat_serde::lenient_de,
     event::{
         Archived, Awaited, BackgroundTask, CutOff, Event, EventKind, ModelChoice, NotePermission,
         PullRequest, SecretRequest, StepStatus, TurnEnd, Usage, Wait, WakeUp,
     },
+    excerpt,
     extension::Notes,
-    gist,
     goal::{Goal, GoalEnd, Stuck, StuckBy},
     id::{MessageId, PermissionId, ProfileId, QuestionId, SecretRequestId, ThreadId},
     pr::PrId,
-    readable::in_an_app,
     remote::is_on_github,
 };
 use serde::{Deserialize, Serialize};
@@ -114,12 +114,12 @@ pub struct Summary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cut_off: Option<CutOff>,
     failed: bool,
-    #[serde(default, deserialize_with = "in_an_app::if_known")]
+    #[serde(default, deserialize_with = "lenient_de::if_known")]
     pub pr: Option<PullRequest>,
     #[serde(
         default,
         rename = "earlier_prs",
-        deserialize_with = "in_an_app::those_known",
+        deserialize_with = "lenient_de::those_known",
         skip_serializing_if = "Vec::is_empty"
     )]
     pub other_prs: Vec<PullRequest>,
@@ -304,12 +304,12 @@ impl Summary {
             EventKind::AgentMessage { content, .. } | EventKind::Replied { content, .. }
                 if !self.asks_something() =>
             {
-                self.said = gist::said(content).or(self.said.take());
+                self.said = excerpt::said(content).or(self.said.take());
             }
             EventKind::Step(step)
                 if step.status == StepStatus::Running && step.helper.is_none() =>
             {
-                self.step = gist::step(step);
+                self.step = excerpt::step(step);
             }
             EventKind::Asked {
                 id,
@@ -322,10 +322,10 @@ impl Summary {
                 self.secret = None;
                 self.question = Some(*id);
                 self.choices.clone_from(choices);
-                self.asked = gist::whole_question(question);
+                self.asked = excerpt::whole_question(question);
                 self.blocked = *blocks;
                 self.asks_only_a_person = *blocks || offer.is_some();
-                self.said = gist::question(question);
+                self.said = excerpt::question(question);
                 self.waiting_since_ms = Some(event.at_ms);
             }
             EventKind::Answered { id, from, .. } if self.question == Some(*id) => {
@@ -396,7 +396,7 @@ impl Summary {
                 }
                 self.step = None;
                 if let TurnEnd::Failed { error } = end {
-                    self.said = gist::line(error);
+                    self.said = excerpt::line(error);
                 } else if !self.asks_something() {
                     self.said = None;
                 }

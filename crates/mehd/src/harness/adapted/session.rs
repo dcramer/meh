@@ -17,7 +17,7 @@ use meh_proto::{
     content::Block,
     event::{EventKind, Live, ModelChoice, Response, Step, StepStatus, TurnEnd},
     id::{MessageId, QuestionId},
-    tally::Tally,
+    usage_totals::UsageTotals,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -94,7 +94,7 @@ struct State {
     waits_for: Option<QuestionId>,
     asks_later: VecDeque<wire::Question>,
     answered: Vec<String>,
-    used: Tally,
+    used: UsageTotals,
     is_over: bool,
 }
 
@@ -116,7 +116,7 @@ impl State {
             waits_for: None,
             asks_later: VecDeque::new(),
             answered: vec![],
-            used: Tally::default(),
+            used: UsageTotals::default(),
             is_over: false,
         }
     }
@@ -152,7 +152,7 @@ impl State {
         failed.collect()
     }
 
-    fn ends(&mut self, end: TurnEnd, its_own_count: Option<Tally>) -> Vec<Output> {
+    fn ends(&mut self, end: TurnEnd, its_own_count: Option<UsageTotals>) -> Vec<Output> {
         let mut outputs = self.leaves_the_turn();
         let counted = std::mem::take(&mut self.used);
         let used = its_own_count.unwrap_or(counted);

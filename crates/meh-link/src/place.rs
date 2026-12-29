@@ -14,10 +14,10 @@ use crate::{
     shared::{Connector, Device, Project, State, Where, shares},
 };
 use meh_proto::{
+    compat_serde::those_known,
     extension::{Works, is_from_an_extension, name_of, ready_tag, tags_which},
     id::{ConnectorId, DeviceId, KeyId, ProfileId, ProjectId},
     profile::{Account, Harness},
-    readable::those_known,
 };
 use serde::{Deserialize, Serialize};
 use std::{

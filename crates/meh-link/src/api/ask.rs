@@ -15,11 +15,11 @@ use crate::{
     search,
 };
 use meh_proto::{
+    cached::Cached,
+    compat_serde::PreserveUnknown,
     extension::Tried,
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
-    known::Known,
     pr::{NewPr, PrChange, PrDetail, PrId},
-    readable::WithLater,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -60,7 +60,7 @@ requests! {
             project: ProjectId,
             #[serde(default)]
             only: Option<ProfileId>,
-        } => WithLater<Vec<UsableProfile>>;
+        } => PreserveUnknown<Vec<UsableProfile>>;
         Projects { project: ProjectId } => Vec<ProjectBeside>;
         Threads {
             project: ProjectId,
@@ -85,14 +85,14 @@ requests! {
             parcel: Option<Parcel>,
         } => <ThreadCommand as Request>::Reply;
         Search { search: super::threads::SearchThreads } => search::Searched;
-        Pr { pr: PrId, at_most_ms: u64 } => Known<PrDetail>;
-        OpenPr { new: Box<NewPr> } => Known<PrDetail>;
+        Pr { pr: PrId, at_most_ms: u64 } => Cached<PrDetail>;
+        OpenPr { new: Box<NewPr> } => Cached<PrDetail>;
         Pushed {
             thread: ThreadId,
             repository: String,
             branch: String,
         } => ();
-        ChangePr { pr: PrId, change: PrChange } => Known<PrDetail>;
+        ChangePr { pr: PrId, change: PrChange } => Cached<PrDetail>;
         WantSkill {
             thread: ThreadId,
             skill: String,

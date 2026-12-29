@@ -44,19 +44,19 @@ use meh_link::{
     shared::{Setup, advanced::Advanced},
 };
 use meh_proto::{
+    compact_events::Turn,
     content::Block,
     event::{
         Archived, CutOff, Event, EventKind, Live, ModelChoice, Offer, SecretRequest, Sender,
         StepMcp, SuggestionEnd, Usage, Wait,
     },
+    excerpt,
     extension::Notes,
-    gist,
     goal::GoalEnd,
     id::{
         BlobId, DeviceId, EditId, MessageId, PermissionId, ProfileId, ProjectId, QuestionId,
         SecretRequestId, SuggestionId, ThreadId, WaitId,
     },
-    outline::Turn,
     pr::PrDetail,
     quota::Reading,
     thread::{Summary, WaitsForYou},
@@ -1292,8 +1292,8 @@ impl Worker {
         if store.with(|store| store.was_deleted(thread))? {
             return Err(WorkerError::Deleted);
         }
-        let titled = new.title.as_deref().and_then(gist::given).is_some();
-        let title = gist::title(new.title.as_deref(), &new.content);
+        let titled = new.title.as_deref().and_then(excerpt::given).is_some();
+        let title = excerpt::title(new.title.as_deref(), &new.content);
         let is_chat = new.is_chat;
         let (tree, lives_in, gets_files) = if new.is_folder {
             let repo = new.repo.clone();

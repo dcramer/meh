@@ -2,15 +2,15 @@ use super::{super::see_in_panel, *};
 use crate::gateway::workflows::threads::archive_thread;
 use meh_link::api::{InPanel, News, ScreenRef, threads::ArchiveThread, whats_new::SeeInPanel};
 use meh_proto::{
+    artifact::{Artifact, ArtifactRef},
     content::{Data, Looks},
-    thing::{At, Thing},
 };
 
-fn at(seq: u64) -> At {
-    At { seq, index: 0 }
+fn at(seq: u64) -> ArtifactRef {
+    ArtifactRef { seq, index: 0 }
 }
 
-fn drawing(seq: u64) -> Thing {
+fn drawing(seq: u64) -> Artifact {
     let block = Block::Resource {
         uri: format!("meh://shown/{seq}"),
         mime: "text/html".into(),
@@ -18,7 +18,7 @@ fn drawing(seq: u64) -> Thing {
         looks: Looks::default(),
         card: None,
     };
-    Thing::shown(at(seq), 0, &block)
+    Artifact::shown(at(seq), 0, &block)
 }
 
 fn screen() -> ScreenRef {

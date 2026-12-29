@@ -19,10 +19,10 @@ use meh_link::api::{
     work::{Key, Kind},
 };
 use meh_proto::{
+    ci_watch::{BuildStatus, WatchTarget},
     event::Awaited,
     id::{DeviceId, WaitId},
     thread::Summary,
-    watched::{Built, Watched},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -34,20 +34,20 @@ pub struct Builds {
     looked_ms: u64,
 }
 
-type Wanted = BTreeMap<Watched, BTreeSet<DeviceId>>;
+type Wanted = BTreeMap<WatchTarget, BTreeSet<DeviceId>>;
 
 fn key() -> Key {
     Key::new(Kind::PullRequests, "builds")
 }
 
-fn waited_for(summary: &Summary) -> impl Iterator<Item = (WaitId, &Watched)> {
+fn waited_for(summary: &Summary) -> impl Iterator<Item = (WaitId, &WatchTarget)> {
     summary.waits.iter().filter_map(|wait| match &wait.what {
         Awaited::Build { of } => Some((wait.id, of)),
         _ => None,
     })
 }
 
-fn sought(index: &Index) -> Vec<(WaitId, DeviceId, &Watched)> {
+fn sought(index: &Index) -> Vec<(WaitId, DeviceId, &WatchTarget)> {
     let open = index.threads.values();
     let open = open.filter(|listed| listed.summary.archived.is_none());
     let mut all: Vec<_> = open
@@ -138,8 +138,9 @@ async fn looks(gateway: Gateway, _: String) -> Did {
             return;
         }
         let built = found.values().flatten();
-        let is_told =
-            |built: &&Built| built.is_over(true) || matches!(built.of, Watched::Run { .. });
+        let is_told = |built: &&BuildStatus| {
+            built.is_over(true) || matches!(built.of, WatchTarget::Run { .. })
+        };
         for built in built.filter(is_told) {
             for worker in all.get(&built.of).into_iter().flatten() {
                 let is = Box::new(built.clone());

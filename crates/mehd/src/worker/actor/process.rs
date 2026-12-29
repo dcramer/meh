@@ -8,7 +8,7 @@ use crate::{
     },
 };
 use meh_link::release::Version;
-use meh_proto::{id::ThreadId, profile::Harness, tally::Tally};
+use meh_proto::{id::ThreadId, profile::Harness, usage_totals::UsageTotals};
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 use tokio::sync::{mpsc::UnboundedReceiver, watch};
 use tracing::Instrument;
@@ -66,7 +66,7 @@ struct Runs {
     _hold: Option<Program>,
     outputs: UnboundedReceiver<SessionOutput>,
     fresh: Option<Fresh>,
-    counted: Option<Tally>,
+    counted: Option<UsageTotals>,
     has_ended: bool,
 }
 
@@ -147,7 +147,7 @@ impl Process {
         self.runs().map(|runs| runs.run_id.as_str())
     }
 
-    pub(super) fn attach(&mut self, attached: AttachedSession, counted: Tally) {
+    pub(super) fn attach(&mut self, attached: AttachedSession, counted: UsageTotals) {
         self.says_when_blocked = attached.capabilities.says_when_blocked;
         self.state = State::Runs(Box::new(Runs {
             run_id: attached.run_id,
@@ -295,13 +295,13 @@ impl Process {
         }));
     }
 
-    pub(super) fn is_told_the_first(&mut self, counted: Tally) {
+    pub(super) fn is_told_the_first(&mut self, counted: UsageTotals) {
         if let Some(runs) = self.runs_mut() {
             (runs.fresh, runs.counted) = (None, Some(counted));
         }
     }
 
-    pub(super) fn counts_from(&mut self, counted: Tally) {
+    pub(super) fn counts_from(&mut self, counted: UsageTotals) {
         if let Some(runs) = self.runs_mut() {
             runs.counted = Some(counted);
         }
@@ -342,7 +342,7 @@ impl Process {
         }
     }
 
-    pub(super) fn leave(&mut self) -> Option<Tally> {
+    pub(super) fn leave(&mut self) -> Option<UsageTotals> {
         match std::mem::take(&mut self.state) {
             State::Runs(runs) => {
                 let counted = runs.counted.clone();

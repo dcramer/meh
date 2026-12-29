@@ -23,10 +23,11 @@ use meh_link::{
     shared::{Device, Diagnostics, ExportTo, Project, State, Whose, advanced::Advanced},
 };
 use meh_proto::{
+    compat_serde,
     extension::{ExtensionId, Kept},
     hlc::Stamp,
     id::{ConnectorId, DeviceId, KeyId, ProfileId, ProjectId},
-    profile, readable,
+    profile,
 };
 use meh_telemetry::Uuid;
 use rusqlite::{Connection, params};
@@ -191,7 +192,7 @@ struct Updates {
     off: bool,
     #[serde(
         default,
-        deserialize_with = "readable::if_known",
+        deserialize_with = "compat_serde::if_known",
         skip_serializing_if = "Option::is_none"
     )]
     channel: Option<Channel>,

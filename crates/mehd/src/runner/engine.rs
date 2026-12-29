@@ -2509,7 +2509,7 @@ mod tests {
                 assert_eq!(state.sent, its(is_sent), "{answer}");
                 assert_eq!(state.in_flight, its(is_in_flight), "{answer}");
             }
-            let tally = meh_proto::tally::Tally::default();
+            let tally = meh_proto::usage_totals::UsageTotals::default();
             let ended = EventKind::turn_finished(TurnEnd::Finished, tally);
             say.send(Output::Event(ended)).unwrap();
             drop(say);

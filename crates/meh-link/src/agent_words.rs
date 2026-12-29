@@ -1,8 +1,8 @@
 use crate::shared::State;
 use meh_proto::{
     extension::display,
+    formatting,
     profile::{Harness, PaidBy, Site},
-    words,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -76,7 +76,7 @@ pub fn shown_with(state: &State, of: Harness, site: Option<Site>) -> Shown {
 }
 
 fn signs_in_at(site: &Site) -> String {
-    let at = words::all(&site.hosts);
+    let at = formatting::all(&site.hosts);
     format!("Sign in to {at} on each device")
 }
 

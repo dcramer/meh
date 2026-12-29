@@ -3,15 +3,15 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-pub struct Tally {
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "Tally"))]
+pub struct UsageTotals {
     #[serde(flatten)]
     pub all: Usage,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub by_model: BTreeMap<String, Usage>,
 }
 
-impl From<Usage> for Tally {
+impl From<Usage> for UsageTotals {
     fn from(all: Usage) -> Self {
         Self {
             all,
@@ -20,7 +20,7 @@ impl From<Usage> for Tally {
     }
 }
 
-impl From<Response> for Tally {
+impl From<Response> for UsageTotals {
     fn from(Response { model, usage, .. }: Response) -> Self {
         let all = usage.unwrap_or_default();
         let by_model = model.into_iter().map(|model| (model, all));
@@ -31,7 +31,7 @@ impl From<Response> for Tally {
     }
 }
 
-impl Tally {
+impl UsageTotals {
     pub fn knows_the_models(&self) -> bool {
         self.by_model.values().map(Usage::total).sum::<u64>() == self.all.total()
     }
@@ -71,12 +71,12 @@ mod tests {
         }
     }
 
-    fn tally(models: &[(&str, u64)]) -> Tally {
+    fn tally(models: &[(&str, u64)]) -> UsageTotals {
         let by_model: BTreeMap<_, _> = models
             .iter()
             .map(|(model, used)| ((*model).to_owned(), output(*used)))
             .collect();
-        Tally {
+        UsageTotals {
             all: by_model.values().copied().sum(),
             by_model,
         }
@@ -95,16 +95,16 @@ mod tests {
 
     #[test]
     fn it_never_guesses_which_model_used_what() {
-        let before = Tally::from(output(100));
+        let before = UsageTotals::from(output(100));
         let since = tally(&[("big", 130)]).since(&before);
-        assert_eq!(since, Tally::from(output(30)));
+        assert_eq!(since, UsageTotals::from(output(30)));
         assert!(!since.knows_the_models());
     }
 
     #[test]
     fn it_reads_and_writes_what_was_there_before_models_were_known() {
         let old = r#"{"input":1,"output":2,"cache_read":3,"cache_write":4}"#;
-        let tally: Tally = serde_json::from_str(old).unwrap();
+        let tally: UsageTotals = serde_json::from_str(old).unwrap();
         assert_eq!(tally.all.total(), 10);
         assert_eq!(serde_json::to_string(&tally).unwrap(), old);
     }

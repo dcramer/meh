@@ -1,10 +1,10 @@
-mod with_later;
+mod preserve_unknown;
 
-pub use with_later::{Entries, WithLater};
+pub use preserve_unknown::{PreserveUnknown, UnknownEntries};
 
 use crate::{
+    compact_events::Skipped,
     event::{Event, EventKind},
-    outline::Skipped,
 };
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_json::Value;
@@ -16,19 +16,19 @@ where
     K: DeserializeOwned + Ord,
     V: DeserializeOwned,
 {
-    as_an_app(|| in_an_app::known(from))
+    lenient(|| lenient_de::known(from))
 }
 
 pub fn if_known<'de, D: Deserializer<'de>, T: DeserializeOwned>(
     from: D,
 ) -> Result<Option<T>, D::Error> {
-    as_an_app(|| in_an_app::if_known(from))
+    lenient(|| lenient_de::if_known(from))
 }
 
 pub fn those_known<'de, D: Deserializer<'de>, T: DeserializeOwned>(
     from: D,
 ) -> Result<Vec<T>, D::Error> {
-    as_an_app(|| in_an_app::those_known(from))
+    lenient(|| lenient_de::those_known(from))
 }
 
 thread_local! {
@@ -43,12 +43,12 @@ impl Drop for Before {
     }
 }
 
-pub fn as_an_app<T>(read: impl FnOnce() -> T) -> T {
+pub fn lenient<T>(read: impl FnOnce() -> T) -> T {
     let _before = Before(IS_AN_APP.replace(true));
     read()
 }
 
-pub mod in_an_app {
+pub mod lenient_de {
     use super::*;
     use serde::de::Error;
 
@@ -171,9 +171,9 @@ mod tests {
 
     #[derive(Deserialize)]
     struct Several {
-        #[serde(deserialize_with = "in_an_app::known")]
+        #[serde(deserialize_with = "lenient_de::known")]
         one_each: BTreeMap<PrId, PrCard>,
-        #[serde(deserialize_with = "in_an_app::those_known_of_each")]
+        #[serde(deserialize_with = "lenient_de::those_known_of_each")]
         some_each: BTreeMap<PrId, Vec<u32>>,
     }
 
@@ -189,7 +189,7 @@ mod tests {
         let Several {
             one_each,
             some_each,
-        } = as_an_app(|| Several::deserialize(&several)).unwrap();
+        } = lenient(|| Several::deserialize(&several)).unwrap();
         assert!(Several::deserialize(&several).is_err());
         let first: PrId = "acme/api#1".parse().unwrap();
         assert!(one_each.keys().eq([&first]));

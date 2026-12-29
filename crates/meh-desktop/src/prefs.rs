@@ -10,8 +10,8 @@ use meh_link::{
     shared::{Diagnostics, Where},
 };
 use meh_proto::{
+    compat_serde,
     id::{DeviceId, ProjectId, ThreadId},
-    readable,
 };
 use meh_telemetry::Uuid;
 use serde::{Deserialize, Serialize};
@@ -68,7 +68,7 @@ pub struct Prefs {
     pub no_basic_telemetry: bool,
     pub install: Option<Uuid>,
     pub no_updates: bool,
-    #[serde(deserialize_with = "readable::if_known")]
+    #[serde(deserialize_with = "compat_serde::if_known")]
     pub channel: Option<Channel>,
     pub speech: Option<Listener>,
 }

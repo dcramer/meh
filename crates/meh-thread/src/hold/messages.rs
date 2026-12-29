@@ -1,7 +1,7 @@
 use meh_proto::{
     event::{EventKind, Sender},
+    formatting,
     thread::WaitsForYou,
-    words,
 };
 
 pub fn waits_for_you(why: WaitsForYou) -> String {
@@ -32,7 +32,7 @@ pub fn now_waits_for_you<'a>(
             names.push(name);
         }
     }
-    said.extend((!names.is_empty()).then(|| format!("{} wrote to it.", words::all(&names))));
+    said.extend((!names.is_empty()).then(|| format!("{} wrote to it.", formatting::all(&names))));
     let text = waits_for_you(why);
     said.push(text.clone());
     let unread = EventKind::Unread {

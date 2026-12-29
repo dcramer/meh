@@ -1,7 +1,7 @@
 use super::{Listed, ScreenRef, There, endpoint::endpoint, threads::NEWEST};
 use meh_proto::{
+    artifact::{Artifact, ArtifactRef},
     id::ThreadId,
-    thing::{At, Thing},
 };
 use serde::{Deserialize, Serialize};
 use url::Url;
@@ -12,7 +12,7 @@ const MOST_NEW: usize = 20;
 #[serde(default)]
 pub struct WhatsNew {
     upto: u64,
-    things: Vec<Thing>,
+    things: Vec<Artifact>,
     screens: Vec<ScreenRef>,
     tried: u64,
 }
@@ -20,7 +20,7 @@ pub struct WhatsNew {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InPanel {
-    Thing(At),
+    Thing(ArtifactRef),
     Screen(ScreenRef),
     Trial { since: u64 },
 }
@@ -38,7 +38,7 @@ impl WhatsNew {
         }
     }
 
-    pub fn things(&self) -> &[Thing] {
+    pub fn things(&self) -> &[Artifact] {
         &self.things
     }
 
@@ -46,7 +46,7 @@ impl WhatsNew {
         &self.screens
     }
 
-    fn hears(&mut self, newest: Vec<Thing>, before: &[ScreenRef], now: &[ScreenRef]) {
+    fn hears(&mut self, newest: Vec<Artifact>, before: &[ScreenRef], now: &[ScreenRef]) {
         let upto = self.upto;
         let mut new: Vec<_> = newest.into_iter().filter(|it| it.at.seq > upto).collect();
         new.sort_by_key(|thing| thing.at);

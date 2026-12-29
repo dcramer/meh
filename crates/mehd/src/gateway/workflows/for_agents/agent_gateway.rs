@@ -36,11 +36,11 @@ use meh_link::{
     shared::{AskedFor, SkillsFrom, Where, Whose},
 };
 use meh_proto::{
+    cached::Cached,
     content::Block,
     event::Sender,
     extension::Tried,
     id::{DeviceId, MessageId, ProjectId, QuestionId, ThreadId},
-    known::Known,
     pr::{NewPr, PrChange, PrDetail, PrId},
 };
 use std::time::Duration;
@@ -229,11 +229,11 @@ impl AgentGateway {
         reads_panel(gateway.clone(), by, thread, panel).await
     }
 
-    pub async fn pull_request(&self, id: &PrId, at_most: Duration) -> Result<Known<PrDetail>> {
+    pub async fn pull_request(&self, id: &PrId, at_most: Duration) -> Result<Cached<PrDetail>> {
         github::that_a_device_asks_for(&self.gateway, self.device, id, at_most).await
     }
 
-    pub async fn open_pull_request(&self, new: NewPr) -> Result<Known<PrDetail>> {
+    pub async fn open_pull_request(&self, new: NewPr) -> Result<Cached<PrDetail>> {
         github::open(&self.gateway, self.device, new).await
     }
 
@@ -245,7 +245,7 @@ impl AgentGateway {
         &self,
         id: &PrId,
         change: PrChange,
-    ) -> Result<Known<PrDetail>> {
+    ) -> Result<Cached<PrDetail>> {
         github::change(&self.gateway, self.device, id, change).await
     }
 

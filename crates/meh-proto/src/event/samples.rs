@@ -3,9 +3,9 @@ use super::{
     *,
 };
 use crate::{
-    brief::Tests,
     content::{Card, Data, Drawn, File, Looks, Size, frame::Hosts},
     id::BlobId,
+    step_summary::TestCounts,
 };
 use serde_json::json;
 use std::{fmt::Debug, str::FromStr};
@@ -203,9 +203,9 @@ pub fn every_kind() -> Vec<EventKind> {
         result: content(),
         helper: Some(text()),
         tool: None,
-        brief: Some(Brief {
+        brief: Some(StepSummary {
             exit_code: Some(1),
-            tests: Some(Tests {
+            tests: Some(TestCounts {
                 passed: 1,
                 failed: 2,
             }),
@@ -481,9 +481,9 @@ pub fn every_kind() -> Vec<EventKind> {
             end: SubthreadEnd::Stopped,
             waits_for_you: true,
             shown: Some(Delivered {
-                at: crate::thing::At { seq: 1, index: 0 },
+                at: crate::artifact::ArtifactRef { seq: 1, index: 0 },
                 title: text(),
-                kind: crate::thing::Kind::Text,
+                kind: crate::artifact::Kind::Text,
             }),
         },
         EventKind::ThreadTold {

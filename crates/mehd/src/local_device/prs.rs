@@ -14,9 +14,9 @@ use meh_link::{
     shared::GITHUB_IS_OFF,
 };
 use meh_proto::{
+    cached::Cached,
     event::PullRequest,
     id::{ThreadId, WaitId},
-    known::Known,
     pr::{NewPr, PrChange, PrDetail, PrId},
     thread::Summary,
 };
@@ -45,7 +45,7 @@ pub enum Opened {
 pub(super) type AllHeard = HashMap<(ThreadId, String), Heard>;
 
 struct News<'a> {
-    pr: &'a Known<PrDetail>,
+    pr: &'a Cached<PrDetail>,
     looked_for: Option<&'a Vec<WaitId>>,
 }
 
@@ -242,7 +242,7 @@ impl LocalDevice {
         });
     }
 
-    pub async fn read_pr(&self, thread: ThreadId, pr: PrId) -> Result<Known<PrDetail>, Failure> {
+    pub async fn read_pr(&self, thread: ThreadId, pr: PrId) -> Result<Cached<PrDetail>, Failure> {
         self.pr_at_most(thread, pr, RECENT).await
     }
 
@@ -251,7 +251,7 @@ impl LocalDevice {
         thread: ThreadId,
         pr: PrId,
         old: Duration,
-    ) -> Result<Known<PrDetail>, Failure> {
+    ) -> Result<Cached<PrDetail>, Failure> {
         self.uses_github()?;
         let at_most_ms = old.as_millis() as u64;
         let known = self.ask(ask::Pr { pr, at_most_ms }).await?;
@@ -303,7 +303,11 @@ impl LocalDevice {
             || (id.is_some() && summary.pull_requests().any(|its| its.id() == id)))
     }
 
-    pub async fn take_pr(&self, thread: ThreadId, pr: &Known<PrDetail>) -> Result<(), WorkerError> {
+    pub async fn take_pr(
+        &self,
+        thread: ThreadId,
+        pr: &Cached<PrDetail>,
+    ) -> Result<(), WorkerError> {
         let mut heard = self.0.heard_prs.lock().await;
         let news = News {
             pr,
@@ -379,7 +383,7 @@ mod tests {
         let folder = meh_testing::TestDir::new();
         let local_device = crate::test_worker::local_device(&folder);
         let thread = crate::local_device::tests::with_a_thread(&local_device, &folder).await;
-        let looked = |as_of_ms, is| Known {
+        let looked = |as_of_ms, is| Cached {
             is,
             as_of_ms,
             trouble: None,
@@ -418,7 +422,7 @@ mod tests {
             (10 * minute, PrState::Closed, PrState::Closed),
             (11 * minute, PrState::Open, PrState::Open),
         ] {
-            let looked = Known {
+            let looked = Cached {
                 is: PrDetail {
                     state,
                     ..sample_open_pr()
@@ -436,7 +440,7 @@ mod tests {
         let folder = meh_testing::TestDir::new();
         let local_device = crate::test_worker::local_device(&folder);
         let thread = crate::local_device::tests::with_a_thread(&local_device, &folder).await;
-        let of = |number, as_of_ms, state| Known {
+        let of = |number, as_of_ms, state| Cached {
             is: PrDetail {
                 number,
                 url: format!("https://github.com/acme/api/pull/{number}"),
@@ -476,7 +480,7 @@ mod tests {
         let folder = meh_testing::TestDir::new();
         let local_device = crate::test_worker::local_device(&folder);
         let thread = crate::local_device::tests::with_a_thread(&local_device, &folder).await;
-        let looked = |as_of_ms, state| Known {
+        let looked = |as_of_ms, state| Cached {
             is: PrDetail {
                 state,
                 ..sample_open_pr()

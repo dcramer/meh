@@ -1,5 +1,5 @@
 use crate::api::profiles::Room;
-use meh_proto::words::{ago, when};
+use meh_proto::formatting::{ago, when};
 
 const HOUR: u64 = 60 * 60_000;
 

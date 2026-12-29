@@ -7,12 +7,12 @@ use crate::{habitat::Worktree, home::Home, update::rollback};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use meh_link::release::Version;
 use meh_proto::{
+    compact_events::Turn,
     content::{Block, Data, Looks},
     event::{
         Event, EventKind, FileChange, Step as EventStep, StepKind, StepStatus, TurnEnd, Usage,
     },
     id::MessageId,
-    outline::Turn,
 };
 use serde_json::{Value, json};
 use std::{

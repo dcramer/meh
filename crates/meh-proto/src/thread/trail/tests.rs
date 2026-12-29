@@ -238,7 +238,7 @@ fn a_step_says_how_it_went_in_one_line() {
             result,
             ..a_step("a", None, status)
         };
-        gist::result(&step)
+        excerpt::result(&step)
     };
     let tests = "running 41 tests\ntest result: ok. 41 passed; 0 failed; 0 ignored";
     assert_eq!(ran(tests, Done).as_deref(), Some("41 passed"));

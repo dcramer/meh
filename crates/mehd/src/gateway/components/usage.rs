@@ -465,8 +465,8 @@ mod tests {
     use meh_proto::{
         event::ModelChoice,
         id::{ProjectId, ThreadId},
-        tally::Tally,
         thread::Rest,
+        usage_totals::UsageTotals,
     };
     use meh_testing::TestDir;
 
@@ -494,7 +494,7 @@ mod tests {
             }
         }
 
-        fn turn(&self, number: u64, ended_ms: u64, usage: impl Into<Tally>) -> TurnUsed {
+        fn turn(&self, number: u64, ended_ms: u64, usage: impl Into<UsageTotals>) -> TurnUsed {
             TurnUsed {
                 number,
                 thread: self.its.0,
@@ -561,7 +561,7 @@ mod tests {
                 .iter()
                 .map(|(model, used)| ((*model).to_owned(), output(*used)))
                 .collect();
-            Tally {
+            UsageTotals {
                 all: by_model.values().copied().sum(),
                 by_model,
             }
@@ -646,7 +646,7 @@ mod tests {
             ..bench.turn(
                 1,
                 10,
-                Tally {
+                UsageTotals {
                     all: output(6),
                     by_model: by_model.into(),
                 },
@@ -698,7 +698,7 @@ mod tests {
     #[test]
     fn each_model_is_kept_and_they_add_up_to_the_turn() {
         let bench = Bench::new();
-        let tally = Tally {
+        let tally = UsageTotals {
             all: Usage {
                 cost_micros: Some(30),
                 ..output(12)

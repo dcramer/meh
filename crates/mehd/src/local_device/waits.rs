@@ -11,11 +11,11 @@ use meh_link::{
     api::Listed,
 };
 use meh_proto::{
+    ci_watch::WatchTarget,
     event::{AutoTrack, Awaited, EventKind, PullRequest, Wait},
+    formatting,
     id::{THREAD_LINK, ThreadId, WaitId},
     thread::Summary,
-    watched::Watched,
-    words,
 };
 use meh_thread::{ExternalUpdate, Other, Others};
 use serde::Deserialize;
@@ -69,10 +69,10 @@ fn in_a_line(why: &str) -> Option<String> {
     (!line.is_empty()).then(|| line.to_owned())
 }
 
-fn named(of: &Watched) -> String {
+fn named(of: &WatchTarget) -> String {
     match of {
-        Watched::Commit { .. } | Watched::PullRequest { .. } => format!("checks on {of}"),
-        Watched::Run { .. } => format!("{of} on GitHub"),
+        WatchTarget::Commit { .. } | WatchTarget::PullRequest { .. } => format!("checks on {of}"),
+        WatchTarget::Run { .. } => format!("{of} on GitHub"),
     }
 }
 
@@ -150,7 +150,7 @@ impl LocalDevice {
                 return Err("say what to wait for in on, or how long with deadline".into());
             }
             ([], why) => {
-                let lasts = || words::minutes(until_ms - now);
+                let lasts = || formatting::minutes(until_ms - now);
                 all.push((Awaited::Time, why.unwrap_or_else(lasts)));
             }
             ([(Awaited::Build { .. }, text)], Some(why)) => *text = why,
@@ -236,17 +236,17 @@ impl LocalDevice {
     fn on_a_link(&self, thread: ThreadId, link: &str) -> Result<For, Failure> {
         self.uses_github()?;
         let summary = self.worker().summary(thread).map_err(error_string)?;
-        let of = Watched::of_url(link).ok_or_else(|| {
+        let of = WatchTarget::of_url(link).ok_or_else(|| {
             format!("{link} isn't a link to a run, a whole commit or a pull request on GitHub")
         })?;
-        let is_its = |pr: &&PullRequest| Watched::of_url(&pr.url).as_ref() == Some(&of);
+        let is_its = |pr: &&PullRequest| WatchTarget::of_url(&pr.url).as_ref() == Some(&of);
         if let Some(own) = summary.pull_requests().find(is_its) {
             return Ok(checks_on(own));
         }
         self.on_a_build(thread, of)
     }
 
-    fn on_a_build(&self, thread: ThreadId, of: Watched) -> Result<For, Failure> {
+    fn on_a_build(&self, thread: ThreadId, of: WatchTarget) -> Result<For, Failure> {
         let (its, asked) = (self.repository_of(thread), of.repository());
         let all = self.state().repositories_for(self.own());
         let mut watched = its.iter().chain(&all);

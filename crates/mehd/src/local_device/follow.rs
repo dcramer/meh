@@ -5,10 +5,10 @@ use crate::{
     worker::{Update, WorkerError},
 };
 use meh_proto::{
+    artifact::Artifact,
     content::texts,
     event::{Event, EventKind},
     id::ThreadId,
-    thing::Thing,
 };
 use std::collections::HashMap;
 use tokio::{
@@ -124,7 +124,9 @@ async fn change(screens: &mut Option<watch::Receiver<()>>) {
 fn changes_whats_newest(event: &Event) -> bool {
     match &event.kind {
         EventKind::Archived { .. } | EventKind::Restored => true,
-        _ => Thing::all_in(event).iter().any(Thing::is_opened_for_you),
+        _ => Artifact::all_in(event)
+            .iter()
+            .any(Artifact::is_opened_for_you),
     }
 }
 

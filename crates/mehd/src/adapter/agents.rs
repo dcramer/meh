@@ -622,7 +622,7 @@ mod tests {
         processes::Uses,
         runner::{CallContext, HostCall, ProgramMatch, RunningScript, StartResult, StartScript},
     };
-    use meh_proto::{event::ModelChoice, tally::Tally};
+    use meh_proto::{event::ModelChoice, usage_totals::UsageTotals};
     use meh_testing::write_stub_script;
     use serde_json::Value;
     use std::io::Write;
@@ -715,7 +715,7 @@ mod tests {
             profile,
             folder,
             resume: Some(session.to_owned()),
-            counted: Tally::default(),
+            counted: UsageTotals::default(),
             has_no_plans: false,
             choice: ModelChoice {
                 model: "gpt-5".to_owned(),

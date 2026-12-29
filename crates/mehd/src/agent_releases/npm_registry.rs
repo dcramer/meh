@@ -5,7 +5,7 @@ use meh_link::{
     api::agents::AgentFile,
     release::{FetchError, Version, downloads, fetch, is_signed},
 };
-use meh_proto::{extension::NpmPackage, words::read_time};
+use meh_proto::{extension::NpmPackage, formatting::read_time};
 use serde::Deserialize;
 use serde_json::Value;
 use std::{

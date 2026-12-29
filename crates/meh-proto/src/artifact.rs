@@ -10,20 +10,24 @@ const UNTITLED: &str = "untitled";
 const LONGEST_WORDS: usize = 200;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(type = "string"))]
+#[cfg_attr(
+    feature = "typescript",
+    derive(ts_rs::TS),
+    ts(rename = "At", type = "string")
+)]
 #[serde(try_from = "String", into = "String")]
-pub struct At {
+pub struct ArtifactRef {
     pub seq: u64,
     pub index: usize,
 }
 
-impl fmt::Display for At {
+impl fmt::Display for ArtifactRef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}.{}", self.seq, self.index)
     }
 }
 
-impl FromStr for At {
+impl FromStr for ArtifactRef {
     type Err = String;
 
     fn from_str(text: &str) -> Result<Self, String> {
@@ -37,7 +41,7 @@ impl FromStr for At {
     }
 }
 
-impl TryFrom<String> for At {
+impl TryFrom<String> for ArtifactRef {
     type Error = String;
 
     fn try_from(text: String) -> Result<Self, String> {
@@ -45,8 +49,8 @@ impl TryFrom<String> for At {
     }
 }
 
-impl From<At> for String {
-    fn from(at: At) -> Self {
+impl From<ArtifactRef> for String {
+    fn from(at: ArtifactRef) -> Self {
         at.to_string()
     }
 }
@@ -88,7 +92,7 @@ impl Kind {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Used {
+pub struct ArtifactScreen {
     pub by: String,
     pub id: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -96,8 +100,8 @@ pub struct Used {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Thing {
-    pub at: At,
+pub struct Artifact {
+    pub at: ArtifactRef,
     pub at_ms: u64,
     pub kind: Kind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -105,12 +109,12 @@ pub struct Thing {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub used: Option<Used>,
+    pub used: Option<ArtifactScreen>,
 }
 
-impl Thing {
+impl Artifact {
     pub fn all_in(event: &Event) -> Vec<Self> {
-        let at = |index| At {
+        let at = |index| ArtifactRef {
             seq: event.seq,
             index,
         };
@@ -157,7 +161,7 @@ impl Thing {
                     kind: Kind::of(block),
                     title: Some(in_short(title)),
                     url: None,
-                    used: Some(Used {
+                    used: Some(ArtifactScreen {
                         by: by.clone(),
                         id: id.clone(),
                         about: in_short(about),
@@ -169,7 +173,7 @@ impl Thing {
         }
     }
 
-    pub fn shown(at: At, at_ms: u64, block: &Block) -> Self {
+    pub fn shown(at: ArtifactRef, at_ms: u64, block: &Block) -> Self {
         let url = match block {
             Block::ResourceLink { uri, .. } => Some(uri.clone()),
             _ => None,
@@ -232,21 +236,21 @@ mod tests {
     use crate::content::Data;
     use crate::content::Looks;
 
-    fn at(seq: u64) -> At {
-        At { seq, index: 0 }
+    fn at(seq: u64) -> ArtifactRef {
+        ArtifactRef { seq, index: 0 }
     }
 
-    fn picture(seq: u64, name: &str) -> Thing {
+    fn picture(seq: u64, name: &str) -> Artifact {
         let block = Block::Image {
             mime: "image/png".into(),
             data: Data::Text(String::new()),
             name: Some(name.into()),
             looks: Looks::default(),
         };
-        Thing::shown(at(seq), 0, &block)
+        Artifact::shown(at(seq), 0, &block)
     }
 
-    fn drawing(seq: u64, title: &str) -> Thing {
+    fn drawing(seq: u64, title: &str) -> Artifact {
         let block = Block::Resource {
             uri: format!("meh://shown/{title}"),
             mime: "text/html".into(),
@@ -254,20 +258,20 @@ mod tests {
             looks: Looks::default(),
             card: None,
         };
-        Thing::shown(at(seq), 0, &block)
+        Artifact::shown(at(seq), 0, &block)
     }
 
-    fn page(seq: u64, uri: &str, name: &str) -> Thing {
+    fn page(seq: u64, uri: &str, name: &str) -> Artifact {
         let block = Block::ResourceLink {
             uri: uri.into(),
             name: name.into(),
             mime: None,
             bytes: None,
         };
-        Thing::shown(at(seq), 0, &block)
+        Artifact::shown(at(seq), 0, &block)
     }
 
-    fn used(seq: u64, id: &str, title: &str) -> Thing {
+    fn used(seq: u64, id: &str, title: &str) -> Artifact {
         let kind = EventKind::ScreenUsed {
             by: "browser".into(),
             id: id.into(),
@@ -276,7 +280,7 @@ mod tests {
             content: vec![Block::text("")],
         };
         let at_ms = 0;
-        Thing::all_in(&Event { seq, at_ms, kind }).remove(0)
+        Artifact::all_in(&Event { seq, at_ms, kind }).remove(0)
     }
 
     #[test]
@@ -313,12 +317,12 @@ mod tests {
 
     #[test]
     fn a_place_reads_back_as_it_was_written() {
-        let place = At { seq: 12, index: 3 };
+        let place = ArtifactRef { seq: 12, index: 3 };
         let json = serde_json::to_string(&place).unwrap();
         assert_eq!(json, "\"12.3\"");
-        assert_eq!(serde_json::from_str::<At>(&json).unwrap(), place);
+        assert_eq!(serde_json::from_str::<ArtifactRef>(&json).unwrap(), place);
         for odd in ["12", "a.b", "", "1.2.3"] {
-            assert!(odd.parse::<At>().is_err(), "{odd}");
+            assert!(odd.parse::<ArtifactRef>().is_err(), "{odd}");
         }
     }
 
@@ -354,34 +358,35 @@ mod tests {
                 title: title.map(str::to_owned),
             },
         };
-        let titled = Thing::all_in(&event(
+        let titled = Artifact::all_in(&event(
             vec![report.clone(), sheet.clone()],
             Some("  Critic report  "),
         ));
         assert_eq!(titled.len(), 1);
-        assert_eq!(titled[0].at, At { seq: 5, index: 0 });
+        assert_eq!(titled[0].at, ArtifactRef { seq: 5, index: 0 });
         assert_eq!(titled[0].title.as_deref(), Some("Critic report"));
         assert_eq!(titled[0].kind, Kind::Text);
 
-        let untitled_report = Thing::all_in(&event(vec![report.clone(), sheet.clone()], None));
+        let untitled_report = Artifact::all_in(&event(vec![report.clone(), sheet.clone()], None));
         assert_eq!(untitled_report.len(), 1);
-        assert_eq!(untitled_report[0].at, At { seq: 5, index: 0 });
+        assert_eq!(untitled_report[0].at, ArtifactRef { seq: 5, index: 0 });
         assert_eq!(untitled_report[0].title.as_deref(), Some("report.md"));
 
-        let reversed = Thing::all_in(&event(vec![sheet.clone(), report.clone()], None));
+        let reversed = Artifact::all_in(&event(vec![sheet.clone(), report.clone()], None));
         assert_eq!(reversed.len(), 1);
-        assert_eq!(reversed[0].at, At { seq: 5, index: 1 });
+        assert_eq!(reversed[0].at, ArtifactRef { seq: 5, index: 1 });
         assert_eq!(reversed[0].title.as_deref(), Some("report.md"));
         assert_eq!(reversed[0].kind, Kind::Text);
 
         let reversed_titled =
-            Thing::all_in(&event(vec![sheet.clone(), report], Some("Critic report")));
+            Artifact::all_in(&event(vec![sheet.clone(), report], Some("Critic report")));
         assert_eq!(reversed_titled.len(), 1);
-        assert_eq!(reversed_titled[0].at, At { seq: 5, index: 1 });
+        assert_eq!(reversed_titled[0].at, ArtifactRef { seq: 5, index: 1 });
         assert_eq!(reversed_titled[0].title.as_deref(), Some("Critic report"));
         assert_eq!(reversed_titled[0].kind, Kind::Text);
 
-        let untitled_images = Thing::all_in(&event(vec![sheet.clone(), sheet.clone()], Some("  ")));
+        let untitled_images =
+            Artifact::all_in(&event(vec![sheet.clone(), sheet.clone()], Some("  ")));
         assert_eq!(untitled_images.len(), 2);
 
         let model = |name: &str| Block::Resource {
@@ -391,7 +396,7 @@ mod tests {
             looks: Looks::default(),
             card: None,
         };
-        let models = Thing::all_in(&event(vec![model("a.glb"), model("b.glb")], None));
+        let models = Artifact::all_in(&event(vec![model("a.glb"), model("b.glb")], None));
         assert_eq!(models.len(), 2);
 
         let link = |n: usize| Block::ResourceLink {
@@ -400,10 +405,10 @@ mod tests {
             mime: None,
             bytes: None,
         };
-        let pages = Thing::all_in(&event(vec![link(1), link(2), link(3)], None));
+        let pages = Artifact::all_in(&event(vec![link(1), link(2), link(3)], None));
         assert_eq!(pages.len(), 3);
 
-        let titled_images = Thing::all_in(&event(vec![sheet.clone(), sheet], Some("Sheets")));
+        let titled_images = Artifact::all_in(&event(vec![sheet.clone(), sheet], Some("Sheets")));
         assert_eq!(titled_images.len(), 1);
         assert_eq!(titled_images[0].title.as_deref(), Some("Sheets"));
         assert_eq!(titled_images[0].kind, Kind::Picture);

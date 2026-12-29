@@ -1,10 +1,10 @@
 use super::{Failure, Reads, Result, Store, StoreError, read_summary};
 use meh_link::api::TurnPage;
 use meh_proto::{
+    compact_events::{Skipped, Turn, outline},
     content::Block,
     event::{CheckedOut, Event, EventKind, SETUP_STEP, TurnEnd, WaitEnd},
     id::ThreadId,
-    outline::{Skipped, Turn, outline},
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};

@@ -11,8 +11,8 @@ use crate::{
 };
 use meh_proto::{
     event::{CutOff, EventKind},
+    formatting,
     thread::{Summary, WaitsForYou},
-    words,
 };
 use std::{collections::BTreeSet, sync::atomic::Ordering, time::Duration};
 
@@ -262,7 +262,7 @@ impl Actor {
             change.events.push(EventKind::WakeUps { wake_ups: vec![] });
         }
         if let Some(says) = says.filter(|_| !ran.is_empty()) {
-            let text = format!("{says}: {}.", words::all(&ran));
+            let text = format!("{says}: {}.", formatting::all(&ran));
             change.events.push(EventKind::note(text));
         }
         let background = if tells_what_ran { ran } else { vec![] };

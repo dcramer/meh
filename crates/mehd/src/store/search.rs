@@ -9,7 +9,7 @@ use meh_link::{
 use meh_proto::{
     content::{Block, texts},
     event::{Event, EventKind, Step, StepKind, StepStatus},
-    gist,
+    excerpt,
     id::{MessageId, ThreadId},
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
@@ -440,8 +440,8 @@ fn best_line(marked: &str, by: By) -> Line {
             best
         }
     });
-    let best = gist::unmarked(best.trim());
-    let plain = by.was_said().then(|| gist::plain(best));
+    let best = excerpt::unmarked(best.trim());
+    let plain = by.was_said().then(|| excerpt::plain(best));
     let plain = plain.filter(|plain| plain.contains(START));
     found_in(&around_the_word(plain.as_deref().unwrap_or(best)))
 }

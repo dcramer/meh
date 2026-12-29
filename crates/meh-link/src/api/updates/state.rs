@@ -4,7 +4,7 @@ use crate::{
     release::{Channel, name as version_name},
     words::sentence,
 };
-use meh_proto::{id::DeviceId, readable::if_known};
+use meh_proto::{compat_serde::if_known, id::DeviceId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 

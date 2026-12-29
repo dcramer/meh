@@ -76,9 +76,9 @@ pub use janitor::RetryBackoff;
 use lent_keys::{KeyStatus, LentKeys};
 use meh_link::{api::order, load::Load};
 use meh_proto::{
+    compat_serde::PreserveUnknown,
     id::{DeviceId, ParcelId, ProfileId, ThreadId},
     profile::Harness,
-    readable::WithLater,
 };
 pub use prs::Opened;
 use remote_lookup::PendingQueries;
@@ -148,13 +148,13 @@ struct Held {
     folders: Folders,
     load: Option<Load>,
     checkouts: Checkouts,
-    places: WithLater<Vec<Place>>,
+    places: PreserveUnknown<Vec<Place>>,
     asked: Option<BTreeSet<Harness>>,
     models: Option<models::Models>,
-    chosen: WithLater<BTreeMap<Harness, bool>>,
+    chosen: PreserveUnknown<BTreeMap<Harness, bool>>,
     trouble: Vec<String>,
     keys: KeyStatus,
-    signing_in: WithLater<Vec<signing_in::SigningIn>>,
+    signing_in: PreserveUnknown<Vec<signing_in::SigningIn>>,
     begun: signing_in::Begun,
     checking: BTreeSet<u64>,
     refused_in_sandboxes: BTreeSet<ProfileId>,
@@ -179,7 +179,7 @@ impl LocalDevice {
             std::fs::create_dir_all(folder)?;
         }
         worker.keep_files_in(home.files());
-        let mut places: WithLater<Vec<Place>> = worker.setting("places")?;
+        let mut places: PreserveUnknown<Vec<Place>> = worker.setting("places")?;
         places.retain(Place::is_where_it_belongs);
         let described = Described::default();
         let can = |of: &Harness| described.accounts(*of).can_run_as_it_is();

@@ -620,7 +620,7 @@ fn a_model_that_isnt_there_is_refused_and_nothing_you_typed_or_chose_is_lost() {
 fn times_are_in_the_zone_the_phone_is_in() {
     let mut bench = bench();
     let afternoon_in_california = 1_797_635_760_000;
-    let clock = || words::clock(afternoon_in_california);
+    let clock = || formatting::clock(afternoon_in_california);
     bench.ask(json!({"ask": "zone", "name": "America/Los_Angeles", "is_24_hour": true}));
     assert_eq!(clock(), "15:16");
     bench.ask(json!({"ask": "zone", "name": "America/Los_Angeles", "is_24_hour": false}));

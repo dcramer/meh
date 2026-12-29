@@ -31,7 +31,7 @@ use meh_link::{
     shared::{Archiving, For, McpServer, State, UsedIn, Where},
 };
 use meh_proto::{
-    brief::{Brief, Tests},
+    cached::Cached,
     content::Block,
     event::{
         Archived, Awaited, Checks, Event, EventKind, ModelChoice, PrState, PrStatus, Sender, Step,
@@ -39,9 +39,9 @@ use meh_proto::{
     },
     extension::Works,
     id::{ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, SuggestionId, ThreadId, WaitId},
-    known::Known,
     pr::{Check, CheckState, MergeMethod, Mergeable, Merging, PrDetail, Review, Verdict},
     profile::{Account, Harness, Model},
+    step_summary::{StepSummary, TestCounts},
     thread::{Mark, Summary},
 };
 use meh_testing::soon;
@@ -1333,14 +1333,14 @@ async fn a_stream_leaves_out_what_steps_printed_and_opening_one_brings_it() {
     let remote = remote().await;
     remote.ready().await;
     let thread = remote.start("run cargo test").await;
-    let tests = Some(Tests {
+    let tests = Some(TestCounts {
         passed: 40,
         failed: 2,
     });
-    let brief = Some(Brief {
+    let brief = Some(StepSummary {
         exit_code: Some(101),
         tests,
-        ..Brief::default()
+        ..StepSummary::default()
     });
     turn(&mut remote.follow(thread).await, &mut vec![]).await;
     let mut events = remote.follow(thread).await;
@@ -4014,8 +4014,8 @@ async fn a_removed_device_cant_use_a_code_it_asked_for() {
     assert_eq!(net.gateway.index().state.devices.len(), 1);
 }
 
-fn just_now(pr: &PrDetail) -> Known<PrDetail> {
-    Known {
+fn just_now(pr: &PrDetail) -> Cached<PrDetail> {
+    Cached {
         is: pr.clone(),
         as_of_ms: ages::now_ms(),
         trouble: None,
@@ -4023,7 +4023,7 @@ fn just_now(pr: &PrDetail) -> Known<PrDetail> {
 }
 
 async fn looks_after(minutes: u64, local_device: &LocalDevice, thread: ThreadId, pr: &PrDetail) {
-    let pr = Known {
+    let pr = Cached {
         as_of_ms: ages::now_ms() + minutes * 60_000,
         ..just_now(pr)
     };

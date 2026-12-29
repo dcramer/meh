@@ -3,8 +3,8 @@ use meh_proto::{
     event::{ModelChoice, TurnEnd, Usage},
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
     quota::Reading,
-    tally::Tally,
     thread::Rest,
+    usage_totals::UsageTotals,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,7 +24,7 @@ pub struct TurnUsed {
     pub began_ms: u64,
     pub ended_ms: u64,
     pub end: Ended,
-    pub usage: Tally,
+    pub usage: UsageTotals,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub by_itself: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

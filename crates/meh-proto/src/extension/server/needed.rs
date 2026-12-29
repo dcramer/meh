@@ -1,5 +1,5 @@
 use super::super::check::{Fix, LONGEST_LACK, Works, short};
-use crate::words::all;
+use crate::formatting::all;
 use serde::Deserialize;
 use std::{collections::BTreeMap, path::PathBuf};
 

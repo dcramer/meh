@@ -28,8 +28,8 @@ use meh_link::{
     place,
 };
 use meh_proto::{
+    excerpt,
     extension::may_note,
-    gist,
     id::{DeviceId, ThreadId},
     thread::Summary,
 };
@@ -42,7 +42,7 @@ pub async fn pin_thread(gateway: Gateway, caller: Caller, asked: PinThread) -> R
 }
 
 pub async fn rename_thread(gateway: Gateway, caller: Caller, asked: RenameThread) -> Result<()> {
-    if gist::given(&asked.title).is_none() {
+    if excerpt::given(&asked.title).is_none() {
         return Err(Failure::from(ThreadValidationError::EmptyMessage).into());
     }
     gateway.with(|core| {

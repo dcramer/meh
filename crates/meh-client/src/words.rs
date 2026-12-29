@@ -4,7 +4,9 @@ use meh_link::{
     api::{Index, agents::EVERY_DEVICE_TAKES},
     shared::{Profile, State},
 };
-pub use meh_proto::words::{ago, all, capital, clock, count, grouped, local, some, tokens, when};
+pub use meh_proto::formatting::{
+    ago, all, capital, clock, count, grouped, local, some, tokens, when,
+};
 use meh_proto::{
     event::ModelChoice,
     id::ProfileId,

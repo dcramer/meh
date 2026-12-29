@@ -4,13 +4,13 @@ use crate::gateway::shared::{
 };
 use meh_link::build::hex;
 use meh_proto::{
+    ci_watch::{BuildOutcome, BuildStatus, WatchTarget},
     event::PrState,
     pr::{
         Check, CheckState, Comment, Dropped, MergeMethod, Mergeable, Merging, NewPr, PrChange,
         PrDetail, PrId, Queued, Review, Size, Verdict,
     },
     remote::Repository,
-    watched::{Built, Ended, Watched},
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -477,8 +477,12 @@ fn of_last_commit(fields: &str) -> String {
     format!("commits(last: 1) {{ nodes {{ commit {{ {fields} }} }} }}")
 }
 
-pub async fn built(github: &GitHub, all: impl Iterator<Item = &Watched>) -> Each<Built, Watched> {
-    let (runs, commits): (Vec<_>, Vec<_>) = all.partition(|of| matches!(of, Watched::Run { .. }));
+pub async fn built(
+    github: &GitHub,
+    all: impl Iterator<Item = &WatchTarget>,
+) -> Each<BuildStatus, WatchTarget> {
+    let (runs, commits): (Vec<_>, Vec<_>) =
+        all.partition(|of| matches!(of, WatchTarget::Run { .. }));
     let mut found = Each::new();
     for of in runs {
         let run = how_a_run_is(github, of).await;
@@ -501,31 +505,31 @@ pub async fn built(github: &GitHub, all: impl Iterator<Item = &Watched>) -> Each
     found
 }
 
-fn asks_for_a_commit(of: &Watched, after: Option<&str>) -> String {
+fn asks_for_a_commit(of: &WatchTarget, after: Option<&str>) -> String {
     let its = format!("oid {}", checks(after));
     let commit = match of {
-        Watched::PullRequest { number, .. } => {
+        WatchTarget::PullRequest { number, .. } => {
             format!(
                 "pullRequest(number: {number}) {{ {} }}",
                 of_last_commit(&its)
             )
         }
-        Watched::Commit { commit, .. } => {
+        WatchTarget::Commit { commit, .. } => {
             let commit = json!(commit);
             format!("object(oid: {commit}) {{ ... on Commit {{ {its} }} }}")
         }
-        Watched::Run { .. } => String::new(),
+        WatchTarget::Run { .. } => String::new(),
     };
     let (owner, name) = halves(of.repository());
     within(owner, name, &commit)
 }
 
-fn commit_in(of: &Watched, Said { mut is, errors }: Said) -> Result<Page> {
+fn commit_in(of: &WatchTarget, Said { mut is, errors }: Said) -> Result<Page> {
     let mut commit = match of {
-        Watched::PullRequest { .. } => is["pullRequest"]["commits"]["nodes"]
+        WatchTarget::PullRequest { .. } => is["pullRequest"]["commits"]["nodes"]
             .get_mut(0)
             .map(|its| its["commit"].take()),
-        Watched::Commit { .. } | Watched::Run { .. } => Some(is["object"].take()),
+        WatchTarget::Commit { .. } | WatchTarget::Run { .. } => Some(is["object"].take()),
     }
     .unwrap_or_default();
     if commit["oid"].is_string() {
@@ -544,8 +548,8 @@ fn commit_in(of: &Watched, Said { mut is, errors }: Said) -> Result<Page> {
     }
 }
 
-fn nothing_of(of: &Watched) -> Built {
-    Built {
+fn nothing_of(of: &WatchTarget) -> BuildStatus {
+    BuildStatus {
         of: of.clone(),
         name: String::new(),
         checks: vec![],
@@ -555,14 +559,17 @@ fn nothing_of(of: &Watched) -> Built {
     }
 }
 
-fn not_found(of: &Watched) -> Built {
-    Built {
-        ended: Some(Ended::NotFound),
+fn not_found(of: &WatchTarget) -> BuildStatus {
+    BuildStatus {
+        ended: Some(BuildOutcome::NotFound),
         ..nothing_of(of)
     }
 }
 
-async fn checks_of_commits(github: &GitHub, commits: &[&Watched]) -> Result<Each<Built, Watched>> {
+async fn checks_of_commits(
+    github: &GitHub,
+    commits: &[&WatchTarget],
+) -> Result<Each<BuildStatus, WatchTarget>> {
     let found = with_checks(github, 'c', commits, asks_for_a_commit, commit_in).await?;
     let built = found.into_iter().map(|(of, found)| {
         let built = found.map(|its| match its.is.is_null() {
@@ -574,16 +581,16 @@ async fn checks_of_commits(github: &GitHub, commits: &[&Watched]) -> Result<Each
     Ok(built.collect())
 }
 
-fn checked(of: &Watched, contexts: &[Value]) -> Built {
+fn checked(of: &WatchTarget, contexts: &[Value]) -> BuildStatus {
     let newest = newest(contexts.iter()).into_iter();
-    Built {
+    BuildStatus {
         checks: newest.filter_map(check).collect(),
         ..nothing_of(of)
     }
 }
 
-async fn how_a_run_is(github: &GitHub, of: &Watched) -> Result<Built> {
-    let Watched::Run { repository, run } = of else {
+async fn how_a_run_is(github: &GitHub, of: &WatchTarget) -> Result<BuildStatus> {
+    let WatchTarget::Run { repository, run } = of else {
         return Ok(not_found(of));
     };
     let path = format!("/repos/{repository}/actions/runs/{run}");
@@ -592,9 +599,9 @@ async fn how_a_run_is(github: &GitHub, of: &Watched) -> Result<Built> {
         its => its?,
     };
     let ended = match (its["status"].as_str(), its["conclusion"].as_str()) {
-        (Some("completed"), Some("success" | "neutral" | "skipped")) => Some(Ended::Passed),
-        (Some("completed"), Some("cancelled")) => Some(Ended::Cancelled),
-        (Some("completed"), _) => Some(Ended::Failed),
+        (Some("completed"), Some("success" | "neutral" | "skipped")) => Some(BuildOutcome::Passed),
+        (Some("completed"), Some("cancelled")) => Some(BuildOutcome::Cancelled),
+        (Some("completed"), _) => Some(BuildOutcome::Failed),
         _ => None,
     };
     let approval = match (its["status"].as_str(), its["conclusion"].as_str()) {
@@ -608,7 +615,7 @@ async fn how_a_run_is(github: &GitHub, of: &Watched) -> Result<Built> {
         _ => None,
     };
     let checks = match ended {
-        Some(Ended::Failed) if approval.is_none() => {
+        Some(BuildOutcome::Failed) if approval.is_none() => {
             let jobs = read_json(github, &format!("{path}/jobs?per_page=100")).await?;
             let jobs = jobs["jobs"].as_array().into_iter().flatten();
             let failed = jobs.filter(|job| job["conclusion"] == "failure");
@@ -616,7 +623,7 @@ async fn how_a_run_is(github: &GitHub, of: &Watched) -> Result<Built> {
         }
         _ => vec![],
     };
-    Ok(Built {
+    Ok(BuildStatus {
         name: name_of_a_run(&its),
         checks,
         ended,

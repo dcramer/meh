@@ -6,7 +6,7 @@ use meh_client::{
     said::{BlockRef, GalleryItem},
     words::sentence,
 };
-use meh_proto::{cards::Kind, content::Block, event::Event, id::ThreadId, thing::At};
+use meh_proto::{artifact::ArtifactRef, cards::Kind, content::Block, event::Event, id::ThreadId};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use serde_json::{Value, json};
 use std::time::Instant;
@@ -17,13 +17,13 @@ const GALLERY_PREFIX: &str = "gallery:";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ShownId {
-    Block(At),
+    Block(ArtifactRef),
     File(String),
     Gallery(String),
 }
 
 impl ShownId {
-    pub fn as_block(&self) -> Option<At> {
+    pub fn as_block(&self) -> Option<ArtifactRef> {
         match self {
             Self::Block(at) => Some(*at),
             Self::File(_) | Self::Gallery(_) => None,
@@ -38,7 +38,7 @@ impl ShownId {
             return (!id.is_empty()).then(|| Self::Gallery(id.to_owned()));
         }
         let (seq, index) = text.split_once('.')?;
-        Some(Self::Block(At {
+        Some(Self::Block(ArtifactRef {
             seq: seq.parse().ok()?,
             index: index.parse().ok()?,
         }))
@@ -48,7 +48,7 @@ impl ShownId {
 impl std::fmt::Display for ShownId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Block(At { seq, index }) => write!(f, "{seq}.{index}"),
+            Self::Block(ArtifactRef { seq, index }) => write!(f, "{seq}.{index}"),
             Self::File(path) => write!(f, "{FILE_PREFIX}{path}"),
             Self::Gallery(id) => write!(f, "{GALLERY_PREFIX}{id}"),
         }
@@ -186,7 +186,7 @@ fn saves(block: &Block) -> bool {
 
 impl Opens {
     pub fn at(&self) -> Option<BlockRef> {
-        let At { seq, index } = self.thing.as_block()?;
+        let ArtifactRef { seq, index } = self.thing.as_block()?;
         Some(BlockRef { seq, index })
     }
 }
@@ -198,7 +198,7 @@ mod tests {
     #[test]
     fn shown_ids_round_trip_for_blocks_files_and_galleries() {
         for (id, text) in [
-            (ShownId::Block(At { seq: 8, index: 2 }), "8.2"),
+            (ShownId::Block(ArtifactRef { seq: 8, index: 2 }), "8.2"),
             (ShownId::File("/tmp/pawn.glb".into()), "file:/tmp/pawn.glb"),
             (ShownId::Gallery("3".into()), "gallery:3"),
         ] {

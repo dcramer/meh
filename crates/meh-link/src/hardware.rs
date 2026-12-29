@@ -1,4 +1,4 @@
-use meh_proto::readable::if_known;
+use meh_proto::compat_serde::if_known;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::ops::Not;

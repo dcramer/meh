@@ -10,27 +10,27 @@ use crate::{
 use serde::Serialize;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-pub struct Made {
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "Made"))]
+pub struct PrCardView {
     pub names: Vec<String>,
     pub title: String,
     pub icon: String,
     pub tone: Tone,
     pub says: String,
     pub more: Option<String>,
-    pub facts: Vec<Fact>,
+    pub facts: Vec<PrCardFact>,
     pub link: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "Fact"))]
 #[serde(tag = "is", rename_all = "snake_case")]
-pub enum Fact {
+pub enum PrCardFact {
     Words { spare: String, words: String },
     Lines { added: u64, removed: u64 },
 }
 
-impl Made {
+impl PrCardView {
     pub fn by(pr: &PullRequest, card: Option<&PrCard>) -> Option<Self> {
         let is_over = !pr.is_open() && !pr.title.is_empty();
         if card.is_none() && !is_over {
@@ -43,7 +43,7 @@ impl Made {
         let mut names = vec![its_own, pr.url.clone(), link.clone()];
         names.retain(|name| !name.is_empty());
         names.dedup();
-        let number = Fact::Words {
+        let number = PrCardFact::Words {
             spare: repository(link),
             words: format!("#{}", its.number),
         };
@@ -71,17 +71,17 @@ fn repository(link: &str) -> String {
     }
 }
 
-fn facts_of(size: Size) -> [Fact; 2] {
+fn facts_of(size: Size) -> [PrCardFact; 2] {
     let files = match size.files {
         1 => "1 file".to_owned(),
         files => format!("{files} files"),
     };
     [
-        Fact::Lines {
+        PrCardFact::Lines {
             added: size.added,
             removed: size.removed,
         },
-        Fact::Words {
+        PrCardFact::Words {
             spare: files,
             words: String::new(),
         },
@@ -124,8 +124,8 @@ mod tests {
         }
     }
 
-    fn words(spare: &str, words: &str) -> Fact {
-        Fact::Words {
+    fn words(spare: &str, words: &str) -> PrCardFact {
+        PrCardFact::Words {
             spare: spare.into(),
             words: words.into(),
         }
@@ -134,18 +134,18 @@ mod tests {
     #[test]
     fn a_pull_request_is_what_the_gateway_knows_of_it_now() {
         let pr = pr(PrState::Open, PrStatus::ChecksFail);
-        let made = Made::by(&pr, Some(&card(ADDRESS, None))).unwrap();
+        let made = PrCardView::by(&pr, Some(&card(ADDRESS, None))).unwrap();
         assert_eq!(made.names, ["PR_1", ADDRESS]);
         let mut elsewhere = pr.clone();
         elsewhere.url = "https://git.acme.dev/Acme/api/pull/12".into();
-        let its = Made::by(&elsewhere, Some(&card(&elsewhere.url, None))).unwrap();
+        let its = PrCardView::by(&elsewhere, Some(&card(&elsewhere.url, None))).unwrap();
         assert_eq!(its.names, ["https://git.acme.dev/#PR_1", &elsewhere.url]);
         assert_eq!(made.title, "Refresh tokens");
         assert_eq!(made.icon, "git-pull-request-draft");
         assert_eq!(made.tone, Tone::Failed);
         assert_eq!(made.says, "Pull request #12, draft, checks failed.");
         assert_eq!(made.more.as_deref(), Some("couldn't reach GitHub"));
-        let lines = Fact::Lines {
+        let lines = PrCardFact::Lines {
             added: 182,
             removed: 40,
         };
@@ -157,7 +157,7 @@ mod tests {
     fn after_a_rename_it_has_both_addresses_and_opens_the_new_one() {
         let new = "https://github.com/acme/backend/pull/12";
         let pr = pr(PrState::Open, PrStatus::Open);
-        let made = Made::by(&pr, Some(&card(new, None))).unwrap();
+        let made = PrCardView::by(&pr, Some(&card(new, None))).unwrap();
         assert_eq!(made.names, ["PR_1", ADDRESS, new]);
         assert_eq!(made.link, new);
         assert_eq!(made.facts[0], words("acme/backend", "#12"));
@@ -165,15 +165,18 @@ mod tests {
 
     #[test]
     fn only_one_thats_over_has_a_card_once_the_gateway_forgot_it() {
-        assert_eq!(Made::by(&pr(PrState::Open, PrStatus::Open), None), None);
+        assert_eq!(
+            PrCardView::by(&pr(PrState::Open, PrStatus::Open), None),
+            None
+        );
         let merged = pr(PrState::Merged, PrStatus::Merged);
-        let made = Made::by(&merged, None).unwrap();
+        let made = PrCardView::by(&merged, None).unwrap();
         assert_eq!(made.title, "Refresh each token once");
         assert_eq!(made.facts, [words("Acme/api", "#12")]);
         let untitled = PullRequest {
             title: String::new(),
             ..merged
         };
-        assert_eq!(Made::by(&untitled, None), None);
+        assert_eq!(PrCardView::by(&untitled, None), None);
     }
 }

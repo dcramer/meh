@@ -370,8 +370,8 @@ mod tests {
     use super::*;
     use crate::sidebar::tests::summary;
     use meh_proto::{
+        ci_watch::WatchTarget,
         event::{Checks, PrState, PrStatus},
-        watched::Watched,
     };
 
     fn wait(id: u64, what: Awaited, text: &str, until_ms: u64, has_deadline: bool) -> Wait {
@@ -494,7 +494,7 @@ mod tests {
             changes_requested: false,
             status: PrStatus::of(PrState::Open, Checks::Pending, false),
         });
-        let run = Watched::Run {
+        let run = WatchTarget::Run {
             repository: "acme/api".into(),
             run: 142,
         };

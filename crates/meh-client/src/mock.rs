@@ -85,13 +85,13 @@ use meh_link::{
     shared::Project,
 };
 use meh_proto::{
+    artifact::Artifact,
+    compact_events::{Turn, outline},
     content::{Block, texts},
     event::{Archived, Event, EventKind, TurnEnd, Usage},
-    gist, goal,
+    excerpt, goal,
     id::{BlobId, DeviceId, MessageId, ThreadId},
-    outline::{Turn, outline},
     pr::{PrCard, PrId},
-    thing::Thing,
     thread::Summary,
 };
 use permissions::Permissions;
@@ -977,7 +977,7 @@ impl Mock {
                 let asked: ListThings = parse(body)?;
                 let all = in_events(&self.lock().log(thread)?.events);
                 let total = all.len();
-                let is_wanted = |it: &Thing| {
+                let is_wanted = |it: &Artifact| {
                     asked.before.is_none_or(|before| it.at < before) && it.has(&asked.words)
                 };
                 let mut items: Vec<_> = all.into_iter().filter(is_wanted).collect();
@@ -1235,7 +1235,7 @@ impl Mock {
             .find(|(_, info)| info.online)
             .map(|(id, _)| *id)
             .unwrap_or(self.0.paired.gateway);
-        let title = gist::title(start.title.as_deref(), &start.content);
+        let title = excerpt::title(start.title.as_deref(), &start.content);
         let first = Event {
             seq: 1,
             at_ms,

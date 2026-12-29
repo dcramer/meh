@@ -1,8 +1,7 @@
 use crate::{
-    brief,
     content::Block,
     event::{Step, StepKind, StepStatus},
-    goal,
+    goal, step_summary,
 };
 
 const MOST: usize = 160;
@@ -87,7 +86,7 @@ pub fn asked(content: &[Block]) -> String {
 
 pub fn result(step: &Step) -> Option<String> {
     let tests = step.brief.and_then(|brief| brief.tests);
-    let tests = tests.or_else(|| brief::tests_in(step));
+    let tests = tests.or_else(|| step_summary::tests_in(step));
     if let Some(tests) = tests {
         let failed = (tests.failed > 0).then(|| format!("{} failed", tests.failed));
         let passed = (tests.passed > 0).then(|| format!("{} passed", tests.passed));

@@ -347,7 +347,7 @@ mod tests {
         assert!(index.get("permissions").is_none(), "older apps get none");
         index["permissions"] = json!({newer.to_string(): its, broken.to_string(): {"title": "a"}});
         let index: Index =
-            meh_proto::readable::as_an_app(|| serde_json::from_value(index)).unwrap();
+            meh_proto::compat_serde::lenient(|| serde_json::from_value(index)).unwrap();
         assert_eq!(index.permissions.keys().collect::<Vec<_>>(), [&newer]);
         let its = &index.permissions[&newer];
         assert_eq!(its.state, PermissionState::Unknown);

@@ -1,9 +1,9 @@
 use super::{Failure, Reads, Result, StoreError, exists};
 use meh_link::api::threads::{NEWEST, ThingPage};
 use meh_proto::{
+    artifact::{Artifact, ArtifactRef, ArtifactScreen, Kind},
     event::Event,
     id::ThreadId,
-    thing::{At, Kind, Thing, Used},
 };
 use rusqlite::{Connection, Row, ToSql, Transaction, params};
 use std::collections::BTreeMap;
@@ -40,15 +40,15 @@ const SELECT_RECENT_PAGES_AND_DRAWINGS: &str =
          ORDER BY seq DESC, place DESC LIMIT ?2)";
 
 pub fn record_event(db: &Connection, thread: ThreadId, event: &Event) -> Result<()> {
-    for artifact in Thing::all_in(event) {
+    for artifact in Artifact::all_in(event) {
         insert_replacing(db, thread, &artifact)?;
     }
     Ok(())
 }
 
-fn insert_replacing(db: &Connection, thread: ThreadId, artifact: &Thing) -> Result<()> {
+fn insert_replacing(db: &Connection, thread: ThreadId, artifact: &Artifact) -> Result<()> {
     let id = thread.to_string();
-    let Thing {
+    let Artifact {
         at,
         at_ms,
         kind,
@@ -97,18 +97,18 @@ fn insert_replacing(db: &Connection, thread: ThreadId, artifact: &Thing) -> Resu
     Ok(())
 }
 
-fn read_row(row: &Row) -> rusqlite::Result<Thing> {
+fn read_row(row: &Row) -> rusqlite::Result<Artifact> {
     let used: Option<String> = row.get(6)?;
     let used = used.map(|by| {
-        Ok::<_, rusqlite::Error>(Used {
+        Ok::<_, rusqlite::Error>(ArtifactScreen {
             by,
             id: row.get(7)?,
             about: row.get(8)?,
         })
     });
     let kind: String = row.get(3)?;
-    Ok(Thing {
-        at: At {
+    Ok(Artifact {
+        at: ArtifactRef {
             seq: row.get::<_, i64>(0)?.cast_unsigned(),
             index: row.get::<_, i64>(1)? as usize,
         },
@@ -145,7 +145,7 @@ pub fn backfill_artifacts(tx: &Transaction) -> std::result::Result<(), Failure> 
 }
 
 impl Reads<'_> {
-    pub fn recent_pages_and_drawings(&self, thread: ThreadId) -> Result<Vec<Thing>> {
+    pub fn recent_pages_and_drawings(&self, thread: ThreadId) -> Result<Vec<Artifact>> {
         let sql = format!(
             "{SELECT_RECENT_PAGES_AND_DRAWINGS} AND threads.id = ?3 ORDER BY seq DESC, place DESC"
         );
@@ -155,7 +155,7 @@ impl Reads<'_> {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    pub fn recent_pages_and_drawings_by_thread(&self) -> Result<BTreeMap<ThreadId, Vec<Thing>>> {
+    pub fn recent_pages_and_drawings_by_thread(&self) -> Result<BTreeMap<ThreadId, Vec<Artifact>>> {
         let sql = format!("{SELECT_RECENT_PAGES_AND_DRAWINGS} ORDER BY seq DESC, place DESC");
         let mut query = self.db.prepare_cached(&sql)?;
         let mut rows = query.query([MAX_URL_LEN, NEWEST as i64])?;
@@ -172,7 +172,7 @@ impl Reads<'_> {
         &self,
         thread: ThreadId,
         words: &str,
-        before: Option<At>,
+        before: Option<ArtifactRef>,
         limit: usize,
     ) -> Result<ThingPage> {
         let _snapshot = self.db.unchecked_transaction()?;

@@ -4,7 +4,7 @@ use crate::gateway::{
     shared::{access::Caller, api::Routes},
 };
 use meh_link::api::github::GetPullRequest;
-use meh_proto::{known::Known, pr::PrDetail};
+use meh_proto::{cached::Cached, pr::PrDetail};
 use std::time::Duration;
 
 pub fn routes() -> Routes {
@@ -20,7 +20,7 @@ async fn get_pull_request(
     gateway: Gateway,
     _: Caller,
     asked: GetPullRequest,
-) -> Result<Known<PrDetail>> {
+) -> Result<Cached<PrDetail>> {
     let id = asked.id();
     let id = id.map_err(|error| GatewayError::Worker(error.to_string().into()))?;
     get(&gateway, &id, Duration::from_secs(asked.at_most)).await

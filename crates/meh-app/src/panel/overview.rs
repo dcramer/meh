@@ -20,8 +20,8 @@ use meh_client::{
     words,
 };
 use meh_proto::{
+    artifact::Artifact,
     pr::PULL_REQUEST_PANEL,
-    thing::Thing,
     ui::{Glance, Tab as Plugin},
 };
 use serde_json::Value;
@@ -159,7 +159,7 @@ impl Shell {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let is_up = |thing: &Thing| {
+        let is_up = |thing: &Artifact| {
             up.iter().any(|up| {
                 up.opens
                     .as_ref()

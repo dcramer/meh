@@ -585,7 +585,7 @@ pub mod tests {
 
     #[tokio::test]
     async fn a_subthread_whose_pull_request_opened_again_no_longer_leaves() {
-        use meh_proto::{known::Known, pr::PrDetail};
+        use meh_proto::{cached::Cached, pr::PrDetail};
 
         let folder = meh_testing::TestDir::new();
         let local_device = crate::test_worker::local_device(&folder);
@@ -605,7 +605,7 @@ pub mod tests {
                 state,
                 ..crate::simulation::pull_requests::sample_open_pr()
             };
-            let looked = Known {
+            let looked = Cached {
                 is,
                 as_of_ms,
                 trouble: None,

@@ -9,10 +9,10 @@ use crate::{
 };
 use meh_link::api::{Report, What};
 use meh_proto::{
+    ci_watch::{BuildStatus, WatchTarget},
     event::{Awaited, Checks, Wait},
     id::{ProjectId, ThreadId, WaitId},
     pr::PrId,
-    watched::{Built, Watched},
 };
 use serde_json::{Value, json};
 
@@ -22,13 +22,13 @@ struct Watching {
     worker: Worker,
 }
 
-fn commit(of: char) -> Watched {
-    Watched::commit("acme/api", &of.to_string().repeat(40)).unwrap()
+fn commit(of: char) -> WatchTarget {
+    WatchTarget::commit("acme/api", &of.to_string().repeat(40)).unwrap()
 }
 
-fn run(repository: &str) -> Watched {
+fn run(repository: &str) -> WatchTarget {
     let run = format!("https://github.com/{repository}/actions/runs/7");
-    Watched::of_url(&run).unwrap()
+    WatchTarget::of_url(&run).unwrap()
 }
 
 fn check(name: &str, conclusion: Option<&str>) -> Value {
@@ -54,10 +54,10 @@ impl Watching {
         }
     }
 
-    fn waits_for(&self, all: &[Watched]) {
+    fn waits_for(&self, all: &[WatchTarget]) {
         let mut summary = with(1, None);
         summary.pr = None;
-        let wait = |of: &Watched| Wait {
+        let wait = |of: &WatchTarget| Wait {
             id: WaitId::made_at(now_ms()),
             what: Awaited::Build { of: of.clone() },
             text: of.to_string(),
@@ -75,7 +75,7 @@ impl Watching {
         self.worker.reports(&self.bench.gateway, report);
     }
 
-    async fn hears(&mut self) -> Built {
+    async fn hears(&mut self) -> BuildStatus {
         loop {
             let order = meh_testing::soon(self.worker.orders.recv()).await.unwrap();
             if let What::Checked(checked) = order.what {
@@ -107,7 +107,7 @@ async fn a_device_hears_how_the_builds_went_that_its_threads_wait_for() {
     its.waits_for(&[commit('a'), commit('b'), gone.clone(), run("acme/api")]);
     let mut heard = [its.hears().await, its.hears().await, its.hears().await];
     heard.sort_by_key(|built| built.of.clone());
-    let says = heard.each_ref().map(Built::says);
+    let says = heard.each_ref().map(BuildStatus::says);
     assert_eq!(
         says,
         [
@@ -125,7 +125,7 @@ async fn a_device_hears_that_a_run_waits_for_an_approval_and_asks_no_more_than_i
     let release = "/repos/acme/api/actions/runs/7";
     let of = |run: u64| {
         let run = format!("https://github.com/acme/api/actions/runs/{run}");
-        Watched::of_url(&run).unwrap()
+        WatchTarget::of_url(&run).unwrap()
     };
     its.github.set(|seen| {
         let is = |title: &str, status: &str, conclusion: Option<&str>| {
@@ -163,7 +163,7 @@ async fn a_device_hears_that_a_run_waits_for_an_approval_and_asks_no_more_than_i
         heard.push(its.hears().await);
     }
     heard.sort_by_key(|built| built.of.clone());
-    let says: Vec<_> = heard.iter().map(Built::says).collect();
+    let says: Vec<_> = heard.iter().map(BuildStatus::says).collect();
     assert_eq!(
         says,
         [

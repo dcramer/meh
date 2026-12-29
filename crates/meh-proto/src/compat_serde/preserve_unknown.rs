@@ -5,14 +5,14 @@ use std::{
     ops::{Deref, DerefMut},
 };
 
-pub trait Entries: Default {
+pub trait UnknownEntries: Default {
     type Later: Default + Serialize + DeserializeOwned;
 
     fn sorted(all: Self::Later) -> (Self, Self::Later);
     fn added_to(&self, later: Self::Later) -> serde_json::Result<Self::Later>;
 }
 
-impl<K, V> Entries for BTreeMap<K, V>
+impl<K, V> UnknownEntries for BTreeMap<K, V>
 where
     K: Serialize + DeserializeOwned + Ord,
     V: Serialize + DeserializeOwned,
@@ -41,7 +41,7 @@ where
     }
 }
 
-impl<T: Serialize + DeserializeOwned> Entries for Vec<T> {
+impl<T: Serialize + DeserializeOwned> UnknownEntries for Vec<T> {
     type Later = Vec<Value>;
 
     fn sorted(all: Self::Later) -> (Self, Self::Later) {
@@ -62,20 +62,20 @@ impl<T: Serialize + DeserializeOwned> Entries for Vec<T> {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct WithLater<T: Entries> {
+pub struct PreserveUnknown<T: UnknownEntries> {
     known: T,
     later: T::Later,
 }
 
-impl<T: Entries> WithLater<T> {
+impl<T: UnknownEntries> PreserveUnknown<T> {
     pub fn into_known(self) -> T {
         self.known
     }
 }
 
-impl<K: ToString, V> WithLater<BTreeMap<K, V>>
+impl<K: ToString, V> PreserveUnknown<BTreeMap<K, V>>
 where
-    BTreeMap<K, V>: Entries<Later = BTreeMap<String, Value>>,
+    BTreeMap<K, V>: UnknownEntries<Later = BTreeMap<String, Value>>,
 {
     pub fn is_from_later(&self, key: &K) -> bool {
         self.later.contains_key(&key.to_string())
@@ -86,7 +86,7 @@ where
     }
 }
 
-impl<T: Entries> Deref for WithLater<T> {
+impl<T: UnknownEntries> Deref for PreserveUnknown<T> {
     type Target = T;
 
     fn deref(&self) -> &T {
@@ -94,30 +94,30 @@ impl<T: Entries> Deref for WithLater<T> {
     }
 }
 
-impl<T: Entries> DerefMut for WithLater<T> {
+impl<T: UnknownEntries> DerefMut for PreserveUnknown<T> {
     fn deref_mut(&mut self) -> &mut T {
         &mut self.known
     }
 }
 
-impl<T: Entries> From<T> for WithLater<T> {
+impl<T: UnknownEntries> From<T> for PreserveUnknown<T> {
     fn from(known: T) -> Self {
         let later = T::Later::default();
         Self { known, later }
     }
 }
 
-impl<K, V, const N: usize> From<[(K, V); N]> for WithLater<BTreeMap<K, V>>
+impl<K, V, const N: usize> From<[(K, V); N]> for PreserveUnknown<BTreeMap<K, V>>
 where
     K: Ord,
-    BTreeMap<K, V>: Entries,
+    BTreeMap<K, V>: UnknownEntries,
 {
     fn from(known: [(K, V); N]) -> Self {
         BTreeMap::from(known).into()
     }
 }
 
-impl<'a, T: Entries> IntoIterator for &'a WithLater<T>
+impl<'a, T: UnknownEntries> IntoIterator for &'a PreserveUnknown<T>
 where
     &'a T: IntoIterator,
 {
@@ -129,7 +129,7 @@ where
     }
 }
 
-impl<T: Entries + Serialize> Serialize for WithLater<T>
+impl<T: UnknownEntries + Serialize> Serialize for PreserveUnknown<T>
 where
     T::Later: Clone + PartialEq,
 {
@@ -142,7 +142,7 @@ where
     }
 }
 
-impl<'de, T: Entries> Deserialize<'de> for WithLater<T> {
+impl<'de, T: UnknownEntries> Deserialize<'de> for PreserveUnknown<T> {
     fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
         let (known, later) = T::sorted(T::Later::deserialize(from)?);
         Ok(Self { known, later })
@@ -162,7 +162,7 @@ mod tests {
             first.to_string(): "codex",
             second.to_string(): {"from": "later"},
         });
-        let mut all: WithLater<BTreeMap<ProfileId, Harness>> =
+        let mut all: PreserveUnknown<BTreeMap<ProfileId, Harness>> =
             serde_json::from_value(said.clone()).unwrap();
         assert!(all.keys().eq([&first]));
         assert!(all.is_from_later(&second) && !all.is_from_later(&first));
@@ -173,7 +173,7 @@ mod tests {
         assert_eq!(saved[second.to_string()], "codex");
 
         let said = json!(["codex", "from_later"]);
-        let all: WithLater<Vec<Harness>> = serde_json::from_value(said.clone()).unwrap();
+        let all: PreserveUnknown<Vec<Harness>> = serde_json::from_value(said.clone()).unwrap();
         assert_eq!(*all, [Harness::Codex]);
         assert_eq!(serde_json::to_value(&all).unwrap(), said);
     }

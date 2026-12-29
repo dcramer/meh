@@ -17,8 +17,8 @@ use meh_proto::{
         Server, TEST, TYPES, Tried, is_name, own_id, shortened, too_big,
     },
     folder::Look,
+    formatting::capital,
     id::{DeviceId, ThreadId},
-    words::capital,
 };
 use serde_json::{Value, json};
 use std::{

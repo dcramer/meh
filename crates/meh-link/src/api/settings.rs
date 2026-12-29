@@ -16,10 +16,10 @@ use crate::{
 };
 use meh_proto::{
     extension::{self, Kept, Needs, fits_a_project},
+    formatting,
     id::{ConnectorId, DeviceId, KeyId, ProfileId, ProjectId},
     profile::Harness,
     skills::repository_of,
-    words,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -619,7 +619,7 @@ impl Setting for Change {
             }
             Self::KeyModels { key, models, on } => {
                 let (did, key) = (if *on { "on" } else { "off" }, state.key_name(*key));
-                let models = words::count(models.len() as u64, "model");
+                let models = formatting::count(models.len() as u64, "model");
                 format!("turned {models} of {key} {did}")
             }
             Self::Word { word, on } => {

@@ -8,9 +8,9 @@ use super::{
 };
 use crate::{answer::requests, build::Build, habitat::HabitatKind, pairing::Bytes};
 use meh_proto::{
+    compat_serde::PreserveUnknown,
     id::{ProfileId, ProjectId, ThreadId},
     profile::{Harness, Model},
-    readable::WithLater,
     skills::Skill,
 };
 
@@ -33,7 +33,7 @@ requests! {
             move_repo: bool,
         } => String;
         Checkout { project: ProjectId, path: String } => ();
-        FindAccounts {} => WithLater<Vec<FoundAccount>>;
+        FindAccounts {} => PreserveUnknown<Vec<FoundAccount>>;
         FindServers {} => Vec<FoundServer>;
         UseAgent {
             harness: Harness,

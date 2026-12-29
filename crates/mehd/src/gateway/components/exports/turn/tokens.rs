@@ -1,13 +1,13 @@
 use meh_link::api::usage::TurnUsed;
 use meh_proto::{
     event::{Event, EventKind, Usage},
-    tally::Tally,
+    usage_totals::UsageTotals,
 };
 
 const DATE: usize = "20261220".len();
 
-pub(crate) fn told_by_response(turn: &[Event]) -> Option<Tally> {
-    let mut all: Option<Tally> = None;
+pub(crate) fn told_by_response(turn: &[Event]) -> Option<UsageTotals> {
+    let mut all: Option<UsageTotals> = None;
     for event in turn {
         if let EventKind::Responded(response) = &event.kind {
             all.get_or_insert_default().add(&response.clone().into());
@@ -16,11 +16,14 @@ pub(crate) fn told_by_response(turn: &[Event]) -> Option<Tally> {
     all
 }
 
-pub(super) fn is_credible(used: &TurnUsed, told: &Tally) -> bool {
+pub(super) fn is_credible(used: &TurnUsed, told: &UsageTotals) -> bool {
     told.all.total() > 0 && used.usage.all.includes(&told.all)
 }
 
-pub(super) fn left_over(used: &TurnUsed, told: Option<&Tally>) -> Vec<(Option<String>, Usage)> {
+pub(super) fn left_over(
+    used: &TurnUsed,
+    told: Option<&UsageTotals>,
+) -> Vec<(Option<String>, Usage)> {
     let is_known = knows_what_each_model_cost(used);
     let priced = |usage: Usage| Usage {
         cost_micros: usage.cost_micros.filter(|_| is_known),
@@ -124,7 +127,7 @@ mod tests {
         let by_model = told
             .iter()
             .map(|(name, it)| ((*name).to_owned(), output(*it)));
-        let told = Tally {
+        let told = UsageTotals {
             all: output(told.iter().map(|(_, it)| it).sum()),
             by_model: by_model.filter(|(name, _)| !name.is_empty()).collect(),
         };

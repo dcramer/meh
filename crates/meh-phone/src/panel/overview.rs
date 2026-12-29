@@ -23,8 +23,8 @@ use meh_link::{
     find,
 };
 use meh_proto::{
+    artifact::{Artifact, ArtifactRef, Kind},
     id::ThreadId,
-    thing::{At, Kind, Thing},
     ui::Glance,
 };
 use serde::Deserialize;
@@ -87,7 +87,7 @@ impl Listing {
     }
 }
 
-pub fn is_only_for_a_computer(thing: &Thing) -> bool {
+pub fn is_only_for_a_computer(thing: &Artifact) -> bool {
     thing.kind == Kind::Page && thing.url.as_deref().is_some_and(is_local)
 }
 
@@ -102,7 +102,7 @@ fn is_local(url: &str) -> bool {
 }
 
 fn for_a_phone(page: &ThingPage) -> ThingPage {
-    let is_shown = |thing: &&Thing| !is_only_for_a_computer(thing);
+    let is_shown = |thing: &&Artifact| !is_only_for_a_computer(thing);
     let items: Vec<_> = page.items.iter().filter(is_shown).cloned().collect();
     let left_out = page.items.len() - items.len();
     ThingPage {
@@ -456,7 +456,7 @@ fn rows(all: &[Row], is_new: impl Fn(&Key) -> bool) -> Vec<Value> {
         let opens = match &tab.key {
             Key::Screen { by, id } => json!({"screen": {"by": by, "id": id}}),
             Key::Page(url) => json!({"url": url}),
-            Key::Block { seq, index } => json!({"thing": At { seq: *seq, index: *index }}),
+            Key::Block { seq, index } => json!({"thing": ArtifactRef { seq: *seq, index: *index }}),
             Key::Tool(_)
             | Key::Picture(_)
             | Key::File(_)

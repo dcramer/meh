@@ -1,4 +1,4 @@
-use meh_proto::watched::{Built, Watched};
+use meh_proto::ci_watch::{BuildStatus, WatchTarget};
 use serde::{Deserialize, Serialize};
 
 const MOST_REMEMBERED: usize = 32;
@@ -6,12 +6,12 @@ const MOST_REMEMBERED: usize = 32;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 pub struct Approval {
-    pub of: Watched,
+    pub of: WatchTarget,
     pub attempt: u64,
     pub environments: Vec<String>,
 }
 
-pub(crate) fn needs_another(told: &[Approval], is: &Built) -> bool {
+pub(crate) fn needs_another(told: &[Approval], is: &BuildStatus) -> bool {
     let mut told = told.iter();
     let before = told.find(|told| told.of == is.of && told.attempt == is.attempt);
     is.approval.as_ref().is_some_and(|now| {
@@ -19,7 +19,7 @@ pub(crate) fn needs_another(told: &[Approval], is: &Built) -> bool {
     })
 }
 
-pub(crate) fn now_told(told: &[Approval], is: &Built) -> Option<Vec<Approval>> {
+pub(crate) fn now_told(told: &[Approval], is: &BuildStatus) -> Option<Vec<Approval>> {
     let says_no_more = is.approval.as_ref().is_some_and(Vec::is_empty);
     if says_no_more && !needs_another(told, is) {
         return None;
@@ -40,10 +40,10 @@ pub(crate) fn now_told(told: &[Approval], is: &Built) -> Option<Vec<Approval>> {
 mod tests {
     use super::*;
 
-    fn run(run: u64, approval: Option<&[&str]>) -> Built {
+    fn run(run: u64, approval: Option<&[&str]>) -> BuildStatus {
         let environments = |all: &[&str]| all.iter().map(|one| (*one).to_owned()).collect();
-        Built {
-            of: Watched::Run {
+        BuildStatus {
+            of: WatchTarget::Run {
                 repository: "acme/api".into(),
                 run,
             },
@@ -58,7 +58,7 @@ mod tests {
     #[test]
     fn each_approval_is_told_once_until_the_run_has_gone_on() {
         let mut told = vec![];
-        let again = Built {
+        let again = BuildStatus {
             attempt: 2,
             ..run(3, Some(&[]))
         };

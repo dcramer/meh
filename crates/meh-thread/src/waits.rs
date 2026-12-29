@@ -1,9 +1,9 @@
 use crate::{Approval, ExternalUpdate, PrNews, PrSnapshot, approval::needs_another};
 use meh_proto::{
     event::{AutoTrack, Awaited, Checks, EventKind, Wait, WaitEnd},
+    formatting,
     id::{QuestionId, ThreadId, WaitId},
     thread::{Doing, Mark, Summary, WaitsForYou},
-    words,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -147,7 +147,10 @@ impl Over {
     fn happened(waits: Vec<Wait>, note: String, detail: &str) -> Self {
         let texts: Vec<_> = waits.iter().map(|wait| wait.text.clone()).collect();
         Self {
-            detail: format!("You were waiting for {}.\n{detail}", words::all(&texts)),
+            detail: format!(
+                "You were waiting for {}.\n{detail}",
+                formatting::all(&texts)
+            ),
             waits,
             end: WaitEnd::Happened,
             note,
@@ -383,7 +386,7 @@ fn its_time_is_up(wait: &Wait, now_ms: u64) -> Option<Over> {
     }
     let what = &wait.text;
     if wait.what == Awaited::Time {
-        let passed = format!("{} passed.", words::capital(&wait.lasts()));
+        let passed = format!("{} passed.", formatting::capital(&wait.lasts()));
         let detail = match wait.reason() {
             None => passed.clone(),
             Some(_) => format!("{passed} Look whether it has happened."),

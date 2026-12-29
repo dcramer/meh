@@ -10,12 +10,12 @@ const TESTS_END_WITHIN: usize = 20_000;
 const LONGEST_RESULT_LINE: usize = 200;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-pub struct Brief {
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "Brief"))]
+pub struct StepSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tests: Option<Tests>,
+    pub tests: Option<TestCounts>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_gone: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -23,8 +23,8 @@ pub struct Brief {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-pub struct Tests {
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "Tests"))]
+pub struct TestCounts {
     pub passed: u32,
     pub failed: u32,
 }
@@ -40,7 +40,7 @@ impl Event {
 }
 
 #[must_use]
-pub fn in_brief(events: Vec<Event>) -> Vec<Event> {
+pub fn summarize_steps(events: Vec<Event>) -> Vec<Event> {
     events.into_iter().map(Event::brief).collect()
 }
 
@@ -78,7 +78,7 @@ impl Step {
         if output.trim().is_empty() && !has_values && !is_long {
             return;
         }
-        self.brief = Some(Brief {
+        self.brief = Some(StepSummary {
             exit_code: exit_code(&output).filter(|_| is_run && self.status == StepStatus::Failed),
             tests: tests_in(self),
             is_gone: false,
@@ -105,7 +105,7 @@ impl Step {
     }
 }
 
-pub fn tests_in(step: &Step) -> Option<Tests> {
+pub fn tests_in(step: &Step) -> Option<TestCounts> {
     let is_over = step.kind == StepKind::Run && step.status != StepStatus::Running;
     is_over.then(|| tests(&step.output())).flatten()
 }
@@ -118,10 +118,10 @@ fn exit_code(output: &str) -> Option<u32> {
     first_number(output.strip_prefix("Exit code ")?)
 }
 
-fn tests(output: &str) -> Option<Tests> {
+fn tests(output: &str) -> Option<TestCounts> {
     let from = output.len().saturating_sub(TESTS_END_WITHIN);
     let end = &output[output.ceil_char_boundary(from)..];
-    let mut all = Tests::default();
+    let mut all = TestCounts::default();
     for line in end.lines().filter(|line| counts_tests(line)) {
         let told = |word: &str| {
             let after =
@@ -133,7 +133,7 @@ fn tests(output: &str) -> Option<Tests> {
         all.passed = all.passed.saturating_add(passed.unwrap_or(0));
         all.failed = all.failed.saturating_add(failed.unwrap_or(0));
     }
-    (all != Tests::default()).then_some(all)
+    (all != TestCounts::default()).then_some(all)
 }
 
 fn counts_tests(line: &str) -> bool {
@@ -217,7 +217,7 @@ mod tests {
     }
 
     fn told(output: &str) -> Option<(u32, u32)> {
-        tests(output).map(|Tests { passed, failed }| (passed, failed))
+        tests(output).map(|TestCounts { passed, failed }| (passed, failed))
     }
 
     #[test]
@@ -240,20 +240,20 @@ mod tests {
         ];
         assert_eq!(short.result, left);
         assert_eq!(short.subject, "cargo build");
-        assert_eq!(short.brief, Some(Brief::default()));
+        assert_eq!(short.brief, Some(StepSummary::default()));
     }
 
     #[test]
     fn how_it_ended_is_said_without_what_it_printed() {
         let output = "Exit code 101\ntest result: FAILED. 40 passed; 2 failed; 0 ignored";
         let short = run("cargo test", StepStatus::Failed, vec![Block::text(output)]).brief();
-        let wanted = Brief {
+        let wanted = StepSummary {
             exit_code: Some(101),
-            tests: Some(Tests {
+            tests: Some(TestCounts {
                 passed: 40,
                 failed: 2,
             }),
-            ..Brief::default()
+            ..StepSummary::default()
         };
         assert_eq!(step(short.clone()).brief, Some(wanted));
         assert_eq!(short.clone().brief(), short, "again changes nothing");

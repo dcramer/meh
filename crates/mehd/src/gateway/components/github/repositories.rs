@@ -18,7 +18,7 @@ use meh_link::{
     },
     build::hex,
 };
-use meh_proto::{known::Known, words::read_time};
+use meh_proto::{cached::Cached, formatting::read_time};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::time::Duration;
@@ -34,7 +34,7 @@ const QUERY: &str = "query($first: Int!, $after: String) { viewer { repositories
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Listed {
-    known: Known<Vec<GitHubRepository>>,
+    known: Cached<Vec<GitHubRepository>>,
     mark: String,
     look: u64,
 }
@@ -43,7 +43,7 @@ pub async fn get_repositories(
     gateway: Gateway,
     _: Caller,
     asked: GetRepositories,
-) -> Result<Known<Vec<GitHubRepository>>> {
+) -> Result<Cached<Vec<GitHubRepository>>> {
     let at_most = Duration::from_secs(asked.at_most);
     let (who, wanted) = gateway.with(|core| {
         let view = core.view();
@@ -110,7 +110,7 @@ async fn looks(gateway: Gateway) -> Asked<()> {
             return Err(view.github().why_not());
         }
         view.mine_mut::<State>().repositories = Some(Listed {
-            known: Known {
+            known: Cached {
                 is,
                 as_of_ms: look.asked_ms,
                 trouble: None,

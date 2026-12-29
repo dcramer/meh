@@ -15,10 +15,10 @@ use meh_link::{
 };
 use meh_proto::{
     cards::Kind,
+    compact_events::{Turn, outline},
     content::Data,
     event::{Event, EventKind},
     id::{MessageId, QuestionId, SecretRequestId, ThreadId},
-    outline::{Turn, outline},
     thread::{ApplyError, Summary},
     widget::Widget,
 };
@@ -1170,9 +1170,9 @@ mod tests {
     use crate::sidebar::tests::summary;
     use meh_link::api::WorkerInfo;
     use meh_proto::{
+        compact_events::Skipped,
         event::EventKind,
         id::{DeviceId, ProjectId},
-        outline::Skipped,
     };
     use meh_testing::PatchSummary as _;
 

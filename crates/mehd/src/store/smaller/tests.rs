@@ -6,9 +6,9 @@ use crate::{
 };
 use meh_link::{api::threads::SearchThreads, release::Version, search::Hit};
 use meh_proto::{
-    brief::MOST_OF_A_COMMAND,
     event::{Event, EventKind},
     id::ThreadId,
+    step_summary::MOST_OF_A_COMMAND,
 };
 use rusqlite::{Connection, params};
 use std::path::PathBuf;

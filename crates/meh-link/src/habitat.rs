@@ -3,9 +3,9 @@ use crate::{
     shared::{Project, State},
 };
 use meh_proto::{
+    compat_serde::lenient_de,
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
     profile::{Account, Harness, InASandbox},
-    readable::in_an_app,
     thread::Needs,
 };
 use serde::{Deserialize, Serialize};
@@ -80,7 +80,7 @@ impl From<&str> for WhyNot {
 #[serde(default)]
 pub struct HabitatsThere {
     #[serde(
-        deserialize_with = "in_an_app::if_known",
+        deserialize_with = "lenient_de::if_known",
         skip_serializing_if = "Option::is_none"
     )]
     pub sandboxes: Option<Sandboxes>,

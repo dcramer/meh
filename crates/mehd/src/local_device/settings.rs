@@ -8,8 +8,8 @@ use meh_link::{
     shared::{Profile, State},
 };
 use meh_proto::{
+    compat_serde::PreserveUnknown,
     id::{ProfileId, ProjectId},
-    readable::WithLater,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -20,7 +20,7 @@ pub(super) struct Settings {
     state: State,
     has_been_heard: bool,
     projects: BTreeMap<ProjectId, KnownProject>,
-    profiles: WithLater<BTreeMap<ProfileId, Profile>>,
+    profiles: PreserveUnknown<BTreeMap<ProfileId, Profile>>,
     listed_profiles: BTreeSet<ProfileId>,
 }
 

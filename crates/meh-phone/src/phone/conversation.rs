@@ -30,10 +30,10 @@ use meh_link::{
     shared::Where,
 };
 use meh_proto::{
+    artifact::ArtifactRef,
     extension::Notes,
     goal,
     id::{FileId, MessageId, ProjectId, ThreadId},
-    thing::At,
 };
 use serde_json::{Value, json};
 use std::time::Instant;
@@ -186,7 +186,7 @@ impl Actor {
                 kind,
                 ..
             } => {
-                let at = At {
+                let at = ArtifactRef {
                     seq: at.seq,
                     index: at.index,
                 };

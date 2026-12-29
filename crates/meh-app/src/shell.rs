@@ -1473,8 +1473,8 @@ impl Shell {
                 kind,
                 in_tab,
             } => {
-                let thing = meh_proto::thing::Thing {
-                    at: meh_proto::thing::At {
+                let thing = meh_proto::artifact::Artifact {
+                    at: meh_proto::artifact::ArtifactRef {
                         seq: at.seq,
                         index: at.index,
                     },

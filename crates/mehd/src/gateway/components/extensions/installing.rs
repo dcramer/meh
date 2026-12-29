@@ -28,8 +28,8 @@ use meh_link::{
 };
 use meh_proto::{
     extension::{GitSource, Kept, Origin, Package, name_of},
+    formatting::capital,
     id::ProjectId,
-    words::capital,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;

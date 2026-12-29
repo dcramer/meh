@@ -23,7 +23,7 @@ use meh_link::api::{
 };
 use meh_link::{listen::encrypt, tls};
 use meh_proto::{
-    known::Known,
+    cached::Cached,
     pr::{NewPr, PrCard, PrChange, PrId},
 };
 use meh_testing::{GitQuery, GitReply, GitServer};
@@ -1373,7 +1373,7 @@ async fn everybody_shares_one_list_of_your_repositories() {
     let (mut news, mut index) = remote.ready().await;
     let app = &remote.app;
     let list = async |at_most: u64| app.ask(GetRepositories { at_most }).await;
-    let names = |known: &Known<Vec<GitHubRepository>>| -> Vec<String> {
+    let names = |known: &Cached<Vec<GitHubRepository>>| -> Vec<String> {
         known.is.iter().map(|it| it.name.clone()).collect()
     };
     let refused = list(60).await.unwrap_err().to_string();

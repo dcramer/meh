@@ -3,7 +3,7 @@ use meh_link::api::usage::Ended;
 use meh_proto::{
     event::{ModelChoice, Response, StepKind, SubthreadEnd},
     id::{ProfileId, ProjectId},
-    tally::Tally,
+    usage_totals::UsageTotals,
 };
 use std::sync::LazyLock;
 
@@ -29,7 +29,7 @@ pub(in super::super) fn used(end: Ended, by_model: &[(&str, Usage)]) -> TurnUsed
         began_ms: 1000,
         ended_ms: 9000,
         end,
-        usage: Tally {
+        usage: UsageTotals {
             all: by_model.values().copied().sum(),
             by_model,
         },

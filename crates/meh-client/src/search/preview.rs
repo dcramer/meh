@@ -11,7 +11,7 @@ use crate::{
     words::{age, ago, capital},
 };
 use meh_link::api::{Index, Listed};
-use meh_proto::{id::ThreadId, thread::State, words::when};
+use meh_proto::{formatting::when, id::ThreadId, thread::State};
 use std::cmp::Reverse;
 
 const MOST_THREADS: usize = 5;

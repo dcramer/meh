@@ -8,8 +8,8 @@ use meh_link::api::{
 };
 use meh_proto::{
     event::{ModelChoice, Usage},
-    tally::Tally,
     thread::Rest,
+    usage_totals::UsageTotals,
 };
 use meh_testing::TestDir;
 use std::{
@@ -44,7 +44,7 @@ fn used(output: u64) -> Usage {
     }
 }
 
-fn turn(number: u64, thread: u64, ended_ms: u64, usage: impl Into<Tally>) -> TurnUsed {
+fn turn(number: u64, thread: u64, ended_ms: u64, usage: impl Into<UsageTotals>) -> TurnUsed {
     TurnUsed {
         number,
         thread: id(thread),
@@ -94,7 +94,7 @@ fn a_turn_of_two_models_counts_its_work_once_and_each_models_tokens() {
     let folder = TestDir::new();
     let book = book(&folder);
     let by_model = [("big".to_owned(), used(30)), ("small".to_owned(), used(5))];
-    let two = Tally {
+    let two = UsageTotals {
         all: used(35),
         by_model: by_model.into(),
     };

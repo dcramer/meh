@@ -10,8 +10,8 @@ use meh_proto::{
     extension::{
         Account, Agent, Command, Commands, Kept, Provider, Reads, Scopes, name_of, ours_in,
     },
+    formatting,
     profile::{Harness, Site, Ways},
-    words,
 };
 
 const RUN_PROGRAM_LABEL: &str = "Run a program on your devices";
@@ -252,9 +252,10 @@ impl Permission {
                 let line = permission_line("log-in", text);
                 match also.is_empty() {
                     true => line,
-                    false => {
-                        append_detail(line, format!("It's also used at {}", words::all(&also)))
-                    }
+                    false => append_detail(
+                        line,
+                        format!("It's also used at {}", formatting::all(&also)),
+                    ),
                 }
             }
             Self::RunsOnDevices => permission_line("square-terminal", RUN_PROGRAM_LABEL),

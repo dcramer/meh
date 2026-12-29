@@ -45,8 +45,8 @@ use meh_link::{
 use meh_proto::{
     content::{Block, texts},
     event::{EventKind, FileChange, ModelChoice, SecretRequest, Sender},
+    excerpt,
     extension::Notes,
-    gist,
     goal::{Goal, GoalEnd},
     id::{DeviceId, MessageId, ProjectId, QuestionId, ThreadId},
     profile::Harness,
@@ -1865,7 +1865,7 @@ async fn start(
         prompt_source: None,
     };
     let thread = new.id;
-    let title = gist::title(new.title.as_deref(), &new.content);
+    let title = excerpt::title(new.title.as_deref(), &new.content);
     let ask = ask::Start {
         start: Box::new(new),
         from,

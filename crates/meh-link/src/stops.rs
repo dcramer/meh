@@ -3,7 +3,7 @@ use crate::{
     place::why_off,
     shared::setting::Setting as _,
 };
-use meh_proto::words;
+use meh_proto::formatting;
 
 pub fn would_stop(index: &Index, change: &Change, now: u64) -> usize {
     if !index.threads.values().any(|its| its.status.is_busy()) {
@@ -21,7 +21,7 @@ pub fn would_stop(index: &Index, change: &Change, now: u64) -> usize {
 
 pub fn what_turning_off_stops(index: &Index, change: &Change, now: u64) -> Option<String> {
     let stops = would_stop(index, change, now);
-    let threads = words::count(stops as u64, "working thread");
+    let threads = formatting::count(stops as u64, "working thread");
     let once = match change {
         Change::RemoveExtension { .. } => "you add it back",
         _ => "it's on again",

@@ -8,9 +8,9 @@ use crate::{
     shared::Device,
 };
 use meh_proto::{
+    compat_serde::{known, those_known},
     id::{DeviceId, ProfileId},
     profile::Harness,
-    readable::{known, those_known},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

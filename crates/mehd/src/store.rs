@@ -39,8 +39,8 @@ use meh_proto::{
         Usage,
     },
     id::{BlobId, DeviceId, PermissionId, ProjectId, ThreadId},
-    tally::Tally,
     thread::{ApplyError, Summary},
+    usage_totals::UsageTotals,
 };
 use meh_thread::{
     Approval, ClientCursor, Edits, GoalTurns, Hold, Interrupt, ItsPullRequest, Question,
@@ -355,7 +355,7 @@ pub struct Local {
     #[serde(default)]
     pub starts_over: bool,
     #[serde(default)]
-    pub counted: Tally,
+    pub counted: UsageTotals,
     #[serde(default)]
     pub has_no_plans: bool,
     #[serde(default)]
@@ -393,7 +393,7 @@ impl Local {
     pub fn leave_session(&mut self) {
         (self.session, self.is_new_session) = (None, false);
         self.just_heard.clear();
-        self.counted = Tally::default();
+        self.counted = UsageTotals::default();
     }
 }
 

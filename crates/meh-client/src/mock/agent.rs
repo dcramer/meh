@@ -272,7 +272,7 @@ async fn pause(pacing: Pacing, duration: Duration) {
     }
 }
 
-fn sample_usage(multiplier: u64) -> meh_proto::tally::Tally {
+fn sample_usage(multiplier: u64) -> meh_proto::usage_totals::UsageTotals {
     Usage {
         input: 3_600 * multiplier,
         output: 820 * multiplier,

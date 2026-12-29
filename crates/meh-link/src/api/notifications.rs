@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{push::PushPublicKey, shared::SkillsFrom};
 use meh_proto::{
-    readable::{known, those_known},
+    compat_serde::{known, those_known},
     {
         event::Archived,
         id::{DeviceId, ThreadId},

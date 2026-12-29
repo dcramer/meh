@@ -3,11 +3,11 @@ use meh_link::api::{
     InPanel, Index, Listed, OnScreen, ancestors, views::BeingTried, whats_new::is_the_same_page,
 };
 use meh_proto::{
+    artifact::{Artifact, ArtifactRef, Kind},
     cards::Kind as CardKind,
     content::Block,
     id::ThreadId,
     pr::{PULL_REQUEST_PANEL, PrId},
-    thing::{At, Kind, Thing},
 };
 use serde::{Deserialize, Serialize};
 
@@ -36,7 +36,7 @@ impl Key {
 
     pub fn new_in(&self, listed: &Listed, tried: Option<&BeingTried>) -> Option<InPanel> {
         let new = listed.whats_new.as_ref()?;
-        let thing = |is_it: &dyn Fn(&Thing) -> bool| {
+        let thing = |is_it: &dyn Fn(&Artifact) -> bool| {
             let its = new.things().iter().rfind(|its| is_it(its))?;
             Some(InPanel::Thing(its.at))
         };
@@ -46,7 +46,7 @@ impl Key {
                 thing(&|its| its.url.as_ref().is_some_and(is_there))
             }
             Self::Block { seq, index } => {
-                let at = At {
+                let at = ArtifactRef {
                     seq: *seq,
                     index: *index,
                 };
@@ -166,15 +166,15 @@ impl Tab {
     }
 
     pub fn block(seq: u64, index: usize, block: &Block) -> Self {
-        let its = Thing {
+        let its = Artifact {
             url: None,
-            ..Thing::shown(At { seq, index }, 0, block)
+            ..Artifact::shown(ArtifactRef { seq, index }, 0, block)
         };
         Self::thing(&its)
     }
 
-    pub fn thing(its: &Thing) -> Self {
-        let At { seq, index } = its.at;
+    pub fn thing(its: &Artifact) -> Self {
+        let ArtifactRef { seq, index } = its.at;
         let (key, unnamed) = match &its.url {
             Some(url) => (Key::Page(url.clone()), address(url)),
             None => (Key::Block { seq, index }, its.kind.word()),
@@ -208,7 +208,10 @@ pub fn icon_of(kind: Kind) -> &'static str {
     }
 }
 
-pub fn not_on<'a>(things: &'a [Thing], screens: &[OnScreen]) -> impl Iterator<Item = &'a Thing> {
+pub fn not_on<'a>(
+    things: &'a [Artifact],
+    screens: &[OnScreen],
+) -> impl Iterator<Item = &'a Artifact> {
     things.iter().filter(move |thing| {
         let used = thing.used.as_ref();
         !used.is_some_and(|used| {
@@ -752,7 +755,7 @@ impl Tabs {
         }
     }
 
-    pub fn arrive(&mut self, newest_first: &[Thing]) -> Vec<Key> {
+    pub fn arrive(&mut self, newest_first: &[Artifact]) -> Vec<Key> {
         let looked = self.looked;
         let mut new: Vec<_> = newest_first
             .iter()
@@ -1152,11 +1155,11 @@ mod tests {
         )
     }
 
-    fn things(events: &[Event]) -> Vec<Thing> {
+    fn things(events: &[Event]) -> Vec<Artifact> {
         in_events(events)
     }
 
-    fn listed(things: &[Thing]) -> Vec<String> {
+    fn listed(things: &[Artifact]) -> Vec<String> {
         things.iter().map(|it| Tab::thing(it).name).collect()
     }
 
@@ -1171,7 +1174,7 @@ mod tests {
     const DOCS: &str = "http://localhost:5173/";
 
     impl Bench {
-        fn listed(mut self, newest: &[Thing], screens: &[ScreenRef]) -> Listed {
+        fn listed(mut self, newest: &[Artifact], screens: &[ScreenRef]) -> Listed {
             let thread = self.thread("a", |_| {});
             let there = There {
                 newest: newest.to_vec(),
@@ -1632,7 +1635,7 @@ mod tests {
         };
         let all = things(&[page(2, DOCS, "Docs"), page(3, DOCS, "Docs again")]);
         let mut listed = Bench::new().listed(&all, &[on.which()]);
-        let thing = |seq| InPanel::Thing(At { seq, index: 0 });
+        let thing = |seq| InPanel::Thing(ArtifactRef { seq, index: 0 });
         let same = Key::Page("HTTP://localhost:5173".into());
         assert_eq!(same.new_in(&listed, None), Some(thing(3)), "the same page");
         let screen = Tab::screen(&on).key;

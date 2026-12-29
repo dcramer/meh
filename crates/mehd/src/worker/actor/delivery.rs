@@ -18,7 +18,7 @@ use crate::{
 use meh_proto::{
     content::{Block, Data},
     event::EventKind,
-    gist, goal,
+    excerpt, goal,
     id::MessageId,
     thread::WaitsForYou,
 };
@@ -632,7 +632,7 @@ fn remove_longest_text_block(content: &mut Vec<Block>) -> Option<Block> {
 
 fn block_label(block: &Block) -> String {
     let name = match block {
-        Block::Text { text } => gist::line(text),
+        Block::Text { text } => excerpt::line(text),
         Block::Resource { uri, .. } => Some(uri.clone()),
         _ => None,
     };

@@ -12,7 +12,7 @@ use meh_proto::{
     command,
     content::{Block, texts},
     event::{Event, EventKind, Sender},
-    gist,
+    excerpt,
     id::{DeviceId, DraftId, EditId, MessageId, ThreadId},
     thread::{Needs, Status, Summary},
 };
@@ -999,7 +999,7 @@ fn listed(
         seq: 1,
         at_ms,
         kind: EventKind::Created {
-            title: gist::title(start.title.as_deref(), content),
+            title: excerpt::title(start.title.as_deref(), content),
             profile: start.profile,
             choice: start.choice.clone(),
             parent: start.parent,
