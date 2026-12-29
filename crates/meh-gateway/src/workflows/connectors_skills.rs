@@ -6,7 +6,7 @@ use crate::{
     },
 };
 use meh_daemon_common::{mcp::skills::NotWhole, packs::listed::Version};
-use meh_link::shared::Whose;
+use meh_link::shared::ToolOwner;
 
 pub const PROVIDER: Provider = Provider {
     all: connectors::everyone,
@@ -15,7 +15,7 @@ pub const PROVIDER: Provider = Provider {
     fetch,
 };
 
-fn says(view: &View, whose: Whose) -> Option<Says> {
+fn says(view: &View, whose: ToolOwner) -> Option<Says> {
     let connectors::HasSkills {
         mark,
         leads_to,
@@ -30,7 +30,7 @@ fn says(view: &View, whose: Whose) -> Option<Says> {
     })
 }
 
-fn fetch(gateway: Gateway, whose: Whose, uri: String, is: Version) -> Fetching {
+fn fetch(gateway: Gateway, whose: ToolOwner, uri: String, is: Version) -> Fetching {
     Box::pin(async move {
         let copy = connectors::copy_of_a_skill(&gateway, whose, &uri, &is.sum).await;
         copy.map_err(|why| match why {

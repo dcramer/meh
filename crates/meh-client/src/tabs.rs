@@ -1,6 +1,7 @@
 use crate::{cards::MOST_OPEN, files::name_of, overview::Row, said::GalleryItem};
 use meh_link::api::{
-    InPanel, Index, Listed, OnScreen, ancestors, views::BeingTried, whats_new::is_the_same_page,
+    Index, Listed, OnScreen, PanelItem, ancestors, panel_unseen::is_the_same_page,
+    views::BeingTried,
 };
 use meh_proto::{
     artifact::{Artifact, ArtifactRef, Kind},
@@ -34,11 +35,11 @@ impl Key {
         }
     }
 
-    pub fn new_in(&self, listed: &Listed, tried: Option<&BeingTried>) -> Option<InPanel> {
+    pub fn new_in(&self, listed: &Listed, tried: Option<&BeingTried>) -> Option<PanelItem> {
         let new = listed.whats_new.as_ref()?;
         let thing = |is_it: &dyn Fn(&Artifact) -> bool| {
             let its = new.things().iter().rfind(|its| is_it(its))?;
-            Some(InPanel::Thing(its.at))
+            Some(PanelItem::Thing(its.at))
         };
         match self {
             Self::Page(url) => {
@@ -55,11 +56,11 @@ impl Key {
             Self::Screen { by, id } => {
                 let mut all = new.screens().iter();
                 let its = all.find(|its| (&its.by, &its.id) == (by, id))?;
-                Some(InPanel::Screen(its.clone()))
+                Some(PanelItem::Screen(its.clone()))
             }
             Self::Tool(id) => {
                 let since = tried.filter(|its| its.extension == *id)?.since;
-                let its = InPanel::Trial { since };
+                let its = PanelItem::Trial { since };
                 listed.new_trial().filter(|new| *new == its)
             }
             Self::Picture(_)
@@ -103,7 +104,7 @@ pub fn news(
             push(Row::live(on, &icon_of).tab);
         }
     }
-    if let Some(InPanel::Trial { since }) = listed.new_trial()
+    if let Some(PanelItem::Trial { since }) = listed.new_trial()
         && let Some(tried) = tried.filter(|tried| tried.since == since)
         && let Some(its) = &tried.tab
     {
@@ -1635,13 +1636,13 @@ mod tests {
         };
         let all = things(&[page(2, DOCS, "Docs"), page(3, DOCS, "Docs again")]);
         let mut listed = Bench::new().listed(&all, &[on.which()]);
-        let thing = |seq| InPanel::Thing(ArtifactRef { seq, index: 0 });
+        let thing = |seq| PanelItem::Thing(ArtifactRef { seq, index: 0 });
         let same = Key::Page("HTTP://localhost:5173".into());
         assert_eq!(same.new_in(&listed, None), Some(thing(3)), "the same page");
         let screen = Tab::screen(&on).key;
         assert_eq!(
             screen.new_in(&listed, None),
-            Some(InPanel::Screen(on.which()))
+            Some(PanelItem::Screen(on.which()))
         );
         let kind = EventKind::Trying {
             folder: Some("coverage".into()),

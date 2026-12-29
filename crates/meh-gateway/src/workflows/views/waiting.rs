@@ -13,7 +13,7 @@ use crate::{
 };
 use meh_link::{
     api::{
-        News, for_thread, order,
+        News, gateway_rpc, thread_rpc,
         views::{GetPanels, LookAtPanel, WaitForViews, What},
     },
     rpc::read,
@@ -83,9 +83,9 @@ async fn watches(gateway: Gateway, thread: ThreadId, watched: Vec<Watched>) {
         let Ok(device) = device else { return };
         comes_back(&gateway, WATCHED_WITHIN, |view| !view.is_linked(device)).await;
         let watched = watched.clone();
-        let what = order::Thread::new(thread, for_thread::WatchFolder { watched }).into();
+        let what = gateway_rpc::Thread::new(thread, thread_rpc::WatchFolder { watched }).into();
         let told = gateway.ask_device(None, device, None, what, WATCHED_WITHIN);
-        let told = told.await.map(read::<for_thread::WatchFolder>);
+        let told = told.await.map(read::<thread_rpc::WatchFolder>);
         match told {
             Ok(Ok(true)) => return,
             Ok(Ok(false)) => {}

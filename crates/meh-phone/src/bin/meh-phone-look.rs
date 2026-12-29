@@ -18,7 +18,7 @@ use meh_link::{
     client,
     keys::DeviceKey,
     pairing::{Code, DeviceKind, Introduction},
-    shared::{SkillsFrom, UsedIn, Where},
+    shared::{ProjectScope, SkillOrigin, Where},
 };
 use meh_proto::{
     content::Block,
@@ -97,7 +97,7 @@ async fn main() -> Result<()> {
         from: AddFrom::Typed {
             words: "tickets".into(),
         },
-        used_in: UsedIn::default(),
+        used_in: ProjectScope::default(),
         key: None,
         agreed: false,
     };
@@ -146,7 +146,7 @@ async fn add_skills(link: &Link) -> Result<()> {
     });
     let changes = changes.into();
     link.ask_again(ChangeSettings { changes }).await?;
-    let from = SKILLS.map(|repository| SkillsFrom::Repository(repository.to_owned()));
+    let from = SKILLS.map(|repository| SkillOrigin::Repository(repository.to_owned()));
     let have_come = |index: &Index| {
         let mut all = from.iter().map(|from| index.skill_source(from));
         all.all(|its| its.is_some_and(|its| !its.skills.is_empty()))

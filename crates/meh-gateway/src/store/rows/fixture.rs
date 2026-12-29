@@ -8,7 +8,7 @@ use meh_link::{
     pairing::DeviceKind,
     push::PushKeyPair,
     release::Version,
-    shared::{Connector, Device, McpServer, Profile, Project, Skills, State, UsedIn, Where},
+    shared::{Connector, Device, McpServer, Profile, Project, ProjectScope, Skills, State, Where},
 };
 use meh_proto::{
     content::Block,
@@ -143,7 +143,7 @@ fn connector(its: &Those) -> Connector {
     Connector {
         name: its.named("docs"),
         server,
-        used_in: UsedIn::default(),
+        used_in: ProjectScope::default(),
     }
 }
 

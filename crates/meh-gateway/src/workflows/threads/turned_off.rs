@@ -8,7 +8,7 @@ use crate::{
     components::threads::{self, dispatch_each},
     shared::api::may_go_on,
 };
-use meh_link::api::{ThreadCommand, order, work::Kind};
+use meh_link::api::{ThreadCommand, background_jobs::JobKind, gateway_rpc};
 use meh_proto::id::{DeviceId, ThreadId};
 
 pub fn refuses_what_waits(view: &mut View) {
@@ -42,7 +42,7 @@ fn still_going(view: &View, on: DeviceId) -> Vec<(ThreadId, ())> {
 
 pub fn stops_there(view: &mut View, on: DeviceId) {
     if !view.links_as(on).stops_agents_itself() && !still_going(view, on).is_empty() {
-        threads::schedule_device_job_after_hello(view, Kind::TurnedOff, on, stops_all);
+        threads::schedule_device_job_after_hello(view, JobKind::TurnedOff, on, stops_all);
     }
 }
 
@@ -53,7 +53,7 @@ async fn stops_all(gateway: Gateway, on: DeviceId) -> Did {
     });
     let order = |thread, (): &()| {
         let stops = gateway.with(|core| stops_it(&core.view(), thread));
-        let order = stops.map(|command| order::Thread::new(thread, command).into());
+        let order = stops.map(|command| gateway_rpc::Thread::new(thread, command).into());
         Ok(order.map(|order| (order, GIVES_UP_AFTER)))
     };
     dispatch_each(&gateway, (Some(own), on), going, order, |_, ()| Ok(())).await

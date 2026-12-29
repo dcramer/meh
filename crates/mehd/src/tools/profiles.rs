@@ -2,7 +2,7 @@ use super::Answer;
 use crate::{cli_error, cli_error::CliError, local_device::LocalDevice, now_ms};
 use meh_daemon_common::formatting::{error_string, relative_time};
 use meh_link::{
-    api::{UsableProfile, ask, profiles::Room},
+    api::{UsableProfile, profiles::Room, worker_rpc},
     copy::{room, sentence},
     placement,
     shared::State,
@@ -55,7 +55,7 @@ async fn usable(
     project: ProjectId,
     only: Option<ProfileId>,
 ) -> cli_error::Result<Vec<UsableProfile>> {
-    let asked = local_device.ask(ask::Profiles { project, only });
+    let asked = local_device.ask(worker_rpc::Profiles { project, only });
     let answer = tokio::time::timeout(LONGEST, asked).await;
     let answer = answer.map_err(|_| CliError::timed_out("the gateway took too long to answer"))?;
     Ok(answer?.into_known())

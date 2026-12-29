@@ -9,10 +9,9 @@ use crate::{
 use meh_daemon_common::icon_drawing::{Drawn, draw_png_only};
 use meh_link::{
     api::{
-        KnownProject, Scope, SeenFolder,
-        for_worker::{Checkout, WorkerCommand},
-        order,
+        KnownProject, Scope, SeenFolder, gateway_rpc,
         projects::{AddProject, AddProjectFrom, AddedProject},
+        worker_commands::{Checkout, WorkerCommand},
     },
     rpc::RpcError,
     shared::{ProjectIconOverride, repository_name},
@@ -155,8 +154,8 @@ async fn add_folder(
 ) -> Result<AddedProject> {
     let name = gateway.with(|core| is_a_worker(&core.view().index().state, device))?;
     let since_ms = now_ms();
-    let look = order::LookAtFolder { path }.into();
-    let seen = asks::<order::LookAtFolder>(&gateway, &caller, device, None, look).await?;
+    let look = gateway_rpc::LookAtFolder { path }.into();
+    let seen = asks::<gateway_rpc::LookAtFolder>(&gateway, &caller, device, None, look).await?;
     let icon = match seen.icon.clone() {
         Some(bytes) => meh_telemetry::blocking(move || draw_png_only(&bytes.0))
             .await
@@ -188,7 +187,7 @@ async fn add_folder(
             did: format!("{did} on {name}"),
             goes_on: false,
         });
-        let tell = order::Worker { command }.into();
+        let tell = gateway_rpc::Worker { command }.into();
         asks::<Checkout>(&gateway, &caller, device, words, tell).await?;
         told = Some(project);
     }

@@ -7,7 +7,7 @@ use meh_daemon_common::{
     formatting::error_string,
     packs::{Saved, copy::Copy},
 };
-use meh_link::api::{mismatches::Mismatch, order::GivenSkill};
+use meh_link::api::{gateway_rpc::GivenSkill, mismatches::Mismatch};
 use meh_proto::id::ThreadId;
 use std::{io, path::PathBuf};
 

@@ -9,7 +9,7 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::connectors::{self, Offer};
-use meh_link::{api::connectors::Agree, placement, shared::UsedIn};
+use meh_link::{api::connectors::Agree, placement, shared::ProjectScope};
 
 const WIDE_ENOUGH_FOR_TWO: f32 = 560.;
 const BETWEEN_CELLS: f32 = 2.;
@@ -226,12 +226,12 @@ impl Shell {
         };
         let taken = offer.clone();
         let take = then(move |shell, window, cx| shell.add_at_once(&taken, None, window, cx));
-        let own = offer.is.is_for.clone().map(UsedIn::from);
+        let own = offer.is.is_for.clone().map(ProjectScope::from);
         let used_in = own.unwrap_or_else(|| self.fields.connectors.adds_to.clone());
         let state = &self.hub.read(cx).index.state;
         let who = match connectors::limited_to(state, &used_in) {
             Some(who) => Some(format!("only for {who}")),
-            None if used_in == UsedIn::default() => None,
+            None if used_in == ProjectScope::default() => None,
             None => Some(format!("for {}", used_in.words(state))),
         };
         let (says, shows) = what_you_agree_to(offer.place.as_deref(), agree, who.as_deref());

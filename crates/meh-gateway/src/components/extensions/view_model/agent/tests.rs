@@ -1,10 +1,10 @@
 use super::*;
 use meh_link::{
     api::{
-        AgentFailure, Index, News, States, WorkerInfo,
+        AgentFailure, DerivedStates, Index, News, WorkerInfo,
         agents::{ModelsOf, Offered},
-        extensions::shown::{Page, Row},
-        updates::{Stage, Underway},
+        extensions::view_model::{ExtensionPageView, ExtensionRow},
+        updates::{Stage, UpdateProgress},
     },
     keys::DeviceKey,
     pairing::DeviceKind,
@@ -125,7 +125,7 @@ impl Group {
         ExtensionViewModel::with_offers(index, vec![], vec![], true)
     }
 
-    fn page_of(&self, id: &str) -> Page {
+    fn page_of(&self, id: &str) -> ExtensionPageView {
         self.model().page(id.parse().unwrap()).unwrap()
     }
 
@@ -133,7 +133,7 @@ impl Group {
         self.page_of(PI).agent.unwrap()
     }
 
-    fn row(&self) -> Row {
+    fn row(&self) -> ExtensionRow {
         self.model().list().row(PI).unwrap().clone()
     }
 
@@ -157,7 +157,7 @@ impl Group {
     }
 
     fn mark(&self) -> String {
-        let states = States::said_by_the_gateway(&self.index, NOW);
+        let states = DerivedStates::said_by_the_gateway(&self.index, NOW);
         states.extensions[PI].mark.clone()
     }
 }
@@ -187,10 +187,10 @@ fn each_device_says_how_far_it_is() {
     };
     assert_eq!(group.devices(), all("old: Needs a newer meh"));
     assert_eq!(group.says().unwrap(), "Installing on 1 device");
-    group.index.underway.push(Underway {
-        of: Of::Device { device: device(6) },
+    group.index.underway.push(UpdateProgress {
+        of: UpdateTarget::Device { device: device(6) },
         is: Stage::Checking,
-        ..Underway::default()
+        ..UpdateProgress::default()
     });
     assert_eq!(group.devices(), all("old: Updating meh first"));
     group.index.underway.clear();
@@ -338,10 +338,10 @@ fn whatever_changes_the_answer_marks_it() {
     group.at(2).agents.installing = Some(vec![]);
     group.at(2).agents.knows_wanted = false;
     changes("an older meh", &group);
-    group.index.underway.push(Underway {
-        of: Of::Device { device: device(2) },
+    group.index.underway.push(UpdateProgress {
+        of: UpdateTarget::Device { device: device(2) },
         is: Stage::Going,
-        ..Underway::default()
+        ..UpdateProgress::default()
     });
     changes("that's updated", &group);
     let quiet = group.index.state.devices.get_mut(&device(2));

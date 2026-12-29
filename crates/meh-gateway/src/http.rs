@@ -36,10 +36,10 @@ use meh_link::{
     api::{
         ErrorCode, Linked, OLDEST_API, Problem, THREADS_AT_ONCE,
         agents::{self, AgentFile, AskForAgent},
-        door,
+        command_proxy,
         files::{ENCLOSED, GetEnclosed},
+        gateway_migration::DATABASE,
         mcp,
-        moving::DATABASE,
     },
     client::IN_FLIGHT_PER_STREAM,
     listen::{Encrypted, Limits, UnauthLimiter, encrypt},
@@ -211,7 +211,7 @@ pub fn router(gateway: Gateway, routes: Routes) -> Router {
         .route(agents::PATH, get(agent))
         .route(DATABASE, get(database))
         .route(mcp::PATH, post(connector))
-        .route(door::PATH, any(proxy_service_request))
+        .route(command_proxy::PATH, any(proxy_service_request))
         .route("/link/git/{owner}/{repository}", get(carries))
         .route("/link/git/{owner}/{repository}/{*rest}", any(carry))
         .layer(DefaultBodyLimit::max(LARGEST_BODY))
@@ -322,7 +322,7 @@ async fn proxy_service_request(
     State(gateway): State<Gateway>,
     Caller(worker): Caller,
     UntilRemoved(until_out): UntilRemoved,
-    Query(asked): Query<door::AskThroughDoor>,
+    Query(asked): Query<command_proxy::CommandProxyRequest>,
     request: Request,
 ) -> Response {
     let (parts, body) = request.into_parts();
@@ -551,7 +551,7 @@ impl Gateway {
 mod tests {
     use super::*;
     use meh_link::api::{
-        Endpoint, What, for_thread, order,
+        Endpoint, GatewayRequest, gateway_rpc, thread_rpc,
         updates::{GetBuildPart, GiveBuildPart},
         views::WaitForViews,
     };
@@ -567,14 +567,14 @@ mod tests {
             format!("{} {}", E::METHOD, E::PATH)
         }
         let thread = ThreadId::made_at(1);
-        let see = for_thread::SeeScreens { after: 0 };
-        let watch = for_thread::WatchFolder { watched: vec![] };
+        let see = thread_rpc::SeeScreens { after: 0 };
+        let watch = thread_rpc::WatchFolder { watched: vec![] };
         for name in [
             name::<WaitForViews>(),
             name::<GiveBuildPart>(),
             name::<GetBuildPart>(),
-            What::from(order::Thread::new(thread, see)).method(),
-            What::from(order::Thread::new(thread, watch)).method(),
+            GatewayRequest::from(gateway_rpc::Thread::new(thread, see)).method(),
+            GatewayRequest::from(gateway_rpc::Thread::new(thread, watch)).method(),
         ] {
             assert!(meh_telemetry::is_untraced(&name), "{name}");
         }

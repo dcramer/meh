@@ -1,4 +1,4 @@
-use meh_link::api::door::AskThroughDoor;
+use meh_link::api::command_proxy::CommandProxyRequest;
 use meh_proto::id::ThreadId;
 use mehd::{
     adapter::{Refusal, Work},
@@ -133,7 +133,7 @@ impl HostCall for Meh {
         Box::pin(async move {
             let program = folder.join(&asked.name);
             let config = ProxyConfig {
-                request_target: AskThroughDoor {
+                request_target: CommandProxyRequest {
                     thread,
                     extension: "acme".parse().unwrap(),
                     command: asked.name,

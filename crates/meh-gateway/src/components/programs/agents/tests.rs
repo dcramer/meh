@@ -6,7 +6,8 @@ use crate::{Elsewhere, Keep, While, bench::joins, github::Places};
 use meh_daemon_common::{agent_releases::tests::Npm, internet::Internet};
 use meh_link::{
     api::{
-        AgentVersion, AgentsThere, Order, Scope, What, WorkerCommand, mcp::Links, settings::Change,
+        AgentVersion, AgentsThere, GatewayEnvelope, GatewayRequest, Scope, WorkerCommand,
+        mcp::Links, settings::Change,
     },
     build::Running,
     keys::DeviceKey,
@@ -138,11 +139,11 @@ impl Bench {
         *self.npm.newest.lock().unwrap() = version;
     }
 
-    fn worker(&self, id: u64, has: &str) -> mpsc::Receiver<Order> {
+    fn worker(&self, id: u64, has: &str) -> mpsc::Receiver<GatewayEnvelope> {
         self.worker_with(CODEX, id, has)
     }
 
-    fn worker_with(&self, of: Harness, id: u64, has: &str) -> mpsc::Receiver<Order> {
+    fn worker_with(&self, of: Harness, id: u64, has: &str) -> mpsc::Receiver<GatewayEnvelope> {
         let version = AgentVersion {
             version: has.to_owned(),
             ..AgentVersion::default()
@@ -171,19 +172,19 @@ impl Bench {
     }
 }
 
-fn told(orders: &mut mpsc::Receiver<Order>) -> Vec<String> {
+fn told(orders: &mut mpsc::Receiver<GatewayEnvelope>) -> Vec<String> {
     let mut told = vec![];
     while let Ok(order) = orders.try_recv() {
-        if let What::NewestAgents(order::NewestAgents { newest }) = order.what {
+        if let GatewayRequest::NewestAgents(gateway_rpc::NewestAgents { newest }) = order.what {
             told.extend(newest.into_values());
         }
     }
     told
 }
 
-async fn is_asked(orders: &mut mpsc::Receiver<Order>) {
+async fn is_asked(orders: &mut mpsc::Receiver<GatewayEnvelope>) {
     while let Some(order) = orders.recv().await {
-        if let What::Worker(order::Worker { command }) = order.what {
+        if let GatewayRequest::Worker(gateway_rpc::Worker { command }) = order.what {
             assert!(matches!(command, WorkerCommand::UpdateAgent(_)));
             return;
         }
@@ -467,8 +468,7 @@ async fn antigravity_isnt_offered_while_its_held_back() {
     hold_agents_back(&bench.gateway, [(of, most)].into());
     assert_eq!(shown(), "", "Google only has its newest");
     let mut orders = std::iter::from_fn(|| worker.try_recv().ok());
-    let takes_it_back =
-        |order: Order| matches!(order.what, What::NewestAgents(its) if its.newest.is_empty());
+    let takes_it_back = |order: GatewayEnvelope| matches!(order.what, GatewayRequest::NewestAgents(its) if its.newest.is_empty());
     assert!(orders.any(takes_it_back));
     tokio::spawn(bench.gateway.clone().works());
     let asked = wants(of, "linux-x64", &most.to_string());

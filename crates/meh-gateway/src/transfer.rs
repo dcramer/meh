@@ -20,9 +20,9 @@ use meh_daemon_common::{
 use meh_link::{
     api::{
         Hidden, Moved, News,
-        moving::{Expected, SlowMove},
-        order,
-        work::Kind,
+        background_jobs::JobKind,
+        gateway_migration::{Expected, SlowMove},
+        gateway_rpc,
     },
     listen::{Entrance, Through, for_others, from_afar_first},
     pairing::{Bytes, DeviceKind, Introduction},
@@ -42,7 +42,11 @@ impl Core {
     }
 }
 
-const SIGN_INS: [Kind; 3] = [Kind::SignIns, Kind::FinishedSignIns, Kind::EndingSignIns];
+const SIGN_INS: [JobKind; 3] = [
+    JobKind::SignIns,
+    JobKind::FinishedSignIns,
+    JobKind::EndingSignIns,
+];
 
 pub struct IncomingTransfer {
     gateway: Gateway,
@@ -326,14 +330,14 @@ impl Gateway {
 
     pub fn holds_what_cant_go_back(&self) -> Still {
         let kinds = [
-            Kind::SignIns,
-            Kind::FinishedSignIns,
-            Kind::EndingSignIns,
-            Kind::ExtensionUpdates,
-            Kind::InstallCount,
-            Kind::ExpiringThreads,
-            Kind::Permissions,
-            Kind::PermissionOutcomes,
+            JobKind::SignIns,
+            JobKind::FinishedSignIns,
+            JobKind::EndingSignIns,
+            JobKind::ExtensionUpdates,
+            JobKind::InstallCount,
+            JobKind::ExpiringThreads,
+            JobKind::Permissions,
+            JobKind::PermissionOutcomes,
         ];
         self.core().view().work(|work| work.hold(&kinds))
     }
@@ -399,7 +403,8 @@ impl Gateway {
         let core = &mut self.core();
         core.moves(Moving::Done(to.clone()));
         for worker in core.links.keys().copied().collect::<Vec<_>>() {
-            core.view().send(worker, order::Moved { to: to.clone() });
+            core.view()
+                .send(worker, gateway_rpc::Moved { to: to.clone() });
         }
         core.index.publish(News::Moved { to });
     }

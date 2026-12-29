@@ -24,8 +24,8 @@ use meh_daemon_common::{
     packs::{frontmatter::shortened, is_a_name, is_a_sum, sum_of},
 };
 use meh_link::{
-    api::{for_worker, order::GivenSkill},
-    shared::{SkillsFrom, State, Whose},
+    api::{gateway_rpc::GivenSkill, worker_commands},
+    shared::{SkillOrigin, State, ToolOwner},
 };
 use meh_proto::{
     id::{ProjectId, ThreadId},
@@ -83,7 +83,7 @@ impl Known {
         let skills = repositories.flat_map(|repository| {
             let label = self.sources.get(repository).cloned();
             let label = label.unwrap_or_else(|| pack_name(repository));
-            self.from(SkillsFrom::Repository(repository.clone()))
+            self.from(SkillOrigin::Repository(repository.clone()))
                 .map(move |is| Offered {
                     label: label.clone(),
                     serving: None,
@@ -93,7 +93,7 @@ impl Known {
         skills.collect()
     }
 
-    fn from(&self, from: SkillsFrom) -> impl Iterator<Item = &GivenSkill> {
+    fn from(&self, from: SkillOrigin) -> impl Iterator<Item = &GivenSkill> {
         self.given.iter().filter(move |its| its.from == from)
     }
 }
@@ -175,9 +175,9 @@ impl LocalDevice {
         self.know_skills(|known| known.given = given);
     }
 
-    pub fn given_by(&self, whose: Whose) -> BTreeSet<String> {
+    pub fn given_by(&self, whose: ToolOwner) -> BTreeSet<String> {
         let known = self.0.skills.known.lock().unwrap();
-        let its = known.from(SkillsFrom::Connector(whose));
+        let its = known.from(SkillOrigin::Connector(whose));
         its.map(|skill| skill.id.clone()).collect()
     }
 
@@ -292,7 +292,7 @@ impl LocalDevice {
         self.0.skills.materialized(&name, materialize).await
     }
 
-    async fn its_folder(&self, of: &for_worker::Skills) -> Result<PathBuf, String> {
+    async fn its_folder(&self, of: &worker_commands::Skills) -> Result<PathBuf, String> {
         let its = |thread| {
             let local = self.0.worker.local(thread).ok()?;
             Some(self.0.worker.habitat_of(thread, &local))
@@ -310,7 +310,10 @@ impl LocalDevice {
         }
     }
 
-    pub(super) async fn list_skills(&self, of: for_worker::Skills) -> Result<Vec<Skill>, String> {
+    pub(super) async fn list_skills(
+        &self,
+        of: worker_commands::Skills,
+    ) -> Result<Vec<Skill>, String> {
         let agent = self.state().profiles.get(&of.profile).map(|it| it.harness);
         let agent = agent.ok_or("this device doesn't know that profile yet")?;
         let (copied, folder, uncommitted) = tokio::join!(
@@ -365,7 +368,7 @@ mod tests {
                 .skills
                 .insert(repository.into(), FromRepository::default());
             known.given.push(GivenSkill {
-                from: SkillsFrom::Repository(repository.into()),
+                from: SkillOrigin::Repository(repository.into()),
                 id: "ship".into(),
                 name: "ship".into(),
                 about: String::new(),

@@ -695,7 +695,7 @@ pub enum RunnerPush {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "host", rename_all = "snake_case")]
 pub enum HostRequest {
-    Elicit(meh_link::api::order::Elicit),
+    Elicit(meh_link::api::gateway_rpc::Elicit),
     ToolCall {
         call_id: CallId,
         thread: ThreadId,
@@ -1759,7 +1759,7 @@ mod tests {
         );
         assert_wire_json(
             r#"{"host":"elicit","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","call":"01ARZ3NDEKTSV4RRFFQ69G5FAW","params":{}}"#,
-            &HostRequest::Elicit(meh_link::api::order::Elicit {
+            &HostRequest::Elicit(meh_link::api::gateway_rpc::Elicit {
                 sequence: None,
                 thread,
                 call: "01ARZ3NDEKTSV4RRFFQ69G5FAW".parse().unwrap(),

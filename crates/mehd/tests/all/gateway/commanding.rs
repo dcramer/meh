@@ -3,7 +3,7 @@ use axum::{
     body::{Body, Bytes},
     response::{IntoResponse, Response},
 };
-use meh_link::api::door::is_off_there;
+use meh_link::api::command_proxy::is_off_there;
 use meh_proto::id::ThreadId;
 use mehd::{
     agent_socket::{AgentHandler, AgentSocket},

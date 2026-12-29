@@ -18,7 +18,7 @@ use meh_link::{
     },
     client::{Client, Stream},
     pairing::DeviceKind,
-    shared::{Connector, For, McpServer, UsedIn},
+    shared::{Connector, LegacyScope, McpServer, ProjectScope},
 };
 use meh_proto::{
     event::{Archived, EventKind},
@@ -171,7 +171,7 @@ fn typed(connector: ConnectorId, service: &Service) -> AddConnector {
     AddConnector {
         connector,
         from: AddFrom::Typed { words },
-        used_in: UsedIn::default(),
+        used_in: ProjectScope::default(),
         key: None,
         agreed: false,
     }
@@ -226,7 +226,7 @@ impl Bench {
         sets_key(&self.remote.app, connector, "KEY", KEY).await;
     }
 
-    async fn uses(&self, connector: ConnectorId, used_in: UsedIn) {
+    async fn uses(&self, connector: ConnectorId, used_in: ProjectScope) {
         let whose = connector.into();
         let state = &self.remote.net.gateway.index().state;
         let from = state.used_in(whose).unwrap().clone();
@@ -252,7 +252,7 @@ impl Bench {
             server: service.server(),
         };
         change(&self.remote.app, [add]).await;
-        let only_here = For::Project(self.remote.project).into();
+        let only_here = LegacyScope::Project(self.remote.project).into();
         self.uses(connector, only_here).await;
         let (of, name) = (Named::Connector(connector), name.to_owned());
         self.sets([Change::Name { of, name }]).await;
@@ -665,7 +665,7 @@ async fn one_that_refuses_a_call_keeps_the_tools_that_work_without_a_sign_in() {
 async fn a_thread_only_has_what_its_project_has() {
     let bench = Bench::new().await;
     let thread = bench.remote.start("One").await;
-    let work = For::Group("Work".to_owned()).into();
+    let work = LegacyScope::Group("Work".to_owned()).into();
     bench.uses(bench.tracker, work).await;
     let local_device = &bench.remote.local_device;
     let names = async || {
@@ -714,8 +714,8 @@ async fn one_that_moves_to_every_project_and_back_stays_in_a_thread_that_has_it(
     let project = bench.remote.project;
     for others_have_it in [true, false] {
         let used_in = match others_have_it {
-            true => For::Every,
-            false => For::Project(project),
+            true => LegacyScope::Every,
+            false => LegacyScope::Project(project),
         };
         bench.uses(own, used_in.into()).await;
         let state = async || bench.remote.local_device.state();
@@ -729,7 +729,7 @@ async fn one_that_moves_to_every_project_and_back_stays_in_a_thread_that_has_it(
     }
     assert_eq!(service.times("tools/call"), 2);
 
-    bench.uses(own, For::Project(other).into()).await;
+    bench.uses(own, LegacyScope::Project(other).into()).await;
     bench.thread_has(thread, own, false).await;
     let refused = bench.ask(thread, "tools/call", call("board_find")).await;
     let refused = refused.unwrap_err();

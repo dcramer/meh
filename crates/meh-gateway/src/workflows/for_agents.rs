@@ -13,11 +13,11 @@ use crate::{Result, now_ms, shared::access::is_for};
 use axum::body::Body;
 use meh_link::{
     api::{
-        Ask, Index, Listed, PutAway, ThreadCommand, UsableProfile,
+        Index, Listed, PutAway, ThreadCommand, UsableProfile, WorkerRequest,
         agents::{self, EVERY_DEVICE_TAKES, Has, Offered, has},
-        ask::{self, KnownComputer, KnownThread},
         files::{About, GetEnclosed},
-        order, with_families,
+        gateway_rpc, with_families,
+        worker_rpc::{self, KnownComputer, KnownThread},
     },
     placement::{self, Computer},
     rpc::{RpcError, RpcErrorKind, RpcResult, answer, answer_now, fine, written},
@@ -65,24 +65,26 @@ fn whatever_the_agent_picks() -> Model {
     }
 }
 
-pub async fn answers(agent: &AgentGateway, what: Ask) -> RpcResult {
+pub async fn answers(agent: &AgentGateway, what: WorkerRequest) -> RpcResult {
     let device = agent.device();
     agent.read(|index| may_ask(index, device, &what))?;
     match what {
-        Ask::Computers(computers) => answer_now(computers, |its| {
+        WorkerRequest::Computers(computers) => answer_now(computers, |its| {
             fine(agent.read(|index| known_computers(index, its.project)))
         }),
-        Ask::Profiles(profiles) => answer_now(profiles, |its| {
+        WorkerRequest::Profiles(profiles) => answer_now(profiles, |its| {
             fine(agent.read(|index| usable_profiles(index, device, &its).into()))
         }),
-        Ask::Projects(projects) => answer_now(projects, |its| {
+        WorkerRequest::Projects(projects) => answer_now(projects, |its| {
             fine(agent.read(|index| placement::projects_beside(index, device, its.project)))
         }),
-        Ask::Threads(threads) => answer_now(threads, |its| {
+        WorkerRequest::Threads(threads) => answer_now(threads, |its| {
             fine(agent.read(|index| known_threads(index, device, &its)))
         }),
-        Ask::Start(start) => answer(start, async |its| start_below(agent, its).await).await,
-        Ask::Thread(ask::Thread {
+        WorkerRequest::Start(start) => {
+            answer(start, async |its| start_below(agent, its).await).await
+        }
+        WorkerRequest::Thread(worker_rpc::Thread {
             thread,
             command,
             parcel,
@@ -98,40 +100,48 @@ pub async fn answers(agent: &AgentGateway, what: Ask) -> RpcResult {
             })
             .await
         }
-        Ask::TryExtension(tries) => {
+        WorkerRequest::TryExtension(tries) => {
             answer(tries, |its| agent.try_extension(its.thread, its.folder)).await
         }
-        Ask::ReadPanel(read) => answer(read, |its| agent.read_panel(its.thread, its.panel)).await,
-        Ask::Permission(asked) => answer(asked, |its| agent.ask_permission(its)).await,
-        Ask::ReadSettings(read) => {
+        WorkerRequest::ReadPanel(read) => {
+            answer(read, |its| agent.read_panel(its.thread, its.panel)).await
+        }
+        WorkerRequest::Permission(asked) => answer(asked, |its| agent.ask_permission(its)).await,
+        WorkerRequest::ReadSettings(read) => {
             answer_now(read, |its| agent.read_settings(its.thread, &its.about))
         }
-        Ask::Describe(describe) => agent.describe_thread(describe).await,
-        Ask::Commits(commits) => agent.commits_of(commits).await,
-        Ask::Finished(finished) => pass_on_news(agent, finished).await,
-        Ask::Search(search) => answer(search, async |its| agent.search(&its.search).await).await,
-        Ask::Pr(pr) => {
+        WorkerRequest::Describe(describe) => agent.describe_thread(describe).await,
+        WorkerRequest::Commits(commits) => agent.commits_of(commits).await,
+        WorkerRequest::Finished(finished) => pass_on_news(agent, finished).await,
+        WorkerRequest::Search(search) => {
+            answer(search, async |its| agent.search(&its.search).await).await
+        }
+        WorkerRequest::Pr(pr) => {
             answer(pr, async |its| {
                 let at_most = Duration::from_millis(its.at_most_ms);
                 agent.pull_request(&its.pr, at_most).await
             })
             .await
         }
-        Ask::OpenPr(open) => answer(open, |its| agent.open_pull_request(*its.new)).await,
-        Ask::Pushed(pushed) => {
+        WorkerRequest::OpenPr(open) => answer(open, |its| agent.open_pull_request(*its.new)).await,
+        WorkerRequest::Pushed(pushed) => {
             answer_now(pushed, |its| agent.has_pushed(&its.repository, &its.branch))
         }
-        Ask::ChangePr(change) => {
+        WorkerRequest::ChangePr(change) => {
             answer(change, async |its| {
                 agent.change_pull_request(&its.pr, its.change).await
             })
             .await
         }
-        Ask::WantSkill(want) => answer(want, |its| wanted_skills::wants(agent, its)).await,
-        Ask::GitHubToken(token) => answer_now(token, |_| fine(())),
-        Ask::TurnsUsed(used) => answer_now(used, |its| agent.record_turns(&its)),
-        Ask::Mismatches(found) => answer_now(found, |its| agent.record_mismatches(its)),
-        Ask::Measured(measured) => answer_now(measured, |its| agent.record_measurements(&its)),
+        WorkerRequest::WantSkill(want) => {
+            answer(want, |its| wanted_skills::wants(agent, its)).await
+        }
+        WorkerRequest::GitHubToken(token) => answer_now(token, |_| fine(())),
+        WorkerRequest::TurnsUsed(used) => answer_now(used, |its| agent.record_turns(&its)),
+        WorkerRequest::Mismatches(found) => answer_now(found, |its| agent.record_mismatches(its)),
+        WorkerRequest::Measured(measured) => {
+            answer_now(measured, |its| agent.record_measurements(&its))
+        }
     }
 }
 
@@ -158,8 +168,8 @@ async fn tell_thread(
     }
 }
 
-async fn start_below(agent: &AgentGateway, its: ask::Start) -> Result<DeviceId> {
-    let ask::Start {
+async fn start_below(agent: &AgentGateway, its: worker_rpc::Start) -> Result<DeviceId> {
+    let worker_rpc::Start {
         start,
         from,
         parcel,
@@ -173,8 +183,12 @@ async fn start_below(agent: &AgentGateway, its: ask::Start) -> Result<DeviceId> 
     agent.start_below(*start, from, parcel).await
 }
 
-fn usable_profiles(index: &Index, asker: DeviceId, asked: &ask::Profiles) -> Vec<UsableProfile> {
-    let ask::Profiles { project, only } = *asked;
+fn usable_profiles(
+    index: &Index,
+    asker: DeviceId,
+    asked: &worker_rpc::Profiles,
+) -> Vec<UsableProfile> {
+    let worker_rpc::Profiles { project, only } = *asked;
     let all = placement::profiles(index, project).into_iter();
     let all = all.filter(|(id, _)| only.is_none_or(|only| only == *id));
     let usable = |(id, devices): (ProfileId, Vec<DeviceId>)| {
@@ -199,11 +213,11 @@ fn usable_profiles(index: &Index, asker: DeviceId, asked: &ask::Profiles) -> Vec
     all.map(usable).collect()
 }
 
-async fn pass_on_news(agent: &AgentGateway, news: order::Finished) -> RpcResult {
+async fn pass_on_news(agent: &AgentGateway, news: gateway_rpc::Finished) -> RpcResult {
     let gives_up_when_told = news.finished.line.is_some();
     match agent.tell_parent(news).await {
         Err(gone) if gone.kind == RpcErrorKind::NoThread && !gives_up_when_told => {
-            written::<order::Finished>(())
+            written::<gateway_rpc::Finished>(())
         }
         answer => answer,
     }
@@ -228,7 +242,7 @@ fn known_computers(index: &Index, project: ProjectId) -> Vec<KnownComputer> {
 fn known_threads(
     index: &Index,
     asker: DeviceId,
-    asked: &ask::Threads,
+    asked: &worker_rpc::Threads,
 ) -> BTreeMap<ThreadId, KnownThread> {
     let is_asked = |id| asked.only.as_ref().is_none_or(|only| only.contains(id));
     let related = asked.with_families.then(|| {

@@ -12,7 +12,7 @@ use crate::{
     },
     shared::access::is_in,
 };
-use meh_link::api::{InPanel, Index, Listed, News, There, WorkerInfo};
+use meh_link::api::{Index, Listed, News, PanelItem, There, WorkerInfo};
 use meh_proto::{
     event::PullRequest,
     id::{DeviceId, ThreadId},
@@ -229,7 +229,7 @@ pub fn is_read(step: &mut Step, thread: ThreadId, upto: u64) -> Result<()> {
     put(step, thread, listed)
 }
 
-pub fn is_seen(step: &mut Step, thread: ThreadId, what: &InPanel) -> Result<()> {
+pub fn is_seen(step: &mut Step, thread: ThreadId, what: &PanelItem) -> Result<()> {
     let was = step.index().threads.get(&thread);
     let was = was.ok_or(GatewayError::NoThread)?;
     let mut listed = was.clone();

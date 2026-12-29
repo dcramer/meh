@@ -136,11 +136,11 @@ async fn discovery_tries_next_worker_on_none_and_does_not_overwrite_newer_choice
         worker.reports(office.gateway(), hello(info, BTreeMap::new()));
     }
 
-    let is_find = |what: &What| {
+    let is_find = |what: &GatewayRequest| {
         matches!(
             what,
-            What::Worker(meh_link::api::order::Worker {
-                command: meh_link::api::for_worker::WorkerCommand::FindProjectIcon(_),
+            GatewayRequest::Worker(meh_link::api::gateway_rpc::Worker {
+                command: meh_link::api::worker_commands::WorkerCommand::FindProjectIcon(_),
             })
         )
     };
@@ -232,7 +232,7 @@ async fn add_folder_saves_discovered_icon_for_new_project_only() {
     ));
     let look = office
         .worker
-        .is_asked(|what| matches!(what, What::LookAtFolder(_)))
+        .is_asked(|what| matches!(what, GatewayRequest::LookAtFolder(_)))
         .await;
     office.worker.answers(
         office.gateway(),
@@ -251,7 +251,7 @@ async fn add_folder_saves_discovered_icon_for_new_project_only() {
     );
     let checkout = office
         .worker
-        .is_asked(|what| matches!(what, What::Worker(_)))
+        .is_asked(|what| matches!(what, GatewayRequest::Worker(_)))
         .await;
     office.worker.answers(office.gateway(), checkout, &());
     let added = adding.await.unwrap().unwrap();

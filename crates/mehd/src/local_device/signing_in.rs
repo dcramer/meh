@@ -14,8 +14,8 @@ use meh_daemon_common::{formatting::error_string, native_agents::uses_adapter};
 use meh_link::{
     api::{
         FoundAccount,
-        for_worker::{BeginAgentSignIn, terminal_of_sign_in},
         profiles::Began,
+        worker_commands::{BeginAgentSignIn, terminal_of_sign_in},
     },
     habitat::HabitatKind,
     shared::Profile,

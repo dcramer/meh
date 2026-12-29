@@ -7,7 +7,7 @@ use crate::{
     worker::{Cleanup, OnUnsaved, WorkerError},
 };
 use meh_link::{
-    shared::advanced::TemporaryLimit,
+    shared::limits::TemporaryLimit,
     storage_usage::{CleanupReason, ThreadStorage},
 };
 use meh_proto::{

@@ -6,7 +6,7 @@ use meh_daemon_common::http_stream::{ActivityTracker, StreamRewriter, cancel_on,
 use meh_link::{
     api::{
         files::{About, Had, Wanted},
-        order,
+        gateway_rpc,
     },
     rpc::{RpcError, RpcErrorKind},
 };
@@ -84,7 +84,7 @@ pub async fn passes(
 ) -> Result<(About, Body)> {
     let room = gateway.with(|core| core.view().mine::<State>().room.clone());
     let room = room.takes(&file).await?;
-    let sends = |to| order::SendFile { file, had, to };
+    let sends = |to| gateway_rpc::SendFile { file, had, to };
     let (about, body) = comes(gateway, by, device, sends).await?;
     let holds = Holds {
         rest: body.into_data_stream(),

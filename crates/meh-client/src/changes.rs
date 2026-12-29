@@ -1,7 +1,7 @@
 use crate::{queue::Lane, settings::Wanted, to_thread::ToThread};
 use meh_link::{
     api::{
-        Index, Listed, News, States, SuggestionAct, family,
+        DerivedStates, Index, Listed, News, SuggestionAct, family,
         members::Question,
         notifications::{ClearNotifications, Notifications, ReadNotifications, SeeNotifications},
         permissions::{DeclinePermission, PermissionRequest, PermissionState},
@@ -80,7 +80,7 @@ impl Change {
     pub fn is_quiet(&self) -> bool {
         matches!(
             self,
-            Self::Thread(ToThread::ReadThread(_) | ToThread::SeeInPanel(_))
+            Self::Thread(ToThread::ReadThread(_) | ToThread::MarkPanelSeen(_))
                 | Self::SeeNotifications(_)
                 | Self::NoteOpened(_)
         )
@@ -162,7 +162,7 @@ struct Settings {
     questions: Vec<Question>,
     may_answer: BTreeSet<DeviceId>,
     views: Option<Vec<Place>>,
-    states: Option<States>,
+    states: Option<DerivedStates>,
 }
 
 impl Default for Shown {
@@ -333,7 +333,9 @@ impl Real {
             ToThread::KeepThread(_) => {
                 self.changes(index, thread, |its| its.there.is_stale = false)
             }
-            ToThread::SeeInPanel(asked) => self.changes(index, thread, |its| its.sees(&asked.what)),
+            ToThread::MarkPanelSeen(asked) => {
+                self.changes(index, thread, |its| its.sees(&asked.what))
+            }
             ToThread::ReadThread(asked) => self.read(index, thread, asked.upto, at_ms),
             ToThread::ArchiveThread(_) => {
                 let mut changed = self.happens(index, thread, at_ms, |listed| {
@@ -586,7 +588,7 @@ fn means(told: &ToThread, summary: &Summary) -> Option<EventKind> {
         | ToThread::ReadThread(_)
         | ToThread::RestoreThread(_)
         | ToThread::KeepThread(_)
-        | ToThread::SeeInPanel(_)
+        | ToThread::MarkPanelSeen(_)
         | ToThread::DeleteThread(_)
         | ToThread::EditMessage(_)
         | ToThread::RemoveMessage(_)
@@ -634,7 +636,7 @@ impl Change {
             ToThread::PinThread(PinThread { pinned: true, .. }) => format!("pin {it}"),
             ToThread::PinThread(PinThread { pinned: false, .. }) => format!("unpin {it}"),
             ToThread::ReadThread(_) => format!("mark {it} as read"),
-            ToThread::SeeInPanel(_) => "mark that as seen".into(),
+            ToThread::MarkPanelSeen(_) => "mark that as seen".into(),
             ToThread::MarkUnread(_) => format!("mark {it} as unread"),
             ToThread::ChooseModel(_) => format!("change the model of {it}"),
             ToThread::KeepThread(_) => format!("keep {it}"),
@@ -913,9 +915,9 @@ mod tests {
             problems: vec!["only the gateway knows".into()],
             ..DeviceState::default()
         };
-        bench.index.states = Some(States {
+        bench.index.states = Some(DerivedStates {
             devices: [(device, told.clone())].into(),
-            ..States::default()
+            ..DerivedStates::default()
         });
         let is = |app: &App| app.shown.device(device).is;
         let mut app = App::new(bench);

@@ -7,11 +7,11 @@ use meh_link::{
     api::{
         ErrorCode, Listed,
         connectors::Offers,
-        guide::{GetProjectGuide, ProjectGuide},
+        project_guide::{GetProjectGuide, ProjectGuide},
         threads::{LookInFolder, ThingPage},
         tools::GetConnectorTools,
     },
-    shared::{UsedIn, Whose},
+    shared::{ProjectScope, ToolOwner},
 };
 use meh_proto::{
     artifact::{Artifact, ArtifactRef, Kind},
@@ -198,7 +198,7 @@ async fn what_the_list_says_didnt_change_isnt_asked_again_after_a_drop() {
     let mut bench = Bench::on(&LocalStore::memory());
     bench.store.is_back();
     let id = ConnectorId::made_at(1);
-    let connector = Whose::Connector(id);
+    let connector = ToolOwner::Connector(id);
     bench.index.connector_tools.insert(id, "1".into());
     let shown = bench.store.shows(GetConnectorTools { connector });
     bench.will_say(json!({"tools": []}));
@@ -293,7 +293,7 @@ fn offers(ids: &[&str]) -> Value {
 async fn a_part_shows_until_the_rest_is_there() {
     let mut bench = Bench::on(&LocalStore::memory());
     bench.store.is_back();
-    let shown = bench.store.shows(OffersFor(UsedIn::default()));
+    let shown = bench.store.shows(OffersFor(ProjectScope::default()));
     let many = |all: Offers| all.offers.len();
     bench.will_say(offers(&["linear"]));
     assert_eq!(bench.goes_on().await, ["GetOffers", "GetOffers"]);

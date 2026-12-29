@@ -5,9 +5,10 @@ use crate::{
 };
 use meh_link::{
     api::{
-        WorkerInfo, order,
+        WorkerInfo,
+        background_jobs::{JobKey, JobKind},
+        gateway_rpc,
         tools::ConnectorTools,
-        work::{Key, Kind},
     },
     placement,
     rpc::read,
@@ -84,8 +85,8 @@ fn new_tools_of(view: &View, connector: ConnectorId) -> Option<New> {
     (!is_known && !is_refused).then_some(new)
 }
 
-fn key(connector: ConnectorId) -> Key {
-    Key::new(Kind::ConnectorTools, connector.to_string())
+fn key(connector: ConnectorId) -> JobKey {
+    JobKey::new(JobKind::ConnectorTools, connector.to_string())
 }
 
 pub fn ask_for_new_tools(view: &mut View) {
@@ -111,10 +112,10 @@ async fn describe(gateway: Gateway, connector: ConnectorId) -> Did {
     let Some(new) = gateway.with(|core| new_tools_of(&core.view(), connector)) else {
         return Ok(Next::Never);
     };
-    let what = order::DescribeConnector { connector }.into();
+    let what = gateway_rpc::DescribeConnector { connector }.into();
     let said = gateway.ask_device(None, new.worker, None, what, ANSWERS_WITHIN);
     let said = said.await;
-    let its = said.and_then(|said| Ok(read::<order::DescribeConnector>(said)?));
+    let its = said.and_then(|said| Ok(read::<gateway_rpc::DescribeConnector>(said)?));
     gateway.with(|core| {
         if new_tools_of(&core.view(), connector).as_ref() == Some(&new) {
             let kept = its.and_then(|its| {
@@ -161,7 +162,7 @@ mod tests {
     use meh_daemon_common::mcp::skills::NotWhole;
     use meh_link::{
         api::{
-            ConnectorUse, ConnectorsThere, Report, What, WorkerInfo, settings::Change,
+            ConnectorUse, ConnectorsThere, GatewayRequest, Report, WorkerInfo, settings::Change,
             tools::ConnectorTool,
         },
         rpc::{RpcError, RpcErrorKind},
@@ -206,8 +207,8 @@ mod tests {
         }
     }
 
-    fn to_describe(what: &What) -> bool {
-        matches!(what, What::DescribeConnector(_))
+    fn to_describe(what: &GatewayRequest) -> bool {
+        matches!(what, GatewayRequest::DescribeConnector(_))
     }
 
     fn has_it_at(gateway: &Gateway, command: &str) {
@@ -352,7 +353,7 @@ mod tests {
                 connectors::skills::copy_of_a_skill(&gateway, whose, "skill://notes", "2").await
             })
         };
-        let to_copy = |what: &What| matches!(what, What::CopyOfSkill(_));
+        let to_copy = |what: &GatewayRequest| matches!(what, GatewayRequest::CopyOfSkill(_));
         let no = || RpcError::new(RpcErrorKind::Gone, "it has another version now");
         gateway.unlink(one.id, one.link);
         let fetched = fetches();

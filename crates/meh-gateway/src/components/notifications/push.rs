@@ -9,9 +9,9 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use meh_link::{
     api::{
         Index, News, Why,
+        background_jobs::{JobKey, JobKind},
         notifications::PushRegistration,
         sign_ins::SignInTo,
-        work::{Key, Kind},
     },
     keys::{DeviceKey, Purpose},
     push::{PushAlert, canonical_push_body, seal_alert},
@@ -95,8 +95,8 @@ impl PendingPush {
     }
 }
 
-fn job_key() -> Key {
-    Key::new(Kind::Push, "")
+fn job_key() -> JobKey {
+    JobKey::new(JobKind::Push, "")
 }
 
 fn clear_key(device: DeviceId, collapse_id: &str) -> String {

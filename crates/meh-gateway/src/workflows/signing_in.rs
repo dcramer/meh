@@ -17,7 +17,7 @@ async fn sign_in_to_agent(gateway: Gateway, caller: Caller, asked: SignInToAgent
 mod tests {
     use super::*;
     use crate::bench::{Bench, Laptop, Worker, hello};
-    use meh_link::api::{Scope, What, WorkerCommand, WorkerInfo, mcp::Links};
+    use meh_link::api::{GatewayRequest, Scope, WorkerCommand, WorkerInfo, mcp::Links};
     use meh_proto::{
         extension::{API, InstalledExtension, ONE_SHAPE, Package},
         id::ProfileId,
@@ -70,8 +70,10 @@ mod tests {
                 .unwrap();
             let begins = loop {
                 match atlas.next_order().await.what {
-                    What::State(order) => sent = order.state.extensions.get("pi").cloned(),
-                    What::Worker(its) => {
+                    GatewayRequest::State(order) => {
+                        sent = order.state.extensions.get("pi").cloned()
+                    }
+                    GatewayRequest::Worker(its) => {
                         if let WorkerCommand::BeginAgentSignIn(begins) = its.command {
                             break begins;
                         }

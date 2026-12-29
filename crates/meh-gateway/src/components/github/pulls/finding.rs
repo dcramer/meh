@@ -16,8 +16,9 @@ use crate::{
     log_error, now_ms,
 };
 use meh_link::api::{
-    Index, Pushed, order,
-    work::{Key, Kind},
+    Index, Pushed,
+    background_jobs::{JobKey, JobKind},
+    gateway_rpc,
 };
 use meh_proto::{
     id::{DeviceId, ThreadId},
@@ -57,8 +58,8 @@ pub struct Finding {
 type From = (ThreadId, String);
 type All = BTreeMap<From, Sought>;
 
-fn key() -> Key {
-    Key::new(Kind::PullRequests, "branches")
+fn key() -> JobKey {
+    JobKey::new(JobKind::PullRequests, "branches")
 }
 
 fn all_sought(index: &Index) -> All {
@@ -229,7 +230,7 @@ async fn links(gateway: &Gateway, from: &From, sought: &Sought, id: &PrId) -> Re
         return Ok(());
     }
     let pr = Box::new(known);
-    let what = order::FoundPr { thread: from.0, pr }.into();
+    let what = gateway_rpc::FoundPr { thread: from.0, pr }.into();
     let told = gateway.ask_device(None, sought.worker, None, what, ANSWERS_WITHIN);
     told.await.map(drop)
 }

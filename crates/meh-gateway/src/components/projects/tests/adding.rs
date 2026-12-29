@@ -10,8 +10,8 @@ type Adding = JoinHandle<Result<AddedProject>>;
 
 const DIR: &str = "/srv/api";
 
-fn looks(what: &What) -> bool {
-    matches!(what, What::LookAtFolder(_))
+fn looks(what: &GatewayRequest) -> bool {
+    matches!(what, GatewayRequest::LookAtFolder(_))
 }
 
 fn seen(remote: Option<&str>) -> SeenFolder {
@@ -27,12 +27,12 @@ fn is(project: ProjectId, was_there: bool) -> AddedProject {
     AddedProject { project, was_there }
 }
 
-fn is_told(what: &What) -> bool {
-    matches!(what, What::Worker(_))
+fn is_told(what: &GatewayRequest) -> bool {
+    matches!(what, GatewayRequest::Worker(_))
 }
 
-fn makes(what: &What) -> bool {
-    matches!(what, What::MakeProject(_))
+fn makes(what: &GatewayRequest) -> bool {
+    matches!(what, GatewayRequest::MakeProject(_))
 }
 
 impl Office {

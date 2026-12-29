@@ -5,8 +5,9 @@ use crate::{
 use meh_daemon_common::thread_validation::ThreadValidationError;
 use meh_link::{
     api::{
-        Endpoint, ForThread, Index, PutAway, Starting, TerminalChunk, What,
-        extensions::ExtensionThere, for_worker::WorkerCommand, order, threads::AsksAThread,
+        Endpoint, GatewayRequest, Index, PutAway, Starting, TerminalChunk, ThreadRequest,
+        extensions::ExtensionThere, gateway_rpc, threads::AsksAThread,
+        worker_commands::WorkerCommand,
     },
     placement,
     rpc::{RpcError, RpcRequest as Asks, read},
@@ -34,7 +35,7 @@ pub trait Relay<To>: Endpoint {
 
     fn device(&self, view: &View) -> Result<DeviceId>;
 
-    fn what(self) -> What;
+    fn what(self) -> GatewayRequest;
 
     fn answer(said: Value) -> Result<Self::Answer>;
 }
@@ -97,8 +98,8 @@ impl<R: ThreadRelay> Relay<ToThread> for R {
         where_it_runs(view, self.thread())
     }
 
-    fn what(self) -> What {
-        order::Thread::new(self.thread(), self.command()).into()
+    fn what(self) -> GatewayRequest {
+        gateway_rpc::Thread::new(self.thread(), self.command()).into()
     }
 
     fn answer(said: Value) -> Result<Self::Answer> {
@@ -125,9 +126,9 @@ impl<R: DeviceRelay> Relay<ToDevice> for R {
         Ok(DeviceRelay::device(self))
     }
 
-    fn what(self) -> What {
+    fn what(self) -> GatewayRequest {
         let command = self.command().into();
-        order::Worker { command }.into()
+        gateway_rpc::Worker { command }.into()
     }
 
     fn answer(said: Value) -> Result<Self::Answer> {
@@ -135,10 +136,10 @@ impl<R: DeviceRelay> Relay<ToDevice> for R {
     }
 }
 
-pub fn words(index: &Index, device: DeviceId, what: &What) -> Option<Words> {
+pub fn words(index: &Index, device: DeviceId, what: &GatewayRequest) -> Option<Words> {
     match what {
-        What::Thread(its) => words_for(index, its.thread, &its.command),
-        What::Worker(its) => words_on(index, device, &its.command),
+        GatewayRequest::Thread(its) => words_for(index, its.thread, &its.command),
+        GatewayRequest::Worker(its) => words_on(index, device, &its.command),
         _ => None,
     }
 }
@@ -151,7 +152,7 @@ fn words_on(index: &Index, device: DeviceId, command: &WorkerCommand) -> Option<
     })
 }
 
-fn words_for(index: &Index, thread: ThreadId, command: &ForThread) -> Option<Words> {
+fn words_for(index: &Index, thread: ThreadId, command: &ThreadRequest) -> Option<Words> {
     let did = command.describe()?;
     let listed = index.threads.get(&thread);
     let title = listed.map_or("", |listed| &listed.summary.title);
@@ -188,7 +189,7 @@ async fn tells_again_if_cut_off(
     gateway: &Gateway,
     caller: &Caller,
     device: DeviceId,
-    what: What,
+    what: GatewayRequest,
     within: Duration,
 ) -> Result<Value> {
     let told = tells(gateway, caller, device, what.clone(), within).await;
@@ -207,7 +208,7 @@ pub async fn tells(
     gateway: &Gateway,
     caller: impl Into<RequestedBy>,
     device: DeviceId,
-    what: What,
+    what: GatewayRequest,
     within: Duration,
 ) -> Result<Value> {
     let words = gateway.with(|core| words(core.view().index(), device, &what));
@@ -262,7 +263,7 @@ pub async fn asks_about<R>(
     request: R,
 ) -> Result<R::Reply>
 where
-    R: Asks + Into<What>,
+    R: Asks + Into<GatewayRequest>,
 {
     let device = gateway.with(|core| where_it_runs(&core.view(), thread))?;
     let told = gateway.ask_device(caller, device, None, request.into(), USUAL_WAIT);
@@ -279,7 +280,7 @@ pub async fn asks<R>(
 where
     R: Asks + Into<WorkerCommand>,
 {
-    let what = order::Worker {
+    let what = gateway_rpc::Worker {
         command: request.into(),
     };
     let told = tells(gateway, caller, device, what.into(), within);

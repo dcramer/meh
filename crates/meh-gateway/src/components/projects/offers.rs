@@ -1,7 +1,9 @@
 use super::{State, names::known_as};
 use crate::{Gateway, Result, View, now_ms, shared::access::Caller};
 use meh_link::{
-    api::{FoundRepository, GitHubRepository, for_worker, order, projects::ProjectOffer},
+    api::{
+        FoundRepository, GitHubRepository, gateway_rpc, projects::ProjectOffer, worker_commands,
+    },
     rpc::read,
     shared::State as Settings,
     text_sanitize::on_one_line,
@@ -62,10 +64,10 @@ pub fn found_on(view: &mut View, device: DeviceId) -> Vec<FoundRepository> {
 }
 
 pub async fn looks_on(gateway: &Gateway, caller: &Caller, device: DeviceId) -> Result<()> {
-    let command = for_worker::KnownRepositories {}.into();
-    let what = order::Worker { command }.into();
+    let command = worker_commands::KnownRepositories {}.into();
+    let what = gateway_rpc::Worker { command }.into();
     let found = gateway.ask_device(caller, device, None, what, LOOKS_WITHIN);
-    let found = read::<for_worker::KnownRepositories>(found.await?)?;
+    let found = read::<worker_commands::KnownRepositories>(found.await?)?;
     let found = found.into_iter().filter_map(cleaned);
     let listed = Listed {
         asked_ms: now_ms(),

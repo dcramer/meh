@@ -101,7 +101,7 @@ pub fn told(on: &[Offered], arguments: &Value) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::{api::order::GivenSkill, shared::SkillsFrom};
+    use meh_link::{api::gateway_rpc::GivenSkill, shared::SkillOrigin};
     use serde_json::json;
 
     fn skill(source: &str, name: &str, about: &str) -> Offered {
@@ -109,7 +109,7 @@ mod tests {
             label: source.into(),
             serving: None,
             is: GivenSkill {
-                from: SkillsFrom::Repository(source.replace('-', "/")),
+                from: SkillOrigin::Repository(source.replace('-', "/")),
                 id: name.into(),
                 name: name.into(),
                 about: about.into(),

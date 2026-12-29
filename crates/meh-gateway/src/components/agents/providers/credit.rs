@@ -6,8 +6,8 @@ use crate::{
     shared::{access::Caller, account::refused},
 };
 use meh_link::api::{
+    background_jobs::{JobKey, JobKind},
     provider_keys::{CreditLeft, GetKeysCredit},
-    work::{Key, Kind},
 };
 use meh_proto::id::KeyId;
 use serde_json::Value;
@@ -33,7 +33,7 @@ pub(in super::super) async fn get_credit(
             return Result::Ok(None);
         }
         let learns = learn(gateway.clone(), key, asking);
-        let job = Key::new(Kind::ProviderCredit, key.to_string());
+        let job = JobKey::new(JobKind::ProviderCredit, key.to_string());
         Ok(Some(view.work(|work| work.once(job, LONGEST, learns, now))))
     })?;
     if let Some(asked) = asked {

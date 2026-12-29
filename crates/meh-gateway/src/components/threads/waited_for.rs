@@ -1,7 +1,7 @@
 use super::State;
 use crate::{View, shared::access::is_for};
 use meh_link::{
-    api::{Index, Listed, order},
+    api::{Index, Listed, gateway_rpc},
     pairing::DeviceKind,
     placement,
 };
@@ -44,7 +44,7 @@ fn what_matters(listed: &Listed) -> (DeviceId, Status, Other) {
 fn all_of_others(
     index: &Index,
     hears: impl Fn(DeviceId) -> bool,
-) -> Vec<(DeviceId, order::Others)> {
+) -> Vec<(DeviceId, gateway_rpc::Others)> {
     let are_all_known = has_heard_from_all(index);
     let reaches = |own, other| own == other || placement::shares_a_group(&index.state, own, other);
     let mut all = vec![];
@@ -72,7 +72,7 @@ fn all_of_others(
             .collect();
         if !are.is_empty() {
             let thread = *thread;
-            all.push((on, order::Others { thread, waits, are }));
+            all.push((on, gateway_rpc::Others { thread, waits, are }));
         }
     }
     all

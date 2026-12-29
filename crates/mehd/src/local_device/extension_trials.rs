@@ -11,7 +11,7 @@ use meh_daemon_common::{
     formatting::error_string,
     mcp_servers::{self, ServerConfig},
 };
-use meh_link::{api::ask, pairing::DeviceKind};
+use meh_link::{api::worker_rpc, pairing::DeviceKind};
 use meh_proto::{
     event::EventKind,
     extension::{
@@ -301,7 +301,7 @@ impl LocalDevice {
         thread: ThreadId,
         folder: &str,
     ) -> cli_error::Result<(TriedReport, Vec<String>)> {
-        let asked = ask::TryExtension {
+        let asked = worker_rpc::TryExtension {
             thread,
             folder: folder.to_owned(),
         };

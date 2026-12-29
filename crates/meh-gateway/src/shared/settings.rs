@@ -18,7 +18,7 @@ use meh_daemon_common::secrets::{
 use meh_link::{
     habitat::HabitatKind,
     release::Channel,
-    shared::{Device, Diagnostics, ExportTo, Project, State, Whose, advanced::Advanced},
+    shared::{Device, Diagnostics, ExportTo, Project, State, ToolOwner, limits::SystemLimits},
 };
 use meh_proto::{
     compat_serde,
@@ -454,11 +454,13 @@ impl<'a> StagedSettings<'a> {
         self.unread(PROVIDER_KEY)
     }
 
-    pub fn unread_connectors_and_extensions(&self) -> BTreeSet<Whose> {
+    pub fn unread_connectors_and_extensions(&self) -> BTreeSet<ToolOwner> {
         let connectors = self.unread::<ConnectorId>(CONNECTOR).into_iter();
         let extensions = self.unread::<ExtensionId>(EXTENSION).into_iter();
-        let connectors = connectors.map(Whose::Connector);
-        connectors.chain(extensions.map(Whose::Extension)).collect()
+        let connectors = connectors.map(ToolOwner::Connector);
+        connectors
+            .chain(extensions.map(ToolOwner::Extension))
+            .collect()
     }
 
     pub fn unread_skills(&self) -> BTreeSet<String> {
@@ -638,7 +640,7 @@ fn rows(state: &State) -> BTreeMap<(&'static str, String), String> {
     let agents_wanted =
         (!state.agents_wanted.is_empty()).then(|| only(AGENTS_WANTED, json(&state.agents_wanted)));
     let export = state.export.as_ref().map(|it| only(EXPORT, json(it)));
-    let is_set = state.advanced != Advanced::default();
+    let is_set = state.advanced != SystemLimits::default();
     let advanced = is_set.then(|| only(ADVANCED, json(&state.advanced)));
     of(DEVICE, &state.devices, json)
         .chain(of(PROJECT, &state.projects, project))

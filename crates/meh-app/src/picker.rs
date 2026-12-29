@@ -8,7 +8,7 @@ use meh_client::{
     picker::{self, Choice, Picker},
     project_icon,
 };
-use meh_link::api::extensions::shown::Where;
+use meh_link::api::extensions::view_model::DeviceSelectionView;
 use meh_proto::extension::ExtensionId;
 use std::rc::Rc;
 
@@ -29,7 +29,7 @@ impl Picking {
         self.is_long.then(|| self.picker.searches().to_owned())
     }
 
-    pub fn follows(&mut self, now: impl Fn(ExtensionId) -> Option<Where>) {
+    pub fn follows(&mut self, now: impl Fn(ExtensionId) -> Option<DeviceSelectionView>) {
         self.picker.follows(now);
     }
 

@@ -20,7 +20,7 @@ use meh_link::{
         extensions::{ReadAccount, WriteToAccount, Written},
     },
     listen::encrypt,
-    shared::Whose,
+    shared::ToolOwner,
     tls,
 };
 use meh_proto::{
@@ -266,7 +266,7 @@ fn paged(at: &url::Url, all: &[Value], most: usize) -> Response {
     ([("link", links.join(", "))], Json(&all[start..end])).into_response()
 }
 
-fn whose() -> Whose {
+fn whose() -> ToolOwner {
     SENTRY.parse::<ExtensionId>().unwrap().into()
 }
 

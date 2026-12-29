@@ -5,7 +5,7 @@ use crate::{
     shared::{access::is_in, devices::was_before, repositories, sign_ins},
 };
 use meh_link::{
-    api::{News, WorkerInfo, order},
+    api::{News, WorkerInfo, gateway_rpc},
     placement,
 };
 use meh_proto::id::DeviceId;
@@ -42,7 +42,7 @@ pub fn tell_settings(view: &mut View, workers: Vec<DeviceId>) {
         if !its.knows_mixed_choices {
             state.spell_out_where_its_used();
         }
-        view.send(worker, order::State { state });
+        view.send(worker, gateway_rpc::State { state });
     }
 }
 

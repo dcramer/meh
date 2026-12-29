@@ -49,7 +49,7 @@ fn a_device_gets_only_the_threads_it_asks_for() {
     }
     let known = |project, only: Option<&[ThreadId]>| {
         let only = only.map(|only| only.iter().copied().collect());
-        let asked = ask::Threads {
+        let asked = worker_rpc::Threads {
             project,
             only,
             in_its_group: false,
@@ -84,7 +84,7 @@ fn a_thread_of_another_project_is_only_known_in_exactly_the_same_group() {
         index.threads.insert(thread, its);
     }
     let known = |project, in_its_group| {
-        let asked = ask::Threads {
+        let asked = worker_rpc::Threads {
             project,
             only: None,
             in_its_group,

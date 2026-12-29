@@ -6,7 +6,7 @@ use crate::{
 use gpui_kit::*;
 use meh_link::{
     api::{extensions::AddRepository, settings::Change},
-    shared::SkillsFrom,
+    shared::SkillOrigin,
 };
 use meh_proto::skills::repository_of;
 
@@ -98,7 +98,7 @@ impl Shell {
         }
         let group = setup.group.take();
         self.close_setup(window, cx);
-        let mark = SkillsFrom::Repository(repository.clone()).as_mark();
+        let mark = SkillOrigin::Repository(repository.clone()).as_mark();
         if !self
             .hub
             .read(cx)

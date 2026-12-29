@@ -3,10 +3,9 @@ use crate::{Gateway, Keep, Result, shared::access::Caller};
 use meh_daemon_common::icon_drawing::{draw_png_only, draw_upload};
 use meh_link::{
     api::{
-        Scope,
-        for_worker::FindProjectIcon,
-        order,
+        Scope, gateway_rpc,
         projects::{DiscoverProjectIcon, DiscoveredProjectIcon, SetProjectIcon},
+        worker_commands::FindProjectIcon,
     },
     icons::Icon,
     rpc::RpcError,
@@ -69,7 +68,7 @@ pub(super) async fn discover_project_icon(
     let mut found = None;
     for device in devices {
         let command = FindProjectIcon { project }.into();
-        let what = order::Worker { command }.into();
+        let what = gateway_rpc::Worker { command }.into();
         match asks::<FindProjectIcon>(&gateway, &caller, device, None, what).await {
             Ok(Some(bytes)) => {
                 let drawn = meh_telemetry::blocking(move || draw_png_only(&bytes.0))

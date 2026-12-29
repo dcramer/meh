@@ -19,14 +19,14 @@ use crate::{
 };
 use meh_link::{
     api::{
-        News, Scope, What, WorkerInfo,
+        GatewayRequest, News, Scope, WorkerInfo,
+        background_jobs::{JobKey, JobKind},
         extensions::{
-            AddExtension, ExtensionFrom, GetExtensionPackage, GetExtensions, GetOfferedExtensions,
-            InPieces, OfferedExtension, RunsOn, WriteToAccount, Written, Yours,
+            AddExtension, DeviceScope, ExtensionFrom, GetExtensionPackage, GetExtensions,
+            GetOfferedExtensions, InPieces, OfferedExtension, WriteToAccount, Written, Yours,
         },
         mcp::Links,
         settings::{Change, Grouped},
-        work::{Key, Kind},
     },
     release::Version,
     shared::{Destination, GITHUB, setting::CantSet},
@@ -625,7 +625,7 @@ async fn one_thats_removed_before_its_updated_stays_removed() {
     meh_testing::comes_to_rest().await;
     assert_eq!(its.mark(), old.mark(), "not on trial");
     its.removes();
-    let update = Key::new(Kind::ExtensionUpdates, "");
+    let update = JobKey::new(JobKind::ExtensionUpdates, "");
     let now_ms = crate::now_ms();
     let update = its.bench.gateway.with(|core| {
         let mut view = core.view();
@@ -675,8 +675,8 @@ async fn the_news_has_no_files_and_an_order_for_a_worker_has_them() {
         _ => None,
     });
     assert_eq!(told, Some(None));
-    let has_files = |what: &What| {
-        let What::State(order) = what else {
+    let has_files = |what: &GatewayRequest| {
+        let GatewayRequest::State(order) = what else {
             return false;
         };
         let kept = order.state.extensions.get(TOY);
@@ -860,8 +860,8 @@ async fn a_device_that_doesnt_know_what_one_is_made_for_hears_that_its_off_but_t
     let kept = gateway.index().state.extensions[TOY].clone();
     let hears = |is_on: bool| {
         let kept = kept.clone();
-        move |what: &What| {
-            let What::State(order) = what else {
+        move |what: &GatewayRequest| {
+            let GatewayRequest::State(order) = what else {
                 return false;
             };
             let its = order.state.extensions.get(TOY);
@@ -898,8 +898,8 @@ async fn a_device_that_isnt_chosen_gets_the_view_and_never_the_program() {
     checks.manifest = manifest.to_string().into();
     its.has(checks);
     let hears = |is_on: bool, has_files: bool| {
-        move |what: &What| {
-            let What::State(order) = what else {
+        move |what: &GatewayRequest| {
+            let GatewayRequest::State(order) = what else {
                 return false;
             };
             let its = order.state.extensions.get(TOY);
@@ -926,7 +926,7 @@ async fn a_device_that_isnt_chosen_gets_the_view_and_never_the_program() {
             runs_on,
         })
     };
-    runs_on(RunsOn::tagged("gpu".into())).unwrap();
+    runs_on(DeviceScope::tagged("gpu".into())).unwrap();
     worker.is_asked(hears(false, false)).await;
     assert!(gateway.index().state.has_on(TOY), "it's on for the others");
 
@@ -937,7 +937,7 @@ async fn a_device_that_isnt_chosen_gets_the_view_and_never_the_program() {
     worker.comes_back(gateway);
     Worker::joins(gateway, 3);
     let hears_nothing = "a change to the settings doesn't tell it before it has said hello";
-    let is_state = |what: &What| matches!(what, What::State(_));
+    let is_state = |what: &GatewayRequest| matches!(what, GatewayRequest::State(_));
     assert!(worker.wasnt_asked(is_state), "{hears_nothing}");
     worker.reports(gateway, hello.clone());
     worker.is_asked(hears(true, true)).await;
@@ -945,11 +945,11 @@ async fn a_device_that_isnt_chosen_gets_the_view_and_never_the_program() {
     worker.reports(gateway, says_hello(&[]));
     assert!(worker.wasnt_asked(hears(true, true)), "its GPU is gone");
     let again = its.bench.opened_again().index().state;
-    assert_eq!(again.runs_on(TOY), &RunsOn::tagged("gpu".into()));
-    runs_on(RunsOn::EVERY).unwrap();
+    assert_eq!(again.runs_on(TOY), &DeviceScope::tagged("gpu".into()));
+    runs_on(DeviceScope::EVERY).unwrap();
     assert!(gateway.index().state.runs_on.is_empty());
 
-    let mut but_gpus = RunsOn::EVERY;
+    let mut but_gpus = DeviceScope::EVERY;
     but_gpus.turn_tag("gpu", false);
     runs_on(but_gpus).unwrap();
     worker.comes_back(gateway);
@@ -970,8 +970,8 @@ async fn a_device_that_doesnt_know_commands_keeps_the_rest_of_one_that_got_one()
     let hears = |commands: usize| {
         let kept = kept.clone();
         let account = ours_in(&before.manifest).unwrap().account;
-        move |what: &What| {
-            let What::State(order) = what else {
+        move |what: &GatewayRequest| {
+            let GatewayRequest::State(order) = what else {
                 return false;
             };
             let Some(its) = order.state.extensions.get(TOY) else {

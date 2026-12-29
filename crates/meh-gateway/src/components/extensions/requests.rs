@@ -28,9 +28,9 @@ use meh_link::{
             CheckExtension, ExtensionFrom, GetAccountUser, GetDrawing, GetExtension,
             GetExtensionPackage, GetExtensions, GetOfferedExtensions, OfferedExtensions, PinPage,
             ReadAccount, RemoveRepository, TurnOption, WriteToAccount, Written,
-            shown::{Another, Extensions, Page},
+            view_model::{Another, ExtensionPageView, ExtensionsView},
         },
-        for_worker,
+        worker_commands,
     },
     pairing::Bytes,
     release::Version,
@@ -59,7 +59,7 @@ pub fn routes() -> Routes {
 }
 
 impl DeviceRelay for CheckExtension {
-    type Command = for_worker::CheckExtension;
+    type Command = worker_commands::CheckExtension;
 
     fn device(&self) -> DeviceId {
         self.device
@@ -67,15 +67,23 @@ impl DeviceRelay for CheckExtension {
 
     fn command(&self) -> Self::Command {
         let extension = self.extension.clone();
-        for_worker::CheckExtension { extension }
+        worker_commands::CheckExtension { extension }
     }
 }
 
-pub async fn get_extensions(gateway: Gateway, by: Caller, _: GetExtensions) -> Result<Extensions> {
+pub async fn get_extensions(
+    gateway: Gateway,
+    by: Caller,
+    _: GetExtensions,
+) -> Result<ExtensionsView> {
     gateway.with(|core| Ok(ExtensionViewModel::for_all(&core.view(), &by).list()))
 }
 
-pub async fn get_extension(gateway: Gateway, by: Caller, asked: GetExtension) -> Result<Page> {
+pub async fn get_extension(
+    gateway: Gateway,
+    by: Caller,
+    asked: GetExtension,
+) -> Result<ExtensionPageView> {
     gateway.with(|core| {
         let id = asked.extension;
         let page = ExtensionViewModel::for_one(&core.view(), &by, id.as_str()).page(id);

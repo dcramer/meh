@@ -6,7 +6,7 @@ use meh_client::{
 };
 use meh_link::{
     api::{Index, sign_ins::SignInTo, todos::What},
-    shared::Whose,
+    shared::ToolOwner,
 };
 use meh_proto::id::DeviceId;
 use serde_json::{Value, json};
@@ -43,7 +43,7 @@ fn signs_in_to(row: &Row) -> Option<SignInTo> {
 pub fn view(
     index: &Index,
     own: DeviceId,
-    in_browser: Option<Whose>,
+    in_browser: Option<ToolOwner>,
     history: Option<&History>,
     now: u64,
 ) -> Value {

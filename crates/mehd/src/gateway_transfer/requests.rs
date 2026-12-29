@@ -10,7 +10,7 @@ use meh_daemon_common::{database_copy::DatabaseCopy, operation_lock::OperationLo
 use meh_gateway::{Caller, Gateway, GatewayError, IncomingTransfer, Routes};
 use meh_link::api::{
     Hidden, Moved,
-    moving::{
+    gateway_migration::{
         CancelMove, CheckGateway, CouldBeAt, ExpectGateway, Expected, JoinGateway, MoveGateway,
         MoveOut, SendGateway, SettleMove,
     },

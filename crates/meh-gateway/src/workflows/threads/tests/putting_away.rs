@@ -13,13 +13,13 @@ use crate::{
 };
 use meh_link::api::{
     News, PutAway,
-    ask::Measured,
+    background_jobs::{JobKey, JobKind},
     devices::GetLoad,
     threads::{
         ArchiveThread, DeleteThreads, ExpireThreads, First, LeftAlone, ListArchived, MarkUnread,
         PutAwayAs, RestoreThread, SearchThreads,
     },
-    work::{Key, Kind},
+    worker_rpc::Measured,
 };
 use meh_link::{search::Results, storage_usage::ThreadStorage, system_load::SystemLoad};
 use meh_proto::{
@@ -37,24 +37,27 @@ fn child() -> ThreadId {
     *CHILD
 }
 
-fn is_archived_along(thread: ThreadId) -> impl Fn(&What) -> bool {
-    move |what| matches!(what, What::ArchiveWithParent(its) if its.thread == thread)
+fn is_archived_along(thread: ThreadId) -> impl Fn(&GatewayRequest) -> bool {
+    move |what| matches!(what, GatewayRequest::ArchiveWithParent(its) if its.thread == thread)
 }
 
-pub(super) fn is_told_about(thread: ThreadId, command: ThreadCommand) -> impl Fn(&What) -> bool {
-    let command = ForThread::from(command);
-    move |what| matches!(what, What::Thread(its) if its.thread == thread && its.command == command)
+pub(super) fn is_told_about(
+    thread: ThreadId,
+    command: ThreadCommand,
+) -> impl Fn(&GatewayRequest) -> bool {
+    let command = ThreadRequest::from(command);
+    move |what| matches!(what, GatewayRequest::Thread(its) if its.thread == thread && its.command == command)
 }
 
-pub(super) fn deletes(thread: ThreadId) -> impl Fn(&What) -> bool {
+pub(super) fn deletes(thread: ThreadId) -> impl Fn(&GatewayRequest) -> bool {
     is_told_about(thread, ThreadCommand::Delete)
 }
 
-fn is_restored(thread: ThreadId) -> impl Fn(&What) -> bool {
+fn is_restored(thread: ThreadId) -> impl Fn(&GatewayRequest) -> bool {
     is_told_about(thread, ThreadCommand::Restore)
 }
 
-fn archives() -> impl Fn(&What) -> bool {
+fn archives() -> impl Fn(&GatewayRequest) -> bool {
     is_told(ThreadCommand::Archive)
 }
 
@@ -122,8 +125,8 @@ impl Home {
         self.near.refuses(&self.gateway, order, why);
     }
 
-    async fn tries_again(&self, of: Kind) {
-        let key = Key::new(of, self.near.id.to_string());
+    async fn tries_again(&self, of: JobKind) {
+        let key = JobKey::new(of, self.near.id.to_string());
         let under_way = |core: &mut Core| core.view().work(|work| work.joins(&key));
         if let Some(under_way) = self.gateway.with(under_way) {
             soon(under_way.ends()).await.unwrap_err();
@@ -286,7 +289,7 @@ async fn a_device_that_cant_delete_a_thread_is_asked_again_and_the_thread_stays_
     meh_testing::until(left, |left| *left == [home.start.id]).await;
     home.lists();
     assert!(!home.is_listed(home.start.id));
-    home.tries_again(Kind::Deletions).await;
+    home.tries_again(JobKind::Deletions).await;
     let order = home.near.is_asked(deletes(home.start.id)).await;
     home.deleted(&home.near, order, home.start.id, vec![]);
     assert!(home.bench.still_to_delete(home.near.id).is_empty());
@@ -398,7 +401,7 @@ async fn an_archive_its_device_couldnt_do_is_tried_again_until_someone_restores_
         home.refuses(order);
         home.lists();
         assert_eq!(home.archived(thread), Some(Archived::ByHand));
-        home.tries_again(Kind::Archiving).await;
+        home.tries_again(JobKind::Archiving).await;
     }
     let order = home.near.is_asked(archives()).await;
     home.refuses(order);
@@ -573,7 +576,7 @@ async fn a_deleted_thread_isnt_found_by_its_words() {
     let mut answers = searches(&home.gateway, &home.someone().into(), &search);
     let order = home
         .near
-        .is_asked(|what| matches!(what, What::Search(_)))
+        .is_asked(|what| matches!(what, GatewayRequest::Search(_)))
         .await;
     let found = [home.start.id, child()]
         .map(|thread| json!({"thread": thread, "seq": 1, "at_ms": 1, "line": "the race"}));
@@ -706,7 +709,7 @@ async fn a_trail_goes_once_apps_no_longer_list_its_thread() {
     home.says(&home.near, thread, home.its());
     let read = threads::read_trail(home.gateway.clone(), home.someone(), ReadTrail { thread });
     let read = tokio::spawn(read);
-    let asks = |what: &What| matches!(what, What::Trail(_));
+    let asks = |what: &GatewayRequest| matches!(what, GatewayRequest::Trail(_));
     let order = home.near.is_asked(asks).await;
     home.near
         .answers(&home.gateway, order, &ActivityLog::default());

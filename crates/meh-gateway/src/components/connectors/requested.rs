@@ -21,7 +21,9 @@ use meh_link::{
     },
     rpc::RpcError,
     servers::{host_in_sight, plain_name},
-    shared::{Connector, McpServer, Project, ProjectAccess, State as Settings, UsedIn, Whose},
+    shared::{
+        Connector, McpServer, Project, ProjectAccess, ProjectScope, State as Settings, ToolOwner,
+    },
     text_sanitize::on_one_line,
 };
 use meh_proto::{
@@ -199,8 +201,8 @@ impl<'a> Requested<'a> {
         })
     }
 
-    fn used_in(&self) -> UsedIn {
-        UsedIn::only_in(self.id, self.project)
+    fn used_in(&self) -> ProjectScope {
+        ProjectScope::only_in(self.id, self.project)
     }
 
     fn goes_to(&self) -> String {
@@ -336,7 +338,7 @@ fn extension_names<'a>(
 ) -> impl Iterator<Item = String> + 'a {
     let is_visible = move |extension: &str| {
         let used_in = extension.parse().ok();
-        let used_in = used_in.and_then(|its| settings.used_in(Whose::Extension(its)));
+        let used_in = used_in.and_then(|its| settings.used_in(ToolOwner::Extension(its)));
         used_in.is_none_or(|its| its.access_of(id, project) != ProjectAccess::Elsewhere)
     };
     let all = settings.extensions.iter();
@@ -382,10 +384,10 @@ fn state_for_agents(missing: Option<&str>) -> String {
     }
 }
 
-fn awaits(id: ConnectorId, missing: Option<&str>) -> Option<Whose> {
+fn awaits(id: ConnectorId, missing: Option<&str>) -> Option<ToolOwner> {
     let is_for_them = [NEEDS_SIGN_IN, NEEDS_KEY, WAS_REFUSED];
     let missing = missing.filter(|its| is_for_them.contains(its));
-    missing.map(|_| Whose::Connector(id))
+    missing.map(|_| ToolOwner::Connector(id))
 }
 
 pub(super) fn prompt(

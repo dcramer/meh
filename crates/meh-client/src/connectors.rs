@@ -14,7 +14,7 @@ use meh_link::{
         Index,
         connectors::{self as api, ConnectorState, Needs, OfferFrom, Trouble},
     },
-    shared::{AccountFacts, Connector, McpServer, State, UsedIn, Whose},
+    shared::{AccountSummary, Connector, McpServer, ProjectScope, State, ToolOwner},
 };
 use meh_proto::{
     extension::ExtensionId,
@@ -28,7 +28,7 @@ use way_in::{cant_sign_in, in_the_menu, way_in};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
-    pub id: Whose,
+    pub id: ToolOwner,
     pub name: String,
     pub address: String,
     pub leads_to: LeadsTo,
@@ -71,7 +71,7 @@ pub fn rows(index: &Index) -> Vec<Row> {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct InAProject {
-    pub whose: Whose,
+    pub whose: ToolOwner,
     pub name: String,
     pub leads_to: LeadsTo,
     pub site: Option<String>,
@@ -91,7 +91,7 @@ pub fn not_in_a_project(index: &Index, project: ProjectId) -> Vec<InAProject> {
     all
 }
 
-fn is_for(index: &Index, whose: Whose, project: ProjectId) -> bool {
+fn is_for(index: &Index, whose: ToolOwner, project: ProjectId) -> bool {
     let its = index.state.used_in(whose);
     let project = index.state.projects.get(&project).map(|it| (project, it));
     its.zip(project)
@@ -112,7 +112,7 @@ fn all_for(index: &Index, project: ProjectId) -> Vec<InAProject> {
     });
     let extensions = state.about_each().filter(|(id, _)| state.has_on(id));
     let extensions = extensions.filter_map(|(id, its)| {
-        let whose = Whose::Extension(id.parse().ok()?);
+        let whose = ToolOwner::Extension(id.parse().ok()?);
         if !its.is_used_in_projects() {
             return None;
         }
@@ -141,14 +141,14 @@ fn all_for(index: &Index, project: ProjectId) -> Vec<InAProject> {
     all
 }
 
-pub fn limited_to(state: &State, used_in: &UsedIn) -> Option<String> {
+pub fn limited_to(state: &State, used_in: &ProjectScope) -> Option<String> {
     (!used_in.projects).then(|| used_in.words(state))
 }
 
-pub fn state(index: &Index, whose: Whose) -> Option<&ConnectorState> {
+pub fn state(index: &Index, whose: ToolOwner) -> Option<&ConnectorState> {
     match whose {
-        Whose::Connector(id) => index.connectors.get(&id),
-        Whose::Extension(id) => index.services.get(id.as_str()),
+        ToolOwner::Connector(id) => index.connectors.get(&id),
+        ToolOwner::Extension(id) => index.services.get(id.as_str()),
     }
 }
 
@@ -167,17 +167,17 @@ pub fn who_uses(index: &Index, id: &str) -> Option<String> {
     }
 }
 
-pub fn row_of(index: &Index, whose: Whose) -> Option<Row> {
+pub fn row_of(index: &Index, whose: ToolOwner) -> Option<Row> {
     match whose {
-        Whose::Connector(id) => Some(row(index, id, index.state.connectors.get(&id)?)),
-        Whose::Extension(id) => {
+        ToolOwner::Connector(id) => Some(row(index, id, index.state.connectors.get(&id)?)),
+        ToolOwner::Extension(id) => {
             let about = index.state.about(id.as_str());
             let about = about.filter(|_| index.state.has_on(id.as_str()))?;
             let server = index.state.signs_in_to(id)?;
             let its = Connector {
                 name: index.state.extension_name(id.as_str()),
                 server,
-                used_in: UsedIn::default(),
+                used_in: ProjectScope::default(),
             };
             Some(drawn(index, whose, &its, about.account.as_ref()))
         }
@@ -188,7 +188,12 @@ pub fn row(index: &Index, id: ConnectorId, connector: &Connector) -> Row {
     drawn(index, id.into(), connector, None)
 }
 
-fn drawn(index: &Index, id: Whose, connector: &Connector, account: Option<&AccountFacts>) -> Row {
+fn drawn(
+    index: &Index,
+    id: ToolOwner,
+    connector: &Connector,
+    account: Option<&AccountSummary>,
+) -> Row {
     let state = state(index, id).cloned();
     let state = state.unwrap_or_else(|| unheard_of(index, id, connector));
     let way_in = way_in(index, connector, account, &state, now_ms());
@@ -219,10 +224,10 @@ fn drawn(index: &Index, id: Whose, connector: &Connector, account: Option<&Accou
     }
 }
 
-fn unheard_of(index: &Index, id: Whose, connector: &Connector) -> ConnectorState {
+fn unheard_of(index: &Index, id: ToolOwner, connector: &Connector) -> ConnectorState {
     let is_signed_in = match id {
-        Whose::Connector(id) => index.sign_ins.contains_key(&id),
-        Whose::Extension(id) => index.state.is_signed_in(id),
+        ToolOwner::Connector(id) => index.sign_ins.contains_key(&id),
+        ToolOwner::Extension(id) => index.state.is_signed_in(id),
     };
     let signs_in = matches!(connector.server, McpServer::Http { sign_in: true, .. });
     ConnectorState {
@@ -322,7 +327,7 @@ fn place(index: &Index, file: &str, on: DeviceId, project: Option<ProjectId>) ->
 pub struct JustAdded {
     pub id: ConnectorId,
     pub offer: Option<api::Offer>,
-    pub used_in: UsedIn,
+    pub used_in: ProjectScope,
 }
 
 impl JustAdded {
@@ -371,11 +376,11 @@ impl Shown {
 pub fn shown(
     index: &Index,
     offers: &[api::Offer],
-    adds_to: &UsedIn,
+    adds_to: &ProjectScope,
     just_added: &[JustAdded],
 ) -> Shown {
     let is_taken = |offer: &api::Offer| {
-        let own = offer.is_for.clone().map(UsedIn::from);
+        let own = offer.is_for.clone().map(ProjectScope::from);
         let used_in = own.as_ref().unwrap_or(adds_to);
         let is_it = |its: &api::Offer| its.id == offer.id;
         let mut added = just_added.iter();
@@ -392,7 +397,7 @@ pub fn shown(
 }
 
 fn with_just_added(index: &Index, just_added: &[JustAdded]) -> Vec<Row> {
-    let is_new = |id: Whose| just_added.iter().any(|it| Whose::from(it.id) == id);
+    let is_new = |id: ToolOwner| just_added.iter().any(|it| ToolOwner::from(it.id) == id);
     let before = rows(index).into_iter().filter(|row| !is_new(row.id));
     let new = just_added.iter().filter_map(|it| {
         let there = index.state.connectors.get(&it.id);
@@ -412,7 +417,7 @@ mod tests {
         },
         keys::DeviceKey,
         pairing::{DeviceKind, Introduction},
-        shared::{For, McpServer, Project},
+        shared::{LegacyScope, McpServer, Project},
     };
     use meh_proto::extension::{InstalledExtension, Package};
     use serde_json::json;
@@ -429,7 +434,7 @@ mod tests {
     pub(super) fn with(server: McpServer) -> (Index, ConnectorId) {
         let (mut index, id) = (Index::default(), ConnectorId::made_at(1));
         let name = "Linear".to_owned();
-        let is_for = For::Every;
+        let is_for = LegacyScope::Every;
         let connector = Connector {
             name,
             server,
@@ -587,7 +592,7 @@ mod tests {
         JustAdded {
             id,
             offer: Some(offer),
-            used_in: For::Group("Work".into()).into(),
+            used_in: LegacyScope::Group("Work".into()).into(),
         }
     }
 
@@ -657,12 +662,12 @@ mod tests {
             JustAdded {
                 id: ConnectorId::made_at(7),
                 offer: None,
-                used_in: UsedIn::default(),
+                used_in: ProjectScope::default(),
             },
         ];
         let offers = [known("Notion"), known("Sentry"), found("board", from)];
-        let work = For::Group("Work".into()).into();
-        let for_others = shown(&index, &offers, &UsedIn::default(), &just_added);
+        let work = LegacyScope::Group("Work".into()).into();
+        let for_others = shown(&index, &offers, &ProjectScope::default(), &just_added);
         assert!(for_others.still_offers("known-sentry"), "Work alone has it");
         let check = |index: &Index| {
             let there = shown(index, &offers, &work, &just_added);
@@ -681,12 +686,12 @@ mod tests {
             let connector = Connector {
                 name: name.into(),
                 server: remote(true),
-                used_in: UsedIn::default(),
+                used_in: ProjectScope::default(),
             };
             index.state.connectors.insert(id, connector);
             check(&index);
         }
-        let there = shown(&index, &offers, &UsedIn::default(), &[]);
+        let there = shown(&index, &offers, &ProjectScope::default(), &[]);
         assert_eq!(
             there.all_offers().count(),
             3,
@@ -718,7 +723,7 @@ mod tests {
             with_a_key(in_repository(Some(project)), "theirs"),
             found("new", OfferFrom::Unknown),
         ];
-        let there = shown(&index, &offers, &UsedIn::default(), &[]);
+        let there = shown(&index, &offers, &ProjectScope::default(), &[]);
         assert_eq!(names(&there.offers), ["Linear", "Notion"]);
         let keys = |offers: &[Offer]| {
             let keys = offers.iter().map(Offer::brings_its_key_from);
@@ -751,7 +756,7 @@ mod tests {
             ..Project::default()
         };
         index.state.projects.insert(project, web);
-        let mut add = |at, name: &str, is_for: For| {
+        let mut add = |at, name: &str, is_for: LegacyScope| {
             let connector = Connector {
                 name: name.into(),
                 server: remote(false),
@@ -761,10 +766,10 @@ mod tests {
             index.state.connectors.insert(id, connector);
             id
         };
-        let own = add(2, "Sentry", For::Project(project));
-        let shadowed = add(3, "Sentry", For::Every);
-        let works = add(4, "board", For::Group("Work".into()));
-        add(5, "Notes", For::Group("Home".into()));
+        let own = add(2, "Sentry", LegacyScope::Project(project));
+        let shadowed = add(3, "Sentry", LegacyScope::Every);
+        let works = add(4, "board", LegacyScope::Group("Work".into()));
+        add(5, "Notes", LegacyScope::Group("Home".into()));
         index.state.share_connectors();
         let seen = |index: &Index| {
             let all = differing_in(index, project).into_iter();
@@ -803,7 +808,7 @@ mod tests {
             };
             index.state.show(&turned, 1).unwrap();
         };
-        let uses = |index: &mut Index, turn: fn(&mut UsedIn)| {
+        let uses = |index: &mut Index, turn: fn(&mut ProjectScope)| {
             turn(&mut index.state.connectors.get_mut(&linear).unwrap().used_in);
             index.state.share_connectors();
         };
@@ -841,7 +846,7 @@ mod tests {
         let another = Connector {
             name: "Board".into(),
             server: remote(false),
-            used_in: UsedIn::default(),
+            used_in: ProjectScope::default(),
         };
         let connectors = &mut index.state.connectors;
         connectors.insert(ConnectorId::made_at(2), another);
@@ -855,7 +860,7 @@ mod tests {
         assert!(shown[0].was_never_signed_in && !shown[1].was_never_signed_in);
     }
 
-    fn acme(client: &str, server: &str) -> (Index, Whose) {
+    fn acme(client: &str, server: &str) -> (Index, ToolOwner) {
         let ours = json!({"api": 11, "name": "Acme", "icon": "box", "account": {
             "authorize": "https://acme.dev/authorize", "token": "https://acme.dev/token",
             "client": client, "hosts": {"mcp.acme.dev": "Bearer"},
@@ -868,12 +873,12 @@ mod tests {
         let (mut index, id) = (Index::default(), "own:acme");
         let kept = InstalledExtension::without_files(&package);
         index.state.extensions.insert(id.to_owned(), kept);
-        (index, Whose::Extension(id.parse().unwrap()))
+        (index, ToolOwner::Extension(id.parse().unwrap()))
     }
 
     const ACME: &str = "https://mcp.acme.dev/mcp";
 
-    fn seen(index: &mut Index, whose: Whose, state: ConnectorState) -> Row {
+    fn seen(index: &mut Index, whose: ToolOwner, state: ConnectorState) -> Row {
         index.services.insert(whose.to_string(), state);
         row_of(index, whose).unwrap()
     }

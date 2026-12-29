@@ -13,9 +13,10 @@ use crate::{
 use axum::body::to_bytes;
 use meh_link::{
     api::{
-        Ask, HeldMessage, PutAway, ask,
+        HeldMessage, PutAway, WorkerRequest,
         members::{RemoveDevice, ReplaceDevice, ResumeDevice, SuspendDevice},
         threads::{ArchiveThread, GetBlob, SendPaused},
+        worker_rpc,
     },
     icons::sum_of,
     pairing::DeviceKind,
@@ -169,7 +170,7 @@ impl Queue {
 
     fn telling(&self, at: u64, words: &str) -> JoinHandle<PutAway> {
         let (gateway, far) = (self.home.gateway.clone(), self.home.far.id);
-        let what = Ask::Thread(ask::Thread {
+        let what = WorkerRequest::Thread(worker_rpc::Thread {
             thread: self.home.start.id,
             command: tell(at, words),
             parcel: None,
@@ -271,10 +272,10 @@ impl Queue {
     pub(super) async fn comes(&mut self) -> Came {
         loop {
             let order = self.home.near.next_order().await;
-            let What::Thread(its) = order.what else {
+            let GatewayRequest::Thread(its) = order.what else {
                 continue;
             };
-            let ForThread::ThreadCommand(command) = its.command else {
+            let ThreadRequest::ThreadCommand(command) = its.command else {
                 continue;
             };
             return Came {
@@ -287,7 +288,7 @@ impl Queue {
 
     pub(super) async fn nothing_comes(&mut self) {
         meh_testing::comes_to_rest().await;
-        let told = |what: &What| matches!(what, What::Thread(_));
+        let told = |what: &GatewayRequest| matches!(what, GatewayRequest::Thread(_));
         assert!(self.home.near.wasnt_asked(told));
     }
 
@@ -424,7 +425,7 @@ async fn one_thread_that_is_stuck_doesnt_hold_up_another() {
     let mut came = BTreeSet::new();
     while came.len() < threads.len() {
         let order = queue.home.near.next_order().await;
-        if let What::Thread(its) = order.what {
+        if let GatewayRequest::Thread(its) = order.what {
             came.insert(its.thread);
         }
     }
@@ -1025,7 +1026,7 @@ async fn files_are_refused_while_the_device_is_off_and_reopen_nothing() {
         asked_by: Some(queue.home.far.id),
         seen: None,
     };
-    let parcel = Parcel {
+    let parcel = FileBundle {
         id: ParcelId::made_at(1),
         from: parent().thread,
         files: vec![],

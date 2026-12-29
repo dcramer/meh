@@ -6,11 +6,11 @@ use crate::{
 };
 use meh_link::api::devices::GetCloneFolders;
 use meh_link::api::devices::GetIndex;
-use meh_link::api::guide::GetGuideFile;
-use meh_link::api::guide::GetGuidePart;
-use meh_link::api::moving::CheckGateway;
+use meh_link::api::gateway_migration::CheckGateway;
 use meh_link::api::permissions::GetPermission;
 use meh_link::api::profiles::GetAccounts;
+use meh_link::api::project_guide::GetGuideFile;
+use meh_link::api::project_guide::GetGuidePart;
 use meh_link::api::projects::GetProjectOffers;
 use meh_link::api::projects::GetUnstarted;
 use meh_link::api::skill_sources::ReadSkill;
@@ -31,19 +31,19 @@ use meh_link::{
     api::{
         Index,
         activity::GetActivity,
+        background_jobs::{JobKey, JobKind},
         connectors::{GetConnector, GetOffers},
         devices::GetLoad,
         extensions::{GetExtension, GetExtensions},
         family,
-        guide::GetProjectGuide,
         notifications::ListNotifications,
+        project_guide::GetProjectGuide,
         provider_keys::{GetKeysCredit, GetKeysModels},
         threads::{CountExpiring, ListArchived, ListThings},
         tools::GetConnectorTools,
         usage::{GetThreadUsage, GetUsage},
-        work::{Key, Kind},
     },
-    shared::Whose,
+    shared::ToolOwner,
 };
 use meh_proto::id::ThreadId;
 use serde::Serialize;
@@ -105,7 +105,7 @@ fn with_those_below(index: &Index, thread: ThreadId) -> Vec<(ThreadId, Option<u6
 }
 
 fn repositories(index: &Index) -> impl Serialize {
-    let is_one = |key: &Key| matches!(key.of, Kind::ExtensionRepositories);
+    let is_one = |key: &JobKey| matches!(key.of, JobKind::ExtensionRepositories);
     let work = index.work.iter().filter(|(key, _)| is_one(key));
     let troubles = work.filter_map(|(key, its)| Some((key.clone(), its.trouble.clone()?)));
     let sources = index.skill_sources.iter();
@@ -129,11 +129,11 @@ known! {
         _ => Version::newest(),
     };
     GetConnectorTools: |it, index| match it.connector {
-        Whose::Connector(id) => match index.connector_tools.get(&id) {
+        ToolOwner::Connector(id) => match index.connector_tools.get(&id) {
             Some(sum) if !sum.is_empty() => Version::of_sum(sum),
             _ => Version::newest(),
         },
-        Whose::Extension(id) => Version::newest_of(index.services.get(id.as_str())),
+        ToolOwner::Extension(id) => Version::newest_of(index.services.get(id.as_str())),
     };
     GetKeysCredit: |it, index| Version::newest_of(ends_of(&index.state, it.key));
     GetKeysModels: |it, index| Version::newest_of(what_models_depend_on(&index.state, it.key));

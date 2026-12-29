@@ -1,6 +1,6 @@
 use super::*;
 use crate::bench::{Bench, Worker};
-use meh_link::{api::What, keys::DeviceKey};
+use meh_link::{api::GatewayRequest, keys::DeviceKey};
 
 fn at(gpu: &Worker, address: String) -> Moved {
     Moved {
@@ -22,7 +22,8 @@ async fn its_database_goes_once_and_only_to_who_takes_over() {
     let size = database.size().unwrap();
     let (hands, to) = (gateway.clone(), gpu.id);
     let handing = tokio::spawn(async move { hands.send_database(to, there, database).await });
-    let takes = |what: &What| matches!(what, What::TakeOver(take) if take.size == size);
+    let takes =
+        |what: &GatewayRequest| matches!(what, GatewayRequest::TakeOver(take) if take.size == size);
     let order = gpu.is_asked(takes).await;
     assert!(gateway.take_database(other.id).await.is_err());
     let body = gateway.take_database(gpu.id).await.unwrap();

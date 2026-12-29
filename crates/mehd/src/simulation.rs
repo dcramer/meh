@@ -19,7 +19,7 @@ use crate::{
 };
 use meh_daemon_common::home::Home;
 use meh_link::{
-    api::{Ask, HeardPr, Report, ask},
+    api::{HeardPr, Report, WorkerRequest, worker_rpc},
     rpc::{RpcError, RpcErrorKind, written},
     shared::{AUTO_FIX, GITHUB, Setup, State},
 };
@@ -399,7 +399,9 @@ async fn be_its_gateway(local_device: LocalDevice, github: FakeGitHub) {
             continue;
         };
         let answer = match what {
-            Ask::Pr(its) => written::<ask::Pr>(github.look_at(its.pr.number()).unwrap()),
+            WorkerRequest::Pr(its) => {
+                written::<worker_rpc::Pr>(github.look_at(its.pr.number()).unwrap())
+            }
             _ => Err(RpcError::new(RpcErrorKind::Unreachable, "not in this test")),
         };
         local_device.resolve_query(ask, Some(answer));

@@ -32,7 +32,7 @@ use meh_daemon_common::{
 };
 use meh_link::{
     api::Asks,
-    shared::{Setup, advanced::Advanced},
+    shared::{Setup, limits::SystemLimits},
 };
 use meh_proto::{
     content::{Block, Data, INLINE_LIMIT, texts},
@@ -896,11 +896,11 @@ impl Store {
             .unwrap_or_default())
     }
 
-    pub fn advanced(&self) -> Result<Advanced> {
+    pub fn advanced(&self) -> Result<SystemLimits> {
         self.setting(ADVANCED)
     }
 
-    pub fn set_advanced(&self, advanced: &Advanced) -> Result<()> {
+    pub fn set_advanced(&self, advanced: &SystemLimits) -> Result<()> {
         self.set_setting(ADVANCED, advanced)
     }
 
@@ -1038,9 +1038,9 @@ impl Store {
         last: u64,
         tools: &BTreeMap<String, Vec<String>>,
         limit: usize,
-    ) -> Result<meh_link::api::order::WidgetStepsReply> {
+    ) -> Result<meh_link::api::gateway_rpc::WidgetStepsReply> {
         if tools.is_empty() || limit == 0 || first > last {
-            return Ok(meh_link::api::order::WidgetStepsReply {
+            return Ok(meh_link::api::gateway_rpc::WidgetStepsReply {
                 events: vec![],
                 complete: true,
             });
@@ -1112,7 +1112,7 @@ impl Store {
             }
         }
         events.reverse();
-        Ok(meh_link::api::order::WidgetStepsReply { events, complete })
+        Ok(meh_link::api::gateway_rpc::WidgetStepsReply { events, complete })
     }
 
     pub fn delete_tool_call(&self, thread: ThreadId, id: &str) -> Result<()> {

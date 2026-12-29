@@ -10,29 +10,29 @@ use meh_link::{
         tools::GetConnectorTools,
     },
     client::ClientError,
-    shared::{UsedIn, Whose},
+    shared::{ProjectScope, ToolOwner},
 };
 
-pub fn page_of(index: &Index, connector: Whose) -> Option<GetConnector> {
+pub fn page_of(index: &Index, connector: ToolOwner) -> Option<GetConnector> {
     let has_a_page = state(index, connector).is_some_and(|its| !its.page.is_empty());
     has_a_page.then_some(GetConnector { connector })
 }
 
 pub fn tools_of(
     index: &Index,
-    connector: Whose,
+    connector: ToolOwner,
     page: Option<&ConnectorPage>,
 ) -> Option<GetConnectorTools> {
     let sum = match connector {
-        Whose::Connector(id) => index.connector_tools.get(&id),
-        Whose::Extension(_) => page.map(|page| &page.described),
+        ToolOwner::Connector(id) => index.connector_tools.get(&id),
+        ToolOwner::Extension(_) => page.map(|page| &page.described),
     };
     let has_some = sum.is_some_and(|sum| !sum.is_empty());
     has_some.then_some(GetConnectorTools { connector })
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct OffersFor(pub UsedIn);
+pub struct OffersFor(pub ProjectScope);
 
 impl Query for OffersFor {
     type Answer = Offers;

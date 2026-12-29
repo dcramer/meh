@@ -6,7 +6,7 @@ use crate::{
         api::{Goes, Listener, asks_about, where_it_runs},
     },
 };
-use meh_link::api::{ThreadNews, order, threads::FollowThread};
+use meh_link::api::{ThreadNews, gateway_rpc, threads::FollowThread};
 use meh_proto::{
     event::{Event, EventKind, Live, StepStatus},
     id::{DeviceId, ThreadId},
@@ -200,7 +200,7 @@ pub fn follow(view: &mut View) {
     }
     for (thread, on) in moved {
         let watch = true;
-        view.send(on, order::Watch { thread, watch });
+        view.send(on, gateway_rpc::Watch { thread, watch });
         let followed = &mut view.mine_mut::<State>().followed.0;
         if let Some(watched) = followed.get_mut(&thread) {
             watched.on = on;
@@ -243,7 +243,7 @@ pub fn disconnected(view: &mut View, device: DeviceId) {
 pub fn says_whats_there(view: &mut View, device: DeviceId) {
     for thread in followed_on(view, device) {
         let watch = true;
-        view.send(device, order::Watch { thread, watch });
+        view.send(device, gateway_rpc::Watch { thread, watch });
     }
     wakes(view, device, &Wake::Back);
 }
@@ -281,7 +281,7 @@ impl Following {
             let (is_first, wake) = (watched.by == 1, watched.wake.subscribe());
             if is_first {
                 let watch = true;
-                view.send(device, order::Watch { thread, watch });
+                view.send(device, gateway_rpc::Watch { thread, watch });
             }
             Result::Ok(wake)
         })?;
@@ -453,7 +453,7 @@ impl Following {
 
     async fn asks<R>(&mut self, request: R) -> Result<R::Reply>
     where
-        R: meh_link::rpc::RpcRequest + Into<meh_link::api::What>,
+        R: meh_link::rpc::RpcRequest + Into<meh_link::api::GatewayRequest>,
     {
         asks_about(&self.gateway, &self.caller, self.asked.thread, request).await
     }
@@ -464,7 +464,7 @@ impl Following {
             && self.is_far_behind()?
         {
             let before = None;
-            let turns = order::Turns {
+            let turns = gateway_rpc::Turns {
                 thread,
                 before,
                 limit,
@@ -493,7 +493,7 @@ impl Following {
             }
         }
         loop {
-            let read = order::Read {
+            let read = gateway_rpc::Read {
                 thread,
                 after: self.asked.after,
                 limit: PAGE,
@@ -556,7 +556,7 @@ impl Drop for Following {
             if watched.by == 0 {
                 followed.remove(&thread);
                 let watch = false;
-                view.send(on, order::Watch { thread, watch });
+                view.send(on, gateway_rpc::Watch { thread, watch });
             }
         });
     }

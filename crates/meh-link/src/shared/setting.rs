@@ -1,8 +1,8 @@
 #[cfg(test)]
 mod tests;
 
-use super::{AUTO_FIX, GITHUB, McpServer, Profile, State, Whose};
-use crate::{api::extensions::RunsOn, text_sanitize};
+use super::{AUTO_FIX, GITHUB, McpServer, Profile, State, ToolOwner};
+use crate::{api::extensions::DeviceScope, text_sanitize};
 use meh_proto::{
     extension::{ExtensionId, Origin, is_own, name_of},
     hlc::Stamp,
@@ -133,7 +133,7 @@ impl State {
         self.devices.remove(&id);
         self.runs_on.retain(|_, runs_on| {
             runs_on.forget(id);
-            *runs_on != RunsOn::EVERY
+            *runs_on != DeviceScope::EVERY
         });
     }
 
@@ -150,7 +150,7 @@ impl State {
             .retain(|_, entry| !entry.sources.is_empty());
     }
 
-    pub fn signs_in(&self, whose: Whose) -> bool {
+    pub fn signs_in(&self, whose: ToolOwner) -> bool {
         let its = whose.connector().and_then(|id| self.connectors.get(&id));
         its.is_some_and(|its| matches!(its.server, McpServer::Http { sign_in: true, .. }))
     }
@@ -254,8 +254,8 @@ impl State {
         !self.extensions_off.contains(id) || self.off_only_here.contains(id)
     }
 
-    pub fn runs_on(&self, id: &str) -> &RunsOn {
-        const EVERY: &RunsOn = &RunsOn::EVERY;
+    pub fn runs_on(&self, id: &str) -> &DeviceScope {
+        const EVERY: &DeviceScope = &DeviceScope::EVERY;
         self.runs_on.get(id).unwrap_or(EVERY)
     }
 

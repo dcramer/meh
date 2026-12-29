@@ -31,10 +31,10 @@ use crate::{
 #[cfg(test)]
 use meh_link::{
     api::{
-        ForThread, Report, What, ask, for_thread,
+        GatewayRequest, Report, ThreadRequest, gateway_rpc,
         notifications::Happened,
-        order,
         permissions::{DeclinePermission, OutcomeReceipt, PermissionAnswer},
+        thread_rpc, worker_rpc,
     },
     shared::State,
 };
@@ -292,7 +292,7 @@ impl Office {
         with: Value,
     ) -> std::result::Result<PermissionAnswer, String> {
         let agent = AgentGateway::new(self.gateway.clone(), self.worker.id);
-        let asked = ask::Permission {
+        let asked = worker_rpc::Permission {
             thread,
             call: call.to_owned(),
             change: change.to_owned(),

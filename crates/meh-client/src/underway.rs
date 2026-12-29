@@ -6,10 +6,10 @@ use crate::{
 use meh_link::{
     api::{
         Index,
-        updates::{Of, Stage, Underway, Updating},
+        updates::{Stage, UpdateProgress, UpdateTarget, Updating},
     },
     release::{Version, name as version_name},
-    shared::SkillsFrom,
+    shared::SkillOrigin,
 };
 use meh_proto::{id::DeviceId, profile::Harness};
 use std::{collections::BTreeMap, fmt};
@@ -25,7 +25,7 @@ pub enum What {
     Agent(Harness),
     NewAgent(Harness),
     Extension(String),
-    Skills(SkillsFrom),
+    Skills(SkillOrigin),
     App,
 }
 
@@ -111,7 +111,7 @@ fn how_far(index: &Index, device: DeviceId) -> Shows {
     }
 }
 
-fn shows(row: &Underway) -> Option<Shows> {
+fn shows(row: &UpdateProgress) -> Option<Shows> {
     match row.is {
         Stage::Waits => Some(Shows::Waiting),
         Stage::Going => Some(Shows::Restarting),
@@ -121,17 +121,17 @@ fn shows(row: &Underway) -> Option<Shows> {
     }
 }
 
-fn device_of(row: &Underway) -> Option<DeviceId> {
+fn device_of(row: &UpdateProgress) -> Option<DeviceId> {
     match row.of {
-        Of::Agent { on, .. } => Some(on),
+        UpdateTarget::Agent { on, .. } => Some(on),
         _ => None,
     }
 }
 
 fn agents(index: &Index) -> Vec<Row> {
-    let mut all = BTreeMap::<(Harness, bool), Vec<(Shows, &Underway)>>::new();
+    let mut all = BTreeMap::<(Harness, bool), Vec<(Shows, &UpdateProgress)>>::new();
     for row in &index.underway {
-        if let (Of::Agent { agent, .. }, Some(shows)) = (&row.of, shows(row)) {
+        if let (UpdateTarget::Agent { agent, .. }, Some(shows)) = (&row.of, shows(row)) {
             all.entry((*agent, row.installs))
                 .or_default()
                 .push((shows, row));
@@ -174,7 +174,7 @@ fn agents(index: &Index) -> Vec<Row> {
     rows.collect()
 }
 
-pub(crate) fn source_name(index: &Index, from: &SkillsFrom) -> String {
+pub(crate) fn source_name(index: &Index, from: &SkillOrigin) -> String {
     let known = index.skill_source(from).map(|its| its.name.clone());
     known.unwrap_or_else(|| from.to_string())
 }
@@ -187,7 +187,7 @@ fn all_of(index: &Index) -> Vec<Row> {
         };
         let version = row.version.clone();
         match &row.of {
-            Of::Device { device } => devices.push(Row {
+            UpdateTarget::Device { device } => devices.push(Row {
                 what: What::Device(*device),
                 logo: Logo::Device(*device),
                 name: index.state.device_name(*device),
@@ -198,7 +198,7 @@ fn all_of(index: &Index) -> Vec<Row> {
                 },
                 on: None,
             }),
-            Of::Extension { extension } => others.push(Row {
+            UpdateTarget::Extension { extension } => others.push(Row {
                 what: What::Extension(extension.clone()),
                 logo: Logo::Extension(extensions::icon_of(&index.state, extension)),
                 name: index.state.extension_name(extension),
@@ -206,7 +206,7 @@ fn all_of(index: &Index) -> Vec<Row> {
                 shows,
                 on: None,
             }),
-            Of::Skills { from } => others.push(Row {
+            UpdateTarget::Skills { from } => others.push(Row {
                 what: What::Skills(from.clone()),
                 logo: todos::logo_of_skills(index, from),
                 name: source_name(index, from),
@@ -214,7 +214,7 @@ fn all_of(index: &Index) -> Vec<Row> {
                 shows,
                 on: None,
             }),
-            Of::Agent { .. } | Of::Unknown => {}
+            UpdateTarget::Agent { .. } | UpdateTarget::Unknown => {}
         }
     }
     devices.extend(agents(index));
@@ -249,8 +249,8 @@ mod tests {
             let key = DeviceKey::generate().public();
             let its = Device::new((*name).into(), DeviceKind::Computer, key);
             index.state.devices.insert(device, its);
-            index.underway.push(Underway {
-                of: Of::Device { device },
+            index.underway.push(UpdateProgress {
+                of: UpdateTarget::Device { device },
                 is: is.clone(),
                 version: Some("0.4.4".into()),
                 installs: false,
@@ -323,8 +323,8 @@ mod tests {
         });
         let mut says = |stages: [Stage; 2]| {
             let all = ids.into_iter().zip(stages);
-            let all = all.map(|(on, is)| Underway {
-                of: Of::Agent {
+            let all = all.map(|(on, is)| UpdateProgress {
+                of: UpdateTarget::Agent {
                     agent: Harness::Codex,
                     on,
                 },
@@ -366,8 +366,8 @@ mod tests {
         let mut says = |stages: [Stage; 3]| {
             let versions = ["0.99.0", "0.100.0", "0.99.0"];
             let all = ids.into_iter().zip(stages).zip(versions);
-            let all = all.map(|((on, is), version)| Underway {
-                of: Of::Agent { agent, on },
+            let all = all.map(|((on, is), version)| UpdateProgress {
+                of: UpdateTarget::Agent { agent, on },
                 is,
                 version: Some(version.into()),
                 installs: false,
@@ -406,19 +406,19 @@ mod tests {
         let mut index = Index::default();
         for (of, is) in [
             (
-                Of::Extension {
+                UpdateTarget::Extension {
                     extension: "sentry".into(),
                 },
                 Stage::Going,
             ),
             (
-                Of::Skills {
-                    from: SkillsFrom::Repository("acme/skills".into()),
+                UpdateTarget::Skills {
+                    from: SkillOrigin::Repository("acme/skills".into()),
                 },
                 Stage::Going,
             ),
         ] {
-            index.underway.push(Underway {
+            index.underway.push(UpdateProgress {
                 of,
                 is,
                 version: None,

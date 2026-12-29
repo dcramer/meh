@@ -1,7 +1,7 @@
 use super::*;
 use crate::bench::{Bench, Laptop, Worker};
 use meh_link::{
-    api::{Hidden, Report, Scope, What, members::RemoveDevice},
+    api::{GatewayRequest, Hidden, Report, Scope, members::RemoveDevice},
     shared::Profile,
 };
 use meh_proto::profile::{Account, Model};
@@ -45,28 +45,28 @@ fn found(email: &str) -> FoundAccount {
     }
 }
 
-fn is_the(asked: impl Fn(&WorkerCommand) -> bool) -> impl Fn(&What) -> bool {
-    move |what| matches!(what, What::Worker(its) if asked(&its.command))
+fn is_the(asked: impl Fn(&WorkerCommand) -> bool) -> impl Fn(&GatewayRequest) -> bool {
+    move |what| matches!(what, GatewayRequest::Worker(its) if asked(&its.command))
 }
 
-fn begins(what: &What) -> bool {
+fn begins(what: &GatewayRequest) -> bool {
     is_the(|its| matches!(its, WorkerCommand::BeginAgentSignIn(_)))(what)
 }
 
-fn does(of: &str, action: fn(&TerminalAction) -> bool) -> impl Fn(&What) -> bool {
+fn does(of: &str, action: fn(&TerminalAction) -> bool) -> impl Fn(&GatewayRequest) -> bool {
     is_the(
         move |its| matches!(its, WorkerCommand::Terminal(its) if its.terminal == of && action(&its.action)),
     )
 }
 
-fn closes(terminal: &str) -> impl Fn(&What) -> bool {
+fn closes(terminal: &str) -> impl Fn(&GatewayRequest) -> bool {
     does(terminal, |its| matches!(its, TerminalAction::Close))
 }
 
 async fn is_to_begin(of: &mut Worker) -> (u64, String) {
     loop {
         let order = of.next_order().await;
-        if let What::Worker(its) = order.what
+        if let GatewayRequest::Worker(its) = order.what
             && let WorkerCommand::BeginAgentSignIn(begin) = its.command
         {
             return (order.id, terminal_of_sign_in(begin.id));
@@ -74,7 +74,7 @@ async fn is_to_begin(of: &mut Worker) -> (u64, String) {
     }
 }
 
-fn asks_who(what: &What) -> bool {
+fn asks_who(what: &GatewayRequest) -> bool {
     is_the(|its| matches!(its, WorkerCommand::WhoSignedIn(_)))(what)
 }
 
@@ -578,7 +578,7 @@ async fn it_ends_by_itself_and_only_stays_listed_for_a_while() {
     office.works.abort();
     let begins = async |at_ms: u64| {
         let begun = gateway.with(|core| core.view().work(|work| work.begin(gateway, at_ms)));
-        let is_its = |of| of == Kind::AgentSignIns;
+        let is_its = |of| of == JobKind::AgentSignIns;
         begun.into_iter().find(|begun| is_its(begun.key.of))
     };
     let stays = STAYS_LISTED.as_millis() as u64;

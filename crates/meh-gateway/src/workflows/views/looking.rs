@@ -21,7 +21,7 @@ use meh_extension_db::{Cancellation, RenderBudget};
 use meh_extensions::{Drawn, Extension, Glance as Said};
 use meh_link::{
     api::{
-        Scope, for_thread, order,
+        Scope, gateway_rpc, thread_rpc,
         views::{
             BeingTried, GetPanels, LookAtPage, LookAtPanel, LookAtSettings, Looked, PageOf, Panels,
             Saw, mark_of, place_among_panels,
@@ -406,19 +406,19 @@ async fn looks_at_mehs(
     if panel == TERMINAL_PANEL {
         return Err(refused("looking at a terminal would start one"));
     }
-    let asked = for_thread::Panel {
+    let asked = thread_rpc::Panel {
         panel: panel.clone(),
         action: Value::Null,
         at: at.unwrap_or_default(),
     };
-    let what = order::Thread::new(thread, asked);
+    let what = gateway_rpc::Thread::new(thread, asked);
     let (device, now) = gateway.with(|core| {
         let mut view = core.view();
         note_panel(&mut view, thread, &panel);
         Result::Ok((where_it_runs(&view, thread)?, now_of_mehs(&view, thread)?))
     })?;
     let told = tells(gateway, asker, device, what.into(), LONGEST).await?;
-    let view = read::<for_thread::Panel>(told)?.view;
+    let view = read::<thread_rpc::Panel>(told)?.view;
     let as_of = mark_of(&(thread, panel, &view));
     let rests_on = RestsOn {
         now,
@@ -618,9 +618,9 @@ async fn glances_or_rehearses(
 
 async fn mehs_tabs(gateway: &Gateway, asker: &Asker, asked: &GetPanels) -> Result<Vec<Tab>> {
     let device = gateway.with(|core| where_it_runs(&core.view(), asked.thread))?;
-    let what = order::Thread::new(asked.thread, for_thread::Panels {}).into();
+    let what = gateway_rpc::Thread::new(asked.thread, thread_rpc::Panels {}).into();
     let told = tells(gateway, asker, device, what, LONGEST).await?;
-    let mut tabs = read::<for_thread::Panels>(told)?;
+    let mut tabs = read::<thread_rpc::Panels>(told)?;
     tabs.retain(|tab| asked.only.as_ref().is_none_or(|only| *only == tab.id));
     Ok(tabs)
 }

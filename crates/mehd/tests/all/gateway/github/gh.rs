@@ -4,7 +4,7 @@ use super::{
 };
 use crate::harness::network::{listen, without_the_internet};
 use axum::http::request::Parts;
-use meh_link::shared::Whose;
+use meh_link::shared::ToolOwner;
 use meh_proto::extension::ours_in;
 use mehd::commands::{proxy::connect_keepalive, shim};
 use std::{io::Write as _, ops::Deref, os::unix::fs::PermissionsExt, path::Path, process::Stdio};
@@ -545,7 +545,7 @@ async fn a_run_is_cut_off_once_it_may_not_any_more() {
     };
     let project = runs.remote.project;
     let used_here = |on| {
-        let whose = Whose::Extension(GITHUB.parse().unwrap());
+        let whose = ToolOwner::Extension(GITHUB.parse().unwrap());
         [Asks::Set(Change::UseInProject { whose, project, on })]
     };
     for (what, why) in [
@@ -654,7 +654,7 @@ async fn a_device_in_a_group_has_no_gh_until_its_turned_on_there() {
     let (went_well, _, error) = runs.tells(&["there"], &[]).await;
     assert!(!went_well && error.contains("turned off for this project"));
 
-    let whose = Whose::Extension(GITHUB.parse().unwrap());
+    let whose = ToolOwner::Extension(GITHUB.parse().unwrap());
     let state = &runs.remote.net.gateway.index().state;
     let from = state.used_in(whose).unwrap().clone();
     let mut used_in = from.clone();

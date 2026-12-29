@@ -5,7 +5,7 @@ use crate::{
 };
 use meh_link::{
     api::{
-        extensions::{Known, RunsOn},
+        extensions::{DeviceScope, TagMatch},
         profiles::RemoveProfile,
         settings::Change,
     },
@@ -139,11 +139,11 @@ fn a_key_thats_turned_on_or_off_and_where_it_runs_change_nothing() {
     assert!(sets(gateway, turns(pi, profile, true)).is_empty());
     sets(gateway, asked_on_its_page(PI));
     assert_eq!(sets(gateway, turns(pi, profile, false)), [PI]);
-    let mut but_one = RunsOn::EVERY;
-    but_one.turn_device(gateway.id(), false, |_| Known::No);
+    let mut but_one = DeviceScope::EVERY;
+    but_one.turn_device(gateway.id(), false, |_| TagMatch::No);
     let runs = Change::RunExtensionOn {
         extension: PI.to_owned(),
-        from: RunsOn::EVERY,
+        from: DeviceScope::EVERY,
         runs_on: but_one,
     };
     assert_eq!(sets(gateway, runs), [PI]);

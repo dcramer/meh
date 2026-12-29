@@ -11,7 +11,7 @@ use crate::{
 use meh_extension_db::{Cancellation, RenderBudget};
 use meh_extensions::{Ask, OfAccount, Say, ThreadInList};
 use meh_link::{
-    api::{extensions::ReadAccount, for_thread, order, views::mark_of},
+    api::{extensions::ReadAccount, gateway_rpc, thread_rpc, views::mark_of},
     rpc::read,
 };
 use meh_proto::{
@@ -73,9 +73,9 @@ pub async fn asks_folder(
     look: Look,
 ) -> Result<Seen> {
     let device = gateway.with(|core| where_it_runs(&core.view(), thread))?;
-    let what = order::Thread::new(thread, for_thread::LookInFolder { look }).into();
+    let what = gateway_rpc::Thread::new(thread, thread_rpc::LookInFolder { look }).into();
     let told = tells(gateway, asker, device, what, LOOKS_WITHIN);
-    Ok(read::<for_thread::LookInFolder>(told.await?)?)
+    Ok(read::<thread_rpc::LookInFolder>(told.await?)?)
 }
 
 pub struct Host {

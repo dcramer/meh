@@ -2,9 +2,9 @@ use crate::{
     api::{
         ConnectorUse, Index, StartThread, WorkerInfo,
         agents::{self, EVERY_DEVICE_TAKES, Has, Presence, has},
-        ask::ProjectBeside,
         devices::DeviceIs,
-        extensions::{ExtensionThere, Known, RunsOn},
+        extensions::{DeviceScope, ExtensionThere, TagMatch},
+        worker_rpc::ProjectBeside,
     },
     habitat::{self, HabitatKind, Sandboxes, Wanted},
     hardware::{self, Hardware},
@@ -96,29 +96,34 @@ pub fn is_chosen(index: &Index, extension: &str, id: DeviceId) -> bool {
 }
 
 fn is_chosen_as(state: &State, own: Option<&WorkerInfo>, extension: &str, id: DeviceId) -> bool {
-    chosen_as(state, own, state.runs_on(extension), id) == Known::Yes
+    chosen_as(state, own, state.runs_on(extension), id) == TagMatch::Yes
 }
 
-fn chosen_as(state: &State, own: Option<&WorkerInfo>, runs_on: &RunsOn, id: DeviceId) -> Known {
+fn chosen_as(
+    state: &State,
+    own: Option<&WorkerInfo>,
+    runs_on: &DeviceScope,
+    id: DeviceId,
+) -> TagMatch {
     runs_on.chosen(id, |tag| has_tag(state, own, tag, id))
 }
 
-fn has_tag(state: &State, own: Option<&WorkerInfo>, tag: &str, id: DeviceId) -> Known {
+fn has_tag(state: &State, own: Option<&WorkerInfo>, tag: &str, id: DeviceId) -> TagMatch {
     let given = state.devices.get(&id);
     if given.is_some_and(|its| its.tags.contains(tag)) {
-        return Known::Yes;
+        return TagMatch::Yes;
     }
     match own {
-        _ if is_from_an_extension(tag) => Known::No,
-        None => Known::NotYet,
-        Some(own) if own.tags.contains(tag) => Known::Yes,
-        Some(own) if may_get_tag(own, tag) => Known::NotYet,
-        Some(_) => Known::No,
+        _ if is_from_an_extension(tag) => TagMatch::No,
+        None => TagMatch::NotYet,
+        Some(own) if own.tags.contains(tag) => TagMatch::Yes,
+        Some(own) if may_get_tag(own, tag) => TagMatch::NotYet,
+        Some(_) => TagMatch::No,
     }
 }
 
-pub fn would_be_chosen(index: &Index, runs_on: &RunsOn, id: DeviceId) -> bool {
-    chosen_as(&index.state, index.workers.get(&id), runs_on, id) == Known::Yes
+pub fn would_be_chosen(index: &Index, runs_on: &DeviceScope, id: DeviceId) -> bool {
+    chosen_as(&index.state, index.workers.get(&id), runs_on, id) == TagMatch::Yes
 }
 
 pub fn is_picked(index: &Index, extension: &str, id: DeviceId) -> bool {
@@ -127,7 +132,7 @@ pub fn is_picked(index: &Index, extension: &str, id: DeviceId) -> bool {
     runs_on.is_picked(id, |tag| has_tag(&index.state, own, tag, id))
 }
 
-pub fn turn_device(index: &Index, runs_on: &mut RunsOn, id: DeviceId, on: bool) {
+pub fn turn_device(index: &Index, runs_on: &mut DeviceScope, id: DeviceId, on: bool) {
     let own = index.workers.get(&id);
     runs_on.turn_device(id, on, |tag| has_tag(&index.state, own, tag, id));
 }
@@ -165,7 +170,7 @@ fn is_off_on(agent: Harness, place: &str) -> String {
 pub fn is_chosen_by_what_it_says(index: &Index, id: DeviceId) -> bool {
     let state = &index.state;
     let mut all = state.extension_ids().map(|its| state.runs_on(its));
-    all.any(|runs_on| chosen_as(state, None, runs_on, id) == Known::NotYet)
+    all.any(|runs_on| chosen_as(state, None, runs_on, id) == TagMatch::NotYet)
 }
 
 pub fn forget_where_its_not_chosen(state: &State, id: DeviceId, info: &mut WorkerInfo) {
@@ -386,7 +391,7 @@ fn may_run_agent_soon(index: &Index, id: DeviceId, agent: Harness) -> bool {
     let state = &index.state;
     let own = index.workers.get(&id);
     let chosen = chosen_as(state, own, state.runs_on(agent.slug()), id);
-    chosen == Known::NotYet && !state.agent_is_off(agent)
+    chosen == TagMatch::NotYet && !state.agent_is_off(agent)
 }
 
 pub fn waits_for_its_gpu(index: &Index, start: &StartThread, id: DeviceId) -> bool {
@@ -1079,7 +1084,7 @@ mod tests {
             agents::{ModelsOf, Offered},
         },
         keys::DeviceKey,
-        shared::{For, McpServer, Profile, UsedIn},
+        shared::{LegacyScope, McpServer, Profile, ProjectScope},
     };
     use meh_proto::extension::{API, Fix, InstalledExtension, Package};
     use meh_proto::{event::ModelChoice, id::ThreadId, profile::Model, thread::Summary};
@@ -1389,7 +1394,7 @@ mod tests {
         let agent = Harness::Codex.slug().to_owned();
         let tag = hardware::TAG.to_owned();
         let runs_on = &mut bench.index.state.runs_on;
-        runs_on.insert(agent.clone(), RunsOn::tagged(tag));
+        runs_on.insert(agent.clone(), DeviceScope::tagged(tag));
         assert!(picks(&bench, "gpu").unwrap_err().may_be_later());
         let anywhere = pick(&bench.index, bench.project, codex, None, &Where::Anywhere);
         assert!(anywhere.unwrap_err().may_be_later(), "Codex waits for it");
@@ -1550,7 +1555,7 @@ mod tests {
         let codex = bench.profile("Codex", None, &[a, b]);
         let agent = Harness::Codex.slug().to_owned();
         let runs_on = |bench: &mut Bench, devices: &[DeviceId]| {
-            let only = RunsOn::only(devices.iter().copied());
+            let only = DeviceScope::only(devices.iter().copied());
             bench.index.state.runs_on.insert(agent.clone(), only);
         };
         runs_on(&mut bench, &[b]);
@@ -1979,7 +1984,7 @@ mod tests {
         let its = Connector {
             name: "Sentry".into(),
             server: now.clone(),
-            used_in: UsedIn::default(),
+            used_in: ProjectScope::default(),
         };
         bench.index.state.connectors.insert(connector, its);
         let project = bench.index.state.projects.get_mut(&bench.project);
@@ -2021,7 +2026,7 @@ mod tests {
                     args: vec![],
                     secrets: vec![],
                 },
-                used_in: For::Project(project).into(),
+                used_in: LegacyScope::Project(project).into(),
             },
         );
         bench.index.state.share_connectors();
@@ -2034,7 +2039,7 @@ mod tests {
         let its = bench.index.state.connectors.get_mut(&connector).unwrap();
         let device = &bench.index.state.devices[&could];
         assert!(!could_get_connector(device, its));
-        its.used_in = UsedIn::default();
+        its.used_in = ProjectScope::default();
         assert!(could_get_connector(device, its));
         assert_eq!(tries(&bench), [true, true]);
     }

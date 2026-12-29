@@ -1,4 +1,4 @@
-use crate::shared::Whose;
+use crate::shared::ToolOwner;
 use meh_proto::id::{DeviceId, ProfileId};
 use serde::{Deserialize, Serialize};
 
@@ -11,6 +11,6 @@ pub enum SignInTo {
         on: Option<DeviceId>,
     },
     Connector {
-        connector: Whose,
+        connector: ToolOwner,
     },
 }

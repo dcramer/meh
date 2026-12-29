@@ -29,8 +29,8 @@ use meh_link::{
     api::{
         Hidden, Index, News, Scope,
         agents::{ModelsOf, ModelsSaid, Offered},
+        background_jobs::{JobKey, JobKind},
         provider_keys::{GetKeysModels, KeysModel, KeysModels, ListedModel},
-        work::{Key, Kind},
     },
     scoped_http::{OriginBoundClient, ScopedHttpClient},
     shared::{Profile, State as Settings},
@@ -82,8 +82,8 @@ struct Asking {
     secret: String,
 }
 
-fn job(key: KeyId) -> Key {
-    Key::new(Kind::ProviderModels, key.to_string())
+fn job(key: KeyId) -> JobKey {
+    JobKey::new(JobKind::ProviderModels, key.to_string())
 }
 
 fn provider_of(settings: &Settings, id: &str) -> Result<(Provider, String)> {
@@ -351,7 +351,7 @@ pub(super) fn follow(view: &mut View) {
     let wanted: Vec<_> = keys.map(|key| (key, last_ms(key))).collect();
     let jobs = wanted.iter().map(|(key, _)| job(*key)).collect();
     view.work(|work| {
-        work.keep_only(Kind::ProviderModels, &jobs);
+        work.keep_only(JobKind::ProviderModels, &jobs);
         for (key, last_ms) in wanted {
             let wants = Job {
                 key: job(key),

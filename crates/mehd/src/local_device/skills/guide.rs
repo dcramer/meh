@@ -6,8 +6,8 @@ use crate::{
 use meh_daemon_common::formatting::error_string;
 use meh_link::api::{
     connector_skills::{SkillFile, SkillToReview},
-    for_worker::{ReadGuideFile, ReadGuidePart},
-    guide::ProjectGuide,
+    project_guide::ProjectGuide,
+    worker_commands::{ReadGuideFile, ReadGuidePart},
 };
 use meh_proto::id::ProjectId;
 use std::path::PathBuf;

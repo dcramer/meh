@@ -3,8 +3,8 @@ use crate::{log_error, now_ms, worker::WorkerError};
 use meh_daemon_common::formatting::error_string;
 use meh_link::{
     api::{
-        ask,
         mismatches::{Mismatch, NumberedMismatch},
+        worker_rpc,
     },
     rpc::{RpcError, RpcErrorKind},
 };
@@ -143,7 +143,7 @@ impl LocalDevice {
         if found.is_empty() {
             return Ok(());
         }
-        let through = self.ask(ask::Mismatches { found }).await?;
+        let through = self.ask(worker_rpc::Mismatches { found }).await?;
         let told = self.change_waiting(|waiting, _| waiting.are_told_through(through));
         Ok(told.map_err(error_string)?)
     }
@@ -152,11 +152,11 @@ impl LocalDevice {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::{api::mismatches::Was, shared::SkillsFrom};
+    use meh_link::{api::mismatches::Was, shared::SkillOrigin};
 
     fn copy_of(name: &str) -> Mismatch {
         Mismatch::Copy {
-            from: SkillsFrom::Repository("acme/skills".into()),
+            from: SkillOrigin::Repository("acme/skills".into()),
             name: Some(name.to_owned()),
         }
     }
@@ -185,7 +185,7 @@ mod tests {
     #[test]
     fn a_skill_changed_again_and_again_takes_one_place_and_keeps_its_number_once_put_back() {
         let changed = |line: &str| {
-            let from = SkillsFrom::Repository("acme/skills".into());
+            let from = SkillOrigin::Repository("acme/skills".into());
             let mut its = Mismatch::of_files(from, "ship", [("a.md".into(), Was::Changed)]);
             if let Mismatch::Files { text, .. } = &mut its {
                 text.insert("a.md".into(), vec![line.to_owned()]);

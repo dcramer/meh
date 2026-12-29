@@ -7,7 +7,7 @@ use crate::{
 };
 use meh_link::{
     api::{
-        ConnectorSignIn, GitHub, Index, Listed, Notification, OnScreen, States, WorkerInfo,
+        ConnectorSignIn, DerivedStates, GitHub, Index, Listed, Notification, OnScreen, WorkerInfo,
         activity::{Activity, Amounts, Details, GetActivity, Part, PartCounts},
         agents::{AgentFailure, AgentVersion, AgentsThere, ModelsOf, Offered},
         flags::{Evidence, Flag, FlagEntry, Icon},
@@ -19,13 +19,15 @@ use meh_link::{
         threads::ThreadsThere,
         threads::{NEWEST, There},
         todos::{Todo, What},
-        updates::{Of, Stage, Underway, UpdateState, Updating},
+        updates::{Stage, UpdateProgress, UpdateState, UpdateTarget, Updating},
         usage::{UsageKept, Used},
     },
     client::Paired,
     keys::DeviceKey,
     pairing::{Bytes, DeviceKind},
-    shared::{Connector, Device, Gateway, McpServer, Profile, Project, Skills, SkillsFrom, UsedIn},
+    shared::{
+        Connector, Device, Gateway, McpServer, Profile, Project, ProjectScope, SkillOrigin, Skills,
+    },
     storage_usage::{CleanUp, CleanupReason, ExtensionStorage, HostStorage, ThreadStorage},
     system_load::{Capacity, LoadReport, LoadSample, MOMENT_MS, SystemLoad, ThreadLoad, moment_of},
     trust_alert::TrustAlert,
@@ -200,7 +202,7 @@ pub struct Seed {
 
 fn as_a_gateway(mut index: Index, now: u64) -> Index {
     super::views::adds(&mut index);
-    let states = Some(States::of(&index, now));
+    let states = Some(DerivedStates::of(&index, now));
     Index {
         states,
         knows_extensions: meh_proto::extension::API,
@@ -381,7 +383,7 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
                 secrets: BTreeMap::new(),
                 sign_in: true,
             },
-            used_in: UsedIn::default(),
+            used_in: ProjectScope::default(),
         },
     );
     index.sign_ins.insert(
@@ -1471,16 +1473,24 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
 fn updating(index: &mut Index, devices: [DeviceId; 2], now: u64) -> Vec<FinishedUpdate> {
     let [first, second] = devices;
     let [.., codex, antigravity] = Harness::IN_MEH;
-    let skills = || SkillsFrom::Repository("acme/skills".to_owned());
-    let agent = |agent, on| Of::Agent { agent, on };
+    let skills = || SkillOrigin::Repository("acme/skills".to_owned());
+    let agent = |agent, on| UpdateTarget::Agent { agent, on };
     let rows = [
-        (Of::Device { device: first }, Stage::Going, Some("0.2.0")),
-        (Of::Device { device: second }, Stage::Waits, Some("0.2.0")),
+        (
+            UpdateTarget::Device { device: first },
+            Stage::Going,
+            Some("0.2.0"),
+        ),
+        (
+            UpdateTarget::Device { device: second },
+            Stage::Waits,
+            Some("0.2.0"),
+        ),
         (agent(codex, first), Stage::Going, Some("0.151.0")),
         (agent(antigravity, second), Stage::Waits, Some("1.16.2")),
-        (Of::Skills { from: skills() }, Stage::Going, None),
+        (UpdateTarget::Skills { from: skills() }, Stage::Going, None),
     ];
-    let rows = rows.map(|(of, is, version)| Underway {
+    let rows = rows.map(|(of, is, version)| UpdateProgress {
         of,
         is,
         version: version.map(str::to_owned),

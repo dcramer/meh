@@ -16,7 +16,7 @@ use meh_client::{
 };
 use meh_link::{
     api::{
-        Index, OnScreen, WhatsNew,
+        Index, OnScreen, UnseenItems,
         threads::ThingPage,
         views::{GetPanels, Inside},
     },
@@ -288,7 +288,7 @@ impl Overview {
             .threads
             .get(&on.thread)
             .and_then(|its| its.whats_new.as_ref());
-        let new = new.map_or(&[][..], WhatsNew::things).iter();
+        let new = new.map_or(&[][..], UnseenItems::things).iter();
         let mut new = new.filter(|its| !is_only_for_a_computer(its));
         let has_older_news = new.any(|its| !shown_keys.contains(&Tab::thing(its).key));
         json!({

@@ -3,7 +3,7 @@ use crate::shared::permissions::AskedBy;
 use meh_link::{
     api::Index,
     placement::would_be_chosen,
-    shared::{State, Whose},
+    shared::{State, ToolOwner},
 };
 use meh_proto::{
     extension::{ExtensionId, name_of, ours_in},
@@ -20,7 +20,7 @@ const NEEDS_SETUP: &str = "it needs setup first, under Settings > Extensions";
 
 fn is_only_used_elsewhere(settings: &State, project: ProjectId, extension: &str) -> bool {
     let id = extension.parse::<ExtensionId>().ok();
-    let Some(used_in) = id.and_then(|id| settings.used_in(Whose::Extension(id))) else {
+    let Some(used_in) = id.and_then(|id| settings.used_in(ToolOwner::Extension(id))) else {
         return false;
     };
     let Some(its) = settings.projects.get(&project) else {
@@ -90,7 +90,7 @@ pub fn whats_missing(
     by: Option<AskedBy>,
 ) -> Option<&'static str> {
     let is_used = |by: AskedBy| match extension.parse::<ExtensionId>() {
-        Ok(id) if settings.used_in(Whose::Extension(id)).is_some() => {
+        Ok(id) if settings.used_in(ToolOwner::Extension(id)).is_some() => {
             settings.uses(by.project, extension)
         }
         _ => true,

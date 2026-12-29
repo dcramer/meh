@@ -75,7 +75,7 @@ fn manifest(change: impl FnOnce(&mut Value)) -> Package {
 struct Shop {
     office: Office,
     acme: Acme,
-    whose: Whose,
+    whose: ToolOwner,
 }
 
 impl Shop {

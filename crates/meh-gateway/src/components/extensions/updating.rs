@@ -11,11 +11,11 @@ use crate::{
 };
 use meh_link::{
     api::{
+        background_jobs::{JobKey, JobKind},
         extensions::Yours,
-        work::{Key, Kind},
     },
     release::Version,
-    shared::{self, Whose},
+    shared::{self, ToolOwner},
 };
 use meh_proto::extension::{API, InstalledExtension};
 use std::time::Duration;
@@ -35,7 +35,7 @@ pub(super) fn due(state: &State, settings: &shared::State, own: Version) -> Vec<
 pub fn put_in(step: &mut Step) -> Result<()> {
     let unread = step.unread();
     let is_read = |offer: &Offer| {
-        let whose = offer.id.parse().map(Whose::Extension);
+        let whose = offer.id.parse().map(ToolOwner::Extension);
         !whose.is_ok_and(|whose| unread.contains(&whose))
     };
     let mut to_put_in = to_put_in(step.mine(), step.settings(), Version::own());
@@ -86,7 +86,7 @@ pub fn follow(view: &mut View) {
         return;
     }
     let job = Job {
-        key: Key::new(Kind::ExtensionUpdates, ""),
+        key: JobKey::new(JobKind::ExtensionUpdates, ""),
         every: Every::always(AGAIN),
         last_ms: None,
         limit: LONGEST,
@@ -99,7 +99,7 @@ pub fn look_now(view: &mut View) -> Option<Asking> {
     if is_all_there(view) {
         return None;
     }
-    let update = Key::new(Kind::ExtensionUpdates, "");
+    let update = JobKey::new(JobKind::ExtensionUpdates, "");
     Some(view.work(|work| work.now(&update, now_ms())))
 }
 

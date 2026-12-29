@@ -17,11 +17,11 @@ use meh_gateway::{
 };
 use meh_link::{
     api::{
-        Endpoint as _, ErrorCode, Moved, What, WorkerCommand,
+        Endpoint as _, ErrorCode, GatewayRequest, Moved, WorkerCommand,
         devices::FollowNews,
         endpoint,
-        moving::{CheckGateway, SendGateway},
-        order,
+        gateway_migration::{CheckGateway, SendGateway},
+        gateway_rpc,
     },
     client::{self, Client, ClientError},
     keys::DeviceKey,
@@ -49,10 +49,10 @@ fn at(gpu: &Worker, address: String) -> Moved {
     }
 }
 
-fn could_host(what: &What) -> bool {
+fn could_host(what: &GatewayRequest) -> bool {
     matches!(
         what,
-        What::Worker(order::Worker {
+        GatewayRequest::Worker(gateway_rpc::Worker {
             command: WorkerCommand::CouldHost(_)
         })
     )
@@ -132,7 +132,9 @@ async fn when_it_goes_wrong_the_old_gateway_carries_on() {
     let moving = tokio::spawn(transfer(gateway.clone(), Some(worker.clone()), app, gpu.id));
     let order = gpu.is_asked(could_host).await;
     gpu.answers(gateway, order, &there);
-    let order = gpu.is_asked(|what| matches!(what, What::TakeOver(_))).await;
+    let order = gpu
+        .is_asked(|what| matches!(what, GatewayRequest::TakeOver(_)))
+        .await;
     assert!(!worker.hold_turns(), "no turn begins during a transfer");
     let why = "couldn't keep the gateway's data".into();
     gpu.refuses(gateway, order, why);
@@ -146,7 +148,9 @@ async fn when_it_goes_wrong_the_old_gateway_carries_on() {
     let moving = tokio::spawn(transfer(gateway.clone(), Some(worker.clone()), app, gpu.id));
     let order = gpu.is_asked(could_host).await;
     gpu.answers(gateway, order, &there);
-    let order = gpu.is_asked(|what| matches!(what, What::TakeOver(_))).await;
+    let order = gpu
+        .is_asked(|what| matches!(what, GatewayRequest::TakeOver(_)))
+        .await;
     assert!(!worker.hold_turns(), "no turn begins during a transfer");
     let too_early = gateway.cancel_transfer(app).unwrap_err();
     assert!(matches!(too_early, GatewayError::Moving(_)), "{too_early}");

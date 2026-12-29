@@ -4,8 +4,9 @@ use crate::workflows::{
     threads::{archive_thread, detach_thread},
 };
 use meh_link::api::{
-    Ask, Finished, ask,
+    Finished, WorkerRequest,
     threads::{ArchiveThread, DetachThread},
+    worker_rpc,
 };
 use meh_proto::event::{Archived, Sender};
 use std::cell::Cell;
@@ -84,7 +85,7 @@ impl Adopting {
         thread: ThreadId,
         parent: Option<ThreadId>,
     ) -> std::result::Result<(), String> {
-        let what = Ask::from(ask::Thread {
+        let what = WorkerRequest::from(worker_rpc::Thread {
             thread,
             command: set_parent(parent),
             parcel: None,
@@ -279,7 +280,7 @@ async fn a_thread_made_top_level_isnt_archived_with_the_one_that_was_above_it() 
         .has(&its.home.far, &[(adopted(), parent), (below(), its_child)]);
     let is_archived = is_told(ThreadCommand::Archive);
     let is_top_level = is_told(set_parent(None));
-    let is_either = |what: &What| is_top_level(what) || is_archived(what);
+    let is_either = |what: &GatewayRequest| is_top_level(what) || is_archived(what);
     let mut order = its.home.far.next_order().await;
     while !is_either(&order.what) {
         order = its.home.far.next_order().await;
@@ -309,9 +310,9 @@ async fn only_the_one_that_coordinates_a_thread_now_hears_from_it() {
             from_project: None,
             shown: None,
         };
-        for_agents::answers(&far_agents, order::Finished { finished }.into())
+        for_agents::answers(&far_agents, gateway_rpc::Finished { finished }.into())
     };
-    let is_news = |what: &What| matches!(what, What::Finished(_));
+    let is_news = |what: &GatewayRequest| matches!(what, GatewayRequest::Finished(_));
     its.adopts(adopted()).await.unwrap();
     let hears = async {
         let order = its.home.near.is_asked(is_news).await;

@@ -61,7 +61,7 @@ pub struct CallContext {
 }
 
 pub trait HostCall: Send + Sync {
-    fn elicit(&self, _request: meh_link::api::order::Elicit) -> Work<Value> {
+    fn elicit(&self, _request: meh_link::api::gateway_rpc::Elicit) -> Work<Value> {
         Box::pin(async { meh_harness::elicitation::decline_result() })
     }
     fn call(

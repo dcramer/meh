@@ -6,7 +6,7 @@ use crate::{
 use axum::{body::Body, body::to_bytes, http::Request as Asked};
 use meh_link::{
     api::{
-        ErrorCode, Order, Problem, Report, Scope,
+        ErrorCode, GatewayEnvelope, Problem, Report, Scope,
         members::{RemoveDevice, TurnScope},
         threads::{KeepThread, StopTask, StopThread},
         usage::{GetUsage, UsageKept},
@@ -274,7 +274,7 @@ struct Office {
     bench: Bench,
     worker: DeviceId,
     link: u64,
-    orders: mpsc::Receiver<Order>,
+    orders: mpsc::Receiver<GatewayEnvelope>,
     thread: ThreadId,
 }
 

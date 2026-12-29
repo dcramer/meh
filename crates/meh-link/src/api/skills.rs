@@ -1,10 +1,10 @@
 use super::{
     Index, SkillsThere,
+    background_jobs::{JobKey, JobKind, JobStatus},
     endpoint::{Means, endpoint},
     skill_sources::SkillSource,
-    work::{Doing, Key, Kind},
 };
-use crate::shared::{SkillsFrom, Where};
+use crate::shared::{SkillOrigin, Where};
 use meh_proto::id::{ProfileId, ProjectId, ThreadId};
 use serde::{Deserialize, Serialize};
 
@@ -114,12 +114,12 @@ pub enum SkillIs {
 }
 
 impl Index {
-    pub fn skill_source(&self, from: &SkillsFrom) -> Option<&SkillSource> {
+    pub fn skill_source(&self, from: &SkillOrigin) -> Option<&SkillSource> {
         self.skill_sources.iter().find(|its| its.from == *from)
     }
 
-    pub fn look_at_skills_of(&self, repository: &str) -> Doing {
-        let key = Key::new(Kind::Skills, repository);
+    pub fn look_at_skills_of(&self, repository: &str) -> JobStatus {
+        let key = JobKey::new(JobKind::Skills, repository);
         self.work.get(&key).cloned().unwrap_or_default()
     }
 }

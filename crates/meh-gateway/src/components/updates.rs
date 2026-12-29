@@ -21,7 +21,7 @@ use fetching::Fetches;
 use handing::{Fleet, Handed};
 use meh_daemon_common::update::{Updater, takes_own};
 use meh_link::{
-    api::{Index, News, WorkerInfo, order},
+    api::{Index, News, WorkerInfo, gateway_rpc},
     release::{Channel, Version},
     shared,
 };
@@ -209,7 +209,7 @@ pub fn could_go_on(view: &View, elsewhere: DeviceId) -> bool {
 
 pub fn connected(view: &mut View, worker: DeviceId) {
     if let Some(notice) = view.mine::<State>().notice.clone() {
-        view.send(worker, order::Notice { notice });
+        view.send(worker, gateway_rpc::Notice { notice });
     }
 }
 
@@ -246,7 +246,7 @@ pub fn pass_on(gateway: &Gateway, notice: String) {
         changed(&mut view);
         for worker in view.linked() {
             let notice = notice.clone();
-            view.send(worker, order::Notice { notice });
+            view.send(worker, gateway_rpc::Notice { notice });
         }
     });
 }

@@ -19,7 +19,7 @@ use crate::{
     },
     now_ms,
 };
-use meh_link::api::work::{Key, Kind};
+use meh_link::api::background_jobs::{JobKey, JobKind};
 use meh_proto::{
     cached::Cached,
     event::PullRequest,
@@ -142,7 +142,7 @@ pub async fn get(gateway: &Gateway, id: &PrId, at_most: Duration) -> Result<Cach
         if let Some(asking) = under_way.filter(|_| is_looked_at) {
             return Ok(Found::Comes(asking));
         }
-        let key = Key::new(Kind::PullRequests, id.to_string());
+        let key = JobKey::new(JobKind::PullRequests, id.to_string());
         let looks = looking::looks_at_one(gateway.clone(), id.clone());
         asks(view, key, looks)
     };

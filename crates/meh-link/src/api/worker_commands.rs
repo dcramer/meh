@@ -1,0 +1,183 @@
+use super::{
+    CloneFolders, Diagnosis, FoundAccount, FoundRepository, FoundServer, Hidden, Moved,
+    TerminalAction, TerminalChunk, Unstarted,
+    connector_skills::{SkillFile, SkillToReview},
+    extensions::ExtensionThere,
+    profiles::Began,
+    project_guide::ProjectGuide,
+};
+use crate::{build::Build, habitat::HabitatKind, pairing::Bytes, rpc::requests};
+use meh_proto::{
+    compat_serde::PreserveUnknown,
+    id::{ProfileId, ProjectId, ThreadId},
+    profile::{Harness, Model},
+    skills::Skill,
+};
+
+requests! {
+    #[serde(tag = "do", rename_all = "snake_case")]
+    pub enum WorkerCommand {
+        KnownRepositories {} => Vec<FoundRepository>;
+        KnownCloneFolders {} => CloneFolders;
+        LookForNew { path: String } => Unstarted;
+        CloneTo {
+            folder: Option<String>,
+            #[serde(default)]
+            move_repos: bool,
+        } => String;
+        UseFolder {
+            project: ProjectId,
+            #[serde(default)]
+            path: Option<String>,
+            #[serde(default)]
+            move_repo: bool,
+        } => String;
+        Checkout { project: ProjectId, path: String } => ();
+        FindAccounts {} => PreserveUnknown<Vec<FoundAccount>>;
+        FindServers {} => Vec<FoundServer>;
+        UseAgent {
+            harness: Harness,
+            on: bool,
+            #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+            again: bool,
+        } => ();
+        UpdateAgent { harness: Harness } => ();
+        Models { profile: ProfileId } => Vec<Model>;
+        Skills {
+            profile: ProfileId,
+            project: ProjectId,
+            #[serde(default)]
+            thread: Option<ThreadId>,
+        } => Vec<Skill>;
+        ReadGuide { project: ProjectId } => ProjectGuide;
+        ReadGuidePart { project: ProjectId, sum: String, path: String } => SkillToReview;
+        ReadGuideFile {
+            project: ProjectId,
+            sum: String,
+            path: String,
+            file: String,
+        } => SkillFile;
+        FindProjectIcon { project: ProjectId } => Option<Bytes>;
+        SetKey { harness: Harness, key: Hidden } => FoundAccount;
+        BeginAgentSignIn {
+            id: u64,
+            harness: Harness,
+            profile: ProfileId,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            habitat: Option<HabitatKind>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            mark: Option<String>,
+        } => Began;
+        WhoSignedIn { id: u64 } => Option<FoundAccount>;
+        UseAgentPlatform { project: String, location: String } => FoundAccount;
+        DebugReport {} => String;
+        Diagnose {} => Diagnosis;
+        LookForUpdate {} => Option<String>;
+        Update {} => ();
+        TakeBuild { build: Build } => ();
+        TakePart {
+            at: u64,
+            bytes: Bytes,
+            #[serde(default)]
+            packed: bool,
+        } => bool;
+        CouldHost {} => Moved;
+        CanReach { addresses: Vec<String> } => bool;
+        CheckExtension { extension: String } => Option<ExtensionThere>;
+        Terminal { terminal: String, action: TerminalAction } => Option<TerminalChunk>;
+    }
+}
+
+pub fn terminal_of_sign_in(id: u64) -> String {
+    format!("sign-in-{id}")
+}
+
+impl WorkerCommand {
+    pub fn method(&self) -> String {
+        let command: &'static str = self.into();
+        format!("worker/{command}")
+    }
+
+    pub fn describe(&self) -> Option<String> {
+        Some(match self {
+            Self::Checkout(Checkout { project, path }) => {
+                format!("used {path} for project {project}")
+            }
+            Self::CloneTo(CloneTo { folder, move_repos }) => {
+                let to = folder.as_deref().unwrap_or("meh's own folder");
+                match move_repos {
+                    true => format!("chose {to} for cloned repositories and moved them there"),
+                    false => format!("chose {to} for cloned repositories"),
+                }
+            }
+            Self::UseFolder(UseFolder {
+                project,
+                path,
+                move_repo,
+            }) => {
+                let to = path
+                    .as_deref()
+                    .unwrap_or("the folder for cloned repositories");
+                match move_repo {
+                    true => format!("moved project {project} to {to}"),
+                    false => format!("used {to} for project {project}"),
+                }
+            }
+            Self::SetKey(SetKey { harness, .. }) => {
+                format!("added an API key for {}", harness.name())
+            }
+            Self::BeginAgentSignIn(BeginAgentSignIn { harness, .. }) => {
+                format!("started signing in to {}", harness.name())
+            }
+            Self::UseAgentPlatform(UseAgentPlatform { project, .. }) => {
+                format!("used Google Cloud's {project}")
+            }
+            Self::UseAgent(UseAgent { harness, on, again }) => {
+                let did = match (on, again) {
+                    (false, _) => "removed",
+                    (true, false) => "added",
+                    (true, true) => "tried again to install",
+                };
+                format!("{did} {}", harness.name())
+            }
+            Self::UpdateAgent(UpdateAgent { harness }) => format!("updated {}", harness.name()),
+            Self::Update(_) => "started a newer version of meh".into(),
+            Self::Terminal(Terminal {
+                terminal,
+                action: TerminalAction::Type { .. },
+            }) => format!("typed in terminal {terminal}"),
+            Self::Terminal(Terminal {
+                terminal,
+                action: TerminalAction::Close,
+            }) => format!("closed terminal {terminal}"),
+            Self::Terminal(Terminal {
+                action: TerminalAction::Read | TerminalAction::Resize { .. },
+                ..
+            })
+            | Self::KnownRepositories(_)
+            | Self::KnownCloneFolders(_)
+            | Self::LookForNew(_)
+            | Self::FindAccounts(_)
+            | Self::WhoSignedIn(_)
+            | Self::FindServers(_)
+            | Self::Models(_)
+            | Self::Skills(_)
+            | Self::ReadGuide(_)
+            | Self::ReadGuidePart(_)
+            | Self::ReadGuideFile(_)
+            | Self::FindProjectIcon(_)
+            | Self::DebugReport(_)
+            | Self::Diagnose(_)
+            | Self::LookForUpdate(_)
+            | Self::TakeBuild(_)
+            | Self::TakePart(_)
+            | Self::CouldHost(_)
+            | Self::CanReach(_)
+            | Self::CheckExtension(_) => return None,
+        })
+    }
+
+    pub fn is_ongoing(&self) -> bool {
+        matches!(self, Self::Terminal(_))
+    }
+}

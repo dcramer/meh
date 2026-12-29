@@ -2,7 +2,7 @@ use super::*;
 use crate::bench::{Bench, Laptop, Worker, hello};
 use meh_link::{
     api::{
-        Scope, StartThread, What, WorkerCommand, WorkerInfo,
+        GatewayRequest, Scope, StartThread, WorkerCommand, WorkerInfo,
         extensions::{Check, ExtensionThere},
     },
     shared::{Profile, Project},
@@ -52,12 +52,15 @@ fn asked(start: &StartThread) -> &str {
     }
 }
 
-fn is_checked(what: &What) -> bool {
-    matches!(what, What::Worker(it) if matches!(it.command, WorkerCommand::CheckExtension(_)))
+fn is_checked(what: &GatewayRequest) -> bool {
+    matches!(what, GatewayRequest::Worker(it) if matches!(it.command, WorkerCommand::CheckExtension(_)))
 }
 
-fn is_started(what: &What) -> bool {
-    matches!(what, What::Start(_) | What::StartInSandbox(_))
+fn is_started(what: &GatewayRequest) -> bool {
+    matches!(
+        what,
+        GatewayRequest::Start(_) | GatewayRequest::StartInSandbox(_)
+    )
 }
 
 impl Home {
@@ -139,9 +142,9 @@ impl Home {
             }
         });
         let order = order.await;
-        let (What::Start(order::Start { start, .. })
-        | What::StartInSandbox(order::StartInSandbox {
-            start: order::Start { start, .. },
+        let (GatewayRequest::Start(gateway_rpc::Start { start, .. })
+        | GatewayRequest::StartInSandbox(gateway_rpc::StartInSandbox {
+            start: gateway_rpc::Start { start, .. },
         })) = order.what
         else {
             unreachable!("it starts a thread");

@@ -10,7 +10,7 @@ use meh_link::{
     habitat::{HabitatKind, Sandboxes},
     keys::DeviceKey,
     pairing::DeviceKind,
-    shared::{Connector, Device, McpServer, Profile, Skills, SkillsFrom, UsedIn},
+    shared::{Connector, Device, McpServer, Profile, ProjectScope, SkillOrigin, Skills},
 };
 use meh_proto::{
     extension::{ExtensionId, InstalledExtension, Package},
@@ -101,7 +101,7 @@ impl Home {
         self.index.updates = Some(all.collect());
     }
 
-    fn has_linear(&mut self) -> Whose {
+    fn has_linear(&mut self) -> ToolOwner {
         let id = ConnectorId::made_at(1);
         let linear = Connector {
             name: "Linear".into(),
@@ -110,13 +110,13 @@ impl Home {
                 secrets: [].into(),
                 sign_in: true,
             },
-            used_in: UsedIn::default(),
+            used_in: ProjectScope::default(),
         };
         self.index.state.connectors.insert(id, linear);
         id.into()
     }
 
-    fn has_skills(&mut self, from: SkillsFrom, name: &str, is: Review, all: &[&str]) -> What {
+    fn has_skills(&mut self, from: SkillOrigin, name: &str, is: Review, all: &[&str]) -> What {
         let skill = |name: &&str| SourceSkill {
             id: (*name).to_owned(),
             name: (*name).to_owned(),
@@ -222,7 +222,7 @@ fn twenty_things_are_a_row_for_each_kind_with_the_most_urgent_first() {
     let phones = ["own:android", "own:ios", "own:web"].map(|name| home.has_extension(name));
     let changed = ["triage", "plan"];
     let skills = home.has_skills(
-        SkillsFrom::Connector(linear),
+        SkillOrigin::Connector(linear),
         "Linear",
         Review::HasChanged,
         &changed,
@@ -278,10 +278,10 @@ fn each_source_of_skills_is_a_row_that_says_what_it_needs() {
     let repository = "dana/skills".to_owned();
     let state = &mut home.index.state;
     state.skills.insert(repository.clone(), Skills::default());
-    let repository = SkillsFrom::Repository(repository);
+    let repository = SkillOrigin::Repository(repository);
     let whats = [
         home.has_skills(
-            SkillsFrom::Connector(linear),
+            SkillOrigin::Connector(linear),
             "Linear",
             wanted(),
             &["triage", "plan"],

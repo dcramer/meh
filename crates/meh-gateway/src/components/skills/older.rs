@@ -19,7 +19,7 @@ use meh_daemon_common::{
 use meh_link::{
     build::unpack_at_most,
     pairing::Bytes,
-    shared::{SkillsFrom, Whose},
+    shared::{SkillOrigin, ToolOwner},
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -119,7 +119,7 @@ fn failed(why: &str) -> Entry {
 
 fn approved(
     root: &Path,
-    from: &SkillsFrom,
+    from: &SkillOrigin,
     copy: &Copy,
     mark: &str,
     is: Version,
@@ -139,7 +139,7 @@ fn approved(
 
 fn of_repository(
     root: &Path,
-    from: &SkillsFrom,
+    from: &SkillOrigin,
     picked: Picked,
     had: Repository,
 ) -> io::Result<Source> {
@@ -208,7 +208,7 @@ impl Whole {
     }
 }
 
-fn of_a_connector(root: &Path, whose: Whose, its: Agreed, mark: &str) -> io::Result<Entry> {
+fn of_a_connector(root: &Path, whose: ToolOwner, its: Agreed, mark: &str) -> io::Result<Entry> {
     if its.changed_ms.is_some() {
         return Ok(failed(WAS_CHANGED));
     }
@@ -226,7 +226,7 @@ fn of_a_connector(root: &Path, whose: Whose, its: Agreed, mark: &str) -> io::Res
         about: its.about,
         ..Version::default()
     };
-    approved(root, &SkillsFrom::Connector(whose), &copy, mark, is)
+    approved(root, &SkillOrigin::Connector(whose), &copy, mark, is)
 }
 
 pub(super) fn take_over(tx: &Tx, home: &Path) -> Result<()> {
@@ -240,7 +240,7 @@ pub(super) fn take_over(tx: &Tx, home: &Path) -> Result<()> {
     let mut in_use = before.all::<String, Repository>("in_use");
     for (repository, Picks { picked }) in before.all("skills") {
         let had = in_use.remove(&repository).unwrap_or_default();
-        let from = SkillsFrom::Repository(repository);
+        let from = SkillOrigin::Repository(repository);
         let source = of_repository(&root, &from, picked, had)?;
         all.insert(from, Arc::new(source));
     }
@@ -249,8 +249,8 @@ pub(super) fn take_over(tx: &Tx, home: &Path) -> Result<()> {
         ("skills_set_aside", WITH_ITS_ACCOUNT),
     ];
     for (kind, mark) in agreed {
-        for (whose, skills) in before.all::<Whose, BTreeMap<String, Agreed>>(kind) {
-            let source = all.entry(SkillsFrom::Connector(whose)).or_default();
+        for (whose, skills) in before.all::<ToolOwner, BTreeMap<String, Agreed>>(kind) {
+            let source = all.entry(SkillOrigin::Connector(whose)).or_default();
             for (uri, its) in skills {
                 if source.entries.contains_key(&uri) {
                     continue;
@@ -360,14 +360,14 @@ mod tests {
             all
         }
 
-        fn is_kept(&self, from: &SkillsFrom, is: &Version) -> bool {
+        fn is_kept(&self, from: &SkillOrigin, is: &Version) -> bool {
             let place = Place::approved(from, &is.sum);
             matches!(place.read(&self.home.join("skills")), Saved::AsItWas(_))
         }
     }
 
-    fn from(repository: &str) -> SkillsFrom {
-        SkillsFrom::Repository(repository.to_owned())
+    fn from(repository: &str) -> SkillOrigin {
+        SkillOrigin::Repository(repository.to_owned())
     }
 
     fn whys(source: &Source) -> Vec<(&str, Option<&str>)> {
@@ -444,7 +444,7 @@ mod tests {
 
     #[test]
     fn what_was_agreed_to_of_a_connector_stays_on_only_if_its_copy_is_that_version() {
-        let whose = Whose::from(meh_proto::id::ConnectorId::made_at(1));
+        let whose = ToolOwner::from(meh_proto::id::ConnectorId::made_at(1));
         let served = refunds("skill://refunds");
         let as_kept = |text: &str| serde_json::to_value(Bytes(text.as_bytes().to_vec())).unwrap();
         let its_files = json!({"SKILL.md": as_kept(REFUNDS), "more/a b.md": as_kept("More.")});
@@ -471,7 +471,7 @@ mod tests {
                 }
                 before.sets(kind, &whose.to_string(), &json!({REFUNDS_AT: its}));
                 let all = before.takes_over();
-                let from = SkillsFrom::Connector(whose);
+                let from = SkillOrigin::Connector(whose);
                 let mut source = (*all[&from]).clone();
                 assert_eq!(whys(&source), [(REFUNDS_AT, why)], "{kind}");
                 assert!(!source.is_trusted && !source.takes_all);

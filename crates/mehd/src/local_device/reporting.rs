@@ -4,7 +4,7 @@ use super::LocalDevice;
 use crate::{log_error, runner::Runtime, store::ends_a_turn, worker::Update};
 use meh_daemon_common::formatting::error_string;
 use meh_link::{
-    api::{Ask, ErrorCode, Report, TerminalChunk},
+    api::{ErrorCode, Report, TerminalChunk, WorkerRequest},
     pairing::Bytes,
     rpc::RpcResult,
     shared::Profile,
@@ -80,7 +80,7 @@ async fn tell_what_terminals_say(
 pub(super) struct Line(mpsc::Sender<Report>);
 
 impl Line {
-    pub(super) async fn asks(&self, ask: u64, what: Ask) -> bool {
+    pub(super) async fn asks(&self, ask: u64, what: WorkerRequest) -> bool {
         self.0.send(Report::Ask { ask, what }).await.is_ok()
     }
 

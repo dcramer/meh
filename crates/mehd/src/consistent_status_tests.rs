@@ -6,7 +6,9 @@ use meh_client::{devices, notifications::unread, sidebar, subthreads};
 use meh_daemon_common::formatting::relative_time;
 use meh_gateway::whats_news;
 use meh_link::{
-    api::{Index, Line, Listed, WorkerInfo, ask::KnownComputer, notifications::Notification},
+    api::{
+        Index, Line, Listed, WorkerInfo, notifications::Notification, worker_rpc::KnownComputer,
+    },
     keys::DeviceKey,
     pairing::DeviceKind,
     placement,

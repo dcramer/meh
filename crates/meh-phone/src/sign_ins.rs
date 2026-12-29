@@ -17,7 +17,7 @@ use meh_link::{
     },
     client::ClientError,
     habitat::HabitatKind,
-    shared::{State, Whose},
+    shared::{State, ToolOwner},
 };
 use meh_proto::{
     id::{DeviceId, ProfileId},
@@ -34,7 +34,7 @@ pub const ISNT_OPEN: &str = "That sign-in isn't open any more";
 #[derive(Default)]
 pub struct SignIns {
     waits: Option<SignInTo>,
-    in_browser: Option<Whose>,
+    in_browser: Option<ToolOwner>,
     agent: Option<AgentSignIn>,
 }
 
@@ -47,11 +47,11 @@ impl SignIns {
         self.waits.take()
     }
 
-    pub fn in_browser(&self) -> Option<Whose> {
+    pub fn in_browser(&self) -> Option<ToolOwner> {
         self.in_browser
     }
 
-    pub fn opens_its_page(&mut self, board: &mut Board, connector: Whose) -> Option<Value> {
+    pub fn opens_its_page(&mut self, board: &mut Board, connector: ToolOwner) -> Option<Value> {
         board.stops(|its: &SignsIn| its.connector != connector);
         let is_it = |its: &SignsIn| its.connector == connector;
         let url = board.page_of(is_it).map(str::to_owned);
@@ -269,7 +269,7 @@ pub enum Goes {
         profile: ProfileId,
         device: Option<DeviceId>,
     },
-    ToItsPage(Whose),
+    ToItsPage(ToolOwner),
 }
 
 pub fn goes(index: &Index, to: SignInTo) -> Option<Goes> {

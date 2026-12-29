@@ -20,8 +20,8 @@ use meh_link::{
     api::{
         FoundAccount, Hidden, Scope,
         agents::InstallAgent,
-        for_worker::{FindAccounts, SetKey, UseAgent, UseAgentPlatform},
         profiles::{AddProfile, GetAccounts, ProfileSource, SignedInAccount},
+        worker_commands::{FindAccounts, SetKey, UseAgent, UseAgentPlatform},
     },
     placement,
     rpc::RpcError,

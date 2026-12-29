@@ -25,8 +25,8 @@ use crate::{
 };
 use meh_link::{
     api::{
-        KnownProject, Listed, News, Report, There, ThreadNews, WorkerInfo, agents::ModelsSaid, ask,
-        order,
+        KnownProject, Listed, News, Report, There, ThreadNews, WorkerInfo, agents::ModelsSaid,
+        gateway_rpc, worker_rpc,
     },
     placement,
     rpc::{RpcError, read},
@@ -112,7 +112,8 @@ pub fn take(gateway: &Gateway, core: &mut Core, worker: DeviceId, report: Report
             let Some(place) = core.view().may_ask(worker) else {
                 let why = "too many agents on this device ask at once. Try again later";
                 let result = Err(RpcError::from(why));
-                core.view().send(worker, order::Answered { ask, result });
+                core.view()
+                    .send(worker, gateway_rpc::Answered { ask, result });
                 return Ok(());
             };
             let gateway = gateway.clone();
@@ -120,7 +121,7 @@ pub fn take(gateway: &Gateway, core: &mut Core, worker: DeviceId, report: Report
             tokio::spawn(async move {
                 let _place = place;
                 let result = for_agents::answers(&asking, what).await;
-                let answered = order::Answered { ask, result };
+                let answered = gateway_rpc::Answered { ask, result };
                 gateway.with(|core| core.view().send(worker, answered));
             });
         }
@@ -144,9 +145,9 @@ async fn asks_for_trails(gateway: Gateway, (worker, link): (DeviceId, u64), left
         if gateway.with(|core| core.view().link_to(worker)) != Some(link) {
             return;
         }
-        let what = order::Trail { thread }.into();
+        let what = gateway_rpc::Trail { thread }.into();
         let told = gateway.ask_device(None, worker, None, what, GIVES_UP_AFTER);
-        let trail = match told.await.map(read::<order::Trail>) {
+        let trail = match told.await.map(read::<gateway_rpc::Trail>) {
             Ok(Ok(trail)) => trail,
             Ok(Err(_)) | Err(GatewayError::Worker(_)) => continue,
             Err(_) => return,
@@ -223,7 +224,7 @@ fn is_followed(view: &mut View, worker: DeviceId) {
     starts_what_waits(view);
 }
 
-pub fn has_measured(core: &mut Core, worker: DeviceId, its: &ask::Measured) -> Result<()> {
+pub fn has_measured(core: &mut Core, worker: DeviceId, its: &worker_rpc::Measured) -> Result<()> {
     core.save(While::ItsTheGateway, Keep::Soon, |step| {
         measured::takes(step, worker, its)
     })

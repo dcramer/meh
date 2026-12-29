@@ -9,7 +9,7 @@ use crate::{
 };
 use meh_daemon_common::secrets::is_chatgpt;
 use meh_link::{
-    api::work::{Key, Kind},
+    api::background_jobs::{JobKey, JobKind},
     rpc::RpcError,
 };
 use std::time::Duration;
@@ -22,7 +22,7 @@ pub(super) fn want(view: &mut View) {
     let all = view.secrets().to_end().iter();
     let its = all.filter(|(_, its)| is_chatgpt(&its.name));
     let jobs = its.map(|(id, _)| Job {
-        key: Key::new(Kind::EndingSignIns, id.to_string()),
+        key: JobKey::new(JobKind::EndingSignIns, id.to_string()),
         every: EVERY,
         last_ms: None,
         limit: LONGEST,

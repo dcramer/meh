@@ -1,7 +1,7 @@
 use super::{Answer, known_computers};
 use crate::local_device::LocalDevice;
 use meh_link::{
-    api::ask::KnownComputer,
+    api::worker_rpc::KnownComputer,
     hardware::Hardware,
     release::name_and_commit,
     system_load::{ResourcePressure, SystemLoad},

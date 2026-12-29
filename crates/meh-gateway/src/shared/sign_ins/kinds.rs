@@ -5,7 +5,7 @@ use crate::{
         stored_values::{ValueKind, load_all},
     },
 };
-use meh_link::shared::Whose;
+use meh_link::shared::ToolOwner;
 use serde::de::DeserializeOwned;
 use std::collections::BTreeMap;
 
@@ -15,16 +15,16 @@ pub(super) struct Kinds {
 }
 
 impl Kinds {
-    pub(super) fn of(&self, whose: Whose) -> ValueKind {
+    pub(super) fn of(&self, whose: ToolOwner) -> ValueKind {
         match whose {
-            Whose::Connector(_) => self.connectors,
-            Whose::Extension(_) => self.accounts,
+            ToolOwner::Connector(_) => self.connectors,
+            ToolOwner::Extension(_) => self.accounts,
         }
     }
 
-    pub(super) fn load<T: DeserializeOwned>(&self, tx: &Tx) -> Result<BTreeMap<Whose, T>> {
-        let mut all: BTreeMap<Whose, T> = load_all(tx, self.connectors)?;
-        all.extend(load_all::<Whose, T>(tx, self.accounts)?);
+    pub(super) fn load<T: DeserializeOwned>(&self, tx: &Tx) -> Result<BTreeMap<ToolOwner, T>> {
+        let mut all: BTreeMap<ToolOwner, T> = load_all(tx, self.connectors)?;
+        all.extend(load_all::<ToolOwner, T>(tx, self.accounts)?);
         Ok(all)
     }
 }

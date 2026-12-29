@@ -1,7 +1,7 @@
 use super::*;
 use meh_link::{
     api::skill_sources::{SkillSource, SourceSkill},
-    shared::{Connector, McpServer, Project, Skills, UsedIn},
+    shared::{Connector, McpServer, Project, ProjectScope, Skills},
 };
 use meh_proto::id::{ConnectorId, ThreadId};
 use std::collections::BTreeMap;
@@ -36,12 +36,12 @@ impl Home {
         };
         self.index.state.skills.insert(repository.into(), skills);
         let its = names.iter().map(|name| (*name, *name, SkillIsNow::Off));
-        self.has_skills(SkillsFrom::Repository(repository.into()), its);
+        self.has_skills(SkillOrigin::Repository(repository.into()), its);
     }
 
     fn has_skills<'a>(
         &mut self,
-        from: SkillsFrom,
+        from: SkillOrigin,
         skills: impl Iterator<Item = (&'a str, &'a str, SkillIsNow)>,
     ) {
         let skills = skills.map(|(id, name, is)| SourceSkill {
@@ -68,21 +68,21 @@ impl Home {
         name: &str,
         server: McpServer,
         skills: &[(&str, SkillIsNow)],
-    ) -> Whose {
+    ) -> ToolOwner {
         let id = ConnectorId::made_at(self.index.state.connectors.len() as u64 + 1);
         let connector = Connector {
             name: name.to_owned(),
             server,
-            used_in: UsedIn::default(),
+            used_in: ProjectScope::default(),
         };
         self.index.state.connectors.insert(id, connector);
         self.index.state.settle(1);
         let its = skills.iter().map(|(uri, is)| (*uri, last_part(uri), *is));
-        self.has_skills(SkillsFrom::Connector(id.into()), its);
+        self.has_skills(SkillOrigin::Connector(id.into()), its);
         id.into()
     }
 
-    fn has_service(&mut self, name: &str, skills: &[(&str, SkillIsNow)]) -> Whose {
+    fn has_service(&mut self, name: &str, skills: &[(&str, SkillIsNow)]) -> ToolOwner {
         let server = McpServer::Http {
             url: format!("https://{}.example.com/mcp", pack_name(name)),
             secrets: BTreeMap::new(),
@@ -104,7 +104,7 @@ impl Home {
         There::of(&self.index, self.project).finds(&asked)
     }
 
-    fn wants(&self, skill: &str) -> Option<(String, SkillsFrom, String)> {
+    fn wants(&self, skill: &str) -> Option<(String, SkillOrigin, String)> {
         match self.finds(skill) {
             Found::Wanted(its) => Some((its.name, its.from, its.which)),
             _ => None,
@@ -112,8 +112,8 @@ impl Home {
     }
 }
 
-fn of(repository: &str, name: &str, skill: &str) -> Option<(String, SkillsFrom, String)> {
-    let from = SkillsFrom::Repository(repository.to_owned());
+fn of(repository: &str, name: &str, skill: &str) -> Option<(String, SkillOrigin, String)> {
+    let from = SkillOrigin::Repository(repository.to_owned());
     Some((name.to_owned(), from, skill.to_owned()))
 }
 
@@ -175,7 +175,7 @@ fn a_connectors_skill_says_how_it_stands() {
             ("skill://live/SKILL.md", SkillIsNow::CantBeUsed),
         ],
     );
-    let from = SkillsFrom::Connector(whose);
+    let from = SkillOrigin::Connector(whose);
     let refunds = Some(("acme:refunds".to_owned(), from, REFUNDS.to_owned()));
     for asked in ["acme:refunds", "acme-mcp:refunds", REFUNDS] {
         assert_eq!(home.wants(asked), refunds, "{asked}");
@@ -243,7 +243,7 @@ fn a_program_on_a_device_is_asked_there_first() {
     let Found::Wanted(its) = home.finds_after_a_look(&asked, true) else {
         panic!("the device found it");
     };
-    let from = SkillsFrom::Connector(whose);
+    let from = SkillOrigin::Connector(whose);
     assert_eq!((&*its.name, its.from), ("notes:elsewhere", from));
 }
 
@@ -256,7 +256,7 @@ fn a_private_repository_without_its_account_says_so_whatever_is_on() {
     ];
     home.has_repository("acme/skills", None, &[]);
     home.index.skill_sources.clear();
-    let from = SkillsFrom::Repository("acme/skills".into());
+    let from = SkillOrigin::Repository("acme/skills".into());
     home.has_skills(from, its.into_iter());
     assert_eq!(home.finds("acme-skills:ship"), Found::Is(SkillIs::On));
     home.index.skill_sources[0].lacks_its_account = true;

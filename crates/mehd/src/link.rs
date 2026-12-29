@@ -6,7 +6,8 @@ use meh_daemon_common::update::Updater;
 use meh_gateway::{Gateway, Orders};
 use meh_link::{
     api::{
-        ErrorCode, Linked, Moved, Order, Report, Reports, THREADS_AT_ONCE, What, mcp::Links, order,
+        ErrorCode, GatewayEnvelope, GatewayRequest, Linked, Moved, Report, Reports,
+        THREADS_AT_ONCE, gateway_rpc, mcp::Links,
     },
     client::{Client, ClientError, ReconnectBackoff},
 };
@@ -44,7 +45,7 @@ fn is_hello(report: &Report) -> bool {
     matches!(report, Report::Hello { .. })
 }
 
-async fn follow_orders(session: Session, mut orders: mpsc::Receiver<Order>) {
+async fn follow_orders(session: Session, mut orders: mpsc::Receiver<GatewayEnvelope>) {
     while let Some(order) = orders.recv().await {
         session.handle_request(order).await;
     }
@@ -214,12 +215,12 @@ async fn link(
     let follow = async {
         loop {
             let order = stream.next().await?;
-            match serde_json::from_value::<Order>(order.clone()) {
+            match serde_json::from_value::<GatewayEnvelope>(order.clone()) {
                 Ok(order) => {
-                    if let What::Moved(order::Moved { to }) = order.what {
+                    if let GatewayRequest::Moved(gateway_rpc::Moved { to }) = order.what {
                         return Err(ClientError::Moved(to));
                     }
-                    if let What::State(order::State { state }) = &order.what
+                    if let GatewayRequest::State(gateway_rpc::State { state }) = &order.what
                         && let Some(addresses) = client.learn(state)
                     {
                         found(addresses);

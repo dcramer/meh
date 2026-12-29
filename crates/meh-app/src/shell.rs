@@ -64,7 +64,7 @@ use meh_desktop::prefs;
 use meh_link::{
     api::{Index, threads::MarkUnread},
     recent_defaults,
-    shared::{SourceMark, Whose},
+    shared::{SourceHash, ToolOwner},
 };
 use meh_proto::{
     content::Block,
@@ -90,10 +90,10 @@ pub enum At {
     Profile(ProfileId),
     KeyModels(KeyId),
     Connector(ConnectorId),
-    ConnectorTools(Whose),
+    ConnectorTools(ToolOwner),
     FoundConnectors,
     AddConnector(ProjectId),
-    Skills(SourceMark),
+    Skills(SourceHash),
     Device(DeviceId),
     ThreadsOn(DeviceId),
     Project(ProjectId),
@@ -116,14 +116,14 @@ impl At {
         )
     }
 
-    pub fn of(whose: Whose) -> Self {
+    pub fn of(whose: ToolOwner) -> Self {
         match whose {
-            Whose::Connector(id) => Self::Connector(id),
-            Whose::Extension(id) => Self::ExtensionSettings(id),
+            ToolOwner::Connector(id) => Self::Connector(id),
+            ToolOwner::Extension(id) => Self::ExtensionSettings(id),
         }
     }
 
-    pub fn whose(self) -> Option<Whose> {
+    pub fn whose(self) -> Option<ToolOwner> {
         match self {
             Self::Connector(id) => Some(id.into()),
             Self::ExtensionSettings(id) => Some(id.into()),
@@ -153,7 +153,7 @@ impl At {
             Self::Project(_) | Self::AddConnector(_) => Some(Page::Projects),
             Self::ExtensionRepositories
             | Self::ExtensionSettings(_)
-            | Self::ConnectorTools(Whose::Extension(_)) => Some(Page::Extensions),
+            | Self::ConnectorTools(ToolOwner::Extension(_)) => Some(Page::Extensions),
             Self::Connector(_) | Self::ConnectorTools(_) | Self::FoundConnectors => {
                 Some(Page::Connectors)
             }

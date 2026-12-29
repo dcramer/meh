@@ -93,9 +93,9 @@ async fn a_message_stops_making_room_and_the_worktree_stays() {
 #[tokio::test]
 async fn what_someone_set_holds_after_a_restart() {
     let mut bench = Bench::new();
-    let forever = Advanced {
+    let forever = SystemLimits {
         archived_days: None,
-        ..Advanced::USUAL
+        ..SystemLimits::USUAL
     };
     bench.worker.set_advanced(forever).unwrap();
     bench.restart();

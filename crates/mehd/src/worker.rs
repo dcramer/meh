@@ -41,7 +41,7 @@ use meh_link::{
         usage::TurnUsed,
     },
     search::Hit,
-    shared::{Setup, advanced::Advanced},
+    shared::{Setup, limits::SystemLimits},
     system_load::usual_turns,
 };
 use meh_proto::{
@@ -450,7 +450,7 @@ struct Shared {
     reader: Option<BlockingMutex<Reader>>,
     slots: Slots,
     idle_close_after: Duration,
-    advanced: Mutex<Advanced>,
+    advanced: Mutex<SystemLimits>,
     fixes_itself: AtomicBool,
     name: Mutex<String>,
     catalog: Arc<dyn Catalog>,
@@ -554,7 +554,7 @@ impl Shared {
         self.fixes_itself.load(Ordering::Relaxed)
     }
 
-    fn advanced(&self) -> Advanced {
+    fn advanced(&self) -> SystemLimits {
         *self.advanced.lock().unwrap()
     }
 
@@ -847,7 +847,7 @@ impl Worker {
         Ok(())
     }
 
-    pub fn advanced(&self) -> Advanced {
+    pub fn advanced(&self) -> SystemLimits {
         self.shared.advanced()
     }
 
@@ -859,7 +859,7 @@ impl Worker {
         Ok(())
     }
 
-    pub fn set_advanced(&self, advanced: Advanced) -> Result<()> {
+    pub fn set_advanced(&self, advanced: SystemLimits) -> Result<()> {
         if self.advanced() != advanced {
             self.shared
                 .store
@@ -1053,7 +1053,7 @@ impl Worker {
         last: u64,
         tools: &BTreeMap<String, Vec<String>>,
         limit: usize,
-    ) -> Result<meh_link::api::order::WidgetStepsReply> {
+    ) -> Result<meh_link::api::gateway_rpc::WidgetStepsReply> {
         let store = &self.shared.store;
         Ok(store.with(|store| store.widget_steps(thread, first, last, tools, limit))?)
     }

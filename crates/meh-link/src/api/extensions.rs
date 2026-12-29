@@ -1,14 +1,14 @@
-mod choice;
+mod device_scope;
 mod repositories;
-mod rests_on;
-mod setting_up;
-pub mod shown;
+mod setup_threads;
 mod state;
+mod view_inputs;
+pub mod view_model;
 
-pub use choice::{EVERY_DEVICE, Known, RunsOn};
+pub use device_scope::{DeviceScope, EVERY_DEVICE, TagMatch};
 pub use repositories::{AddFromRepository, AddRepository, RemoveRepository};
-pub(super) use setting_up::could_change;
-pub use setting_up::{SetsUp, has_stopped, set_up_by};
+pub(super) use setup_threads::could_change;
+pub use setup_threads::{SetupNote, has_stopped, set_up_by};
 pub use state::{ExtensionOn, ExtensionState, OnDevice, SettingUp, SetupIs};
 
 use super::{
@@ -113,14 +113,14 @@ pub enum Yours {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GetExtensions {}
 
-endpoint!(GetExtensions: GET "/v2/extensions" (), Read => shown::Extensions);
+endpoint!(GetExtensions: GET "/v2/extensions" (), Read => view_model::ExtensionsView);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct GetExtension {
     pub extension: ExtensionId,
 }
 
-endpoint!(GetExtension: GET "/v2/extensions/{extension}" (extension), Read => shown::Page);
+endpoint!(GetExtension: GET "/v2/extensions/{extension}" (extension), Read => view_model::ExtensionPageView);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PinPage {
@@ -225,7 +225,7 @@ pub struct AddExtension {
     pub agrees_to: Option<String>,
 }
 
-endpoint!(AddExtension: POST "/v2/extensions" (), Admin => Option<shown::Another> {
+endpoint!(AddExtension: POST "/v2/extensions" (), Admin => Option<view_model::Another> {
     const MOST: usize = AS_JSON_AT_MOST * Package::LARGEST_SENT_WHOLE + 16 * 1024;
 });
 

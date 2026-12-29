@@ -1,7 +1,7 @@
 use super::{ServerConfig, server_names::assign_name, servers_for_project};
 use meh_link::{
     api::{Index, skill_sources::SkillSource},
-    shared::{SkillsFrom, State, Whose},
+    shared::{SkillOrigin, State, ToolOwner},
 };
 use meh_proto::{id::ProjectId, skills::pack_name};
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,7 +15,7 @@ pub struct LabelledServer {
 #[derive(Clone, Debug)]
 pub struct SkillSourceEntry<'a> {
     pub label: String,
-    pub from: SkillsFrom,
+    pub from: SkillOrigin,
     pub serving: Option<ServerConfig>,
     pub is_signed_out: bool,
     pub source: Option<&'a SkillSource>,
@@ -64,7 +64,7 @@ pub fn label_servers(
 pub fn list_skill_sources(index: &Index, project: ProjectId) -> Vec<SkillSourceEntry<'_>> {
     let labels = index.state.skill_sources();
     let repositories = index.state.skills_for(project).map(|repository| {
-        let from = SkillsFrom::Repository(repository.to_owned());
+        let from = SkillOrigin::Repository(repository.to_owned());
         let source = index.skill_source(&from);
         SkillSourceEntry {
             label: labels[repository].clone(),
@@ -76,8 +76,8 @@ pub fn list_skill_sources(index: &Index, project: ProjectId) -> Vec<SkillSourceE
     });
     let connectors = label_servers(&index.state, project, &BTreeSet::new()).into_iter();
     let connectors = connectors.filter_map(|LabelledServer { label, serving }| {
-        let whose: Whose = serving.whose()?;
-        let from = SkillsFrom::Connector(whose);
+        let whose: ToolOwner = serving.whose()?;
+        let from = SkillOrigin::Connector(whose);
         Some(SkillSourceEntry {
             label,
             source: index.skill_source(&from),
@@ -92,7 +92,7 @@ pub fn list_skill_sources(index: &Index, project: ProjectId) -> Vec<SkillSourceE
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::shared::{Connector, McpServer, Project, Skills, UsedIn};
+    use meh_link::shared::{Connector, McpServer, Project, ProjectScope, Skills};
     use meh_proto::id::ConnectorId;
 
     fn labels(connectors: &[&str], repository: Option<&str>, plugins: &[&str]) -> Vec<String> {
@@ -106,7 +106,7 @@ mod tests {
                     secrets: BTreeMap::new(),
                     sign_in: false,
                 },
-                used_in: UsedIn::default(),
+                used_in: ProjectScope::default(),
             };
             state.connectors.insert(ConnectorId::made_at(n), connector);
         }

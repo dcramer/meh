@@ -6,7 +6,7 @@ use crate::{
 use meh_harness::Cloud;
 use meh_link::{
     api::Heard,
-    shared::{Connector, McpServer, Profile, Whose},
+    shared::{Connector, McpServer, Profile, ToolOwner},
 };
 use meh_proto::{
     id::{ConnectorId, KeyId, ProfileId},
@@ -131,14 +131,14 @@ pub fn connector_secret(id: ConnectorId, name: &str) -> String {
     format!("connector/{id}/{name}")
 }
 
-pub fn sign_in(whose: Whose) -> String {
+pub fn sign_in(whose: ToolOwner) -> String {
     match whose {
-        Whose::Connector(id) => format!("sign-in/{id}"),
-        Whose::Extension(id) => format!("account/{id}"),
+        ToolOwner::Connector(id) => format!("sign-in/{id}"),
+        ToolOwner::Extension(id) => format!("account/{id}"),
     }
 }
 
-pub fn whose_sign_in(name: &str) -> Option<Whose> {
+pub fn whose_sign_in(name: &str) -> Option<ToolOwner> {
     let whose = name.split_once('/')?.1.parse().ok()?;
     (sign_in(whose) == name).then_some(whose)
 }

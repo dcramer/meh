@@ -25,7 +25,7 @@ use crate::{GatewayError, Result, Step, View, base::Tx, shared::sign_ins};
 use meh_daemon_common::internet::Internet;
 use meh_link::{
     api::{ConnectorsThere, Heard, News, tools::ConnectorTools},
-    shared::Whose,
+    shared::ToolOwner,
 };
 use meh_proto::id::{ConnectorId, DeviceId};
 use std::collections::{BTreeMap, BTreeSet};
@@ -53,8 +53,8 @@ const MOST_BYTES: usize = 2 * 1024 * 1024;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct State {
     tools: BTreeMap<ConnectorId, Described>,
-    trying: BTreeMap<(Whose, DeviceId), BTreeSet<DeviceId>>,
-    couldnt_try: BTreeMap<Whose, String>,
+    trying: BTreeMap<(ToolOwner, DeviceId), BTreeSet<DeviceId>>,
+    couldnt_try: BTreeMap<ToolOwner, String>,
     found: offers::FoundThere,
     pub(crate) keys: keys::Keys,
     icons: icons::Icons,
@@ -72,7 +72,7 @@ struct Described {
     by: Option<DeviceId>,
 }
 
-fn whose_is(name: &str) -> Option<Whose> {
+fn whose_is(name: &str) -> Option<ToolOwner> {
     name.split('/').nth(1)?.parse().ok()
 }
 

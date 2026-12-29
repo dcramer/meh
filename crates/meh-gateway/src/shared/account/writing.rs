@@ -6,7 +6,7 @@ use meh_daemon_common::mcp::Hidden;
 use meh_link::{
     address::{self, LARGEST_ANSWER},
     api::extensions::{WriteToAccount, Written},
-    shared::{State as Settings, Whose},
+    shared::{State as Settings, ToolOwner},
 };
 use reqwest::{
     StatusCode,
@@ -86,7 +86,7 @@ pub async fn write(gateway: &Gateway, asked: WriteToAccount) -> Result<Written> 
         let most = WriteToAccount::LARGEST_BODY / 1024;
         return Err(refused(format!("it can send {most} KB at most")));
     }
-    let whose = Whose::Extension(asked.extension);
+    let whose = ToolOwner::Extension(asked.extension);
     gateway.with(|core| {
         let mut view = core.view();
         is_agreed_to(&view.index().state, &asked)?;

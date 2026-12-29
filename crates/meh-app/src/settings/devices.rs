@@ -36,10 +36,10 @@ use meh_link::{
     api::{
         WorkerInfo,
         devices::{DeviceIs, DeviceState},
+        gateway_migration::CancelMove,
         members::{RemoveDevice, ResumeDevice, SettleQuestion, SuspendDevice},
-        moving::CancelMove,
         settings::{Change, Named},
-        updates::{Of, UpdateState},
+        updates::{UpdateState, UpdateTarget},
     },
     pairing::DeviceKind,
     placement,
@@ -233,7 +233,7 @@ impl Shell {
 
     fn sign(&self, id: DeviceId, update: &UpdateState, cx: &App) -> Option<Sign> {
         let hub = self.hub.read(cx);
-        if hub.index.has_updated(&Of::Device { device: id }) {
+        if hub.index.has_updated(&UpdateTarget::Device { device: id }) {
             return Some(Sign::updated());
         }
         let waits = self.what_it_waits_for(update, cx);

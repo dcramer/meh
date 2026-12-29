@@ -132,7 +132,7 @@ async fn a_device_that_takes_a_thread_over_hears_all_that_waits_for_it() {
         }
         assert_eq!(home.listed().worker, home.far.id);
         let left = Cell::new(3);
-        let is_the_last = |what: &What| {
+        let is_the_last = |what: &GatewayRequest| {
             let is_one = is_told(ThreadCommand::Pin { pinned: true })(what)
                 || is_told(ThreadCommand::Read { upto: 5 })(what)
                 || message(*WRITTEN)(what);

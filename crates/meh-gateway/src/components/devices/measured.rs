@@ -3,7 +3,7 @@ use crate::{
     base::db::{Stored, json, parse, those_read},
 };
 use meh_link::{
-    api::ask,
+    api::worker_rpc,
     pairing::DeviceKind,
     storage_usage::{CleanUp, HostStorage, ThreadStorage, drop_the_smallest_records},
     system_load::{DAY_MS, LoadReport, LoadSample, SystemLoad, ThreadLoad, day_until, moment_of},
@@ -46,7 +46,7 @@ struct Measured {
     cleaned: Vec<CleanUp>,
 }
 
-pub fn takes(step: &mut Step, worker: DeviceId, its: &ask::Measured) -> Result<()> {
+pub fn takes(step: &mut Step, worker: DeviceId, its: &worker_rpc::Measured) -> Result<()> {
     let device = step.settings().devices.get(&worker);
     if device.is_none_or(|device| device.kind != DeviceKind::Computer) {
         return Err(GatewayError::NotPaired);
@@ -115,7 +115,7 @@ pub fn sizes_on(view: &View, worker: DeviceId) -> Result<BTreeMap<ThreadId, Thre
     Ok(its.into_iter().next().unwrap_or_default())
 }
 
-fn put(db: &Connection, worker: DeviceId, its: &ask::Measured, now_ms: u64) -> Stored<()> {
+fn put(db: &Connection, worker: DeviceId, its: &worker_rpc::Measured, now_ms: u64) -> Stored<()> {
     let id = worker.to_string();
     let day = day_until(now_ms);
     let kept = *day.start()..=day.end().saturating_add(DAY_MS);

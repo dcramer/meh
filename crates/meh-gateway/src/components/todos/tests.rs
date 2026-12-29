@@ -10,16 +10,16 @@ use meh_link::{
     api::{
         AgentFailure, AgentVersion, NextAgent, Report, Scope, WorkerInfo,
         connectors::{Act, ConnectorState, WayIn},
-        extensions::{ExtensionOn, ExtensionState, RunsOn},
+        extensions::{DeviceScope, ExtensionOn, ExtensionState},
         members::Question,
         settings::Change,
         skill_sources::{Review, SkillSource, SourceSkill, ToReview},
         todos::PutOff,
-        updates::{NewVersion, Of, Stage, Underway, Updates},
+        updates::{NewVersion, Stage, UpdateProgress, UpdateTarget, Updates},
     },
     keys::DeviceKey,
     pairing::{DeviceKind, Introduction},
-    shared::{AskedFor, GITHUB, SkillsFrom},
+    shared::{AskedFor, GITHUB, SkillOrigin},
     trust_alert::TrustAlert,
 };
 use meh_proto::{
@@ -382,12 +382,12 @@ impl Home {
     }
 
     fn is_updating(&self, is: Stage) -> Vec<(What, bool)> {
-        let of = Of::Device {
+        let of = UpdateTarget::Device {
             device: self.atlas.id,
         };
         self.shows(News::Updates {
             updates: Updates::new(),
-            underway: vec![Underway {
+            underway: vec![UpdateProgress {
                 of,
                 is,
                 version: None,
@@ -710,7 +710,7 @@ fn an_extension_thats_ready_elsewhere_is_listed_only_for_a_device_picked_by_name
     let extension: ExtensionId = GITHUB.parse().unwrap();
     let what = What::Extension { extension };
     let (atlas, laptop) = (home.atlas.id, home.laptop.id);
-    let is = |on: ExtensionOn, runs_on: RunsOn, needs_setup: bool| {
+    let is = |on: ExtensionOn, runs_on: DeviceScope, needs_setup: bool| {
         let index = home.bench.gateway.index();
         let mut state = Box::new(index.state);
         state.runs_on.insert(GITHUB.to_owned(), runs_on.clone());
@@ -733,11 +733,11 @@ fn an_extension_thats_ready_elsewhere_is_listed_only_for_a_device_picked_by_name
         what: "KVM".into(),
         fix: Fix::default(),
     };
-    let both = || RunsOn::only([atlas, laptop]);
-    assert_eq!(is(lacks(), RunsOn::EVERY, false), []);
+    let both = || DeviceScope::only([atlas, laptop]);
+    assert_eq!(is(lacks(), DeviceScope::EVERY, false), []);
     assert_eq!(is(lacks(), both(), true), [(what, false)]);
     assert_eq!(is(ExtensionOn::Checking, both(), false), [(what, false)]);
-    let only_the_laptop = RunsOn::only([laptop]);
+    let only_the_laptop = DeviceScope::only([laptop]);
     assert_eq!(is(ExtensionOn::NotChosen, only_the_laptop, false), []);
 }
 
@@ -753,7 +753,7 @@ fn one_with(id: &str, review: Option<Review>) -> SourceSkill {
 #[test]
 fn a_source_of_skills_is_listed_while_it_needs_a_review() {
     let home = Home::new();
-    let from = SkillsFrom::Connector(ConnectorId::made_at(1).into());
+    let from = SkillOrigin::Connector(ConnectorId::made_at(1).into());
     let what = What::Skills {
         skills_from: from.as_mark(),
     };
@@ -797,7 +797,7 @@ fn a_skill_an_agent_wants_is_listed_until_somebody_answers_and_never_again() {
         group: None,
     };
     gateway.set(adds).unwrap();
-    let from = SkillsFrom::Repository(repository);
+    let from = SkillOrigin::Repository(repository);
     let what = What::Skills {
         skills_from: from.as_mark(),
     };

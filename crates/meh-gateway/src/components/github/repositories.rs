@@ -10,8 +10,8 @@ use crate::{
 use meh_link::{
     api::{
         GitHubRepository,
+        background_jobs::{JobKey, JobKind},
         github::GetRepositories,
-        work::{Key, Kind},
     },
     build::hex,
 };
@@ -58,7 +58,7 @@ pub async fn get_repositories(
         if let Some(listed) = listed {
             return Ok(Found::There(listed.known.clone()));
         }
-        let key = Key::new(Kind::Repositories, "");
+        let key = JobKey::new(JobKind::Repositories, "");
         asks(view, key, looks(gateway.clone()))
     };
     found(&gateway, find).await

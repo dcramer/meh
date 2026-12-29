@@ -2,17 +2,17 @@ use super::super::{start_thread, waits_for_a_check};
 use super::*;
 use crate::shared::api::ToThread;
 use meh_link::{
-    api::{Ask, SuggestionAct, ask, threads::ActOnSuggestion},
+    api::{SuggestionAct, WorkerRequest, threads::ActOnSuggestion, worker_rpc},
     habitat::{HabitatKind, HabitatsThere, Sandboxes},
     hardware::Hardware,
 };
 use meh_proto::id::SuggestionId;
 
-fn starts_in(kind: HabitatKind) -> impl Fn(&What) -> bool {
+fn starts_in(kind: HabitatKind) -> impl Fn(&GatewayRequest) -> bool {
     move |what| {
         let its = match what {
-            What::Start(start) => (HabitatKind::Worktree, &start.start),
-            What::StartInSandbox(order::StartInSandbox { start }) => {
+            GatewayRequest::Start(start) => (HabitatKind::Worktree, &start.start),
+            GatewayRequest::StartInSandbox(gateway_rpc::StartInSandbox { start }) => {
                 (HabitatKind::Sandbox, &start.start)
             }
             _ => return false,
@@ -192,7 +192,8 @@ async fn a_device_that_knows_no_sandboxes_splits_off_nothing_that_needs_one() {
     says(&home, &home.near, Sandboxes::Ready);
     let asked = tokio::spawn(splits_off());
     let mut near = home.near;
-    near.is_asked(|what| matches!(what, What::Thread(_))).await;
+    near.is_asked(|what| matches!(what, GatewayRequest::Thread(_)))
+        .await;
     asked.abort();
 }
 
@@ -233,7 +234,7 @@ async fn a_subthread_waits_until_its_device_knows_if_it_can_run_sandboxes() {
         on: Where::Computer { id: home.near.id },
         ..home.start.clone()
     };
-    let what = Ask::Start(ask::Start {
+    let what = WorkerRequest::Start(worker_rpc::Start {
         start: Box::new(below),
         from: None,
         parcel: None,
@@ -241,8 +242,9 @@ async fn a_subthread_waits_until_its_device_knows_if_it_can_run_sandboxes() {
     home.near
         .reports(&home.gateway, Report::Ask { ask: 7, what });
     meh_testing::comes_to_rest().await;
-    let is_settled =
-        |what: &What| matches!(what, What::Answered(_)) || starts_in(HabitatKind::Sandbox)(what);
+    let is_settled = |what: &GatewayRequest| {
+        matches!(what, GatewayRequest::Answered(_)) || starts_in(HabitatKind::Sandbox)(what)
+    };
     assert!(home.near.wasnt_asked(is_settled), "it waits");
     says(&home, &home.near, Sandboxes::Ready);
     home.near.is_asked(starts_in(HabitatKind::Sandbox)).await;

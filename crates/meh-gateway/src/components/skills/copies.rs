@@ -7,7 +7,7 @@ use meh_daemon_common::{
     },
     private,
 };
-use meh_link::shared::SkillsFrom;
+use meh_link::shared::SkillOrigin;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
@@ -61,7 +61,7 @@ impl Of {
 }
 
 impl Place {
-    pub fn approved(from: &SkillsFrom, sum: &str) -> Self {
+    pub fn approved(from: &SkillOrigin, sum: &str) -> Self {
         Self {
             of: Of::Approved,
             source: short(&from.to_string()),
@@ -69,7 +69,7 @@ impl Place {
         }
     }
 
-    pub fn newest(from: &SkillsFrom, mark: &str, sum: &str) -> Self {
+    pub fn newest(from: &SkillOrigin, mark: &str, sum: &str) -> Self {
         Self {
             of: Of::Newest,
             source: short(&format!("{from} {mark}")),
@@ -202,8 +202,8 @@ mod tests {
     use super::*;
     use meh_daemon_common::packs::copy::tests::files;
 
-    fn from(repository: &str) -> SkillsFrom {
-        SkillsFrom::Repository(repository.to_owned())
+    fn from(repository: &str) -> SkillOrigin {
+        SkillOrigin::Repository(repository.to_owned())
     }
 
     fn approved(copies: &mut Copies, repository: &str, content: &str) -> Place {

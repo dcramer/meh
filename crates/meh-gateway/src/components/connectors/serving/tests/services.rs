@@ -129,7 +129,7 @@ struct Shop {
     laptop: Laptop,
     worker: Worker,
     acme: Acme,
-    whose: Whose,
+    whose: ToolOwner,
     projects: [ProjectId; 2],
     threads: [ThreadId; 2],
 }

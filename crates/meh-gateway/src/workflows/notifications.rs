@@ -9,10 +9,11 @@ use crate::{
     shared::{access::Caller, api::Routes, flags},
 };
 use meh_link::api::{
-    News, ask,
+    News,
     flags::FlagEntry,
     notifications::{ClearNotifications, ListNotifications, NotificationPage, ReadNotifications},
     todos::What,
+    worker_rpc,
 };
 use meh_proto::id::DeviceId;
 
@@ -109,7 +110,7 @@ pub fn tick(core: &mut Core, now_ms: u64) {
     send_join_request_alerts(core, now_ms);
 }
 
-pub fn found_on(core: &mut Core, device: DeviceId, its: ask::Mismatches) -> Result<u64> {
+pub fn found_on(core: &mut Core, device: DeviceId, its: worker_rpc::Mismatches) -> Result<u64> {
     let through = its.found.iter().map(|its| its.number).max();
     core.save(While::ItsTheGateway, Keep::ForSure, |step| {
         notifications::found_on(step, device, its.found)

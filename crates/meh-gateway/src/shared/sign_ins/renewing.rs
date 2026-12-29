@@ -11,8 +11,8 @@ use crate::{
     },
     now_ms,
 };
-use meh_link::api::work::{Key, Kind};
-use meh_link::shared::Whose;
+use meh_link::api::background_jobs::{JobKey, JobKind};
+use meh_link::shared::ToolOwner;
 use std::time::Duration;
 
 const SAVES_AGAIN_AFTER: Duration = Duration::from_secs(60);
@@ -29,8 +29,8 @@ struct Renewing {
     session: Session,
 }
 
-fn key(whose: Whose) -> Key {
-    Key::new(Kind::SignIns, whose.to_string())
+fn key(whose: ToolOwner) -> JobKey {
+    JobKey::new(JobKind::SignIns, whose.to_string())
 }
 
 fn next(session: Option<&Session>, now: u64) -> Next {
@@ -38,7 +38,7 @@ fn next(session: Option<&Session>, now: u64) -> Next {
     next.map_or(Next::Never, Next::At)
 }
 
-fn job(whose: Whose) -> Job {
+fn job(whose: ToolOwner) -> Job {
     Job {
         key: key(whose),
         every: EVERY,
@@ -48,7 +48,7 @@ fn job(whose: Whose) -> Job {
     }
 }
 
-pub(super) fn saves_soon(view: &mut View, whose: Whose) {
+pub(super) fn saves_soon(view: &mut View, whose: ToolOwner) {
     let now = now_ms();
     let soon = now + SAVES_AGAIN_AFTER.as_millis() as u64;
     view.work(|work| {
@@ -67,7 +67,7 @@ pub(super) fn want(view: &mut View) {
     view.work(|work| jobs.into_iter().for_each(|job| work.want(job, looks_after)));
 }
 
-pub(super) fn next_is_of(view: &mut View, whose: Whose, session: &Session) {
+pub(super) fn next_is_of(view: &mut View, whose: ToolOwner, session: &Session) {
     let now = now_ms();
     if let Some(at) = session.next_ms(now) {
         view.work(|work| work.at(&key(whose), at, now));
@@ -97,7 +97,7 @@ async fn looks_after(gateway: Gateway, which: String) -> Did {
     }))
 }
 
-fn does(view: &View, whose: Whose) -> Does {
+fn does(view: &View, whose: ToolOwner) -> Does {
     let now = now_ms();
     if (view.mine::<State>().unsaved).contains_key(&whose) {
         return Does::Saves;
@@ -113,7 +113,7 @@ fn does(view: &View, whose: Whose) -> Does {
     Does::Renews(Box::new(Renewing { was, session }))
 }
 
-fn is_to_renew(view: &View, whose: Whose, session: &Session) -> bool {
+fn is_to_renew(view: &View, whose: ToolOwner, session: &Session) -> bool {
     let known = view.mine::<State>().heard.get(&whose);
     known.is_some_and(|known| known.is_to_renew(session))
 }
@@ -124,7 +124,7 @@ fn services(gateway: &Gateway) -> Services {
 
 pub(super) async fn renews(
     gateway: &Gateway,
-    whose: Whose,
+    whose: ToolOwner,
     was: Secret,
     mut session: Session,
 ) -> Result<Session> {
@@ -167,14 +167,14 @@ pub(super) async fn renews(
     Ok(session)
 }
 
-pub(super) fn renews_soon(view: &mut View, whose: Whose) {
+pub(super) fn renews_soon(view: &mut View, whose: ToolOwner) {
     view.work(|work| {
         work.want(job(whose), looks_after);
         work.again(&key(whose));
     });
 }
 
-pub async fn until_renewed(gateway: &Gateway, whose: Whose) {
+pub async fn until_renewed(gateway: &Gateway, whose: ToolOwner) {
     let asking = gateway.with(|core| {
         let mut view = core.view();
         let (was, session) = held(view.secrets(), whose)?;

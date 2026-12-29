@@ -7,7 +7,7 @@ use crate::{
     bench::{Bench, Worker},
     now_ms,
 };
-use meh_link::api::{Report, What};
+use meh_link::api::{GatewayRequest, Report};
 use meh_proto::{
     ci_watch::{BuildStatus, WatchTarget},
     event::{Awaited, Checks, Wait},
@@ -78,7 +78,7 @@ impl Watching {
     async fn hears(&mut self) -> BuildStatus {
         loop {
             let order = meh_testing::soon(self.worker.orders.recv()).await.unwrap();
-            if let What::Checked(checked) = order.what {
+            if let GatewayRequest::Checked(checked) = order.what {
                 return *checked.is;
             }
         }

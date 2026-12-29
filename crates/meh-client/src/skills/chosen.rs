@@ -7,13 +7,13 @@ use meh_link::{
         Index,
         skill_sources::{Review, SetSource, SkillIsNow, SkillSource, SourceSkill},
     },
-    shared::{SkillsFrom, some_of},
+    shared::{SkillOrigin, some_of},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Chosen {
-    from: SkillsFrom,
+    from: SkillOrigin,
     all: bool,
     on: BTreeMap<String, Option<String>>,
 }

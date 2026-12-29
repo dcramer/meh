@@ -5,8 +5,8 @@ use crate::{
 };
 use meh_link::{
     api::{
-        What,
-        work::{Key, Kind},
+        GatewayRequest,
+        background_jobs::{JobKey, JobKind},
     },
     rpc::RpcErrorKind,
 };
@@ -17,19 +17,19 @@ const MAX_JOB_DURATION: Duration = Duration::from_secs(60 * 60);
 
 pub fn schedule_device_job_after_hello<F>(
     view: &mut View,
-    kind: Kind,
+    kind: JobKind,
     device: DeviceId,
     run: impl Fn(Gateway, DeviceId) -> F + Send + Sync + 'static,
 ) where
     F: Future<Output = Did> + Send + 'static,
 {
-    let key = Key::new(kind, device.to_string());
+    let key = JobKey::new(kind, device.to_string());
     schedule_job_after_hello(view, key, device, move |gateway| run(gateway, device));
 }
 
 pub fn schedule_job_after_hello<F>(
     view: &mut View,
-    key: Key,
+    key: JobKey,
     device: DeviceId,
     run: impl Fn(Gateway) -> F + Send + Sync + 'static,
 ) where
@@ -42,7 +42,7 @@ pub fn schedule_job_after_hello<F>(
 
 pub fn schedule_job<F>(
     view: &mut View,
-    key: Key,
+    key: JobKey,
     run: impl Fn(Gateway) -> F + Send + Sync + 'static,
 ) where
     F: Future<Output = Did> + Send + 'static,
@@ -65,7 +65,7 @@ pub async fn dispatch_each<T>(
     gateway: &Gateway,
     (caller, device): (Option<DeviceId>, DeviceId),
     items: Vec<(ThreadId, T)>,
-    build_command: impl Fn(ThreadId, &T) -> Result<Option<(What, Duration)>>,
+    build_command: impl Fn(ThreadId, &T) -> Result<Option<(GatewayRequest, Duration)>>,
     on_settled: impl Fn(ThreadId, &T) -> Result<()>,
 ) -> Did {
     let mut last_error = None;

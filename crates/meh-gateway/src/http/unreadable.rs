@@ -3,7 +3,7 @@ mod tests;
 
 use crate::{Core, Gateway, Result};
 use meh_link::{
-    api::{Report, order},
+    api::{Report, gateway_rpc},
     rpc::{RpcError, RpcErrorKind},
 };
 use meh_proto::id::DeviceId;
@@ -74,7 +74,8 @@ fn takes(core: &mut Core, worker: DeviceId, link: u64, unreadable: Vec<Unreadabl
         };
         if let Some(ask) = its.asks {
             let result = Err(failure("this device's"));
-            core.view().send(worker, order::Answered { ask, result });
+            core.view()
+                .send(worker, gateway_rpc::Answered { ask, result });
         }
         if let Some(order) = its.answers {
             core.links

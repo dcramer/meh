@@ -19,7 +19,7 @@ use crate::{
 };
 use meh_link::api::{
     Index,
-    work::{Key, Kind},
+    background_jobs::{JobKey, JobKind},
 };
 use meh_proto::{
     cached::Cached,
@@ -48,8 +48,8 @@ const EVERY: Every = Every {
 
 type HowOften = BTreeMap<PrId, Duration>;
 
-pub fn key() -> Key {
-    Key::new(Kind::PullRequests, "")
+pub fn key() -> JobKey {
+    JobKey::new(JobKind::PullRequests, "")
 }
 
 fn every(

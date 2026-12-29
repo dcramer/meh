@@ -12,7 +12,7 @@ use crate::{
 };
 use meh_link::{
     api::{
-        Listed, ThreadCommand, ThreadNews, order,
+        Listed, ThreadCommand, ThreadNews, gateway_rpc,
         threads::{AsksAThread as _, DeleteThread, DeleteThreads, ExpireThreads, LeftAlone},
     },
     rpc::RpcError,
@@ -43,7 +43,7 @@ pub async fn delete_thread(gateway: Gateway, caller: Caller, asked: DeleteThread
             return Ok(());
         }
         let index = view.index();
-        let what = order::Thread::new(thread, asked.command()).into();
+        let what = gateway_rpc::Thread::new(thread, asked.command()).into();
         let words = words(index, where_it_runs(&view, thread)?, &what);
         let all = threads::with_all_below(&view, thread);
         goes(core, Some(&caller), &all, words)
@@ -73,7 +73,7 @@ pub async fn delete_threads(
                 why.insert(thread, stays.to_owned());
                 continue;
             }
-            let what = order::Thread::new(thread, ThreadCommand::Delete).into();
+            let what = gateway_rpc::Thread::new(thread, ThreadCommand::Delete).into();
             said.extend(words(index, where_it_runs(&view, thread)?, &what));
             goes_too.extend(all);
         }

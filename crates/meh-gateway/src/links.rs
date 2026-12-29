@@ -12,8 +12,8 @@ use super::{
 use crate::now_ms;
 use meh_link::{
     api::{
-        ForThread, Index, Order, Report, SuggestionAct, There, ThreadCommand, What, WorkerCommand,
-        mcp, order,
+        GatewayEnvelope, GatewayRequest, Index, Report, SuggestionAct, There, ThreadCommand,
+        ThreadRequest, WorkerCommand, gateway_rpc, mcp,
     },
     habitat,
     rpc::{RpcError, RpcErrorKind, RpcRequest, RpcResult, read},
@@ -44,7 +44,7 @@ const MOST_AWAITED: usize = 1024;
 const MOST_ASKS: usize = 1024;
 const WORKER_SILENCE: Duration = Duration::from_secs(45);
 
-pub type Orders = mpsc::Receiver<Order>;
+pub type Orders = mpsc::Receiver<GatewayEnvelope>;
 
 struct Incomplete;
 
@@ -62,13 +62,13 @@ impl Drop for Link {
 pub(super) struct Link {
     pub(super) id: u64,
     pub(super) as_one_that: mcp::Links,
-    orders: mpsc::Sender<Order>,
+    orders: mpsc::Sender<GatewayEnvelope>,
     is_stuck: bool,
     pub(super) asks: Arc<Semaphore>,
     pub(super) pending: HashMap<u64, Awaited>,
     awaited: Arc<Semaphore>,
     heard: Instant,
-    pub(super) lent: Option<order::Lend>,
+    pub(super) lent: Option<gateway_rpc::Lend>,
     pub(super) unreadable: BTreeSet<String>,
     aside: Aside,
     pub(super) has_said_hello: bool,
@@ -139,15 +139,20 @@ impl Links {
         Ok(Some(report))
     }
 
-    pub(super) fn tell(&mut self, worker: DeviceId, what: What) -> bool {
+    pub(super) fn tell(&mut self, worker: DeviceId, what: GatewayRequest) -> bool {
         self.order(worker, None, what).is_some()
     }
 
-    fn order(&mut self, worker: DeviceId, device: Option<DeviceId>, what: What) -> Option<u64> {
+    fn order(
+        &mut self,
+        worker: DeviceId,
+        device: Option<DeviceId>,
+        what: GatewayRequest,
+    ) -> Option<u64> {
         let id = self.next();
         let link = self.all.get_mut(&worker)?;
         let traceparent = meh_telemetry::here();
-        let order = Order {
+        let order = GatewayEnvelope {
             id,
             device,
             traceparent,
@@ -168,7 +173,7 @@ impl Links {
         &mut self,
         worker: DeviceId,
         device: Option<DeviceId>,
-        what: What,
+        what: GatewayRequest,
         place: OwnedSemaphorePermit,
     ) -> Option<oneshot::Receiver<RpcResult>> {
         let id = self.order(worker, device, what)?;
@@ -222,7 +227,7 @@ impl Core {
         &mut self,
         worker: DeviceId,
         device: Option<DeviceId>,
-        what: impl Into<What>,
+        what: impl Into<GatewayRequest>,
     ) -> Result<oneshot::Receiver<RpcResult>> {
         let places = self.links.places(worker);
         let places = places.ok_or_else(|| GatewayError::Offline(self.device_name(worker)))?;
@@ -236,7 +241,7 @@ impl Core {
         place: OwnedSemaphorePermit,
         worker: DeviceId,
         device: Option<DeviceId>,
-        what: What,
+        what: GatewayRequest,
     ) -> Result<oneshot::Receiver<RpcResult>> {
         if let Some(wait) = self.links.ask(worker, device, what, place) {
             return Ok(wait);
@@ -254,10 +259,14 @@ impl Core {
     }
 }
 
-fn starts_one_in_the_wrong_place(index: &Index, on: DeviceId, what: &What) -> Option<RpcError> {
-    let What::Thread(order::Thread {
+fn starts_one_in_the_wrong_place(
+    index: &Index,
+    on: DeviceId,
+    what: &GatewayRequest,
+) -> Option<RpcError> {
+    let GatewayRequest::Thread(gateway_rpc::Thread {
         thread,
-        command: ForThread::ThreadCommand(command),
+        command: ThreadRequest::ThreadCommand(command),
         ..
     }) = what
     else {
@@ -397,7 +406,7 @@ impl Gateway {
         by: impl Into<RequestedBy>,
         device: DeviceId,
         words: Option<Words>,
-        what: What,
+        what: GatewayRequest,
         within: Duration,
     ) -> Result<Value> {
         let RequestedBy(by) = by.into();
@@ -439,7 +448,7 @@ impl Gateway {
         &self,
         by: Option<DeviceId>,
         device: DeviceId,
-        what: What,
+        what: GatewayRequest,
         within: Duration,
     ) -> Reached {
         let asks = asks_a_device(&what.method());
@@ -457,7 +466,7 @@ impl Gateway {
         &self,
         by: Option<DeviceId>,
         device: DeviceId,
-        what: What,
+        what: GatewayRequest,
         within: Duration,
     ) -> Reached {
         let until = tokio::time::Instant::now() + within;
@@ -488,7 +497,7 @@ impl Gateway {
         within: Duration,
     ) -> Result<R::Reply> {
         let command = request.into();
-        let what = order::Worker { command }.into();
+        let what = gateway_rpc::Worker { command }.into();
         let answer = self.relay_within(worker, device, what, within).await?;
         Ok(read::<R>(answer)?)
     }
@@ -497,7 +506,7 @@ impl Gateway {
         &self,
         worker: DeviceId,
         device: impl Into<Option<DeviceId>>,
-        what: What,
+        what: GatewayRequest,
         within: Duration,
     ) -> Result<Value> {
         let asks = asks_a_device(&what.method());
@@ -513,7 +522,7 @@ impl Gateway {
         &self,
         worker: DeviceId,
         device: Option<DeviceId>,
-        what: What,
+        what: GatewayRequest,
         within: Duration,
     ) -> Result<Value> {
         let until = tokio::time::Instant::now() + within;

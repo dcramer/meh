@@ -157,7 +157,7 @@ mod tests {
     fn what_is_replaced_by_fewer_words_is_not_skipped() {
         let mut state = meh_link::shared::State::default();
         let heard_as = ["get hub".to_owned()].into();
-        let word = meh_link::shared::words::Word { heard_as };
+        let word = meh_link::shared::vocabulary::VocabularyEntry { heard_as };
         state.words.insert("GitHub".into(), word);
         let words = Words::of(&state);
         let mut field = String::new();

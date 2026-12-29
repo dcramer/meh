@@ -22,7 +22,7 @@ use meh_link::{
         },
         tools::{ConnectorTools, GetConnectorTools},
     },
-    shared::Whose,
+    shared::ToolOwner,
 };
 
 pub fn routes() -> Routes {
@@ -96,9 +96,9 @@ pub async fn get_connector_tools(
     gateway.with(|core| tools_there(&core.view(), connector))
 }
 
-pub(super) fn tools_there(view: &View, whose: Whose) -> Result<ConnectorTools> {
+pub(super) fn tools_there(view: &View, whose: ToolOwner) -> Result<ConnectorTools> {
     match whose {
-        Whose::Connector(id) => tools_of(view, id),
-        Whose::Extension(_) => serving::described(view, whose),
+        ToolOwner::Connector(id) => tools_of(view, id),
+        ToolOwner::Extension(_) => serving::described(view, whose),
     }
 }

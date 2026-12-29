@@ -33,7 +33,7 @@ use meh_link::{
     release::{VERSION, name_and_commit},
     rpc::RpcErrorKind,
     servers::CONNECTORS,
-    shared::{Archiving, For, McpServer, State, UsedIn, Where},
+    shared::{Archiving, LegacyScope, McpServer, ProjectScope, State, Where},
     system_load::{Capacity, SystemLoad},
 };
 use meh_proto::{
@@ -3708,8 +3708,8 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
         app,
         [Asks::Set(Change::UseIn {
             whose: id.into(),
-            from: UsedIn::default(),
-            used_in: For::Group("Work".to_owned()).into(),
+            from: ProjectScope::default(),
+            used_in: LegacyScope::Group("Work".to_owned()).into(),
         })],
     )
     .await;
@@ -3752,7 +3752,7 @@ async fn a_server_set_up_for_the_agents_is_imported_with_its_secrets() {
     let offers = app
         .ask(connectors::GetOffers {
             look: true,
-            used_in: UsedIn::default(),
+            used_in: ProjectScope::default(),
         })
         .await
         .unwrap();
@@ -3760,7 +3760,7 @@ async fn a_server_set_up_for_the_agents_is_imported_with_its_secrets() {
     assert!(!sent.contains("hush"), "an app never gets it");
     let mut offers = offers.offers.into_iter();
     let offer = offers.find(|its| its.name == "notes-in-a-test").unwrap();
-    assert_eq!(offer.is_for, Some(For::Project(remote.project)));
+    assert_eq!(offer.is_for, Some(LegacyScope::Project(remote.project)));
     let kept = || keeps(&remote.net.dir.join("atlas"), "imported-hush");
     assert!(!kept(), "nobody added it yet");
     let from = connectors::AddFrom::Offer {
@@ -3770,7 +3770,7 @@ async fn a_server_set_up_for_the_agents_is_imported_with_its_secrets() {
     let add = connectors::AddConnector {
         connector: id,
         from,
-        used_in: UsedIn::default(),
+        used_in: ProjectScope::default(),
         key: None,
         agreed: true,
     };

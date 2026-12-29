@@ -6,7 +6,7 @@ use meh_link::{
         flags::{Evidence, Flag, Icon},
         mismatches::{MOST_FILES, Mismatch, Was},
     },
-    shared::SkillsFrom,
+    shared::SkillOrigin,
     text_sanitize,
 };
 use meh_proto::id::{DeviceId, ThreadId};
@@ -20,7 +20,7 @@ fn shortened(text: String, most: usize) -> String {
     text.chars().take(most).collect()
 }
 
-fn source(step: &Step, from: &SkillsFrom) -> Option<String> {
+fn source(step: &Step, from: &SkillOrigin) -> Option<String> {
     let its = step.index().skill_source(from)?;
     Some(its.name.clone())
 }

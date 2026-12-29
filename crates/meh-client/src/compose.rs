@@ -744,7 +744,7 @@ mod tests {
             AgentFailure, AgentsThere, ProjectsThere, WorkerInfo,
             agents::{ModelsOf, Offered},
             devices::DeviceState,
-            extensions::{ExtensionThere, RunsOn},
+            extensions::{DeviceScope, ExtensionThere},
             settings::Change,
         },
         disruption::would_stop,
@@ -1140,8 +1140,8 @@ mod tests {
         };
         let only_on = |devices: &[DeviceId]| Change::RunExtensionOn {
             extension: extension(Harness::ClaudeCode),
-            from: RunsOn::EVERY,
-            runs_on: RunsOn::only(devices.iter().copied()),
+            from: DeviceScope::EVERY,
+            runs_on: DeviceScope::only(devices.iter().copied()),
         };
         let [there, far] =
             ["there", "far"].map(|name| add_computer(&mut bench, name, WorkerInfo::default()));
@@ -1151,7 +1151,7 @@ mod tests {
         assert_eq!(stops(turned_off(Harness::Codex)), 0);
         assert_eq!([stops(only_on(&[])), stops(only_on(&[there]))], [1, 0]);
 
-        let only = RunsOn::only([there]);
+        let only = DeviceScope::only([there]);
         let runs_on = &mut bench.index.state.runs_on;
         runs_on.insert(extension(Harness::ClaudeCode), only);
         let offers = |id| {

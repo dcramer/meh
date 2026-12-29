@@ -2,7 +2,7 @@ use super::*;
 use meh_link::{
     api::{
         WorkerInfo,
-        extensions::shown::{OneDevice, Says},
+        extensions::view_model::{OneDevice, StatusBadge},
         settings::Change,
     },
     keys::DeviceKey,
@@ -16,14 +16,14 @@ const PHONE: &str = "own:phone";
 
 struct Bench {
     index: Index,
-    runs: Where,
+    runs: DeviceSelectionView,
 }
 
 impl Bench {
     fn new() -> Self {
         Self {
             index: Index::default(),
-            runs: Where::default(),
+            runs: DeviceSelectionView::default(),
         }
     }
 
@@ -71,7 +71,7 @@ impl Bench {
                 id,
                 name: (*name).to_owned(),
                 could_run,
-                says: Says {
+                says: StatusBadge {
                     words: if could_run { "Ready" } else { "Needs a Mac" }.to_owned(),
                     tone: if could_run { Tone::Done } else { Tone::Note },
                 },
@@ -130,7 +130,7 @@ fn drawn(lines: Lines) -> Vec<String> {
 }
 
 fn everywhere() -> Choice {
-    Choice::UsedIn(UsedIn::default())
+    Choice::UsedIn(ProjectScope::default())
 }
 
 #[test]
@@ -273,8 +273,8 @@ fn devices_and_tags_are_picked_alike_and_the_choice_is_saved() {
     change.apply(&mut bench.index.state, 1).unwrap();
     let another = Change::RunExtensionOn {
         extension: PHONE.to_owned(),
-        from: RunsOn::EVERY,
-        runs_on: RunsOn::tagged("gpu".to_owned()),
+        from: DeviceScope::EVERY,
+        runs_on: DeviceScope::tagged("gpu".to_owned()),
     };
     let refused = another.apply(&mut bench.index.state, 1).unwrap_err();
     assert_eq!(refused.to_string(), "where it runs was just changed");
@@ -287,7 +287,7 @@ fn its_devices_follow_the_newest_answer_and_what_you_picked_stays() {
     bench.picks(&mut picker, "air");
     let forge = &mut bench.runs.devices[1];
     forge.name = "anvil".to_owned();
-    forge.says = Says {
+    forge.says = StatusBadge {
         tone: Tone::NeedsYou,
         words: "Needs KVM".to_owned(),
     };
@@ -322,7 +322,7 @@ fn one_for_a_mac_is_about_macs() {
         (&*every.0, &*every.1),
         ("All Macs", &lines.map(str::to_owned)[..])
     );
-    let mac = RunsOn::tagged("mac".to_owned());
+    let mac = DeviceScope::tagged("mac".to_owned());
     bench.index.state.runs_on.insert(PHONE.to_owned(), mac);
     assert_eq!(shown(&bench), every, "picked before it was one");
 }

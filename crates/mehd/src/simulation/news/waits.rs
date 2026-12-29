@@ -1,5 +1,5 @@
 use super::*;
-use meh_link::api::{Report, order};
+use meh_link::api::{Report, gateway_rpc};
 use std::collections::BTreeMap;
 
 #[tokio::test]
@@ -143,11 +143,11 @@ async fn what_was_said_for_an_earlier_wait_doesnt_end_a_new_one() {
     let (session, mut answers) = its.simulation.devices[LOCAL_DEVICE].open(None).await;
     let mut says = async |waits, are| {
         let thread = its.parent;
-        let order = order::Order {
+        let order = gateway_rpc::GatewayEnvelope {
             id: 1,
             device: None,
             traceparent: None,
-            what: order::Others { thread, waits, are }.into(),
+            what: gateway_rpc::Others { thread, waits, are }.into(),
         };
         session.handle_request(order).await;
         while !matches!(answers.recv().await.unwrap(), Report::Answer { .. }) {}

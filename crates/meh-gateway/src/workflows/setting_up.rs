@@ -9,8 +9,8 @@ use crate::{
 use meh_link::{
     api::{
         Index,
-        extensions::{ExtensionOn, SetUpExtension, SetsUp, SetupBegun, SetupIs, set_up_by},
-        for_worker, order,
+        extensions::{ExtensionOn, SetUpExtension, SetupBegun, SetupIs, SetupNote, set_up_by},
+        gateway_rpc, worker_commands,
     },
     rpc::read,
 };
@@ -50,13 +50,13 @@ async fn check(gateway: &Gateway, caller: &Caller, extension: &str, known: Check
     for (device, known) in known {
         let (gateway, caller) = (gateway.clone(), caller.clone());
         let extension = extension.to_owned();
-        let command = for_worker::CheckExtension { extension }.into();
+        let command = worker_commands::CheckExtension { extension }.into();
         let checks = async move {
-            let what = order::Worker { command }.into();
+            let what = gateway_rpc::Worker { command }.into();
             let told = gateway.ask_device(&caller, device, None, what, CHECKED_WITHIN);
             let there = told
                 .await
-                .and_then(|said| Ok(read::<for_worker::CheckExtension>(said)?));
+                .and_then(|said| Ok(read::<worker_commands::CheckExtension>(said)?));
             let there = log_error("couldn't check a device before it's set up", there);
             let now = there.flatten().map(|there| ExtensionOn::of(&there));
             (device, now.unwrap_or(known))
@@ -78,7 +78,7 @@ fn errand(index: &Index, extension: &str, checked: &Checked) -> Errand {
     });
     let jobs: Vec<_> = jobs.collect();
     let name = index.state.extension_name(extension);
-    let sets_up = SetsUp {
+    let sets_up = SetupNote {
         extension: extension.to_owned(),
         installation: index.state.installation(extension),
         devices: jobs.iter().map(|job| job.device).collect(),

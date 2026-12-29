@@ -17,7 +17,7 @@ use meh_daemon_common::{
     },
     mcp_servers::{CachedEra, ConnectionStatus, ServerCapabilities, ServerConfig, ToolSummaries},
 };
-use meh_link::shared::{McpServer, Whose};
+use meh_link::shared::{McpServer, ToolOwner};
 use meh_proto::id::ConnectorId;
 use serde_json::json;
 use std::{
@@ -42,14 +42,14 @@ struct ProbeResult {
     era: CachedEra,
 }
 
-pub(super) fn lacks_sign_in(view: &View, whose: Whose) -> bool {
+pub(super) fn lacks_sign_in(view: &View, whose: ToolOwner) -> bool {
     let settings = &view.index().state;
     serving::of(settings, whose).is_some()
         && settings.signs_in(whose)
         && sign_ins::of(view, whose).is_none()
 }
 
-pub(super) fn all_lacking_sign_in(view: &View) -> Vec<Whose> {
+pub(super) fn all_lacking_sign_in(view: &View) -> Vec<ToolOwner> {
     let all = serving::everyone(&view.index().state);
     all.filter(|whose| lacks_sign_in(view, *whose)).collect()
 }

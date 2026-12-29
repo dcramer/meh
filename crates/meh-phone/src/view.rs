@@ -18,7 +18,7 @@ use meh_client::{
 };
 use meh_link::{
     api::{Index, Scope, profiles::Room},
-    shared::Whose,
+    shared::ToolOwner,
 };
 use meh_proto::{
     id::{DeviceId, ProjectId},
@@ -248,7 +248,7 @@ pub struct Context<'a> {
     pub page_project: Option<ProjectId>,
     pub last_project: Option<ProjectId>,
     pub history: Option<&'a History>,
-    pub in_browser: Option<Whose>,
+    pub in_browser: Option<ToolOwner>,
     pub synced: bool,
     pub disconnected: bool,
     pub last: &'a Last,
@@ -494,7 +494,7 @@ pub fn build(board: &Board, ctx: &Context<'_>) -> Value {
 mod tests {
     use super::*;
     use meh_client::board::Stores;
-    use meh_link::api::{Listed, States, WorkerInfo, profiles::ProfileState, views::Inside};
+    use meh_link::api::{DerivedStates, Listed, WorkerInfo, profiles::ProfileState, views::Inside};
     use meh_proto::{
         event::PrStatus,
         extension::{InstalledExtension, Package},
@@ -623,9 +623,9 @@ mod tests {
                 room,
                 ..ProfileState::default()
             };
-            let said_by_the_gateway = States {
+            let said_by_the_gateway = DerivedStates {
                 profiles: [(profile_id, its)].into(),
-                ..States::default()
+                ..DerivedStates::default()
             };
             index.states = Some(said_by_the_gateway);
             let (own, showing, last) = (

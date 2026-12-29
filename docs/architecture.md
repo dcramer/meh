@@ -96,7 +96,7 @@ changed and nobody heard. Clients and workers hear only once it's on disk.
 What the gateway does without being asked is a job. `base/work.rs` runs them, and tries again when one fails. A component
 never spawns or sleeps.
 
-1. Add its `Kind` in `meh-link/src/api/work.rs`, and how many may run at once to `most`.
+1. Add its `JobKind` in `meh-link/src/api/background_jobs.rs`, and how many may run at once to `most`.
 2. Ask the service without holding anything, then save. The save checks that it's still wanted. `components/skills` does.
 3. Want it where `workflows/start.rs` and `workflows/follow.rs` lead, and end what's gone with `keep_only`.
 
@@ -141,7 +141,7 @@ Nothing outside these names an agent. One of meh's own implements the traits of 
 | **`Harness`** | `meh-proto/src/profile.rs` | Names, maker, limits, accounts it takes |
 | **`OnDevice`, `Probes`, `LiveHarness`** | `extensions/*/native/src/lib.rs` | What's true without running it, and how a runner starts it |
 | **`LiveAgent`** | `session.rs` beside it | What a running one does, and its `Capabilities` |
-| **`AgentFacts`** | `meh-link/src/shared/facts.rs` | What the gateway tells the apps about it |
+| **`AgentSummary`** | `meh-link/src/shared/extension_summary.rs` | What the gateway tells the apps about it |
 
 It also needs a drawing as the `icon.svg` of its extension, which every app gets from the gateway, a list of the options it may get, and its maker's terms in [terms.md](terms.md).
 

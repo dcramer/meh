@@ -22,7 +22,7 @@ use meh_link::{
     api::Hidden,
     release::downloads,
     scoped_http::{RedirectPolicy, ScopedHttpClient},
-    shared::{GITHUB, GITHUB_IS_OFF, Whose},
+    shared::{GITHUB, GITHUB_IS_OFF, ToolOwner},
 };
 use meh_proto::extension::ExtensionId;
 use reqwest::{RequestBuilder, Response, StatusCode, header::HeaderMap};
@@ -152,7 +152,7 @@ impl Asks {
     }
 }
 
-pub fn whose() -> Whose {
+pub fn whose() -> ToolOwner {
     let id = GITHUB.parse::<ExtensionId>();
     id.expect("it's the ID of what ships").into()
 }

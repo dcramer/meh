@@ -10,7 +10,7 @@ use meh_extension_db::{
     Cancellation, DbError, ExtensionDb, MigrationStep, RenderBudget, remove_db_files,
 };
 use meh_extensions::DbAsk;
-use meh_link::shared::Whose;
+use meh_link::shared::ToolOwner;
 use meh_proto::extension::{ExtensionId, Migration, Package, ours_in};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
@@ -142,10 +142,10 @@ pub fn account_db_access(view: &View, id: ExtensionId) -> Result<AccountDbAccess
         .accounts
         .get(&id)
         .ok_or_else(|| refused("sign in again"))?;
-    let sign_in = sign_ins::of(view, Whose::Extension(id))
+    let sign_in = sign_ins::of(view, ToolOwner::Extension(id))
         .filter(|its| !its.is_over)
         .ok_or_else(|| refused("sign in again"))?;
-    let user_id = sign_ins::user_id(view, Whose::Extension(id));
+    let user_id = sign_ins::user_id(view, ToolOwner::Extension(id));
     let installation = state.installation(id.as_str()).unwrap_or_default();
     let generation = generation_hash(
         account.since_ms,
@@ -204,7 +204,8 @@ pub fn live_revisions_from_step(step: &mut Step) -> BTreeMap<DbKey, String> {
     };
     let mut live = BTreeMap::new();
     for (id, installation, since_ms, mark) in accounts {
-        let Some((user_id, who, scopes)) = sign_ins::identity_in_step(step, Whose::Extension(id))
+        let Some((user_id, who, scopes)) =
+            sign_ins::identity_in_step(step, ToolOwner::Extension(id))
         else {
             continue;
         };

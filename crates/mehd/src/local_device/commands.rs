@@ -22,7 +22,7 @@ use crate::{
 };
 use meh_daemon_common::formatting::error_string;
 use meh_link::{
-    api::door::{AskThroughDoor, opened_for},
+    api::command_proxy::{CommandProxyRequest, opened_for},
     release::download,
     shared::State,
 };
@@ -450,7 +450,7 @@ impl LocalDevice {
         let socket = brought.command.takes_a_socket().then(|| runs.socket());
         let local_device = Arc::downgrade(&self.0);
         let config = ProxyConfig {
-            request_target: AskThroughDoor {
+            request_target: CommandProxyRequest {
                 thread,
                 extension,
                 command: name.clone(),
@@ -491,7 +491,7 @@ mod tests {
     use meh_link::{
         keys::DeviceKey,
         pairing::DeviceKind,
-        shared::{Device, Project, SignedIn, UsedIn},
+        shared::{Device, Project, ProjectScope, SignedIn},
     };
     use meh_proto::extension::{InstalledExtension, Package};
     use meh_proto::id::ProjectId;
@@ -595,7 +595,7 @@ mod tests {
             .insert(ProjectId::made_at(2), Project::default());
         is(&state, &[], &[]);
         assert_eq!(all_wanted(&state, device), BTreeSet::new());
-        let turned_on = |id: &str| (id.to_owned(), UsedIn::default());
+        let turned_on = |id: &str| (id.to_owned(), ProjectScope::default());
         state.extensions_used_in.extend([turned_on("acme")]);
         is(&state, &["acme"], &[]);
         assert_eq!(all_wanted(&state, device).len(), 1);

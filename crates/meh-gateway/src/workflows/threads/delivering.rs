@@ -12,9 +12,10 @@ use crate::{
 use meh_daemon_common::blob_extraction::inline_blobs;
 use meh_link::{
     api::{
-        HeldAnswer, NotSent, ThreadCommand, order,
+        HeldAnswer, NotSent, ThreadCommand,
+        background_jobs::{JobKey, JobKind},
+        gateway_rpc,
         threads::HeldMessage,
-        work::{Key, Kind},
     },
     rpc::RpcErrorKind,
 };
@@ -51,7 +52,7 @@ pub fn delivers_there(view: &mut View, on: DeviceId) {
 pub fn delivers(view: &mut View, thread: ThreadId) {
     if threads::is_starting(view, thread) {
         if can_start(view, thread) {
-            let key = Key::new(Kind::HeldMessages, thread.to_string());
+            let key = JobKey::new(JobKind::HeldMessages, thread.to_string());
             threads::schedule_job(view, key, move |gateway| delivers_all(gateway, thread));
         }
         return;
@@ -67,7 +68,7 @@ pub fn delivers(view: &mut View, thread: ThreadId) {
         false => threads::next_ready_message(view, thread),
     };
     if needs_pause_sync || first.is_some() || threads::has_answers(view, thread) {
-        let key = Key::new(Kind::HeldMessages, thread.to_string());
+        let key = JobKey::new(JobKind::HeldMessages, thread.to_string());
         let does = move |gateway| delivers_all(gateway, thread);
         match is_off {
             true => threads::schedule_job(view, key, does),
@@ -205,7 +206,7 @@ async fn tells(
     by: Option<DeviceId>,
     command: ThreadCommand,
 ) -> std::result::Result<Told, Failed> {
-    let what = order::Thread::new(thread, command).into();
+    let what = gateway_rpc::Thread::new(thread, command).into();
     let reached = gateway.reaches(by, on, what, GIVES_UP_AFTER).await;
     Ok(match reached {
         Reached::Not => Told::Away,

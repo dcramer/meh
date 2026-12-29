@@ -11,9 +11,11 @@ use crate::{
 use meh_daemon_common::mcp_servers::skill_sources::{SkillSourceEntry, list_skill_sources};
 use meh_link::{
     api::{
-        Index, OffSkill, Scope, SkillsThere, Whose, for_worker, order,
+        Index, OffSkill, Scope, SkillsThere, Whose,
+        background_jobs::{JobKey, JobKind},
+        gateway_rpc,
         skill_sources::SkillIsNow,
-        work::{Key, Kind},
+        worker_commands,
     },
     placement,
     rpc::read,
@@ -39,7 +41,7 @@ struct QueryKey {
 }
 
 impl QueryKey {
-    fn job_key(&self) -> Key {
+    fn job_key(&self) -> JobKey {
         let Self {
             worker,
             profile,
@@ -48,7 +50,7 @@ impl QueryKey {
         } = self;
         let thread = thread.map_or_else(String::new, |thread| thread.to_string());
         let which = format!("{worker}/{profile}/{project}/{thread}");
-        Key::new(Kind::AgentSkills, which)
+        JobKey::new(JobKind::AgentSkills, which)
     }
 }
 
@@ -292,17 +294,17 @@ async fn query_worker(
     caller: Caller,
     key: QueryKey,
 ) -> std::result::Result<(), Failed> {
-    let command = for_worker::Skills {
+    let command = worker_commands::Skills {
         profile: key.profile,
         project: key.project,
         thread: key.thread,
     };
     let command = command.into();
-    let what = order::Worker { command }.into();
+    let what = gateway_rpc::Worker { command }.into();
     let found = gateway.ask_device(&caller, key.worker, None, what, QUERY_TIMEOUT);
     let found = found
         .await
-        .and_then(|found| Ok(read::<for_worker::Skills>(found)?));
+        .and_then(|found| Ok(read::<worker_commands::Skills>(found)?));
     if let Err(error) = &found {
         tracing::warn!("exception.message" = %error, "a device didn't say which skills a project has");
     }
@@ -332,7 +334,7 @@ mod tests {
     use super::*;
     use meh_link::{
         api::skill_sources::{SkillSource, SourceSkill},
-        shared::{Project, Skills, SkillsFrom},
+        shared::{Project, SkillOrigin, Skills},
     };
 
     const START: u64 = 1_000_000_000;
@@ -410,7 +412,7 @@ mod tests {
             ..SourceSkill::default()
         };
         index.skill_sources = vec![SkillSource {
-            from: SkillsFrom::Repository(repository()),
+            from: SkillOrigin::Repository(repository()),
             name: repository(),
             is_trusted: false,
             takes_all: false,

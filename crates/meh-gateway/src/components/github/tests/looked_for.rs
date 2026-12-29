@@ -1,5 +1,5 @@
 use super::*;
-use meh_link::api::order;
+use meh_link::api::gateway_rpc;
 
 const FIRST_LOOKED_MS: u64 = 40_000;
 
@@ -42,7 +42,7 @@ impl Waiting {
     }
 
     async fn rests(&self) {
-        let key = Key::new(meh_link::api::work::Kind::PullRequests, "");
+        let key = JobKey::new(meh_link::api::background_jobs::JobKind::PullRequests, "");
         let is_looking = async || {
             let gateway = &self.bench.gateway;
             gateway.with(|core| core.view().work(|work| work.joins(&key)).is_some())
@@ -70,7 +70,7 @@ impl Waiting {
 
     async fn is_told_it_was_looked_for(&mut self, waits: &[WaitId]) {
         let wanted = BTreeMap::from([(self.thread, waits.to_vec())]);
-        let is_it = |what: &What| matches!(what, What::Pr(order::Pr { looked_for, .. }) if *looked_for == wanted);
+        let is_it = |what: &GatewayRequest| matches!(what, GatewayRequest::Pr(gateway_rpc::Pr { looked_for, .. }) if *looked_for == wanted);
         self.worker.is_asked(is_it).await;
     }
 }

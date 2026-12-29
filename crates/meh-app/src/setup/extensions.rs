@@ -10,7 +10,7 @@ use crate::{
     ui::{self, Weight, heading, sign, text},
 };
 use gpui_kit::*;
-use meh_link::api::extensions::shown::{Row, Says, Tone};
+use meh_link::api::extensions::view_model::{ExtensionRow, StatusBadge, Tone};
 use meh_proto::id::ProjectId;
 
 impl Setup {
@@ -19,12 +19,12 @@ impl Setup {
     }
 }
 
-fn is_to_add(it: &Row) -> bool {
+fn is_to_add(it: &ExtensionRow) -> bool {
     let button = it.button.as_ref();
     button.is_some_and(|its| !its.does.adds().is_empty())
 }
 
-fn since_it_opened<'a>(was: &'a Row, now: &'a [Row]) -> &'a Row {
+fn since_it_opened<'a>(was: &'a ExtensionRow, now: &'a [ExtensionRow]) -> &'a ExtensionRow {
     let now = now.iter().find(|it| it.id == was.id);
     now.filter(|it| !is_to_add(it)).unwrap_or(was)
 }
@@ -78,7 +78,7 @@ impl Shell {
 
     pub(super) fn render_extensions_step(
         &self,
-        rows: &[Row],
+        rows: &[ExtensionRow],
         says: &str,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
@@ -109,14 +109,14 @@ impl Shell {
 
     fn extension_to_start_with(
         &self,
-        it: &Row,
+        it: &ExtensionRow,
         is_marked: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let is_going = self.fields.extensions.is_going(&it.id, Take::Add);
         let control = match (&it.says, &it.button) {
             _ if is_going => Some(ui::busy("Adding", cx)),
-            (Some(Says { tone, words }), _) => Some(match tone {
+            (Some(StatusBadge { tone, words }), _) => Some(match tone {
                 Tone::Working => ui::busy(words.clone(), cx),
                 _ => {
                     let tick = ui::icon("check").size(px(14.));
@@ -148,14 +148,14 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::api::extensions::shown::{Adds, Button, Does};
+    use meh_link::api::extensions::view_model::{Adds, Button, ExtensionAction};
     use serde_json::json;
     use std::prelude::v1::test;
 
-    fn row(mark: &str, does: Does) -> Row {
+    fn row(mark: &str, does: ExtensionAction) -> ExtensionRow {
         let (label, name) = ("Add".to_owned(), "Add Toy".to_owned());
         let asks = None;
-        Row {
+        ExtensionRow {
             id: "own:toy".to_owned(),
             about: mark.to_owned(),
             button: Some(Button {
@@ -165,7 +165,7 @@ mod tests {
                 asks,
                 notice: None,
             }),
-            ..Row::default()
+            ..ExtensionRow::default()
         }
     }
 
@@ -174,14 +174,14 @@ mod tests {
         let adds = |mark: &str| {
             let from = json!({"type": "offer", "extension": "own:toy", "mark": mark});
             let adds: Adds = serde_json::from_value(json!({"name": "Toy", "from": from})).unwrap();
-            row(mark, Does::Adds { each: vec![adds] })
+            row(mark, ExtensionAction::Adds { each: vec![adds] })
         };
         let was = adds("1");
         assert!(is_to_add(&was));
         assert_eq!(since_it_opened(&was, &[]), &was);
         assert_eq!(since_it_opened(&was, &[adds("2")]), &was, "its text is old");
         let extension = "own:toy".parse().unwrap();
-        let since = [row("Needs KVM", Does::SetsUp { extension })];
+        let since = [row("Needs KVM", ExtensionAction::SetsUp { extension })];
         assert_eq!(since_it_opened(&was, &since), &since[0]);
         let mut works = was.clone();
         works.button = None;

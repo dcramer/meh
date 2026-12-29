@@ -5,7 +5,7 @@ use crate::{
     tools::in_another,
 };
 use meh_link::{
-    api::{Finished, Listed, order},
+    api::{Finished, Listed, gateway_rpc},
     rpc::{RpcError, RpcErrorKind},
 };
 use meh_proto::{
@@ -75,7 +75,7 @@ impl LocalDevice {
         let thread = finished.thread;
         let mark_unread = self.should_mark_unread(&finished).await;
         let finished_by_itself = finished.end != SubthreadEnd::Stopped && !finished.waits_for_you;
-        let sent = self.ask(order::Finished { finished }).await;
+        let sent = self.ask(gateway_rpc::Finished { finished }).await;
         let mark_unread = match &sent {
             Ok(()) => mark_unread,
             Err(why) => {

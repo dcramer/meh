@@ -35,10 +35,9 @@ use meh_daemon_common::{
 };
 use meh_link::{
     api::{
-        Listed, PutAway, StartThread, ThreadCommand, Threads, ancestors,
-        ask::{self, KnownComputer},
-        family, order,
+        Listed, PutAway, StartThread, ThreadCommand, Threads, ancestors, family, gateway_rpc,
         threads::MOST_LEVELS_BELOW,
+        worker_rpc::{self, KnownComputer},
     },
     placement,
     rpc::{RpcError, RpcErrorKind},
@@ -472,7 +471,7 @@ impl Tools {
                         seen: None,
                         saw: Default::default(),
                     };
-                    let asked = ask::Thread {
+                    let asked = worker_rpc::Thread {
                         thread: to,
                         command,
                         parcel: transfer.as_ref().map(|its| its.parcel.clone()),
@@ -649,7 +648,7 @@ impl Tools {
                         .then(|| projects::short_name(local_device, listed.project));
                     merge_thread_read(said, other_project, None, None, None, caller_is_parent)
                 } else {
-                    let what = order::Describe {
+                    let what = gateway_rpc::Describe {
                         thread: which,
                         limit,
                         at,
@@ -1131,7 +1130,7 @@ fn failure_problem(error: RpcError) -> CliError {
 }
 
 impl HostCall for Arc<Tools> {
-    fn elicit(&self, request: meh_link::api::order::Elicit) -> Work<Value> {
+    fn elicit(&self, request: meh_link::api::gateway_rpc::Elicit) -> Work<Value> {
         let device = self.local_device().cloned();
         Box::pin(async move {
             match device {
@@ -1540,7 +1539,7 @@ async fn tell(
 ) -> cli_error::Result<()> {
     let parcel = None;
     local_device
-        .ask(ask::Thread {
+        .ask(worker_rpc::Thread {
             thread,
             command,
             parcel,
@@ -1556,7 +1555,7 @@ async fn tell_as_thread(
     command: ThreadCommand,
 ) -> cli_error::Result<PutAway> {
     let parcel = None;
-    let told = local_device.ask_with_retry(ask::Thread {
+    let told = local_device.ask_with_retry(worker_rpc::Thread {
         thread,
         command,
         parcel,
@@ -1638,7 +1637,7 @@ pub async fn find_raw(
     if let Some(known) = local_device.lookup_thread_in_group(project, to).await? {
         return Ok(known.listed);
     }
-    let is_there = order::Describe {
+    let is_there = gateway_rpc::Describe {
         thread: to,
         limit: 1,
         at: None,
@@ -1689,7 +1688,7 @@ async fn known_computers(
     local_device: &LocalDevice,
     project: ProjectId,
 ) -> cli_error::Result<Vec<KnownComputer>> {
-    Ok(local_device.ask(ask::Computers { project }).await?)
+    Ok(local_device.ask(worker_rpc::Computers { project }).await?)
 }
 
 async fn nowhere(
@@ -1870,7 +1869,7 @@ async fn start(
     };
     let thread = new.id;
     let title = excerpt::title(new.title.as_deref(), &new.content);
-    let ask = ask::Start {
+    let ask = worker_rpc::Start {
         start: Box::new(new),
         from,
         parcel: transfer.as_ref().map(|its| its.parcel.clone()),
@@ -1947,7 +1946,7 @@ async fn adopt(
         thread: own,
         title: worker.summary(own).map_err(error_string)?.title,
     });
-    let asked = ask::Thread {
+    let asked = worker_rpc::Thread {
         thread: which,
         command: ThreadCommand::SetParent { parent },
         parcel: None,

@@ -7,14 +7,15 @@ use crate::{
 use meh_daemon_common::mcp::skills::tests::Files;
 use meh_link::{
     api::{
-        Ask, Finished, ForThread, Order, Report, StartThread, SuggestionAct, ThreadCommand, What,
-        WorkerInfo, ask, for_thread,
+        Finished, GatewayEnvelope, GatewayRequest, Report, StartThread, SuggestionAct,
+        ThreadCommand, ThreadRequest, WorkerInfo, WorkerRequest, gateway_rpc,
         mismatches::{Mismatch, NumberedMismatch, Was},
-        order,
+        thread_rpc,
         threads::{SearchThreads, UsePanel},
         usage::{Ended, TurnUsed},
+        worker_rpc,
     },
-    shared::{AskedFor, Export, ExportTo, McpServer, SkillsFrom, State, Where},
+    shared::{AskedFor, Export, ExportTo, McpServer, SkillOrigin, State, Where},
     system_load::SystemLoad,
 };
 use meh_proto::{
@@ -242,36 +243,36 @@ fn turn(project: ProjectId) -> TurnUsed {
     }
 }
 
-fn next(last: Option<&Ask>, project: ProjectId, by: DeviceId) -> Vec<Ask> {
+fn next(last: Option<&WorkerRequest>, project: ProjectId, by: DeviceId) -> Vec<WorkerRequest> {
     let one = match last {
-        None => ask::Computers { project }.into(),
-        Some(Ask::Computers(_)) => {
+        None => worker_rpc::Computers { project }.into(),
+        Some(WorkerRequest::Computers(_)) => {
             let only = None;
-            ask::Profiles { project, only }.into()
+            worker_rpc::Profiles { project, only }.into()
         }
-        Some(Ask::Profiles(_)) => ask::Projects { project }.into(),
-        Some(Ask::Projects(_)) => ask::Threads {
+        Some(WorkerRequest::Profiles(_)) => worker_rpc::Projects { project }.into(),
+        Some(WorkerRequest::Projects(_)) => worker_rpc::Threads {
             project,
             only: None,
             in_its_group: true,
             with_families: true,
         }
         .into(),
-        Some(Ask::Threads(_)) => ask::Start {
+        Some(WorkerRequest::Threads(_)) => worker_rpc::Start {
             start: Box::new(starts(project, by)),
             from: None,
             parcel: None,
         }
         .into(),
-        Some(Ask::Start(_)) => {
-            let told = commands().map(|(thread, command)| ask::Thread {
+        Some(WorkerRequest::Start(_)) => {
+            let told = commands().map(|(thread, command)| worker_rpc::Thread {
                 thread,
                 command,
                 parcel: None,
             });
-            return told.map(Ask::from).collect();
+            return told.map(WorkerRequest::from).collect();
         }
-        Some(Ask::Thread(_)) => ask::Search {
+        Some(WorkerRequest::Thread(_)) => worker_rpc::Search {
             search: SearchThreads {
                 words: "race".into(),
                 project: Some(project),
@@ -279,7 +280,7 @@ fn next(last: Option<&Ask>, project: ProjectId, by: DeviceId) -> Vec<Ask> {
             },
         }
         .into(),
-        Some(Ask::Search(_)) => ask::OpenPr {
+        Some(WorkerRequest::Search(_)) => worker_rpc::OpenPr {
             new: Box::new(NewPr {
                 repository: "acme/api".into(),
                 from: "acme/api".into(),
@@ -290,44 +291,44 @@ fn next(last: Option<&Ask>, project: ProjectId, by: DeviceId) -> Vec<Ask> {
             }),
         }
         .into(),
-        Some(Ask::OpenPr(_)) => ask::Pushed {
+        Some(WorkerRequest::OpenPr(_)) => worker_rpc::Pushed {
             thread: parent(),
             repository: "acme/api".into(),
             branch: "meh/fix-it".into(),
         }
         .into(),
-        Some(Ask::Pushed(_)) => ask::Pr {
+        Some(WorkerRequest::Pushed(_)) => worker_rpc::Pr {
             pr: pull_request(),
             at_most_ms: 0,
         }
         .into(),
-        Some(Ask::Pr(_)) => ask::ChangePr {
+        Some(WorkerRequest::Pr(_)) => worker_rpc::ChangePr {
             pr: pull_request(),
             change: comment(),
         }
         .into(),
-        Some(Ask::ChangePr(_)) => {
+        Some(WorkerRequest::ChangePr(_)) => {
             let wanted = [format!("notes:{SKILL}"), format!("shop:{REFUNDS}")];
-            let wanted = wanted.map(|skill| ask::WantSkill {
+            let wanted = wanted.map(|skill| worker_rpc::WantSkill {
                 thread: parent(),
                 skill,
                 was_found: true,
             });
-            return wanted.map(Ask::from).into();
+            return wanted.map(WorkerRequest::from).into();
         }
-        Some(Ask::WantSkill(_)) => ask::GitHubToken {}.into(),
-        Some(Ask::GitHubToken(_)) => ask::TurnsUsed {
+        Some(WorkerRequest::WantSkill(_)) => worker_rpc::GitHubToken {}.into(),
+        Some(WorkerRequest::GitHubToken(_)) => worker_rpc::TurnsUsed {
             ledger: "ledger".into(),
             turns: vec![turn(project)],
         }
         .into(),
-        Some(Ask::TurnsUsed(_)) => {
-            let from = SkillsFrom::Repository("acme/skills".into());
+        Some(WorkerRequest::TurnsUsed(_)) => {
+            let from = SkillOrigin::Repository("acme/skills".into());
             let what = Mismatch::of_files(from, "weekly", [("SKILL.md".to_owned(), Was::Changed)]);
             let found = vec![NumberedMismatch { number: 1, what }];
-            ask::Mismatches { found }.into()
+            worker_rpc::Mismatches { found }.into()
         }
-        Some(Ask::Mismatches(_)) => ask::Measured {
+        Some(WorkerRequest::Mismatches(_)) => worker_rpc::Measured {
             load: SystemLoad::default(),
             moments: vec![],
             memory: BTreeMap::new(),
@@ -337,37 +338,37 @@ fn next(last: Option<&Ask>, project: ProjectId, by: DeviceId) -> Vec<Ask> {
             cleaned: None,
         }
         .into(),
-        Some(Ask::Measured(_)) => ask::TryExtension {
+        Some(WorkerRequest::Measured(_)) => worker_rpc::TryExtension {
             thread: parent(),
             folder: "panels/toy".into(),
         }
         .into(),
-        Some(Ask::TryExtension(_)) => ask::ReadPanel {
+        Some(WorkerRequest::TryExtension(_)) => worker_rpc::ReadPanel {
             thread: parent(),
             panel: TOY.into(),
         }
         .into(),
-        Some(Ask::ReadPanel(_)) => ask::Permission {
+        Some(WorkerRequest::ReadPanel(_)) => worker_rpc::Permission {
             thread: parent(),
             call: "1".into(),
             change: "rename_device".into(),
             with: json!({"device": "atlas", "name": "Den"}),
         }
         .into(),
-        Some(Ask::Permission(_)) => ask::ReadSettings {
+        Some(WorkerRequest::Permission(_)) => worker_rpc::ReadSettings {
             thread: parent(),
             about: "extensions".into(),
         }
         .into(),
-        Some(Ask::ReadSettings(_)) => order::Describe {
+        Some(WorkerRequest::ReadSettings(_)) => gateway_rpc::Describe {
             thread: child(),
             limit: 1000,
             at: None,
             text_offset: None,
         }
         .into(),
-        Some(Ask::Describe(_)) => order::Commits { thread: child() }.into(),
-        Some(Ask::Commits(_)) => order::Finished {
+        Some(WorkerRequest::Describe(_)) => gateway_rpc::Commits { thread: child() }.into(),
+        Some(WorkerRequest::Commits(_)) => gateway_rpc::Finished {
             finished: Finished {
                 thread: child(),
                 parent: parent(),
@@ -382,13 +383,13 @@ fn next(last: Option<&Ask>, project: ProjectId, by: DeviceId) -> Vec<Ask> {
             },
         }
         .into(),
-        Some(Ask::Finished(_)) => return vec![],
+        Some(WorkerRequest::Finished(_)) => return vec![],
     };
     vec![one]
 }
 
-fn every_request(project: ProjectId, by: DeviceId) -> Vec<Ask> {
-    let mut all: Vec<Ask> = vec![];
+fn every_request(project: ProjectId, by: DeviceId) -> Vec<WorkerRequest> {
+    let mut all: Vec<WorkerRequest> = vec![];
     loop {
         let more = next(all.last(), project, by);
         if more.is_empty() {
@@ -419,17 +420,19 @@ fn in_folder(look: &Look) -> Seen {
     Seen { stamp, found }
 }
 
-fn reply(what: What) -> Value {
+fn reply(what: GatewayRequest) -> Value {
     match what {
-        What::Start(order::Start { start, .. })
-        | What::StartInSandbox(order::StartInSandbox {
-            start: order::Start { start, .. },
+        GatewayRequest::Start(gateway_rpc::Start { start, .. })
+        | GatewayRequest::StartInSandbox(gateway_rpc::StartInSandbox {
+            start: gateway_rpc::Start { start, .. },
         }) => json!(start.id),
-        What::Search(_) => json!([]),
-        What::Describe(_) => json!("Fix the race"),
-        What::Commits(_) => json!({"branch": "meh/fix-it", "commit": "abc", "bundle": ""}),
-        What::Thread(order::Thread {
-            command: ForThread::LookInFolder(for_thread::LookInFolder { look }),
+        GatewayRequest::Search(_) => json!([]),
+        GatewayRequest::Describe(_) => json!("Fix the race"),
+        GatewayRequest::Commits(_) => {
+            json!({"branch": "meh/fix-it", "commit": "abc", "bundle": ""})
+        }
+        GatewayRequest::Thread(gateway_rpc::Thread {
+            command: ThreadRequest::LookInFolder(thread_rpc::LookInFolder { look }),
             ..
         }) => json!(in_folder(&look)),
         _ => Value::Null,
@@ -478,9 +481,9 @@ async fn changes_no_setting_or_key(is_the_gateway: bool) {
         },
     };
     gateway.set(shop).unwrap();
-    let shop = SkillsFrom::Connector(shop_id.into());
+    let shop = SkillOrigin::Connector(shop_id.into());
     let mut wanted = [
-        (SkillsFrom::Connector(notes_id.into()), SKILL),
+        (SkillOrigin::Connector(notes_id.into()), SKILL),
         (shop.clone(), REFUNDS),
     ]
     .into_iter();
@@ -516,7 +519,7 @@ async fn changes_no_setting_or_key(is_the_gateway: bool) {
     desk.worker.reports(&gateway, hello(info, threads));
     let (its, mut orders) = (gateway.clone(), desk.worker.orders);
     tokio::spawn(async move {
-        while let Some(Order {
+        while let Some(GatewayEnvelope {
             id: order, what, ..
         }) = orders.recv().await
         {
@@ -535,9 +538,8 @@ async fn changes_no_setting_or_key(is_the_gateway: bool) {
     assert_eq!(gateway.index().skill_source(&shop), None);
     let mut before = desk.bench.settings_and_secrets();
     for what in every_request(project, by) {
-        let is_a_wanted_skill = matches!(what, Ask::WantSkill(_));
-        let is_refused =
-            matches!(&what, Ask::Thread(ask::Thread { command, .. }) if !is_for_agents(command));
+        let is_a_wanted_skill = matches!(what, WorkerRequest::WantSkill(_));
+        let is_refused = matches!(&what, WorkerRequest::Thread(worker_rpc::Thread { command, .. }) if !is_for_agents(command));
         let said = format!("{what:?}");
         let answer = soon(answers(&asks, what)).await;
         match is_refused {

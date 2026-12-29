@@ -21,7 +21,7 @@ use meh_gateway::{
     Gateway, GatewayError, delete_extension_databases, delete_unfinished_copies, empty_secrets,
 };
 use meh_link::{
-    api::{ErrorCode, Index, Moved, devices::GetIndex, for_worker, order::TakeOver},
+    api::{ErrorCode, Index, Moved, devices::GetIndex, gateway_rpc::TakeOver, worker_commands},
     client::{Client, ClientError, Paired, can_reach},
     dev_overrides,
     keys::DeviceKey,
@@ -353,7 +353,7 @@ pub async fn check(
     to: DeviceId,
 ) -> Result<(String, Moved), GatewayError> {
     let (own, name) = gateway.check_transfer_to(device, to)?;
-    let command = for_worker::CouldHost {};
+    let command = worker_commands::CouldHost {};
     let mut new = gateway.ask_worker(device, to, command, ASK).await?;
     if new.gateway != to {
         return Err(refusal(format!("{name} didn't say who it is")));

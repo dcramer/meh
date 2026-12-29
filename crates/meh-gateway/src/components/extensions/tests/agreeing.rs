@@ -7,7 +7,7 @@ use meh_link::{
     api::{
         extensions::{
             GetExtension, GetExtensions,
-            shown::{Another, Button, Extensions, Page},
+            view_model::{Another, Button, ExtensionPageView, ExtensionsView},
         },
         permissions::Line,
     },
@@ -15,14 +15,14 @@ use meh_link::{
 };
 
 impl Office {
-    async fn lists_for(&self, caller: Caller) -> Extensions {
+    async fn lists_for(&self, caller: Caller) -> ExtensionsView {
         let gateway = self.bench.gateway.clone();
         get_extensions(gateway, caller, GetExtensions {})
             .await
             .unwrap()
     }
 
-    async fn page_for(&self, caller: Caller) -> Page {
+    async fn page_for(&self, caller: Caller) -> ExtensionPageView {
         let extension = TOY.parse().unwrap();
         let gateway = self.bench.gateway.clone();
         get_extension(gateway, caller, GetExtension { extension })

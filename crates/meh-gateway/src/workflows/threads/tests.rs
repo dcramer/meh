@@ -33,8 +33,10 @@ use axum::http::HeaderMap;
 use futures_core::Stream as _;
 use meh_link::{
     api::{
-        ForThread, Listed, Report, Scope, StartThread, ThreadCommand, What, WorkerInfo, order,
-        parcels::Parcel,
+        GatewayRequest, Listed, Report, Scope, StartThread, ThreadCommand, ThreadRequest,
+        WorkerInfo,
+        file_transfer::FileBundle,
+        gateway_rpc,
         threads::{
             AsksAThread as _, BeginEdit, DeleteThread, EditMessage, FollowThread, Held,
             InterruptThread, LeaveEdit, Line, MarkUnread, ReadThread, ReadTrail, RemoveMessage,
@@ -69,17 +71,17 @@ struct Home {
 
 static WRITTEN: LazyLock<MessageId> = LazyLock::new(|| MessageId::made_at(4));
 
-fn start_of(thread: ThreadId) -> impl Fn(&What) -> bool {
-    move |what| matches!(what, What::Start(order::Start { start, .. }) if start.id == thread)
+fn start_of(thread: ThreadId) -> impl Fn(&GatewayRequest) -> bool {
+    move |what| matches!(what, GatewayRequest::Start(gateway_rpc::Start { start, .. }) if start.id == thread)
 }
 
-fn message(id: MessageId) -> impl Fn(&What) -> bool {
+fn message(id: MessageId) -> impl Fn(&GatewayRequest) -> bool {
     move |what| {
-        let What::Thread(order::Thread { command, .. }) = what else {
+        let GatewayRequest::Thread(gateway_rpc::Thread { command, .. }) = what else {
             return false;
         };
         let send = |command: &ThreadCommand| matches!(command, ThreadCommand::Send { id: its, .. } if *its == Some(id));
-        matches!(command, ForThread::ThreadCommand(command) if send(command))
+        matches!(command, ThreadRequest::ThreadCommand(command) if send(command))
     }
 }
 
@@ -293,13 +295,13 @@ fn say(id: MessageId, seen: Option<u64>) -> ThreadCommand {
     }
 }
 
-fn is_told(told: ThreadCommand) -> impl Fn(&What) -> bool {
-    let told = ForThread::from(told);
-    move |what| matches!(what, What::Thread(order::Thread { command, .. }) if *command == told)
+fn is_told(told: ThreadCommand) -> impl Fn(&GatewayRequest) -> bool {
+    let told = ThreadRequest::from(told);
+    move |what| matches!(what, GatewayRequest::Thread(gateway_rpc::Thread { command, .. }) if *command == told)
 }
 
-fn is_reading(what: &What) -> bool {
-    matches!(what, What::Read(_))
+fn is_reading(what: &GatewayRequest) -> bool {
+    matches!(what, GatewayRequest::Read(_))
 }
 
 fn kind<T: std::fmt::Debug>(refused: Result<T>) -> RpcErrorKind {
@@ -333,7 +335,7 @@ async fn files_only_go_to_a_device_that_takes_them() {
     let parcel = || {
         let (id, from) = (ParcelId::made_at(1), ThreadId::made_at(1));
         let files = vec![];
-        Some(Parcel { id, from, files })
+        Some(FileBundle { id, from, files })
     };
     home.is_older = true;
     home.says_hello(&home.near, true);
@@ -362,7 +364,7 @@ async fn files_only_go_to_a_device_that_takes_them() {
     assert_eq!(kind(told.await), RpcErrorKind::TooOld);
     assert!(
         home.near
-            .wasnt_asked(|what| matches!(what, What::Thread(_)))
+            .wasnt_asked(|what| matches!(what, GatewayRequest::Thread(_)))
     );
 }
 
@@ -621,11 +623,13 @@ async fn a_second_try_waits_for_the_first_and_so_does_a_removal_on_an_older_devi
         meh_testing::comes_to_rest().await;
         assert!(
             home.near
-                .wasnt_asked(|what| matches!(what, What::Thread(_)))
+                .wasnt_asked(|what| matches!(what, GatewayRequest::Thread(_)))
         );
         home.near.answers(&home.gateway, order, &());
         soon(first).await.unwrap().unwrap();
-        let order = home.near.is_asked(|what| matches!(what, What::Thread(_)));
+        let order = home
+            .near
+            .is_asked(|what| matches!(what, GatewayRequest::Thread(_)));
         let order = order.await;
         home.near.answers(&home.gateway, order, &());
         soon(second).await.unwrap().unwrap();
@@ -666,8 +670,8 @@ async fn an_open_thread_goes_on_where_another_device_has_it() {
     home.says_hello(&home.near, true);
     assert_eq!(home.listed().worker, home.far.id);
     let watches = |on| {
-        move |what: &What| {
-            matches!(what, What::Watch(order::Watch { thread: its, watch })
+        move |what: &GatewayRequest| {
+            matches!(what, GatewayRequest::Watch(gateway_rpc::Watch { thread: its, watch })
                 if *its == thread && *watch == on)
         }
     };
@@ -700,7 +704,7 @@ async fn a_second_follower_hears_the_cached_live_status_until_an_event_clears_it
     .await
     .unwrap();
     home.near
-        .is_asked(|what| matches!(what, What::Watch(_)))
+        .is_asked(|what| matches!(what, GatewayRequest::Watch(_)))
         .await;
     let read = home.near.is_asked(is_reading).await;
     home.near.answers(&home.gateway, read, &json!([]));
@@ -831,7 +835,7 @@ async fn catch_up_does_not_resurrect_obsolete_live_status_or_duplicate_current_o
     .await
     .unwrap();
     home.near
-        .is_asked(|what| matches!(what, What::Watch(_)))
+        .is_asked(|what| matches!(what, GatewayRequest::Watch(_)))
         .await;
     let read = home.near.is_asked(is_reading).await;
 
@@ -961,7 +965,7 @@ async fn buffered_live_text_from_before_catch_up_does_not_erase_current_thought(
     .await
     .unwrap();
     home.near
-        .is_asked(|what| matches!(what, What::Watch(_)))
+        .is_asked(|what| matches!(what, GatewayRequest::Watch(_)))
         .await;
     let read = home.near.is_asked(is_reading).await;
 
@@ -1197,7 +1201,7 @@ async fn a_trail_is_there_when_its_device_is_off_and_asked_for_only_when_its_old
         answer: Some(format!("answer {seq}")),
         ..ActivityLog::default()
     };
-    let asks = |what: &What| matches!(what, What::Trail(_));
+    let asks = |what: &GatewayRequest| matches!(what, GatewayRequest::Trail(_));
     let newer = reads(&home);
     let order = home.near.is_asked(asks).await;
     home.near.answers(&home.gateway, order, &trail(1));
@@ -1342,8 +1346,8 @@ async fn a_message_to_an_offline_worker_is_held_by_the_gateway_and_delivered_whe
     let delivered = home
         .near
         .is_asked(|what| {
-            let What::Thread(order::Thread {
-                command: ForThread::ThreadCommand(ThreadCommand::Send { id, content, .. }),
+            let GatewayRequest::Thread(gateway_rpc::Thread {
+                command: ThreadRequest::ThreadCommand(ThreadCommand::Send { id, content, .. }),
                 ..
             }) = what
             else {
@@ -1356,8 +1360,8 @@ async fn a_message_to_an_offline_worker_is_held_by_the_gateway_and_delivered_whe
     let edited = home
         .near
         .is_asked(|what| {
-            let What::Thread(order::Thread {
-                command: ForThread::ThreadCommand(ThreadCommand::Edit { message, .. }),
+            let GatewayRequest::Thread(gateway_rpc::Thread {
+                command: ThreadRequest::ThreadCommand(ThreadCommand::Edit { message, .. }),
                 ..
             }) = what
             else {
@@ -1499,7 +1503,7 @@ async fn a_trail_left_while_the_gateway_was_away_is_asked_for_once_its_back() {
         hello(WorkerInfo::default(), its)
     };
     home.near.reports(&home.gateway, hello(9));
-    let asks = |what: &What| matches!(what, What::Trail(_));
+    let asks = |what: &GatewayRequest| matches!(what, GatewayRequest::Trail(_));
     let order = home.near.is_asked(asks).await;
     let trail = ActivityLog {
         seq: 9,
@@ -1530,7 +1534,7 @@ async fn a_trail_nobody_ever_saw_isnt_said_to_be_empty_while_its_device_is_off()
 #[tokio::test]
 async fn accepted_start_thread_learns_prompt_project_only_for_matching_account_and_real_project() {
     use crate::{Keep, While, base::secrets::SecretId, workflows::threads::start_thread};
-    use meh_link::shared::{Project, PromptSource, SignedIn, Whose};
+    use meh_link::shared::{Project, PromptSource, SignedIn, ToolOwner};
     use meh_proto::extension::{ExtensionId, Package};
 
     let mut home = Home::new();
@@ -1543,7 +1547,7 @@ async fn accepted_start_thread_learns_prompt_project_only_for_matching_account_a
         .core()
         .save(While::ItsTheGateway, Keep::ForSure, |step| {
             let secret = SecretId::SignIn {
-                whose: Whose::Extension(extension),
+                whose: ToolOwner::Extension(extension),
             };
             step.secrets().set(&secret, "tok".into(), None)?;
             step.edit(|state| {
@@ -1606,7 +1610,7 @@ async fn accepted_start_thread_learns_prompt_project_only_for_matching_account_a
     let going = tokio::spawn(start_thread(home.gateway.clone(), home.someone(), to_chats));
     let order = home
         .near
-        .is_asked(|what| matches!(what, What::Start(_)))
+        .is_asked(|what| matches!(what, GatewayRequest::Start(_)))
         .await;
     home.near.answers(&home.gateway, order, &to_chats_id);
     soon(going).await.unwrap().unwrap();
@@ -1632,7 +1636,7 @@ async fn accepted_start_thread_learns_prompt_project_only_for_matching_account_a
     ));
     let order = home
         .near
-        .is_asked(|what| matches!(what, What::Start(_)))
+        .is_asked(|what| matches!(what, GatewayRequest::Start(_)))
         .await;
     home.near.answers(&home.gateway, order, &stale_id);
     soon(going).await.unwrap().unwrap();
@@ -1651,7 +1655,7 @@ async fn accepted_start_thread_learns_prompt_project_only_for_matching_account_a
     let going = tokio::spawn(start_thread(home.gateway.clone(), home.someone(), accepted));
     let order = home
         .near
-        .is_asked(|what| matches!(what, What::Start(_)))
+        .is_asked(|what| matches!(what, GatewayRequest::Start(_)))
         .await;
     home.near.answers(&home.gateway, order, &accepted_id);
     soon(going).await.unwrap().unwrap();

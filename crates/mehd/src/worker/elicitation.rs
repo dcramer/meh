@@ -3,7 +3,7 @@ use crate::now_ms;
 use meh_harness::elicitation::{
     FormField, FormRequest, cancel_result, decline_result, parse_form_request,
 };
-use meh_link::api::order::Elicit;
+use meh_link::api::gateway_rpc::Elicit;
 use meh_proto::id::{QuestionId, ThreadId};
 use serde_json::{Map, Value};
 use std::{collections::VecDeque, sync::Arc};
@@ -58,7 +58,10 @@ impl Worker {
         }
     }
 
-    pub(crate) fn cancel_elicitation(&self, request: meh_link::api::order::CancelElicitation) {
+    pub(crate) fn cancel_elicitation(
+        &self,
+        request: meh_link::api::gateway_rpc::CancelElicitation,
+    ) {
         let calls = self.shared.connector_calls.lock().unwrap();
         if let Some(cancel) = calls.get(&(request.thread, request.call)) {
             cancel.send_modify(|last| *last = (*last).max(request.sequence));

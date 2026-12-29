@@ -1,23 +1,23 @@
 use super::*;
 use meh_link::{
-    api::work::{Doing, Key, Kind},
-    shared::{Connector, McpServer, Skills, UsedIn},
+    api::background_jobs::{JobKey, JobKind, JobStatus},
+    shared::{Connector, McpServer, ProjectScope, Skills},
 };
 use meh_proto::id::ConnectorId;
 
 const REPOSITORY: &str = "acme/skills";
 const LINEAR: &str = "0000000005000000000000000Z";
 
-fn repository() -> SkillsFrom {
-    SkillsFrom::Repository(REPOSITORY.into())
+fn repository() -> SkillOrigin {
+    SkillOrigin::Repository(REPOSITORY.into())
 }
 
 fn its_id() -> ConnectorId {
     LINEAR.parse().unwrap()
 }
 
-fn linear() -> SkillsFrom {
-    SkillsFrom::Connector(its_id().into())
+fn linear() -> SkillOrigin {
+    SkillOrigin::Connector(its_id().into())
 }
 
 fn skill(name: &str, is: SkillIsNow, review: Option<Review>) -> SourceSkill {
@@ -31,7 +31,7 @@ fn skill(name: &str, is: SkillIsNow, review: Option<Review>) -> SourceSkill {
     }
 }
 
-fn of(from: SkillsFrom, name: &str, skills: Vec<SourceSkill>) -> SkillSource {
+fn of(from: SkillOrigin, name: &str, skills: Vec<SourceSkill>) -> SkillSource {
     let needs = skills.iter().filter(|skill| skill.review.is_some());
     let review = skills.first().and_then(|first| {
         Some(ToReview {
@@ -65,7 +65,7 @@ fn index(sources: Vec<SkillSource>) -> Index {
             secrets: [].into(),
             sign_in: false,
         },
-        used_in: UsedIn::default(),
+        used_in: ProjectScope::default(),
     };
     let state = &mut index.state;
     state.connectors.insert(its_id(), linear);
@@ -73,8 +73,8 @@ fn index(sources: Vec<SkillSource>) -> Index {
     index
 }
 
-fn looks(index: &mut Index, doing: Doing) {
-    let key = Key::new(Kind::Skills, REPOSITORY);
+fn looks(index: &mut Index, doing: JobStatus) {
+    let key = JobKey::new(JobKind::Skills, REPOSITORY);
     index.work.insert(key, doing);
 }
 
@@ -130,7 +130,7 @@ fn a_private_repository_without_its_account_says_so_before_the_next_look() {
 fn a_repository_says_what_came_of_the_last_look() {
     const MINUTE: u64 = 60_000;
     let mut index = index(vec![]);
-    let doing = Doing {
+    let doing = JobStatus {
         since_ms: Some(9),
         is_asked: true,
         last_ms: Some(5 * MINUTE),
@@ -143,7 +143,7 @@ fn a_repository_says_what_came_of_the_last_look() {
     assert_eq!(its.state().as_deref(), Some("Couldn't reach GitHub."));
     let checked = last_checked(&sources(&index), 9 * MINUTE);
     assert_eq!(checked.as_deref(), Some("Checked 4 minutes ago"));
-    let by_itself = Doing {
+    let by_itself = JobStatus {
         is_asked: false,
         trouble: None,
         ..doing

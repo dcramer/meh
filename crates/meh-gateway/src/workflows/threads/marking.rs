@@ -3,7 +3,9 @@ use crate::{
     components::{notifications, threads},
     shared::access::Caller,
 };
-use meh_link::api::{ThreadCommand, order, read_with, threads::ReadThread, whats_new::SeeInPanel};
+use meh_link::api::{
+    ThreadCommand, gateway_rpc, panel_unseen::MarkPanelSeen, read_with, threads::ReadThread,
+};
 use meh_proto::id::{DeviceId, ThreadId};
 
 pub struct Unheard {
@@ -42,7 +44,7 @@ pub fn hear(view: &mut View, unheard: Vec<Unheard>) {
     } in unheard
     {
         let command = ThreadCommand::Read { upto };
-        view.send(device, order::Thread::new(thread, command));
+        view.send(device, gateway_rpc::Thread::new(thread, command));
     }
 }
 
@@ -57,8 +59,8 @@ pub fn hears_what_it_missed(view: &mut View, device: DeviceId) {
     hear(view, unheard);
 }
 
-pub async fn see_in_panel(gateway: Gateway, _: Caller, asked: SeeInPanel) -> Result<()> {
-    let SeeInPanel { thread, what } = asked;
+pub async fn see_in_panel(gateway: Gateway, _: Caller, asked: MarkPanelSeen) -> Result<()> {
+    let MarkPanelSeen { thread, what } = asked;
     gateway.with(|core| {
         core.save(While::ItsTheGateway, Keep::Soon, |step| {
             threads::is_seen(step, thread, &what)

@@ -13,7 +13,7 @@ use crate::{
 };
 use meh_daemon_common::git_credentials::CredentialSource;
 use meh_link::{
-    api::work::{Key, Kind},
+    api::background_jobs::{JobKey, JobKind},
     shared::{self, SignInUse},
 };
 use rusqlite::{Connection, OptionalExtension as _};
@@ -38,12 +38,12 @@ pub enum Reader {
 }
 
 impl Reader {
-    fn key(self, listed: &str) -> Key {
+    fn key(self, listed: &str) -> JobKey {
         let of = match self {
-            Self::Skills => Kind::Skills,
-            Self::Extensions => Kind::ExtensionRepositories,
+            Self::Skills => JobKind::Skills,
+            Self::Extensions => JobKind::ExtensionRepositories,
         };
-        Key::new(of, listed)
+        JobKey::new(of, listed)
     }
 }
 

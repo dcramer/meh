@@ -38,7 +38,7 @@ use meh_link::{
     },
     client::ClientError,
     copy::sentence,
-    shared::Whose,
+    shared::ToolOwner,
 };
 use meh_proto::id::{DeviceId, ThreadId};
 use std::{any::Any, collections::BTreeMap, time::Duration};
@@ -112,7 +112,7 @@ fn change_it_on(index: &Index, device: DeviceId) -> String {
     format!("change it on {}", index.state.device_name(device))
 }
 
-fn named(index: &Index, whose: Whose) -> String {
+fn named(index: &Index, whose: ToolOwner) -> String {
     let its = connectors::row_of(index, whose);
     its.map_or_else(|| "that connector".to_owned(), |its| its.name)
 }
@@ -459,7 +459,7 @@ pub enum SignedIn {
 
 #[derive(Clone)]
 pub struct SignsIn {
-    pub connector: Whose,
+    pub connector: ToolOwner,
     pub name: Option<String>,
 }
 

@@ -16,7 +16,7 @@ use gpui_kit::{
 use meh_client::settings::advanced::{
     Pick, Row as Limited, Sized, asks_to_go, change, expires_sooner, sections,
 };
-use meh_link::shared::advanced::Limit;
+use meh_link::shared::limits::LimitChange;
 
 pub use your_threads::Unsent;
 
@@ -137,7 +137,7 @@ impl Shell {
 
     fn set_limit(
         &mut self,
-        limit: Limit,
+        limit: LimitChange,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {

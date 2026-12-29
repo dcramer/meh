@@ -2,13 +2,13 @@ use super::{
     connector_skills::{SkillFile, SkillToReview},
     endpoint::endpoint,
 };
-use crate::shared::SkillsFrom;
+use crate::shared::SkillOrigin;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkillSource {
-    pub from: SkillsFrom,
+    pub from: SkillOrigin,
     pub name: String,
     #[serde(default)]
     pub is_trusted: bool,
@@ -83,7 +83,7 @@ pub struct ToReview {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OffSkill {
-    pub from: SkillsFrom,
+    pub from: SkillOrigin,
     pub id: String,
     pub name: String,
     #[serde(default)]
@@ -94,7 +94,7 @@ pub struct OffSkill {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReadSkill {
-    pub from: SkillsFrom,
+    pub from: SkillOrigin,
     pub id: String,
 }
 
@@ -102,7 +102,7 @@ endpoint!(ReadSkill: GET "/v2/skills/version" (), Manage => SkillToReview);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReadSkillFile {
-    pub from: SkillsFrom,
+    pub from: SkillOrigin,
     pub id: String,
     pub sum: String,
     pub path: String,
@@ -112,7 +112,7 @@ endpoint!(ReadSkillFile: GET "/v2/skills/version/file" (), Manage => SkillFile);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetSkills {
-    pub from: SkillsFrom,
+    pub from: SkillOrigin,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub yes: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -123,7 +123,7 @@ endpoint!(SetSkills: PUT "/v2/skills" (), Manage => ());
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetSource {
-    pub from: SkillsFrom,
+    pub from: SkillOrigin,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub is_trusted: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

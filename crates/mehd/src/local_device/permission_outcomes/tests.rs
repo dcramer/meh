@@ -7,8 +7,9 @@ use crate::{
 };
 use meh_link::{
     api::{
-        Ask, Order, Report, for_thread, order,
+        GatewayEnvelope, Report, WorkerRequest, gateway_rpc,
         permissions::{PermissionAnswer, PermissionOutcome},
+        thread_rpc,
     },
     shared::State,
 };
@@ -102,7 +103,7 @@ async fn answers(
     loop {
         let report = meh_testing::soon(reports.recv()).await.unwrap();
         if let Report::Ask { ask, what } = report {
-            let Ask::Permission(asked) = what else {
+            let WorkerRequest::Permission(asked) = what else {
                 continue;
             };
             assert_eq!((&*asked.call, &*asked.change), ("call-1", "add"));
@@ -211,17 +212,17 @@ async fn the_gateway_hears_at_once_that_an_outcome_is_saved() {
         (2, bench.thread),
         (3, ThreadId::made_at(9)),
     ] {
-        let over = for_thread::PermissionOver {
+        let over = thread_rpc::PermissionOver {
             permission: id(),
             call: "call-1".into(),
             outcome: outcome(true),
         };
-        let what = order::Thread {
+        let what = gateway_rpc::Thread {
             thread,
             command: over.into(),
             parcel: None,
         };
-        let its = Order {
+        let its = GatewayEnvelope {
             id: order,
             device: None,
             traceparent: None,

@@ -15,7 +15,7 @@ use meh_client::{
     extensions::icon_of,
 };
 use meh_link::api::connectors::RemoveConnector;
-use meh_link::shared::Whose;
+use meh_link::shared::ToolOwner;
 use meh_proto::id::ProjectId;
 use std::{cell::Cell, rc::Rc};
 
@@ -23,13 +23,13 @@ const ROOM_AROUND: Pixels = px(12.);
 const SIDES: f32 = 16.;
 
 pub struct Pointed {
-    at: Whose,
+    at: ToolOwner,
     focus: FocusHandle,
     is_in_view: Rc<Cell<bool>>,
 }
 
 impl Shell {
-    pub(super) fn stand_at(&mut self, at: Whose, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn stand_at(&mut self, at: ToolOwner, window: &mut Window, cx: &mut Context<Self>) {
         if !self.at.offers_connectors() {
             return cx.notify();
         }
@@ -43,7 +43,7 @@ impl Shell {
         cx.notify();
     }
 
-    pub(super) fn focus_of(&self, it: Whose) -> Option<FocusHandle> {
+    pub(super) fn focus_of(&self, it: ToolOwner) -> Option<FocusHandle> {
         let pointed = self.fields.connectors.pointed.as_ref();
         let pointed = pointed.filter(|pointed| pointed.at == it)?;
         Some(pointed.focus.clone())
@@ -210,11 +210,11 @@ impl Shell {
 
     fn entry_of(&self, it: InAProject, cx: &App) -> Entry {
         let icon = match it.whose {
-            Whose::Connector(_) => {
+            ToolOwner::Connector(_) => {
                 let icon = self.hub.read(cx).icon(it.site.as_ref());
                 emblem(icon, emblem::IN_A_ROW, cx)
             }
-            Whose::Extension(id) => {
+            ToolOwner::Extension(id) => {
                 let glyph = icon_of(&self.hub.read(cx).index.state, id.as_str());
                 emblem::tile(&glyph, emblem::IN_A_ROW, cx)
             }
@@ -269,9 +269,9 @@ impl Shell {
         })
     }
 
-    pub(super) fn is_new(&self, id: Whose) -> bool {
+    pub(super) fn is_new(&self, id: ToolOwner) -> bool {
         let mut new = self.fields.connectors.just_added.iter();
-        new.any(|new| Whose::from(new.id) == id)
+        new.any(|new| ToolOwner::from(new.id) == id)
     }
 
     fn can_sign_in(&self, it: &Connector, cx: &App) -> bool {
@@ -285,7 +285,7 @@ impl Shell {
             && (it.was_never_signed_in || (self.is_new(it.id) && waits_or_failed))
     }
 
-    pub(super) fn brings_into_view(&self, it: Whose) -> Option<impl IntoElement> {
+    pub(super) fn brings_into_view(&self, it: ToolOwner) -> Option<impl IntoElement> {
         let pointed = self.fields.connectors.pointed.as_ref();
         let pointed = pointed.filter(|pointed| pointed.at == it && !pointed.is_in_view.get())?;
         let is_in_view = pointed.is_in_view.clone();
@@ -301,7 +301,7 @@ impl Shell {
         Some(canvas(look, |_, (), _, _| {}).absolute().inset_0())
     }
 
-    fn sign_in_act(&self, id: Whose, cx: &mut Context<Self>) -> Act {
+    fn sign_in_act(&self, id: ToolOwner, cx: &mut Context<Self>) -> Act {
         let [whole, icon] = [false, true].map(|is_an_icon| {
             let button = self.sign_in_button(id, "Sign in", is_an_icon, cx);
             button.into_any_element()
@@ -317,7 +317,7 @@ impl Shell {
 
     pub(in crate::settings) fn sign_in_button(
         &self,
-        id: Whose,
+        id: ToolOwner,
         words: &'static str,
         is_an_icon: bool,
         cx: &mut Context<Self>,
@@ -349,23 +349,23 @@ impl Shell {
         }))
     }
 
-    fn stop_signing_in(&mut self, id: Whose, window: &mut Window, cx: &mut Context<Self>) {
+    fn stop_signing_in(&mut self, id: ToolOwner, window: &mut Window, cx: &mut Context<Self>) {
         self.stop_waiting_for(id, cx);
         self.stand_at(id, window, cx);
     }
 
-    pub fn stop_waiting_for(&self, id: Whose, cx: &mut Context<Self>) {
+    pub fn stop_waiting_for(&self, id: ToolOwner, cx: &mut Context<Self>) {
         self.stops(|its: &SignsIn| its.connector == id, cx);
     }
 
-    fn take_connector_away(&self, id: Whose, name: &str, cx: &Context<Self>) -> Stateful<Div> {
+    fn take_connector_away(&self, id: ToolOwner, name: &str, cx: &Context<Self>) -> Stateful<Div> {
         let key = SharedString::from(format!("take-away-{id}"));
         ui::icon_button(key, "x", format!("Remove {name}"), &self.holes, cx).on_click(cx.listener(
             move |shell, _, window, cx| {
                 cx.stop_propagation();
                 let beside = shell.beside(id, cx);
                 let its = &mut shell.fields.connectors;
-                its.just_added.retain(|new| Whose::from(new.id) != id);
+                its.just_added.retain(|new| ToolOwner::from(new.id) != id);
                 let connector = id.connector();
                 let connectors = &shell.hub.read(cx).index.state.connectors;
                 if let Some(connector) = connector.filter(|id| connectors.contains_key(id)) {
@@ -379,7 +379,7 @@ impl Shell {
         ))
     }
 
-    fn beside(&self, id: Whose, cx: &App) -> Option<Whose> {
+    fn beside(&self, id: ToolOwner, cx: &App) -> Option<ToolOwner> {
         let shown = self.shown_connectors(cx);
         let only_new = matches!(self.at, At::FoundConnectors | At::AddConnector(_));
         let is_here = |it: &&Connector| !only_new || self.is_new(it.id);
@@ -388,7 +388,7 @@ impl Shell {
     }
 }
 
-fn stop(id: Whose) -> SharedString {
+fn stop(id: ToolOwner) -> SharedString {
     format!("stop-{id}").into()
 }
 
@@ -403,7 +403,7 @@ fn described(host: &str, says: Option<SharedString>, only_for: Option<&str>) -> 
         .into()
 }
 
-fn next_to(all: &[Whose], gone: Whose) -> Option<Whose> {
+fn next_to(all: &[ToolOwner], gone: ToolOwner) -> Option<ToolOwner> {
     let at = all.iter().position(|it| *it == gone)?;
     all.get(at + 1).or(all[..at].last()).copied()
 }
@@ -429,7 +429,7 @@ mod tests {
     #[test]
     fn after_one_goes_the_keyboard_is_on_a_row_and_never_on_an_add_button() {
         let [before, gone, after] = [1, 2, 3].map(|at| ConnectorId::made_at(at).into());
-        let next = |all: &[Whose]| next_to(all, gone);
+        let next = |all: &[ToolOwner]| next_to(all, gone);
         assert_eq!(next(&[before, gone, after]), Some(after));
         assert_eq!(next(&[before, gone]), Some(before));
         assert_eq!(next(&[gone]), None);

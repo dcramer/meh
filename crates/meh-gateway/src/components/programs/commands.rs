@@ -16,7 +16,7 @@ use crate::{
 use meh_link::{
     api::News,
     release::Version,
-    shared::{self, NewerCommand, is_kept_for, is_newer_than, kept_for, setting::CantSet},
+    shared::{self, CommandUpdate, is_kept_for, is_newer_than, kept_for, setting::CantSet},
 };
 use meh_proto::extension::{Command, ExtensionId, ours_in};
 use std::collections::{BTreeMap, BTreeSet};
@@ -87,7 +87,7 @@ fn that_waits<'a>(
     state: &shared::State,
     name: &str,
     command: &Command,
-) -> Option<&'a NewerCommand> {
+) -> Option<&'a CommandUpdate> {
     let its = Followed::of(name, command)?;
     let waits = known.waiting.get(&kept_for(name, command)?)?;
     let used = state.newest_of(name, command.clone());
@@ -147,7 +147,7 @@ pub(super) fn keeps(
     kept_as: &str,
     newest: Option<Newest>,
 ) -> Result<()> {
-    let newest = newest.map(|Newest { version, get, .. }| NewerCommand { version, get });
+    let newest = newest.map(|Newest { version, get, .. }| CommandUpdate { version, get });
     if is_taken_by_itself(step, name) {
         uses(step, name, kept_as, newest)
     } else {
@@ -155,7 +155,7 @@ pub(super) fn keeps(
     }
 }
 
-fn uses(step: &mut Step, name: &str, kept_as: &str, newest: Option<NewerCommand>) -> Result<()> {
+fn uses(step: &mut Step, name: &str, kept_as: &str, newest: Option<CommandUpdate>) -> Result<()> {
     step.edit(|state| {
         let all = &mut state.newer_commands;
         all.retain(|kept, _| !is_kept_for(kept, name));
@@ -165,7 +165,7 @@ fn uses(step: &mut Step, name: &str, kept_as: &str, newest: Option<NewerCommand>
     waits(step, name, kept_as, None)
 }
 
-fn waits(step: &mut Step, name: &str, kept_as: &str, newest: Option<NewerCommand>) -> Result<()> {
+fn waits(step: &mut Step, name: &str, kept_as: &str, newest: Option<CommandUpdate>) -> Result<()> {
     let state = step.settings();
     let brought = brought(state);
     let newest = newest.filter(|newest| {

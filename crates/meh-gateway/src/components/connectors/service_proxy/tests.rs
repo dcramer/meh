@@ -9,7 +9,7 @@ use axum::{
     http::{HeaderName, Method},
 };
 use meh_link::api::{
-    Report, connectors::Act, extensions::RunsOn, members::RemoveDevice, settings::Change,
+    Report, connectors::Act, extensions::DeviceScope, members::RemoveDevice, settings::Change,
 };
 use meh_proto::extension::Package;
 use serde_json::{Value, json};
@@ -20,7 +20,7 @@ struct ProxyHarness {
     acme: Acme,
     worker: DeviceId,
     link: u64,
-    target: AskThroughDoor,
+    target: CommandProxyRequest,
     bench: Bench,
 }
 
@@ -58,7 +58,7 @@ impl ProxyHarness {
         let project_id = bench.gateway.index().threads[&thread].project;
         bench.gateway.set(project(project_id, "api")).unwrap();
         acme.signs_in().await;
-        let target = AskThroughDoor {
+        let target = CommandProxyRequest {
             thread,
             extension: acme.id,
             command: "acme".to_owned(),
@@ -107,7 +107,7 @@ impl ProxyHarness {
             (name, value.parse().unwrap())
         };
         let request = ServiceRequest {
-            target: AskThroughDoor {
+            target: CommandProxyRequest {
                 url: url.to_owned(),
                 ..self.target.clone()
             },
@@ -237,13 +237,13 @@ async fn rejects_when_extension_assignment_project_sign_in_or_version_changes() 
         };
         harness.bench.gateway.set(change).unwrap();
     };
-    runs_on(RunsOn::only([]));
+    runs_on(DeviceScope::only([]));
     assert_eq!(
         harness.get(THINGS).await,
         refused("acme isn't for this device in meh")
     );
     assert!(harness.acme.asked().is_empty());
-    runs_on(RunsOn::EVERY);
+    runs_on(DeviceScope::EVERY);
     assert_eq!(harness.get(THINGS).await, (200, "all".to_owned()));
 
     let harness = ProxyHarness::start().await;
@@ -344,7 +344,7 @@ async fn renews_expired_sign_in_before_forwarding() {
     harness.acme.signs_in_for(0).await;
     harness.acme.grants_for(9999);
     let harness = ProxyHarness {
-        target: AskThroughDoor {
+        target: CommandProxyRequest {
             opened_for: harness.acme.drawn_for(),
             ..harness.target.clone()
         },

@@ -20,16 +20,17 @@ use axum::body::Body;
 use meh_daemon_common::{mcp::Refusal, thread_validation::ThreadValidationError};
 use meh_link::{
     api::{
-        Commits, Index, PutAway, StartThread, ThreadCommand, What, ask,
+        Commits, GatewayRequest, Index, PutAway, StartThread, ThreadCommand,
+        file_transfer::FileBundle,
         files::{About, GetEnclosed},
-        order,
-        parcels::Parcel,
+        gateway_rpc,
         permissions::PermissionAnswer,
         threads::SearchThreads,
+        worker_rpc,
     },
     rpc::{RpcError, RpcErrorKind, RpcResult},
     search::Searched,
-    shared::{AskedFor, SkillsFrom, Where, Whose},
+    shared::{AskedFor, SkillOrigin, ToolOwner, Where},
 };
 use meh_proto::{
     cached::Cached,
@@ -69,7 +70,7 @@ impl AgentGateway {
         &self,
         start: StartThread,
         from: Option<Commits>,
-        parcel: Option<Parcel>,
+        parcel: Option<FileBundle>,
     ) -> Result<DeviceId> {
         let Self { gateway, device } = self;
         let by = gateway.admits_worker(*device)?;
@@ -96,7 +97,7 @@ impl AgentGateway {
         id: Option<MessageId>,
         content: Vec<Block>,
         from: Option<Sender>,
-        parcel: Option<Parcel>,
+        parcel: Option<FileBundle>,
     ) -> Result<Option<PutAway>> {
         let Self { gateway, device } = self;
         let sent = Sent {
@@ -161,19 +162,19 @@ impl AgentGateway {
         gateway.with(|core| adopt_thread(core, by.device(), thread, coordinator))
     }
 
-    pub async fn describe_thread(&self, asked: order::Describe) -> RpcResult {
+    pub async fn describe_thread(&self, asked: gateway_rpc::Describe) -> RpcResult {
         self.relay(asked.thread, asked).await
     }
 
-    pub async fn commits_of(&self, asked: order::Commits) -> RpcResult {
+    pub async fn commits_of(&self, asked: gateway_rpc::Commits) -> RpcResult {
         self.relay(asked.thread, asked).await
     }
 
-    pub async fn tell_parent(&self, news: order::Finished) -> RpcResult {
+    pub async fn tell_parent(&self, news: gateway_rpc::Finished) -> RpcResult {
         self.relay(news.finished.parent, news).await
     }
 
-    async fn relay(&self, thread: ThreadId, what: impl Into<What>) -> RpcResult {
+    async fn relay(&self, thread: ThreadId, what: impl Into<GatewayRequest>) -> RpcResult {
         let Self { gateway, .. } = self;
         let device = gateway.with(|core| {
             let view = core.view();
@@ -210,7 +211,7 @@ impl AgentGateway {
         tries_extension(gateway.clone(), by, thread, folder).await
     }
 
-    pub async fn ask_permission(&self, asked: ask::Permission) -> Result<PermissionAnswer> {
+    pub async fn ask_permission(&self, asked: worker_rpc::Permission) -> Result<PermissionAnswer> {
         permissions::ask(&self.gateway, asked).await
     }
 
@@ -265,7 +266,7 @@ impl AgentGateway {
 
     pub async fn find_connector_skill(
         &self,
-        whose: Whose,
+        whose: ToolOwner,
         uri: &str,
     ) -> Result<std::result::Result<bool, Refusal>> {
         let Self { gateway, .. } = self;
@@ -276,7 +277,7 @@ impl AgentGateway {
         Ok(found)
     }
 
-    pub fn note_wanted_skill(&self, from: SkillsFrom, which: &str) -> Result<AskedFor> {
+    pub fn note_wanted_skill(&self, from: SkillOrigin, which: &str) -> Result<AskedFor> {
         let Self { gateway, .. } = self;
         gateway.with(|core| {
             core.save(While::ItsTheGateway, Keep::ForSure, |step| {
@@ -286,7 +287,7 @@ impl AgentGateway {
         })
     }
 
-    pub fn record_turns(&self, its: &ask::TurnsUsed) -> Result<u64> {
+    pub fn record_turns(&self, its: &worker_rpc::TurnsUsed) -> Result<u64> {
         let Self { gateway, device } = self;
         let (book, wanted) = gateway.with(|core| {
             let view = core.view();
@@ -310,12 +311,12 @@ impl AgentGateway {
         Ok(book.take(*device, &its.ledger, &its.turns)?)
     }
 
-    pub fn record_mismatches(&self, its: ask::Mismatches) -> Result<u64> {
+    pub fn record_mismatches(&self, its: worker_rpc::Mismatches) -> Result<u64> {
         let Self { gateway, device } = self;
         gateway.with(|core| notifications::found_on(core, *device, its))
     }
 
-    pub fn record_measurements(&self, its: &ask::Measured) -> Result<()> {
+    pub fn record_measurements(&self, its: &worker_rpc::Measured) -> Result<()> {
         let Self { gateway, device } = self;
         gateway.with(|core| reports::has_measured(core, *device, its))
     }

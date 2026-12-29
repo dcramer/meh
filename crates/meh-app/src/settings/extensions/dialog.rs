@@ -14,12 +14,12 @@ use meh_link::{
     api::{
         extensions::{
             SetUpExtension, SetupBegun,
-            shown::{Adds, Another, OnceAdded, Page},
+            view_model::{Adds, Another, ExtensionPageView, OnceAdded},
         },
         permissions::Question,
         todos::What,
     },
-    shared::Whose,
+    shared::ToolOwner,
 };
 use meh_proto::{extension::ExtensionId, id::ThreadId};
 use std::sync::Arc;
@@ -246,7 +246,7 @@ impl Shell {
         id.filter(|id| self.is_there(At::ExtensionSettings(*id), cx))
     }
 
-    fn known_page(&self, id: ExtensionId) -> Option<Arc<Page>> {
+    fn known_page(&self, id: ExtensionId) -> Option<Arc<ExtensionPageView>> {
         self.page_of_extension(id).here().cloned()
     }
 
@@ -534,7 +534,7 @@ impl Shell {
     fn sign_in_line(&self, id: ExtensionId, cx: &mut Context<Self>) -> Option<AnyElement> {
         let index = &self.hub.read(cx).index;
         let host = index.state.about(id.as_str())?.account.as_ref()?.at.clone();
-        let whose = Whose::from(id);
+        let whose = ToolOwner::from(id);
         let its = connectors::row_of(index, whose)?;
         if let Some(words) = self.how_far_it_is(whose, cx) {
             let ring = ui::spinner(&look(cx));

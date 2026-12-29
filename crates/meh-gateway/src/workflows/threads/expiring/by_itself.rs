@@ -9,12 +9,13 @@ use crate::{
 };
 use meh_link::{
     api::{
-        ThreadCommand, order,
+        ThreadCommand,
+        background_jobs::{JobKey, JobKind},
+        gateway_rpc,
         threads::{CountExpiring, Expiring},
-        work::{Key, Kind},
     },
     rpc::{RpcErrorKind, read},
-    shared::advanced::Expiry,
+    shared::limits::Expiry,
     storage_usage::ThreadStorage,
 };
 use meh_proto::id::{DeviceId, ThreadId};
@@ -30,7 +31,7 @@ const DELETES_AT_ONCE: usize = 50;
 
 pub fn follow(view: &mut View) {
     let job = Job {
-        key: Key::new(Kind::ExpiringThreads, ""),
+        key: JobKey::new(JobKind::ExpiringThreads, ""),
         every: Every::always(LOOKS_EVERY),
         last_ms: None,
         limit: LONGEST,
@@ -145,7 +146,7 @@ fn whats_due(view: &View, expiry: Expiry, now_ms: u64) -> Result<Due> {
 
 async fn expires(gateway: &Gateway, its: RetentionCandidate, on: DeviceId) -> Result<bool> {
     let (thread, archived_at_ms) = (its.thread, its.archived_at_ms);
-    let what = order::Thread::new(thread, ThreadCommand::Expire { archived_at_ms });
+    let what = gateway_rpc::Thread::new(thread, ThreadCommand::Expire { archived_at_ms });
     match gateway.reaches(None, on, what.into(), EXPIRES_WITHIN).await {
         Reached::Answered(Ok(told)) => {
             let its = read::<ThreadCommand>(told)?;

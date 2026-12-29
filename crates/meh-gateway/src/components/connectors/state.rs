@@ -15,7 +15,7 @@ use meh_link::{
     },
     placement,
     servers::secrets,
-    shared::{GITHUB, McpServer, State as Settings, Whose},
+    shared::{GITHUB, McpServer, State as Settings, ToolOwner},
     text_sanitize,
 };
 use meh_proto::{
@@ -63,13 +63,13 @@ fn clean(its: &mut ConnectorUse) {
 pub(super) struct Known<'a> {
     index: &'a Index,
     state: &'a State,
-    sign_ins: BTreeMap<Whose, ConnectorSignIn>,
+    sign_ins: BTreeMap<ToolOwner, ConnectorSignIn>,
     keys: ConnectorKeys,
-    turned_away: BTreeSet<Whose>,
-    signed_out: BTreeSet<Whose>,
-    live: BTreeSet<Whose>,
+    turned_away: BTreeSet<ToolOwner>,
+    signed_out: BTreeSet<ToolOwner>,
+    live: BTreeSet<ToolOwner>,
     get: BTreeMap<DeviceId, BTreeSet<ConnectorId>>,
-    services: BTreeMap<Whose, ConnectorUse>,
+    services: BTreeMap<ToolOwner, ConnectorUse>,
 }
 
 impl<'a> Known<'a> {
@@ -81,8 +81,10 @@ impl<'a> Known<'a> {
             let serving = serving::of(&index.state, whose)?;
             let mut its = state.services.use_of(&serving);
             its.described = match whose {
-                Whose::Connector(id) => index.connector_tools.get(&id).cloned(),
-                Whose::Extension(_) => state.services.learned(&serving).map(|its| its.version()),
+                ToolOwner::Connector(id) => index.connector_tools.get(&id).cloned(),
+                ToolOwner::Extension(_) => {
+                    state.services.learned(&serving).map(|its| its.version())
+                }
             }
             .unwrap_or_default();
             clean(&mut its);
@@ -105,7 +107,7 @@ impl<'a> Known<'a> {
         self.get.get(&worker).is_some_and(|its| its.contains(&id))
     }
 
-    fn uses(&self, whose: Whose) -> Vec<(Option<DeviceId>, &ConnectorUse)> {
+    fn uses(&self, whose: ToolOwner) -> Vec<(Option<DeviceId>, &ConnectorUse)> {
         if let Some(its) = self.services.get(&whose) {
             return vec![(None, its)];
         }
@@ -118,7 +120,7 @@ impl<'a> Known<'a> {
         used.collect()
     }
 
-    fn newest(&self, whose: Whose) -> Option<&ConnectorUse> {
+    fn newest(&self, whose: ToolOwner) -> Option<&ConnectorUse> {
         if let Some(its) = self.services.get(&whose) {
             return (its.looked_ms > 0).then_some(its);
         }
@@ -128,11 +130,11 @@ impl<'a> Known<'a> {
         looked.first().map(|(_, its)| *its)
     }
 
-    fn is_being_tried(&self, whose: Whose, on: DeviceId) -> bool {
+    fn is_being_tried(&self, whose: ToolOwner, on: DeviceId) -> bool {
         self.state.trying.contains_key(&(whose, on))
     }
 
-    pub(super) fn page(&self, whose: Whose) -> ConnectorPage {
+    pub(super) fn page(&self, whose: ToolOwner) -> ConnectorPage {
         let newest = self.newest(whose);
         let sign_in = self.sign_ins.get(&whose);
         let scopes = sign_in.as_ref().map_or(&[][..], |its| &its.scopes);
@@ -152,7 +154,7 @@ impl<'a> Known<'a> {
         }
     }
 
-    fn devices(&self, whose: Whose) -> Vec<OnADevice> {
+    fn devices(&self, whose: ToolOwner) -> Vec<OnADevice> {
         let id = whose.connector();
         let Some(id) = id.filter(|_| !self.services.contains_key(&whose)) else {
             return vec![];
@@ -174,7 +176,7 @@ impl<'a> Known<'a> {
         shown.collect()
     }
 
-    pub(super) fn shown(&self, whose: Whose, server: &McpServer) -> ConnectorState {
+    pub(super) fn shown(&self, whose: ToolOwner, server: &McpServer) -> ConnectorState {
         let was_refused = match server {
             McpServer::Http { sign_in: true, .. } => self.turned_away.contains(&whose),
             _ => self.uses(whose).iter().any(|(_, its)| its.was_refused),
@@ -187,8 +189,8 @@ impl<'a> Known<'a> {
         let mut tried = self.state.trying.keys();
         ConnectorState {
             can: match whose {
-                Whose::Connector(_) => can(server, &way_in, was_refused),
-                Whose::Extension(id) => self.can_with_its_account(id, &way_in, was_refused),
+                ToolOwner::Connector(_) => can(server, &way_in, was_refused),
+                ToolOwner::Extension(id) => self.can_with_its_account(id, &way_in, was_refused),
             },
             leads_to: servers::leads_to(server),
             site: known::site_of(server),
@@ -202,8 +204,8 @@ impl<'a> Known<'a> {
             is_being_tried: tried.any(|(its, _)| *its == whose),
             page: self.page(whose).page,
             also: match whose {
-                Whose::Connector(_) => vec![],
-                Whose::Extension(id) => self.connectors_beside(id, server),
+                ToolOwner::Connector(_) => vec![],
+                ToolOwner::Extension(id) => self.connectors_beside(id, server),
             },
             way_in,
         }
@@ -239,7 +241,7 @@ impl<'a> Known<'a> {
         all.into_iter().flatten().collect()
     }
 
-    fn trouble(&self, whose: Whose) -> Vec<Trouble> {
+    fn trouble(&self, whose: ToolOwner) -> Vec<Trouble> {
         let mut all: BTreeMap<&str, Trouble> = BTreeMap::new();
         for (worker, its) in self.uses(whose) {
             let problem = its.problem.as_deref();
@@ -265,7 +267,7 @@ impl<'a> Known<'a> {
         all.collect()
     }
 
-    fn way_in(&self, whose: Whose, server: &McpServer, was_refused: bool) -> WayIn {
+    fn way_in(&self, whose: ToolOwner, server: &McpServer, was_refused: bool) -> WayIn {
         if let McpServer::Http { sign_in: true, .. } = server {
             return match self.sign_ins.get(&whose) {
                 Some(its) => signed_in(whose, its),
@@ -322,10 +324,10 @@ fn how(its: &ConnectorUse) -> How {
     }
 }
 
-fn signed_in(whose: Whose, its: &ConnectorSignIn) -> WayIn {
+fn signed_in(whose: ToolOwner, its: &ConnectorSignIn) -> WayIn {
     let who = its.who.clone().filter(|who| match whose {
-        Whose::Connector(_) => is_an_address(who),
-        Whose::Extension(_) => is_a_name(who),
+        ToolOwner::Connector(_) => is_an_address(who),
+        ToolOwner::Extension(_) => is_a_name(who),
     });
     match its.is_over {
         true => WayIn::Expired { who },
@@ -390,12 +392,12 @@ fn is_an_address(who: &str) -> bool {
 
 pub fn show_each(view: &mut View) {
     let settings = view.index().state.clone();
-    let is_there = |whose: &Whose| match whose {
-        Whose::Connector(id) => settings.connectors.contains_key(id),
-        Whose::Extension(id) => settings.signs_in_to(*id).is_some(),
+    let is_there = |whose: &ToolOwner| match whose {
+        ToolOwner::Connector(id) => settings.connectors.contains_key(id),
+        ToolOwner::Extension(id) => settings.signs_in_to(*id).is_some(),
     };
     let mine = view.mine_mut::<State>();
-    let is_used = |whose: &Whose| is_there(whose) && serving::is_on(&settings, *whose);
+    let is_used = |whose: &ToolOwner| is_there(whose) && serving::is_on(&settings, *whose);
     mine.couldnt_try.retain(|whose, _| is_used(whose));
     mine.trying.retain(|(whose, _), _| is_there(whose));
     let index = view.index();
@@ -417,7 +419,7 @@ pub fn show_each(view: &mut View) {
         })
     });
     let left = index.services.keys().filter(|id| {
-        let whose = id.parse().map(Whose::Extension);
+        let whose = id.parse().map(ToolOwner::Extension);
         !whose.is_ok_and(|whose| is_there(&whose))
     });
     let left = left.map(|extension| News::Service {
@@ -426,7 +428,7 @@ pub fn show_each(view: &mut View) {
     });
     let services = settings.extensions.keys().filter_map(|extension| {
         let id = extension.parse().ok()?;
-        let now = known.shown(Whose::Extension(id), &settings.signs_in_to(id)?);
+        let now = known.shown(ToolOwner::Extension(id), &settings.signs_in_to(id)?);
         let is_news = index.services.get(extension) != Some(&now);
         is_news.then(|| News::Service {
             extension: extension.clone(),
@@ -437,7 +439,7 @@ pub fn show_each(view: &mut View) {
     view.show_all(news);
 }
 
-pub(super) fn is_tried(view: &mut View, whose: Whose, by: DeviceId, on: &[DeviceId]) {
+pub(super) fn is_tried(view: &mut View, whose: ToolOwner, by: DeviceId, on: &[DeviceId]) {
     let state = view.mine_mut::<State>();
     state.couldnt_try.remove(&whose);
     state.is_no_longer_tried(whose, by, |_| true);
@@ -448,20 +450,25 @@ pub(super) fn is_tried(view: &mut View, whose: Whose, by: DeviceId, on: &[Device
     show_each(view);
 }
 
-pub(super) fn was_tried(view: &mut View, whose: Whose, by: DeviceId, on: DeviceId) {
+pub(super) fn was_tried(view: &mut View, whose: ToolOwner, by: DeviceId, on: DeviceId) {
     let state = view.mine_mut::<State>();
     state.is_no_longer_tried(whose, by, |worker| worker == on);
     show_each(view);
 }
 
-pub(super) fn isnt_tried(view: &mut View, whose: Whose, by: DeviceId) {
+pub(super) fn isnt_tried(view: &mut View, whose: ToolOwner, by: DeviceId) {
     let state = view.mine_mut::<State>();
     state.is_no_longer_tried(whose, by, |_| true);
     show_each(view);
 }
 
 impl State {
-    fn is_no_longer_tried(&mut self, whose: Whose, by: DeviceId, there: impl Fn(DeviceId) -> bool) {
+    fn is_no_longer_tried(
+        &mut self,
+        whose: ToolOwner,
+        by: DeviceId,
+        there: impl Fn(DeviceId) -> bool,
+    ) {
         for ((its, worker), all) in &mut self.trying {
             if *its == whose && there(*worker) {
                 all.remove(&by);
@@ -471,14 +478,14 @@ impl State {
     }
 }
 
-pub(super) fn couldnt_try(view: &mut View, whose: Whose, why: &str) {
+pub(super) fn couldnt_try(view: &mut View, whose: ToolOwner, why: &str) {
     let why = truncate(&text_sanitize::on_one_line(why), LONGEST_PROBLEM);
     let state = view.mine_mut::<State>();
     state.couldnt_try.insert(whose, why);
     show_each(view);
 }
 
-pub(super) fn could_try(view: &mut View, whose: Whose) {
+pub(super) fn could_try(view: &mut View, whose: ToolOwner) {
     let state = view.mine_mut::<State>();
     if state.couldnt_try.remove(&whose).is_some() {
         show_each(view);

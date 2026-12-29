@@ -8,7 +8,7 @@ use crate::{
 };
 use meh_daemon_common::{files::CanSee, formatting::error_string};
 use meh_link::{
-    api::{Commits, StartThread, order, parcels::Parcel},
+    api::{Commits, StartThread, file_transfer::FileBundle, gateway_rpc},
     habitat::{HabitatKind, could_be_in},
     placement,
     rpc::RpcError,
@@ -36,7 +36,7 @@ impl LocalDevice {
 
     pub(super) async fn starts(
         &self,
-        asked: order::Start,
+        asked: gateway_rpc::Start,
         device: Option<DeviceId>,
     ) -> Result<ThreadId, RpcError> {
         if let Some(extension) = &asked.extension {
@@ -58,7 +58,7 @@ impl LocalDevice {
         &self,
         start: StartThread,
         from: Option<Commits>,
-        parcel: Option<Parcel>,
+        parcel: Option<FileBundle>,
         device: Option<DeviceId>,
     ) -> Result<ThreadId, RpcError> {
         self.start_from(start, Base::Parent(from), parcel, device)
@@ -69,7 +69,7 @@ impl LocalDevice {
         &self,
         mut start: StartThread,
         base: Base,
-        parcel: Option<Parcel>,
+        parcel: Option<FileBundle>,
         device: Option<DeviceId>,
     ) -> Result<ThreadId, RpcError> {
         let only = self.0.worker.only_start(start.id).await;

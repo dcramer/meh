@@ -30,12 +30,11 @@ use crate::now_ms;
 use meh_daemon_common::blocking_mutex::block_in_place;
 use meh_link::{
     api::{
-        Endpoint, Hidden, Index, News, Scope, Threads, What, mcp,
+        Endpoint, GatewayRequest, Hidden, Index, News, Scope, Threads, gateway_rpc, mcp,
         members::{ReplaceDevice, SignIn},
-        order,
     },
     pairing::Bytes,
-    shared::{self, Whose, setting::Setting},
+    shared::{self, ToolOwner, setting::Setting},
     thread_search::with_those_above,
 };
 use meh_proto::id::{DeviceId, KeyId, ProfileId, ProjectId, ThreadId};
@@ -323,7 +322,7 @@ impl<'a> Step<'a> {
         self.settings.unread_profiles()
     }
 
-    pub fn unread(&self) -> BTreeSet<Whose> {
+    pub fn unread(&self) -> BTreeSet<ToolOwner> {
         self.settings.unread_connectors_and_extensions()
     }
 
@@ -659,7 +658,7 @@ impl View<'_> {
         self.links.keys().copied().collect()
     }
 
-    pub fn send(&mut self, worker: DeviceId, what: impl Into<What>) {
+    pub fn send(&mut self, worker: DeviceId, what: impl Into<GatewayRequest>) {
         self.links.tell(worker, what.into());
     }
 
@@ -676,7 +675,7 @@ impl View<'_> {
         self.links.get(&worker).map(|link| link.id)
     }
 
-    pub fn lend(&mut self, worker: DeviceId, lent: order::Lend) {
+    pub fn lend(&mut self, worker: DeviceId, lent: gateway_rpc::Lend) {
         let link = self.links.get(&worker);
         if link.is_none_or(|link| link.lent.as_ref() == Some(&lent)) {
             return;
@@ -899,7 +898,7 @@ mod tests {
             settings::{Change, Grouped},
         },
         rpc::RpcError,
-        shared::{Connector, McpServer, UsedIn},
+        shared::{Connector, McpServer, ProjectScope},
     };
     use meh_proto::{
         id::{ConnectorId, DeviceId, ProfileId},
@@ -1064,7 +1063,7 @@ mod tests {
                 args: vec![],
                 secrets: vec![secret.into()],
             },
-            used_in: UsedIn::default(),
+            used_in: ProjectScope::default(),
         }
     }
 

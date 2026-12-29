@@ -17,8 +17,8 @@ use meh_client::{
 use meh_link::{
     api::{
         Hidden,
+        background_jobs::{JobKey, JobKind},
         exports::{GoesTo, RemoveExport, SetExport, TryExport},
-        work::{Key, Kind},
     },
     shared::ExportTo,
 };
@@ -309,7 +309,7 @@ impl Shell {
         let chosen = self.fields.your_threads.chosen(now.as_ref());
         let needs = self.what_your_threads_need(cx);
         let doing = &self.hub.read(cx).index.work;
-        let doing = doing.get(&Key::new(Kind::Exports, ""));
+        let doing = doing.get(&JobKey::new(JobKind::Exports, ""));
         let hub = self.hub.read(cx);
         let is_older = hub.board.cant_ask_for_views() && matches!(needs, Needs::ItsSettings(_));
         let older = is_older.then(|| needs_a_newer_mehd(&hub.gateway_name()));

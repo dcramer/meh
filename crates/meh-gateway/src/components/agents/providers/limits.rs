@@ -12,7 +12,7 @@ use jiff::Timestamp;
 use meh_link::{
     api::{
         News,
-        work::{Key, Kind},
+        background_jobs::{JobKey, JobKind},
     },
     shared::State as Settings,
 };
@@ -42,8 +42,8 @@ pub(in super::super) struct Asked {
 
 pub(in super::super) type LastAsked = BTreeMap<KeyId, Asked>;
 
-fn job(key: KeyId) -> Key {
-    Key::new(Kind::ProviderLimits, key.to_string())
+fn job(key: KeyId) -> JobKey {
+    JobKey::new(JobKind::ProviderLimits, key.to_string())
 }
 
 fn has_limits(settings: &Settings, key: KeyId) -> bool {
@@ -78,7 +78,7 @@ pub(super) fn follow(view: &mut View) {
     let wanted: Vec<_> = wanted.collect();
     let jobs = keys.iter().map(|key| job(*key)).collect();
     view.work(|work| {
-        work.keep_only(Kind::ProviderLimits, &jobs);
+        work.keep_only(JobKind::ProviderLimits, &jobs);
         for (key, last_ms) in wanted {
             let wants = Job {
                 key: job(key),

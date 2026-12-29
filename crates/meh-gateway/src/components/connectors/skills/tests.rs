@@ -27,7 +27,7 @@ struct Shop {
     bench: Bench,
     laptop: Laptop,
     files: Files,
-    whose: Whose,
+    whose: ToolOwner,
     url: String,
 }
 
@@ -73,8 +73,8 @@ impl Shop {
         &self.bench.gateway
     }
 
-    fn from(&self) -> SkillsFrom {
-        SkillsFrom::Connector(self.whose)
+    fn from(&self) -> SkillOrigin {
+        SkillOrigin::Connector(self.whose)
     }
 
     fn source(&self) -> Option<SkillSource> {

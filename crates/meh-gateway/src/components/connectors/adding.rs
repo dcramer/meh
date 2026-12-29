@@ -23,14 +23,14 @@ use meh_daemon_common::secrets::connector_secret;
 use meh_link::{
     api::connectors::{AddConnector, AddFrom, NewConnector, NewKey, Next},
     servers::secrets,
-    shared::{For, McpServer, State as Settings, UsedIn},
+    shared::{LegacyScope, McpServer, ProjectScope, State as Settings},
 };
 use meh_proto::id::ConnectorId;
 
 struct New {
     name: String,
     server: McpServer,
-    is_for: Option<For>,
+    is_for: Option<LegacyScope>,
     keys: Vec<NewSecret>,
     network: Option<Network>,
 }
@@ -39,7 +39,7 @@ pub struct ByHand {
     connector: ConnectorId,
     name: String,
     server: McpServer,
-    used_in: UsedIn,
+    used_in: ProjectScope,
     is_offered: bool,
     network: Option<Network>,
 }
@@ -64,7 +64,7 @@ pub(super) async fn to_add(
         connector: asked.connector,
         name,
         server,
-        used_in: is_for.map_or(asked.used_in, UsedIn::from),
+        used_in: is_for.map_or(asked.used_in, ProjectScope::from),
         is_offered: matches!(asked.from, AddFrom::Offer { .. }),
         network,
     };
@@ -178,7 +178,7 @@ fn next(server: &McpServer, has: impl Fn(&str) -> bool) -> Next {
     Next::Nothing
 }
 
-pub(super) fn a_free_name(settings: &Settings, name: &str, used_in: &UsedIn) -> String {
+pub(super) fn a_free_name(settings: &Settings, name: &str, used_in: &ProjectScope) -> String {
     free_name(name, |name| settings.is_called(name, used_in))
 }
 

@@ -16,11 +16,12 @@ use base64::{
 };
 use meh_gateway::github;
 use meh_link::api::{
-    GitHubRepository, Hidden, KnownProject, ProjectsThere, Report, WorkerInfo, ask,
+    GitHubRepository, Hidden, KnownProject, ProjectsThere, Report, WorkerInfo,
     github::{
         FinishGitHubSignIn, GetPullRequest, GetRepositories, SignOutOfGitHub, StartGitHubSignIn,
     },
     projects::{AddProject, AddProjectFrom},
+    worker_rpc,
 };
 use meh_link::{listen::encrypt, tls};
 use meh_proto::{
@@ -1508,7 +1509,7 @@ async fn a_worker_only_sees_and_changes_pull_requests_of_its_projects() {
             body: String::new(),
             draft: false,
         };
-        ask::OpenPr { new: Box::new(new) }
+        worker_rpc::OpenPr { new: Box::new(new) }
     };
     let why = remote
         .local_device

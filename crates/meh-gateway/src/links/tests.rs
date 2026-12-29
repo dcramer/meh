@@ -1,9 +1,9 @@
 use super::*;
 use crate::bench::{Bench, Worker};
-use meh_link::api::ask;
+use meh_link::api::worker_rpc;
 
-fn watch() -> order::Watch {
-    order::Watch {
+fn watch() -> gateway_rpc::Watch {
+    gateway_rpc::Watch {
         thread: ThreadId::made_at(1),
         watch: true,
     }
@@ -54,9 +54,9 @@ async fn who_asks_a_device_that_owes_many_answers_waits_for_one() {
     ));
 
     assert!(worker.wasnt_asked(|_| false));
-    let what = order::Lend::nothing();
+    let what = gateway_rpc::Lend::nothing();
     gateway.core().view().send(worker.id, what);
-    assert!(!worker.wasnt_asked(|what| matches!(what, What::Lend(_))));
+    assert!(!worker.wasnt_asked(|what| matches!(what, GatewayRequest::Lend(_))));
 
     let asking = tokio::spawn(reaches());
     meh_testing::comes_to_rest().await;
@@ -105,14 +105,14 @@ async fn agents_that_never_stop_asking_hear_that_its_too_much() {
     let room = gateway.core().links[&worker.id].asks.clone();
     let taken = room.acquire_many_owned(MOST_ASKS as u32).await.unwrap();
     let asks = |ask| {
-        let what = ask::GitHubToken {}.into();
+        let what = worker_rpc::GitHubToken {}.into();
         worker.reports(gateway, Report::Ask { ask, what });
     };
     asks(1);
     drop(taken);
     let told = loop {
         let order = worker.next_order().await;
-        if let What::Answered(answered) = order.what {
+        if let GatewayRequest::Answered(answered) = order.what {
             break answered;
         }
     };
@@ -134,7 +134,7 @@ fn a_trace_says_how_asking_a_device_failed() {
             let mut worker = Worker::joins(gateway, 2);
             let (id, link) = (worker.id, worker.link);
             let within = Duration::from_secs(5);
-            let is_watch = |what: &What| matches!(what, What::Watch(_));
+            let is_watch = |what: &GatewayRequest| matches!(what, GatewayRequest::Watch(_));
             let reaches = || gateway.reaches(None, id, watch().into(), within);
             let relays = || gateway.relay_within(id, None, watch().into(), within);
 

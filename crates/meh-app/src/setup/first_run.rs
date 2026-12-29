@@ -722,7 +722,7 @@ impl Shell {
     }
 
     fn offer_to_sign_in(&self, waiting: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let its = shared::Whose::Extension(GITHUB.parse().ok()?);
+        let its = shared::ToolOwner::Extension(GITHUB.parse().ok()?);
         let index = &self.hub.read(cx).index;
         let github = connectors::row_of(index, its)?;
         github.wants_sign_in?;

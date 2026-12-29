@@ -8,18 +8,18 @@ use axum::{
 };
 use meh_link::api::{
     Scope, SkillsThere, Whose,
+    background_jobs::{JobKey, JobKind},
     flags::FlagEntry,
-    guide::{GetGuideFile, GetGuidePart, GetProjectGuide, ProjectGuide},
     members::TurnScope,
     notifications::ListNotifications,
+    project_guide::{GetGuideFile, GetGuidePart, GetProjectGuide, ProjectGuide},
     skill_sources::{
         ReadSkill, ReadSkillFile, Review, SetSkills, SetSource, SkillIsNow, SkillSource,
     },
     skills::{CheckSkills, GetProjectSkills, GetThreadSkills, On},
     todos::{PutOff, What},
-    work::{Key, Kind},
 };
-use meh_link::shared::SkillsFrom;
+use meh_link::shared::SkillOrigin;
 use meh_testing::{Committed, GitQuery, GitServer};
 use mehd::worker::{Cleanup, OnUnsaved};
 use std::{os::unix::fs::PermissionsExt, path::Path};
@@ -40,8 +40,8 @@ const SHIP_CHANGED: Files = &[
     ("skills/test/SKILL.md", "Test."),
 ];
 
-fn acme() -> SkillsFrom {
-    SkillsFrom::Repository("acme/skills".into())
+fn acme() -> SkillOrigin {
+    SkillOrigin::Repository("acme/skills".into())
 }
 
 async fn flagged(remote: &Remote, on: DeviceId, title: &str) -> Vec<FlagEntry> {
@@ -185,7 +185,7 @@ fn removes(repository: &str) -> [Asks; 1] {
 }
 
 fn source<'a>(index: &'a Index, repository: &str) -> Option<&'a SkillSource> {
-    index.skill_source(&SkillsFrom::Repository(repository.to_owned()))
+    index.skill_source(&SkillOrigin::Repository(repository.to_owned()))
 }
 
 fn known(index: &Index) -> Option<&SkillSource> {
@@ -231,7 +231,7 @@ fn checked_ms(index: &Index, name: &str) -> u64 {
 }
 
 async fn rests(remote: &Remote, repository: &str) {
-    let key = Key::new(Kind::Skills, repository);
+    let key = JobKey::new(JobKind::Skills, repository);
     let since_ms = async || {
         let index = remote.net.gateway.index();
         index.work.get(&key).and_then(|doing| doing.since_ms)
@@ -841,7 +841,7 @@ async fn a_download_that_failed_isnt_started_again_right_away() {
     let has_trouble = |name: &'static str| move |index: &Index| trouble(index, name).is_some();
     change(app, adds("acme/skills")).await;
     until(&mut news, &mut index, has_trouble("acme/skills")).await;
-    let for_extensions = Key::new(Kind::ExtensionRepositories, "acme/skills");
+    let for_extensions = JobKey::new(JobKind::ExtensionRepositories, "acme/skills");
     let has_looked = |index: &Index| {
         let looked = index.work.get(&for_extensions);
         looked.is_some_and(|its| its.trouble.is_some())

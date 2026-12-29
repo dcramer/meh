@@ -11,7 +11,7 @@ use crate::{
     shared::devices::others_on_its_computer,
 };
 use meh_link::{
-    api::{OwnSignIn, WorkerCommand, WorkerInfo, agents::Presence, for_worker, order},
+    api::{OwnSignIn, WorkerCommand, WorkerInfo, agents::Presence, gateway_rpc, worker_commands},
     shared::{self, Profile},
 };
 use meh_proto::{
@@ -259,7 +259,7 @@ fn audit(step: &Step, worker: DeviceId, of: Harness) -> Result<()> {
 fn goes_away(harness: Harness) -> WorkerCommand {
     let on = false;
     let again = false;
-    for_worker::UseAgent { harness, on, again }.into()
+    worker_commands::UseAgent { harness, on, again }.into()
 }
 
 pub(super) fn is_linked_anew(view: &mut View, worker: DeviceId) {
@@ -300,7 +300,7 @@ fn tells(view: &mut View, worker: DeviceId) {
         let told = &mut view.mine_mut::<State>().leftover.told;
         if told.get_mut(&worker).is_some_and(|told| told.insert(of)) {
             let command = goes_away(of);
-            view.send(worker, order::Worker { command });
+            view.send(worker, gateway_rpc::Worker { command });
         }
     }
 }

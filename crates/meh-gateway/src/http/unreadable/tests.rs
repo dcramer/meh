@@ -3,7 +3,7 @@ use crate::{
     GatewayError,
     bench::{Bench, Worker, hello, summary},
 };
-use meh_link::api::{What, WorkerInfo, order::Trail};
+use meh_link::api::{GatewayRequest, WorkerInfo, gateway_rpc::Trail};
 use meh_proto::id::{ProfileId, ProjectId, ThreadId};
 use serde_json::json;
 use std::time::Duration;
@@ -49,8 +49,8 @@ async fn a_question_that_cant_be_read_is_answered_and_what_can_is_taken() {
     assert!(office.says(office.worker.link, vec![asks.clone(), gone]));
     let left = office.bench.gateway.index().threads;
     assert!(left.is_empty(), "{left:?}");
-    let answered = |what: &What| match what {
-        What::Answered(order::Answered { ask: 7, result }) => {
+    let answered = |what: &GatewayRequest| match what {
+        GatewayRequest::Answered(gateway_rpc::Answered { ask: 7, result }) => {
             result.as_ref().unwrap_err().kind == RpcErrorKind::TooOld
         }
         _ => false,
@@ -78,7 +78,7 @@ async fn whoever_asked_a_device_hears_that_its_answer_cant_be_read() {
     });
     let order = office
         .worker
-        .is_asked(|what| matches!(what, What::Trail(_)))
+        .is_asked(|what| matches!(what, GatewayRequest::Trail(_)))
         .await;
     let answer = json!({"report": "answer", "order": order, "result": {"later": true}});
     assert!(office.says(office.worker.link, vec![answer]));

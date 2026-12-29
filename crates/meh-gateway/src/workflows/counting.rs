@@ -5,7 +5,7 @@ use crate::{
     now_ms,
 };
 use meh_link::{
-    api::work::{Key, Kind},
+    api::background_jobs::{JobKey, JobKind},
     rpc::RpcError,
     shared::Telemetry,
 };
@@ -15,8 +15,8 @@ const HOURLY: Duration = Duration::from_secs(60 * 60);
 const LONGEST: Duration = Duration::from_secs(60);
 const UNTIL_IT_HEARS_MS: u64 = 60 * 1000;
 
-fn key() -> Key {
-    Key::new(Kind::InstallCount, "this one")
+fn key() -> JobKey {
+    JobKey::new(JobKind::InstallCount, "this one")
 }
 
 pub fn follow(view: &mut View) {
@@ -29,7 +29,7 @@ pub fn follow(view: &mut View) {
         is_shown: false,
     };
     view.work(|work| match is_off {
-        true => work.keep_only(Kind::InstallCount, &BTreeSet::new()),
+        true => work.keep_only(JobKind::InstallCount, &BTreeSet::new()),
         false => work.want(job, |gateway, _| counts(gateway)),
     });
 }

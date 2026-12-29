@@ -5,10 +5,10 @@ use crate::{
     Gateway, Keep, Result, Step, View, While,
     base::secrets::{Secret, SecretId},
 };
-use meh_link::shared::Whose;
+use meh_link::shared::ToolOwner;
 use std::collections::BTreeMap;
 
-pub(super) type All = BTreeMap<Whose, Vec<Unsaved>>;
+pub(super) type All = BTreeMap<ToolOwner, Vec<Unsaved>>;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Unsaved {
@@ -17,7 +17,7 @@ pub(super) struct Unsaved {
     pub(super) exchange: u64,
 }
 
-pub(super) fn still_live(view: &View, now: u64) -> impl Iterator<Item = Whose> {
+pub(super) fn still_live(view: &View, now: u64) -> impl Iterator<Item = ToolOwner> {
     let all = view.mine::<State>().unsaved.iter();
     all.filter_map(move |(whose, its)| {
         let kept = held(view.secrets(), *whose).map(|(kept, _)| kept);
@@ -30,7 +30,7 @@ pub(super) fn still_live(view: &View, now: u64) -> impl Iterator<Item = Whose> {
     })
 }
 
-fn keeps(step: &mut Step, whose: Whose, it: &Unsaved) -> Result<()> {
+fn keeps(step: &mut Step, whose: ToolOwner, it: &Unsaved) -> Result<()> {
     let id = SecretId::SignIn { whose };
     let secrets = step.secrets();
     let is_yours = it.was.is_some() && secrets.get(&id) == it.was.as_ref();
@@ -68,7 +68,7 @@ fn keeps(step: &mut Step, whose: Whose, it: &Unsaved) -> Result<()> {
     still_open::has_exchanged(step, it.exchange, true)
 }
 
-fn is_over(step: &mut Step, whose: Whose) -> Result<()> {
+fn is_over(step: &mut Step, whose: ToolOwner) -> Result<()> {
     step.edit(|state| {
         let its = whose.extension().and_then(|id| state.accounts.get_mut(&id));
         if let Some(its) = its {
@@ -78,7 +78,7 @@ fn is_over(step: &mut Step, whose: Whose) -> Result<()> {
     })
 }
 
-fn begins_anew(step: &mut Step, whose: Whose) -> Result<()> {
+fn begins_anew(step: &mut Step, whose: ToolOwner) -> Result<()> {
     let now = step.now_ms();
     step.edit(|state| {
         let its = whose.extension().and_then(|id| state.accounts.get_mut(&id));
@@ -89,7 +89,7 @@ fn begins_anew(step: &mut Step, whose: Whose) -> Result<()> {
     })
 }
 
-pub(super) fn save(gateway: &Gateway, whose: Whose, new: Option<Unsaved>) -> Result<()> {
+pub(super) fn save(gateway: &Gateway, whose: ToolOwner, new: Option<Unsaved>) -> Result<()> {
     let saved = gateway.with(|core| {
         let all = {
             let mut view = core.view();
@@ -122,7 +122,7 @@ pub(super) fn save(gateway: &Gateway, whose: Whose, new: Option<Unsaved>) -> Res
     saved
 }
 
-pub(super) fn has_ended(gateway: &Gateway, whose: Whose, exchange: u64) {
+pub(super) fn has_ended(gateway: &Gateway, whose: ToolOwner, exchange: u64) {
     gateway.with(|core| {
         let mut view = core.view();
         let unsaved = &mut view.mine_mut::<State>().unsaved;

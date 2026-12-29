@@ -6,14 +6,14 @@ use crate::{
     shared::sign_ins::{self, Access, ConnectorClient},
 };
 use meh_daemon_common::mcp::{Address, Client, Era, Hidden, Place, Refusal};
-use meh_link::{address, shared::Whose};
+use meh_link::{address, shared::ToolOwner};
 use url::Url;
 
 const MOVED: &str = "If you moved it there, remove this connector and add it again";
 
 pub(super) async fn connect(
     gateway: &Gateway,
-    whose: Whose,
+    whose: ToolOwner,
     mut address: Address,
     hidden: Hidden,
     era: Option<Era>,

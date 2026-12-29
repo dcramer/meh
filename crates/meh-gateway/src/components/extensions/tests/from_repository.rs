@@ -31,11 +31,14 @@ use meh_link::api::{
     Hidden,
     extensions::{
         AddRepository, ExtensionOn, GetExtension, GetExtensions,
-        shown::{Another, Button, Does, Extensions, Page, Repository, Row},
+        view_model::{
+            Another, Button, ExtensionAction, ExtensionPageView, ExtensionRow, ExtensionsView,
+            Repository,
+        },
     },
     permissions::Question,
 };
-use meh_link::shared::{Project, SkillsFrom};
+use meh_link::shared::{Project, SkillOrigin};
 use meh_proto::{
     extension::{Origin, SERVERS},
     id::{DeviceId, ThreadId},
@@ -164,7 +167,7 @@ impl Home {
     }
 
     async fn tries_skills(&self) -> Did {
-        let from = SkillsFrom::Repository(ITS.to_owned());
+        let from = SkillOrigin::Repository(ITS.to_owned());
         skills::look(self.gateway().clone(), from.to_string()).await
     }
 
@@ -203,14 +206,14 @@ impl Home {
         gateway.lets_in(gateway.id(), &[Scope::Admin]).unwrap()
     }
 
-    async fn list(&self) -> Extensions {
+    async fn list(&self) -> ExtensionsView {
         let gateway = self.gateway().clone();
         get_extensions(gateway, self.caller(), GetExtensions {})
             .await
             .unwrap()
     }
 
-    async fn page(&self, extension: &str) -> Page {
+    async fn page(&self, extension: &str) -> ExtensionPageView {
         let extension = extension.parse().unwrap();
         let gateway = self.gateway().clone();
         get_extension(gateway, self.caller(), GetExtension { extension })
@@ -218,7 +221,7 @@ impl Home {
             .unwrap()
     }
 
-    async fn to_add(&self) -> Vec<Row> {
+    async fn to_add(&self) -> Vec<ExtensionRow> {
         let mut sections = self.list().await.sections.into_iter();
         let its = sections.find(|its| its.title == "More to add");
         its.map_or_else(Vec::new, |its| its.rows)
@@ -231,7 +234,7 @@ impl Home {
     }
 
     async fn presses(&self, button: &Button) -> Result<Option<Another>> {
-        let Does::AddsFromRepository(asked) = button.does.clone() else {
+        let ExtensionAction::AddsFromRepository(asked) = button.does.clone() else {
             panic!("{button:?}")
         };
         add_from_repository(self.gateway().clone(), self.caller(), asked).await
@@ -259,7 +262,7 @@ impl Home {
     async fn removes_the_repository(&self) -> (Question, Result<()>) {
         let row = self.repositories().await.remove(0);
         let button = row.remove.unwrap();
-        let Does::RemovesRepository(asked) = button.does else {
+        let ExtensionAction::RemovesRepository(asked) = button.does else {
             panic!("{:?}", button.does)
         };
         let removed = remove_repository(self.gateway().clone(), self.caller(), asked).await;
@@ -267,7 +270,7 @@ impl Home {
     }
 }
 
-fn names(rows: &[Row]) -> Vec<&str> {
+fn names(rows: &[ExtensionRow]) -> Vec<&str> {
     rows.iter().map(|row| &*row.name).collect()
 }
 
@@ -817,7 +820,7 @@ async fn removing_a_repository_names_and_removes_whats_from_it() {
     let home = Home::with(Folder::new().panel("toy", "1").skill("ship")).await;
     let old = home.repositories().await.remove(0).remove.unwrap();
     home.adds("TOY").await;
-    let Does::RemovesRepository(asked) = old.does else {
+    let ExtensionAction::RemovesRepository(asked) = old.does else {
         panic!("{:?}", old.does)
     };
     let (gateway, mark) = (home.gateway(), home.mark(TOY));

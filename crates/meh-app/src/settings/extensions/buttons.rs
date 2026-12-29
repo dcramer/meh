@@ -14,7 +14,7 @@ use meh_client::{
 use meh_link::api::{
     extensions::{
         CheckExtension, ExtensionFrom,
-        shown::{Adds, Another, Button, Does},
+        view_model::{Adds, Another, Button, ExtensionAction},
     },
     settings::Change,
 };
@@ -105,16 +105,18 @@ impl Shell {
     ) -> Option<Stateful<Div>> {
         let key = SharedString::from(format!("{}-{of}", it.label));
         let drawn = match it.does {
-            Does::Unknown => return None,
-            Does::Checks(_) | Does::ChecksTools { .. } => {
+            ExtensionAction::Unknown => return None,
+            ExtensionAction::Checks(_) | ExtensionAction::ChecksTools { .. } => {
                 let icon = ui::icon("refresh-cw").text_color(look(cx).quiet);
                 ui::icon_button_with(icon, key, it.name.clone(), &self.holes, cx)
             }
             _ => ui::button_named(key, it.name.clone(), it.label.clone(), weight, cx),
         };
         let busy = match &it.does {
-            Does::AddsFromRepository(add) => self.fields.extensions.is_busy(&add.extension),
-            Does::Adds { .. } => self.fields.extensions.is_going(of, Take::Add),
+            ExtensionAction::AddsFromRepository(add) => {
+                self.fields.extensions.is_busy(&add.extension)
+            }
+            ExtensionAction::Adds { .. } => self.fields.extensions.is_going(of, Take::Add),
             _ => false,
         };
         if busy {
@@ -143,7 +145,7 @@ impl Shell {
         }
         let removes = matches!(
             button.does,
-            Does::Removes { .. } | Does::RemovesRepository(_)
+            ExtensionAction::Removes { .. } | ExtensionAction::RemovesRepository(_)
         );
         let agree = then(move |shell: &mut Self, window, cx| {
             shell.goes_ahead(button.clone(), window, cx);
@@ -153,8 +155,8 @@ impl Shell {
 
     fn goes_ahead(&mut self, button: Button, window: &mut Window, cx: &mut Context<Self>) {
         match button.does {
-            Does::Adds { each } => self.takes(each, window, cx),
-            Does::Keeps(keeps) => {
+            ExtensionAction::Adds { each } => self.takes(each, window, cx),
+            ExtensionAction::Keeps(keeps) => {
                 let asked = button.asks.into_iter().flat_map(|asks| asks.extensions);
                 let names: Vec<_> = asked.map(|it| it.name).collect();
                 let what = format!("keep {}", names.concat());
@@ -166,7 +168,7 @@ impl Shell {
                     Ok(())
                 });
             }
-            Does::AddsFromRepository(adds) => {
+            ExtensionAction::AddsFromRepository(adds) => {
                 let extension = adds.extension.clone();
                 let asked = button.asks.into_iter().flat_map(|asks| asks.extensions);
                 let state = &self.hub.read(cx).index.state;
@@ -188,22 +190,22 @@ impl Shell {
                     Ok(())
                 });
             }
-            Does::RemovesRepository(removes) => self.does(removes, cx),
-            Does::LetsRun(lets) => self.tell(lets, cx),
-            Does::Removes { extension } => {
+            ExtensionAction::RemovesRepository(removes) => self.does(removes, cx),
+            ExtensionAction::LetsRun(lets) => self.tell(lets, cx),
+            ExtensionAction::Removes { extension } => {
                 let extension = extension.to_string();
                 self.change(Change::RemoveExtension { extension }, cx);
             }
-            Does::SetsUp { extension } => self.set_up_extension(extension, window, cx),
-            Does::Checks(checks) => self.checks_extension(checks, window, cx),
-            Does::Installs(installs) => self.does(installs, cx),
-            Does::UpdatesCommand(updates) => self.does(updates, cx),
-            Does::ChecksTools { extension } => self.check_again(extension.into(), cx),
-            Does::RemovesConnector { connector } => {
+            ExtensionAction::SetsUp { extension } => self.set_up_extension(extension, window, cx),
+            ExtensionAction::Checks(checks) => self.checks_extension(checks, window, cx),
+            ExtensionAction::Installs(installs) => self.does(installs, cx),
+            ExtensionAction::UpdatesCommand(updates) => self.does(updates, cx),
+            ExtensionAction::ChecksTools { extension } => self.check_again(extension.into(), cx),
+            ExtensionAction::RemovesConnector { connector } => {
                 self.confirm_removing_connector(connector, window, cx);
             }
-            Does::Opens { thread } => self.go(At::Thread(thread), window, cx),
-            Does::Unknown => {}
+            ExtensionAction::Opens { thread } => self.go(At::Thread(thread), window, cx),
+            ExtensionAction::Unknown => {}
         }
     }
 

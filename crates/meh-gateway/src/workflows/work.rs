@@ -5,7 +5,7 @@ use crate::{
     now_ms,
     workflows::{follow, lending, permissions, threads::follow_their_pull_requests},
 };
-use meh_link::{api::work::Kind, rpc::RpcError};
+use meh_link::{api::background_jobs::JobKind, rpc::RpcError};
 use std::time::Duration;
 use tokio::time::{sleep, timeout};
 use tracing::Instrument;
@@ -59,12 +59,12 @@ fn run(gateway: Gateway, view: &mut View, begun: Begun) {
             view.work(|work| work.ended(&key, end, now_ms()));
             follow::github(&mut view);
             match key.of {
-                Kind::SignIns => lending::lend(&mut view),
-                Kind::Builds => updates::changed(&mut view),
-                Kind::Skills => updates::changed(&mut view),
-                Kind::SkillPacks => skills::shows(&mut view),
-                Kind::ExtensionRepositories => permissions::follow(&mut view),
-                Kind::PullRequests => follow_their_pull_requests(core),
+                JobKind::SignIns => lending::lend(&mut view),
+                JobKind::Builds => updates::changed(&mut view),
+                JobKind::Skills => updates::changed(&mut view),
+                JobKind::SkillPacks => skills::shows(&mut view),
+                JobKind::ExtensionRepositories => permissions::follow(&mut view),
+                JobKind::PullRequests => follow_their_pull_requests(core),
                 _ => {}
             }
         });
@@ -79,7 +79,7 @@ mod tests {
         base::work::{Did, Every, Job},
         bench::Bench,
     };
-    use meh_link::api::work::Key;
+    use meh_link::api::background_jobs::JobKey;
 
     async fn breaks(_: Gateway, which: String) -> Did {
         assert_ne!(which, "breaks");
@@ -93,7 +93,7 @@ mod tests {
         let working = tokio::spawn(gateway.clone().works());
         for which in ["breaks", "slow"] {
             let job = Job {
-                key: Key::new(Kind::Unknown, which),
+                key: JobKey::new(JobKind::Unknown, which),
                 every: Every::ONLY_WHEN_ASKED,
                 last_ms: None,
                 limit: Duration::from_secs(60),
@@ -107,7 +107,7 @@ mod tests {
             });
         }
         for (which, why) in [("breaks", BROKE), ("slow", TOO_SLOW)] {
-            let key = Key::new(Kind::Unknown, which);
+            let key = JobKey::new(JobKind::Unknown, which);
             let trouble = async || gateway.index().work[&key].trouble.clone();
             let trouble = meh_testing::until(trouble, Option::is_some).await;
             assert_eq!(trouble.as_deref(), Some(why));

@@ -269,13 +269,15 @@ fn after<'a>(said: &'a str, lowercase: &str) -> Option<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::shared::words::Word;
+    use meh_link::shared::vocabulary::VocabularyEntry;
 
     fn words(all: &[(&str, &[&str])]) -> Words {
         let mut state = State::default();
         for (word, heard_as) in all {
             let heard_as = heard_as.iter().map(|&it| it.to_owned()).collect();
-            state.words.insert((*word).to_owned(), Word { heard_as });
+            state
+                .words
+                .insert((*word).to_owned(), VocabularyEntry { heard_as });
         }
         Words::of(&state)
     }

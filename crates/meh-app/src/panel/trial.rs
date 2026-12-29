@@ -7,7 +7,7 @@ use crate::{
 use gpui_kit::*;
 use meh_client::{query::Fresh, tabs::Tab};
 use meh_link::api::{
-    extensions::shown::Button,
+    extensions::view_model::Button,
     threads::StopTrial,
     views::{BeingTried, KeepTried},
 };

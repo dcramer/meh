@@ -15,7 +15,7 @@ use crate::{
 use meh_daemon_common::thread_validation::ThreadValidationError;
 use meh_link::{
     api::{
-        HeldAnswer, What, order,
+        GatewayRequest, HeldAnswer, gateway_rpc,
         threads::{AnswerQuestion, AsksAThread as _},
     },
     rpc::RpcError,
@@ -43,7 +43,7 @@ pub async fn answer_question(
     let Some(goes) = goes else {
         return Ok(());
     };
-    let what: What = order::Thread::new(thread, asked.clone().command()).into();
+    let what: GatewayRequest = gateway_rpc::Thread::new(thread, asked.clone().command()).into();
     notes(&gateway, &caller, goes.device, &what)?;
     let reached = match goes.is_restarting {
         true => Reached::Not,

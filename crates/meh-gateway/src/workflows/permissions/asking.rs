@@ -13,9 +13,9 @@ use crate::{
     },
 };
 use meh_link::api::{
-    ask,
+    background_jobs::JobKind,
     permissions::{PermissionAnswer, PermissionOutcome, PermissionState},
-    work::Kind,
+    worker_rpc,
 };
 use meh_proto::{
     event::PermissionEnd,
@@ -36,7 +36,7 @@ fn answer(view: &mut View, request: &StoredRequest) -> PermissionAnswer {
     let title = request.title();
     let agent = asker(view.index(), request.thread()).agent;
     let can_be_taken_back = request.waits_for_its_delivery()
-        && view.work(|work| work.is_held(Kind::PermissionOutcomes));
+        && view.work(|work| work.is_held(JobKind::PermissionOutcomes));
     let outcome = request.outcome().filter(|_| !can_be_taken_back).cloned();
     let for_the_agent = match (&outcome, request.state()) {
         (Some(outcome), _) => outcome.for_the_agent.clone(),
@@ -106,8 +106,8 @@ fn may_ask(view: &View, thread: ThreadId) -> Result<ProjectId> {
     Ok(listed.project)
 }
 
-pub async fn ask(gateway: &Gateway, asked: ask::Permission) -> Result<PermissionAnswer> {
-    let ask::Permission {
+pub async fn ask(gateway: &Gateway, asked: worker_rpc::Permission) -> Result<PermissionAnswer> {
+    let worker_rpc::Permission {
         thread,
         call,
         change,

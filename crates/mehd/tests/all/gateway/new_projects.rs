@@ -4,7 +4,7 @@ use super::{
 };
 use meh_link::{
     api::{
-        ProjectsThere, Report, Unstarted, What, WorkerInfo,
+        GatewayRequest, ProjectsThere, Report, Unstarted, WorkerInfo,
         projects::{
             AddProject, AddProjectFrom, GetProjectOffers, GetUnstarted, LookIn, StartProject,
             UseProjectFolder,
@@ -273,7 +273,7 @@ async fn only_the_device_its_made_on_can_say_a_new_projects_remote() {
         tokio::spawn(async move { app.ask(project).await })
     };
     let order = its.asked().await;
-    let What::MakeProject(make) = &order.what else {
+    let GatewayRequest::MakeProject(make) = &order.what else {
         panic!("{order:?}");
     };
     assert_eq!(make.project, project.project);

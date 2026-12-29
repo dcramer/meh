@@ -1,6 +1,6 @@
 use crate::{GatewayError, Result, shared::access::is_for};
 use meh_link::{
-    api::{Ask, Index, StartThread, ThreadCommand, ancestors, ask},
+    api::{Index, StartThread, ThreadCommand, WorkerRequest, ancestors, worker_rpc},
     placement,
 };
 use meh_proto::id::{DeviceId, ProjectId, ThreadId};
@@ -88,7 +88,7 @@ impl Rights<'_> {
         only_if(is_beside, NOT_BESIDE)
     }
 
-    fn may_tell(&self, told: &ask::Thread) -> Result<()> {
+    fn may_tell(&self, told: &worker_rpc::Thread) -> Result<()> {
         self.may_reach(told.thread)?;
         match &told.command {
             ThreadCommand::Stop => only_if(self.is_below(told.thread, |_| true), NOT_BELOW),
@@ -126,26 +126,26 @@ impl Rights<'_> {
         }
     }
 
-    fn may_ask(&self, what: &Ask) -> Result<()> {
+    fn may_ask(&self, what: &WorkerRequest) -> Result<()> {
         match what {
-            Ask::Computers(its) => self.may_have(its.project),
-            Ask::Profiles(its) => self.may_have(its.project),
-            Ask::Projects(its) => self.may_have(its.project),
-            Ask::Threads(its) => self.may_have(its.project),
-            Ask::Search(its) => match its.search.project {
+            WorkerRequest::Computers(its) => self.may_have(its.project),
+            WorkerRequest::Profiles(its) => self.may_have(its.project),
+            WorkerRequest::Projects(its) => self.may_have(its.project),
+            WorkerRequest::Threads(its) => self.may_have(its.project),
+            WorkerRequest::Search(its) => match its.search.project {
                 Some(project) => self.may_have(project),
                 None => only_if(false, NOT_FOR_IT),
             },
-            Ask::Start(its) => self.may_start(&its.start),
-            Ask::Thread(its) => self.may_tell(its),
-            Ask::TryExtension(its) => self.may_look_beside(its.thread),
-            Ask::ReadPanel(its) => self.may_look_beside(its.thread),
-            Ask::Pushed(its) => self.may_look_beside(its.thread),
-            Ask::Permission(its) => self.may_look_beside(its.thread),
-            Ask::ReadSettings(its) => self.may_look_beside(its.thread),
-            Ask::Describe(its) => self.may_reach(its.thread),
-            Ask::Commits(its) => self.may_reach(its.thread),
-            Ask::Finished(its) => {
+            WorkerRequest::Start(its) => self.may_start(&its.start),
+            WorkerRequest::Thread(its) => self.may_tell(its),
+            WorkerRequest::TryExtension(its) => self.may_look_beside(its.thread),
+            WorkerRequest::ReadPanel(its) => self.may_look_beside(its.thread),
+            WorkerRequest::Pushed(its) => self.may_look_beside(its.thread),
+            WorkerRequest::Permission(its) => self.may_look_beside(its.thread),
+            WorkerRequest::ReadSettings(its) => self.may_look_beside(its.thread),
+            WorkerRequest::Describe(its) => self.may_reach(its.thread),
+            WorkerRequest::Commits(its) => self.may_reach(its.thread),
+            WorkerRequest::Finished(its) => {
                 let news = &its.finished;
                 let index = self.index;
                 let is_known = index.threads.contains_key(&news.thread);
@@ -161,19 +161,19 @@ impl Rights<'_> {
                 }
                 self.may_reach(news.parent)
             }
-            Ask::Pr(_)
-            | Ask::OpenPr(_)
-            | Ask::ChangePr(_)
-            | Ask::WantSkill(_)
-            | Ask::GitHubToken(_)
-            | Ask::TurnsUsed(_)
-            | Ask::Mismatches(_)
-            | Ask::Measured(_) => Ok(()),
+            WorkerRequest::Pr(_)
+            | WorkerRequest::OpenPr(_)
+            | WorkerRequest::ChangePr(_)
+            | WorkerRequest::WantSkill(_)
+            | WorkerRequest::GitHubToken(_)
+            | WorkerRequest::TurnsUsed(_)
+            | WorkerRequest::Mismatches(_)
+            | WorkerRequest::Measured(_) => Ok(()),
         }
     }
 }
 
-pub fn may_ask(index: &Index, device: DeviceId, what: &Ask) -> Result<()> {
+pub fn may_ask(index: &Index, device: DeviceId, what: &WorkerRequest) -> Result<()> {
     Rights { index, device }.may_ask(what)
 }
 

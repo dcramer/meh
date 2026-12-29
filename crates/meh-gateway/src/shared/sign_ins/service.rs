@@ -18,7 +18,7 @@ use meh_link::{
     dns_guard::{was_kept_from_cloud_metadata, was_kept_from_nearby},
     oauth_callback::is_published,
     scoped_http::ScopedHttpClient,
-    shared::{Whose, is_this_device},
+    shared::{ToolOwner, is_this_device},
 };
 use meh_proto::extension::{Account, saved_with_a_sign_in};
 use reqwest::{
@@ -519,7 +519,7 @@ pub struct Services {
     clients: ConnectorClients,
     internet: Internet,
     built_in: BuiltIn,
-    turns: Turns<Whose>,
+    turns: Turns<ToolOwner>,
     shared: Turns<String>,
 }
 
@@ -554,11 +554,11 @@ impl Services {
         }
     }
 
-    pub async fn gets_one(&self, whose: Whose) -> OwnedRwLockReadGuard<()> {
+    pub async fn gets_one(&self, whose: ToolOwner) -> OwnedRwLockReadGuard<()> {
         self.turns.of(whose).read_owned().await
     }
 
-    pub async fn ends_one(&self, whose: Whose) -> OwnedRwLockWriteGuard<()> {
+    pub async fn ends_one(&self, whose: ToolOwner) -> OwnedRwLockWriteGuard<()> {
         self.turns.of(whose).write_owned().await
     }
 
@@ -746,7 +746,7 @@ impl Services {
         Ok((attempt.asks_at(url), attempt))
     }
 
-    pub async fn finish(&self, whose: Whose, attempt: Attempt, back: &str) -> Result<Session> {
+    pub async fn finish(&self, whose: ToolOwner, attempt: Attempt, back: &str) -> Result<Session> {
         let back = Url::parse(back)
             .map_err(|_| refused("that isn't the address you were sent back to. Copy all of it"))?;
         let said: BTreeMap<_, _> = back.query_pairs().collect();
@@ -836,7 +836,7 @@ impl Services {
         who_it_is.map(Some).ok_or_else(nobody)
     }
 
-    pub async fn renew(&self, whose: Whose, session: &mut Session) -> Result<()> {
+    pub async fn renew(&self, whose: ToolOwner, session: &mut Session) -> Result<()> {
         let old = session.tokens.clone().and_then(|tokens| tokens.refresh);
         let old = old.ok_or(Error::Over)?;
         let mut fields = vec![("grant_type", "refresh_token"), ("refresh_token", &*old)];
@@ -862,12 +862,12 @@ impl Services {
         Ok(())
     }
 
-    pub fn is_renewed_to_end(&self, whose: Whose, session: &Session) -> bool {
+    pub fn is_renewed_to_end(&self, whose: ToolOwner, session: &Session) -> bool {
         let is_ended_with_its_token = self.built_in.of(whose, session.made_for.as_ref()).is_some();
         is_ended_with_its_token && session.is_over() && session.can_be_renewed()
     }
 
-    pub async fn revoke(&self, whose: Whose, session: &Session, ends: Ends) -> Result<Ended> {
+    pub async fn revoke(&self, whose: ToolOwner, session: &Session, ends: Ends) -> Result<Ended> {
         let Some(tokens) = &session.tokens else {
             return Ok(Ended::There);
         };
@@ -892,7 +892,7 @@ impl Services {
 
     async fn revoke_with_a_secret(
         &self,
-        whose: Whose,
+        whose: ToolOwner,
         session: &Session,
         ends: Ends,
     ) -> Result<Ended> {
@@ -925,7 +925,7 @@ impl Services {
 
     fn client_with_its_secret(
         &self,
-        whose: Whose,
+        whose: ToolOwner,
         made_for: Option<&Account>,
         client: &ClientAt,
     ) -> Result<ClientAt> {
@@ -943,7 +943,7 @@ impl Services {
 
     async fn exchange(
         &self,
-        whose: Whose,
+        whose: ToolOwner,
         its: &SignsInAt<'_>,
         client: &ClientAt,
         fields: &[(&str, &str)],
@@ -1378,7 +1378,7 @@ mod tests {
 
     mod networks;
 
-    fn whose() -> Whose {
+    fn whose() -> ToolOwner {
         meh_proto::id::ConnectorId::made_at(1).into()
     }
 

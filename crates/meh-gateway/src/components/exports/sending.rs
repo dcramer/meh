@@ -14,9 +14,9 @@ use crate::{
 use axum::body::to_bytes;
 use meh_link::{
     api::{
-        What,
+        GatewayRequest,
         files::{Had, Wanted},
-        order,
+        gateway_rpc,
         usage::TurnUsed,
     },
     rpc::{RpcError, RpcErrorKind, RpcRequest, read},
@@ -190,7 +190,10 @@ fn unread(why: RpcError) -> Unread {
 }
 
 impl Reader<'_> {
-    async fn asks<R: RpcRequest + Into<What>>(&self, what: R) -> Result<R::Reply, Unread> {
+    async fn asks<R: RpcRequest + Into<GatewayRequest>>(
+        &self,
+        what: R,
+    ) -> Result<R::Reply, Unread> {
         let reached = self
             .gateway
             .reaches(None, self.worker, what.into(), ANSWERS_WITHIN);
@@ -250,7 +253,7 @@ impl Reader<'_> {
             if at == 0 {
                 break;
             }
-            let Some(turn) = self.asks(order::Turn { thread, at }).await? else {
+            let Some(turn) = self.asks(gateway_rpc::Turn { thread, at }).await? else {
                 break;
             };
             let mut older = Queued::default();
@@ -289,7 +292,7 @@ async fn send_one(gateway: &Gateway, to: &str, ready: &Ready) -> Result<(), Unse
     };
     let used = &about.used;
     let (thread, at) = (used.thread, used.seq);
-    let turn = reader.asks(order::Turn { thread, at }).await?;
+    let turn = reader.asks(gateway_rpc::Turn { thread, at }).await?;
     let turn = turn.ok_or(Unread::Gone)?;
     if !is_a_chat && may_still_hear_where_it_ended(used, turn.checked_out.as_deref()) {
         return Err(Unsent::NotYet);
@@ -303,7 +306,7 @@ async fn send_one(gateway: &Gateway, to: &str, ready: &Ready) -> Result<(), Unse
     let mut after = first - 1;
     let mut refused = None;
     while after < used.seq {
-        let page = order::Read {
+        let page = gateway_rpc::Read {
             thread,
             after,
             limit: EVENTS,

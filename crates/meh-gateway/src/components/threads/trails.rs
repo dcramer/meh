@@ -2,8 +2,8 @@ use super::{State, reading::keeps_trail, store};
 use crate::{Gateway, GatewayError, Keep, Result, While, base::db::parse, log_error, now_ms};
 use meh_link::{
     api::{
-        order,
-        work::{Key, Kind},
+        background_jobs::{JobKey, JobKind},
+        gateway_rpc,
     },
     rpc::read,
 };
@@ -141,7 +141,7 @@ pub fn refresh_trails(
             if saved.is_some_and(|trail| trail.is_whole(seq)) || !view.is_linked(worker) {
                 continue;
             }
-            let key = Key::new(Kind::Trails, thread.to_string());
+            let key = JobKey::new(JobKind::Trails, thread.to_string());
             let request = request_trail(gateway.clone(), thread, worker);
             let _ = view.work(|work| work.once(key, REQUEST_TIMEOUT, request, now_ms()));
         }
@@ -156,9 +156,9 @@ async fn request_trail(gateway: Gateway, thread: ThreadId, worker: DeviceId) -> 
     if !is_needed {
         return Ok(());
     }
-    let what = order::Trail { thread }.into();
+    let what = gateway_rpc::Trail { thread }.into();
     let answer = gateway.ask_device(None, worker, None, what, REQUEST_TIMEOUT);
-    let trail = read::<order::Trail>(answer.await?)?;
+    let trail = read::<gateway_rpc::Trail>(answer.await?)?;
     gateway.with(|core| {
         let view = core.view();
         let listed = view.index().threads.get(&thread);

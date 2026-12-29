@@ -4,11 +4,11 @@ use meh_link::rpc::RpcErrorKind;
 use std::time::Duration;
 
 impl Office {
-    pub(super) async fn hears_outcome(&mut self) -> (u64, for_thread::PermissionOver) {
+    pub(super) async fn hears_outcome(&mut self) -> (u64, thread_rpc::PermissionOver) {
         loop {
             let its = self.worker.next_order().await;
-            if let What::Thread(order::Thread {
-                command: ForThread::PermissionOver(over),
+            if let GatewayRequest::Thread(gateway_rpc::Thread {
+                command: ThreadRequest::PermissionOver(over),
                 ..
             }) = its.what
             {
@@ -98,11 +98,11 @@ async fn a_device_knows_the_new_settings_before_its_agent_starts_anew() {
     let mut is_renamed = false;
     loop {
         match office.worker.next_order().await.what {
-            What::State(order::State { state }) => {
+            GatewayRequest::State(gateway_rpc::State { state }) => {
                 is_renamed |= state.devices[&office.worker.id].name == "Den";
             }
-            What::Thread(order::Thread {
-                command: ForThread::PermissionOver(over),
+            GatewayRequest::Thread(gateway_rpc::Thread {
+                command: ThreadRequest::PermissionOver(over),
                 ..
             }) => {
                 assert!(over.outcome.renews_agent);
@@ -253,11 +253,11 @@ async fn an_outcome_stays_until_its_noted_and_nothing_else_asks_for_it_sooner() 
     office.until(id, None).await;
 }
 
-fn is_outcome(what: &What) -> bool {
-    let What::Thread(its) = what else {
+fn is_outcome(what: &GatewayRequest) -> bool {
+    let GatewayRequest::Thread(its) = what else {
         return false;
     };
-    matches!(its.command, ForThread::PermissionOver(_))
+    matches!(its.command, ThreadRequest::PermissionOver(_))
 }
 
 #[tokio::test]

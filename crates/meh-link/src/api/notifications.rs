@@ -3,7 +3,7 @@ use super::{
     endpoint::endpoint,
     flags::{Evidence, FlagEntry},
 };
-use crate::{push::PushPublicKey, shared::SkillsFrom};
+use crate::{push::PushPublicKey, shared::SkillOrigin};
 use meh_proto::{
     compat_serde::{known, those_known},
     {
@@ -77,7 +77,7 @@ pub enum Updated {
     },
     Skills {
         #[serde(rename = "repository")]
-        from: SkillsFrom,
+        from: SkillOrigin,
     },
     #[serde(other)]
     Unknown,

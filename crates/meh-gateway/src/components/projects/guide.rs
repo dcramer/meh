@@ -4,9 +4,9 @@ use meh_link::{
     api::{
         Index, WorkerCommand,
         connector_skills::{SkillFile, SkillToReview},
-        for_worker::{ReadGuide, ReadGuideFile, ReadGuidePart},
-        guide::{GetGuideFile, GetGuidePart, GetProjectGuide, ProjectGuide},
-        order,
+        gateway_rpc,
+        project_guide::{GetGuideFile, GetGuidePart, GetProjectGuide, ProjectGuide},
+        worker_commands::{ReadGuide, ReadGuideFile, ReadGuidePart},
     },
     rpc::RpcRequest,
 };
@@ -44,7 +44,7 @@ where
 {
     let ask = async |device| {
         let command = asked.clone().into();
-        let what = order::Worker { command }.into();
+        let what = gateway_rpc::Worker { command }.into();
         asks::<R>(&gateway, &caller, device, None, what).await
     };
     let (others, last) = gateway.with(|core| who_have_it(core.view().index(), project))?;

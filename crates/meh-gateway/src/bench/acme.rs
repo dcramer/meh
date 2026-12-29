@@ -16,7 +16,7 @@ use meh_link::{
         connectors::{FinishSignIn, SignOut, StartSignIn},
         settings::Change,
     },
-    shared::Whose,
+    shared::ToolOwner,
 };
 use meh_proto::extension::{ExtensionId, Package};
 use serde_json::{Value, json};
@@ -223,7 +223,7 @@ impl Acme {
     }
 
     pub async fn signs_in_to(&self, extension: ExtensionId) {
-        let connector = Whose::from(extension);
+        let connector = ToolOwner::from(extension);
         let url = self.opens_the_sign_in_of(extension).await;
         let state = url.query_pairs().find(|(name, _)| name == "state");
         let back = Hidden(format!("{REDIRECT}?code=c&state={}", state.unwrap().1));
@@ -233,7 +233,7 @@ impl Acme {
     }
 
     pub async fn signs_out(&self) {
-        let connector = Whose::from(self.id);
+        let connector = ToolOwner::from(self.id);
         let out = sign_ins::sign_out(
             self.gateway.clone(),
             self.caller(),

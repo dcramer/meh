@@ -10,7 +10,7 @@ use crate::{
 use meh_daemon_common::home::Home;
 use meh_gateway::bench::PermissionOffice as Office;
 use meh_link::{
-    api::{Ask, ForThread, Report, What, permissions::PermissionState},
+    api::{GatewayRequest, Report, ThreadRequest, WorkerRequest, permissions::PermissionState},
     rpc::RpcError,
 };
 use meh_proto::{
@@ -110,7 +110,7 @@ impl Both {
                     () = breaks_now.notified() => break,
                     order = orders.recv() => {
                         let Some(order) = order else { break };
-                        let is_answer = matches!(&order.what, What::Answered(its)
+                        let is_answer = matches!(&order.what, GatewayRequest::Answered(its)
                             if Some(its.ask) == its_ask);
                         if is_answer && breaks == LinkBreaks::BeforeTheAgentIsAnswered {
                             break;
@@ -122,7 +122,7 @@ impl Both {
                     }
                     report = reports.recv() => {
                         let Some(report) = report else { break };
-                        if let Report::Ask { ask, what: Ask::Permission(_) } = &report {
+                        if let Report::Ask { ask, what: WorkerRequest::Permission(_) } = &report {
                             its_ask = Some(*ask);
                         }
                         let is_receipt = matches!(&report, Report::Answer { order, .. }
@@ -181,8 +181,8 @@ impl Both {
     }
 }
 
-fn is_outcome(what: &What) -> bool {
-    matches!(what, What::Thread(its) if matches!(its.command, ForThread::PermissionOver(_)))
+fn is_outcome(what: &GatewayRequest) -> bool {
+    matches!(what, GatewayRequest::Thread(its) if matches!(its.command, ThreadRequest::PermissionOver(_)))
 }
 
 #[tokio::test]

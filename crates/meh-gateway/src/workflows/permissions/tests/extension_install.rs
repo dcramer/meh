@@ -13,11 +13,11 @@ use meh_daemon_common::git_credentials::CredentialHelper;
 use meh_link::{
     api::{
         Hidden,
-        extensions::{AddRepository, GetExtensions, RunsOn, shown::Does},
+        background_jobs::{JobKey, JobKind, JobStatus},
+        extensions::{AddRepository, DeviceScope, GetExtensions, view_model::ExtensionAction},
         threads::DeleteThread,
-        work::{Doing, Key, Kind},
     },
-    shared::{SignInUse, SignedIn, UsedIn, Whose},
+    shared::{ProjectScope, SignInUse, SignedIn, ToolOwner},
 };
 use meh_proto::{extension::API, id::MessageId};
 use meh_testing::Committed;
@@ -254,21 +254,21 @@ impl Shop {
         (extensions, skills.unwrap_or(SignInUse::Never))
     }
 
-    async fn job(&self, of: Kind, is_done: fn(&Doing) -> bool) -> Doing {
-        let key = Key::new(of, PUBLIC);
+    async fn job(&self, of: JobKind, is_done: fn(&JobStatus) -> bool) -> JobStatus {
+        let key = JobKey::new(of, PUBLIC);
         let read = async || self.office.gateway.index().work.get(&key).cloned();
-        let is_done = |its: &Option<Doing>| its.as_ref().is_some_and(is_done);
+        let is_done = |its: &Option<JobStatus>| its.as_ref().is_some_and(is_done);
         meh_testing::until(read, is_done).await.unwrap()
     }
 
-    async fn trouble(&self, of: Kind) -> String {
+    async fn trouble(&self, of: JobKind) -> String {
         self.job(of, |its| its.trouble.is_some())
             .await
             .trouble
             .unwrap()
     }
 
-    async fn is_read(&self, of: Kind) {
+    async fn is_read(&self, of: JobKind) {
         self.job(of, |its| its.trouble.is_none() && its.since_ms.is_none())
             .await;
     }
@@ -310,8 +310,8 @@ impl Shop {
     }
 
     async fn asks_in_settings(&self, extension: &str) -> Question {
-        let is_its = |does: &Does| match does {
-            Does::AddsFromRepository(asked) => asked.extension == extension,
+        let is_its = |does: &ExtensionAction| match does {
+            ExtensionAction::AddsFromRepository(asked) => asked.extension == extension,
             _ => false,
         };
         let read = async || {
@@ -621,8 +621,8 @@ async fn it_says_what_there_is_if_it_isnt_clear_which() {
     }
 }
 
-fn only_in_work() -> UsedIn {
-    let mut used_in = UsedIn::default();
+fn only_in_work() -> ProjectScope {
+    let mut used_in = ProjectScope::default();
     used_in.turn_every(false);
     used_in.turn_group("Work", true);
     used_in
@@ -782,7 +782,7 @@ async fn an_install_without_a_sign_in_never_allows_one_for_later() {
             shop.repository.is_renamed("Acme/internal");
         }
         shop.looks_again();
-        for reader in [Kind::ExtensionRepositories, Kind::Skills] {
+        for reader in [JobKind::ExtensionRepositories, JobKind::Skills] {
             let why = shop.trouble(reader).await;
             assert!(why.contains("add it again under Settings"), "{why}");
         }
@@ -790,7 +790,7 @@ async fn an_install_without_a_sign_in_never_allows_one_for_later() {
         assert!(shop.repository.there().signed_paths.is_empty());
         shop.adds_in_settings().await;
         assert_eq!(shop.sign_in_use(), (SignInUse::Always, SignInUse::Always));
-        for reader in [Kind::ExtensionRepositories, Kind::Skills] {
+        for reader in [JobKind::ExtensionRepositories, JobKind::Skills] {
             shop.is_read(reader).await;
         }
         assert!(shop.sign_in_was_used());
@@ -806,11 +806,11 @@ async fn an_approved_look_allows_the_sign_in_for_that_name_only() {
     assert_eq!(shop.sign_in_use().0, SignInUse::ForThisName);
     shop.repository.is_renamed("Corp/secret");
     shop.looks_again();
-    let why = shop.trouble(Kind::ExtensionRepositories).await;
+    let why = shop.trouble(JobKind::ExtensionRepositories).await;
     assert!(why.contains("leads to Corp/secret now"), "{why}");
     assert!(!shop.repository.was_signed_for("corp/secret"));
     shop.adds_in_settings().await;
-    shop.is_read(Kind::ExtensionRepositories).await;
+    shop.is_read(JobKind::ExtensionRepositories).await;
     assert!(shop.repository.was_signed_for("corp/secret"));
 }
 
@@ -1009,7 +1009,10 @@ async fn tools_that_work_without_the_missing_sign_in_reach_the_agent() {
     };
     assert_eq!(
         awaits(),
-        [(shop.office.thread, Whose::Extension(TOY.parse().unwrap()))]
+        [(
+            shop.office.thread,
+            ToolOwner::Extension(TOY.parse().unwrap())
+        )]
     );
     let state = shop.office.gateway.index().state;
     let session = json!({
@@ -1021,7 +1024,7 @@ async fn tools_that_work_without_the_missing_sign_in_reach_the_agent() {
     let toy = TOY.parse().unwrap();
     let saved = shop.office.gateway.with(|core| {
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-            let whose = Whose::Extension(toy);
+            let whose = ToolOwner::Extension(toy);
             let id = SecretId::SignIn { whose };
             step.secrets().set(&id, session.to_string(), None)?;
             step.edit(|state| {
@@ -1052,7 +1055,7 @@ async fn one_thats_off_for_the_threads_device_is_on_but_not_there() {
     assert!(heard.contains("toy is on") || heard.contains("TOY is on"));
     assert!(renews_agent);
     shop.office.edits(|state| {
-        state.runs_on.insert(TOY.to_owned(), RunsOn::only([]));
+        state.runs_on.insert(TOY.to_owned(), DeviceScope::only([]));
     });
     let read = shop.reads_settings("extensions").unwrap().to_string();
     assert!(read.contains("off for this thread's device"), "{read}");

@@ -10,7 +10,7 @@ use crate::{
 };
 use meh_link::{
     api::{
-        News, Order, Scope, WorkerInfo,
+        GatewayEnvelope, News, Scope, WorkerInfo,
         members::{Leave, RemoveDevice, SuspendDevice},
     },
     keys::DeviceKey,
@@ -196,7 +196,7 @@ async fn a_suspended_device_keeps_its_threads() {
     assert!(again.index().workers[&id].gone_ms.is_some());
 }
 
-fn pair_on_one_machine(bench: &Bench, at: u64) -> (DeviceId, mpsc::Receiver<Order>) {
+fn pair_on_one_machine(bench: &Bench, at: u64) -> (DeviceId, mpsc::Receiver<GatewayEnvelope>) {
     let device = Introduction {
         id: DeviceId::made_at(at),
         key: DeviceKey::generate().public(),
@@ -208,7 +208,7 @@ fn pair_on_one_machine(bench: &Bench, at: u64) -> (DeviceId, mpsc::Receiver<Orde
     (id, link_on_one_machine(bench, id))
 }
 
-fn link_on_one_machine(bench: &Bench, worker: DeviceId) -> mpsc::Receiver<Order> {
+fn link_on_one_machine(bench: &Bench, worker: DeviceId) -> mpsc::Receiver<GatewayEnvelope> {
     let (link, orders) = bench.gateway.link(worker);
     let info = WorkerInfo {
         machine: Some("one-machine".into()),

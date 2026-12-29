@@ -13,8 +13,9 @@ use crate::{
     },
 };
 use meh_link::api::{
-    AskedUpdate, for_worker, order,
+    AskedUpdate, gateway_rpc,
     updates::{LookForRelease, UpdateDevices, UpdateItself, UseChannel},
+    worker_commands,
 };
 use meh_link::release::name;
 use meh_proto::id::DeviceId;
@@ -155,8 +156,8 @@ async fn update_devices(
     })?;
     starts.sort_by_key(|id| *id == own);
     for id in starts {
-        let command = for_worker::Update {}.into();
-        let update = order::Worker { command }.into();
+        let command = worker_commands::Update {}.into();
+        let update = gateway_rpc::Worker { command }.into();
         let started = tells(&gateway, &caller, id, update, STARTS_WITHIN).await;
         let answer = answers.entry(id).or_default();
         match started {
@@ -180,6 +181,6 @@ pub async fn look_for_release(
     _: LookForRelease,
 ) -> Result<Option<String>> {
     let own = gateway.with(|core| core.view().own());
-    let look = for_worker::LookForUpdate {};
+    let look = worker_commands::LookForUpdate {};
     asks(&gateway, &caller, own, look, LONGEST_LOOK).await
 }

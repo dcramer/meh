@@ -16,11 +16,11 @@ use crate::{
 use meh_link::{
     api::{
         FoundAccount, News, TerminalAction, TerminalChunk, WorkerCommand,
-        for_worker::{BeginAgentSignIn, Terminal, WhoSignedIn, terminal_of_sign_in},
+        background_jobs::{JobKey, JobKind},
         profiles::{
             AgentSignIn, AgentSignInIs, Began, EndAgentSignIn, SendAgentSignInCode, SignInToAgent,
         },
-        work::{Key, Kind},
+        worker_commands::{BeginAgentSignIn, Terminal, WhoSignedIn, terminal_of_sign_in},
     },
     habitat::HabitatKind,
     pairing::Bytes,
@@ -205,8 +205,8 @@ fn shows(view: &mut View, profile: ProfileId, is: Option<AgentSignIn>) {
     view.show(News::AgentSignIn { profile, is });
 }
 
-fn key(profile: ProfileId, number: u64) -> Key {
-    Key::new(Kind::AgentSignIns, format!("{profile}/{number}"))
+fn key(profile: ProfileId, number: u64) -> JobKey {
+    JobKey::new(JobKind::AgentSignIns, format!("{profile}/{number}"))
 }
 
 fn takes(view: &mut View, profile: ProfileId) -> bool {

@@ -10,11 +10,11 @@ use crate::{
 use meh_link::{
     api::{
         PutAway,
-        ask::Measured,
+        background_jobs::{JobKey, JobKind},
         threads::CountExpiring,
-        work::{Key, Kind},
+        worker_rpc::Measured,
     },
-    shared::advanced::Advanced,
+    shared::limits::SystemLimits,
     storage_usage::ThreadStorage,
     system_load::SystemLoad,
 };
@@ -33,10 +33,10 @@ impl Clock {
     fn with(days: Option<u32>, most_bytes: Option<u64>) -> Self {
         let home = Home::new();
         let set = home.bench.edits(|state| {
-            state.advanced = Advanced {
+            state.advanced = SystemLimits {
                 archived_days: days,
                 archived_bytes: most_bytes,
-                ..Advanced::USUAL
+                ..SystemLimits::USUAL
             };
         });
         set.unwrap();
@@ -113,12 +113,12 @@ impl Clock {
 
     async fn asks_for_nothing(&mut self) {
         soon(self.looks()).await.unwrap();
-        let expires = |what: &What| {
-            let What::Thread(its) = what else {
+        let expires = |what: &GatewayRequest| {
+            let GatewayRequest::Thread(its) = what else {
                 return false;
             };
             let expires = |its: &ThreadCommand| matches!(its, ThreadCommand::Expire { .. });
-            matches!(&its.command, ForThread::ThreadCommand(its) if expires(its))
+            matches!(&its.command, ThreadRequest::ThreadCommand(its) if expires(its))
         };
         for device in [&mut self.home.near, &mut self.home.far] {
             while let Ok(order) = device.orders.try_recv() {
@@ -134,12 +134,12 @@ impl Clock {
     }
 }
 
-fn expires((thread, its): &(ThreadId, Summary)) -> impl Fn(&What) -> bool + use<> {
-    let command = ForThread::from(ThreadCommand::Expire {
+fn expires((thread, its): &(ThreadId, Summary)) -> impl Fn(&GatewayRequest) -> bool + use<> {
+    let command = ThreadRequest::from(ThreadCommand::Expire {
         archived_at_ms: its.archived_at_ms.unwrap(),
     });
     let thread = *thread;
-    move |what| matches!(what, What::Thread(its) if its.thread == thread && its.command == command)
+    move |what| matches!(what, GatewayRequest::Thread(its) if its.thread == thread && its.command == command)
 }
 
 fn taken(sessions_bytes: u64, worktree_bytes: u64) -> ThreadStorage {
@@ -320,7 +320,7 @@ async fn nothing_expires_while_the_gateways_update_may_still_go_back() {
     let begins = || {
         let mut core = gateway.core();
         let begun = core.view().work(|work| work.begin(gateway, now_ms()));
-        let key = Key::new(Kind::ExpiringThreads, "");
+        let key = JobKey::new(JobKind::ExpiringThreads, "");
         begun.iter().any(|begun| begun.key == key)
     };
     let trial = gateway.holds_what_cant_go_back();

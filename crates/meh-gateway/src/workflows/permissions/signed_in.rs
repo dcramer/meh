@@ -11,10 +11,10 @@ use crate::{
 };
 use meh_link::{
     api::{
+        background_jobs::{JobKey, JobKind},
         connectors::WayIn,
-        work::{Key, Kind},
     },
-    shared::{ProjectAccess, Whose},
+    shared::{ProjectAccess, ToolOwner},
     text_sanitize::on_one_line,
 };
 use meh_proto::id::{PermissionId, ThreadId};
@@ -27,7 +27,7 @@ enum SignIn {
     Gone,
 }
 
-fn sign_in_of(view: &View, thread: ThreadId, whose: Whose) -> SignIn {
+fn sign_in_of(view: &View, thread: ThreadId, whose: ToolOwner) -> SignIn {
     let index = view.index();
     let settings = &index.state;
     let listed = index.threads.get(&thread);
@@ -43,12 +43,12 @@ fn sign_in_of(view: &View, thread: ThreadId, whose: Whose) -> SignIn {
         project: listed.project,
     };
     let (is_there, state) = match whose {
-        Whose::Connector(id) => {
+        ToolOwner::Connector(id) => {
             let access = settings.connector_access(id, by.project);
             (access == ProjectAccess::On, index.connectors.get(&id))
         }
-        Whose::Extension(id) if !settings.has_on(id.as_str()) => return SignIn::Gone,
-        Whose::Extension(id) => {
+        ToolOwner::Extension(id) if !settings.has_on(id.as_str()) => return SignIn::Gone,
+        ToolOwner::Extension(id) => {
             let is_there = has_it_there(index, settings, by, id.as_str());
             let is_its = settings.is_signed_in(id);
             (is_there && is_its, index.services.get(id.as_str()))
@@ -71,13 +71,13 @@ pub(super) fn follow_sign_ins(view: &mut View) {
         meh_telemetry::report!(error, "couldn't read which sign-ins agents wait for");
         vec![]
     });
-    let is_over = |(thread, whose): &(ThreadId, Whose)| {
+    let is_over = |(thread, whose): &(ThreadId, ToolOwner)| {
         !matches!(sign_in_of(view, *thread, *whose), SignIn::Missing)
     };
     if !all.iter().any(is_over) {
         return;
     }
-    let key = Key::new(Kind::Permissions, SIGNED_IN);
+    let key = JobKey::new(JobKind::Permissions, SIGNED_IN);
     schedule_job(view, key, async |gateway: Gateway| {
         gateway.with(tells_all_who_wait)?;
         Ok(Next::Never)
@@ -93,7 +93,7 @@ fn tells_all_who_wait(core: &mut Core) -> Result<()> {
     failed
 }
 
-fn tells(core: &mut Core, thread: ThreadId, whose: Whose) -> Result<()> {
+fn tells(core: &mut Core, thread: ThreadId, whose: ToolOwner) -> Result<()> {
     let request = match sign_in_of(&core.view(), thread, whose) {
         SignIn::Missing => return Ok(()),
         SignIn::Gone => None,

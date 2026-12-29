@@ -14,8 +14,8 @@ use crate::{
 };
 use meh_link::api::{
     Index,
+    background_jobs::{JobKey, JobKind},
     devices::GetIndex,
-    work::{Key, Kind},
 };
 use meh_proto::{
     extension::{API, ExtensionId, PageId},
@@ -694,7 +694,7 @@ export default extension({
             .work(|work| work.begin(&bench.gateway, now_ms()))
     });
     assert!(
-        begun.iter().all(|it| it.key.of != Kind::PageGlances),
+        begun.iter().all(|it| it.key.of != JobKind::PageGlances),
         "dropping glance() must unschedule PageGlances jobs across all projects"
     );
 }
@@ -1070,7 +1070,7 @@ export default extension<AccountPage>({
         extension: acme.id,
         page: None,
     };
-    let job_key = Key::new(Kind::PageGlances, home_key.to_string());
+    let job_key = JobKey::new(JobKind::PageGlances, home_key.to_string());
 
     let begun = acme
         .gateway

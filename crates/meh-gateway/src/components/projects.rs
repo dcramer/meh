@@ -23,7 +23,7 @@ use crate::{
     shared::{access::Caller, api::Words},
 };
 use meh_link::{
-    api::{KnownProject, What},
+    api::{GatewayRequest, KnownProject},
     pairing::DeviceKind,
     rpc::{RpcError, RpcRequest, read},
     shared::{Project, State as Settings, same_owner, same_remote},
@@ -81,7 +81,7 @@ async fn asks<R: RpcRequest>(
     caller: &Caller,
     device: DeviceId,
     words: Option<Words>,
-    what: What,
+    what: GatewayRequest,
 ) -> Result<R::Reply> {
     let answer = gateway.ask_device(caller, device, words, what, ANSWERS_WITHIN);
     Ok(read::<R>(answer.await?)?)

@@ -23,12 +23,15 @@ use crate::{
 };
 use meh_link::{
     api::{
-        ForThread, Order, Report, Scope, ThreadCommand, What, WorkerInfo, ask, for_thread, order,
+        GatewayEnvelope, GatewayRequest, Report, Scope, ThreadCommand, ThreadRequest, WorkerInfo,
+        gateway_rpc,
         settings::Change,
+        thread_rpc,
         views::{
             GetPanels, LookAtPage, LookAtPanel, LookAtSettings, Looked, OnScreen, PageOf, Saw,
             WaitForViews, What as Shows,
         },
+        worker_rpc,
     },
     pairing::DeviceKind,
 };
@@ -118,9 +121,9 @@ fn acting(code: &str, change: impl FnOnce(&mut Value)) -> Package {
     Package::new(manifest.to_string(), code)
 }
 
-fn answers(there: &Mutex<There>, asked: ForThread) -> Value {
+fn answers(there: &Mutex<There>, asked: ThreadRequest) -> Value {
     match asked {
-        ForThread::LookInFolder(for_thread::LookInFolder { look }) => {
+        ThreadRequest::LookInFolder(thread_rpc::LookInFolder { look }) => {
             let mut its = there.lock().unwrap();
             its.looked.push(look.clone());
             let does = its.while_it_looks_at.take_if(|(is_it, _)| is_it(&look));
@@ -128,12 +131,12 @@ fn answers(there: &Mutex<There>, asked: ForThread) -> Value {
             does.into_iter().for_each(|(_, does)| does());
             json!(there.lock().unwrap().finds(&look))
         }
-        ForThread::Panels(_) => json!([PULL_REQUEST_PANEL, TERMINAL_PANEL].map(|id| Tab {
+        ThreadRequest::Panels(_) => json!([PULL_REQUEST_PANEL, TERMINAL_PANEL].map(|id| Tab {
             id: id.to_owned(),
             name: id.to_owned(),
             ..Tab::default()
         })),
-        ForThread::Panel(for_thread::Panel { action, .. }) => {
+        ThreadRequest::Panel(thread_rpc::Panel { action, .. }) => {
             let mut there = there.lock().unwrap();
             there.acted.push(action);
             if there.is_cut_off {
@@ -142,7 +145,7 @@ fn answers(there: &Mutex<There>, asked: ForThread) -> Value {
             let view = View::nothing("Pull request");
             json!(Shown { view, toast: None })
         }
-        ForThread::ThreadCommand(ThreadCommand::StopTrying) => {
+        ThreadRequest::ThreadCommand(ThreadCommand::StopTrying) => {
             there.lock().unwrap().has_stopped = true;
             Value::Null
         }
@@ -208,18 +211,19 @@ impl Desk {
         let there = Arc::<Mutex<There>>::default();
         let (its, known) = (gateway.clone(), there.clone());
         tokio::spawn(async move {
-            while let Some(Order {
+            while let Some(GatewayEnvelope {
                 id: order, what, ..
             }) = orders.recv().await
             {
-                if let What::Trail(order::Trail { thread }) = what {
+                if let GatewayRequest::Trail(gateway_rpc::Trail { thread }) = what {
                     let trail = known.lock().unwrap().trails.get(&thread).cloned();
                     let result = Ok(json!(trail.unwrap_or_default()));
                     let _ = its.report(id, link, vec![Report::Answer { order, result }]);
                     continue;
                 }
-                if let What::Thread(order::Thread { command, .. }) = what {
-                    if let ForThread::WatchFolder(for_thread::WatchFolder { watched }) = command {
+                if let GatewayRequest::Thread(gateway_rpc::Thread { command, .. }) = what {
+                    if let ThreadRequest::WatchFolder(thread_rpc::WatchFolder { watched }) = command
+                    {
                         let (its, known) = (its.clone(), known.clone());
                         known.lock().unwrap().watching += 1;
                         let mut saved = known.lock().unwrap().saved.subscribe();
@@ -509,7 +513,7 @@ async fn an_agent_gets_no_more_on_the_gateways_own_device_than_on_another() {
         let (thread, device) = (desk.thread, desk.worker.0);
         let reads = async |panel: &str| {
             let panel = panel.to_owned();
-            let read = ask::ReadPanel { thread, panel }.into();
+            let read = worker_rpc::ReadPanel { thread, panel }.into();
             meh_testing::soon(for_agents::answers(
                 &AgentGateway::new(desk.gateway.clone(), device),
                 read,

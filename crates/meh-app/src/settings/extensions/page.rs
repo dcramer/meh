@@ -10,13 +10,13 @@ use crate::{
 use gpui_kit::*;
 use meh_client::connectors;
 use meh_link::api::{
+    background_jobs::{self, JobKey},
     exports::GoesTo,
     extensions::{
         TurnOption,
-        shown::{Button, Choice, Gets, Page, Tone},
+        view_model::{Button, Choice, ExtensionPageView, Gets, Tone},
     },
     permissions::Line,
-    work::{self, Key},
 };
 use meh_proto::extension::ExtensionId;
 
@@ -103,7 +103,12 @@ impl Shell {
         content
     }
 
-    fn what_you_can_do(&self, id: ExtensionId, page: &Page, cx: &mut Context<Self>) -> Div {
+    fn what_you_can_do(
+        &self,
+        id: ExtensionId,
+        page: &ExtensionPageView,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let id = id.as_str();
         let drawn = |it: &Button, cx: &mut Context<Self>| {
             if self.fields.extensions.is_updating(it.does.adds()) {
@@ -130,7 +135,7 @@ impl Shell {
     fn where_and_by_whom(
         &self,
         id: ExtensionId,
-        page: &Page,
+        page: &ExtensionPageView,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let mut rows = vec![];
@@ -175,7 +180,7 @@ impl Shell {
     fn options_of(
         &self,
         id: ExtensionId,
-        page: &Page,
+        page: &ExtensionPageView,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let state = &self.hub.read(cx).index.state;
@@ -243,7 +248,9 @@ impl Shell {
         let index = &self.hub.read(cx).index;
         let goes_to = index.state.threads_go_to()?;
         let is_its = matches!(goes_to, GoesTo::Extension { id: its, .. } if its == id);
-        let doing = index.work.get(&Key::new(work::Kind::Exports, ""));
+        let doing = index
+            .work
+            .get(&JobKey::new(background_jobs::JobKind::Exports, ""));
         let why = doing.filter(|_| is_its)?.trouble.as_deref()?;
         let row = Row::new("Couldn't send your threads")
             .detail(sentence(why))

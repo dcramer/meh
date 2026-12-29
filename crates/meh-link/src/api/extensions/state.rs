@@ -1,8 +1,8 @@
-use super::{Check, ExtensionThere, RunsOn, setting_up};
+use super::{Check, DeviceScope, ExtensionThere, setup_threads};
 use crate::{
     api::{Index, WorkerInfo},
     placement,
-    shared::Facts,
+    shared::ExtensionSummary,
 };
 use meh_proto::{
     compat_serde::if_known,
@@ -71,7 +71,7 @@ pub struct ExtensionState {
     pub on: BTreeMap<DeviceId, OnDevice>,
     pub works_nowhere: Option<String>,
     #[serde(deserialize_with = "if_known", skip_serializing_if = "Option::is_none")]
-    pub runs_on: Option<RunsOn>,
+    pub runs_on: Option<DeviceScope>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub needs_setup: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -140,7 +140,7 @@ impl ExtensionState {
         let on =
             workers.map(|(device, info)| (*device, on_device(index, id, &facts, *device, info)));
         let mut on: BTreeMap<_, _> = on.collect();
-        for (device, setting_up) in setting_up::set_up_by(index, id) {
+        for (device, setting_up) in setup_threads::set_up_by(index, id) {
             let its = on.get_mut(&device);
             if let Some(its) = its.filter(|its| its.is.could_be_fixed().is_some()) {
                 its.setting_up = Some(setting_up);
@@ -178,7 +178,7 @@ impl ExtensionState {
 fn on_device(
     index: &Index,
     id: &str,
-    facts: &Facts,
+    facts: &ExtensionSummary,
     device: DeviceId,
     info: &WorkerInfo,
 ) -> OnDevice {

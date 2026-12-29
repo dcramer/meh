@@ -2,7 +2,7 @@ use crate::gateway_transfer::refusal;
 use meh_daemon_common::formatting;
 use meh_gateway::{Gateway, GatewayError};
 use meh_link::{
-    api::{Moved, for_worker},
+    api::{Moved, worker_commands},
     client::can_reach,
 };
 use meh_proto::id::DeviceId;
@@ -60,7 +60,7 @@ async fn unreachable_from(gateway: &Gateway, app: DeviceId, new: &Moved) -> Vec<
             let asked = new.addresses.into_iter().map(|address| {
                 let (gateway, addresses) = (gateway.clone(), vec![address]);
                 async move {
-                    let command = for_worker::CanReach { addresses };
+                    let command = worker_commands::CanReach { addresses };
                     gateway.ask_worker(app, worker, command, ASK).await.ok()
                 }
             });

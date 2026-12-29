@@ -8,7 +8,7 @@ use crate::{
     shared::permissions::{Applied, GuardedAction, Look, Moot, approved, one},
 };
 use meh_link::{
-    api::work::{Key, Kind},
+    api::background_jobs::{JobKey, JobKind},
     rpc::RpcError,
 };
 use meh_proto::id::PermissionId;
@@ -57,12 +57,12 @@ pub async fn carry_out<A: GuardedAction>(gateway: Gateway, id: PermissionId) -> 
 }
 
 pub fn carries_out(view: &mut View, id: PermissionId) {
-    let key = Key::new(Kind::Permissions, id.to_string());
+    let key = JobKey::new(JobKind::Permissions, id.to_string());
     schedule_job(view, key, move |gateway| does(gateway, id));
 }
 
 pub fn looks_again(view: &mut View) {
-    let key = Key::new(Kind::Permissions, ALL_THAT_WAIT);
+    let key = JobKey::new(JobKind::Permissions, ALL_THAT_WAIT);
     schedule_job(view, key, async |gateway: Gateway| {
         gateway.with(looks_at_all_again);
         Ok(Next::Never)

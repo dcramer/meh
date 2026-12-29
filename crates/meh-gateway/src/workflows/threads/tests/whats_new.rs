@@ -1,6 +1,8 @@
 use super::{super::see_in_panel, *};
 use crate::workflows::threads::archive_thread;
-use meh_link::api::{InPanel, News, ScreenRef, threads::ArchiveThread, whats_new::SeeInPanel};
+use meh_link::api::{
+    News, PanelItem, ScreenRef, panel_unseen::MarkPanelSeen, threads::ArchiveThread,
+};
 use meh_proto::{
     artifact::{Artifact, ArtifactRef},
     content::{Data, Looks},
@@ -42,9 +44,9 @@ fn whats_new(listed: &Listed) -> (Vec<u64>, usize) {
 }
 
 impl Home {
-    fn sees(&self, what: InPanel) -> Result<()> {
+    fn sees(&self, what: PanelItem) -> Result<()> {
         let thread = self.start.id;
-        let asked = SeeInPanel { thread, what };
+        let asked = MarkPanelSeen { thread, what };
         at_once(see_in_panel(self.gateway.clone(), self.someone(), asked))
     }
 
@@ -80,8 +82,8 @@ async fn whats_opened_on_one_app_goes_on_the_others_and_stays_so() {
     home.begins(there.clone());
     assert_eq!(home.has_new(), (vec![3, 5], 1), "it showed them before");
     let (_, mut news) = home.gateway.news();
-    home.sees(InPanel::Thing(at(5))).unwrap();
-    home.sees(InPanel::Thing(at(5))).unwrap();
+    home.sees(PanelItem::Thing(at(5))).unwrap();
+    home.sees(PanelItem::Thing(at(5))).unwrap();
     let told: Vec<_> = std::iter::from_fn(|| news.try_recv().ok()).collect();
     let [(_, News::Thread { listed, .. })] = &told[..] else {
         panic!("{told:?}");
@@ -89,7 +91,7 @@ async fn whats_opened_on_one_app_goes_on_the_others_and_stays_so() {
     assert_eq!(whats_new(listed), (vec![3], 1));
     assert!(listed.there.newest.is_empty(), "apps don't need it");
 
-    home.sees(InPanel::Screen(screen())).unwrap();
+    home.sees(PanelItem::Screen(screen())).unwrap();
     home.restarts();
     assert_eq!(home.has_new(), (vec![3], 0));
     home.begins(there);
@@ -106,7 +108,7 @@ async fn a_device_that_takes_over_brings_nothing_back_and_has_its_own_screens() 
         ..shows(newest)
     };
     home.begins(with_a_screen(&[6, 5, 3]));
-    for what in [InPanel::Thing(at(3)), InPanel::Screen(screen())] {
+    for what in [PanelItem::Thing(at(3)), PanelItem::Screen(screen())] {
         home.sees(what).unwrap();
     }
     let mut its = home.its();
@@ -163,13 +165,13 @@ async fn whats_new_stays_when_its_archived_with_its_device_off() {
     soon(archives).await.unwrap();
     assert!(home.listed().summary.archived.is_some());
     assert_eq!(home.has_new(), (vec![5], 0));
-    home.sees(InPanel::Thing(at(5))).unwrap();
+    home.sees(PanelItem::Thing(at(5))).unwrap();
     assert_eq!(home.has_new(), (vec![], 0));
 }
 
 #[tokio::test]
 async fn a_mark_for_a_thread_that_went_is_refused() {
     let home = Home::new();
-    let gone = home.sees(InPanel::Trial { since: 4 });
+    let gone = home.sees(PanelItem::Trial { since: 4 });
     assert!(matches!(gone, Err(GatewayError::NoThread)));
 }

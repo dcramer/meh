@@ -8,8 +8,8 @@ use meh_link::{
     api::{
         Index, WorkerInfo,
         agents::ModelsSaid,
-        for_worker, order,
-        work::{Key, Kind},
+        background_jobs::{JobKey, JobKind},
+        gateway_rpc, worker_commands,
     },
     placement,
     rpc::{RpcError, read},
@@ -45,12 +45,12 @@ fn are_alike(account: &Account) -> bool {
     account.is_shared() && account.provider().is_none()
 }
 
-fn key((profile, with): &Lookup) -> Key {
+fn key((profile, with): &Lookup) -> JobKey {
     let with = match with {
         With::Version(version) => version.clone(),
         With::Unknown(device) => device.to_string(),
     };
-    Key::new(Kind::Models, format!("{profile}/{with}"))
+    JobKey::new(JobKind::Models, format!("{profile}/{with}"))
 }
 
 pub(super) fn version(info: &WorkerInfo, harness: Harness) -> Option<&str> {
@@ -170,7 +170,7 @@ pub(super) fn follow(view: &mut View) {
         })
         .collect();
     view.work(|work| {
-        work.keep_only(Kind::Models, &keys);
+        work.keep_only(JobKind::Models, &keys);
         for (job, lookup) in jobs {
             work.want(job, move |gateway, _| look(gateway, lookup.clone()));
         }
@@ -201,10 +201,10 @@ async fn asks(
     device: DeviceId,
     profile: ProfileId,
 ) -> Result<Vec<Model>, GatewayError> {
-    let command = for_worker::Models { profile }.into();
-    let what = order::Worker { command }.into();
+    let command = worker_commands::Models { profile }.into();
+    let what = gateway_rpc::Worker { command }.into();
     let answer = gateway.ask_device(None::<&Caller>, device, None, what, ANSWERS_WITHIN);
-    Ok(read::<for_worker::Models>(answer.await?)?)
+    Ok(read::<worker_commands::Models>(answer.await?)?)
 }
 
 async fn look(gateway: Gateway, lookup: Lookup) -> Did {

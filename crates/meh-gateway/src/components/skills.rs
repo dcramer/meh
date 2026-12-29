@@ -22,8 +22,8 @@ use self::{
 };
 use crate::{GatewayError, Result, Step, View, base::Tx, shared::sign_ins};
 use meh_link::{
-    api::{News, github::GitHub, order::GivenSkill, skill_sources::SkillSource},
-    shared::{self, SkillsFrom, Whose},
+    api::{News, gateway_rpc::GivenSkill, github::GitHub, skill_sources::SkillSource},
+    shared::{self, SkillOrigin, ToolOwner},
 };
 use meh_proto::id::DeviceId;
 use std::{
@@ -41,15 +41,15 @@ pub use provider::{Fetching, Provider, Says, Unhad};
 pub use requests::{check, look_now, routes};
 pub use store::{NOTHING_FROM_CONNECTORS, NOTHING_PERSONAL, WITHOUT_MARKS};
 
-type Sources = BTreeMap<SkillsFrom, Arc<Source>>;
+type Sources = BTreeMap<SkillOrigin, Arc<Source>>;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct State {
     sources: Sources,
     copies: Copies,
     provider: Provider,
-    said: BTreeMap<SkillsFrom, Says>,
-    lacked: BTreeMap<SkillsFrom, Vec<fetching::Lacks>>,
+    said: BTreeMap<SkillOrigin, Says>,
+    lacked: BTreeMap<SkillOrigin, Vec<fetching::Lacks>>,
     held_up: fetching::HeldUp,
     last_sent_skills: BTreeMap<DeviceId, Vec<GivenSkill>>,
     device_skills: device_skills::DeviceSkillCache,
@@ -71,18 +71,18 @@ fn refused(why: impl Into<String>) -> GatewayError {
     GatewayError::Worker(why.into().into())
 }
 
-fn whose(from: &SkillsFrom) -> Option<Whose> {
+fn whose(from: &SkillOrigin) -> Option<ToolOwner> {
     match from {
-        SkillsFrom::Connector(whose) => Some(*whose),
-        SkillsFrom::Repository(_) => None,
+        SkillOrigin::Connector(whose) => Some(*whose),
+        SkillOrigin::Repository(_) => None,
     }
 }
 
-fn is_there(step: &Step, from: &SkillsFrom) -> bool {
+fn is_there(step: &Step, from: &SkillOrigin) -> bool {
     step.settings().has_source(from)
         || match from {
-            SkillsFrom::Repository(repository) => step.unread_skills().contains(repository),
-            SkillsFrom::Connector(whose) => step.unread().contains(whose),
+            SkillOrigin::Repository(repository) => step.unread_skills().contains(repository),
+            SkillOrigin::Connector(whose) => step.unread().contains(whose),
         }
 }
 
@@ -103,7 +103,7 @@ fn settle(step: &mut Step, change: impl FnOnce(&mut Sources)) -> Result<()> {
     change(&mut all);
     all.retain(|from, _| is_there(step, from));
     for repository in step.settings().skills.keys() {
-        let from = SkillsFrom::Repository(repository.clone());
+        let from = SkillOrigin::Repository(repository.clone());
         all.entry(from).or_default();
     }
     follows_github(&mut all, &step.index().github);
@@ -128,7 +128,7 @@ fn settle(step: &mut Step, change: impl FnOnce(&mut Sources)) -> Result<()> {
     Ok(())
 }
 
-fn change_one(all: &mut Sources, from: &SkillsFrom, change: impl FnOnce(&mut Source)) {
+fn change_one(all: &mut Sources, from: &SkillOrigin, change: impl FnOnce(&mut Source)) {
     change(Arc::make_mut(all.entry(from.clone()).or_default()));
 }
 
@@ -155,10 +155,10 @@ fn shown(
     shown::in_order(each.collect())
 }
 
-fn name(settings: &shared::State, from: &SkillsFrom, source: &Source) -> Option<String> {
+fn name(settings: &shared::State, from: &SkillOrigin, source: &Source) -> Option<String> {
     match from {
-        SkillsFrom::Connector(whose) => sign_ins::name(settings, *whose).ok(),
-        SkillsFrom::Repository(repository) => {
+        SkillOrigin::Connector(whose) => sign_ins::name(settings, *whose).ok(),
+        SkillOrigin::Repository(repository) => {
             settings.skills.get(repository)?;
             let known = source.at.as_ref().map(|at| at.name.clone());
             Some(known.unwrap_or_else(|| repository.clone()))
@@ -214,14 +214,14 @@ pub fn connected(view: &mut View, worker: DeviceId) {
     distribution::sync_device(view, worker);
 }
 
-fn mark_now(view: &View, from: &SkillsFrom, source: &Source) -> Option<String> {
+fn mark_now(view: &View, from: &SkillOrigin, source: &Source) -> Option<String> {
     match whose(from) {
         Some(whose) => (view.mine::<State>().provider.says)(view, whose)?.mark,
         None => source.at.as_ref()?.mark(&view.index().github),
     }
 }
 
-fn is_as_it_says(view: &View, from: &SkillsFrom, source: &Source) -> bool {
+fn is_as_it_says(view: &View, from: &SkillOrigin, source: &Source) -> bool {
     !source.mark.is_empty() && mark_now(view, from, source).as_ref() == Some(&source.mark)
 }
 

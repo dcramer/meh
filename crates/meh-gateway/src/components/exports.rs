@@ -16,9 +16,9 @@ use crate::{
 };
 use meh_link::{
     api::{
+        background_jobs::{JobKey, JobKind},
         exports::GoesTo,
         usage::TurnUsed,
-        work::{Key, Kind},
     },
     scoped_http::{RedirectPolicy, ScopedHttpClient},
     shared,
@@ -42,8 +42,8 @@ pub fn load() -> Result<State> {
     Ok(State { http })
 }
 
-fn key() -> Key {
-    Key::new(Kind::Exports, "")
+fn key() -> JobKey {
+    JobKey::new(JobKind::Exports, "")
 }
 
 pub fn follow(view: &mut View) {
@@ -51,7 +51,7 @@ pub fn follow(view: &mut View) {
     let wanted: BTreeSet<_> = is_on.then(key).into_iter().collect();
     let has_one = view.index().work.contains_key(&key());
     view.work(|work| {
-        work.keep_only(Kind::Exports, &wanted);
+        work.keep_only(JobKind::Exports, &wanted);
         for key in wanted {
             let job = Job {
                 key: key.clone(),

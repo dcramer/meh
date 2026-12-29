@@ -9,7 +9,7 @@ use crate::{
 use gpui_kit::*;
 use meh_client::connectors::{self, Act, Row as Connector};
 use meh_link::api::connectors::TryConnector;
-use meh_link::{api::connectors::SignOut, shared::Whose};
+use meh_link::{api::connectors::SignOut, shared::ToolOwner};
 
 const SCOPES_IN_SIGHT: usize = 12;
 const MORE: &str = "more-of-sign-in";
@@ -132,7 +132,7 @@ impl Shell {
         }
     }
 
-    fn sign_out_of_connector(&self, connector: Whose, cx: &mut Context<Self>) {
+    fn sign_out_of_connector(&self, connector: ToolOwner, cx: &mut Context<Self>) {
         self.stops(|its: &TryConnector| its.connector == connector, cx);
         self.does(SignOut { connector }, cx);
     }

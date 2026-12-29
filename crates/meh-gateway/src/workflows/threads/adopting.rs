@@ -10,7 +10,7 @@ use crate::{
 };
 use meh_link::{
     api::{
-        ThreadCommand, order,
+        ThreadCommand, gateway_rpc,
         threads::{DetachThread, MOST_LEVELS_BELOW},
     },
     placement,
@@ -131,7 +131,7 @@ fn sets_parent(
         return Err(RpcError::from(why).into());
     }
     let to = ThreadCommand::SetParent { parent };
-    let what = order::Thread::new(thread, to.clone()).into();
+    let what = gateway_rpc::Thread::new(thread, to.clone()).into();
     let did = words(view.index(), device, &what).map(|words| words.did);
     let at_ms = now_ms();
     waits(core, thread, Changed { to, at_ms })?;

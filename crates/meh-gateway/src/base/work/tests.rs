@@ -21,8 +21,8 @@ struct Office {
     now_ms: u64,
 }
 
-fn key(which: &str) -> Key {
-    Key::new(Kind::Skills, which)
+fn key(which: &str) -> JobKey {
+    JobKey::new(JobKind::Skills, which)
 }
 
 fn job(which: &str, last_ms: Option<u64>) -> Job {
@@ -81,7 +81,7 @@ impl Office {
         self.work.rests(self.now_ms).map(ms)
     }
 
-    fn doing(&self, which: &str) -> Doing {
+    fn doing(&self, which: &str) -> JobStatus {
         self.work.slots[&key(which)].doing().unwrap()
     }
 
@@ -186,7 +186,7 @@ fn a_few_run_at_once_and_a_slow_one_doesnt_hold_up_others() {
     office.ends("c", failed());
     assert_eq!(office.begins(), ["f"]);
     let other = Job {
-        key: Key::new(Kind::SkillPacks, "x"),
+        key: JobKey::new(JobKind::SkillPacks, "x"),
         ..job("", None)
     };
     office.work.want(other, counts);
@@ -374,7 +374,7 @@ async fn one_thats_stopped_is_broken_off_and_can_be_wanted_again() {
     office.wants("b", Some(START));
     office.begins();
     let run = office.goes_on("a");
-    office.work.keep_only(Kind::Skills, &[key("b")].into());
+    office.work.keep_only(JobKind::Skills, &[key("b")].into());
     assert!(soon(run).await.unwrap_err().is_cancelled());
     assert_eq!(
         office.work.news().last().unwrap(),
@@ -400,7 +400,7 @@ async fn one_thats_stopped_is_broken_off_and_can_be_wanted_again() {
 async fn held_still_none_begins_and_only_some_may_finish() {
     let mut office = Office::new();
     office.wants("a", None);
-    let lasting = Key::new(Kind::SkillPacks, "x");
+    let lasting = JobKey::new(JobKind::SkillPacks, "x");
     let other = Job {
         key: lasting.clone(),
         ..job("", None)
@@ -410,7 +410,7 @@ async fn held_still_none_begins_and_only_some_may_finish() {
     let run = office.goes_on("a");
     let lasts = tokio::spawn(std::future::pending::<()>());
     office.work.began(&lasting, lasts.abort_handle());
-    let still = office.work.hold_still(&[Kind::SkillPacks]);
+    let still = office.work.hold_still(&[JobKind::SkillPacks]);
     assert!(soon(run).await.unwrap_err().is_cancelled());
     let stands = tokio::spawn(still.stands());
     office.work.ended(&key("a"), End::Stopped, office.now_ms);
@@ -429,7 +429,7 @@ async fn held_still_none_begins_and_only_some_may_finish() {
 #[tokio::test]
 async fn the_same_question_is_asked_once() {
     let mut office = Office::new();
-    let who = Key::new(Kind::AgentSkills, "who");
+    let who = JobKey::new(JobKind::AgentSkills, "who");
     let limit = Duration::from_secs(1);
     let asks = || std::future::ready(Ok::<(), RpcError>(()));
     let one = office.work.once(who.clone(), limit, asks(), START);
@@ -448,16 +448,16 @@ async fn the_same_question_is_asked_once() {
 #[test]
 fn downloads_wait_for_room_and_devices_that_may_never_answer_take_none() {
     let mut office = Office::new();
-    let mut asks = |of: Kind| {
+    let mut asks = |of: JobKind| {
         for at in 0..20 {
             let ask = std::future::ready(Ok::<(), RpcError>(()));
-            let key = Key::new(of, at.to_string());
+            let key = JobKey::new(of, at.to_string());
             drop(office.work.once(key, Duration::from_secs(1), ask, START));
         }
         office.begins().len()
     };
-    assert_eq!(asks(Kind::AgentSkills), 20);
-    assert_eq!(asks(Kind::SkillPacks), 2);
+    assert_eq!(asks(JobKind::AgentSkills), 20);
+    assert_eq!(asks(JobKind::SkillPacks), 2);
     office.wants("a", None);
     assert_eq!(office.begins(), ["a"]);
 }
@@ -467,12 +467,12 @@ fn a_kind_thats_held_waits_while_others_go_on() {
     let mut office = Office::new();
     office.wants("a", None);
     let other = Job {
-        key: Key::new(Kind::SkillPacks, "x"),
+        key: JobKey::new(JobKind::SkillPacks, "x"),
         ..job("", None)
     };
     office.work.want(other, counts);
-    let still = office.work.hold(&[Kind::Skills]);
-    let another = office.work.hold(&[Kind::Skills]);
+    let still = office.work.hold(&[JobKind::Skills]);
+    let another = office.work.hold(&[JobKind::Skills]);
     assert_eq!(office.begins(), ["x"]);
     drop(still);
     assert!(office.begins().is_empty(), "both have to let go");
@@ -485,7 +485,7 @@ fn one_thats_asked_for_by_hand_goes_on_while_its_kind_is_held() {
     let mut office = Office::new();
     office.wants("a", None);
     office.wants("b", None);
-    let _still = office.work.hold(&[Kind::Skills]);
+    let _still = office.work.hold(&[JobKind::Skills]);
     let _asked = office.work.now(&key("b"), START);
     assert_eq!(office.begins(), ["b"]);
 }
@@ -493,7 +493,7 @@ fn one_thats_asked_for_by_hand_goes_on_while_its_kind_is_held() {
 #[test]
 fn one_thats_only_done_once_waits_while_its_kind_is_held() {
     let mut office = Office::new();
-    let still = office.work.hold(&[Kind::Skills]);
+    let still = office.work.hold(&[JobKind::Skills]);
     let does = std::future::ready(Ok::<(), RpcError>(()));
     let _asked = office
         .work
@@ -604,7 +604,7 @@ fn whats_new_while_it_runs_isnt_lost_when_it_puts_itself_off() {
 #[test]
 fn a_sign_in_that_fails_is_tried_again_sooner_than_the_rest() {
     let mut office = Office::new();
-    let its = Key::new(Kind::SignIns, "a");
+    let its = JobKey::new(JobKind::SignIns, "a");
     let wants = Job {
         key: its.clone(),
         ..job("a", None)
@@ -643,7 +643,7 @@ fn whoever_needs_it_now_only_waits_after_it_just_failed() {
     assert_eq!(office.doing("a").again_ms, Some(START + MINUTE));
 
     office.now_ms += 10_000;
-    let on_trial = office.work.hold(&[Kind::Skills]);
+    let on_trial = office.work.hold(&[JobKind::Skills]);
     assert!(!needs(&mut office), "it's held");
     drop(on_trial);
     let moves = office.work.hold_still(&[]);
@@ -720,11 +720,11 @@ proptest! {
     #[test]
     fn nothing_makes_a_failing_one_run_by_itself_more_often(
         all in vec(happens(), 1..300),
-        of in prop_oneof![Just(Kind::Skills), Just(Kind::SignIns)],
+        of in prop_oneof![Just(JobKind::Skills), Just(JobKind::SignIns)],
     ) {
         let mut office = Office::new();
-        let [its, another] = ["a", "b"].map(|which| Key::new(of, which));
-        let wants = |office: &mut Office, key: &Key, last_ms| {
+        let [its, another] = ["a", "b"].map(|which| JobKey::new(of, which));
+        let wants = |office: &mut Office, key: &JobKey, last_ms| {
             let job = Job { key: key.clone(), ..job("", last_ms) };
             office.work.want(job, counts);
         };

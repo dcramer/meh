@@ -9,8 +9,8 @@ use crate::shared::{
     settings::set,
 };
 use meh_link::api::{
-    for_worker::UseFolder,
     projects::{GetUnstarted, RemoveProject, UseProjectFolder},
+    worker_commands::UseFolder,
 };
 use meh_proto::id::DeviceId;
 use std::time::Duration;

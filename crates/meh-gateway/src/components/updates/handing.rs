@@ -3,8 +3,8 @@ use meh_daemon_common::update::Offer;
 use meh_link::{
     api::{
         Index, WorkerInfo,
+        background_jobs::{JobKey, JobKind, JobStatus},
         updates::{Again, Blocked, Failing, NewVersion, Percent, UpdateState, Updates, Updating},
-        work::{Doing, Key, Kind},
     },
     build::{Build, Unfit},
     release::{BuildNumber, Channel, Version},
@@ -388,8 +388,8 @@ impl<'a> Fleet<'a> {
         builds.find(|build| build.file == file)
     }
 
-    fn fetching(&self) -> Option<&'a Doing> {
-        self.index.work.get(&Key::new(Kind::Builds, ""))
+    fn fetching(&self) -> Option<&'a JobStatus> {
+        self.index.work.get(&JobKey::new(JobKind::Builds, ""))
     }
 
     pub fn still_goes(&self, id: DeviceId, build: &Build) -> bool {

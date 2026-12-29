@@ -24,17 +24,18 @@ use experimental_badges::ExperimentalBadges;
 use meh_link::{
     api::{
         Index, Scope,
+        background_jobs::JobStates,
         extensions::{
             Yours,
-            shown::{
-                Button, Does, Extensions, Row, Says, Section, ToStartWith, Tone, Update, UpdateAll,
+            view_model::{
+                Button, ExtensionAction, ExtensionRow, ExtensionsView, Section, StatusBadge,
+                ToStartWith, Tone, Update, UpdateAll,
             },
         },
-        updates::Of,
-        work::Work,
+        updates::UpdateTarget,
     },
     release::Version,
-    shared::SkillsFrom,
+    shared::SkillOrigin,
     text_sanitize::on_one_line,
 };
 use meh_proto::{
@@ -115,7 +116,7 @@ enum Compatibility {
 }
 
 impl Compatibility {
-    fn status_message(self) -> Option<Says> {
+    fn status_message(self) -> Option<StatusBadge> {
         let (tone, words) = match self {
             Self::Compatible => return None,
             Self::NeedsNewerMeh => (Tone::NeedsYou, NEEDS_NEWER_MEH),
@@ -162,15 +163,15 @@ impl ExtensionSummary {
         }
     }
 
-    fn into_row(self) -> Row {
-        Row {
+    fn into_row(self) -> ExtensionRow {
+        ExtensionRow {
             kind: self.kind.label().to_owned(),
             id: self.id,
             name: self.name,
             icon: self.icon,
             about: self.about,
             is_experimental: self.is_experimental,
-            ..Row::default()
+            ..ExtensionRow::default()
         }
     }
 }
@@ -184,12 +185,12 @@ fn truncate_single_line(text: &str, max_len: usize) -> String {
     shortened(&on_one_line(text), max_len)
 }
 
-fn status_text(tone: Tone, text: impl Into<String>) -> Says {
+fn status_text(tone: Tone, text: impl Into<String>) -> StatusBadge {
     let words = text.into();
-    Says { tone, words }
+    StatusBadge { tone, words }
 }
 
-fn button(label: &str, name: String, does: Does) -> Button {
+fn button(label: &str, name: String, does: ExtensionAction) -> Button {
     Button {
         label: label.to_owned(),
         name,
@@ -249,7 +250,7 @@ pub(super) struct ExtensionViewModel {
     recommended: Vec<String>,
     can_manage: bool,
     catalogs: Catalogs,
-    work: Work,
+    work: JobStates,
     skills: BTreeMap<String, usize>,
 }
 
@@ -279,8 +280,8 @@ impl ExtensionViewModel {
         }));
         let sources = view.index().skill_sources.iter();
         let skills = sources.filter_map(|source| match &source.from {
-            SkillsFrom::Repository(repository) => Some((repository.clone(), source.skills.len())),
-            SkillsFrom::Connector(_) => None,
+            SkillOrigin::Repository(repository) => Some((repository.clone(), source.skills.len())),
+            SkillOrigin::Connector(_) => None,
         });
         let listed = crate::shared::repositories::all_listed(settings).into_iter();
         let listed = listed.map(|repo| (repo.clone(), 0));
@@ -321,7 +322,7 @@ impl ExtensionViewModel {
             recommended,
             can_manage,
             catalogs: Catalogs::new(),
-            work: Work::new(),
+            work: JobStates::new(),
             skills: BTreeMap::new(),
         }
     }
@@ -330,7 +331,7 @@ impl ExtensionViewModel {
         self.can_manage.then_some(button)
     }
 
-    pub(super) fn list(&self) -> Extensions {
+    pub(super) fn list(&self) -> ExtensionsView {
         let all = self.index.state.extensions.iter();
         let visible = all.filter(|(id, _)| self.index.state.shows(id));
         let mut installed: Vec<_> = visible
@@ -366,7 +367,7 @@ impl ExtensionViewModel {
         let sections = kinds.chain([("More to add", to_add)]);
         let sections = sections.filter(|(_, rows): &(_, Vec<_>)| !rows.is_empty());
         let repositories = self.repository_items();
-        Extensions {
+        ExtensionsView {
             is_experimental: badges.show_in_title(),
             sections: sections
                 .map(|(title, rows)| Section {
@@ -383,7 +384,7 @@ impl ExtensionViewModel {
         }
     }
 
-    fn installed_row(&self, entry: &ExtensionSummary, badges: &ExperimentalBadges) -> Row {
+    fn installed_row(&self, entry: &ExtensionSummary, badges: &ExperimentalBadges) -> ExtensionRow {
         let id: Option<ExtensionId> = entry.id.parse().ok();
         let live_status = || {
             self.agent_list_status(id?)
@@ -393,7 +394,7 @@ impl ExtensionViewModel {
             .available_updates()
             .find(|update| !update.is_from_meh() && update.offer.id == entry.id)
             .and_then(|update| self.if_admin(self.update_button(update)));
-        Row {
+        ExtensionRow {
             button,
             is_experimental: badges.show_on_row(&entry.id, entry.is_experimental),
             update: self.update_status(&entry.id),
@@ -404,12 +405,12 @@ impl ExtensionViewModel {
         }
     }
 
-    fn offer_row(&self, entry: &OfferEntry, badges: &ExperimentalBadges) -> Row {
+    fn offer_row(&self, entry: &OfferEntry, badges: &ExperimentalBadges) -> ExtensionRow {
         let button = self.install_button(entry);
         let needs_newer_meh = || status_text(Tone::NeedsYou, NEEDS_NEWER_MEH);
         let source = entry.offer.source.as_ref();
         let id = source.map(|source| row_id(&source.repository, &entry.offer.id));
-        Row {
+        ExtensionRow {
             id: id.unwrap_or_else(|| entry.offer.id.clone()),
             repository: source.map(|source| source.repository.clone()),
             is_experimental: badges.show_on_row(&entry.offer.id, entry.summary.is_experimental),
@@ -433,7 +434,10 @@ impl ExtensionViewModel {
 
     fn update_status(&self, id: &str) -> Option<Update> {
         let extension = id.to_owned();
-        if self.index.has_updated(&Of::Extension { extension }) {
+        if self
+            .index
+            .has_updated(&UpdateTarget::Extension { extension })
+        {
             return Some(Update::Updated);
         }
         let mut updates = self.available_updates();
@@ -483,7 +487,7 @@ impl ExtensionViewModel {
             .collect();
         let rows = all.into_iter().map(|entry| match is_installed(entry) {
             true => self.onboarding_row_for_installed(entry),
-            false => Row {
+            false => ExtensionRow {
                 button: self.install_button(entry).map(|button| Button {
                     asks: None,
                     ..button
@@ -497,21 +501,21 @@ impl ExtensionViewModel {
         }
     }
 
-    fn onboarding_row_for_installed(&self, entry: &OfferEntry) -> Row {
+    fn onboarding_row_for_installed(&self, entry: &OfferEntry) -> ExtensionRow {
         let row = entry.summary.clone().into_row();
         let Ok(id) = entry.offer.id.parse() else {
             return row;
         };
         match post_install_status(&self.index, id) {
-            PostInstallStatus::Checking => Row {
+            PostInstallStatus::Checking => ExtensionRow {
                 says: Some(status_text(Tone::Working, "Checking")),
                 ..row
             },
-            PostInstallStatus::Done => Row {
+            PostInstallStatus::Done => ExtensionRow {
                 says: Some(status_text(Tone::Done, "Added")),
                 ..row
             },
-            PostInstallStatus::NeedsYou(about) => Row {
+            PostInstallStatus::NeedsYou(about) => ExtensionRow {
                 button: Some(setup_button(id, &row.name)),
                 about,
                 ..row
@@ -521,7 +525,7 @@ impl ExtensionViewModel {
 }
 
 fn setup_button(extension: ExtensionId, name: &str) -> Button {
-    let does = Does::SetsUp { extension };
+    let does = ExtensionAction::SetsUp { extension };
     button("Set up", format!("Set up {name}"), does)
 }
 

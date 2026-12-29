@@ -10,7 +10,7 @@ use crate::{
 };
 use meh_link::{
     api::{
-        ThreadCommand, order,
+        ThreadCommand, gateway_rpc,
         threads::{ExpireThreads, LeftAlone},
     },
     rpc::{RpcError, read},
@@ -60,7 +60,7 @@ async fn expires(
         return Ok(());
     }
     let what = ThreadCommand::Expire { archived_at_ms };
-    let what = order::Thread::new(thread, what).into();
+    let what = gateway_rpc::Thread::new(thread, what).into();
     let told = tells(gateway, caller, device, what, EXPIRES_WITHIN).await?;
     let its = read::<ThreadCommand>(told)?;
     let expired_at_ms = its.and_then(|its| its.expired_at_ms);

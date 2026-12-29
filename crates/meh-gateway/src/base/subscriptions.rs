@@ -3,7 +3,7 @@ mod watched_threads;
 
 use crate::now_ms;
 use listed_threads::ListedThreads;
-use meh_link::api::{Index, Listed, News, States, Threads};
+use meh_link::api::{DerivedStates, Index, Listed, News, Threads};
 use meh_proto::{
     extension::API,
     id::{DeviceId, ThreadId},
@@ -27,7 +27,7 @@ pub struct Subscriptions {
 impl Subscriptions {
     pub fn new(index: Index) -> Self {
         let (updates, _) = broadcast::channel(BROADCAST_CAPACITY);
-        let states = Some(States::said_by_the_gateway(&index, now_ms()));
+        let states = Some(DerivedStates::said_by_the_gateway(&index, now_ms()));
         let index = Index {
             states,
             holds_messages: true,

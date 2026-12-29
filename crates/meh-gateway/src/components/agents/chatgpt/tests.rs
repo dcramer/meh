@@ -13,7 +13,7 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use meh_link::{
-    api::{Hidden, What, profiles::RemoveProfile},
+    api::{GatewayRequest, Hidden, profiles::RemoveProfile},
     shared::Profile,
 };
 use serde_json::{Value, json};
@@ -213,8 +213,8 @@ struct Office {
     openai: Pretend,
 }
 
-fn asks_to_try(what: &What) -> bool {
-    matches!(what, What::TryChatGpt(_))
+fn asks_to_try(what: &GatewayRequest) -> bool {
+    matches!(what, GatewayRequest::TryChatGpt(_))
 }
 
 fn lent_by(gateway: &Gateway, client: &str) -> Option<String> {

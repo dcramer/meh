@@ -3,7 +3,7 @@ language: rust
 severity: error
 message: >-
   An app never reads an extension's manifest or packs one in. The gateway says what's in it: ask State::about, and if it
-  lacks something, add it to Facts in meh-link/src/shared/facts.rs. The three agents in meh are read there too.
+  lacks something, add it to ExtensionSummary in meh-link/src/shared/extension_summary.rs. The three agents in meh are read there too.
 files:
   - 'crates/meh-app/src/**'
   - 'crates/meh-client/src/**'

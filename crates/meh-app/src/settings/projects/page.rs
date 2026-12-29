@@ -27,12 +27,12 @@ use meh_client::{
 };
 use meh_link::{
     api::{
-        guide::ProjectGuide,
+        project_guide::ProjectGuide,
         projects::{DiscoverProjectIcon, SetProjectIcon},
         settings::{Change, SetupPart},
     },
     pairing::Bytes,
-    shared::{ProjectIconOverride, Setup, Whose},
+    shared::{ProjectIconOverride, Setup, ToolOwner},
 };
 use meh_proto::id::ProjectId;
 use std::io::Read as _;
@@ -740,8 +740,8 @@ impl Shell {
         };
         let (kept_in, to) = match from.leads_to {
             LeadsTo::Skills(mark) => ("Skills", At::Skills(mark)),
-            LeadsTo::Whose(Whose::Connector(id)) => ("Connectors", At::Connector(id)),
-            LeadsTo::Whose(Whose::Extension(id)) => ("Extensions", At::ExtensionSettings(id)),
+            LeadsTo::Whose(ToolOwner::Connector(id)) => ("Connectors", At::Connector(id)),
+            LeadsTo::Whose(ToolOwner::Extension(id)) => ("Extensions", At::ExtensionSettings(id)),
         };
         let kept_in = ui::quiet(kept_in, cx).flex_none().into_any_element();
         let ends = [kept_in].into_iter();

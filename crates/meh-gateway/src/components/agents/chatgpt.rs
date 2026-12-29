@@ -25,9 +25,9 @@ use meh_daemon_common::{
 use meh_link::{
     api::{
         FoundAccount, Lent, Scope,
-        order::TryChatGpt,
+        background_jobs::{JobKey, JobKind},
+        gateway_rpc::TryChatGpt,
         profiles::{ChatGptSignInStarted, FinishChatGptSignIn, StartChatGptSignIn},
-        work::{Key, Kind},
     },
     rpc::read,
 };
@@ -165,7 +165,7 @@ pub async fn finish(
 ) -> Result<ProfileId> {
     let by = caller.device();
     let mark = sum_of(asked.back.0.as_bytes());
-    let key = Key::new(Kind::FinishedSignIns, format!("chatgpt/{by}/{mark}"));
+    let key = JobKey::new(JobKind::FinishedSignIns, format!("chatgpt/{by}/{mark}"));
     let finishing = gateway.with(|core| {
         let mut view = core.view();
         if let Some(under_way) = view.work(|work| work.joins(&key)) {

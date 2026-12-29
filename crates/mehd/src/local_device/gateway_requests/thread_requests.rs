@@ -7,8 +7,8 @@ use crate::{
 use meh_link::{
     api::{
         PutAway, Report, ThreadCommand,
-        for_thread::{self, ForThread},
         screen::FollowScreen,
+        thread_rpc::{self, ThreadRequest},
     },
     rpc::{RpcError, RpcResult, answer, fine},
 };
@@ -23,26 +23,26 @@ impl LocalDevice {
     pub(super) async fn handle_thread_request(
         &self,
         thread: ThreadId,
-        what: ForThread,
+        what: ThreadRequest,
         device: Option<DeviceId>,
     ) -> RpcResult {
         match what {
-            ForThread::ThreadCommand(command) => {
+            ThreadRequest::ThreadCommand(command) => {
                 answer(command, |command| {
                     self.handle_thread_command(thread, command, device)
                 })
                 .await
             }
-            ForThread::Panels(panels) => {
+            ThreadRequest::Panels(panels) => {
                 answer(panels, async |_| fine(panels::tabs(self, thread).await)).await
             }
-            ForThread::Panel(panel) => {
-                answer(panel, async |for_thread::Panel { panel, action, at }| {
+            ThreadRequest::Panel(panel) => {
+                answer(panel, async |thread_rpc::Panel { panel, action, at }| {
                     panels::act(self, (thread, device), &panel, action, at).await
                 })
                 .await
             }
-            ForThread::App(app) => {
+            ThreadRequest::App(app) => {
                 answer(app, async |app| {
                     let block_ref = (app.seq, app.index);
                     let mcp_proxy = &self.0.mcp_proxy;
@@ -59,7 +59,7 @@ impl LocalDevice {
                 })
                 .await
             }
-            ForThread::Fetch(fetch) => {
+            ThreadRequest::Fetch(fetch) => {
                 answer(fetch, async |its| {
                     self.check_sandbox_url(
                         thread,
@@ -76,11 +76,11 @@ impl LocalDevice {
                 })
                 .await
             }
-            ForThread::LookInFolder(look) => {
+            ThreadRequest::LookInFolder(look) => {
                 answer(look, |its| self.look_in_folder(thread, its.look)).await
             }
-            ForThread::SayTried(said) => answer(said, async |_| fine(())).await,
-            ForThread::PermissionOver(over) => {
+            ThreadRequest::SayTried(said) => answer(said, async |_| fine(())).await,
+            ThreadRequest::PermissionOver(over) => {
                 answer(over, async |over| {
                     fine(
                         self.take_outcome(thread, over.permission, over.outcome)
@@ -89,16 +89,16 @@ impl LocalDevice {
                 })
                 .await
             }
-            ForThread::WatchFolder(watch) => {
+            ThreadRequest::WatchFolder(watch) => {
                 answer(watch, |its| self.watch_folder(thread, its.watched)).await
             }
-            ForThread::SeeScreens(see) => {
+            ThreadRequest::SeeScreens(see) => {
                 answer(see, async |see| {
                     self.0.runtime.see_screens(thread, see.after).await
                 })
                 .await
             }
-            ForThread::DrewScreen(its) => {
+            ThreadRequest::DrewScreen(its) => {
                 answer(its, async |its| {
                     self.0
                         .runtime
@@ -107,7 +107,7 @@ impl LocalDevice {
                 })
                 .await
             }
-            ForThread::UseScreen(used) => {
+            ThreadRequest::UseScreen(used) => {
                 answer(used, async |used| {
                     self.0
                         .runtime

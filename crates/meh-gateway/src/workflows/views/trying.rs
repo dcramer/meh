@@ -18,7 +18,7 @@ use crate::{
 };
 use meh_extensions::{Checked, Extension, Glance, MAX_TEST_DURATION, checks};
 use meh_link::api::{
-    extensions::shown::Another,
+    extensions::view_model::Another,
     threads::StopTrial,
     views::{BeingTried, KeepTried, LookAtPanel, Saw, TriedTab, mark_of},
 };

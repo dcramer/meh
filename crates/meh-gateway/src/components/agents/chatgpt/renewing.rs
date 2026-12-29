@@ -9,7 +9,7 @@ use crate::{
 };
 use meh_daemon_common::secrets::chatgpt_account;
 use meh_link::{
-    api::work::{Key, Kind},
+    api::background_jobs::{JobKey, JobKind},
     rpc::RpcError,
 };
 use std::{
@@ -35,8 +35,8 @@ struct Renewing {
     openai: OpenAi,
 }
 
-pub(super) fn key(account: &str) -> Key {
-    Key::new(Kind::SignIns, format!("chatgpt/{account}"))
+pub(super) fn key(account: &str) -> JobKey {
+    JobKey::new(JobKind::SignIns, format!("chatgpt/{account}"))
 }
 
 pub(super) fn held(state: &State, secrets: &Secrets, account: &str) -> Option<(Secret, Session)> {

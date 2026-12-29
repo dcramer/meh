@@ -7,7 +7,7 @@ use meh_link::{
     },
     habitat::HabitatKind,
     placement,
-    shared::{SkillsFrom, SourceMark, Whose},
+    shared::{SkillOrigin, SourceHash, ToolOwner},
     trust_alert::TrustAlert,
 };
 use meh_proto::{
@@ -77,13 +77,13 @@ enum Kind {
     Strange,
     Joined,
     Profile(ProfileId),
-    Connector(Whose),
+    Connector(ToolOwner),
     FailedUpdate,
     FailedAgent(Harness),
     FailedInstall(Harness),
     Outdated,
     Extension,
-    Skills(SourceMark),
+    Skills(SourceHash),
 }
 
 impl Kind {
@@ -200,11 +200,11 @@ fn of_profile(index: &Index, profile: ProfileId, on: &[DeviceId]) -> Option<(Log
     Some((Logo::Agent(its.harness), format!("{words}{place}")))
 }
 
-fn logo_of(index: &Index, connector: Whose) -> Option<(String, Logo)> {
+fn logo_of(index: &Index, connector: ToolOwner) -> Option<(String, Logo)> {
     let its = connectors::row_of(index, connector)?;
     let logo = match connector {
-        Whose::Extension(id) => Logo::Extension(extensions::icon_of(&index.state, id.as_str())),
-        Whose::Connector(_) => Logo::Site(its.site),
+        ToolOwner::Extension(id) => Logo::Extension(extensions::icon_of(&index.state, id.as_str())),
+        ToolOwner::Connector(_) => Logo::Site(its.site),
     };
     Some((its.name, logo))
 }
@@ -223,18 +223,18 @@ fn of_extensions(index: &Index, whats: &[What]) -> (Logo, String) {
     }
 }
 
-fn of_skills(index: &Index, from: SourceMark) -> Option<(Logo, String)> {
+fn of_skills(index: &Index, from: SourceHash) -> Option<(Logo, String)> {
     let source = skills::marked(index, from)?;
     let logo = logo_of_skills(index, &source.is.from);
     Some((logo, source.in_the_bell()?))
 }
 
-pub(crate) fn logo_of_skills(index: &Index, from: &SkillsFrom) -> Logo {
+pub(crate) fn logo_of_skills(index: &Index, from: &SkillOrigin) -> Logo {
     match from {
-        SkillsFrom::Connector(whose) => {
+        SkillOrigin::Connector(whose) => {
             logo_of(index, *whose).map_or(Logo::Site(None), |(_, logo)| logo)
         }
-        SkillsFrom::Repository(_) => Logo::Extension(REPOSITORY.to_owned()),
+        SkillOrigin::Repository(_) => Logo::Extension(REPOSITORY.to_owned()),
     }
 }
 

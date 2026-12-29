@@ -363,7 +363,7 @@ mod tests {
     use meh_link::{
         api::{NotSent, WorkerInfo},
         release::Version,
-        shared::advanced::Advanced,
+        shared::limits::SystemLimits,
     };
     use meh_proto::{extension::Package, id::ConnectorId};
     use rusqlite::params;
@@ -845,7 +845,7 @@ mod tests {
             serde_json::from_str::<Value>(&after.unwrap()).unwrap()
         };
         let saved = |bytes: u64| json!({"turns_alone": 16, "parcel_bytes": bytes});
-        let usual = Advanced::USUAL.parcel_bytes;
+        let usual = SystemLimits::USUAL.parcel_bytes;
         assert_eq!(grown(saved(256_000_000)), saved(usual));
         assert_eq!(grown(saved(5_000_000)), saved(5_000_000));
         assert_eq!(

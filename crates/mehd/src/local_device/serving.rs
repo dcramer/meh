@@ -10,7 +10,7 @@ use meh_daemon_common::{
     secrets::Hears,
 };
 use meh_link::{
-    api::{ConnectorUse, ConnectorsThere, Lent, order::CopyOfSkill, tools::ConnectorTools},
+    api::{ConnectorUse, ConnectorsThere, Lent, gateway_rpc::CopyOfSkill, tools::ConnectorTools},
     rpc::RpcError,
     servers::CONNECTORS,
 };
@@ -216,7 +216,7 @@ mod tests {
     use super::*;
     use crate::test_worker;
     use meh_daemon_common::{mcp::Listed, secrets::connector_secret};
-    use meh_link::shared::{Connector, McpServer, State, UsedIn};
+    use meh_link::shared::{Connector, McpServer, ProjectScope, State};
 
     #[tokio::test]
     async fn saved_tools_are_described_once_their_keys_are_here_and_nothing_starts() {
@@ -230,7 +230,7 @@ mod tests {
                 args: vec![started.display().to_string()],
                 secrets: vec!["NOTES_KEY".into()],
             },
-            used_in: UsedIn::default(),
+            used_in: ProjectScope::default(),
         };
         let serving = ServerConfig::from_connector(id, &connector);
         let hello = serde_json::json!({});

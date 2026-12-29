@@ -15,9 +15,11 @@ use crate::{
 };
 use meh_link::{
     api::{
-        What, for_thread, order,
+        GatewayRequest,
+        background_jobs::{JobKey, JobKind},
+        gateway_rpc,
         permissions::OutcomeReceipt,
-        work::{Key, Kind},
+        thread_rpc,
     },
     rpc::{RpcErrorKind, read},
 };
@@ -51,7 +53,7 @@ pub fn delivers(view: &mut View, request: &StoredRequest) {
 
 fn schedule(view: &mut View, id: PermissionId, thread: ThreadId) {
     if let Ok(device) = where_it_runs(view, thread) {
-        let key = Key::new(Kind::PermissionOutcomes, id.to_string());
+        let key = JobKey::new(JobKind::PermissionOutcomes, id.to_string());
         schedule_job_after_hello(view, key, device, move |gateway| deliver(gateway, id));
     }
 }
@@ -59,7 +61,7 @@ fn schedule(view: &mut View, id: PermissionId, thread: ThreadId) {
 pub(super) fn outcome(
     gateway: &Gateway,
     id: PermissionId,
-) -> Result<Option<(DeviceId, What, Duration)>> {
+) -> Result<Option<(DeviceId, GatewayRequest, Duration)>> {
     gateway.with(|core| {
         let view = core.view();
         let request = view.read(|db| one(db, id))?;
@@ -70,12 +72,12 @@ pub(super) fn outcome(
             return Ok(None);
         };
         let device = where_it_runs(&view, request.thread())?;
-        let command = for_thread::PermissionOver {
+        let command = thread_rpc::PermissionOver {
             permission: id,
             call: request.call().to_owned(),
             outcome,
         };
-        let what = order::Thread::new(request.thread(), command).into();
+        let what = gateway_rpc::Thread::new(request.thread(), command).into();
         let left_ms = noted_until_ms(&request).map(|until| until.saturating_sub(now_ms()));
         let within = left_ms.map_or(NOTED_WITHIN, Duration::from_millis);
         Ok(Some((device, what, within)))
@@ -176,7 +178,7 @@ async fn deliver(gateway: Gateway, id: PermissionId) -> Did {
         }
         Reached::Answered(Err(error)) => return Err(error.into()),
         Reached::Answered(Ok(receipt)) => {
-            let receipt = read::<for_thread::PermissionOver>(receipt)?;
+            let receipt = read::<thread_rpc::PermissionOver>(receipt)?;
             return Ok(is_received(&gateway, id, receipt)?);
         }
     }

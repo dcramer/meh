@@ -5,9 +5,9 @@ use crate::{
 };
 use meh_daemon_common::packs::listed::Version;
 use meh_link::{
-    api::order::{self, GivenSkill},
+    api::gateway_rpc::{self, GivenSkill},
     placement,
-    shared::{SkillsFrom, State as Settings, Whose, shares},
+    shared::{SkillOrigin, State as Settings, ToolOwner, shares},
 };
 use meh_proto::id::{DeviceId, ProjectId};
 use std::collections::BTreeSet;
@@ -15,20 +15,20 @@ use std::collections::BTreeSet;
 const SKILL_NOT_ASSIGNED: &str = "this device doesn't use that skill any more";
 const SKILL_UNAVAILABLE: &str = "the gateway couldn't get that skill from where it's from";
 
-fn project_uses_source(settings: &Settings, project: ProjectId, from: &SkillsFrom) -> bool {
+fn project_uses_source(settings: &Settings, project: ProjectId, from: &SkillOrigin) -> bool {
     match from {
-        SkillsFrom::Repository(repository) => {
+        SkillOrigin::Repository(repository) => {
             let repo_skills = settings.skills.get(repository);
             let project = settings.projects.get(&project);
             repo_skills
                 .zip(project)
                 .is_some_and(|(repo_skills, project)| shares(&project.group, &repo_skills.group))
         }
-        SkillsFrom::Connector(Whose::Connector(id)) => {
+        SkillOrigin::Connector(ToolOwner::Connector(id)) => {
             let project = settings.projects.get(&project);
             project.is_some_and(|project| project.connectors.contains(id))
         }
-        SkillsFrom::Connector(Whose::Extension(id)) => {
+        SkillOrigin::Connector(ToolOwner::Extension(id)) => {
             settings.has_on(id.as_str()) && settings.uses(project, id.as_str())
         }
     }
@@ -37,7 +37,7 @@ fn project_uses_source(settings: &Settings, project: ProjectId, from: &SkillsFro
 fn sources_for_device<'a>(
     view: &'a View,
     worker: DeviceId,
-) -> impl Iterator<Item = (&'a SkillsFrom, &'a Source)> {
+) -> impl Iterator<Item = (&'a SkillOrigin, &'a Source)> {
     let index = view.index();
     let settings = &index.state;
     let projects = settings.projects.keys().copied();
@@ -79,7 +79,7 @@ pub(super) fn sync_device(view: &mut View, worker: DeviceId) {
     let last_sent_skills = &mut view.mine_mut::<State>().last_sent_skills;
     if last_sent_skills.get(&worker) != Some(&skills) {
         last_sent_skills.insert(worker, skills.clone());
-        view.send(worker, order::Skills { skills });
+        view.send(worker, gateway_rpc::Skills { skills });
     }
 }
 
@@ -87,8 +87,8 @@ fn find_assigned_version(
     view: &View,
     worker: DeviceId,
     sum: &str,
-    tried: &BTreeSet<SkillsFrom>,
-) -> Option<(SkillsFrom, Version)> {
+    tried: &BTreeSet<SkillOrigin>,
+) -> Option<(SkillOrigin, Version)> {
     view.still_works().ok()?;
     let untried = sources_for_device(view, worker).filter(|(from, _)| !tried.contains(from));
     let mut all = untried.flat_map(|(from, source)| {
@@ -101,7 +101,7 @@ fn find_assigned_version(
 
 async fn load_or_fetch_archive(
     gateway: &Gateway,
-    from: &SkillsFrom,
+    from: &SkillOrigin,
     version: &Version,
 ) -> Result<Vec<u8>> {
     if let Some(archive) = fetching::read_approved(gateway, from, version).await {

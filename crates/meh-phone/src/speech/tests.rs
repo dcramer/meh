@@ -203,7 +203,7 @@ async fn it_writes_while_you_talk_and_all_of_it_when_you_stop() {
 async fn it_listens_for_your_words_and_writes_what_you_meant() {
     let mut state = meh_link::shared::State::default();
     let heard_as = ["Kramer".to_owned()].into();
-    let word = meh_link::shared::words::Word { heard_as };
+    let word = meh_link::shared::vocabulary::VocabularyEntry { heard_as };
     state.words.insert("Cramer".into(), word);
     let mut it = trial(true, USUAL);
     *it.words.lock().unwrap() = Words::of(&state);

@@ -12,7 +12,7 @@ use meh_link::{
         Scope,
         extensions::{
             AddExtension, AddFromRepository, ExtensionFrom, Yours,
-            shown::{Adds, Another, Button, Does},
+            view_model::{Adds, Another, Button, ExtensionAction},
         },
         permissions::{Asked, Line, Question, Source},
         threads::LetTrialRun,
@@ -100,12 +100,12 @@ impl OfferEntry {
         self.offer.source.is_none()
     }
 
-    fn install_action(&self, settings: &State) -> Does {
+    fn install_action(&self, settings: &State) -> ExtensionAction {
         match self.offer.repository() {
-            None => Does::Adds {
+            None => ExtensionAction::Adds {
                 each: vec![self.add_payload(settings)],
             },
-            Some(repository) => Does::AddsFromRepository(AddFromRepository {
+            Some(repository) => ExtensionAction::AddsFromRepository(AddFromRepository {
                 repository,
                 extension: self.offer.id.clone(),
                 mark: self.offer.mark.clone(),
@@ -263,7 +263,11 @@ impl ExtensionViewModel {
             .collect();
         Button {
             asks,
-            ..button("Update", "Update".to_owned(), Does::Adds { each })
+            ..button(
+                "Update",
+                "Update".to_owned(),
+                ExtensionAction::Adds { each },
+            )
         }
     }
 
@@ -566,7 +570,7 @@ pub fn trial_prompts(
         ..button(
             "Let it",
             "Let it".to_owned(),
-            Does::LetsRun(LetTrialRun {
+            ExtensionAction::LetsRun(LetTrialRun {
                 thread,
                 mark: mark.clone(),
             }),
@@ -599,7 +603,7 @@ pub fn trial_prompts(
         ..button(
             "Keep it",
             "Keep it".to_owned(),
-            Does::Keeps(KeepTried {
+            ExtensionAction::Keeps(KeepTried {
                 thread,
                 mark: mark.clone(),
                 agrees_to,

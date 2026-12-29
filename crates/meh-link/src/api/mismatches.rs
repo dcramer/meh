@@ -1,4 +1,4 @@
-use crate::shared::SkillsFrom;
+use crate::shared::SkillOrigin;
 use meh_proto::id::ThreadId;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -20,7 +20,7 @@ pub enum Was {
 #[serde(tag = "is", rename_all = "snake_case")]
 pub enum Mismatch {
     Files {
-        from: SkillsFrom,
+        from: SkillOrigin,
         name: String,
         #[serde(default)]
         files: BTreeMap<String, Was>,
@@ -34,7 +34,7 @@ pub enum Mismatch {
         was_put_back: bool,
     },
     Copy {
-        from: SkillsFrom,
+        from: SkillOrigin,
         #[serde(default)]
         name: Option<String>,
     },
@@ -60,7 +60,7 @@ impl std::fmt::Debug for Mismatch {
 
 impl Mismatch {
     pub fn of_files(
-        from: SkillsFrom,
+        from: SkillOrigin,
         name: &str,
         all: impl IntoIterator<Item = (String, Was)>,
     ) -> Self {
@@ -105,7 +105,7 @@ mod tests {
 
     #[test]
     fn only_so_many_files_are_named() {
-        let from = SkillsFrom::Repository("acme/skills".into());
+        let from = SkillOrigin::Repository("acme/skills".into());
         let of = |many: usize| {
             let all = (0..many).map(|n| (format!("{n}.md"), Was::Changed));
             match Mismatch::of_files(from.clone(), "ship", all) {
@@ -121,7 +121,7 @@ mod tests {
 
     #[test]
     fn whats_logged_never_has_the_text_of_a_file() {
-        let from = SkillsFrom::Repository("acme/skills".into());
+        let from = SkillOrigin::Repository("acme/skills".into());
         let mut its = Mismatch::of_files(from, "ship", [("a.md".into(), Was::Changed)]);
         if let Mismatch::Files { text, .. } = &mut its {
             text.insert("a.md".into(), vec!["+ secret".into()]);

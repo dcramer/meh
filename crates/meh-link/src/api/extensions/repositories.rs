@@ -1,4 +1,4 @@
-use super::shown::Another;
+use super::view_model::Another;
 use crate::{
     api::endpoint::endpoint,
     shared::{

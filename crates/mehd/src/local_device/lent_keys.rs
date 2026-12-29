@@ -5,7 +5,7 @@ use meh_daemon_common::{
     secrets::{account_name, is_chatgpt, is_profile_key, is_provider_key, key_of},
 };
 use meh_link::{
-    api::{Lent, order::Lend},
+    api::{Lent, gateway_rpc::Lend},
     shared::{Profile, State},
 };
 use meh_proto::{extension::OfferedModel, id::ProfileId, profile::Harness};

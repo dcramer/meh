@@ -240,7 +240,9 @@ async fn an_older_device_sends_news_without_a_line_and_isnt_asked_to_keep_it() {
     };
     let send = |parent| {
         let finished = older(parent);
-        apart.here.ask(meh_link::api::order::Finished { finished })
+        apart
+            .here
+            .ask(meh_link::api::gateway_rpc::Finished { finished })
     };
     send(parent).await.unwrap();
     apart.hears(&apart.there, parent, &["Old"]).await;

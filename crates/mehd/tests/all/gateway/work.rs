@@ -1,10 +1,11 @@
 use super::*;
 use meh_link::api::{
-    Commits, ask,
+    Commits,
     files::GetEnclosed,
-    order,
+    gateway_rpc,
     threads::SearchThreads,
     updates::{UpdateDevices, UpdateItself},
+    worker_rpc,
 };
 use meh_proto::id::{ParcelId, SecretRequestId};
 
@@ -48,7 +49,7 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
     let (local_device, project) = (&remote.local_device, remote.project);
     let threads = async || {
         local_device
-            .ask(ask::Threads {
+            .ask(worker_rpc::Threads {
                 project,
                 only: None,
                 in_its_group: false,
@@ -62,7 +63,7 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
             project,
             file: None,
         };
-        local_device.ask(ask::Search { search }).await
+        local_device.ask(worker_rpc::Search { search }).await
     };
     let send = async |thread, from: Option<ThreadId>| {
         let from = from.map(|thread| Sender {
@@ -77,7 +78,7 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
             from,
         };
         local_device
-            .ask(ask::Thread {
+            .ask(worker_rpc::Thread {
                 thread,
                 command,
                 parcel: None,
@@ -111,7 +112,7 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
             bundle: Bytes(vec![]),
         };
         local_device
-            .ask(ask::Start {
+            .ask(worker_rpc::Start {
                 start,
                 from: Some(from),
                 parcel: None,
@@ -137,7 +138,7 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
         value: None,
     };
     for command in [ThreadCommand::Delete, gives] {
-        let told = ask::Thread {
+        let told = worker_rpc::Thread {
             thread: two,
             command,
             parcel: None,
@@ -168,7 +169,7 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
     }
     let gone = send(two, Some(one)).await.unwrap_err();
     assert_eq!(gone.kind, RpcErrorKind::NoThread, "{gone}");
-    let commits = order::Commits { thread: two };
+    let commits = gateway_rpc::Commits { thread: two };
     let gone = local_device.ask(commits).await.unwrap_err();
     assert_eq!(gone.kind, RpcErrorKind::NoThread, "{gone}");
     let attachment = GetEnclosed {
@@ -195,7 +196,7 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
     change(&remote.app, [Asks::RemoveProject(project)]).await;
     let why = threads().await.unwrap_err().words;
     assert!(why.contains("isn't for that project"), "{why}");
-    let commits = order::Commits { thread: two };
+    let commits = gateway_rpc::Commits { thread: two };
     let gone = local_device.ask(commits).await.unwrap_err();
     assert_eq!(gone.kind, RpcErrorKind::NoThread, "{gone}");
 }

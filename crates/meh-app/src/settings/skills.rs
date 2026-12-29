@@ -26,7 +26,7 @@ use meh_link::{
         skill_sources::{SetSource, SkillIsNow, SourceSkill},
         skills::CheckSkills,
     },
-    shared::{SkillsFrom, SourceMark, Whose},
+    shared::{SkillOrigin, SourceHash, ToolOwner},
 };
 use std::{cmp::Reverse, iter};
 
@@ -283,10 +283,10 @@ impl Shell {
 
     pub(super) fn row_to_skills(
         &self,
-        whose: Whose,
+        whose: ToolOwner,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
-        let from = SkillsFrom::Connector(whose);
+        let from = SkillOrigin::Connector(whose);
         let its = skills::source(&self.hub.read(cx).index, &from)?;
         let mark = its.source_mark();
         let row = Row::new("Skills")
@@ -302,7 +302,7 @@ impl Shell {
 
     pub fn render_skills_of(
         &mut self,
-        mark: SourceMark,
+        mark: SourceHash,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
@@ -339,7 +339,7 @@ impl Shell {
 
     fn action_of_source(&self, it: &Source, cx: &mut Context<Self>) -> Stateful<Div> {
         match it.is.from {
-            SkillsFrom::Repository(_) => {
+            SkillOrigin::Repository(_) => {
                 let mark = it.source_mark();
                 ui::more("skills", &self.spots, &self.holes, cx)
                     .bg(button_ground(&look(cx)))
@@ -348,10 +348,10 @@ impl Shell {
                         shell.show_skills_menu(mark, at, window, cx)
                     }))
             }
-            SkillsFrom::Connector(whose) => {
+            SkillOrigin::Connector(whose) => {
                 let words = match whose {
-                    Whose::Connector(_) => "Open connector",
-                    Whose::Extension(_) => "Open extension",
+                    ToolOwner::Connector(_) => "Open connector",
+                    ToolOwner::Extension(_) => "Open extension",
                 };
                 ui::button("open-its-page", words, Weight::Plain, cx).on_click(cx.listener(
                     move |shell, _, window, cx| {
@@ -469,7 +469,7 @@ impl Shell {
 
     fn show_skills_menu(
         &mut self,
-        mark: SourceMark,
+        mark: SourceHash,
         at: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,

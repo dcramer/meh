@@ -11,7 +11,7 @@ use crate::{
 };
 use meh_daemon_common::packs::copy::Copy;
 use meh_link::api::{
-    Hidden, Scope, What,
+    GatewayRequest, Hidden, Scope,
     connector_skills::{Difference, SkillToReview},
     github::GitHub,
     members::RemoveDevice,
@@ -34,12 +34,17 @@ fn itself(gateway: &Gateway) -> Caller {
     gateway.lets_in(gateway.id(), &[Scope::Admin]).unwrap()
 }
 
-pub async fn reads(gateway: &Gateway, from: &SkillsFrom, id: &str) -> Result<SkillToReview> {
+pub async fn reads(gateway: &Gateway, from: &SkillOrigin, id: &str) -> Result<SkillToReview> {
     let (from, id) = (from.clone(), id.to_owned());
     reading::read_skill(gateway.clone(), itself(gateway), ReadSkill { from, id }).await
 }
 
-pub async fn turns(gateway: &Gateway, from: &SkillsFrom, id: &str, to: Option<&str>) -> Result<()> {
+pub async fn turns(
+    gateway: &Gateway,
+    from: &SkillOrigin,
+    id: &str,
+    to: Option<&str>,
+) -> Result<()> {
     let mut asked = SetSkills {
         from: from.clone(),
         yes: BTreeMap::new(),
@@ -56,7 +61,7 @@ pub async fn sets(gateway: &Gateway, asked: SetSource) -> Result<()> {
     set_source(gateway.clone(), itself(gateway), asked).await
 }
 
-pub async fn comes(gateway: &Gateway, from: &SkillsFrom) {
+pub async fn comes(gateway: &Gateway, from: &SkillOrigin) {
     let _ = fetching::fetches(gateway.clone(), from.to_string()).await;
 }
 
@@ -93,7 +98,7 @@ pub async fn gets(gateway: &Gateway, worker: DeviceId, sum: &str) -> bool {
 struct Home {
     bench: Bench,
     repository: RemoteRepository,
-    from: SkillsFrom,
+    from: SkillOrigin,
 }
 
 impl Home {
@@ -102,7 +107,7 @@ impl Home {
         let home = Self {
             bench: Bench::with_github(&at),
             repository,
-            from: SkillsFrom::Repository(ITS.into()),
+            from: SkillOrigin::Repository(ITS.into()),
         };
         let gateway = home.gateway();
         gateway.set(project(ProjectId::made_at(1), "meh")).unwrap();
@@ -587,7 +592,7 @@ async fn a_device_hears_of_its_skills_when_they_change_and_when_it_comes_back() 
     let home = Home::with_two().await;
     let gateway = home.gateway();
     let mut worker = Worker::joins(gateway, 2);
-    let is_told = |what: &What| matches!(what, What::Skills(_));
+    let is_told = |what: &GatewayRequest| matches!(what, GatewayRequest::Skills(_));
     worker.is_asked(is_told).await;
     home.push(&[("ship", "1"), ("tidy", "2")]);
     home.looks().await.unwrap();

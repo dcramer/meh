@@ -8,11 +8,11 @@ use meh_link::{
     api::{
         Index,
         connector_skills::{Difference, FileToReview, SkillFile, SkillToReview},
-        guide::{GetGuideFile, GetGuidePart},
+        project_guide::{GetGuideFile, GetGuidePart},
         skill_sources::{ReadSkill, ReadSkillFile, SetSkills},
     },
     client::ClientError,
-    shared::SkillsFrom,
+    shared::SkillOrigin,
 };
 use meh_proto::id::ProjectId;
 use std::{collections::BTreeMap, panic::catch_unwind, pin::Pin};
@@ -25,7 +25,7 @@ type Asked<T> = Pin<Box<dyn Future<Output = Result<T, ClientError>> + Send>>;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Which {
     Shared {
-        from: SkillsFrom,
+        from: SkillOrigin,
         id: String,
         name: String,
     },

@@ -7,7 +7,7 @@ use super::{
 use crate::{
     Gateway, Result, Step, View, base::work::Did, shared::devices::others_on_its_computer,
 };
-use meh_link::api::{Families, ThreadCommand, ancestors, order, work::Kind};
+use meh_link::api::{Families, ThreadCommand, ancestors, background_jobs::JobKind, gateway_rpc};
 use meh_proto::id::{DeviceId, ThreadId};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -135,14 +135,14 @@ pub fn has_deleted(step: &Step, thread: ThreadId, on: DeviceId) -> Result<()> {
 }
 
 pub fn deletes_there(view: &mut View, on: DeviceId) {
-    schedule_device_job_after_hello(view, Kind::Deletions, on, deletes);
+    schedule_device_job_after_hello(view, JobKind::Deletions, on, deletes);
 }
 
 async fn deletes(gateway: Gateway, on: DeviceId) -> Did {
     let pending = gateway.with(|core| core.view().read(|db| store::deletions(db, on)))?;
     let pending = pending.into_iter().map(|thread| (thread, ())).collect();
     let order = |thread, &(): &()| {
-        let delete = order::Thread::new(thread, ThreadCommand::Delete);
+        let delete = gateway_rpc::Thread::new(thread, ThreadCommand::Delete);
         Ok(Some((delete.into(), EACH_WITHIN)))
     };
     let its_report_settles_it = |_, &(): &()| Ok(());

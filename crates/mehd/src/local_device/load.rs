@@ -2,7 +2,7 @@ use super::{LocalDevice, TRY_AGAIN};
 use crate::{runner::Uses, system_load::LoadHistory};
 use meh_daemon_common::formatting::error_string;
 use meh_link::{
-    api::{Report, ask},
+    api::{Report, worker_rpc},
     storage_usage::{CleanUp, HostStorage, ThreadStorage},
     system_load::SystemLoad,
 };
@@ -148,7 +148,7 @@ impl LocalDevice {
             let measured = self.0.measured.borrow();
             let (folders, cleanup_log) = (measured.folders.as_ref(), measured.cleanup_log.as_ref());
             let uses = measured.uses.clone().unwrap_or_default();
-            ask::Measured {
+            worker_rpc::Measured {
                 load,
                 moments: measured.history.moments().to_vec(),
                 memory: uses.memory,

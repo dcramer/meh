@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 use meh_link::{
     api::settings::Change,
-    shared::{setting::CantSet, words::Word},
+    shared::{setting::CantSet, vocabulary::VocabularyEntry},
 };
 
 const NAME: &str = "Names and words";
@@ -117,7 +117,7 @@ impl Shell {
         Ok(())
     }
 
-    fn word_row(&self, word: &str, of: &Word, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn word_row(&self, word: &str, of: &VocabularyEntry, cx: &mut Context<Self>) -> Stateful<Div> {
         let own = of.heard_as.iter().enumerate().map(|(n, heard)| {
             let id = SharedString::from(format!("stop-replacing-{word}-{n}"));
             let label = format!("Stop replacing {heard} with {word}");

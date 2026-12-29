@@ -5,7 +5,7 @@ use crate::{
 };
 use meh_daemon_common::{formatting::error_string, thread_validation::ThreadValidationError};
 use meh_link::{
-    api::{StartThread, SuggestionAct, ancestors, ask, threads::MOST_LEVELS_BELOW},
+    api::{StartThread, SuggestionAct, ancestors, threads::MOST_LEVELS_BELOW, worker_rpc},
     habitat::{HabitatKind, Wanted},
     placement,
     rpc::RpcError,
@@ -242,7 +242,7 @@ impl LocalDevice {
             habitat: None,
             prompt_source: None,
         };
-        let ask = ask::Start {
+        let ask = worker_rpc::Start {
             start: Box::new(new),
             from: None,
             parcel: None,

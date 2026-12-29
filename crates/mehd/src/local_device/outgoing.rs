@@ -5,7 +5,7 @@ use meh_daemon_common::{formatting::error_string, http_stream::file_range_body};
 use meh_link::{
     api::{
         files::{About, UNKNOWN_KIND, Wanted},
-        order::SendFile,
+        gateway_rpc::SendFile,
         threads::Version,
     },
     build::sum_of,

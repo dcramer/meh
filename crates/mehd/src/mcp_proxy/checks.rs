@@ -10,7 +10,7 @@ use meh_daemon_common::{
     secrets::heard,
 };
 use meh_link::{
-    api::{ConnectorUse, order},
+    api::{ConnectorUse, gateway_rpc},
     rpc::{RpcError, RpcErrorKind},
 };
 use std::{
@@ -139,7 +139,7 @@ async fn probe_connector(local_device: &LocalDevice, setup: &ServerSetup, run: &
 pub async fn copy_of_a_skill(
     local_device: &LocalDevice,
     setup: &ServerSetup,
-    asked: &order::CopyOfSkill,
+    asked: &gateway_rpc::CopyOfSkill,
 ) -> Result<String, RpcError> {
     let gone = |why: &str| RpcError::new(RpcErrorKind::Gone, why);
     let known = local_device.connectors().learned(&setup.config);

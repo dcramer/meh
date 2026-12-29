@@ -2,7 +2,7 @@ use super::{Answer, everyone, projects};
 use crate::{cli_error::CliError, local_device::LocalDevice, names, now_ms};
 use meh_daemon_common::formatting::{error_string, relative_time};
 use meh_link::{
-    api::{ask, threads::SearchThreads},
+    api::{threads::SearchThreads, worker_rpc},
     search::By,
 };
 use meh_proto::id::{ProjectId, ThreadId};
@@ -53,7 +53,7 @@ pub async fn search(
         project: Some(project),
         file,
     };
-    let found = local_device.ask(ask::Search { search }).await?;
+    let found = local_device.ask(worker_rpc::Search { search }).await?;
     let all = everyone(local_device, own, project).await?.all;
     let mut hits_per_device = std::collections::BTreeMap::<meh_proto::id::DeviceId, usize>::new();
     for hit in &found.hits {

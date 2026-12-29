@@ -9,7 +9,7 @@ use crate::{
 };
 use meh_daemon_common::formatting::error_string;
 use meh_link::{
-    api::{HeardPr, ask},
+    api::{HeardPr, worker_rpc},
     rpc::RpcError,
     shared::GITHUB_IS_OFF,
 };
@@ -223,14 +223,14 @@ impl LocalDevice {
             body: body.to_owned(),
             draft,
         });
-        let opened = self.ask(ask::OpenPr { new }).await?;
+        let opened = self.ask(worker_rpc::OpenPr { new }).await?;
         self.take_pr(thread, &opened).await.map_err(error_string)?;
         Ok((opened.is, Opened::Now))
     }
 
     fn tells_of_a_push(&self, thread: ThreadId, repository: String, branch: String) {
         let its = self.clone();
-        let pushed = ask::Pushed {
+        let pushed = worker_rpc::Pushed {
             thread,
             repository,
             branch,
@@ -254,7 +254,7 @@ impl LocalDevice {
     ) -> Result<Cached<PrDetail>, RpcError> {
         self.uses_github()?;
         let at_most_ms = old.as_millis() as u64;
-        let known = self.ask(ask::Pr { pr, at_most_ms }).await?;
+        let known = self.ask(worker_rpc::Pr { pr, at_most_ms }).await?;
         self.take_pr(thread, &known).await.map_err(error_string)?;
         Ok(known)
     }
@@ -266,7 +266,7 @@ impl LocalDevice {
         change: PrChange,
     ) -> Result<PrDetail, RpcError> {
         self.uses_github()?;
-        let known = self.ask(ask::ChangePr { pr, change }).await?;
+        let known = self.ask(worker_rpc::ChangePr { pr, change }).await?;
         self.take_pr(thread, &known).await.map_err(error_string)?;
         Ok(known.is)
     }

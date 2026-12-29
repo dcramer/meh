@@ -40,7 +40,7 @@ use meh_link::{
         },
     },
     rpc::RpcError,
-    shared::{Whose, setting::CantSet},
+    shared::{ToolOwner, setting::CantSet},
 };
 use meh_proto::id::{DeviceId, MessageId, PermissionId, ThreadId};
 use signed_in::follow_sign_ins;
@@ -92,7 +92,11 @@ fn saves(core: &mut Core, request: &StoredRequest) -> Result<()> {
     saves_and_awaits(core, request, None)
 }
 
-fn saves_and_awaits(core: &mut Core, request: &StoredRequest, its: Option<Whose>) -> Result<()> {
+fn saves_and_awaits(
+    core: &mut Core,
+    request: &StoredRequest,
+    its: Option<ToolOwner>,
+) -> Result<()> {
     core.save(While::ItsTheGateway, Keep::ForSure, |step| {
         save(step, request)?;
         if let Some(whose) = its {

@@ -12,7 +12,7 @@ use crate::{
 };
 use meh_link::{
     api::{
-        Index, News, Scope, States,
+        DerivedStates, Index, News, Scope,
         devices::{FollowNews, GetIndex},
         views::Place,
     },
@@ -96,9 +96,9 @@ fn only_its_own(index: &Index, worker: DeviceId) -> Index {
             .into_iter()
             .collect(),
         updates,
-        states: Some(States {
+        states: Some(DerivedStates {
             devices: [(worker, index.device(worker).into_owned())].into(),
-            ..States::default()
+            ..DerivedStates::default()
         }),
         knows_extensions: index.knows_extensions,
         ..Index::default()

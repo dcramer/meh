@@ -3,14 +3,14 @@ use gpui_kit::*;
 use meh_client::picker::Choice;
 use meh_link::{
     api::settings::Change,
-    shared::{UsedIn, Whose},
+    shared::{ProjectScope, ToolOwner},
 };
 use meh_proto::id::ProjectId;
 
 impl Shell {
     pub(super) fn used_in_row(
         &self,
-        whose: Whose,
+        whose: ToolOwner,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
         let select = self.select_where_its_used("used-in", whose, cx)?;
@@ -20,7 +20,7 @@ impl Shell {
     pub(super) fn select_where_its_used(
         &self,
         key: &'static str,
-        whose: Whose,
+        whose: ToolOwner,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
         let used_in = self.hub.read(cx).index.state.used_in(whose)?.clone();
@@ -39,8 +39,8 @@ impl Shell {
     pub fn select_used_in(
         &self,
         key: &'static str,
-        now: UsedIn,
-        then: impl Fn(&mut Self, UsedIn, UsedIn, &mut Window, &mut Context<Self>) + 'static,
+        now: ProjectScope,
+        then: impl Fn(&mut Self, ProjectScope, ProjectScope, &mut Window, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let now = Choice::UsedIn(now);
@@ -56,7 +56,7 @@ impl Shell {
 
     pub(super) fn use_in_project(
         &mut self,
-        whose: Whose,
+        whose: ToolOwner,
         project: ProjectId,
         on: bool,
         cx: &mut Context<Self>,
@@ -66,7 +66,7 @@ impl Shell {
 
     pub(super) fn switch_in_project(
         &self,
-        whose: Whose,
+        whose: ToolOwner,
         project: ProjectId,
         name: String,
         on: bool,

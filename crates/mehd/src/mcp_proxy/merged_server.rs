@@ -675,7 +675,7 @@ mod tests {
     use meh_daemon_common::{mcp::Listed, mcp_servers::ServerConfig};
     use meh_link::{
         servers::CONNECTORS,
-        shared::{Connector, McpServer, UsedIn},
+        shared::{Connector, McpServer, ProjectScope},
     };
     use meh_proto::id::ConnectorId;
 
@@ -688,7 +688,7 @@ mod tests {
                     args: vec![],
                     secrets: vec![],
                 },
-                used_in: UsedIn::default(),
+                used_in: ProjectScope::default(),
             };
             let config = ServerConfig::from_connector(ConnectorId::made_at(id), &connector);
             let listed = Listed {
@@ -718,7 +718,7 @@ mod tests {
                 args: vec![],
                 secrets: vec![],
             },
-            used_in: UsedIn::default(),
+            used_in: ProjectScope::default(),
         };
         let config = ServerConfig::from_connector(ConnectorId::made_at(1), &connector);
         let long = "finds_everything_there_is_to_find_out";

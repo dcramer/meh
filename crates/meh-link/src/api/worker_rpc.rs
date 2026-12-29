@@ -1,0 +1,143 @@
+use super::{
+    Listed, StartThread, ThreadCommand, UsableProfile,
+    file_transfer::FileBundle,
+    gateway_rpc::{Commits, Describe, Finished},
+    mismatches::NumberedMismatch,
+    permissions::PermissionAnswer,
+    skills::SkillIs,
+    usage::TurnUsed,
+};
+use crate::{
+    placement::Computer,
+    rpc::{RpcRequest, requests},
+    search,
+    storage_usage::{CleanUp, HostStorage, ThreadStorage},
+    system_load::{LoadSample, SystemLoad},
+};
+use meh_proto::{
+    cached::Cached,
+    compat_serde::PreserveUnknown,
+    extension::Tried,
+    id::{DeviceId, ProfileId, ProjectId, ThreadId},
+    pr::{NewPr, PrChange, PrDetail, PrId},
+};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct KnownComputer {
+    #[serde(flatten)]
+    pub its: Computer,
+    #[serde(default)]
+    pub gone_ms: Option<u64>,
+    #[serde(default)]
+    pub streams_files: bool,
+    #[serde(default)]
+    pub starts_in_others: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct KnownThread {
+    #[serde(flatten)]
+    pub listed: Listed,
+    #[serde(default)]
+    pub hears_once: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectBeside {
+    pub id: ProjectId,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository: Option<String>,
+}
+
+requests! {
+    #[serde(tag = "ask", rename_all = "snake_case")]
+    pub enum WorkerRequest {
+        Computers { project: ProjectId } => Vec<KnownComputer>;
+        Profiles {
+            project: ProjectId,
+            #[serde(default)]
+            only: Option<ProfileId>,
+        } => PreserveUnknown<Vec<UsableProfile>>;
+        Projects { project: ProjectId } => Vec<ProjectBeside>;
+        Threads {
+            project: ProjectId,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            only: Option<BTreeSet<ThreadId>>,
+            #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+            in_its_group: bool,
+            #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+            with_families: bool,
+        } => BTreeMap<ThreadId, KnownThread>;
+        Start {
+            start: Box<StartThread>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            from: Option<super::Commits>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            parcel: Option<FileBundle>,
+        } => DeviceId;
+        Thread {
+            thread: ThreadId,
+            command: ThreadCommand,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            parcel: Option<FileBundle>,
+        } => <ThreadCommand as RpcRequest>::Reply;
+        Search { search: super::threads::SearchThreads } => search::Searched;
+        Pr { pr: PrId, at_most_ms: u64 } => Cached<PrDetail>;
+        OpenPr { new: Box<NewPr> } => Cached<PrDetail>;
+        Pushed {
+            thread: ThreadId,
+            repository: String,
+            branch: String,
+        } => ();
+        ChangePr { pr: PrId, change: PrChange } => Cached<PrDetail>;
+        WantSkill {
+            thread: ThreadId,
+            skill: String,
+            #[serde(default)]
+            was_found: bool,
+        } => SkillIs;
+        #[serde(rename = "github_token")]
+        GitHubToken {} => ();
+        TurnsUsed {
+            ledger: String,
+            turns: Vec<TurnUsed>,
+        } => u64;
+        Mismatches {
+            found: Vec<NumberedMismatch>,
+        } => u64;
+        Measured {
+            load: SystemLoad,
+            moments: Vec<LoadSample>,
+            memory: BTreeMap<ThreadId, u64>,
+            #[serde(default)]
+            cpu: Option<BTreeMap<ThreadId, u8>>,
+            #[serde(default)]
+            taken: Option<BTreeMap<ThreadId, ThreadStorage>>,
+            #[serde(default)]
+            own: Option<HostStorage>,
+            #[serde(default)]
+            cleaned: Option<Vec<CleanUp>>,
+        } => ();
+        TryExtension { thread: ThreadId, folder: String } => Tried;
+        ReadPanel { thread: ThreadId, panel: String } => String;
+        Permission {
+            thread: ThreadId,
+            #[serde(default)]
+            call: String,
+            change: String,
+            #[serde(default)]
+            with: serde_json::Value,
+        } => PermissionAnswer;
+        ReadSettings {
+            thread: ThreadId,
+            #[serde(default)]
+            about: String,
+        } => String;
+        Describe;
+        Commits;
+        Finished;
+    }
+}

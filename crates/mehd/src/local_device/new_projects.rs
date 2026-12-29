@@ -4,7 +4,7 @@ use crate::{
     repository::{self, FoundInFolder},
 };
 use meh_link::{
-    api::{MadeProject, Unstarted, order::MakeProject},
+    api::{MadeProject, Unstarted, gateway_rpc::MakeProject},
     rpc::{RpcError, RpcErrorKind},
 };
 use meh_proto::id::ProjectId;

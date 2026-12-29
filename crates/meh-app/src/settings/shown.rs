@@ -18,15 +18,15 @@ use meh_link::{
         devices::GetLoad,
         extensions::{
             GetExtension, GetExtensions,
-            shown::{Extensions, Page as PageOfOne},
+            view_model::{ExtensionPageView as PageOfOne, ExtensionsView},
         },
-        guide::{GetProjectGuide, ProjectGuide},
+        project_guide::{GetProjectGuide, ProjectGuide},
         provider_keys::{GetKeysCredit, GetKeysModels, KeysModels},
         threads::{ArchivedThreads, ListArchived},
         tools::GetConnectorTools,
         usage::UsageKept,
     },
-    shared::Whose,
+    shared::ToolOwner,
     system_load::LoadReport,
 };
 use meh_proto::{
@@ -218,7 +218,7 @@ impl Shell {
         self.fields.shown.offers.now(&OffersFor(used_in))
     }
 
-    pub(super) fn page_of_connector(&self, connector: Whose) -> Option<Arc<ConnectorPage>> {
+    pub(super) fn page_of_connector(&self, connector: ToolOwner) -> Option<Arc<ConnectorPage>> {
         let shown = &self.fields.shown;
         let _ = shown.tools.now(&GetConnectorTools { connector });
         shown.pages.now(&GetConnector { connector }).here().cloned()
@@ -229,7 +229,7 @@ impl Shell {
         self.fields.shown.tools.asks_again();
     }
 
-    pub fn extensions(&self) -> Shows<Extensions> {
+    pub fn extensions(&self) -> Shows<ExtensionsView> {
         self.fields.shown.extensions.now(&GetExtensions {})
     }
 

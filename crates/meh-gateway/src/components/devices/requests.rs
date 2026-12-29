@@ -10,8 +10,8 @@ use meh_link::{
     api::{
         WorkerInfo,
         devices::{GetCloneFolders, GetDebugReport, GetLoad, GetReport, UseCloneFolder},
-        for_worker::{CloneTo, DebugReport, Diagnose, KnownCloneFolders},
-        order,
+        gateway_rpc,
+        worker_commands::{CloneTo, DebugReport, Diagnose, KnownCloneFolders},
     },
     release::VERSION,
     rpc::read,
@@ -97,7 +97,7 @@ pub async fn get_debug_report(
                 return (name, "Offline".to_owned());
             }
             let command = DebugReport {}.into();
-            let what = order::Worker { command }.into();
+            let what = gateway_rpc::Worker { command }.into();
             let said = gateway.ask_device(&caller, device, None, what, REPORTS_WITHIN);
             let said = said.await.and_then(|said| Ok(read::<DebugReport>(said)?));
             (name, said.unwrap_or_else(|why| format!("No report: {why}")))

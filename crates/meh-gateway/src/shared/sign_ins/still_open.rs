@@ -6,7 +6,7 @@ use crate::{
         stored_values::{self, ValueKind},
     },
 };
-use meh_link::shared::Whose;
+use meh_link::shared::ToolOwner;
 use std::collections::BTreeMap;
 
 const STILL_OPEN: Kinds = Kinds {
@@ -16,7 +16,7 @@ const STILL_OPEN: Kinds = Kinds {
 const MOST_OF_ONE: usize = 16;
 
 type Until = Option<u64>;
-pub(super) type StillOpen = BTreeMap<Whose, BTreeMap<u64, Until>>;
+pub(super) type StillOpen = BTreeMap<ToolOwner, BTreeMap<u64, Until>>;
 
 pub(super) fn load(tx: &Tx) -> Result<StillOpen> {
     STILL_OPEN.load(tx)
@@ -30,24 +30,24 @@ pub(super) struct Exchanges {
 
 #[derive(Clone, Debug, PartialEq)]
 struct Exchange {
-    whose: Whose,
+    whose: ToolOwner,
     left: Option<u64>,
 }
 
 impl Exchanges {
-    pub(super) fn begins(&mut self, whose: Whose) -> u64 {
+    pub(super) fn begins(&mut self, whose: ToolOwner) -> u64 {
         self.last += 1;
         let left = None;
         self.under_way.insert(self.last, Exchange { whose, left });
         self.last
     }
 
-    pub(super) fn is_under_way(&self, whose: Whose) -> bool {
+    pub(super) fn is_under_way(&self, whose: ToolOwner) -> bool {
         self.under_way.values().any(|its| its.whose == whose)
     }
 }
 
-pub(super) fn whose(all: &StillOpen, now: u64) -> impl Iterator<Item = Whose> {
+pub(super) fn whose(all: &StillOpen, now: u64) -> impl Iterator<Item = ToolOwner> {
     let is_open = move |until: &Until| until.is_none_or(|until| until > now);
     let open = all.iter().filter(move |(_, all)| all.values().any(is_open));
     open.map(|(id, _)| *id)
@@ -55,7 +55,7 @@ pub(super) fn whose(all: &StillOpen, now: u64) -> impl Iterator<Item = Whose> {
 
 pub(super) fn changes<T>(
     step: &mut Step,
-    whose: Whose,
+    whose: ToolOwner,
     change: impl FnOnce(&mut BTreeMap<u64, Until>) -> T,
 ) -> Result<T> {
     let all = &step.mine::<State>().still_open;
@@ -83,14 +83,14 @@ fn leaves(all: &mut BTreeMap<u64, Until>, until: Until) -> u64 {
     number
 }
 
-pub(super) fn is_left(step: &mut Step, whose: Whose, until: Until) -> Result<()> {
+pub(super) fn is_left(step: &mut Step, whose: ToolOwner, until: Until) -> Result<()> {
     if is_there(step.settings(), whose) {
         changes(step, whose, |all| leaves(all, until))?;
     }
     Ok(())
 }
 
-pub(super) fn is_left_under_way(step: &mut Step, whose: Whose) -> Result<()> {
+pub(super) fn is_left_under_way(step: &mut Step, whose: ToolOwner) -> Result<()> {
     let under_way = &step.mine::<State>().exchanges.under_way;
     let its = under_way.iter();
     let its = its.filter(|(_, its)| its.whose == whose && its.left.is_none());

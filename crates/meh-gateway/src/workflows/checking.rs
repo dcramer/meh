@@ -8,7 +8,7 @@ use meh_link::{
         skills::CheckSkills,
         updates::{CheckForUpdates, FoundSkills, FoundUpdates, LookForRelease},
     },
-    shared::SkillsFrom,
+    shared::SkillOrigin,
 };
 use std::{collections::BTreeMap, time::Duration};
 use tokio::{
@@ -27,7 +27,7 @@ type Listed = BTreeMap<String, Option<String>>;
 fn listed(gateway: &Gateway, repository: &str) -> (Listed, bool) {
     gateway.with(|core| {
         let view = core.view();
-        let from = SkillsFrom::Repository(repository.to_owned());
+        let from = SkillOrigin::Repository(repository.to_owned());
         let source = view.index().skill_source(&from);
         let skills = source.into_iter().flat_map(|its| &its.skills);
         let skills = skills.map(|its| (its.id.clone(), its.sum.clone()));

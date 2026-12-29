@@ -22,9 +22,10 @@ use axum::{
 };
 use meh_link::{
     api::{
-        Hidden, Scope, What, WorkerInfo, ask,
+        GatewayRequest, Hidden, Scope, WorkerInfo,
         exports::{RemoveExport, SetExport, TryExport},
         usage::{Ended, TurnUsed},
+        worker_rpc,
     },
     shared::{ExportTo, State},
 };
@@ -165,7 +166,7 @@ impl Office {
             ..turn
         }];
         let ledger = "ledger".to_owned();
-        let used = ask::TurnsUsed { ledger, turns };
+        let used = worker_rpc::TurnsUsed { ledger, turns };
         AgentGateway::new(gateway.clone(), self.worker.id)
             .record_turns(&used)
             .unwrap();
@@ -198,14 +199,16 @@ impl Office {
 
     async fn is_read(&mut self, turn: Turn, waits: bool) {
         let gateway = self.bench.gateway.clone();
-        let order = self.worker.is_asked(|it| matches!(it, What::Turn(_)));
+        let order = self
+            .worker
+            .is_asked(|it| matches!(it, GatewayRequest::Turn(_)));
         let order = order.await;
         self.worker.answers(&gateway, order, &Some(turn));
         if waits {
             return;
         }
         let read = self.worker.is_asked(|it| match it {
-            What::Read(read) => !read.brief && read.after == 0,
+            GatewayRequest::Read(read) => !read.brief && read.after == 0,
             _ => false,
         });
         let order = read.await;
@@ -379,7 +382,7 @@ async fn a_device_thats_off_keeps_its_turns_until_its_back_and_a_deleted_thread_
     let sending = tokio::spawn(send(gateway.clone()));
     office
         .worker
-        .is_asked(|it| matches!(it, What::Turn(_)))
+        .is_asked(|it| matches!(it, GatewayRequest::Turn(_)))
         .await;
     gateway.unlink(office.worker.id, office.worker.link);
     let did = meh_testing::soon(sending).await.unwrap();
@@ -409,7 +412,9 @@ async fn one_thats_refused_never_leaves_another_behind() {
         checked_out: None,
     };
     office.is_read(turn, false).await;
-    let asked = office.worker.is_asked(|it| matches!(it, What::Turn(_)));
+    let asked = office
+        .worker
+        .is_asked(|it| matches!(it, GatewayRequest::Turn(_)));
     asked.await;
     gateway.unlink(office.worker.id, office.worker.link);
     let failed = meh_testing::soon(sending).await.unwrap().unwrap_err();

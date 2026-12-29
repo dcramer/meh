@@ -1,6 +1,6 @@
 use super::*;
 use meh_daemon_common::mcp::{Client, Elicitation, Era, Hidden, Place, Start};
-use meh_link::api::order::Elicit;
+use meh_link::api::gateway_rpc::Elicit;
 use serde_json::{Value, json};
 
 fn single(thread: ThreadId, call: QuestionId) -> Elicit {
@@ -162,7 +162,7 @@ async fn an_out_of_order_withdrawal_only_cancels_its_own_form() {
     let thread = bench.thread("one").await;
     bench.started().await;
     let call = bench.worker.connector_call(thread);
-    let cancel = meh_link::api::order::CancelElicitation {
+    let cancel = meh_link::api::gateway_rpc::CancelElicitation {
         thread,
         call: call.id,
         sequence: 1,

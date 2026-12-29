@@ -5,7 +5,7 @@ use crate::{
         Around, AskToRun, METHOD, NO_PROXY_VARS, Run, proxies, proxy::connect_keepalive, shim,
     },
 };
-use meh_link::api::door::is_off_there;
+use meh_link::api::command_proxy::is_off_there;
 use rustix::io::{FdFlags, fcntl_setfd};
 use serde_json::json;
 use std::{

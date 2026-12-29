@@ -13,11 +13,11 @@ use meh_daemon_common::{
     },
 };
 use meh_link::{
-    api::{connector_skills::ListedSkill, order::CopyOfSkill, tools::ConnectorTools},
+    api::{connector_skills::ListedSkill, gateway_rpc::CopyOfSkill, tools::ConnectorTools},
     icons::sum_of,
     placement,
     rpc::{RpcErrorKind, read},
-    shared::{SkillsFrom, State as Settings, Whose},
+    shared::{SkillOrigin, State as Settings, ToolOwner},
 };
 use meh_proto::id::{ConnectorId, DeviceId};
 use std::{
@@ -30,7 +30,7 @@ const NOT_LET_IN: &str = "its connector isn't signed in, or lacks a key";
 const ANSWERS_WITHIN: Duration = Duration::from_secs(2 * 60);
 pub(super) const NOBODY_ONLINE: &str = "no device that could use it is online";
 
-pub(super) type AllListed = BTreeMap<Whose, Arc<Listed>>;
+pub(super) type AllListed = BTreeMap<ToolOwner, Arc<Listed>>;
 
 pub struct HasSkills {
     pub mark: Option<String>,
@@ -91,7 +91,7 @@ pub(super) fn learned_before(view: &mut View) {
     view.mine_mut::<State>().skills = all;
 }
 
-pub(super) fn learn(step: &mut Step, whose: Whose, tools: &ConnectorTools) {
+pub(super) fn learn(step: &mut Step, whose: ToolOwner, tools: &ConnectorTools) {
     let now = listed(tools).map(Arc::new);
     if step.mine::<State>().skills.get(&whose) == now.as_ref() {
         return;
@@ -114,9 +114,9 @@ pub(super) fn forget(step: &mut Step) {
     });
 }
 
-pub(super) fn addresses(view: &View, whose: Whose) -> BTreeSet<String> {
+pub(super) fn addresses(view: &View, whose: ToolOwner) -> BTreeSet<String> {
     let asked = view.index().state.addresses_of(whose);
-    let from = SkillsFrom::Connector(whose);
+    let from = SkillOrigin::Connector(whose);
     let known = view
         .index()
         .skill_source(&from)
@@ -129,29 +129,29 @@ pub(super) fn addresses(view: &View, whose: Whose) -> BTreeSet<String> {
         .collect()
 }
 
-pub(super) fn with_some(view: &View) -> BTreeSet<Whose> {
+pub(super) fn with_some(view: &View) -> BTreeSet<ToolOwner> {
     let listed = view.mine::<State>().skills.iter();
     let have_some = listed.filter(|(_, its)| !its.skills.is_empty() || its.has_more);
     let sources = view.index().skill_sources.iter();
     let known = sources.filter_map(|its| match its.from {
-        SkillsFrom::Connector(whose) => Some(whose),
-        SkillsFrom::Repository(_) => None,
+        SkillOrigin::Connector(whose) => Some(whose),
+        SkillOrigin::Repository(_) => None,
     });
     have_some.map(|(whose, _)| *whose).chain(known).collect()
 }
 
-fn address(settings: &Settings, whose: Whose) -> Option<String> {
+fn address(settings: &Settings, whose: ToolOwner) -> Option<String> {
     match whose {
-        Whose::Connector(id) => Some(settings.connectors.get(&id)?.server.mark()),
-        Whose::Extension(_) => Some(serving::of(settings, whose)?.server.mark()),
+        ToolOwner::Connector(id) => Some(settings.connectors.get(&id)?.server.mark()),
+        ToolOwner::Extension(_) => Some(serving::of(settings, whose)?.server.mark()),
     }
 }
 
-fn who_lists(view: &View, whose: Whose) -> Option<DeviceId> {
+fn who_lists(view: &View, whose: ToolOwner) -> Option<DeviceId> {
     view.mine::<State>().tools.get(&whose.connector()?)?.by
 }
 
-fn mark(view: &View, whose: Whose, address: &str) -> String {
+fn mark(view: &View, whose: ToolOwner, address: &str) -> String {
     let sign_in = sign_ins::of(view, whose);
     let signed_in = (sign_in.is_some(), sign_in.and_then(|its| its.since_ms));
     let keys = whose
@@ -166,11 +166,11 @@ fn mark(view: &View, whose: Whose, address: &str) -> String {
     sum_of(&serde_json::to_vec(&what).unwrap_or_default())
 }
 
-pub fn everyone(view: &View) -> Vec<Whose> {
+pub fn everyone(view: &View) -> Vec<ToolOwner> {
     serving::everyone(&view.index().state).collect()
 }
 
-pub fn has_skills(view: &View, whose: Whose) -> Option<HasSkills> {
+pub fn has_skills(view: &View, whose: ToolOwner) -> Option<HasSkills> {
     let address = address(&view.index().state, whose)?;
     let is_let_in = serving::gives_skills(view, whose);
     let cant_send = match is_let_in {
@@ -188,7 +188,7 @@ pub fn has_skills(view: &View, whose: Whose) -> Option<HasSkills> {
     })
 }
 
-pub fn without_secrets(view: &View, whose: Whose, text: &str) -> String {
+pub fn without_secrets(view: &View, whose: ToolOwner, text: &str) -> String {
     serving::hidden(view, whose).out_of(text)
 }
 
@@ -202,7 +202,7 @@ fn that_have_it(view: &View, connector: ConnectorId) -> Vec<DeviceId> {
         .collect()
 }
 
-fn can_send(view: &View, whose: Whose) -> bool {
+fn can_send(view: &View, whose: ToolOwner) -> bool {
     let is_service = serving::of(&view.index().state, whose).is_some();
     let on_a_device = |id| !that_have_it(view, id).is_empty();
     is_service || whose.connector().is_some_and(on_a_device)
@@ -210,13 +210,13 @@ fn can_send(view: &View, whose: Whose) -> bool {
 
 pub async fn copy_of_a_skill(
     gateway: &Gateway,
-    whose: Whose,
+    whose: ToolOwner,
     uri: &str,
     sum: &str,
 ) -> std::result::Result<Copy, NotWhole> {
     let is_service = gateway.with(|core| serving::of(&core.view().index().state, whose).is_some());
     match whose {
-        Whose::Connector(id) if !is_service => {
+        ToolOwner::Connector(id) if !is_service => {
             let copy = from_a_device(gateway, id, uri, sum).await;
             copy.map_err(|why| match why {
                 NotWhole::Because(why)
@@ -284,7 +284,7 @@ async fn from_a_device(
     })
 }
 
-pub(super) fn is_there(settings: &Settings, whose: Whose) -> Result<()> {
+pub(super) fn is_there(settings: &Settings, whose: ToolOwner) -> Result<()> {
     let its = address(settings, whose);
     its.map(drop).ok_or_else(was_removed)
 }

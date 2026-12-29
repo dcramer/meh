@@ -7,7 +7,7 @@ use gpui_kit::*;
 use meh_link::{
     api::settings::{self, Change},
     placement,
-    shared::{SkillsFrom, SourceMark, State},
+    shared::{SkillOrigin, SourceHash, State},
 };
 use meh_proto::id::{DeviceId, ProfileId, ProjectId};
 use std::rc::Rc;
@@ -15,16 +15,16 @@ use std::rc::Rc;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Grouped {
     Profile(ProfileId),
-    Skills(SourceMark),
+    Skills(SourceHash),
     Device(DeviceId),
     Project(ProjectId),
 }
 
 pub type PickGroup = Rc<dyn Fn(&mut Shell, Option<String>, &mut Context<Shell>)>;
 
-fn repository(state: &State, mark: SourceMark) -> Option<&String> {
+fn repository(state: &State, mark: SourceHash) -> Option<&String> {
     let mut all = state.skills.keys();
-    all.find(|its| SkillsFrom::Repository((*its).clone()).as_mark() == mark)
+    all.find(|its| SkillOrigin::Repository((*its).clone()).as_mark() == mark)
 }
 
 impl Grouped {

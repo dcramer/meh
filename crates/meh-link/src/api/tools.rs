@@ -1,5 +1,5 @@
 use super::{connector_skills::ListedSkill, endpoint::endpoint};
-use crate::shared::Whose;
+use crate::shared::ToolOwner;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -74,7 +74,7 @@ fn is_none_of_them(count: &usize) -> bool {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GetConnectorTools {
-    pub connector: Whose,
+    pub connector: ToolOwner,
 }
 
 endpoint!(GetConnectorTools: GET "/v2/connectors/{connector}/tools" (connector), Admin => ConnectorTools);

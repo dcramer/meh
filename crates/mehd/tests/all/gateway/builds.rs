@@ -2,15 +2,16 @@ use super::*;
 use meh_daemon_common::update::Updater;
 use meh_link::{
     api::{
-        AskedUpdate, NewVersion, Report, UpdateThere, What, WorkerInfo,
+        AskedUpdate, GatewayRequest, NewVersion, Report, UpdateThere, WorkerInfo,
         agents::{AgentFile, AskForAgent},
-        for_worker, order,
+        gateway_rpc,
         settings::Change,
         updates::{
             Act, Again, Blocked, CheckAgent, CheckForUpdates, Failing, GetBuildPart,
-            GetBuildsToJoin, GiveBuildPart, Of, OfferBuilds, Stage, Underway, UpdateAgent,
-            UpdateAgents, UpdateDevices, UpdateState, Updating, UseChannel,
+            GetBuildsToJoin, GiveBuildPart, OfferBuilds, Stage, UpdateAgent, UpdateAgents,
+            UpdateDevices, UpdateProgress, UpdateState, UpdateTarget, Updating, UseChannel,
         },
+        worker_commands,
     },
     build::{Build, PART, Running as Runs, hex, pack, unpack},
     release::{BuildNumber, Channel, Feed},
@@ -207,7 +208,7 @@ impl Fake {
         let task = tokio::spawn(async move {
             let mut coming: Option<(Build, Vec<u8>)> = None;
             while let Some(asked) = orders.recv().await {
-                let What::Worker(order::Worker { command }) = asked.what else {
+                let GatewayRequest::Worker(gateway_rpc::Worker { command }) = asked.what else {
                     continue;
                 };
                 let mut after = None;
@@ -216,7 +217,7 @@ impl Fake {
                     WorkerCommand::TakeBuild(_) if how == How::Refuses => {
                         Err("the disk is full".to_owned().into())
                     }
-                    WorkerCommand::TakeBuild(for_worker::TakeBuild { build }) => {
+                    WorkerCommand::TakeBuild(worker_commands::TakeBuild { build }) => {
                         coming = Some((build, vec![]));
                         Ok(Value::Null)
                     }
@@ -397,8 +398,8 @@ async fn a_build_that_arrives_shows_on_the_gateway() {
     part(&group.app, &darwin, 0).await.unwrap();
     assert_eq!(group.own.is(), arriving(50));
     let index = group.app.ask(GetIndex::OURS).await.unwrap();
-    let going = Underway {
-        of: Of::Device {
+    let going = UpdateProgress {
+        of: UpdateTarget::Device {
             device: group.own.id,
         },
         is: Stage::Going,

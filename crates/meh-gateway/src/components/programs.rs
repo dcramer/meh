@@ -16,9 +16,9 @@ use crate::{
 use finding::{From, Said};
 use meh_daemon_common::agent_releases::{ReleaseSources, release_policy::ReleasePolicy};
 use meh_link::{
-    api::work::{Key, Kind},
+    api::background_jobs::{JobKey, JobKind},
     release::Version,
-    shared::{self, NewerCommands},
+    shared::{self, CommandUpdates},
 };
 use meh_proto::profile::Harness;
 use std::{collections::BTreeMap, time::Duration};
@@ -57,7 +57,7 @@ pub struct Most {
 pub struct State {
     sources: ReleaseSources,
     agents: agents::Known,
-    waiting: NewerCommands,
+    waiting: CommandUpdates,
     most: Most,
 }
 
@@ -81,8 +81,8 @@ impl Most {
 }
 
 impl Followed {
-    fn key(&self) -> Key {
-        Key::new(Kind::Programs, &*self.mark)
+    fn key(&self) -> JobKey {
+        JobKey::new(JobKind::Programs, &*self.mark)
     }
 
     fn as_it_is_in(&self, state: &shared::State) -> Option<Self> {
@@ -151,7 +151,7 @@ pub fn follow(view: &mut View) {
     let to_take: Vec<_> = commands::to_take(view).iter().map(Followed::key).collect();
     view.work(|work| {
         let keys = all.iter().map(Followed::key).collect();
-        work.keep_only(Kind::Programs, &keys);
+        work.keep_only(JobKind::Programs, &keys);
         for its in all {
             let job = Job {
                 key: its.key(),

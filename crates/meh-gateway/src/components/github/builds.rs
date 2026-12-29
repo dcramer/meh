@@ -13,8 +13,9 @@ use crate::{
     shared::github::Pace,
 };
 use meh_link::api::{
-    Index, order,
-    work::{Key, Kind},
+    Index,
+    background_jobs::{JobKey, JobKind},
+    gateway_rpc,
 };
 use meh_proto::{
     ci_watch::{BuildStatus, WatchTarget},
@@ -34,8 +35,8 @@ pub struct Builds {
 
 type Wanted = BTreeMap<WatchTarget, BTreeSet<DeviceId>>;
 
-fn key() -> Key {
-    Key::new(Kind::PullRequests, "builds")
+fn key() -> JobKey {
+    JobKey::new(JobKind::PullRequests, "builds")
 }
 
 fn waited_for(summary: &Summary) -> impl Iterator<Item = (WaitId, &WatchTarget)> {
@@ -143,7 +144,7 @@ async fn looks(gateway: Gateway, _: String) -> Did {
             for worker in all.get(&built.of).into_iter().flatten() {
                 let is = Box::new(built.clone());
                 let at_ms = look.asked_ms;
-                view.send(*worker, order::Checked { at_ms, is });
+                view.send(*worker, gateway_rpc::Checked { at_ms, is });
             }
         }
     });

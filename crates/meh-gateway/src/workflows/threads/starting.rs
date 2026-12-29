@@ -21,8 +21,8 @@ use crate::{
 use meh_daemon_common::{blob_extraction::extract, thread_validation::validate_initial_message};
 use meh_link::{
     api::{
-        Commits, HeldMessage, Index, StartThread, Starting, What, WorkerInfo, agents, order,
-        parcels::Parcel, threads::StartedThread,
+        Commits, GatewayRequest, HeldMessage, Index, StartThread, Starting, WorkerInfo, agents,
+        file_transfer::FileBundle, gateway_rpc, threads::StartedThread,
     },
     habitat::{HabitatKind, Wanted},
     placement::{self, PlacementError, PlacementErrorKind, PlacementRequest},
@@ -39,7 +39,7 @@ struct Goes {
     thread: ThreadId,
     device: DeviceId,
     is_new: bool,
-    order: What,
+    order: GatewayRequest,
     within: Duration,
 }
 
@@ -76,7 +76,7 @@ fn places(
     core: &mut Core,
     mut start: StartThread,
     from: Option<Commits>,
-    parcel: Option<Parcel>,
+    parcel: Option<FileBundle>,
 ) -> Result<Goes> {
     let view = core.view();
     view.still_works()?;
@@ -143,7 +143,7 @@ fn places(
         within: long_enough_for(parcel.as_ref()),
         order: ordered(
             habitat,
-            order::Start {
+            gateway_rpc::Start {
                 start: Box::new(start),
                 from,
                 extension,
@@ -154,10 +154,10 @@ fn places(
     })
 }
 
-fn ordered(habitat: HabitatKind, start: order::Start) -> What {
+fn ordered(habitat: HabitatKind, start: gateway_rpc::Start) -> GatewayRequest {
     match habitat {
         HabitatKind::Worktree => start.into(),
-        HabitatKind::Sandbox | HabitatKind::Unknown => order::StartInSandbox { start }.into(),
+        HabitatKind::Sandbox | HabitatKind::Unknown => gateway_rpc::StartInSandbox { start }.into(),
     }
 }
 
@@ -189,7 +189,7 @@ fn has_answered(core: &mut Core, placed: &Goes, passed: Passed) -> Result<Device
         });
         log_error("couldn't note that a thread didn't start", noted);
     }
-    read::<order::Start>(passed.answer?)?;
+    read::<gateway_rpc::Start>(passed.answer?)?;
     Ok(device)
 }
 
@@ -198,7 +198,7 @@ pub async fn starts(
     by: Option<DeviceId>,
     start: StartThread,
     from: Option<Commits>,
-    parcel: Option<Parcel>,
+    parcel: Option<FileBundle>,
 ) -> Result<DeviceId> {
     let goes = gateway.with(|core| places(core, start, from, parcel))?;
     let (device, order) = (goes.device, goes.order.clone());

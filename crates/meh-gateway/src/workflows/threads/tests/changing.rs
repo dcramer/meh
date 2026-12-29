@@ -9,7 +9,7 @@ use crate::{
 };
 use meh_link::api::{
     WorkerCommand,
-    extensions::SetsUp,
+    extensions::SetupNote,
     threads::{
         CancelWait, ChooseModel, ClearGoal, DismissQuestion, DontResume, EditGoal, KeepNote,
         PinThread, RenameThread, ResumeGoal,
@@ -237,7 +237,7 @@ async fn a_message_waits_until_its_thread_was_told_not_to_resume() {
     ] {
         let order = home.near.is_asked(is_told(command)).await;
         meh_testing::comes_to_rest().await;
-        let is_message = |what: &What| matches!(what, What::Thread(its) if matches!(its.command, ForThread::ThreadCommand(ThreadCommand::Send { .. })));
+        let is_message = |what: &GatewayRequest| matches!(what, GatewayRequest::Thread(its) if matches!(its.command, ThreadRequest::ThreadCommand(ThreadCommand::Send { .. })));
         assert!(home.near.wasnt_asked(is_message));
         home.near.answers(&home.gateway, order, &Value::Null);
     }
@@ -280,7 +280,7 @@ async fn a_question_dismissed_while_its_device_is_off_is_gone_at_once_and_told_b
     let command = ThreadCommand::DismissQuestion { question };
     let order = home.near.is_asked(is_told(command)).await;
     meh_testing::comes_to_rest().await;
-    let is_message = |what: &What| matches!(what, What::Thread(its) if matches!(its.command, ForThread::ThreadCommand(ThreadCommand::Send { .. })));
+    let is_message = |what: &GatewayRequest| matches!(what, GatewayRequest::Thread(its) if matches!(its.command, ThreadRequest::ThreadCommand(ThreadCommand::Send { .. })));
     assert!(home.near.wasnt_asked(is_message));
     home.near.answers(&home.gateway, order, &Value::Null);
     home.near
@@ -339,7 +339,7 @@ async fn a_goal_changed_and_cleared_while_its_device_is_off_is_only_cleared_befo
         .near
         .is_asked(is_told(ThreadCommand::ClearGoal { goal }))
         .await;
-    let is_other = |what: &What| matches!(what, What::Thread(its) if matches!(its.command, ForThread::ThreadCommand(ThreadCommand::Send { .. } | ThreadCommand::EditGoal { .. } | ThreadCommand::ResumeGoal { .. })));
+    let is_other = |what: &GatewayRequest| matches!(what, GatewayRequest::Thread(its) if matches!(its.command, ThreadRequest::ThreadCommand(ThreadCommand::Send { .. } | ThreadCommand::EditGoal { .. } | ThreadCommand::ResumeGoal { .. })));
     meh_testing::comes_to_rest().await;
     assert!(home.near.wasnt_asked(is_other));
     home.near.answers(&home.gateway, order, &Value::Null);
@@ -385,7 +385,7 @@ async fn a_device_that_keeps_no_goals_never_gets_the_command() {
     }
     assert!(
         home.near
-            .wasnt_asked(|what| matches!(what, What::Thread(_)))
+            .wasnt_asked(|what| matches!(what, GatewayRequest::Thread(_)))
     );
 }
 
@@ -478,7 +478,7 @@ async fn a_device_that_went_back_to_keeping_no_goals_still_gets_messages() {
     its.goal = None;
     let its = [(thread, its)];
     home.comes_back_with(&its);
-    let is_said = |what: &What| matches!(what, What::Thread(its) if matches!(its.command, ForThread::ThreadCommand(ThreadCommand::Send { .. })));
+    let is_said = |what: &GatewayRequest| matches!(what, GatewayRequest::Thread(its) if matches!(its.command, ThreadRequest::ThreadCommand(ThreadCommand::Send { .. })));
     home.near.is_asked(is_said).await;
 }
 
@@ -502,7 +502,7 @@ async fn a_later_pause_is_left_alone() {
     later.apply(&Event { seq, at_ms, kind }).unwrap();
     home.comes_back_with(&[(home.start.id, later)]);
     meh_testing::until(async || home.still_owed(), |owed| *owed == 0).await;
-    let about_a_pause = |what: &What| matches!(what, What::Thread(its) if matches!(its.command, ForThread::ThreadCommand(ThreadCommand::DontResume { .. })));
+    let about_a_pause = |what: &GatewayRequest| matches!(what, GatewayRequest::Thread(its) if matches!(its.command, ThreadRequest::ThreadCommand(ThreadCommand::DontResume { .. })));
     assert!(home.near.wasnt_asked(about_a_pause));
     assert!(home.listed().summary.pause().unwrap().goes_on);
     let (thread, until_ms) = (home.start.id, Some(7));
@@ -590,7 +590,7 @@ async fn a_message_waits_for_the_model_you_chose_before_it() {
     home.chooses("other").await.unwrap();
     home.writes(None).await.unwrap();
     home.comes_back_with(&[(home.start.id, home.its())]);
-    let is_choosing = |what: &What| {
+    let is_choosing = |what: &GatewayRequest| {
         assert!(!message(*WRITTEN)(what), "it went to the model before");
         let choice = model("other");
         is_told(ThreadCommand::Choose { choice })(what)
@@ -618,7 +618,7 @@ async fn what_you_read_or_archive_isnt_marked_unread_later() {
         let mut its = home.its();
         its.archived = (!is_read).then_some(Archived::ByHand);
         home.comes_back_with(&[(home.start.id, its)]);
-        let is_pinning = |what: &What| {
+        let is_pinning = |what: &GatewayRequest| {
             assert!(!is_told(ThreadCommand::Unread)(what));
             is_told(ThreadCommand::Pin { pinned: true })(what)
         };
@@ -674,15 +674,15 @@ async fn a_change_that_waited_doesnt_undo_a_newer_one() {
 #[tokio::test]
 async fn a_device_is_checked_again_once_the_agent_that_sets_it_up_stops() {
     let mut home = Home::new();
-    let sets_up = SetsUp {
+    let sets_up = SetupNote {
         extension: "own:phone".to_owned(),
         installation: None,
         devices: [home.near.id, home.far.id].into(),
     };
-    let is_checked = |what: &What| {
+    let is_checked = |what: &GatewayRequest| {
         matches!(
             what,
-            What::Worker(worker)
+            GatewayRequest::Worker(worker)
                 if matches!(&worker.command, WorkerCommand::CheckExtension(its)
                     if its.extension == "own:phone")
         )
@@ -748,6 +748,6 @@ async fn a_goal_command_that_cant_work_is_refused_before_anything_starts() {
     }
     let index = home.gateway.index();
     assert!(index.starting.is_empty() && index.held_messages.is_empty());
-    let is_told = |what: &What| matches!(what, What::Thread(_));
+    let is_told = |what: &GatewayRequest| matches!(what, GatewayRequest::Thread(_));
     assert!(home.near.wasnt_asked(is_told));
 }

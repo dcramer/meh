@@ -11,7 +11,7 @@ use meh_link::{
         connectors::{EXPIRED, OfferFrom},
         skill_sources::SkillIsNow,
     },
-    shared::{SkillsFrom, SourceMark, Whose},
+    shared::{SkillOrigin, SourceHash, ToolOwner},
 };
 use meh_proto::{
     extension::ExtensionId,
@@ -32,8 +32,8 @@ pub struct SetupFailed {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LeadsTo {
-    Skills(SourceMark),
-    Whose(Whose),
+    Skills(SourceHash),
+    Whose(ToolOwner),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,7 +82,7 @@ pub fn setup_failed(index: &Index, project: ProjectId) -> Option<SetupFailed> {
     })
 }
 
-pub fn sign_in_problems(index: &Index, project: ProjectId) -> Vec<(Whose, String)> {
+pub fn sign_in_problems(index: &Index, project: ProjectId) -> Vec<(ToolOwner, String)> {
     let on = connectors::differing_in(index, project)
         .into_iter()
         .filter(|it| it.is_on);
@@ -138,14 +138,14 @@ pub fn shared_skills(index: &Index, project: ProjectId) -> Shared {
     let extensions: BTreeSet<_> = extensions(index, project).collect();
     let all = skills::sources(index).into_iter().filter_map(|it| {
         let is_for_every = match &it.is.from {
-            SkillsFrom::Repository(repository) => {
+            SkillOrigin::Repository(repository) => {
                 repositories.get(&**repository)?;
                 it.only_for.is_none()
             }
-            SkillsFrom::Connector(whose) => {
+            SkillOrigin::Connector(whose) => {
                 let is_there = match whose {
-                    Whose::Connector(id) => its?.connectors.contains(id),
-                    Whose::Extension(id) => extensions.contains(id),
+                    ToolOwner::Connector(id) => its?.connectors.contains(id),
+                    ToolOwner::Extension(id) => extensions.contains(id),
                 };
                 let used_in = index.state.used_in(*whose)?;
                 if !is_there || used_in.differs_in(project, its?) || it.is.how_many_on() == 0 {
@@ -235,7 +235,7 @@ mod tests {
             settings::Change,
             skill_sources::{SkillSource, SourceSkill},
         },
-        shared::{Connector, For, McpServer, Project, Skills},
+        shared::{Connector, LegacyScope, McpServer, Project, Skills},
     };
     use meh_proto::id::{ConnectorId, DeviceId};
     use std::collections::BTreeMap;
@@ -247,9 +247,9 @@ mod tests {
             ..Project::default()
         };
         let all = [
-            ("Linear", For::Project(here)),
-            ("Notion", For::Group("Work".into())),
-            ("Figma", For::Every),
+            ("Linear", LegacyScope::Project(here)),
+            ("Notion", LegacyScope::Group("Work".into())),
+            ("Figma", LegacyScope::Every),
         ];
         for (at, (name, is_for)) in all.into_iter().enumerate() {
             let id = ConnectorId::made_at(at as u64 + 1);
@@ -327,7 +327,7 @@ mod tests {
         };
         index.skill_sources = vec![SkillSource {
             name: repository.clone(),
-            from: SkillsFrom::Repository(repository),
+            from: SkillOrigin::Repository(repository),
             is_trusted: false,
             takes_all: false,
             skills: vec![on("how"), on("why")],

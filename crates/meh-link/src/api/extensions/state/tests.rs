@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    api::{Listed, News, extensions::SetsUp, members::ReplaceDevice, settings::Change},
+    api::{Listed, News, extensions::SetupNote, members::ReplaceDevice, settings::Change},
     keys::DeviceKey,
     pairing::DeviceKind,
     shared::{Device, setting::Setting},
@@ -65,7 +65,7 @@ impl Bench {
         change.apply(&mut self.index.state, 1).unwrap();
     }
 
-    fn change(&self, runs_on: RunsOn) -> Change {
+    fn change(&self, runs_on: DeviceScope) -> Change {
         Change::RunExtensionOn {
             extension: PHONE.to_owned(),
             from: self.index.state.runs_on(PHONE).clone(),
@@ -73,7 +73,7 @@ impl Bench {
         }
     }
 
-    fn runs_on(&mut self, runs_on: RunsOn) {
+    fn runs_on(&mut self, runs_on: DeviceScope) {
         let change = self.change(runs_on);
         self.set(&change);
     }
@@ -142,14 +142,14 @@ fn one_that_isnt_chosen_has_no_tag_and_never_warns() {
     assert_eq!(bench.state().works_nowhere.as_deref(), Some("KVM"));
     bench.tick(first, true);
     assert!(!bench.state().needs_setup, "one of all of them works");
-    bench.runs_on(RunsOn::only([first, second]));
+    bench.runs_on(DeviceScope::only([first, second]));
     let state = bench.state();
     assert!(state.works_nowhere.is_none() && state.needs_setup, "picked");
     bench.tick(first, false);
     bench.tick(second, false);
     let state = bench.state();
     assert!(bench.chosen().is_empty() && !state.needs_setup);
-    assert_eq!(state.runs_on, Some(RunsOn::only([])));
+    assert_eq!(state.runs_on, Some(DeviceScope::only([])));
 }
 
 #[test]
@@ -174,12 +174,12 @@ fn an_older_workers_own_tag_goes_too() {
 fn a_menu_left_open_undoes_nobodys_choice() {
     let mut bench = Bench::checked();
     let [first, second] = ["atlas", "forge"].map(|it| bench.device(it, Works::READY, Check::Over));
-    let left_open = bench.change(RunsOn::only([first]));
+    let left_open = bench.change(DeviceScope::only([first]));
     bench.tick(second, false);
     let refused = left_open.apply(&mut bench.index.state, 1).unwrap_err();
     assert_eq!(refused.to_string(), "where it runs was just changed");
     assert_eq!(bench.chosen(), [first]);
-    bench.runs_on(RunsOn::EVERY);
+    bench.runs_on(DeviceScope::EVERY);
     bench.set(&left_open);
     bench.set(&left_open);
     assert_eq!(bench.chosen(), [first], "asked again after no answer");
@@ -191,13 +191,13 @@ fn a_device_that_an_older_gateway_removed_stops_no_choice() {
     let [first, second] = ["atlas", "forge"].map(|it| bench.device(it, Works::READY, Check::Over));
     let gone = DeviceId::made_at(9);
     let runs_on = &mut bench.index.state.runs_on;
-    runs_on.insert(PHONE.to_owned(), RunsOn::only([first, gone]));
+    runs_on.insert(PHONE.to_owned(), DeviceScope::only([first, gone]));
     bench.tick(second, true);
     assert_eq!(
         bench.index.state.runs_on(PHONE),
-        &RunsOn::only([first, second])
+        &DeviceScope::only([first, second])
     );
-    let never_there = bench.change(RunsOn::only([gone]));
+    let never_there = bench.change(DeviceScope::only([gone]));
     let refused = never_there.apply(&mut bench.index.state, 1);
     assert_eq!(
         refused,
@@ -209,7 +209,7 @@ fn a_device_that_an_older_gateway_removed_stops_no_choice() {
 fn a_device_thats_away_never_warns() {
     let mut bench = Bench::checked();
     let id = bench.device("atlas", missing("KVM"), Check::Over);
-    bench.runs_on(RunsOn::only([id]));
+    bench.runs_on(DeviceScope::only([id]));
     assert!(bench.state().needs_setup);
     bench.index.workers.get_mut(&id).unwrap().online = false;
     let state = bench.state();
@@ -239,7 +239,7 @@ fn a_tag_covers_who_gets_it_later() {
     let first = bench.device("atlas", Works::READY, Check::Over);
     let second = bench.device("forge", Works::READY, Check::Over);
     let tag = "gpu".to_owned();
-    bench.runs_on(RunsOn::tagged(tag.clone()));
+    bench.runs_on(DeviceScope::tagged(tag.clone()));
     assert!(bench.chosen().is_empty());
     let own = &mut bench.index.workers.get_mut(&first).unwrap().tags;
     own.insert(tag.clone());
@@ -249,12 +249,12 @@ fn a_tag_covers_who_gets_it_later() {
     assert_eq!(bench.chosen(), [first, second]);
     bench.tick(first, false);
     assert_eq!(bench.chosen(), [second]);
-    let refused = |runs_on: RunsOn| {
+    let refused = |runs_on: DeviceScope| {
         let change = bench.change(runs_on);
         change.apply(&mut bench.index.state.clone(), 1).is_err()
     };
     let tag = "toy:ready".to_owned();
-    assert!(refused(RunsOn::tagged(tag)));
+    assert!(refused(DeviceScope::tagged(tag)));
 }
 
 #[test]
@@ -273,16 +273,16 @@ fn only_a_mac_gets_what_needs_one() {
 fn a_choice_goes_with_its_device_and_its_extension() {
     let mut bench = Bench::checked();
     let [old, new] = ["old", "new"].map(|name| bench.device(name, Works::READY, Check::Over));
-    bench.runs_on(RunsOn::only([old]));
+    bench.runs_on(DeviceScope::only([old]));
     assert_eq!(bench.chosen(), [old]);
     bench.set(&ReplaceDevice { device: new, old });
     assert_eq!(bench.chosen(), [new]);
-    bench.runs_on(RunsOn::EVERY);
+    bench.runs_on(DeviceScope::EVERY);
     bench.tick(new, false);
     bench.index.state.remove_device(new);
     let runs_on = &bench.index.state.runs_on;
     assert!(runs_on.is_empty(), "nothing is left to say: {runs_on:?}");
-    bench.runs_on(RunsOn::tagged("gpu".to_owned()));
+    bench.runs_on(DeviceScope::tagged("gpu".to_owned()));
     let extension = PHONE.to_owned();
     bench.set(&Change::RemoveExtension { extension });
     assert!(bench.index.state.runs_on.is_empty());
@@ -293,7 +293,7 @@ fn whoever_sets_up_a_device_is_shown_until_its_ready() {
     let mut bench = Bench::checked();
     let [atlas, forge] =
         ["atlas", "forge"].map(|name| bench.device(name, missing("Xcode"), Check::Over));
-    let sets_up = SetsUp {
+    let sets_up = SetupNote {
         extension: PHONE.to_owned(),
         installation: None,
         devices: [atlas, forge].into(),

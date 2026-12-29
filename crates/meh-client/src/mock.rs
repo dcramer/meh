@@ -47,6 +47,7 @@ use meh_link::{
             ClearNotifications, FinishedUpdate, ListNotifications, Notification, NotificationPage,
             ReadNotifications, SeeNotifications,
         },
+        panel_unseen::MarkPanelSeen,
         permissions::{ApprovePermission, DeclinePermission, GetPermission},
         profiles::{AddProfile, GetAccounts, ProfileSource},
         projects::{AddProject, AddProjectFrom, AddedProject, RemoveProject},
@@ -73,7 +74,6 @@ use meh_link::{
             ClickInPanel, Clicked, Did, GetPanels, LookAtPage, LookAtPanel, NoteOpened,
             ReadThreadDetails, WaitForViews,
         },
-        whats_new::SeeInPanel,
     },
     archived::archived,
     client::{ClientError, Paired},
@@ -1134,8 +1134,8 @@ impl Mock {
                 }
                 reply(&())
             }
-            SeeInPanel::NAME => {
-                let asked: SeeInPanel = parse(body)?;
+            MarkPanelSeen::NAME => {
+                let asked: MarkPanelSeen = parse(body)?;
                 self.changes_listed(thread, |listed| listed.sees(&asked.what));
                 reply(&())
             }

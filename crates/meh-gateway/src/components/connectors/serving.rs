@@ -31,13 +31,13 @@ use meh_daemon_common::{
 use meh_link::{
     api::{
         ConnectorUse,
+        gateway_rpc::{CancelElicitation, Elicit},
         mcp::AskConnector,
-        order::{CancelElicitation, Elicit},
         tools::ConnectorTools,
     },
     placement,
     scoped_http::ScopedHttpClient,
-    shared::{McpServer, State as Settings, Whose},
+    shared::{McpServer, State as Settings, ToolOwner},
 };
 use meh_proto::id::{ConnectorId, DeviceId, ProjectId, ThreadId};
 use serde_json::{Value, json};
@@ -175,35 +175,35 @@ impl Services {
     }
 }
 
-pub(super) fn of(settings: &Settings, whose: Whose) -> Option<ServerConfig> {
+pub(super) fn of(settings: &Settings, whose: ToolOwner) -> Option<ServerConfig> {
     let serving = match whose {
-        Whose::Connector(id) => ServerConfig::from_connector(id, settings.connectors.get(&id)?),
-        Whose::Extension(id) => ServerConfig::from_service(settings, id)?,
+        ToolOwner::Connector(id) => ServerConfig::from_connector(id, settings.connectors.get(&id)?),
+        ToolOwner::Extension(id) => ServerConfig::from_service(settings, id)?,
     };
     serving.runs_through_gateway().then_some(serving)
 }
 
-pub(super) fn everyone(settings: &Settings) -> impl Iterator<Item = Whose> {
-    let connectors = settings.connectors.keys().map(|id| Whose::from(*id));
+pub(super) fn everyone(settings: &Settings) -> impl Iterator<Item = ToolOwner> {
+    let connectors = settings.connectors.keys().map(|id| ToolOwner::from(*id));
     let extensions = settings.extensions.iter();
     let extensions = extensions.filter(|(_, kept)| kept.service.is_some());
-    let extensions = extensions.filter_map(|(id, _)| id.parse().map(Whose::Extension).ok());
+    let extensions = extensions.filter_map(|(id, _)| id.parse().map(ToolOwner::Extension).ok());
     connectors.chain(extensions)
 }
 
-pub(super) fn is_on(settings: &Settings, whose: Whose) -> bool {
+pub(super) fn is_on(settings: &Settings, whose: ToolOwner) -> bool {
     let id = whose.extension();
     id.is_none_or(|id| settings.has_on(id.as_str()))
 }
 
-pub(super) fn described(view: &View, whose: Whose) -> Result<ConnectorTools> {
+pub(super) fn described(view: &View, whose: ToolOwner) -> Result<ConnectorTools> {
     let its = of(&view.index().state, whose).ok_or_else(was_removed)?;
     let learned = view.mine::<State>().services.learned(&its);
     let learned = learned.ok_or_else(|| GatewayError::Worker(NOBODY_LOOKED.into()))?;
     let is = ToolSummaries::of(&learned, &hidden(view, whose)).tools;
     Ok(match whose {
-        Whose::Connector(_) => is,
-        Whose::Extension(_) => ConnectorTools {
+        ToolOwner::Connector(_) => is,
+        ToolOwner::Extension(_) => ConnectorTools {
             sum: learned.version(),
             ..is
         },
@@ -230,15 +230,15 @@ pub(super) fn ends_whats_over(view: &View) {
     });
 }
 
-pub(super) fn can_be_asked(view: &View, whose: Whose) -> bool {
+pub(super) fn can_be_asked(view: &View, whose: ToolOwner) -> bool {
     of(&view.index().state, whose).is_none_or(|its| secrets_of(view, &its).is_ok())
 }
 
-fn needs_a_sign_in(settings: &Settings, whose: Whose) -> bool {
+fn needs_a_sign_in(settings: &Settings, whose: ToolOwner) -> bool {
     settings.signs_in(whose) || of(settings, whose).is_some_and(|its| its.signs_in())
 }
 
-pub(super) fn gives_skills(view: &View, whose: Whose) -> bool {
+pub(super) fn gives_skills(view: &View, whose: ToolOwner) -> bool {
     let settings = &view.index().state;
     let can_be_reached = match needs_a_sign_in(settings, whose) {
         true => sign_ins::lasts(view, whose),
@@ -247,7 +247,7 @@ pub(super) fn gives_skills(view: &View, whose: Whose) -> bool {
     is_on(settings, whose) && can_be_reached
 }
 
-pub(super) fn hidden(view: &View, whose: Whose) -> Hidden {
+pub(super) fn hidden(view: &View, whose: ToolOwner) -> Hidden {
     let its = of(&view.index().state, whose);
     let lent = || super::trying::lent(view, whose.connector()?).ok();
     let secrets = match its {
@@ -258,9 +258,9 @@ pub(super) fn hidden(view: &View, whose: Whose) -> Hidden {
     Hidden::new(secrets.values(), token.as_ref())
 }
 
-pub(super) fn unknown(view: &View) -> Vec<Whose> {
+pub(super) fn unknown(view: &View) -> Vec<ToolOwner> {
     let (index, services) = (view.index(), &view.mine::<State>().services);
-    let is_unknown = |whose: &Whose| {
+    let is_unknown = |whose: &ToolOwner| {
         let its = of(&index.state, *whose);
         its.is_some_and(|its| !services.known.contains_key(&its.key()))
             && can_be_asked(view, *whose)
@@ -285,10 +285,10 @@ pub(super) fn forget(step: &mut Step) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn turned_away(view: &View) -> Vec<Whose> {
+pub(super) fn turned_away(view: &View) -> Vec<ToolOwner> {
     let settings = &view.index().state;
     let known = &view.mine::<State>().services.known;
-    let connectors = settings.connectors.keys().map(|id| Whose::from(*id));
+    let connectors = settings.connectors.keys().map(|id| ToolOwner::from(*id));
     let was_refused = connectors.filter(|whose| {
         let its = of(settings, *whose).filter(|its| sign_ins::may_want_one(&its.server));
         its.is_some_and(|its| {
@@ -710,20 +710,20 @@ pub(super) fn secrets_of(
 
 type LookedUp = std::result::Result<Arc<ServerCapabilities>, Refusal>;
 
-fn finds_for_itself(view: &View, whose: Whose) -> std::result::Result<ServerConfig, String> {
+fn finds_for_itself(view: &View, whose: ToolOwner) -> std::result::Result<ServerConfig, String> {
     let settings = &view.index().state;
     let its = of(settings, whose).filter(|_| is_on(settings, whose));
     its.ok_or_else(|| was_removed().to_string())
 }
 
-pub(super) fn is_gone(view: &View, whose: Whose, uri: &str) -> bool {
+pub(super) fn is_gone(view: &View, whose: ToolOwner, uri: &str) -> bool {
     let listed = view.mine::<State>().skills.get(&whose);
     listed.is_some_and(|listed| listed.gone.contains(uri))
 }
 
 pub(super) async fn copy_of_a_skill(
     gateway: &Gateway,
-    whose: Whose,
+    whose: ToolOwner,
     uri: &str,
     sum: &str,
 ) -> std::result::Result<Copy, NotWhole> {
@@ -765,7 +765,7 @@ pub(super) async fn copy_of_a_skill(
 
 pub async fn looks_up_a_skill(
     gateway: &Gateway,
-    whose: Whose,
+    whose: ToolOwner,
     uri: &str,
 ) -> std::result::Result<bool, Refusal> {
     let finds = |view: &View| finds_for_itself(view, whose);
@@ -793,7 +793,7 @@ pub async fn looks_up_a_skill(
     looked.unwrap_or_else(|_| Err(Refusal::took_too_long(String::new())))
 }
 
-pub(super) async fn look_again(gateway: &Gateway, whose: Whose) -> Result<()> {
+pub(super) async fn look_again(gateway: &Gateway, whose: ToolOwner) -> Result<()> {
     let finds = |view: &View| finds_for_itself(view, whose);
     let looks = async {
         for _ in 0..MOST_LOOKS {

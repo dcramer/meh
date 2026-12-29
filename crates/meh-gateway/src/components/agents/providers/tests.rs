@@ -11,7 +11,7 @@ use axum::{
 use meh_daemon_common::internet::Internet;
 use meh_harness::fuzz_helpers as odd;
 use meh_link::api::{
-    Listed, What,
+    GatewayRequest, Listed,
     profiles::{AddProfile, ProfileSource, RemoveProfile},
     provider_keys::{CreditLeft, GetKeysCredit, Price, TurnKeysAgent, TurnKeysModels},
 };
@@ -516,8 +516,8 @@ async fn a_device_hears_of_the_models_once_a_list_comes_later() {
     office.adds(id, KEY).await.unwrap();
     office.turns_on(&["openai/gpt-5.5"]);
     let hears = |has_some: bool| {
-        move |what: &What| {
-            let What::Lend(lend) = what else {
+        move |what: &GatewayRequest| {
+            let GatewayRequest::Lend(lend) = what else {
                 return false;
             };
             let mut offers = lend.offers.values();

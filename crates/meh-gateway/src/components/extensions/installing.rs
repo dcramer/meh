@@ -24,7 +24,7 @@ use meh_link::{
         extensions::{AddExtension, AddFromRepository, ExtensionFrom},
         permissions::Question,
     },
-    shared::{self, ExtensionRepository, SignInUse, Whose},
+    shared::{self, ExtensionRepository, SignInUse, ToolOwner},
 };
 use meh_proto::{
     extension::{GitSource, InstalledExtension, Origin, Package, name_of},
@@ -128,7 +128,7 @@ fn is_on(step: &Step, extension: &str, name: &str, by: Option<AskedBy>) -> Outco
     let missing = whats_missing(step.index(), step.settings(), extension, by);
     let has_it = by.is_none_or(|by| has_it_there(step.index(), step.settings(), by, extension));
     let renews_agent = has_it && kept.is_some_and(InstalledExtension::brings_tools);
-    let whose = extension.parse().ok().map(Whose::Extension);
+    let whose = extension.parse().ok().map(ToolOwner::Extension);
     let awaits = whose.filter(|_| renews_agent && missing == Some(NEEDS_SIGN_IN));
     Outcome {
         says: match missing {
@@ -150,7 +150,7 @@ pub fn is_there(view: &View, by: AskedBy, extension: &str, says: String) -> Outc
     let renews_agent = has_it_there(index, settings, by, extension)
         && kept.is_some_and(InstalledExtension::brings_tools);
     let missing = whats_missing(index, settings, extension, Some(by));
-    let whose = extension.parse().ok().map(Whose::Extension);
+    let whose = extension.parse().ok().map(ToolOwner::Extension);
     let awaits = whose.filter(|_| renews_agent && missing == Some(NEEDS_SIGN_IN));
     Outcome {
         says: match awaits {

@@ -35,7 +35,7 @@ pub fn without_services(settings: &mut Settings) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::shared::{Connector, For, McpServer, Project};
+    use meh_link::shared::{Connector, LegacyScope, McpServer, Project};
     use meh_proto::id::{ConnectorId, ProjectId};
 
     fn service() -> McpServer {
@@ -58,16 +58,19 @@ mod tests {
     fn a_device_that_cant_ask_the_gateway_hears_of_no_service_and_nothing_takes_its_name() {
         let project = ProjectId::made_at(1);
         let [tracker, everyones, notes] = [1, 2, 3].map(ConnectorId::made_at);
-        let named = |name: &str, server, is_for: For| Connector {
+        let named = |name: &str, server, is_for: LegacyScope| Connector {
             name: name.into(),
             server,
             used_in: is_for.into(),
         };
         let mut settings = Settings {
             connectors: [
-                (tracker, named("tracker", service(), For::Project(project))),
-                (everyones, named("tracker", command(), For::Every)),
-                (notes, named("notes", command(), For::Every)),
+                (
+                    tracker,
+                    named("tracker", service(), LegacyScope::Project(project)),
+                ),
+                (everyones, named("tracker", command(), LegacyScope::Every)),
+                (notes, named("notes", command(), LegacyScope::Every)),
             ]
             .into(),
             projects: [(project, Project::default())].into(),

@@ -3,8 +3,8 @@ use meh_client::link::{Asked, Link};
 use meh_link::{
     api::{
         Index, Moved,
+        gateway_migration::{CheckGateway, ExpectGateway, JoinGateway, MoveGateway, MoveOut},
         members::MakeCode,
-        moving::{CheckGateway, ExpectGateway, JoinGateway, MoveGateway, MoveOut},
     },
     client::{ClientError, Paired, can_reach},
     keys::DeviceKey,

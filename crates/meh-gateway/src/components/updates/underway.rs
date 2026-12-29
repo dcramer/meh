@@ -6,11 +6,11 @@ use meh_link::{
         devices::{DeviceIs, DeviceState},
         notifications::Updated,
         skill_sources::{SkillIsNow, SkillSource},
-        updates::{Of, Stage, Underway, UpdateState, Updates, Updating},
+        updates::{Stage, UpdateProgress, UpdateState, UpdateTarget, Updates, Updating},
     },
     placement,
     release::Version,
-    shared::SkillsFrom,
+    shared::SkillOrigin,
 };
 use meh_proto::{id::DeviceId, profile::Harness};
 use std::{
@@ -33,16 +33,16 @@ struct Had {
     releases: BTreeMap<DeviceId, Release>,
     agents: BTreeMap<(DeviceId, Harness), String>,
     extensions: BTreeMap<String, String>,
-    skills: BTreeMap<SkillsFrom, InUse>,
+    skills: BTreeMap<SkillOrigin, InUse>,
     installing: BTreeSet<(DeviceId, Harness)>,
 }
 
 #[derive(Default)]
 pub struct Following {
     had: Option<Had>,
-    done: BTreeMap<Of, Option<String>>,
+    done: BTreeMap<UpdateTarget, Option<String>>,
     clears_ms: Option<u64>,
-    installed: BTreeMap<Of, u64>,
+    installed: BTreeMap<UpdateTarget, u64>,
 }
 
 fn agents<'a>(index: &'a Index, info: &'a WorkerInfo) -> impl Iterator<Item = (Harness, &'a str)> {
@@ -170,7 +170,7 @@ impl Had {
         finished
     }
 
-    fn installs(&mut self, index: &Index) -> Vec<Of> {
+    fn installs(&mut self, index: &Index) -> Vec<UpdateTarget> {
         let now = installing(index).collect();
         let before = std::mem::replace(&mut self.installing, now);
         for its in &self.installing {
@@ -182,7 +182,8 @@ impl Had {
             info.is_some_and(|info| Presence::of(info, *agent) == Presence::Here)
         };
         let done = before.into_iter().filter(is_there);
-        done.map(|(on, agent)| Of::Agent { agent, on }).collect()
+        done.map(|(on, agent)| UpdateTarget::Agent { agent, on })
+            .collect()
     }
 
     fn follow(&mut self, index: &Index, updates: &Updates) -> Vec<Finished> {
@@ -194,14 +195,14 @@ impl Had {
     }
 }
 
-fn row_of(finished: &Finished) -> Option<(Of, Option<String>)> {
+fn row_of(finished: &Finished) -> Option<(UpdateTarget, Option<String>)> {
     let of = match (&finished.what, finished.on) {
-        (Updated::Meh, Some(device)) => Of::Device { device },
-        (Updated::Agent { agent }, Some(on)) => Of::Agent { agent: *agent, on },
-        (Updated::Extension { extension }, _) => Of::Extension {
+        (Updated::Meh, Some(device)) => UpdateTarget::Device { device },
+        (Updated::Agent { agent }, Some(on)) => UpdateTarget::Agent { agent: *agent, on },
+        (Updated::Extension { extension }, _) => UpdateTarget::Extension {
             extension: extension.clone(),
         },
-        (Updated::Skills { from }, _) => Of::Skills { from: from.clone() },
+        (Updated::Skills { from }, _) => UpdateTarget::Skills { from: from.clone() },
         (Updated::Meh | Updated::Agent { .. }, None) | (Updated::Unknown, _) => return None,
     };
     Some((of, version_people_know(&finished.what, &finished.version)))
@@ -229,7 +230,7 @@ impl Following {
         index: &Index,
         updates: &Updates,
         now_ms: u64,
-    ) -> (Vec<Underway>, Vec<Finished>) {
+    ) -> (Vec<UpdateProgress>, Vec<Finished>) {
         if self.clears_ms.is_some_and(|at| at <= now_ms) {
             self.done.clear();
         }
@@ -245,7 +246,7 @@ impl Following {
         let until = now_ms + DONE_STAYS_MS;
         self.installed
             .extend(installed.into_iter().map(|of| (of, until)));
-        let isnt_going = |of: &Of| !rows.iter().any(|row| row.of == *of);
+        let isnt_going = |of: &UpdateTarget| !rows.iter().any(|row| row.of == *of);
         self.done
             .retain(|of, _| isnt_going(of) && is_there(index, of));
         self.installed.retain(|of, until| {
@@ -259,13 +260,13 @@ impl Following {
                 .filter(|at| *at > now_ms && finished.is_empty())
                 .or(Some(until)),
         };
-        rows.extend(self.done.iter().map(|(of, version)| Underway {
+        rows.extend(self.done.iter().map(|(of, version)| UpdateProgress {
             of: of.clone(),
             is: Stage::Done,
             version: version.clone(),
             installs: false,
         }));
-        rows.extend(self.installed.keys().map(|of| Underway {
+        rows.extend(self.installed.keys().map(|of| UpdateProgress {
             of: of.clone(),
             is: Stage::Done,
             version: None,
@@ -280,31 +281,33 @@ impl Following {
     }
 }
 
-fn is_there(index: &Index, of: &Of) -> bool {
+fn is_there(index: &Index, of: &UpdateTarget) -> bool {
     match of {
-        Of::Device { device } | Of::Agent { on: device, .. } => index.workers.contains_key(device),
-        Of::Extension { extension } => index.state.extensions.contains_key(extension),
-        Of::Skills { from } => index.state.has_source(from),
-        Of::Unknown => true,
+        UpdateTarget::Device { device } | UpdateTarget::Agent { on: device, .. } => {
+            index.workers.contains_key(device)
+        }
+        UpdateTarget::Extension { extension } => index.state.extensions.contains_key(extension),
+        UpdateTarget::Skills { from } => index.state.has_source(from),
+        UpdateTarget::Unknown => true,
     }
 }
 
-fn is_wanted(index: &Index, of: &Of) -> bool {
-    matches!(of, Of::Agent { agent, on } if placement::should_have(index, *on, *agent))
+fn is_wanted(index: &Index, of: &UpdateTarget) -> bool {
+    matches!(of, UpdateTarget::Agent { agent, on } if placement::should_have(index, *on, *agent))
 }
 
-fn is_going(row: &Underway) -> bool {
+fn is_going(row: &UpdateProgress) -> bool {
     matches!(row.is, Stage::Going | Stage::Checking)
 }
 
-fn devices_now(index: &Index, updates: &Updates) -> Vec<Underway> {
+fn devices_now(index: &Index, updates: &Updates) -> Vec<UpdateProgress> {
     let devices = updates.iter().filter_map(|(id, update)| {
         let is = device(update, &index.device(*id))?;
         let on_trial = index.workers.get(id).map(|its| &*its.update.release);
         let on_trial = on_trial.filter(|its| is == Stage::Checking && !its.is_empty());
         let version = update.is.version().or(on_trial);
-        Some(Underway {
-            of: Of::Device { device: *id },
+        Some(UpdateProgress {
+            of: UpdateTarget::Device { device: *id },
             is,
             version: version.map(str::to_owned),
             installs: false,
@@ -316,7 +319,7 @@ fn devices_now(index: &Index, updates: &Updates) -> Vec<Underway> {
     rows
 }
 
-fn agents_now(index: &Index) -> Vec<Underway> {
+fn agents_now(index: &Index) -> Vec<UpdateProgress> {
     let mut rows = vec![];
     for (id, info) in &index.workers {
         if !index.device(*id).is_online() {
@@ -327,8 +330,8 @@ fn agents_now(index: &Index) -> Vec<Underway> {
             let Some(next) = next.filter(|next| next.problem.is_none()) else {
                 continue;
             };
-            rows.push(Underway {
-                of: Of::Agent { agent, on: *id },
+            rows.push(UpdateProgress {
+                of: UpdateTarget::Agent { agent, on: *id },
                 is: match next.by_ms {
                     Some(_) => Stage::Waits,
                     None => Stage::Going,
@@ -353,24 +356,24 @@ fn installing(index: &Index) -> impl Iterator<Item = (DeviceId, Harness)> {
     })
 }
 
-fn skills_now(index: &Index) -> impl Iterator<Item = Underway> {
+fn skills_now(index: &Index) -> impl Iterator<Item = UpdateProgress> {
     let all = index.skill_sources.iter();
     let coming = all.filter(|its| its.skills.iter().any(|skill| skill.is_updating));
-    coming.map(|its| Underway {
-        of: Of::Skills {
+    coming.map(|its| UpdateProgress {
+        of: UpdateTarget::Skills {
             from: its.from.clone(),
         },
         is: Stage::Going,
-        ..Underway::default()
+        ..UpdateProgress::default()
     })
 }
 
-fn now(index: &Index, updates: &Updates) -> Vec<Underway> {
+fn now(index: &Index, updates: &Updates) -> Vec<UpdateProgress> {
     let mut rows = devices_now(index, updates);
     rows.extend(agents_now(index));
     rows.extend(skills_now(index));
-    rows.extend(installing(index).map(|(on, agent)| Underway {
-        of: Of::Agent { agent, on },
+    rows.extend(installing(index).map(|(on, agent)| UpdateProgress {
+        of: UpdateTarget::Agent { agent, on },
         is: Stage::Going,
         version: None,
         installs: true,
@@ -389,7 +392,7 @@ mod tests {
         },
         keys::DeviceKey,
         pairing::DeviceKind,
-        shared::{Device, Skills, SkillsFrom},
+        shared::{Device, SkillOrigin, Skills},
     };
     use meh_proto::extension::{InstalledExtension, Package};
 
@@ -404,7 +407,7 @@ mod tests {
         now_ms: u64,
     }
 
-    fn by_what(mut rows: Vec<(Of, Stage)>) -> Vec<(Of, Stage)> {
+    fn by_what(mut rows: Vec<(UpdateTarget, Stage)>) -> Vec<(UpdateTarget, Stage)> {
         rows.sort_by(|one, other| one.0.cmp(&other.0));
         rows
     }
@@ -456,7 +459,7 @@ mod tests {
             self.index.state.extensions.insert("own:toy".into(), kept);
         }
 
-        fn follows(&mut self) -> (Vec<(Of, Stage)>, Vec<Finished>) {
+        fn follows(&mut self) -> (Vec<(UpdateTarget, Stage)>, Vec<Finished>) {
             let Self {
                 index,
                 updates,
@@ -469,7 +472,7 @@ mod tests {
             (by_what(rows.collect()), finished)
         }
 
-        fn shows(&mut self) -> Vec<(Of, Stage)> {
+        fn shows(&mut self) -> Vec<(UpdateTarget, Stage)> {
             self.follows().0
         }
 
@@ -519,18 +522,18 @@ mod tests {
             rows.into_iter().map(|row| row.version).collect()
         }
 
-        fn after(&mut self, seconds: u64) -> Vec<(Of, Stage)> {
+        fn after(&mut self, seconds: u64) -> Vec<(UpdateTarget, Stage)> {
             self.now_ms += seconds * 1000;
             self.shows()
         }
     }
 
-    fn device(device: DeviceId) -> Of {
-        Of::Device { device }
+    fn device(device: DeviceId) -> UpdateTarget {
+        UpdateTarget::Device { device }
     }
 
-    fn skills() -> SkillsFrom {
-        SkillsFrom::Repository(SKILLS.into())
+    fn skills() -> SkillOrigin {
+        SkillOrigin::Repository(SKILLS.into())
     }
 
     fn arriving(percent: u8) -> Updating {
@@ -688,7 +691,7 @@ mod tests {
         group.keeps("1", Some("0.4.3"));
         assert_eq!(group.shows(), [], "it's come for the first time");
         group.keeps("2", Some("0.4.4"));
-        let toy = Of::Extension {
+        let toy = UpdateTarget::Extension {
             extension: "own:toy".into(),
         };
         assert_eq!(group.shows(), [(toy, Stage::Done)]);
@@ -744,7 +747,7 @@ mod tests {
     fn an_agent_waits_downloads_and_is_done_on_each_device() {
         let mut group = Group::new();
         let on = group.gateway;
-        let codex = || Of::Agent {
+        let codex = || UpdateTarget::Agent {
             agent: Harness::Codex,
             on,
         };
@@ -900,7 +903,7 @@ mod tests {
         group.shows();
         group.updates.clear();
         let agent = Harness::Codex;
-        let waits = (Of::Agent { agent, on }, Stage::Waits);
+        let waits = (UpdateTarget::Agent { agent, on }, Stage::Waits);
         assert_eq!(group.shows().len(), 2);
         assert_eq!(group.after(5), [waits]);
     }
@@ -908,7 +911,7 @@ mod tests {
     #[test]
     fn skills_are_updated_when_one_you_use_changed_and_only_then() {
         let mut group = Group::new();
-        let row = |is| (Of::Skills { from: skills() }, is);
+        let row = |is| (UpdateTarget::Skills { from: skills() }, is);
         let nothing = || (vec![], vec![]);
         group.shows();
         group.has_skills("1", |_| ());

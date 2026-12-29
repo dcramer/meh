@@ -6,7 +6,7 @@ use meh_daemon_common::secrets::{
     EXPORT_KEY, chatgpt_account, chatgpt_name, connector_secret, is_chatgpt, profile_key,
     provider_key, sign_in, whose_sign_in,
 };
-use meh_link::shared::Whose;
+use meh_link::shared::ToolOwner;
 use meh_proto::id::{ConnectorId, DeviceId, KeyId, ProfileId};
 use rusqlite::{Connection, params};
 use std::{
@@ -70,7 +70,7 @@ pub enum SecretId {
         name: String,
     },
     SignIn {
-        whose: Whose,
+        whose: ToolOwner,
     },
 }
 

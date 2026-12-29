@@ -1,5 +1,6 @@
 use crate::link::{Asked, Link};
 use meh_link::api::{
+    panel_unseen::MarkPanelSeen,
     threads::{
         ActOnSuggestion, AnswerQuestion, ArchiveThread, BeginEdit, CancelWait, ChooseModel,
         ClearGoal, DeleteThread, DetachThread, DismissQuestion, DontResume, EditGoal, EditMessage,
@@ -7,17 +8,16 @@ use meh_link::api::{
         PinThread, ReadThread, RemoveMessage, RenameThread, RestoreThread, ResumeGoal, SendPaused,
         StopTask, StopThread, StopTrial,
     },
-    whats_new::SeeInPanel,
 };
 use meh_proto::{id::ThreadId, thread::Summary};
 use serde::{Deserialize, Serialize};
 
 macro_rules! to_thread {
-    ($($request:ident),* $(,)?) => {
+    ($($(#[$meta:meta])* $request:ident),* $(,)?) => {
         #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
         #[serde(rename_all = "snake_case")]
         pub enum ToThread {
-            $($request($request)),*
+            $($(#[$meta])* $request($request)),*
         }
 
         $(impl From<$request> for ToThread {
@@ -81,7 +81,8 @@ to_thread!(
     KeepNote,
     LetTrialRun,
     StopTrial,
-    SeeInPanel,
+    #[serde(rename = "see_in_panel")]
+    MarkPanelSeen,
 );
 
 impl ToThread {
@@ -106,7 +107,7 @@ impl ToThread {
             | Self::DontResume(_)
             | Self::LetTrialRun(_)
             | Self::StopTrial(_)
-            | Self::SeeInPanel(_)
+            | Self::MarkPanelSeen(_)
             | Self::InterruptThread(_)
             | Self::LeaveEdit(_) => true,
             Self::EditMessage(_)

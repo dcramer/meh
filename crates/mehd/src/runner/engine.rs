@@ -704,12 +704,13 @@ impl Engine {
                         meh_daemon_common::mcp::Elicitation::new(move |params| {
                             let conn = conn.clone();
                             async move {
-                                let request = HostRequest::Elicit(meh_link::api::order::Elicit {
-                                    sequence: None,
-                                    thread,
-                                    call,
-                                    params,
-                                });
+                                let request =
+                                    HostRequest::Elicit(meh_link::api::gateway_rpc::Elicit {
+                                        sequence: None,
+                                        thread,
+                                        call,
+                                        params,
+                                    });
                                 match conn.request(&request).await {
                                     Ok(HostReply::Elicited { result }) => result,
                                     _ => meh_harness::elicitation::cancel_result(),

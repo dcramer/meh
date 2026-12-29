@@ -66,7 +66,7 @@ async fn whats_wrong_with_a_change_is_said_for_every_change_there_is() {
     let refused = async |with: Value| {
         let agent = AgentGateway::new(office.gateway.clone(), office.worker.id);
         for change in CHANGES.iter() {
-            let asked = ask::Permission {
+            let asked = worker_rpc::Permission {
                 thread: office.thread,
                 call: "1".to_owned(),
                 change: change.name.to_owned(),
@@ -132,7 +132,7 @@ async fn a_change_can_answer_without_asking_and_whats_done_already_isnt_asked() 
         assert_eq!(answer.permission, None);
     }
     let agent = AgentGateway::new(office.gateway.clone(), office.worker.id);
-    let asked = ask::Permission {
+    let asked = worker_rpc::Permission {
         thread: office.thread,
         call: "1".to_owned(),
         change: "approve".to_owned(),
@@ -155,7 +155,7 @@ async fn an_agent_cant_ask_for_a_thread_on_another_device() {
     let office = Office::new();
     let other = Worker::joins(&office.gateway, 3);
     let agent = AgentGateway::new(office.gateway.clone(), other.id);
-    let asked = ask::Permission {
+    let asked = worker_rpc::Permission {
         thread: office.thread,
         call: "1".to_owned(),
         change: "rename_device".to_owned(),
@@ -643,7 +643,7 @@ async fn what_another_agent_or_a_device_says_doesnt_lift_a_no() {
         thread: other,
         title: "Other".to_owned(),
     };
-    let asked = ask::Thread {
+    let asked = worker_rpc::Thread {
         thread: office.thread,
         command: ThreadCommand::Send {
             id: Some(id),
@@ -683,7 +683,7 @@ async fn an_answer_to_a_question_never_answers_a_request() {
             (office.thread, question),
             (parent, id.to_string().parse().unwrap()),
         ] {
-            let asked = ask::Thread {
+            let asked = worker_rpc::Thread {
                 thread: office.thread,
                 command: ThreadCommand::AnswerAsThread {
                     question: of,
@@ -1070,11 +1070,11 @@ impl Office {
     {
         let who = self.who(self.phone);
         let does = tokio::spawn(relayed::<R, ToThread>(self.gateway.clone(), who, asked));
-        let is_its = |what: &What| {
-            let What::Thread(its) = what else {
+        let is_its = |what: &GatewayRequest| {
+            let GatewayRequest::Thread(its) = what else {
                 return false;
             };
-            !matches!(its.command, ForThread::PermissionOver(_))
+            !matches!(its.command, ThreadRequest::PermissionOver(_))
         };
         let order = self.worker.is_asked(is_its).await;
         self.worker.answers(&self.gateway, order, &json!(null));
@@ -1093,11 +1093,11 @@ impl Office {
     }
 
     async fn is_sent_a_message(&mut self) -> u64 {
-        let is_message = |what: &What| {
+        let is_message = |what: &GatewayRequest| {
             matches!(
                 what,
-                What::Thread(order::Thread {
-                    command: ForThread::ThreadCommand(_),
+                GatewayRequest::Thread(gateway_rpc::Thread {
+                    command: ThreadRequest::ThreadCommand(_),
                     ..
                 })
             )

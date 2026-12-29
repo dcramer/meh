@@ -22,10 +22,10 @@ use meh_daemon_common::{
 };
 use meh_link::{
     address::is_usual,
-    api::door::{AskThroughDoor, FROM_THE_SERVICE, opened_for},
+    api::command_proxy::{CommandProxyRequest, FROM_THE_SERVICE, opened_for},
     placement,
     scoped_http::ScopedHttpClient,
-    shared::Whose,
+    shared::ToolOwner,
 };
 use meh_proto::{extension::ours_in, id::DeviceId};
 use tokio::sync::watch;
@@ -38,8 +38,12 @@ struct SignedTarget {
     token: Token,
 }
 
-fn authorize_request(view: &View, worker: DeviceId, target: &AskThroughDoor) -> AuthResult<String> {
-    let AskThroughDoor {
+fn authorize_request(
+    view: &View,
+    worker: DeviceId,
+    target: &CommandProxyRequest,
+) -> AuthResult<String> {
+    let CommandProxyRequest {
         thread,
         extension: id,
         command,
@@ -72,11 +76,11 @@ fn authorize_request(view: &View, worker: DeviceId, target: &AskThroughDoor) -> 
 fn resolve_credentials(
     view: &View,
     worker: DeviceId,
-    target: &AskThroughDoor,
+    target: &CommandProxyRequest,
     url: &Url,
 ) -> AuthResult<SignedTarget> {
     let word = authorize_request(view, worker, target)?;
-    let whose = Whose::Extension(target.extension);
+    let whose = ToolOwner::Extension(target.extension);
     let host = url.host_str().unwrap_or_default();
     let is_valid_or_renewable = sign_ins::can_come_back(view, whose);
     let value = sign_ins::token(&view.index().state, view.secrets(), whose);
@@ -107,7 +111,7 @@ pub async fn proxy_request(
         body,
     } = request;
     until_its_listed(&gateway, target.thread).await;
-    let whose = Whose::Extension(target.extension);
+    let whose = ToolOwner::Extension(target.extension);
     if let Err(reason) = gateway.with(|core| authorize_request(&core.view(), worker, &target)) {
         return forbidden(&reason);
     }

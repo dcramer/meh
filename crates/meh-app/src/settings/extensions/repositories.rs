@@ -11,11 +11,15 @@ use crate::{
 use gpui_kit::*;
 use meh_link::api::extensions::{
     RemoveRepository,
-    shown::{Extensions, Repository, Tone},
+    view_model::{ExtensionsView, Repository, Tone},
 };
 
 impl Shell {
-    pub(super) fn repositories_row(&self, all: &Extensions, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn repositories_row(
+        &self,
+        all: &ExtensionsView,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let summary = &all.repository_summary;
         let detail = if summary.words.is_empty() {
             all.repositories

@@ -14,9 +14,9 @@ use meh_daemon_common::{
     packs::{frontmatter::for_agents_at_most, sum_of},
 };
 use meh_link::{
-    api::order::GivenSkill,
+    api::gateway_rpc::GivenSkill,
     servers::{MEH, as_agents_know},
-    shared::SkillsFrom,
+    shared::SkillOrigin,
 };
 use meh_proto::{
     content::{Block, texts},
@@ -49,14 +49,14 @@ impl Offered {
 
     pub fn asked_for_as(&self) -> String {
         match &self.is.from {
-            SkillsFrom::Connector(_) => self.called(),
-            SkillsFrom::Repository(repository) => format!("{repository}:{}", self.is.name),
+            SkillOrigin::Connector(_) => self.called(),
+            SkillOrigin::Repository(repository) => format!("{repository}:{}", self.is.name),
         }
     }
 
     pub fn from(&self) -> String {
         match (&self.is.from, &self.serving) {
-            (SkillsFrom::Repository(repository), _) => format!("{REPOSITORY}{repository}"),
+            (SkillOrigin::Repository(repository), _) => format!("{REPOSITORY}{repository}"),
             (_, Some(serving)) => format!("{CONNECTOR}{}", serving.name),
             (_, None) => format!("{CONNECTOR}{}", self.label),
         }
@@ -64,7 +64,7 @@ impl Offered {
 
     pub(super) fn folder(&self) -> String {
         let named = match (&self.is.from, &self.serving) {
-            (SkillsFrom::Repository(repository), _) => pack_name(repository),
+            (SkillOrigin::Repository(repository), _) => pack_name(repository),
             (_, serving) => {
                 let name = serving.as_ref().map_or(&self.label, |its| &its.name);
                 as_agents_know(name)
@@ -87,11 +87,11 @@ impl Offered {
 
     fn is_exactly(&self, Sought { source, which }: Sought) -> bool {
         match (&self.is.from, which) {
-            (SkillsFrom::Repository(repository), Which::Name(name)) => {
+            (SkillOrigin::Repository(repository), Which::Name(name)) => {
                 let is_from = |source: &str| source.eq_ignore_ascii_case(repository);
                 self.is.name == name && source.is_some_and(is_from)
             }
-            (SkillsFrom::Connector(_), Which::Address(uri)) => {
+            (SkillOrigin::Connector(_), Which::Address(uri)) => {
                 let is_from = |source: &str| {
                     strip_mcp_suffix(&pack_name(source)) == strip_mcp_suffix(&self.label)
                 };
@@ -187,7 +187,7 @@ impl LocalDevice {
     fn every_skill_offered(&self, project: ProjectId) -> Vec<Offered> {
         let known = self.0.skills.known.lock().unwrap().clone();
         let mut all = known.of(project);
-        let is_a_connectors = |its: &GivenSkill| matches!(its.from, SkillsFrom::Connector(_));
+        let is_a_connectors = |its: &GivenSkill| matches!(its.from, SkillOrigin::Connector(_));
         if !known.given.iter().any(is_a_connectors) {
             return all;
         }
@@ -195,7 +195,7 @@ impl LocalDevice {
             let Some(whose) = serving.whose().filter(|_| !self.lacks_something(&serving)) else {
                 continue;
             };
-            let its = known.from(SkillsFrom::Connector(whose));
+            let its = known.from(SkillOrigin::Connector(whose));
             all.extend(its.map(|is| Offered {
                 label: label.clone(),
                 serving: Some(serving.clone()),
@@ -278,7 +278,7 @@ mod tests {
     use super::*;
     use crate::adapter::skills::{in_packs, own_names};
     use meh_daemon_common::packs::frontmatter::LONGEST_FOR_AGENTS;
-    use meh_link::shared::{Connector, McpServer, UsedIn};
+    use meh_link::shared::{Connector, McpServer, ProjectScope};
     use meh_proto::id::ConnectorId;
 
     fn why() -> String {
@@ -294,14 +294,14 @@ mod tests {
                 secrets: BTreeMap::new(),
                 sign_in: false,
             },
-            used_in: UsedIn::default(),
+            used_in: ProjectScope::default(),
         };
         let id = ConnectorId::made_at(1);
         Offered {
             label: "sentry".into(),
             serving: Some(ServerConfig::from_connector(id, &connector)),
             is: GivenSkill {
-                from: SkillsFrom::Connector(id.into()),
+                from: SkillOrigin::Connector(id.into()),
                 id: "skill://debug-issue/SKILL.md".into(),
                 name: "debug-issue".into(),
                 about: why(),
@@ -348,7 +348,7 @@ mod tests {
             label: "acme-skills".into(),
             serving: None,
             is: GivenSkill {
-                from: SkillsFrom::Repository("acme/skills".into()),
+                from: SkillOrigin::Repository("acme/skills".into()),
                 id: "ship".into(),
                 name: "ship".into(),
                 about: why(),

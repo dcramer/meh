@@ -17,7 +17,7 @@ use meh_link::{
         connector_skills::{Difference, FileToReview, SkillFile, SkillToReview},
         skill_sources::{ReadSkill, ReadSkillFile},
     },
-    shared::SkillsFrom,
+    shared::SkillOrigin,
 };
 
 struct Shown {
@@ -32,7 +32,7 @@ impl Shown {
     }
 }
 
-fn to_show(view: &View, from: &SkillsFrom, id: &str) -> Result<Shown> {
+fn to_show(view: &View, from: &SkillOrigin, id: &str) -> Result<Shown> {
     let source = view.mine::<State>().sources.get(from);
     let source = source.ok_or_else(|| refused(NOT_LISTED))?;
     let given = source.given(id).cloned();
@@ -50,7 +50,7 @@ fn to_show(view: &View, from: &SkillsFrom, id: &str) -> Result<Shown> {
     }
 }
 
-async fn copy_of(gateway: &Gateway, from: &SkillsFrom, id: &str, shown: &Shown) -> Result<Copy> {
+async fn copy_of(gateway: &Gateway, from: &SkillOrigin, id: &str, shown: &Shown) -> Result<Copy> {
     let Shown { is, had, mark } = shown;
     let is_given = had.as_ref().is_some_and(|had| had.sum == is.sum);
     let approved = is_given.then(|| Place::approved(from, &is.sum));
@@ -88,7 +88,7 @@ fn files(is: &Version, had: Option<&Version>) -> Vec<FileToReview> {
     there.chain(gone).collect()
 }
 
-fn text(gateway: &Gateway, from: &SkillsFrom, copy: &Copy, path: &str) -> Result<String> {
+fn text(gateway: &Gateway, from: &SkillOrigin, copy: &Copy, path: &str) -> Result<String> {
     let file = copy.files().get(path);
     let file = file.ok_or_else(|| refused(format!("it has no {path}")))?;
     let text = as_text(file.content.0.clone()).map_err(refused)?;

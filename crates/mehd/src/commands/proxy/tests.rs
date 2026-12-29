@@ -50,7 +50,7 @@ async fn start_proxy_at(socket: Option<&Path>, around: Around) -> StartedProxy {
 }
 
 fn test_config(upstream_proxy: Around) -> ProxyConfig {
-    let request_target = AskThroughDoor {
+    let request_target = CommandProxyRequest {
         thread: ThreadId::made_at(1),
         extension: "own:acme".parse().unwrap(),
         command: "acme".to_owned(),

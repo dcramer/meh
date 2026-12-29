@@ -3,7 +3,7 @@ use crate::{
     base::secrets::SecretId,
     bench::{Bench, Laptop, Worker},
 };
-use meh_link::api::{What, WorkerCommand, profiles::RemoveProfile};
+use meh_link::api::{GatewayRequest, WorkerCommand, profiles::RemoveProfile};
 use serde::Serialize;
 use tokio::task::JoinHandle;
 
@@ -33,19 +33,19 @@ fn found(harness: Harness, account: Account) -> FoundAccount {
     }
 }
 
-fn is_the(asked: fn(&WorkerCommand) -> bool) -> impl Fn(&What) -> bool {
-    move |what| matches!(what, What::Worker(its) if asked(&its.command))
+fn is_the(asked: fn(&WorkerCommand) -> bool) -> impl Fn(&GatewayRequest) -> bool {
+    move |what| matches!(what, GatewayRequest::Worker(its) if asked(&its.command))
 }
 
-fn tries_a_key(what: &What) -> bool {
+fn tries_a_key(what: &GatewayRequest) -> bool {
     is_the(|its| matches!(its, WorkerCommand::SetKey(_)))(what)
 }
 
-fn finds(what: &What) -> bool {
+fn finds(what: &GatewayRequest) -> bool {
     is_the(|its| matches!(its, WorkerCommand::FindAccounts(_)))(what)
 }
 
-fn tries_a_project(what: &What) -> bool {
+fn tries_a_project(what: &GatewayRequest) -> bool {
     is_the(|its| matches!(its, WorkerCommand::UseAgentPlatform(_)))(what)
 }
 
@@ -85,7 +85,7 @@ impl Office {
         }
     }
 
-    async fn says(&mut self, asked: fn(&What) -> bool, its: &impl Serialize) {
+    async fn says(&mut self, asked: fn(&GatewayRequest) -> bool, its: &impl Serialize) {
         let order = self.atlas.is_asked(asked).await;
         self.atlas.answers(&self.bench.gateway, order, its);
     }

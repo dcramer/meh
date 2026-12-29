@@ -12,7 +12,9 @@ use crate::{
     shared::threads::Turned,
     workflows::notifications::dispatch_due_alerts,
 };
-use meh_link::api::{Index, Listed, There, ThreadNews, extensions::has_stopped, for_worker, order};
+use meh_link::api::{
+    Index, Listed, There, ThreadNews, extensions::has_stopped, gateway_rpc, worker_commands,
+};
 use meh_proto::{
     id::{DeviceId, ProjectId, ThreadId},
     thread::{ActivityLog, Summary},
@@ -192,8 +194,8 @@ pub fn have_changed(core: &mut Core, all: &[Turned]) {
         };
         for device in its.devices {
             let extension = its.extension.clone();
-            let command = for_worker::CheckExtension { extension }.into();
-            view.send(device, order::Worker { command });
+            let command = worker_commands::CheckExtension { extension }.into();
+            view.send(device, gateway_rpc::Worker { command });
         }
     }
     let put_away = all.iter().filter(|its| its.was_put_away());

@@ -1,30 +1,30 @@
 pub mod activity;
 pub mod agents;
-pub mod ask;
+pub mod background_jobs;
+pub mod command_proxy;
 pub mod connector_skills;
 pub mod connectors;
+mod derived_states;
 pub mod devices;
-pub mod door;
 pub mod endpoint;
 pub mod error;
 pub mod exports;
 pub mod extensions;
+pub mod file_transfer;
 pub mod files;
 pub mod flags;
-pub mod for_thread;
-pub mod for_worker;
+pub mod gateway_migration;
+pub mod gateway_rpc;
 pub mod github;
-pub mod guide;
 pub mod icons;
 pub mod mcp;
 pub mod members;
 pub mod mismatches;
-pub mod moving;
 pub mod notifications;
-pub mod order;
-pub mod parcels;
+pub mod panel_unseen;
 pub mod permissions;
 pub mod profiles;
+pub mod project_guide;
 pub mod projects;
 pub mod provider_keys;
 pub mod scope;
@@ -33,29 +33,28 @@ pub mod settings;
 pub mod sign_ins;
 pub mod skill_sources;
 pub mod skills;
-mod states;
 pub mod terminals;
 pub mod thread_activity;
+pub mod thread_rpc;
 pub mod threads;
 pub mod todos;
 pub mod tools;
 pub mod updates;
 pub mod usage;
 pub mod views;
-pub mod whats_new;
-pub mod work;
+pub mod worker_commands;
+pub mod worker_rpc;
 
 pub use agents::{AgentFailure, AgentVersion, AgentsThere, NextAgent, OwnSignIn};
-pub use ask::Ask;
 pub use connectors::{ConnectorUse, ConnectorsThere, Heard};
+pub use derived_states::DerivedStates;
 pub use devices::{AppInfo, InWsl, WorkerInfo};
 pub use endpoint::Endpoint;
 pub use error::{ErrorCode, Problem};
-pub use for_thread::{ForThread, ThreadCommand};
-pub use for_worker::WorkerCommand;
+pub use gateway_rpc::{GatewayEnvelope, GatewayRequest};
 pub use github::{GitHub, GitHubRepository};
 pub use notifications::{LastHere, Notification, Notifications};
-pub use order::{Order, What};
+pub use panel_unseen::{PanelItem, UnseenItems};
 pub use projects::ProjectsThere;
 pub use scope::Scope;
 pub use screen::{
@@ -63,13 +62,14 @@ pub use screen::{
     MouseButton, MouseIs, OnScreen, Open, Picture, Pointed, Said, ScreenRef, Shows, Takes,
 };
 pub use skill_sources::OffSkill;
-pub use states::States;
+pub use thread_rpc::{ThreadCommand, ThreadRequest};
 pub use threads::{
     AlsoPushed, HeardPr, HeldAnswer, HeldMessage, Left, Line, MOST_ALSO_PUSHED, NotSent, Pushed,
     There, ThreadsThere,
 };
 pub use updates::{AskedUpdate, NewVersion, UpdateThere};
-pub use whats_new::{InPanel, WhatsNew};
+pub use worker_commands::WorkerCommand;
+pub use worker_rpc::WorkerRequest;
 
 use crate::{
     habitat::HabitatKind,
@@ -147,7 +147,7 @@ pub struct Index {
     #[serde(default)]
     pub updates: Option<updates::Updates>,
     #[serde(default, deserialize_with = "those_known")]
-    pub underway: Vec<updates::Underway>,
+    pub underway: Vec<updates::UpdateProgress>,
     #[serde(default)]
     pub has_nightlies: bool,
     #[serde(default)]
@@ -203,9 +203,9 @@ pub struct Index {
     #[serde(default, rename = "wanted_sign_ins", deserialize_with = "those_known")]
     pub todos: Vec<todos::Todo>,
     #[serde(default)]
-    pub states: Option<States>,
+    pub states: Option<DerivedStates>,
     #[serde(default)]
-    pub work: work::Work,
+    pub work: background_jobs::JobStates,
     #[serde(default)]
     pub questions: Vec<members::Question>,
     #[serde(default)]
@@ -243,7 +243,7 @@ pub struct Index {
         deserialize_with = "meh_proto::compat_serde::if_known",
         skip_serializing_if = "Option::is_none"
     )]
-    pub slow_move: Option<moving::SlowMove>,
+    pub slow_move: Option<gateway_migration::SlowMove>,
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub knows_extensions: u32,
 }
@@ -452,7 +452,7 @@ pub struct Listed {
     #[serde(default, skip_serializing_if = "Status::is_plain")]
     pub status: Status,
     #[serde(default)]
-    pub whats_new: Option<WhatsNew>,
+    pub whats_new: Option<UnseenItems>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read_at_ms: Option<u64>,
     #[serde(skip)]
@@ -467,7 +467,7 @@ impl Listed {
             summary: summary.truncate(),
             there: There::default(),
             status: Status::default(),
-            whats_new: Some(WhatsNew::default()),
+            whats_new: Some(UnseenItems::default()),
             read_at_ms: None,
             permission: None,
         }
@@ -571,7 +571,7 @@ impl News {
 }
 
 impl Index {
-    pub fn lacks_its_sign_in(&self, whose: crate::shared::Whose) -> bool {
+    pub fn lacks_its_sign_in(&self, whose: crate::shared::ToolOwner) -> bool {
         let is_signed_in = |id| self.sign_ins.contains_key(&id);
         self.state.signs_in(whose) && !whose.connector().is_some_and(is_signed_in)
     }
@@ -663,17 +663,17 @@ impl Index {
                 None => drop(self.models.remove(&profile)),
             },
             News::DeviceIs { device, state } => {
-                states::keep(&mut self.said().devices, device, state.map(|its| *its));
+                derived_states::keep(&mut self.said().devices, device, state.map(|its| *its));
             }
             News::ProfileIs { profile, state } => {
-                states::keep(&mut self.said().profiles, profile, state.map(|its| *its));
+                derived_states::keep(&mut self.said().profiles, profile, state.map(|its| *its));
             }
             News::ExtensionIs { extension, state } => {
-                states::keep(&mut self.said().extensions, extension, state);
+                derived_states::keep(&mut self.said().extensions, extension, state);
             }
             News::TagIs { tag, state } => {
                 if let Some(tags) = &mut self.said().tags {
-                    states::keep(tags, tag, state);
+                    derived_states::keep(tags, tag, state);
                 }
             }
             News::Icons { icons } => self.icons = icons,
@@ -690,7 +690,7 @@ impl Index {
                 None => drop(self.services.remove(&extension)),
             },
             News::AgentSignIn { profile, is } => {
-                states::keep(&mut self.agent_sign_ins, profile, is);
+                derived_states::keep(&mut self.agent_sign_ins, profile, is);
             }
             News::Todos { todos } => self.todos = todos,
             News::Pr { pr, card } => match card {
@@ -867,8 +867,8 @@ pub enum News {
         mark: String,
     },
     Work {
-        key: work::Key,
-        doing: Option<work::Doing>,
+        key: background_jobs::JobKey,
+        doing: Option<background_jobs::JobStatus>,
     },
     Waiting {
         waiting: Vec<members::Waiting>,
@@ -876,7 +876,7 @@ pub enum News {
     Updates {
         updates: updates::Updates,
         #[serde(default, deserialize_with = "those_known")]
-        underway: Vec<updates::Underway>,
+        underway: Vec<updates::UpdateProgress>,
         #[serde(default)]
         has_nightlies: bool,
         #[serde(default)]
@@ -927,7 +927,7 @@ pub enum News {
         last_here: Option<LastHere>,
     },
     SlowMove {
-        slow_move: Option<moving::SlowMove>,
+        slow_move: Option<gateway_migration::SlowMove>,
     },
     PanelsOpened {
         newest_first: Vec<String>,
@@ -1370,7 +1370,7 @@ pub enum Report {
     },
     Ask {
         ask: u64,
-        what: Ask,
+        what: WorkerRequest,
     },
 }
 
@@ -1574,11 +1574,11 @@ mod tests {
     fn secrets_are_never_described_or_printed() {
         let bytes = Bytes(b"sk-ant-secret".into());
         let commands = [
-            WorkerCommand::from(for_worker::SetKey {
+            WorkerCommand::from(worker_commands::SetKey {
                 harness: Harness::Codex,
                 key: Hidden("sk-ant-secret".into()),
             }),
-            for_worker::Terminal {
+            worker_commands::Terminal {
                 terminal: "t".into(),
                 action: TerminalAction::Type { bytes },
             }

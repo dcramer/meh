@@ -41,7 +41,7 @@ use meh_daemon_common::internet::Internet;
 #[cfg(test)]
 use meh_link::{
     api::{
-        HeldMessage, Listed, Moved, Notifications, States, There, Threads,
+        DerivedStates, HeldMessage, Listed, Moved, Notifications, There, Threads,
         agents::Models,
         extensions::KeepExtension,
         mcp::Links,
@@ -54,7 +54,7 @@ use meh_link::{
     tls::internet,
 };
 use meh_link::{
-    api::{Index, Order, Report, What, WorkerInfo},
+    api::{GatewayEnvelope, GatewayRequest, Index, Report, WorkerInfo},
     keys::DeviceKey,
     pairing::{DeviceKind, Introduction},
     rpc::RpcError,
@@ -419,7 +419,7 @@ impl Bench {
             todos,
             views: _,
         } = &core.parts;
-        let states = States::said_by_the_gateway(&core.index, now_ms());
+        let states = DerivedStates::said_by_the_gateway(&core.index, now_ms());
         assert_eq!(core.index.states.as_ref(), Some(&states), "none is stale");
         let database = Connection::open(self.database()).unwrap();
         let rows = |table: String| {
@@ -725,7 +725,7 @@ pub(super) fn pairs(gateway: &Gateway, device: &Introduction) -> Result<(), Gate
 pub struct Worker {
     pub id: DeviceId,
     pub link: u64,
-    pub orders: mpsc::Receiver<Order>,
+    pub orders: mpsc::Receiver<GatewayEnvelope>,
 }
 
 impl Worker {
@@ -756,7 +756,10 @@ impl Worker {
     }
 
     #[track_caller]
-    pub fn is_asked(&mut self, asks: impl Fn(&What) -> bool) -> impl Future<Output = u64> {
+    pub fn is_asked(
+        &mut self,
+        asks: impl Fn(&GatewayRequest) -> bool,
+    ) -> impl Future<Output = u64> {
         meh_testing::soon(async move {
             loop {
                 let order = self.orders.recv().await.unwrap();
@@ -769,12 +772,12 @@ impl Worker {
 
     #[track_caller]
     #[cfg(test)]
-    pub(super) fn next_order(&mut self) -> impl Future<Output = Order> {
+    pub(super) fn next_order(&mut self) -> impl Future<Output = GatewayEnvelope> {
         meh_testing::soon(async { self.orders.recv().await.unwrap() })
     }
 
     #[cfg(test)]
-    pub(super) fn wasnt_asked(&mut self, asks: impl Fn(&What) -> bool) -> bool {
+    pub(super) fn wasnt_asked(&mut self, asks: impl Fn(&GatewayRequest) -> bool) -> bool {
         let mut orders = std::iter::from_fn(|| self.orders.try_recv().ok());
         orders.all(|order| !asks(&order.what))
     }
@@ -894,7 +897,10 @@ pub async fn hold_work(gateway: &Gateway) -> tokio::sync::oneshot::Sender<()> {
     let (release_tx, release_rx) = tokio::sync::oneshot::channel();
     let started_tx = std::sync::Arc::new(std::sync::Mutex::new(Some(started_tx)));
     let release_rx = std::sync::Arc::new(tokio::sync::Mutex::new(Some(release_rx)));
-    let key = meh_link::api::work::Key::new(meh_link::api::work::Kind::SignIns, "held");
+    let key = meh_link::api::background_jobs::JobKey::new(
+        meh_link::api::background_jobs::JobKind::SignIns,
+        "held",
+    );
     let job = Job {
         key: key.clone(),
         every: Every::ONLY_WHEN_ASKED,

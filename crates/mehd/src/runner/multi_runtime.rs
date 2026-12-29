@@ -65,7 +65,7 @@ impl ThreadScopedHostCall {
 }
 
 impl HostCall for ThreadScopedHostCall {
-    fn elicit(&self, request: meh_link::api::order::Elicit) -> Work<Value> {
+    fn elicit(&self, request: meh_link::api::gateway_rpc::Elicit) -> Work<Value> {
         if self.matches_thread(request.thread) {
             self.host.elicit(request)
         } else {

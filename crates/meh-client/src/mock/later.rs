@@ -1,7 +1,7 @@
 use super::fixtures::{Scenario, build};
 use meh_link::{
     api::{
-        Index, News, States, ThreadNews,
+        DerivedStates, Index, News, ThreadNews,
         threads::{HeldMessage, NotSent, There},
     },
     pairing::DeviceKind,
@@ -336,7 +336,7 @@ fn index_with_everything() -> Index {
     );
     are_full!(
         states.as_ref().unwrap(),
-        States {
+        DerivedStates {
             devices,
             profiles,
             extensions,

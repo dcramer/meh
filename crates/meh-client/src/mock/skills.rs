@@ -5,7 +5,7 @@ use meh_link::{
         connector_skills::{Difference, FileToReview, SkillToReview},
         skill_sources::{ReadSkill, SetSkills, SkillIsNow, SkillSource, SourceSkill},
     },
-    shared::SkillsFrom,
+    shared::SkillOrigin,
 };
 use meh_proto::{
     command::{Command, Suggestion},
@@ -25,7 +25,7 @@ pub fn source(repository: &str) -> SkillSource {
     };
     SkillSource {
         name: repository.to_owned(),
-        from: SkillsFrom::Repository(repository.to_owned()),
+        from: SkillOrigin::Repository(repository.to_owned()),
         is_trusted: false,
         takes_all: false,
         skills: vec![

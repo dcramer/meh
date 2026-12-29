@@ -7,10 +7,10 @@ use meh_link::{
         sign_ins::SignInTo,
         skill_sources::Review,
         todos::What,
-        updates::{Of, Stage},
+        updates::{Stage, UpdateTarget},
     },
     placement,
-    shared::Whose,
+    shared::ToolOwner,
     trust_alert::TrustAlert,
 };
 use meh_proto::{
@@ -109,12 +109,12 @@ fn needs_a_sign_in(its: &ConnectorState) -> bool {
     has_a_sign_in && its.can.contains(&Act::SignIn)
 }
 
-fn connectors_on(index: &Index) -> impl Iterator<Item = (Whose, &ConnectorState)> {
+fn connectors_on(index: &Index) -> impl Iterator<Item = (ToolOwner, &ConnectorState)> {
     let connectors = index.connectors.iter();
-    let connectors = connectors.map(|(id, its)| (Whose::from(*id), its));
+    let connectors = connectors.map(|(id, its)| (ToolOwner::from(*id), its));
     let on = index.services.iter();
     let on = on.filter(|(id, _)| index.state.has_on(id));
-    connectors.chain(on.filter_map(|(id, its)| Some((Whose::Extension(id.parse().ok()?), its))))
+    connectors.chain(on.filter_map(|(id, its)| Some((ToolOwner::Extension(id.parse().ok()?), its))))
 }
 
 fn of_connectors(index: &Index, found: &mut Found) {
@@ -146,7 +146,7 @@ fn of_the_devices_themselves(index: &Index, found: &mut Found) {
     let gave_up = updates.filter(|(_, its)| its.is.needs_a_look());
     let mut is_updating: BTreeSet<_> = gave_up.map(|(device, _)| *device).collect();
     for its in &index.underway {
-        let Of::Device { device } = its.of else {
+        let UpdateTarget::Device { device } = its.of else {
             continue;
         };
         if its.is.goes_on() {

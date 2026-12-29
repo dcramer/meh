@@ -1,5 +1,5 @@
 use super::*;
-use meh_link::api::{Report, What, order::Order};
+use meh_link::api::{GatewayRequest, Report, gateway_rpc::GatewayEnvelope};
 use tokio::sync::oneshot;
 
 const TASK: &str = "Train it";
@@ -20,8 +20,11 @@ pub struct Office {
     its_link: JoinHandle<()>,
 }
 
-fn is_about_a_thread(order: &Order) -> bool {
-    matches!(order.what, What::Thread(_) | What::Start(_))
+fn is_about_a_thread(order: &GatewayEnvelope) -> bool {
+    matches!(
+        order.what,
+        GatewayRequest::Thread(_) | GatewayRequest::Start(_)
+    )
 }
 
 async fn stays_linked(

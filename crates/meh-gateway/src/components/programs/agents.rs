@@ -23,7 +23,7 @@ use meh_link::{
     api::{
         NewestAgent, News, WorkerInfo,
         agents::{AgentFile, AskForAgent},
-        for_worker, order,
+        gateway_rpc, worker_commands,
     },
     release::Version,
     rpc::RpcError,
@@ -210,7 +210,7 @@ pub fn tell(view: &mut View, worker: DeviceId) {
         };
         newest.retain(|of, _| !needs_npm(of));
     }
-    view.send(worker, order::NewestAgents { newest });
+    view.send(worker, gateway_rpc::NewestAgents { newest });
 }
 
 pub(super) fn keeps(
@@ -414,7 +414,7 @@ pub(super) async fn update(
     behind.retain(|id| only_on.is_none_or(|only| only.contains(id)));
     let mut problems = BTreeMap::new();
     for worker in behind {
-        let update = for_worker::UpdateAgent { harness: of };
+        let update = worker_commands::UpdateAgent { harness: of };
         let asked = asks(gateway, caller, worker, update, PATIENCE).await;
         if let Err(problem) = asked {
             problems.insert(worker, problem.to_string());

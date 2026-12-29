@@ -58,7 +58,7 @@ impl TagState {
 mod tests {
     use super::*;
     use crate::{
-        api::{News, States, WorkerInfo},
+        api::{DerivedStates, News, WorkerInfo},
         keys::DeviceKey,
         pairing::DeviceKind,
         shared::Device,
@@ -90,7 +90,7 @@ mod tests {
         let mut gateway = Index::default();
         add(&mut gateway, 1, &["linux", "arm64"]);
         let mac = add(&mut gateway, 2, &["mac", "arm64"]);
-        gateway.states = Some(States::of(&gateway, NOW));
+        gateway.states = Some(DerivedStates::of(&gateway, NOW));
         assert_eq!(offered(&gateway), ["linux", "mac"], "both are arm64");
 
         let mut app = gateway.clone();
@@ -105,7 +105,7 @@ mod tests {
         }
         assert_eq!(offered(&app), ["gpu", "linux", "mac"], "as it was told");
 
-        gateway.states = Some(States::default());
+        gateway.states = Some(DerivedStates::default());
         let state = gateway.state.clone();
         gateway.expect(state, NOW);
         assert_eq!(offered(&gateway), ["gpu", "linux", "mac"]);

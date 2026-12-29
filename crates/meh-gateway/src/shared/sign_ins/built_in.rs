@@ -1,5 +1,5 @@
 use super::service::{Error, Result};
-use meh_link::shared::Whose;
+use meh_link::shared::ToolOwner;
 use meh_proto::extension::{Account, ExtensionId};
 use std::{collections::BTreeMap, fmt};
 
@@ -38,7 +38,7 @@ impl BuiltIn {
         Self(all.into_iter().collect())
     }
 
-    pub(super) fn of(&self, whose: Whose, made_for: Option<&Account>) -> Option<&WithASecret> {
+    pub(super) fn of(&self, whose: ToolOwner, made_for: Option<&Account>) -> Option<&WithASecret> {
         let its = self.0.get(&whose.extension()?)?;
         (made_for?.token() == its.token).then_some(its)
     }

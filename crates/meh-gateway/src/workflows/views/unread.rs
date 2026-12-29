@@ -11,7 +11,7 @@ use crate::{
     shared::error::Error,
 };
 use meh_extension_db::Cancellation;
-use meh_link::api::work::{Key, Kind};
+use meh_link::api::background_jobs::{JobKey, JobKind};
 use meh_proto::{
     extension::{ExtensionId, PageId, PageOf, SINCE_PAGES, ours_in},
     ui::{PageGlance, PageKey},
@@ -128,7 +128,7 @@ pub fn plan(view: &mut View) {
     let pages = pollable_pages(view);
     let mut wanted = BTreeSet::new();
     for page_key in pages {
-        let key = Key::new(Kind::PageGlances, page_key.to_string());
+        let key = JobKey::new(JobKind::PageGlances, page_key.to_string());
         wanted.insert(key.clone());
         let job = Job {
             key,
@@ -142,7 +142,7 @@ pub fn plan(view: &mut View) {
         };
         view.work(|work| work.want(job, poll));
     }
-    view.work(|work| work.keep_only(Kind::PageGlances, &wanted));
+    view.work(|work| work.keep_only(JobKind::PageGlances, &wanted));
 }
 
 async fn run_glance(

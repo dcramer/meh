@@ -5,7 +5,7 @@ use meh_link::{
         connectors::{CANT_SIGN_IN, ConnectorState, WayIn},
         extensions::{
             Check, CheckExtension, EVERY_DEVICE, ExtensionOn, ExtensionState, OnDevice, SetupIs,
-            shown::{self, Button, OnceAdded, OneDevice, Says, Tone},
+            view_model::{self, Button, OnceAdded, OneDevice, StatusBadge, Tone},
         },
     },
     placement,
@@ -51,11 +51,11 @@ impl<'a> ServiceStatus<'a> {
     }
 }
 
-fn note_status(text: impl Into<String>) -> Says {
+fn note_status(text: impl Into<String>) -> StatusBadge {
     status_text(Tone::Note, text)
 }
 
-pub fn list_status(index: &Index, id: ExtensionId) -> Option<Says> {
+pub fn list_status(index: &Index, id: ExtensionId) -> Option<StatusBadge> {
     if let Some(status) = account_status(index, id) {
         return Some(status);
     }
@@ -74,7 +74,7 @@ pub fn list_status(index: &Index, id: ExtensionId) -> Option<Says> {
     Some(note_status(no_devices_reason(index, id, &state)?))
 }
 
-fn account_status(index: &Index, id: ExtensionId) -> Option<Says> {
+fn account_status(index: &Index, id: ExtensionId) -> Option<StatusBadge> {
     let service = ServiceStatus::for_extension(index, id)?;
     let words = service.sign_in_prompt?;
     Some(match service.needs_attention() {
@@ -120,7 +120,7 @@ pub struct DeviceRow {
     pub id: DeviceId,
     pub name: String,
     pub selected: Option<bool>,
-    pub status: Says,
+    pub status: StatusBadge,
     pub action: DeviceAction,
     pub is_checking: bool,
 }
@@ -165,9 +165,9 @@ impl DevicePlacement {
         })
     }
 
-    pub fn into_wire(self, id: ExtensionId, can_manage: bool) -> shown::Where {
+    pub fn into_wire(self, id: ExtensionId, can_manage: bool) -> view_model::DeviceSelectionView {
         let devices = self.devices.into_iter();
-        shown::Where {
+        view_model::DeviceSelectionView {
             all: self.platform.map_or(EVERY_DEVICE, Needs::every).to_owned(),
             own_tag: self.platform.map(|needs| needs.tag().to_owned()),
             why_nowhere: self.unavailable_reason,
@@ -206,13 +206,14 @@ impl DeviceRow {
             DeviceAction::None => return None,
             DeviceAction::SetUp => setup_button(id, name),
             DeviceAction::Open(thread) => {
-                let does = shown::Does::Opens { thread };
+                let does = view_model::ExtensionAction::Opens { thread };
                 button("Open", format!("Open the thread on {name}"), does)
             }
             DeviceAction::Install(agent) => retry_install_button(agent, self.id, name),
             DeviceAction::CheckAgain => {
                 let (device, extension) = (self.id, id.to_string());
-                let does = shown::Does::Checks(CheckExtension { device, extension });
+                let does =
+                    view_model::ExtensionAction::Checks(CheckExtension { device, extension });
                 button("Check again", format!("Check {name} again"), does)
             }
         })
@@ -223,7 +224,7 @@ fn device_status(
     on_device: &OnDevice,
     highlight_missing: bool,
     is_offline: bool,
-) -> (Says, DeviceAction) {
+) -> (StatusBadge, DeviceAction) {
     let missing_tone = match highlight_missing {
         true => Tone::NeedsYou,
         false => Tone::Note,

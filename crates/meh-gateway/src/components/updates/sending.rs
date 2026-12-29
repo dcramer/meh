@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{Gateway, GatewayError, Keep, Result, While, now_ms};
 use meh_link::{
-    api::{WorkerCommand, for_worker, order},
+    api::{WorkerCommand, gateway_rpc, worker_commands},
     build::{Build, PART, pack, sum_of},
     pairing::Bytes,
     release::name,
@@ -165,7 +165,7 @@ async fn is_whole(file: &Path, sum: &str) -> bool {
 
 async fn tells(gateway: &Gateway, id: DeviceId, command: impl Into<WorkerCommand>) -> Result<()> {
     let command = command.into();
-    let what = order::Worker { command }.into();
+    let what = gateway_rpc::Worker { command }.into();
     let told = gateway.ask_device(None, id, None, what, SLOWEST_PART);
     told.await.map(drop)
 }
@@ -198,7 +198,7 @@ async fn send_parts(gateway: &Gateway, handing: &Handing) -> Ended {
         let running = info.and_then(|info| info.update.build.as_ref());
         running.is_some_and(|running| running.unpacks)
     });
-    let begin = for_worker::TakeBuild {
+    let begin = worker_commands::TakeBuild {
         build: build.clone(),
     };
     if let Err(error) = tells(gateway, *id, begin).await {
@@ -223,7 +223,7 @@ async fn send_parts(gateway: &Gateway, handing: &Handing) -> Ended {
             Some(Ok(packed)) => packed,
             Some(Err(error)) => return Ended::Refused(error.to_string()),
         };
-        let take = for_worker::TakePart {
+        let take = worker_commands::TakePart {
             at,
             bytes: Bytes(bytes),
             packed: is_packed,

@@ -13,16 +13,16 @@ use crate::{
 };
 use meh_daemon_common::packs::listed::Listed;
 use meh_link::{
-    api::work::{Key, Kind},
-    shared::{SkillsFrom, Whose},
+    api::background_jobs::{JobKey, JobKind},
+    shared::{SkillOrigin, ToolOwner},
 };
 use std::{path::PathBuf, time::Duration};
 
 const OPEN: Duration = Duration::from_secs(5 * 60);
 const CLOSED: Duration = Duration::from_secs(60 * 60);
 
-pub(super) fn key(from: &SkillsFrom) -> Key {
-    Key::new(Kind::Skills, from.to_string())
+pub(super) fn key(from: &SkillOrigin) -> JobKey {
+    JobKey::new(JobKind::Skills, from.to_string())
 }
 
 fn is_signed_in(view: &View) -> bool {
@@ -36,7 +36,7 @@ fn of_github(view: &View) -> Vec<Job> {
     };
     let sources = &view.mine::<State>().sources;
     let jobs = view.index().state.skills.keys().map(|repository| {
-        let from = SkillsFrom::Repository(repository.clone());
+        let from = SkillOrigin::Repository(repository.clone());
         let at = sources.get(&from).and_then(|its| its.at.as_ref());
         Job {
             key: key(&from),
@@ -49,14 +49,14 @@ fn of_github(view: &View) -> Vec<Job> {
     jobs.collect()
 }
 
-fn of_connectors(view: &mut View) -> (Vec<Job>, Vec<Key>) {
+fn of_connectors(view: &mut View) -> (Vec<Job>, Vec<JobKey>) {
     let provider = view.mine::<State>().provider;
     let (mut jobs, mut changed) = (vec![], vec![]);
     let mut said = std::mem::take(&mut view.mine_mut::<State>().said);
     let all = (provider.all)(view);
     said.retain(|from, _| whose(from).is_some_and(|its| all.contains(&its)));
     for whose in all {
-        let from = SkillsFrom::Connector(whose);
+        let from = SkillOrigin::Connector(whose);
         let Some(says) = (provider.says)(view, whose) else {
             continue;
         };
@@ -83,7 +83,7 @@ pub(super) fn follow(view: &mut View) {
     jobs.extend(connectors);
     let wanted = jobs.iter().map(|job| job.key.clone()).collect();
     view.work(|work| {
-        work.keep_only(Kind::Skills, &wanted);
+        work.keep_only(JobKind::Skills, &wanted);
         for job in jobs {
             work.want(job, look);
         }
@@ -94,24 +94,24 @@ pub(super) fn follow(view: &mut View) {
 pub(super) fn all_of_github_again(view: &mut View) {
     let all = view.index().state.skills.keys();
     let all: Vec<_> = all
-        .map(|its| key(&SkillsFrom::Repository(its.clone())))
+        .map(|its| key(&SkillOrigin::Repository(its.clone())))
         .collect();
     view.work(|work| all.iter().for_each(|key| work.again(key)));
 }
 
 pub async fn look(gateway: Gateway, which: String) -> Did {
     match which.parse() {
-        Ok(SkillsFrom::Connector(whose)) => {
+        Ok(SkillOrigin::Connector(whose)) => {
             follows_a_connector(&gateway, whose)?;
             Ok(Next::Never)
         }
-        Ok(SkillsFrom::Repository(repository)) => asks_github(&gateway, repository).await,
+        Ok(SkillOrigin::Repository(repository)) => asks_github(&gateway, repository).await,
         Err(_) => Ok(Next::Never),
     }
 }
 
-pub fn follows_a_connector(gateway: &Gateway, whose: Whose) -> Result<()> {
-    let from = SkillsFrom::Connector(whose);
+pub fn follows_a_connector(gateway: &Gateway, whose: ToolOwner) -> Result<()> {
+    let from = SkillOrigin::Connector(whose);
     gateway.with(|core| {
         let provider = core.view().mine::<State>().provider;
         let Some(says) = (provider.says)(&core.view(), whose) else {
@@ -144,7 +144,7 @@ struct Known {
     has_its_copies: bool,
 }
 
-fn known(gateway: &Gateway, from: &SkillsFrom, mark: &str) -> Known {
+fn known(gateway: &Gateway, from: &SkillOrigin, mark: &str) -> Known {
     gateway.with(|core| {
         let view = core.view();
         let state = view.mine::<State>();
@@ -165,7 +165,7 @@ fn known(gateway: &Gateway, from: &SkillsFrom, mark: &str) -> Known {
 
 async fn asks_github(gateway: &Gateway, repository: String) -> Did {
     let github = gateway.with(|core| core.view().github().clone());
-    let from = SkillsFrom::Repository(repository.clone());
+    let from = SkillOrigin::Repository(repository.clone());
     let last_read = gateway.with(|core| {
         let view = core.view();
         let source = view.mine::<State>().sources.get(&from);
@@ -219,7 +219,7 @@ type Found = (Listed, Vec<Written>);
 
 fn has_looked(
     gateway: &Gateway,
-    from: &SkillsFrom,
+    from: &SkillOrigin,
     mark: String,
     head: Head,
     found: Option<Found>,
@@ -281,7 +281,7 @@ fn has_looked(
 
 pub(super) async fn written(
     root: &std::path::Path,
-    from: &SkillsFrom,
+    from: &SkillOrigin,
     mark: &str,
     opened: Opened,
 ) -> std::result::Result<Found, Failed> {
@@ -299,7 +299,7 @@ pub(super) async fn written(
     Ok(written.map_err(unsaved)?)
 }
 
-pub(super) fn now(view: &mut View, from: &SkillsFrom) -> crate::base::work::Asking {
+pub(super) fn now(view: &mut View, from: &SkillOrigin) -> crate::base::work::Asking {
     view.work(|work| work.now(&key(from), now_ms()))
 }
 

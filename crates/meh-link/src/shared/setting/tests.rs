@@ -12,9 +12,9 @@ use crate::{
     keys::DeviceKey,
     pairing::DeviceKind,
     shared::{
-        Destination, Device, For, MAX_PROMPT_PROJECTS, McpServer, Profile, Project,
-        ProjectIconOverride, PromptSource, Setup, SignedIn, Telemetry, UsedIn,
-        advanced::{Limit, TemporaryLimit},
+        Destination, Device, LegacyScope, MAX_PROMPT_PROJECTS, McpServer, Profile, Project,
+        ProjectIconOverride, ProjectScope, PromptSource, Setup, SignedIn, Telemetry,
+        limits::{LimitChange, TemporaryLimit},
     },
     trust_alert::TrustAlert,
 };
@@ -84,7 +84,7 @@ impl All {
             connector: self.connector,
             name: name.into(),
             server: server("https://example.com"),
-            used_in: UsedIn::default(),
+            used_in: ProjectScope::default(),
         }
     }
 
@@ -164,7 +164,7 @@ fn each_change_says_how_it_should_be_and_what_it_did() {
         choice,
     };
     let connector = all.connector;
-    let mut only_chats = UsedIn::default();
+    let mut only_chats = ProjectScope::default();
     only_chats.turn_every(false);
     only_chats.turn_chats(true);
     let part = |part| Change::SetUpWorktrees { project, part };
@@ -200,7 +200,7 @@ fn each_change_says_how_it_should_be_and_what_it_did() {
         (
             Change::UseIn {
                 whose: connector.into(),
-                from: UsedIn::default(),
+                from: ProjectScope::default(),
                 used_in: only_chats,
             },
             "changed where the connector Board can be used: Chats",
@@ -334,14 +334,14 @@ fn each_change_says_how_it_should_be_and_what_it_did() {
         ),
         (
             Change::Advanced {
-                limit: Limit::ArchivedDays(None),
+                limit: LimitChange::ArchivedDays(None),
                 from: None,
             },
             "turned off expiring threads by age",
         ),
         (
             Change::Advanced {
-                limit: Limit::Temporary(TemporaryLimit::Bytes(100_000_000_000)),
+                limit: LimitChange::Temporary(TemporaryLimit::Bytes(100_000_000_000)),
                 from: None,
             },
             "limited worktrees and sandboxes to 100 GB on each device",
@@ -763,8 +763,8 @@ fn connectors_and_skills_are_in_every_project_until_theyre_in_a_group() {
     all.does(&work(Grouped::Skills("acme/skills".into())));
     all.does(&Change::UseIn {
         whose: connector.into(),
-        from: UsedIn::default(),
-        used_in: For::Group("Work".into()).into(),
+        from: ProjectScope::default(),
+        used_in: LegacyScope::Group("Work".into()).into(),
     });
     assert_eq!(has(&all.state), (0, false));
     all.does(&work(Grouped::Project(project)));

@@ -15,7 +15,9 @@ use axum::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_core::Stream;
 use meh_daemon_common::{git_request::GitRequest, internet::Internet};
-use meh_link::api::{Report, What, WorkerInfo, members::RemoveDevice, projects::RemoveProject};
+use meh_link::api::{
+    GatewayRequest, Report, WorkerInfo, members::RemoveDevice, projects::RemoveProject,
+};
 use meh_proto::{
     event::{Archived, Awaited, Checks, PrState, PrStatus, PullRequest, Wait},
     id::{ProfileId, ProjectId, ThreadId, WaitId},
@@ -502,7 +504,7 @@ fn lists_as(bench: &Bench, worker: &Worker, info: WorkerInfo, all: Vec<(ThreadId
     worker.reports(&bench.gateway, hello(info, threads));
 }
 
-fn is_told_of(what: &What, title: &str) -> bool {
+fn is_told_of(what: &GatewayRequest, title: &str) -> bool {
     let Ok(told) = serde_json::to_value(what) else {
         return false;
     };
@@ -557,7 +559,7 @@ async fn one_look_is_for_all_threads_and_each_device_hears_what_changed_once() {
     meh_testing::until(looks, |looks| *looks == 2).await;
     github.set(|seen| seen.title = "it came later".into());
     let ended = async || {
-        let key = Key::new(meh_link::api::work::Kind::PullRequests, "");
+        let key = JobKey::new(meh_link::api::background_jobs::JobKind::PullRequests, "");
         bench
             .gateway
             .with(|core| core.view().work(|work| work.joins(&key)))
@@ -596,9 +598,9 @@ async fn whats_seen_of_several_comes_as_one_order_or_one_each_for_an_older_devic
     );
     lists(&bench, &older, vec![(olders, as_it_says)]);
     is_signed_in(&bench, now_ms() + 8 * HOUR);
-    let ids = |what: &What| match what {
-        What::Prs(prs) => prs.each.iter().map(|its| its.pr.is.number).collect(),
-        What::Pr(its) => vec![its.pr.is.number],
+    let ids = |what: &GatewayRequest| match what {
+        GatewayRequest::Prs(prs) => prs.each.iter().map(|its| its.pr.is.number).collect(),
+        GatewayRequest::Pr(its) => vec![its.pr.is.number],
         _ => vec![],
     };
     new.is_asked(|what| ids(what) == [1, 2]).await;

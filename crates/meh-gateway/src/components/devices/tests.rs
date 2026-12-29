@@ -6,11 +6,11 @@ use crate::{
 };
 use meh_link::{
     api::{
-        Scope, What, WorkerInfo,
-        ask::Measured,
+        GatewayRequest, Scope, WorkerInfo,
         devices::{GetDebugReport, GetLoad},
-        for_worker::WorkerCommand,
-        order,
+        gateway_rpc,
+        worker_commands::WorkerCommand,
+        worker_rpc::Measured,
     },
     system_load::{LoadReport, LoadSample, SystemLoad, moment_of},
 };
@@ -85,8 +85,8 @@ fn only_a_device_that_runs_threads_says_how_busy_it_is() {
     assert_eq!(bench.everything(), before);
 }
 
-fn wants_a_report(what: &What) -> bool {
-    let What::Worker(order::Worker { command }) = what else {
+fn wants_a_report(what: &GatewayRequest) -> bool {
+    let GatewayRequest::Worker(gateway_rpc::Worker { command }) = what else {
         return false;
     };
     matches!(command, WorkerCommand::DebugReport(_))

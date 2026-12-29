@@ -8,8 +8,9 @@ use crate::{
     base::work::{Did, Every, Job, Next},
 };
 use meh_link::api::{
-    HeardPr, News, order,
-    work::{Key, Kind},
+    HeardPr, News,
+    background_jobs::{JobKey, JobKind},
+    gateway_rpc,
 };
 use meh_proto::{id::DeviceId, pr::PrId};
 use std::{
@@ -19,8 +20,8 @@ use std::{
 
 const LONGEST: Duration = Duration::from_secs(5 * 60);
 
-fn key() -> Key {
-    Key::new(Kind::PullRequests, "names")
+fn key() -> JobKey {
+    JobKey::new(JobKind::PullRequests, "names")
 }
 
 pub fn shows(view: &mut View, pr: PrId, held: Option<&Held>) {
@@ -93,10 +94,10 @@ fn says(view: &mut View, worker: DeviceId, ids: &BTreeSet<PrId>) -> Vec<PrId> {
     let info = view.index().workers.get(&worker);
     let hears_all = info.is_some_and(|info| info.threads.follows_several_prs);
     if hears_all && !each.is_empty() {
-        view.send(worker, order::Prs { each });
+        view.send(worker, gateway_rpc::Prs { each });
     } else {
         for HeardPr { pr, looked_for } in each {
-            view.send(worker, order::Pr { pr, looked_for });
+            view.send(worker, gateway_rpc::Pr { pr, looked_for });
         }
     }
     unsaid

@@ -7,7 +7,7 @@ use crate::{
     base::stored_values::{ValueKind, set},
     shared::threads::Turned,
 };
-use meh_link::api::{Listed, ThreadCommand, What, order};
+use meh_link::api::{GatewayRequest, Listed, ThreadCommand, gateway_rpc};
 use meh_proto::{
     event::{Archived, EventKind},
     id::{DeviceId, ThreadId},
@@ -47,15 +47,18 @@ impl Wanted {
         listed.happens(events, self.at_ms);
     }
 
-    pub fn order(&self, thread: ThreadId) -> (What, Duration) {
+    pub fn order(&self, thread: ThreadId) -> (GatewayRequest, Duration) {
         let (command, within) = match self.archived {
             Some(Archived::WithParent) => {
-                return (order::ArchiveWithParent { thread }.into(), ARCHIVES_WITHIN);
+                return (
+                    gateway_rpc::ArchiveWithParent { thread }.into(),
+                    ARCHIVES_WITHIN,
+                );
             }
             Some(_) => (ThreadCommand::Archive, ARCHIVES_WITHIN),
             None => (ThreadCommand::Restore, RESTORES_WITHIN),
         };
-        (order::Thread::new(thread, command).into(), within)
+        (gateway_rpc::Thread::new(thread, command).into(), within)
     }
 }
 

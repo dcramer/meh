@@ -66,7 +66,7 @@ fn finds_at_most(
     command: &Command,
     releases: &[Value],
     most: Option<Version>,
-) -> std::result::Result<NewerCommand, String> {
+) -> std::result::Result<CommandUpdate, String> {
     let policy = ReleasePolicy {
         max_version: most,
         accepted_versions: vec![],
@@ -79,7 +79,7 @@ fn finds_at_most(
         releases,
         policy,
     );
-    newest.map(|(version, get)| NewerCommand { version, get })
+    newest.map(|(version, get)| CommandUpdate { version, get })
 }
 
 fn looked_for(name: &str, command: &Command) -> Followed {
@@ -95,7 +95,7 @@ fn holds_back(gateway: &Gateway, name: &str, most: Option<&str>) {
     hold_back(gateway, most);
 }
 
-fn finds(command: &Command, releases: &[Value]) -> NewerCommand {
+fn finds(command: &Command, releases: &[Value]) -> CommandUpdate {
     finds_at_most(command, releases, None).unwrap()
 }
 
@@ -305,7 +305,7 @@ async fn one_from_npm_is_followed_there_by_the_same_rules() {
 
     let bench = Bench::with_npm(&at);
     let from_before = json!({"version": "4.950.0", "get": {}});
-    let from_before: NewerCommand = serde_json::from_value(from_before).unwrap();
+    let from_before: CommandUpdate = serde_json::from_value(from_before).unwrap();
     bench.gateway.with(|core| {
         let saved = core.save(While::ItsTheGateway, Keep::ForSure, |step| {
             step.edit(|state| {
@@ -501,7 +501,7 @@ async fn nothing_past_a_notice_comes_back_with_its_account() {
     let bench = Bench::with_npm(&at);
     let finds = |version: &str| {
         let its = json!({"version": version, "get": {}});
-        let its: NewerCommand = serde_json::from_value(its).unwrap();
+        let its: CommandUpdate = serde_json::from_value(its).unwrap();
         let saved = bench.gateway.with(|core| {
             core.save(While::ItsTheGateway, Keep::ForSure, |step| {
                 step.edit(|state| {

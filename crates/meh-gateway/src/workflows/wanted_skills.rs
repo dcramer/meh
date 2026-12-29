@@ -7,8 +7,8 @@ use meh_daemon_common::mcp_servers::{
     skill_sources::{SkillSourceEntry, list_skill_sources, strip_mcp_suffix},
 };
 use meh_link::{
-    api::{Index, ask::WantSkill, skill_sources::SkillIsNow, skills::SkillIs},
-    shared::{AskedFor, SkillsFrom, Whose},
+    api::{Index, skill_sources::SkillIsNow, skills::SkillIs, worker_rpc::WantSkill},
+    shared::{AskedFor, SkillOrigin, ToolOwner},
 };
 use meh_proto::{
     id::ProjectId,
@@ -25,7 +25,7 @@ const NO_ACCOUNT: &str = "it's from a private repository that git on the gateway
 struct Skill {
     source: String,
     name: String,
-    from: SkillsFrom,
+    from: SkillOrigin,
     which: String,
     is: SkillIsNow,
     lacks_its_account: bool,
@@ -35,7 +35,7 @@ struct Skill {
 struct Connector {
     source: String,
     serving: ServerConfig,
-    whose: Whose,
+    whose: ToolOwner,
     is_signed_out: bool,
 }
 
@@ -48,7 +48,7 @@ struct There {
 enum Found {
     Is(SkillIs),
     Wanted(Skill),
-    LookUp { whose: Whose, uri: String },
+    LookUp { whose: ToolOwner, uri: String },
 }
 
 fn those_with<'a, T>(
@@ -105,7 +105,7 @@ impl There {
                         held_up_by: its.held_up_by.clone(),
                     }),
             );
-            if let (SkillsFrom::Connector(whose), Some(serving)) = (from, serving) {
+            if let (SkillOrigin::Connector(whose), Some(serving)) = (from, serving) {
                 connectors.push(Connector {
                     source: label,
                     serving,
@@ -148,7 +148,7 @@ impl There {
         if let Some(its) = signed_out.filter(is_exact) {
             return Found::Is(its.wants_a_sign_in());
         }
-        let repository = SkillsFrom::Repository(source.to_ascii_lowercase());
+        let repository = SkillOrigin::Repository(source.to_ascii_lowercase());
         let its: Vec<_> = match source.contains('/') {
             true => {
                 let its = self.skills.iter();
@@ -182,7 +182,7 @@ impl There {
         }
         let has = |its: &&Connector, wanted: &dyn Fn(&Skill) -> bool| {
             let mut skills = self.skills.iter();
-            skills.any(|skill| skill.from == SkillsFrom::Connector(its.whose) && wanted(skill))
+            skills.any(|skill| skill.from == SkillOrigin::Connector(its.whose) && wanted(skill))
         };
         let all = || self.connectors.iter();
         let has_it = only(all().filter(|its| has(its, &|skill| skill.which == uri)));
@@ -198,7 +198,7 @@ impl There {
     }
 
     fn at(&self, connector: &Connector, uri: &str, was_found: bool) -> Found {
-        let from = SkillsFrom::Connector(connector.whose);
+        let from = SkillOrigin::Connector(connector.whose);
         let mut skills = self.skills.iter();
         if let Some(its) = skills.find(|its| its.from == from && its.which == uri) {
             return its.found();

@@ -1,5 +1,5 @@
 use gpui_kit::*;
-use meh_link::shared::Whose;
+use meh_link::shared::ToolOwner;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 const FAR_ENOUGH: f32 = 4.;
@@ -8,7 +8,7 @@ const FAR_ENOUGH: f32 = 4.;
 pub struct Still {
     drawn: Option<u64>,
     since: Option<Point<Pixels>>,
-    signs_in: Option<Whose>,
+    signs_in: Option<ToolOwner>,
 }
 
 impl Still {
@@ -25,11 +25,11 @@ impl Still {
         self.since.is_some()
     }
 
-    pub fn signs_in(&mut self, id: Whose) {
+    pub fn signs_in(&mut self, id: ToolOwner) {
         self.signs_in = Some(id);
     }
 
-    pub fn cancels(&self, clicks: usize) -> Option<Whose> {
+    pub fn cancels(&self, clicks: usize) -> Option<ToolOwner> {
         self.signs_in.filter(|_| clicks == 1)
     }
 

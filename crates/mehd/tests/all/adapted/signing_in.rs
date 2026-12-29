@@ -3,9 +3,9 @@ use meh_daemon_common::home::Home;
 use meh_link::{
     api::{
         FoundAccount, Report, TerminalAction,
-        for_worker::{BeginAgentSignIn, Terminal, WhoSignedIn, terminal_of_sign_in},
-        order::{self, Order},
+        gateway_rpc::{self, GatewayEnvelope},
         profiles::Began,
+        worker_commands::{BeginAgentSignIn, Terminal, WhoSignedIn, terminal_of_sign_in},
     },
     habitat::HabitatKind,
     pairing::Bytes,
@@ -158,8 +158,12 @@ impl Device {
         (self.session, self.reports) = (session, Mutex::new(reports));
     }
 
-    async fn asks<T: DeserializeOwned>(&self, id: u64, what: order::What) -> Result<T, String> {
-        let order = Order {
+    async fn asks<T: DeserializeOwned>(
+        &self,
+        id: u64,
+        what: gateway_rpc::GatewayRequest,
+    ) -> Result<T, String> {
+        let order = GatewayEnvelope {
             id,
             device: None,
             traceparent: None,
@@ -196,7 +200,7 @@ impl Device {
             state.profiles.insert(self.profile, profile);
         }
         let state = Box::new(state);
-        self.asks::<()>(1, order::State { state }.into())
+        self.asks::<()>(1, gateway_rpc::State { state }.into())
             .await
             .unwrap();
     }
@@ -223,7 +227,7 @@ impl Device {
             mark: None,
         };
         let command = begin.into();
-        self.asks(id, order::Worker { command }.into()).await
+        self.asks(id, gateway_rpc::Worker { command }.into()).await
     }
 
     async fn signs_in(&self, id: u64, says: &str) -> Result<Option<FoundAccount>, String> {
@@ -241,14 +245,15 @@ impl Device {
         let action = TerminalAction::Type { bytes: line };
         let terminal = terminal_of_sign_in(id);
         let command = Terminal { terminal, action }.into();
-        let types = self.asks::<Option<serde_json::Value>>(id, order::Worker { command }.into());
+        let types =
+            self.asks::<Option<serde_json::Value>>(id, gateway_rpc::Worker { command }.into());
         types.await.unwrap();
     }
 
     async fn who(&self, id: u64) -> Result<Option<FoundAccount>, String> {
         let who = async || {
             let command = WhoSignedIn { id }.into();
-            self.asks(id, order::Worker { command }.into()).await
+            self.asks(id, gateway_rpc::Worker { command }.into()).await
         };
         let has_ended = |who: &Result<_, String>| {
             let is_open = "that sign-in hasn't ended";

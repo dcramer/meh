@@ -15,9 +15,9 @@ use crate::{
 };
 use meh_link::api::{
     Scope,
+    background_jobs::{JobKey, JobKind},
     github::GetRepositories,
     settings::Change,
-    work::{Key, Kind},
 };
 use meh_link::shared::GITHUB_IS_OFF;
 use meh_proto::id::{DeviceId, ProjectId};
@@ -65,8 +65,8 @@ fn kept_token(bench: &Bench) -> Option<String> {
     Some(kept["tokens"]["access"].as_str()?.to_owned())
 }
 
-fn job() -> Key {
-    Key::new(Kind::SignIns, "github")
+fn job() -> JobKey {
+    JobKey::new(JobKind::SignIns, "github")
 }
 
 fn token(bench: &Bench) -> Option<String> {
@@ -322,7 +322,7 @@ fn to_end(bench: &Bench) -> Option<(u64, String)> {
 
 async fn ends_it_now(bench: &Bench) {
     let (id, _) = to_end(bench).expect("there's one to end");
-    let key = Key::new(Kind::EndingSignIns, id.to_string());
+    let key = JobKey::new(JobKind::EndingSignIns, id.to_string());
     let gateway = &bench.gateway;
     let ending = gateway.with(|core| core.view().work(|work| work.now(&key, now_ms())));
     meh_testing::soon(ending.ends()).await.unwrap();

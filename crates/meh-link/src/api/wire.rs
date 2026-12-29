@@ -1,5 +1,6 @@
 use super::{
-    Ask, ConnectorUse, ForThread, Index, News, Order, Report, What, WorkerCommand,
+    ConnectorUse, GatewayEnvelope, GatewayRequest, Index, News, Report, ThreadRequest,
+    WorkerCommand, WorkerRequest,
     connectors::{Act, ConnectorState, WayIn},
     tools::{Claim, ConnectorTools, Kind},
 };
@@ -259,7 +260,7 @@ fn orders() -> Vec<Value> {
 fn an_older_gateway_can_still_archive() {
     let folder = json!({"thread": T, "uncommitted": true, "unpushed": 2});
     let sent = json!({"do": "archive", "drop_folders": [folder]});
-    let read: ForThread = serde_json::from_value(sent).unwrap();
+    let read: ThreadRequest = serde_json::from_value(sent).unwrap();
     assert_eq!(
         serde_json::to_value(read).unwrap(),
         json!({"do": "archive"})
@@ -268,15 +269,15 @@ fn an_older_gateway_can_still_archive() {
 
 #[test]
 fn every_request_is_sent_as_other_releases_read_it() {
-    thread_commands().iter().for_each(same::<ForThread>);
+    thread_commands().iter().for_each(same::<ThreadRequest>);
     worker_commands().iter().for_each(same::<WorkerCommand>);
-    asks().iter().for_each(same::<Ask>);
+    asks().iter().for_each(same::<WorkerRequest>);
     for what in orders() {
-        same::<What>(&what);
+        same::<GatewayRequest>(&what);
         let mut order = what;
         order["id"] = json!(1);
         order["device"] = json!(T);
-        same::<Order>(&order);
+        same::<GatewayEnvelope>(&order);
     }
     for ask in asks() {
         same::<Report>(&json!({"report": "ask", "ask": 2, "what": ask}));
@@ -287,7 +288,7 @@ fn every_request_is_sent_as_other_releases_read_it() {
 fn every_answer_is_sent_as_other_releases_read_it() {
     let answered = |result: Value| {
         same::<Report>(&json!({"report": "answer", "order": 1, "result": result}));
-        same::<What>(&json!({"what": "answered", "ask": 1, "result": result}));
+        same::<GatewayRequest>(&json!({"what": "answered", "ask": 1, "result": result}));
     };
     answered(json!({"Ok": null}));
     answered(json!({"Ok": {"a": [1.5, "b"]}}));
@@ -318,12 +319,15 @@ fn requests_ignore_a_newer_releases_extra_fields() {
         if order["command"].is_object() {
             order["command"]["later"] = json!(true);
         }
-        let read = serde_json::from_value::<What>(order.clone());
+        let read = serde_json::from_value::<GatewayRequest>(order.clone());
         assert!(read.is_ok(), "{order}");
     }
     for mut ask in asks() {
         ask["later"] = json!(true);
-        assert!(serde_json::from_value::<Ask>(ask.clone()).is_ok(), "{ask}");
+        assert!(
+            serde_json::from_value::<WorkerRequest>(ask.clone()).is_ok(),
+            "{ask}"
+        );
     }
 }
 

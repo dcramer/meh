@@ -42,7 +42,7 @@ rule:
           regex: '^(is_away|takes_messages|agent_failure|agent_failures|short_of|left_percent)$'
           inside:
             kind: scoped_identifier
-        - pattern: States::of($$$)
+        - pattern: DerivedStates::of($$$)
         - pattern: Presence::of($$$)
         - pattern: placement::checked($$$)
         - pattern: set_up_by($$$)

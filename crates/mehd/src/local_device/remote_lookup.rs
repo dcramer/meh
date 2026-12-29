@@ -8,9 +8,8 @@ use crate::{
 use meh_daemon_common::formatting::error_string;
 use meh_link::{
     api::{
-        Ask, Commits, Listed, There, Threads,
-        ask::{self, KnownThread},
-        order, with_families,
+        Commits, Listed, There, Threads, WorkerRequest, gateway_rpc, with_families,
+        worker_rpc::{self, KnownThread},
     },
     rpc::{RpcError, RpcErrorKind, RpcRequest, RpcResult, read},
 };
@@ -74,8 +73,8 @@ fn with_uncertain_delivery_note(why: &RpcError) -> RpcError {
 
 type KnownThreads = BTreeMap<ThreadId, KnownThread>;
 
-fn threads_query(project: ProjectId, with_families: bool) -> ask::Threads {
-    ask::Threads {
+fn threads_query(project: ProjectId, with_families: bool) -> worker_rpc::Threads {
+    worker_rpc::Threads {
         project,
         only: None,
         in_its_group: false,
@@ -143,7 +142,7 @@ impl LocalDevice {
         thread: ThreadId,
         in_its_group: bool,
     ) -> Result<Option<KnownThread>, RpcError> {
-        let asked = ask::Threads {
+        let asked = worker_rpc::Threads {
             project,
             only: Some([thread].into()),
             in_its_group,
@@ -152,12 +151,15 @@ impl LocalDevice {
         Ok(self.ask(asked).await?.remove(&thread))
     }
 
-    pub async fn ask<R: RpcRequest + Into<Ask>>(&self, request: R) -> Result<R::Reply, RpcError> {
+    pub async fn ask<R: RpcRequest + Into<WorkerRequest>>(
+        &self,
+        request: R,
+    ) -> Result<R::Reply, RpcError> {
         let answer = self.send_query(request.into()).await;
         read::<R>(answer.map_err(|_| gateway_unreachable())??)
     }
 
-    pub async fn ask_with_retry<R: RpcRequest + Into<Ask>>(
+    pub async fn ask_with_retry<R: RpcRequest + Into<WorkerRequest>>(
         &self,
         request: R,
     ) -> Result<R::Reply, RpcError> {
@@ -211,7 +213,7 @@ impl LocalDevice {
         }
     }
 
-    async fn send_query(&self, what: Ask) -> Result<RpcResult, QueryError> {
+    async fn send_query(&self, what: WorkerRequest) -> Result<RpcResult, QueryError> {
         let line = self.line().ok_or(QueryError::NotSent)?;
         let (reply, answer) = oneshot::channel();
         let ask = self.register_query(reply);
@@ -307,7 +309,7 @@ impl LocalDevice {
         thread: ThreadId,
         listed: &Listed,
     ) -> Result<String, RpcError> {
-        let commits = self.ask(order::Commits { thread }).await?;
+        let commits = self.ask(gateway_rpc::Commits { thread }).await?;
         let repo = self.worker().local(here).map_err(error_string)?.repo;
         let computer = habitat::slug(&self.device_name(listed));
         let name = format!(

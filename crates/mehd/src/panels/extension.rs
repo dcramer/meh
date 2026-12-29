@@ -1,6 +1,6 @@
 use crate::local_device::LocalDevice;
 use meh_link::{
-    api::{ask, views::Inside},
+    api::{views::Inside, worker_rpc},
     rpc::{RpcError, RpcErrorKind},
 };
 use meh_proto::{
@@ -54,6 +54,8 @@ pub async fn read(
     panel: &str,
 ) -> Result<String, String> {
     let panel = panel.to_owned();
-    let read = local_device.ask(ask::ReadPanel { thread, panel }).await;
+    let read = local_device
+        .ask(worker_rpc::ReadPanel { thread, panel })
+        .await;
     read.map_err(|why| not_from_the_gateway(why).words)
 }

@@ -22,8 +22,9 @@ use meh_daemon_common::{
 };
 use meh_link::{
     api::{
-        Index, PutAway, ThreadCommand, What, for_thread, order,
-        parcels::Parcel,
+        GatewayRequest, Index, PutAway, ThreadCommand,
+        file_transfer::FileBundle,
+        gateway_rpc, thread_rpc,
         threads::{
             AsksAThread, BeginEdit, EditMessage, LeaveEdit, ListEvents, RemoveMessage, SendMessage,
             SendPaused, UsePanel,
@@ -76,7 +77,7 @@ pub fn starts_in_others(index: &Index, device: DeviceId) -> bool {
     info.is_some_and(|info| info.threads.starts_in_others)
 }
 
-pub fn may_get(index: &Index, device: DeviceId, parcel: Option<&Parcel>) -> Result<()> {
+pub fn may_get(index: &Index, device: DeviceId, parcel: Option<&FileBundle>) -> Result<()> {
     if parcel.is_none() || streams_files(index, device) {
         return Ok(());
     }
@@ -131,8 +132,8 @@ fn can_act_on_goal(
     }
 }
 
-pub fn long_enough_for(parcel: Option<&Parcel>) -> Duration {
-    let size = parcel.map_or(0, Parcel::size);
+pub fn long_enough_for(parcel: Option<&FileBundle>) -> Duration {
+    let size = parcel.map_or(0, FileBundle::size);
     let more = size.div_ceil(FITS_IN_THAT_BYTES).max(1);
     GIVES_UP_AFTER.saturating_mul(u32::try_from(more).unwrap_or(u32::MAX))
 }
@@ -141,7 +142,7 @@ pub async fn passes_once_its_back(
     gateway: &Gateway,
     by: Option<DeviceId>,
     device: DeviceId,
-    what: What,
+    what: GatewayRequest,
     within: Duration,
     is_safe_twice: impl Fn(&View) -> bool,
 ) -> Passed {
@@ -196,7 +197,7 @@ pub async fn passes_if_its_there(
     gateway: &Gateway,
     by: Option<DeviceId>,
     device: DeviceId,
-    what: What,
+    what: GatewayRequest,
     within: Duration,
 ) -> Passed {
     let reached = gateway.reaches(by, device, what, within).await;
@@ -263,7 +264,12 @@ async fn waits_its_turn(gateway: &Gateway, message: MessageId) -> tokio::sync::O
     sending.lock_owned().await
 }
 
-pub fn notes(gateway: &Gateway, by: &Caller, device: DeviceId, what: &What) -> Result<()> {
+pub fn notes(
+    gateway: &Gateway,
+    by: &Caller,
+    device: DeviceId,
+    what: &GatewayRequest,
+) -> Result<()> {
     gateway.with(|core| {
         let words = words(core.view().index(), device, what);
         core.act(by, Keep::Soon, |step| {
@@ -278,7 +284,7 @@ pub(super) async fn sends(
     by: Option<&Caller>,
     thread: ThreadId,
     command: ThreadCommand,
-    parcel: Option<Parcel>,
+    parcel: Option<FileBundle>,
 ) -> Result<Option<PutAway>> {
     let (device, hears_it_once) = gateway.with(|core| {
         let view = core.view();
@@ -301,7 +307,7 @@ pub(super) async fn sends(
     }
     let command = command.into();
     let within = long_enough_for(parcel.as_ref());
-    let what = order::Thread {
+    let what = gateway_rpc::Thread {
         thread,
         command,
         parcel,
@@ -349,7 +355,12 @@ struct Goes {
     latest_seq: u64,
 }
 
-fn goes(core: &mut Core, thread: ThreadId, sent: &Sent, parcel: Option<&Parcel>) -> Result<Goes> {
+fn goes(
+    core: &mut Core,
+    thread: ThreadId,
+    sent: &Sent,
+    parcel: Option<&FileBundle>,
+) -> Result<Goes> {
     let view = core.view();
     if let Some(its) = threads::starting(&view, thread) {
         may_go_on(&view, thread)?;
@@ -422,7 +433,7 @@ pub async fn send_or_queue(
     by: Option<&Caller>,
     thread: ThreadId,
     sent: Sent,
-    parcel: Option<Parcel>,
+    parcel: Option<FileBundle>,
 ) -> Result<Option<PutAway>> {
     let can_queue = parcel.is_none();
     let message = sent.id;
@@ -469,7 +480,7 @@ pub async fn send_or_queue(
         if !threads::is_starting(&view, thread) {
             where_it_runs(&view, thread)?;
         }
-        let what = order::Thread::new(thread, sent.command()).into();
+        let what = gateway_rpc::Thread::new(thread, sent.command()).into();
         let words = words(view.index(), goes.to, &what).filter(|_| goes.has_to_wait);
         let written = NewQueuedMessage {
             by: by.map(Caller::device),
@@ -506,7 +517,7 @@ pub async fn passes(
     command: ThreadCommand,
 ) -> Result<Option<PutAway>> {
     let device = gateway.with(|core| where_it_runs(&core.view(), thread))?;
-    let what = order::Thread::new(thread, command).into();
+    let what = gateway_rpc::Thread::new(thread, command).into();
     let told = gateway.ask_device(None, device, None, what, GIVES_UP_AFTER);
     Ok(read::<ThreadCommand>(told.await?)?)
 }
@@ -525,7 +536,7 @@ where
     if !hears_it_once {
         drop(waits_its_turn(&gateway, message).await);
     }
-    let what: What = order::Thread::new(thread, asked.command()).into();
+    let what: GatewayRequest = gateway_rpc::Thread::new(thread, asked.command()).into();
     notes(&gateway, &caller, device, &what)?;
     let is_safe_twice = |view: &View| knows_edits(view, device);
     let passed = passes_once_its_back(
@@ -581,7 +592,7 @@ where
             true => None,
             false => Some(where_it_runs(&view, thread)?),
         };
-        let what = order::Thread::new(thread, asked.clone().command()).into();
+        let what = gateway_rpc::Thread::new(thread, asked.clone().command()).into();
         let words = words(view.index(), runs_on.unwrap_or(view.own()), &what);
         if is_sent_anew && runs_on.is_some() {
             comes_back_for(core, thread, None, true)?;
@@ -693,7 +704,7 @@ pub async fn use_panel(gateway: Gateway, caller: Caller, asked: UsePanel) -> Res
         note_panel(&mut view, thread, &asked.panel);
         Result::Ok(device)
     })?;
-    let what = order::Thread::new(thread, asked.command()).into();
+    let what = gateway_rpc::Thread::new(thread, asked.command()).into();
     let told = tells(&gateway, &caller, device, what, GIVES_UP_AFTER);
-    Ok(read::<for_thread::Panel>(told.await?)?)
+    Ok(read::<thread_rpc::Panel>(told.await?)?)
 }

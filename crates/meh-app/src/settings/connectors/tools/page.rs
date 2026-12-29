@@ -13,7 +13,7 @@ use meh_client::{
     },
     words,
 };
-use meh_link::shared::Whose;
+use meh_link::shared::ToolOwner;
 use std::rc::Rc;
 
 const SEARCH: &str = "tools";
@@ -68,7 +68,7 @@ impl Shell {
 
     pub(in crate::settings) fn render_tools_of(
         &mut self,
-        id: Whose,
+        id: ToolOwner,
         tabs: Option<AnyElement>,
         window: &mut Window,
         cx: &mut Context<Self>,

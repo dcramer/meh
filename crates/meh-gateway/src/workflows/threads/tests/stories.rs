@@ -238,8 +238,8 @@ impl Story {
         let near = &mut self.queue.home.near;
         let mut orders = std::iter::from_fn(|| near.orders.try_recv().ok());
         let next = orders.find_map(|order| match order.what {
-            What::Thread(order::Thread {
-                command: ForThread::ThreadCommand(command),
+            GatewayRequest::Thread(gateway_rpc::Thread {
+                command: ThreadRequest::ThreadCommand(command),
                 ..
             }) => Some((order.id, command)),
             _ => None,

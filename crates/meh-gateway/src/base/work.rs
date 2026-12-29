@@ -3,7 +3,7 @@ mod tests;
 
 use crate::GatewayError;
 use meh_link::{
-    api::work::{Doing, Key, Kind},
+    api::background_jobs::{JobKey, JobKind, JobStatus},
     rpc::RpcError,
 };
 use std::{
@@ -26,49 +26,49 @@ const PUT_OFF_AT_MOST: Duration = Duration::from_secs(24 * 60 * 60);
 const MOST_IN_A_MINUTE: u32 = 600;
 const STOPPED: &str = "the gateway stopped looking at that";
 
-fn most(of: Kind) -> Option<usize> {
+fn most(of: JobKind) -> Option<usize> {
     match of {
-        Kind::Skills
-        | Kind::ExtensionRepositories
-        | Kind::SignIns
-        | Kind::Programs
-        | Kind::ProviderModels
-        | Kind::ProviderCredit
-        | Kind::ProviderLimits
-        | Kind::Push
-        | Kind::Trails => Some(4),
-        Kind::Icons => Some(6),
-        Kind::SkillPacks
-        | Kind::ExtensionUpdates
-        | Kind::PageGlances
-        | Kind::Models
-        | Kind::Unknown => Some(2),
-        Kind::AgentSkills
-        | Kind::FinishedSignIns
-        | Kind::EndingSignIns
-        | Kind::AgentSignIns
-        | Kind::TriedConnectors
-        | Kind::PullRequests
-        | Kind::Repositories
-        | Kind::ConnectorTools
-        | Kind::Builds
-        | Kind::Exports
-        | Kind::Deletions
-        | Kind::HeldMessages
-        | Kind::Archiving
-        | Kind::Changes
-        | Kind::Tidying
-        | Kind::InstallCount
-        | Kind::ExpiringThreads
-        | Kind::TurnedOff
-        | Kind::Permissions
-        | Kind::PermissionOutcomes => None,
+        JobKind::Skills
+        | JobKind::ExtensionRepositories
+        | JobKind::SignIns
+        | JobKind::Programs
+        | JobKind::ProviderModels
+        | JobKind::ProviderCredit
+        | JobKind::ProviderLimits
+        | JobKind::Push
+        | JobKind::Trails => Some(4),
+        JobKind::Icons => Some(6),
+        JobKind::SkillPacks
+        | JobKind::ExtensionUpdates
+        | JobKind::PageGlances
+        | JobKind::Models
+        | JobKind::Unknown => Some(2),
+        JobKind::AgentSkills
+        | JobKind::FinishedSignIns
+        | JobKind::EndingSignIns
+        | JobKind::AgentSignIns
+        | JobKind::TriedConnectors
+        | JobKind::PullRequests
+        | JobKind::Repositories
+        | JobKind::ConnectorTools
+        | JobKind::Builds
+        | JobKind::Exports
+        | JobKind::Deletions
+        | JobKind::HeldMessages
+        | JobKind::Archiving
+        | JobKind::Changes
+        | JobKind::Tidying
+        | JobKind::InstallCount
+        | JobKind::ExpiringThreads
+        | JobKind::TurnedOff
+        | JobKind::Permissions
+        | JobKind::PermissionOutcomes => None,
     }
 }
 
-fn longest_wait(of: Kind) -> Duration {
+fn longest_wait(of: JobKind) -> Duration {
     match of {
-        Kind::SignIns => AT_MOST_FOR_A_SIGN_IN,
+        JobKind::SignIns => AT_MOST_FOR_A_SIGN_IN,
         _ => AT_MOST_AFTER_FAILURES,
     }
 }
@@ -95,7 +95,7 @@ impl Every {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Job {
-    pub key: Key,
+    pub key: JobKey,
     pub every: Every,
     pub last_ms: Option<u64>,
     pub limit: Duration,
@@ -151,7 +151,7 @@ type Running = Pin<Box<dyn Future<Output = Did> + Send>>;
 type Does<G> = Arc<dyn Fn(G, String) -> Running + Send + Sync>;
 
 pub struct Begun {
-    pub key: Key,
+    pub key: JobKey,
     pub limit: Duration,
     pub runs: Running,
 }
@@ -221,11 +221,11 @@ impl<G> Slot<G> {
         Some(last.map_or(0, |last| last + ms(every)))
     }
 
-    fn doing(&self) -> Option<Doing> {
+    fn doing(&self) -> Option<JobStatus> {
         self.wanted.as_ref().filter(|wanted| wanted.is_shown)?;
         let run = self.run.as_ref().map(|run| run.since_ms);
         let asked = self.asked.as_ref().map(|asked| asked.since_ms);
-        Some(Doing {
+        Some(JobStatus {
             since_ms: run.or(asked),
             is_asked: self.asked.is_some() || self.run.as_ref().is_some_and(|run| run.is_asked),
             last_ms: self.last_ms,
@@ -325,7 +325,7 @@ impl Drop for Still {
 #[derive(Default)]
 struct ThisMinute {
     since_ms: u64,
-    begun: BTreeMap<Key, u32>,
+    begun: BTreeMap<JobKey, u32>,
 }
 
 impl ThisMinute {
@@ -342,7 +342,7 @@ impl ThisMinute {
         is_held.then(|| self.since_ms + ms(LONGEST_REST))
     }
 
-    fn may_begin(&mut self, key: &Key) -> bool {
+    fn may_begin(&mut self, key: &JobKey) -> bool {
         let times = self.begun.entry(key.clone()).or_default();
         if *times == MOST_IN_A_MINUTE {
             let what = format!("{:?}", key.of);
@@ -358,13 +358,13 @@ impl ThisMinute {
 struct GoesRound;
 
 pub struct Work<G> {
-    slots: BTreeMap<Key, Slot<G>>,
+    slots: BTreeMap<JobKey, Slot<G>>,
     this_minute: ThisMinute,
     is_open: bool,
     held: Arc<()>,
-    held_kinds: BTreeMap<Kind, Arc<()>>,
+    held_kinds: BTreeMap<JobKind, Arc<()>>,
     wakes: Arc<Notify>,
-    changed: BTreeSet<Key>,
+    changed: BTreeSet<JobKey>,
 }
 
 impl<G> Default for Work<G> {
@@ -415,7 +415,7 @@ impl<G: Clone + 'static> Work<G> {
         self.news_of(key);
     }
 
-    pub fn again(&mut self, key: &Key) {
+    pub fn again(&mut self, key: &JobKey) {
         if let Some(slot) = self.slots.get_mut(key).filter(|it| it.wanted.is_some()) {
             slot.is_due = true;
             (slot.at_ms, slot.failures) = (None, 0);
@@ -423,7 +423,7 @@ impl<G: Clone + 'static> Work<G> {
         }
     }
 
-    pub fn there_is_more(&mut self, key: &Key) {
+    pub fn there_is_more(&mut self, key: &JobKey) {
         let Some(slot) = self.slots.get_mut(key) else {
             return;
         };
@@ -434,7 +434,7 @@ impl<G: Clone + 'static> Work<G> {
         }
     }
 
-    pub fn at(&mut self, key: &Key, at_ms: u64, now_ms: u64) {
+    pub fn at(&mut self, key: &JobKey, at_ms: u64, now_ms: u64) {
         if let Some(slot) = self.slots.get_mut(key).filter(|it| it.wanted.is_some()) {
             (slot.at_ms, slot.last_ms) = (Some(at_ms), slot.last_ms.or(Some(now_ms)));
             (slot.is_due, slot.failures) = (slot.is_due && slot.run.is_some(), 0);
@@ -442,7 +442,7 @@ impl<G: Clone + 'static> Work<G> {
         }
     }
 
-    pub fn stop(&mut self, key: &Key) {
+    pub fn stop(&mut self, key: &JobKey) {
         let Some(slot) = self.slots.get_mut(key) else {
             return;
         };
@@ -456,7 +456,7 @@ impl<G: Clone + 'static> Work<G> {
         self.news_of(key.clone());
     }
 
-    pub fn keep_only(&mut self, of: Kind, keys: &BTreeSet<Key>) {
+    pub fn keep_only(&mut self, of: JobKind, keys: &BTreeSet<JobKey>) {
         let its = self.slots.iter().filter(|(key, _)| key.of == of);
         let gone = its.filter(|(key, slot)| slot.wanted.is_some() && !keys.contains(key));
         for key in gone.map(|(key, _)| key.clone()).collect::<Vec<_>>() {
@@ -464,36 +464,36 @@ impl<G: Clone + 'static> Work<G> {
         }
     }
 
-    pub fn joins(&self, key: &Key) -> Option<Asking> {
+    pub fn joins(&self, key: &JobKey) -> Option<Asking> {
         let slot = self.slots.get(key)?;
         let run = slot.run.as_ref().map(|run| &run.ends);
         let ends = run.or(slot.asked.as_ref().map(|asked| &asked.ends))?;
         Some(Asking(ends.subscribe()))
     }
 
-    pub fn rests_because(&self, key: &Key) -> Option<&str> {
+    pub fn rests_because(&self, key: &JobKey) -> Option<&str> {
         let slot = self.slots.get(key)?;
         let rests = slot.run.is_none() && slot.asked.is_none() && !slot.is_due;
         slot.trouble.as_deref().filter(|_| rests)
     }
 
-    fn runs_again(&self, key: &Key) -> bool {
+    fn runs_again(&self, key: &JobKey) -> bool {
         let slot = self.slots.get(key);
         slot.is_some_and(|slot| slot.wanted.is_some() && slot.run.is_some() && slot.is_due)
     }
 
-    pub fn asked_ms(&self, key: &Key) -> Option<u64> {
+    pub fn asked_ms(&self, key: &JobKey) -> Option<u64> {
         let run = self.slots.get(key)?.run.as_ref()?;
         run.is_asked.then_some(run.since_ms)
     }
 
-    pub fn is_asked_for(&self, key: &Key) -> bool {
+    pub fn is_asked_for(&self, key: &JobKey) -> bool {
         let run = self.slots.get(key).and_then(|slot| slot.run.as_ref());
         run.is_some_and(|run| run.is_asked)
     }
 
     #[must_use = "it goes on by itself, and ends() waits for it"]
-    pub fn now(&mut self, key: &Key, now_ms: u64) -> Asking {
+    pub fn now(&mut self, key: &JobKey, now_ms: u64) -> Asking {
         if let Some(asking) = self.joins(key).filter(|_| !self.runs_again(key)) {
             if let Some(run) = self.slots.get_mut(key).and_then(|slot| slot.run.as_mut()) {
                 run.is_asked = true;
@@ -516,7 +516,7 @@ impl<G: Clone + 'static> Work<G> {
         Asking(asking)
     }
 
-    pub fn now_if_due(&mut self, key: &Key, now_ms: u64) -> Option<Asking> {
+    pub fn now_if_due(&mut self, key: &JobKey, now_ms: u64) -> Option<Asking> {
         let slot = self.slots.get(key)?;
         let is_held = self.is_held(key.of);
         let is_due = slot
@@ -528,7 +528,7 @@ impl<G: Clone + 'static> Work<G> {
 
     pub fn now_unless_it_just_failed(
         &mut self,
-        key: &Key,
+        key: &JobKey,
         rest: Duration,
         now_ms: u64,
     ) -> Option<Asking> {
@@ -544,7 +544,7 @@ impl<G: Clone + 'static> Work<G> {
     #[must_use = "it goes on by itself, and ends() waits for it"]
     pub fn once<E: Into<Failed>>(
         &mut self,
-        key: Key,
+        key: JobKey,
         limit: Duration,
         ask: impl Future<Output = Result<(), E>> + Send + 'static,
         now_ms: u64,
@@ -563,7 +563,7 @@ impl<G: Clone + 'static> Work<G> {
         self.wakes.notify_one();
     }
 
-    pub fn abort_kind(&mut self, of: Kind) {
+    pub fn abort_kind(&mut self, of: JobKind) {
         for (key, slot) in &mut self.slots {
             if key.of != of {
                 continue;
@@ -574,7 +574,7 @@ impl<G: Clone + 'static> Work<G> {
         }
     }
 
-    pub fn hold_still(&mut self, but_finish: &[Kind]) -> Still {
+    pub fn hold_still(&mut self, but_finish: &[JobKind]) -> Still {
         let mut waits_for = vec![];
         for (key, slot) in &self.slots {
             let Some(run) = &slot.run else { continue };
@@ -590,13 +590,13 @@ impl<G: Clone + 'static> Work<G> {
         }
     }
 
-    pub fn one_running(&self, kinds: &[Kind]) -> Option<Asking> {
+    pub fn one_running(&self, kinds: &[JobKind]) -> Option<Asking> {
         let mut all = self.slots.iter().filter(|(key, _)| kinds.contains(&key.of));
         let run = all.find_map(|(_, slot)| slot.run.as_ref())?;
         Some(Asking(run.ends.subscribe()))
     }
 
-    pub fn hold(&mut self, kinds: &[Kind]) -> Still {
+    pub fn hold(&mut self, kinds: &[JobKind]) -> Still {
         let holds = kinds
             .iter()
             .map(|of| self.held_kinds.entry(*of).or_default().clone());
@@ -607,7 +607,7 @@ impl<G: Clone + 'static> Work<G> {
         }
     }
 
-    pub fn is_held(&self, of: Kind) -> bool {
+    pub fn is_held(&self, of: JobKind) -> bool {
         let held = self.held_kinds.get(&of).into_iter().chain([&self.held]);
         held.into_iter().any(|held| Arc::strong_count(held) > 1)
     }
@@ -621,7 +621,7 @@ impl<G: Clone + 'static> Work<G> {
             return vec![];
         }
         self.this_minute.is_at(now_ms);
-        let mut running: BTreeMap<Kind, usize> = BTreeMap::new();
+        let mut running: BTreeMap<JobKind, usize> = BTreeMap::new();
         let mut due = vec![];
         for (key, slot) in &self.slots {
             if slot.run.is_some() {
@@ -643,7 +643,7 @@ impl<G: Clone + 'static> Work<G> {
             let is_by_hand = slot.asked.is_some() && slot.wanted.is_some();
             if let Some(most) = most(key.of) {
                 let most = if is_by_hand { MOST_AT_ONCE } else { most };
-                let taken = |of: &Kind| running.get(of).copied().unwrap_or_default();
+                let taken = |of: &JobKind| running.get(of).copied().unwrap_or_default();
                 let all: usize = running
                     .keys()
                     .filter(|of| self::most(**of).is_some())
@@ -672,14 +672,14 @@ impl<G: Clone + 'static> Work<G> {
         begun
     }
 
-    pub fn began(&mut self, key: &Key, stops: AbortHandle) {
+    pub fn began(&mut self, key: &JobKey, stops: AbortHandle) {
         let run = self.slots.get_mut(key).and_then(|slot| slot.run.as_mut());
         if let Some(run) = run {
             run.stops = Some(stops);
         }
     }
 
-    pub fn ended(&mut self, key: &Key, end: End, now_ms: u64) {
+    pub fn ended(&mut self, key: &JobKey, end: End, now_ms: u64) {
         let Some(slot) = self.slots.get_mut(key) else {
             return;
         };
@@ -722,16 +722,16 @@ impl<G: Clone + 'static> Work<G> {
         Some(Duration::from_millis(next - now_ms).min(LONGEST_REST))
     }
 
-    pub fn news(&mut self) -> Vec<(Key, Option<Doing>)> {
+    pub fn news(&mut self) -> Vec<(JobKey, Option<JobStatus>)> {
         let changed = std::mem::take(&mut self.changed);
-        let doing = |key: Key| {
+        let doing = |key: JobKey| {
             let doing = self.slots.get(&key).and_then(Slot::doing);
             (key, doing)
         };
         changed.into_iter().map(doing).collect()
     }
 
-    fn news_of(&mut self, key: Key) {
+    fn news_of(&mut self, key: JobKey) {
         self.changed.insert(key);
         self.wakes.notify_one();
     }

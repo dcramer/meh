@@ -125,7 +125,7 @@ async fn no_click_answers_a_request_or_lifts_a_no() {
     let desk = desk();
     let agent = AgentGateway::new(desk.gateway.clone(), desk.worker.0);
     let asks = async |call: &str| {
-        let asked = ask::Permission {
+        let asked = worker_rpc::Permission {
             thread: desk.thread,
             call: call.to_owned(),
             change: "rename_device".to_owned(),

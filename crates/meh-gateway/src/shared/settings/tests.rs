@@ -2,13 +2,13 @@ use super::*;
 use crate::base::db::{begin, open};
 use meh_daemon_common::secrets::key_name;
 use meh_link::{
-    api::extensions::{Known, RunsOn},
+    api::extensions::{DeviceScope, TagMatch},
     habitat::HabitatKind,
     keys::DeviceKey,
     pairing::DeviceKind,
     shared::{
         Connector, Destination, Device, Export, ExtensionRepository, McpServer, Profile,
-        PromptProjects, Skills, UsedIn, words::Word,
+        ProjectScope, PromptProjects, Skills, vocabulary::VocabularyEntry,
     },
 };
 use meh_proto::{
@@ -94,7 +94,7 @@ fn some_of_each(state: &mut State) {
     let connector = Connector {
         name: "docs".into(),
         server: server("KEY"),
-        used_in: UsedIn::default(),
+        used_in: ProjectScope::default(),
     };
     let profile = Profile {
         name: "Work".into(),
@@ -120,7 +120,9 @@ fn some_of_each(state: &mut State) {
     let repositories = &mut state.extension_repositories;
     repositories.insert("acme/tools".into(), repository);
     let heard_as = ["Kramer".to_owned()].into();
-    state.words.insert("Cramer".into(), Word { heard_as });
+    state
+        .words
+        .insert("Cramer".into(), VocabularyEntry { heard_as });
     state.extensions_off.insert("own:off".into());
     let package =
         extension::InstalledExtension::without_files(&extension::Package::new("{}", "code"));
@@ -131,8 +133,8 @@ fn some_of_each(state: &mut State) {
     state.agents_wanted.insert("own:agent".into());
     state.extensions_gone.insert("own:gone".into(), stamp);
     let own = DeviceId::made_at(1);
-    let mut but_one = RunsOn::EVERY;
-    but_one.turn_device(own, false, |_| Known::No);
+    let mut but_one = DeviceScope::EVERY;
+    but_one.turn_device(own, false, |_| TagMatch::No);
     state.runs_on.insert("own:off".into(), but_one);
     let destination = Destination {
         installation: None,

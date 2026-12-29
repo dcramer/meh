@@ -11,8 +11,8 @@ use meh_client::{
 };
 use meh_link::api::{
     extensions::{
-        RunsOn,
-        shown::{Button, OneDevice, Says, Tone, Where},
+        DeviceScope,
+        view_model::{Button, DeviceSelectionView, OneDevice, StatusBadge, Tone},
     },
     settings::Change,
 };
@@ -33,7 +33,12 @@ fn mark(tone: Tone, cx: &App) -> Option<AnyElement> {
     }
 }
 
-fn said(says: &Says, id: impl Into<SharedString>, holes: &ui::Holes, cx: &App) -> Stateful<Div> {
+fn said(
+    says: &StatusBadge,
+    id: impl Into<SharedString>,
+    holes: &ui::Holes,
+    cx: &App,
+) -> Stateful<Div> {
     let id = id.into();
     let words = says.words.clone();
     div()
@@ -57,7 +62,7 @@ impl Shell {
     pub(super) fn select_where(
         &self,
         id: ExtensionId,
-        its: &Where,
+        its: &DeviceSelectionView,
         key: &'static str,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -77,8 +82,8 @@ impl Shell {
     fn change_where(
         &mut self,
         id: ExtensionId,
-        from: RunsOn,
-        runs_on: RunsOn,
+        from: DeviceScope,
+        runs_on: DeviceScope,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -94,7 +99,7 @@ impl Shell {
 
     pub(super) fn rows_that_wait(
         &self,
-        its: &Where,
+        its: &DeviceSelectionView,
         height: Pixels,
         cx: &mut Context<Self>,
     ) -> Vec<Stateful<Div>> {
@@ -108,7 +113,11 @@ impl Shell {
         rows.collect()
     }
 
-    pub fn rows_that_run_it(&self, its: &Where, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
+    pub fn rows_that_run_it(
+        &self,
+        its: &DeviceSelectionView,
+        cx: &mut Context<Self>,
+    ) -> Vec<Stateful<Div>> {
         let rows = its.devices.iter().filter(|device| device.runs_there);
         let rows = rows.map(|device| {
             let row = self.where_row(device, device.button.as_ref(), IN_A_DIALOG, cx);

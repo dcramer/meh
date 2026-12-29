@@ -31,13 +31,13 @@ use meh_link::{
         ErrorCode, News, StartThread,
         exports::SetExport,
         notifications::{ClearNotifications, ReadNotifications, SeeNotifications},
+        panel_unseen::MarkPanelSeen,
         permissions::DeclinePermission,
         read_with,
         threads::{AnswerQuestion, GetThread, ReadThread, ThreadsFound},
         todos,
         todos::PutOff,
         views::{BeingTried, NoteOpened},
-        whats_new::SeeInPanel,
     },
     client::ClientError,
     copy::sentence,
@@ -629,7 +629,7 @@ impl Board {
         let new = listed.and_then(|its| key.new_in(its, tried));
         let is_new = new.is_some();
         if let Some(what) = new {
-            self.tell(SeeInPanel { thread, what });
+            self.tell(MarkPanelSeen { thread, what });
         }
         is_new
     }

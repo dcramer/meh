@@ -12,7 +12,7 @@ use crate::{
 };
 use meh_extensions::WidgetStep;
 use meh_link::api::{
-    ThreadNews, TurnPage, order,
+    ThreadNews, TurnPage, gateway_rpc,
     threads::{EventList, FollowThread, ListEvents, ListTurns},
 };
 use meh_proto::{
@@ -147,7 +147,7 @@ async fn widgets_in_range(
             complete: true,
         };
     }
-    let ask = order::WidgetSteps {
+    let ask = gateway_rpc::WidgetSteps {
         thread,
         first,
         last,
@@ -338,7 +338,7 @@ async fn render_step_widgets(
 mod tests {
     use super::*;
     use crate::bench::{Adds, Bench, Laptop, Worker, hello, summary};
-    use meh_link::api::{Scope, WorkerInfo, order::What, settings::Change};
+    use meh_link::api::{Scope, WorkerInfo, gateway_rpc::GatewayRequest, settings::Change};
     use meh_proto::{
         content::Block,
         event::{Step, StepKind, StepMcp, StepStatus},
@@ -454,7 +454,9 @@ export default extension({
                     widgets,
                 },
             ));
-            let order = worker.is_asked(|what| matches!(what, What::Read(_))).await;
+            let order = worker
+                .is_asked(|what| matches!(what, GatewayRequest::Read(_)))
+                .await;
             worker.answers(gateway, order, &[event]);
             task.await.unwrap().unwrap()
         };
@@ -545,7 +547,9 @@ export default extension({
                 },
                 Duration::from_millis(20),
             ));
-            let order = worker.is_asked(|what| matches!(what, What::Read(_))).await;
+            let order = worker
+                .is_asked(|what| matches!(what, GatewayRequest::Read(_)))
+                .await;
             worker.answers(gateway, order, std::slice::from_ref(&event));
             task.await.unwrap().unwrap()
         };
@@ -576,7 +580,7 @@ export default extension({
             widgets: BTreeMap::new(),
             widgets_complete: false,
         };
-        let widget_reply = order::WidgetStepsReply {
+        let widget_reply = gateway_rpc::WidgetStepsReply {
             events: vec![event.clone()],
             complete: true,
         };
@@ -590,10 +594,12 @@ export default extension({
                 widgets: true,
             },
         ));
-        let turns_order = worker.is_asked(|what| matches!(what, What::Turns(_))).await;
+        let turns_order = worker
+            .is_asked(|what| matches!(what, GatewayRequest::Turns(_)))
+            .await;
         worker.answers(gateway, turns_order, &turn_page);
         let steps_order = worker
-            .is_asked(|what| matches!(what, What::WidgetSteps(_)))
+            .is_asked(|what| matches!(what, GatewayRequest::WidgetSteps(_)))
             .await;
         worker.answers(gateway, steps_order, &widget_reply);
         let loaded_turns = list_task.await.unwrap().unwrap();
@@ -613,10 +619,12 @@ export default extension({
                 widgets: true,
             },
         ));
-        let turns_order = worker.is_asked(|what| matches!(what, What::Turns(_))).await;
+        let turns_order = worker
+            .is_asked(|what| matches!(what, GatewayRequest::Turns(_)))
+            .await;
         worker.answers(gateway, turns_order, &turn_page);
         let steps_order = worker
-            .is_asked(|what| matches!(what, What::WidgetSteps(_)))
+            .is_asked(|what| matches!(what, GatewayRequest::WidgetSteps(_)))
             .await;
         worker.refuses(gateway, steps_order, "unsupported".into());
         let fallback_turns = fallback_task.await.unwrap().unwrap();
@@ -644,9 +652,13 @@ export default extension({
         )
         .await
         .unwrap();
-        let turns_order = worker.is_asked(|what| matches!(what, What::Turns(_))).await;
+        let turns_order = worker
+            .is_asked(|what| matches!(what, GatewayRequest::Turns(_)))
+            .await;
         worker.answers(gateway, turns_order, &turn_page);
-        let read_order = worker.is_asked(|what| matches!(what, What::Read(_))).await;
+        let read_order = worker
+            .is_asked(|what| matches!(what, GatewayRequest::Read(_)))
+            .await;
         worker.answers(gateway, read_order, &Vec::<Event>::new());
 
         let mut body = followed.into_body().into_data_stream();
@@ -677,7 +689,7 @@ export default extension({
         assert_eq!(second, ThreadNews::CaughtUp);
 
         let steps_order = worker
-            .is_asked(|what| matches!(what, What::WidgetSteps(_)))
+            .is_asked(|what| matches!(what, GatewayRequest::WidgetSteps(_)))
             .await;
         worker.answers(gateway, steps_order, &widget_reply);
         let page_widgets = next_news(&mut body, &mut buf).await;
@@ -745,7 +757,9 @@ export default extension({
         )
         .await
         .unwrap();
-        let read_order = worker.is_asked(|what| matches!(what, What::Read(_))).await;
+        let read_order = worker
+            .is_asked(|what| matches!(what, GatewayRequest::Read(_)))
+            .await;
         worker.answers(gateway, read_order, &Vec::<Event>::new());
         let mut recovered_body = recovered.into_body().into_data_stream();
         let mut recovered_buf = String::new();
@@ -754,7 +768,7 @@ export default extension({
             ThreadNews::CaughtUp
         );
         let steps_order = worker
-            .is_asked(|what| matches!(what, What::WidgetSteps(_)))
+            .is_asked(|what| matches!(what, GatewayRequest::WidgetSteps(_)))
             .await;
         worker.answers(gateway, steps_order, &widget_reply);
         let recovered_widgets = next_news(&mut recovered_body, &mut recovered_buf).await;

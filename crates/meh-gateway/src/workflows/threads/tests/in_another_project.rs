@@ -1,7 +1,7 @@
 use super::{habitats::says, *};
 use crate::workflows::for_agents::{self, AgentGateway};
 use meh_link::{
-    api::{Ask, Finished, ask},
+    api::{Finished, WorkerRequest, worker_rpc},
     habitat::{HabitatKind, Sandboxes},
     rpc::read,
 };
@@ -84,7 +84,7 @@ impl Both {
     fn asks(
         &self,
         by: DeviceId,
-        what: impl Into<Ask>,
+        what: impl Into<WorkerRequest>,
     ) -> JoinHandle<std::result::Result<Value, RpcError>> {
         let (gateway, what) = (self.home.gateway.clone(), what.into());
         tokio::spawn(
@@ -92,8 +92,8 @@ impl Both {
         )
     }
 
-    fn start(&self) -> ask::Start {
-        ask::Start {
+    fn start(&self) -> worker_rpc::Start {
+        worker_rpc::Start {
             start: Box::new(self.home.start.clone()),
             from: None,
             parcel: None,
@@ -110,8 +110,8 @@ impl Both {
     }
 }
 
-fn starts_from_its_own_branch(what: &What) -> bool {
-    matches!(what, What::Start(start) if start.in_another_project && start.from.is_none())
+fn starts_from_its_own_branch(what: &GatewayRequest) -> bool {
+    matches!(what, GatewayRequest::Start(start) if start.in_another_project && start.from.is_none())
 }
 
 #[tokio::test]
@@ -147,8 +147,8 @@ async fn it_gets_the_sandbox_that_its_project_uses() {
     keyed.unwrap();
     says(&its.home, &its.home.near, Sandboxes::Ready);
     let _started = its.starts();
-    let is_in_one = |what: &What| {
-        let What::StartInSandbox(order::StartInSandbox { start }) = what else {
+    let is_in_one = |what: &GatewayRequest| {
+        let GatewayRequest::StartInSandbox(gateway_rpc::StartInSandbox { start }) = what else {
             return false;
         };
         start.in_another_project && start.start.habitat == Some(HabitatKind::Sandbox)
@@ -179,12 +179,12 @@ async fn neither_reaches_the_other_once_a_project_is_in_another_group() {
     let mut its = Both::new();
     let child = its.has_a_child();
     let (near, far) = (its.home.near.id, its.home.far.id);
-    let stops = || ask::Thread {
+    let stops = || worker_rpc::Thread {
         thread: child,
         command: ThreadCommand::Stop,
         parcel: None,
     };
-    let archives = || ask::Thread {
+    let archives = || worker_rpc::Thread {
         thread: child,
         command: ThreadCommand::ArchiveAsThread {
             from: Sender {
@@ -207,10 +207,10 @@ async fn neither_reaches_the_other_once_a_project_is_in_another_group() {
             from_project,
             shown: None,
         };
-        Ask::from(order::Finished { finished })
+        WorkerRequest::from(gateway_rpc::Finished { finished })
     };
     let (listed, deleted) = (news(child, None), news(ThreadId::made_at(9), Some(its.web)));
-    let is_news = |what: &What| matches!(what, What::Finished(_));
+    let is_news = |what: &GatewayRequest| matches!(what, GatewayRequest::Finished(_));
     let telling = its.asks(far, listed.clone());
     let order = its.home.near.is_asked(is_news).await;
     its.home.near.answers(&its.home.gateway, order, &());
@@ -219,7 +219,10 @@ async fn neither_reaches_the_other_once_a_project_is_in_another_group() {
     its.home.far.is_asked(is_told(ThreadCommand::Stop)).await;
 
     its.web_is(|web| web.group = Some("Work".into()));
-    for what in [Ask::from(stops()), Ask::from(archives())] {
+    for what in [
+        WorkerRequest::from(stops()),
+        WorkerRequest::from(archives()),
+    ] {
         let refused = soon(its.asks(near, what)).await.unwrap().unwrap_err();
         assert_eq!(refused.to_string(), NOT_BELOW);
     }
@@ -235,14 +238,14 @@ async fn a_device_hears_of_families_across_projects_if_it_asks() {
     let its = Both::new();
     let child = its.has_a_child();
     let known = async |project, with_families| {
-        let asked = ask::Threads {
+        let asked = worker_rpc::Threads {
             project,
             only: None,
             in_its_group: false,
             with_families,
         };
         let known = soon(its.asks(its.home.near.id, asked)).await.unwrap();
-        let known = read::<ask::Threads>(known.unwrap()).unwrap();
+        let known = read::<worker_rpc::Threads>(known.unwrap()).unwrap();
         known.into_keys().collect::<Vec<_>>()
     };
     let mut both = vec![its.parent, child];

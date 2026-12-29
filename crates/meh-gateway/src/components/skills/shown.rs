@@ -2,7 +2,7 @@ use super::model::{Source, Waits};
 use meh_daemon_common::packs::{frontmatter::shortened, listed::Version};
 use meh_link::{
     api::skill_sources::{Review, SkillIsNow, SkillSource, SourceSkill, ToReview},
-    shared::SkillsFrom,
+    shared::SkillOrigin,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -57,7 +57,7 @@ impl Source {
 
     pub fn shown(
         &self,
-        from: SkillsFrom,
+        from: SkillOrigin,
         name: String,
         wanted: &WantedSince,
         held_up: Option<&String>,
@@ -121,8 +121,8 @@ mod tests {
         }
     }
 
-    fn from() -> SkillsFrom {
-        SkillsFrom::Repository("acme/skills".into())
+    fn from() -> SkillOrigin {
+        SkillOrigin::Repository("acme/skills".into())
     }
 
     fn shown(source: &Source, wanted: &[&str]) -> SkillSource {

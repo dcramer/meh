@@ -1,7 +1,7 @@
 use super::{State, are_shown, held, renewing, service::Session};
 use crate::{Gateway, Step, View, base::secrets::Secret, now_ms};
 use meh_daemon_common::secrets::{Hears, mark_of};
-use meh_link::{api::Heard, shared::Whose};
+use meh_link::{api::Heard, shared::ToolOwner};
 use reqwest::StatusCode;
 use std::{collections::BTreeSet, fmt, sync::Arc};
 
@@ -72,14 +72,14 @@ enum Then {
 }
 
 #[derive(Clone)]
-pub struct Listener(Arc<dyn Fn(Whose, Heard) + Send + Sync>);
+pub struct Listener(Arc<dyn Fn(ToolOwner, Heard) + Send + Sync>);
 
 impl Listener {
-    pub fn new(hears: impl Fn(Whose, Heard) + Send + Sync + 'static) -> Self {
+    pub fn new(hears: impl Fn(ToolOwner, Heard) + Send + Sync + 'static) -> Self {
         Self(Arc::new(hears))
     }
 
-    pub fn hears_of(&self, whose: Whose) -> Hears {
+    pub fn hears_of(&self, whose: ToolOwner) -> Hears {
         let Self(hears) = self.clone();
         Arc::new(move |said| hears(whose, said))
     }
@@ -101,12 +101,12 @@ pub fn is_heard_by(view: &mut View, listener: Listener) {
     view.mine_mut::<State>().listener = Some(listener);
 }
 
-pub fn hears(view: &View, whose: Whose) -> Option<Hears> {
+pub fn hears(view: &View, whose: ToolOwner) -> Option<Hears> {
     let listener = view.mine::<State>().listener.as_ref();
     listener.map(|listener| listener.hears_of(whose))
 }
 
-pub fn answered(gateway: &Gateway, whose: Whose, token: &str, status: StatusCode) {
+pub fn answered(gateway: &Gateway, whose: ToolOwner, token: &str, status: StatusCode) {
     let is_let_in = status.is_success();
     if is_let_in || status == StatusCode::UNAUTHORIZED {
         heard(
@@ -117,13 +117,13 @@ pub fn answered(gateway: &Gateway, whose: Whose, token: &str, status: StatusCode
     }
 }
 
-pub fn heard(gateway: &Gateway, whose: Whose, said: &Heard) {
+pub fn heard(gateway: &Gateway, whose: ToolOwner, said: &Heard) {
     if gateway.with(|core| is_heard(&mut core.view(), whose, said)) {
         are_shown(gateway);
     }
 }
 
-pub fn is_heard(view: &mut View, whose: Whose, said: &Heard) -> bool {
+pub fn is_heard(view: &mut View, whose: ToolOwner, said: &Heard) -> bool {
     let held = held(view.secrets(), whose);
     let Some((held, session)) = held.filter(|(_, session)| is_for(&said.mark, session)) else {
         return false;
@@ -137,7 +137,7 @@ pub fn is_heard(view: &mut View, whose: Whose, said: &Heard) -> bool {
     then == Then::IsShown
 }
 
-pub(super) fn renewal_ended(gateway: &Gateway, whose: Whose, problem: Option<String>) {
+pub(super) fn renewal_ended(gateway: &Gateway, whose: ToolOwner, problem: Option<String>) {
     gateway.with(|core| {
         let mut view = core.view();
         let heard = &mut view.mine_mut::<State>().heard;
@@ -147,7 +147,7 @@ pub(super) fn renewal_ended(gateway: &Gateway, whose: Whose, problem: Option<Str
     });
 }
 
-pub(super) fn didnt_help(gateway: &Gateway, whose: Whose, access: Option<&str>) {
+pub(super) fn didnt_help(gateway: &Gateway, whose: ToolOwner, access: Option<&str>) {
     let mark = access.map(mark_of);
     let is_news = gateway.with(|core| {
         let mut view = core.view();
@@ -163,11 +163,11 @@ pub(super) fn didnt_help(gateway: &Gateway, whose: Whose, access: Option<&str>) 
     }
 }
 
-fn is_held(view: &View, whose: Whose, was: &Secret) -> bool {
+fn is_held(view: &View, whose: ToolOwner, was: &Secret) -> bool {
     held(view.secrets(), whose).is_some_and(|(held, _)| held == *was)
 }
 
-pub(super) fn is_renewed(step: &mut Step, whose: Whose) {
+pub(super) fn is_renewed(step: &mut Step, whose: ToolOwner) {
     step.change(move |state: &mut State| {
         if let Some(known) = state.heard.get_mut(&whose) {
             let helps_now = known.didnt_help || known.wasnt_renewed.is_some();
@@ -177,7 +177,7 @@ pub(super) fn is_renewed(step: &mut Step, whose: Whose) {
     });
 }
 
-pub(super) fn wasnt_renewed(gateway: &Gateway, whose: Whose, was: &Secret) {
+pub(super) fn wasnt_renewed(gateway: &Gateway, whose: ToolOwner, was: &Secret) {
     let mark = Some(mark_of(was.reveal()));
     let is_news = gateway.with(|core| {
         let mut view = core.view();
@@ -194,19 +194,19 @@ pub(super) fn wasnt_renewed(gateway: &Gateway, whose: Whose, was: &Secret) {
     }
 }
 
-pub(super) fn was_refused(view: &View, whose: Whose, held: &Secret) -> bool {
+pub(super) fn was_refused(view: &View, whose: ToolOwner, held: &Secret) -> bool {
     let known = view.mine::<State>().heard.get(&whose);
     let mark = known.and_then(|known| known.wasnt_renewed.as_ref());
     mark.is_some_and(|mark| *mark == mark_of(held.reveal()))
 }
 
-pub(super) fn starts_over(step: &mut Step, whose: Whose) {
+pub(super) fn starts_over(step: &mut Step, whose: ToolOwner) {
     step.change(move |state: &mut State| {
         state.heard.remove(&whose);
     });
 }
 
-pub fn turned_away(view: &View) -> BTreeSet<Whose> {
+pub fn turned_away(view: &View) -> BTreeSet<ToolOwner> {
     let known = view.mine::<State>().heard.iter();
     let turned_away = known.filter(|(_, known)| known.is_turned_away);
     turned_away.map(|(whose, _)| *whose).collect()

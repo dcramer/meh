@@ -17,7 +17,7 @@ use crate::{
 };
 use meh_link::{
     api::{extensions::AddFromRepository, members::RemoveDevice},
-    shared::{SignInUse, Skills, UsedIn},
+    shared::{ProjectScope, SignInUse, Skills},
 };
 use meh_proto::id::{PermissionId, ProjectId};
 use std::{collections::BTreeMap, sync::Arc};
@@ -249,7 +249,7 @@ async fn one_whose_database_cant_be_made_isnt_installed() {
 
 impl Home {
     async fn asked_and_approved(&self) -> (AddFromRepository, Approval<InstallExtension>) {
-        let Does::AddsFromRepository(asked) = self.button("TOY").await.does else {
+        let ExtensionAction::AddsFromRepository(asked) = self.button("TOY").await.does else {
             panic!("it's from a repository")
         };
         let approved = approve_install(self.gateway(), &self.caller(), &asked).unwrap();
@@ -475,8 +475,8 @@ async fn projects_and_chats_without_a_group_dont_know_whats_on_in_another() {
             Ok(())
         })
     });
-    let knows = |turn: &dyn Fn(&mut UsedIn)| {
-        let mut used_in = UsedIn::default();
+    let knows = |turn: &dyn Fn(&mut ProjectScope)| {
+        let mut used_in = ProjectScope::default();
         used_in.turn_every(false);
         turn(&mut used_in);
         home.changes(|step| {
@@ -552,7 +552,7 @@ async fn a_hidden_one_newer_than_its_list_is_still_offered() {
         step.edit(|state| {
             let kept = state.extensions.get_mut(TOY).unwrap();
             kept.source = Some(source.clone());
-            let mut used_in = UsedIn::default();
+            let mut used_in = ProjectScope::default();
             used_in.turn_every(false);
             used_in.turn_group("Work", true);
             state.extensions_used_in.insert(TOY.to_owned(), used_in);

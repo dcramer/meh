@@ -18,7 +18,7 @@ use meh_link::{
         skill_sources::{SetSkills, SetSource},
         skills::{CheckSkills, GetProjectSkills, GetThreadSkills, On},
     },
-    shared::SkillsFrom,
+    shared::SkillOrigin,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -74,7 +74,7 @@ pub fn look_now(
             let asked: Vec<_> = asked.cloned().collect();
             settle(step, |all| {
                 for repository in &asked {
-                    let from = SkillsFrom::Repository(repository.clone());
+                    let from = SkillOrigin::Repository(repository.clone());
                     change_one(all, &from, |source| {
                         source.at.iter_mut().for_each(|at| at.refused = None);
                     });
@@ -84,7 +84,7 @@ pub fn look_now(
         })?;
         let mut view = core.view();
         let looks = asked.into_iter().map(|repository| {
-            let look = looking::now(&mut view, &SkillsFrom::Repository(repository.clone()));
+            let look = looking::now(&mut view, &SkillOrigin::Repository(repository.clone()));
             (repository, look)
         });
         Ok(looks.collect())
@@ -98,7 +98,7 @@ pub async fn check(gateway: Gateway, caller: Caller, asked: CheckSkills) -> Resu
 fn changes(
     gateway: &Gateway,
     caller: &Caller,
-    from: &SkillsFrom,
+    from: &SkillOrigin,
     change: impl FnOnce(&mut Source, &mut Vec<String>) -> std::result::Result<(), &'static str>,
     answered: impl IntoIterator<Item = String>,
 ) -> Result<()> {

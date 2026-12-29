@@ -1,8 +1,8 @@
 use super::*;
 use crate::picker::{Choice, Picker};
 
-fn from() -> SkillsFrom {
-    SkillsFrom::Repository("acme/skills".into())
+fn from() -> SkillOrigin {
+    SkillOrigin::Repository("acme/skills".into())
 }
 
 fn skill(id: &str, is: SkillIsNow, review: Option<Review>) -> SourceSkill {

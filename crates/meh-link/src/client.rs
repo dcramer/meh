@@ -3,11 +3,11 @@ use crate::{
         DEFAULT_PORT, Endpoint, ErrorCode, Hidden, Moved, Problem,
         endpoint::{self, File, Live, Passed, Written},
         files::{ABOUT, About},
+        gateway_migration::SendGateway,
         members::{
             Challenge, FinishPairing, GatewaySeen, Knock, Knocked, MakeChallenge, PairingFinished,
             PairingStarted, SeeGateway, SignIn, StartPairing, Token,
         },
-        moving::SendGateway,
         proof_of_key,
     },
     compression::{DeflateDecoder, ENCODING},

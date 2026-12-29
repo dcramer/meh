@@ -3,7 +3,7 @@ use crate::shared::api::{Relay, ToThread};
 use meh_link::{
     api::{
         Hidden, SuggestionAct,
-        extensions::RunsOn,
+        extensions::DeviceScope,
         mcp::Links,
         settings::Change,
         threads::{ActOnSuggestion, GiveSecret},
@@ -30,7 +30,7 @@ impl Home {
         let change = Change::RunExtensionOn {
             extension: codex.to_owned(),
             from: self.gateway.index().state.runs_on(codex).clone(),
-            runs_on: RunsOn::only(devices.iter().copied()),
+            runs_on: DeviceScope::only(devices.iter().copied()),
         };
         self.gateway.set(change).unwrap();
     }

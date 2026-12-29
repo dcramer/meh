@@ -18,7 +18,7 @@ use meh_gateway::{Gateway, GatewayError, IncomingTransfer};
 use meh_link::{
     api::{
         Hidden, Moved,
-        moving::{Expected, SendGateway, SettleMove},
+        gateway_migration::{Expected, SendGateway, SettleMove},
     },
     client::{self, Client, ClientError, Paired},
     keys::DeviceKey,

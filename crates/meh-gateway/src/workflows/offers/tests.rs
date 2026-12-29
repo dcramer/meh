@@ -1,7 +1,7 @@
 use super::*;
 use crate::bench::{Bench, Laptop, Worker};
 use axum::{Json, Router, routing::post};
-use meh_link::api::{FoundRepository, Scope, order::What, projects::LookIn};
+use meh_link::api::{FoundRepository, Scope, gateway_rpc::GatewayRequest, projects::LookIn};
 use meh_link::shared::State as Settings;
 use meh_proto::id::DeviceId;
 use serde_json::json;
@@ -18,7 +18,7 @@ fn repository(name: &str) -> FoundRepository {
     }
 }
 
-fn lists_repositories(what: &What) -> bool {
+fn lists_repositories(what: &GatewayRequest) -> bool {
     format!("{what:?}").contains("KnownRepositories")
 }
 

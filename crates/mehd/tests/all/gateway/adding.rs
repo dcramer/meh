@@ -1,7 +1,7 @@
 use super::*;
 use meh_link::{
     api::{
-        Order, Report, What, order,
+        GatewayEnvelope, GatewayRequest, Report, gateway_rpc,
         projects::{AddProject, AddProjectFrom},
     },
     rpc::RpcResult,
@@ -181,7 +181,7 @@ pub struct ByHand {
     pub gateway: Gateway,
     pub worker: DeviceId,
     pub link: u64,
-    orders: mpsc::Receiver<Order>,
+    orders: mpsc::Receiver<GatewayEnvelope>,
 }
 
 impl ByHand {
@@ -197,7 +197,7 @@ impl ByHand {
         }
     }
 
-    pub async fn asked(&mut self) -> Order {
+    pub async fn asked(&mut self) -> GatewayEnvelope {
         soon(async {
             loop {
                 let order = self.orders.recv().await.unwrap();
@@ -209,7 +209,7 @@ impl ByHand {
         .await
     }
 
-    pub fn answers(&self, order: &Order, result: RpcResult) {
+    pub fn answers(&self, order: &GatewayEnvelope, result: RpcResult) {
         let order = order.id;
         let answer = vec![Report::Answer { order, result }];
         self.gateway.report(self.worker, self.link, answer).unwrap();
@@ -217,15 +217,18 @@ impl ByHand {
 
     async fn sees(&mut self, remote: &str) {
         let order = self.asked().await;
-        assert!(matches!(order.what, What::LookAtFolder(_)), "{order:?}");
+        assert!(
+            matches!(order.what, GatewayRequest::LookAtFolder(_)),
+            "{order:?}"
+        );
         let repository = json!({"name": "api", "remote": remote});
         let seen = json!({"path": "/srv/api", "repository": repository});
         self.answers(&order, Ok(seen));
     }
 
-    async fn told_to_use(&mut self) -> (Order, ProjectId) {
+    async fn told_to_use(&mut self) -> (GatewayEnvelope, ProjectId) {
         let order = self.asked().await;
-        let What::Worker(order::Worker {
+        let GatewayRequest::Worker(gateway_rpc::Worker {
             command: WorkerCommand::Checkout(checkout),
         }) = &order.what
         else {
@@ -315,7 +318,7 @@ async fn a_worker_from_before_folders_could_be_looked_at_needs_an_update() {
             if order["what"] == "look_at_folder" {
                 order["what"] = json!("something_newer");
             }
-            match serde_json::from_value::<Order>(order.clone()) {
+            match serde_json::from_value::<GatewayEnvelope>(order.clone()) {
                 Ok(order) => session.handle_request(order).await,
                 Err(_) => session.reject_unknown_request(&order).await,
             }

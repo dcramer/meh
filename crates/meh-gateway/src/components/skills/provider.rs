@@ -3,7 +3,7 @@ use meh_daemon_common::packs::{
     copy::Copy,
     listed::{Listed, Version},
 };
-use meh_link::{rpc::RpcError, shared::Whose};
+use meh_link::{rpc::RpcError, shared::ToolOwner};
 use std::{fmt, pin::Pin, sync::Arc};
 
 pub enum Unhad {
@@ -23,10 +23,10 @@ pub struct Says {
 
 #[derive(Clone, Copy)]
 pub struct Provider {
-    pub all: fn(&View) -> Vec<Whose>,
-    pub says: fn(&View, Whose) -> Option<Says>,
-    pub without_secrets: fn(&View, Whose, &str) -> String,
-    pub fetch: fn(Gateway, Whose, String, Version) -> Fetching,
+    pub all: fn(&View) -> Vec<ToolOwner>,
+    pub says: fn(&View, ToolOwner) -> Option<Says>,
+    pub without_secrets: fn(&View, ToolOwner, &str) -> String,
+    pub fetch: fn(Gateway, ToolOwner, String, Version) -> Fetching,
 }
 
 impl Default for Provider {

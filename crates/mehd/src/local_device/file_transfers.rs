@@ -16,9 +16,9 @@ use meh_daemon_common::{
 };
 use meh_link::{
     api::{
-        ForThread, ThreadCommand,
+        ThreadCommand, ThreadRequest,
+        file_transfer::{BundledFile, FileBundle},
         files::GetEnclosed,
-        parcels::{Enclosed, Parcel},
     },
     build::sum_of,
     byte_size::{MB, format_bytes},
@@ -51,13 +51,13 @@ struct TransferOffer {
 
 struct OfferedFile {
     path: PathBuf,
-    about: Enclosed,
+    about: BundledFile,
     file: Arc<File>,
 }
 
 pub struct ActiveTransfer {
     local_device: LocalDevice,
-    pub parcel: Parcel,
+    pub parcel: FileBundle,
 }
 
 impl Drop for ActiveTransfer {
@@ -100,14 +100,14 @@ pub fn file_link_blocks(files: &[TransferFile]) -> Result<Vec<Block>, String> {
 
 fn prepare_transfer_files(
     files: Vec<TransferFile>,
-) -> Result<(Vec<Enclosed>, Vec<Arc<OfferedFile>>), String> {
+) -> Result<(Vec<BundledFile>, Vec<Arc<OfferedFile>>), String> {
     let mut all = (vec![], vec![]);
     for TransferFile { name, path } in files {
         let couldnt = |error: io::Error| format!("couldn't read {name}: {error}");
         let file = File::open(&path).map_err(couldnt)?;
         let size = file.metadata().map_err(couldnt)?.len();
         let sum = sum_of(&path).map_err(couldnt)?;
-        let about = Enclosed { name, size, sum };
+        let about = BundledFile { name, size, sum };
         all.0.push(about.clone());
         let file = Arc::new(file);
         all.1.push(Arc::new(OfferedFile { path, about, file }));
@@ -231,7 +231,7 @@ impl LocalDevice {
             prepare_transfer_files(files)
         });
         let (enclosed, files) = enclosed.await.map_err(error_string)??;
-        let parcel = Parcel {
+        let parcel = FileBundle {
             id: ParcelId::made_at(crate::now_ms()),
             from,
             files: enclosed,
@@ -281,7 +281,7 @@ impl LocalDevice {
         from: ThreadId,
         parcel: ParcelId,
         file: usize,
-    ) -> Option<(Enclosed, Arc<File>)> {
+    ) -> Option<(BundledFile, Arc<File>)> {
         let offer = self.find_transfer_offer(from, parcel)?;
         let its = offer.files.get(file)?;
         Some((its.about.clone(), its.file.clone()))
@@ -290,7 +290,7 @@ impl LocalDevice {
     pub(super) async fn receive_transfer(
         &self,
         (thread, can_see): (ThreadId, CanSee),
-        parcel: &Parcel,
+        parcel: &FileBundle,
     ) -> Result<Vec<Block>, String> {
         if let Some(own) = self.find_transfer_offer(parcel.from, parcel.id) {
             let paths = own.files.iter().map(|file| file.path.as_path());
@@ -320,9 +320,9 @@ impl LocalDevice {
 
     async fn download_transfer_file(
         &self,
-        parcel: &Parcel,
+        parcel: &FileBundle,
         index: usize,
-        file: &Enclosed,
+        file: &BundledFile,
         to: &Path,
     ) -> Result<(), String> {
         let incoming = IncomingFile::start(to, file.size, &file.sum);
@@ -361,10 +361,10 @@ impl LocalDevice {
     pub(super) async fn attach_transfer_to_message(
         &self,
         thread: ThreadId,
-        command: &mut ForThread,
-        parcel: &Parcel,
+        command: &mut ThreadRequest,
+        parcel: &FileBundle,
     ) -> Result<(), RpcError> {
-        let ForThread::ThreadCommand(ThreadCommand::Send { id, content, .. }) = command else {
+        let ThreadRequest::ThreadCommand(ThreadCommand::Send { id, content, .. }) = command else {
             return Err("only a message brings files".into());
         };
         self.worker().summary(thread)?;

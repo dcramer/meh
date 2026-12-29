@@ -24,8 +24,8 @@ fn moment(at_ms: u64, cpu_percent: u8, memory_bytes: u64, threads_bytes: u64) ->
     }
 }
 
-fn with(moments: Vec<LoadSample>) -> ask::Measured {
-    ask::Measured {
+fn with(moments: Vec<LoadSample>) -> worker_rpc::Measured {
+    worker_rpc::Measured {
         load: SystemLoad {
             cores: 8,
             ..SystemLoad::default()
@@ -78,7 +78,7 @@ fn folders_stay_as_they_were_until_theyre_measured_again() {
     let (db, worker) = (database(), DeviceId::made_at(1));
     let (one, other) = (ThreadId::made_at(1), ThreadId::made_at(2));
     let sends = |memory: u64, disk: Option<u64>| {
-        let its = ask::Measured {
+        let its = worker_rpc::Measured {
             memory: [(one, memory)].into(),
             taken: disk.map(|bytes| [(other, ThreadStorage::by_a_worktree(bytes))].into()),
             ..with(vec![])
@@ -109,7 +109,7 @@ fn clean_ups_stay_until_a_device_sends_others() {
         came_back: false,
     };
     let sends = |cleaned: Option<Vec<CleanUp>>| {
-        let its = ask::Measured {
+        let its = worker_rpc::Measured {
             cleaned,
             ..with(vec![])
         };
@@ -172,7 +172,7 @@ fn a_device_that_cant_measure_its_cpu_and_own_space_says_nothing_of_it() {
         },
     );
     let cpu = BTreeMap::from([(thread, 40)]);
-    let its = ask::Measured {
+    let its = worker_rpc::Measured {
         cpu: Some(cpu.clone()),
         own: Some(own),
         ..with(vec![moment(NOW, 30, 80, 60)])

@@ -1,15 +1,15 @@
 use super::{
     endpoint::endpoint,
-    extensions::{EVERY_DEVICE, RunsOn},
+    extensions::{DeviceScope, EVERY_DEVICE},
 };
 use crate::{
     habitat::HabitatKind,
     placement,
     shared::{
-        ProjectIconOverride, SignInUse, State, Telemetry, UsedIn, Whose,
-        advanced::{Expiry, Limit},
+        ProjectIconOverride, ProjectScope, SignInUse, State, Telemetry, ToolOwner,
+        limits::{Expiry, LimitChange},
+        project_scope::group_named,
         setting::{CantSet, Setting, has_room, named, put_in, there},
-        used_in::group_named,
     },
     system_load::MOST_TURNS,
     text_sanitize::on_one_line,
@@ -135,12 +135,12 @@ pub enum Change {
         group: Option<String>,
     },
     UseIn {
-        whose: Whose,
-        from: UsedIn,
-        used_in: UsedIn,
+        whose: ToolOwner,
+        from: ProjectScope,
+        used_in: ProjectScope,
     },
     UseInProject {
-        whose: Whose,
+        whose: ToolOwner,
         project: ProjectId,
         on: bool,
     },
@@ -175,8 +175,8 @@ pub enum Change {
     },
     RunExtensionOn {
         extension: String,
-        from: RunsOn,
-        runs_on: RunsOn,
+        from: DeviceScope,
+        runs_on: DeviceScope,
     },
     WantAgent {
         extension: String,
@@ -208,7 +208,7 @@ pub enum Change {
         on: bool,
     },
     Advanced {
-        limit: Limit,
+        limit: LimitChange,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         from: Option<Expiry>,
     },
@@ -328,15 +328,20 @@ fn group_in(state: &State, typed: Option<&String>) -> Result<Option<String>, Can
     typed.map(|typed| group_named(state, typed)).transpose()
 }
 
-fn used_in_now(state: &State, whose: Whose) -> Result<&UsedIn, CantSet> {
+fn used_in_now(state: &State, whose: ToolOwner) -> Result<&ProjectScope, CantSet> {
     let what = match whose {
-        Whose::Connector(_) => "connector",
-        Whose::Extension(_) => "extension",
+        ToolOwner::Connector(_) => "connector",
+        ToolOwner::Extension(_) => "extension",
     };
     state.used_in(whose).ok_or(CantSet::Gone(what))
 }
 
-fn use_in(state: &mut State, whose: Whose, from: &UsedIn, used_in: &UsedIn) -> Result<(), CantSet> {
+fn use_in(
+    state: &mut State,
+    whose: ToolOwner,
+    from: &ProjectScope,
+    used_in: &ProjectScope,
+) -> Result<(), CantSet> {
     let now = used_in_now(state, whose)?;
     let found = used_in.clone().found_in(state, Some(now));
     if found.as_ref().is_ok_and(|its| its == now) {
@@ -350,7 +355,7 @@ fn use_in(state: &mut State, whose: Whose, from: &UsedIn, used_in: &UsedIn) -> R
 
 fn use_in_project(
     state: &mut State,
-    whose: Whose,
+    whose: ToolOwner,
     project: ProjectId,
     on: bool,
 ) -> Result<(), CantSet> {
@@ -687,10 +692,10 @@ impl Setting for Change {
     }
 }
 
-fn tools_of(state: &State, whose: Whose) -> String {
+fn tools_of(state: &State, whose: ToolOwner) -> String {
     match whose {
-        Whose::Connector(id) => format!("the connector {}", state.connector_name(id)),
-        Whose::Extension(id) => format!("the extension {id}"),
+        ToolOwner::Connector(id) => format!("the connector {}", state.connector_name(id)),
+        ToolOwner::Extension(id) => format!("the extension {id}"),
     }
 }
 

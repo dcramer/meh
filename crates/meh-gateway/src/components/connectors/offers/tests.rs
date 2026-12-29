@@ -1,7 +1,7 @@
 use super::{super::servers::read, *};
 use meh_link::{
     api::{WorkerInfo, settings::Change},
-    shared::{Connector, For, Project, UsedIn},
+    shared::{Connector, LegacyScope, Project, ProjectScope},
 };
 use meh_proto::{
     extension::{InstalledExtension, Package},
@@ -76,7 +76,7 @@ fn with(server: McpServer) -> Index {
     let connector = Connector {
         name: "Mine".into(),
         server,
-        used_in: UsedIn::default(),
+        used_in: ProjectScope::default(),
     };
     let id = ConnectorId::made_at(1);
     index.state.connectors.insert(id, connector);
@@ -84,10 +84,14 @@ fn with(server: McpServer) -> Index {
 }
 
 fn see_on(index: &Index, devices: &[(DeviceId, &[FoundServer])]) -> Vec<Offer> {
-    see_for(index, devices, &For::Every)
+    see_for(index, devices, &LegacyScope::Every)
 }
 
-fn see_for(index: &Index, devices: &[(DeviceId, &[FoundServer])], picked: &For) -> Vec<Offer> {
+fn see_for(
+    index: &Index,
+    devices: &[(DeviceId, &[FoundServer])],
+    picked: &LegacyScope,
+) -> Vec<Offer> {
     let there = devices.iter().map(|(device, found)| {
         let servers = found.iter().cloned().filter_map(cleaned).collect();
         let asked_ms = 1;
@@ -291,7 +295,7 @@ fn a_repository_cannot_pass_its_own_server_off_as_a_known_one() {
         let all = see(&index, &[in_repository(calc, name, theirs)]);
         let (last, before) = all.split_last().unwrap();
         assert_eq!((&*last.name, &last.known_as), (name, &None));
-        assert_eq!(last.is_for, Some(For::Project(calc)));
+        assert_eq!(last.is_for, Some(LegacyScope::Project(calc)));
         assert_eq!(agreed(last).0, runs(&typed(command)));
         let real = last.ask_first.as_ref().unwrap().isnt_the_real.as_ref();
         assert!(real.is_some_and(|real| real.contains("own")), "{name}");
@@ -449,9 +453,9 @@ fn a_project_is_offered_what_its_repository_has_until_it_has_its_own() {
         in_repository(site, "sites", sse()),
     ];
     let mine = [own("mine", sse())];
-    let work = || For::Group("Work".into());
+    let work = || LegacyScope::Group("Work".into());
     let id = ConnectorId::made_at(1);
-    let mut see_with = |is_for: For| {
+    let mut see_with = |is_for: LegacyScope| {
         let yours = Connector {
             name: "Board".into(),
             server: typed("https://board.example/mcp"),
@@ -459,7 +463,7 @@ fn a_project_is_offered_what_its_repository_has_until_it_has_its_own() {
         };
         index.state.connectors.insert(id, yours);
         index.state.share_connectors();
-        [For::Every, work(), For::Project(calc)].map(|picked| {
+        [LegacyScope::Every, work(), LegacyScope::Project(calc)].map(|picked| {
             let see = |there: &[FoundServer]| {
                 let there = [(DeviceId::made_at(1), there)];
                 let all = see_for(&index, &there, &picked);
@@ -470,7 +474,7 @@ fn a_project_is_offered_what_its_repository_has_until_it_has_its_own() {
         })
     };
     let both = "calcs sites";
-    let every = see_with(For::Every);
+    let every = see_with(LegacyScope::Every);
     assert_eq!(
         every,
         [both.to_owned(), format!("{both} mine"), "calcs mine".into()]
@@ -480,16 +484,16 @@ fn a_project_is_offered_what_its_repository_has_until_it_has_its_own() {
         works,
         [format!("{both} mine"), both.to_owned(), "calcs mine".into()]
     );
-    let calcs = see_with(For::Project(calc));
+    let calcs = see_with(LegacyScope::Project(calc));
     assert_eq!(calcs, ["sites mine", "sites mine", ""]);
-    let sites = see_with(For::Project(site));
+    let sites = see_with(LegacyScope::Project(site));
     assert_eq!(sites, ["calcs mine", "calcs mine", "calcs"]);
 }
 
 #[test]
 fn the_same_service_is_offered_again_until_that_project_has_its_own() {
     let (mut index, calc) = with_a_work_project();
-    let mut add = |at, is_for: For| {
+    let mut add = |at, is_for: LegacyScope| {
         let linear = Connector {
             name: "Linear".into(),
             server: typed(LINEAR),
@@ -499,15 +503,19 @@ fn the_same_service_is_offered_again_until_that_project_has_its_own() {
         connectors.insert(ConnectorId::made_at(at), linear);
         index.state.share_connectors();
         let mut offered = vec![];
-        for picked in [For::Every, For::Group("Work".into()), For::Project(calc)] {
+        for picked in [
+            LegacyScope::Every,
+            LegacyScope::Group("Work".into()),
+            LegacyScope::Project(calc),
+        ] {
             let all = see_for(&index, &[(DeviceId::made_at(1), &[])], &picked);
             offered.push(named(&all, "Linear").len());
         }
         offered
     };
-    assert_eq!(add(1, For::Every), [0, 1, 1]);
-    assert_eq!(add(2, For::Group("Work".into())), [0, 0, 1]);
-    assert_eq!(add(3, For::Project(calc)), [0, 0, 0]);
+    assert_eq!(add(1, LegacyScope::Every), [0, 1, 1]);
+    assert_eq!(add(2, LegacyScope::Group("Work".into())), [0, 0, 1]);
+    assert_eq!(add(3, LegacyScope::Project(calc)), [0, 0, 0]);
 }
 
 #[test]
@@ -522,7 +530,7 @@ fn one_thats_off_in_a_project_isnt_offered_there_as_a_new_one() {
         index.state.show(&turned, 1).unwrap();
         let there = [(DeviceId::made_at(1), &theirs[..])];
         [&[], &there[..]].map(|there| {
-            let all = see_for(&index, there, &For::Project(calc));
+            let all = see_for(&index, there, &LegacyScope::Project(calc));
             named(&all, "Linear").len()
         })
     };
@@ -562,7 +570,7 @@ fn a_key_for_one_project_is_only_offered_for_it() {
         let all = see(&index, &[found]);
         named(&all, name)[0].is_for.clone()
     };
-    let only_calc = Some(For::Project(calc));
+    let only_calc = Some(LegacyScope::Project(calc));
     let keyed = of_calc("linear", with_a_key(typed(LINEAR)));
     assert_eq!(is_for(keyed.clone(), "Linear"), only_calc);
     let bare = is_for(unset(keyed.clone()), "Linear");

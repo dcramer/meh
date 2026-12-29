@@ -12,11 +12,11 @@ use meh_link::{
     api::{
         FoundServer, Index,
         connectors::{Agree, GetOffers, Needs, Offer, OfferFrom, Offers, Place},
-        for_worker, order,
+        gateway_rpc, worker_commands,
     },
     rpc::read,
     servers::{quoted, readable, runs, secrets},
-    shared::{For, McpServer, State as Settings, UsedIn},
+    shared::{LegacyScope, McpServer, ProjectScope, State as Settings},
     text_sanitize,
 };
 use meh_proto::id::{DeviceId, ProjectId};
@@ -176,7 +176,7 @@ fn found(worker: DeviceId, is: &FoundServer) -> Found {
     let mut keys = secrets(&server).into_iter();
     let has_a_key = keys.any(|key| !is.unset.contains(&key));
     let is_for = is.project.filter(|_| ask_first.is_some());
-    let is_for = is_for.map(For::Project);
+    let is_for = is_for.map(LegacyScope::Project);
     let what = (&is.name, &is.server, is.project, &is.from);
     let mark =
         |what: serde_json::Result<Vec<u8>>| sum_of(&what.expect("an offer always serializes"));
@@ -243,12 +243,12 @@ fn each_once(all: Vec<Found>, is_same: impl Fn(&Found, &Found) -> bool) -> Vec<F
     once
 }
 
-pub(super) fn is_yours(settings: &Settings, server: &McpServer, whom: &UsedIn) -> bool {
+pub(super) fn is_yours(settings: &Settings, server: &McpServer, whom: &ProjectScope) -> bool {
     let mut yours = settings.connectors.values();
     yours.any(|its| its.used_in.was_added_for(whom) && is_same(&its.server, server))
 }
 
-fn is_off_in(settings: &Settings, whom: &UsedIn, is_it: impl Fn(&McpServer) -> bool) -> bool {
+fn is_off_in(settings: &Settings, whom: &ProjectScope, is_it: impl Fn(&McpServer) -> bool) -> bool {
     let its = whom
         .only_for()
         .and_then(|id| Some((id, settings.projects.get(&id)?)));
@@ -262,7 +262,7 @@ fn is_off_in(settings: &Settings, whom: &UsedIn, is_it: impl Fn(&McpServer) -> b
     })
 }
 
-fn offers(index: &Index, there: &FoundThere, picked: &UsedIn) -> Vec<Offer> {
+fn offers(index: &Index, there: &FoundThere, picked: &ProjectScope) -> Vec<Offer> {
     let is_online = |id: &DeviceId| index.workers.get(id).is_some_and(|info| info.online);
     let mut devices: Vec<_> = there.iter().collect();
     devices.sort_by_key(|(id, _)| !is_online(id));
@@ -276,7 +276,7 @@ fn offers(index: &Index, there: &FoundThere, picked: &UsedIn) -> Vec<Offer> {
         })
     };
     let goes_to = |it: &Found| {
-        let own = it.offer.is_for.clone().map(UsedIn::from);
+        let own = it.offer.is_for.clone().map(ProjectScope::from);
         own.unwrap_or_else(|| picked.clone())
     };
     let is_new = |it: &Found| {
@@ -291,7 +291,7 @@ fn offers(index: &Index, there: &FoundThere, picked: &UsedIn) -> Vec<Offer> {
     let own = each_once(own, |one, other| {
         is_same(&one.server, &other.server) && one.offer.is_for == other.offer.is_for
     });
-    let is_in_own = |server: &McpServer, to: &UsedIn| {
+    let is_in_own = |server: &McpServer, to: &ProjectScope| {
         let mut own = own
             .iter()
             .filter(|it| goes_to(it) == *to || it.offer.is_for.is_none());
@@ -318,7 +318,7 @@ fn offers(index: &Index, there: &FoundThere, picked: &UsedIn) -> Vec<Offer> {
     known.chain(found.into_iter().map(|it| it.offer)).collect()
 }
 
-fn is_served(settings: &Settings, found: &Found, whom: &UsedIn) -> bool {
+fn is_served(settings: &Settings, found: &Found, whom: &ProjectScope) -> bool {
     let mut yours = settings.connectors.values();
     yours.any(|its| its.used_in.was_added_for(whom) && already_serves(&its.server, &found.server))
         || enabled_services(settings).any(|its| is_inside(&its.server, &found.server))
@@ -379,10 +379,10 @@ async fn what_is_on(
     caller: &Caller,
     worker: DeviceId,
 ) -> Result<Vec<FoundServer>> {
-    let command = for_worker::FindServers {}.into();
-    let what = order::Worker { command }.into();
+    let command = worker_commands::FindServers {}.into();
+    let what = gateway_rpc::Worker { command }.into();
     let found = gateway.ask_device(caller, worker, None, what, LOOKS_WITHIN);
-    let found = read::<for_worker::FindServers>(found.await?)?;
+    let found = read::<worker_commands::FindServers>(found.await?)?;
     let found = found.into_iter().filter_map(cleaned);
     let servers: Vec<_> = found.take(MOST_ON_A_DEVICE).collect();
     let listed = Listed {
@@ -440,11 +440,11 @@ async fn keys_of(
     worker: DeviceId,
     found: &Found,
 ) -> Result<Vec<(String, String)>> {
-    let what = order::SecretsOfFound {
+    let what = gateway_rpc::SecretsOfFound {
         found: found.there.clone(),
     };
     let given = gateway.ask_device(caller, worker, None, what.into(), GIVES_KEYS_WITHIN);
-    let given = read::<order::SecretsOfFound>(given.await?)?;
+    let given = read::<gateway_rpc::SecretsOfFound>(given.await?)?;
     let wanted = secrets(&found.server);
     let given = given.into_iter();
     Ok(given

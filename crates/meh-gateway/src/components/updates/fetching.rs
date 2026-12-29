@@ -13,7 +13,7 @@ use meh_daemon_common::{
     incoming_file::IncomingBuild, update::Updater,
 };
 use meh_link::{
-    api::work::{Key, Kind},
+    api::background_jobs::{JobKey, JobKind},
     build::Build,
     release::Version,
     rpc::RpcError,
@@ -30,8 +30,8 @@ pub struct Fetches {
     lacking: Lacking,
 }
 
-fn key() -> Key {
-    Key::new(Kind::Builds, "")
+fn key() -> JobKey {
+    JobKey::new(JobKind::Builds, "")
 }
 
 fn needed(view: &View) -> Fetches {

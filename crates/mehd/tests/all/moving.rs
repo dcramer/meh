@@ -10,16 +10,17 @@ use meh_daemon_common::{
 };
 use meh_link::{
     api::{
-        ErrorCode, Hidden, Index, Linked, Moved, Order, Report, Reports, What, WorkerCommand,
+        ErrorCode, GatewayEnvelope, GatewayRequest, Hidden, Index, Linked, Moved, Report, Reports,
+        WorkerCommand,
         devices::{FollowNews, GetIndex},
-        for_worker,
-        members::{GetLog, MakeCode},
-        moving::{
+        gateway_migration::{
             CancelMove, CheckGateway, CouldBeAt, ExpectGateway, Expected, JoinGateway, MoveGateway,
             MoveOut,
         },
-        order,
+        gateway_rpc,
+        members::{GetLog, MakeCode},
         settings::{Change, Named},
+        worker_commands,
     },
     client::{self, Client, ClientError, Paired},
     keys::DeviceKey,
@@ -142,11 +143,11 @@ impl Computer {
         let Linked { link, .. } = serde_json::from_value(first).unwrap();
         tokio::spawn(async move {
             while let Ok(order) = orders.next().await {
-                let Ok(order) = serde_json::from_value::<Order>(order) else {
+                let Ok(order) = serde_json::from_value::<GatewayEnvelope>(order) else {
                     continue;
                 };
-                let What::Worker(order::Worker {
-                    command: WorkerCommand::CanReach(for_worker::CanReach { addresses }),
+                let GatewayRequest::Worker(gateway_rpc::Worker {
+                    command: WorkerCommand::CanReach(worker_commands::CanReach { addresses }),
                 }) = order.what
                 else {
                     continue;

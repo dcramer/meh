@@ -61,7 +61,7 @@ fn shown(there: impl Into<There>, server: McpServer) -> ConnectorState {
     let its = Connector {
         name: "Linear".into(),
         server,
-        used_in: meh_link::shared::UsedIn::default(),
+        used_in: meh_link::shared::ProjectScope::default(),
     };
     index.state.connectors.insert(connector(), its.clone());
     let mut state = State::default();
@@ -217,7 +217,7 @@ fn an_extension_names_who_signed_in_however_its_service_does() {
             who: Some(who.to_owned()),
             ..ConnectorSignIn::default()
         };
-        let whose = Whose::Extension("acme".parse().unwrap());
+        let whose = ToolOwner::Extension("acme".parse().unwrap());
         match signed_in(whose, &its) {
             WayIn::SignedIn { who, .. } => who,
             other => panic!("{other:?}"),
@@ -453,7 +453,9 @@ async fn a_try_shows_where_its_under_way_and_ends_even_if_nobody_waits() {
         let tries = office.tries();
         tokio::spawn(tries)
     };
-    let asks = |what: &meh_link::api::What| matches!(what, meh_link::api::What::LookAtConnector(_));
+    let asks = |what: &meh_link::api::GatewayRequest| {
+        matches!(what, meh_link::api::GatewayRequest::LookAtConnector(_))
+    };
     let mut orders = vec![];
     for worker in &mut office.workers {
         orders.push(worker.is_asked(asks).await);
@@ -491,7 +493,9 @@ async fn one_that_changes_while_its_tried_is_tried_again() {
     let mut office = office();
     let gateway = office.bench.gateway.clone();
     let _working = tokio::spawn(gateway.clone().works());
-    let asks = |what: &meh_link::api::What| matches!(what, meh_link::api::What::LookAtConnector(_));
+    let asks = |what: &meh_link::api::GatewayRequest| {
+        matches!(what, meh_link::api::GatewayRequest::LookAtConnector(_))
+    };
     let caller = || {
         let laptop = office.laptop.id;
         gateway.lets_in(laptop, &[meh_link::api::Scope::Admin])

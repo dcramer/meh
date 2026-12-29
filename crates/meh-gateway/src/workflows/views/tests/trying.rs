@@ -6,7 +6,7 @@ use super::{
     *,
 };
 use meh_link::api::{
-    extensions::shown::{Another, Button, Does},
+    extensions::view_model::{Another, Button, ExtensionAction},
     settings::Grouped,
     views::{BeingTried, ClickInPanel, Did, Inside, KeepTried, Panels},
 };
@@ -85,7 +85,7 @@ impl Desk {
     }
 
     async fn presses(&self, keep: &Button) -> Result<Option<Another>> {
-        let Does::Keeps(asked) = keep.does.clone() else {
+        let ExtensionAction::Keeps(asked) = keep.does.clone() else {
             panic!("{keep:?}")
         };
         let keeps = keep_tried(self.gateway.clone(), self.on_the_laptop(), asked);
@@ -276,8 +276,8 @@ async fn an_agent_hears_what_it_drew_or_what_is_wrong_with_no_app_open() {
     let elses = Worker::joins(gateway, 3);
     let panel = TOY.to_owned();
     let asks = [
-        ask::TryExtension { thread, folder }.into(),
-        ask::ReadPanel { thread, panel }.into(),
+        worker_rpc::TryExtension { thread, folder }.into(),
+        worker_rpc::ReadPanel { thread, panel }.into(),
     ];
     for asked in asks {
         let answer =
@@ -294,12 +294,12 @@ async fn an_agent_hears_what_it_drew_or_what_is_wrong_with_no_app_open() {
     }
     let panel = TOY.to_owned();
     let asks = [
-        ask::TryExtension {
+        worker_rpc::TryExtension {
             thread,
             folder: FOLDER.to_owned(),
         }
         .into(),
-        ask::ReadPanel { thread, panel }.into(),
+        worker_rpc::ReadPanel { thread, panel }.into(),
     ];
     for asked in asks {
         let answer =

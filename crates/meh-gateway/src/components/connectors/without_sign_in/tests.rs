@@ -17,10 +17,10 @@ use meh_link::{
     api::{
         Scope,
         connectors::{SignOut, WayIn},
-        order::{GivenSkill, What},
+        gateway_rpc::{GatewayRequest, GivenSkill},
         skill_sources::{Review, SkillIsNow, SourceSkill},
     },
-    shared::SkillsFrom,
+    shared::SkillOrigin,
 };
 use meh_proto::id::ProjectId;
 use serde_json::Value;
@@ -112,12 +112,12 @@ fn names(told: &[GivenSkill]) -> Vec<&str> {
     told.iter().map(|its| &*its.name).collect()
 }
 
-fn whose() -> Whose {
+fn whose() -> ToolOwner {
     connector().into()
 }
 
-fn from() -> SkillsFrom {
-    SkillsFrom::Connector(whose())
+fn from() -> SkillOrigin {
+    SkillOrigin::Connector(whose())
 }
 
 impl Shop {
@@ -223,7 +223,7 @@ impl Shop {
 
     async fn tells(&mut self, wanted: &[&str]) {
         loop {
-            if let What::Skills(told) = self.worker.next_order().await.what
+            if let GatewayRequest::Skills(told) = self.worker.next_order().await.what
                 && names(&told.skills) == wanted
             {
                 return;

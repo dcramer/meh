@@ -2,13 +2,13 @@ use super::*;
 use crate::bench::{Adds, Bench, Worker, allow, project, summary};
 use crate::components::usage::Book;
 use meh_link::api::{
-    AgentVersion, AgentsThere, Report, What, WorkerCommand, WorkerInfo,
+    AgentVersion, AgentsThere, GatewayRequest, Report, WorkerCommand, WorkerInfo,
     agents::{self, Models},
+    background_jobs::{JobKey, JobKind},
+    gateway_rpc,
     members::RemoveDevice,
-    order,
     profiles::RemoveProfile,
     settings::{Change, Grouped},
-    work::{Key, Kind},
 };
 use meh_proto::{
     id::{ProjectId, ThreadId},
@@ -451,8 +451,8 @@ impl Fleet {
     }
 }
 
-fn asks_for_models(what: &What) -> bool {
-    matches!(what, What::Worker(order::Worker { command }) if matches!(command, WorkerCommand::Models(_)))
+fn asks_for_models(what: &GatewayRequest) -> bool {
+    matches!(what, GatewayRequest::Worker(gateway_rpc::Worker { command }) if matches!(command, WorkerCommand::Models(_)))
 }
 
 #[tokio::test]
@@ -545,7 +545,7 @@ async fn a_device_that_couldnt_say_goes_last_and_an_empty_list_says_nothing() {
     let gateway = fleet.bench.gateway.clone();
     let couldnt_say = async || gateway.with(|core| core.view().mine::<State>().couldnt_say.len());
     until(couldnt_say, |some| *some == 3).await;
-    let key = Key::new(Kind::Models, format!("{}/1.0.0", fleet.key));
+    let key = JobKey::new(JobKind::Models, format!("{}/1.0.0", fleet.key));
     gateway.with(|core| core.view().work(|work| work.again(&key)));
     let order = fleet.is_asked(3).await;
     fleet.says(3, order, "big");

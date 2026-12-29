@@ -16,20 +16,20 @@ use crate::{
     now_ms,
 };
 use meh_daemon_common::secrets::whose_sign_in;
-use meh_link::shared::Whose;
+use meh_link::shared::ToolOwner;
 use meh_link::{
-    api::work::{Key, Kind},
+    api::background_jobs::{JobKey, JobKind},
     rpc::RpcError,
 };
 use std::time::Duration;
 
 const GIVES_UP_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 
-pub(super) fn key(id: EndingId) -> Key {
-    Key::new(Kind::EndingSignIns, id.to_string())
+pub(super) fn key(id: EndingId) -> JobKey {
+    JobKey::new(JobKind::EndingSignIns, id.to_string())
 }
 
-pub(super) fn still_live(secrets: &Secrets, now: u64) -> impl Iterator<Item = Whose> {
+pub(super) fn still_live(secrets: &Secrets, now: u64) -> impl Iterator<Item = ToolOwner> {
     secrets.to_end().values().filter_map(move |its| {
         Session::read(its.value.reveal())?.still_open(now)?;
         whose_sign_in(&its.name)
@@ -95,14 +95,14 @@ async fn ends(gateway: Gateway, which: String) -> Did {
     Ok(Next::Never)
 }
 
-fn to_end(gateway: &Gateway, id: EndingId) -> Option<(Whose, Ending)> {
+fn to_end(gateway: &Gateway, id: EndingId) -> Option<(ToolOwner, Ending)> {
     gateway.with(|core| {
         let its = core.view().secrets().to_end().get(&id)?.clone();
         Some((whose_sign_in(&its.name)?, its))
     })
 }
 
-async fn revokes(gateway: &Gateway, whose: Whose, was: Secret, it: Session) -> Result<Ended> {
+async fn revokes(gateway: &Gateway, whose: ToolOwner, was: Secret, it: Session) -> Result<Ended> {
     let services = gateway.with(|core| core.view().mine::<State>().services.clone());
     let session = match services.is_renewed_to_end(whose, &it) {
         true => renews(gateway, whose, was, it).await?,
@@ -119,7 +119,7 @@ async fn revokes(gateway: &Gateway, whose: Whose, was: Secret, it: Session) -> R
 pub(super) async fn ends_alone(
     gateway: &Gateway,
     services: &Services,
-    whose: Whose,
+    whose: ToolOwner,
     session: &Session,
     ends: Ends,
 ) -> Result<Ended> {

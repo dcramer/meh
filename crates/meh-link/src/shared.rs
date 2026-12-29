@@ -1,19 +1,19 @@
-pub mod advanced;
-mod asked_skill;
-mod facts;
-mod newer_command;
+mod command_updates;
+mod extension_summary;
+pub mod limits;
+pub(crate) mod list_format;
 mod pages;
 mod provider_key;
-pub(crate) mod said;
-pub use said::some_of;
+mod skill_requests;
+pub use list_format::some_of;
+mod legacy_scope;
+pub(crate) mod project_scope;
 pub mod setting;
-mod used_by;
-pub(crate) mod used_in;
-mod whose;
-pub mod words;
+mod tool_owner;
+pub mod vocabulary;
 
 use crate::{
-    api::{Scope, extensions::RunsOn},
+    api::{Scope, extensions::DeviceScope},
     habitat::HabitatKind,
     icons::sum_of,
     keys::PublicKey,
@@ -21,8 +21,12 @@ use crate::{
     release::Channel,
     trust_alert::{Suspended, TrustAlert},
 };
-pub use asked_skill::{AskedFor, AskedSkill, AskedSkills, SkillsFrom, SourceMark};
-pub use facts::{AccountFacts, AgentFacts, Facts, ProviderFacts, SignsIn, Tools};
+pub use command_updates::{CommandUpdate, CommandUpdates, is_kept_for, is_newer_than, kept_for};
+pub use extension_summary::{
+    AccountSummary, AgentSummary, ExtensionSummary, ProviderSummary, SignInInfo, Tools,
+};
+pub use legacy_scope::LegacyScope;
+pub(crate) use legacy_scope::as_older_ones_read_it;
 use meh_proto::{
     compat_serde::{PreserveUnknown, lenient_de},
     extension::{ExtensionId, ExtensionMetadata, InstalledExtension},
@@ -34,19 +38,17 @@ use meh_proto::{
     ui::html_page::is_valid_prompt_source,
 };
 use meh_telemetry::Uuid;
-pub use newer_command::{NewerCommand, NewerCommands, is_kept_for, is_newer_than, kept_for};
+pub use project_scope::{ProjectAccess, ProjectScope};
 pub use provider_key::{MOST_MODELS, Off, ProviderKey};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+pub use skill_requests::{AskedFor, SkillOrigin, SkillRequest, SkillRequests, SourceHash};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ops::Not,
 };
+pub use tool_owner::ToolOwner;
 use url::{Host, Url};
-pub use used_by::For;
-pub(crate) use used_by::as_older_ones_read_it;
-pub use used_in::{ProjectAccess, UsedIn};
-pub use whose::Whose;
 
 const LONG_ENOUGH_TO_DIFFER: usize = 16;
 pub const MAX_PROMPT_PROJECTS: usize = 64;
@@ -382,7 +384,7 @@ impl Project {
 
 impl Default for Archiving {
     fn default() -> Self {
-        advanced::Advanced::USUAL.archiving()
+        limits::SystemLimits::USUAL.archiving()
     }
 }
 
@@ -612,7 +614,7 @@ pub struct Connector {
     pub name: String,
     pub server: McpServer,
     #[serde(flatten)]
-    pub used_in: UsedIn,
+    pub used_in: ProjectScope,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -759,7 +761,7 @@ pub struct State {
     )]
     pub channel: Option<Channel>,
     #[serde(default)]
-    pub advanced: advanced::Advanced,
+    pub advanced: limits::SystemLimits,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub extensions_off: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -772,22 +774,22 @@ pub struct State {
     pub extensions: BTreeMap<String, InstalledExtension>,
     #[serde(
         default,
-        deserialize_with = "facts::said",
+        deserialize_with = "extension_summary::said",
         skip_serializing_if = "Option::is_none"
     )]
-    pub extension_facts: Option<BTreeMap<String, Facts>>,
+    pub extension_facts: Option<BTreeMap<String, ExtensionSummary>>,
     #[serde(
         default,
         deserialize_with = "lenient_de::known",
         skip_serializing_if = "BTreeMap::is_empty"
     )]
-    pub runs_on: BTreeMap<String, RunsOn>,
+    pub runs_on: BTreeMap<String, DeviceScope>,
     #[serde(
         default,
         deserialize_with = "lenient_de::known",
         skip_serializing_if = "BTreeMap::is_empty"
     )]
-    pub extensions_used_in: BTreeMap<String, UsedIn>,
+    pub extensions_used_in: BTreeMap<String, ProjectScope>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extensions_gone: BTreeMap<String, Stamp>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -839,7 +841,7 @@ pub struct State {
         deserialize_with = "lenient_de::known",
         skip_serializing_if = "BTreeMap::is_empty"
     )]
-    pub asked_skills: AskedSkills,
+    pub asked_skills: SkillRequests,
     #[serde(
         default,
         deserialize_with = "lenient_de::known",
@@ -847,13 +849,13 @@ pub struct State {
     )]
     pub extension_repositories: BTreeMap<String, ExtensionRepository>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub newer_commands: NewerCommands,
+    pub newer_commands: CommandUpdates,
     #[serde(
         default,
         deserialize_with = "lenient_de::known",
         skip_serializing_if = "BTreeMap::is_empty"
     )]
-    pub words: BTreeMap<String, words::Word>,
+    pub words: BTreeMap<String, vocabulary::VocabularyEntry>,
     #[serde(default)]
     pub install: Option<Uuid>,
     #[serde(default, skip_serializing_if = "HabitatKind::is_the_usual")]

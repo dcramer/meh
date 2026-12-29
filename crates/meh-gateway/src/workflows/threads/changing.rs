@@ -15,12 +15,13 @@ use crate::{
 use meh_daemon_common::thread_validation::{ThreadValidationError, validate_goal};
 use meh_link::{
     api::{
-        ThreadCommand, agents, order,
+        ThreadCommand, agents,
+        background_jobs::JobKind,
+        gateway_rpc,
         threads::{
             AsksAThread as _, CancelWait, ChooseModel, ClearGoal, DismissQuestion, DontResume,
             EditGoal, KeepNote, MarkUnread, PinThread, RenameThread, ResumeGoal,
         },
-        work::Kind,
     },
     placement,
     rpc::RpcError,
@@ -182,7 +183,7 @@ async fn changes(
         }
         Result::Ok(device)
     })?;
-    let what = order::Thread::new(thread, changed.to.clone()).into();
+    let what = gateway_rpc::Thread::new(thread, changed.to.clone()).into();
     let told = tells(&gateway, &caller, device, what, CHANGES_WITHIN).await;
     gateway.with(|core| match told {
         Err(error) if error.is_off() => waits(core, thread, changed),
@@ -228,7 +229,7 @@ fn did_change(core: &mut Core, thread: ThreadId, changed: &Changed) -> Result<()
 
 pub fn changes_there(view: &mut View, on: DeviceId) {
     if !threads::changes_on(view, on).is_empty() {
-        threads::schedule_device_job_after_hello(view, Kind::Changes, on, does_whats_changed);
+        threads::schedule_device_job_after_hello(view, JobKind::Changes, on, does_whats_changed);
     }
 }
 
@@ -244,7 +245,7 @@ async fn does_whats_changed(gateway: Gateway, on: DeviceId) -> Did {
                 did_change(core, thread, changed)?;
                 return Ok(None);
             }
-            let what = order::Thread::new(thread, changed.to.clone()).into();
+            let what = gateway_rpc::Thread::new(thread, changed.to.clone()).into();
             Ok(Some((what, CHANGES_WITHIN)))
         })
     };

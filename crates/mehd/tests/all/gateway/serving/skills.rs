@@ -3,12 +3,12 @@ use meh_link::{
     api::connector_skills::{Difference, SkillToReview},
     api::connectors::{ChangeConnector, RemoveConnector},
     api::devices::GetIndex,
-    api::order::GivenSkill,
+    api::gateway_rpc::GivenSkill,
     api::skill_sources::{ReadSkill, ReadSkillFile, Review, SetSkills, SkillIsNow, SourceSkill},
     api::skills::{GetProjectSkills, On},
     api::todos::What,
     servers::CONNECTORS_BEFORE,
-    shared::{SkillsFrom, Where},
+    shared::{SkillOrigin, Where},
 };
 use meh_proto::content::Block;
 use sha2::{Digest, Sha256};
@@ -157,7 +157,7 @@ impl Bench {
         meh_testing::until(has_heard, |sum| *sum == is).await;
     }
 
-    fn has_heard_of(&self, from: &SkillsFrom, uri: &str) -> Option<String> {
+    fn has_heard_of(&self, from: &SkillOrigin, uri: &str) -> Option<String> {
         let index = self.remote.net.gateway.index();
         let its = index.skill_source(from)?.skill(uri)?;
         let projects = index.state.projects.keys();
@@ -238,8 +238,8 @@ impl Bench {
     }
 }
 
-fn from(connector: ConnectorId) -> SkillsFrom {
-    SkillsFrom::Connector(connector.into())
+fn from(connector: ConnectorId) -> SkillOrigin {
+    SkillOrigin::Connector(connector.into())
 }
 
 fn turns(connector: ConnectorId, uri: &str, to: Option<String>) -> SetSkills {
@@ -646,7 +646,7 @@ async fn an_agent_is_told_how_to_get_a_skill_only_if_it_began_without_it() {
 async fn a_check_finds_the_skills_a_service_has_since_it_was_greeted() {
     let mut bench = Bench::new().await;
     bench.looks_again(bench.tracker).await;
-    let from = SkillsFrom::Connector(bench.tracker.into());
+    let from = SkillOrigin::Connector(bench.tracker.into());
     let index = bench.remote.app.ask(GetIndex::OURS).await.unwrap();
     assert!(index.skill_source(&from).is_none());
     bench.service.puts(URI, SHEET);

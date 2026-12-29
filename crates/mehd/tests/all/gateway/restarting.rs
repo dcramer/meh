@@ -1,5 +1,5 @@
 use super::*;
-use meh_link::api::for_worker;
+use meh_link::api::worker_commands;
 use std::task::{Context, Waker};
 
 const FIRST: &str = "Fix the header";
@@ -174,7 +174,7 @@ async fn the_gateways_own_device_can_be_asked_before_it_has_said_hello() {
     let local_device = net.local_device(net.gateway.id(), "own");
     let own = local_device.own();
     let here = link::Here::joins(net.gateway.clone(), local_device);
-    let command = for_worker::KnownCloneFolders {};
+    let command = worker_commands::KnownCloneFolders {};
     let mut asked = Box::pin(
         net.gateway
             .ask_worker(own, own, command, Duration::from_secs(20)),

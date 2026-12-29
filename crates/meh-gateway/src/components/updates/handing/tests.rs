@@ -660,12 +660,12 @@ fn a_release_that_couldnt_be_fetched_says_why_and_can_be_asked_for() {
     group.offers("1.1.0");
     group.index.state.no_updates = true;
     assert_eq!(group.gets(gateway), None);
-    let doing = Doing {
+    let doing = JobStatus {
         trouble: Some("couldn't reach meh.tools".into()),
         again_ms: Some(START + HOUR),
-        ..Doing::default()
+        ..JobStatus::default()
     };
-    let key = Key::new(Kind::Builds, "");
+    let key = JobKey::new(JobKind::Builds, "");
     group.index.work.insert(key, doing);
     let shown = not_sent_there(&group, gateway);
     let why = "couldn't reach meh.tools".to_owned();

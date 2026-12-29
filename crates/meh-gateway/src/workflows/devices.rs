@@ -16,8 +16,8 @@ use meh_daemon_common::update::rollback::REACHES_WITHIN;
 use meh_link::{
     api::{
         AppInfo, News, WorkerInfo,
+        background_jobs::JobKind,
         members::{FinishPairing, PairingFinished},
-        work::Kind,
     },
     pairing::{DeviceKind, Introduction, PairError},
 };
@@ -219,7 +219,7 @@ pub fn app_closed(core: &mut Core, app: DeviceId) {
     view.work(|work| {
         work.apps_are_open(is_one_open);
         if !is_one_open {
-            work.abort_kind(Kind::PageGlances);
+            work.abort_kind(JobKind::PageGlances);
         }
     });
     if !is_one_open {

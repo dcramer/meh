@@ -14,7 +14,7 @@ use crate::{
 };
 use meh_link::{
     servers::{beside_ours, plain_name},
-    shared::{Connector, McpServer, State, Whose},
+    shared::{Connector, McpServer, State, ToolOwner},
 };
 use meh_proto::{
     extension::{ExtensionId, Package, ours_in},
@@ -223,7 +223,7 @@ impl ServerConfig {
         }
     }
 
-    pub fn whose(&self) -> Option<Whose> {
+    pub fn whose(&self) -> Option<ToolOwner> {
         match &self.source {
             ServerSource::Connector(id) => Some((*id).into()),
             ServerSource::Service { id, .. } => Some((*id).into()),

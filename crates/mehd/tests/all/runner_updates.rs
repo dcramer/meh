@@ -631,7 +631,7 @@ struct TrackedHost {
 }
 
 impl HostCall for TrackedHost {
-    fn elicit(&self, request: meh_link::api::order::Elicit) -> Work<Value> {
+    fn elicit(&self, request: meh_link::api::gateway_rpc::Elicit) -> Work<Value> {
         Box::pin(async move {
             json!({"action":"accept", "content":{"thread":request.thread,"call":request.call,"message":request.params["message"]}})
         })

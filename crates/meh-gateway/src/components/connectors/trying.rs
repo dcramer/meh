@@ -13,12 +13,12 @@ use meh_daemon_common::secrets::connector_secrets;
 use meh_link::{
     api::{
         Lent, Scope,
+        background_jobs::{JobKey, JobKind},
         connectors::{ConnectorState, TryConnector},
-        order::LookAtConnector,
-        work::{Key, Kind},
+        gateway_rpc::LookAtConnector,
     },
     placement,
-    shared::Whose,
+    shared::ToolOwner,
 };
 use meh_proto::id::{ConnectorId, DeviceId};
 use std::time::Duration;
@@ -28,16 +28,16 @@ use tracing::Instrument;
 const ANSWERS_WITHIN: Duration = Duration::from_secs(15 * 60);
 const LONGEST: Duration = Duration::from_secs(16 * 60);
 
-fn key(whose: Whose, by: DeviceId) -> Key {
-    Key::new(Kind::TriedConnectors, format!("{whose}/{by}"))
+fn key(whose: ToolOwner, by: DeviceId) -> JobKey {
+    JobKey::new(JobKind::TriedConnectors, format!("{whose}/{by}"))
 }
 
-fn whose(which: &str) -> Option<(Whose, DeviceId)> {
+fn whose(which: &str) -> Option<(ToolOwner, DeviceId)> {
     let (whose, by) = which.split_once('/')?;
     Some((whose.parse().ok()?, by.parse().ok()?))
 }
 
-fn wanted(view: &mut View, by: DeviceId, whose: Whose) -> Key {
+fn wanted(view: &mut View, by: DeviceId, whose: ToolOwner) -> JobKey {
     let key = key(whose, by);
     let job = Job {
         key: key.clone(),
@@ -50,7 +50,7 @@ fn wanted(view: &mut View, by: DeviceId, whose: Whose) -> Key {
     key
 }
 
-pub(super) fn again(view: &mut View, caller: &Caller, whose: Whose) {
+pub(super) fn again(view: &mut View, caller: &Caller, whose: ToolOwner) {
     let settings = &view.index().state;
     if serving::of(settings, whose).is_some() {
         if serving::is_on(settings, whose) {
@@ -67,7 +67,7 @@ pub(super) fn again(view: &mut View, caller: &Caller, whose: Whose) {
     let _ = begins(view, connector, by);
 }
 
-pub(super) fn looks_later(view: &mut View, whose: Whose) {
+pub(super) fn looks_later(view: &mut View, whose: ToolOwner) {
     let own = view.own();
     let key = wanted(view, own, whose);
     view.work(|work| work.again(&key));
@@ -84,7 +84,7 @@ pub(super) fn whats_unknown(view: &mut View) {
     }
 }
 
-pub(super) fn schedule_sign_in_probe(view: &mut View, whose: Whose) {
+pub(super) fn schedule_sign_in_probe(view: &mut View, whose: ToolOwner) {
     if without_sign_in::lacks_sign_in(view, whose) {
         let own = view.own();
         let key = wanted(view, own, whose);
@@ -93,13 +93,13 @@ pub(super) fn schedule_sign_in_probe(view: &mut View, whose: Whose) {
 }
 
 pub(super) fn whats_new(view: &mut View) {
-    let is_new = |whose: &Whose| {
+    let is_new = |whose: &ToolOwner| {
         let couldnt = &view.mine::<State>().couldnt_try;
         whose.extension().is_some() && !couldnt.contains_key(whose) && !is_under_way(view, *whose)
     };
     let new: Vec<_> = serving::unknown(view).into_iter().filter(is_new).collect();
     let untried = std::mem::take(&mut view.mine_mut::<State>().untried);
-    let untried = untried.into_iter().map(Whose::from);
+    let untried = untried.into_iter().map(ToolOwner::from);
     let untried = untried.filter(|whose| {
         serving::of(&view.index().state, *whose).is_some() && serving::can_be_asked(view, *whose)
     });
@@ -109,12 +109,12 @@ pub(super) fn whats_new(view: &mut View) {
     }
 }
 
-fn is_under_way(view: &View, whose: Whose) -> bool {
+fn is_under_way(view: &View, whose: ToolOwner) -> bool {
     let mut trying = view.mine::<State>().trying.keys();
     trying.any(|(its, _)| *its == whose)
 }
 
-pub(super) fn now(view: &mut View, caller: &Caller, whose: Whose) -> Asking {
+pub(super) fn now(view: &mut View, caller: &Caller, whose: ToolOwner) -> Asking {
     let by = match serving::of(&view.index().state, whose) {
         Some(_) => view.own(),
         None => caller.device(),
@@ -192,7 +192,7 @@ async fn tries(gateway: Gateway, which: String) -> Did {
     }
 }
 
-async fn look(gateway: &Gateway, whose: Whose, by: DeviceId) -> Result<()> {
+async fn look(gateway: &Gateway, whose: ToolOwner, by: DeviceId) -> Result<()> {
     gateway.admits(by, &[Scope::Admin])?;
     let lacks_sign_in = gateway.with(|core| without_sign_in::lacks_sign_in(&core.view(), whose));
     if let Some(id) = whose.connector().filter(|_| lacks_sign_in) {
@@ -201,8 +201,8 @@ async fn look(gateway: &Gateway, whose: Whose, by: DeviceId) -> Result<()> {
     let leads_to = |view: &View| {
         let settings = &view.index().state;
         match whose {
-            Whose::Connector(id) => settings.connectors.get(&id).map(|its| its.server.clone()),
-            Whose::Extension(_) => serving::of(settings, whose).map(|its| its.server),
+            ToolOwner::Connector(id) => settings.connectors.get(&id).map(|its| its.server.clone()),
+            ToolOwner::Extension(_) => serving::of(settings, whose).map(|its| its.server),
         }
     };
     let looked_at = gateway.with(|core| leads_to(&core.view()));
@@ -214,8 +214,8 @@ async fn look(gateway: &Gateway, whose: Whose, by: DeviceId) -> Result<()> {
     });
     let looked = match (is_service, whose) {
         (Some(()), _) => serving::look_again(gateway, whose).await,
-        (None, Whose::Connector(id)) => look_on_devices(gateway, by, id).await,
-        (None, Whose::Extension(_)) => Err(was_removed()),
+        (None, ToolOwner::Connector(id)) => look_on_devices(gateway, by, id).await,
+        (None, ToolOwner::Extension(_)) => Err(was_removed()),
     };
     if let Err(why) = &looked {
         gateway.with(|core| {
@@ -257,8 +257,8 @@ pub async fn try_connector(
     let shown = |view: &View| {
         let index = view.index();
         let state = match whose {
-            Whose::Connector(id) => index.connectors.get(&id),
-            Whose::Extension(id) => index.services.get(id.as_str()),
+            ToolOwner::Connector(id) => index.connectors.get(&id),
+            ToolOwner::Extension(id) => index.services.get(id.as_str()),
         };
         state.cloned().ok_or_else(was_removed)
     };

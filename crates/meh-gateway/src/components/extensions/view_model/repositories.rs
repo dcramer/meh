@@ -7,7 +7,7 @@ use super::{
 use meh_link::api::{
     extensions::{
         RemoveRepository,
-        shown::{Button, Does, Repository, Row, Says, Tone},
+        view_model::{Button, ExtensionAction, ExtensionRow, Repository, StatusBadge, Tone},
     },
     permissions::Question,
 };
@@ -20,7 +20,7 @@ use std::collections::BTreeSet;
 
 const EMPTY_REPOSITORIES_HINT: &str = "Add a GitHub repository to get more extensions.";
 
-pub(super) fn repositories_summary(all: &[Repository]) -> Says {
+pub(super) fn repositories_summary(all: &[Repository]) -> StatusBadge {
     if all.is_empty() {
         return status_text(Tone::Note, EMPTY_REPOSITORIES_HINT);
     }
@@ -52,7 +52,7 @@ impl ExtensionViewModel {
         Some(kept.source.as_ref()?.repository.clone())
     }
 
-    pub(super) fn unusable_rows(&self) -> impl Iterator<Item = Row> {
+    pub(super) fn unusable_rows(&self) -> impl Iterator<Item = ExtensionRow> {
         let catalogs = self.catalogs.values();
         catalogs.flat_map(|catalog| {
             let entries = catalog.entries.iter().filter_map(|entry| {
@@ -62,7 +62,7 @@ impl ExtensionViewModel {
                     Some(kept.source.as_ref()?.id == catalog.id)
                 };
                 let already_listed = is_installed_from_catalog() == Some(true);
-                (!already_listed).then(|| Row {
+                (!already_listed).then(|| ExtensionRow {
                     id: row_id(&catalog.name, &entry.folder),
                     name: truncate_single_line(&entry.title, MAX_NAME_LEN),
                     icon: entry.icon.clone().unwrap_or_else(|| "puzzle".to_owned()),
@@ -72,7 +72,7 @@ impl ExtensionViewModel {
                     } else {
                         Some(status_text(Tone::Failed, why))
                     },
-                    ..Row::default()
+                    ..ExtensionRow::default()
                 })
             });
             entries.collect::<Vec<_>>()
@@ -167,7 +167,7 @@ impl ExtensionViewModel {
             button: "Remove repository".to_owned(),
             ..Question::default()
         };
-        let does = Does::RemovesRepository(RemoveRepository {
+        let does = ExtensionAction::RemovesRepository(RemoveRepository {
             repository: repository.to_owned(),
             extensions,
         });
@@ -186,9 +186,9 @@ mod tests {
     fn unreadable_repository_takes_priority_over_loading_in_summary() {
         let repo = |name: &str, tone| Repository {
             name: name.into(),
-            says: Some(Says {
+            says: Some(StatusBadge {
                 tone,
-                ..Says::default()
+                ..StatusBadge::default()
             }),
             ..Repository::default()
         };

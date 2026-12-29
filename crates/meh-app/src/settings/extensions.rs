@@ -21,7 +21,9 @@ use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{acts::LooksForUpdates, devices::Shows as Ring, query::Shows, sidebar::Page};
 use meh_link::{
     api::{
-        extensions::shown::{Extensions, Row as Listed, Says, Tone, Update, UpdateAll},
+        extensions::view_model::{
+            ExtensionRow as Listed, ExtensionsView, StatusBadge, Tone, Update, UpdateAll,
+        },
         settings::Change,
     },
     disruption::what_turning_off_stops,
@@ -167,7 +169,13 @@ impl Shell {
         .on_click(cx.listener(|shell, _, _, cx| shell.does(LooksForUpdates, cx)))
     }
 
-    fn detail_cell(&self, id: &str, about: &str, says: Option<&Says>, cx: &App) -> Stateful<Div> {
+    fn detail_cell(
+        &self,
+        id: &str,
+        about: &str,
+        says: Option<&StatusBadge>,
+        cx: &App,
+    ) -> Stateful<Div> {
         let words = says.map_or(about, |says| &says.words).to_owned();
         let loud = says.is_some_and(|it| matches!(it.tone, Tone::NeedsYou | Tone::Failed));
         ui::quiet(words.clone(), cx)
@@ -261,7 +269,7 @@ impl Shell {
     }
 
     fn how_it_stands(&self, it: &Listed, cx: &App) -> Option<Stateful<Div>> {
-        let Says { tone, words } = it.says.clone()?;
+        let StatusBadge { tone, words } = it.says.clone()?;
         let sign = match tone {
             Tone::Working => ui::spinner(&look(cx)),
             Tone::NeedsYou => needs_you(cx).into_any_element(),
@@ -328,7 +336,7 @@ impl Shell {
         Some(update_ring::still(ring, key, words, &self.holes))
     }
 
-    fn updates_all(&self, all: &Extensions, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+    fn updates_all(&self, all: &ExtensionsView, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let UpdateAll { now, asks } = all.update_all.clone()?;
         let asked = asks.iter().flat_map(|its| its.does.adds());
         let each: Vec<_> = now.iter().chain(asked).cloned().collect();
@@ -359,7 +367,7 @@ mod tests {
             name: "Coverage".into(),
             kind: "Panel".into(),
             repository: Some("acme/tools".into()),
-            says: Some(Says {
+            says: Some(StatusBadge {
                 tone: Tone::Failed,
                 words: "Update meh".into(),
             }),

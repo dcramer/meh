@@ -11,7 +11,7 @@ use meh_link::{
         projects::RemoveProject,
         settings::{Change, Named},
     },
-    shared::{Connector, For, McpServer, State, UsedIn, setting::CantSet},
+    shared::{Connector, LegacyScope, McpServer, ProjectScope, State, setting::CantSet},
 };
 use meh_proto::id::{ConnectorId, ProjectId};
 
@@ -106,7 +106,7 @@ async fn changes_happen_all_or_none_with_a_line_for_each() {
     assert_eq!(renamed, "renamed project api to web");
 }
 
-fn tracker(is_for: For) -> Connector {
+fn tracker(is_for: LegacyScope) -> Connector {
     let secrets = [("Authorization".to_owned(), "KEY".to_owned())];
     Connector {
         name: "Tracker".into(),
@@ -122,7 +122,7 @@ fn tracker(is_for: For) -> Connector {
 #[tokio::test]
 async fn what_is_sent_again_changes_nothing_and_isnt_in_the_log_twice() {
     let its = Office::new();
-    let connector = its.has(1, tracker(For::Every));
+    let connector = its.has(1, tracker(LegacyScope::Every));
     let before = its.bench.audited().len();
     for _ in 0..2 {
         its.changes([its.renamed("web")]).await.unwrap();
@@ -136,15 +136,15 @@ async fn what_is_sent_again_changes_nothing_and_isnt_in_the_log_twice() {
 #[tokio::test]
 async fn where_a_connector_is_used_changes_unless_one_there_has_its_name() {
     let its = Office::new();
-    let own = its.has(1, tracker(For::Project(its.project)));
-    let everyones = its.has(2, tracker(For::Every));
+    let own = its.has(1, tracker(LegacyScope::Project(its.project)));
+    let everyones = its.has(2, tracker(LegacyScope::Every));
     let connectors = || its.state().projects[&its.project].connectors.clone();
     assert_eq!(connectors(), [own].into());
     let before = its.bench.audited().len();
     let everywhere = || Change::UseIn {
         whose: own.into(),
-        from: For::Project(its.project).into(),
-        used_in: UsedIn::default(),
+        from: LegacyScope::Project(its.project).into(),
+        used_in: ProjectScope::default(),
     };
     let turns = |project, on| Change::UseInProject {
         whose: own.into(),
@@ -181,8 +181,8 @@ async fn where_a_connector_is_used_changes_unless_one_there_has_its_name() {
 #[tokio::test]
 async fn a_removed_project_takes_its_connectors_with_their_keys_and_ends_their_sign_ins() {
     let its = Office::new();
-    let own = its.has(1, tracker(For::Project(its.project)));
-    let everyones = its.has(2, tracker(For::Every));
+    let own = its.has(1, tracker(LegacyScope::Project(its.project)));
+    let everyones = its.has(2, tracker(LegacyScope::Every));
     let kept = |connector| {
         let name = "KEY".to_owned();
         let all = [

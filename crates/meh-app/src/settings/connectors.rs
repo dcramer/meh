@@ -40,7 +40,7 @@ use meh_link::{
         sign_ins::SignInTo,
         tools::ConnectorTools,
     },
-    shared::{Connector as Known, For, McpServer, UsedIn, Whose},
+    shared::{Connector as Known, LegacyScope, McpServer, ProjectScope, ToolOwner},
 };
 use meh_proto::id::{ConnectorId, ProjectId};
 use std::sync::Arc;
@@ -48,12 +48,12 @@ use still::Still;
 
 #[derive(Default)]
 pub struct State {
-    unsure: Option<(AddFrom, UsedIn, ConnectorId)>,
+    unsure: Option<(AddFrom, ProjectScope, ConnectorId)>,
     just_added: Vec<JustAdded>,
     pointed: Option<Pointed>,
     still: Still,
-    pub adds_to: UsedIn,
-    added_to_before: Option<UsedIn>,
+    pub adds_to: ProjectScope,
+    added_to_before: Option<ProjectScope>,
     tools: tools::Seen,
     shows_scopes: bool,
 }
@@ -75,7 +75,7 @@ impl State {
     }
 
     pub fn adds_only_for(&mut self, project: ProjectId) {
-        let before = std::mem::replace(&mut self.adds_to, For::Project(project).into());
+        let before = std::mem::replace(&mut self.adds_to, LegacyScope::Project(project).into());
         self.added_to_before.get_or_insert(before);
     }
 
@@ -85,7 +85,7 @@ impl State {
         }
     }
 
-    fn id_for(&mut self, from: &AddFrom, used_in: &UsedIn) -> ConnectorId {
+    fn id_for(&mut self, from: &AddFrom, used_in: &ProjectScope) -> ConnectorId {
         let asked = self.unsure.take();
         let asked = asked.filter(|(asked, whose, _)| (asked, whose) == (from, used_in));
         asked.map_or_else(|| ConnectorId::made_at(meh_client::now_ms()), |(.., id)| id)
@@ -108,11 +108,11 @@ impl Shell {
         it.is_being_tried || self.is_doing(is_its, cx) || self.is_being_added(it.id, cx)
     }
 
-    pub fn how_far_it_is(&self, id: Whose, cx: &App) -> Option<&'static str> {
+    pub fn how_far_it_is(&self, id: ToolOwner, cx: &App) -> Option<&'static str> {
         let mut added = self.fields.connectors.just_added.iter();
         let signs_in = added.any(|it| {
             let needs = it.offer.as_ref().map(|offer| &offer.needs);
-            Whose::from(it.id) == id && needs == Some(&Needs::SignIn)
+            ToolOwner::from(it.id) == id && needs == Some(&Needs::SignIn)
         });
         if signs_in && self.is_being_added(id, cx) {
             return Some(OPENING);
@@ -123,18 +123,21 @@ impl Shell {
         self.is_signing_in(id, cx).then_some(far)
     }
 
-    pub fn is_signing_in(&self, id: Whose, cx: &App) -> bool {
+    pub fn is_signing_in(&self, id: ToolOwner, cx: &App) -> bool {
         self.is_doing(|its: &SignsIn| its.connector == id, cx)
     }
 
-    fn is_busy_with(&self, id: Whose, cx: &App) -> bool {
+    fn is_busy_with(&self, id: ToolOwner, cx: &App) -> bool {
         self.is_signing_in(id, cx)
             || self.is_being_added(id, cx)
             || self.is_doing(|its: &TryConnector| its.connector == id, cx)
     }
 
-    fn is_being_added(&self, id: Whose, cx: &App) -> bool {
-        self.is_doing(|its: &AddConnector| Whose::from(its.connector) == id, cx)
+    fn is_being_added(&self, id: ToolOwner, cx: &App) -> bool {
+        self.is_doing(
+            |its: &AddConnector| ToolOwner::from(its.connector) == id,
+            cx,
+        )
     }
 
     pub(super) fn shown_connectors(&self, cx: &App) -> Shown {
@@ -254,7 +257,7 @@ impl Shell {
         content
     }
 
-    pub(in crate::settings) fn check_again(&mut self, id: Whose, cx: &mut Context<Self>) {
+    pub(in crate::settings) fn check_again(&mut self, id: ToolOwner, cx: &mut Context<Self>) {
         self.asks_for_connector_again();
         if !self.is_busy_with(id, cx) {
             self.does(TryConnector { connector: id }, cx);
@@ -314,7 +317,7 @@ impl Shell {
         &mut self,
         setup: u64,
         id: ConnectorId,
-        (from, used_in): (AddFrom, UsedIn),
+        (from, used_in): (AddFrom, ProjectScope),
         added: Option<Ended<Added>>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -352,7 +355,7 @@ impl Shell {
         &mut self,
         offer: &Offer,
         place: Option<String>,
-        used_in: UsedIn,
+        used_in: ProjectScope,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -361,7 +364,7 @@ impl Shell {
             place,
         };
         let id = self.fields.connectors.id_for(&from, &used_in);
-        let goes_to = offer.is.is_for.clone().map(UsedIn::from);
+        let goes_to = offer.is.is_for.clone().map(ProjectScope::from);
         let goes_to = goes_to.unwrap_or_else(|| used_in.clone());
         let its = &mut self.fields.connectors;
         its.just_added.push(JustAdded {
@@ -407,7 +410,12 @@ impl Shell {
         }
     }
 
-    pub fn sign_in_to_connector(&mut self, id: Whose, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn sign_in_to_connector(
+        &mut self,
+        id: ToolOwner,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let is_there = connectors::row_of(&self.hub.read(cx).index, id).is_some();
         if !is_there || self.is_busy_with(id, cx) {
             return;
@@ -415,11 +423,11 @@ impl Shell {
         self.sign_in(id, window, cx);
     }
 
-    fn sign_in(&mut self, id: Whose, window: &mut Window, cx: &mut Context<Self>) {
+    fn sign_in(&mut self, id: ToolOwner, window: &mut Window, cx: &mut Context<Self>) {
         let it = connectors::row_of(&self.hub.read(cx).index, id);
         let mut added = self.fields.connectors.just_added.iter();
         let offer = added
-            .find(|it| Whose::from(it.id) == id)
+            .find(|it| ToolOwner::from(it.id) == id)
             .and_then(|it| it.offer.as_ref());
         let name = it.map(|it| it.name);
         let name = name.or_else(|| Some(offer?.name.clone()));
@@ -585,7 +593,8 @@ mod tests {
         };
         let mut state = State::default();
         let (linear, sentry) = (offer("known-linear"), offer("known-sentry"));
-        let [calc, web] = [1, 2].map(|at| UsedIn::from(For::Project(ProjectId::made_at(at))));
+        let [calc, web] =
+            [1, 2].map(|at| ProjectScope::from(LegacyScope::Project(ProjectId::made_at(at))));
         let id = state.id_for(&linear, &calc);
         let asked = || Some((linear.clone(), calc.clone(), id));
         state.unsure = asked();

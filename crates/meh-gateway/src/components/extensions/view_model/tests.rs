@@ -1,10 +1,10 @@
 use super::*;
 use meh_link::{
     api::{
-        Listed, States, WorkerInfo,
+        DerivedStates, Listed, WorkerInfo,
         connectors::{ConnectorState, Trouble},
-        extensions::RunsOn,
-        updates::{Stage, Underway, UpdateCommand},
+        extensions::DeviceScope,
+        updates::{Stage, UpdateCommand, UpdateProgress},
     },
     hardware::{self, Hardware},
     keys::DeviceKey,
@@ -51,7 +51,7 @@ fn keeps(index: &mut Index, id: &str, kept: InstalledExtension) {
     index.state.extensions.insert(id.to_owned(), kept);
 }
 
-fn names(list: &Extensions, title: &str) -> Vec<String> {
+fn names(list: &ExtensionsView, title: &str) -> Vec<String> {
     let mut all = list.sections.iter();
     let its = all.find(|section| section.title == title);
     let rows = its.map_or(&[][..], |its| &its.rows).iter();
@@ -196,7 +196,7 @@ fn whats_recommended_is_in_the_gateways_order_and_can_run_somewhere() {
     index.workers.insert(DeviceId::made_at(1), mac);
     assert_eq!(all(&index), ["own:web", "own:mac", "own:phone"]);
     let its = starts(&index);
-    let adds = |row: &Row| {
+    let adds = |row: &ExtensionRow| {
         row.button
             .as_ref()
             .map(|it| (it.does.adds().len(), it.asks.clone()))
@@ -426,7 +426,7 @@ fn every_answer_is_the_same_from_its_part_as_from_the_whole_index() {
                 });
             }
             for name in meh_bundle::names() {
-                let mut without = RunsOn::EVERY;
+                let mut without = DeviceScope::EVERY;
                 without.turn_tag(hardware::TAG, false);
                 index.state.runs_on.insert(name.to_owned(), without);
             }
@@ -434,7 +434,7 @@ fn every_answer_is_the_same_from_its_part_as_from_the_whole_index() {
         ("one device each", &|index| {
             let device = *index.workers.keys().next().unwrap();
             for name in meh_bundle::names() {
-                let only = RunsOn::only([device]);
+                let only = DeviceScope::only([device]);
                 index.state.runs_on.insert(name.to_owned(), only);
             }
         }),
@@ -462,8 +462,8 @@ fn every_answer_is_the_same_from_its_part_as_from_the_whole_index() {
         }),
         ("updated", &|index| {
             index.underway = meh_bundle::names()
-                .map(|name| Underway {
-                    of: Of::Extension {
+                .map(|name| UpdateProgress {
+                    of: UpdateTarget::Extension {
                         extension: name.to_owned(),
                     },
                     is: Stage::Done,
@@ -477,7 +477,7 @@ fn every_answer_is_the_same_from_its_part_as_from_the_whole_index() {
         let mut index = index.clone();
         change(&mut index);
         index.state = index.state.with_facts();
-        index.states = Some(States::said_by_the_gateway(&index, 1));
+        index.states = Some(DerivedStates::said_by_the_gateway(&index, 1));
         says_the_same_from_its_part(what, &index);
     }
 }
@@ -502,7 +502,7 @@ fn a_newer_command_is_offered_where_it_comes_from() {
     let versions = &mut index.newest_commands;
     versions.insert(command.clone(), "4.11.0".to_owned());
     let is_out = "4.11.0 is out".to_owned();
-    let updates = Does::UpdatesCommand(UpdateCommand { command });
+    let updates = ExtensionAction::UpdatesCommand(UpdateCommand { command });
     assert_eq!(says(&index, true), (true, is_out.clone(), Some(updates)));
     assert_eq!(says(&index, false), (true, is_out, None));
 }

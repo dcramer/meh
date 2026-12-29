@@ -2,7 +2,7 @@ mod graph_rows;
 
 use super::{
     endpoint::endpoint,
-    extensions::shown::{Another, Button},
+    extensions::view_model::{Another, Button},
 };
 use crate::{build::hex, shared::State};
 use graph_rows::with_rows_for_graphs;

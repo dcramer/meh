@@ -8,10 +8,10 @@ use crate::{
 };
 use meh_link::{
     api::{
-        AgentFailure, AgentVersion, AgentsThere, Hidden, Order, Report, Scope,
+        AgentFailure, AgentVersion, AgentsThere, GatewayEnvelope, Hidden, Report, Scope,
         agents::InstallAgent,
+        gateway_rpc::GatewayRequest,
         members::{RemoveDevice, ReplaceDevice},
-        order::What,
         profiles::{AddProfile, GetAccounts, ProfileSource, RemoveProfile, SignInToAgent},
         settings::Change,
     },
@@ -95,7 +95,7 @@ type Changed<'a> = &'a dyn Fn(&mut WorkerInfo);
 struct Linked {
     worker: DeviceId,
     link: u64,
-    orders: mpsc::Receiver<Order>,
+    orders: mpsc::Receiver<GatewayEnvelope>,
 }
 
 impl Linked {
@@ -126,7 +126,7 @@ impl Linked {
     fn told(&mut self) -> usize {
         let mut told = 0;
         while let Ok(order) = self.orders.try_recv() {
-            if let What::Worker(order::Worker { command }) = order.what
+            if let GatewayRequest::Worker(gateway_rpc::Worker { command }) = order.what
                 && let WorkerCommand::UseAgent(its) = command
             {
                 assert_eq!((its.harness, its.on), (CODEX, false));
@@ -363,7 +363,7 @@ async fn an_agent_someone_sets_up_again_stays() {
         its.says(gateway, has(&[]));
         let mut is_off = false;
         while let Ok(order) = its.orders.try_recv() {
-            if let What::Worker(order::Worker { command }) = order.what
+            if let GatewayRequest::Worker(gateway_rpc::Worker { command }) = order.what
                 && let WorkerCommand::UseAgent(its) = command
             {
                 is_off |= !its.on;

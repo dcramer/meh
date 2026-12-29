@@ -8,7 +8,7 @@ use crate::{
     workflows::for_agents::{self, AgentGateway},
 };
 use meh_link::{
-    api::{Ask, PutAway, ask, threads::AnswerQuestion},
+    api::{PutAway, WorkerRequest, threads::AnswerQuestion, worker_rpc},
     rpc::read,
 };
 use meh_proto::{event::Sender, id::QuestionId};
@@ -85,7 +85,7 @@ impl Below {
 
     fn tells(&self, by: DeviceId, thread: ThreadId, command: ThreadCommand) -> Telling {
         let gateway = self.queue.home.gateway.clone();
-        let what = Ask::Thread(ask::Thread {
+        let what = WorkerRequest::Thread(worker_rpc::Thread {
             thread,
             command,
             parcel: None,

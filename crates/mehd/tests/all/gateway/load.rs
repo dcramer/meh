@@ -1,7 +1,7 @@
 use super::*;
 use meh_link::{
     api::devices::GetLoad,
-    shared::advanced::{Limit, TemporaryLimit},
+    shared::limits::{LimitChange, TemporaryLimit},
     storage_usage::{CleanupReason, HostStorage, ThreadStorage},
     system_load::{LoadReport, LoadSample, MOMENT_MS, ThreadLoad, moment_of},
 };
@@ -136,7 +136,7 @@ async fn a_phone_can_ask_how_busy_a_device_was_and_another_device_cant() {
 }
 
 async fn limit_worktrees(remote: &Remote, wanted: TemporaryLimit) {
-    let limit = Limit::Temporary(wanted);
+    let limit = LimitChange::Temporary(wanted);
     let from = None;
     change(&remote.app, [Asks::Set(Change::Advanced { limit, from })]).await;
     let is_known = async || remote.local_device.worker().advanced().temporary;

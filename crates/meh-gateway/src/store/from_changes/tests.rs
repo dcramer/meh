@@ -5,7 +5,7 @@ use super::{
 use meh_daemon_common::migrate::migrate;
 use meh_link::{
     habitat::HabitatKind,
-    shared::{State, advanced::Advanced},
+    shared::{State, limits::SystemLimits},
 };
 use meh_proto::id::{DeviceId, ProjectId};
 use rusqlite::Connection;
@@ -121,7 +121,7 @@ fn whats_read_afterwards_is_what_the_changes_came_to() {
             && install.is_some()
             && channel.is_none()
     );
-    assert_eq!(*advanced, Advanced::USUAL);
+    assert_eq!(*advanced, SystemLimits::USUAL);
     assert!(newer_commands.is_empty() && keys.is_empty() && words.is_empty());
     assert_eq!(extensions_off.iter().collect::<Vec<_>>(), ["own:quiet"]);
     assert!(off_only_here.is_empty() && agents_wanted.is_empty());

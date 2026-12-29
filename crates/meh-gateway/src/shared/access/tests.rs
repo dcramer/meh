@@ -2,7 +2,7 @@ use super::*;
 use meh_link::{
     api::{
         devices::FollowNews,
-        moving::{CancelMove, MoveGateway},
+        gateway_migration::{CancelMove, MoveGateway},
     },
     keys::DeviceKey,
     shared::Device,

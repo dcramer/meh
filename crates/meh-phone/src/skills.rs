@@ -8,7 +8,7 @@ use meh_link::{
         connector_skills::{FileToReview, SkillToReview},
         skill_sources::{ReadSkill, SetSkills},
     },
-    shared::SkillsFrom,
+    shared::SkillOrigin,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -16,7 +16,7 @@ use std::ops::Range;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToReview {
-    from: SkillsFrom,
+    from: SkillOrigin,
     id: String,
     name: String,
     source: String,
@@ -204,7 +204,7 @@ mod tests {
     fn one_thats_off_comes_with_what_to_review_first() {
         let (of, mut offers) = (whose(), Offers::default());
         offers.follow(&board(), Some((of.clone(), 0)));
-        let from = SkillsFrom::Repository("acme/tickets".into());
+        let from = SkillOrigin::Repository("acme/tickets".into());
         let id = "triage";
         let there = json!({"skills": [], "is_all": true, "can_turn_on": [{
             "from": from, "id": id, "name": "acme-tickets:triage", "was_on": true,

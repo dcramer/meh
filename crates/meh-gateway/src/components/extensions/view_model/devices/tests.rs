@@ -1,8 +1,8 @@
 use super::*;
 use meh_link::{
     api::{
-        States, WorkerInfo,
-        extensions::{ExtensionThere, RunsOn},
+        DerivedStates, WorkerInfo,
+        extensions::{DeviceScope, ExtensionThere},
         settings::Change,
     },
     keys::DeviceKey,
@@ -86,10 +86,10 @@ impl Bench {
 
     fn only(&mut self, names: &[&str]) {
         let devices: Vec<_> = names.iter().map(|name| self.device(name)).collect();
-        self.runs_on(RunsOn::only(devices));
+        self.runs_on(DeviceScope::only(devices));
     }
 
-    fn runs_on(&mut self, runs_on: RunsOn) {
+    fn runs_on(&mut self, runs_on: DeviceScope) {
         let change = Change::RunExtensionOn {
             extension: PHONE.to_owned(),
             from: self.index.state.runs_on(PHONE).clone(),
@@ -103,7 +103,7 @@ impl Bench {
         status.map(|status| drawn(&status)).unwrap_or_default()
     }
 
-    fn wire_placement(&self) -> shown::Where {
+    fn wire_placement(&self) -> view_model::DeviceSelectionView {
         let placement = DevicePlacement::for_extension(&self.index, Self::id()).unwrap();
         placement.into_wire(Self::id(), true)
     }
@@ -131,7 +131,7 @@ impl Bench {
     }
 }
 
-fn drawn(its: &Says) -> String {
+fn drawn(its: &StatusBadge) -> String {
     let mark = match its.tone {
         Tone::NeedsYou => "! ",
         Tone::Working => "~ ",
@@ -207,10 +207,10 @@ fn one_thats_known_before_the_gateway_says_how_it_is_is_waited_for() {
     ];
     for devices in [&devices[..1], &devices[..]] {
         let mut bench = Bench::new(devices);
-        bench.index.states = Some(States::default());
+        bench.index.states = Some(DerivedStates::default());
         let just_added = post_add_step(&bench.index, Bench::id());
         assert_eq!(just_added, OnceAdded::Waits);
-        bench.index.states = Some(States::of(&bench.index, 1));
+        bench.index.states = Some(DerivedStates::of(&bench.index, 1));
         let once_told = post_add_step(&bench.index, Bench::id());
         assert_ne!(once_told, OnceAdded::Done);
     }

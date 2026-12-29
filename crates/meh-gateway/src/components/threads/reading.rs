@@ -6,7 +6,7 @@ use crate::{
 };
 use meh_link::{
     api::{
-        TurnPage, order,
+        TurnPage, gateway_rpc,
         threads::{
             EventList, GetThread, ListEvents, ListThings, ListThreads, ListTurns, ListedThread,
             ReadTrail, ReadTurn, SearchTitles, ThingPage, ThreadList, ThreadsFound,
@@ -87,7 +87,7 @@ pub async fn list_turns(gateway: Gateway, caller: Caller, asked: ListTurns) -> R
         widgets: _,
     } = asked;
     let limit = turns_at_once(limit.unwrap_or(TURNS));
-    let turns = order::Turns {
+    let turns = gateway_rpc::Turns {
         thread,
         before,
         limit,
@@ -97,7 +97,7 @@ pub async fn list_turns(gateway: Gateway, caller: Caller, asked: ListTurns) -> R
 
 pub async fn read_turn(gateway: Gateway, caller: Caller, asked: ReadTurn) -> Result<Turn> {
     let ReadTurn { thread, seq: at } = asked;
-    let turn = asks_about(&gateway, &caller, thread, order::Turn { thread, at }).await?;
+    let turn = asks_about(&gateway, &caller, thread, gateway_rpc::Turn { thread, at }).await?;
     let gone = || RpcError::new(RpcErrorKind::Gone, "that turn isn't there anymore");
     Ok(turn.ok_or_else(gone)?)
 }
@@ -133,7 +133,7 @@ pub async fn read_trail(gateway: Gateway, caller: Caller, asked: ReadTrail) -> R
     if let Some(kept) = kept.as_ref().filter(|kept| kept.is_whole(newest)) {
         return Ok(kept.clone());
     }
-    match asks_about(&gateway, &caller, thread, order::Trail { thread }).await {
+    match asks_about(&gateway, &caller, thread, gateway_rpc::Trail { thread }).await {
         Err(error) if matches!(error, GatewayError::Worker(_)) || error.is_off() => {
             kept.ok_or(error)
         }
@@ -160,7 +160,7 @@ pub async fn list_things(gateway: Gateway, caller: Caller, asked: ListThings) ->
         before,
         limit,
     } = asked;
-    let things = order::Things {
+    let things = gateway_rpc::Things {
         thread,
         words,
         before,
@@ -181,7 +181,7 @@ pub async fn list_events(gateway: Gateway, caller: Caller, asked: ListEvents) ->
         true => 1,
         false => limit.unwrap_or(PAGE).clamp(1, PAGE),
     };
-    let read = order::Read {
+    let read = gateway_rpc::Read {
         thread,
         after,
         limit,

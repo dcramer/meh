@@ -89,7 +89,7 @@ impl Waiting {
     fn heard(&mut self) -> Vec<Said> {
         let orders = std::iter::from_fn(|| self.home.near.orders.try_recv().ok());
         let said = orders.filter_map(|order| match order.what {
-            What::Others(its) => Some(its),
+            GatewayRequest::Others(its) => Some(its),
             _ => None,
         });
         let start = self.home.start.id;

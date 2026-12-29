@@ -1,7 +1,7 @@
 use super::{LocalDevice, TRY_AGAIN};
 use crate::{store::ends_a_turn, worker::Update};
 use meh_daemon_common::formatting::error_string;
-use meh_link::api::ask;
+use meh_link::api::worker_rpc;
 use tokio::sync::broadcast::{Receiver, error::RecvError};
 
 const AT_ONCE: usize = 200;
@@ -37,7 +37,7 @@ impl LocalDevice {
                 return Ok(());
             }
             let ledger = ledger.clone();
-            let has = self.ask(ask::TurnsUsed { ledger, turns }).await;
+            let has = self.ask(worker_rpc::TurnsUsed { ledger, turns }).await;
             let has = has.map_err(error_string)?;
             if let Some(last) = last.filter(|last| has < *last) {
                 return Err(format!("the gateway has {has} of {last} turns"));

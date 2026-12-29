@@ -36,7 +36,8 @@ async fn start_comes(worker: &mut Worker) -> Start {
     loop {
         let order = worker.next_order().await;
         let its = match order.what {
-            What::Start(its) | What::StartInSandbox(order::StartInSandbox { start: its }) => {
+            GatewayRequest::Start(its)
+            | GatewayRequest::StartInSandbox(gateway_rpc::StartInSandbox { start: its }) => {
                 Some(its)
             }
             _ => None,
@@ -58,12 +59,15 @@ fn getting_ready() -> WorkerInfo {
     }
 }
 
-fn is_about_it(what: &What) -> bool {
-    is_a_start(what) || matches!(what, What::Thread(_))
+fn is_about_it(what: &GatewayRequest) -> bool {
+    is_a_start(what) || matches!(what, GatewayRequest::Thread(_))
 }
 
-fn is_a_start(what: &What) -> bool {
-    matches!(what, What::Start(_) | What::StartInSandbox(_))
+fn is_a_start(what: &GatewayRequest) -> bool {
+    matches!(
+        what,
+        GatewayRequest::Start(_) | GatewayRequest::StartInSandbox(_)
+    )
 }
 
 impl Queue {

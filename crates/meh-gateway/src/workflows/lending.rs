@@ -8,7 +8,7 @@ use meh_daemon_common::{
     },
 };
 use meh_link::{
-    api::{Lent, News, order::Lend},
+    api::{Lent, News, gateway_rpc::Lend},
     placement,
     shared::Profile,
 };

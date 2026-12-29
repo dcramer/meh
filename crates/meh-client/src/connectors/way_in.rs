@@ -4,7 +4,7 @@ use meh_link::{
         FoundServer, Index,
         connectors::{self as api, CANT_SIGN_IN, ConnectorState, Key},
     },
-    shared::{AccountFacts, Connector, McpServer},
+    shared::{AccountSummary, Connector, McpServer},
 };
 use std::collections::BTreeSet;
 
@@ -79,7 +79,7 @@ pub(super) fn in_the_menu(state: &ConnectorState, way: &WayIn) -> Vec<Act> {
 pub(super) fn way_in(
     index: &Index,
     connector: &Connector,
-    account: Option<&AccountFacts>,
+    account: Option<&AccountSummary>,
     state: &ConnectorState,
     now: u64,
 ) -> WayIn {
@@ -131,11 +131,11 @@ pub(super) fn way_in(
     }
 }
 
-pub(super) fn cant_sign_in(account: Option<&AccountFacts>) -> bool {
+pub(super) fn cant_sign_in(account: Option<&AccountSummary>) -> bool {
     account.is_some_and(|account| !account.can_sign_in)
 }
 
-fn may_still_be_live(connector: &Connector, account: Option<&AccountFacts>) -> String {
+fn may_still_be_live(connector: &Connector, account: Option<&AccountSummary>) -> String {
     let account_at = account.map(|account| account.at.clone());
     let host = account_at.or_else(|| servers::host_alone(&connector.server));
     let place = host.unwrap_or_else(|| connector.name.clone());
@@ -152,7 +152,7 @@ fn session_acts(state: &ConnectorState) -> Vec<Act> {
     acts.collect()
 }
 
-fn expired(state: &ConnectorState, account: Option<&AccountFacts>, who: Option<&str>) -> WayIn {
+fn expired(state: &ConnectorState, account: Option<&AccountSummary>, who: Option<&str>) -> WayIn {
     WayIn {
         about: match cant_sign_in(account) {
             true => CANT_SIGN_IN.to_owned(),
@@ -265,7 +265,7 @@ mod tests {
         let connector = Connector {
             name: "Linear".into(),
             server,
-            used_in: meh_link::shared::UsedIn::default(),
+            used_in: meh_link::shared::ProjectScope::default(),
         };
         way_in(&with_forge(), &connector, None, state, NOW)
     }

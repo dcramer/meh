@@ -13,7 +13,7 @@ use meh_link::{
         Index,
         skill_sources::{Review, SetSkills, SkillIsNow, SkillSource, SourceSkill, ToReview},
     },
-    shared::{SkillsFrom, SourceMark, Whose},
+    shared::{SkillOrigin, SourceHash, ToolOwner},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -67,14 +67,14 @@ pub fn says(skill: &SourceSkill) -> Option<String> {
 }
 
 impl Source {
-    pub fn source_mark(&self) -> SourceMark {
+    pub fn source_mark(&self) -> SourceHash {
         self.is.from.as_mark()
     }
 
     pub fn repository(&self) -> Option<&str> {
         match &self.is.from {
-            SkillsFrom::Repository(repository) => Some(repository),
-            SkillsFrom::Connector(_) => None,
+            SkillOrigin::Repository(repository) => Some(repository),
+            SkillOrigin::Connector(_) => None,
         }
     }
 
@@ -200,7 +200,7 @@ impl Source {
 
 fn shown(index: &Index, is: SkillSource) -> Option<Source> {
     match is.from.clone() {
-        SkillsFrom::Repository(repository) => {
+        SkillOrigin::Repository(repository) => {
             let its = index.state.skills.get(&repository)?;
             let look = index.look_at_skills_of(&repository);
             Some(Source {
@@ -217,19 +217,19 @@ fn shown(index: &Index, is: SkillSource) -> Option<Source> {
                 is,
             })
         }
-        SkillsFrom::Connector(whose) => {
+        SkillOrigin::Connector(whose) => {
             let used_in = index.state.used_in(whose)?;
             let is_on = match whose {
-                Whose::Connector(_) => true,
-                Whose::Extension(id) => index.state.has_on(id.as_str()),
+                ToolOwner::Connector(_) => true,
+                ToolOwner::Extension(id) => index.state.has_on(id.as_str()),
             };
             is_on.then(|| Source {
                 icon: match whose {
-                    Whose::Connector(_) => {
+                    ToolOwner::Connector(_) => {
                         let state = connectors::state(index, whose);
                         Icon::Site(state.and_then(|state| state.site.clone()))
                     }
-                    Whose::Extension(id) => Icon::Extension(icon_of(&index.state, id.as_str())),
+                    ToolOwner::Extension(id) => Icon::Extension(icon_of(&index.state, id.as_str())),
                 },
                 only_for: limited_to(&index.state, used_in),
                 is_reading: false,
@@ -244,7 +244,7 @@ fn shown(index: &Index, is: SkillSource) -> Option<Source> {
 
 fn just_added(index: &Index) -> impl Iterator<Item = SkillSource> {
     let added = index.state.skills.keys().cloned();
-    let added = added.map(|repository| (SkillsFrom::Repository(repository.clone()), repository));
+    let added = added.map(|repository| (SkillOrigin::Repository(repository.clone()), repository));
     let added = added.filter(|(from, _)| index.skill_source(from).is_none());
     added.map(|(from, name)| SkillSource {
         from,
@@ -265,13 +265,13 @@ pub fn sources(index: &Index) -> Vec<Source> {
     all.filter_map(|its| shown(index, its)).collect()
 }
 
-pub fn source(index: &Index, from: &SkillsFrom) -> Option<Source> {
+pub fn source(index: &Index, from: &SkillOrigin) -> Option<Source> {
     let known = index.skill_source(from).cloned();
     let its = known.or_else(|| just_added(index).find(|its| its.from == *from));
     shown(index, its?)
 }
 
-pub fn marked(index: &Index, mark: SourceMark) -> Option<Source> {
+pub fn marked(index: &Index, mark: SourceHash) -> Option<Source> {
     let mut all = index.skill_sources.iter().cloned().chain(just_added(index));
     shown(index, all.find(|its| its.from.as_mark() == mark)?)
 }

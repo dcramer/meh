@@ -7,10 +7,9 @@ use crate::{
 };
 use meh_link::{
     api::{
-        KnownProject, Scope,
-        for_worker::LookForNew,
-        order,
+        KnownProject, Scope, gateway_rpc,
         projects::{AddedProject, GetUnstarted, StartProject},
+        worker_commands::LookForNew,
     },
     rpc::RpcError,
 };
@@ -60,13 +59,14 @@ pub async fn start_project(
     let Some(on) = on else {
         return Ok(is);
     };
-    let make = order::MakeProject {
+    let make = gateway_rpc::MakeProject {
         project,
         name: name.clone(),
         path,
         commit,
     };
-    let made = asks::<order::MakeProject>(&gateway, &caller, device, None, make.into()).await?;
+    let made =
+        asks::<gateway_rpc::MakeProject>(&gateway, &caller, device, None, make.into()).await?;
     let caller = gateway.admits_again(&caller, &[Scope::Operate])?;
     let did = match made.is_folder {
         true => format!("added folder {} for project {project} on {on}", made.path),

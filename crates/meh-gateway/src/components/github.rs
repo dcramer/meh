@@ -17,7 +17,7 @@ use crate::{
     shared::error::{Error, Result as Asked},
 };
 use meh_link::{
-    api::{Hidden, News, Scope, work::Key},
+    api::{Hidden, News, Scope, background_jobs::JobKey},
     rpc::RpcError,
 };
 use meh_proto::{cached::Cached, id::DeviceId};
@@ -173,7 +173,7 @@ async fn ends(asking: Asking) -> Asked<std::result::Result<(), RpcError>> {
 
 fn asks<T>(
     view: &mut View,
-    key: Key,
+    key: JobKey,
     looks: impl Future<Output = Asked<()>> + Send + 'static,
 ) -> Result<Found<T>> {
     view.still_works()?;

@@ -9,8 +9,8 @@ use crate::{
 use meh_link::{
     api::{
         TerminalAction, TerminalChunk,
-        for_worker::Terminal,
         terminals::{CloseTerminal, FollowTerminal, ResizeTerminal, TerminalNews, TypeInTerminal},
+        worker_commands::Terminal,
     },
     pairing::Bytes,
 };

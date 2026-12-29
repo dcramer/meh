@@ -2,7 +2,7 @@ use super::Answer;
 use crate::{cli_error, cli_error::CliError, local_device::LocalDevice};
 use meh_daemon_common::formatting::error_string;
 use meh_link::{
-    api::ask::{self, ProjectBeside},
+    api::worker_rpc::{self, ProjectBeside},
     placement,
 };
 use meh_proto::{
@@ -47,7 +47,12 @@ async fn known(
     thread: ThreadId,
 ) -> cli_error::Result<(ProjectId, Vec<ProjectBeside>)> {
     let own = own_that_reaches_others(local_device, thread)?;
-    Ok((own, local_device.ask(ask::Projects { project: own }).await?))
+    Ok((
+        own,
+        local_device
+            .ask(worker_rpc::Projects { project: own })
+            .await?,
+    ))
 }
 
 fn named(wanted: Option<&str>) -> Option<&str> {

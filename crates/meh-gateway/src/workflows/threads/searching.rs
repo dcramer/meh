@@ -6,7 +6,7 @@ use crate::{
     },
 };
 use meh_link::{
-    api::{Listed, order, threads::SearchThreads},
+    api::{Listed, gateway_rpc, threads::SearchThreads},
     rpc::read,
     search::{Hit, Results},
     thread_search::with_those_above,
@@ -71,9 +71,9 @@ async fn searches_on(
     device: DeviceId,
     search: SearchThreads,
 ) -> Result<Vec<Hit>> {
-    let what = order::Search { search }.into();
+    let what = gateway_rpc::Search { search }.into();
     let told = gateway.ask_device(by, device, None, what, ANSWERS_WITHIN);
-    Ok(read::<order::Search>(told.await?)?)
+    Ok(read::<gateway_rpc::Search>(told.await?)?)
 }
 
 pub async fn search_threads(

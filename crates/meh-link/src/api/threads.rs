@@ -1,8 +1,9 @@
 use super::{
-    Drew, Endpoint, Fetch, Fetched, ForThread, Hidden, InTurn, Index, Input, Listed, Open, PutAway,
-    Said, ScreenRef, StartThread, SuggestionAct, ThreadCommand, ThreadNews, Threads, TurnPage,
+    Drew, Endpoint, Fetch, Fetched, Hidden, InTurn, Index, Input, Listed, Open, PutAway, Said,
+    ScreenRef, StartThread, SuggestionAct, ThreadCommand, ThreadNews, ThreadRequest, Threads,
+    TurnPage,
     endpoint::{Live, Means, Passed, endpoint},
-    for_thread,
+    thread_rpc,
 };
 use crate::{copy::sentence, rpc::RpcRequest, search::Results};
 use meh_proto::{
@@ -194,7 +195,7 @@ impl There {
 }
 
 pub trait AsksAThread: Endpoint + Clone {
-    type Command: RpcRequest + Into<ForThread>;
+    type Command: RpcRequest + Into<ThreadRequest>;
 
     fn thread(&self) -> ThreadId;
 
@@ -1057,7 +1058,7 @@ pub struct LookInFolder {
 
 asks_a_thread!(
     LookInFolder: POST "/v2/threads/{thread}/folder/look" (thread), Read => Seen,
-    for_thread::LookInFolder: |it| for_thread::LookInFolder { look: it.look }
+    thread_rpc::LookInFolder: |it| thread_rpc::LookInFolder { look: it.look }
 );
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1068,7 +1069,7 @@ pub struct WatchFolder {
 
 asks_a_thread!(
     WatchFolder: POST "/v2/threads/{thread}/folder/watch" (thread), Admin => bool,
-    for_thread::WatchFolder: |it| for_thread::WatchFolder { watched: it.watched },
+    thread_rpc::WatchFolder: |it| thread_rpc::WatchFolder { watched: it.watched },
     at most LONG
 );
 
@@ -1080,7 +1081,7 @@ pub struct FetchFromPort {
 
 asks_a_thread!(
     FetchFromPort: POST "/v2/threads/{thread}/fetch" (thread), Admin => Fetched,
-    for_thread::Fetch: |it| for_thread::Fetch { fetch: it.fetch },
+    thread_rpc::Fetch: |it| thread_rpc::Fetch { fetch: it.fetch },
     at most WITH_FILES
 );
 
@@ -1091,7 +1092,7 @@ pub struct ListPanels {
 
 asks_a_thread!(
     ListPanels: GET "/v2/threads/{thread}/panels" (thread), Admin => Vec<Tab>,
-    for_thread::Panels: |_| for_thread::Panels {}
+    thread_rpc::Panels: |_| thread_rpc::Panels {}
 );
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1104,9 +1105,9 @@ pub struct UsePanel {
 
 asks_a_thread!(
     UsePanel: POST "/v2/threads/{thread}/panels/{panel}" (thread, panel), Admin => Shown,
-    for_thread::Panel: |it| {
+    thread_rpc::Panel: |it| {
         let (panel, action) = (it.panel, it.action);
-        for_thread::Panel { panel, action, at: Value::Null }
+        thread_rpc::Panel { panel, action, at: Value::Null }
     },
     at most LONG
 );
@@ -1123,10 +1124,10 @@ pub struct CallInlineApp {
 
 asks_a_thread!(
     CallInlineApp: POST "/v2/threads/{thread}/inline-app" (thread), Operate => Value,
-    for_thread::App: |it| {
+    thread_rpc::App: |it| {
         let (seq, index) = (it.seq, it.index);
         let (method, params) = (it.method, it.params);
-        for_thread::App { seq, index, method, params }
+        thread_rpc::App { seq, index, method, params }
     },
     at most WITH_FILES
 );
@@ -1177,7 +1178,7 @@ pub struct SayTried {
 
 asks_a_thread!(
     SayTried: POST "/v2/threads/{thread}/trial/result" (thread), Admin => (),
-    for_thread::SayTried: |it| for_thread::SayTried { tried: it.tried },
+    thread_rpc::SayTried: |it| thread_rpc::SayTried { tried: it.tried },
     at most LONG
 );
 
@@ -1190,7 +1191,7 @@ pub struct ListScreens {
 
 asks_a_thread!(
     ListScreens: GET "/v2/threads/{thread}/screens" (thread), Read => Open,
-    for_thread::SeeScreens: |it| for_thread::SeeScreens { after: it.after }
+    thread_rpc::SeeScreens: |it| thread_rpc::SeeScreens { after: it.after }
 );
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1205,9 +1206,9 @@ pub struct UseScreen {
 
 asks_a_thread!(
     UseScreen: POST "/v2/threads/{thread}/screens/{by}/{id}/input" (thread, by, id), Operate => Option<Said>,
-    for_thread::UseScreen: |it| {
+    thread_rpc::UseScreen: |it| {
         let (by, id, inputs, in_turn) = (it.by, it.id, it.inputs, it.in_turn);
-        for_thread::UseScreen { by, id, inputs, in_turn }
+        thread_rpc::UseScreen { by, id, inputs, in_turn }
     },
     at most LONG
 );
@@ -1223,5 +1224,5 @@ pub struct DrewScreen {
 
 asks_a_thread!(
     DrewScreen: POST "/v2/threads/{thread}/screens/{by}/{id}/drew" (thread, by, id), Read => (),
-    for_thread::DrewScreen: |it| for_thread::DrewScreen { by: it.by, id: it.id, drew: it.drew }
+    thread_rpc::DrewScreen: |it| thread_rpc::DrewScreen { by: it.by, id: it.id, drew: it.drew }
 );

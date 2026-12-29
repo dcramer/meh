@@ -8,14 +8,14 @@ use crate::now_ms;
 use meh_link::{
     api::{
         Index,
-        extensions::shown::{Button, Choice, Does, Gets, Page},
+        extensions::view_model::{Button, Choice, ExtensionAction, ExtensionPageView, Gets},
         permissions::{Question, Source},
         settings::Change,
         updates::UpdateCommand,
     },
     disruption::what_turning_off_stops,
     servers::quoted,
-    shared::{GITHUB, State, UsedIn},
+    shared::{GITHUB, ProjectScope, State},
 };
 use meh_proto::{
     extension::{ExtensionId, InstalledExtension, is_own, ours_in},
@@ -27,7 +27,7 @@ const MAX_NAMED_DEVICES: usize = 3;
 const ALL_PROJECTS_LABEL: &str = "In every project";
 
 impl ExtensionViewModel {
-    pub(in super::super) fn page(&self, id: ExtensionId) -> Option<Page> {
+    pub(in super::super) fn page(&self, id: ExtensionId) -> Option<ExtensionPageView> {
         let index = &self.index;
         let kept = index.state.extensions.get(id.as_str());
         let kept = kept.filter(|_| index.state.shows(id.as_str()))?;
@@ -61,7 +61,7 @@ impl ExtensionViewModel {
         let placement = placement.map(|placement| placement.into_wire(id, self.can_manage));
         let devices = placement.as_ref().map_or(&[][..], |p| &p.devices);
         let agent = self.agent_section(id, devices);
-        Some(Page {
+        Some(ExtensionPageView {
             name: summary.name,
             icon: summary.icon,
             is_experimental: summary.is_experimental,
@@ -117,7 +117,11 @@ impl ExtensionViewModel {
         };
         Button {
             asks: Some(asks),
-            ..button("Remove", "Remove".to_owned(), Does::Removes { extension })
+            ..button(
+                "Remove",
+                "Remove".to_owned(),
+                ExtensionAction::Removes { extension },
+            )
         }
     }
 
@@ -130,7 +134,7 @@ impl ExtensionViewModel {
         let state = &self.index.state;
         let tools = kept.service.as_ref().map(|svc| {
             let server = format!("The MCP server {}, at {}", quoted(&svc.name), svc.host());
-            let does = Does::ChecksTools { extension: id };
+            let does = ExtensionAction::ChecksTools { extension: id };
             let retry = button("Check again", "Check again".to_owned(), does);
             let retry = service.has_errors().then_some(retry);
             Gets {
@@ -164,7 +168,7 @@ impl ExtensionViewModel {
         let state = &self.index.state;
         let entry = state.connectors.get(&connector)?;
         let limited_to = (!entry.used_in.projects).then(|| entry.used_in.words(state));
-        let does = Does::RemovesConnector { connector };
+        let does = ExtensionAction::RemovesConnector { connector };
         let name = &entry.name;
         let remove = button("Remove", format!("Remove the connector {name}"), does);
         let label = permission_line("plug", format!("You also have a {name} connector"));
@@ -184,7 +188,7 @@ fn update_command_button(command: String) -> Button {
     button(
         "Update",
         name,
-        Does::UpdatesCommand(UpdateCommand { command }),
+        ExtensionAction::UpdatesCommand(UpdateCommand { command }),
     )
 }
 
@@ -201,7 +205,7 @@ fn tools_scope_label(
 }
 
 fn usage_scope_label(state: &State, id: ExtensionId) -> &'static str {
-    match state.used_in(id.into()) == Some(&UsedIn::default()) {
+    match state.used_in(id.into()) == Some(&ProjectScope::default()) {
         true => ALL_PROJECTS_LABEL,
         false => "",
     }
@@ -393,7 +397,7 @@ mod tests {
         assert_eq!(label(&index, id), "", "where it's used says it");
         let mut everywhere = index.clone();
         let used_in = &mut everywhere.state.extensions_used_in;
-        used_in.insert(id.to_string(), UsedIn::default());
+        used_in.insert(id.to_string(), ProjectScope::default());
         assert_eq!(label(&everywhere, id), "In every project");
         set_way_in(&mut index, id, WayIn::Expired { who: None });
         assert_eq!(label(&index, id), "");

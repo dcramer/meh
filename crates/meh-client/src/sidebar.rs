@@ -8,7 +8,7 @@ use crate::{
 };
 use meh_link::{
     api::{Index, Listed, ancestors, family},
-    shared::SourceMark,
+    shared::SourceHash,
 };
 use meh_proto::{
     extension::ExtensionId,
@@ -569,7 +569,7 @@ pub enum Place {
     Settings(Page),
     Profile(ProfileId),
     Connector(ConnectorId),
-    Skills(SourceMark),
+    Skills(SourceHash),
     Device(DeviceId),
     ProjectSettings(ProjectId),
     Extension(ProjectId, ExtensionId, Option<meh_proto::extension::PageId>),

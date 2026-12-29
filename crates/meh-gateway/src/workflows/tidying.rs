@@ -5,7 +5,7 @@ use crate::{
     now_ms,
     shared::{error::Error, repositories},
 };
-use meh_link::api::work::{Key, Kind};
+use meh_link::api::background_jobs::{JobKey, JobKind};
 use std::{
     collections::BTreeSet,
     io,
@@ -18,8 +18,8 @@ const LONGEST: Duration = Duration::from_secs(60);
 const REST_MS: u64 = 1000;
 const IN_USE_REST_MS: u64 = 5000;
 
-fn clones() -> Key {
-    Key::new(Kind::Tidying, "clones")
+fn clones() -> JobKey {
+    JobKey::new(JobKind::Tidying, "clones")
 }
 
 pub fn follow_repositories(view: &mut View) {
@@ -31,7 +31,7 @@ pub fn follow_repositories(view: &mut View) {
 pub fn follow(view: &mut View) {
     repositories::has_removed(view);
     let job = Job {
-        key: Key::new(Kind::Tidying, "what's old"),
+        key: JobKey::new(JobKind::Tidying, "what's old"),
         every: Every::always(HOURLY),
         last_ms: None,
         limit: LONGEST,

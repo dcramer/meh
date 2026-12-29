@@ -27,7 +27,7 @@ use meh_daemon_common::{
     http_stream::{ActivityTracker, StreamRewriter, rewrite_stream},
     service_request::ServiceRequest,
 };
-use meh_link::api::door::{AskThroughDoor, FROM_THE_SERVICE};
+use meh_link::api::command_proxy::{CommandProxyRequest, FROM_THE_SERVICE};
 use serde_json::json;
 use std::{
     collections::BTreeSet,
@@ -65,7 +65,7 @@ pub const HOP_BY_HOP: [HeaderName; 5] = [
 ];
 
 pub struct ProxyConfig {
-    pub request_target: AskThroughDoor,
+    pub request_target: CommandProxyRequest,
     pub hosts: BTreeSet<String>,
     pub gateway_client: Box<dyn Fn() -> Option<GatewayClient> + Send + Sync>,
     pub upstream_proxy: Around,
@@ -398,7 +398,7 @@ impl CommandProxy {
             return json_error(StatusCode::BAD_GATEWAY, why);
         };
         let request = ServiceRequest {
-            target: AskThroughDoor {
+            target: CommandProxyRequest {
                 url: format!("https://{host}{path}"),
                 ..self.config.request_target.clone()
             },

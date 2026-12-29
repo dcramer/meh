@@ -8,9 +8,12 @@ use meh_link::{
         agents::{InstallAgent, Presence},
         extensions::{
             ExtensionOn,
-            shown::{Button, Does as Pressed, ItsAgent, NextStep, OneDevice, Says, Tone, YourKey},
+            view_model::{
+                Button, ExtensionAction as Pressed, ItsAgent, NextStep, OneDevice, StatusBadge,
+                Tone, YourKey,
+            },
         },
-        updates::Of,
+        updates::UpdateTarget,
     },
     copy::sentence,
     placement::{could_run, gets_its_key, needs_a_model},
@@ -40,7 +43,7 @@ impl ExtensionViewModel {
         matching.map(|(id, profile)| (*id, profile))
     }
 
-    fn missing_credential_status(&self, agent: Harness) -> Option<Says> {
+    fn missing_credential_status(&self, agent: Harness) -> Option<StatusBadge> {
         if self.agent_profiles(agent).next().is_some() {
             return None;
         }
@@ -65,14 +68,14 @@ impl ExtensionViewModel {
         &self,
         agent: Harness,
         device: DeviceId,
-    ) -> Option<(Says, DeviceAction)> {
+    ) -> Option<(StatusBadge, DeviceAction)> {
         let index = &self.index;
         let info = index.workers.get(&device)?;
         let note = |words: &str| (status_text(Tone::Note, words), DeviceAction::None);
         let working = |words: &str| (status_text(Tone::Working, words), DeviceAction::None);
         let is_updating = || {
             let mut rows = index.underway.iter();
-            rows.any(|row| row.of == Of::Device { device })
+            rows.any(|row| row.of == UpdateTarget::Device { device })
         };
         let failure = info.agents.failed_agents.as_ref();
         let failure = failure.and_then(|all| all.get(agent.reported_as()));
@@ -123,7 +126,7 @@ impl ExtensionViewModel {
         Some(placement)
     }
 
-    pub(super) fn agent_list_status(&self, id: ExtensionId) -> Option<Says> {
+    pub(super) fn agent_list_status(&self, id: ExtensionId) -> Option<StatusBadge> {
         let agent = self.agent(id)?;
         if !self.index.state.wants_agent(agent) {
             return None;
@@ -134,7 +137,7 @@ impl ExtensionViewModel {
         installs.or_else(|| self.missing_credential_status(agent))
     }
 
-    fn aggregate_install_status(&self, devices: &[OneDevice]) -> Option<Says> {
+    fn aggregate_install_status(&self, devices: &[OneDevice]) -> Option<StatusBadge> {
         let active: Vec<_> = devices.iter().filter(|device| device.runs_there).collect();
         let count_tone = |tone: Tone| {
             active

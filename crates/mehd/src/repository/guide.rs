@@ -12,7 +12,7 @@ use meh_daemon_common::{
 };
 use meh_link::api::{
     connector_skills::{FileToReview, SkillToReview},
-    guide::{GuideSkill, Instructions},
+    project_guide::{GuideSkill, Instructions},
 };
 use meh_proto::profile::Harness;
 use std::{

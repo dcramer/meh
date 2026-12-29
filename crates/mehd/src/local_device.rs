@@ -73,7 +73,7 @@ use meh_daemon_common::{
     formatting::error_string, home::Home, keyed_lock::KeyedLock, native_agents::uses_adapter,
     update::Updater,
 };
-use meh_link::{api::order, system_load::SystemLoad};
+use meh_link::{api::gateway_rpc, system_load::SystemLoad};
 use meh_proto::{
     compat_serde::PreserveUnknown,
     id::{DeviceId, ParcelId, ProfileId, ThreadId},
@@ -116,7 +116,7 @@ struct Inner {
     measures_from: Mutex<Option<Instant>>,
     github_is_off: watch::Sender<bool>,
     fixes_itself: watch::Sender<Option<bool>>,
-    others: watch::Sender<BTreeMap<ThreadId, order::Others>>,
+    others: watch::Sender<BTreeMap<ThreadId, gateway_rpc::Others>>,
     reporting: Reporting,
     pending_queries: PendingQueries,
     heard_prs: tokio::sync::Mutex<prs::AllHeard>,

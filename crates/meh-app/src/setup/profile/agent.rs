@@ -16,7 +16,9 @@ use meh_client::{
 use meh_link::{
     api::{
         Index,
-        extensions::shown::{ItsAgent, NextStep, Page, Says, Tone, YourKey},
+        extensions::view_model::{
+            ExtensionPageView, ItsAgent, NextStep, StatusBadge, Tone, YourKey,
+        },
         profiles::ProfileSource,
         settings::Change,
     },
@@ -106,7 +108,7 @@ impl Shell {
         self.sets_up().map(|(its, _)| its.agent)
     }
 
-    fn page_of_its_agent(&self) -> Option<Arc<Page>> {
+    fn page_of_its_agent(&self) -> Option<Arc<ExtensionPageView>> {
         let id = self.agent_being_set_up()?;
         self.page_of_extension(id).here().cloned()
     }
@@ -221,7 +223,7 @@ impl Shell {
         Some(self.says_how_it_installs(says, cx))
     }
 
-    pub fn says_how_it_installs(&self, says: &Says, cx: &App) -> AnyElement {
+    pub fn says_how_it_installs(&self, says: &StatusBadge, cx: &App) -> AnyElement {
         let is_going = says.tone == Tone::Working;
         div()
             .flex()

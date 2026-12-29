@@ -15,7 +15,7 @@ use meh_daemon_common::internet::Internet;
 use meh_link::{
     api::connectors::{GetOffers, Needs},
     servers::{LeadsTo, host_in_sight},
-    shared::{Connector, For, McpServer, Project, UsedIn, Whose},
+    shared::{Connector, LegacyScope, McpServer, Project, ProjectScope, ToolOwner},
 };
 use meh_proto::id::ConnectorId;
 use std::sync::{Arc, Mutex};
@@ -97,7 +97,7 @@ impl Shop {
         self.office.edits(change);
     }
 
-    fn has_one(&self, number: u64, name: &str, address: &str, used_in: UsedIn) {
+    fn has_one(&self, number: u64, name: &str, address: &str, used_in: ProjectScope) {
         let connector = Connector {
             name: name.to_owned(),
             server: McpServer::Http {
@@ -138,7 +138,7 @@ impl Shop {
         self.hears(id).await
     }
 
-    fn signs_in(&self, whose: Whose) {
+    fn signs_in(&self, whose: ToolOwner) {
         let session = json!({
             "server": LINEAR, "who": null, "signed_in_ms": 1,
             "client": {"id": "meh", "secret": null, "sends_secret_in_body": false,
@@ -154,9 +154,9 @@ impl Shop {
         saved.unwrap();
     }
 
-    fn only_connector(&self) -> Whose {
+    fn only_connector(&self) -> ToolOwner {
         let state = self.office.gateway.index().state;
-        let mut all = state.connectors.into_keys().map(Whose::from);
+        let mut all = state.connectors.into_keys().map(ToolOwner::from);
         all.next().unwrap()
     }
 
@@ -208,7 +208,7 @@ async fn a_known_one_is_added_by_name_and_its_sign_in_is_said() {
     );
     assert!(!renews, "there are no tools yet");
     let all = shop.connectors();
-    assert_eq!(all[0].used_in, For::Project(shop.project).into());
+    assert_eq!(all[0].used_in, LegacyScope::Project(shop.project).into());
     assert_eq!((all.len(), &*all[0].name), (1, "Linear"));
     assert!(matches!(&all[0].server, McpServer::Http { url, sign_in: true, .. } if url == LINEAR));
     assert!(
@@ -232,7 +232,7 @@ async fn a_known_one_is_added_by_name_and_its_sign_in_is_said() {
 #[tokio::test]
 async fn a_request_names_each_connector_as_settings_offers_it() {
     let shop = Shop::new().await;
-    let used_in = For::Project(shop.project).into();
+    let used_in = LegacyScope::Project(shop.project).into();
     let asked = GetOffers {
         used_in,
         ..GetOffers::default()
@@ -409,7 +409,7 @@ async fn one_that_looks_like_another_goes_by_its_whole_address() {
         5,
         "Acme  Tracker",
         "https://real.example/mcp",
-        UsedIn::default(),
+        ProjectScope::default(),
     );
     for (call, host, warns) in [
         ("1", "linear.evil.dev", true),
@@ -457,9 +457,9 @@ async fn what_only_another_project_has_changes_nothing_an_agent_hears() {
         shop.adds_project(private, "private", None);
         shop.adds_project(client, "client", Some("Work"));
         if has_others {
-            shop.has_one(5, "acme", ACME, For::Project(private).into());
-            shop.has_one(6, "Linear", LINEAR, For::Project(client).into());
-            let work = For::Group("Work".to_owned()).into();
+            shop.has_one(5, "acme", ACME, LegacyScope::Project(private).into());
+            shop.has_one(6, "Linear", LINEAR, LegacyScope::Project(client).into());
+            let work = LegacyScope::Group("Work".to_owned()).into();
             shop.has_one(7, "Notion", "https://mcp.notion.com/mcp", work);
         }
         let mut all = vec![shop.listed().to_string()];
@@ -481,7 +481,7 @@ async fn what_only_another_project_has_changes_nothing_an_agent_hears() {
 #[tokio::test]
 async fn one_thats_off_here_is_the_persons_to_turn_on() {
     let shop = Shop::new().await;
-    let mut elsewhere = UsedIn::default();
+    let mut elsewhere = ProjectScope::default();
     let project = shop.office.gateway.index().state.projects[&shop.project].clone();
     elsewhere.turn_project(shop.project, &project, false);
     shop.has_one(5, "Acme", ACME, elsewhere);
@@ -506,14 +506,19 @@ async fn asking_twice_is_one_question_and_what_changed_meanwhile_counts() {
     assert_eq!(shop.asked("2", with()).await, id);
     let looked = shop.office.question(id).unwrap();
     assert!(looked.question.text.contains("lists it as acme"));
-    shop.has_one(5, "acme", "https://other.example/mcp", UsedIn::default());
+    shop.has_one(
+        5,
+        "acme",
+        "https://other.example/mcp",
+        ProjectScope::default(),
+    );
     assert!(shop.office.yes_to(id, &looked).unwrap().is_some());
     let looked = shop.office.question(id).unwrap();
     assert!(
         !looked.question.text.contains("lists it as"),
         "that name is taken now"
     );
-    shop.has_one(6, "Mine", ACME, UsedIn::default());
+    shop.has_one(6, "Mine", ACME, ProjectScope::default());
     let refused = shop.office.question(id).unwrap_err();
     assert!(
         refused.to_string().contains("Mine is there already"),
@@ -636,7 +641,7 @@ async fn only_those_who_asked_hear_of_a_sign_in_and_only_while_its_there() {
         sign_in: true,
     };
     let linear = ConnectorId::made_at(5);
-    let has_linear = |shop: &Shop, used_in: UsedIn| {
+    let has_linear = |shop: &Shop, used_in: ProjectScope| {
         let (name, server) = ("Linear".to_owned(), server.clone());
         shop.edits(|state| {
             let its = Connector {
@@ -647,7 +652,7 @@ async fn only_those_who_asked_hear_of_a_sign_in_and_only_while_its_there() {
             state.connectors.insert(linear, its);
         });
     };
-    has_linear(&shop, UsedIn::default());
+    has_linear(&shop, ProjectScope::default());
     let answer = shop.asks("1", json!({"name": "Linear"})).await.unwrap();
     assert_eq!(answer.permission, None);
     assert!(answer.for_the_agent.contains("meh starts you again"));
@@ -656,7 +661,7 @@ async fn only_those_who_asked_hear_of_a_sign_in_and_only_while_its_there() {
         1,
         "it asked for one that lacks only a sign-in"
     );
-    has_linear(&shop, For::Project(ProjectId::made_at(2)).into());
+    has_linear(&shop, LegacyScope::Project(ProjectId::made_at(2)).into());
     shop.signs_in(linear.into());
     meh_testing::comes_to_rest().await;
     assert_eq!(shop.awaited(), 1, "it's off here");
@@ -683,14 +688,14 @@ async fn an_archived_thread_waits_for_no_sign_in() {
 #[tokio::test]
 async fn one_that_is_only_for_chats_or_hidden_by_another_can_still_be_asked_for() {
     let shop = Shop::new().await;
-    let mut chats = UsedIn::default();
+    let mut chats = ProjectScope::default();
     chats.turn_every(false);
     chats.turn_chats(true);
     shop.has_one(5, "Linear", LINEAR, chats);
     assert!(!shop.listed().to_string().contains("off here"));
     shop.asked("1", json!({"name": "Linear"})).await;
-    shop.has_one(6, "Acme", ACME, UsedIn::default());
-    let mine = For::Project(shop.project).into();
+    shop.has_one(6, "Acme", ACME, ProjectScope::default());
+    let mine = LegacyScope::Project(shop.project).into();
     shop.has_one(7, "acme", "https://mine.example/mcp", mine);
     let id = shop.asked("2", json!({"address": ACME})).await;
     let question = shop.office.question(id).unwrap().question;
@@ -701,7 +706,7 @@ async fn one_that_is_only_for_chats_or_hidden_by_another_can_still_be_asked_for(
 async fn asking_for_one_thats_on_already_still_brings_its_tools() {
     let shop = Shop::new().await;
     let open = "https://open.acme.dev/mcp";
-    shop.has_one(5, "Acme", open, UsedIn::default());
+    shop.has_one(5, "Acme", open, ProjectScope::default());
     let answer = shop.asks("1", json!({"address": open})).await.unwrap();
     assert_eq!(answer.permission, None);
     assert!(answer.outcome.unwrap().renews_agent);

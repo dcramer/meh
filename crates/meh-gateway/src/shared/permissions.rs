@@ -33,7 +33,7 @@ use meh_link::{
         permissions::{ApprovePermission, PermissionQuestion, PermissionState, Question},
     },
     rpc::RpcError,
-    shared::{State, Whose, setting::CantSet},
+    shared::{State, ToolOwner, setting::CantSet},
 };
 use meh_proto::{
     extension::Package,
@@ -92,7 +92,7 @@ pub enum Moot {
 pub struct Outcome {
     pub says: String,
     pub renews_agent: bool,
-    pub awaits: Option<Whose>,
+    pub awaits: Option<ToolOwner>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

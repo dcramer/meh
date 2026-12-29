@@ -18,7 +18,7 @@ use meh_client::{
 };
 use meh_link::{
     api::{agents::InstallAgent, sign_ins::SignInTo, todos::What},
-    shared::Whose,
+    shared::ToolOwner,
     trust_alert::TrustAlert,
 };
 use meh_proto::id::DeviceId;
@@ -185,7 +185,7 @@ impl Shell {
         self.hub.read(cx).index.workers.contains_key(&device)
     }
 
-    fn signing_in_to(&self, row: &Row, cx: &App) -> Option<Whose> {
+    fn signing_in_to(&self, row: &Row, cx: &App) -> Option<ToolOwner> {
         match row.whats[..] {
             [What::SignIn(SignInTo::Connector { connector })] => {
                 let is_there = self.is_signing_in(connector, cx);

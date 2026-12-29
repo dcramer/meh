@@ -13,9 +13,9 @@ use crate::{
 use axum::http::HeaderMap;
 use meh_link::{
     api::{
-        InPanel, News, Report, Scope, ScreenRef, ThreadCommand, What, order,
+        GatewayRequest, News, PanelItem, Report, Scope, ScreenRef, ThreadCommand, gateway_rpc,
+        panel_unseen::MarkPanelSeen,
         threads::{FollowThread, There},
-        whats_new::SeeInPanel,
     },
     shared::{Profile, Project, State},
     trust_alert::TrustAlert,
@@ -138,8 +138,8 @@ async fn only_what_the_new_one_has_on_screen_is_new() {
     home.old.comes_back(&gateway);
     for thread in &OURS[..2] {
         says(&home.old, *thread);
-        let seen = InPanel::Screen(screens[0].clone());
-        let seen = SeeInPanel {
+        let seen = PanelItem::Screen(screens[0].clone());
+        let seen = MarkPanelSeen {
             thread: *thread,
             what: seen,
         };
@@ -240,9 +240,9 @@ async fn a_thread_deleted_while_the_old_one_was_off_stays_deleted() {
     home.new_comes_back_with(&OURS);
     home.new.reports(&gateway, says);
     assert_eq!(home.on(home.new.id), left);
-    let deletes = |what: &What| {
+    let deletes = |what: &GatewayRequest| {
         let delete = ThreadCommand::Delete.into();
-        matches!(what, What::Thread(order::Thread { thread, command, .. })
+        matches!(what, GatewayRequest::Thread(gateway_rpc::Thread { thread, command, .. })
             if *thread == OURS[1] && *command == delete)
     };
     home.new.is_asked(deletes).await;
@@ -286,8 +286,8 @@ async fn an_open_thread_goes_on_when_the_new_one_connects() {
     let mut home = Home::whose_new_one_has(&OURS);
     let gateway = home.gateway().clone();
     let watches = |on| {
-        move |what: &What| {
-            matches!(what, What::Watch(order::Watch { thread, watch })
+        move |what: &GatewayRequest| {
+            matches!(what, GatewayRequest::Watch(gateway_rpc::Watch { thread, watch })
                 if *thread == OURS[0] && *watch == on)
         }
     };
@@ -443,7 +443,7 @@ async fn the_new_one_never_has_the_keys_of_another_group() {
         its.map(|(_, it)| it.name.clone()).collect::<Vec<_>>()
     };
     assert!(sees(&gateway.index().state).is_empty());
-    let lends = |what: &What| matches!(what, What::Lend(_));
+    let lends = |what: &GatewayRequest| matches!(what, GatewayRequest::Lend(_));
     home.new.is_asked(lends).await;
     let (_, mut news) = gateway.news();
     home.replaces().unwrap();

@@ -13,11 +13,11 @@ use crate::{
 };
 use meh_link::{
     api::{
-        FoundServer, Hidden, Scope, What, WorkerCommand, WorkerInfo,
+        FoundServer, GatewayRequest, Hidden, Scope, WorkerCommand, WorkerInfo,
         connectors::{Added, GetOffers, Offer, Offers, RemoveConnector, SetConnectorKey},
         settings::{Change, Grouped},
     },
-    shared::{For, Project, UsedIn},
+    shared::{LegacyScope, Project, ProjectScope},
 };
 use meh_proto::{
     id::{DeviceId, ProjectId},
@@ -100,16 +100,16 @@ impl Office {
     }
 }
 
-fn looks(what: &What) -> bool {
-    matches!(what, What::Worker(its) if matches!(its.command, WorkerCommand::FindServers(_)))
+fn looks(what: &GatewayRequest) -> bool {
+    matches!(what, GatewayRequest::Worker(its) if matches!(its.command, WorkerCommand::FindServers(_)))
 }
 
-fn gives(what: &What) -> bool {
-    matches!(what, What::SecretsOfFound(_))
+fn gives(what: &GatewayRequest) -> bool {
+    matches!(what, GatewayRequest::SecretsOfFound(_))
 }
 
-fn tries(what: &What) -> bool {
-    matches!(what, What::LookAtConnector(_))
+fn tries(what: &GatewayRequest) -> bool {
+    matches!(what, GatewayRequest::LookAtConnector(_))
 }
 
 fn board(command: &str) -> FoundServer {
@@ -133,7 +133,7 @@ fn typed(words: &str) -> AddConnector {
         from: AddFrom::Typed {
             words: words.into(),
         },
-        used_in: For::Every.into(),
+        used_in: LegacyScope::Every.into(),
         key: None,
         agreed: false,
     }
@@ -289,10 +289,10 @@ async fn what_was_found_in_a_project_is_only_for_it_whatever_was_asked() {
         ..board("board")
     }];
     let offer = found(&office.offers(&there).await.offers).clone();
-    assert_eq!(offer.is_for, Some(For::Project(project)));
+    assert_eq!(offer.is_for, Some(LegacyScope::Project(project)));
     let asked = AddConnector {
         agreed: true,
-        used_in: For::Group("Home".into()).into(),
+        used_in: LegacyScope::Group("Home".into()).into(),
         ..offered(&offer.id)
     };
     let adding = office.asks_to_add(asked.clone());
@@ -315,7 +315,7 @@ async fn it_is_only_tried_on_a_device_that_could_use_it() {
     };
     let adds = |number: u64| AddConnector {
         connector: ConnectorId::made_at(number),
-        used_in: For::Group("Work".into()).into(),
+        used_in: LegacyScope::Group("Work".into()).into(),
         ..typed(&format!("board --port {number}"))
     };
     office.bench.gateway.set(is_for("Home")).unwrap();
@@ -477,13 +477,13 @@ fn a_name_in_use_gets_a_number_whatever_its_case() {
     let linear = meh_link::shared::Connector {
         name: "linear".into(),
         server: read("board").unwrap().1,
-        used_in: UsedIn::default(),
+        used_in: ProjectScope::default(),
     };
     settings.connectors.insert(connector(), linear);
-    let free = |name, is_for: For| a_free_name(&settings, name, &is_for.into());
-    assert_eq!(free("Linear", For::Every), "Linear-2");
-    assert_eq!(free("Sentry", For::Every), "Sentry");
-    let web = For::Project(ProjectId::made_at(1));
+    let free = |name, is_for: LegacyScope| a_free_name(&settings, name, &is_for.into());
+    assert_eq!(free("Linear", LegacyScope::Every), "Linear-2");
+    assert_eq!(free("Sentry", LegacyScope::Every), "Sentry");
+    let web = LegacyScope::Project(ProjectId::made_at(1));
     assert_eq!(free("Linear", web), "Linear", "it's instead of everyone's");
 }
 
@@ -526,7 +526,7 @@ fn what_was_learned_about_its_network_is_kept_with_a_connector_thats_added() {
             secrets: BTreeMap::new(),
             sign_in: true,
         },
-        used_in: UsedIn::default(),
+        used_in: ProjectScope::default(),
         is_offered: false,
         network,
     };

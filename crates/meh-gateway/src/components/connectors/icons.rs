@@ -22,8 +22,8 @@ use meh_daemon_common::icon_drawing::Drawn;
 use meh_link::{
     api::{
         News,
+        background_jobs::{JobKey, JobKind},
         icons::LookForIcons,
-        work::{Key, Kind},
     },
     icons::Icon,
     pairing::Bytes,
@@ -108,8 +108,8 @@ fn wanted(state: &shared::State) -> BTreeSet<String> {
     wanted
 }
 
-fn key(site: &str) -> Key {
-    Key::new(Kind::Icons, site)
+fn key(site: &str) -> JobKey {
+    JobKey::new(JobKind::Icons, site)
 }
 
 pub(super) fn forget(step: &mut Step) -> Result<()> {
@@ -145,7 +145,7 @@ pub(super) fn forget(step: &mut Step) -> Result<()> {
 pub(super) fn follow(view: &mut View) {
     let wanted = wanted(&view.index().state);
     let keys = wanted.iter().map(|site| key(site)).collect();
-    view.work(|work| work.keep_only(Kind::Icons, &keys));
+    view.work(|work| work.keep_only(JobKind::Icons, &keys));
     show(view, &wanted);
     let just_added = std::mem::take(&mut view.mine_mut::<State>().icons.just_added);
     looks_for(view, just_added);

@@ -1,5 +1,5 @@
 use super::{endpoint::endpoint, sign_ins::SignInTo};
-use crate::{shared::SourceMark, trust_alert::TrustAlert};
+use crate::{shared::SourceHash, trust_alert::TrustAlert};
 use meh_proto::{extension::ExtensionId, id::DeviceId, profile::Harness};
 use serde::{Deserialize, Serialize};
 
@@ -11,7 +11,7 @@ pub enum What {
     FailedUpdate { failed_update: DeviceId },
     FailedAgent { failed_on: DeviceId, agent: Harness },
     Extension { extension: ExtensionId },
-    Skills { skills_from: SourceMark },
+    Skills { skills_from: SourceHash },
 }
 
 impl What {
@@ -60,7 +60,7 @@ mod tests {
     use super::*;
     use crate::{
         api::{Index, News},
-        shared::{SkillsFrom, Whose},
+        shared::{SkillOrigin, ToolOwner},
     };
     use meh_proto::id::ProfileId;
     use serde_json::json;
@@ -91,7 +91,7 @@ mod tests {
         let extension: ExtensionId = "android".parse().unwrap();
         let all = [
             What::SignIn(SignInTo::Connector {
-                connector: Whose::Extension(extension),
+                connector: ToolOwner::Extension(extension),
             }),
             What::Device {
                 device,
@@ -106,7 +106,7 @@ mod tests {
             },
             What::Extension { extension },
             What::Skills {
-                skills_from: SkillsFrom::Repository("dana/skills".into()).as_mark(),
+                skills_from: SkillOrigin::Repository("dana/skills".into()).as_mark(),
             },
         ];
         for what in all {

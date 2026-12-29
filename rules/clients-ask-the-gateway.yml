@@ -14,4 +14,4 @@ rule:
   any:
     - kind: scoped_type_identifier
     - kind: scoped_identifier
-  regex: '^([a-z_]+::)*for_worker::[A-Z]'
+  regex: '^([a-z_]+::)*worker_commands::[A-Z]'

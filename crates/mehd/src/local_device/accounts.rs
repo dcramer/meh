@@ -804,7 +804,7 @@ mod tests {
         local_device::{settings::KNOWN_PROFILES, signing_in},
         test_worker,
     };
-    use meh_link::{api::order::Lend, shared::ProviderKey};
+    use meh_link::{api::gateway_rpc::Lend, shared::ProviderKey};
     use meh_proto::{
         extension::{InstalledExtension, Package},
         id::KeyId,

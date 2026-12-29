@@ -10,12 +10,12 @@ use meh_link::{
     api::{
         Index,
         extensions::{
-            RunsOn,
-            shown::{Tone, Where},
+            DeviceScope,
+            view_model::{DeviceSelectionView, Tone},
         },
     },
     placement,
-    shared::{Project, UsedIn},
+    shared::{Project, ProjectScope},
 };
 use meh_proto::{
     extension::ExtensionId,
@@ -27,8 +27,8 @@ const LIKELY: usize = 6;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Choice {
-    RunsOn(ExtensionId, Box<Where>, RunsOn),
-    UsedIn(UsedIn),
+    RunsOn(ExtensionId, Box<DeviceSelectionView>, DeviceScope),
+    UsedIn(ProjectScope),
     Skills(Chosen),
 }
 
@@ -159,9 +159,9 @@ impl Picker {
         let mut opened = was.clone();
         if let Choice::RunsOn(_, its, runs_on) = &mut opened
             && let Some(tag) = &its.own_tag
-            && *runs_on == RunsOn::tagged(tag.clone())
+            && *runs_on == DeviceScope::tagged(tag.clone())
         {
-            *runs_on = RunsOn::EVERY;
+            *runs_on = DeviceScope::EVERY;
         }
         Self {
             was,
@@ -170,7 +170,7 @@ impl Picker {
         }
     }
 
-    pub fn follows(&mut self, now: impl Fn(ExtensionId) -> Option<Where>) {
+    pub fn follows(&mut self, now: impl Fn(ExtensionId) -> Option<DeviceSelectionView>) {
         for choice in [&mut self.was, &mut self.opened, &mut self.now] {
             if let Choice::RunsOn(id, its, _) = choice
                 && let Some(now) = now(*id)
@@ -223,7 +223,7 @@ impl Picker {
     }
 }
 
-fn devices(index: &Index, its: &Where, runs_on: &RunsOn) -> Lines {
+fn devices(index: &Index, its: &DeviceSelectionView, runs_on: &DeviceScope) -> Lines {
     let all = Line {
         pick: Pick::All,
         icon: "server",
@@ -268,7 +268,7 @@ fn devices(index: &Index, its: &Where, runs_on: &RunsOn) -> Lines {
     }
 }
 
-fn projects(index: &Index, used_in: &UsedIn) -> Lines {
+fn projects(index: &Index, used_in: &ProjectScope) -> Lines {
     let state = &index.state;
     let line = |pick: Pick, icon: &'static str, name: &str, is_on: bool| Line {
         pick,

@@ -1,6 +1,6 @@
 use meh_link::{
     api::{
-        Index, States,
+        DerivedStates, Index,
         devices::DeviceIs,
         sign_ins::SignInTo,
         todos::{Todo, What},
@@ -194,7 +194,7 @@ impl Crowd {
                 }
             }
         }
-        let tags = States::of(index, crate::now_ms()).tags;
+        let tags = DerivedStates::of(index, crate::now_ms()).tags;
         if let Some(states) = &mut index.states {
             states.tags = tags;
         }

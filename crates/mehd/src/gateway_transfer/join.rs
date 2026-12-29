@@ -11,7 +11,7 @@ use meh_daemon_common::{
 };
 use meh_gateway::{Gateway, GatewayError};
 use meh_link::{
-    api::moving::JoinGateway,
+    api::gateway_migration::JoinGateway,
     client,
     keys::DeviceKey,
     pairing::{Code, DeviceKind, Introduction},

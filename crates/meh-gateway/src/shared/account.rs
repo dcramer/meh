@@ -14,7 +14,7 @@ use meh_link::{
     address::{self, LARGEST_ANSWER, is_usual},
     api::extensions::{AccountAnswer, AccountUser, GetAccountUser, ReadAccount},
     scoped_http::{OriginBoundClient, ScopedHttpClient},
-    shared::{State as Settings, Whose, setting::CantSet},
+    shared::{State as Settings, ToolOwner, setting::CantSet},
 };
 use meh_proto::extension::{Account, ExtensionId, Ours, ours_in};
 use reqwest::{
@@ -85,7 +85,7 @@ fn asking(view: &View, id: ExtensionId, drawn_for: &str, at: &Url) -> Result<Ask
     let word = account.may_go_to((host, is_usual(at)), server);
     let word = word.map_err(refused)?;
     is_still(settings, id, drawn_for)?;
-    let value = sign_ins::token(settings, view.secrets(), Whose::Extension(id));
+    let value = sign_ins::token(settings, view.secrets(), ToolOwner::Extension(id));
     let value = value.ok_or_else(|| refused("sign in again"))?;
     let http = sign_ins::guarded(view).map_err(refused)?;
     let word = word.to_owned();

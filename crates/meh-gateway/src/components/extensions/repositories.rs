@@ -19,9 +19,9 @@ use crate::{
 use meh_link::{
     api::{
         News,
+        background_jobs::{JobKey, JobKind},
         extensions::{AddRepository, RemoveRepository, Yours},
         settings::Change,
-        work::{Key, Kind},
     },
     icons::sum_of,
     release::Version,
@@ -200,11 +200,14 @@ pub fn due(state: &State, settings: &shared::State) -> Vec<Offer> {
     all
 }
 
-fn key(repository: &str) -> Key {
-    Key::new(Kind::ExtensionRepositories, repository)
+fn key(repository: &str) -> JobKey {
+    JobKey::new(JobKind::ExtensionRepositories, repository)
 }
 
-pub fn trouble<'a>(work: &'a meh_link::api::work::Work, repository: &str) -> Option<&'a String> {
+pub fn trouble<'a>(
+    work: &'a meh_link::api::background_jobs::JobStates,
+    repository: &str,
+) -> Option<&'a String> {
     work.get(&key(repository))?.trouble.as_ref()
 }
 
@@ -233,7 +236,7 @@ pub fn follow(view: &mut View) {
     let jobs: Vec<_> = jobs.collect();
     let wanted = jobs.iter().map(|job| job.key.clone()).collect();
     view.work(|work| {
-        work.keep_only(Kind::ExtensionRepositories, &wanted);
+        work.keep_only(JobKind::ExtensionRepositories, &wanted);
         for job in jobs {
             work.want(job, look);
         }

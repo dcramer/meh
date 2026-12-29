@@ -33,12 +33,12 @@ use meh_daemon_common::{
 use meh_link::{
     api::{
         ConnectorSignIn, Index, Scope,
+        background_jobs::{JobKey, JobKind},
         connectors::{FinishSignIn, SignInStarted, SignOut, SignedOut, StartSignIn},
-        work::{Key, Kind},
     },
     scoped_http::ScopedHttpClient,
     servers::AUTHORIZATION,
-    shared::{self, McpServer, Whose},
+    shared::{self, McpServer, ToolOwner},
 };
 use meh_proto::{
     extension::is_own,
@@ -72,20 +72,20 @@ const LONGEST: Duration = Duration::from_secs(2 * 60);
 const AT_MOST: Duration = Duration::from_secs(4 * 60);
 const EVERY: Every = Every::always(Duration::from_secs(60 * 60));
 
-type By = (Whose, DeviceId);
-type Then = fn(&mut View, &Caller, Whose);
+type By = (ToolOwner, DeviceId);
+type Then = fn(&mut View, &Caller, ToolOwner);
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct State {
     services: Services,
-    signed_out: BTreeMap<Whose, u64>,
+    signed_out: BTreeMap<ToolOwner, u64>,
     still_open: still_open::StillOpen,
     begun: BTreeMap<By, Begun>,
     finished: BTreeMap<By, Finished>,
-    sign_outs: BTreeMap<Whose, u64>,
+    sign_outs: BTreeMap<ToolOwner, u64>,
     exchanges: still_open::Exchanges,
     unsaved: unsaved::All,
-    heard: BTreeMap<Whose, hearing::Known>,
+    heard: BTreeMap<ToolOwner, hearing::Known>,
     listener: Option<Listener>,
     networks: BTreeMap<ConnectorId, Decided>,
 }
@@ -110,7 +110,7 @@ struct Began {
 }
 
 struct Finishing {
-    whose: Whose,
+    whose: ToolOwner,
     begun: Begun,
     back: String,
     exchange: u64,
@@ -128,12 +128,12 @@ impl State {
         })
     }
 
-    fn network(&self, whose: Whose, url: &str) -> Option<Network> {
+    fn network(&self, whose: ToolOwner, url: &str) -> Option<Network> {
         let its = self.networks.get(&whose.connector()?)?;
         (its.origin == origin_of(url)).then_some(its.network)
     }
 
-    fn sign_outs(&self, whose: Whose) -> u64 {
+    fn sign_outs(&self, whose: ToolOwner) -> u64 {
         self.sign_outs.get(&whose).copied().unwrap_or_default()
     }
 
@@ -142,11 +142,11 @@ impl State {
         self.finished.retain(|(_, by), _| *by != device);
     }
 
-    pub fn signed_out(&self) -> impl Iterator<Item = Whose> {
+    pub fn signed_out(&self) -> impl Iterator<Item = ToolOwner> {
         self.signed_out.keys().copied()
     }
 
-    pub fn is_signed_out(&self, whose: Whose) -> bool {
+    pub fn is_signed_out(&self, whose: ToolOwner) -> bool {
         self.signed_out.contains_key(&whose)
     }
 }
@@ -175,7 +175,7 @@ fn mark_of(back: &str) -> String {
     sum_of(back.as_bytes())
 }
 
-fn held(secrets: &Secrets, whose: Whose) -> Option<(Secret, Session)> {
+fn held(secrets: &Secrets, whose: ToolOwner) -> Option<(Secret, Session)> {
     let kept = secrets.get(&SecretId::SignIn { whose })?;
     Some((kept.clone(), Session::read(kept.reveal())?))
 }
@@ -185,35 +185,35 @@ pub fn follow(view: &mut View) {
     ending::want(view);
 }
 
-fn is_there(settings: &shared::State, whose: Whose) -> bool {
+fn is_there(settings: &shared::State, whose: ToolOwner) -> bool {
     match whose {
-        Whose::Connector(id) => settings.connectors.contains_key(&id),
-        Whose::Extension(id) => settings.extensions.contains_key(id.as_str()),
+        ToolOwner::Connector(id) => settings.connectors.contains_key(&id),
+        ToolOwner::Extension(id) => settings.extensions.contains_key(id.as_str()),
     }
 }
 
-fn has_a_sign_in(settings: &shared::State, whose: Whose) -> bool {
+fn has_a_sign_in(settings: &shared::State, whose: ToolOwner) -> bool {
     match whose {
-        Whose::Connector(id) => settings.connectors.get(&id).is_some_and(signs_in),
-        Whose::Extension(id) => {
+        ToolOwner::Connector(id) => settings.connectors.get(&id).is_some_and(signs_in),
+        ToolOwner::Extension(id) => {
             let kept = settings.extensions.get(id.as_str());
             settings.has_on(id.as_str()) && kept.is_some_and(|kept| kept.account().is_some())
         }
     }
 }
 
-fn was_removed(whose: Whose) -> GatewayError {
+fn was_removed(whose: ToolOwner) -> GatewayError {
     let what = match whose {
-        Whose::Connector(_) => "connector",
-        Whose::Extension(_) => "extension",
+        ToolOwner::Connector(_) => "connector",
+        ToolOwner::Extension(_) => "extension",
     };
     GatewayError::Worker(format!("that {what} was removed").into())
 }
 
-pub fn name(settings: &shared::State, whose: Whose) -> Result<String> {
+pub fn name(settings: &shared::State, whose: ToolOwner) -> Result<String> {
     let name = match whose {
-        Whose::Connector(id) => settings.connectors.get(&id).map(|its| its.name.clone()),
-        Whose::Extension(id) => {
+        ToolOwner::Connector(id) => settings.connectors.get(&id).map(|its| its.name.clone()),
+        ToolOwner::Extension(id) => {
             let is_there = settings.extensions.contains_key(id.as_str());
             is_there.then(|| settings.extension_name(id.as_str()))
         }
@@ -221,21 +221,21 @@ pub fn name(settings: &shared::State, whose: Whose) -> Result<String> {
     name.ok_or_else(|| was_removed(whose))
 }
 
-fn everyone(settings: &shared::State) -> impl Iterator<Item = Whose> {
-    let connectors = settings.connectors.keys().map(|id| Whose::from(*id));
-    connectors.chain(settings.accounts.keys().map(|id| Whose::from(*id)))
+fn everyone(settings: &shared::State) -> impl Iterator<Item = ToolOwner> {
+    let connectors = settings.connectors.keys().map(|id| ToolOwner::from(*id));
+    connectors.chain(settings.accounts.keys().map(|id| ToolOwner::from(*id)))
 }
 
-fn installation(settings: &shared::State, whose: Whose) -> Option<String> {
+fn installation(settings: &shared::State, whose: ToolOwner) -> Option<String> {
     settings.installation(whose.extension()?.as_str())
 }
 
-fn is_its(settings: &shared::State, whose: Whose, session: &Session) -> bool {
+fn is_its(settings: &shared::State, whose: ToolOwner, session: &Session) -> bool {
     let is_the_same = whose.extension().is_none_or(|id| settings.is_signed_in(id));
     is_the_same && Place::of(settings, whose).is_ok_and(|place| place.is_of(session))
 }
 
-pub fn of(view: &View, whose: Whose) -> Option<ConnectorSignIn> {
+pub fn of(view: &View, whose: ToolOwner) -> Option<ConnectorSignIn> {
     let (_, session) = held(view.secrets(), whose)?;
     Some(ConnectorSignIn {
         is_over: !can_come_back(view, whose),
@@ -246,13 +246,13 @@ pub fn of(view: &View, whose: Whose) -> Option<ConnectorSignIn> {
     })
 }
 
-pub fn all(view: &View) -> BTreeMap<Whose, ConnectorSignIn> {
+pub fn all(view: &View) -> BTreeMap<ToolOwner, ConnectorSignIn> {
     let all = everyone(&view.index().state);
     all.filter_map(|whose| Some((whose, of(view, whose)?)))
         .collect()
 }
 
-pub fn user_id(view: &View, whose: Whose) -> Option<String> {
+pub fn user_id(view: &View, whose: ToolOwner) -> Option<String> {
     let (_, session) = held(view.secrets(), whose)?;
     let is_its = is_its(&view.index().state, whose, &session);
     session.user_id.filter(|_| is_its)
@@ -260,7 +260,7 @@ pub fn user_id(view: &View, whose: Whose) -> Option<String> {
 
 pub fn identity_in_step(
     step: &mut Step,
-    whose: Whose,
+    whose: ToolOwner,
 ) -> Option<(Option<String>, Option<String>, Vec<String>)> {
     let secret = step.secrets().get(&SecretId::SignIn { whose })?;
     let session = Session::read(secret.reveal())?;
@@ -284,7 +284,7 @@ pub fn may_want_one(server: &McpServer) -> bool {
 
 pub async fn with_its_sign_in(
     gateway: &Gateway,
-    whose: Option<Whose>,
+    whose: Option<ToolOwner>,
     mut server: McpServer,
 ) -> (McpServer, Option<Network>) {
     if !may_want_one(&server) {
@@ -304,7 +304,7 @@ pub async fn with_its_sign_in(
     (server, checked.network)
 }
 
-pub fn why_not_renewed(view: &View, whose: Whose) -> Option<String> {
+pub fn why_not_renewed(view: &View, whose: ToolOwner) -> Option<String> {
     let (_, session) = held(view.secrets(), whose)?;
     let can_come_back = session.is_over() && can_come_back(view, whose);
     let known = view.mine::<State>().heard.get(&whose);
@@ -341,13 +341,13 @@ pub fn trust_any_certificate(gateway: &Gateway) {
     });
 }
 
-pub fn token(settings: &shared::State, secrets: &Secrets, whose: Whose) -> Option<String> {
+pub fn token(settings: &shared::State, secrets: &Secrets, whose: ToolOwner) -> Option<String> {
     let (_, session) = held(secrets, whose)?;
     let is_its = is_its(settings, whose, &session);
     session.access().filter(|_| is_its).map(str::to_owned)
 }
 
-pub fn can_come_back(view: &View, whose: Whose) -> bool {
+pub fn can_come_back(view: &View, whose: ToolOwner) -> bool {
     let held = held(view.secrets(), whose);
     held.is_some_and(|(held, session)| {
         let may_be_renewed =
@@ -356,7 +356,7 @@ pub fn can_come_back(view: &View, whose: Whose) -> bool {
     })
 }
 
-pub fn lasts(view: &View, whose: Whose) -> bool {
+pub fn lasts(view: &View, whose: ToolOwner) -> bool {
     let held = held(view.secrets(), whose);
     let is_its = held.is_some_and(|(_, session)| is_its(&view.index().state, whose, &session));
     is_its && can_come_back(view, whose)
@@ -369,7 +369,7 @@ pub fn to_lend(index: &Index, secrets: &Secrets, name: &str) -> Option<String> {
     }
 }
 
-pub fn is_your_doing(view: &View, whose: Whose, now_ms: u64) -> bool {
+pub fn is_your_doing(view: &View, whose: ToolOwner, now_ms: u64) -> bool {
     let mine = view.mine::<State>();
     let mut begun = mine.begun.iter();
     let is_open = begun.any(|((its, _), begun)| *its == whose && begun.until_ms > now_ms);
@@ -382,18 +382,18 @@ pub struct SignedIn {
     since_ms: Option<u64>,
 }
 
-pub fn signed_in(secrets: &Secrets, whose: Whose) -> Option<SignedIn> {
+pub fn signed_in(secrets: &Secrets, whose: ToolOwner) -> Option<SignedIn> {
     held(secrets, whose).map(|(_, session)| SignedIn {
         at_ms: session.signed_in_ms,
         since_ms: session.since_ms,
     })
 }
 
-pub fn signed_in_ms(secrets: &Secrets, whose: Whose) -> Option<u64> {
+pub fn signed_in_ms(secrets: &Secrets, whose: ToolOwner) -> Option<u64> {
     held(secrets, whose).map(|(_, session)| session.signed_in_ms)
 }
 
-pub fn may_still_be_live(view: &View) -> BTreeSet<Whose> {
+pub fn may_still_be_live(view: &View) -> BTreeSet<ToolOwner> {
     let now = now_ms();
     let ending = ending::still_live(view.secrets(), now);
     let mine = view.mine::<State>();
@@ -410,12 +410,14 @@ pub fn forget(step: &mut Step) -> Result<()> {
     let without_a_connector: Vec<_> = mine
         .networks
         .keys()
-        .filter(|id| !settings.connectors.contains_key(id) && !unread.contains(&Whose::from(**id)))
+        .filter(|id| {
+            !settings.connectors.contains_key(id) && !unread.contains(&ToolOwner::from(**id))
+        })
         .copied()
         .collect();
-    let is_over = |whose: &Whose| !has_a_sign_in(settings, *whose) && !unread.contains(whose);
+    let is_over = |whose: &ToolOwner| !has_a_sign_in(settings, *whose) && !unread.contains(whose);
     let signed_out: Vec<_> = mine.signed_out().filter(is_over).collect();
-    let is_gone = |whose: &&Whose| !is_there(settings, **whose) && !unread.contains(*whose);
+    let is_gone = |whose: &&ToolOwner| !is_there(settings, **whose) && !unread.contains(*whose);
     let still_open: Vec<_> = mine.still_open.keys().filter(is_gone).copied().collect();
     for whose in signed_out {
         is_signed_out(step, whose, None)?;
@@ -465,7 +467,7 @@ pub fn decides_network(
 
 pub fn has_learned_network(
     gateway: &Gateway,
-    whose: Whose,
+    whose: ToolOwner,
     url: &str,
     network: Option<Network>,
 ) -> Option<Network> {
@@ -487,7 +489,7 @@ pub fn has_learned_network(
 
 pub fn connector_clients(
     view: &View,
-    whose: Whose,
+    whose: ToolOwner,
     url: &str,
 ) -> (ConnectorClients, Option<Network>) {
     let mine = view.mine::<State>();
@@ -528,7 +530,7 @@ fn forget_those_for_another_place(step: &mut Step) -> Result<()> {
     Ok(())
 }
 
-fn has_no_account(step: &mut Step, whose: Whose) -> Result<()> {
+fn has_no_account(step: &mut Step, whose: ToolOwner) -> Result<()> {
     let id = whose.extension();
     let has_one = |id: &meh_proto::extension::ExtensionId| {
         let settings = step.settings();
@@ -544,7 +546,7 @@ fn has_no_account(step: &mut Step, whose: Whose) -> Result<()> {
     }
 }
 
-fn is_signed_out(step: &mut Step, whose: Whose, since_ms: Option<u64>) -> Result<()> {
+fn is_signed_out(step: &mut Step, whose: ToolOwner, since_ms: Option<u64>) -> Result<()> {
     stored_values::set(step.tx(), SIGNED_OUT.of(whose), &whose, since_ms.as_ref())?;
     step.change(move |state: &mut State| {
         let all = &mut state.signed_out;
@@ -614,8 +616,8 @@ pub async fn finish(
     } = asked;
     let by = (whose, caller.device());
     let mark = mark_of(&back);
-    let key = Key::new(
-        Kind::FinishedSignIns,
+    let key = JobKey::new(
+        JobKind::FinishedSignIns,
         format!("{whose}/{}/{mark}", caller.device()),
     );
     let finishing = gateway.with(|core| {
@@ -707,7 +709,7 @@ async fn finishes(gateway: Gateway, caller: Caller, it: Finishing) -> Result<()>
     kept
 }
 
-fn is_signed_in(step: &mut Step, whose: Whose, began: &Began, session: &Session) -> Result<()> {
+fn is_signed_in(step: &mut Step, whose: ToolOwner, began: &Began, session: &Session) -> Result<()> {
     let place = Place::of(step.settings(), whose)?;
     let installation = installation(step.settings(), whose);
     if installation != began.installation {
@@ -760,7 +762,7 @@ fn is_signed_in(step: &mut Step, whose: Whose, began: &Began, session: &Session)
     Ok(())
 }
 
-fn since_for_the_same_person(step: &mut Step, whose: Whose, session: &Session) -> Option<u64> {
+fn since_for_the_same_person(step: &mut Step, whose: ToolOwner, session: &Session) -> Option<u64> {
     let kept = step.secrets().get(&SecretId::SignIn { whose })?;
     let had = Session::read(kept.reveal())?;
     let settings = step.settings();
@@ -784,7 +786,7 @@ fn got_nothing(gateway: &Gateway, exchange: u64, why: &Error) {
 async fn got_too_late(
     gateway: &Gateway,
     services: &Services,
-    whose: Whose,
+    whose: ToolOwner,
     session: Session,
     exchange: u64,
 ) {
@@ -810,7 +812,7 @@ pub async fn sign_out(
     gateway: Gateway,
     caller: Caller,
     asked: SignOut,
-    then: fn(&mut View, Whose),
+    then: fn(&mut View, ToolOwner),
 ) -> Result<SignedOut> {
     let SignOut { connector: whose } = asked;
     let ending = gateway.with(|core| {
@@ -829,7 +831,7 @@ pub async fn sign_out(
     })
 }
 
-fn signs_out(step: &mut Step, whose: Whose) -> Result<Option<EndingId>> {
+fn signs_out(step: &mut Step, whose: ToolOwner) -> Result<Option<EndingId>> {
     let what = format!("signed out of {}", name(step.settings(), whose)?);
     let was_out = step.mine::<State>().is_signed_out(whose);
     let is_new = has_a_sign_in(step.settings(), whose) && !was_out;

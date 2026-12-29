@@ -14,7 +14,7 @@ use meh_link::{
         mismatches::{MOST_FILES, Mismatch, NumberedMismatch, Was},
         notifications::{FinishedUpdate, Happened, Updated},
     },
-    shared::{Skills, SkillsFrom},
+    shared::{SkillOrigin, Skills},
 };
 use meh_proto::{
     id::{ProfileId, ProjectId, QuestionId},
@@ -308,7 +308,7 @@ fn pages_go_on_past_updates_and_past_threads() {
     let bench = having(&[("a", 1), ("b", 2)]);
     let logged = |step: &mut Step| {
         for repository in ["x", "y"] {
-            let from = SkillsFrom::Repository(repository.into());
+            let from = SkillOrigin::Repository(repository.into());
             let what = Updated::Skills { from };
             let finished = Finished {
                 what,
@@ -336,8 +336,8 @@ fn pages_go_on_past_updates_and_past_threads() {
     assert_eq!(of(next.as_deref(), 2), (1, 0, None));
 }
 
-fn acme() -> SkillsFrom {
-    SkillsFrom::Repository("acme/skills".into())
+fn acme() -> SkillOrigin {
+    SkillOrigin::Repository("acme/skills".into())
 }
 
 fn knowing_acme() -> Bench {
@@ -611,7 +611,7 @@ fn only_what_can_be_shown_is_kept_and_never_too_much_of_it() {
     let bench = knowing_acme();
     let atlas = DeviceId::made_at(1);
     let unknown = Mismatch::Copy {
-        from: SkillsFrom::Repository("else/where".into()),
+        from: SkillOrigin::Repository("else/where".into()),
         name: None,
     };
     let changed = &[("a.md", Was::Changed)];

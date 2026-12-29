@@ -8,8 +8,8 @@ use crate::{
 };
 use meh_link::{
     api::{
-        ask,
         permissions::{OutcomeReceipt, PermissionOutcome},
+        worker_rpc,
     },
     rpc::{RpcError, RpcErrorKind},
 };
@@ -35,7 +35,7 @@ fn in_plain_words(why: RpcError) -> RpcError {
 impl LocalDevice {
     pub async fn read_settings(&self, thread: ThreadId, about: &str) -> Result<String, RpcError> {
         let about = about.to_owned();
-        let asked = ask::ReadSettings { thread, about };
+        let asked = worker_rpc::ReadSettings { thread, about };
         self.ask_with_retry(asked).await.map_err(in_plain_words)
     }
 
@@ -46,7 +46,7 @@ impl LocalDevice {
         change: String,
         with: Value,
     ) -> Result<String, RpcError> {
-        let asked = ask::Permission {
+        let asked = worker_rpc::Permission {
             thread,
             call: call.to_owned(),
             change,

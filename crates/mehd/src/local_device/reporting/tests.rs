@@ -1,6 +1,6 @@
 use super::*;
 use crate::{local_device::tests::with_a_thread, test_worker};
-use meh_link::api::{Order, ThreadCommand, order};
+use meh_link::api::{GatewayEnvelope, ThreadCommand, gateway_rpc};
 use serde_json::Value;
 
 #[tokio::test]
@@ -14,12 +14,12 @@ async fn a_devices_answer_comes_after_what_it_changed() {
         let command = ThreadCommand::Rename {
             title: title.clone(),
         };
-        let what = order::Thread {
+        let what = gateway_rpc::Thread {
             thread,
             command: command.into(),
             parcel: None,
         };
-        let order = Order {
+        let order = GatewayEnvelope {
             id,
             device: None,
             traceparent: None,
@@ -151,11 +151,11 @@ async fn watching_a_thread_replays_its_current_live_status() {
     };
     local_device.worker().set_live_status(thread, &live);
     let (session, mut reports) = local_device.open(None).await;
-    let order = Order {
+    let order = GatewayEnvelope {
         id: 1,
         device: None,
         traceparent: None,
-        what: order::Watch {
+        what: gateway_rpc::Watch {
             thread,
             watch: true,
         }
@@ -193,11 +193,11 @@ async fn watching_a_thread_replays_live_status_under_backpressure() {
         })
         .is_ok()
     {}
-    let order = Order {
+    let order = GatewayEnvelope {
         id: 1,
         device: None,
         traceparent: None,
-        what: order::Watch {
+        what: gateway_rpc::Watch {
             thread,
             watch: true,
         }

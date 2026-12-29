@@ -25,10 +25,10 @@ use meh_daemon_common::{
 };
 use meh_link::{
     api::{
+        background_jobs::{JobKey, JobKind},
         mismatches::Mismatch,
-        work::{Key, Kind},
     },
-    shared::SkillsFrom,
+    shared::SkillOrigin,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -50,17 +50,17 @@ pub(super) struct Lacks {
     pub mark: String,
 }
 
-fn key(from: &SkillsFrom) -> Key {
-    Key::new(Kind::SkillPacks, from.to_string())
+fn key(from: &SkillOrigin) -> JobKey {
+    JobKey::new(JobKind::SkillPacks, from.to_string())
 }
 
-fn tidying() -> Key {
-    Key::new(Kind::SkillPacks, "")
+fn tidying() -> JobKey {
+    JobKey::new(JobKind::SkillPacks, "")
 }
 
-pub(super) type HeldUp = BTreeMap<SkillsFrom, String>;
+pub(super) type HeldUp = BTreeMap<SkillOrigin, String>;
 
-fn cant_send(view: &View, from: &SkillsFrom) -> Option<String> {
+fn cant_send(view: &View, from: &SkillOrigin) -> Option<String> {
     let provider = view.mine::<State>().provider;
     (provider.says)(view, super::whose(from)?)?.cant_send
 }
@@ -87,7 +87,7 @@ pub(super) fn held_up(view: &mut View) -> HeldUp {
     each.collect()
 }
 
-fn lacking(view: &View, from: &SkillsFrom) -> Vec<Lacks> {
+fn lacking(view: &View, from: &SkillOrigin) -> Vec<Lacks> {
     let state = view.mine::<State>();
     let Some(source) = state.sources.get(from) else {
         return vec![];
@@ -122,7 +122,7 @@ pub(super) fn follow(view: &mut View) {
     wanted.insert(tidying());
     let now_ms = now_ms();
     view.work(|work| {
-        work.keep_only(Kind::SkillPacks, &wanted);
+        work.keep_only(JobKind::SkillPacks, &wanted);
         for (from, lacks) in &lacked {
             let job = Job {
                 key: key(from),
@@ -150,7 +150,7 @@ pub(super) fn follow(view: &mut View) {
     });
 }
 
-pub(super) fn now(view: &mut View, from: &SkillsFrom) -> Asking {
+pub(super) fn now(view: &mut View, from: &SkillOrigin) -> Asking {
     view.work(|work| work.now(&key(from), now_ms()))
 }
 
@@ -162,7 +162,7 @@ fn why_of_all(before: Option<Failed>, why: Failed) -> Failed {
 }
 
 pub(super) async fn fetches(gateway: Gateway, which: String) -> Did {
-    let Ok(from) = which.parse::<SkillsFrom>() else {
+    let Ok(from) = which.parse::<SkillOrigin>() else {
         return Ok(Next::Never);
     };
     let mut tried: Vec<Lacks> = vec![];
@@ -211,7 +211,7 @@ pub(super) async fn read(gateway: &Gateway, place: Place) -> Saved<(Copy, Vec<u8
 
 pub(super) async fn read_approved(
     gateway: &Gateway,
-    from: &SkillsFrom,
+    from: &SkillOrigin,
     is: &Version,
 ) -> Option<Vec<u8>> {
     match read(gateway, Place::approved(from, &is.sum)).await {
@@ -228,9 +228,9 @@ pub(super) async fn read_approved(
     None
 }
 
-pub(super) async fn to_read(gateway: &Gateway, from: &SkillsFrom, its: Lacks) -> Result<Copy> {
+pub(super) async fn to_read(gateway: &Gateway, from: &SkillOrigin, its: Lacks) -> Result<Copy> {
     let place = Place::newest(from, &its.mark, &its.is.sum);
-    let key = Key::new(Kind::SkillPacks, format!("{from}#{}", its.is.sum));
+    let key = JobKey::new(JobKind::SkillPacks, format!("{from}#{}", its.is.sum));
     let (on, its_from) = (gateway.clone(), from.clone());
     let fetches = async move { keeps_newest(&on, &its_from, &its).await };
     let coming = gateway.with(|core| {
@@ -246,7 +246,7 @@ pub(super) async fn to_read(gateway: &Gateway, from: &SkillsFrom, its: Lacks) ->
 
 async fn keeps_newest(
     gateway: &Gateway,
-    from: &SkillsFrom,
+    from: &SkillOrigin,
     its: &Lacks,
 ) -> std::result::Result<(), Failed> {
     let copy = fetch(gateway, from, its).await.map_err(|why| match why {
@@ -262,7 +262,7 @@ async fn keeps_newest(
     Ok(())
 }
 
-async fn one_we_have(gateway: &Gateway, from: &SkillsFrom, its: &Lacks) -> Option<Copy> {
+async fn one_we_have(gateway: &Gateway, from: &SkillOrigin, its: &Lacks) -> Option<Copy> {
     let place = Place::newest(from, &its.mark, &its.is.sum);
     match read(gateway, place).await {
         Saved::AsItWas((copy, _)) => Some(copy),
@@ -272,15 +272,15 @@ async fn one_we_have(gateway: &Gateway, from: &SkillsFrom, its: &Lacks) -> Optio
 
 async fn fetch(
     gateway: &Gateway,
-    from: &SkillsFrom,
+    from: &SkillOrigin,
     its: &Lacks,
 ) -> std::result::Result<Copy, Unhad> {
     match from {
-        SkillsFrom::Connector(whose) => {
+        SkillOrigin::Connector(whose) => {
             let provider = gateway.with(|core| core.view().mine::<State>().provider);
             (provider.fetch)(gateway.clone(), *whose, its.id.clone(), its.is.clone()).await
         }
-        SkillsFrom::Repository(repository) => {
+        SkillOrigin::Repository(repository) => {
             from_its_commit(gateway, (from, repository), its).await
         }
     }
@@ -293,7 +293,7 @@ async fn is_still_there(gateway: &Gateway, repository: &str, at: &AtGitHub) -> b
 
 async fn from_its_commit(
     gateway: &Gateway,
-    (from, repository): (&SkillsFrom, &str),
+    (from, repository): (&SkillOrigin, &str),
     its: &Lacks,
 ) -> std::result::Result<Copy, Unhad> {
     let is = &its.is;
@@ -351,7 +351,7 @@ async fn from_its_commit(
 
 async fn approves(
     gateway: &Gateway,
-    from: &SkillsFrom,
+    from: &SkillOrigin,
     its: &Lacks,
     copy: Copy,
 ) -> std::result::Result<(), Failed> {
@@ -406,7 +406,7 @@ async fn approves(
 
 fn gives_up(
     gateway: &Gateway,
-    from: &SkillsFrom,
+    from: &SkillOrigin,
     its: &Lacks,
     why: String,
 ) -> std::result::Result<(), Failed> {

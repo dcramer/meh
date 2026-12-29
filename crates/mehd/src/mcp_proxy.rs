@@ -18,7 +18,7 @@ use meh_daemon_common::{
     mcp_servers::{ServerCapabilities, ServerConfig, ServerLifetime, ServerSource},
 };
 use meh_link::{
-    api::{ConnectorUse, order},
+    api::{ConnectorUse, gateway_rpc},
     rpc::RpcError,
     servers::{CONNECTORS, CONNECTORS_BEFORE},
     shared::McpServer,
@@ -594,7 +594,7 @@ impl McpProxy {
         &self,
         local_device: &LocalDevice,
         setup: &ServerSetup,
-        asked: &order::CopyOfSkill,
+        asked: &gateway_rpc::CopyOfSkill,
     ) -> Result<String, RpcError> {
         checks::copy_of_a_skill(local_device, setup, asked).await
     }

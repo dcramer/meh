@@ -4,7 +4,7 @@ use crate::{
     components::github::tests::{HOUR, Open, Pretend, has_a_project, is_signed_in, with},
 };
 use meh_link::api::{
-    Report, What, WorkerInfo,
+    GatewayRequest, Report, WorkerInfo,
     threads::{AlsoPushed, There},
 };
 use meh_proto::{
@@ -117,8 +117,8 @@ impl Desk {
     }
 
     async fn hears_of(&mut self, thread: ThreadId, id: &str) {
-        let is_it = |what: &What| match what {
-            What::FoundPr(found) => {
+        let is_it = |what: &GatewayRequest| match what {
+            GatewayRequest::FoundPr(found) => {
                 found.thread == thread && PrId::of_url(&found.pr.is.url).unwrap().to_string() == id
             }
             _ => false,
@@ -129,7 +129,7 @@ impl Desk {
     }
 
     fn hears_nothing(&mut self) {
-        let is_one = |what: &What| matches!(what, What::FoundPr(_));
+        let is_one = |what: &GatewayRequest| matches!(what, GatewayRequest::FoundPr(_));
         assert!(self.worker.wasnt_asked(is_one));
     }
 
@@ -327,7 +327,7 @@ async fn a_device_that_went_before_it_heard_hears_when_its_back() {
     desk.github.set(|seen| seen.open = vec![Open::usual(7)]);
     let its = [(thread(1), "meh/fix-it", at("a", 1))];
     desk.has(&without(), &its);
-    let is_told = |what: &What| matches!(what, What::FoundPr(_));
+    let is_told = |what: &GatewayRequest| matches!(what, GatewayRequest::FoundPr(_));
     desk.worker.is_asked(is_told).await;
     desk.bench.gateway.unlink(desk.worker.id, desk.worker.link);
     desk.asks(1).await;

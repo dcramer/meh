@@ -5,9 +5,9 @@ use super::{
 use crate::{
     servers::LeadsTo,
     shared::{
-        Connector, For, McpServer, State, UsedIn, Whose, as_older_ones_read_it,
+        Connector, LegacyScope, McpServer, ProjectScope, State, ToolOwner, as_older_ones_read_it,
+        project_scope::as_older_ones_read_it as goes_to,
         setting::{CantSet, Setting, has_room, named, there},
-        used_in::as_older_ones_read_it as goes_to,
     },
     text_sanitize::on_one_line,
 };
@@ -155,7 +155,7 @@ pub struct Trouble {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GetConnector {
-    pub connector: Whose,
+    pub connector: ToolOwner,
 }
 
 endpoint!(GetConnector: GET "/v2/connectors/{connector}" (connector), Admin => ConnectorPage);
@@ -205,7 +205,7 @@ pub struct GetOffers {
     #[serde(default)]
     pub look: bool,
     #[serde(flatten, with = "as_older_ones_read_it")]
-    pub used_in: UsedIn,
+    pub used_in: ProjectScope,
 }
 
 impl Offer {
@@ -241,7 +241,7 @@ pub struct Offer {
     pub has_a_key: bool,
     pub places: Vec<Place>,
     #[serde(alias = "group")]
-    pub is_for: Option<For>,
+    pub is_for: Option<LegacyScope>,
     pub ask_first: Option<Agree>,
 }
 
@@ -297,7 +297,7 @@ pub struct AddConnector {
     pub connector: ConnectorId,
     pub from: AddFrom,
     #[serde(default, rename = "group", with = "goes_to")]
-    pub used_in: UsedIn,
+    pub used_in: ProjectScope,
     #[serde(default)]
     pub key: Option<NewKey>,
     #[serde(default)]
@@ -372,7 +372,7 @@ endpoint!(
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StartSignIn {
-    pub connector: Whose,
+    pub connector: ToolOwner,
     pub redirect: String,
 }
 
@@ -387,7 +387,7 @@ pub struct SignInStarted {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FinishSignIn {
-    pub connector: Whose,
+    pub connector: ToolOwner,
     pub back: Hidden,
 }
 
@@ -397,7 +397,7 @@ endpoint!(
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SignOut {
-    pub connector: Whose,
+    pub connector: ToolOwner,
 }
 
 endpoint!(SignOut: POST "/v2/connectors/{connector}/sign-out" (connector), Admin => SignedOut);
@@ -410,7 +410,7 @@ pub struct SignedOut {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TryConnector {
-    pub connector: Whose,
+    pub connector: ToolOwner,
 }
 
 endpoint!(
@@ -422,7 +422,7 @@ pub struct NewConnector {
     pub connector: ConnectorId,
     pub name: String,
     pub server: McpServer,
-    pub used_in: UsedIn,
+    pub used_in: ProjectScope,
 }
 
 impl Setting for NewConnector {

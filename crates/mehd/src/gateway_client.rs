@@ -17,10 +17,10 @@ use meh_link::{
     api::{
         ErrorCode, Problem,
         agents::{AgentFile, AskForAgent},
-        door::FROM_THE_SERVICE,
+        command_proxy::FROM_THE_SERVICE,
         files::GetEnclosed,
+        gateway_migration::DATABASE,
         mcp::AskConnector,
-        moving::DATABASE,
     },
     client::{Client, ClientError},
     rpc::{RpcError, RpcErrorKind},

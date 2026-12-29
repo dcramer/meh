@@ -6,15 +6,15 @@ use super::{
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use image::{ImageFormat, RgbImage};
 use meh_link::api::{
-    ask,
+    file_transfer::{BundledFile, FileBundle},
     files::{About, GetFile, Had, UNKNOWN_KIND},
-    parcels::{Enclosed, Parcel},
     threads::{GetBlob, GetVersion, LookInFolder, Version},
+    worker_rpc,
 };
 use meh_link::{
     api::endpoint::{Endpoint, Passed},
     icons::sum_of,
-    shared::advanced::Advanced,
+    shared::limits::SystemLimits,
 };
 use meh_proto::{
     content::{Data, Looks, Size},
@@ -156,7 +156,7 @@ async fn on_one_device_a_file_stays_where_it_is() {
     );
 
     let big = fs::File::options().write(true).open(&app).unwrap();
-    big.set_len(Advanced::USUAL.parcel_bytes + 1).unwrap();
+    big.set_len(SystemLimits::USUAL.parcel_bytes + 1).unwrap();
     let tell = json!({"thread": child, "message": "Again", "files": ["app.bin"]});
     let sent = soon(office.uses("thread_send", tell)).await.unwrap();
     let sent: serde_json::Value = serde_json::from_str(&sent.unwrap()).unwrap();
@@ -179,7 +179,7 @@ async fn what_cant_go_is_said_and_nothing_is_sent() {
     let own = folder_of(&office.own, office.parent);
     let child = child_of(&office, json!([])).await;
     let big = fs::File::create(own.join("big")).unwrap();
-    big.set_len(Advanced::USUAL.parcel_bytes + 1).unwrap();
+    big.set_len(SystemLimits::USUAL.parcel_bytes + 1).unwrap();
     fs::create_dir_all(own.join("out")).unwrap();
     for (file, why) in [
         ("big", "at most 10 GB goes to another device"),
@@ -193,10 +193,10 @@ async fn what_cant_go_is_said_and_nothing_is_sent() {
         assert!(said.contains(why), "{said}");
     }
 
-    let parcel = Parcel {
+    let parcel = FileBundle {
         id: ParcelId::made_at(1),
         from: office.parent,
-        files: vec![Enclosed {
+        files: vec![BundledFile {
             name: "app.bin".into(),
             size: 1,
             sum: String::new(),
@@ -212,7 +212,7 @@ async fn what_cant_go_is_said_and_nothing_is_sent() {
         seen: None,
         saw: Default::default(),
     };
-    let sent = office.own.ask(ask::Thread {
+    let sent = office.own.ask(worker_rpc::Thread {
         thread: child,
         command,
         parcel: Some(parcel),
