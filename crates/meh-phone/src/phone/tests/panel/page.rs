@@ -136,14 +136,20 @@ fn sentrys() -> BTreeMap<&'static str, Value> {
     let there = json!({});
     let states = [
         ("all", &there, json!([])),
-        ("project", &there, json!([["open", "calc"]])),
+        (
+            "conversations",
+            &there,
+            json!([["pick", "View", "Conversations"]]),
+        ),
+        ("project", &there, json!([["pick", "Project", "calc"]])),
         ("sample", &there, json!([["pick", "Time", "Last 3 months"]])),
         (
             "change",
             &there,
-            json!([["open", "claude-opus-5-5 got slower"]]),
+            json!([["open", "claude-opus-5-5 replies slower"]]),
         ),
         ("nowhere", &json!({"sends_to": null}), json!([])),
+        ("signed_out", &json!({"signed_in": false}), json!([])),
         ("nobody", &json!({"user_id": null}), json!([])),
     ];
     let draws = |(name, but, steps)| {
@@ -171,7 +177,7 @@ fn sentrys_page_is_there_with_all_it_says() {
     for (name, drawn) in &all {
         let mut its = page();
         let mut looked = json!({"from": "a", "as_of": "", "view": drawn});
-        for around in ["up", "trail", "search"] {
+        for around in ["up", "trail", "search", "updated_ms"] {
             if let Some(there) = drawn.get(around) {
                 looked[around] = there.clone();
             }
@@ -188,65 +194,77 @@ fn sentrys_page_is_there_with_all_it_says() {
         said.insert(*name, now);
     }
 
+    let picked_all = |view: &Value| -> Vec<String> {
+        view["picks"]
+            .as_array()
+            .expect("picks")
+            .iter()
+            .map(|it| it["says"].as_str().unwrap_or("").to_owned())
+            .collect()
+    };
+
     let all = &said["all"];
-    assert_eq!(picked(all), ["All projects", "Last 30 days"]);
-    let sample = json!({"range": "sample"}).to_string();
-    assert_eq!(opens(all, 1, 1), json!(sample));
+    assert_eq!(
+        picked_all(all),
+        ["Team", "All people", "All projects", "Last 30d"]
+    );
+    let opened_sample: Value =
+        serde_json::from_str(opens(all, 3, 1).as_str().expect("sample json")).expect("valid json");
+    assert_eq!(opened_sample, json!({"range": "sample", "view": "team"}));
     let slower = rows(all)
         .into_iter()
-        .find(|row| row["title"] == "claude-opus-5-5 got slower")
+        .find(|row| row["title"] == "claude-opus-5-5 replies slower")
         .expect("a change");
     let points = slower["trend"].as_array().expect("points");
     assert_eq!((points.len(), &slower["last"]), (29, &json!(28)));
     let most = points.iter().filter_map(|it| it["share"].as_f64());
     assert_eq!(most.fold(0., f64::max), 1.);
     assert!(slower["open"].is_string() && slower["is_a_pick"] == false);
-    let calc = rows(all).into_iter().find(|row| row["title"] == "calc");
-    let calc = calc.expect("a project");
-    assert_eq!(calc["is_a_pick"], true);
-    assert_eq!(
-        calc["open"],
-        opens(all, 0, 1),
-        "it's the same as picking it"
-    );
-    assert!(calc["says"].as_str().expect("a cost").starts_with('$'));
-    let threads = rows(all);
-    let threads: Vec<_> = threads
-        .iter()
-        .filter(|it| it["thread"].is_string())
-        .collect();
-    assert_eq!(threads.len(), 8);
-    assert!(
-        threads
-            .iter()
-            .all(|row| row["open"].is_null() && row["state"].is_null())
-    );
+    let maya = rows(all)
+        .into_iter()
+        .find(|row| row["title"] == "Maya Chen")
+        .expect("a person");
+    assert!(maya["open"].is_string());
+    assert!(maya["says"].as_str().expect("person stats").contains('$'));
     let shares = parts(all, "shares")[0]["shares"].as_array().expect("bars");
-    assert_eq!((shares.len(), &shares[0]["share"]), (8, &json!(1.)));
-    assert_eq!(parts(all, "table")[0]["rows"][0][0], "claude-opus-5-5");
+    assert_eq!((shares.len(), &shares[0]["share"]), (2, &json!(1.)));
+
+    let convs = &said["conversations"];
+    assert_eq!(
+        picked_all(convs),
+        ["Conversations", "All people", "All projects", "Last 30d"]
+    );
+    assert_eq!(
+        parts(convs, "stats")[0]["stats"]
+            .as_array()
+            .expect("stats")
+            .len(),
+        4
+    );
+    assert!(!rows(convs).is_empty());
 
     let project = &said["project"];
-    assert_eq!(picked(project), ["calc", "Last 30 days"]);
-    assert!(rows(project).iter().all(|row| row["title"] != "website"));
+    assert_eq!(
+        picked_all(project),
+        ["Team", "All people", "calc", "Last 30d"]
+    );
+    assert!(parts(project, "shares").is_empty());
     let sample = &said["sample"];
-    assert_eq!(picked(sample), ["All projects", "Last 3 months"]);
+    assert_eq!(
+        picked_all(sample),
+        ["Team", "All people", "All projects", "Last 3 months"]
+    );
     let detail = "From a sample that Sentry keeps, so these are estimates.";
     assert_eq!(first_text(sample), detail);
 
     let change = &said["change"];
     assert_eq!(change["picks"], json!([]));
-    let row = rows(change)[0];
-    assert_eq!((&row["open"], &row["thread"]), (&Value::Null, &Value::Null));
-    assert_eq!(row["trend"].as_array().expect("points").len(), 29);
-    assert!(
-        rows(change)[1..]
-            .iter()
-            .all(|row| row["thread"].is_string())
-    );
+    assert!(!rows(change).is_empty());
 
+    assert!(rows(&said["nobody"]).iter().all(|row| row["title"] != "Me"));
     for (name, title) in [
         ("nowhere", "Your threads don't go to Sentry"),
-        ("nobody", "Sign in again"),
+        ("signed_out", "Not signed in"),
     ] {
         assert_eq!(said[name]["view"]["title"], title);
     }
