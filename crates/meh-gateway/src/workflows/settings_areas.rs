@@ -1,7 +1,7 @@
 use super::permissions::change_called;
 use crate::{
     GatewayError, Result, View,
-    components::{connectors, extensions},
+    components::{connectors, extensions, skills},
     shared::permissions::AskedBy,
 };
 use meh_proto::id::ThreadId;
@@ -27,10 +27,21 @@ const AREAS: &[Area] = &[
         changes: &["connector_add"],
         lists: connectors::listed_for_agents,
     },
+    Area {
+        name: "skills",
+        has_name: |_| false,
+        changes: &["skills_add"],
+        lists: skills::listed_for_agents,
+    },
 ];
 
 const CALL_AGAIN: &str = "Call settings_read again with about set to exactly one of these areas";
 const THE_REST: &str = "Everything else in meh is the person's to change, under Settings";
+
+fn areas() -> impl Iterator<Item = &'static Area> {
+    let has_changes = |its: &&Area| its.changes.iter().any(|name| change_called(name).is_some());
+    AREAS.iter().filter(has_changes)
+}
 
 impl Area {
     fn changes(&self) -> Vec<Value> {
@@ -59,7 +70,7 @@ impl Area {
 }
 
 fn overview() -> Value {
-    let areas = AREAS.iter().map(|its| {
+    let areas = areas().map(|its| {
         let changes = its.changes();
         json!({"about": its.name, "changes": changes})
     });
@@ -70,8 +81,8 @@ fn overview() -> Value {
 pub fn read(view: &View, thread: ThreadId, about: &str) -> Result<String> {
     let listed = view.index().threads.get(&thread);
     let project = listed.ok_or(GatewayError::NoThread)?.project;
-    let named: Vec<_> = AREAS.iter().filter(|its| its.is_named_in(about)).collect();
-    let has_name = || AREAS.iter().find(|its| (its.has_name)(about));
+    let named: Vec<_> = areas().filter(|its| its.is_named_in(about)).collect();
+    let has_name = || areas().find(|its| (its.has_name)(about));
     let area = match named[..] {
         [area] => Some(area),
         [] => has_name(),

@@ -1,5 +1,4 @@
 use super::{
-    adding::{RequestedRepository, RequestedVersion},
     reading,
     requests::{check, set_skills, set_source},
     *,
@@ -7,18 +6,10 @@ use super::{
 use crate::{
     Gateway, Keep, While,
     base::work::{Next, Then},
-    shared::{
-        access::Caller,
-        error::Error,
-        github::Visit,
-        permissions::{AnyAction, AskedBy, Look},
-    },
+    shared::{access::Caller, error::Error, github::Visit, permissions::Look},
     test_harness::{Adds, Bench, Worker, at_once, project, remote_repository::RemoteRepository},
 };
-use meh_daemon_common::packs::{
-    Saved,
-    copy::{Copy, sum_of_all, tests::files},
-};
+use meh_daemon_common::packs::copy::{Copy, sum_of_all, tests::files};
 use meh_link::api::{
     GatewayRequest, Hidden, Scope,
     connector_skills::{Difference, SkillToReview},
@@ -113,45 +104,16 @@ pub fn leaves_no_room(gateway: &Gateway, from: &SkillOrigin, sum: &str) {
     });
 }
 
-pub async fn adds_listed(
-    look: &Look,
-    by: AskedBy,
-    repository: &str,
-    names: &[String],
-) -> Result<AnyAction> {
-    let from = SkillOrigin::Repository(repository.to_owned());
-    let (source, root) = look.view(|view| {
-        let state = view.mine::<State>();
-        (state.sources[&from].clone(), state.copies.root().to_owned())
+pub fn also_has(gateway: &Gateway, one: &SkillOrigin, other: &SkillOrigin) {
+    let saved = gateway.with(|core| {
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            let source = step.mine::<State>().sources[one].clone();
+            settle(step, |all| {
+                all.insert(other.clone(), source);
+            })
+        })
     });
-    let at = source.at.as_ref().unwrap();
-    let repository = RequestedRepository {
-        id: at.id,
-        name: at.name.clone(),
-        commit: at.commit.clone(),
-        is_private: at.is_private,
-    };
-    let versions = names.iter().map(|name| {
-        let is = source.now(name).unwrap().clone();
-        (name.clone(), is)
-    });
-    let versions: BTreeMap<_, _> = versions.collect();
-    let mut skills = BTreeMap::new();
-    let mut files = look.skill_files(by.thread)?;
-    for (name, is) in versions {
-        if files.needs(&is.sum)? {
-            let kept = Place::newest(&from, &source.mark, &is.sum).read(&root);
-            let Saved::AsItWas((copy, _)) = kept else {
-                panic!("it was just kept");
-            };
-            let sum = is.sum.clone();
-            skills.insert(name, RequestedVersion::of(is, &copy));
-            files = files.with(sum, copy).await?;
-        }
-    }
-    let whose = (from.clone(), source.mark.clone());
-    let action = AddSkills::new(whose, Some(repository), by.project, skills);
-    Ok(AnyAction::new(&action).with_skills(files.written()))
+    saved.unwrap();
 }
 
 struct Home {

@@ -661,10 +661,16 @@ impl Core {
             .iter()
             .any(|news| matches!(news, News::Thread { .. } | News::ThreadGone { .. }));
         let are_models = news.iter().any(|news| matches!(news, News::Models { .. }));
+        let are_requests = news
+            .iter()
+            .any(|news| matches!(news, News::Permission { .. }));
         let has_skills = news
             .iter()
             .any(|news| matches!(news, News::SkillSources { .. }));
         self.index.publish_all(news);
+        if are_requests {
+            skills::requests_changed(&mut self.view());
+        }
         if are_new_settings {
             self.show_settings();
             sync::settings(&mut self.view());
@@ -673,6 +679,9 @@ impl Core {
             sync::follow(&mut self.view());
         } else if has_skills || is_a_device {
             updates::changed(&mut self.view());
+        }
+        if has_skills && !is_followed && !are_new_settings {
+            sync::skills(&mut self.view());
         }
         if is_a_device || are_new_settings {
             sync::who_they_were(&mut self.view());

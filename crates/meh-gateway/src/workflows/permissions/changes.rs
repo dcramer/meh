@@ -1,18 +1,20 @@
 use super::{
     execute::{CarriedOut, carry_out},
     repository_look::{LookForRepository, install},
+    skills_finder,
 };
 use crate::{
-    Gateway, GatewayError, Result, View,
+    Gateway, GatewayError, Result, Step, View,
     components::{
         connectors::{self, AddServer},
         extensions::{InstallExtension, InstallOffered},
+        skills::AddSkills,
     },
     shared::{
         access::Caller,
         permissions::{
             Approved, AskedBy, GuardedAction, Leads, Look, Moot, Prompt, StoredRequest, approve,
-            question,
+            is_answered, question,
         },
     },
 };
@@ -43,6 +45,7 @@ pub struct ActionKind {
     pub scopes: &'static [Scope],
     pub reads: fn(&Value) -> bool,
     pub prompt: fn(&Value, &View) -> Result<std::result::Result<Prompt, Moot>>,
+    pub is_answered: fn(&mut Step, &StoredRequest) -> Result<()>,
     pub question:
         fn(&View, &StoredRequest) -> Result<std::result::Result<PermissionQuestion, Moot>>,
     pub approve: fn(&View, &Caller, &StoredRequest, &ApprovePermission) -> Result<Approved>,
@@ -71,6 +74,7 @@ impl ActionKind {
                 let action = serde_json::from_value::<A>(values.clone());
                 Ok(action.map_err(|error| unreadable(&error))?.prompt(view))
             },
+            is_answered: is_answered::<A>,
             question: question::<A>,
             approve: approve::<A>,
             carry_out: |gateway, id| Box::pin(carry_out::<A>(gateway, id)),
@@ -152,17 +156,44 @@ fn all() -> Vec<Change> {
     ];
     #[cfg(any(test, feature = "test"))]
     let ours = ours.into_iter().chain(super::tests::changes()).collect();
+    #[cfg(test)]
+    let ours = [ours, not_offered_yet()].into_iter().flatten().collect();
     ours
 }
 
+fn not_offered_yet() -> Vec<Change> {
+    let skills_add = Change::new::<AddSkills, _, _>(
+        (
+            "skills_add",
+            "Turn on skills that are off, also from a repository that isn't listed here",
+        ),
+        &[
+            (
+                "from",
+                "Where they're from, such as acme/skills. Not needed if only one place has a \
+                 skill of that name",
+            ),
+            (
+                "skills",
+                "A list of up to 20 names. Without it, all that are off",
+            ),
+        ],
+        skills_finder::add,
+    );
+    vec![skills_add.or::<LookForRepository>()]
+}
+
 pub static CHANGES: LazyLock<Vec<Change>> = LazyLock::new(all);
+
+static NOT_OFFERED_YET: LazyLock<Vec<Change>> = LazyLock::new(not_offered_yet);
 
 pub fn change_called(name: &str) -> Option<&'static Change> {
     CHANGES.iter().find(|its| its.name == name)
 }
 
 pub fn action_called(name: &str) -> Option<&'static ActionKind> {
-    let mut kinds = CHANGES.iter().flat_map(|its| &its.kinds);
+    let all = CHANGES.iter().chain(&*NOT_OFFERED_YET);
+    let mut kinds = all.flat_map(|its| &its.kinds);
     kinds.find(|kind| kind.name == name)
 }
 

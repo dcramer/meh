@@ -69,6 +69,18 @@ async fn copy_of(gateway: &Gateway, from: &SkillOrigin, id: &str, shown: &Shown)
     fetching::to_read(gateway, from, its).await
 }
 
+pub(super) async fn copy_to_request(
+    gateway: Gateway,
+    (from, id, is, mark): (SkillOrigin, String, Version, String),
+) -> Result<Copy> {
+    let had = gateway.with(|core| {
+        let view = core.view();
+        let source = view.mine::<State>().sources.get(&from);
+        source.and_then(|its| its.given(&id).cloned())
+    });
+    copy_of(&gateway, &from, &id, &Shown { is, had, mark }).await
+}
+
 async fn not_shown_beside_the_sheet(copy: &Arc<Copy>) -> Result<BTreeMap<String, NotShown>> {
     let copy = copy.clone();
     let look = move || {

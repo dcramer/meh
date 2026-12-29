@@ -3,6 +3,7 @@ mod cache;
 mod device_skills;
 mod distribution;
 mod fetching;
+mod finding;
 mod from_github;
 mod legacy_migration;
 mod model;
@@ -33,8 +34,9 @@ use std::{
     sync::Arc,
 };
 
-pub use adding::AddSkills;
+pub use adding::{AddSkills, group_of};
 pub use distribution::skill_archive_for_device;
+pub use finding::{SkillsFound, SkillsToTurnOn, SkillsWanted, VisitedSkills, listed_for_agents};
 pub use legacy_migration::INTO_ONE_SYSTEM;
 #[cfg(test)]
 pub use polling::look;
@@ -56,6 +58,7 @@ pub struct State {
     held_up: fetching::HeldUp,
     last_sent_skills: BTreeMap<DeviceId, Vec<GivenSkill>>,
     device_skills: device_skills::DeviceSkillCache,
+    requested: adding::Requested,
     brought: reported::Brought,
 }
 
@@ -63,6 +66,7 @@ pub fn load(tx: &Tx, home: &Path, provider: Provider) -> Result<State> {
     legacy_migration::take_over(tx, home)?;
     Ok(State {
         sources: store::sources(tx)?,
+        requested: adding::requested(tx)?,
         copies: Copies::load(home)?,
         brought: reported::Brought::load(tx)?,
         provider,
@@ -125,8 +129,12 @@ fn settle(step: &mut Step, change: impl FnOnce(&mut Sources)) -> Result<()> {
         step.change(move |state: &mut State| state.sources = now);
         step.stage(all.clone());
     }
-    let held_up = &step.mine::<State>().held_up;
-    let shown = shown(step.settings(), &step.index().github, &all, held_up);
+    let shown = shown(
+        step.settings(),
+        &step.index().github,
+        &all,
+        step.mine::<State>(),
+    );
     if step.index().skill_sources != shown {
         step.show(News::SkillSources { sources: shown });
     }
@@ -141,10 +149,15 @@ fn shown(
     settings: &shared::State,
     github: &GitHub,
     all: &Sources,
-    held_up: &fetching::HeldUp,
+    State {
+        held_up, requested, ..
+    }: &State,
 ) -> Vec<SkillSource> {
     let mut wanted: BTreeMap<_, view_model::WantedSince> = BTreeMap::new();
-    for (from, id, asked) in settings.wanted_skills() {
+    let is_asked =
+        |from: &SkillOrigin, id: &str| requested.contains(&(from.clone(), id.to_owned()));
+    let all_wanted = settings.wanted_skills();
+    for (from, id, asked) in all_wanted.filter(|(from, id, _)| !is_asked(from, id)) {
         let its = wanted.entry(from).or_default();
         its.insert(id.to_owned(), asked.at_ms);
     }
@@ -179,9 +192,22 @@ pub fn fit(step: &mut Step) -> Result<()> {
 pub fn shows(view: &mut View) {
     view.mine_mut::<State>().held_up = fetching::held_up(view);
     let (index, state) = (view.index(), view.mine::<State>());
-    let sources = shown(&index.state, &index.github, &state.sources, &state.held_up);
+    let sources = shown(&index.state, &index.github, &state.sources, state);
     if index.skill_sources != sources {
         view.show(News::SkillSources { sources });
+    }
+}
+
+pub fn requests_changed(view: &mut View) {
+    match view.read(adding::requested) {
+        Ok(requested) if requested != view.mine::<State>().requested => {
+            view.mine_mut::<State>().requested = requested;
+            shows(view);
+        }
+        Ok(_) => {}
+        Err(error) => {
+            meh_telemetry::report!(error, "couldn't read which skills are asked for");
+        }
     }
 }
 

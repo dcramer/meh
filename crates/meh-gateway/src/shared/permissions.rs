@@ -66,6 +66,10 @@ pub trait GuardedAction: Serialize + DeserializeOwned + Send + Sync + 'static {
         None
     }
 
+    fn is_answered(&self, _: &mut Step) -> Result<()> {
+        Ok(())
+    }
+
     fn prompt(&self, view: &View) -> std::result::Result<Prompt, Moot>;
 
     fn why_not(
@@ -243,6 +247,10 @@ fn action_of<A: GuardedAction>(request: &StoredRequest) -> Result<A> {
     let action = serde_json::from_value(request.values().clone()).ok();
     let action = action.filter(|_| request.action() == A::NAME);
     Ok(action.ok_or(CantSet::Gone("request"))?)
+}
+
+pub fn is_answered<A: GuardedAction>(step: &mut Step, request: &StoredRequest) -> Result<()> {
+    action_of::<A>(request)?.is_answered(step)
 }
 
 pub fn question<A: GuardedAction>(

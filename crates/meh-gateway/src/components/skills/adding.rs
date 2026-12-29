@@ -10,7 +10,12 @@ use super::{
 };
 use crate::{
     Result, Step, View,
-    shared::permissions::{Approval, GuardedAction, Look, Moot, Outcome, Prompt},
+    base::db::Stored,
+    shared::{
+        github::github_id,
+        permissions::{self, AnyAction, Approval, GuardedAction, Look, Moot, Outcome, Prompt},
+        repositories::{self, LastRead},
+    },
 };
 use meh_daemon_common::{
     packs::{copy::Copy, frontmatter::shortened, listed::Version},
@@ -21,7 +26,7 @@ use meh_link::{
         Scope,
         connector_skills::{FileToReview, HIDDEN_CHARACTERS, NotShown},
         github::GitHub,
-        permissions::{Question, RequestedSkill, Source as From},
+        permissions::{PermissionState, Question, RequestedSkill, Source as From},
         settings::Change,
         skill_sources::SkillIsNow,
     },
@@ -29,6 +34,7 @@ use meh_link::{
     text_sanitize::on_one_line,
 };
 use meh_proto::{formatting, id::ProjectId};
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -75,6 +81,20 @@ impl RequestedRepository {
         model::mark(self.id, self.is_private, github)
     }
 
+    fn last_read(&self) -> LastRead {
+        LastRead {
+            id: self.id,
+            name: self.name.clone(),
+            commit: self.commit.clone(),
+            needed_sign_in: self.is_private,
+        }
+    }
+
+    fn is_same_as(&self, at: &AtGitHub) -> bool {
+        let are_known = github_id(self.id).is_some() && github_id(at.id).is_some();
+        self.id == at.id || (!are_known && self.commit == at.commit)
+    }
+
     fn shown(&self) -> From {
         let Self { name, commit, .. } = self;
         let short = commit.get(..SHORT_COMMIT).unwrap_or(commit);
@@ -87,7 +107,31 @@ impl RequestedRepository {
     }
 }
 
-pub struct PreparedSkills(BTreeMap<String, Written>);
+pub type Requested = BTreeSet<(SkillOrigin, String)>;
+
+pub(super) fn requested(db: &Connection) -> Stored<Requested> {
+    let open = permissions::open(db)?.into_iter().filter(|its| {
+        let may_go_on = [PermissionState::Waiting, PermissionState::Approved];
+        its.action() == AddSkills::NAME && may_go_on.contains(&its.state())
+    });
+    let actions = open.filter_map(|its| serde_json::from_value(its.values().clone()).ok());
+    let ids = actions.flat_map(|AddSkills { from, skills, .. }| {
+        skills.into_keys().map(move |id| (from.clone(), id))
+    });
+    Ok(ids.collect())
+}
+
+pub struct PreparedSkills {
+    written: BTreeMap<String, Written>,
+    is_another: bool,
+}
+
+struct Now<'a> {
+    there: Where,
+    states: BTreeMap<&'a str, SkillIsNow>,
+    to_turn_on: BTreeMap<&'a str, &'a RequestedVersion>,
+    is_another: bool,
+}
 
 struct Where {
     group: Option<String>,
@@ -96,14 +140,14 @@ struct Where {
     project: String,
 }
 
-fn group_of(group: Option<&String>) -> String {
+pub fn group_of(group: Option<&String>) -> String {
     match group {
         Some(group) => format!("projects in {}", on_one_line(group)),
         None => "every project".to_owned(),
     }
 }
 
-fn joined(names: &[String]) -> String {
+pub(super) fn joined(names: &[String]) -> String {
     match names {
         [] => String::new(),
         [one] => one.clone(),
@@ -111,8 +155,50 @@ fn joined(names: &[String]) -> String {
     }
 }
 
+fn summarized(names: &[String]) -> String {
+    match names.len() {
+        ..=MOST_NAMED => joined(names),
+        many => format!("{many} skills"),
+    }
+}
+
+pub(super) fn full_name(from: &SkillOrigin, name: &str) -> String {
+    format!("{from}:{}", on_one_line(name))
+}
+
+fn they_are(names: &[String]) -> &'static str {
+    match names {
+        [_] => "it's",
+        _ => "they're",
+    }
+}
+
+pub(super) fn sentences(says: Vec<String>) -> String {
+    let each = says.into_iter().enumerate();
+    let each = each.map(|(at, says)| match at {
+        0 => says,
+        _ => formatting::capital(&says),
+    });
+    each.collect::<Vec<_>>().join(". ")
+}
+
+pub(super) fn says_theyre_on(names: &[String]) -> String {
+    let they = they_are(names);
+    format!(
+        "{they} on: {}. Get what you need with skill_load",
+        joined(names)
+    )
+}
+
+pub(super) fn says_theyre_coming(names: &[String]) -> String {
+    let they = they_are(names);
+    format!(
+        "{they} approved, but the files aren't there yet: {}",
+        joined(names)
+    )
+}
+
 impl RequestedVersion {
-    #[cfg(test)]
     pub fn of(is: Version, copy: &Copy) -> Self {
         let files = copy.files().iter();
         let not_shown = files.map(|(path, file)| {
@@ -164,7 +250,6 @@ fn source_in<'a>(sources: &'a Sources, from: &SkillOrigin) -> Option<&'a Source>
 }
 
 impl AddSkills {
-    #[cfg(test)]
     pub fn new(
         (from, mark): (SkillOrigin, String),
         repository: Option<RequestedRepository>,
@@ -178,6 +263,12 @@ impl AddSkills {
             repository,
             skills,
         }
+    }
+
+    pub fn any_from(repository: &str, asked_in: ProjectId) -> AnyAction {
+        let from = SkillOrigin::Repository(repository.to_owned());
+        let nothing = Self::new((from, String::new()), None, asked_in, BTreeMap::new());
+        AnyAction::new(&nothing)
     }
 
     pub fn from(&self) -> &SkillOrigin {
@@ -209,19 +300,42 @@ impl AddSkills {
     }
 
     fn is_from_there(&self, view: &View, source: Option<&Source>) -> std::result::Result<(), Moot> {
-        let at = source.and_then(|its| its.at.as_ref());
-        let its_id = self.repository.as_ref().map(|its| its.id);
-        if at.is_some_and(|at| Some(at.id) != its_id) {
-            return Err(Moot::Gone(IS_ANOTHER.to_owned()));
-        }
-        let now = match (&self.repository, at) {
-            (Some(repository), None) => repository.mark(&view.index().github),
-            _ => mark_now(view, &self.from, source.unwrap_or(&Source::default())),
-        };
-        match now.as_ref() == Some(&self.mark) {
+        let github = &view.index().github;
+        let is_its_account = |now: Option<String>, mark: &String| match now.as_ref() == Some(mark) {
             true => Ok(()),
             false => Err(Moot::Gone(ANOTHER_ACCOUNT.to_owned())),
+        };
+        let Some(repository) = &self.repository else {
+            let now = mark_now(view, &self.from, source.unwrap_or(&Source::default()));
+            return is_its_account(now, &self.mark);
+        };
+        is_its_account(repository.mark(github), &self.mark)?;
+        let Some((source, at)) = source.and_then(|its| Some((its, its.at.as_ref()?))) else {
+            return Ok(());
+        };
+        if !repository.is_same_as(at) {
+            return Err(Moot::Gone(IS_ANOTHER.to_owned()));
         }
+        is_its_account(at.mark(github), &source.mark)
+    }
+
+    fn now(&self, view: &View) -> std::result::Result<Now<'_>, Moot> {
+        let source = source_in(&view.mine::<State>().sources, &self.from);
+        let there = self.where_its_used(&view.index().state)?;
+        let is_from_there = self.is_from_there(view, source);
+        if there.is_used_there {
+            is_from_there.clone()?;
+        }
+        let is_another = is_from_there.is_err();
+        Ok(Now {
+            there,
+            states: self.states(source),
+            to_turn_on: match is_another {
+                true => BTreeMap::new(),
+                false => self.to_turn_on(source),
+            },
+            is_another,
+        })
     }
 
     fn states(&self, source: Option<&Source>) -> BTreeMap<&str, SkillIsNow> {
@@ -247,39 +361,70 @@ impl AddSkills {
             let full = |RequestedVersion { is, .. }: &RequestedVersion| match is_used_there
                 && !is_coming
             {
-                true => format!("{}:{}", self.from, on_one_line(&is.name)),
+                true => full_name(&self.from, &is.name),
                 false => on_one_line(&is.name),
             };
             let its: Vec<_> = its.map(|(_, is)| full(is)).collect();
             its
         };
         let (on, coming) = (named(false), named(true));
-        let they = |names: &[String]| if names.len() == 1 { "it's" } else { "they're" };
         let mut says = vec![];
         if !on.is_empty() {
-            let (names, they) = (joined(&on), they(&on));
             says.push(match is_used_there {
-                true => format!("{they} on: {names}. Get what you need with skill_load"),
+                true => says_theyre_on(&on),
                 false => {
                     let them = if on.len() == 1 { "it" } else { "them" };
                     format!(
-                        "{they} on, but not used in this project, so you can't load {them} here: \
-                         {names}"
+                        "{} on, but not used in this project, so you can't load {them} here: {}",
+                        they_are(&on),
+                        joined(&on)
                     )
                 }
             });
         }
         if !coming.is_empty() {
-            let (names, they) = (joined(&coming), they(&coming));
-            says.push(format!(
-                "{they} approved, but the files aren't there yet: {names}"
-            ));
+            says.push(says_theyre_coming(&coming));
         }
-        says.join(". ")
+        sentences(says)
     }
 
-    fn text(&self, count: usize, there: &Where, (from, is_trusted): (&str, bool)) -> String {
-        let is_one = count == 1;
+    fn names<'a>(all: impl IntoIterator<Item = &'a RequestedVersion>) -> Vec<String> {
+        let names = all.into_iter().map(|its| on_one_line(&its.is.name));
+        let mut names: Vec<_> = names.collect();
+        names.sort();
+        names
+    }
+
+    fn only_says_its_there(&self, now: &Now, from: &str) -> Question {
+        let (project, group) = (&now.there.project, group_of(now.there.group.as_ref()));
+        let names = Self::names(self.skills.values());
+        let (is, them) = match &*names {
+            [_] => ("is", "it"),
+            _ => ("are", "them"),
+        };
+        let names = joined(&names);
+        let text = match now.is_another {
+            true => format!(
+                "You have a repository called {from} already, for {group}, but this may be \
+                 another one. {project}, where this was asked, doesn't use it."
+            ),
+            false => format!(
+                "You have {from} already, for {group}, and {names} {is} turned on there. \
+                 {project}, where this was asked, doesn't get {them}."
+            ),
+        };
+        Question {
+            title: format!("Say that you have {from}?"),
+            text: format!("{text} Nothing changes: the agent only learns that you have it."),
+            button: "Say it".to_owned(),
+            source: self.repository.as_ref().map(RequestedRepository::shown),
+            ..Question::default()
+        }
+    }
+
+    fn text(names: &[String], now: &Now, (from, is_trusted): (&str, bool)) -> String {
+        let there = &now.there;
+        let is_one = names.len() == 1;
         let group = group_of(there.group.as_ref());
         let first = match (&there.is_used_there, is_one) {
             (true, true) => format!("Agents can use it in {group}."),
@@ -301,7 +446,12 @@ impl AddSkills {
             true => format!("New versions from {from} go live without a review."),
             false => "New versions wait for your review.".to_owned(),
         };
-        format!("{first} {versions}")
+        let on = now.states.len() - now.to_turn_on.len();
+        let others = (on > 0).then(|| match on {
+            1 => " The other one it asked for is on there already.".to_owned(),
+            _ => format!(" The other {on} it asked for are on there already."),
+        });
+        format!("{first}{} {versions}", others.unwrap_or_default())
     }
 
     fn lists_its_repository(&self, step: &mut Step) -> Result<()> {
@@ -329,20 +479,26 @@ impl AddSkills {
             let its = state.skills.get_mut(repository);
             its.into_iter().for_each(|its| its.sign_in = sign_in);
             Ok(())
+        })?;
+        let known = self.repository.as_ref().map(RequestedRepository::last_read);
+        known.map_or(Ok(()), |its| {
+            repositories::keep_first(step, repository, &its.into())
         })
     }
 
     fn puts_in_use(&self, source: &mut Source, ids: &BTreeSet<String>) {
-        if let (None, Some(its)) = (&source.at, &self.repository) {
-            source.leads_to(its.id.to_string());
-            source.at = Some(AtGitHub {
-                id: its.id,
-                name: its.name.clone(),
-                is_private: its.is_private,
-                ..AtGitHub::default()
-            });
+        if source.at.is_none() || self.repository.is_none() {
+            if let Some(its) = &self.repository {
+                source.leads_to(its.id.to_string());
+                source.at = Some(AtGitHub {
+                    id: its.id,
+                    name: its.name.clone(),
+                    is_private: its.is_private,
+                    ..AtGitHub::default()
+                });
+            }
+            source.is_now_from(self.mark.clone());
         }
-        source.is_now_from(self.mark.clone());
         for (id, is) in self.skills.iter().filter(|(id, _)| ids.contains(*id)) {
             source.puts_in_use(id, &is.is);
         }
@@ -359,6 +515,27 @@ impl GuardedAction for AddSkills {
         self.from.to_string()
     }
 
+    fn is_same(&self, other: &Self) -> bool {
+        let mut other = other.clone();
+        if let (Some(one), Some(its)) = (&self.repository, &mut other.repository) {
+            let are_known = github_id(one.id).is_some() && github_id(its.id).is_some();
+            if !are_known && !one.is_private && !its.is_private {
+                its.id = one.id;
+                other.mark.clone_from(&self.mark);
+            }
+        }
+        *self == other
+    }
+
+    fn is_answered(&self, step: &mut Step) -> Result<()> {
+        step.edit(|state| {
+            for id in self.skills.keys() {
+                state.has_answered_for_skill(&self.from, id);
+            }
+            Ok(())
+        })
+    }
+
     fn narrow(&self, leaves_out: &BTreeSet<String>) -> Option<Self> {
         let mut its = self.clone();
         its.skills.retain(|id, _| !leaves_out.contains(id));
@@ -368,20 +545,24 @@ impl GuardedAction for AddSkills {
     fn prompt(&self, view: &View) -> std::result::Result<Prompt, Moot> {
         let settings = &view.index().state;
         let source = source_in(&view.mine::<State>().sources, &self.from);
-        let there = self.where_its_used(settings)?;
-        self.is_from_there(view, source)?;
-        let states = self.states(source);
-        let to_turn_on = self.to_turn_on(source);
-        if to_turn_on.is_empty() {
+        let now = self.now(view)?;
+        let Now {
+            there,
+            states,
+            to_turn_on,
+            ..
+        } = &now;
+        if there.is_used_there && to_turn_on.is_empty() {
             let coming = states.iter().filter(|(_, is)| **is == SkillIsNow::Coming);
             let coming = coming.map(|(id, _)| *id).collect();
             return Err(Moot::Done(Outcome {
-                says: self.says(&coming, there.is_used_there),
+                says: self.says(&coming, true),
                 renews_agent: false,
                 awaits: None,
             }));
         }
-        let from = source.and_then(|its| name(settings, &self.from, its));
+        let source_name = source.filter(|_| there.is_used_there);
+        let from = source_name.and_then(|its| name(settings, &self.from, its));
         let from = from.or_else(|| Some(self.repository.as_ref()?.name.clone()));
         let from = on_one_line(&from.unwrap_or_else(|| self.from.to_string()));
         let mut skills: Vec<_> = to_turn_on
@@ -396,9 +577,10 @@ impl GuardedAction for AddSkills {
             .collect();
         skills.sort_by(|a, b| a.name.cmp(&b.name));
         let names: Vec<_> = skills.iter().map(|its| its.name.clone()).collect();
-        let what = match names.len() {
-            ..=MOST_NAMED => joined(&names),
-            many => format!("{many} skills"),
+        let what = summarized(&names);
+        let asked = match there.is_used_there {
+            true => what.clone(),
+            false => summarized(&Self::names(self.skills.values())),
         };
         let is_trusted = source.is_some_and(|its| its.is_trusted);
         let mut its_source = self.repository.as_ref().map(RequestedRepository::shown);
@@ -409,28 +591,43 @@ impl GuardedAction for AddSkills {
                 shown.detail
             );
         }
-        Ok(Prompt {
-            title: format!("Turn on {what} from {from}"),
-            doing: format!("Turning on {what}"),
-            done: format!("You turned on {what} from {from}"),
-            declined: format!("You didn't turn on {what} from {from}"),
-            question: Question {
+        let question = match names.is_empty() {
+            true => self.only_says_its_there(&now, &from),
+            false => Question {
                 title: match &*names {
                     [one] => format!("Turn on {one} from {from}?"),
                     _ => format!("Turn on skills from {from}?"),
                 },
-                text: self.text(names.len(), &there, (&from, is_trusted)),
+                text: Self::text(&names, &now, (&from, is_trusted)),
                 button: "Turn on".to_owned(),
                 source: its_source,
                 skills,
                 ..Question::default()
             },
+        };
+        let (doing, done) = match names.is_empty() {
+            true => (
+                format!("Saying that you have {from}"),
+                format!("You said that you have {from}"),
+            ),
+            false => (
+                format!("Turning on {what}"),
+                format!("You turned on {what} from {from}"),
+            ),
+        };
+        Ok(Prompt {
+            title: format!("Turn on {asked} from {from}"),
+            doing,
+            done,
+            declined: format!("You didn't turn on {asked} from {from}"),
+            question,
             basis: json!([
                 there.is_listed,
                 there.group,
                 there.is_used_there,
                 is_trusted,
-                states
+                states,
+                now.is_another
             ])
             .to_string(),
         })
@@ -438,15 +635,22 @@ impl GuardedAction for AddSkills {
 
     async fn prepare(look: &Look, approval: &Approval<Self>) -> Result<Self::Prepared> {
         let action = approval.action();
-        let (root, to_turn_on) = look.view(|view| {
-            let state = view.mine::<State>();
-            let its = action.to_turn_on(source_in(&state.sources, &action.from));
-            let its = its
-                .into_iter()
-                .map(|(id, its)| (id.to_owned(), its.is.sum.clone()));
-            (state.copies.root().to_owned(), its.collect::<Vec<_>>())
+        let (root, now) = look.view(|view| {
+            let root = view.mine::<State>().copies.root().to_owned();
+            (root, action.now(view))
         });
-        let mut ready = BTreeMap::new();
+        let Now {
+            to_turn_on,
+            is_another,
+            ..
+        } = now.map_err(|moot| {
+            let (Moot::Done(Outcome { says: why, .. }) | Moot::Gone(why)) = moot;
+            refused(why)
+        })?;
+        let to_turn_on = to_turn_on.into_iter();
+        let to_turn_on = to_turn_on.map(|(id, its)| (id.to_owned(), its.is.sum.clone()));
+        let to_turn_on: Vec<_> = to_turn_on.collect();
+        let mut all = BTreeMap::new();
         for (id, sum) in to_turn_on {
             let kept = look.skill_of_a_request(approval, &sum)?;
             let kept = kept.ok_or_else(|| refused(HAS_NO_FILES))?;
@@ -457,14 +661,30 @@ impl GuardedAction for AddSkills {
                 Ok(written)
             });
             let written = writing.await.map_err(|error| unsaved(error.into()))?;
-            ready.insert(id, written.map_err(unsaved)?);
+            all.insert(id, written.map_err(unsaved)?);
         }
-        Ok(PreparedSkills(ready))
+        Ok(PreparedSkills {
+            written: all,
+            is_another,
+        })
     }
 
     fn apply(step: &mut Step, approval: Approval<Self>, ready: Self::Prepared) -> Result<Outcome> {
-        let PreparedSkills(ready) = ready;
+        let PreparedSkills {
+            written: ready,
+            is_another,
+        } = ready;
         let action = approval.into_action();
+        if is_another {
+            return Ok(Outcome {
+                says: format!(
+                    "they have a repository called {} already, but it's not used in this project",
+                    action.from
+                ),
+                renews_agent: false,
+                awaits: None,
+            });
+        }
         let state = step.mine::<State>();
         if !state.copies.has_room_for(ready.values()) {
             return Err(refused(NO_ROOM));
@@ -473,6 +693,15 @@ impl GuardedAction for AddSkills {
         let coming = action.states(source).into_iter();
         let coming = coming.filter(|(_, is)| *is == SkillIsNow::Coming);
         let coming: BTreeSet<_> = coming.map(|(id, _)| id).collect();
+        let there = action.where_its_used(step.settings());
+        let is_used_there = there.is_ok_and(|its| its.is_used_there);
+        if ready.is_empty() {
+            return Ok(Outcome {
+                says: action.says(&coming, is_used_there),
+                renews_agent: false,
+                awaits: None,
+            });
+        }
         action.lists_its_repository(step)?;
         let ids: BTreeSet<_> = ready.keys().cloned().collect();
         let mut kept = vec![];
@@ -493,15 +722,7 @@ impl GuardedAction for AddSkills {
             let name = on_one_line(&action.skills[id].is.name);
             step.log(format!("approved {name} from {}", action.from));
         }
-        step.edit(|state| {
-            for id in action.skills.keys() {
-                state.has_answered_for_skill(&action.from, id);
-            }
-            Ok(())
-        })?;
         step.is_followed_anyway();
-        let there = action.where_its_used(step.settings());
-        let is_used_there = there.is_ok_and(|its| its.is_used_there);
         Ok(Outcome {
             says: action.says(&coming, is_used_there),
             renews_agent: false,

@@ -14,7 +14,6 @@ use crate::{
         threads::delete_thread,
     },
 };
-use meh_daemon_common::git_credentials::CredentialHelper;
 use meh_link::{
     api::{
         Hidden,
@@ -26,7 +25,6 @@ use meh_link::{
 };
 use meh_proto::{extension::API, id::MessageId};
 use meh_testing::Committed;
-use std::time::Duration;
 
 const PUBLIC: &str = "acme/tools";
 const TOY: &str = "own:toy";
@@ -198,17 +196,7 @@ impl Shop {
     }
 
     fn gives_git_a_sign_in(&self) {
-        let folder = self.office.gateway.folder();
-        let (config, log) = (folder.join("gitconfig"), folder.join("helper.log"));
-        let helper = format!(
-            "helper = \"!f() {{ echo used >> '{}'; echo username=dana; echo password=1; }}; f\"",
-            log.display()
-        );
-        std::fs::write(&config, format!("[credential]\n{helper}\n")).unwrap();
-        let helper = CredentialHelper::with_config(&config, Duration::from_secs(10));
-        self.office
-            .gateway
-            .with(|core| core.view().github().use_credential_helper(helper));
+        self.office.gives_git_a_sign_in();
     }
 
     fn signs_in_to_github(&self, token: &str) {
@@ -1422,7 +1410,7 @@ async fn a_look_that_took_long_leaves_the_skills_for_later() {
     for (took, has_skills) in [(0, true), (46, false)] {
         let turn = github.waits_for_turn(SignInUse::Never).await.unwrap();
         let reads = async |mut visited: Visited| {
-            visited.began -= Duration::from_secs(took);
+            visited.began -= std::time::Duration::from_secs(took);
             read_both(&look, PUBLIC, visited).await
         };
         let read = match github.visit(turn, PUBLIC, reads).await.unwrap() {

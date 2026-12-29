@@ -122,6 +122,14 @@ impl Look {
         gateway.with(|core| reads(&core.view()))
     }
 
+    pub fn may_ask(&self, by: ThreadId, action: &AnyAction) -> Result<()> {
+        let all = self.view(|view| view.read(|db| of_thread(db, by)))?;
+        match why_cant_ask(&all, action) {
+            Some(why) => Err(RpcError::from(why).into()),
+            None => Ok(()),
+        }
+    }
+
     pub async fn read_public_repository<T>(
         &self,
         by: ThreadId,

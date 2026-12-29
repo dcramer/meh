@@ -593,7 +593,7 @@ async fn an_agent_finds_connectors_by_what_the_person_calls_them() {
         assert!(shop.reads(about)["extensions"].is_array(), "{about}");
     }
     for about in ["theme", "extensions or connectors"] {
-        assert_eq!(shop.reads(about)["areas"].as_array().unwrap().len(), 2);
+        assert_eq!(shop.reads(about)["areas"].as_array().unwrap().len(), 3);
     }
 }
 

@@ -2,20 +2,22 @@ use crate::{
     Result, Step, View,
     components::{
         extensions::{ExtensionWanted, Found, ToList, list_repository, skills_listing},
-        skills::SkillsRead,
+        skills::{SkillsRead, group_of},
     },
     shared::{
         error,
-        github::{Visit, Visited},
+        github::{KnownRepository, Visit, Visited},
         permissions::{
             AnyAction, Approval, AskedBy, GuardedAction, Leads, Look, Moot, NamesRepository,
             Outcome, Prompt,
         },
+        repositories,
     },
 };
 use meh_link::{
-    api::{Scope, permissions::Question},
-    shared::SignInUse,
+    api::{Scope, permissions::Question, settings::Change},
+    rpc::RpcError,
+    shared::{SignInUse, State, shares},
     text_sanitize::on_one_line,
 };
 use meh_proto::id::ProjectId;
@@ -26,6 +28,8 @@ use tokio::time::timeout;
 
 const LONGEST_WITH_SKILLS: Duration = Duration::from_secs(45);
 const ASKED_BEFORE_AN_UPDATE: &str = "meh was updated since it was asked. Ask again";
+const PROJECT_IS_GONE: &str = "the project it was asked in is gone";
+const NEEDS_A_SIGN_IN: &str = "It can't be seen without a sign-in, so it's private or it isn't there. meh would use what git on the gateway's computer has, or GitHub's sign-in in meh.";
 const ISNT_SEEN: &str = "It can't be read from here, neither with git on the gateway's computer nor with GitHub's sign-in in meh, so nothing was added. The name may be wrong or an old one, or an account that can see it has to sign in to GitHub under Settings > Extensions";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,6 +38,8 @@ pub struct LookForRepository {
     pub repository: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asked_in: Option<ProjectId>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub for_skills: bool,
 }
 
 impl NamesRepository for LookForRepository {
@@ -72,6 +78,7 @@ pub async fn install(look: Look, by: AskedBy, wanted: ExtensionWanted) -> Result
     let asks_next = AnyAction::new(&LookForRepository {
         repository: repository.clone(),
         asked_in: Some(by.project),
+        for_skills: false,
     });
     let reads = async |visited: Visited| ToList::read(&visited).await;
     let which = (&*repository, &asks_next);
@@ -82,10 +89,124 @@ pub async fn install(look: Look, by: AskedBy, wanted: ExtensionWanted) -> Result
     }
 }
 
+pub enum Looked {
+    AtBoth(Visit<RepositoryRead>),
+    AtSkills(Visit<(KnownRepository, Option<SkillsRead>)>),
+    HasItElsewhere,
+}
+
+fn only_says(says: String) -> Outcome {
+    Outcome {
+        says,
+        renews_agent: false,
+        awaits: None,
+    }
+}
+
+impl LookForRepository {
+    fn skills_group<'a>(&self, settings: &'a State) -> Option<Option<&'a String>> {
+        let its = settings.skills.get(&self.repository)?;
+        Some(its.group.as_ref())
+    }
+
+    fn asks_for_skills(&self, settings: &State) -> std::result::Result<Prompt, Moot> {
+        let repository = &self.repository;
+        let project = self.asked_in.and_then(|its| settings.projects.get(&its));
+        let project = project.ok_or_else(|| Moot::Gone(PROJECT_IS_GONE.to_owned()))?;
+        let its_group = self.skills_group(settings);
+        let title = format!("Look for {repository} with your git sign-in");
+        let declined = format!("You didn't let meh look for {repository}");
+        let basis = json!(["skills", project.group, its_group]).to_string();
+        let Some(group) = its_group else {
+            let whose = group_of(project.group.as_ref());
+            return Ok(Prompt {
+                title,
+                doing: format!("Looking for {repository}"),
+                done: format!("You let meh look for {repository}"),
+                declined,
+                question: Question {
+                    title: format!("Look for {repository}?"),
+                    text: format!(
+                        "{NEEDS_A_SIGN_IN} If it's there, it joins your skills, for {whose}, all \
+                         off, and the agent learns their names."
+                    ),
+                    button: "Look".to_owned(),
+                    ..Question::default()
+                },
+                basis,
+            });
+        };
+        if shares(&project.group, &group.cloned()) {
+            return Err(Moot::Done(only_says(format!(
+                "{repository} is one of their skill sources already. Ask for skills_add again"
+            ))));
+        }
+        let (whose, project) = (group_of(group), on_one_line(&project.name));
+        Ok(Prompt {
+            title,
+            doing: format!("Saying that you have {repository}"),
+            done: format!("You said that you have {repository}"),
+            declined,
+            question: Question {
+                title: format!("Say that you have {repository}?"),
+                text: format!(
+                    "You have it already, for {whose}. {project}, where this was asked, doesn't \
+                     get its skills. Nothing changes: the agent only learns that you have it."
+                ),
+                button: "Say it".to_owned(),
+                ..Question::default()
+            },
+            basis,
+        })
+    }
+
+    fn keeps_skills(
+        self,
+        step: &mut Step,
+        found: Visit<(KnownRepository, Option<SkillsRead>)>,
+    ) -> Result<Outcome> {
+        let repository = &self.repository;
+        let Visit::Read((known, skills)) = found else {
+            return Ok(only_says(ISNT_SEEN.to_owned()));
+        };
+        if let Some(why) = skills.as_ref().and_then(SkillsRead::refused) {
+            return Ok(only_says(format!(
+                "{repository} is there, but {}, so nothing was added",
+                on_one_line(why)
+            )));
+        }
+        let project = self
+            .asked_in
+            .and_then(|its| step.settings().projects.get(&its));
+        let project = project.ok_or_else(|| RpcError::from(PROJECT_IS_GONE))?;
+        step.set(&Change::AddSkills {
+            repository: repository.clone(),
+            group: project.group.clone(),
+        })?;
+        step.edit(|state| {
+            state.allows_sign_in(repository, SignInUse::ForThisName);
+            Ok(())
+        })?;
+        repositories::keep_first(step, repository, &known)?;
+        let Some(skills) = skills else {
+            return Ok(only_says(format!(
+                "{repository} is one of their skill sources now, but its skills couldn't be read \
+                 yet. Ask for skills_add again in a minute"
+            )));
+        };
+        let names = skills.names();
+        skills.keep(step)?;
+        Ok(only_says(format!(
+            "{repository} is one of their skill sources now, with all of its skills off. It has \
+             {names}. Ask for skills_add again with the ones they want"
+        )))
+    }
+}
+
 impl GuardedAction for LookForRepository {
     const NAME: &'static str = "repository_look";
     const SCOPES: &'static [Scope] = &[Scope::Admin];
-    type Prepared = Visit<RepositoryRead>;
+    type Prepared = Looked;
 
     fn subject(&self) -> String {
         self.repository.clone()
@@ -95,8 +216,12 @@ impl GuardedAction for LookForRepository {
         let Self {
             repository,
             asked_in,
+            for_skills,
         } = self;
         let settings = &view.index().state;
+        if *for_skills {
+            return self.asks_for_skills(settings);
+        }
         let is_listed = settings.extension_repositories.contains_key(repository);
         if is_listed && settings.sign_in_use(repository) != SignInUse::Never {
             return Err(Moot::Done(Outcome {
@@ -118,9 +243,7 @@ impl GuardedAction for LookForRepository {
             question: Question {
                 title: format!("Look for {repository}?"),
                 text: format!(
-                    "It can't be seen without a sign-in, so it's private or it isn't there. meh \
-                     would use what git on the gateway's computer has, or GitHub's sign-in in \
-                     meh. If it's there, it joins your repositories, and the agent learns which \
+                    "{NEEDS_A_SIGN_IN} If it's there, it joins your repositories, and the agent learns which \
                      extensions it has.{skills}"
                 ),
                 button: "Look".to_owned(),
@@ -135,25 +258,49 @@ impl GuardedAction for LookForRepository {
         Ok(is_older.then(|| ASKED_BEFORE_AN_UPDATE.to_owned()))
     }
 
-    async fn prepare(look: &Look, approval: &Approval<Self>) -> Result<Visit<RepositoryRead>> {
-        let repository = &approval.action().repository;
+    async fn prepare(look: &Look, approval: &Approval<Self>) -> Result<Looked> {
+        let action = approval.action();
+        let repository = &action.repository;
+        if action.for_skills {
+            if look.settings(|settings| action.skills_group(settings).is_some()) {
+                return Ok(Looked::HasItElsewhere);
+            }
+            let reads = async |visited: Visited| {
+                let left = LONGEST_WITH_SKILLS.saturating_sub(visited.began.elapsed());
+                let reads = SkillsRead::of(look, repository, &visited);
+                let skills = timeout(left, reads).await.ok().flatten();
+                Ok((visited.known.clone(), skills))
+            };
+            let read = look.read_repository_with_sign_in(approval, reads).await?;
+            return Ok(Looked::AtSkills(read));
+        }
         let reads = async |visited| read_both(look, repository, visited).await;
-        look.read_repository_with_sign_in(approval, reads).await
+        let read = look.read_repository_with_sign_in(approval, reads).await?;
+        Ok(Looked::AtBoth(read))
     }
 
-    fn apply(
-        step: &mut Step,
-        approval: Approval<Self>,
-        found: Visit<RepositoryRead>,
-    ) -> Result<Outcome> {
+    fn apply(step: &mut Step, approval: Approval<Self>, looked: Looked) -> Result<Outcome> {
+        let action = approval.into_action();
+        if let Looked::AtBoth(Visit::Moved(to)) | Looked::AtSkills(Visit::Moved(to)) = &looked {
+            let (repository, to) = (&action.repository, on_one_line(to));
+            step.log_anyway(format!("didn't add {repository}, which leads to {to} now"));
+        }
+        let found = match looked {
+            Looked::AtBoth(found) => found,
+            Looked::AtSkills(found) => return action.keeps_skills(step, found),
+            Looked::HasItElsewhere => {
+                return Ok(only_says(format!(
+                    "they have {} already, but it's not used in this project, so its skills \
+                     can't be turned on from here. They can change that under Settings > Skills",
+                    action.repository
+                )));
+            }
+        };
         let Self {
             repository,
             asked_in,
-        } = approval.into_action();
-        if let Visit::Moved(to) = &found {
-            let to = on_one_line(to);
-            step.log_anyway(format!("didn't add {repository}, which leads to {to} now"));
-        }
+            ..
+        } = action;
         let Visit::Read(found) = found else {
             return Ok(Outcome {
                 says: ISNT_SEEN.to_owned(),

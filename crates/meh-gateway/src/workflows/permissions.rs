@@ -5,6 +5,7 @@ mod repository_look;
 mod request;
 mod requested_skills;
 mod signed_in;
+mod skills_finder;
 #[cfg(any(test, feature = "test"))]
 pub(crate) mod tests;
 
@@ -200,6 +201,7 @@ async fn approve_permission(
                 true => requests::is_answered(step, request.thread())?,
                 false => requests::is_refused(step, request.thread())?,
             }
+            (kind.is_answered)(step, &request)?;
             approved.save(step)?;
             notifications::permission_changed(step, request.thread(), request.id(), None, None)?;
             step.log_anyway(format!("let {agent} do this from {by}: {title}"));
@@ -227,9 +229,13 @@ pub(super) async fn decline_permission(
             _ => return Ok(()),
         }
         let (agent, by) = who(&view, &request, caller.device());
+        let kind = handler_of(&request);
         request.is_declined();
         core.act(&caller, Keep::ForSure, |step| {
             requests::is_refused(step, request.thread())?;
+            if let Some(kind) = kind {
+                (kind.is_answered)(step, &request)?;
+            }
             save(step, &request)?;
             let title = request.title();
             step.log_anyway(format!("didn't let {agent} do this from {by}: {title}"));

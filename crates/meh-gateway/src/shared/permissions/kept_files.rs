@@ -1,6 +1,6 @@
 use super::{AnyAction, Approval, Look};
 use crate::{
-    Result,
+    Gateway, Result,
     base::db::{Stored, json, parse},
 };
 use meh_daemon_common::packs::{
@@ -208,6 +208,14 @@ impl Look {
             return Ok(None);
         };
         gateway.with(|core| core.view().read(|db| skill_of_a_request(db, id, sum)))
+    }
+
+    pub async fn copy_of_a_skill<F>(&self, reads: impl FnOnce(Gateway) -> F) -> Result<Copy>
+    where
+        F: Future<Output = Result<Copy>>,
+    {
+        let Self { gateway } = self;
+        reads(gateway.clone()).await
     }
 
     pub fn skill_files(&self, by: ThreadId) -> Result<SkillFiles> {

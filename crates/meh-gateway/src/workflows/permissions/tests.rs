@@ -9,6 +9,8 @@ mod extension_install;
 #[cfg(test)]
 mod skills_add;
 #[cfg(test)]
+mod skills_finder;
+#[cfg(test)]
 mod state_machine;
 
 use super::{approve_permission, changes::Change, get_permission};
@@ -184,28 +186,7 @@ pub fn changes() -> Vec<Change> {
         &[("device", "What it's called"), ("name", "The new name")],
         finds,
     );
-    let all = vec![renames];
-    #[cfg(test)]
-    let all = all.into_iter().chain([skills_of_a_listed_one()]).collect();
-    all
-}
-
-#[cfg(test)]
-fn skills_of_a_listed_one() -> Change {
-    use crate::components::skills::{AddSkills, tests::adds_listed};
-    #[derive(Deserialize)]
-    struct Wanted {
-        from: String,
-        skills: Vec<String>,
-    }
-    let finds = |look: Look, by: AskedBy, Wanted { from, skills }: Wanted| async move {
-        Ok(Leads::Asks(adds_listed(&look, by, &from, &skills).await?))
-    };
-    Change::new::<AddSkills, _, _>(
-        ("skills_add", "Turns on skills that are listed"),
-        &[],
-        finds,
-    )
+    vec![renames]
 }
 
 pub struct Office {
@@ -450,6 +431,23 @@ impl Office {
             })
         });
         saved.unwrap();
+    }
+
+    #[cfg(test)]
+    fn gives_git_a_sign_in(&self) {
+        let folder = self.gateway.folder();
+        let (config, log) = (folder.join("gitconfig"), folder.join("helper.log"));
+        let helper = format!(
+            "helper = \"!f() {{ echo used >> '{}'; echo username=dana; echo password=1; }}; f\"",
+            log.display()
+        );
+        std::fs::write(&config, format!("[credential]\n{helper}\n")).unwrap();
+        let helper = meh_daemon_common::git_credentials::CredentialHelper::with_config(
+            &config,
+            std::time::Duration::from_secs(10),
+        );
+        self.gateway
+            .with(|core| core.view().github().use_credential_helper(helper));
     }
 
     #[cfg(test)]

@@ -122,6 +122,10 @@ pub fn sign_ins(view: &mut View) {
     super::views::plan_glances(view);
 }
 
+pub fn skills(view: &mut View) {
+    permissions::follow(view);
+}
+
 pub fn github(view: &mut View) {
     github::follow(view);
     if github::is_news_to_others(view) {

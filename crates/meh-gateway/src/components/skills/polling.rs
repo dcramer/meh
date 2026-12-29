@@ -2,6 +2,7 @@ use super::{
     State,
     cache::{Place, Written},
     change_one,
+    finding::listed_names,
     from_github::{self, LONGEST_LOOK, Opened, Unusable, unsaved},
     is_there,
     model::{self, AtGitHub, WITH_ITS_ACCOUNT},
@@ -21,6 +22,7 @@ use meh_daemon_common::packs::listed::Listed;
 use meh_link::{
     api::background_jobs::{JobKey, JobKind},
     shared::{SkillOrigin, ToolOwner},
+    text_sanitize::on_one_line,
 };
 use std::{path::PathBuf, time::Duration};
 
@@ -349,6 +351,18 @@ impl SkillsRead {
             found,
             refused,
         })
+    }
+
+    pub fn refused(&self) -> Option<&String> {
+        self.refused.as_ref()
+    }
+
+    pub fn names(&self) -> String {
+        let listed = self
+            .found
+            .iter()
+            .flat_map(|(listed, _)| listed.skills.values());
+        listed_names(listed.map(|its| on_one_line(&its.name)))
     }
 
     pub fn keep(self, step: &mut Step) -> Result<()> {

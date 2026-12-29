@@ -169,6 +169,13 @@ pub fn keep(step: &Step, listed: &str, known: &KnownRepository) -> Result<()> {
     Ok(())
 }
 
+pub fn keep_first(step: &Step, listed: &str, known: &KnownRepository) -> Result<()> {
+    match stored(step.tx(), listed)? {
+        Some(_) => Ok(()),
+        None => keep(step, listed, known),
+    }
+}
+
 pub fn fit(step: &Step) -> Result<()> {
     if step.has_unread_extensions() {
         return Ok(());
@@ -249,23 +256,25 @@ fn failed(error: LookError, (listed, sign_in): (&str, SignInUse), looked_ms: u64
     }
 }
 
-fn as_last_read(last_read: LastRead) -> KnownRepository {
-    let LastRead {
-        id,
-        name,
-        commit,
-        needed_sign_in,
-    } = last_read;
-    KnownRepository {
-        id,
-        github_id: github_id(id),
-        name,
-        commit,
-        source: github_id(id).map(|_| match needed_sign_in {
-            true => CredentialSource::SignIn,
-            false => CredentialSource::Anonymous,
-        }),
-        unproven_commit: None,
+impl From<LastRead> for KnownRepository {
+    fn from(last_read: LastRead) -> Self {
+        let LastRead {
+            id,
+            name,
+            commit,
+            needed_sign_in,
+        } = last_read;
+        Self {
+            id,
+            github_id: github_id(id),
+            name,
+            commit,
+            source: github_id(id).map(|_| match needed_sign_in {
+                true => CredentialSource::SignIn,
+                false => CredentialSource::Anonymous,
+            }),
+            unproven_commit: None,
+        }
     }
 }
 
@@ -280,9 +289,7 @@ async fn look_now(
         let known = view.read(|db| stored(db, listed))?;
         Ok::<_, GatewayError>((view.github().clone(), known))
     })?;
-    let mut known = before
-        .clone()
-        .unwrap_or_else(|| as_last_read(last_read.clone()));
+    let mut known = before.clone().unwrap_or_else(|| last_read.clone().into());
     known.github_id = known.github_id.or_else(|| github_id(last_read.id));
     let said = github.look(listed, &known, sign_in, is_asked).await;
     let now = match &said {

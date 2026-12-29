@@ -25,14 +25,21 @@ use std::fs;
 
 const ITS: &str = "acme/skills";
 
-struct Library {
-    office: Office,
-    repository: RemoteRepository,
-    from: SkillOrigin,
+pub struct Library {
+    pub office: Office,
+    pub repository: RemoteRepository,
+    pub from: SkillOrigin,
 }
 
 impl Library {
-    async fn with(names: &[&str]) -> Self {
+    pub async fn with(names: &[&str]) -> Self {
+        let library = Self::unlisted(names).await;
+        library.is_listed_for(None);
+        library.looks().await;
+        library
+    }
+
+    pub async fn unlisted(names: &[&str]) -> Self {
         let (repository, at) = RemoteRepository::starts(7, "Acme/skills").await;
         let office = Office::with_bench(Bench::with_github(&at));
         let project = office.project;
@@ -46,12 +53,10 @@ impl Library {
             from: SkillOrigin::Repository(ITS.to_owned()),
         };
         library.push(names, "1");
-        library.is_listed_for(None);
-        library.looks().await;
         library
     }
 
-    fn is_listed_for(&self, group: Option<&str>) {
+    pub fn is_listed_for(&self, group: Option<&str>) {
         let listed = Setting::AddSkills {
             repository: ITS.to_owned(),
             group: group.map(str::to_owned),
@@ -59,7 +64,7 @@ impl Library {
         self.office.gateway.set(listed).unwrap();
     }
 
-    fn push(&self, names: &[&str], text: &str) {
+    pub fn push(&self, names: &[&str], text: &str) {
         let files = names.iter().map(|name| {
             let sheet = format!("---\nname: {name}\ndescription: For {name}\n---\n{text}");
             (format!("skills/{name}/SKILL.md"), sheet)
@@ -69,12 +74,12 @@ impl Library {
         self.repository.commits(&files.collect::<Vec<_>>());
     }
 
-    async fn looks(&self) {
+    pub async fn looks(&self) {
         let looked = skills::look(self.office.gateway.clone(), ITS.to_owned()).await;
         assert!(looked.is_ok());
     }
 
-    async fn asks(
+    pub async fn asks(
         &self,
         call: &str,
         names: &[&str],
@@ -86,13 +91,13 @@ impl Library {
         asked.await
     }
 
-    async fn asked(&self, call: &str, names: &[&str]) -> PermissionId {
+    pub async fn asked(&self, call: &str, names: &[&str]) -> PermissionId {
         let answer = self.asks(call, names).await.unwrap();
         let id = answer.permission;
         id.unwrap_or_else(|| panic!("{}", answer.for_the_agent))
     }
 
-    fn says_yes_without(
+    pub fn says_yes_without(
         &self,
         id: PermissionId,
         looked: &PermissionQuestion,
@@ -109,19 +114,19 @@ impl Library {
         Ok(answer.changed)
     }
 
-    fn says_yes(&self, id: PermissionId, leaves_out: &[&str]) {
+    pub fn says_yes(&self, id: PermissionId, leaves_out: &[&str]) {
         let looked = self.office.question(id).unwrap();
         let changed = self.says_yes_without(id, &looked, leaves_out).unwrap();
         assert_eq!(changed, None);
     }
 
-    fn why_not(&self, id: PermissionId, leaves_out: &[&str]) -> String {
+    pub fn why_not(&self, id: PermissionId, leaves_out: &[&str]) -> String {
         let looked = self.office.question(id).unwrap();
         let refused = self.says_yes_without(id, &looked, leaves_out);
         refused.unwrap_err().to_string()
     }
 
-    async fn hears(&self, id: PermissionId) -> (String, String) {
+    pub async fn hears(&self, id: PermissionId) -> (String, String) {
         let read = async || {
             let request = self.office.gateway.with(|core| {
                 let view = core.view();
@@ -133,29 +138,29 @@ impl Library {
         meh_testing::until(read, Option::is_some).await.unwrap()
     }
 
-    async fn waits_again(&self, id: PermissionId) -> String {
+    pub async fn waits_again(&self, id: PermissionId) -> String {
         let trouble = async || self.office.shown(id).and_then(|its| its.trouble);
         meh_testing::until(trouble, Option::is_some).await.unwrap()
     }
 
-    fn shown(&self) -> SkillSource {
+    pub fn shown(&self) -> SkillSource {
         let index = self.office.gateway.index();
         index.skill_source(&self.from).unwrap().clone()
     }
 
-    fn is(&self, name: &str) -> (SkillIsNow, Option<Review>) {
+    pub fn is(&self, name: &str) -> (SkillIsNow, Option<Review>) {
         let shown = self.shown();
         let its = shown.skill(name).unwrap();
         (its.is, its.review.clone())
     }
 
-    fn on(&self) -> Vec<String> {
+    pub fn on(&self) -> Vec<String> {
         let mut on = given(&self.office.gateway, self.office.worker.id);
         on.sort();
         on
     }
 
-    async fn sets(&self, is_trusted: Option<bool>, takes_all: Option<bool>) {
+    pub async fn sets(&self, is_trusted: Option<bool>, takes_all: Option<bool>) {
         let asked = SetSource {
             from: self.from.clone(),
             is_trusted,
@@ -166,7 +171,7 @@ impl Library {
         sets(&self.office.gateway, asked).await.unwrap();
     }
 
-    fn files(&self) -> u32 {
+    pub fn files(&self) -> u32 {
         self.office.gateway.with(|core| {
             let sql = "SELECT count(*) FROM permission_files";
             let view = core.view();
@@ -175,13 +180,13 @@ impl Library {
         })
     }
 
-    fn sum(&self, id: PermissionId, name: &str) -> String {
+    pub fn sum(&self, id: PermissionId, name: &str) -> String {
         let asked = self.office.question(id).unwrap().question.skills;
         let its = asked.into_iter().find(|its| its.id == name);
         its.unwrap().sum
     }
 
-    async fn reads(
+    pub async fn reads(
         &self,
         device: DeviceId,
         permission: PermissionId,
@@ -197,7 +202,7 @@ impl Library {
         read.map_err(|why| why.to_string())
     }
 
-    fn person_writes(&self) {
+    pub fn person_writes(&self) {
         let message = MessageId::made_at(9);
         let accepted = self.office.gateway.with(|core| {
             message_arrives(core, self.office.thread, message)?;

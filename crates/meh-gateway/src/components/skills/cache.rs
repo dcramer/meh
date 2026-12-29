@@ -280,7 +280,7 @@ mod tests {
         let mut copies = Copies::load(&home).unwrap();
         let place = approved(&mut copies, "acme/skills", "one");
         let gone = copies.leaves(&BTreeSet::new());
-        assert_eq!(gone, [place.clone()]);
+        assert_eq!(gone, std::slice::from_ref(&place));
         approved(&mut copies, "acme/skills", "one");
         copies.deletes_file_of(&place).unwrap();
         assert!(matches!(place.read(copies.root()), Saved::AsItWas(_)));
