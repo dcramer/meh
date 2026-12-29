@@ -15,6 +15,7 @@ use meh_proto::{
 };
 
 pub const LARGEST_VIEWED: u64 = 20 * 1024 * 1024;
+pub const LARGEST_VIDEO: u64 = 512 * 1024 * 1024;
 pub const LARGEST_WORDS: u64 = 2 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,6 +52,7 @@ impl Linked {
             link: self.path.clone(),
             from: 0,
             mark: String::new(),
+            len: None,
         }
     }
 }
@@ -84,6 +86,8 @@ pub fn viewed_kind(path: &str) -> Option<(Kind, String)> {
 pub fn size_limit(kind: Kind) -> u64 {
     if kind.is_text() {
         LARGEST_WORDS
+    } else if kind == Kind::Video {
+        LARGEST_VIDEO
     } else {
         LARGEST_VIEWED
     }
@@ -250,6 +254,20 @@ mod tests {
             }
         );
         assert_eq!(
+            opened(place(
+                "/tmp/trailer.mp4",
+                None,
+                Some(80 * 1024 * 1024),
+                None
+            )),
+            Opened::View {
+                path: "/tmp/trailer.mp4".into(),
+                mime: "video/mp4".into(),
+                kind: Kind::Video,
+                size: 80 * 1024 * 1024,
+            }
+        );
+        assert_eq!(
             opened(place("logo.svg", None, None, None)),
             Opened::View {
                 path: "logo.svg".into(),
@@ -270,6 +288,7 @@ mod tests {
         for (path, size) in [
             ("a.png", LARGEST_VIEWED + 1),
             ("pawn.glb", LARGEST_VIEWED + 1),
+            ("trailer.mp4", LARGEST_VIDEO + 1),
             ("data.csv", LARGEST_WORDS + 1),
             ("mehd-linux-x64", 5),
             ("archive.zip", 5),

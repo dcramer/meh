@@ -92,7 +92,7 @@ async function bundle() {
     `style-src ${hash(css)}`,
     "font-src data:",
     "img-src 'self' data:",
-    "media-src 'self' data:",
+    "media-src 'self' data: blob:",
     "connect-src 'self'",
     FRAMES,
     "form-action 'none'",

@@ -147,6 +147,7 @@ async fn a_key_isnt_shown_or_passed_on_and_goes_with_its_thread_or_its_time() {
             link: way.clone(),
             from: 0,
             mark: String::new(),
+            len: None,
         };
         let Err(why) = remote.app.passed(&asked).await else {
             panic!("{way} was shown");
@@ -221,6 +222,7 @@ async fn named_fallback_never_bypasses_within_or_reads_meh_home() {
             link: link.clone(),
             from: 0,
             mark: String::new(),
+            len: None,
         };
         let Err(why) = remote.app.passed(&asked).await else {
             panic!("{link} should have been refused");

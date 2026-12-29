@@ -223,7 +223,7 @@ pub fn shown_path(block: &Block) -> Option<String> {
     }
 }
 
-fn percent_decode(input: &str) -> Option<String> {
+pub(super) fn percent_decode(input: &str) -> Option<String> {
     let bytes = input.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;

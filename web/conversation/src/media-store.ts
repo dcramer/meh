@@ -14,6 +14,7 @@ let resize = (change: () => void) => change();
 
 export const blobUrl = ({ blob }: Extract<Data, { blob: unknown }>, mark?: string) => `/blob/${thread}/${encodeURIComponent(blob.id)}${mark ? `/${mark}` : ""}`;
 export const fileUrl = (path: string) => `/file/${thread}/${encodeURIComponent(path)}`;
+export const videoBlobUrl = (id: string) => `/video/blob/${thread}/${encodeURIComponent(id)}`;
 
 export function setThread(next: Id) {
   thread = next;

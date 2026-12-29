@@ -19,6 +19,7 @@ use tokio::{
 const FILES_AT_ONCE: usize = 8;
 const ATTACHED_AT_ONCE: usize = 32;
 const PREVIEWS_AT_ONCE: usize = 32;
+const VIDEO_AT_ONCE: usize = 16;
 const WAITS_ITS_TURN: Duration = Duration::from_secs(20);
 const STALLS_FOR: Duration = Duration::from_secs(60);
 
@@ -27,6 +28,7 @@ pub struct Room {
     files: Arc<Semaphore>,
     attached: Arc<Semaphore>,
     previews: Arc<Semaphore>,
+    video: Arc<Semaphore>,
 }
 
 impl Default for Room {
@@ -35,6 +37,7 @@ impl Default for Room {
             files: Arc::new(Semaphore::new(FILES_AT_ONCE)),
             attached: Arc::new(Semaphore::new(ATTACHED_AT_ONCE)),
             previews: Arc::new(Semaphore::new(PREVIEWS_AT_ONCE)),
+            video: Arc::new(Semaphore::new(VIDEO_AT_ONCE)),
         }
     }
 }
@@ -44,6 +47,7 @@ impl Room {
         let its = match wanted {
             Wanted::Attached { .. } | Wanted::Light { .. } => self.attached,
             Wanted::Preview { .. } => self.previews,
+            Wanted::Video { .. } => self.video,
             Wanted::Linked { .. } | Wanted::Enclosed { .. } => self.files,
         };
         let turn = timeout(WAITS_ITS_TURN, its.acquire_owned()).await;

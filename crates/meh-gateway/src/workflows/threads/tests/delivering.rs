@@ -1075,6 +1075,7 @@ impl Queue {
             blob,
             from: 0,
             mark: String::new(),
+            len: None,
         };
         let sent = soon(get_blob(self.home.gateway.clone(), who, asked)).await?;
         Ok(to_bytes(sent.body, usize::MAX).await.unwrap().to_vec())

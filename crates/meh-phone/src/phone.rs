@@ -1315,7 +1315,9 @@ impl Actor {
                     text,
                 });
             }
-            Ask::Served { path, of } => return self.serves(id, of, &path),
+            Ask::Served { path, of, range } => {
+                return self.serves(id, of, &path, range.as_deref());
+            }
             Ask::Frame { path, of } => return self.frame(id, of, &path),
             Ask::Jump { typed } => self.jump(typed),
             Ask::Skills {

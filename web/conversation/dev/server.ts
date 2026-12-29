@@ -77,6 +77,39 @@ export async function serve({ port = 0 } = {}) {
       if (!html || !("text" in html)) return reply(404, "text/plain", "No such frame");
       return framed(block?.type === "resource" ? beforeShown + html.text : html.text, (block?.type === "app" && block.hosts) || undefined);
     }
+    if (url.pathname.startsWith("/video/")) {
+      const parts = url.pathname.split("/").slice(1);
+      const id = decodeURIComponent(parts[3] ?? "");
+      const part = parts.slice(4).join("/");
+      if (id.startsWith("cleared-")) return reply(410, "text/plain", "Cleared");
+      if (part === "info.json") {
+        return reply(
+          200,
+          "application/json",
+          JSON.stringify({
+            mode: "hls",
+            duration: 30,
+            width: 1920,
+            height: 1080,
+            has_audio: true,
+            segment_duration: 4,
+            segments: 8,
+            variants: [
+              { id: "360p", label: "360p", width: 640, height: 360, bandwidth: 896_000, codecs: "avc1.4d401e,mp4a.40.2" },
+              { id: "480p", label: "480p", width: 854, height: 480, bandwidth: 1_628_000, codecs: "avc1.4d401f,mp4a.40.2" },
+              { id: "720p", label: "720p", width: 1280, height: 720, bandwidth: 3_328_000, codecs: "avc1.64001f,mp4a.40.2" },
+              { id: "source", label: "1080p", width: 1920, height: 1080, bandwidth: 6_128_000, codecs: "avc1.64002a,mp4a.40.2" },
+            ],
+            size: 32_000_000,
+            mime: "video/mp4",
+          }),
+        );
+      }
+      if (part === "poster.jpg") {
+        return void readFile(here("pawn.png")).then((body) => reply(200, "image/png", body));
+      }
+      return reply(404, "text/plain", "No such video part");
+    }
     if (url.pathname.startsWith("/file/")) {
       const encoded = url.pathname.split("/").slice(3).join("/");
       const path = decodeURIComponent(encoded);

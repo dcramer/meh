@@ -196,6 +196,8 @@ pub enum Ask {
         path: String,
         #[serde(default)]
         of: Option<PageOf>,
+        #[serde(default)]
+        range: Option<String>,
     },
     Frame {
         path: String,

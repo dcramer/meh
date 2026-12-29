@@ -1007,9 +1007,9 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "file_show",
-        about: "Deliver files inline in the conversation (Markdown reports, images, .glb 3D \
-                models, CSV, JSON, code, audio; max 50 MB/call). Markdown links open sibling \
-                files included in the same call.",
+        about: "Deliver files inline in the conversation (Markdown reports, images, video, \
+                .glb 3D models, CSV, JSON, code, audio; max 50 MB/call). Markdown links open \
+                sibling files included in the same call.",
         arguments: &[
             argument("files", Kind::List, "Paths of files to deliver together")
                 .required()

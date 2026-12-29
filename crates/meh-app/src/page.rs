@@ -6,7 +6,7 @@ use meh_app_web::{
 };
 use meh_client::{
     client_state::ClientState,
-    conversation::{Around, Conversation, Framed, Own, Serves, View, Wants},
+    conversation::{Around, Conversation, Framed, Own, ServedMedia, Serves, View, Wants},
     thread_cache::ThreadCache,
     webview_inbound::Place,
     webview_outbound::{Host, Platform},
@@ -372,9 +372,21 @@ pub fn missing(status: u16) -> Response<Cow<'static, [u8]>> {
     answer(status, "text/plain", None, Cow::Borrowed(b"Not here."))
 }
 
-fn blob_answer(mime: &str, bytes: Vec<u8>) -> Response<Cow<'static, [u8]>> {
-    let policy = Some("default-src 'none'; sandbox".into());
-    answer(200, mime, policy, bytes.into())
+fn media_answer(served: ServedMedia) -> Response<Cow<'static, [u8]>> {
+    let mut response = Response::builder()
+        .status(served.status)
+        .header("Content-Type", served.mime)
+        .header("X-Content-Type-Options", "nosniff")
+        .header("Cache-Control", "no-store")
+        .header("Content-Security-Policy", "default-src 'none'; sandbox")
+        .header("Content-Length", served.bytes.len().to_string());
+    if served.accept_ranges {
+        response = response.header("Accept-Ranges", "bytes");
+    }
+    if let Some(range) = served.content_range {
+        response = response.header("Content-Range", range);
+    }
+    response.body(served.bytes.into()).unwrap_or_default()
 }
 
 const HTML: &str = "text/html; charset=utf-8";
@@ -393,9 +405,13 @@ fn serve_page(serves: Serves) -> Serve {
         if path == "/" {
             return responder.respond(its_page(meh_pages::CONVERSATION));
         }
-        serves.media(path, |found| {
+        let range = request
+            .headers()
+            .get("range")
+            .and_then(|value| value.to_str().ok());
+        serves.media_range(path, range, |found| {
             responder.respond(match found {
-                Ok((mime, bytes)) => blob_answer(&mime, bytes),
+                Ok(served) => media_answer(served),
                 Err(not_shown) => missing(not_shown.status()),
             });
         });

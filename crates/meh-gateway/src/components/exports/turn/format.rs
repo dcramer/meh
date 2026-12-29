@@ -58,6 +58,7 @@ fn files(card: &Card) -> impl Iterator<Item = Value> {
         let modality = match Kind::of_type(&its.mime) {
             Kind::Picture => "image",
             Kind::Sound => "audio",
+            Kind::Video => "video",
             _ => "document",
         };
         file(modality, &its.mime, &its.data, Some(&card.name))

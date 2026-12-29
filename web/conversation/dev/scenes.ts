@@ -1083,6 +1083,18 @@ export function scenes(now: number): Record<string, Scene> {
       [2, { kind: "agent_message", id: "a1", content: text("Both are in `assets/`. Press one to turn it.") }],
       [2, { kind: "turn_finished", outcome: "finished", usage }],
     ], now),
+    video: scene("Telescope Simulator Trailer v2", [
+      [9, { kind: "user_message", id: "u1", device: DESK, content: text("Render the 30s trailer at 1080p60 and show it here.") }],
+      [9, { kind: "turn_started" }],
+      [4, { kind: "shown", by: "show", content: [{
+        type: "resource",
+        uri: "meh://shown/telescope_trailer_30s.mp4",
+        mime: "video/mp4",
+        data: { blob: { id: "video-trailer", bytes: 32_000_000, text: false } },
+      }] }],
+      [2, { kind: "agent_message", id: "a1", content: text("Trailer v2 is rendered at 1080p60. Press play to watch inline, or open it in the side panel.") }],
+      [2, { kind: "turn_finished", outcome: "finished", usage }],
+    ], now),
     board: scene("Sensor hub board", [
       [9, { kind: "user_message", id: "u1", device: DESK, content: text("Route the sensor hub on two layers and show me.") }],
       [9, { kind: "turn_started" }],

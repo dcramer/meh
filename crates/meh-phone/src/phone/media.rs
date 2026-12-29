@@ -112,7 +112,13 @@ impl Actor {
         });
     }
 
-    pub(super) fn serves(&mut self, id: Option<u64>, of: Option<PageOf>, path: &str) {
+    pub(super) fn serves(
+        &mut self,
+        id: Option<u64>,
+        of: Option<PageOf>,
+        path: &str,
+        range: Option<&str>,
+    ) {
         let page = match &of {
             None => self.page_of(None),
             Some(PageOf::Thing(thing)) => self.page_of(Some(thing)),
@@ -126,12 +132,23 @@ impl Actor {
             self.handed.to_read_once.clone(),
             self.runtime.clone(),
         );
-        page.serves().media(path, move |found| {
+        page.serves().media_range(path, range, move |found| {
             let _here = runtime.enter();
             meh_telemetry::blocking(move || {
                 let served = match found {
-                    Ok((mime, bytes)) => match handed.over(&bytes) {
-                        Ok(picture) => Ok(json!({"mime": mime, "picture": picture})),
+                    Ok(served) => match handed.over(&served.bytes) {
+                        Ok(picture) => {
+                            let mut payload = json!({
+                                "mime": served.mime,
+                                "picture": picture,
+                                "status": served.status,
+                                "accept_ranges": served.accept_ranges,
+                            });
+                            if let Some(content_range) = served.content_range {
+                                payload["content_range"] = json!(content_range);
+                            }
+                            Ok(payload)
+                        }
                         Err(error) => Err(error.to_string()),
                     },
                     Err(not_shown) => Ok(json!({"status": not_shown.status()})),

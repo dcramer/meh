@@ -3653,3 +3653,75 @@ test("resource links in step results stay in the drawer, keep widgets reachable,
   );
   assert.deepEqual(keptLinks, ["Kept report", "Offline report"]);
 });
+
+test("a video card shows a poster and duration inline, plays inline with a quality picker, and opens in side panel or tab", async () => {
+  const { tab, scene } = await host.open("running");
+  const tell = teller(tab, scene);
+  await tell({
+    kind: "shown",
+    by: "show",
+    content: [
+      {
+        type: "resource",
+        uri: "meh://shown/telescope_trailer_30s.mp4",
+        mime: "video/mp4",
+        data: { blob: { id: "video-trailer", bytes: 32_000_000, text: false } },
+      },
+    ],
+  });
+  await tab.run(`
+    await new Promise((resolve) => {
+      const check = () => {
+        const badge = document.querySelector('.video-badge');
+        if (badge && !badge.hidden && badge.textContent === '0:30') resolve(null);
+        else requestAnimationFrame(check);
+      };
+      check();
+    });
+  `);
+  const before = await tab.run<{
+    name: string;
+    duration: string;
+    hasPlay: boolean;
+    actions: string[];
+  }>(`
+    const card = document.querySelector('figure.card:has(.video-card)');
+    return {
+      name: card.querySelector('figcaption .name').textContent,
+      duration: card.querySelector('.video-badge').textContent,
+      hasPlay: !!card.querySelector('button.video-play'),
+      actions: [...card.querySelectorAll('figcaption .actions button')].map((b) => b.getAttribute('aria-label')),
+    };
+  `);
+  assert.equal(before.name, "telescope_trailer_30s.mp4");
+  assert.equal(before.duration, "0:30");
+  assert.equal(before.hasPlay, true);
+  assert.deepEqual(before.actions, [
+    "Open telescope_trailer_30s.mp4 in side panel",
+    "Open telescope_trailer_30s.mp4 in new tab",
+    "Save telescope_trailer_30s.mp4",
+  ]);
+
+  await tab.run(`document.querySelector('figure.card:has(.video-card) button.video-play').click();`);
+  await tab.run(`
+    await new Promise((resolve) => {
+      const check = () => {
+        if (document.querySelector('figure.card:has(.video-card) select.video-quality')) resolve(null);
+        else requestAnimationFrame(check);
+      };
+      check();
+    });
+  `);
+  const playing = await tab.run<{ isPlaying: boolean; overlayHidden: boolean; options: string[] }>(`
+    const card = document.querySelector('figure.card:has(.video-card)');
+    const select = card.querySelector('select.video-quality');
+    return {
+      isPlaying: card.querySelector('.video-stage').classList.contains('is-playing'),
+      overlayHidden: card.querySelector('.video-overlay').hidden,
+      options: [...select.options].map((o) => o.value),
+    };
+  `);
+  assert.equal(playing.isPlaying, true);
+  assert.equal(playing.overlayHidden, true);
+  assert.deepEqual(playing.options, ["auto", "source", "720p", "480p", "360p"]);
+});

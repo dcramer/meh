@@ -175,7 +175,7 @@ proptest! {
             prop_assert!(kind != Kind::Html);
             prop_assert_eq!(its.data.is_words(), !matches!(
                 kind,
-                Kind::Picture | Kind::Model | Kind::Sound | Kind::File
+                Kind::Picture | Kind::Model | Kind::Sound | Kind::Video | Kind::File
             ));
         }
         if let Ok(its) = preview(&answer) {

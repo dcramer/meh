@@ -82,6 +82,7 @@ pub fn routes() -> Routes {
         .sends(files::get_blob)
         .sends(files::get_version)
         .sends(files::get_file)
+        .sends(files::get_video)
         .live::<FollowTerminal, _, _, _>(follow_terminal)
         .passed_on(screens::follow)
         .relay::<TypeInTerminal, _>()

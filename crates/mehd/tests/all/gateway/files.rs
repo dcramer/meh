@@ -392,6 +392,7 @@ async fn downloads(office: &Office, thread: ThreadId, link: &Path, had: Had) -> 
         link: link.display().to_string(),
         from: had.bytes,
         mark: had.mark,
+        len: had.len,
     };
     all_of(&office.remote, &asked).await
 }
@@ -474,6 +475,7 @@ async fn a_picture_in_the_first_message_has_a_blur_and_a_preview() {
         blob,
         from: 1000,
         mark: mark.clone(),
+        len: None,
     };
     let (about, rest) = all_of(&remote, &half).await;
     assert_eq!((about.from, &about.mark), (1000, &mark));
@@ -520,12 +522,14 @@ async fn a_file_another_thread_sent_downloads_from_the_device_it_is_on() {
     let had = Had {
         bytes: 1000,
         mark: about.mark.clone(),
+        len: None,
     };
     let (rest, got) = downloads(&office, child, app, had).await;
     assert_eq!((rest.from, &got[..]), (1000, &big[1000..]));
     let changed = Had {
         bytes: 1000,
         mark: "another".into(),
+        len: None,
     };
     let (again, got) = downloads(&office, child, app, changed).await;
     assert_eq!((again.from, got.len()), (0, big.len()), "it starts over");
@@ -537,6 +541,7 @@ async fn a_file_another_thread_sent_downloads_from_the_device_it_is_on() {
         link: beside.display().to_string(),
         from: 0,
         mark: String::new(),
+        len: None,
     };
     let refused = soon(office.remote.app.passed(&asked)).await;
     let Err(why) = refused else {
@@ -960,6 +965,7 @@ async fn threads_open_referenced_artifact_files_without_exposing_meh_internals()
             link: shot.display().to_string(),
             from: 0,
             mark: String::new(),
+            len: None,
         },
     )
     .await;
@@ -1824,6 +1830,7 @@ async fn mcp_resource_snapshots_open_safely_and_reuse_across_disconnects() {
             link: place.path.clone(),
             from: 0,
             mark: String::new(),
+            len: None,
         })
         .await
         .unwrap();
@@ -2255,6 +2262,7 @@ async fn a_big_file_passes_the_gateway_in_little_memory() {
         link: big.display().to_string(),
         from: 0,
         mark: String::new(),
+        len: None,
     };
     let mut coming = office.remote.app.passed(&asked).await.unwrap();
     let (mut got, mut most) = (0, before);
@@ -2265,4 +2273,130 @@ async fn a_big_file_passes_the_gateway_in_little_memory() {
     assert_eq!(got, GIB);
     let grew = (most - before) / 1024 / 1024;
     println!("1 GiB passed, and memory grew by at most {grew} MB");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn linked_files_support_byte_ranges_and_adaptive_hls_video_streaming() {
+    use meh_link::api::files::GetVideo;
+
+    let office = linked().await;
+    let child = child_of(&office, json!([])).await;
+
+    let data: Vec<u8> = (0..10_000_u32).map(|i| (i % 251) as u8).collect();
+    let bin = office.remote.net.dir.join("range.bin");
+    fs::write(&bin, &data).unwrap();
+    let see_bin = format!("See {}", bin.display());
+    soon(office.uses("thread_send", json!({"thread": child, "message": see_bin})))
+        .await
+        .unwrap()
+        .unwrap();
+    settled(office.remote.local_device.worker()).await;
+
+    let (about, slice) = all_of(
+        &office.remote,
+        &GetFile {
+            thread: child,
+            link: bin.display().to_string(),
+            from: 1000,
+            mark: String::new(),
+            len: Some(256),
+        },
+    )
+    .await;
+    assert_eq!(about.size, data.len() as u64);
+    assert_eq!(about.from, 1000);
+    assert_eq!(about.len, Some(256));
+    assert_eq!(slice, data[1000..1256]);
+
+    let has_ffmpeg = std::process::Command::new("ffmpeg")
+        .arg("-version")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if !has_ffmpeg {
+        return;
+    }
+
+    let mp4 = office.remote.net.dir.join("trailer.mp4");
+    let status = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=640x360:rate=15:duration=5",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            "-movflags",
+            "+faststart",
+        ])
+        .arg(&mp4)
+        .status()
+        .unwrap();
+    assert!(status.success(), "ffmpeg should generate test mp4");
+
+    let see_mp4 = format!("Local copy: {}", mp4.display());
+    soon(office.uses("thread_send", json!({"thread": child, "message": see_mp4})))
+        .await
+        .unwrap()
+        .unwrap();
+    settled(office.remote.local_device.worker()).await;
+
+    let fetch_part = |part: &str| {
+        let asked = GetVideo {
+            thread: child,
+            blob: None,
+            link: Some(mp4.display().to_string()),
+            part: part.to_owned(),
+        };
+        let remote = &office.remote;
+        async move { all_of(remote, &asked).await }
+    };
+
+    let (info_about, info_bytes) = fetch_part("info.json").await;
+    assert_eq!(info_about.mime, "application/json");
+    let info: serde_json::Value = serde_json::from_slice(&info_bytes).unwrap();
+    assert_eq!(info["mode"], "hls");
+    assert_eq!(info["width"], 640);
+    assert_eq!(info["height"], 360);
+    assert!(info["segments"].as_u64().unwrap() >= 2);
+    let rung = info["variants"][0]["id"].as_str().unwrap().to_owned();
+
+    let (poster_about, poster_bytes) = fetch_part("poster.jpg").await;
+    assert_eq!(poster_about.mime, "image/jpeg");
+    assert!(poster_bytes.starts_with(&[0xff, 0xd8]), "JPEG magic bytes");
+
+    let (master_about, master_bytes) = fetch_part("master.m3u8").await;
+    assert_eq!(master_about.mime, "application/vnd.apple.mpegurl");
+    let master_text = String::from_utf8(master_bytes).unwrap();
+    assert!(master_text.contains("#EXT-X-VERSION:7"));
+    assert!(master_text.contains(&format!("v/{rung}/index.m3u8")));
+
+    let (init_about, init_bytes) = fetch_part(&format!("v/{rung}/init.mp4")).await;
+    assert_eq!(init_about.mime, "video/mp4");
+    assert!(init_bytes.len() > 100);
+
+    let (seg_about, seg_bytes) = fetch_part(&format!("v/{rung}/seg-0.m4s")).await;
+    assert_eq!(seg_about.mime, "video/iso.segment");
+    assert!(seg_bytes.len() > 100);
+
+    let bad = office
+        .remote
+        .app
+        .passed(&GetVideo {
+            thread: child,
+            blob: None,
+            link: Some(mp4.display().to_string()),
+            part: "../etc/passwd".into(),
+        })
+        .await;
+    assert!(bad.is_err());
 }

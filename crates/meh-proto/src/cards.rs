@@ -14,6 +14,7 @@ pub enum Kind {
     Html,
     App,
     Sound,
+    Video,
     Prose,
     Table,
     Chart,
@@ -137,11 +138,12 @@ mod tests {
             let kind = Kind::of_file(&its.r#type, &its.uri, its.is_words);
             assert_eq!(kind, its.kind, "{} {}", its.r#type, its.uri);
             assert!(
-                artifact::Kind::File != kind.thing() || matches!(kind, Kind::Sound | Kind::File)
+                artifact::Kind::File != kind.thing()
+                    || matches!(kind, Kind::Sound | Kind::Video | Kind::File)
             );
         }
         assert!(Kind::Picture.has_preview() && Kind::Model.has_preview());
-        assert!(!Kind::Html.has_preview());
+        assert!(!Kind::Video.has_preview() && !Kind::Html.has_preview());
     }
 
     #[test]
@@ -153,6 +155,9 @@ mod tests {
             ("pawn.glb", Some("model/gltf-binary")),
             ("clip.wav", Some("audio/wav")),
             ("voice.mp3", Some("audio/mpeg")),
+            ("trailer.mp4", Some("video/mp4")),
+            ("clip.mov", Some("video/quicktime")),
+            ("demo.webm", Some("video/webm")),
             ("report.html?v=1", Some("text/html")),
             ("notes.md#top", Some("text/markdown")),
             ("data.csv", Some("text/csv")),

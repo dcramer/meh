@@ -5,6 +5,8 @@
   { "type": "text/html;profile=mcp-app", "uri": "a.html", "is_words": true, "kind": "html" },
   { "type": "application/xhtml+xml", "uri": "a", "is_words": true, "kind": "html" },
   { "type": "audio/mpeg", "uri": "a.mp3", "is_words": false, "kind": "sound" },
+  { "type": "video/mp4", "uri": "a.mp4", "is_words": false, "kind": "video" },
+  { "type": "video/quicktime", "uri": "a.mov", "is_words": false, "kind": "video" },
   { "type": "text/markdown", "uri": "a", "is_words": true, "kind": "prose" },
   { "type": "text/plain", "uri": "file:///work/README.md?v=2#top", "is_words": true, "kind": "prose" },
   { "type": "application/octet-stream", "uri": "a.md", "is_words": false, "kind": "file" },

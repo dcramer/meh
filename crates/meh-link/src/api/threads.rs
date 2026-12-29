@@ -90,6 +90,8 @@ pub struct ThreadsThere {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub makes_light: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub streams_video: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub knows_edits: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub hears_of_others: bool,
@@ -418,6 +420,8 @@ pub struct GetBlob {
     pub from: u64,
     #[serde(default)]
     pub mark: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub len: Option<u64>,
 }
 
 endpoint!(GetBlob: GET "/v2/threads/{thread}/blobs/{blob}" (thread, blob), Read => Passed);

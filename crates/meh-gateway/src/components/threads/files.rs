@@ -14,7 +14,9 @@ use axum::{
 use meh_daemon_common::media::{Found, Its};
 use meh_link::{
     api::{
-        files::{ABOUT, About, GetEnclosed, GetFile, Had, Wanted},
+        files::{
+            ABOUT, About, GetEnclosed, GetFile, GetVideo, Had, VideoPart, VideoSource, Wanted,
+        },
         threads::{GetBlob, GetVersion, ThreadsThere, Version},
     },
     icons::sum_of,
@@ -23,18 +25,27 @@ use meh_link::{
 use meh_proto::id::{BlobId, ThreadId};
 
 fn in_memory(blob: BlobId, mime: String, bytes: Vec<u8>, had: &Had) -> (About, Body) {
+    let size = bytes.len() as u64;
     let mark = sum_of(&bytes);
-    let is_the_same = had.mark == mark && had.bytes <= bytes.len() as u64;
+    let is_range = had.len.is_some();
+    let is_the_same = (had.mark == mark || (is_range && had.mark.is_empty())) && had.bytes <= size;
     let from = if is_the_same { had.bytes } else { 0 };
+    let len = if is_range {
+        had.len.map(|l| l.min(size.saturating_sub(from)))
+    } else {
+        None
+    };
+    let end = from + len.unwrap_or_else(|| size.saturating_sub(from));
     let about = About {
         name: blob.to_string(),
         mime,
-        size: bytes.len() as u64,
+        size,
         mark,
         from,
+        len,
         is_original: false,
     };
-    let left = Bytes::from(bytes).slice(from as usize..);
+    let left = Bytes::from(bytes).slice(from as usize..end as usize);
     (about, left.into())
 }
 
@@ -50,8 +61,13 @@ pub async fn get_blob(gateway: Gateway, caller: Caller, asked: GetBlob) -> Resul
         blob,
         from,
         mark,
+        len,
     } = asked;
-    let had = Had { bytes: from, mark };
+    let had = Had {
+        bytes: from,
+        mark,
+        len,
+    };
     let queued =
         gateway.with(|core| queued_messages::read_attachment(&core.view(), thread, blob))?;
     if let Some((mime, bytes)) = queued {
@@ -75,7 +91,11 @@ pub(super) async fn get_version(
         from,
         mark,
     } = asked;
-    let had = Had { bytes: from, mark };
+    let had = Had {
+        bytes: from,
+        mark,
+        len: None,
+    };
     if let Some(its) = queued_attachment_version(&gateway, thread, blob, version).await? {
         let (mut about, body) = in_memory(blob, its.mime, its.bytes, &had);
         about.is_original = its.is_original;
@@ -132,12 +152,68 @@ pub(super) async fn get_file(gateway: Gateway, caller: Caller, asked: GetFile) -
         link,
         from,
         mark,
+        len,
     } = asked;
     let device = gateway.with(|core| where_it_runs(&core.view(), thread))?;
-    let had = Had { bytes: from, mark };
+    let had = Had {
+        bytes: from,
+        mark,
+        len,
+    };
     let wanted = Wanted::Linked { thread, link };
     let its = passes(&gateway, Some(&caller), device, wanted, had).await?;
     Ok(described(its))
+}
+
+pub(super) async fn get_video(gateway: Gateway, caller: Caller, asked: GetVideo) -> Result<Sent> {
+    let GetVideo {
+        thread,
+        blob,
+        link,
+        part,
+    } = asked;
+    if VideoPart::parse(&part).is_none() {
+        return Err(GatewayError::from(RpcError::new(
+            RpcErrorKind::Other,
+            "invalid video stream path",
+        )));
+    }
+    let (source, is_blob) = match (blob, link) {
+        (Some(blob), None) => (VideoSource::Attached { blob }, true),
+        (None, Some(link)) if !link.is_empty() => (VideoSource::Linked { link }, false),
+        _ => {
+            return Err(GatewayError::from(RpcError::new(
+                RpcErrorKind::Other,
+                "name either a blob or a file",
+            )));
+        }
+    };
+    let device = gateway.with(|core| {
+        let view = core.view();
+        let device = where_it_runs(&view, thread)?;
+        let supports = view
+            .index()
+            .workers
+            .get(&device)
+            .is_some_and(|info| info.threads.streams_video);
+        if !supports {
+            let why = "that device doesn't stream video yet. Update meh there";
+            return Err(GatewayError::from(RpcError::new(RpcErrorKind::TooOld, why)));
+        }
+        Ok(device)
+    })?;
+    let is_immutable = is_blob && part != "info.json";
+    let wanted = Wanted::Video {
+        thread,
+        source,
+        part,
+    };
+    let its = passes(&gateway, Some(&caller), device, wanted, Had::default()).await?;
+    Ok(if is_immutable {
+        for_good(its)
+    } else {
+        described(its)
+    })
 }
 
 pub async fn enclosed(gateway: &Gateway, asked: GetEnclosed) -> Result<(About, Body)> {
@@ -149,7 +225,11 @@ pub async fn enclosed(gateway: &Gateway, asked: GetEnclosed) -> Result<(About, B
         mark,
     } = asked;
     let device = gateway.with(|core| where_it_runs(&core.view(), thread))?;
-    let had = Had { bytes: from, mark };
+    let had = Had {
+        bytes: from,
+        mark,
+        len: None,
+    };
     let wanted = Wanted::Enclosed {
         thread,
         parcel,

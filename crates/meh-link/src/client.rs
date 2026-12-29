@@ -997,6 +997,7 @@ fn whole_from_an_older_one(response: &Response) -> Option<About> {
         size: response.content_length()?,
         mark: String::new(),
         from: 0,
+        len: None,
         is_original: false,
     })
 }

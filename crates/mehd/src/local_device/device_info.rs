@@ -56,6 +56,7 @@ impl DeviceInfo {
                 streams_files: true,
                 makes_previews: true,
                 makes_light: true,
+                streams_video: true,
                 knows_edits: true,
                 hears_of_others: true,
                 follows_several_prs: true,

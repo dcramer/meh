@@ -4,7 +4,7 @@ use axum::body::{Body, Bytes};
 use meh_daemon_common::{formatting::error_string, http_stream::file_range_body};
 use meh_link::{
     api::{
-        files::{About, UNKNOWN_KIND, Wanted},
+        files::{About, UNKNOWN_KIND, VideoPart, VideoSource, Wanted},
         gateway_rpc::SendFile,
         threads::Version,
     },
@@ -75,10 +75,12 @@ impl Outgoing {
         }
     }
 
-    fn from(self, from: u64) -> Body {
+    fn range(self, from: u64, len: Option<u64>) -> Body {
+        let avail = self.size.saturating_sub(from);
+        let end = from + len.map_or(avail, |len| len.min(avail));
         match self.is {
-            Is::AFile(file) => file_range_body(file, from..self.size),
-            Is::InMemory(bytes) => bytes.slice(from as usize..).into(),
+            Is::AFile(file) => file_range_body(file, from..end),
+            Is::InMemory(bytes) => bytes.slice(from as usize..end as usize).into(),
         }
     }
 }
@@ -87,17 +89,32 @@ impl LocalDevice {
     pub(super) async fn send_file(&self, asked: SendFile) -> Result<About, RpcError> {
         let SendFile { file, had, to } = asked;
         let its = self.outgoing(file).await?;
-        let is_the_same = had.mark == its.mark && had.bytes <= its.size;
+        let is_range = had.len.is_some();
+        let (from, len) = if is_range {
+            if had.bytes >= its.size && (had.mark.is_empty() || had.mark == its.mark) {
+                (its.size, Some(0))
+            } else if had.mark.is_empty() || had.mark == its.mark {
+                let from = had.bytes;
+                let len = had.len.map(|l| l.min(its.size.saturating_sub(from)));
+                (from, len)
+            } else {
+                (0, had.len.map(|l| l.min(its.size)))
+            }
+        } else {
+            let is_the_same = had.mark == its.mark && had.bytes <= its.size;
+            (if is_the_same { had.bytes } else { 0 }, None)
+        };
         let about = About {
             name: its.name.clone(),
             mime: its.mime.clone(),
             size: its.size,
             mark: its.mark.clone(),
             is_original: its.is_original,
-            from: if is_the_same { had.bytes } else { 0 },
+            from,
+            len,
         };
         let gateway_client = self.gateway_client().ok_or(NO_GATEWAY)?;
-        let body = its.from(about.from);
+        let body = its.range(about.from, about.len);
         tokio::spawn(async move { gateway_client.forward_stream(&to, body).await });
         Ok(about)
     }
@@ -113,6 +130,63 @@ impl LocalDevice {
             is_original: its.is_original,
             ..Outgoing::in_memory(blob.to_string(), its.mime, its.bytes)
         })
+    }
+
+    async fn video(
+        &self,
+        thread: ThreadId,
+        source: VideoSource,
+        part: &str,
+    ) -> Result<Outgoing, RpcError> {
+        let part = VideoPart::parse(part)
+            .ok_or_else(|| RpcError::new(RpcErrorKind::Other, "invalid video stream path"))?;
+        match source {
+            VideoSource::Linked { link } => {
+                let linked = self.linked(thread, &link).await?;
+                let exported = self
+                    .take(thread, &linked, LARGEST_COPIED)
+                    .await?
+                    .map_err(why_not)?;
+                let is_copy = exported.is_copy();
+                let path = exported.path().to_owned();
+                let p_meta = path.clone();
+                let (size, mark, mime) = meh_telemetry::blocking(move || {
+                    let meta = p_meta.metadata()?;
+                    let size = meta.len();
+                    let mark = if is_copy {
+                        sum_of(&p_meta)?
+                    } else {
+                        mark_of(&meta)
+                    };
+                    let mime = sniff_mime(&p_meta).unwrap_or_else(|| UNKNOWN_KIND.to_owned());
+                    Ok::<_, io::Error>((size, mark, mime))
+                })
+                .await
+                .map_err(error_string)?
+                .map_err(error_string)?;
+                let key = format!("file:{thread}:{link}:{mark}");
+                let served = self
+                    .0
+                    .videos
+                    .serve_file(key, path, is_copy, size, mime, part)
+                    .await?;
+                drop(exported);
+                Ok(Outgoing::in_memory(served.name, served.mime, served.bytes))
+            }
+            VideoSource::Attached { blob } => {
+                let gone = || RpcError::new(RpcErrorKind::Gone, "that file is gone");
+                let (mime, bytes) = self.worker().blob(thread, blob)?.ok_or_else(gone)?;
+                let size = bytes.len() as u64;
+                let mark = icons::sum_of(&bytes);
+                let key = format!("blob:{thread}:{blob}:{mark}");
+                let served = self
+                    .0
+                    .videos
+                    .serve_bytes(key, bytes, size, mime, part)
+                    .await?;
+                Ok(Outgoing::in_memory(served.name, served.mime, served.bytes))
+            }
+        }
     }
 
     async fn outgoing(&self, file: Wanted) -> Result<Outgoing, RpcError> {
@@ -133,6 +207,11 @@ impl LocalDevice {
             }
             Wanted::Preview { thread, blob } => self.version(thread, blob, Version::Preview).await,
             Wanted::Light { thread, blob } => self.version(thread, blob, Version::Light).await,
+            Wanted::Video {
+                thread,
+                source,
+                part,
+            } => self.video(thread, source, &part).await,
             Wanted::Enclosed {
                 thread,
                 parcel,

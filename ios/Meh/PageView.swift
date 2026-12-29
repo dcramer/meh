@@ -45,6 +45,8 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
             WKUserScript(source: Self.withoutWaysOut, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         controller.add(self, name: "ipc")
         configuration.userContentController = controller
+        configuration.allowsInlineMediaPlayback = true
+        configuration.mediaTypesRequiringUserActionForPlayback = []
         configuration.setURLSchemeHandler(self, forURLScheme: "meh")
         configuration.setURLSchemeHandler(self, forURLScheme: "meh-app")
         let page = HeldPage(frame: .zero, configuration: configuration)
@@ -223,8 +225,12 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
             let page = Bundle.main.url(forResource: isHtml ? "frame" : "conversation", withExtension: "html")
             let body = page.flatMap { try? Data(contentsOf: $0) } ?? Data("No page.".utf8)
             respond(task, status: 200, mime: "text/html; charset=utf-8", body: body, policy: nil)
-        } else if !isHtml, ["/preview/", "/light/", "/blob/", "/file/"].contains(where: path.hasPrefix) {
-            answer(task, asking: ["ask": "served", "path": path, "of": whose]) { found in
+        } else if !isHtml, ["/preview/", "/light/", "/blob/", "/file/", "/video/"].contains(where: path.hasPrefix) {
+            var ask: [String: Any] = ["ask": "served", "path": path, "of": whose]
+            if let range = task.request.value(forHTTPHeaderField: "Range") {
+                ask["range"] = range
+            }
+            answer(task, asking: ask) { found in
                 (found["mime"] as? String).map { ($0, "default-src 'none'; sandbox") }
             }
         } else {
@@ -243,7 +249,18 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
             let found = try? await gateway.askObject(asking)
             guard stopped.remove(id) == nil else { return }
             if let found, let kind = kind(found), let bytes = Data.handed(found["picture"]) ?? (found["bytes"] as? String).flatMap({ Data(base64Encoded: $0) }) {
-                respond(task, status: 200, mime: kind.mime, body: bytes, policy: kind.policy)
+                let status = found["status"] as? Int ?? 200
+                let contentRange = found["content_range"] as? String
+                let acceptRanges = found["accept_ranges"] as? Bool ?? false
+                respond(
+                    task,
+                    status: status,
+                    mime: kind.mime,
+                    body: bytes,
+                    policy: kind.policy,
+                    contentRange: contentRange,
+                    acceptRanges: acceptRanges
+                )
             } else {
                 missing(task, status: found?["status"] as? Int ?? 404)
             }
@@ -258,14 +275,25 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
         stopped.insert(ObjectIdentifier(task))
     }
 
-    private func respond(_ task: any WKURLSchemeTask, status: Int, mime: String, body: Data, policy: String?) {
+    private func respond(
+        _ task: any WKURLSchemeTask,
+        status: Int,
+        mime: String,
+        body: Data,
+        policy: String?,
+        contentRange: String? = nil,
+        acceptRanges: Bool = false
+    ) {
         guard let url = task.request.url else { return }
         var headers = [
             "Content-Type": mime,
+            "Content-Length": String(body.count),
             "X-Content-Type-Options": "nosniff",
             "Cache-Control": "no-store",
         ]
         if let policy { headers["Content-Security-Policy"] = policy }
+        if acceptRanges { headers["Accept-Ranges"] = "bytes" }
+        if let contentRange { headers["Content-Range"] = contentRange }
         let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)
         guard let response else { return }
         task.didReceive(response)

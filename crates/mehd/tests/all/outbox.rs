@@ -438,6 +438,7 @@ fn a_picture_arrives_whole_once_after_a_quit_and_a_lost_reply() {
         blob: *id,
         from: 0,
         mark: String::new(),
+        len: None,
     };
     let came = atlas.handle().block_on(async {
         let mut coming = app.link.passed(&asked).await.unwrap();

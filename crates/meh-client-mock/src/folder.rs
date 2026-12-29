@@ -123,6 +123,7 @@ pub fn whole(mime: String, bytes: Vec<u8>) -> Pretends {
         size: bytes.len() as u64,
         mark: sum_of(&bytes),
         from: 0,
+        len: None,
         is_original: false,
     };
     Pretends {
@@ -154,6 +155,7 @@ pub fn passes(path: &str) -> Option<Pretends> {
         size,
         mark: "mock".to_owned(),
         from: 0,
+        len: None,
         is_original: false,
     };
     Some(Pretends {

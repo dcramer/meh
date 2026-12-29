@@ -167,6 +167,7 @@ A thread's own
   GetThread
   GetThreadUsage
   GetVersion
+  GetVideo
   InterruptThread
   KeepNote
   KeepThread

@@ -87,8 +87,10 @@ fn away_since_ms(index: &Index, listed: &Listed) -> Option<u64> {
 mod files;
 #[cfg(test)]
 mod tests;
+mod video;
 
 use files::{LinkedFiles, file_uri, parse_url, shown_path, wait_for};
+pub use video::ServedMedia;
 
 const DRAW: &str = "draw";
 const GONE: &str = "it isn't there anymore";
@@ -280,6 +282,7 @@ const NOT_HERE: &str = "There's no such page here";
 pub enum NotShown {
     Cleared,
     NoPreview,
+    RangeNotSatisfiable,
     NotNow,
 }
 
@@ -288,6 +291,7 @@ impl NotShown {
         match self {
             Self::Cleared => 410,
             Self::NoPreview => 422,
+            Self::RangeNotSatisfiable => 416,
             Self::NotNow => 404,
         }
     }
@@ -319,7 +323,94 @@ impl Serves {
         path: &str,
         then: impl FnOnce(Result<(String, Vec<u8>), NotShown>) + Send + 'static,
     ) {
+        self.media_range(path, None, move |found| {
+            then(found.map(|served| (served.mime, served.bytes)))
+        });
+    }
+
+    pub fn media_range(
+        &self,
+        path: &str,
+        range: Option<&str>,
+        then: impl FnOnce(Result<ServedMedia, NotShown>) + Send + 'static,
+    ) {
+        let range = range.map(str::to_owned);
+        if let Some(req) = video::parse_video_url(path) {
+            let asked = {
+                let open = self.lock();
+                match req {
+                    video::VideoRequest::File { linked, part } => {
+                        let is_its = open.thread == Some(linked.thread);
+                        open.link.clone().filter(|_| is_its).map(|link| {
+                            (
+                                link,
+                                linked.thread,
+                                meh_link::api::files::VideoSource::Linked { link: linked.path },
+                                part,
+                            )
+                        })
+                    }
+                    video::VideoRequest::Blob { thread, blob, part } => {
+                        if let Some(source) = open.sending.blob(blob) {
+                            let mime = source.mime().to_owned();
+                            drop(open);
+                            if part == "info.json" {
+                                let info = serde_json::json!({
+                                    "mode": "range",
+                                    "duration": 0.0,
+                                    "width": 0,
+                                    "height": 0,
+                                    "has_audio": false,
+                                    "segment_duration": 4.0,
+                                    "segments": 0,
+                                    "variants": [],
+                                    "size": 0,
+                                    "mime": mime,
+                                });
+                                return then(Ok(ServedMedia::ok(
+                                    "application/json".to_owned(),
+                                    info.to_string().into_bytes(),
+                                )));
+                            }
+                            return then(Err(NotShown::NoPreview));
+                        }
+                        let is_its = open.thread == Some(thread);
+                        let source = match open.files.by_id(blob) {
+                            Some(linked) => {
+                                meh_link::api::files::VideoSource::Linked { link: linked.path }
+                            }
+                            None => meh_link::api::files::VideoSource::Attached { blob },
+                        };
+                        open.link
+                            .clone()
+                            .filter(|_| is_its)
+                            .map(|link| (link, thread, source, part))
+                    }
+                }
+            };
+            let Some((link, thread, source, part)) = asked else {
+                return then(Err(NotShown::NotNow));
+            };
+            link.clone().spawn(async move {
+                then(video::fetch_video_part(&link, thread, source, part, range).await);
+            });
+            return;
+        }
         if let Some(linked) = parse_url(path) {
+            if let Some(range) = range {
+                let asked = {
+                    let open = self.lock();
+                    let is_its = open.thread == Some(linked.thread);
+                    open.link.clone().filter(|_| is_its)
+                };
+                let Some(link) = asked else {
+                    return then(Err(NotShown::NotNow));
+                };
+                link.clone().spawn(async move {
+                    then(video::fetch_file_range(&link, linked, &range).await);
+                });
+                return;
+            }
             let asked = {
                 let mut open = self.lock();
                 let is_its = open.thread == Some(linked.thread);
@@ -333,7 +424,9 @@ impl Serves {
                 return then(Err(NotShown::NotNow));
             };
             link.spawn(async move {
-                let asked = wait_for(rx).await.map(|it| (it.mime, it.bytes));
+                let asked = wait_for(rx)
+                    .await
+                    .map(|it| ServedMedia::ok(it.mime, it.bytes));
                 then(asked.map_err(NotShown::from));
             });
             return;
@@ -345,7 +438,9 @@ impl Serves {
         };
         enum AskedMedia {
             Blob(Link, Asked<Picture>),
+            BlobRange(Link, ThreadId, meh_proto::id::BlobId, String),
             File(Link, tokio::sync::watch::Receiver<Now>),
+            FileRange(Link, Linked, String),
         }
         let asked = {
             let mut open = self.lock();
@@ -355,9 +450,9 @@ impl Serves {
                     drop(open);
                     return then(Err(NotShown::NoPreview));
                 }
-                if let Some(bytes) = source.in_memory() {
+                if let Some((mime, bytes)) = source.in_memory() {
                     drop(open);
-                    return then(Ok(bytes));
+                    return then(video::slice_bytes(mime, bytes, range.as_deref()));
                 }
                 let is_its = open.thread == Some(which.thread);
                 let link = open.link.clone().filter(|_| is_its);
@@ -379,22 +474,39 @@ impl Serves {
                     let fetch_link = link.clone();
                     link.spawn(async move {
                         match meh_telemetry::blocking(read).await {
-                            Ok(Ok(bytes)) => then(Ok(bytes)),
+                            Ok(Ok((mime, bytes))) => {
+                                then(video::slice_bytes(mime, bytes, range.as_deref()))
+                            }
                             Ok(Err(Some(err))) => then(Err(err)),
                             Ok(Err(None)) | Err(_) if which.mark.is_some() => {
-                                let asked = match is_preview {
-                                    true => serves_fallback.copies.preview(&fetch_link, which),
-                                    false => serves_fallback.copies.whole(&fetch_link, which),
-                                };
-                                let asked = asked.await.map(|it| (it.mime, it.bytes));
-                                then(asked.map_err(NotShown::from));
+                                if !is_preview && let Some(range) = range {
+                                    then(
+                                        video::fetch_blob_range(
+                                            &fetch_link,
+                                            which.thread,
+                                            which.blob,
+                                            &range,
+                                        )
+                                        .await,
+                                    );
+                                } else {
+                                    let asked = match is_preview {
+                                        true => serves_fallback.copies.preview(&fetch_link, which),
+                                        false => serves_fallback.copies.whole(&fetch_link, which),
+                                    };
+                                    let asked =
+                                        asked.await.map(|it| ServedMedia::ok(it.mime, it.bytes));
+                                    then(asked.map_err(NotShown::from));
+                                }
                             }
                             Ok(Err(None)) | Err(_) => then(Err(NotShown::NotNow)),
                         }
                     });
                 } else {
                     std::thread::spawn(move || match read() {
-                        Ok(bytes) => then(Ok(bytes)),
+                        Ok((mime, bytes)) => {
+                            then(video::slice_bytes(mime, bytes, range.as_deref()))
+                        }
                         Err(Some(err)) => then(Err(err)),
                         Err(None) => then(Err(NotShown::NotNow)),
                     });
@@ -415,17 +527,25 @@ impl Serves {
                         return then(Err(NotShown::NoPreview));
                     }
                 }
-                link.map(|link| {
-                    let rx = open.files.hold(&link, linked, false);
-                    AskedMedia::File(link, rx)
+                link.map(|link| match range {
+                    Some(range) if !is_preview => AskedMedia::FileRange(link, linked, range),
+                    _ => {
+                        let rx = open.files.hold(&link, linked, false);
+                        AskedMedia::File(link, rx)
+                    }
                 })
             } else {
-                link.map(|link| {
-                    let asked = match is_preview {
-                        true => self.copies.preview(&link, which),
-                        false => self.copies.whole(&link, which),
-                    };
-                    AskedMedia::Blob(link, asked)
+                link.map(|link| match range {
+                    Some(range) if !is_preview => {
+                        AskedMedia::BlobRange(link, which.thread, which.blob, range)
+                    }
+                    _ => {
+                        let asked = match is_preview {
+                            true => self.copies.preview(&link, which),
+                            false => self.copies.whole(&link, which),
+                        };
+                        AskedMedia::Blob(link, asked)
+                    }
                 })
             }
         };
@@ -433,14 +553,26 @@ impl Serves {
             None => then(Err(NotShown::NotNow)),
             Some(AskedMedia::Blob(link, asked)) => {
                 link.spawn(async move {
-                    let asked = asked.await.map(|it| (it.mime, it.bytes));
+                    let asked = asked.await.map(|it| ServedMedia::ok(it.mime, it.bytes));
                     then(asked.map_err(NotShown::from));
+                });
+            }
+            Some(AskedMedia::BlobRange(link, thread, blob, range)) => {
+                link.clone().spawn(async move {
+                    then(video::fetch_blob_range(&link, thread, blob, &range).await);
                 });
             }
             Some(AskedMedia::File(link, rx)) => {
                 link.spawn(async move {
-                    let asked = wait_for(rx).await.map(|it| (it.mime, it.bytes));
+                    let asked = wait_for(rx)
+                        .await
+                        .map(|it| ServedMedia::ok(it.mime, it.bytes));
                     then(asked.map_err(NotShown::from));
+                });
+            }
+            Some(AskedMedia::FileRange(link, linked, range)) => {
+                link.clone().spawn(async move {
+                    then(video::fetch_file_range(&link, linked, &range).await);
                 });
             }
         }

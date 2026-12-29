@@ -19,11 +19,12 @@ import { picture } from "./image.ts";
 import { prose } from "./markdown.ts";
 import { sound } from "./audio.ts";
 import { table } from "./table.ts";
+import { video } from "./video.ts";
 
 const ONLY_ITS_NAME: Component = { draws: () => null };
 
 const COMPONENTS: Record<Kind, Component> = {
-  picture, model, html, app, sound, prose, table, chart, diff, data, code,
+  picture, model, html, app, sound, video, prose, table, chart, diff, data, code,
   link: ONLY_ITS_NAME,
   file: ONLY_ITS_NAME,
 };

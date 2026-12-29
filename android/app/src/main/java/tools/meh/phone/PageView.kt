@@ -105,6 +105,7 @@ class WebPage(
             setGeolocationEnabled(false)
             cacheMode = WebSettings.LOAD_NO_CACHE
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            mediaPlaybackRequiresUserGesture = false
         }
         CookieManager.getInstance().setAcceptCookie(false)
         webViewClient = PageClient(gateway, of) {
@@ -244,21 +245,37 @@ private class PageClient(val gateway: Gateway, val of: String, val crashed: () -
             return null
         }
         if (request.method != "GET") return missing()
+        val range = request.requestHeaders?.entries
+            ?.firstOrNull { it.key.equals("range", ignoreCase = true) }
+            ?.value
         val frame = url.scheme == "meh-app" && url.authority == "frame"
         val ask = when {
             frame -> json("ask" to "frame", "path" to path, "of" to of.ifEmpty { null })
-            url.scheme == "meh" && url.authority == "page" && listOf("/preview/", "/light/", "/blob/", "/file/").any(path::startsWith) ->
-                json("ask" to "served", "path" to path, "of" to of.ifEmpty { null })
+            url.scheme == "meh" && url.authority == "page" && listOf("/preview/", "/light/", "/blob/", "/file/", "/video/").any(path::startsWith) ->
+                json("ask" to "served", "path" to path, "of" to of.ifEmpty { null }, "range" to range)
             else -> return missing()
         }
         return runCatching {
             val found = runBlocking { withTimeout(30_000) { gateway.request(ask) as JSONObject } }
-            if (found.has("status")) return missing(found.getInt("status"))
             if (frame) {
+                if (!found.has("bytes")) return missing(found.optInt("status", 404))
                 val bytes = Base64.decode(found.getString("bytes"), Base64.DEFAULT)
                 return response("text/html", bytes.inputStream(), found.getString("policy"))
             }
-            response(found.getString("mime"), File(found.getString("picture")).inputStream(), "default-src 'none'; sandbox")
+            if (!found.has("picture")) return missing(found.optInt("status", 404))
+            val file = File(found.getString("picture"))
+            val status = found.optInt("status", 200)
+            val contentRange = found.optString("content_range").ifEmpty { null }
+            val acceptRanges = found.optBoolean("accept_ranges", false)
+            response(
+                found.getString("mime"),
+                file.inputStream(),
+                "default-src 'none'; sandbox",
+                status = status,
+                contentRange = contentRange,
+                acceptRanges = acceptRanges,
+                contentLength = file.length()
+            )
         }.getOrElse { missing() }
     }
 
@@ -267,13 +284,25 @@ private class PageClient(val gateway: Gateway, val of: String, val crashed: () -
         return WebResourceResponse("text/plain", "utf-8", status, reason, emptyMap(), reason.byteInputStream())
     }
 
-    private fun response(mime: String, body: InputStream, policy: String? = null): WebResourceResponse {
+    private fun response(
+        mime: String,
+        body: InputStream,
+        policy: String? = null,
+        status: Int = 200,
+        contentRange: String? = null,
+        acceptRanges: Boolean = false,
+        contentLength: Long? = null
+    ): WebResourceResponse {
         val headers = mutableMapOf(
             "X-Content-Type-Options" to "nosniff",
             "Cache-Control" to "no-store",
             "Permissions-Policy" to "camera=(), microphone=(), geolocation=(), clipboard-read=(), clipboard-write=()"
         )
         if (policy != null) headers["Content-Security-Policy"] = policy
-        return WebResourceResponse(mime, if (mime.startsWith("text/")) "utf-8" else null, 200, "OK", headers, body)
+        if (acceptRanges) headers["Accept-Ranges"] = "bytes"
+        if (contentRange != null) headers["Content-Range"] = contentRange
+        if (contentLength != null) headers["Content-Length"] = contentLength.toString()
+        val reason = if (status == 206) "Partial Content" else "OK"
+        return WebResourceResponse(mime, if (mime.startsWith("text/")) "utf-8" else null, status, reason, headers, body)
     }
 }

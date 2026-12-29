@@ -223,6 +223,8 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "viewer-many", scene: "gallery", height: 760, do: `[...document.querySelectorAll(".tile")].at(-1).click()` },
   { name: "viewer-zoomed", scene: "gallery", height: 760, do: `document.querySelectorAll(".several .tile")[0].click(); ${atRest} document.querySelector(".viewer [title='Zoom in']").click(); document.querySelector(".viewer [title='Zoom in']").click()` },
   { name: "picture-in-panel", scene: "gallery", height: 760, do: `meh.hear({ tell: "only", thread: THREAD, at: { seq: 1, index: 0 }, block: ${JSON.stringify(shot(1))} })` },
+  { name: "video", scene: "video", height: 640 },
+  { name: "video-playing", scene: "video", height: 640, do: `document.querySelector(".video-play")?.click()` },
   { name: "widgets", scene: "widgets", height: 640 },
   { name: "widgets-rows", scene: "widgets", height: 680, do: `document.querySelector(".widget-nav[aria-label='Previous widget']").click()` },
   { name: "widgets-picker", scene: "widgets", height: 680, do: `document.querySelector(".widget-picker-trigger").click()` },

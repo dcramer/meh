@@ -168,6 +168,7 @@ async fn file(State(seen): State<Arc<Seen>>, Query(asked): Query<Value>) -> Resp
         size,
         mark: file.mark.clone(),
         from,
+        len: None,
         is_original: false,
     };
     let rest = &file.bytes[from as usize..];

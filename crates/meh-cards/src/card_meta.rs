@@ -149,7 +149,8 @@ pub fn file(uri: &str, answer: &Value) -> Result<File, String> {
             })
         }
         Kind::Sound if got.data.is_words() => Err("is text, not a sound".to_owned()),
-        Kind::Sound | Kind::File => Ok(got.file()),
+        Kind::Video if got.data.is_words() => Err("is text, not a video".to_owned()),
+        Kind::Sound | Kind::Video | Kind::File => Ok(got.file()),
         Kind::App
         | Kind::Link
         | Kind::Prose
