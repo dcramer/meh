@@ -55,24 +55,53 @@ final class LayoutTests: PhoneTests {
         phone.gone(sidebar, "the sidebar, swiped away after scrolling")
     }
 
-    func testSubthreadsShowOnlyWhileTheirFamilyIsOpen() {
+    func testOpeningASubthreadFromOverviewKeepsOnlyTheParentInTheSidebar() {
         let phone = Phone(paired: true, look: "dark", mock: "crowd")
-        let (parent, child, other) = (
-            "Add unit conversions to calc",
-            "Check temperature offsets",
-            "Document the new units"
-        )
-        phone.shown(phone.row(parent), "the parent thread")
-        XCTAssertFalse(phone.row(child).exists, "subthreads stay hidden until their family opens")
-        phone.shoot("family-hidden")
+        let parent = "Add unit conversions to calc"
+        let child = "Parse compound units"
+        let sibling = "Document the new units"
+        let grandchild = "Check temperature offsets"
+
+        func nativeRow(_ title: String) -> XCUIElement {
+            phone.app.buttons.matching(NSPredicate(format: "identifier == %@", title)).firstMatch
+        }
+
+        func checkSidebar(selected: Bool) {
+            let row = phone.shown(nativeRow(parent), "the parent in the sidebar")
+            XCTAssertEqual(row.isSelected, selected, "the parent row follows the open thread")
+            XCTAssertFalse(nativeRow(child).exists)
+            XCTAssertFalse(nativeRow(sibling).exists)
+            XCTAssertFalse(nativeRow(grandchild).exists)
+        }
+
+        let hasColumns = phone.hasColumns
+        checkSidebar(selected: false)
         phone.openThread(parent)
-        if !phone.hasColumns { phone.swipeFromLeftEdge() }
-        phone.shown(phone.row(child), "the first subthread, once the parent is open")
-        phone.shown(phone.row(other), "another subthread, once the parent is open")
-        phone.shoot("family-open")
-        phone.row(child).tap()
-        if !phone.hasColumns { phone.swipeFromLeftEdge() }
-        phone.shown(phone.row(other), "siblings stay visible while a subthread is open")
+        phone.showSidebar()
+        checkSidebar(selected: true)
+        phone.shoot("parent-selected")
+        if !hasColumns { phone.openThread(parent) }
+
+        phone.tap("Overview")
+        phone.shown(phone.text(saying: "Subthreads"), "the subthreads in Overview")
+        phone.shown(nativeRow(sibling), "the other direct child")
+        let subthread = phone.shown(nativeRow(child), "the subthread to open")
+        phone.shoot("subthreads-in-overview")
+        subthread.tap()
+        let parentLink = phone.shown(phone.named("Back to \(parent)"), "the subthread's link to its parent")
+        let heading = XCUIDevice.shared.hinge == nil ? parentLink : phone.named("Heading")
+        XCTAssertTrue(heading.label.contains(child))
+        phone.shoot("subthread-open")
+
+        if !hasColumns {
+            phone.tap("Overview")
+            phone.shown(nativeRow(grandchild), "the nested subthread").tap()
+            phone.shown(phone.named("Back to \(child)"), "the link back to the child outside Overview").tap()
+            phone.shown(parentLink, "the child again")
+            phone.showSidebar()
+        }
+        checkSidebar(selected: true)
+        phone.shoot("parent-still-selected")
     }
 
     func testSwipingFromTheEdgePopsAPushedScreenBeforeOpeningTheSidebar() throws {
