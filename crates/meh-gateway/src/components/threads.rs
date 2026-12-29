@@ -53,7 +53,7 @@ pub use queued_messages::{
 };
 #[cfg(test)]
 pub use reading::read_trail;
-pub use reading::{PAGE, drop_old_trails, keeps_trail, list_events, list_turns};
+pub use reading::{drop_old_trails, keeps_trail, list_events, list_turns};
 pub use requests::routes;
 pub use store::{
     DELETIONS_BY_WORKER, HELD_FOR_STARTS_TOO, HELD_MESSAGES, TRAILS, WHY_NOT_SENT,

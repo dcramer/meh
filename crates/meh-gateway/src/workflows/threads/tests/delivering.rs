@@ -908,26 +908,6 @@ async fn an_agents_message_from_after_the_archiving_goes_though_the_link_dropped
 }
 
 #[tokio::test]
-async fn an_older_device_isnt_told_twice_what_an_agent_wrote() {
-    let mut queue = Queue::while_its_off();
-    queue.has_a_parent_elsewhere();
-    queue.home.is_older = true;
-    queue.comes_back_at(5);
-    queue.home.says_hello(&queue.home.near, true);
-    queue.is_at(5);
-    queue.home.is_off();
-    queue.tells(10, "First").await;
-    queue.comes_back_at(5);
-    queue.comes().await;
-    queue.home.is_off();
-    meh_testing::comes_to_rest().await;
-    let why = Some("It may have arrived.".to_owned());
-    assert_eq!(queue.why_not(), [why]);
-    queue.comes_back_at(5);
-    queue.nothing_comes().await;
-}
-
-#[tokio::test]
 async fn an_agents_message_waits_for_its_device_to_be_let_back_in() {
     let mut queue = Queue::while_its_off();
     let far = queue.home.far.id;

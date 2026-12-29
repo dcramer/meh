@@ -1,6 +1,6 @@
 use super::{
     delivering,
-    sending::{GIVES_UP_AFTER, hears_once, is_restarting, notes},
+    sending::{GIVES_UP_AFTER, is_restarting, notes},
     threads_changed, worker_reports,
 };
 use crate::{
@@ -34,7 +34,6 @@ pub async fn answer_question(
         may_go_on(&view, thread)?;
         let goes = Goes {
             device,
-            hears_once: hears_once(&view, device),
             is_restarting: is_restarting(&view, device),
             is_typed: is_typed(&view, &asked),
         };
@@ -59,17 +58,12 @@ pub async fn answer_question(
             Reached::Answered(Err(_)) if is_restarting(&core.view(), goes.device) => false,
             Reached::Answered(told) => return told.map(drop),
         };
-        if may_be_there && !goes.hears_once {
-            let name = core.view().index().state.device_name(goes.device);
-            return Err(GatewayError::CutOff(name));
-        }
         holds(core, &caller, asked, goes.is_typed, may_be_there)
     })
 }
 
 struct Goes {
     device: DeviceId,
-    hears_once: bool,
     is_restarting: bool,
     is_typed: bool,
 }

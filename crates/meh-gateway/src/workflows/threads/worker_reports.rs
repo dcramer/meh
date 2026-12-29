@@ -84,11 +84,7 @@ pub fn folders_are(core: &mut Core, worker: DeviceId, its: Vec<(ThreadId, There)
     Ok(())
 }
 
-pub fn has_folders(
-    core: &mut Core,
-    worker: DeviceId,
-    has: BTreeMap<ThreadId, There>,
-) -> Result<()> {
+fn has_folders(core: &mut Core, worker: DeviceId, has: BTreeMap<ThreadId, There>) -> Result<()> {
     let its = threads::folders_on(&core.view(), worker, has);
     folders_are(core, worker, its)
 }

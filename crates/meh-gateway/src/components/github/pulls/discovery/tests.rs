@@ -59,12 +59,6 @@ impl Desk {
         }
     }
 
-    fn info() -> WorkerInfo {
-        let mut info = WorkerInfo::default();
-        info.threads.tells_of_each = true;
-        info
-    }
-
     fn there(pushed: &[(ThreadId, &str, Pushed)]) -> BTreeMap<ThreadId, There> {
         let its = pushed.iter().map(|(thread, branch, pushed)| {
             let there = There {
@@ -85,7 +79,7 @@ impl Desk {
         let its = there.keys();
         let its = its.map(|id| (*id, (self.project.into(), summary.clone())));
         let hello = Report::Hello {
-            info: Self::info(),
+            info: WorkerInfo::default(),
             threads: its.collect(),
             there,
             projects: BTreeMap::new(),
@@ -283,7 +277,7 @@ async fn it_isnt_asked_for_a_device_that_may_not_know_or_a_thread_put_away() {
     desk.bench.edits(works).unwrap();
     desk.bench.edits(in_group(Some("Home"))).unwrap();
     desk.has(&without(), &its);
-    let mut says = Desk::info();
+    let mut says = WorkerInfo::default();
     let remote = "https://github.com/acme/api".to_owned();
     says.projects.remotes = [(project, remote)].into();
     desk.worker

@@ -252,35 +252,6 @@ async fn whoever_may_not_write_any_more_doesnt_answer_either() {
 }
 
 #[tokio::test]
-async fn an_older_device_isnt_told_twice() {
-    let mut queue = Queue::that_asks();
-    queue.home.is_older = true;
-    queue.comes_back_asking(5);
-    queue.home.says_hello(&queue.home.near, true);
-    let its = [(queue.home.start.id, queue.asks(5))];
-    queue.home.has(&queue.home.near, &its);
-    let going = queue.says_about(asked(), queue.phone, "Left");
-    queue.comes().await;
-    queue.home.is_off();
-    let told = soon(going).await.unwrap();
-    assert!(matches!(told, Err(GatewayError::CutOff(_))), "{told:?}");
-    assert_eq!(queue.held_answer(), None);
-    queue.comes_back_asking(5);
-
-    queue.home.is_off();
-    queue.says(queue.phone, "The hall").await.unwrap();
-    queue.comes_back_asking(5);
-    queue.comes().await;
-    queue.home.is_off();
-    meh_testing::comes_to_rest().await;
-    let words = vec![Block::text("The hall")];
-    let why = Some("It may have arrived.".to_owned());
-    assert_eq!(queue.words_not_sent(), [(words, why)]);
-    queue.comes_back_asking(5);
-    queue.nothing_comes().await;
-}
-
-#[tokio::test]
 async fn a_question_opens_again_if_its_answer_wasnt_taken() {
     let mut queue = Queue::that_asks();
     queue.says(queue.phone, "New thread").await.unwrap();

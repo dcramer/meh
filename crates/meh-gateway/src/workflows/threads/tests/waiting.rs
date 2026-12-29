@@ -144,18 +144,6 @@ async fn a_device_that_takes_a_thread_over_hears_all_that_waits_for_it() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_message_isnt_kept_for_a_device_that_would_get_it_twice() {
-    let mut home = Home::new();
-    home.is_not_updated();
-    let writing = tokio::spawn(home.writes(None));
-    home.near.is_asked(message(*WRITTEN)).await;
-    home.is_off();
-    let lost = writing.await.unwrap().unwrap_err();
-    assert!(matches!(lost, GatewayError::CutOff(_)), "{lost}");
-    assert!(home.held().is_empty());
-}
-
-#[tokio::test(start_paused = true)]
 async fn new_words_for_a_message_its_device_may_have_reach_it() {
     for is_delivered in [false, true] {
         let mut home = Home::new();
@@ -215,7 +203,7 @@ async fn a_message_its_device_may_have_is_removed_there_too() {
 #[tokio::test]
 async fn a_device_that_restarts_gets_what_waits_once_its_back() {
     let mut home = Home::new();
-    home.is_not_updated();
+    home.lists();
     home.works();
     home.is_off();
     home.writes(None).await.unwrap();
@@ -248,32 +236,16 @@ async fn a_device_that_restarts_gets_what_waits_once_its_back() {
 
 #[tokio::test(start_paused = true)]
 async fn a_message_thats_kept_after_a_try_is_logged_once() {
-    for is_older in [false, true] {
-        let mut home = Home::new();
-        if is_older {
-            home.is_not_updated();
-        } else {
-            home.lists();
-        }
-        let writing = tokio::spawn(home.writes(Some(4)));
-        if is_older {
-            let order = home.near.is_asked(is_reading).await;
-            let page = [Event {
-                seq: 5,
-                at_ms: 1,
-                kind: EventKind::Restored,
-            }];
-            home.near.answers(&home.gateway, order, &page);
-        } else {
-            home.near.is_asked(message(*WRITTEN)).await;
-        }
-        home.is_off();
-        writing.await.unwrap().unwrap();
-        assert_eq!(home.held(), ["Look again"]);
-        let audited = home.bench.audited();
-        let sent = audited.iter().filter(|it| it.contains("sent a message"));
-        assert_eq!(sent.count(), 1, "{audited:?}");
-    }
+    let mut home = Home::new();
+    home.lists();
+    let writing = tokio::spawn(home.writes(Some(4)));
+    home.near.is_asked(message(*WRITTEN)).await;
+    home.is_off();
+    writing.await.unwrap().unwrap();
+    assert_eq!(home.held(), ["Look again"]);
+    let audited = home.bench.audited();
+    let sent = audited.iter().filter(|it| it.contains("sent a message"));
+    assert_eq!(sent.count(), 1, "{audited:?}");
 }
 
 #[tokio::test]

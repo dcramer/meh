@@ -155,14 +155,9 @@ impl Home {
             online: true,
             ..WorkerInfo::default()
         };
-        info.threads.hears_once = !self.is_older;
-        info.threads.streams_files = !self.is_older;
-        info.threads.knows_edits = !self.is_older;
         info.threads.keeps_goals = !self.is_older;
         info.threads.runs_goal_actions = !self.is_older;
         info.threads.pauses_goals = !self.is_older;
-        info.threads.hears_of_others = !self.is_older;
-        info.threads.tells_of_each = !self.is_older;
         info.threads.starts_in_others = !self.is_older;
         info.threads.sets_parents = !self.is_older;
         info.threads.knows_replies = !self.is_older;
@@ -177,12 +172,6 @@ impl Home {
     fn starts(&self) -> JoinHandle<Result<DeviceId>> {
         let (gateway, start) = (self.gateway.clone(), self.start.clone());
         tokio::spawn(async move { starts(&gateway, None, start, None, None).await })
-    }
-
-    fn is_not_updated(&mut self) {
-        self.is_older = true;
-        self.says_hello(&self.near, true);
-        self.lists();
     }
 
     fn someone(&self) -> Caller {
@@ -344,48 +333,7 @@ async fn a_start_asked_for_again_goes_to_the_same_device_also_after_a_restart() 
 }
 
 #[tokio::test]
-async fn files_only_go_to_a_device_that_takes_them() {
-    let mut home = Home::new();
-    let its = home.start.id;
-    let parcel = || {
-        let (id, from) = (ParcelId::made_at(1), ThreadId::made_at(1));
-        let files = vec![];
-        Some(FileBundle { id, from, files })
-    };
-    home.is_older = true;
-    home.says_hello(&home.near, true);
-    let start = home.start.clone();
-    let refused = starts(&home.gateway, None, start, None, parcel()).await;
-    assert_eq!(kind(refused), RpcErrorKind::TooOld);
-    assert!(home.near.wasnt_asked(start_of(its)));
-
-    home.is_older = false;
-    home.says_hello(&home.near, false);
-    home.says_hello(&home.far, true);
-    let again = home.starts();
-    let order = home.far.is_asked(start_of(its)).await;
-    home.far.answers(&home.gateway, order, &its);
-    assert_eq!(soon(again).await.unwrap().unwrap(), home.far.id);
-
-    home.is_not_updated();
-    let said = Sent {
-        id: *WRITTEN,
-        content: vec![Block::text("Look")],
-        from: None,
-        asked_by: None,
-        seen: None,
-        reply_to: None,
-    };
-    let told = send_or_queue(&home.gateway, None, its, said, parcel());
-    assert_eq!(kind(told.await), RpcErrorKind::TooOld);
-    assert!(
-        home.near
-            .wasnt_asked(|what| matches!(what, GatewayRequest::Thread(_)))
-    );
-}
-
-#[tokio::test]
-async fn an_edit_gets_through_a_link_that_drops_and_only_to_a_device_that_knows_them() {
+async fn an_edit_gets_through_a_link_that_drops() {
     let mut home = Home::new();
     home.lists();
     let (message, edit) = (MessageId::made_at(1), EditId::made_at(1));
@@ -428,11 +376,6 @@ async fn an_edit_gets_through_a_link_that_drops_and_only_to_a_device_that_knows_
     let why = RpcError::new(RpcErrorKind::Taken, "the agent has it");
     home.near.refuses(&home.gateway, order, why);
     assert_eq!(kind(soon(sending).await.unwrap()), RpcErrorKind::Taken);
-
-    home.is_not_updated();
-    let refused = soon(begins(&home)).await.unwrap();
-    assert_eq!(kind(refused), RpcErrorKind::TooOld);
-    assert!(home.near.wasnt_asked(begin()));
 }
 
 #[tokio::test]
@@ -558,92 +501,26 @@ async fn an_agents_message_is_sent_again_as_the_same_when_the_link_drops() {
 }
 
 #[tokio::test]
-async fn an_agents_message_isnt_sent_again_to_a_device_that_would_hear_it_twice() {
+async fn a_second_try_waits_for_the_first() {
     let mut home = Home::new();
-    home.is_not_updated();
+    home.lists();
     let id = MessageId::made_at(4);
-    let sending = home.sends(None, id, None);
-    home.near.is_asked(message(id)).await;
-    home.link_drops();
-    let refused = soon(sending).await.unwrap().unwrap_err();
-    assert!(matches!(refused, GatewayError::CutOff(_)), "{refused}");
-    assert!(home.near.wasnt_asked(message(id)));
-}
-
-#[tokio::test]
-async fn what_waited_for_an_older_device_goes_unless_it_came_or_the_thread_moved_on() {
-    let (id, writer) = (MessageId::made_at(4), DeviceId::made_at(9));
-    let came = EventKind::UserMessage {
-        id,
-        content: vec![],
-        device: Some(writer),
-        queued: false,
-        from: None,
-        reply_to: None,
-    };
-    let archived = EventKind::archived(Archived::ByHand);
-    for (since, goes) in [
-        (None, Ok(true)),
-        (Some(came), Ok(false)),
-        (Some(archived), Err(RpcErrorKind::Archived)),
-    ] {
-        let mut home = Home::new();
-        home.is_not_updated();
-        let sending = home.sends(Some(home.someone()), id, Some(4));
-        let event = |kind| Event {
-            seq: 5,
-            at_ms: 1,
-            kind,
-        };
-        let page: Vec<_> = since.into_iter().map(event).collect();
-        let order = home.near.is_asked(is_reading).await;
-        home.near.answers(&home.gateway, order, &page);
-        if !page.is_empty() {
-            let order = home.near.is_asked(is_reading).await;
-            home.near.answers(&home.gateway, order, &json!([]));
-        }
-        if goes == Ok(true) {
-            let order = home.near.is_asked(message(id)).await;
-            home.near.answers(&home.gateway, order, &());
-        }
-        let sent = soon(sending).await.unwrap();
-        match goes {
-            Ok(_) => sent.unwrap(),
-            Err(why) => assert_eq!(kind(sent), why),
-        }
-        assert!(home.near.wasnt_asked(message(id)));
-    }
-}
-
-#[tokio::test]
-async fn a_second_try_waits_for_the_first_and_so_does_a_removal_on_an_older_device() {
-    for is_older in [false, true] {
-        let mut home = Home::new();
-        home.lists();
-        if is_older {
-            home.is_not_updated();
-        }
-        let id = MessageId::made_at(4);
-        let first = home.sends(Some(home.someone()), id, None);
-        let order = home.near.is_asked(message(id)).await;
-        let second = match is_older {
-            true => home.removes(id),
-            false => home.sends(Some(home.someone()), id, None),
-        };
-        meh_testing::comes_to_rest().await;
-        assert!(
-            home.near
-                .wasnt_asked(|what| matches!(what, GatewayRequest::Thread(_)))
-        );
-        home.near.answers(&home.gateway, order, &());
-        soon(first).await.unwrap().unwrap();
-        let order = home
-            .near
-            .is_asked(|what| matches!(what, GatewayRequest::Thread(_)));
-        let order = order.await;
-        home.near.answers(&home.gateway, order, &());
-        soon(second).await.unwrap().unwrap();
-    }
+    let first = home.sends(Some(home.someone()), id, None);
+    let order = home.near.is_asked(message(id)).await;
+    let second = home.sends(Some(home.someone()), id, None);
+    meh_testing::comes_to_rest().await;
+    assert!(
+        home.near
+            .wasnt_asked(|what| matches!(what, GatewayRequest::Thread(_)))
+    );
+    home.near.answers(&home.gateway, order, &());
+    soon(first).await.unwrap().unwrap();
+    let order = home
+        .near
+        .is_asked(|what| matches!(what, GatewayRequest::Thread(_)));
+    let order = order.await;
+    home.near.answers(&home.gateway, order, &());
+    soon(second).await.unwrap().unwrap();
 }
 
 #[tokio::test]

@@ -1,7 +1,5 @@
 use super::{
-    sending::{
-        GIVES_UP_AFTER, can_run_goal_command, check_reply, hears_once, is_restarting, knows_edits,
-    },
+    sending::{GIVES_UP_AFTER, can_run_goal_command, check_reply, is_restarting},
     starting::{can_start, starts_it},
     worker_reports::asks_again,
 };
@@ -62,8 +60,7 @@ pub fn delivers(view: &mut View, thread: ThreadId) {
     let Ok(on) = where_it_runs(view, thread) else {
         return;
     };
-    let needs_pause_sync =
-        threads::next_pause_sync(view, thread).is_some() && knows_edits(view, on);
+    let needs_pause_sync = threads::next_pause_sync(view, thread).is_some();
     let is_off = may_go_on(view, thread).is_err();
     let first = match is_off {
         true => view.index().first_in_line(thread).cloned(),
@@ -135,7 +132,6 @@ fn next(
     let Some(on) = available_worker(&view, thread) else {
         return Ok(None);
     };
-    let (pauses, hears_once) = (knows_edits(&view, on), hears_once(&view, on));
     let goes = |its, attached, what, send_reply_to| {
         let goes = Goes {
             its,
@@ -143,8 +139,6 @@ fn next(
             attached,
             what,
             on,
-            pauses,
-            hears_once,
         };
         Ok(Some(goes))
     };
@@ -155,7 +149,7 @@ fn next(
         let reply_to = its.reply_to.clone();
         return goes(its, attached, Goal::Changes, reply_to);
     }
-    if let Some(its) = threads::next_pause_sync(&view, thread).filter(|_| pauses) {
+    if let Some(its) = threads::next_pause_sync(&view, thread) {
         let reply_to = its.reply_to.clone();
         return goes(its, BTreeMap::new(), Goal::Pauses, reply_to);
     }
@@ -205,8 +199,6 @@ struct Goes {
     attached: BTreeMap<BlobId, Vec<u8>>,
     what: Goal,
     on: DeviceId,
-    pauses: bool,
-    hears_once: bool,
 }
 
 async fn tells(
@@ -294,7 +286,7 @@ impl Goes {
             message,
             edit: *edit,
         });
-        for command in begun.chain(left).filter(|_| self.pauses) {
+        for command in begun.chain(left) {
             let told = tells(gateway, self.at(), self.its.by, command).await?;
             if let Told::Away | Told::Lost = told {
                 return Ok(Told::Away);
@@ -307,7 +299,6 @@ impl Goes {
 struct Answers {
     its: HeldAnswer,
     on: DeviceId,
-    hears_once: bool,
 }
 
 fn next_answer(core: &mut Core, thread: ThreadId) -> Result<Option<Answers>> {
@@ -327,7 +318,6 @@ fn next_answer(core: &mut Core, thread: ThreadId) -> Result<Option<Answers>> {
     if threads::has_blocking_changes(&view, thread) {
         return Ok(None);
     }
-    let hears_once = hears_once(&view, on);
     let index = view.index();
     let all = threads::waiting_answers(index, thread).to_vec();
     let (may_go, may_not): (Vec<_>, Vec<_>) =
@@ -338,11 +328,7 @@ fn next_answer(core: &mut Core, thread: ThreadId) -> Result<Option<Answers>> {
         })?;
     }
     let its = may_go.into_iter().next();
-    Ok(its.map(|its| Answers {
-        its,
-        on,
-        hears_once,
-    }))
+    Ok(its.map(|its| Answers { its, on }))
 }
 
 async fn answers_all(gateway: &Gateway, thread: ThreadId) -> std::result::Result<bool, Failed> {
@@ -355,7 +341,6 @@ async fn answers_all(gateway: &Gateway, thread: ThreadId) -> std::result::Result
         let why = match tells(gateway, (thread, next.on), Some(its.by), command).await? {
             Told::Did => None,
             Told::Not(why) => Some(why),
-            Told::Lost if !next.hears_once => Some(NotSent::Refused("It may have arrived".into())),
             Told::Away | Told::Lost => return Ok(false),
         };
         let ends = |step: &mut Step| match why {
@@ -379,25 +364,16 @@ async fn delivers_all(gateway: Gateway, thread: ThreadId) -> Did {
             Goal::Changes => goes.changes_it(&gateway).await?,
             Goal::Pauses => goes.pauses_it(&gateway, &goes.its.paused_there).await?,
         };
-        let Goes {
-            its,
-            what,
-            hears_once,
-            ..
-        } = goes;
+        let Goes { its, what, .. } = goes;
         let reconcile_if_still_queued = what != Goal::Pauses && matches!(told, Told::Did);
         message_to_reconcile = reconcile_if_still_queued.then_some(its.id);
-        let may_have_arrived = its.from.is_some() && what == Goal::Sends && !hears_once;
         let told = match told {
-            Told::Lost if may_have_arrived => {
-                Told::Not(NotSent::Refused("It may have arrived".into()))
-            }
             Told::Away | Told::Lost => return Ok(Next::Never),
             told => told,
         };
         let ends = |step: &mut Step| match (told, what) {
             (Told::Did, Goal::Pauses) => threads::record_pause_sync(step, &its),
-            (Told::Did, Goal::Sends) if its.is_reworded && hears_once => Ok(()),
+            (Told::Did, Goal::Sends) if its.is_reworded => Ok(()),
             (Told::Did, _) => threads::settle_delivery(step, &its),
             (Told::Not(why), _) => threads::mark_not_sent(step, &its, why),
             (Told::Away | Told::Lost, _) => Ok(()),

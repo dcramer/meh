@@ -95,8 +95,7 @@ pub(super) async fn send_to_space(
         Ok::<_, GatewayError>(begins)
     })?;
     let by = Some(caller.device());
-    let passed =
-        passes_once_its_back(&gateway, by, owner, start.into(), GIVES_UP_AFTER, |_| true).await;
+    let passed = passes_once_its_back(&gateway, by, owner, start.into(), GIVES_UP_AFTER).await;
     let thread = read::<StartSpace>(passed.answer?)?;
     let noted = gateway.with(|core| {
         core.save(While::ItMoves, Keep::ForSure, |step| {

@@ -41,10 +41,7 @@ fn what_matters(listed: &Listed) -> (DeviceId, Status, Other) {
     (listed.worker, listed.status, is)
 }
 
-fn all_of_others(
-    index: &Index,
-    hears: impl Fn(DeviceId) -> bool,
-) -> Vec<(DeviceId, gateway_rpc::Others)> {
+fn all_of_others(index: &Index) -> Vec<(DeviceId, gateway_rpc::Others)> {
     let are_all_known = has_heard_from_all(index);
     let reaches = |own, other| placement::may_reach(&index.state, own, other);
     let mut all = vec![];
@@ -63,7 +60,7 @@ fn all_of_others(
             .get(&on)
             .is_some_and(|info| info.spaces.is_supported);
         let can_read = |its: &Listed| knows_spaces || its.target.space().is_none();
-        if waits.is_empty() || !hears(on) || !is_for(&index.state, on, listed.target) {
+        if waits.is_empty() || !is_for(&index.state, on, listed.target) {
             continue;
         }
         let is = |id: ThreadId| match index.threads.get(&id) {
@@ -93,12 +90,8 @@ pub fn tells_of_others(view: &mut View) {
         return;
     }
     let index = view.index();
-    let hears = |device| {
-        let info = index.workers.get(&device);
-        view.is_linked(device) && info.is_some_and(|info| info.threads.hears_of_others)
-    };
     let mut told = Told::new();
-    for (on, others) in all_of_others(index, hears) {
+    for (on, others) in all_of_others(index) {
         let Some(link) = view.link_to(on) else {
             continue;
         };

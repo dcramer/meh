@@ -6,8 +6,8 @@ use super::{
     for_agents::{self, AgentGateway},
     sync,
     threads::{
-        GIVES_UP_AFTER, folders_are, happened, has_folders, is_gone, left_a_trail, says,
-        says_hello, starts_what_waits,
+        GIVES_UP_AFTER, folders_are, happened, is_gone, left_a_trail, says, says_hello,
+        starts_what_waits,
     },
 };
 use crate::{
@@ -25,7 +25,7 @@ use crate::{
 };
 use meh_link::{
     api::{
-        KnownProject, Listed, News, Report, There, ThreadNews, WorkerInfo, agents::ModelsSaid,
+        KnownProject, Listed, News, Report, ThreadNews, WorkerInfo, agents::ModelsSaid,
         gateway_rpc, worker_rpc,
     },
     placement,
@@ -49,14 +49,13 @@ struct Brought {
 pub fn take(gateway: &Gateway, core: &mut Core, worker: DeviceId, report: Report) -> Result<()> {
     match report {
         Report::Hello {
-            mut info,
+            info,
             threads,
             projects,
             profiles,
             there,
             parts: _,
         } => {
-            let there = in_one(&mut info).unwrap_or(there);
             let used = threads.values().map(|(_, summary)| summary.profile);
             let chats = threads.values().filter_map(|(target, _)| target.chat());
             let brought = Brought {
@@ -81,12 +80,8 @@ pub fn take(gateway: &Gateway, core: &mut Core, worker: DeviceId, report: Report
                 tokio::spawn(asks_for_trails(gateway.clone(), (worker, link), left));
             }
         }
-        Report::Info { mut info } => {
-            let there = in_one(&mut info);
+        Report::Info { info } => {
             said_of_itself(core, worker, info, Brought::default(), Keep::Soon)?;
-            if let Some(there) = there {
-                has_folders(core, worker, there)?;
-            }
         }
         Report::Load { load } => core.view().show(News::Load { worker, load }),
         Report::Thread {
@@ -136,11 +131,6 @@ pub fn take(gateway: &Gateway, core: &mut Core, worker: DeviceId, report: Report
         _ => {}
     }
     Ok(())
-}
-
-fn in_one(info: &mut WorkerInfo) -> Option<BTreeMap<ThreadId, There>> {
-    let its = std::mem::take(&mut info.threads.in_one);
-    (!info.threads.tells_of_each).then(|| its.of_each())
 }
 
 async fn asks_for_trails(gateway: Gateway, (worker, link): (DeviceId, u64), left: Vec<ThreadId>) {

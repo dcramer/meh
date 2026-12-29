@@ -74,49 +74,6 @@ async fn a_device_that_comes_back_says_which_folders_it_has() {
 }
 
 #[tokio::test]
-async fn an_older_device_says_it_all_in_one_and_its_threads_get_it() {
-    let mut home = Home::new();
-    home.is_not_updated();
-    let (thread, its) = (home.start.id, on_branch("meh/fix-it"));
-    let mut info = home.gateway.index().workers[&home.near.id].clone();
-    let both = [(thread, "meh/fix-it"), (ThreadId::made_at(9), "meh/gone")];
-    let in_one = &mut info.threads.in_one;
-    in_one.branches = both.map(|(id, name)| (id, name.to_owned())).into();
-    in_one.pushed = [(thread, its.pushed.clone().unwrap())].into();
-    in_one.stale.insert(thread);
-    let shown = || home.gateway.index().workers[&home.near.id].threads.clone();
-    let now = There {
-        is_stale: true,
-        ..its
-    };
-    let says = |info: &WorkerInfo| {
-        let info = info.clone();
-        home.near.reports(&home.gateway, Report::Info { info });
-    };
-    says(&info);
-    assert_eq!(home.listed().there, now);
-    assert_eq!(shown().in_one, Default::default());
-
-    let comes_back = |info: &WorkerInfo| {
-        let its = [(thread, (home.project(), home.its()))];
-        home.near.reports(&home.gateway, hello(info.clone(), its));
-    };
-    comes_back(&info);
-    assert_eq!(home.listed().there, now);
-    assert_eq!(shown().in_one, Default::default());
-    let saved = home.bench.opened_again().index();
-    assert_eq!(
-        saved.workers[&home.near.id].threads.in_one,
-        Default::default()
-    );
-    assert_eq!(saved.threads[&thread].there.branch, now.branch);
-
-    info.threads.in_one = Default::default();
-    says(&info);
-    assert!(home.listed().there.is_plain());
-}
-
-#[tokio::test]
 async fn each_device_that_has_a_thread_has_a_folder_of_its_own() {
     let home = Home::new();
     home.lists();

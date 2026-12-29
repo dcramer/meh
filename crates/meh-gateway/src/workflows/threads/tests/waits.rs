@@ -208,18 +208,6 @@ async fn one_on_a_device_thats_heard_for_the_first_time_isnt_deleted_before_its_
 }
 
 #[tokio::test]
-async fn an_older_device_isnt_told() {
-    let mut home = Home::new();
-    home.is_older = true;
-    home.says_hello(&home.near, true);
-    let mut its = Waiting::on(home);
-    its.is(CHILD, true, 5);
-    its.begins(1, &[CHILD]);
-    its.is(CHILD, false, 6);
-    assert_eq!(its.heard(), []);
-}
-
-#[tokio::test]
 async fn it_hears_of_one_in_another_project_as_long_as_that_is_in_its_group() {
     let mut its = Waiting::on(Home::new());
     let web = ProjectId::made_at(2);

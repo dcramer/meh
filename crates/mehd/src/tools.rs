@@ -511,7 +511,7 @@ impl Tools {
                     let enroll = !waits_for_you.is_some_and(WaitsForYou::needs_a_person);
                     (sent(to, waits_for_you, enroll && is_child), enroll, None)
                 } else {
-                    let transfer = offer(local_device, thread, listed.target, files).await?;
+                    let transfer = offer(local_device, thread, files).await?;
                     let command = ThreadCommand::Send {
                         id: Some(id),
                         content: vec![words],
@@ -525,16 +525,7 @@ impl Tools {
                         command,
                         parcel: transfer.as_ref().map(|its| its.parcel.clone()),
                     };
-                    let left = match local_device
-                        .known_to_deduplicate_delivery(to, listed.target)
-                        .await
-                    {
-                        true => local_device.ask_with_retry(asked).await?,
-                        false if replayed => {
-                            return Err(CliError::from(REPLAYED_MAY_HAVE_HAPPENED));
-                        }
-                        false => local_device.ask(asked).await?,
-                    };
+                    let left = local_device.ask_with_retry(asked).await?;
                     match left.unwrap_or_default() {
                         left if left.is_held => (
                             is_held(to, &local_device.device_name(&listed)),
@@ -1776,16 +1767,10 @@ async fn tell_as_thread(
 async fn offer(
     local_device: &LocalDevice,
     thread: ThreadId,
-    target: ThreadTarget,
     files: Vec<TransferFile>,
 ) -> cli_error::Result<Option<ActiveTransfer>> {
     if files.is_empty() {
         return Ok(None);
-    }
-    let all = known_computers(local_device, target).await?;
-    if !all.iter().any(|computer| computer.streams_files) {
-        let why = "files can't go to another device yet. Update meh on the gateway first, then on this device and the other one";
-        return Err(CliError::refused(why));
     }
     Ok(Some(local_device.offer_transfer(thread, files).await?))
 }
@@ -2051,18 +2036,14 @@ async fn start(
     }
     let is_here = on == here;
     let (shared, from, transfer) = if is_in_another {
-        (
-            vec![],
-            None,
-            offer(local_device, parent, target, files).await?,
-        )
+        (vec![], None, offer(local_device, parent, files).await?)
     } else if is_here {
         let can_see = local_device.file_visibility(parent)?;
         let shared = local_device.share_files((new_id, can_see), &new_id.to_string(), &files)?;
         (shared, None, None)
     } else {
         let from = local_device.pack_thread_commits(parent).await?;
-        let transfer = offer(local_device, parent, target, files).await?;
+        let transfer = offer(local_device, parent, files).await?;
         (vec![], Some(from), transfer)
     };
     let prompt = Block::text(start.prompt);

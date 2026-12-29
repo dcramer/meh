@@ -277,7 +277,7 @@ mod tests {
     }
 
     fn as_its_sent() -> Value {
-        let (thread, project) = (ThreadId::made_at(1), ProjectId::made_at(2));
+        let project = ProjectId::made_at(2);
         let (profile, connector) = (ProfileId::made_at(3), ConnectorId::made_at(4));
         let named = |id: &dyn ToString, value: Value| json!({ id.to_string(): value });
         json!({
@@ -294,7 +294,6 @@ mod tests {
             "installing": ["claude"],
             "problems": ["the disk is nearly full"],
             "failed_agents": { "claude": { "why": "no network", "is_outdated": false } },
-            "stale": [thread],
             "disk_bytes": 9,
             "update": {
                 "version": "0.42.0", "problem": null,
@@ -304,11 +303,6 @@ mod tests {
             "line": null,
             "is_restarting": false,
             "is_proving": true,
-            "branches": named(&thread, json!("fix")),
-            "pushed": named(&thread, json!({ "commit": "0f", "turn": 7 })),
-            "left": named(&thread, json!([
-                { "id": "12", "name": "node server.js", "port": 5173, "since_ms": 7 }
-            ])),
             "connectors": named(&connector, json!({})),
             "machine": "m",
             "versions": { "codex": {} },

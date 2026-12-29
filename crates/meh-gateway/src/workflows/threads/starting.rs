@@ -1,8 +1,8 @@
 use super::{
     delivering,
     sending::{
-        Passed, can_run_goal_command, describes, hears_once, long_enough_for, may_get,
-        passes_if_its_there, passes_once_its_back,
+        Passed, can_run_goal_command, describes, long_enough_for, passes_if_its_there,
+        passes_once_its_back,
     },
 };
 use crate::{
@@ -105,14 +105,12 @@ fn places(
             if listed.is_none() {
                 agent_is_on(&view, Some(device), start.profile)?;
             }
-            may_get(index, device, parcel.as_ref())?;
             can_run_goal_command(index, device, &start.content, start.sender.as_ref())?;
             (device, habitat_on(device))
         }
         None => {
             let device = picks(&view, &start).map_err(RpcError::from)?;
             let habitat = habitat_on(device);
-            may_get(index, device, parcel.as_ref())?;
             can_run_goal_command(index, device, &start.content, start.sender.as_ref())?;
             core.save(While::ItsTheGateway, Keep::ForSure, |step| {
                 if start.parent.is_some() {
@@ -195,7 +193,7 @@ pub async fn starts(
 ) -> Result<DeviceId> {
     let goes = gateway.with(|core| places(core, start, from, parcel))?;
     let (device, order) = (goes.device, goes.order.clone());
-    let passed = passes_once_its_back(gateway, by, device, order, goes.within, |_| true).await;
+    let passed = passes_once_its_back(gateway, by, device, order, goes.within).await;
     gateway.with(|core| has_answered(core, &goes, passed))
 }
 
@@ -448,13 +446,10 @@ fn ended_with(
             saves(core, &mut |step| threads::forget(step, thread))?;
             Ok(())
         }
-        (Ok(on), _) => {
-            let its = threads::starting(&view, thread);
-            let is_the_same = its.is_some_and(|its| its.sent == Some(first.id));
-            let has_it = !was_tried || (is_the_same && !hears_once(&view, on));
+        (Ok(_), _) => {
             saves(core, &mut |step| {
                 threads::has_begun(step, thread)?;
-                match has_it {
+                match !was_tried {
                     true => threads::settle_delivery(step, first),
                     false => Ok(()),
                 }

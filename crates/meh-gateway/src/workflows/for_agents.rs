@@ -6,7 +6,7 @@ mod tests;
 pub use agent_gateway::AgentGateway;
 
 use super::{
-    threads::{is_below_another_project, starts_in_others, streams_files},
+    threads::{is_below_another_project, starts_in_others},
     wanted_skills,
 };
 use crate::{
@@ -251,7 +251,7 @@ fn known_computers(index: &Index, target: ThreadTarget) -> Vec<KnownComputer> {
     let all = placement::computers(index, target).into_iter();
     let known = |its: Computer| KnownComputer {
         gone_ms: index.device(its.id).seen_ms,
-        streams_files: streams_files(index, its.id),
+        streams_files: true,
         starts_in_others: starts_in_others(index, its.id),
         its,
     };
@@ -286,10 +286,9 @@ fn known_threads(
     };
     let its = its.filter(|(id, listed)| is_in_reach(id, listed.target) && is_asked(id));
     let known = |(id, listed): (&ThreadId, &Listed)| {
-        let worker = index.workers.get(&listed.worker);
         let known = KnownThread {
             listed: listed.clone(),
-            hears_once: worker.is_some_and(|its| its.threads.hears_once),
+            hears_once: true,
         };
         (*id, known)
     };

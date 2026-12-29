@@ -109,41 +109,15 @@ impl LocalDevice {
         RpcError::new(RpcErrorKind::Unreachable, why)
     }
 
-    pub async fn known_to_deduplicate_delivery(
-        &self,
-        thread: ThreadId,
-        target: impl Into<ThreadTarget>,
-    ) -> bool {
-        let known = self.lookup_thread_in_project(target, thread).await;
-        known.is_ok_and(|its| its.is_some_and(|its| its.hears_once))
-    }
-
-    pub async fn lookup_thread_in_project(
-        &self,
-        target: impl Into<ThreadTarget>,
-        thread: ThreadId,
-    ) -> Result<Option<KnownThread>, RpcError> {
-        self.lookup_thread(target.into(), thread, false).await
-    }
-
     pub async fn lookup_thread_in_group(
         &self,
         target: impl Into<ThreadTarget>,
         thread: ThreadId,
     ) -> Result<Option<KnownThread>, RpcError> {
-        self.lookup_thread(target.into(), thread, true).await
-    }
-
-    async fn lookup_thread(
-        &self,
-        target: ThreadTarget,
-        thread: ThreadId,
-        in_its_group: bool,
-    ) -> Result<Option<KnownThread>, RpcError> {
         let asked = worker_rpc::Threads {
-            target,
+            target: target.into(),
             only: Some([thread].into()),
-            in_its_group,
+            in_its_group: true,
             with_families: false,
         };
         Ok(self.ask_threads(asked).await?.remove(&thread))
