@@ -1,4 +1,6 @@
 import { el } from "../dom.ts";
+import { sourceFromIts } from "../replies/targets.ts";
+import { registerTableTarget } from "../replies/text.ts";
 import type { Component, Files, Most } from "./component.ts";
 import { fromWords } from "./text-loader.ts";
 
@@ -42,6 +44,11 @@ export function drawRows(rows: string[][], most: Most): HTMLElement {
 export const table: Component<Files> = {
   draws(block, its) {
     const separator = /tab-sep/i.test(block.mime) ? "\t" : ",";
-    return fromWords(block, its, (text) => drawRows(readRows(text, separator, its.most), its.most));
+    const source = sourceFromIts(its);
+    return fromWords(block, its, (text) => {
+      const node = drawRows(readRows(text, separator, its.most), its.most);
+      if (source) registerTableTarget(node, source);
+      return node;
+    });
   },
 };

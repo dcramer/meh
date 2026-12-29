@@ -42,6 +42,7 @@ export class ContextMenu {
 
   close() {
     clearTimeout(this.#closing);
+    this.#hadSelection = false;
     if (!this.isOpen) return;
     this.el.hidden = true;
     this.#changed();
@@ -168,6 +169,7 @@ export class ContextMenu {
 
   #show(lines: HTMLElement[], { clientX: x, clientY: y }: MouseEvent, at: Element | null) {
     getSelection()?.removeAllRanges();
+    this.#hadSelection = false;
     clearTimeout(this.#closing);
     this.#mount(at);
     this.el.replaceChildren(...lines);

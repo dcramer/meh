@@ -48,6 +48,7 @@ use meh_client::{
 use meh_link::api::views::{ClickInPanel, LookAtPanel, Looked, Saw};
 use meh_proto::{
     cards::Kind,
+    event::ReplyTo,
     id::ThreadId,
     pr::{PULL_REQUEST_PANEL, PrId},
     ui::{Around, PromptTarget, Step, View, html_page::sanitize_prompt},
@@ -1807,6 +1808,23 @@ impl OpenCard for PanelCard {
             .file_view
             .as_ref()
             .map(|(_, large, _)| large.read(cx).page.clone())
+    }
+
+    fn ambient_reply(&self, cx: &App) -> Option<ReplyTo> {
+        let view = self.entity.read(cx);
+        if let Some((path, _, _)) = &view.file_view {
+            return Some(ReplyTo::open_file(path.clone(), files::name_of(path)));
+        }
+        let path = match view.view()? {
+            View::File { path } | View::Diff { path, .. } => path.as_str(),
+            View::Code { .. } => view
+                .looking
+                .get("file")
+                .or_else(|| view.looking.get("change"))
+                .and_then(Value::as_str)?,
+            _ => return None,
+        };
+        (!path.is_empty()).then(|| ReplyTo::open_file(path.to_owned(), files::name_of(path)))
     }
 
     fn shows_threads(&self, cx: &App) -> Vec<ThreadId> {

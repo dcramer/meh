@@ -12,9 +12,9 @@ use meh_client::{
     files::{self, Linked},
     html_frames,
     tabs::Key,
-    webview_inbound::BlockRef,
+    webview_inbound::{BlockRef, GalleryItem},
 };
-use meh_proto::{cards::Kind, id::ThreadId};
+use meh_proto::{artifact::ArtifactRef, cards::Kind, event::ReplyTo, id::ThreadId};
 use serde_json::{Value, json};
 
 struct MediaView {
@@ -360,6 +360,70 @@ impl OpenCard for MediaCard {
             .large
             .as_ref()
             .map(|large| large.read(cx).page.clone())
+    }
+
+    fn ambient_reply(&self, cx: &App) -> Option<ReplyTo> {
+        let view = self.entity.read(cx);
+        match &view.key {
+            Key::Block { seq, index } => {
+                let name = view
+                    .large
+                    .as_ref()
+                    .and_then(|large| {
+                        large
+                            .read(cx)
+                            .page
+                            .read(cx)
+                            .only()
+                            .map(html_frames::file_name)
+                    })
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| view.title.clone());
+                Some(ReplyTo::open_block(
+                    ArtifactRef {
+                        seq: *seq,
+                        index: *index,
+                    },
+                    name,
+                ))
+            }
+            Key::File(path) | Key::Picture(path) => {
+                let name = if view.title.is_empty() {
+                    files::name_of(path)
+                } else {
+                    view.title.clone()
+                };
+                Some(ReplyTo::open_file(path.clone(), name))
+            }
+            Key::Gallery(items) => match items.get(view.current_gallery_at(cx))? {
+                GalleryItem::Block { at } => {
+                    let name = view
+                        .large
+                        .as_ref()
+                        .and_then(|large| {
+                            large
+                                .read(cx)
+                                .page
+                                .read(cx)
+                                .block(*at)
+                                .map(|block| html_frames::file_name(&block))
+                        })
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or_else(|| view.title.clone());
+                    Some(ReplyTo::open_block(
+                        ArtifactRef {
+                            seq: at.seq,
+                            index: at.index,
+                        },
+                        name,
+                    ))
+                }
+                GalleryItem::File { path, .. } => {
+                    Some(ReplyTo::open_file(path.clone(), files::name_of(path)))
+                }
+            },
+            _ => None,
+        }
     }
 
     fn open_at(&mut self, at: Value, _window: &mut Window, cx: &mut App) {

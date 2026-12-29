@@ -544,8 +544,10 @@ impl Shell {
         };
         let is_goal = goal::is_command(&text) || self.names_a_command(&text);
         let asks = listed.summary.question.is_some();
-        let is_answer =
-            asks && !is_goal && self.attached(cx).is_empty() && self.reply_to(cx).is_none();
+        let is_answer = asks
+            && !is_goal
+            && self.attached(cx).is_empty()
+            && self.explicit_reply_to(cx).is_none();
         let target = listed.target;
         if is_answer {
             let replied = self.page.update(cx, |page, cx| {
@@ -666,7 +668,12 @@ impl Shell {
     fn written(&self, of: &Of, text: &str, cx: &App) -> Result<Written, String> {
         let drafts = self.hub.read(cx).drafts();
         let files: Vec<_> = drafts.attached(of).iter().map(|file| file.id).collect();
-        drafts.written(of, text, &files)
+        let mut written = drafts.written(of, text, &files)?;
+        if written.reply_to.is_none() && matches!(of, Of::Thread(_)) && !self.names_a_command(text)
+        {
+            written.reply_to = self.active_ambient_reply(cx);
+        }
+        Ok(written)
     }
 
     pub fn say_to(&self, thread: ThreadId, written: Written, cx: &mut Context<Self>) {
@@ -683,7 +690,7 @@ impl Shell {
     }
 
     fn number_typed(&self, cx: &App) -> Option<usize> {
-        if !self.attached(cx).is_empty() || self.reply_to(cx).is_some() {
+        if !self.attached(cx).is_empty() || self.explicit_reply_to(cx).is_some() {
             return None;
         }
         let value = self.composer.field.read(cx).value();
@@ -1409,9 +1416,51 @@ impl Shell {
             .children(peek)
     }
 
-    fn reply_to(&self, cx: &App) -> Option<meh_proto::event::ReplyTo> {
+    fn explicit_reply_to(&self, cx: &App) -> Option<meh_proto::event::ReplyTo> {
         let of = draft_of(self.at)?;
         self.hub.read(cx).drafts().reply_to(&of).cloned()
+    }
+
+    fn raw_ambient_reply(&self, cx: &App) -> Option<(ThreadId, meh_proto::event::ReplyTo)> {
+        let At::Thread(thread) = self.at else {
+            return None;
+        };
+        let key = self.side.tabs.main_at.as_ref()?;
+        let id = meh_client::cards::CardId::new(thread, key.clone());
+        let reply = self.cards.get(&id)?.ambient_reply(cx)?;
+        Some((thread, reply))
+    }
+
+    fn active_ambient_reply(&self, cx: &App) -> Option<meh_proto::event::ReplyTo> {
+        let (thread, reply) = self.raw_ambient_reply(cx)?;
+        if self
+            .suppressed_ambient
+            .as_ref()
+            .is_some_and(|(suppressed_thread, suppressed_target)| {
+                *suppressed_thread == thread && *suppressed_target == reply.to
+            })
+        {
+            return None;
+        }
+        Some(reply)
+    }
+
+    pub(crate) fn sync_suppressed_ambient(&mut self, cx: &App) {
+        let Some((suppressed_thread, suppressed_target)) = &self.suppressed_ambient else {
+            return;
+        };
+        let still_same = self.raw_ambient_reply(cx).is_some_and(|(thread, reply)| {
+            thread == *suppressed_thread && reply.to == *suppressed_target
+        });
+        if !still_same {
+            self.suppressed_ambient = None;
+        }
+    }
+
+    fn reply_to(&self, cx: &App) -> Option<meh_proto::event::ReplyTo> {
+        let explicit = self.explicit_reply_to(cx);
+        let ambient = self.active_ambient_reply(cx);
+        meh_client::replies::effective_reply(explicit.as_ref(), ambient.as_ref())
     }
 
     pub fn clear_reply_to(&mut self, cx: &mut Context<Self>) -> bool {
@@ -1420,6 +1469,9 @@ impl Shell {
         };
         if self.hub.read(cx).drafts().reply_to(&of).is_none() {
             return false;
+        }
+        if let Some((thread, ambient)) = self.raw_ambient_reply(cx) {
+            self.suppressed_ambient = Some((thread, ambient.to));
         }
         self.hub
             .update(cx, |hub, cx| hub.set_reply_to(&of, None, cx));
@@ -1435,12 +1487,27 @@ impl Shell {
         let shown = meh_client::replies::present(&reply);
         let destination = meh_client::replies::destination(&reply);
         let is_file = shown.icon.is_some();
-        let clear = ui::icon_button("clear-reply", "x", "Cancel reply", &self.holes, cx)
+        let is_open_only = reply.is_open_only;
+        let ambient_target = reply.to.clone();
+        let clear_label = if is_open_only {
+            "Dismiss file context"
+        } else {
+            "Cancel reply"
+        };
+        let clear = ui::icon_button("clear-reply", "x", clear_label, &self.holes, cx)
             .size(px(22.))
             .on_click(cx.listener(move |shell, _, _, cx| {
-                shell.hub.update(cx, |hub, cx| {
-                    hub.set_reply_to(&Of::Thread(thread), None, cx)
-                });
+                if is_open_only {
+                    shell.suppressed_ambient = Some((thread, ambient_target.clone()));
+                    cx.notify();
+                } else {
+                    if let Some((active_thread, ambient)) = shell.raw_ambient_reply(cx) {
+                        shell.suppressed_ambient = Some((active_thread, ambient.to));
+                    }
+                    shell.hub.update(cx, |hub, cx| {
+                        hub.set_reply_to(&Of::Thread(thread), None, cx)
+                    });
+                }
             }));
         let jump = div()
             .id("reply-to-jump")

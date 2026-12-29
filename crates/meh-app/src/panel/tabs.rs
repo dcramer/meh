@@ -398,6 +398,7 @@ impl Shell {
         if !self.is_split_full_width(window) {
             self.read_open(window, cx);
         }
+        self.sync_suppressed_ambient(cx);
     }
 
     pub fn unzoom_split(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -427,6 +428,7 @@ impl Shell {
         if !self.is_split_full_width(window) {
             self.read_open(window, cx);
         }
+        self.sync_suppressed_ambient(cx);
     }
 
     pub fn select_tab(&mut self, key: Option<Key>, window: &mut Window, cx: &mut Context<Self>) {

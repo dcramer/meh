@@ -1,5 +1,7 @@
 import { el } from "../dom.ts";
 import type { Block } from "../proto.ts";
+import { sourceFromIts } from "../replies/targets.ts";
+import { registerCodeTarget, registerTableTarget } from "../replies/text.ts";
 import { drawCode } from "./code.ts";
 import type { Component, Files, Most } from "./component.ts";
 import { drawRows } from "./table.ts";
@@ -31,8 +33,15 @@ export function drawJson(text: string, most: Most, draw: (value: unknown) => Nod
 
 export const data: Component<Files | Extract<Block, { type: "structured" }>> = {
   draws(block, its) {
-    const draw = (value: unknown) => drawValue(value, its.most);
+    const source = sourceFromIts(its);
+    const register = (node: Node) => {
+      if (!source || !(node instanceof HTMLElement)) return node;
+      if (node.tagName === "PRE") registerCodeTarget(node, source);
+      else registerTableTarget(node, source);
+      return node;
+    };
+    const draw = (value: unknown) => register(drawValue(value, its.most));
     if (block.type === "structured") return el("div", { class: "preview" }, draw(block.value));
-    return fromWords(block, its, (text) => drawJson(text, its.most, draw));
+    return fromWords(block, its, (text) => register(drawJson(text, its.most, draw)));
   },
 };

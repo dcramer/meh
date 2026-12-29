@@ -55,10 +55,12 @@ export class MarkdownView {
     const rest = text.slice(at);
     const all = parse(rest, this.#options);
     const blocks = live ? all.slice(0, settledIn(all, rest)) : all;
+    const lineOffset = at > 0 ? lineCountOf(text.slice(0, at)) - 1 : 0;
     blocks.forEach((block, i) => {
       if (this.#raw[first + i] === block.raw) return;
       this.#raw[first + i] = block.raw;
       const node = drawBlock(block, this.#send, within(this.#folds, first + i), "ltr", this.#resolveFile);
+      if (this.#options.sourceLines) node.dataset.line = String(lineOffset + block.line + 1);
       const old = this.el.children[first + i];
       if (!old) this.el.append(node);
       else if (!patchInto(old, node)) old.replaceWith(node);
@@ -380,17 +382,21 @@ export function diff(text: string): HTMLPreElement {
   return el(
     "pre",
     { class: "code diff" },
-    ...linesOf(text).map((line) => {
-      if (!line.changed?.length) return el("span", { class: line.is }, line.text || " ");
-      const parts: (string | HTMLElement)[] = [];
-      let cursor = 0;
-      for (const [start, end] of line.changed) {
-        if (start > cursor) parts.push(line.text.slice(cursor, start));
-        parts.push(el("mark", { class: "word" }, line.text.slice(start, end)));
-        cursor = end;
-      }
-      if (cursor < line.text.length) parts.push(line.text.slice(cursor));
-      return el("span", { class: line.is }, ...parts);
+    ...linesOf(text).map((line, index) => {
+      const span = (() => {
+        if (!line.changed?.length) return el("span", { class: line.is }, line.text || " ");
+        const parts: (string | HTMLElement)[] = [];
+        let cursor = 0;
+        for (const [start, end] of line.changed) {
+          if (start > cursor) parts.push(line.text.slice(cursor, start));
+          parts.push(el("mark", { class: "word" }, line.text.slice(start, end)));
+          cursor = end;
+        }
+        if (cursor < line.text.length) parts.push(line.text.slice(cursor));
+        return el("span", { class: line.is }, ...parts);
+      })();
+      span.dataset.line = String(index + 1);
+      return span;
     }),
   );
 }

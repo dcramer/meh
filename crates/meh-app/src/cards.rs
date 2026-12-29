@@ -23,6 +23,7 @@ use meh_client::{
 };
 use meh_link::api::{OnScreen, views::ReadThreadDetails};
 use meh_proto::{
+    event::ReplyTo,
     extension::ExtensionId,
     id::{SpaceId, ThreadId},
     pr::PULL_REQUEST_PANEL,
@@ -216,6 +217,10 @@ pub trait OpenCard {
     }
 
     fn block_page(&self, _cx: &App) -> Option<Entity<Page>> {
+        None
+    }
+
+    fn ambient_reply(&self, _cx: &App) -> Option<ReplyTo> {
         None
     }
 

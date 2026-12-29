@@ -5,6 +5,8 @@ import { target } from "../markdown.ts";
 import { blobUrl, drawCleared, isCleared, wentWithThread } from "../media-store.ts";
 import { shownPathOf } from "../items.ts";
 import type { BesideBlock, Block, BlockRef, Data, GalleryItem } from "../proto.ts";
+import { sourceFromIts } from "../replies/targets.ts";
+import { registerCardTarget } from "../replies/text.ts";
 import { app } from "./app.ts";
 import { chart } from "./chart.ts";
 import { code } from "./code.ts";
@@ -69,7 +71,8 @@ export function drawCard(
   const more = hasMore ? el("button", { class: "link", hidden: true, onclick: () => context.keep(card, () => frames.unfold(ref)) }) : undefined;
   const line = hasLine ? el("span", { class: "media-line" }) : undefined;
   const path = shownPathOf(block);
-  const preview = draws(block, { ref, name, ...(path && { path }), ...(beside?.length && { beside }), isWhole: false, most: IN_THREAD, send, frames, line, more, cleared: () => card.replaceWith(clearedCard(block)) });
+  const its: Its = { ref, name, ...(path && { path }), ...(beside?.length && { beside }), isWhole: false, most: IN_THREAD, send, frames, line, more, cleared: () => card.replaceWith(clearedCard(block)) };
+  const preview = draws(block, its);
   const openButtons = opens ? openActionButtons(opens, name, context.hasPanel) : [];
   const card = el(
     "figure",
@@ -90,6 +93,8 @@ export function drawCard(
       ),
     ),
   );
+  const source = sourceFromIts(its);
+  if (source) registerCardTarget(card, source);
   return card;
 }
 
@@ -110,6 +115,8 @@ function appCard(block: App, ref: BlockRef, context: CardContext): HTMLElement {
     ),
     app.draws(block, { ref, name, isWhole: false, most: IN_THREAD, send, frames, cleared: () => card.replaceWith(clearedCard(block)) }),
   );
+  const source = sourceFromIts({ ref, name });
+  if (source) registerCardTarget(card, source);
   return card;
 }
 
@@ -120,12 +127,18 @@ export function drawWhole(block: Block, ref: BlockRef, { send, frames, path, bes
   if (wentWithThread(block)) return el("div", { class: "whole", label: name }, inPlace());
   const cleared = () => all.replaceChildren(inPlace());
   const its: Its = { ref, name, ...(path && { path }), ...(beside?.length && { beside }), isWhole: true, most: WHOLE, send, frames, cleared };
-  if (whole) return whole(block, its);
+  const source = sourceFromIts(its);
+  if (whole) {
+    const view = whole(block, its);
+    if (source) registerCardTarget(view, source);
+    return view;
+  }
   const all = el(
     "div",
     { class: "whole", label: name },
     draws(block, its) ?? el("p", { class: "still" }, "meh can't show this kind of file. Save it and open it in something else."),
   );
+  if (source) registerCardTarget(all, source);
   return all;
 }
 

@@ -263,6 +263,7 @@ pub struct Shell {
     pub taking_keys: Task<()>,
     pub escape: EscapeKey,
     pub prompt_enter_guard: PromptEnterGuard,
+    pub(crate) suppressed_ambient: Option<(ThreadId, meh_proto::event::ReplyTarget)>,
     pub talk: Option<Talk>,
     pub talk_key: TalkKey,
     launching: Option<StartupTrace>,
@@ -582,6 +583,7 @@ impl Shell {
             grip: titlebar::Grip::default(),
             escape: EscapeKey::default(),
             prompt_enter_guard: PromptEnterGuard::default(),
+            suppressed_ambient: None,
             talk: None,
             talk_key: TalkKey::default(),
             launching: None,
@@ -1751,6 +1753,7 @@ impl Shell {
             }
             Wants::ReplyTo(reply_to) => {
                 let reply_to = reply_to.clone();
+                self.suppressed_ambient = None;
                 self.hub.update(cx, |hub, cx| {
                     hub.set_reply_to(&meh_client::drafts::Of::Thread(thread), Some(reply_to), cx);
                 });

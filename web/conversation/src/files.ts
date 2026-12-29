@@ -4,6 +4,7 @@ import type { ViewContext } from "./item-view.ts";
 import type { FileLink, Picture } from "./items.ts";
 import { target } from "./markdown.ts";
 import { drawCleared, wentWithThread } from "./media-store.ts";
+import { registerCardTarget } from "./replies/text.ts";
 import { bytes } from "./formatters.ts";
 
 const LARGEST_VIEWED = 20 * 1024 * 1024;
@@ -55,6 +56,7 @@ export function drawFiles(files: FileLink[], { send, look, hasPanel }: Pick<View
       },
       ...about,
     );
+    registerCardTarget(button, { is: "file", path, name: file.name });
     return button;
   }));
 }

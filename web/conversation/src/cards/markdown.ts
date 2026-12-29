@@ -2,6 +2,8 @@ import { el } from "../dom.ts";
 import { shownPathOf } from "../items.ts";
 import { MarkdownView, type ResolveFile, type Send } from "../markdown-view.ts";
 import type { BesideBlock, Block } from "../proto.ts";
+import { sourceFromIts } from "../replies/targets.ts";
+import { registerProseTarget } from "../replies/text.ts";
 import type { Component, Files, Its } from "./component.ts";
 import { fromWords } from "./text-loader.ts";
 
@@ -38,7 +40,7 @@ function resolverOf(block: Block, its: Pick<Its, "path" | "name" | "beside" | "s
 }
 
 function drawn(text: string, send: Send, resolveFile?: ResolveFile): HTMLElement {
-  const view = new MarkdownView(send, { linkFiles: !!resolveFile }, undefined, resolveFile);
+  const view = new MarkdownView(send, { linkFiles: !!resolveFile, sourceLines: true }, undefined, resolveFile);
   view.update(text);
   return view.el;
 }
@@ -46,8 +48,14 @@ function drawn(text: string, send: Send, resolveFile?: ResolveFile): HTMLElement
 export const prose: Component<Files | Extract<Block, { type: "text" }>> = {
   draws: (block, its) => {
     const resolveFile = resolverOf(block, its);
+    const source = sourceFromIts(its);
+    const wrap = (className: string, text: string) => {
+      const node = el("div", { class: className }, drawn(text, its.send, resolveFile));
+      if (source) registerProseTarget(node, source);
+      return node;
+    };
     return block.type === "text"
-      ? el("div", { class: "preview prose" }, drawn(block.text, its.send, resolveFile))
-      : fromWords(block, its, (text) => el("div", { class: "prose" }, drawn(text, its.send, resolveFile)));
+      ? wrap("preview prose", block.text)
+      : fromWords(block, its, (text) => wrap("prose", text));
   },
 };

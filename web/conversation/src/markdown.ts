@@ -24,6 +24,7 @@ export interface Options {
   plain?: boolean;
   linkFiles?: boolean;
   linkCodePaths?: boolean;
+  sourceLines?: boolean;
 }
 
 const DEEPEST = 12;

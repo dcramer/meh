@@ -50,7 +50,7 @@ pub fn present(reply: &ReplyTo) -> ReplyPresentation {
     };
     let detail = part_detail(reply.part.as_ref());
     let snippet = collapse_whitespace(&reply.excerpt);
-    let can_jump = !matches!(destination(reply), ReplyDestination::None);
+    let can_jump = !reply.is_open_only && !matches!(destination(reply), ReplyDestination::None);
     ReplyPresentation {
         icon,
         title,

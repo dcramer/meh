@@ -157,6 +157,12 @@ export function sourceReplyTo(source: SourceRef, part?: ReplyPart, excerpt = "")
   return fileReplyTo(source.path, source.name ?? "", part, excerpt);
 }
 
+export function sourceFromIts(its: { ref: BlockRef; name: string; path?: string }): SourceRef | null {
+  if (its.ref.seq > 0) return { is: "block", at: its.ref, name: its.name };
+  if (its.path) return { is: "file", path: its.path, name: its.name };
+  return null;
+}
+
 export function replyPartDetail(part: ReplyPart | undefined): string {
   if (!part) return "";
   switch (part.is) {
