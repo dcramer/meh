@@ -671,3 +671,51 @@ async fn space_updates_and_icon_uploads_apply_immediately_without_clobbering_new
         Some(SpaceIconOverride::from_image(blue))
     );
 }
+
+#[tokio::test]
+async fn space_rename_reply_preserves_existing_memory_hash_and_files_rev() {
+    use meh_link::api::spaces::{SpaceChange, UpdateSpace};
+    use meh_link::api::{Index, News, SpaceSummary};
+    use meh_proto::id::SpaceId;
+
+    let says = Arc::<Says>::default();
+    let (mut board, mut happened) = ClientState::new(Stores::memory());
+    board.connects(says.link());
+    board.reaches();
+
+    let space = SpaceId::made_at(20);
+    let initial = SpaceSummary {
+        memory_hash: Some("mem-hash-keep".into()),
+        files_rev: 3,
+        ..crate::space_icon::tests::space(1, "Home")
+    };
+    let mut index = Index::default();
+    index.state.advanced.spaces = true;
+    index.spaces.insert(space, initial.clone());
+    board.hears(News::All {
+        index: Box::new(index),
+    });
+
+    let older_reply = SpaceSummary {
+        name: "Renamed".into(),
+        memory_hash: None,
+        files_rev: 0,
+        ..initial
+    };
+    says.will_say(Ok(serde_json::to_value(&older_reply).unwrap()));
+    let doing = board.does(UpdateSpace {
+        space,
+        changes: vec![SpaceChange::Name {
+            name: "Renamed".into(),
+        }],
+    });
+    while board.is_doing(|_: &UpdateSpace| true) {
+        let it = happened.recv().await.unwrap();
+        board.happened(it);
+    }
+    assert!(doing.ended().await.unwrap().is_ok());
+    let after = &board.index.spaces[&space];
+    assert_eq!(after.name, "Renamed");
+    assert_eq!(after.memory_hash.as_deref(), Some("mem-hash-keep"));
+    assert_eq!(after.files_rev, 3);
+}

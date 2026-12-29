@@ -1,4 +1,4 @@
-use super::{State, all, brief, finish_deletion, forget_deletions, put};
+use super::{State, all_in_step, brief, finish_deletion, forget_deletions, put};
 use crate::{Result, Step, StoreError, View, shared::devices::took_the_place_of};
 use meh_link::api::{
     SpaceSummary, WorkerInfo,
@@ -72,7 +72,7 @@ pub fn heard(step: &mut Step, worker: DeviceId, info: &WorkerInfo) -> Result<()>
     if !info.spaces.is_supported || info.is_getting_ready {
         return Ok(());
     }
-    for (space, its) in &all(step.tx())? {
+    for (space, its) in &all_in_step(step)? {
         let has_folder = info.spaces.folders.contains(space);
         let is_owner = its.owner_device_id == worker;
         let took_over =
@@ -97,7 +97,7 @@ pub fn heard(step: &mut Step, worker: DeviceId, info: &WorkerInfo) -> Result<()>
 }
 
 pub fn forget_devices(step: &mut Step, gone: &[DeviceId]) -> Result<()> {
-    let spaces = all(step.tx())?;
+    let spaces = all_in_step(step)?;
     let theirs = spaces.iter();
     for (space, its) in theirs.filter(|(_, its)| gone.contains(&its.owner_device_id)) {
         if its.deleting {
@@ -127,7 +127,7 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
         .map_err(StoreError::from)?;
     let index = step.index();
     let there = index.workers.get(&new).map(|info| &info.spaces);
-    let spaces = all(step.tx())?;
+    let spaces = all_in_step(step)?;
     for (space, its) in &spaces {
         let was_left_behind = its.unavailable && took_the_place_of(step, old, its.owner_device_id)?;
         if its.owner_device_id != old && !was_left_behind {

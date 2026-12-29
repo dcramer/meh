@@ -3,7 +3,7 @@ use super::{
     creating::create_space,
     deleting::delete_space,
     editing::{set_space_icon, update_space},
-    files::get_space_files,
+    files::{delete_space_file, get_space_files, put_space_file},
     memory::{get_space_memory, put_space_memory},
     messages::send_to_space,
 };
@@ -28,9 +28,10 @@ use meh_link::{
         projects::RemoveProject,
         settings::{Change, Grouped},
         spaces::{
-            CreateSpace, DeleteSpace, GetSpaceBrief, GetSpaceFiles, GetSpaceMemory, PutSpaceBrief,
-            PutSpaceMemory, SendToSpace, SentToSpace, SetSpaceIcon, SpaceChange, SpaceIconOverride,
-            SpaceInputs, SpaceMemory, SpaceMemorySnapshot, UpdateSpace,
+            CreateSpace, DeleteSpace, DeleteSpaceFile, GetSpaceBrief, GetSpaceFiles,
+            GetSpaceMemory, PutSpaceBrief, PutSpaceFile, PutSpaceMemory, SendToSpace, SentToSpace,
+            SetSpaceIcon, SpaceChange, SpaceIconOverride, SpaceInputs, SpaceMemory,
+            SpaceMemorySnapshot, UpdateSpace,
         },
         threads::{ArchiveThread, PinThread, RenameThread, SearchThreads},
         worker_commands::{DeleteSpaceFolder, WorkerCommand},
@@ -1511,4 +1512,232 @@ async fn an_agent_in_a_space_updates_only_its_own_space_with_same_group_projects
         .await
         .unwrap_err();
     assert!(refused.words.contains("being deleted"), "{refused}");
+}
+
+#[tokio::test]
+async fn memory_and_file_edits_broadcast_news_without_bumping_inputs_rev_and_survive_space_edits() {
+    use meh_link::api::News;
+    let mut office = Office::with_a_space().await;
+    let initial_inputs_rev = office.is().inputs_rev;
+    let (_, mut news) = office.gateway.with(|core| core.view().follow());
+    let next_space_news = |news: &mut tokio::sync::broadcast::Receiver<_>| {
+        let mut last = None;
+        while let Ok((_, event)) = news.try_recv() {
+            if let News::Space {
+                space,
+                summary: Some(summary),
+            } = event
+                && space == office.space
+            {
+                last = Some(*summary);
+            }
+        }
+        last.expect("expected News::Space broadcast")
+    };
+
+    let putting_mem = tokio::spawn(put_space_memory(
+        office.gateway.clone(),
+        office.someone(),
+        PutSpaceMemory {
+            space: office.space,
+            text: "Release Tuesdays".into(),
+            expected_hash: String::new(),
+        },
+    ));
+    let order = office
+        .near
+        .is_asked(is_command(|cmd| {
+            matches!(cmd, WorkerCommand::WriteSpaceMemory(_))
+        }))
+        .await;
+    office.near.answers(
+        &office.gateway,
+        order,
+        &SpaceMemory {
+            text: "Release Tuesdays".into(),
+            content_hash: "mem-hash-1".into(),
+            ..SpaceMemory::default()
+        },
+    );
+    soon(putting_mem).await.unwrap().unwrap();
+    let seen = next_space_news(&mut news);
+    assert_eq!(seen.memory_hash.as_deref(), Some("mem-hash-1"));
+    assert_eq!(seen.files_rev, 0);
+    assert_eq!(seen.inputs_rev, initial_inputs_rev);
+
+    let putting_file = tokio::spawn(put_space_file(
+        office.gateway.clone(),
+        office.someone(),
+        PutSpaceFile {
+            space: office.space,
+            path: "notes.md".into(),
+            bytes: Bytes(b"hi".to_vec()),
+        },
+    ));
+    let order = office
+        .near
+        .is_asked(is_command(|cmd| {
+            matches!(cmd, WorkerCommand::WriteSpaceFile(_))
+        }))
+        .await;
+    office.near.answers(&office.gateway, order, &());
+    soon(putting_file).await.unwrap().unwrap();
+    let seen = next_space_news(&mut news);
+    assert_eq!(seen.files_rev, 1);
+    assert_eq!(seen.memory_hash.as_deref(), Some("mem-hash-1"));
+    assert_eq!(seen.inputs_rev, initial_inputs_rev);
+
+    let deleting_file = tokio::spawn(delete_space_file(
+        office.gateway.clone(),
+        office.someone(),
+        DeleteSpaceFile {
+            space: office.space,
+            path: "notes.md".into(),
+        },
+    ));
+    let order = office
+        .near
+        .is_asked(is_command(|cmd| {
+            matches!(cmd, WorkerCommand::RemoveSpaceFile(_))
+        }))
+        .await;
+    office.near.answers(&office.gateway, order, &());
+    soon(deleting_file).await.unwrap().unwrap();
+    let seen = next_space_news(&mut news);
+    assert_eq!(seen.files_rev, 2);
+    assert_eq!(seen.memory_hash.as_deref(), Some("mem-hash-1"));
+    assert_eq!(seen.inputs_rev, initial_inputs_rev);
+
+    let renamed = office
+        .updates(SpaceChange::Name {
+            name: "Renamed".into(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(renamed.memory_hash.as_deref(), Some("mem-hash-1"));
+    assert_eq!(renamed.files_rev, 2);
+    let _ = next_space_news(&mut news);
+
+    set_space_icon(
+        office.gateway.clone(),
+        office.someone(),
+        SetSpaceIcon {
+            space: office.space,
+            bytes: Bytes(RED_SVG.to_vec()),
+        },
+    )
+    .await
+    .unwrap();
+    let seen = next_space_news(&mut news);
+    assert_eq!(seen.memory_hash.as_deref(), Some("mem-hash-1"));
+    assert_eq!(seen.files_rev, 2);
+
+    let brief_before = get_space_brief(
+        office.gateway.clone(),
+        office.someone(),
+        GetSpaceBrief {
+            space: office.space,
+        },
+    )
+    .await
+    .unwrap();
+    put_space_brief(
+        office.gateway.clone(),
+        office.someone(),
+        PutSpaceBrief {
+            space: office.space,
+            text: "Updated brief".into(),
+            expected_hash: brief_before.content_hash,
+        },
+    )
+    .await
+    .unwrap();
+    let seen = next_space_news(&mut news);
+    assert_eq!(seen.memory_hash.as_deref(), Some("mem-hash-1"));
+    assert_eq!(seen.files_rev, 2);
+    assert_eq!(office.is().memory_hash.as_deref(), Some("mem-hash-1"));
+    assert_eq!(office.is().files_rev, 2);
+}
+
+#[tokio::test]
+async fn delayed_put_space_memory_reply_does_not_overwrite_newer_snapshot_hash() {
+    use meh_link::api::News;
+    let mut office = Office::with_a_space().await;
+    let (_, mut news) = office.gateway.with(|core| core.view().follow());
+    let mut drain_space_news = || {
+        let mut seen = vec![];
+        while let Ok((_, event)) = news.try_recv() {
+            if let News::Space {
+                space,
+                summary: Some(summary),
+            } = event
+                && space == office.space
+            {
+                seen.push(*summary);
+            }
+        }
+        seen
+    };
+
+    let putting_v1 = tokio::spawn(put_space_memory(
+        office.gateway.clone(),
+        office.someone(),
+        PutSpaceMemory {
+            space: office.space,
+            text: "V1".into(),
+            expected_hash: String::new(),
+        },
+    ));
+    let order = office
+        .near
+        .is_asked(is_command(|cmd| {
+            matches!(cmd, WorkerCommand::WriteSpaceMemory(_))
+        }))
+        .await;
+
+    super::takes_snapshot(
+        &office.gateway,
+        office.near.id,
+        office.space,
+        SpaceMemorySnapshot {
+            text: "V2".into(),
+            content_hash: "hash-v2".into(),
+            oversized: false,
+            observed_at_ms: 2,
+        },
+    )
+    .unwrap();
+    let events = drain_space_news();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].memory_hash.as_deref(), Some("hash-v2"));
+
+    office.near.answers(
+        &office.gateway,
+        order,
+        &SpaceMemory {
+            text: "V1".into(),
+            content_hash: "hash-v1".into(),
+            ..SpaceMemory::default()
+        },
+    );
+    soon(putting_v1).await.unwrap().unwrap();
+
+    assert!(drain_space_news().is_empty());
+    assert_eq!(office.is().memory_hash.as_deref(), Some("hash-v2"));
+
+    super::takes_snapshot(
+        &office.gateway,
+        office.near.id,
+        office.space,
+        SpaceMemorySnapshot {
+            text: "V1".into(),
+            content_hash: "hash-v1".into(),
+            oversized: false,
+            observed_at_ms: 3,
+        },
+    )
+    .unwrap();
+    let events = drain_space_news();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].memory_hash.as_deref(), Some("hash-v1"));
 }

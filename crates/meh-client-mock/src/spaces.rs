@@ -8,9 +8,10 @@ use meh_link::{
     api::{
         Endpoint, ErrorCode, Index, News, SpaceSummary,
         spaces::{
-            CreateSpace, DeleteSpace, GetSpaceBrief, GetSpaceFiles, GetSpaceMemory, PutSpaceBrief,
-            PutSpaceMemory, SPACES_OFF, SendToSpace, SentToSpace, SetSpaceIcon, SpaceBrief,
-            SpaceChange, SpaceEntry, SpaceFiles, SpaceIconOverride, SpaceMemory, UpdateSpace,
+            CreateSpace, DeleteSpace, DeleteSpaceFile, GetSpaceBrief, GetSpaceFiles,
+            GetSpaceMemory, PutSpaceBrief, PutSpaceFile, PutSpaceMemory, SPACES_OFF, SendToSpace,
+            SentToSpace, SetSpaceIcon, SpaceBrief, SpaceChange, SpaceEntry, SpaceFiles,
+            SpaceIconOverride, SpaceMemory, UpdateSpace,
         },
     },
     client::ClientError,
@@ -26,7 +27,7 @@ use meh_proto::{
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-const HANDLED: [&str; 11] = [
+const HANDLED: [&str; 12] = [
     CreateSpace::NAME,
     UpdateSpace::NAME,
     DeleteSpace::NAME,
@@ -37,7 +38,8 @@ const HANDLED: [&str; 11] = [
     PutSpaceMemory::NAME,
     GetSpaceFiles::NAME,
     SendToSpace::NAME,
-    meh_link::api::spaces::PutSpaceFile::NAME,
+    PutSpaceFile::NAME,
+    DeleteSpaceFile::NAME,
 ];
 
 pub fn handles(name: &str) -> bool {
@@ -102,10 +104,12 @@ pub fn threads(
             has_begun: true,
             unavailable: false,
             deleting: false,
+            memory_hash: None,
+            files_rev: 0,
         };
         (SpaceId::made_at(at_ms), its)
     };
-    let (home, its) = space(1, "Home", gateway, Some("house"), &[]);
+    let (home, mut its) = space(1, "Home", gateway, Some("house"), &[]);
     let (launch, launching) = space(2, "Launch", studio, Some("rocket"), &[api, web]);
     let (research, mut empty) = space(3, "Research", gateway, None, &[web]);
     empty.has_begun = false;
@@ -115,13 +119,13 @@ pub fn threads(
 
     contents.briefs.insert(home, HOME_BRIEF.to_owned());
     let seen = now.saturating_sub(12 * MINUTE);
+    its.memory_hash = Some(sum_of(HOME_MEMORY.as_bytes()));
     contents
         .memories
         .insert(home, (HOME_MEMORY.to_owned(), seen));
-    contents.memories.insert(
-        old,
-        ("- The backup drive is in the attic.\n".to_owned(), seen),
-    );
+    let old_memory = "- The backup drive is in the attic.\n";
+    lost.memory_hash = Some(sum_of(old_memory.as_bytes()));
+    contents.memories.insert(old, (old_memory.to_owned(), seen));
     contents
         .briefs
         .insert(old, "What's still on the old laptop.".to_owned());
@@ -294,14 +298,30 @@ impl Mock {
                     bytes: Bytes(bytes.clone()),
                 })
             }
-            meh_link::api::spaces::PutSpaceFile::NAME => {
-                let asked: meh_link::api::spaces::PutSpaceFile = parse(body)?;
-                let _ = world.space(asked.space)?;
+            PutSpaceFile::NAME => {
+                let asked: PutSpaceFile = parse(body)?;
+                let mut its = world.space(asked.space)?;
                 let now = world.clock_ms;
                 world
                     .spaces
                     .files
                     .insert((asked.space, asked.path), (asked.bytes.0, now));
+                its.files_rev += 1;
+                world.says_space(asked.space, Some(its));
+                reply(&())
+            }
+            DeleteSpaceFile::NAME => {
+                let asked: DeleteSpaceFile = parse(body)?;
+                let mut its = world.space(asked.space)?;
+                if world
+                    .spaces
+                    .files
+                    .remove(&(asked.space, asked.path))
+                    .is_some()
+                {
+                    its.files_rev += 1;
+                    world.says_space(asked.space, Some(its));
+                }
                 reply(&())
             }
             PutSpaceBrief::NAME => {
@@ -323,8 +343,14 @@ impl Mock {
                     return Err(refused(ErrorCode::MovedOn, why));
                 }
                 let now = crate::now_ms();
+                let next_hash = sum_of(asked.text.as_bytes());
                 let kept = (asked.text, now);
                 world.spaces.memories.insert(asked.space, kept);
+                let mut its = world.space(asked.space)?;
+                if its.memory_hash.as_deref() != Some(next_hash.as_str()) {
+                    its.memory_hash = Some(next_hash);
+                    world.says_space(asked.space, Some(its));
+                }
                 reply(&world.memory(asked.space)?)
             }
             CreateSpace::NAME => {
@@ -346,6 +372,8 @@ impl Mock {
                     has_begun: false,
                     unavailable: false,
                     deleting: false,
+                    memory_hash: None,
+                    files_rev: 0,
                 };
                 let brief = asked.brief.unwrap_or_default();
                 world.spaces.briefs.insert(asked.id, brief);

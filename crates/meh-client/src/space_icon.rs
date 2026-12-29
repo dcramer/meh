@@ -95,6 +95,8 @@ pub(crate) mod tests {
             has_begun: false,
             unavailable: false,
             deleting: false,
+            memory_hash: None,
+            files_rev: 0,
         }
     }
 

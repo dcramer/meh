@@ -41,6 +41,7 @@ pub mod harness;
 pub mod hold_reason;
 pub mod html_frames;
 pub mod html_page;
+pub mod icon_loader;
 pub mod image_cache;
 pub mod limits;
 pub mod link;

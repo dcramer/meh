@@ -1,42 +1,12 @@
 use super::{Actor, Done};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use meh_client::icon_loader::{self, IconFinish, IconLoader};
 use serde_json::json;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-#[derive(Default)]
-pub(super) struct ProjectIcons {
-    loaded: BTreeMap<String, Vec<u8>>,
-    in_flight: BTreeSet<String>,
-    generation: u64,
-}
-
-impl ProjectIcons {
-    pub(super) fn clear(&mut self) {
-        self.loaded.clear();
-        self.in_flight.clear();
-        self.generation = self.generation.wrapping_add(1);
-    }
-
-    pub(super) fn reset_in_flight(&mut self) {
-        self.in_flight.clear();
-        self.generation = self.generation.wrapping_add(1);
-    }
-}
+pub(super) type ProjectIcons = IconLoader<Vec<u8>>;
 
 impl Actor {
-    fn wanted_project_icon_sums(&self) -> BTreeSet<String> {
-        let index = &self.board.index;
-        let projects = index.state.projects.values();
-        let projects = projects.filter_map(|project| project.icon.as_ref());
-        let spaces = index.spaces.iter();
-        let spaces = spaces.filter(|(id, _)| meh_client::spaces::is_shown(index, (**id).into()));
-        let spaces = spaces.filter_map(|(_, space)| Some(&space.icon.as_ref()?.base));
-        let images = projects
-            .chain(spaces)
-            .filter_map(|icon| icon.image.as_ref());
-        images.map(|image| image.sum.clone()).collect()
-    }
-
     fn tell_project_icons_delta(&self, added: &BTreeMap<String, Vec<u8>>, removed: &[String]) {
         if added.is_empty() && removed.is_empty() {
             return;
@@ -53,28 +23,22 @@ impl Actor {
     }
 
     pub(super) fn bring_project_icons(&mut self) {
-        let wanted = self.wanted_project_icon_sums();
+        let wanted = icon_loader::project_and_space_icon_sums(&self.board.index);
         let removed: Vec<String> = self
             .project_icons
-            .loaded
-            .keys()
-            .filter(|sum| !wanted.contains(*sum))
-            .cloned()
+            .retain_wanted(&wanted)
+            .into_iter()
+            .map(|(sum, _)| sum)
             .collect();
-        for sum in &removed {
-            self.project_icons.loaded.remove(sum);
-        }
-        self.project_icons
-            .in_flight
-            .retain(|sum| wanted.contains(sum));
 
         let mut added = BTreeMap::new();
         for sum in &wanted {
-            if self.project_icons.loaded.contains_key(sum) {
+            if self.project_icons.contains(sum) {
                 continue;
             }
-            if let Some(png) = self.copies.cached_icon(sum) {
-                self.project_icons.loaded.insert(sum.clone(), png.clone());
+            if let Some(png) = self.copies.cached_icon(sum)
+                && self.project_icons.insert_loaded(sum.clone(), png.clone())
+            {
                 added.insert(sum.clone(), png);
             }
         }
@@ -83,13 +47,8 @@ impl Actor {
         let Some(link) = self.board.link.clone() else {
             return;
         };
-        let generation = self.project_icons.generation;
-        for sum in wanted {
-            if self.project_icons.loaded.contains_key(&sum)
-                || !self.project_icons.in_flight.insert(sum.clone())
-            {
-                continue;
-            }
+        let (generation, to_fetch) = self.project_icons.start_fetches(wanted);
+        for sum in to_fetch {
             let asked = self.copies.icon(&link, sum.clone());
             let done = self.done.clone();
             self.runtime.spawn(async move {
@@ -105,17 +64,13 @@ impl Actor {
         sum: String,
         png: Option<Vec<u8>>,
     ) {
-        if self.project_icons.generation != generation {
-            return;
-        }
-        self.project_icons.in_flight.remove(&sum);
-        let wanted = self.wanted_project_icon_sums();
-        if let Some(png) = png
-            && !self.project_icons.loaded.contains_key(&sum)
-            && wanted.contains(&sum)
+        let result = self.project_icons.finish(generation, &sum, png, || {
+            icon_loader::is_wanted_icon(&self.board.index, &sum, false)
+        });
+        if matches!(result, IconFinish::Stored)
+            && let Some(png) = self.project_icons.get(&sum)
         {
-            let added = BTreeMap::from([(sum.clone(), png.clone())]);
-            self.project_icons.loaded.insert(sum, png);
+            let added = BTreeMap::from([(sum, png.clone())]);
             self.tell_project_icons_delta(&added, &[]);
         }
     }

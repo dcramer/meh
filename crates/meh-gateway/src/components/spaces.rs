@@ -8,6 +8,7 @@ pub mod tests;
 pub use briefs::{BRIEF_TOO_LARGE, brief, set_brief, store_brief};
 pub use folders::{connected, disconnected, follow, forget_devices, heard, inputs, replace_device};
 pub use snapshots::{latest_snapshot, take_snapshot};
+use store::all_in_step;
 pub use store::{
     TABLES, all, deletions_on, finish_deletion, forget_deletions, icon_png, keep_folder, load,
     plan_folder, put, set_icon, start_deletion,
@@ -17,7 +18,7 @@ use crate::{Result, Step, View};
 use meh_daemon_common::{icon_drawing::Drawn, keyed_lock::KeyedLock};
 use meh_link::{
     api::{
-        SpaceSummary,
+        News, SpaceSummary,
         spaces::{can_link, valid_links},
     },
     placement,
@@ -38,7 +39,16 @@ const BEING_DELETED: &str = "that space is being deleted";
 pub struct State {
     icons: BTreeMap<SpaceId, Drawn>,
     sent_revs: BTreeMap<DeviceId, BTreeMap<SpaceId, u64>>,
+    memory_seq: BTreeMap<SpaceId, u64>,
     locks: KeyedLock<SpaceId>,
+}
+
+pub fn memory_seq(view: &View, space: SpaceId) -> u64 {
+    view.mine::<State>()
+        .memory_seq
+        .get(&space)
+        .copied()
+        .unwrap_or(0)
 }
 
 pub fn lock(view: &mut View, space: SpaceId) -> Arc<Mutex<()>> {
@@ -98,8 +108,51 @@ pub fn mark_begun(step: &mut Step, threads: &BTreeSet<ThreadId>) -> Result<()> {
     Ok(())
 }
 
+pub fn note_memory_hash(view: &mut View, space: SpaceId, expected_seq: u64, content_hash: String) {
+    if memory_seq(view, space) != expected_seq {
+        return;
+    }
+    let Some(its) = view.index().spaces.get(&space).cloned() else {
+        return;
+    };
+    if its.deleting || its.memory_hash.as_deref() == Some(content_hash.as_str()) {
+        return;
+    }
+    let seq = view
+        .mine_mut::<State>()
+        .memory_seq
+        .entry(space)
+        .or_default();
+    *seq = seq.wrapping_add(1);
+    let next = SpaceSummary {
+        memory_hash: Some(content_hash),
+        ..its
+    };
+    view.show(News::Space {
+        space,
+        summary: Some(Box::new(next)),
+    });
+}
+
+pub fn note_files_changed(view: &mut View, space: SpaceId) {
+    let Some(its) = view.index().spaces.get(&space).cloned() else {
+        return;
+    };
+    if its.deleting {
+        return;
+    }
+    let next = SpaceSummary {
+        files_rev: its.files_rev + 1,
+        ..its
+    };
+    view.show(News::Space {
+        space,
+        summary: Some(Box::new(next)),
+    });
+}
+
 pub fn fit(step: &mut Step) -> Result<()> {
-    for (space, its) in &all(step.tx())? {
+    for (space, its) in &all_in_step(step)? {
         let settings = step.settings();
         let mut links = its.linked_projects.clone();
         links.retain(|project| can_link(settings, its.group.as_ref(), *project));

@@ -43,6 +43,8 @@ fn planned(view: &View, asked: &CreateSpace) -> Result<SpaceSummary> {
         has_begun: false,
         unavailable: false,
         deleting: false,
+        memory_hash: None,
+        files_rev: 0,
     })
 }
 

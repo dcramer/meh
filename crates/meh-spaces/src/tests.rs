@@ -79,6 +79,8 @@ impl FakeHost {
                     has_begun: true,
                     unavailable: false,
                     deleting: false,
+                    memory_hash: None,
+                    files_rev: 0,
                 },
                 brief: "Initial brief".into(),
                 memory: "Standing decision: ship on Fridays.".into(),

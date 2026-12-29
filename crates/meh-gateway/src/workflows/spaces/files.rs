@@ -1,6 +1,7 @@
 use super::{ANSWERS_WITHIN, reachable};
 use crate::{
     Gateway, Result,
+    components::spaces,
     shared::{
         access::{Caller, RequestedBy},
         api::asks,
@@ -75,7 +76,9 @@ pub(super) async fn put_space_file(
 ) -> Result<()> {
     let PutSpaceFile { space, path, bytes } = asked;
     let request = WriteSpaceFile { space, path, bytes };
-    asks_owner(&gateway, &caller, space, request).await
+    asks_owner(&gateway, &caller, space, request).await?;
+    gateway.with(|core| spaces::note_files_changed(&mut core.view(), space));
+    Ok(())
 }
 
 pub(super) async fn delete_space_file(
@@ -84,5 +87,7 @@ pub(super) async fn delete_space_file(
     asked: DeleteSpaceFile,
 ) -> Result<()> {
     let DeleteSpaceFile { space, path } = asked;
-    asks_owner(&gateway, &caller, space, RemoveSpaceFile { space, path }).await
+    asks_owner(&gateway, &caller, space, RemoveSpaceFile { space, path }).await?;
+    gateway.with(|core| spaces::note_files_changed(&mut core.view(), space));
+    Ok(())
 }

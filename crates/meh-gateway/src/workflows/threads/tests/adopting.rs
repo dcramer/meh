@@ -264,6 +264,8 @@ async fn a_coordinator_only_adopts_what_it_could_have_started() {
                             has_begun: true,
                             unavailable: false,
                             deleting: false,
+                            memory_hash: None,
+                            files_rev: 0,
                         },
                     )
                 };

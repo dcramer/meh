@@ -215,8 +215,14 @@ impl ClientState {
                 None => {
                     if let Some(space) = act.space_id()
                         && started_space_seq == Some(self.space_seq(space))
-                        && let Some(summary) = act.space_update(&answer, &self.index)
+                        && let Some(mut summary) = act.space_update(&answer, &self.index)
                     {
+                        if let Some(existing) = self.index.spaces.get(&space) {
+                            if summary.memory_hash.is_none() {
+                                summary.memory_hash = existing.memory_hash.clone();
+                            }
+                            summary.files_rev = summary.files_rev.max(existing.files_rev);
+                        }
                         self.bump_space_seq(space);
                         self.index.beneath(|index| {
                             index.apply(News::Space {

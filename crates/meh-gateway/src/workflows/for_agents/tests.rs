@@ -307,6 +307,8 @@ fn living_artifact_authorization_enforces_thread_space_project_and_promotion_bou
             has_begun: true,
             unavailable: false,
             deleting: false,
+            memory_hash: None,
+            files_rev: 0,
         },
     );
 
@@ -507,6 +509,8 @@ fn space_access_allows_space_root_and_descendants_across_devices_and_rejects_unr
                 has_begun: true,
                 unavailable: false,
                 deleting,
+                memory_hash: None,
+                files_rev: 0,
             },
         );
     };

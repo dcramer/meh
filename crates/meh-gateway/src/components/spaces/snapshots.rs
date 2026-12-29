@@ -1,6 +1,10 @@
+use super::State;
 use crate::{Result, Step, StoreError, base::db::Stored};
 use meh_link::{
-    api::spaces::{MAX_SNAPSHOT_BYTES, SpaceMemorySnapshot},
+    api::{
+        News, SpaceSummary,
+        spaces::{MAX_SNAPSHOT_BYTES, SpaceMemorySnapshot},
+    },
     rpc::{RpcError, RpcErrorKind},
 };
 use meh_proto::id::{DeviceId, SpaceId};
@@ -27,19 +31,36 @@ pub fn latest_snapshot(db: &Connection, space: SpaceId) -> Stored<Option<SpaceMe
 }
 
 pub fn take_snapshot(
-    step: &Step,
+    step: &mut Step,
     from: DeviceId,
     space: SpaceId,
     mut its: SpaceMemorySnapshot,
 ) -> Result<()> {
-    let owned = step.index().spaces.get(&space);
-    if owned.is_none_or(|space| space.owner_device_id != from || space.deleting) {
+    let Some(owned) = step.index().spaces.get(&space).cloned() else {
+        return Err(RpcError::new(RpcErrorKind::Gone, NOT_THE_OWNER).into());
+    };
+    if owned.owner_device_id != from || owned.deleting {
         return Err(RpcError::new(RpcErrorKind::Gone, NOT_THE_OWNER).into());
     }
     if its.text.len() > MAX_SNAPSHOT_BYTES {
         its.text
             .truncate(its.text.floor_char_boundary(MAX_SNAPSHOT_BYTES));
         its.oversized = true;
+    }
+    let next_hash = Some(its.content_hash.clone());
+    if owned.memory_hash != next_hash {
+        let summary = SpaceSummary {
+            memory_hash: next_hash,
+            ..owned
+        };
+        step.change(move |state: &mut State| {
+            let seq = state.memory_seq.entry(space).or_default();
+            *seq = seq.wrapping_add(1);
+        });
+        step.show(News::Space {
+            space,
+            summary: Some(Box::new(summary)),
+        });
     }
     let latest = latest_snapshot(step.tx(), space)?;
     let is_empty = |its: &SpaceMemorySnapshot| its.text.trim().is_empty() && !its.oversized;

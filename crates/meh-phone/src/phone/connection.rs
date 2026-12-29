@@ -351,6 +351,9 @@ impl Actor {
                     self.copies.is_back();
                     self.project_icons.reset_in_flight();
                     self.panel.tries_pictures_again();
+                    if let Some(large) = &mut self.large {
+                        large.reconnected();
+                    }
                     self.send_answered_early();
                     if let Some(to) = self.sign_ins.waited() {
                         self.sign_in(to);

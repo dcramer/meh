@@ -646,6 +646,16 @@ impl Actor {
             let locks = after(self.lock.locks_in(Moment::now()));
             let settles = after(self.you.says_in(Instant::now()));
             let toast_expires = after(self.toasts.next_in(Instant::now()));
+            let can_refresh = self.is_looked_at() && self.has_synced && !self.is_disconnected();
+            let file_refreshes = after(
+                can_refresh
+                    .then(|| {
+                        self.large
+                            .as_ref()
+                            .and_then(|large| large.refreshes_in(Instant::now()))
+                    })
+                    .flatten(),
+            );
             tokio::select! {
                 asked = asks.recv() => match asked {
                     Some(asked) => self.ask(asked),
@@ -668,6 +678,7 @@ impl Actor {
                 () = locks => {}
                 () = settles => {}
                 () = toast_expires => {}
+                () = file_refreshes => {}
             }
             self.settle();
         }
@@ -693,6 +704,10 @@ impl Actor {
             self.tell_screens();
         }
         self.panel.follows(&self.board, self.is_looked_at());
+        let can_refresh = self.is_looked_at() && self.has_synced && !self.is_disconnected();
+        if let Some(large) = &mut self.large {
+            large.follow_thread(&self.board, can_refresh, Instant::now());
+        }
         self.sync_html();
         self.tell_lock();
         let can_dismiss = self.page.has_something_open();

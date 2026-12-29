@@ -183,10 +183,17 @@ known! {
         let rev = its.map(|its| its.inputs_rev);
         Version::newest_of((rev, names.collect::<Vec<_>>()))
     };
-    GetSpaceMemory: |it, index| Version::newest_of(folder_of(index, it.space)),
-        at most every USED_AT_MOST_EVERY_MS;
-    GetSpaceFiles: |it, index| Version::newest_of(folder_of(index, it.space)),
-        at most every USED_AT_MOST_EVERY_MS;
+    GetSpaceMemory: |it, index| {
+        let memory_hash = index
+            .spaces
+            .get(&it.space)
+            .and_then(|its| its.memory_hash.as_deref());
+        Version::newest_of((folder_of(index, it.space), memory_hash))
+    }, at most every USED_AT_MOST_EVERY_MS;
+    GetSpaceFiles: |it, index| {
+        let files_rev = index.spaces.get(&it.space).map(|its| its.files_rev);
+        Version::newest_of((folder_of(index, it.space), files_rev))
+    }, at most every USED_AT_MOST_EVERY_MS;
     GetProjectGuide: |_it, _index| Version::newest();
     GetThreadUsage: |it, index| Version::newest_of(with_those_below(index, it.thread)),
         with it.thread, at most every USED_AT_MOST_EVERY_MS;
@@ -305,5 +312,42 @@ mod tests {
             "GetSpaceFiles version must advance on subthread seq"
         );
         assert_ne!(tv2, tv1, "thread_version must advance on subthread seq");
+    }
+
+    #[test]
+    fn space_memory_and_files_versions_track_memory_hash_and_files_rev_independently() {
+        let mut bench = Bench::new();
+        let (space, thread) = bench.space("Home");
+        let memory = GetSpaceMemory { space };
+        let files = GetSpaceFiles {
+            space,
+            path: String::new(),
+        };
+
+        let m0 = memory.version(&bench.index);
+        let f0 = files.version(&bench.index);
+
+        bench.index.spaces.get_mut(&space).unwrap().memory_hash = Some("hash-1".into());
+        let m1 = memory.version(&bench.index);
+        let f1 = files.version(&bench.index);
+        assert_ne!(m1, m0, "GetSpaceMemory must advance on memory_hash change");
+        assert_eq!(
+            f1, f0,
+            "GetSpaceFiles must not change on memory_hash change"
+        );
+
+        bench.index.spaces.get_mut(&space).unwrap().memory_hash = Some("hash-empty".into());
+        let m2 = memory.version(&bench.index);
+        assert_ne!(m2, m1, "GetSpaceMemory must advance when memory clears");
+
+        bench.index.spaces.get_mut(&space).unwrap().files_rev = 1;
+        let m3 = memory.version(&bench.index);
+        let f2 = files.version(&bench.index);
+        assert_eq!(m3, m2, "GetSpaceMemory must not change on files_rev bump");
+        assert_ne!(f2, f1, "GetSpaceFiles must advance on files_rev bump");
+
+        bench.index.threads.get_mut(&thread).unwrap().summary.seq += 1;
+        let m4 = memory.version(&bench.index);
+        assert_ne!(m4, m3, "GetSpaceMemory must still advance on thread.seq");
     }
 }

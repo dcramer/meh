@@ -110,6 +110,8 @@ fn home() -> (SpaceId, SpaceSummary) {
         has_begun: false,
         unavailable: false,
         deleting: false,
+        memory_hash: None,
+        files_rev: 0,
     };
     ("00000000000000000000000005".parse().unwrap(), its)
 }

@@ -15,6 +15,8 @@ pub fn owned_by(owner_device_id: DeviceId) -> SpaceSummary {
         has_begun: false,
         unavailable: false,
         deleting: false,
+        memory_hash: None,
+        files_rev: 0,
     }
 }
 
@@ -148,4 +150,93 @@ fn a_space_is_there_after_a_restart() {
     let again = its.bench.opened_again();
     assert_eq!(again.index().spaces, BTreeMap::from([(its.space, glyph)]));
     assert_eq!(again.index().state.spaces[&its.space].name, "Launch");
+}
+
+#[test]
+fn take_snapshot_emits_memory_hash_including_clearing_to_empty_and_seeds_on_restart() {
+    let its = Memories::new();
+    let (_, mut news) = its.bench.gateway.with(|core| core.view().follow());
+    let mut drain_space_news = || {
+        let mut seen = vec![];
+        while let Ok((_, event)) = news.try_recv() {
+            if let News::Space {
+                space,
+                summary: Some(summary),
+            } = event
+                && space == its.space
+            {
+                seen.push(*summary);
+            }
+        }
+        seen
+    };
+
+    its.takes(its.owner, snapshot("Ship on Fridays", 1))
+        .unwrap();
+    let events = drain_space_news();
+    assert_eq!(events.len(), 1);
+    assert_eq!(
+        events[0].memory_hash.as_deref(),
+        Some("hash of Ship on Fridays")
+    );
+    assert_eq!(events[0].inputs_rev, 1);
+
+    its.takes(its.owner, snapshot("Ship on Fridays", 2))
+        .unwrap();
+    assert!(drain_space_news().is_empty());
+
+    its.takes(its.owner, snapshot("", 3)).unwrap();
+    let events = drain_space_news();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].memory_hash.as_deref(), Some("hash of "));
+    assert_eq!(its.texts(), ["Ship on Fridays"]);
+
+    its.takes(its.owner, snapshot("Ship on Fridays", 4))
+        .unwrap();
+    let events = drain_space_news();
+    assert_eq!(events.len(), 1);
+    assert_eq!(
+        events[0].memory_hash.as_deref(),
+        Some("hash of Ship on Fridays")
+    );
+
+    let again = its.bench.opened_again();
+    let restarted = &again.index().spaces[&its.space];
+    assert_eq!(
+        restarted.memory_hash.as_deref(),
+        Some("hash of Ship on Fridays")
+    );
+    assert_eq!(restarted.files_rev, 0);
+}
+
+#[test]
+fn in_step_space_reconstructions_preserve_memory_hash_and_files_rev() {
+    let its = Memories::new();
+    its.takes(its.owner, snapshot("Initial", 1)).unwrap();
+    its.bench.gateway.with(|core| {
+        note_files_changed(&mut core.view(), its.space);
+        note_files_changed(&mut core.view(), its.space);
+    });
+    its.takes(its.owner, snapshot("", 2)).unwrap();
+
+    let info = meh_link::api::WorkerInfo {
+        spaces: meh_link::api::spaces::SpacesThere {
+            is_supported: true,
+            folders: BTreeSet::new(),
+        },
+        ..meh_link::api::WorkerInfo::default()
+    };
+    its.bench
+        .gateway
+        .with(|core| {
+            core.save(While::ItMoves, Keep::ForSure, |step| {
+                heard(step, its.owner, &info)
+            })
+        })
+        .unwrap();
+
+    let summary = &its.bench.gateway.index().spaces[&its.space];
+    assert!(summary.unavailable);
+    assert_eq!(summary.memory_hash.as_deref(), Some("hash of "));
+    assert_eq!(summary.files_rev, 2);
 }

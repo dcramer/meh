@@ -62,7 +62,9 @@ pub fn all(db: &Connection) -> Stored<Spaces> {
     let mut query = db.prepare(
         "SELECT id, thread_id, \"group\", owner_device_id, name, icon, linked_projects,
              inputs_rev, has_begun, unavailable,
-             EXISTS (SELECT 1 FROM space_deletions WHERE space_id = spaces.id)
+             EXISTS (SELECT 1 FROM space_deletions WHERE space_id = spaces.id),
+             (SELECT content_hash FROM space_memory_snapshots
+              WHERE space_id = spaces.id ORDER BY seq DESC LIMIT 1)
          FROM spaces",
     )?;
     let mut rows = query.query([])?;
@@ -81,12 +83,25 @@ pub fn all(db: &Connection) -> Stored<Spaces> {
                 has_begun: row.get(8)?,
                 unavailable: row.get(9)?,
                 deleting: row.get(10)?,
+                memory_hash: row.get(11)?,
+                files_rev: 0,
             };
             Ok((id(&text(row, 0)?)?, summary))
         };
         match read() {
             Ok((space, summary)) => drop(found.insert(space, summary)),
             Err(error) => meh_telemetry::report!(error, "left a space alone that can't be read"),
+        }
+    }
+    Ok(found)
+}
+
+pub(super) fn all_in_step(step: &Step) -> Stored<Spaces> {
+    let mut found = all(step.tx())?;
+    for (space, summary) in &mut found {
+        if let Some(live) = step.index().spaces.get(space) {
+            summary.memory_hash = live.memory_hash.clone();
+            summary.files_rev = live.files_rev;
         }
     }
     Ok(found)
@@ -214,6 +229,9 @@ pub fn finish_deletion(step: &mut Step, space: SpaceId) -> Result<()> {
             .map_err(StoreError::from)?;
     }
     set_icon(step, space, None)?;
+    step.change(move |state: &mut State| {
+        state.memory_seq.remove(&space);
+    });
     if !step.index().spaces.contains_key(&space) {
         return Ok(());
     }

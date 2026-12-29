@@ -248,6 +248,7 @@ fn index_with_everything() -> Index {
         "thread_id": ThreadId::made_at(6), "owner_device_id": worker, "name": "X", "group": "X",
         "icon": {"glyph": "house", "label": "X"}, "linked_projects": [project], "inputs_rev": 1,
         "has_begun": true, "unavailable": true, "deleting": true,
+        "memory_hash": "A1", "files_rev": 1,
     }});
     all["state"]["spaces"] = json!({&space: {"name": "X", "group": "X"}});
     all["last_here"] = json!({"thread": ThreadId::made_at(1), "device": meh_proto::id::DeviceId::made_at(1), "at_ms": 1});
@@ -466,4 +467,45 @@ fn an_event_that_cant_be_read_keeps_its_place() {
             assert!(is_unknown || is_strict.is_ok(), "{name} of {said}");
         }
     }
+}
+
+#[test]
+fn space_summary_memory_hash_and_files_rev_are_backward_and_forward_compatible() {
+    use meh_link::api::SpaceSummary;
+    use meh_proto::id::DeviceId;
+
+    let older_gateway = json!({
+        "thread_id": ThreadId::made_at(1),
+        "owner_device_id": DeviceId::made_at(2),
+        "name": "Home",
+        "inputs_rev": 1,
+        "has_begun": true,
+    });
+    let summary: SpaceSummary = serde_json::from_value(older_gateway).unwrap();
+    assert_eq!(summary.memory_hash, None);
+    assert_eq!(summary.files_rev, 0);
+
+    let encoded = serde_json::to_value(&summary).unwrap();
+    assert!(
+        encoded.get("memory_hash").is_none(),
+        "None memory_hash should be omitted on the wire"
+    );
+    assert!(
+        encoded.get("files_rev").is_none(),
+        "zero files_rev should be omitted on the wire"
+    );
+
+    let newer_gateway = json!({
+        "thread_id": ThreadId::made_at(1),
+        "owner_device_id": DeviceId::made_at(2),
+        "name": "Home",
+        "inputs_rev": 1,
+        "has_begun": true,
+        "memory_hash": "deadbeef",
+        "files_rev": 4,
+        "future_field": {"nested": true},
+    });
+    let summary: SpaceSummary = lenient(|| serde_json::from_value(newer_gateway)).unwrap();
+    assert_eq!(summary.memory_hash.as_deref(), Some("deadbeef"));
+    assert_eq!(summary.files_rev, 4);
 }

@@ -2263,6 +2263,8 @@ mod tests {
             has_begun: false,
             unavailable: false,
             deleting: false,
+            memory_hash: None,
+            files_rev: 0,
         };
         bench.index.spaces.insert(space, its);
         bench.index.state.spaces = spaces::refs(&bench.index.spaces);

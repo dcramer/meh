@@ -104,6 +104,10 @@ pub struct SpaceSummary {
     pub unavailable: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deleting: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub files_rev: u64,
 }
 
 impl SpaceSummary {
@@ -405,8 +409,8 @@ pub struct SpaceLinkedProject {
     pub repository: Option<String>,
 }
 
-fn is_zero(value: &usize) -> bool {
-    *value == 0
+fn is_zero<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

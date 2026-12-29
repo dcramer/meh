@@ -520,6 +520,8 @@ mod tests {
                 has_begun: true,
                 unavailable: false,
                 deleting: false,
+                memory_hash: None,
+                files_rev: 0,
             },
         );
         let regular = bench.thread("Regular", |_| {});

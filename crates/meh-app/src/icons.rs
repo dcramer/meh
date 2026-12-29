@@ -1,14 +1,11 @@
 use crate::{app_state::AppState, motion};
 use gpui_kit::*;
-use meh_client::link::Link;
-use meh_link::{api::icons::LookForIcons, client::ClientError, icons::Icon};
-use std::{
-    collections::{BTreeSet, HashMap},
-    io::Read as _,
-    path::Path,
-    sync::Arc,
-    time::Instant,
+use meh_client::{
+    icon_loader::{self, IconFinish, IconLoader},
+    link::Link,
 };
+use meh_link::{api::icons::LookForIcons, client::ClientError, icons::Icon};
+use std::{collections::BTreeSet, io::Read as _, path::Path, sync::Arc, time::Instant};
 
 const LARGEST_ICON_UPLOAD: u64 = 1024 * 1024;
 
@@ -32,26 +29,20 @@ pub struct Picture {
 }
 
 #[derive(Default)]
-pub struct Icons {
-    here: HashMap<String, Picture>,
-    coming: BTreeSet<String>,
-    generation: u64,
-    rev: u64,
-}
+pub struct Icons(IconLoader<Picture>);
 
 impl Icons {
     pub fn reset_in_flight(&mut self) {
-        self.generation = self.generation.wrapping_add(1);
-        self.coming.clear();
+        self.0.reset_in_flight();
     }
 
     pub fn rev(&self) -> u64 {
-        self.rev
+        self.0.rev()
     }
 
     #[cfg(all(test, target_os = "linux"))]
     pub fn mark_in_flight_for_test(&mut self, sum: &str) {
-        self.coming.insert(sum.to_owned());
+        self.0.start_fetches([sum.to_owned()]);
     }
 }
 
@@ -71,11 +62,11 @@ impl Picture {
 impl AppState {
     pub fn icon(&self, site: Option<&String>) -> Option<Picture> {
         let icon = self.index.icons.get(site?)?;
-        self.icons.here.get(&icon.sum).cloned()
+        self.icons.0.get(&icon.sum).cloned()
     }
 
     pub fn icon_by_sum(&self, sum: &str) -> Option<Picture> {
-        self.icons.here.get(sum).cloned()
+        self.icons.0.get(sum).cloned()
     }
 
     pub fn icons_rev(&self) -> u64 {
@@ -87,45 +78,19 @@ impl AppState {
         self.bring_icons(cx);
     }
 
-    fn wanted_icons(&self) -> HashMap<String, Icon> {
-        let project_icons = self
-            .index
-            .state
-            .projects
-            .values()
-            .filter_map(|project| project.icon.as_ref()?.image.as_ref());
-        let space_icons = self
-            .index
-            .spaces
-            .iter()
-            .filter(|(id, _)| meh_client::spaces::is_shown(&self.index, (**id).into()))
-            .filter_map(|(_, space)| space.icon.as_ref()?.base.image.as_ref());
-        let icons = self.index.icons.values();
-        let icons = icons.chain(project_icons).chain(space_icons);
-        icons.map(|it| (it.sum.clone(), it.clone())).collect()
-    }
-
     pub fn bring_icons(&mut self, cx: &mut Context<Self>) {
         let Some(link) = self.link.clone() else {
             return;
         };
-        let wanted = self.wanted_icons();
-        let gone: Vec<_> = self
-            .icons
-            .here
-            .extract_if(|sum, _| !wanted.contains_key(sum))
-            .collect();
-        if !gone.is_empty() {
-            self.icons.rev = self.icons.rev.wrapping_add(1);
-        }
-        for (_, picture) in gone {
+        let wanted = icon_loader::all_icons(&self.index);
+        let sums: BTreeSet<String> = wanted.keys().cloned().collect();
+        let sync = self.icons.0.sync(&sums);
+        for (_, picture) in sync.evicted {
             cx.drop_image(picture.image, None);
         }
-        self.icons.coming.retain(|sum| wanted.contains_key(sum));
-        let generation = self.icons.generation;
-        for (sum, icon) in wanted {
-            if !self.icons.here.contains_key(&sum) && self.icons.coming.insert(sum) {
-                self.bring_icon(&link, icon, generation, cx);
+        for sum in sync.fetch {
+            if let Some(icon) = wanted.get(&sum).cloned() {
+                self.bring_icon(&link, icon, sync.generation, cx);
             }
         }
     }
@@ -141,37 +106,28 @@ impl AppState {
         cx.spawn(async move |hub, cx| {
             let image = bringing.await;
             let _ = hub.update(cx, |hub, cx| {
-                if hub.icons.generation != generation {
-                    if let Ok(image) = image {
-                        cx.drop_image(image, None);
-                    }
-                    return;
+                let picture = image.ok().map(|image| Picture {
+                    image,
+                    is: is.clone(),
+                    came: Instant::now(),
+                });
+                let index = &hub.board.index;
+                let result = hub.icons.0.finish(generation, &is.sum, picture, || {
+                    icon_loader::is_wanted_icon(index, &is.sum, true)
+                });
+                match result {
+                    IconFinish::Stored => cx.notify(),
+                    IconFinish::Discarded(picture) => cx.drop_image(picture.image, None),
+                    IconFinish::Failed => {}
                 }
-                hub.icons.coming.remove(&is.sum);
-                let Ok(image) = image else { return };
-                if hub.icons.here.contains_key(&is.sum) || !hub.wanted_icons().contains_key(&is.sum)
-                {
-                    cx.drop_image(image, None);
-                    return;
-                }
-                let came = Instant::now();
-                let picture = Picture { image, is, came };
-                hub.icons.here.insert(picture.is.sum.clone(), picture);
-                hub.icons.rev = hub.icons.rev.wrapping_add(1);
-                cx.notify();
             });
         })
         .detach();
     }
 
     pub fn forget_icons(&mut self, cx: &mut Context<Self>) {
-        let had_any = !self.icons.here.is_empty();
-        for (_, picture) in self.icons.here.drain() {
+        for (_, picture) in self.icons.0.clear() {
             cx.drop_image(picture.image, None);
         }
-        if had_any {
-            self.icons.rev = self.icons.rev.wrapping_add(1);
-        }
-        self.icons.reset_in_flight();
     }
 }

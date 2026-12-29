@@ -460,6 +460,8 @@ fn hidden_space_threads_are_left_out_of_thread_breakdown() {
                 has_begun: true,
                 unavailable: false,
                 deleting: false,
+                memory_hash: None,
+                files_rev: 0,
             },
         );
         (space, thread)

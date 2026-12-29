@@ -107,7 +107,7 @@ pub(super) async fn put_space_memory(
         text,
         expected_hash,
     } = asked;
-    let owner = gateway.with(|core| {
+    let (owner, seq_before) = gateway.with(|core| {
         let view = core.view();
         let its = reachable(&view, space)?;
         let listed = view.index().threads.get(&its.thread_id);
@@ -115,7 +115,7 @@ pub(super) async fn put_space_memory(
             let why = RpcError::new(RpcErrorKind::NotYet, SPACE_IS_RUNNING);
             return Err(GatewayError::from(why));
         }
-        Ok(its.owner_device_id)
+        Ok((its.owner_device_id, spaces::memory_seq(&view, space)))
     })?;
     let request = WriteSpaceMemory {
         space,
@@ -123,5 +123,14 @@ pub(super) async fn put_space_memory(
         expected_hash,
     };
     let written = asks(&gateway, &caller, owner, request, ANSWERS_WITHIN).await?;
-    Ok(seen_now(written))
+    let written = seen_now(written);
+    gateway.with(|core| {
+        spaces::note_memory_hash(
+            &mut core.view(),
+            space,
+            seq_before,
+            written.content_hash.clone(),
+        );
+    });
+    Ok(written)
 }
