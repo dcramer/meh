@@ -872,7 +872,8 @@ enum Stage {
 }
 
 fn small() -> Agent {
-    let adapter = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/all/adapted/agent.mjs");
+    let adapter = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
+        .join("tests/all/adapted/agent.mjs");
     let program = adapter.clone();
     Agent {
         adapter,
@@ -887,7 +888,8 @@ fn pi() -> Scoped<Agent> {
     for (name, text) in meh_bundle::package("pi").files {
         std::fs::write(shipped.join(name), &*text).unwrap();
     }
-    let fetched = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../agents/commands/pi");
+    let fetched = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
+        .join("../../agents/commands/pi");
     let program = fetched.canonicalize().unwrap();
     shipped.holds(|shipped| Agent {
         adapter: shipped.join("adapter.mjs"),

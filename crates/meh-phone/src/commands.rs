@@ -588,7 +588,7 @@ mod tests {
 
     #[test]
     fn both_apps_only_ask_what_there_is() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let root = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../..");
         for (folder, kind) in [("ios/Meh", "swift"), ("android/app/src/main", "kt")] {
             let sources = sources(&root.join(folder), kind);
             let asked: BTreeSet<_> = sources.iter().flat_map(|its| asked_in(its)).collect();

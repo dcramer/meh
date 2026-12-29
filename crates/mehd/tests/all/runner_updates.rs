@@ -2634,7 +2634,8 @@ async fn who_watches_a_screen_slowly_skips_ahead_and_holds_nobody_up() {
     let _guard = RunnersGuard(vec![runners.clone()]);
     let runtime = runners.runtime();
     let thread = ThreadId::made_at(1);
-    let toy = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/all/gateway/toy.mjs");
+    let toy = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
+        .join("tests/all/gateway/toy.mjs");
     let data = folder.join("data");
     std::fs::create_dir_all(&data).unwrap();
     let toy = LocalServerSpec {

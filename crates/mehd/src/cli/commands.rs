@@ -350,7 +350,7 @@ mod tests {
         .collect();
         let docs = CliDocs { commands, exits };
         let rendered = format!("{}\n", serde_json::to_string_pretty(&docs).unwrap());
-        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join(DOCS_JSON);
+        let file = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join(DOCS_JSON);
         if std::env::var_os(WRITE).is_some() {
             fs::write(&file, &rendered).unwrap();
         }

@@ -104,7 +104,7 @@ fn signed_in_as(name: &str) -> String {
 }
 
 fn codex() -> Agent {
-    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let here = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).to_path_buf();
     let fetched = here.join("../../agents/node_modules/@openai/codex-linux-x64/vendor");
     let program = fetched.join("x86_64-unknown-linux-musl/bin/codex");
     Agent {

@@ -188,7 +188,8 @@ impl Sandboxed {
         let bench = &self.bench;
         let person = PathBuf::from(std::env::var("HOME").unwrap());
         let program = PathBuf::from(env!("CARGO_BIN_EXE_mehd"));
-        let agents = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../agents");
+        let agents =
+            PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../../agents");
         let agents = agents.canonicalize().unwrap();
         let packages = agents.join("node_modules").canonicalize().unwrap();
         let api = match bench.harness {

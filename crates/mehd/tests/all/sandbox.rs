@@ -605,7 +605,8 @@ async fn cargo_finds_the_persons_toolchains() {
     let its = Sandboxed::new();
     let home = std::env::var("HOME").unwrap();
     let cargo = Path::new(&home).join(".cargo/bin/cargo");
-    let asks = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rust-toolchain.toml");
+    let asks = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
+        .join("../../rust-toolchain.toml");
     fs::copy(asks, its.work.join("rust-toolchain.toml")).unwrap();
     let said = its.says(&format!("{} --version", cargo.display())).await;
     assert!(said.starts_with("cargo "), "{said}");

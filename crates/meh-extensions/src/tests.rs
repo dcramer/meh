@@ -590,7 +590,7 @@ test(\"it works\", async () => {
 
 #[test]
 fn the_example_with_html_in_the_spec_is_the_one_that_runs() {
-    let its = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/progress");
+    let its = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("examples/progress");
     for file in [extension::MANIFEST, CODE] {
         let text = fs::read_to_string(its.join(file)).unwrap();
         assert!(

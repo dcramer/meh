@@ -31,7 +31,7 @@ struct Once {
 }
 
 pub fn frozen() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("api")
+    Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("api")
 }
 
 pub fn within(folder: &Path) -> Vec<PathBuf> {

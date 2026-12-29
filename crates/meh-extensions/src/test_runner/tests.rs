@@ -668,7 +668,8 @@ test(\"one\", () => assert.equal(1, 1));";
 
 #[test]
 fn a_sample_in_html_has_its_mock_activity_whole() {
-    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/progress");
+    let folder = std::path::Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
+        .join("examples/progress");
     let package = crate::api::package(&folder);
     let test = std::fs::read_to_string(folder.join(TEST)).unwrap();
     let pages = |test: &str| {

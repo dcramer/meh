@@ -130,7 +130,8 @@ impl Shown {
 }
 
 fn sentrys() -> BTreeMap<&'static str, Value> {
-    let test = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../extensions/sentry/test/main.ts");
+    let test = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
+        .join("../../extensions/sentry/test/main.ts");
     let test = fs::read_to_string(test).expect("its test has the samples");
     let runner = TestRunner::of(&meh_bundle::package(SENTRY), &test).expect("it can be drawn");
     let there = json!({});

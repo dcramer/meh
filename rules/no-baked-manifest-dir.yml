@@ -1,0 +1,10 @@
+id: no-baked-manifest-dir
+language: rust
+severity: error
+message: >-
+  env!("CARGO_MANIFEST_DIR") bakes the worktree path into the binary and prevents mbx from sharing compiled crates
+  across checkouts. In tests, read std::env::var_os("CARGO_MANIFEST_DIR") at runtime; for bundled files, use relative
+  include_str! or include_bytes!.
+rule:
+  kind: macro_invocation
+  regex: '^(::core::|::std::|core::|std::)?(option_)?env!\s*\(\s*"CARGO_MANIFEST_DIR"\s*(,|\))'

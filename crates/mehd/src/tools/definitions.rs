@@ -1286,7 +1286,7 @@ mod tests {
             })
             .collect();
         let tools = json!({"tools": tools});
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        let path = std::path::Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
             .join("../../web/site/src/docs/tools.json");
         if std::env::var_os("MEH_WRITE_TYPES").is_some() {
             let rendered = serde_json::to_string_pretty(&tools).unwrap();

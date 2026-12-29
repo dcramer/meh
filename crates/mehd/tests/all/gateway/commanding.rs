@@ -36,8 +36,9 @@ pub struct Commanding {
 }
 
 pub fn fetched(name: &str) -> PathBuf {
-    let all = concat!(env!("CARGO_MANIFEST_DIR"), "/../../agents/commands");
-    PathBuf::from(all).join(name)
+    PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
+        .join("../../agents/commands")
+        .join(name)
 }
 
 impl Commanding {

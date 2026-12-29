@@ -134,7 +134,7 @@ mod tests {
     fn line_at(source: &str) -> String {
         let mut parts = source.splitn(3, ':');
         let (file, row) = (parts.next().unwrap(), parts.next().unwrap());
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let root = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../..");
         let text = fs::read_to_string(root.join(file)).unwrap();
         text.lines()
             .nth(row.parse::<usize>().unwrap() - 1)

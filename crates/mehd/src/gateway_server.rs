@@ -49,7 +49,7 @@ mod tests {
             format!("{method:<6} {path:<32} {scope:<8} {}{size}\n", it.name)
         });
         let list: String = lines.collect();
-        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join(LIST);
+        let file = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join(LIST);
         if std::env::var_os(WRITE).is_some() {
             fs::write(&file, &list).unwrap();
         }
@@ -59,7 +59,8 @@ mod tests {
 
     #[test]
     fn each_request_there_is_has_somebody_who_answers() {
-        let types = Path::new(env!("CARGO_MANIFEST_DIR")).join("../meh-link/src/api");
+        let types =
+            Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../meh-link/src/api");
         let mut said = vec![];
         let mut paths = vec![types];
         while let Some(path) = paths.pop() {

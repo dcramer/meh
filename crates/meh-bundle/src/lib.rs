@@ -134,7 +134,8 @@ mod tests {
 
     #[test]
     fn every_folder_is_packed_with_all_of_its_files_but_the_tests() {
-        let all = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../extensions");
+        let all =
+            Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../../extensions");
         let folders = fs::read_dir(&all).unwrap().map(|its| its.unwrap());
         let folders = folders.map(|its| {
             let mut files = files_in(&its.path(), "");

@@ -5,7 +5,7 @@ use serde_json::json;
 use std::{fs, path::Path, time::Duration};
 
 fn here(path: &str) -> impl Fn(&str, &str) -> Option<String> {
-    let all = Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
+    let all = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join(path);
     move |name, file| fs::read_to_string(all.join(name).join(file)).ok()
 }
 
@@ -47,7 +47,7 @@ fn each_of_our_other_extensions_passes_its_own_tests() {
 
 #[test]
 fn each_example_passes_its_own_tests() {
-    let all = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    let all = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("examples");
     let its = here("examples");
     let names = fs::read_dir(&all).unwrap();
     let names = names.map(|its| its.unwrap().file_name().into_string().unwrap());
@@ -74,7 +74,7 @@ fn what_a_new_one_starts_from_passes_its_own_tests() {
 fn sample_pages_are_current() {
     const AT_MS: u64 = 1_700_000_000_000;
     let example = |name: &str| {
-        let its = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let its = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
             .join("examples")
             .join(name);
         (
@@ -107,7 +107,7 @@ fn sample_pages_are_current() {
         let pages = pages.collect::<Vec<_>>();
         json!({"name": name, "html": html, "code": code, "pages": pages})
     });
-    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("pages.json");
+    let file = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("pages.json");
     let mut all = json!(all);
     all.sort_all_objects();
     let text = format!("{all:#}\n");

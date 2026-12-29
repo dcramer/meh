@@ -20,8 +20,8 @@ const PLUGIN: &str = "plugin.schema.json";
 const VIEW: &str = "view.schema.json";
 const MESSAGES: &str = "messages.schema.json";
 
-fn folder() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
+fn folder() -> std::path::PathBuf {
+    Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).to_path_buf()
 }
 
 fn now(name: &str) -> Value {

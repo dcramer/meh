@@ -33,7 +33,8 @@ pub const TEST_MCP_SERVER_SCRIPT: &str = include_str!("../tests/data/mcp.sh");
 
 #[cfg(any(test, feature = "test"))]
 pub fn test_mcp_server_script_path() -> std::path::PathBuf {
-    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/mcp.sh")
+    std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
+        .join("../meh-daemon-common/tests/data/mcp.sh")
 }
 
 const PASSED_ON: [&str; 7] = [

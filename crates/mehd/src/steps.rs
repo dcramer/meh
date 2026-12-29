@@ -35,7 +35,7 @@ mod tests {
     #[test]
     fn steps_that_shipped_stay_as_they_were() {
         let list = super::list().unwrap();
-        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join(LIST);
+        let file = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join(LIST);
         if std::env::var_os(WRITE).is_some() {
             fs::write(&file, &list).unwrap();
         }

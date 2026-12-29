@@ -33,7 +33,10 @@ use std::{
 };
 use tokio::sync::broadcast::Receiver;
 
-const ANTIGRAVITY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/antigravity.mjs");
+fn antigravity_script() -> PathBuf {
+    PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
+        .join("tests/data/antigravity.mjs")
+}
 pub const A_CHATGPT_PLAN: &str = "codex-chatgpt-one";
 pub const A_SHARED_KEY: &str = "provider/one";
 
@@ -117,7 +120,7 @@ impl Bench {
         site.is_a_repository();
         site.write("agents/antigravity/version", "1.6.0");
         let program = site.path("agents/antigravity/antigravity");
-        std::os::unix::fs::symlink(ANTIGRAVITY, program).unwrap();
+        std::os::unix::fs::symlink(antigravity_script(), program).unwrap();
         let mut bench = Self::at(site, harness, Meh::default(), anthropic).await;
         bench.sign_in.as_it_is = as_it_is;
         bench.sign_in.api_key = (!as_it_is).then(|| "made-up".to_owned());
@@ -212,7 +215,8 @@ impl Bench {
     pub fn installer(&self) -> Installer {
         let folder = match self.harness {
             Harness::ClaudeCode | Harness::Codex => {
-                let agents = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../agents");
+                let agents = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
+                    .join("../../agents");
                 agents.canonicalize().unwrap()
             }
             Harness::Antigravity => self.site.path("agents"),
