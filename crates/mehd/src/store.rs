@@ -114,7 +114,7 @@ type Result<T> = std::result::Result<T, StoreError>;
 const WAITS: Duration = Duration::from_secs(5);
 const QUERIES_KEPT_READY: usize = 128;
 
-pub const STEPS: [Step; 57] = [
+pub const STEPS: [Step; 58] = [
     Step::Sql(
         "CREATE TABLE threads (
              id TEXT PRIMARY KEY,
@@ -229,6 +229,20 @@ pub const STEPS: [Step; 57] = [
     ]),
     Step::Sql(include_str!("store/thread_targets.sql")),
     Step::Saves(&["LivesIn: space"]),
+    Step::Saves(&[
+        "ReplyPart: area",
+        "ReplyPart: element",
+        "ReplyPart: lines",
+        "ReplyPart: mesh",
+        "ReplyPart: prose",
+        "ReplyPart: selection",
+        "ReplyPart: spot",
+        "ReplyPart: unknown",
+        "ReplyTarget: block",
+        "ReplyTarget: file",
+        "ReplyTarget: message",
+        "ReplyTarget: unknown",
+    ]),
 ];
 
 const LISTS_ALL_IT_JUST_HEARD: &str = "

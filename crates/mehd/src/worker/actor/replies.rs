@@ -766,12 +766,27 @@ mod tests {
             name: None,
             looks: Looks::default(),
         };
+        let edited_id = MessageId::made_at(2);
+        store
+            .append(
+                thread,
+                9,
+                EventKind::UserMessage {
+                    id: edited_id,
+                    content: vec![Block::text("original")],
+                    device: None,
+                    queued: true,
+                    from: None,
+                    reply_to: None,
+                },
+            )
+            .unwrap();
         let edited_seq = store
             .append(
                 thread,
                 10,
                 EventKind::MessageEdited {
-                    id: MessageId::made_at(2),
+                    id: edited_id,
                     content: vec![unnamed_img],
                 },
             )
