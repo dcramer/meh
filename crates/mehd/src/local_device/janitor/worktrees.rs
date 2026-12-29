@@ -1,5 +1,6 @@
 use super::RetryBackoff;
 use crate::{
+    git::GitError,
     habitat::{self, LivesIn},
     local_device::LocalDevice,
     log_error, now_ms, system_load,
@@ -14,7 +15,7 @@ use meh_proto::{
     thread::Summary,
 };
 use meh_thread::{Goes, when_it_goes};
-use std::time::Instant;
+use std::{io, path::Path, time::Instant};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Attempt {
@@ -52,6 +53,31 @@ fn over(limit: TemporaryLimit) -> Why {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Activity {
+    NotChecked,
+    Due,
+    Active,
+    Failed,
+}
+
+fn removal_reason(
+    is_archived_and_due: bool,
+    activity: Activity,
+    can_make_room: bool,
+    limit: TemporaryLimit,
+) -> Option<Why> {
+    if is_archived_and_due {
+        return Some(Why::Archived);
+    }
+    match activity {
+        Activity::Due => Some(Why::Unused),
+        Activity::Failed => None,
+        Activity::NotChecked | Activity::Active if can_make_room => Some(over(limit)),
+        Activity::NotChecked | Activity::Active => None,
+    }
+}
+
 impl LocalDevice {
     pub async fn clean_worktrees(
         &self,
@@ -81,13 +107,25 @@ impl LocalDevice {
             if is_used || backoff.is_backing_off(&attempt, Instant::now()) {
                 continue;
             }
-            let why = if is_archived_and_due {
-                Why::Archived
-            } else if is_due && self.is_still_due(&mut folder, stays_ms, now_ms).await? {
-                Why::Unused
-            } else if is_short && goes.may_make_room(now_ms) {
-                over(limit)
+            let activity = if is_archived_and_due || !is_due {
+                Activity::NotChecked
             } else {
+                match self.is_still_due(&mut folder, stays_ms, now_ms).await {
+                    Ok(true) => Activity::Due,
+                    Ok(false) => Activity::Active,
+                    Err(error) => {
+                        report_worktree_error(
+                            thread,
+                            "couldn't tell when a worktree was used",
+                            &error,
+                        );
+                        Activity::Failed
+                    }
+                }
+            };
+            let can_make_room = is_short && goes.may_make_room(now_ms);
+            let Some(why) = removal_reason(is_archived_and_due, activity, can_make_room, limit)
+            else {
                 if is_due {
                     backoff.record_failure(attempt, Instant::now());
                 }
@@ -109,7 +147,7 @@ impl LocalDevice {
                 Ok(Cleanup::Kept) => backoff.record_failure(attempt, Instant::now()),
                 Err(error) => {
                     backoff.record_failure(attempt, Instant::now());
-                    meh_telemetry::report!(error, "gen_ai.conversation.id" = %thread, "couldn't clean up a worktree");
+                    report_worktree_error(thread, "couldn't clean up a worktree", &error);
                 }
             }
         }
@@ -128,15 +166,7 @@ impl LocalDevice {
 
     pub(super) async fn delete_whats_left(&self) -> Result<(), WorkerError> {
         let (projects, chats) = (self.home().worktrees(), self.home().chats());
-        let delete = move || {
-            let projects = std::fs::read_dir(projects)?.flatten();
-            for root in projects.map(|it| it.path()).chain([chats]) {
-                if root.is_dir() {
-                    habitat::cleanup_staged_deletions(&root)?;
-                }
-            }
-            Ok::<_, std::io::Error>(())
-        };
+        let delete = move || cleanup_staged_in(&projects, &chats);
         Ok(meh_telemetry::blocking(delete).await??)
     }
 
@@ -173,11 +203,7 @@ impl LocalDevice {
         now_ms: u64,
     ) -> Result<bool, WorkerError> {
         let habitat = self.worker().habitat(folder.thread)?;
-        let last_ms = habitat.last_worked_in_ms().await;
-        let last_ms = log_error("couldn't tell when a worktree was used", last_ms);
-        let Some(last_ms) = last_ms else {
-            return Ok(false);
-        };
+        let last_ms = habitat.last_worked_in_ms().await?;
         self.is_worked_in_since(folder.thread, last_ms);
         folder.worked_in_ms = Some(last_ms);
         Ok(folder.goes(stays_ms).is_due(now_ms))
@@ -213,6 +239,63 @@ impl LocalDevice {
     }
 }
 
+fn report_worktree_error(thread: ThreadId, what: &str, error: &WorkerError) {
+    if matches!(error, WorkerError::Git(GitError::Unreachable(_))) {
+        tracing::warn!("gen_ai.conversation.id" = %thread, "exception.message" = %error, "{what}");
+    } else {
+        meh_telemetry::report!(error, "gen_ai.conversation.id" = %thread, "{what}");
+    }
+}
+
+fn cleanup_staged_in(projects: &Path, chats: &Path) -> io::Result<()> {
+    let mut roots = Vec::new();
+    let mut first_error = None;
+    let mut record = |error: io::Error| {
+        if first_error.is_none() {
+            first_error = Some(error);
+        }
+    };
+    match std::fs::read_dir(projects) {
+        Ok(entries) => {
+            for entry in entries {
+                let path = match entry {
+                    Ok(entry) => entry.path(),
+                    Err(error) => {
+                        record(error);
+                        continue;
+                    }
+                };
+                match is_dir_or_missing(&path) {
+                    Ok(true) => roots.push(path),
+                    Ok(false) => {}
+                    Err(error) => record(error),
+                }
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => record(error),
+    }
+    match is_dir_or_missing(chats) {
+        Ok(true) => roots.push(chats.to_owned()),
+        Ok(false) => {}
+        Err(error) => record(error),
+    }
+    for root in roots {
+        if let Err(error) = habitat::cleanup_staged_deletions(&root) {
+            record(error);
+        }
+    }
+    first_error.map_or(Ok(()), Err)
+}
+
+fn is_dir_or_missing(path: &Path) -> io::Result<bool> {
+    match std::fs::metadata(path) {
+        Ok(meta) => Ok(meta.is_dir()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -241,5 +324,96 @@ mod tests {
         ];
         sort_by_use(&mut all);
         assert_eq!(all.map(|it| it.summary.last_active_ms), [20, 30, 5, 10]);
+    }
+
+    #[test]
+    fn cleanup_staged_in_handles_missing_roots_and_propagates_other_errors() {
+        let dir = meh_testing::TestDir::new();
+        let (projects, chats) = (dir.join("worktrees"), dir.join("chats"));
+        cleanup_staged_in(&projects, &chats).unwrap();
+        assert!(!projects.exists() && !chats.exists());
+
+        let staged_chat = chats.join(format!("{}chat-1", habitat::STAGED_DELETE_PREFIX));
+        std::fs::create_dir_all(&staged_chat).unwrap();
+        std::fs::write(staged_chat.join("file"), "x").unwrap();
+        cleanup_staged_in(&projects, &chats).unwrap();
+        assert!(!staged_chat.exists());
+        assert!(!projects.exists());
+
+        std::fs::write(&projects, "not a directory").unwrap();
+        assert!(cleanup_staged_in(&projects, &chats).is_err());
+        std::fs::remove_file(&projects).unwrap();
+
+        let project = projects.join("app");
+        let staged_tree = project.join(format!("{}tree-1", habitat::STAGED_DELETE_PREFIX));
+        std::fs::create_dir_all(&staged_tree).unwrap();
+        std::fs::write(projects.join(".DS_Store"), "").unwrap();
+        cleanup_staged_in(&projects, &chats).unwrap();
+        assert!(!staged_tree.exists());
+        assert!(projects.join(".DS_Store").exists());
+
+        use std::os::unix::fs::PermissionsExt as _;
+        let locked = dir.join("locked");
+        let locked_target = locked.join("project");
+        std::fs::create_dir_all(&locked_target).unwrap();
+        std::os::unix::fs::symlink(&locked_target, projects.join("aaa-unreadable")).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let staged_tree_2 = project.join(format!("{}tree-2", habitat::STAGED_DELETE_PREFIX));
+        let staged_chat_2 = chats.join(format!("{}chat-2", habitat::STAGED_DELETE_PREFIX));
+        std::fs::create_dir_all(&staged_tree_2).unwrap();
+        std::fs::create_dir_all(&staged_chat_2).unwrap();
+        let result = cleanup_staged_in(&projects, &chats);
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(result.is_err());
+        assert!(!staged_tree_2.exists());
+        assert!(!staged_chat_2.exists());
+    }
+
+    #[test]
+    fn failed_activity_check_never_falls_through_to_low_disk_removal() {
+        let limit = TemporaryLimit::Bytes(1_000_000_000);
+        assert_eq!(
+            removal_reason(true, Activity::Failed, true, limit),
+            Some(Why::Archived)
+        );
+        assert_eq!(
+            removal_reason(false, Activity::Due, false, limit),
+            Some(Why::Unused)
+        );
+        assert_eq!(
+            removal_reason(false, Activity::Active, true, limit),
+            Some(Why::OverLimit)
+        );
+        assert_eq!(
+            removal_reason(false, Activity::NotChecked, true, limit),
+            Some(Why::OverLimit)
+        );
+        assert_eq!(removal_reason(false, Activity::Failed, true, limit), None);
+    }
+
+    #[test]
+    fn unreachable_worktree_errors_only_warn_and_other_errors_report() {
+        let thread = ThreadId::made_at(1);
+        let unreachable = WorkerError::Git(GitError::Unreachable("/away/tree".into()));
+        let sent = meh_telemetry::testing::reports(false, || {
+            report_worktree_error(
+                thread,
+                "couldn't tell when a worktree was used",
+                &unreachable,
+            );
+        });
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(sent[0]["level"], "warning", "{sent:?}");
+
+        let broken = WorkerError::Git(GitError::Git("fatal: bad gitdir".into()));
+        let sent = meh_telemetry::testing::reports(false, || {
+            report_worktree_error(thread, "couldn't tell when a worktree was used", &broken);
+        });
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert!(sent[0].get("level").is_none(), "{sent:?}");
+        assert_eq!(
+            sent[0]["exception"]["values"][0]["value"], "Git(Git(…))",
+            "{sent:?}"
+        );
     }
 }

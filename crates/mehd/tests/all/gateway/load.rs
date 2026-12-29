@@ -280,3 +280,167 @@ async fn a_pinned_threads_worktree_stays_until_its_archived_and_then_always_goes
     let is_back = async || written();
     meh_testing::until(is_back, |it| it.as_deref() == Some("not committed")).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn clean_worktrees_handles_missing_and_unreachable_worktrees() {
+    let remote = remote().await;
+    let (mut news, mut index) = remote.ready().await;
+    let (worker, local_device) = (remote.local_device.worker(), &remote.local_device);
+    let mut threads = vec![];
+    for text in ["Clean missing", "Dirty missing", "Broken repo"] {
+        let thread = remote.start(text).await;
+        let finished = |index: &Index| {
+            let listed = index.threads.get(&thread);
+            listed.is_some_and(|it| it.summary.seq > 1 && !it.status.is_busy())
+        };
+        until(&mut news, &mut index, finished).await;
+        threads.push(thread);
+    }
+    settled(worker).await;
+    let [clean_missing, dirty_missing, broken_repo] = [threads[0], threads[1], threads[2]];
+    let clean_dir = worker.habitat(clean_missing).unwrap().runs_in();
+    let dirty_dir = worker.habitat(dirty_missing).unwrap().runs_in();
+    let broken_dir = worker.habitat(broken_repo).unwrap().runs_in();
+
+    std::fs::remove_dir_all(&clean_dir).unwrap();
+    std::fs::write(dirty_dir.join("staged.txt"), "keep").unwrap();
+    mehd::git::git(&dirty_dir, ["add", "staged.txt"]).unwrap();
+    std::fs::remove_dir_all(&dirty_dir).unwrap();
+    std::fs::write(broken_dir.join(".git"), "gitdir: /nonexistent/path").unwrap();
+
+    const GB: u64 = 1_000_000_000;
+    limit_worktrees(&remote, TemporaryLimit::Bytes(GB)).await;
+    local_device.has_measured_folders(
+        threads
+            .iter()
+            .map(|it| (*it, Taken::by_a_worktree(2 * GB)))
+            .collect(),
+        Own::default(),
+    );
+    local_device.has_measured(now_ms(), &nearly_out_of_memory(), Uses::default());
+    let later = now_ms() + 25 * 60 * 60 * 1000;
+    let mut backoff = RetryBackoff::default();
+    local_device
+        .clean_worktrees(&mut backoff, later)
+        .await
+        .unwrap();
+    assert!(worker.local(clean_missing).unwrap().removed);
+    assert!(!worker.local(dirty_missing).unwrap().removed);
+    assert!(!worker.local(broken_repo).unwrap().removed);
+
+    remote.send(clean_missing, "Go on").await.unwrap();
+    meh_testing::until(async || clean_dir.exists(), |it| *it).await;
+
+    local_device
+        .clean_worktrees(&mut RetryBackoff::default(), later)
+        .await
+        .unwrap();
+    assert!(!worker.local(dirty_missing).unwrap().removed);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unreachable_worktree_parent_stays_under_disk_pressure_until_it_returns() {
+    let remote = remote().await;
+    let (mut news, mut index) = remote.ready().await;
+    let (worker, local_device) = (remote.local_device.worker(), &remote.local_device);
+    let other_project = ProjectId::made_at(2);
+    change(
+        &remote.app,
+        [Asks::Project {
+            id: other_project,
+            name: "other".to_owned(),
+        }],
+    )
+    .await;
+    let other_checkout = remote.net.repository();
+    checks_out(&remote.app, remote.worker, other_project, &other_checkout).await;
+    until(&mut news, &mut index, |index| {
+        index.workers[&remote.worker]
+            .projects
+            .has
+            .contains(&other_project)
+    })
+    .await;
+
+    let project_thread = remote.start("On missing drive").await;
+    let finished = |thread: ThreadId| {
+        move |index: &Index| {
+            let listed = index.threads.get(&thread);
+            listed.is_some_and(|it| it.summary.seq > 1 && !it.status.is_busy())
+        }
+    };
+    until(&mut news, &mut index, finished(project_thread)).await;
+    let other_thread = remote
+        .app
+        .ask(StartThread {
+            id: ThreadId::made_at(2),
+            on: Where::Computer { id: remote.worker },
+            project: other_project,
+            profile: remote.profile,
+            choice: ModelChoice {
+                model: "m".into(),
+                effort: None,
+            },
+            content: vec![Block::text("Still reachable")],
+            parent: None,
+            sender: None,
+            title: None,
+            notes: Default::default(),
+            message: None,
+            may_wait: false,
+            habitat: None,
+            prompt_source: None,
+        })
+        .await
+        .unwrap()
+        .thread;
+    until(&mut news, &mut index, finished(other_thread)).await;
+    settled(worker).await;
+
+    let project_dir = worker.habitat(project_thread).unwrap().runs_in();
+    let project_parent = project_dir.parent().unwrap().to_owned();
+    let away = project_parent.with_file_name("away");
+    std::fs::rename(&project_parent, &away).unwrap();
+
+    const GB: u64 = 1_000_000_000;
+    limit_worktrees(&remote, TemporaryLimit::Bytes(GB)).await;
+    local_device.has_measured_folders(
+        [
+            (project_thread, Taken::by_a_worktree(2 * GB)),
+            (other_thread, Taken::by_a_worktree(2 * GB)),
+        ]
+        .into(),
+        Own::default(),
+    );
+    local_device.has_measured(now_ms(), &nearly_out_of_memory(), Uses::default());
+
+    let later = now_ms() + 25 * 60 * 60 * 1000;
+    let mut backoff = RetryBackoff::default();
+    local_device
+        .clean_worktrees(&mut backoff, later)
+        .await
+        .unwrap();
+    assert!(!worker.local(project_thread).unwrap().removed);
+    assert!(worker.local(other_thread).unwrap().removed);
+
+    remote
+        .app
+        .ask(ArchiveThread {
+            thread: project_thread,
+        })
+        .await
+        .unwrap();
+    let archived_later = now_ms() + 2 * 60 * 60 * 1000;
+    local_device
+        .clean_worktrees(&mut RetryBackoff::default(), archived_later)
+        .await
+        .unwrap();
+    assert!(!worker.local(project_thread).unwrap().removed);
+
+    std::fs::rename(&away, &project_parent).unwrap();
+    local_device
+        .clean_worktrees(&mut RetryBackoff::default(), archived_later)
+        .await
+        .unwrap();
+    assert!(worker.local(project_thread).unwrap().removed);
+}

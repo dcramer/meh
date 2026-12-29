@@ -34,8 +34,8 @@ pub use worktree::{
 };
 #[cfg(test)]
 pub(crate) use worktree::{
-    Project, checked_out, create, discard, has_nothing_saved, inspect, prepare_removal, restore,
-    thread_branch_tip_or_saved_head,
+    Project, STAGED_DELETE_PREFIX, checked_out, create, discard, has_nothing_saved, inspect,
+    prepare_removal, restore, thread_branch_tip_or_saved_head,
 };
 
 type Reply<'a, T> = adapter::Reply<'a, T, WorkerError>;

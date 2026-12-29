@@ -16,13 +16,24 @@ pub struct Unsaved {
 }
 
 pub(super) fn porcelain_status(folder: &Path) -> Result<Vec<String>> {
+    porcelain_status_with_branch(folder).map(|(_, entries)| entries)
+}
+
+fn porcelain_status_with_branch(folder: &Path) -> Result<(bool, Vec<String>)> {
     let ignore_dirty_submodules = "--ignore-submodules=dirty";
-    let flags = ["--untracked-files=all", ignore_dirty_submodules];
+    let flags = ["--branch", "--untracked-files=all", ignore_dirty_submodules];
     let args = ["status", "--porcelain=v2", "-z", "--no-renames"];
     let output = git(folder, args.into_iter().chain(flags))?;
-    let entries = output.split_terminator('\0');
-    let entries = entries.filter(|entry| !entry.starts_with("# "));
-    Ok(entries.map(str::to_owned).collect())
+    let mut is_unborn = false;
+    let mut entries = Vec::new();
+    for entry in output.split_terminator('\0') {
+        if entry == "# branch.oid (initial)" {
+            is_unborn = true;
+        } else if !entry.starts_with("# ") {
+            entries.push(entry.to_owned());
+        }
+    }
+    Ok((is_unborn, entries))
 }
 
 pub(super) fn entry_path(entry: &str) -> Option<&str> {
@@ -41,9 +52,17 @@ pub(super) fn exceeds_untracked_limit(tree: &Worktree, entries: &[String]) -> bo
 }
 
 pub fn last_worked_in_ms(tree: &Worktree) -> Result<u64> {
-    let committed = git(&tree.path, ["log", "-1", "--format=%ct", "HEAD", "--"])?;
-    let committed_ms = committed.parse::<u64>().unwrap_or(0) * 1000;
-    let entries = porcelain_status(&tree.path)?;
+    if !worktree_exists(tree)? {
+        return Ok(0);
+    }
+    let (is_unborn, entries) = porcelain_status_with_branch(&tree.path)?;
+    let committed_ms = match is_unborn {
+        true => 0,
+        false => {
+            let committed = git(&tree.path, ["log", "-1", "--format=%ct", "HEAD", "--"])?;
+            committed.parse::<u64>().unwrap_or(0) * 1000
+        }
+    };
     let changed_ms = entries.iter().filter_map(|entry| {
         let modified = tree.path.join(entry_path(entry)?).symlink_metadata();
         let modified = modified.ok()?.modified();
@@ -96,31 +115,42 @@ impl WorktreeStatus {
 }
 
 pub fn inspect(repo: &Path, tree: &Worktree) -> Result<WorktreeStatus> {
-    let checked = match worktree_exists(tree)? {
+    inspect_with_existence(repo, tree).map(|(_, status)| status)
+}
+
+pub(super) fn inspect_with_existence(
+    repo: &Path,
+    tree: &Worktree,
+) -> Result<(bool, WorktreeStatus)> {
+    let existed = worktree_exists(tree)?;
+    let checked = match existed {
         true => inspect_checkout(tree),
         false => inspect_missing(repo, tree),
     };
-    checked.or_else(|error| {
+    let status = checked.unwrap_or_else(|error| {
         tracing::warn!("exception.message" = %error, "couldn't look for work in a worktree");
-        Ok(WorktreeStatus::UNKNOWN)
-    })
+        WorktreeStatus::UNKNOWN
+    });
+    Ok((existed, status))
 }
 
 pub fn worktree_exists(tree: &Worktree) -> Result<bool> {
-    let exists = |path: &Path| match path.symlink_metadata() {
-        Ok(_) => Ok(true),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error),
-    };
-    if exists(&tree.path)? {
-        return Ok(true);
+    match tree.path.symlink_metadata() {
+        Ok(_) => return Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
     }
-    match tree.path.parent().map_or(Ok(false), exists)? {
+    let parent_exists = match tree.path.parent() {
+        Some(parent) => match std::fs::metadata(parent) {
+            Ok(meta) => meta.is_dir(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+            Err(error) => return Err(error.into()),
+        },
+        None => false,
+    };
+    match parent_exists {
         true => Ok(false),
-        false => Err(GitError::Git(format!(
-            "{} can't be reached",
-            tree.path.display()
-        ))),
+        false => Err(GitError::Unreachable(tree.path.clone())),
     }
 }
 
@@ -265,5 +295,48 @@ mod tests {
             "git status",
         ];
         assert_eq!(asked, expected);
+    }
+
+    #[test]
+    fn last_worked_in_handles_missing_unborn_unreachable_and_broken_worktrees() {
+        let repo = Repo::new();
+
+        let missing = repo.thread("Missing");
+        fs::remove_dir_all(&missing.path).unwrap();
+        assert_eq!(last_worked_in_ms(&missing).unwrap(), 0);
+
+        let orphan = repo.thread("Orphan");
+        git(&orphan.path, ["switch", "--quiet", "--orphan", "empty"]).unwrap();
+        let draft = orphan.path.join("draft.txt");
+        fs::write(&draft, "wip").unwrap();
+        let expected_ms = draft
+            .symlink_metadata()
+            .unwrap()
+            .modified()
+            .unwrap()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        assert_eq!(last_worked_in_ms(&orphan).unwrap(), expected_ms);
+
+        let broken = repo.thread("Broken");
+        fs::write(broken.path.join(".git"), "gitdir: /nonexistent/path").unwrap();
+        assert!(matches!(last_worked_in_ms(&broken), Err(GitError::Git(_))));
+
+        let linked_root = repo.dir.join("linked-trees");
+        let missing_target = repo.dir.join("unmounted");
+        std::os::unix::fs::symlink(&missing_target, &linked_root).unwrap();
+        let dangling = Worktree {
+            path: linked_root.join("gone"),
+            ..missing.clone()
+        };
+        assert!(matches!(
+            worktree_exists(&dangling),
+            Err(GitError::Unreachable(_))
+        ));
+        assert!(matches!(
+            last_worked_in_ms(&dangling),
+            Err(GitError::Unreachable(_))
+        ));
     }
 }

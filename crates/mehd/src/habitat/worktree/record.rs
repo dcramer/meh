@@ -39,6 +39,10 @@ impl Record {
         submodules::ask_in(&self.0, args.iter().copied())
     }
 
+    pub fn remove(self) -> io::Result<()> {
+        super::removal::delete(&self.0)
+    }
+
     pub fn has_work(&self, tree: &Worktree) -> Result<bool> {
         Ok(self.0.join("locked").exists()
             || self.0.join("modules").exists()

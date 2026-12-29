@@ -1,6 +1,9 @@
 use super::{
-    OnUnsaved, Worktree, checked_out, inspect, kept, off_branch, own_branch, record::Record,
-    snapshot, status::worktree_exists, submodules, uncommitted, was_on, where_it_ended,
+    OnUnsaved, Worktree, checked_out, kept, off_branch, own_branch,
+    record::Record,
+    snapshot,
+    status::{inspect_with_existence, worktree_exists},
+    submodules, uncommitted, was_on, where_it_ended,
 };
 use crate::{
     git::{GitError, Result, commit_at, git},
@@ -38,12 +41,15 @@ pub fn prepare_removal(
     is_chat: bool,
 ) -> Result<Option<StagedDeletion>> {
     one_at_a_time(repo, || {
-        if !apply_unsaved_work_policy(repo, tree, on_unsaved, is_chat)? {
+        let Some(existed) =
+            apply_unsaved_work_policy_with_existence(repo, tree, on_unsaved, is_chat)?
+        else {
             return Ok(None);
-        }
+        };
         ignore_error_on_go_anyway(on_unsaved, record_head_ref(repo, tree))?;
-        if !worktree_exists(tree)? {
+        if !existed {
             ignore_error_on_go_anyway(on_unsaved, save_off_branch_commits(repo, tree))?;
+            return detach_missing_worktree(repo, tree, on_unsaved);
         }
         detach_worktree(repo, tree).map(Some)
     })
@@ -65,9 +71,18 @@ pub fn apply_unsaved_work_policy(
     on_unsaved: OnUnsaved,
     is_chat: bool,
 ) -> Result<bool> {
-    let status = inspect(repo, tree)?;
+    Ok(apply_unsaved_work_policy_with_existence(repo, tree, on_unsaved, is_chat)?.is_some())
+}
+
+fn apply_unsaved_work_policy_with_existence(
+    repo: &Path,
+    tree: &Worktree,
+    on_unsaved: OnUnsaved,
+    is_chat: bool,
+) -> Result<Option<bool>> {
+    let (existed, status) = inspect_with_existence(repo, tree)?;
     if status.can_remove_without_saving() {
-        return Ok(true);
+        return Ok(Some(existed));
     }
     let all_saved = match status.is_full_snapshot_eligible() {
         true => snapshot::save(repo, tree),
@@ -79,13 +94,13 @@ pub fn apply_unsaved_work_policy(
         OnUnsaved::GoAnyway => true,
     };
     if !may_lose_some || matches!(all_saved, Ok(true)) {
-        return all_saved;
+        return Ok(all_saved?.then_some(existed));
     }
-    if worktree_exists(tree)? {
+    if existed && worktree_exists(tree)? {
         ignore_error_on_go_anyway(on_unsaved, save_off_branch_commits(repo, tree))?;
         ignore_error_on_go_anyway(on_unsaved, snapshot::save_some(repo, tree, is_chat))?;
     }
-    Ok(true)
+    Ok(Some(existed))
 }
 
 fn save_off_branch_commits(repo: &Path, tree: &Worktree) -> Result<()> {
@@ -165,6 +180,25 @@ pub fn stage_for_deletion(tree: &Worktree) -> Result<StagedDeletion> {
         }
         false => None,
     }))
+}
+
+fn remove_worktree_records(repo: &Path, tree: &Worktree) -> Result<()> {
+    while let Some(record) = Record::of(repo, tree)? {
+        record.remove()?;
+    }
+    Ok(())
+}
+
+fn detach_missing_worktree(
+    repo: &Path,
+    tree: &Worktree,
+    on_unsaved: OnUnsaved,
+) -> Result<Option<StagedDeletion>> {
+    if worktree_exists(tree)? {
+        return Ok(None);
+    }
+    ignore_error_on_go_anyway(on_unsaved, remove_worktree_records(repo, tree))?;
+    Ok(Some(StagedDeletion(None)))
 }
 
 fn detach_worktree(repo: &Path, tree: &Worktree) -> Result<StagedDeletion> {
@@ -296,7 +330,7 @@ fn missing_branch_error() -> GitError {
 }
 
 fn recreate_worktree(repo: &Path, tree: &Worktree) -> Result<()> {
-    git(repo, ["worktree", "prune"])?;
+    remove_worktree_records(repo, tree)?;
     let mut branch =
         recorded_checked_out_branch(repo, tree)?.unwrap_or_else(|| tree.branch.clone());
     let own = own_branch(&branch);
@@ -327,7 +361,10 @@ fn allocate_fallback_branch(repo: &Path, tree: &Worktree) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{super::own_name, *};
+    use super::{
+        super::{inspect, own_name},
+        *,
+    };
     use crate::repository::{
         fixture::{Repo, commit},
         in_line,
@@ -776,11 +813,74 @@ mod tests {
         let repo = Repo::new();
         let tree = repo.thread("Away");
         let trees = tree.path.parent().unwrap();
-        fs::rename(trees, repo.dir.join("away")).unwrap();
-        assert!(inspect(&repo.repo(), &tree).is_err());
-        assert!(prepare_removal(&repo.repo(), &tree, OnUnsaved::GoAnyway, false).is_err());
-        fs::rename(repo.dir.join("away"), trees).unwrap();
+        let away = repo.dir.join("away");
+        fs::rename(trees, &away).unwrap();
+        assert!(matches!(
+            inspect(&repo.repo(), &tree),
+            Err(GitError::Unreachable(_))
+        ));
+        assert!(matches!(
+            prepare_removal(&repo.repo(), &tree, OnUnsaved::GoAnyway, false),
+            Err(GitError::Unreachable(_))
+        ));
+        std::os::unix::fs::symlink(repo.dir.join("unmounted"), trees).unwrap();
+        assert!(matches!(
+            inspect(&repo.repo(), &tree),
+            Err(GitError::Unreachable(_))
+        ));
+        assert!(matches!(
+            prepare_removal(&repo.repo(), &tree, OnUnsaved::GoAnyway, false),
+            Err(GitError::Unreachable(_))
+        ));
+        fs::remove_file(trees).unwrap();
+        fs::rename(&away, trees).unwrap();
         assert!(!inspect(&repo.repo(), &tree).unwrap().unsaved.uncommitted);
+    }
+
+    #[test]
+    fn a_returning_checkout_is_not_deleted_when_inspected_as_missing() {
+        let repo = Repo::new();
+        let tree = repo.thread("Returning");
+        let draft = tree.path.join("draft.txt");
+        fs::write(&draft, "unsaved").unwrap();
+        assert!(
+            detach_missing_worktree(&repo.repo(), &tree, OnUnsaved::Save)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(fs::read_to_string(&draft).unwrap(), "unsaved");
+
+        fs::remove_dir_all(&tree.path).unwrap();
+        assert!(
+            detach_missing_worktree(&repo.repo(), &tree, OnUnsaved::Save)
+                .unwrap()
+                .is_some()
+        );
+        let record = repo
+            .repo()
+            .join(".git/worktrees")
+            .join(own_name(&tree.branch));
+        assert!(!record.exists());
+
+        let not_a_repo = repo.dir.join("not-a-repo");
+        fs::create_dir(&not_a_repo).unwrap();
+        assert!(detach_missing_worktree(&not_a_repo, &tree, OnUnsaved::Save).is_err());
+    }
+
+    #[test]
+    fn restoring_one_missing_worktree_preserves_another_missing_worktrees_staged_record() {
+        let repo = Repo::new();
+        let (clean, dirty) = (repo.thread("Clean"), repo.thread("Dirty"));
+        fs::write(dirty.path.join("staged.txt"), "keep").unwrap();
+        git(&dirty.path, ["add", "staged.txt"]).unwrap();
+        fs::remove_dir_all(&clean.path).unwrap();
+        fs::remove_dir_all(&dirty.path).unwrap();
+
+        assert!(repo.puts_away(&clean, OnUnsaved::Save));
+        restore(&repo.repo(), &clean).unwrap();
+        assert!(clean.path.exists());
+        assert!(inspect(&repo.repo(), &dirty).unwrap().unsaved.uncommitted);
+        assert!(!repo.puts_away(&dirty, OnUnsaved::Save));
     }
 
     #[test]

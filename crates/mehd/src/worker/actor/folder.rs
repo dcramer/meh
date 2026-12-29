@@ -3,6 +3,7 @@ use super::{
     Actor,
 };
 use crate::{
+    git::GitError,
     habitat::{Habitat, LivesIn, OnUnsaved, Restored},
     now_ms,
     runner::{AttachedScript, ScriptId, ScriptKind, StartScript},
@@ -301,6 +302,7 @@ impl Actor {
     ) {
         let mut removal = self.habitat().prepare_removal(on_unsaved).await;
         if let Err(error) = &removal
+            && !matches!(error, WorkerError::Git(GitError::Unreachable(_)))
             && self.gives_up()
         {
             meh_telemetry::report!(error, "gen_ai.conversation.id" = %self.thread, "deletes a worktree that couldn't be saved");

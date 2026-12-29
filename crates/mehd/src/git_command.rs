@@ -3,7 +3,7 @@ use std::{
     ffi::OsStr,
     fs::{self, File},
     io,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     time::Duration,
 };
@@ -14,6 +14,8 @@ pub enum GitError {
     Spawn(#[from] std::io::Error),
     #[error("{0}")]
     Git(String),
+    #[error("{} can't be reached", .0.display())]
+    Unreachable(PathBuf),
 }
 
 pub type Result<T> = std::result::Result<T, GitError>;
