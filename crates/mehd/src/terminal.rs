@@ -79,6 +79,9 @@ impl Terminals {
         command.cwd(&spec.folder);
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
+        for name in &spec.removed_env {
+            command.env_remove(name);
+        }
         for (name, value) in &spec.environment {
             command.env(name, value);
         }
@@ -239,6 +242,7 @@ mod tests {
             command: command.map(str::to_owned).to_vec(),
             folder: "/".into(),
             environment: [("HI".to_owned(), "hi there".to_owned())].into(),
+            removed_env: vec![],
         };
         terminals.start(&spec).unwrap();
         let until = |seen: &mut String, wanted: &str| {
@@ -285,10 +289,39 @@ mod tests {
             command: vec![],
             folder: "/".into(),
             environment: [("SHELL".to_owned(), "/bin/sh".to_owned())].into(),
+            removed_env: vec![],
         };
         terminals.start(&spec).unwrap();
         terminals.write("t", b"exit 0\n".to_vec()).unwrap();
         while !meh_testing::next_from(&hear) {}
         assert!(terminals.is_empty());
+    }
+    #[test]
+    fn removed_env_unsets_inherited_variables() {
+        let (heard, hear) = mpsc::channel();
+        let terminals = Terminals::new(move |_, _, bytes| drop(heard.send(bytes.to_vec())));
+        let spec = TerminalSpec {
+            id: "t".to_owned(),
+            command: [
+                "sh",
+                "-c",
+                "printf 'USER=[%s] KEEP=[%s]\n' \"${USER:-}\" \"${KEEP:-}\"",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+            folder: "/".into(),
+            environment: [("KEEP".to_owned(), "yes".to_owned())].into(),
+            removed_env: vec!["USER".to_owned()],
+        };
+        terminals.start(&spec).unwrap();
+        let mut seen = String::new();
+        loop {
+            let bytes = meh_testing::next_from(&hear);
+            if bytes.is_empty() {
+                break;
+            }
+            seen.push_str(&String::from_utf8_lossy(&bytes));
+        }
+        assert!(seen.contains("USER=[] KEEP=[yes]"), "{seen}");
     }
 }

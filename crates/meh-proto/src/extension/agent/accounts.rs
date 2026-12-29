@@ -128,7 +128,7 @@ fn is_words(text: &str) -> bool {
         && text.chars().all(is_fine)
 }
 
-fn is_free_for_a_folder(name: &str) -> bool {
+pub(super) fn is_free_for_a_folder(name: &str) -> bool {
     let is_fine = |byte: u8| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_';
     (1..=LONGEST_WORDS).contains(&name.len())
         && name.starts_with(|c: char| c.is_ascii_uppercase())
@@ -142,6 +142,15 @@ fn is_free_for_a_folder(name: &str) -> bool {
             let rest = name.strip_prefix(&*ours.slug().to_ascii_uppercase());
             rest.is_some_and(|rest| rest.starts_with('_'))
         })
+}
+
+pub(super) fn is_clearable_env(name: &str) -> bool {
+    let is_fine = |byte: u8| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_';
+    (1..=LONGEST_WORDS).contains(&name.len())
+        && name.starts_with(|c: char| c.is_ascii_uppercase())
+        && name.bytes().all(is_fine)
+        && !MEANS_MORE.contains(&name)
+        && !name.starts_with("MEH_")
 }
 
 fn is_one_of_ours(host: &str) -> bool {
@@ -224,9 +233,15 @@ impl SignIn {
         filled_in(&self.logout_args, folder)
     }
 
-    fn has_a_folder(&self) -> bool {
+    pub(super) fn login_uses_folder(&self) -> bool {
+        self.login_args.iter().any(|arg| arg.contains(FOLDER))
+    }
+
+    pub(super) fn has_a_folder(&self) -> bool {
         let is_told = |args: &[String]| args.iter().any(|arg| arg.contains(FOLDER));
-        self.home_env.is_some() || is_told(&self.login_args) && is_told(&self.logout_args)
+        self.home_env.is_some()
+            || is_told(&self.login_args)
+                && (self.logout_args.is_empty() || is_told(&self.logout_args))
     }
 
     fn is_known_in_meh(&self) -> Result<(), String> {
@@ -249,14 +264,16 @@ impl SignIn {
         self.is_a_file_for_sandboxes()
     }
 
-    fn is_known_with_an_adapter(&self) -> Result<(), String> {
+    fn is_known_with_an_adapter(&self, allows_no_logout: bool) -> Result<(), String> {
         let at = self.at.is_all_known(false);
         at.map_err(|why| format!("at: {why}"))?;
         if self.ways.is_some() {
             return Err("ways is only for one that's in meh".to_owned());
         }
         are_arguments(&self.login_args, "login_args")?;
-        are_arguments(&self.logout_args, "logout_args")?;
+        if !allows_no_logout || !self.logout_args.is_empty() {
+            are_arguments(&self.logout_args, "logout_args")?;
+        }
         if let Some(name) = &self.home_env
             && !is_free_for_a_folder(name)
         {
@@ -344,11 +361,11 @@ impl Agent {
         self.file_for_sandboxes().is_some()
     }
 
-    pub(super) fn are_accounts_known(&self) -> Result<(), String> {
+    pub(super) fn are_accounts_known(&self, allows_no_logout: bool) -> Result<(), String> {
         let is_in_meh = self.in_meh.is_some();
         let sign_in = self.sign_in.as_ref().map_or(Ok(()), |its| match is_in_meh {
             true => its.is_known_in_meh(),
-            false => its.is_known_with_an_adapter(),
+            false => its.is_known_with_an_adapter(allows_no_logout),
         });
         sign_in.map_err(|why| format!("sign_in: {why}"))?;
         if !self.sandbox && self.signs_in_for_sandboxes() {

@@ -133,16 +133,39 @@ impl SpawnedAgent {
         command: &mut Command,
         auth_method: Option<String>,
     ) -> Result<Self, BridgeError> {
+        Self::spawn_command_with_stderr(name, command, auth_method, false)
+    }
+
+    pub fn spawn_command_inheriting_stderr(
+        name: &str,
+        command: &mut Command,
+        auth_method: Option<String>,
+    ) -> Result<Self, BridgeError> {
+        Self::spawn_command_with_stderr(name, command, auth_method, true)
+    }
+
+    fn spawn_command_with_stderr(
+        name: &str,
+        command: &mut Command,
+        auth_method: Option<String>,
+        inherit_stderr: bool,
+    ) -> Result<Self, BridgeError> {
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
+            .stderr(if inherit_stderr {
+                Stdio::inherit()
+            } else {
+                Stdio::piped()
+            })
             .process_group(0)
             .kill_on_drop(true);
         let mut child = command
             .spawn()
             .map_err(|error| BridgeError::internal(format!("couldn't start {name}: {error}")))?;
-        rpc::log_errors(name, &mut child);
+        if !inherit_stderr {
+            rpc::log_errors(name, &mut child);
+        }
         let (stdout, stdin) =
             pipes(&mut child).map_err(|error| BridgeError::internal(error.to_string()))?;
         let process = Process::new(child);
@@ -269,6 +292,18 @@ pub trait AcpAdapter: Send + Sync {
 
     fn max_effort_probes(&self) -> usize {
         40
+    }
+
+    fn verifies_who_on_session_open(&self) -> bool {
+        false
+    }
+
+    fn watched_files(&self) -> &[String] {
+        &[]
+    }
+
+    fn local_ways(&self) -> &[String] {
+        &[]
     }
 
     fn mcp_servers(&self, start: &wire::Start) -> Vec<Value> {
@@ -646,10 +681,10 @@ pub async fn run_session_until(
             wire::WHO => match running.as_ref() {
                 Some(session) => {
                     let adapter = adapter.clone();
-                    let ctx = session.ctx.clone();
+                    let session = session.clone();
                     let host_peer = host_peer.clone();
                     in_flight.spawn(async move {
-                        match adapter.who(&ctx).await {
+                        match session_who(&*adapter, &session).await {
                             Ok(who) => {
                                 let _ = host_peer.respond(
                                     id,
@@ -697,7 +732,7 @@ async fn handle_start(
     let start: wire::Start = serde_json::from_value(params)
         .map_err(|error| BridgeError::invalid_params(error.to_string()))?;
     let ctx = AccountContext::from(&start);
-    let who = if start.pays.is_some() {
+    let mut who = if start.pays.is_some() && !adapter.verifies_who_on_session_open() {
         let who = adapter.who(&ctx).await?;
         if who.is_none() {
             return Err(BridgeError::not_signed_in(format!(
@@ -778,6 +813,9 @@ async fn handle_start(
     let mut session_params = Map::new();
     session_params.insert("cwd".to_owned(), json!(start.folder));
     session_params.insert("mcpServers".to_owned(), json!(adapter.mcp_servers(&start)));
+    if !start.skills.is_empty() && caps.additional_directories {
+        session_params.insert("additionalDirectories".to_owned(), json!(start.skills));
+    }
     session_params.extend(adapter.extra_session_params(&start, &caps));
 
     let (session_id, opened) = match &start.session {
@@ -821,6 +859,17 @@ async fn handle_start(
     };
 
     state.lock().unwrap().session_id = Some(session_id.clone());
+    if who.is_none() && adapter.verifies_who_on_session_open() {
+        who = match &start.pays {
+            Some(wire::Pays::SignedIn { .. }) => {
+                Some(wire::Who::SignedIn(wire::SignedIn::default()))
+            }
+            Some(wire::Pays::Local { way, .. }) => {
+                crate::declarative::local_who(way.as_deref(), adapter.local_ways())
+            }
+            None => None,
+        };
+    }
     {
         let mut cfg = {
             let mut guard = config.lock().unwrap();
@@ -1551,6 +1600,156 @@ async fn default_ask(
     result
 }
 
+fn auth_status_supported(caps: &AgentCapabilities) -> bool {
+    let status = &caps.raw["agentCapabilities"]["auth"]["status"];
+    status.as_bool() == Some(true) || status.is_object()
+}
+
+async fn query_auth_status(peer: &Peer) -> Option<bool> {
+    match peer.request("auth/status", json!({})).await {
+        Ok(value) => value["authenticated"]
+            .as_bool()
+            .or_else(|| match value["status"].as_str() {
+                Some("authenticated") => Some(true),
+                Some("unauthenticated" | "signed_out") => Some(false),
+                _ => None,
+            }),
+        Err(RpcError::Refused(SIGN_IN_NEEDED, ..)) => Some(false),
+        Err(_) => None,
+    }
+}
+
+async fn session_who(
+    adapter: &dyn AcpAdapter,
+    session: &RunningSession,
+) -> Result<Option<wire::Who>, BridgeError> {
+    if !adapter.verifies_who_on_session_open() {
+        return adapter.who(&session.ctx).await;
+    }
+    match &session.ctx.pays {
+        Some(wire::Pays::Local { way, .. }) => {
+            return Ok(crate::declarative::local_who(
+                way.as_deref(),
+                adapter.local_ways(),
+            ));
+        }
+        Some(wire::Pays::SignedIn { .. }) => {}
+        None => return Ok(None),
+    }
+    if auth_status_supported(&session.caps)
+        && let Some(authenticated) = query_auth_status(&session.acp_peer).await
+    {
+        return Ok(authenticated.then(|| wire::Who::SignedIn(wire::SignedIn::default())));
+    }
+    let watched = adapter.watched_files();
+    if !watched.is_empty() {
+        let folder = match &session.ctx.pays {
+            Some(wire::Pays::SignedIn {
+                folder: Some(folder),
+            }) => folder,
+            _ => &session.ctx.keeps_in,
+        };
+        let present = watched.iter().any(|file| folder.join(file).is_file());
+        return Ok(present.then(|| wire::Who::SignedIn(wire::SignedIn::default())));
+    }
+    Ok(Some(wire::Who::SignedIn(wire::SignedIn::default())))
+}
+
+pub(crate) async fn probe_who_via_acp(
+    adapter: &dyn AcpAdapter,
+    ctx: &AccountContext,
+) -> Result<Option<wire::Who>, BridgeError> {
+    let closers = PROBE_CLOSERS
+        .try_with(Arc::clone)
+        .unwrap_or_else(|_| Arc::new(CloserRegistry::default()));
+    let open = wire::Open {
+        protocol: 2,
+        program: ctx.program.clone(),
+        keeps_in: ctx.keeps_in.clone(),
+        provider: ctx.provider.clone(),
+        pays: ctx.pays.clone(),
+    };
+    let mut spawned = adapter.spawn_probe(&open).await?;
+    let closer_id = spawned.closer.take().map(|close| closers.register(close));
+    let auth_method = spawned.auth_method.take();
+    let (acp_peer, mut acp_incoming) =
+        rpc::connect(spawned.reader, spawned.writer, adapter.terms_rules());
+
+    let peer_for_requests = acp_peer.clone();
+    let _pump = AbortOnDrop::new(tokio::spawn(async move {
+        while let Some(msg) = acp_incoming.recv().await {
+            if let Incoming::Request { id, method, .. } = msg {
+                acp::refuse_request(&peer_for_requests, id, &method);
+            }
+        }
+    }));
+
+    let result = async {
+        let caps = match acp::initialize(
+            &acp_peer,
+            adapter.client_version(),
+            &adapter.client_capabilities(),
+            auth_method.as_deref(),
+        )
+        .await
+        {
+            Ok(caps) => caps,
+            Err(RpcError::Refused(SIGN_IN_NEEDED, ..)) => return Ok(None),
+            Err(error) => return Err(map_start_rpc_error(adapter.name(), error)),
+        };
+
+        if auth_status_supported(&caps)
+            && let Some(authenticated) = query_auth_status(&acp_peer).await
+        {
+            return Ok(authenticated.then(|| wire::Who::SignedIn(wire::SignedIn::default())));
+        }
+
+        let watched = adapter.watched_files();
+        if !watched.is_empty() {
+            let folder = match &ctx.pays {
+                Some(wire::Pays::SignedIn {
+                    folder: Some(folder),
+                }) => folder,
+                _ => &ctx.keeps_in,
+            };
+            if !watched.iter().any(|file| folder.join(file).is_file()) {
+                return Ok(None);
+            }
+        }
+
+        match acp_peer
+            .request(
+                "session/new",
+                json!({"cwd": std::env::temp_dir(), "mcpServers": []}),
+            )
+            .await
+        {
+            Ok(opened) => {
+                if caps.close_session
+                    && let Some(session_id) = acp::session_id(&opened)
+                {
+                    let _ = timeout(
+                        CLOSE_TIMEOUT,
+                        acp_peer.request("session/close", json!({"sessionId": session_id})),
+                    )
+                    .await;
+                }
+                Ok(Some(wire::Who::SignedIn(wire::SignedIn::default())))
+            }
+            Err(RpcError::Refused(SIGN_IN_NEEDED, ..)) => Ok(None),
+            Err(error) => Err(map_start_rpc_error(adapter.name(), error)),
+        }
+    }
+    .await;
+
+    drop(_pump);
+    drop(acp_peer);
+    if let Some(id) = closer_id {
+        closers.close_one(id).await;
+    }
+    result
+}
+
 fn map_start_rpc_error(name: &str, error: RpcError) -> BridgeError {
     match error {
         RpcError::Refused(SIGN_IN_NEEDED, msg, _) => BridgeError::not_signed_in(msg),
@@ -1666,5 +1865,7 @@ fn output_to_said(output: Output, names_threads: bool) -> Option<wire::Said> {
     }
 }
 
+#[cfg(test)]
+mod spec_tests;
 #[cfg(test)]
 mod tests;

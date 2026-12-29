@@ -104,6 +104,7 @@ struct Inner {
     own: DeviceId,
     home: Home,
     user: PathBuf,
+    program: Option<PathBuf>,
     mcp_proxy: McpProxy,
     connectors: ConnectorCache,
     worker: Worker,
@@ -226,6 +227,7 @@ impl LocalDevice {
             own,
             home,
             user,
+            program: std::env::current_exe().ok(),
             mcp_proxy: McpProxy::default(),
             connectors: ConnectorCache::new(worker.clone()),
             worker,
@@ -286,6 +288,14 @@ impl LocalDevice {
     pub(crate) async fn lock_below(&self, parent: ThreadId) -> tokio::sync::OwnedMutexGuard<()> {
         let its_turn = self.0.starting_below.lock().unwrap().get(parent);
         its_turn.lock_owned().await
+    }
+
+    pub(in crate::local_device) fn program(&self) -> Result<PathBuf, String> {
+        match &self.0.program {
+            Some(path) => Ok(path.clone()),
+            None => std::env::current_exe()
+                .map_err(|error| format!("couldn't find mehd binary: {error}")),
+        }
     }
 
     pub fn home(&self) -> &Home {

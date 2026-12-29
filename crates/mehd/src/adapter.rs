@@ -113,6 +113,9 @@ pub trait Catalog: Send + Sync {
         Box::pin(async { Ok(sessions.to_vec()) })
     }
     fn sign_in(&self, harness: Harness, home: Option<&Path>) -> Result<Command, String>;
+    fn cleared_env(&self, _: Harness) -> Vec<String> {
+        vec![]
+    }
     fn sign_in_words(&self, _: ThreadId, _: ProfileId, _device: &str) -> String {
         "Sign in again".to_owned()
     }

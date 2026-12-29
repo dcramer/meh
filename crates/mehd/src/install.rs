@@ -114,6 +114,7 @@ fn program_in(of: Harness, folder: &Path) -> Option<PathBuf> {
 
 fn program_in_a_package(of: Harness, folder: &Path) -> Option<PathBuf> {
     let file = declared_program(of)?.npm.as_ref()?.file(System::HERE?)?;
+    let file = file.strip_suffix(".br").unwrap_or(file);
     let program = folder.join(file);
     program.is_file().then_some(program)
 }
@@ -626,7 +627,12 @@ impl Installer {
                 let archive = folder.join("package.tgz");
                 download(&file.url, &file.sum, &archive).await?;
                 unpack(&archive, folder, folders_around_it, "unpacking it").await?;
-                program
+                match program {
+                    Some(path) if path.ends_with(".br") => {
+                        Some(decompress_brotli_binary(folder, &path).await?)
+                    }
+                    other => other,
+                }
             }
             Comes::WithAllItNeeds(package) => {
                 let npm = NpmInstaller {
@@ -940,6 +946,72 @@ async fn unpack(archive: &Path, folder: &Path, above: u8, doing: &str) -> Result
         .arg(format!("--strip-components={above}"));
     finish(tar, doing, last_line).await?;
     Ok(tokio::fs::remove_file(archive).await?)
+}
+
+const MAX_BROTLI_BYTES: u64 = 512 * 1024 * 1024;
+static NEXT_BROTLI_TEMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+async fn decompress_brotli_binary(folder: &Path, relative: &str) -> Result<String> {
+    let unpacked = relative
+        .strip_suffix(".br")
+        .ok_or_else(|| InstallError::Failed(format!("{relative} isn't a .br file")))?
+        .to_owned();
+    let src = folder.join(relative);
+    let dst = folder.join(&unpacked);
+    meh_telemetry::blocking(move || -> io::Result<()> {
+        use std::io::{Read as _, Write as _};
+        if dst.exists() {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "decompressed binary target already exists",
+            ));
+        }
+        let parent = dst.parent().unwrap_or(Path::new("."));
+        let name = dst
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "binary".to_owned());
+        let temp = parent.join(format!(
+            ".{name}.{}.{}.tmp",
+            std::process::id(),
+            NEXT_BROTLI_TEMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        let write = (|| -> io::Result<()> {
+            let input = std::fs::File::open(&src)?;
+            let mut decoder = brotli_decompressor::Decompressor::new(input, 64 * 1024);
+            let mut limited = decoder.by_ref().take(MAX_BROTLI_BYTES.saturating_add(1));
+            let mut output = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&temp)?;
+            let written = io::copy(&mut limited, &mut output)?;
+            output.flush()?;
+            drop(output);
+            if written > MAX_BROTLI_BYTES {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "decompressed binary exceeds size limit",
+                ));
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o755))?;
+            }
+            std::fs::hard_link(&temp, &dst)?;
+            Ok(())
+        })();
+        let _ = std::fs::remove_file(&temp);
+        write?;
+        if let Err(error) = std::fs::remove_file(&src) {
+            let _ = std::fs::remove_file(&dst);
+            return Err(error);
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|error| InstallError::Failed(error.to_string()))??;
+    Ok(unpacked)
 }
 
 fn last_line(said: &str) -> Option<&str> {
@@ -1798,5 +1870,45 @@ pub(crate) mod tests {
             .keep_only(&BTreeSet::new(), false, &[])
             .await;
         assert!(bench.folders().is_empty());
+    }
+
+    #[tokio::test]
+    async fn decompress_brotli_binary_unpacks_sets_executable_and_cleans_up_on_error() {
+        const VALID_BR: &[u8] = &[
+            139, 8, 128, 35, 33, 47, 98, 105, 110, 47, 115, 104, 10, 101, 99, 104, 111, 32, 111,
+            107, 10, 3,
+        ];
+        let dir = meh_testing::TestDir::new();
+        let bin_dir = dir.join("bin");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        std::fs::write(bin_dir.join("acme.br"), VALID_BR).unwrap();
+
+        let unpacked = decompress_brotli_binary(&dir, "bin/acme.br").await.unwrap();
+        assert_eq!(unpacked, "bin/acme");
+        assert!(!bin_dir.join("acme.br").exists());
+        let body = std::fs::read_to_string(bin_dir.join("acme")).unwrap();
+        assert_eq!(body, "#!/bin/sh\necho ok\n");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(bin_dir.join("acme"))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o755);
+        }
+
+        std::fs::write(bin_dir.join("bad.br"), b"not valid brotli").unwrap();
+        assert!(decompress_brotli_binary(&dir, "bin/bad.br").await.is_err());
+        assert!(!bin_dir.join("bad").exists());
+
+        std::fs::write(bin_dir.join("existing"), b"keep me").unwrap();
+        std::fs::write(bin_dir.join("existing.br"), VALID_BR).unwrap();
+        assert!(
+            decompress_brotli_binary(&dir, "bin/existing.br")
+                .await
+                .is_err()
+        );
+        assert_eq!(std::fs::read(bin_dir.join("existing")).unwrap(), b"keep me");
     }
 }

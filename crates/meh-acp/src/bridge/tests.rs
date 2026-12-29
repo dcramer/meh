@@ -1449,3 +1449,361 @@ async fn concurrent_probe_requests_clean_up_independently_and_disconnect_closes_
     assert!(closed_ask.load(std::sync::atomic::Ordering::SeqCst));
     drop(meh_testing::soon(task_ask).await.unwrap());
 }
+
+#[tokio::test]
+async fn skills_are_forwarded_via_additional_directories_only_when_advertised() {
+    for advertised in [true, false] {
+        let ((host_r, host_w), (bridge_r, bridge_w)) = pipe_pair();
+        let ((acp_cr, acp_cw), (acp_sr, acp_sw)) = pipe_pair();
+        let adapter = MockAdapter::new(vec![(acp_cr, acp_cw)]);
+        let bridge = tokio::spawn(run_session(adapter, bridge_r, bridge_w));
+
+        let (host_peer, mut host_in) = rpc::connect(host_r, host_w, None);
+        let mut acp = FakeAcp::new(acp_sr, acp_sw);
+        let acp_task = tokio::spawn(async move {
+            let init = acp.hears("initialize").await;
+            let caps = if advertised {
+                json!({
+                    "protocolVersion": 1,
+                    "agentCapabilities": {"sessionCapabilities": {"additionalDirectories": {}}}
+                })
+            } else {
+                json!({
+                    "protocolVersion": 1,
+                    "agentCapabilities": {"sessionCapabilities": {"additionalDirectories": false}}
+                })
+            };
+            acp.answer(&init, caps).await;
+            let new = acp.hears("session/new").await;
+            if advertised {
+                assert_eq!(
+                    new["params"]["additionalDirectories"],
+                    json!(["/tmp/skill-a", "/tmp/skill-b"])
+                );
+            } else {
+                assert!(new["params"].get("additionalDirectories").is_none());
+            }
+            acp.answer(
+                &new,
+                json!({
+                    "sessionId": SESSION,
+                    "configOptions": config_with_effort("acme-1", "high")
+                }),
+            )
+            .await;
+            acp
+        });
+
+        let mut start = start_params(None);
+        start["skills"] = json!(["/tmp/skill-a", "/tmp/skill-b"]);
+        meh_testing::soon(host_peer.request(wire::START, start))
+            .await
+            .unwrap();
+        let (method, _) = next_notification(&mut host_in).await;
+        assert_eq!(method, "rests");
+
+        drop(host_peer);
+        drop(meh_testing::soon(acp_task).await.unwrap());
+        meh_testing::soon(bridge).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn verifies_who_on_session_open_avoids_double_spawn_and_uses_auth_status_or_watched_files() {
+    struct DeclarativeMock {
+        streams: Mutex<VecDeque<(DuplexStream, DuplexStream)>>,
+        watched: Vec<String>,
+        who_calls: Arc<std::sync::atomic::AtomicUsize>,
+    }
+    impl AcpAdapter for DeclarativeMock {
+        fn name(&self) -> &str {
+            "DeclACP"
+        }
+        fn verifies_who_on_session_open(&self) -> bool {
+            true
+        }
+        fn watched_files(&self) -> &[String] {
+            &self.watched
+        }
+        fn spawn_session<'a>(
+            &'a self,
+            _start: &'a wire::Start,
+        ) -> BoxFuture<'a, Result<SpawnedAgent, BridgeError>> {
+            let (r, w) = self.streams.lock().unwrap().pop_front().unwrap();
+            Box::pin(async move { Ok(SpawnedAgent::from_streams(r, w)) })
+        }
+        fn spawn_probe<'a>(
+            &'a self,
+            _open: &'a wire::Open,
+        ) -> BoxFuture<'a, Result<SpawnedAgent, BridgeError>> {
+            let (r, w) = self.streams.lock().unwrap().pop_front().unwrap();
+            Box::pin(async move { Ok(SpawnedAgent::from_streams(r, w)) })
+        }
+        fn who<'a>(
+            &'a self,
+            ctx: &'a AccountContext,
+        ) -> BoxFuture<'a, Result<Option<wire::Who>, BridgeError>> {
+            self.who_calls
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Box::pin(async move { probe_who_via_acp(self, ctx).await })
+        }
+    }
+
+    let kept = meh_testing::TestDir::new();
+    let config_file = kept.join("config.json");
+    std::fs::write(&config_file, "{}").unwrap();
+
+    let ((host_r, host_w), (bridge_r, bridge_w)) = pipe_pair();
+    let ((acp_cr, acp_cw), (acp_sr, acp_sw)) = pipe_pair();
+    let who_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let adapter = Arc::new(DeclarativeMock {
+        streams: Mutex::new(VecDeque::from([(acp_cr, acp_cw)])),
+        watched: vec!["config.json".to_owned()],
+        who_calls: who_calls.clone(),
+    });
+    let bridge = tokio::spawn(run_session(adapter, bridge_r, bridge_w));
+    let (host_peer, mut host_in) = rpc::connect(host_r, host_w, None);
+    let mut acp = FakeAcp::new(acp_sr, acp_sw);
+
+    let acp_task = tokio::spawn(async move {
+        let init = acp.hears("initialize").await;
+        acp.answer(&init, json!({"protocolVersion": 1})).await;
+        let new = acp.hears("session/new").await;
+        acp.answer(
+            &new,
+            json!({
+                "sessionId": SESSION,
+                "configOptions": config_with_effort("acme-1", "high")
+            }),
+        )
+        .await;
+        acp
+    });
+
+    let mut start = start_params(None);
+    start["keeps_in"] = json!(kept.to_path_buf());
+    start["pays"] = json!({"signed_in": {"folder": kept.to_path_buf()}});
+    let started: wire::Started = serde_json::from_value(
+        meh_testing::soon(host_peer.request(wire::START, start))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(who_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert_eq!(
+        started.who,
+        Some(wire::Who::SignedIn(wire::SignedIn::default()))
+    );
+    let (method, _) = next_notification(&mut host_in).await;
+    assert_eq!(method, "rests");
+
+    let is_in: wire::IsIn = serde_json::from_value(
+        meh_testing::soon(host_peer.request(wire::WHO, json!({})))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        is_in.who,
+        Some(wire::Who::SignedIn(wire::SignedIn::default()))
+    );
+
+    std::fs::remove_file(&config_file).unwrap();
+    let is_in: wire::IsIn = serde_json::from_value(
+        meh_testing::soon(host_peer.request(wire::WHO, json!({})))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(is_in.who, None);
+
+    drop(host_peer);
+    drop(meh_testing::soon(acp_task).await.unwrap());
+    meh_testing::soon(bridge).await.unwrap();
+
+    let ((host_r, host_w), (bridge_r, bridge_w)) = pipe_pair();
+    let ((s1_cr, s1_cw), (s1_sr, s1_sw)) = pipe_pair();
+    let ((s2_cr, s2_cw), (s2_sr, s2_sw)) = pipe_pair();
+    let ((s3_cr, s3_cw), (s3_sr, s3_sw)) = pipe_pair();
+    let adapter = Arc::new(DeclarativeMock {
+        streams: Mutex::new(VecDeque::from([
+            (s1_cr, s1_cw),
+            (s2_cr, s2_cw),
+            (s3_cr, s3_cw),
+        ])),
+        watched: vec![],
+        who_calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+    });
+    let bridge = tokio::spawn(run_probe(adapter, bridge_r, bridge_w));
+    let (host_peer, _host_in) = rpc::connect(host_r, host_w, None);
+    host_peer
+        .request(
+            wire::OPEN,
+            json!({
+                "protocol": 2,
+                "program": "/bin/mock",
+                "keeps_in": kept.to_path_buf(),
+                "pays": {"signed_in": {"folder": kept.to_path_buf()}}
+            }),
+        )
+        .await
+        .unwrap();
+
+    let mut acp1 = FakeAcp::new(s1_sr, s1_sw);
+    let t1 = tokio::spawn(async move {
+        let init = acp1.hears("initialize").await;
+        acp1.answer(
+            &init,
+            json!({"protocolVersion": 1, "agentCapabilities": {"auth": {"status": true}}}),
+        )
+        .await;
+        let status = acp1.hears("auth/status").await;
+        acp1.answer(&status, json!({"authenticated": true})).await;
+    });
+    let who1: wire::IsIn = serde_json::from_value(
+        meh_testing::soon(host_peer.request(wire::WHO, json!({})))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        who1.who,
+        Some(wire::Who::SignedIn(wire::SignedIn::default()))
+    );
+    meh_testing::soon(t1).await.unwrap();
+
+    let mut acp2 = FakeAcp::new(s2_sr, s2_sw);
+    let t2 = tokio::spawn(async move {
+        let init = acp2.hears("initialize").await;
+        acp2.answer(
+            &init,
+            json!({"protocolVersion": 1, "agentCapabilities": {"sessionCapabilities": {"close": {}}}}),
+        )
+        .await;
+        let new = acp2.hears("session/new").await;
+        acp2.answer(&new, json!({"sessionId": SESSION})).await;
+        let close = acp2.hears("session/close").await;
+        acp2.answer(&close, json!({})).await;
+    });
+    let who2: wire::IsIn = serde_json::from_value(
+        meh_testing::soon(host_peer.request(wire::WHO, json!({})))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        who2.who,
+        Some(wire::Who::SignedIn(wire::SignedIn::default()))
+    );
+    meh_testing::soon(t2).await.unwrap();
+
+    let mut acp3 = FakeAcp::new(s3_sr, s3_sw);
+    let t3 = tokio::spawn(async move {
+        let init = acp3.hears("initialize").await;
+        acp3.answer(&init, json!({"protocolVersion": 1})).await;
+        let new = acp3.hears("session/new").await;
+        acp3.say(json!({
+            "jsonrpc": "2.0",
+            "id": new["id"],
+            "error": {"code": SIGN_IN_NEEDED, "message": "please sign in"}
+        }))
+        .await;
+    });
+    let who3: wire::IsIn = serde_json::from_value(
+        meh_testing::soon(host_peer.request(wire::WHO, json!({})))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(who3.who, None);
+    meh_testing::soon(t3).await.unwrap();
+
+    drop(host_peer);
+    meh_testing::soon(bridge).await.unwrap();
+
+    let ((host_r, host_w), (bridge_r, bridge_w)) = pipe_pair();
+    let ((w1_cr, w1_cw), (w1_sr, w1_sw)) = pipe_pair();
+    let ((w2_cr, w2_cw), (w2_sr, w2_sw)) = pipe_pair();
+    let adapter = Arc::new(DeclarativeMock {
+        streams: Mutex::new(VecDeque::from([(w1_cr, w1_cw), (w2_cr, w2_cw)])),
+        watched: vec!["config.json".to_owned()],
+        who_calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+    });
+    let bridge = tokio::spawn(run_probe(adapter, bridge_r, bridge_w));
+    let (host_peer, _host_in) = rpc::connect(host_r, host_w, None);
+    host_peer
+        .request(
+            wire::OPEN,
+            json!({
+                "protocol": 2,
+                "program": "/bin/mock",
+                "keeps_in": kept.to_path_buf(),
+                "pays": {"signed_in": {"folder": kept.to_path_buf()}}
+            }),
+        )
+        .await
+        .unwrap();
+
+    let mut acp_missing = FakeAcp::new(w1_sr, w1_sw);
+    let t_missing = tokio::spawn(async move {
+        let init = acp_missing.hears("initialize").await;
+        acp_missing
+            .answer(&init, json!({"protocolVersion": 1}))
+            .await;
+    });
+    let who_missing: wire::IsIn = serde_json::from_value(
+        meh_testing::soon(host_peer.request(wire::WHO, json!({})))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(who_missing.who, None);
+    meh_testing::soon(t_missing).await.unwrap();
+
+    std::fs::write(&config_file, "{}").unwrap();
+    let mut acp_present = FakeAcp::new(w2_sr, w2_sw);
+    let t_present = tokio::spawn(async move {
+        let init = acp_present.hears("initialize").await;
+        acp_present
+            .answer(&init, json!({"protocolVersion": 1}))
+            .await;
+        let new = acp_present.hears("session/new").await;
+        acp_present
+            .answer(&new, json!({"sessionId": SESSION}))
+            .await;
+    });
+    let who_present: wire::IsIn = serde_json::from_value(
+        meh_testing::soon(host_peer.request(wire::WHO, json!({})))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        who_present.who,
+        Some(wire::Who::SignedIn(wire::SignedIn::default()))
+    );
+    meh_testing::soon(t_present).await.unwrap();
+    drop(host_peer);
+    meh_testing::soon(bridge).await.unwrap();
+}
+
+#[test]
+fn ensure_seed_files_is_idempotent_and_preserves_existing_files() {
+    let dir = meh_testing::TestDir::new();
+    let home = dir.join("account");
+    let seeds = std::collections::BTreeMap::from([
+        ("settings.json".to_owned(), r#"{"seeded":true}"#.to_owned()),
+        ("other.json".to_owned(), "{}".to_owned()),
+    ]);
+    crate::ensure_seed_files(&home, &seeds).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(home.join("settings.json")).unwrap(),
+        r#"{"seeded":true}"#
+    );
+    std::fs::write(home.join("settings.json"), r#"{"custom":1}"#).unwrap();
+    crate::ensure_seed_files(&home, &seeds).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(home.join("settings.json")).unwrap(),
+        r#"{"custom":1}"#
+    );
+}

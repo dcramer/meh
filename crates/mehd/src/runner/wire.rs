@@ -397,6 +397,8 @@ pub struct TerminalSpec {
     pub folder: PathBuf,
     #[serde(default)]
     pub environment: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed_env: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1234,6 +1236,7 @@ mod tests {
                     command: vec!["/bin/sh".to_owned()],
                     folder: PathBuf::from("/work"),
                     environment: BTreeMap::from([("TERM".to_owned(), "xterm".to_owned())]),
+                    removed_env: vec![],
                 },
             },
         );

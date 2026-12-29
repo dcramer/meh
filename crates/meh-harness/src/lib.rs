@@ -315,6 +315,18 @@ pub trait Accounts: Send + Sync {
 
     fn sign_in(&self, folder: Option<&Path>) -> Vec<String>;
 
+    fn prepare_sign_in(&self, _folder: Option<&Path>) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn cleared_env(&self) -> Vec<String> {
+        vec![]
+    }
+
+    fn sign_in_env(&self) -> Environment {
+        Environment::new()
+    }
+
     fn connects_with(&self, _settings_from: &Path) -> Environment {
         Environment::new()
     }

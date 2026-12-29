@@ -484,11 +484,13 @@ impl LocalDevice {
             folder => self.0.catalog.sign_in(harness, folder)?,
         };
         environment.extend(search_path::latest());
+        let removed_env = self.0.catalog.cleared_env(harness);
         let spec = TerminalSpec {
             id: terminal_of_sign_in(id),
             command,
             folder: self.0.user.clone(),
             environment,
+            removed_env,
         };
         self.0.runtime.start_terminal(spec).await
     }

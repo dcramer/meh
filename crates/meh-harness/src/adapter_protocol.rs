@@ -134,7 +134,7 @@ pub enum Who {
     Local(String),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SignedIn {
     #[serde(default)]
     pub email: Option<String>,

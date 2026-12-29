@@ -955,6 +955,7 @@ async fn local_mcp_server_and_terminal_survive_mehd_detach_and_reattach() {
             command: vec!["/bin/sh".to_owned()],
             folder: repo.clone(),
             environment: BTreeMap::new(),
+            removed_env: vec![],
         })
         .await
         .unwrap();

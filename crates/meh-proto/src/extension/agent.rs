@@ -8,8 +8,10 @@ use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 
 mod accounts;
+mod acp;
 
 pub use accounts::{Local, SignIn};
+pub use acp::Acp;
 
 pub const PROTOCOL: u32 = 2;
 const PROTOCOL_WITH_KEYS_ONLY: u32 = 1;
@@ -21,6 +23,8 @@ pub struct Agent {
     in_meh: Option<String>,
     #[serde(default, deserialize_with = "given")]
     pub adapter: Option<Adapter>,
+    #[serde(default, deserialize_with = "given")]
+    pub acp: Option<Acp>,
     #[serde(default, deserialize_with = "given")]
     pub program: Option<Installed>,
     #[serde(default)]
@@ -122,9 +126,23 @@ impl Agent {
     }
 
     pub fn protocol(&self) -> u32 {
+        if self.acp.is_some() {
+            return PROTOCOL;
+        }
         self.adapter
             .as_ref()
             .map_or(PROTOCOL_WITH_KEYS_ONLY, |its| its.protocol)
+    }
+
+    pub fn is_acp(&self) -> bool {
+        self.acp.is_some()
+    }
+
+    pub(super) fn uses_brotli(&self) -> bool {
+        self.program
+            .as_ref()
+            .and_then(|its| its.npm.as_ref())
+            .is_some_and(AtNpm::uses_brotli)
     }
 
     pub(super) fn says_more_than_before(&self) -> bool {
@@ -192,35 +210,87 @@ impl Agent {
         if let Some(slug) = &self.in_meh {
             return match self.harness(slug) {
                 Some(_) if self.speaks.is_empty() => speaks_nothing(),
-                Some(_) if self.adapter.is_some() => {
+                Some(_) if self.adapter.is_some() || self.acp.is_some() => {
                     Err("one that's in meh brings no adapter".to_owned())
                 }
                 Some(_) => {
                     let program = self.program.as_ref().map_or(Ok(()), Installed::is_whole);
                     program
-                        .and_then(|()| self.are_accounts_known())
+                        .and_then(|()| self.are_accounts_known(false))
                         .and_then(|()| self.are_artifact_folders_known())
                 }
                 None => Err("this meh has no such agent".to_owned()),
             };
         }
-        let Some(adapter) = &self.adapter else {
-            return Err("adapter says which protocol it speaks, and how it starts".to_owned());
-        };
-        match adapter.protocol {
-            PROTOCOL_WITH_KEYS_ONLY if self.has_accounts() => {
-                return Err(format!("signing in needs protocol {PROTOCOL}"));
+        match (&self.adapter, &self.acp) {
+            (Some(_), Some(_)) => {
+                return Err("choose either adapter or acp, not both".to_owned());
             }
-            PROTOCOL_WITH_KEYS_ONLY..=PROTOCOL => {}
-            newer => return Err(format!("protocol {newer} needs another meh")),
+            (Some(adapter), None) => {
+                match adapter.protocol {
+                    PROTOCOL_WITH_KEYS_ONLY if self.has_accounts() => {
+                        return Err(format!("signing in needs protocol {PROTOCOL}"));
+                    }
+                    PROTOCOL_WITH_KEYS_ONLY..=PROTOCOL => {}
+                    newer => return Err(format!("protocol {newer} needs another meh")),
+                }
+                if adapter.command.is_empty() {
+                    return Err("command says how its adapter starts".to_owned());
+                }
+            }
+            (None, Some(acp)) => {
+                acp.is_whole()?;
+                if !self.speaks.is_empty() {
+                    return Err("acp agents don't use provider API keys".to_owned());
+                }
+                if self.sandbox {
+                    return Err("acp agents must set sandbox to false".to_owned());
+                }
+                if let Some(sign_in) = &self.sign_in {
+                    if !sign_in.single_account {
+                        return Err("acp sign_in requires single_account: true".to_owned());
+                    }
+                    if sign_in.home_env.is_none()
+                        && sign_in.login_uses_folder()
+                        && !acp.uses_folder_arg()
+                    {
+                        return Err(
+                            "acp args must include ${FOLDER} when login_args uses ${FOLDER} without home_env"
+                                .to_owned(),
+                        );
+                    }
+                    if acp.uses_folder_arg() && !sign_in.has_a_folder() {
+                        return Err("acp args uses ${FOLDER} without a sign_in folder".to_owned());
+                    }
+                    if sign_in
+                        .watched_files
+                        .iter()
+                        .any(|file| acp.seed_files.contains_key(file))
+                    {
+                        return Err("acp seed_files can't overlap sign_in watched_files".to_owned());
+                    }
+                } else if acp.uses_folder_arg() {
+                    return Err("acp args uses ${FOLDER} without sign_in".to_owned());
+                }
+                if let Some(local) = &self.local
+                    && local
+                        .accounts
+                        .keys()
+                        .any(|way| !accounts::is_clearable_env(way))
+                {
+                    return Err(
+                        "acp local account keys must be environment variable names".to_owned()
+                    );
+                }
+            }
+            (None, None) => {
+                return Err("adapter says which protocol it speaks, and how it starts".to_owned());
+            }
         }
-        self.are_accounts_known()?;
+        self.are_accounts_known(self.acp.is_some())?;
         self.are_artifact_folders_known()?;
         if self.speaks.is_empty() && !self.has_accounts() {
             return speaks_nothing();
-        }
-        if adapter.command.is_empty() {
-            return Err("command says how its adapter starts".to_owned());
         }
         match &self.program {
             Some(program) => program.is_whole(),
@@ -472,5 +542,84 @@ mod tests {
                 "expected API 20 rejection for artifact_folders={value}"
             );
         }
+    }
+
+    #[test]
+    fn declarative_acp_agent_forces_protocol_2_and_gates_on_api_21() {
+        let acp_agent = json!({
+            "acp": {
+                "args": ["--acp", "--stdio"],
+                "env": {"ACME_AUTO_UPDATE": "false"},
+                "clear_env": ["ACME_API_KEY"],
+                "agent_info_name": "Acme",
+                "seed_files": {"settings.json": "{\"storeTokenPlaintext\":true}\n"},
+            },
+            "program": {"npm": "@acme/cli-${SYSTEM}", "since": "1.0.0", "file": "bin/acme.br"},
+            "sandbox": false,
+            "sign_in": {
+                "at": {"name": "Acme", "hosts": ["acme.dev"], "code": "shown_there"},
+                "login_args": ["login", "--device-code"],
+                "home_env": "ACME_HOME",
+                "watched_files": ["config.json"],
+                "single_account": true,
+            },
+        });
+        let pkg = brings(&acp_agent);
+        assert_eq!(pkg.is_all_known(), Ok(()));
+        assert!(pkg.can_be_yours().is_err());
+        let kept = InstalledExtension::without_files(&pkg).with_files_of(&pkg);
+        let parsed = kept.agent_with_an_adapter().unwrap();
+        assert!(parsed.is_acp());
+        assert_eq!(parsed.protocol(), PROTOCOL);
+        assert!(kept.as_known_to(crate::extension::SINCE_ACP).is_some());
+        assert!(kept.as_known_to(crate::extension::SINCE_ACP - 1).is_none());
+
+        let mut bad_sandbox = acp_agent.clone();
+        bad_sandbox["sandbox"] = json!(true);
+        assert!(brings(&bad_sandbox).is_all_known().is_err());
+
+        let mut with_speaks = acp_agent.clone();
+        with_speaks["speaks"] = json!(["messages"]);
+        assert!(brings(&with_speaks).is_all_known().is_err());
+
+        let mut multi_account = acp_agent.clone();
+        multi_account["sign_in"]["single_account"] = json!(false);
+        assert!(brings(&multi_account).is_all_known().is_err());
+
+        let mut folder_mismatch = acp_agent.clone();
+        folder_mismatch["sign_in"]
+            .as_object_mut()
+            .unwrap()
+            .remove("home_env");
+        folder_mismatch["sign_in"]["login_args"] = json!(["login", "--home", "${FOLDER}"]);
+        assert!(brings(&folder_mismatch).is_all_known().is_err());
+        folder_mismatch["acp"]["args"] = json!(["--acp", "--home", "${FOLDER}"]);
+        assert_eq!(brings(&folder_mismatch).is_all_known(), Ok(()));
+
+        let mut seed_overlap = acp_agent.clone();
+        seed_overlap["sign_in"]["watched_files"] = json!(["settings.json"]);
+        assert!(brings(&seed_overlap).is_all_known().is_err());
+
+        let mut bad_local_key = acp_agent.clone();
+        bad_local_key["local"] = json!({"home": ".acme", "accounts": {"Acme Cloud": {"name": "Acme Cloud", "on_a_plan": false}}});
+        assert!(brings(&bad_local_key).is_all_known().is_err());
+        bad_local_key["local"] = json!({"home": ".acme", "accounts": {"ACME_API_KEY": {"name": "Acme API key", "on_a_plan": false}}});
+        assert_eq!(brings(&bad_local_key).is_all_known(), Ok(()));
+
+        let mut both = acp_agent.clone();
+        both["adapter"] = json!({"protocol": 2, "command": "node", "args": ["a.mjs"]});
+        assert!(brings(&both).is_all_known().is_err());
+
+        let mut bad_env = acp_agent.clone();
+        bad_env["acp"]["env"] = json!({"PATH": "/tmp"});
+        assert!(brings(&bad_env).is_all_known().is_err());
+
+        let mut bad_clear = acp_agent.clone();
+        bad_clear["acp"]["clear_env"] = json!(["MEH_FOR"]);
+        assert!(brings(&bad_clear).is_all_known().is_err());
+
+        let mut bad_seed = acp_agent.clone();
+        bad_seed["acp"]["seed_files"] = json!({"../evil.json": "{}"});
+        assert!(brings(&bad_seed).is_all_known().is_err());
     }
 }

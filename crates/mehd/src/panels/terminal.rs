@@ -51,6 +51,7 @@ impl Panel for Terminal {
                     command: vec![],
                     folder: habitat.runs_in(),
                     environment,
+                    removed_env: vec![],
                 })
                 .await?;
             Ok(show(View::Terminal { terminal: id }))

@@ -40,6 +40,7 @@ impl Thread {
 
 pub enum Plumbing {
     Mcp(Option<String>),
+    AcpBridge(PathBuf),
     Hook,
     Command {
         name: String,
@@ -66,6 +67,7 @@ pub fn read(args: &[OsString]) -> Option<Plumbing> {
     let text = |at: usize| args.get(at).map(|arg| arg.to_string_lossy().into_owned());
     Some(match (text(1)?.as_str(), args.len()) {
         ("mcp", 2 | 3) => Plumbing::Mcp(text(2)),
+        ("acp-bridge", 3) => Plumbing::AcpBridge(args[2].clone().into()),
         ("hook", 2) => Plumbing::Hook,
         ("command", 3..) => Plumbing::Command {
             name: text(2)?,
@@ -91,6 +93,7 @@ pub fn read(args: &[OsString]) -> Option<Plumbing> {
 pub fn run(command: Plumbing) -> Result<()> {
     match command {
         Plumbing::Mcp(server) => mcp(server),
+        Plumbing::AcpBridge(config) => acp_bridge(&config),
         Plumbing::Hook => hook(),
         Plumbing::Command { name, args } => commanded::run(name, args),
         Plumbing::Token { socket, name } => token(&socket, &name),
@@ -124,6 +127,16 @@ async fn what_gateway_runs() -> Result<String> {
 
 pub(super) fn outside() -> CliError {
     CliError::usage("this only works inside a thread")
+}
+
+fn acp_bridge(config_path: &Path) -> Result<()> {
+    let bytes = std::fs::read(config_path)
+        .map_err(|error| format!("couldn't read {}: {error}", config_path.display()))?;
+    let config: meh_acp::DeclarativeConfig = serde_json::from_slice(&bytes)
+        .map_err(|error| format!("invalid ACP bridge config: {error}"))?;
+    let adapter = Arc::new(meh_acp::DeclarativeAdapter::new(config));
+    runtime()?.block_on(meh_acp::bridge::run_stdio(adapter))?;
+    Ok(())
 }
 
 fn mcp(server: Option<String>) -> Result<()> {

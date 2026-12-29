@@ -840,4 +840,78 @@ mod tests {
         assert!(empty_api20.is_known_to(20));
         assert!(!empty_api20.manifest.contains("artifact_folders"));
     }
+
+    #[test]
+    fn api_21_declarative_acp_agent_is_hidden_from_api_20() {
+        let manifest = json!({
+            "name": "acme",
+            "description": "",
+            "extensions": {"tools.meh": {
+                "api": 21,
+                "name": "Acme",
+                "agent": {
+                    "program": {"npm": "@acme/cli-${SYSTEM}", "since": "1.0.0", "file": "bin/acme.br"},
+                    "acp": {
+                        "args": ["--acp", "--stdio"],
+                        "env": {"ACME_AUTO_UPDATE": "false"},
+                        "clear_env": ["ACME_API_KEY"],
+                        "seed_files": {"settings.json": "{}"}
+                    },
+                    "sign_in": {
+                        "at": {
+                            "name": "Acme",
+                            "hosts": ["acme.dev"],
+                            "code": "shown_there"
+                        },
+                        "login_args": ["login"],
+                        "home_env": "ACME_HOME",
+                        "watched_files": ["config.json"],
+                        "single_account": true
+                    },
+                    "sandbox": false
+                }
+            }}
+        })
+        .to_string();
+        let full = Package::new(manifest, "");
+        assert_eq!(full.is_all_known(), Ok(()));
+        let kept = InstalledExtension::without_files(&full).with_files_of(&full);
+        assert!(kept.is_known_to(21));
+        assert!(kept.as_known_to(21).is_some());
+        assert_eq!(kept.as_known_to(20), None);
+    }
+
+    #[test]
+    fn api_21_brotli_command_and_agent_are_gated_from_api_20() {
+        let mut cmd_manifest = json!({
+            "name": "acme",
+            "description": "",
+            "extensions": {"tools.meh": {
+                "api": 21,
+                "name": "Acme",
+                "panel": {"name": "Acme"},
+                "account": {
+                    "authorize": "https://acme.dev/a",
+                    "token": "https://acme.dev/t",
+                    "client": "1",
+                    "hosts": {"acme.dev": "Bearer"},
+                    "commands": {
+                        "acme": {"npm": "@acme/cli-${SYSTEM}", "since": "1.0.0", "file": "bin/acme.br"},
+                        "plain": {"npm": "@acme/plain-${SYSTEM}", "since": "1.0.0", "file": "bin/plain"}
+                    }
+                }
+            }}
+        });
+        let full = Package::new(cmd_manifest.to_string(), "export default {};");
+        assert_eq!(full.is_all_known(), Ok(()));
+        cmd_manifest["extensions"]["tools.meh"]["api"] = json!(20);
+        let api20_err = Package::new(cmd_manifest.to_string(), "export default {};");
+        assert!(api20_err.is_all_known().is_err());
+
+        let kept = InstalledExtension::without_files(&full).with_files_of(&full);
+        let api20 = kept.as_known_to(20).unwrap();
+        let commands = api20.commands();
+        assert!(!commands.contains_key("acme"));
+        assert!(commands.contains_key("plain"));
+    }
 }

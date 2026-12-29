@@ -99,6 +99,10 @@ impl AtNpm {
         each.into_iter().chain(by.into_iter().flatten())
     }
 
+    pub(super) fn uses_brotli(&self) -> bool {
+        self.files().any(|file| file.ends_with(".br"))
+    }
+
     fn is_there_for(&self, system: System) -> bool {
         !self.is_made_for_a_system() || self.file(system).is_some()
     }
@@ -143,8 +147,17 @@ impl AtNpm {
                  and never a version of its own"
             ));
         }
-        if self.files().any(|file| file == MEHS_OWN) {
+        if self
+            .files()
+            .any(|file| file == MEHS_OWN || file.strip_suffix(".br") == Some(MEHS_OWN))
+        {
             return Err(format!("file can't be {MEHS_OWN}: meh keeps one there"));
+        }
+        if self
+            .files()
+            .any(|file| file == ".br" || file.ends_with("/.br"))
+        {
+            return Err("file isn't a path in its package".to_owned());
         }
         match (&self.file, self.is_made_for_a_system()) {
             (None, false) => Ok(()),
@@ -240,6 +253,9 @@ mod tests {
             ("acme-${SYSTEM}", None, "needs file"),
             ("acme", path("a"), "only for a package for"),
             ("acme-${SYSTEM}", path("program"), "can't be program"),
+            ("acme-${SYSTEM}", path("program.br"), "can't be program"),
+            ("acme-${SYSTEM}", path(".br"), "isn't a path"),
+            ("acme-${SYSTEM}", path("bin/.br"), "isn't a path"),
             ("acme-${SYSTEM}", path("../a"), "isn't a path"),
             ("acme-${SYSTEM}", by("windows-x64"), "isn't a path"),
             (

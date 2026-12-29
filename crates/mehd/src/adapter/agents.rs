@@ -515,6 +515,7 @@ impl Catalog for Agents {
         if args.is_empty() {
             return Err(format!("{} has no sign-in of its own", harness.name()));
         }
+        its.prepare_sign_in(home)?;
         let program = self.shop.programs.ready(harness)?.path;
         let mut command = vec![program.display().to_string()];
         command.extend(args);
@@ -523,8 +524,17 @@ impl Catalog for Agents {
         let home = home.map(|home| home.display().to_string());
         let home = variable.zip(home);
         let browser = ("BROWSER".to_owned(), "true".to_owned());
-        let set = connects.into_iter().flatten().chain(home).chain([browser]);
+        let set = its
+            .sign_in_env()
+            .into_iter()
+            .chain(connects.into_iter().flatten())
+            .chain(home)
+            .chain([browser]);
         Ok((command, set.collect()))
+    }
+
+    fn cleared_env(&self, harness: Harness) -> Vec<String> {
+        self.accounts(harness).cleared_env()
     }
 
     fn sign_out(&self, harness: Harness, home: Option<&Path>) -> Option<String> {

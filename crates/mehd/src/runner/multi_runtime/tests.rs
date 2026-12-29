@@ -338,6 +338,7 @@ async fn a_thread_whose_place_is_unknown_runs_nowhere() {
         command: vec!["true".to_owned()],
         folder: PathBuf::from("/"),
         environment: BTreeMap::new(),
+        removed_env: vec![],
     };
     let runtime = it.multi_runtime.runtime();
     let lost = runtime.start_terminal(terminal(it.lost)).await;

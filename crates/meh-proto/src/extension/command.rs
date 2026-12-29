@@ -1,5 +1,5 @@
 use super::{
-    Account, SINCE_COMMANDS, SINCE_COMMANDS_AT_GITHUB, SINCE_COMMANDS_AT_NPM,
+    Account, SINCE_BROTLI, SINCE_COMMANDS, SINCE_COMMANDS_AT_GITHUB, SINCE_COMMANDS_AT_NPM,
     account::host_of,
     git,
     github::AtGitHub,
@@ -279,6 +279,7 @@ impl Command {
 
     pub(super) fn since(&self) -> u32 {
         match &self.comes {
+            Comes::FromNpm { npm, .. } if npm.uses_brotli() => SINCE_BROTLI,
             _ if !self.git.is_empty() => SINCE_COMMANDS_AT_GITHUB,
             Comes::FromGitHub { .. } => SINCE_COMMANDS_AT_GITHUB,
             Comes::FromNpm { .. } => SINCE_COMMANDS_AT_NPM,

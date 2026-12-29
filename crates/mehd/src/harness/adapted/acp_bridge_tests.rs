@@ -484,3 +484,175 @@ async fn mehd_adapted_probe_interoperates_with_acp_bridge() {
     drop(probe);
     bridge.await.unwrap();
 }
+
+#[tokio::test]
+async fn mehd_adapted_session_and_probe_accept_nameless_declarative_acp_account() {
+    struct NamelessDeclarativeAdapter {
+        streams: Mutex<VecDeque<(DuplexStream, DuplexStream)>>,
+    }
+    impl AcpAdapter for NamelessDeclarativeAdapter {
+        fn name(&self) -> &str {
+            "NamelessACP"
+        }
+        fn verifies_who_on_session_open(&self) -> bool {
+            true
+        }
+        fn spawn_session<'a>(
+            &'a self,
+            _start: &'a wire::Start,
+        ) -> BoxFuture<'a, Result<SpawnedAgent, BridgeError>> {
+            let (r, w) = self.streams.lock().unwrap().pop_front().unwrap();
+            Box::pin(async move { Ok(SpawnedAgent::from_streams(r, w)) })
+        }
+        fn spawn_probe<'a>(
+            &'a self,
+            _open: &'a wire::Open,
+        ) -> BoxFuture<'a, Result<SpawnedAgent, BridgeError>> {
+            let (r, w) = self.streams.lock().unwrap().pop_front().unwrap();
+            Box::pin(async move { Ok(SpawnedAgent::from_streams(r, w)) })
+        }
+        fn who<'a>(
+            &'a self,
+            ctx: &'a AccountContext,
+        ) -> BoxFuture<'a, Result<Option<wire::Who>, BridgeError>> {
+            Box::pin(async move {
+                let open = wire::Open {
+                    protocol: 2,
+                    program: ctx.program.clone(),
+                    keeps_in: ctx.keeps_in.clone(),
+                    provider: ctx.provider.clone(),
+                    pays: ctx.pays.clone(),
+                };
+                let spawned = self.spawn_probe(&open).await?;
+                let (peer, _inc) = meh_harness::rpc::connect(spawned.reader, spawned.writer, None);
+                let _ = meh_acp::protocol::initialize(
+                    &peer,
+                    self.client_version(),
+                    &self.client_capabilities(),
+                    None,
+                )
+                .await
+                .map_err(|e| BridgeError::internal(e.to_string()))?;
+                match peer
+                    .request("session/new", json!({"cwd": "/tmp", "mcpServers": []}))
+                    .await
+                {
+                    Ok(_) => Ok(Some(wire::Who::SignedIn(wire::SignedIn::default()))),
+                    Err(meh_harness::rpc::RpcError::Refused(meh_acp::SIGN_IN_NEEDED, ..)) => {
+                        Ok(None)
+                    }
+                    Err(e) => Err(BridgeError::internal(e.to_string())),
+                }
+            })
+        }
+    }
+
+    let kept = meh_testing::TestDir::new();
+    let spec = AdapterSpec {
+        name: "NamelessACP".to_owned(),
+        keeps_in: kept.to_path_buf(),
+        protocol: 2,
+        one_a_device: true,
+        ..AdapterSpec::default()
+    };
+
+    let ((host_r, host_w), (bridge_r, bridge_w)) = pipe_pair();
+    let ((acp_cr, acp_cw), (acp_sr, acp_sw)) = pipe_pair();
+    let adapter = Arc::new(NamelessDeclarativeAdapter {
+        streams: Mutex::new(VecDeque::from([(acp_cr, acp_cw)])),
+    });
+    let bridge = tokio::spawn(run_session(adapter, bridge_r, bridge_w));
+
+    let mut acp = FakeAcp::new(acp_sr, acp_sw);
+    let acp_task = tokio::spawn(async move {
+        let init = acp.hears("initialize").await;
+        acp.answer(&init, json!({"protocolVersion": 1})).await;
+        let new = acp.hears("session/new").await;
+        acp.answer(
+            &new,
+            json!({
+                "sessionId": SESSION,
+                "configOptions": config_options("acme-1", "medium")
+            }),
+        )
+        .await;
+        acp
+    });
+
+    let start = wire::Start {
+        protocol: 2,
+        program: "/bin/mock".into(),
+        folder: "/work/api".into(),
+        keeps_in: kept.to_path_buf(),
+        session: None,
+        choice: wire::Choice {
+            model: "acme-1".to_owned(),
+            effort: None,
+        },
+        provider: None,
+        pays: Some(wire::Pays::SignedIn {
+            folder: Some(kept.to_path_buf()),
+        }),
+        servers: vec![],
+        skills: vec![],
+        title: None,
+        before: None,
+    };
+    let sign_in = SignInSpec {
+        who: Some(Account::Subscription {
+            email: None,
+            plan: None,
+            organization: None,
+        }),
+        ..SignInSpec::default()
+    };
+    let may_go_on: MayGoOn = Box::new(|| Box::pin(async {}));
+    let (session, _outputs) = Session::start(
+        Paid {
+            by: Some(sign_in),
+            adapter: spec.clone(),
+        },
+        host_r,
+        host_w,
+        &start,
+        may_go_on,
+    )
+    .await
+    .unwrap();
+    drop(session);
+    drop(acp_task.await.unwrap());
+    bridge.await.unwrap();
+
+    let ((host_r, host_w), (bridge_r, bridge_w)) = pipe_pair();
+    let ((acp_cr, acp_cw), (acp_sr, acp_sw)) = pipe_pair();
+    let adapter = Arc::new(NamelessDeclarativeAdapter {
+        streams: Mutex::new(VecDeque::from([(acp_cr, acp_cw)])),
+    });
+    let bridge = tokio::spawn(run_probe(adapter, bridge_r, bridge_w));
+    let open = wire::Open {
+        protocol: 2,
+        program: "/bin/mock".into(),
+        keeps_in: kept.to_path_buf(),
+        provider: None,
+        pays: Some(wire::Pays::SignedIn {
+            folder: Some(kept.to_path_buf()),
+        }),
+    };
+    let probe = Probe::open(&spec, host_r, host_w, &open).await.unwrap();
+    let mut acp = FakeAcp::new(acp_sr, acp_sw);
+    let acp_task = tokio::spawn(async move {
+        let init = acp.hears("initialize").await;
+        acp.answer(&init, json!({"protocolVersion": 1})).await;
+        let new = acp.hears("session/new").await;
+        acp.say(json!({
+            "jsonrpc": "2.0",
+            "id": new["id"],
+            "error": {"code": meh_acp::SIGN_IN_NEEDED, "message": "sign in required"}
+        }))
+        .await;
+    });
+    assert_eq!(probe.who().await.unwrap(), None);
+    acp_task.await.unwrap();
+    drop(probe);
+    bridge.await.unwrap();
+}

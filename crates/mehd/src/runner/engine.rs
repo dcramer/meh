@@ -2197,6 +2197,7 @@ mod tests {
                 command: ["sh", "-c", exits].map(str::to_owned).to_vec(),
                 folder: std::env::temp_dir(),
                 environment: BTreeMap::new(),
+                removed_env: vec![],
             });
             ran.unwrap();
             let (push, mut pushed) = mpsc::unbounded_channel();

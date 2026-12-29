@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 meh-bundle.workspace = true
+meh-acp.workspace = true
 meh-cards.workspace = true
 meh-daemon-common.workspace = true
 meh-gateway.workspace = true
@@ -50,6 +51,7 @@ regex.workspace = true
 reqwest.workspace = true
 sha2.workspace = true
 flate2.workspace = true
+brotli-decompressor.workspace = true
 tar.workspace = true
 zip.workspace = true
 shlex.workspace = true
@@ -58,7 +60,6 @@ url.workspace = true
 jiff.workspace = true
 
 [dev-dependencies]
-meh-acp.workspace = true
 meh-client.workspace = true
 meh-daemon-common = { workspace = true, features = ["test"] }
 meh-gateway = { workspace = true, features = ["test"] }

@@ -36,6 +36,34 @@ impl AccountsTrait for Accounts {
         self.filled_in(SignIn::login, folder)
     }
 
+    fn prepare_sign_in(&self, folder: Option<&Path>) -> Result<(), String> {
+        let Some(acp) = self.1.as_ref().and_then(|agent| agent.acp.as_ref()) else {
+            return Ok(());
+        };
+        if acp.seed_files.is_empty() {
+            return Ok(());
+        }
+        let target = folder.map_or_else(|| self.settings_folder(), Path::to_owned);
+        meh_acp::ensure_seed_files(&target, &acp.seed_files)
+            .map_err(|error| format!("couldn't prepare account folder: {error}"))
+    }
+
+    fn cleared_env(&self) -> Vec<String> {
+        self.1
+            .as_ref()
+            .and_then(|agent| agent.acp.as_ref())
+            .map(|acp| acp.clear_env.clone())
+            .unwrap_or_default()
+    }
+
+    fn sign_in_env(&self) -> crate::processes::Environment {
+        self.1
+            .as_ref()
+            .and_then(|agent| agent.acp.as_ref())
+            .map(|acp| acp.env.clone())
+            .unwrap_or_default()
+    }
+
     fn sign_out(&self, folder: Option<&Path>) -> Vec<String> {
         self.filled_in(SignIn::logout, folder)
     }

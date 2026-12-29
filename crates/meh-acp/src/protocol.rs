@@ -55,9 +55,10 @@ impl AgentCapabilities {
         let resume = &caps["sessionCapabilities"]["resume"];
         let resume_session = resume.is_object() || resume == true;
         let load_session = caps["loadSession"].as_bool().unwrap_or(false);
-        let close_session = !caps["sessionCapabilities"]["close"].is_null();
-        let additional_directories =
-            !caps["sessionCapabilities"]["additionalDirectories"].is_null();
+        let close = &caps["sessionCapabilities"]["close"];
+        let close_session = close.is_object() || close == true;
+        let additional = &caps["sessionCapabilities"]["additionalDirectories"];
+        let additional_directories = additional.is_object() || additional == true;
         let prompt_caps = &caps["promptCapabilities"];
         let prompt = PromptCapabilities {
             image: prompt_caps["image"].as_bool().unwrap_or(false),
@@ -170,6 +171,18 @@ pub fn encode_prompt(
                     return Err(UnsupportedBlock("embedded resource"));
                 }
                 let resource = json!({"uri": uri, "mimeType": mime, "text": text});
+                json!({"type": "resource", "resource": resource})
+            }
+            Block::Resource {
+                uri,
+                mime,
+                data: Data::Base64(blob),
+                ..
+            } => {
+                if capabilities.is_some_and(|caps| !caps.embedded_context) {
+                    return Err(UnsupportedBlock("embedded resource"));
+                }
+                let resource = json!({"uri": uri, "mimeType": mime, "blob": blob});
                 json!({"type": "resource", "resource": resource})
             }
             _ => continue,
