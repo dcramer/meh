@@ -849,11 +849,7 @@ impl Shell {
     }
 
     pub(crate) fn show_side(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let can_dock = match self.widths(window).tier() {
-            WorkspaceTier::Wide => !self.is_split_zoomed(),
-            WorkspaceTier::Medium => !self.has_split(),
-            WorkspaceTier::Narrow => false,
-        };
+        let can_dock = self.can_dock_overview(window);
         if can_dock {
             self.side.overview_overlay = false;
             self.keep(cx, |kept| kept.panel_open = true);

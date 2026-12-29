@@ -313,29 +313,16 @@ impl Shell {
         self.is_split_beside_chat(window) || self.is_split_full_width(window)
     }
 
+    pub(crate) fn can_dock_overview(&self, window: &Window) -> bool {
+        !self.has_split() && self.widths(window).tier() != WorkspaceTier::Narrow
+    }
+
     pub fn is_overview_docked(&self, window: &Window) -> bool {
-        if self.side.thread.is_none() || !self.kept.panel_open || self.is_split_zoomed() {
-            return false;
-        }
-        match self.widths(window).tier() {
-            WorkspaceTier::Wide => true,
-            WorkspaceTier::Medium => !self.has_split(),
-            WorkspaceTier::Narrow => false,
-        }
+        self.side.thread.is_some() && self.kept.panel_open && self.can_dock_overview(window)
     }
 
     pub fn is_overview_overlay(&self, window: &Window) -> bool {
-        if self.side.thread.is_none() || !self.side.overview_overlay {
-            return false;
-        }
-        if self.is_overview_docked(window) {
-            return false;
-        }
-        match self.widths(window).tier() {
-            WorkspaceTier::Wide => self.is_split_zoomed(),
-            WorkspaceTier::Medium => self.has_split(),
-            WorkspaceTier::Narrow => true,
-        }
+        self.side.thread.is_some() && self.side.overview_overlay && !self.is_overview_docked(window)
     }
 
     pub fn is_overview_visible(&self, window: &Window) -> bool {
@@ -1058,11 +1045,7 @@ impl Shell {
         if !self.can_change_panels(cx) {
             return;
         }
-        let can_dock = match self.widths(window).tier() {
-            WorkspaceTier::Wide => !self.is_split_zoomed(),
-            WorkspaceTier::Medium => !self.has_split(),
-            WorkspaceTier::Narrow => false,
-        };
+        let can_dock = self.can_dock_overview(window);
         if self.is_overview_visible(window) {
             if can_dock {
                 self.close_overview(window, cx);
@@ -1409,7 +1392,7 @@ impl Shell {
             .flex()
             .flex_col()
             .bg(if overlay { look.pop } else { look.panel })
-            .rounded(px(8.))
+            .rounded(px(if overlay { 10. } else { 8. }))
             .overflow_hidden()
             .child(head)
             .child(div().flex_1().min_h_0().child(body));
