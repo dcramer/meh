@@ -177,6 +177,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     val draftCursorAtStart = mutableStateMapOf<String, Int>()
     val attached = mutableStateMapOf<String, List<JSONObject>>()
     val replyTo = mutableStateMapOf<String, ReplyTo>()
+    var replyPickedFromPanel by mutableStateOf<String?>(null)
     private val arriving = mutableStateMapOf<String, Int>()
     var loaded by mutableStateOf(false)
     val runPages = mutableMapOf<String, (String) -> Unit>()
@@ -522,6 +523,10 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         ask("jump_to", "thread" to thread, "seq" to seq, "words" to JSONArray(words))
     }
 
+    fun jumpToReply(thread: String) {
+        ask("jump_to_reply", "thread" to thread)
+    }
+
     fun keepDrafts() {
         saving?.cancel()
         for (key in unsaved) ask("draft", "key" to key, "text" to drafts[key].orEmpty(), "set" to draftsSet)
@@ -706,6 +711,9 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
                 if (next != null) {
                     replyTo[key] = next
                     typesIn = key
+                    if (event.bool("from_panel")) {
+                        replyPickedFromPanel = key
+                    }
                 } else {
                     replyTo.remove(key)
                 }
@@ -757,53 +765,38 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
 }
 
 data class ReplyTo(
-    val message: String,
-    val seq: Long,
-    val excerpt: String,
-    val isSelection: Boolean
+    val icon: String?,
+    val title: String,
+    val detail: String?,
+    val snippet: String,
+    val isOpenOnly: Boolean,
+    val hasSnapshot: Boolean,
+    val canJump: Boolean
 ) {
-    val snippet: String
-        get() = excerpt.trim().replace(Regex("\\s+"), " ")
-
-    val words: List<String>
+    val accessibleLabel: String
         get() {
-            if (!isSelection) return emptyList()
-            val lines = excerpt.lines().map { it.trim() }.filter { it.isNotEmpty() }.toMutableList()
-            if (excerpt.endsWith("…") && lines.isNotEmpty()) {
-                val trimmed = lines.last().trimEnd('…').trimEnd()
-                if (trimmed.isEmpty()) lines.removeAt(lines.lastIndex) else lines[lines.lastIndex] = trimmed
+            val parts = buildList {
+                if (icon != null) add(title)
+                if (detail != null) add(detail)
+                if (snippet.isNotEmpty()) add(snippet)
             }
-            return lines
+            val body = parts.joinToString(", ")
+            return if (body.isEmpty()) title else "Replying to $body"
         }
 
     companion object {
         fun from(obj: JSONObject?): ReplyTo? {
             if (obj == null) return null
-            val excerpt = obj.optString("excerpt", "")
-            val to = obj.optJSONObject("to")
-            if (to != null) {
-                if (to.optString("is") == "message") {
-                    val message = to.optString("id", "")
-                    val seq = to.optLong("seq", 0L)
-                    if (message.isEmpty() || seq <= 0L) return null
-                    val isSelection = obj.optJSONObject("part")?.optString("is") == "selection"
-                    return ReplyTo(
-                        message = message,
-                        seq = seq,
-                        excerpt = excerpt,
-                        isSelection = isSelection
-                    )
-                }
-                return null
-            }
-            val message = obj.optString("message", "")
-            val seq = obj.optLong("seq", 0L)
-            if (message.isEmpty() || excerpt.isEmpty() || seq <= 0L) return null
+            val title = obj.str("title")
+            if (title.isEmpty()) return null
             return ReplyTo(
-                message = message,
-                seq = seq,
-                excerpt = excerpt,
-                isSelection = obj.optBoolean("is_selection", false)
+                icon = obj.str("icon").ifEmpty { null },
+                title = title,
+                detail = obj.str("detail").ifEmpty { null },
+                snippet = obj.str("snippet"),
+                isOpenOnly = obj.bool("is_open_only"),
+                hasSnapshot = obj.bool("has_snapshot"),
+                canJump = obj.optBoolean("can_jump", true)
             )
         }
     }

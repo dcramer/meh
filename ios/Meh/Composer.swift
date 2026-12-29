@@ -147,27 +147,40 @@ private struct ReplyRow: View {
 
     var body: some View {
         if let reply = gateway.replyTo[draft] {
+            let isFile = reply.icon != nil
             HStack(spacing: 6) {
                 Button {
-                    gateway.jumpTo(thread: draft, seq: reply.seq, words: reply.words)
+                    if reply.canJump { gateway.jumpToReply(thread: draft) }
                 } label: {
                     HStack(spacing: 6) {
                         Icon(name: "reply", size: 14).foregroundStyle(look.faint)
-                        Text("Replying to")
-                            .font(.note)
-                            .foregroundStyle(look.faint)
-                            .fixedSize()
-                        Text(reply.snippet)
-                            .font(.control)
-                            .foregroundStyle(look.quiet)
+                        if let icon = reply.icon {
+                            Icon(name: icon, size: 13).foregroundStyle(look.faint)
+                        }
+                        Text(reply.title)
+                            .font(isFile ? .control : .note)
+                            .foregroundStyle(isFile ? look.quiet : look.faint)
                             .lineLimit(1)
-                            .truncationMode(.tail)
+                            .fixedSize(horizontal: !isFile, vertical: false)
+                        if let detail = reply.detail {
+                            Text("· \(detail)")
+                                .font(.note)
+                                .foregroundStyle(look.faint)
+                                .lineLimit(1)
+                        }
+                        if !reply.snippet.isEmpty {
+                            Text(reply.snippet)
+                                .font(.control)
+                                .foregroundStyle(look.quiet)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Replying to \(reply.snippet)")
+                .accessibilityLabel(reply.accessibleLabel)
                 IconButton(icon: "x", name: "Cancel reply") { gateway.clearReply(in: draft) }
             }
             .padding(.leading, 10)

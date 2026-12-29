@@ -134,12 +134,18 @@ pub enum Ask {
         of: Option<PageOf>,
     },
     CopyMessage,
-    ReplyToMessage,
+    ReplyToMessage {
+        #[serde(default)]
+        of: Option<PageOf>,
+    },
     JumpTo {
         thread: ThreadId,
         seq: u64,
         #[serde(default)]
         words: Vec<String>,
+    },
+    JumpToReply {
+        thread: ThreadId,
     },
     Dismiss,
     OpenLink {
@@ -534,8 +540,9 @@ impl Ask {
             | Self::AnswerHtmlConfirmation { .. }
             | Self::ClearNotifications { .. }
             | Self::CopyMessage
-            | Self::ReplyToMessage
+            | Self::ReplyToMessage { .. }
             | Self::JumpTo { .. }
+            | Self::JumpToReply { .. }
             | Self::Dismiss
             | Self::Watch { .. }
             | Self::UseScreen { .. }

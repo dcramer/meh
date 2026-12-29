@@ -163,28 +163,49 @@ private fun ReplyRow(gateway: Gateway, draft: String) {
     val reply = gateway.replyTo[draft] ?: return
     val look = LocalLook.current
     val shape = RoundedCornerShape(Rounded.card)
+    val isFile = reply.icon != null
     Row(
         Modifier.fillMaxWidth().clip(shape).background(look.raise2, shape).padding(start = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
-            Modifier.weight(1f).press { gateway.jumpTo(draft, reply.seq, reply.words) }.semantics(mergeDescendants = true) {
-                contentDescription = "Replying to ${reply.snippet}"
+            Modifier.weight(1f).press { if (reply.canJump) gateway.jumpToReply(draft) }.semantics(mergeDescendants = true) {
+                contentDescription = reply.accessibleLabel
             },
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon("reply", 14.dp, look.faint)
-            Text("Replying to", style = Type.note, color = look.faint, maxLines = 1)
+            if (reply.icon != null) {
+                Icon(reply.icon, 13.dp, look.faint)
+            }
             Text(
-                reply.snippet,
-                Modifier.weight(1f),
-                style = Type.control,
-                color = look.quiet,
+                reply.title,
+                style = if (isFile) Type.control else Type.note,
+                color = if (isFile) look.quiet else look.faint,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (reply.detail != null) {
+                Text(
+                    "· ${reply.detail}",
+                    style = Type.note,
+                    color = look.faint,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (reply.snippet.isNotEmpty()) {
+                Text(
+                    reply.snippet,
+                    Modifier.weight(1f),
+                    style = Type.control,
+                    color = look.quiet,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
         IconButton("x", "Cancel reply") { gateway.clearReply(draft) }
     }

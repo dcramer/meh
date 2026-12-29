@@ -14,6 +14,7 @@ import { Log } from "./log.ts";
 import { type Picture } from "./items.ts";
 import type { ViewContext } from "./item-view.ts";
 import { messageNear } from "./message-view.ts";
+import { registeredSelectionTarget, registeredTargetAt } from "./replies/targets.ts";
 import { Permissions } from "./permission-view.ts";
 import { onSystemMotion } from "./motion.ts";
 import { openAround } from "./markdown-view.ts";
@@ -145,8 +146,11 @@ const panel: Panel = {
   openGallery,
 };
 let wholeStage: Stage | null = null;
-const viewer = new Viewer(send, panel, tellClosable);
 const menu = new ContextMenu(send, tellClosable, () => host.platform !== "mobile");
+const viewer = new Viewer(send, panel, () => {
+  if (!viewer.open) menu.close();
+  tellClosable();
+});
 const opened = new Set<string>();
 const pickedWidgets = new Map<string, number>();
 const widgets = new Map<number, Widget>();
@@ -917,6 +921,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     areHere([]);
     frames.clear();
     leaveAll();
+    menu.close();
     wholeStage = null;
     document.body.replaceChildren(drawWhole(block, at, { send, frames, path, beside }));
     tellDrawn(began);
@@ -929,6 +934,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     areHere([]);
     frames.clear();
     leaveAll();
+    menu.close();
     const items = pictures.map(asPicture);
     const { el: node, stage } = drawWholeGallery(items, at, send);
     wholeStage = stage;
@@ -1143,7 +1149,22 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
   },
   replyToMessage() {
     const selection = getSelection();
-    const anchor = selection?.anchorNode instanceof Element ? selection.anchorNode : selection?.anchorNode?.parentElement ?? document.activeElement;
+    const selectedHit = registeredSelectionTarget(selection);
+    if (selectedHit) {
+      selection?.removeAllRanges();
+      send({ call: "replyTo", replyTo: selectedHit.replyTo });
+      return;
+    }
+    const anchor =
+      selection?.anchorNode instanceof Element
+        ? selection.anchorNode
+        : selection?.anchorNode?.parentElement ?? document.activeElement;
+    const hit = registeredTargetAt(anchor instanceof Element ? anchor : null);
+    if (hit) {
+      selection?.removeAllRanges();
+      send({ call: "replyTo", replyTo: hit.replyTo });
+      return;
+    }
     const message = messageNear(anchor);
     if (!message) return;
     let selected = "";

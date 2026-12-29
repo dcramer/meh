@@ -119,11 +119,14 @@ impl Shell {
             self.show_narrow_chat(window, cx);
             return true;
         }
+        if self.clear_reply_to(cx) {
+            return true;
+        }
         if self.is_split_zoomed() {
             self.unzoom_split(window, cx);
             return true;
         }
-        self.clear_reply_to(cx)
+        false
     }
 }
 

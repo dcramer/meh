@@ -171,7 +171,8 @@ class WebPage(
     }
 
     override fun startActionMode(callback: ActionMode.Callback, type: Int): ActionMode? {
-        if (of.isNotEmpty()) return super.startActionMode(callback, type)
+        if (of == HTML) return super.startActionMode(callback, type)
+        val isConversation = of.isEmpty()
         val selection = object : ActionMode.Callback2() {
             private var reply: MenuItem? = null
             private var copy: MenuItem? = null
@@ -179,7 +180,7 @@ class WebPage(
             override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
                 if (!callback.onCreateActionMode(mode, menu)) return false
                 reply = menu.add("Reply")
-                copy = menu.add("Copy message")
+                if (isConversation) copy = menu.add("Copy message")
                 return true
             }
 
@@ -187,11 +188,12 @@ class WebPage(
 
             override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
                 if (item === reply) {
-                    gateway.ask("reply_to_message")
+                    if (isConversation) gateway.ask("reply_to_message")
+                    else gateway.ask("reply_to_message", "of" to of)
                     mode.finish()
                     return true
                 }
-                if (item !== copy) return callback.onActionItemClicked(mode, item)
+                if (copy == null || item !== copy) return callback.onActionItemClicked(mode, item)
                 gateway.ask("copy_message")
                 mode.finish()
                 return true

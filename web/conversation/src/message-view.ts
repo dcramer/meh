@@ -7,83 +7,23 @@ import { type Item, type ItemOf, type Picture, type Placed, answersOf, isFile, i
 import type { Id, ReplyTo } from "./proto.ts";
 import { MarkdownView, drawSaid } from "./markdown-view.ts";
 import { Stamp } from "./message-meta.ts";
+import {
+  messageReplyTo,
+  parseArtifactRef,
+  replyHighlightWords,
+  replyOpening,
+  replySelection,
+  replySnippet,
+  replySummaryText,
+} from "./replies/targets.ts";
 import { fully } from "./time.ts";
 import { asks, setsGoal, withoutCommand } from "./formatters.ts";
+
+export { messageReplyTo, replyHighlightWords, replyOpening, replySelection, replySnippet, replySummaryText };
 
 const SHORT = { chars: 300, lines: 6 };
 const HIDES_AT_LEAST = { yours: 2, theirs: 60 };
 const NOT_WORDS = ".md > :not(p, ul, ol, blockquote, h2, h3, h4, h5, h6)";
-const REPLY_OPENING_LIMIT = 400;
-const REPLY_SELECTION_LIMIT = 2000;
-
-function clampChars(text: string, limit: number): string {
-  const trimmed = text.trim();
-  const chars = [...trimmed];
-  if (chars.length <= limit) return trimmed;
-  const prefix = chars.slice(0, limit).join("");
-  const lastSpace = prefix.search(/\s[^\s]*$/);
-  const cut = lastSpace >= Math.floor(limit / 2) ? prefix.slice(0, lastSpace) : prefix;
-  return `${cut.trimEnd()}…`;
-}
-
-function plainOpening(text: string): string {
-  const prose: string[] = [];
-  let inCode = false;
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (line.startsWith("```") || line.startsWith("~~~")) {
-      inCode = !inCode;
-      continue;
-    }
-    if (inCode || !line || line.startsWith("|")) continue;
-    const cleaned = line
-      .replace(/^[#>]+\s+/, "")
-      .replace(/^(?:\d+[.)]|[-*+])\s+/, "")
-      .replace(/\[([^\[\]]+)\]\([^)]+\)/g, "$1")
-      .replace(/\*\*/g, "")
-      .replace(/`/g, "")
-      .trim();
-    if (cleaned) prose.push(cleaned);
-  }
-  if (prose.length) return prose.join(" ");
-  return text
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line && !line.startsWith("```") && !line.startsWith("~~~"))
-    .join("\n");
-}
-
-export const replyOpening = (text: string): string => clampChars(plainOpening(text), REPLY_OPENING_LIMIT);
-export const replySelection = (text: string): string => clampChars(text, REPLY_SELECTION_LIMIT);
-export const replySnippet = (text: string): string => text.trim().replace(/\s+/g, " ");
-export function replyHighlightWords(reply: ReplyTo): string[] {
-  if (reply.part?.is !== "selection") return [];
-  const excerpt = reply.excerpt ?? "";
-  const lines = excerpt.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-  if (excerpt.endsWith("…") && lines.length) {
-    const trimmed = lines.at(-1)!.replace(/…+$/, "").trimEnd();
-    if (trimmed) lines[lines.length - 1] = trimmed;
-    else lines.pop();
-  }
-  return lines;
-}
-
-export function messageReplyTo(id: Id, seq: number, excerpt: string, isSelection: boolean): ReplyTo {
-  return {
-    to: { is: "message", id, seq },
-    ...(isSelection && { part: { is: "selection" } }),
-    excerpt,
-  };
-}
-
-export function replySummaryText(reply: ReplyTo): string {
-  const snippet = replySnippet(reply.excerpt ?? "");
-  if (reply.to.is === "block" || reply.to.is === "file") {
-    const name = reply.to.name || (reply.to.is === "file" ? reply.to.path.split(/[/\\]/).pop() ?? reply.to.path : "");
-    return snippet ? (name ? `${name} · ${snippet}` : snippet) : name;
-  }
-  return snippet;
-}
 
 const views = new WeakMap<Element, MessageView>();
 
@@ -160,15 +100,32 @@ export class MessageView implements ItemView {
       this.#quote = null;
       return;
     }
-    const seq = replyTo.to.is === "message" ? replyTo.to.seq : 0;
+    const title =
+      replyTo.to.is === "message"
+        ? "Jump to message"
+        : replyTo.to.is === "block" || replyTo.to.is === "file"
+          ? `Open ${snippet}`
+          : snippet;
     const button = el(
       "button",
       {
         class: "reply-quote",
-        title: seq > 0 ? "Jump to message" : snippet,
+        title,
         label: `Replying to: ${snippet}`,
         onclick: () => {
-          if (seq > 0) this.#context.jumpTo(seq, replyHighlightWords(replyTo));
+          if (replyTo.to.is === "message" && replyTo.to.seq > 0) {
+            this.#context.jumpTo(replyTo.to.seq, replyHighlightWords(replyTo));
+          } else if (replyTo.to.is === "block") {
+            const ref = parseArtifactRef(replyTo.to.at);
+            if (ref) this.#context.openWhole(ref, true);
+          } else if (replyTo.to.is === "file" && replyTo.to.path) {
+            this.#context.send({
+              call: "openPanel",
+              name: "file",
+              detail: replyTo.to.path,
+              ...(this.#context.hasPanel && { inTab: true }),
+            });
+          }
         },
       },
       el("span", {}, snippet),

@@ -765,15 +765,35 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_block_named(at, None, None, in_tab, window, cx);
+    }
+
+    pub(super) fn open_block_named(
+        &mut self,
+        at: BlockRef,
+        name: Option<&str>,
+        icon: Option<&str>,
+        in_tab: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let block = self.page.read(cx).block(at).or_else(|| {
             self.card_blocks(cx)
                 .into_iter()
                 .find_map(|page| page.read(cx).block(at))
         });
-        if let Some(block) = block {
-            let tab = Tab::block(at.seq, at.index, &block);
-            self.open_tab_where(tab, in_tab, window, cx);
-        }
+        let tab = match block {
+            Some(block) => Tab::block(at.seq, at.index, &block),
+            None => Tab::new(
+                Key::Block {
+                    seq: at.seq,
+                    index: at.index,
+                },
+                name.unwrap_or("File"),
+                icon.unwrap_or("file"),
+            ),
+        };
+        self.open_tab_where(tab, in_tab, window, cx);
     }
 
     pub(super) fn open_all_things(

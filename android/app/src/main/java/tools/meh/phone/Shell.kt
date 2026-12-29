@@ -187,6 +187,13 @@ fun Shell(gateway: Gateway) {
                     if (phone) trail.closePanel()
                 }
             }
+            LaunchedEffect(gateway.replyPickedFromPanel) {
+                if (gateway.replyPickedFromPanel != null) {
+                    gateway.replyPickedFromPanel = null
+                    trail.expanded = false
+                    if (phone) trail.closePanel()
+                }
+            }
             DisposableEffect(covered, trail.thread) {
                 gateway.notifications.visible = trail.thread.takeUnless { covered }
                 onDispose { gateway.notifications.visible = null }

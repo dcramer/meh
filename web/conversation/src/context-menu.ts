@@ -4,8 +4,10 @@ import { linkAt } from "./links.ts";
 import type { Send } from "./markdown-view.ts";
 import { type MessageView, messageAt } from "./message-view.ts";
 import { open } from "./motion.ts";
+import { registeredSelectionTarget, registeredTargetAt } from "./replies/targets.ts";
 
 const HAS_ITS_OWN_MENU = "a, img, input, textarea";
+const TEXT_CONTROL_OR_LINK = "a, input, textarea";
 const COPIED_MS = 700;
 const FROM_THE_EDGE = 8;
 
@@ -53,6 +55,24 @@ export class ContextMenu {
     const at = event.target as Element;
     if (this.el.contains(at)) return event.preventDefault();
     const message = messageAt(at);
+    if (!at.closest(TEXT_CONTROL_OR_LINK)) {
+      const selectedTarget = registeredSelectionTarget(getSelection());
+      if (selectedTarget) {
+        event.preventDefault();
+        const copyText = selectedTarget.copyText ?? selectedTarget.replyTo.excerpt;
+        return this.#show(
+          [
+            line("reply", "Reply", () => {
+              this.#send({ call: "replyTo", replyTo: selectedTarget.replyTo });
+              this.close();
+            }),
+            ...(copyText ? [this.#copyLine(selectedTarget.copyLabel ?? "Copy", () => copyText)] : []),
+          ],
+          event,
+          at,
+        );
+      }
+    }
     const selected = message && !at.closest(HAS_ITS_OWN_MENU) ? selectionIn(message) : "";
     if (selected && message) {
       const target = message.replyTarget(selected);
@@ -68,13 +88,31 @@ export class ContextMenu {
           this.#copyLine("Copy message", () => message.said),
         ],
         event,
+        at,
       );
     }
     if (this.#hadSelection) return;
     const url = this.#hasMouse() ? linkAt(at) : null;
     if (url) {
       event.preventDefault();
-      return this.#show(this.#linkLines(url), event);
+      return this.#show(this.#linkLines(url), event, at);
+    }
+    if (!at.closest(TEXT_CONTROL_OR_LINK)) {
+      const hit = registeredTargetAt(at, event);
+      if (hit) {
+        event.preventDefault();
+        return this.#show(
+          [
+            line("reply", "Reply", () => {
+              this.#send({ call: "replyTo", replyTo: hit.replyTo });
+              this.close();
+            }),
+            ...(hit.copyText ? [this.#copyLine(hit.copyLabel ?? "Copy", () => hit.copyText!)] : []),
+          ],
+          event,
+          at,
+        );
+      }
     }
     if (at.closest(HAS_ITS_OWN_MENU)) return;
     if (message?.said || this.#hasMouse()) event.preventDefault();
@@ -94,6 +132,7 @@ export class ContextMenu {
         el("div", { class: "when" }, message.when),
       ],
       event,
+      at,
     );
   }
 
@@ -122,9 +161,15 @@ export class ContextMenu {
     ];
   }
 
-  #show(lines: HTMLElement[], { clientX: x, clientY: y }: MouseEvent) {
+  #mount(at: Element | null) {
+    const host = at?.closest("dialog[open]") ?? document.body;
+    if (this.el.parentElement !== host) host.append(this.el);
+  }
+
+  #show(lines: HTMLElement[], { clientX: x, clientY: y }: MouseEvent, at: Element | null) {
     getSelection()?.removeAllRanges();
     clearTimeout(this.#closing);
+    this.#mount(at);
     this.el.replaceChildren(...lines);
     this.el.hidden = false;
     const { offsetWidth, offsetHeight } = this.el;

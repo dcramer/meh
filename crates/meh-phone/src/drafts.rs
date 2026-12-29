@@ -1,4 +1,4 @@
-use meh_client::{client_state::ClientState, drafts::Of};
+use meh_client::{client_state::ClientState, drafts::Of, replies};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -19,7 +19,7 @@ impl Writing {
         let typed: BTreeMap<_, _> = all().map(|(key, of)| (key, drafts.text(of))).collect();
         let attached: BTreeMap<_, _> = all().map(|(key, of)| (key, files(board, of))).collect();
         let reply_to: BTreeMap<_, _> = all()
-            .filter_map(|(key, of)| Some((key, drafts.reply_to(of)?)))
+            .filter_map(|(key, of)| Some((key, replies::present(drafts.reply_to(of)?))))
             .collect();
         json!({
             "heard": "drafts",
@@ -42,7 +42,17 @@ pub fn attached(board: &ClientState, of: &Of) -> Value {
 }
 
 pub fn reply_to(board: &ClientState, of: &Of) -> Value {
-    json!({"heard": "reply_to", "key": of.key(), "reply_to": board.drafts().reply_to(of)})
+    reply_to_from(board, of, false)
+}
+
+pub fn reply_to_from(board: &ClientState, of: &Of, from_panel: bool) -> Value {
+    let shown = board.drafts().reply_to(of).map(replies::present);
+    json!({
+        "heard": "reply_to",
+        "key": of.key(),
+        "reply_to": shown,
+        "from_panel": from_panel,
+    })
 }
 
 pub fn back(of: &Of, words: &str) -> Value {

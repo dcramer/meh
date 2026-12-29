@@ -1247,8 +1247,17 @@ impl Actor {
                 attaching_new,
             } => self.open_prompt_from_view(text, source, attaching_new),
             Ask::CopyMessage => self.page.copy_message(),
-            Ask::ReplyToMessage => self.page.reply_to_message(),
+            Ask::ReplyToMessage { of } => match of {
+                None => self.page.reply_to_message(),
+                Some(PageOf::Thing(thing)) => {
+                    if let Some(large) = self.large.as_mut().filter(|large| large.is(&thing)) {
+                        large.page.reply_to_message();
+                    }
+                }
+                Some(PageOf::Html) => {}
+            },
             Ask::JumpTo { thread, seq, words } => self.page.find(thread, seq, words),
+            Ask::JumpToReply { thread } => self.jump_to_reply(thread),
             Ask::Dismiss => self.page.dismiss(),
             Ask::Say {
                 thread,

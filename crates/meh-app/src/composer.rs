@@ -1432,34 +1432,9 @@ impl Shell {
         };
         let reply = self.reply_to(cx)?;
         let look = look(cx);
-        let snippet: String = reply
-            .excerpt
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
-        let seq = reply.message_target().map_or(0, |(_, seq)| seq);
-        let words: Vec<String> = if reply.is_selection() {
-            let mut lines: Vec<String> = reply
-                .excerpt
-                .lines()
-                .map(str::trim)
-                .filter(|line| !line.is_empty())
-                .map(str::to_owned)
-                .collect();
-            if reply.excerpt.ends_with('…')
-                && let Some(last) = lines.last_mut()
-            {
-                let trimmed = last.trim_end_matches('…').trim_end().to_owned();
-                if trimmed.is_empty() {
-                    lines.pop();
-                } else {
-                    *last = trimmed;
-                }
-            }
-            lines
-        } else {
-            vec![]
-        };
+        let shown = meh_client::replies::present(&reply);
+        let destination = meh_client::replies::destination(&reply);
+        let is_file = shown.icon.is_some();
         let clear = ui::icon_button("clear-reply", "x", "Cancel reply", &self.holes, cx)
             .size(px(22.))
             .on_click(cx.listener(move |shell, _, _, cx| {
@@ -1470,38 +1445,58 @@ impl Shell {
         let jump = div()
             .id("reply-to-jump")
             .role(Role::Button)
-            .named("Replying to")
+            .named(if is_file {
+                format!("Replying to {}", shown.title)
+            } else {
+                "Replying to".to_owned()
+            })
             .tab_index(0)
             .flex()
             .flex_1()
             .min_w_0()
             .items_center()
             .gap(px(6.))
-            .cursor_pointer()
-            .rounded(px(6.))
+            .when(shown.can_jump, |row| {
+                row.cursor_pointer()
+                    .rounded(px(6.))
+                    .hover(|style| style.bg(look.raise_3))
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        shell.open_reply_destination(thread, destination.clone(), window, cx);
+                    }))
+            })
             .px(px(4.))
             .py(px(2.))
-            .hover(|style| style.bg(look.raise_3))
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                shell.go_and_find(thread, seq, words.clone(), window, cx);
-            }))
             .child(ui::icon("reply").size(px(14.)).text_color(look.faint))
+            .when_some(shown.icon, |row, icon_name| {
+                row.child(ui::icon(&icon_name).size(px(13.)).text_color(look.faint))
+            })
             .child(
                 div()
                     .flex_none()
-                    .text_size(px(12.))
-                    .text_color(look.faint)
-                    .child("Replying to"),
+                    .text_size(if is_file { px(13.) } else { px(12.) })
+                    .text_color(if is_file { look.quiet } else { look.faint })
+                    .child(shown.title),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(13.))
-                    .text_color(look.quiet)
-                    .child(snippet),
-            );
+            .when_some(shown.detail, |row, detail| {
+                row.child(
+                    div()
+                        .flex_none()
+                        .text_size(px(12.))
+                        .text_color(look.faint)
+                        .child(format!("· {detail}")),
+                )
+            })
+            .when(!shown.snippet.is_empty(), |row| {
+                row.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(13.))
+                        .text_color(look.quiet)
+                        .child(shown.snippet),
+                )
+            });
         Some(
             div()
                 .id("reply-strip")

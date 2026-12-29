@@ -189,6 +189,12 @@ struct Shell: View {
             }
             if trail.panel == nil { trail.open(incoming) } else { withoutMoving { trail.open(incoming) } }
         }
+        .onChange(of: gateway.replyPickedFromPanel) { _, picked in
+            guard picked != nil else { return }
+            gateway.replyPickedFromPanel = nil
+            panelWide = false
+            if layout.arrangement == .drawer { trail.panel = nil }
+        }
         .onChange(of: gateway.html.openPrompt) { _, incoming in
             guard incoming != nil else { return }
             Keyboard.dismiss()

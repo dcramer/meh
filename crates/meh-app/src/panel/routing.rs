@@ -4,6 +4,7 @@ use gpui_kit::*;
 use meh_client::{
     cards::CardId,
     files::Opened,
+    replies::ReplyDestination,
     tabs::{Key, Tab},
     views::{CHANGE, FILE, what_opens},
     webview_inbound::{BlockRef, GalleryItem, Opens},
@@ -193,6 +194,43 @@ impl Shell {
                     self.open_resource(thread, at, in_tab, window, cx);
                 }
             }
+        }
+    }
+
+    pub fn open_reply_destination(
+        &mut self,
+        thread: ThreadId,
+        destination: ReplyDestination,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match destination {
+            ReplyDestination::Message { seq, words } => {
+                self.go_and_find(thread, seq, words, window, cx);
+            }
+            ReplyDestination::Block { at, name, icon, .. } => {
+                if self.at != At::Thread(thread) {
+                    self.go(At::Thread(thread), window, cx);
+                }
+                self.open_block_named(
+                    BlockRef {
+                        seq: at.seq,
+                        index: at.index,
+                    },
+                    name.as_deref(),
+                    icon.as_deref(),
+                    true,
+                    window,
+                    cx,
+                );
+            }
+            ReplyDestination::File { path, .. } => {
+                if self.at != At::Thread(thread) {
+                    self.go(At::Thread(thread), window, cx);
+                }
+                self.open_file(thread, path, true, window, cx);
+            }
+            ReplyDestination::None => {}
         }
     }
 }

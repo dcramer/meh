@@ -6,65 +6,37 @@ import Synchronization
 import UIKit
 
 struct ReplyTo: Equatable, Sendable {
-    let message: String
-    let seq: UInt64
-    let excerpt: String
-    let isSelection: Bool
+    let icon: String?
+    let title: String
+    let detail: String?
+    let snippet: String
+    let isOpenOnly: Bool
+    let hasSnapshot: Bool
+    let canJump: Bool
 
     static func from(_ value: Any?) -> ReplyTo? {
-        guard let map = value as? [String: Any] else { return nil }
-        let excerpt = map["excerpt"] as? String ?? ""
-        if let to = map["to"] as? [String: Any], let kind = to["is"] as? String {
-            let partKind = (map["part"] as? [String: Any])?["is"] as? String
-            if kind == "message",
-                let message = to["id"] as? String,
-                let seq = (to["seq"] as? NSNumber)?.uint64Value,
-                !message.isEmpty,
-                seq > 0
-            {
-                return ReplyTo(
-                    message: message,
-                    seq: seq,
-                    excerpt: excerpt,
-                    isSelection: partKind == "selection"
-                )
-            }
-            return nil
-        }
-        guard let message = map["message"] as? String,
-            let seq = (map["seq"] as? NSNumber)?.uint64Value,
-            !message.isEmpty,
-            !excerpt.isEmpty,
-            seq > 0
+        guard let map = value as? [String: Any],
+            let title = map["title"] as? String,
+            !title.isEmpty
         else { return nil }
         return ReplyTo(
-            message: message,
-            seq: seq,
-            excerpt: excerpt,
-            isSelection: map["is_selection"] as? Bool ?? false
+            icon: (map["icon"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+            title: title,
+            detail: (map["detail"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+            snippet: map["snippet"] as? String ?? "",
+            isOpenOnly: map["is_open_only"] as? Bool ?? false,
+            hasSnapshot: map["has_snapshot"] as? Bool ?? false,
+            canJump: map["can_jump"] as? Bool ?? true
         )
     }
 
-    var snippet: String {
-        excerpt.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-    }
-
-    var words: [String] {
-        guard isSelection else { return [] }
-        var lines = excerpt
-            .split(whereSeparator: \.isNewline)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-        if excerpt.hasSuffix("…"), let last = lines.last {
-            let trimmed = last.replacingOccurrences(of: "…+$", with: "", options: .regularExpression)
-                .trimmingCharacters(in: .whitespaces)
-            if trimmed.isEmpty {
-                lines.removeLast()
-            } else {
-                lines[lines.count - 1] = trimmed
-            }
-        }
-        return lines
+    var accessibleLabel: String {
+        var parts: [String] = []
+        if icon != nil { parts.append(title) }
+        if let detail { parts.append(detail) }
+        if !snippet.isEmpty { parts.append(snippet) }
+        let body = parts.joined(separator: ", ")
+        return body.isEmpty ? title : "Replying to \(body)"
     }
 }
 
@@ -559,6 +531,7 @@ final class Gateway {
     var open: String?
     var goTo: String?
     var typesIn: String?
+    var replyPickedFromPanel: String?
     var wentOn: WentOn?
     var found: HeardFound?
     var startOver: String?
@@ -929,6 +902,10 @@ final class Gateway {
         tell(["ask": "jump_to", "thread": thread, "seq": seq, "words": words])
     }
 
+    func jumpToReply(thread: String) {
+        tell(["ask": "jump_to_reply", "thread": thread])
+    }
+
     func keepDrafts() {
         saving?.cancel()
         saving = nil
@@ -1112,6 +1089,9 @@ final class Gateway {
             if let next = ReplyTo.from(said["reply_to"]) {
                 replyTo[key] = next
                 typesIn = key
+                if said["from_panel"] as? Bool == true {
+                    replyPickedFromPanel = key
+                }
             } else {
                 replyTo.removeValue(forKey: key)
             }

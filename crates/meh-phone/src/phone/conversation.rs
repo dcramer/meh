@@ -250,9 +250,13 @@ impl Actor {
             }
             Wants::Copy(text) => self.tell(json!({"heard": "copy", "text": text})),
             Wants::ReplyTo(reply_to) => {
-                let of = Of::Thread(thread);
-                self.board.set_reply_to(&of, Some(reply_to));
-                self.tell(crate::drafts::reply_to(&self.board, &of));
+                let of_draft = Of::Thread(thread);
+                self.board.set_reply_to(&of_draft, Some(reply_to));
+                self.tell(crate::drafts::reply_to_from(
+                    &self.board,
+                    &of_draft,
+                    of.is_some(),
+                ));
             }
             Wants::CopyBlock(block) => self.copy_block(of, block),
             Wants::SaveBlock(block) => self.save_block(of, block),
@@ -286,6 +290,26 @@ impl Actor {
             }
         }
         self.flush();
+    }
+
+    pub(super) fn jump_to_reply(&mut self, thread: ThreadId) {
+        let Some(reply) = self.board.drafts().reply_to(&Of::Thread(thread)).cloned() else {
+            return;
+        };
+        match meh_client::replies::destination(&reply) {
+            meh_client::replies::ReplyDestination::Message { seq, words } => {
+                self.page.find(thread, seq, words);
+            }
+            meh_client::replies::ReplyDestination::Block { at, .. } => {
+                self.opens_shown(thread, &format!("{}/{}", at.seq, at.index));
+            }
+            meh_client::replies::ReplyDestination::File { path, .. } => {
+                if let Some(link) = self.board.link.clone() {
+                    self.opens_file(&link, Linked { thread, path });
+                }
+            }
+            meh_client::replies::ReplyDestination::None => {}
+        }
     }
 
     pub(super) fn does(&mut self, thread: ThreadId, does: Does) {
