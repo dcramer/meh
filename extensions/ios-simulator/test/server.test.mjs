@@ -779,13 +779,17 @@ const tests = () => {
   });
 
   test("keys, paste and copy work as on a computer", async () => {
-    const key = (name, more = {}) => tell({ do: "key", key: name, held: {}, ...more });
+    const line = (name, more = {}) => `${JSON.stringify({ screen: "ID-0", do: "key", key: name, held: {}, ...more })}\n`;
     const already = events().length;
-    for (const letter of "abcdef") key(letter, { text: letter });
-    key("Backspace");
-    key("Backspace");
-    key("a", { held: { ctrl: true } });
-    key("h", { held: { meta: true, shift: true } });
+    screen.write(
+      [
+        ..."abcdef".split("").map((letter) => line(letter, { text: letter })),
+        line("Backspace"),
+        line("Backspace"),
+        line("a", { held: { ctrl: true } }),
+        line("h", { held: { meta: true, shift: true } }),
+      ].join(""),
+    );
     await until(() => events().at(-1) === "up button 1");
     const typed = events().slice(already);
     const words = typed.filter((event) => event.startsWith("text "));
