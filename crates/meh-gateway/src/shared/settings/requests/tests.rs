@@ -361,7 +361,6 @@ async fn confirming_skills_accepts_unproven_commit_but_replayed_add_does_not() {
         its.changes([
             Change::ConfirmSkills {
                 repository: repo.into(),
-                group: None,
             },
             missing,
         ])
@@ -378,7 +377,6 @@ async fn confirming_skills_accepts_unproven_commit_but_replayed_add_does_not() {
 
     its.changes([Change::ConfirmSkills {
         repository: repo.into(),
-        group: None,
     }])
     .await
     .unwrap();
@@ -394,4 +392,18 @@ async fn confirming_skills_accepts_unproven_commit_but_replayed_add_does_not() {
         its.state().sign_in_use(repo),
         meh_link::shared::SignInUse::Always
     );
+}
+
+#[tokio::test]
+async fn confirm_skills_rejects_an_unlisted_repository_without_creating_it() {
+    let its = Office::new();
+    let repo = "acme/unlisted";
+    let err = its
+        .changes([Change::ConfirmSkills {
+            repository: repo.into(),
+        }])
+        .await
+        .unwrap_err();
+    assert!(matches!(err, GatewayError::CantSet(CantSet::Gone(_))));
+    assert!(!its.state().skills.contains_key(repo));
 }

@@ -1427,7 +1427,7 @@ impl Shell {
     ) -> Option<AnyElement> {
         let setup = self.setup.as_ref().filter(|setup| setup.is_dialog())?;
         let is_too_soon = matches!(&setup.step, Step::Profile(it) if it.is_getting_a_page());
-        let in_foot = matches!(setup.step, Step::Repository(RepositoryFor::Extensions));
+        let in_foot = matches!(setup.step, Step::Repository(_));
         let trouble = setup.trouble.as_ref().filter(|_| !is_too_soon && !in_foot);
         let trouble = trouble.map(|trouble| trouble_line(trouble, cx));
         let leaves = setup.leaves_when_you_click_away();

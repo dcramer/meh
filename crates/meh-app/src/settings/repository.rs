@@ -97,7 +97,6 @@ impl Shell {
                 },
             );
         }
-        let group = setup.group.take();
         let mark = SkillOrigin::Repository(repository.clone()).as_mark();
         let is_listed = self
             .hub
@@ -111,7 +110,7 @@ impl Shell {
             let field = setup.field.clone();
             return self.does_then(
                 ChangeSettings {
-                    changes: vec![Change::ConfirmSkills { repository, group }],
+                    changes: vec![Change::ConfirmSkills { repository }],
                 },
                 window,
                 cx,
@@ -134,6 +133,7 @@ impl Shell {
                 },
             );
         }
+        let group = setup.group.take();
         self.close_setup(window, cx);
         self.change(vec![Change::AddSkills { repository, group }], cx);
         self.go(At::Skills(mark), window, cx);

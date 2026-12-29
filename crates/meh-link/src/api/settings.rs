@@ -193,8 +193,6 @@ pub enum Change {
     },
     ConfirmSkills {
         repository: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        group: Option<String>,
     },
     RemoveSkills {
         repository: String,
@@ -488,7 +486,7 @@ impl Setting for Change {
                 }
                 state.agents_wanted.insert(extension.clone());
             }
-            Self::AddSkills { repository, group } | Self::ConfirmSkills { repository, group } => {
+            Self::AddSkills { repository, group } => {
                 if state.skills.contains_key(repository) {
                     state.allows_sign_in(repository, SignInUse::Always);
                     return Ok(());
@@ -500,6 +498,12 @@ impl Setting for Change {
                 has_room(state.skills.len(), "repositories with skills")?;
                 let group = group_in(state, group.as_ref())?;
                 state.skills.entry(repository.clone()).or_default().group = group;
+            }
+            Self::ConfirmSkills { repository } => {
+                if !state.skills.contains_key(repository) {
+                    return Err(CantSet::Gone("repository"));
+                }
+                state.allows_sign_in(repository, SignInUse::Always);
             }
             Self::RemoveSkills { repository } => {
                 state.skills.remove(repository);
