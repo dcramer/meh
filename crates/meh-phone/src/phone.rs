@@ -1163,7 +1163,7 @@ impl Actor {
                 self.say_its_used();
             }
             Ask::InBack => {
-                self.board.drafts().flush();
+                self.board.flush_drafts();
                 let (index, open) = (&self.board.index, self.page.thread());
                 self.you
                     .goes_to_back(index, open, self.mock.is_none(), now_ms());

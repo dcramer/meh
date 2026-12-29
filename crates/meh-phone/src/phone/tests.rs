@@ -451,6 +451,7 @@ fn a_message_you_edit_waits_also_when_the_app_was_closed_meanwhile() {
     assert_eq!(is_held(&bench), false);
 
     says(&mut bench, thread, about("beginEdit"));
+    bench.actor.board.finish_keeping();
     let left = Outbox::open(outbox::folder(&bench.home));
     let id = serde_json::from_value(message.clone()).expect("an ID");
     assert!(left.is_held(id), "it's on disk");
@@ -810,7 +811,9 @@ fn the_sidebar_isnt_built_again_just_because_something_waits() {
     let thread = bench.thread(None);
     bench.show(thread);
     bench.say(thread, "One");
-    bench.happens();
+    while !bench.actor.dirty {
+        bench.happens();
+    }
     assert!(bench.actor.dirty, "it was tried");
     bench.flush();
     bench.happens();

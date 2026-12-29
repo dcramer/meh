@@ -4,11 +4,12 @@ use meh_link::{
     build::hex,
     keys::{self, write_private},
 };
-use meh_proto::id::FileId;
+use meh_proto::{content::Size, id::FileId};
 use sha2::{Digest as _, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet, btree_map::Entry},
-    fs, io,
+    fs,
+    io::{self, Read as _},
     path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
     thread::JoinHandle,
@@ -20,6 +21,17 @@ const TRIES_AGAIN_AFTER: Duration = Duration::from_secs(5);
 const FLUSHES_WITHIN: Duration = Duration::from_secs(1);
 const UNREADABLE_FOR: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 const LONGEST_ENDING: usize = 10;
+const HEADER_BYTES: usize = 64 * 1024;
+
+fn read_header(path: &Path) -> Option<Vec<u8>> {
+    let mut file = fs::File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    let _ = file
+        .by_ref()
+        .take(HEADER_BYTES as u64)
+        .read_to_end(&mut bytes);
+    Some(bytes)
+}
 
 #[derive(Default)]
 struct Wanted {
@@ -195,6 +207,10 @@ impl Keeper {
             },
         };
         attachments::fits(name, bytes)?;
+        let size = attachments::picture(name).and_then(|_| match &brings {
+            Brings::Bytes(bytes) => Size::of_image(bytes),
+            Brings::File(path) => read_header(path).and_then(|bytes| Size::of_image(&bytes)),
+        });
         let id = FileId::made_at(now_ms);
         let kept = match (&self.folder, brings) {
             (None, Brings::Bytes(bytes)) => Kept::Here(bytes.into()),
@@ -212,6 +228,7 @@ impl Keeper {
                 id,
                 name,
                 bytes,
+                size,
                 kept,
             },
             whose: self.whose.clone(),

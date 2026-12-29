@@ -6,7 +6,7 @@ use crate::{
     crashes::Crashes,
     display_names::Names,
     domain_proxy::Gates,
-    drafts::{Of, Origin, Written, Wrote},
+    drafts::{Of, Written, Wrote},
     file_download,
     files::Linked,
     hold_reason::{self, Held},
@@ -16,7 +16,7 @@ use crate::{
     local::collections::Picture,
     now_ms,
     outbox::is_starting,
-    pending_messages::Sending,
+    pending_messages::{ReadBlob, Sending},
     permissions::{self, PermissionRow, PermissionStage},
     read_link,
     send_trace::SendTrace,
@@ -350,10 +350,60 @@ impl Serves {
         }
         let asked = {
             let mut open = self.lock();
-            if let Some(unsent) = open.sending.blob(which.blob).cloned() {
+            if let Some(source) = open.sending.blob(which.blob) {
+                let is_there = !is_preview || Kind::of_type(source.mime()) == Kind::Picture;
+                if !is_there {
+                    drop(open);
+                    return then(Err(NotShown::NoPreview));
+                }
+                if let Some(bytes) = source.in_memory() {
+                    drop(open);
+                    return then(Ok(bytes));
+                }
+                let is_its = open.thread == Some(which.thread);
+                let link = open.link.clone().filter(|_| is_its);
+                let serves = self.clone();
                 drop(open);
-                let is_there = !is_preview || Kind::of_type(&unsent.0) == Kind::Picture;
-                return then(is_there.then_some(unsent).ok_or(NotShown::NoPreview));
+                let read = move || match source.read() {
+                    ReadBlob::Bytes(mime, bytes) => Ok((mime, bytes)),
+                    ReadBlob::NotFound => {
+                        let again = serves.lock().sending.blob(which.blob);
+                        match again.map(|again| again.read()) {
+                            Some(ReadBlob::Bytes(mime, bytes)) => Ok((mime, bytes)),
+                            _ => Err(None),
+                        }
+                    }
+                    ReadBlob::Missing => Err(Some(not_here())),
+                };
+                if let Some(link) = link {
+                    let serves_fallback = self.clone();
+                    let fetch_link = link.clone();
+                    link.spawn(async move {
+                        match meh_telemetry::blocking(read).await {
+                            Ok(Ok(bytes)) => then(Ok(bytes)),
+                            Ok(Err(Some(err))) => then(Err(err)),
+                            Ok(Err(None)) | Err(_) if which.mark.is_some() => {
+                                let asked = {
+                                    let open = serves_fallback.lock();
+                                    match is_preview {
+                                        true => open.copies.preview(&fetch_link, which),
+                                        false => open.copies.whole(&fetch_link, which),
+                                    }
+                                };
+                                let asked = asked.await.map(|it| (it.mime, it.bytes));
+                                then(asked.map_err(NotShown::from));
+                            }
+                            Ok(Err(None)) | Err(_) => then(Err(not_here())),
+                        }
+                    });
+                } else {
+                    std::thread::spawn(move || match read() {
+                        Ok(bytes) => then(Ok(bytes)),
+                        Err(Some(err)) => then(Err(err)),
+                        Err(None) => then(Err(not_here())),
+                    });
+                }
+                return;
             }
             let is_its = open.thread == Some(which.thread);
             let link = open.link.clone().filter(|_| is_its);
@@ -1109,14 +1159,6 @@ impl<V: View> Conversation<V> {
             .lock()
             .sending
             .update(thread, rows, board.outbox(), &board.index);
-        if is_new {
-            for (mark, (mime, bytes)) in self.lock().sending.pictures() {
-                if let Some(mark) = Mark::read(mark) {
-                    let (mime, bytes) = (mime.clone(), bytes.clone());
-                    self.copies.has_sent(thread, mark, Picture { mime, bytes });
-                }
-            }
-        }
         if is_new && self.shown {
             self.tell_sending(thread);
         }
@@ -2708,10 +2750,10 @@ impl<V: View> Conversation<V> {
         &mut self,
         board: &mut ClientState,
         start: StartThread,
-        origin: Option<Origin>,
+        written: impl Into<Written>,
     ) -> Option<MessageId> {
         let thread = start.id;
-        let id = board.start(start, origin)?;
+        let id = board.start(start, written)?;
         self.sends(board, id, || SendTrace::thread(thread));
         Some(id)
     }
@@ -2727,7 +2769,9 @@ impl<V: View> Conversation<V> {
         }
         let asking = asking();
         asking.within(|| board.send_what_waits());
-        if board.outbox().is_going(id) {
+        let is_active =
+            board.outbox().is_going(id) || (board.is_online() && board.outbox().is_preparing(id));
+        if is_active {
             self.asking = Some(asking);
         } else {
             asking.failed("waits");

@@ -12,6 +12,7 @@ fn a_picture_goes_along_with_or_without_words() {
     let content = &sending["messages"][0]["content"];
     assert_eq!(content[0]["mime"], "image/jpeg", "{sending}");
     let message = bench.actor.board.unsent(thread)[0].id;
+    bench.actor.board.flush_drafts();
     let sent = bench.actor.board.outbox().get(message).expect("it's sent");
     assert_eq!(sent.content.len(), 1, "no empty words beside it");
 }
@@ -58,9 +59,16 @@ fn words_stay_on_disk_when_the_message_couldnt_be_kept() {
     assert_eq!(bench.typed(&thread.to_string()), None);
     let kept = bench.on_disk(&thread.to_string());
     assert_eq!(kept.as_deref(), Some("One"));
-    bench.happens();
-    bench.happens();
-    let trouble = bench.trouble();
+    let mut trouble = None;
+    for _ in 0..5 {
+        bench.happens();
+        let heard = bench.heard();
+        if let Some(toast) = heard.iter().find(|said| said["heard"] == "toasts") {
+            trouble = toast["toasts"][0]["what"].as_str().map(str::to_owned);
+            break;
+        }
+    }
+    let trouble = trouble.expect("toasts");
     assert!(
         trouble.starts_with("Couldn't keep your message"),
         "{trouble}"
@@ -148,5 +156,5 @@ fn a_goal_never_answers_a_question() {
     let message = bench.actor.board.unsent(thread)[0].id;
     let sent = bench.actor.board.outbox().get(message).expect("it's sent");
     let goal = meh_proto::content::Block::text("/goal All tests pass");
-    assert_eq!(sent.content, [goal]);
+    assert_eq!(*sent.content, [goal]);
 }

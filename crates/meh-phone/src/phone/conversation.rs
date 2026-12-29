@@ -8,7 +8,7 @@ use meh_client::{
     client_state::{Changed, FilledIn, Problem},
     compose,
     conversation::Wants,
-    drafts::{self, Brings, Of, Written},
+    drafts::{self, Brings, Of},
     files::Linked,
     now_ms,
     outbox::is_starting,
@@ -429,8 +429,7 @@ impl Actor {
             Err(why) => return self.reply(id, Err(why)),
         };
         let habitat = signs_in_on.map(|device| index.state.habitat_on(project, device));
-        let written = self.board.drafts().written(&Of::New, text, files);
-        let Written { content, origin } = match written {
+        let written = match self.board.drafts().written(&Of::New, text, files) {
             Ok(written) => written,
             Err(why) => return self.reply(id, Err(why)),
         };
@@ -443,7 +442,7 @@ impl Actor {
             project,
             profile,
             choice,
-            content,
+            content: vec![],
             parent: None,
             sender: None,
             title: None,
@@ -455,7 +454,7 @@ impl Actor {
         };
         let thread = start.id;
         self.starting = Starting::default();
-        let started = self.page.start(&mut self.board, start, origin);
+        let started = self.page.start(&mut self.board, start, written);
         if started.is_some() {
             self.tell_each(writing::taken(&self.board, &Of::New, text));
             self.flush();

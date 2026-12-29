@@ -21,7 +21,7 @@ use meh_client::{
     client_state::FilledIn,
     column::Column,
     compose::{self, Start},
-    drafts::{Attached, Of, Origin, Written},
+    drafts::{Attached, Of, Written},
     empty_states::{Moment, say},
     formatting, limits,
     outbox::is_starting,
@@ -704,7 +704,7 @@ impl Shell {
             Ok(signs_in_on) => signs_in_on,
             Err(why) => return self.cant(why, cx),
         };
-        let Written { content, origin } = match self.written(&Of::New, &text, cx) {
+        let written = match self.written(&Of::New, &text, cx) {
             Ok(written) => written,
             Err(why) => return self.cant(sentence(&why), cx),
         };
@@ -721,7 +721,7 @@ impl Shell {
             project,
             profile,
             choice,
-            content,
+            content: vec![],
             parent: None,
             sender: None,
             title: None,
@@ -736,13 +736,13 @@ impl Shell {
                 prefs.last_place.insert(project, last);
             });
         });
-        self.launch(start, origin, signs_in_on, window, cx);
+        self.launch(start, written, signs_in_on, window, cx);
     }
 
     fn launch(
         &mut self,
         start: StartThread,
-        origin: Option<Origin>,
+        written: Written,
         signs_in_on: Option<DeviceId>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -753,7 +753,7 @@ impl Shell {
         let (id, profile) = (start.id, start.profile);
         self.page.update(cx, |page, cx| {
             page.with_board(cx, |conversation, board| {
-                conversation.start(board, start, origin);
+                conversation.start(board, start, written);
             });
         });
         self.go(At::Thread(id), window, cx);

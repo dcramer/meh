@@ -1,5 +1,10 @@
 use crate::{
-    drafts::{Origin, Written},
+    attachments,
+    drafts::{Attached, Origin, Written},
+    local::{
+        LocalStore,
+        collections::{Picture, Pictures},
+    },
     thread_commands::ToThread,
 };
 use meh_link::{
@@ -10,7 +15,7 @@ use meh_link::{
 };
 use meh_proto::{
     command,
-    content::{Block, texts},
+    content::{Block, Card, Data, Looks, texts},
     event::{Event, EventKind, Sender},
     excerpt,
     id::{DeviceId, DraftId, EditId, MessageId, ThreadId},
@@ -21,8 +26,10 @@ use std::{
     collections::{BTreeMap, BTreeSet, btree_map::Entry},
     hash::{DefaultHasher, Hash as _, Hasher as _},
     path::{Path, PathBuf},
+    sync::{Arc, OnceLock},
+    time::Instant,
 };
-use storage::Shelf;
+use storage::{FLUSHES_WITHIN, Shelf};
 
 mod delivery;
 mod storage;
@@ -64,6 +71,11 @@ struct Now {
     is_new: bool,
     queued: bool,
     is_going: bool,
+    is_preparing: bool,
+    is_kept: bool,
+    save_gen: u64,
+    pending_files: Vec<Attached>,
+    prepared_slot: Arc<OnceLock<Arc<Vec<Block>>>>,
     arrived_ms: Option<u64>,
     tries: usize,
     next_ms: u64,
@@ -80,7 +92,7 @@ pub struct Unsent {
     gateway: DeviceId,
     at_ms: u64,
     pub to: To,
-    pub content: Vec<Block>,
+    pub content: Arc<Vec<Block>>,
     #[serde(default)]
     may_be_there: bool,
     #[serde(default)]
@@ -104,6 +116,18 @@ pub struct Unsent {
 impl Unsent {
     pub fn origin(&self) -> Option<&Origin> {
         self.origin.as_ref()
+    }
+
+    pub fn pending_files(&self) -> &[Attached] {
+        &self.now.pending_files
+    }
+
+    pub fn prepared_slot(&self) -> Arc<OnceLock<Arc<Vec<Block>>>> {
+        Arc::clone(&self.now.prepared_slot)
+    }
+
+    pub fn is_preparing(&self) -> bool {
+        self.now.is_preparing
     }
 
     pub fn thread(&self) -> ThreadId {
@@ -220,6 +244,8 @@ pub struct Before {
 
 pub struct Outbox {
     shelf: Shelf,
+    shelf_generation: u64,
+    local: Option<LocalStore>,
     all: Vec<Unsent>,
     shown: BTreeMap<ThreadId, Listed>,
     marked: BTreeSet<ThreadId>,
@@ -230,6 +256,8 @@ impl Outbox {
         Self {
             all: vec![],
             shelf: Shelf::memory(),
+            shelf_generation: 0,
+            local: None,
             shown: BTreeMap::new(),
             marked: BTreeSet::new(),
         }
@@ -239,6 +267,7 @@ impl Outbox {
         let shelf = Shelf::at(folder);
         let mut all = shelf.read();
         for unsent in &mut all {
+            unsent.now.is_kept = true;
             unsent.is_reworded |= unsent.owed == Some(Owed::WordsOfAnOlderApp);
             unsent.owed = unsent.owed.filter(|owed| *owed != Owed::WordsOfAnOlderApp);
             if unsent.was_left_over && unsent.not_sent.is_none() {
@@ -262,9 +291,118 @@ impl Outbox {
         Self {
             all,
             shelf,
+            shelf_generation: 0,
+            local: None,
             shown: BTreeMap::new(),
             marked: BTreeSet::new(),
         }
+    }
+
+    pub fn set_wake(&mut self, wake: Box<dyn Fn() + Send + Sync>) {
+        self.shelf.set_wake(wake);
+    }
+
+    pub fn set_local(&mut self, local: LocalStore) {
+        self.local = Some(local);
+    }
+
+    pub fn flush(&mut self) -> Vec<Notice> {
+        let mut notices = Vec::new();
+        let deadline = Instant::now() + FLUSHES_WITHIN;
+        for _ in 0..4 {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() || !self.shelf.flush_within(left) {
+                break;
+            }
+            let (drained, followed_up, _) = self.poll_saved_inner();
+            notices.extend(drained);
+            if !followed_up {
+                break;
+            }
+        }
+        notices
+    }
+
+    pub fn poll_saved(&mut self) -> Vec<Notice> {
+        self.poll_saved_inner().0
+    }
+
+    pub fn poll_saved_with_change(&mut self) -> (Vec<Notice>, bool) {
+        let (notices, _, changed) = self.poll_saved_inner();
+        (notices, changed)
+    }
+
+    fn poll_saved_inner(&mut self) -> (Vec<Notice>, bool, bool) {
+        let mut notices = Vec::new();
+        let mut followed_up = false;
+        let mut changed = false;
+        for saved in self.shelf.drain_saved() {
+            if saved.generation != self.shelf_generation {
+                self.shelf.forget(saved.id);
+                followed_up = true;
+                continue;
+            }
+            let Some(pos) = self
+                .all
+                .iter()
+                .position(|unsent| unsent.id == saved.id && unsent.now.arrived_ms.is_none())
+            else {
+                if self.get(saved.id).is_none() {
+                    self.shelf.forget(saved.id);
+                    followed_up = true;
+                }
+                continue;
+            };
+            let thread = self.all[pos].thread();
+            let was_prepared = saved.prepared.is_some();
+            if let Some(prepared) = saved.prepared {
+                if self.all[pos].is_taken_away() {
+                    continue;
+                }
+                self.all[pos].now.is_preparing = false;
+                changed = true;
+                match prepared {
+                    Ok(mut blocks) => {
+                        blocks.extend(self.all[pos].content.iter().cloned());
+                        self.all[pos].content = Arc::new(blocks);
+                        self.all[pos].now.pending_files.clear();
+                        self.all[pos].now.version += 1;
+                    }
+                    Err(why) => {
+                        let reason = NotSent::Refused(why);
+                        self.all[pos].not_sent = Some(reason.clone());
+                        self.all[pos].now.is_new = false;
+                        self.all[pos].now.version += 1;
+                        self.hold_what_follows(saved.id, thread);
+                        notices.push(Notice::NotSent(thread, reason));
+                        followed_up = true;
+                        continue;
+                    }
+                }
+            }
+            if self.all[pos].now.save_gen != saved.save_gen {
+                if was_prepared {
+                    enqueue_save(&self.shelf, self.shelf_generation, &mut self.all[pos]);
+                    followed_up = true;
+                }
+            } else {
+                match saved.write {
+                    Ok(()) => {
+                        self.all[pos].now.is_kept = true;
+                        self.all[pos].now.unsaved = None;
+                    }
+                    Err(error) => {
+                        self.all[pos].now.is_kept = false;
+                        self.all[pos].now.unsaved = Some(error);
+                        if self.all[pos].is_taken_away() {
+                            self.shelf.forget(saved.id);
+                            followed_up = true;
+                        }
+                    }
+                }
+            }
+        }
+        (notices, followed_up, changed)
     }
 
     pub fn say(
@@ -285,12 +423,17 @@ impl Outbox {
         &mut self,
         gateway: DeviceId,
         mut start: StartThread,
-        origin: Option<Origin>,
+        written: impl Into<Written>,
         now_ms: u64,
     ) -> MessageId {
-        let content = std::mem::take(&mut start.content);
+        let mut written = written.into();
+        if written.content.is_empty() && written.files.is_empty() {
+            written.content = std::mem::take(&mut start.content);
+        } else {
+            start.content.clear();
+        }
         let to = To::NewThread(Box::new(start));
-        self.add(gateway, to, Written { content, origin }, false, now_ms)
+        self.add(gateway, to, written, false, now_ms)
     }
 
     pub fn take_over(&mut self, before: Before) -> Result<(), String> {
@@ -299,7 +442,7 @@ impl Outbox {
             gateway: before.gateway,
             at_ms: before.at_ms,
             to: before.to,
-            content: before.content,
+            content: Arc::new(before.content),
             may_be_there: true,
             is_reworded: false,
             was_left_over: false,
@@ -318,10 +461,14 @@ impl Outbox {
         if self.all.iter().any(is_known) {
             return Ok(());
         }
-        keep(&self.shelf, &mut unsent);
-        if let Some(error) = unsent.now.unsaved {
-            return Err(error);
-        }
+        self.shelf.keep_now(&unsent).map_err(|error| {
+            tracing::warn!(
+                "exception.message" = %error,
+                "couldn't keep an unsent message"
+            );
+            error.to_string()
+        })?;
+        unsent.now.is_kept = true;
         self.all.push(unsent);
         Ok(())
     }
@@ -330,7 +477,11 @@ impl Outbox {
         &mut self,
         gateway: DeviceId,
         to: To,
-        Written { content, origin }: Written,
+        Written {
+            content,
+            files,
+            origin,
+        }: Written,
         queued: bool,
         now_ms: u64,
     ) -> MessageId {
@@ -339,7 +490,7 @@ impl Outbox {
             gateway,
             at_ms: now_ms,
             to,
-            content,
+            content: Arc::new(content),
             may_be_there: false,
             is_reworded: false,
             was_left_over: false,
@@ -354,9 +505,22 @@ impl Outbox {
                 ..Now::default()
             },
         };
-        keep(&self.shelf, &mut unsent);
-        self.try_now();
         let id = unsent.id;
+        if files.is_empty() {
+            enqueue_save(&self.shelf, self.shelf_generation, &mut unsent);
+        } else if self.shelf.is_memory() {
+            prepare_files_now(self.local.as_ref(), &mut unsent, files);
+        } else {
+            unsent.now.pending_files = files.clone();
+            enqueue_prepare(
+                &self.shelf,
+                self.shelf_generation,
+                self.local.as_ref(),
+                &mut unsent,
+                files,
+            );
+        }
+        self.try_now();
         self.all.push(unsent);
         id
     }
@@ -382,46 +546,57 @@ impl Outbox {
 
     pub fn is_kept(&self, id: MessageId) -> bool {
         let its = self.get(id);
-        its.is_some_and(|unsent| unsent.now.unsaved.is_none())
+        its.is_some_and(|unsent| unsent.now.is_kept && unsent.now.unsaved.is_none())
     }
 
     pub fn is_going(&self, id: MessageId) -> bool {
         self.get(id).is_some_and(|unsent| unsent.now.is_going)
     }
 
+    pub fn is_preparing(&self, id: MessageId) -> bool {
+        self.get(id).is_some_and(|unsent| unsent.now.is_preparing)
+    }
+
     pub fn reword(&mut self, id: MessageId, text: &str, edit: Option<EditId>, now_ms: u64) {
         let shelf = self.shelf.clone();
+        let generation = self.shelf_generation;
         let Some(unsent) = self.find(id) else { return };
         let is_text = |block: &Block| matches!(block, Block::Text { .. });
-        let mut content: Vec<_> = unsent.content.clone();
-        content.retain(|block| !is_text(block));
+        let mut content: Vec<_> = unsent
+            .content
+            .iter()
+            .filter(|block| !is_text(block))
+            .cloned()
+            .collect();
         if !text.trim().is_empty() {
             content.push(Block::text(text.trim()));
         }
-        if content.is_empty() {
+        if content.is_empty() && unsent.now.pending_files.is_empty() {
             return self.remove(id, now_ms);
         }
-        unsent.content = content;
+        unsent.content = Arc::new(content);
         unsent.is_reworded |= unsent.may_be_there;
         unsent.reworded_by = edit;
         unsent.now.is_changed = unsent.now.is_going;
         unsent.now.version += 1;
-        keep(&shelf, unsent);
+        enqueue_save(&shelf, generation, unsent);
     }
 
     pub fn begin_edit(&mut self, id: MessageId, edit: EditId) {
         let shelf = self.shelf.clone();
+        let generation = self.shelf_generation;
         let Some(unsent) = self.find(id) else { return };
         unsent.edits.insert(edit);
-        keep(&shelf, unsent);
+        enqueue_save(&shelf, generation, unsent);
     }
 
     pub fn leave_edit(&mut self, id: MessageId, edit: EditId) {
         let shelf = self.shelf.clone();
+        let generation = self.shelf_generation;
         let Some(unsent) = self.find(id) else { return };
         unsent.edits.remove(&edit);
         unsent.goes_at_once();
-        keep(&shelf, unsent);
+        enqueue_save(&shelf, generation, unsent);
     }
 
     pub fn is_held(&self, id: MessageId) -> bool {
@@ -480,6 +655,7 @@ impl Outbox {
 
     fn take_away(&mut self, id: MessageId, owed: Owed, now_ms: u64) {
         let shelf = self.shelf.clone();
+        let generation = self.shelf_generation;
         let Some(thread) = self.find(id).map(|unsent| unsent.thread()) else {
             return;
         };
@@ -488,16 +664,18 @@ impl Outbox {
         let next = after.next();
         if let Some(next) = next.filter(|next| next.not_sent == Some(NotSent::Held)) {
             next.not_sent = Some(NotSent::Alone);
-            keep(&shelf, next);
+            enqueue_save(&shelf, generation, next);
         }
         let Some(unsent) = self.find(id) else { return };
         if unsent.may_be_there {
             (unsent.owed, unsent.not_sent) = (Some(owed), None);
             unsent.edits.clear();
-            (unsent.content, unsent.is_reworded) = (vec![], false);
+            (unsent.content, unsent.is_reworded) = (Arc::new(vec![]), false);
+            unsent.now.pending_files.clear();
+            unsent.now.is_preparing = false;
             unsent.at_ms = now_ms;
             unsent.goes_at_once();
-            keep(&shelf, unsent);
+            enqueue_save(&shelf, generation, unsent);
         } else {
             self.drop(id);
         }
@@ -510,6 +688,8 @@ impl Outbox {
 
     pub fn send_now(&mut self, id: MessageId, index: &Index, now_ms: u64) {
         let shelf = self.shelf.clone();
+        let generation = self.shelf_generation;
+        let local = self.local.clone();
         let Some(unsent) = self.find(id) else { return };
         let was_held = !std::mem::take(&mut unsent.edits).is_empty();
         unsent.is_reworded |= was_held && unsent.may_be_there;
@@ -521,7 +701,16 @@ impl Outbox {
         {
             *seen = listed.summary.seq;
         }
-        keep(&shelf, unsent);
+        if !unsent.now.pending_files.is_empty() && !unsent.now.is_preparing {
+            let files = unsent.now.pending_files.clone();
+            if shelf.is_memory() {
+                prepare_files_now(local.as_ref(), unsent, files);
+            } else {
+                enqueue_prepare(&shelf, generation, local.as_ref(), unsent, files);
+            }
+        } else {
+            enqueue_save(&shelf, generation, unsent);
+        }
     }
 
     fn try_now(&mut self) {
@@ -584,7 +773,7 @@ impl Outbox {
                 .is_some_and(|start| is_there(index, start.id));
             if has_started && unsent.not_sent.take().is_some() {
                 unsent.goes_at_once();
-                keep(&self.shelf, unsent);
+                enqueue_save(&self.shelf, self.shelf_generation, unsent);
             }
         }
         let mut before = BTreeSet::new();
@@ -602,7 +791,10 @@ impl Outbox {
                 Some(_) => is_there(index, unsent.thread()),
                 None => unsent.belongs_in(index),
             };
-            let is_free = !unsent.now.is_going && unsent.now.next_ms <= now_ms;
+            let is_free = !unsent.now.is_going
+                && !unsent.now.is_preparing
+                && unsent.now.pending_files.is_empty()
+                && unsent.now.next_ms <= now_ms;
             let is_held_up = is_held_up(unsent.thread(), unsent.at_ms);
             let is_its_gateway = unsent.gateway == gateway;
             if !(is_its_turn && is_free && can_go && is_its_gateway) || is_held_up {
@@ -614,7 +806,7 @@ impl Outbox {
             errands.push(Errand {
                 id: unsent.id,
                 to: unsent.to.clone(),
-                content: unsent.content.clone(),
+                content: Arc::clone(&unsent.content),
                 has_waited: !unsent.now.is_new || age > SENT_AT_ONCE_MS,
                 is_reworded: unsent.is_reworded,
                 reworded_by: unsent.reworded_by,
@@ -626,6 +818,7 @@ impl Outbox {
 
     pub fn went(&mut self, id: MessageId, outcome: Outcome, now_ms: u64) -> Option<Notice> {
         let shelf = self.shelf.clone();
+        let generation = self.shelf_generation;
         let unsent = self.find(id)?;
         let thread = unsent.thread();
         let is_as_it_went = !unsent.now.is_changed;
@@ -637,7 +830,7 @@ impl Outbox {
                 unsent.now.next_ms = now_ms + wait;
                 unsent.now.is_new = false;
                 if unsent.now.unsaved.is_some() {
-                    keep(&shelf, unsent);
+                    enqueue_save(&shelf, generation, unsent);
                 }
                 None
             }
@@ -650,7 +843,7 @@ impl Outbox {
                 (unsent.not_sent, unsent.now.is_new) = (Some(why.clone()), false);
                 unsent.may_be_there = may_be_there;
                 unsent.is_reworded &= may_be_there;
-                keep(&shelf, unsent);
+                enqueue_save(&shelf, generation, unsent);
                 self.hold_what_follows(id, thread);
                 Some(Notice::NotSent(thread, why))
             }
@@ -682,7 +875,7 @@ impl Outbox {
         let after = after.skip(1).filter(|unsent| unsent.thread() == thread);
         for unsent in after.take_while(|unsent| unsent.not_sent == Some(NotSent::Held)) {
             unsent.not_sent = None;
-            keep(&self.shelf, unsent);
+            enqueue_save(&self.shelf, self.shelf_generation, unsent);
         }
     }
 
@@ -693,7 +886,7 @@ impl Outbox {
         });
         for unsent in its {
             unsent.not_sent = Some(NotSent::Held);
-            keep(&self.shelf, unsent);
+            enqueue_save(&self.shelf, self.shelf_generation, unsent);
         }
     }
 
@@ -704,7 +897,9 @@ impl Outbox {
     pub fn origins_not_kept(&self) -> impl Iterator<Item = DraftId> {
         let is_only_here = |unsent: &&Unsent| {
             let now = &unsent.now;
-            now.unsaved.is_some() && now.arrived_ms.is_none() && !unsent.is_taken_away()
+            (!now.is_kept || now.unsaved.is_some())
+                && now.arrived_ms.is_none()
+                && !unsent.is_taken_away()
         };
         let all = self.all.iter().filter(is_only_here);
         all.filter_map(|unsent| Some(unsent.origin.as_ref()?.draft()))
@@ -739,7 +934,7 @@ impl Outbox {
             let has_moved = unsent.gateway != gateway && unsent.belongs_in(index);
             if has_moved && unsent.now.arrived_ms.is_none() {
                 unsent.gateway = gateway;
-                keep(&self.shelf, unsent);
+                enqueue_save(&self.shelf, self.shelf_generation, unsent);
             }
         }
         let starting: BTreeSet<_> = self
@@ -764,6 +959,7 @@ impl Outbox {
                 let is_kept = is_here
                     || may_be_here
                     || unsent.now.is_going
+                    || unsent.now.is_preparing
                     || unsent.now.arrived_ms.is_some();
                 !is_kept && (unsent.gateway == gateway || is_old)
             })
@@ -912,7 +1108,9 @@ impl Outbox {
                 queued: unsent.now.queued && still_queues,
                 starts: unsent.starts().is_some(),
                 goes_back: unsent.starts().is_some_and(was_typed_as_new),
-                busy: unsent.now.is_going || unsent.now.arrived_ms.is_some(),
+                busy: unsent.now.is_going
+                    || unsent.now.is_preparing
+                    || unsent.now.arrived_ms.is_some(),
                 waits_for: who.filter(|_| unsent.not_sent.is_none()).map(str::to_owned),
                 handed_to: None,
                 is_only_here: unsent.now.arrived_ms.is_none(),
@@ -926,31 +1124,237 @@ impl Outbox {
     }
 
     pub fn forget_all(&mut self) {
+        self.shelf_generation += 1;
+        self.shelf.set_generation(self.shelf_generation);
         self.all.clear();
         self.shelf.forget_all_but(&self.all);
     }
 }
 
+fn hash_looks(looks: &Looks, hasher: &mut DefaultHasher) {
+    looks.mark.hash(hasher);
+    if let Some(size) = looks.size {
+        (size.width, size.height).hash(hasher);
+    }
+    looks.thumbhash.hash(hasher);
+}
+
+fn hash_card(card: Option<&Card>, hasher: &mut DefaultHasher) {
+    if let Some(card) = card {
+        card.name.hash(hasher);
+        if let Some(preview) = &card.preview {
+            preview.mime.hash(hasher);
+            hash_looks(&preview.looks, hasher);
+            hash_data(&preview.data, preview.looks.mark.is_some(), hasher);
+        }
+        if let Some(drawn) = &card.drawn {
+            drawn.uri.hash(hasher);
+            drawn.file.mime.hash(hasher);
+            hash_looks(&drawn.file.looks, hasher);
+            hash_data(&drawn.file.data, drawn.file.looks.mark.is_some(), hasher);
+        }
+        if let Some(original) = &card.original {
+            original.mime.hash(hasher);
+            hash_looks(&original.looks, hasher);
+            hash_data(&original.data, original.looks.mark.is_some(), hasher);
+        }
+    }
+}
+
+fn hash_data(data: &Data, has_mark: bool, hasher: &mut DefaultHasher) {
+    match data {
+        Data::Text(text) => {
+            0u8.hash(hasher);
+            text.len().hash(hasher);
+            if !has_mark {
+                text.hash(hasher);
+            }
+        }
+        Data::Base64(text) => {
+            1u8.hash(hasher);
+            text.len().hash(hasher);
+            if !has_mark {
+                if text.len() <= 256 {
+                    text.hash(hasher);
+                } else {
+                    text.as_bytes()[..64].hash(hasher);
+                    text.as_bytes()[text.len() - 64..].hash(hasher);
+                }
+            }
+        }
+        Data::Blob { id, bytes, text } => {
+            2u8.hash(hasher);
+            id.hash(hasher);
+            bytes.hash(hasher);
+            text.hash(hasher);
+        }
+    }
+}
+
 fn held_version(message: &HeldMessage) -> u32 {
     let mut hasher = DefaultHasher::new();
-    serde_json::to_string(&message.content)
-        .unwrap_or_default()
-        .hash(&mut hasher);
+    message.content.len().hash(&mut hasher);
+    for block in &message.content {
+        match block {
+            Block::Text { text } => {
+                0u8.hash(&mut hasher);
+                text.hash(&mut hasher);
+            }
+            Block::Image {
+                mime,
+                data,
+                name,
+                looks,
+            } => {
+                1u8.hash(&mut hasher);
+                mime.hash(&mut hasher);
+                name.hash(&mut hasher);
+                hash_looks(looks, &mut hasher);
+                hash_data(data, looks.mark.is_some(), &mut hasher);
+            }
+            Block::Audio { mime, data, looks } => {
+                2u8.hash(&mut hasher);
+                mime.hash(&mut hasher);
+                hash_looks(looks, &mut hasher);
+                hash_data(data, looks.mark.is_some(), &mut hasher);
+            }
+            Block::ResourceLink {
+                uri,
+                name,
+                mime,
+                bytes,
+            } => {
+                3u8.hash(&mut hasher);
+                uri.hash(&mut hasher);
+                name.hash(&mut hasher);
+                mime.hash(&mut hasher);
+                bytes.hash(&mut hasher);
+            }
+            Block::Resource {
+                uri,
+                mime,
+                data,
+                looks,
+                card,
+            } => {
+                4u8.hash(&mut hasher);
+                uri.hash(&mut hasher);
+                mime.hash(&mut hasher);
+                hash_looks(looks, &mut hasher);
+                hash_data(data, looks.mark.is_some(), &mut hasher);
+                hash_card(card.as_deref(), &mut hasher);
+            }
+            Block::Structured { value } => {
+                5u8.hash(&mut hasher);
+                value.to_string().hash(&mut hasher);
+            }
+            Block::App {
+                server,
+                uri,
+                html,
+                given,
+                card,
+                ..
+            } => {
+                6u8.hash(&mut hasher);
+                server.hash(&mut hasher);
+                uri.hash(&mut hasher);
+                hash_data(html, false, &mut hasher);
+                if let Some(given) = given {
+                    hash_data(given, false, &mut hasher);
+                }
+                hash_card(card.as_deref(), &mut hasher);
+            }
+        }
+    }
     message.edits.hash(&mut hasher);
     message.not_sent.hash(&mut hasher);
     hasher.finish() as u32
 }
 
-fn keep(shelf: &Shelf, unsent: &mut Unsent) {
-    unsent.now.unsaved = shelf.keep(unsent).err().map(|error| error.to_string());
-    if unsent.now.unsaved.is_some() && unsent.is_taken_away() {
-        shelf.forget(unsent.id);
+fn prepare_files_now(local: Option<&LocalStore>, unsent: &mut Unsent, files: Vec<Attached>) {
+    let thread = unsent.thread();
+    let mut blocks = Vec::with_capacity(files.len());
+    let mut pics = Vec::new();
+    let mut read_err = None;
+    for file in &files {
+        match file.read() {
+            Ok(bytes) => {
+                let (block, pic) = attachments::prepare_block(&file.name, bytes);
+                blocks.push(block);
+                if let Some(pic) = pic {
+                    pics.push(pic);
+                }
+            }
+            Err(error) => {
+                read_err = Some(attachments::failed(&file.name, &error.to_string()));
+                break;
+            }
+        }
     }
-    if let Some(error) = &unsent.now.unsaved {
-        tracing::warn!(
-            "exception.message" = error,
-            "couldn't keep an unsent message"
-        );
+    if let Some(why) = read_err {
+        unsent.now.pending_files = files;
+        unsent.not_sent = Some(NotSent::Refused(why));
+        unsent.now.is_new = false;
+        unsent.now.version += 1;
+        return;
+    }
+    let _ = unsent.now.prepared_slot.set(Arc::new(blocks.clone()));
+    if let Some(local) = local {
+        let pictures = local.items::<Pictures>();
+        for (mark, mime, bytes) in pics {
+            pictures.put(&(thread, mark), Picture { mime, bytes });
+        }
+    }
+    blocks.extend(unsent.content.iter().cloned());
+    unsent.content = Arc::new(blocks);
+    unsent.now.pending_files.clear();
+    unsent.now.version += 1;
+    unsent.now.is_kept = true;
+}
+
+fn enqueue_save(shelf: &Shelf, generation: u64, unsent: &mut Unsent) {
+    if shelf.is_memory() {
+        if unsent.now.pending_files.is_empty() {
+            unsent.now.is_kept = true;
+            unsent.now.unsaved = None;
+        }
+        return;
+    }
+    unsent.now.save_gen += 1;
+    unsent.now.is_kept = false;
+    if unsent.now.is_preparing || !unsent.now.pending_files.is_empty() {
+        return;
+    }
+    if !shelf.save(generation, unsent.now.save_gen, unsent.clone()) {
+        unsent.now.unsaved = Some("the outbox writer stopped".into());
+    }
+}
+
+fn enqueue_prepare(
+    shelf: &Shelf,
+    generation: u64,
+    local: Option<&LocalStore>,
+    unsent: &mut Unsent,
+    files: Vec<Attached>,
+) {
+    unsent.now.save_gen += 1;
+    unsent.now.is_kept = false;
+    unsent.now.is_preparing = true;
+    unsent.now.prepared_slot = Arc::new(OnceLock::new());
+    let pictures = local.map(|local| local.items::<Pictures>());
+    if !shelf.prepare_and_save(
+        generation,
+        unsent.now.save_gen,
+        unsent.clone(),
+        files.clone(),
+        pictures,
+        Arc::clone(&unsent.now.prepared_slot),
+    ) {
+        unsent.now.is_preparing = false;
+        prepare_files_now(local, unsent, files);
+        unsent.now.is_kept = false;
+        unsent.now.unsaved = Some("the outbox writer stopped".into());
     }
 }
 

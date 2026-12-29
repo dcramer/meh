@@ -10,11 +10,35 @@ use meh_proto::{
 };
 
 pub fn decode(text: &str) -> Option<Vec<u8>> {
-    let text: String = text
+    let trimmed = text.trim_end_matches('=');
+    if trimmed
+        .bytes()
+        .all(|b| b.is_ascii() && !b.is_ascii_whitespace() && b != b'=')
+    {
+        return BASE64_STANDARD_NO_PAD.decode(trimmed).ok();
+    }
+    let mut clean = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if !ch.is_whitespace() && ch != '=' {
+            clean.push(ch);
+        }
+    }
+    BASE64_STANDARD_NO_PAD.decode(clean).ok()
+}
+
+pub fn decoded_len(text: &str) -> u64 {
+    let trimmed = text.trim_end_matches('=');
+    if trimmed
+        .bytes()
+        .all(|b| b.is_ascii() && !b.is_ascii_whitespace() && b != b'=')
+    {
+        return (trimmed.len() as u64 * 3) / 4;
+    }
+    let len = text
         .chars()
-        .filter(|c| !c.is_whitespace() && *c != '=')
-        .collect();
-    BASE64_STANDARD_NO_PAD.decode(text).ok()
+        .filter(|ch| !ch.is_whitespace() && *ch != '=')
+        .count() as u64;
+    (len * 3) / 4
 }
 
 pub struct Whole {
@@ -144,6 +168,21 @@ mod tests {
             ] {
                 let file = json!({"type": "resource", "uri": "a", "mime": mime, "data": data});
                 assert_eq!(copied(file), Clip::Text("hi".into()));
+            }
+        }
+    }
+
+    #[test]
+    fn decode_and_decoded_len_handle_padded_unpadded_and_whitespace() {
+        use base64::prelude::*;
+        for len in 0..=16 {
+            let raw: Vec<u8> = (0..len).map(|i| (i * 17) as u8).collect();
+            let padded = BASE64_STANDARD.encode(&raw);
+            let unpadded = BASE64_STANDARD_NO_PAD.encode(&raw);
+            let spaced = format!("  {}\n\t ", padded);
+            for encoded in [&padded, &unpadded, &spaced] {
+                assert_eq!(decode(encoded), Some(raw.clone()));
+                assert_eq!(decoded_len(encoded), len as u64);
             }
         }
     }

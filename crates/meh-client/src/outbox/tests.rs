@@ -59,6 +59,7 @@ impl Trial {
     }
 
     fn reopen(&mut self) {
+        self.outbox.flush();
         self.outbox = Outbox::open(folder(&self.home));
     }
 
@@ -121,7 +122,9 @@ impl Trial {
             prompt_source: None,
         };
         let (thread, gateway) = (start.id, self.gateway());
-        let id = self.outbox.start(gateway, start, None, WRITTEN);
+        let id = self
+            .outbox
+            .start(gateway, start, Written::default(), WRITTEN);
         (thread, id)
     }
 
@@ -137,7 +140,8 @@ impl Trial {
         errands.remove(0)
     }
 
-    fn files(&self) -> Vec<String> {
+    fn files(&mut self) -> Vec<String> {
+        self.outbox.flush();
         let all = fs::read_dir(folder(&self.home)).into_iter().flatten();
         let mut names: Vec<_> = all
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
@@ -200,7 +204,7 @@ fn a_message_and_its_picture_outlive_the_app_until_they_arrive() {
 
     trial.reopen();
     let again = trial.only(WRITTEN + MINUTE);
-    assert_eq!((again.id, &again.content), (id, &said("Look at this")));
+    assert_eq!((again.id, &*again.content), (id, &said("Look at this")));
     assert_eq!(again.seen(), Some(4), "much may have happened since");
     trial.outbox.went(id, arrived(), WRITTEN);
     assert_eq!(trial.files(), [""; 0]);
@@ -222,7 +226,7 @@ fn a_new_thread_outlives_the_app_and_still_goes_where_they_picked() {
     assert_eq!(start.on, Where::Anywhere, "the gateway picks the device");
     trial.outbox.show(&mut trial.bench.index);
     assert_eq!(trial.bench.index.threads[&thread].worker, worker);
-    assert_eq!(errand.content, said("Fix the race"));
+    assert_eq!(*errand.content, said("Fix the race"));
 }
 
 #[cfg(unix)]
@@ -232,6 +236,7 @@ fn only_you_can_read_what_waits() {
     let mut trial = Trial::new();
     let thread = trial.thread();
     let id = trial.say(thread, "Between us");
+    trial.outbox.flush();
     let mode = |path: PathBuf| fs::metadata(path).unwrap().permissions().mode() & 0o777;
     let folder = folder(&trial.home);
     assert_eq!(mode(folder.join(format!("{id}.json"))), 0o600);
@@ -243,6 +248,7 @@ fn a_file_it_cant_read_never_stops_the_others() {
     let mut trial = Trial::new();
     let thread = trial.thread();
     let id = trial.say(thread, "Still here");
+    trial.outbox.flush();
     let folder = folder(&trial.home);
     fs::write(folder.join("broken.json"), "{not json").unwrap();
     fs::write(folder.join("half.new"), "{\"id\":").unwrap();
@@ -271,9 +277,11 @@ fn a_full_disk_doesnt_stop_it_going_and_says_so_once_if_it_waits() {
     fs::create_dir_all(&trial.home).unwrap();
     fs::write(folder(&trial.home), "in the way").unwrap();
     let id = trial.say(thread, "Go on");
+    trial.outbox.flush();
     assert_eq!(trial.only(WRITTEN).id, id);
     assert_eq!(trial.outbox.couldnt_keep(), None, "it's on its way");
     trial.outbox.went(id, Outcome::Unsure, WRITTEN);
+    trial.outbox.flush();
     assert!(trial.outbox.couldnt_keep().is_some());
     assert_eq!(trial.outbox.couldnt_keep(), None);
     fs::remove_file(folder(&trial.home)).unwrap();
@@ -369,6 +377,7 @@ fn what_an_older_version_gave_up_on_stays_yours_to_send() {
     let mut trial = Trial::new();
     let thread = trial.thread();
     let id = trial.say(thread, "Go on");
+    trial.outbox.flush();
     let file = folder(&trial.home).join(format!("{id}.json"));
     let mut old: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
     old["not_sent"] = "too_late".into();
@@ -457,7 +466,7 @@ fn rewording_keeps_the_id_and_the_picture() {
     trial.outbox.reword(id, " Go on ", None, WRITTEN);
     trial.reopen();
     let errand = trial.only(WRITTEN);
-    assert_eq!((errand.id, errand.content), (id, said("Go on")));
+    assert_eq!((errand.id, (*errand.content).clone()), (id, said("Go on")));
 }
 
 #[test]
@@ -624,7 +633,7 @@ fn a_change_made_while_it_goes_follows_it_across_a_restart() {
         trial.reopen();
         let again = trial.only(WRITTEN + 90 * MINUTE);
         assert!(again.is_reworded);
-        assert_eq!(again.content, said("Keep the old tests"));
+        assert_eq!(*again.content, said("Keep the old tests"));
         trial.outbox.went(id, arrived(), WRITTEN);
         assert!(!trial.outbox.holds(id));
         assert_eq!(trial.files(), [""; 0]);
@@ -643,7 +652,7 @@ fn a_change_made_while_the_last_one_goes_goes_too() {
     trial.outbox.reword(id, "Three", None, WRITTEN);
     let said_so = trial.outbox.went(id, not_reworded(thread, id), WRITTEN);
     assert_eq!(said_so, None, "the last one says it");
-    assert_eq!(trial.only(WRITTEN).content, said("Three"));
+    assert_eq!(*trial.only(WRITTEN).content, said("Three"));
     trial.outbox.remove(id, WRITTEN);
     trial.outbox.went(id, arrived(), WRITTEN);
     assert_eq!(trial.only(WRITTEN).owed, Some(Owed::Remove));
@@ -684,6 +693,7 @@ fn what_an_older_app_left_is_still_sent() {
     let thread = trial.thread();
     let id = trial.say(thread, "Keep the old tests");
     let (_, start) = trial.start("Fix the race");
+    trial.outbox.flush();
     let change = |id: MessageId, change: &dyn Fn(&mut serde_json::Value)| {
         let file = folder(&trial.home).join(format!("{id}.json"));
         let mut old = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
@@ -724,6 +734,7 @@ fn what_you_remove_is_removed_there_too_unless_it_never_went() {
         let id = trial.say(thread, "Between us");
         trial.only(WRITTEN);
         trial.outbox.remove(id, WRITTEN);
+        trial.outbox.flush();
         let file = folder(&trial.home).join(format!("{id}.json"));
         assert!(!fs::read_to_string(file).unwrap().contains("Between us"));
         let rows = trial.outbox.rows(thread, &trial.bench.index, "atlas", true);
@@ -753,6 +764,7 @@ fn what_you_remove_never_comes_back_from_a_full_disk() {
     let mut trial = Trial::new();
     let thread = trial.thread();
     let id = trial.say(thread, "Between us");
+    trial.outbox.flush();
     trial.only(WRITTEN);
     let file = format!("{id}.new");
     fs::create_dir(folder(&trial.home).join(&file)).unwrap();
@@ -1035,7 +1047,7 @@ fn a_new_thread_shows_the_title_and_notes_it_was_given() {
     let summary = &trial.bench.index.threads[&thread].summary;
     assert_eq!((&*summary.title, &summary.notes), ("A race", &notes));
     let errand = trial.only(WRITTEN);
-    assert_eq!(errand.content, said("Fix it"));
+    assert_eq!(*errand.content, said("Fix it"));
     let To::NewThread(went) = errand.to else {
         panic!()
     };
@@ -1204,7 +1216,10 @@ fn a_removal_isnt_undone_by_a_second_quit_or_a_move() {
     let index = &trial.bench.index;
     let mut errands = trial.outbox.next(index, new, later, |_, _| false);
     let errand = errands.pop().unwrap();
-    assert_eq!((errand.owed, errand.content), (Some(Owed::Remove), vec![]));
+    assert_eq!(
+        (errand.owed, &*errand.content),
+        (Some(Owed::Remove), &vec![])
+    );
 }
 
 #[test]
@@ -1252,6 +1267,7 @@ fn the_version_before_can_read_what_waits() {
     let mut trial = Trial::new();
     let thread = trial.thread();
     let id = trial.say(thread, "Go on");
+    trial.outbox.flush();
     let file = folder(&trial.home).join(format!("{id}.json"));
     let kept: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
     let to = serde_json::json!({"thread": {"thread": thread, "seen": 4}});
@@ -1263,6 +1279,7 @@ fn what_an_older_app_left_as_yours_to_send_stays_yours() {
     let mut trial = Trial::new();
     let thread = trial.thread();
     let id = trial.say(thread, "Go on");
+    trial.outbox.flush();
     let file = folder(&trial.home).join(format!("{id}.json"));
     let mut old: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
     old["is_left_over"] = true.into();
@@ -1546,4 +1563,107 @@ fn putting_away_a_start_whose_reply_was_lost_reaches_the_gateway_that_keeps_it()
     index.starting.insert(thread, starting);
     let errand = trial.only(WRITTEN + MINUTE);
     assert_eq!((errand.id, errand.owed), (id, Some(Owed::Archive)));
+}
+
+#[test]
+fn preparing_attachments_keeps_order_survives_edits_and_retries_missing_files() {
+    use crate::drafts::{Brings, Drafts, Of};
+
+    let mut trial = Trial::new();
+    let thread = trial.thread();
+    let listed = trial.bench.index.threads[&thread].clone();
+    let gateway = trial.gateway();
+    let mut drafts = Drafts::open(
+        &crate::drafts::folder(&trial.home),
+        || Ok(vec![]),
+        None,
+        WRITTEN,
+    )
+    .unwrap();
+    let of = Of::Thread(thread);
+    let arrived = drafts
+        .keeper()
+        .keep(
+            "shot.png",
+            Brings::Bytes(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x00\x10\0\0\x00\x08".to_vec()),
+            WRITTEN,
+        )
+        .unwrap();
+    let file_id = arrived.file.id;
+    let file_path = arrived.file.path().unwrap().to_path_buf();
+    drafts.attaches(&of, arrived, WRITTEN);
+    drafts.types(&of, "First words", WRITTEN);
+
+    let written = drafts.written(&of, "First words", &[file_id]).unwrap();
+    let first = trial.outbox.say(gateway, thread, &listed, written, WRITTEN);
+    let second = trial.say_at(WRITTEN + 1, thread, "Second message");
+    assert!(trial.outbox.is_preparing(first));
+    assert!(
+        trial.next(WRITTEN + 2).is_empty(),
+        "second waits behind preparing first"
+    );
+    trial.outbox.reword(first, "", None, WRITTEN + 2);
+    assert!(
+        trial.outbox.holds(first),
+        "clearing text keeps pending attachments"
+    );
+    trial
+        .outbox
+        .reword(first, "Updated words", None, WRITTEN + 3);
+    trial.outbox.begin_edit(first, edit());
+
+    trial.outbox.flush();
+    assert!(!trial.outbox.is_preparing(first));
+    assert!(trial.outbox.is_held(first));
+    trial.reopen();
+    assert!(trial.outbox.is_held(first));
+    let unsent = trial.outbox.get(first).unwrap();
+    assert_eq!(unsent.content.len(), 2);
+    assert_eq!(unsent.content[1], Block::text("Updated words"));
+    trial.outbox.leave_edit(first, edit());
+    let errands = trial.next(WRITTEN + 4);
+    assert_eq!(errands.len(), 1);
+    assert_eq!(errands[0].id, first);
+    assert!(trial.outbox.holds(second));
+
+    let missing_file = drafts
+        .keeper()
+        .keep(
+            "gone.bmp",
+            Brings::Bytes(b"BM\x00\x00\x00\x00".to_vec()),
+            WRITTEN + 5,
+        )
+        .unwrap();
+    let missing_id = missing_file.file.id;
+    let missing_path = missing_file.file.path().unwrap().to_path_buf();
+    drafts.attaches(&of, missing_file, WRITTEN + 5);
+    let written = drafts.written(&of, "Retry me", &[missing_id]).unwrap();
+    fs::remove_file(&missing_path).unwrap();
+    let third = trial
+        .outbox
+        .say(gateway, thread, &listed, written, WRITTEN + 6);
+    let notices = trial.outbox.flush();
+    assert!(
+        matches!(notices.as_slice(), [Notice::NotSent(t, NotSent::Refused(_))] if *t == thread)
+    );
+    assert!(trial.outbox.get(third).unwrap().not_sent.is_some());
+    assert!(!trial.outbox.is_kept(third));
+    trial
+        .outbox
+        .reword(third, "Edited while refused", None, WRITTEN + 6);
+    trial.outbox.flush();
+    assert!(!trial.outbox.is_kept(third));
+    assert!(!trial.files().contains(&format!("{third}.json")));
+
+    fs::copy(&file_path, &missing_path).unwrap();
+    trial
+        .outbox
+        .send_now(third, &trial.bench.index, WRITTEN + 7);
+    assert!(trial.outbox.is_preparing(third));
+    let notices = trial.outbox.flush();
+    assert!(notices.is_empty());
+    assert!(trial.outbox.is_kept(third));
+    let unsent = trial.outbox.get(third).unwrap();
+    assert_eq!(unsent.content.len(), 2);
+    assert_eq!(unsent.content[1], Block::text("Edited while refused"));
 }

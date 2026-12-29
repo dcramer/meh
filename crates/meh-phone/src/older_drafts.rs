@@ -178,7 +178,7 @@ mod tests {
     }
 
     fn says(outbox: &Outbox, id: MessageId) -> Vec<Block> {
-        outbox.get(id).expect("it's there").content.clone()
+        outbox.get(id).expect("it's there").content.to_vec()
     }
 
     #[test]

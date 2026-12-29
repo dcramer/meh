@@ -158,6 +158,7 @@ enum What {
     ChangeWent(u64, Result<(), ClientError>),
     NoNewsOf(u64),
     Went(MessageId, Outcome),
+    OutboxSaved,
     AnswerWent(u64, Result<(), ClientError>),
     Looks,
     Known(Told),
@@ -249,11 +250,16 @@ impl ClientState {
         let (happens, happened) = unbounded_channel();
         let Stores {
             drafts,
-            outbox,
+            mut outbox,
             answers,
             queue,
             local,
         } = stores;
+        let wakes_outbox = happens.clone();
+        outbox.set_wake(Box::new(move || {
+            let _ = wakes_outbox.send(Happened(What::OutboxSaved));
+        }));
+        outbox.set_local(local.clone());
         let tells = happens.clone();
         let queries = Queries::on(local.clone(), move |told| {
             let _ = tells.send(Happened(What::Known(told)));
@@ -1002,6 +1008,11 @@ impl ClientState {
         (self.outbox, self.answers, self.queue) = (stores.outbox, stores.answers, stores.queue);
         self.drafts = stores.drafts;
         (self.local, self.keeps_index_soon) = (stores.local, false);
+        let wakes_outbox = self.happens.clone();
+        self.outbox.set_wake(Box::new(move || {
+            let _ = wakes_outbox.send(Happened(What::OutboxSaved));
+        }));
+        self.outbox.set_local(self.local.clone());
         (self.is_away, self.heard_ms) = (false, 0);
         self.queries.moves_to(self.local.clone());
         self.draws_again();
@@ -1009,10 +1020,31 @@ impl ClientState {
 
     pub fn finish_keeping(&mut self) {
         self.keeps_index();
-        self.drafts.flush();
+        self.flush_outbox();
         self.lets_drafts_go();
+        self.drafts.flush();
         self.queue.flush();
         self.local.flush();
+    }
+
+    pub fn is_online(&self) -> bool {
+        self.is_online
+    }
+
+    pub fn flush_drafts(&mut self) {
+        self.flush_outbox();
+        self.lets_drafts_go();
+        self.drafts.flush();
+    }
+
+    fn flush_outbox(&mut self) {
+        let notices = self.outbox.flush();
+        if !notices.is_empty() {
+            self.has_changed = true;
+            for notice in notices {
+                self.notice(self.outbox_notice(notice));
+            }
+        }
     }
 
     pub fn drafts(&self) -> &Drafts {
@@ -1108,12 +1140,18 @@ impl ClientState {
         Some(id)
     }
 
-    pub fn start(&mut self, mut start: StartThread, origin: Option<Origin>) -> Option<MessageId> {
+    pub fn start(
+        &mut self,
+        mut start: StartThread,
+        written: impl Into<Written>,
+    ) -> Option<MessageId> {
         let gateway = self.link.as_ref()?.paired().gateway;
         let shown = shown_to_live_in(&self.index, &start);
         start.habitat = Some(start.wants().given(shown));
         self.has_changed = true;
-        let id = self.outbox.start(gateway, start, origin.clone(), now_ms());
+        let written = written.into();
+        let origin = written.origin.clone();
+        let id = self.outbox.start(gateway, start, written, now_ms());
         self.takes_the_draft_of(id, origin);
         Some(id)
     }
@@ -1236,12 +1274,20 @@ impl ClientState {
             text: texts(&unsent.content).collect::<Vec<_>>().join("\n\n"),
         };
         let content = &unsent.content;
+        let pending_files = unsent.pending_files().to_vec();
         let returned = Returned {
             back: Back::Message(message),
             draft: unsent.origin().map(Origin::draft),
         };
         let drafts = &mut self.drafts;
-        let put_back = drafts.puts_back(&Of::New, &back.text, content, Some(returned), now_ms());
+        let put_back = drafts.puts_back_with_files(
+            &Of::New,
+            &back.text,
+            content,
+            &pending_files,
+            Some(returned),
+            now_ms(),
+        );
         if let Err(error) = put_back {
             let what = "Couldn't change that message";
             self.notice(Notice::Problem(Problem::once(what, error)));
@@ -1337,24 +1383,41 @@ impl ClientState {
         });
     }
 
-    fn went(&mut self, id: MessageId, outcome: Outcome) -> Vec<Notice> {
-        let notice = match self.outbox.went(id, outcome, now_ms()) {
-            Some(outbox::Notice::NotSent(thread, why)) => {
+    fn outbox_notice(&self, notice: outbox::Notice) -> Notice {
+        match notice {
+            outbox::Notice::NotSent(thread, why) => {
                 let title = match crate::path(&self.index, thread) {
                     Some((_, title)) => format!("“{title}”"),
                     None => "a thread".to_owned(),
                 };
                 let what = format!("Couldn't send your message to {title}");
-                Some(Notice::NotSent(thread, Problem::once(what, why.why())))
+                Notice::NotSent(thread, Problem::once(what, why.why()))
             }
-            Some(outbox::Notice::NotChanged(told, why)) => {
+            outbox::Notice::NotChanged(told, why) => {
                 let what = Change::Thread(told).didnt_happen(&self.index);
-                Some(Notice::Problem(Problem::once(what, why)))
+                Notice::Problem(Problem::once(what, why))
             }
-            None => None,
-        };
+        }
+    }
+
+    fn went(&mut self, id: MessageId, outcome: Outcome) -> Vec<Notice> {
+        let notice = self
+            .outbox
+            .went(id, outcome, now_ms())
+            .map(|notice| self.outbox_notice(notice));
         self.send_what_waits();
         notice.into_iter().collect()
+    }
+
+    fn outbox_saved(&mut self) -> Vec<Notice> {
+        let (notices, changed) = self.outbox.poll_saved_with_change();
+        self.has_changed |= changed || !notices.is_empty();
+        let notices: Vec<_> = notices
+            .into_iter()
+            .map(|notice| self.outbox_notice(notice))
+            .collect();
+        self.send_what_waits();
+        notices
     }
 
     pub fn happened(&mut self, Happened(what): Happened) -> Vec<Notice> {
@@ -1369,6 +1432,7 @@ impl ClientState {
                 vec![]
             }
             What::Went(id, outcome) => self.went(id, outcome),
+            What::OutboxSaved => self.outbox_saved(),
             What::AnswerWent(number, answer) => {
                 let words = answer
                     .as_ref()

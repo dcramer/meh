@@ -1,7 +1,7 @@
 use crate::{attachments, compose};
 use meh_link::shared::PromptSource;
 use meh_proto::{
-    content::Block,
+    content::{Block, Size},
     goal,
     id::{DraftId, FileId, MessageId, QuestionId, ThreadId},
 };
@@ -83,6 +83,8 @@ pub struct Attached {
     pub id: FileId,
     pub name: String,
     bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    size: Option<Size>,
     #[serde(skip)]
     kept: Kept,
 }
@@ -94,6 +96,21 @@ impl PartialEq for Attached {
 }
 
 impl Attached {
+    pub fn bytes(&self) -> u64 {
+        self.bytes
+    }
+
+    pub fn size(&self) -> Option<Size> {
+        self.size
+    }
+
+    pub fn in_memory(&self) -> Option<Arc<[u8]>> {
+        match &self.kept {
+            Kept::Here(bytes) => Some(Arc::clone(bytes)),
+            Kept::At(_) | Kept::Brought(_) => None,
+        }
+    }
+
     pub fn path(&self) -> Option<&Path> {
         match &self.kept {
             Kept::At(path) => Some(path),
@@ -247,9 +264,10 @@ impl Wrote {
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct Written {
     pub content: Vec<Block>,
+    pub files: Vec<Attached>,
     pub origin: Option<Origin>,
 }
 
@@ -257,6 +275,7 @@ impl From<Vec<Block>> for Written {
     fn from(content: Vec<Block>) -> Self {
         Self {
             content,
+            files: vec![],
             origin: None,
         }
     }
@@ -454,11 +473,25 @@ impl Drafts {
         returned: Option<Returned>,
         now_ms: u64,
     ) -> Result<(), String> {
+        self.puts_back_with_files(of, text, content, &[], returned, now_ms)
+    }
+
+    pub fn puts_back_with_files(
+        &mut self,
+        of: &Of,
+        text: &str,
+        content: &[Block],
+        kept_files: &[Attached],
+        returned: Option<Returned>,
+        now_ms: u64,
+    ) -> Result<(), String> {
         let keeper = self.keeper();
         let files = content.iter().filter_map(attachments::bytes);
         let files = files.map(|(name, bytes)| keeper.keep(&name, Brings::Bytes(bytes), now_ms));
         let files = files.map(|kept| kept.map(|brought| brought.file));
-        let files: Vec<_> = files.collect::<Result<_, _>>()?;
+        let mut files: Vec<_> = files.collect::<Result<_, _>>()?;
+        files.splice(0..0, kept_files.iter().cloned());
+        let kept_ids: BTreeSet<_> = kept_files.iter().map(|file| file.id).collect();
         let mut draft = match self.of(of) {
             Some(draft) => draft.clone(),
             None => Draft::new(of.clone(), now_ms),
@@ -471,6 +504,7 @@ impl Drafts {
             gone = went
                 .flat_map(|part| part.attached)
                 .map(|file| file.id)
+                .filter(|id| !kept_ids.contains(id))
                 .collect();
         }
         draft.text = compose::above(text, &draft.text);
@@ -526,18 +560,18 @@ impl Drafts {
 
     pub fn written(&self, of: &Of, text: &str, files: &[FileId]) -> Result<Written, String> {
         let text = text.trim();
-        let its = self.attached(of).iter();
-        let its = its.filter(|file| files.contains(&file.id));
-        let blocks = its.map(|file| match file.read() {
-            Ok(bytes) => Ok(attachments::block(&file.name, bytes)),
-            Err(error) => Err(attachments::failed(&file.name, &error.to_string())),
-        });
-        let blocks: Vec<_> = blocks.collect::<Result<_, _>>()?;
-        if blocks.len() != files.len() {
+        let attached: Vec<_> = self
+            .attached(of)
+            .iter()
+            .filter(|file| files.contains(&file.id))
+            .cloned()
+            .collect();
+        if attached.len() != files.len() {
             return Err("a file you attached isn't there any more".into());
         }
         Ok(Written {
-            content: attachments::with_text(blocks, text),
+            content: attachments::with_text([], text),
+            files: attached,
             origin: self.of(of).map(|draft| Origin {
                 of: of.clone(),
                 draft: draft.id,
@@ -551,6 +585,7 @@ impl Drafts {
         let things = things.iter().filter_map(|said| attachments::pointed(said));
         Written {
             content: attachments::with_text(things, text),
+            files: vec![],
             origin: self.typed(&Of::note(thread), text),
         }
     }

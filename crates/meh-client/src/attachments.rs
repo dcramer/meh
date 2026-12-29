@@ -1,7 +1,11 @@
 use crate::{blocks::decode, formatting};
 use base64::prelude::*;
+use meh_link::icons::sum_of;
 pub use meh_proto::content::PASTED;
-use meh_proto::content::{Block, Data, Looks};
+use meh_proto::{
+    content::{Block, Data, Looks, Size},
+    id::BlobId,
+};
 
 const MOST_BYTES: u64 = 20 * 1024 * 1024;
 const LONGEST_NAME: usize = 40;
@@ -56,15 +60,67 @@ pub fn picture(name: &str) -> Option<&'static str> {
     }
 }
 
-pub fn block(name: &str, bytes: Vec<u8>) -> Block {
+pub fn preview_block(name: &str, bytes: u64, size: Option<Size>, id: BlobId) -> Block {
     let ending = ending(name);
     if let Some(mime) = picture(name) {
         return Block::Image {
             mime: mime.into(),
-            data: Data::Base64(BASE64_STANDARD.encode(bytes)),
+            data: Data::Blob {
+                id,
+                bytes,
+                text: false,
+            },
             name: Some(name.to_owned()),
-            looks: Looks::default(),
+            looks: Looks {
+                size,
+                thumbhash: None,
+                mark: None,
+            },
         };
+    }
+    let (mime, text) = match &*ending {
+        "html" | "htm" => ("text/html", true),
+        "md" => ("text/markdown", true),
+        "json" => ("application/json", true),
+        "csv" => ("text/csv", true),
+        "txt" => ("text/plain", true),
+        "pdf" => ("application/pdf", false),
+        "mp4" | "m4v" => ("video/mp4", false),
+        "mov" => ("video/quicktime", false),
+        "webm" => ("video/webm", false),
+        _ => ("application/octet-stream", false),
+    };
+    Block::Resource {
+        uri: format!("file:///{name}"),
+        mime: mime.into(),
+        data: Data::Blob { id, bytes, text },
+        looks: Looks::default(),
+        card: None,
+    }
+}
+
+fn build_block(
+    name: &str,
+    bytes: Vec<u8>,
+    with_looks: bool,
+) -> (Block, Option<(String, String, Vec<u8>)>) {
+    let ending = ending(name);
+    let mark = with_looks.then(|| sum_of(&bytes));
+    if let Some(mime) = picture(name) {
+        let size = with_looks.then(|| Size::of_image(&bytes)).flatten();
+        let data = Data::Base64(BASE64_STANDARD.encode(&bytes));
+        let block = Block::Image {
+            mime: mime.into(),
+            data,
+            name: Some(name.to_owned()),
+            looks: Looks {
+                size,
+                thumbhash: None,
+                mark: mark.clone(),
+            },
+        };
+        let pic = mark.map(|mark| (mark, mime.to_owned(), bytes));
+        return (block, pic);
     }
     let (mime, data) = match String::from_utf8(bytes) {
         Ok(text) => {
@@ -88,13 +144,26 @@ pub fn block(name: &str, bytes: Vec<u8>) -> Block {
             (mime, Data::Base64(BASE64_STANDARD.encode(bytes.as_bytes())))
         }
     };
-    Block::Resource {
+    let block = Block::Resource {
         uri: format!("file:///{name}"),
         mime: mime.into(),
         data,
-        looks: Looks::default(),
+        looks: Looks {
+            size: None,
+            thumbhash: None,
+            mark,
+        },
         card: None,
-    }
+    };
+    (block, None)
+}
+
+pub fn prepare_block(name: &str, bytes: Vec<u8>) -> (Block, Option<(String, String, Vec<u8>)>) {
+    build_block(name, bytes, true)
+}
+
+pub fn block(name: &str, bytes: Vec<u8>) -> Block {
+    build_block(name, bytes, false).0
 }
 
 pub fn pointed(said: &str) -> Option<Block> {

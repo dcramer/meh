@@ -310,7 +310,7 @@ impl Story {
         panic!("it never settles: {:#?}", self.trial.outbox.all);
     }
 
-    fn check(&self) {
+    fn check(&mut self) {
         let (gateway, mine) = (self.gateway.lock().unwrap(), &self.mine);
         let got = &gateway.got;
         let says = || format!("mine: {mine:#?}\ngot: {got:#?}");

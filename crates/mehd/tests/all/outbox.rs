@@ -95,9 +95,10 @@ impl<'a> App<'a> {
             link,
             going,
             news,
+            outbox,
             ..
         } = self;
-        drop((going, news));
+        drop((going, news, outbox));
         let paired: Paired = link.paired().clone();
         let key = DeviceKey::load_or_create(&home.join("app.key")).unwrap();
         Self::open(atlas, home, atlas.link_to(paired, key))
@@ -177,12 +178,14 @@ impl<'a> App<'a> {
     fn start(&mut self, text: &str) -> ThreadId {
         let start = start(self.atlas, text);
         let (thread, gateway) = (start.id, self.link.paired().gateway);
-        self.outbox.start(gateway, start, None, self.atlas.now_ms());
+        self.outbox
+            .start(gateway, start, Written::default(), self.atlas.now_ms());
         self.goes_on();
         thread
     }
 
-    fn files(&self) -> Vec<String> {
+    fn files(&mut self) -> Vec<String> {
+        self.outbox.flush();
         let all = std::fs::read_dir(outbox::folder(&self.home));
         let all = all.into_iter().flatten().map(|file| file.unwrap().path());
         all.map(|path| std::fs::read_to_string(path).unwrap())
@@ -191,7 +194,13 @@ impl<'a> App<'a> {
 
     #[track_caller]
     fn has_nothing_left(&mut self) {
-        self.until("nothing is left", |app| app.files().is_empty());
+        self.until("nothing is left", |app| {
+            let mut all = std::fs::read_dir(outbox::folder(&app.home))
+                .into_iter()
+                .flatten()
+                .flatten();
+            all.next().is_none()
+        });
     }
 
     fn has_finished(&self, thread: ThreadId) -> bool {
@@ -839,6 +848,7 @@ fn what_you_wrote_offline_is_in_one_place_after_a_quit() {
     driven.board.types(&of, "Read this\n\nAnd then");
     let written = driven.board.drafts().written(&of, "Read this", &[goes]);
     let message = driven.board.write(thread, written.unwrap()).unwrap();
+    driven.until("prepared and kept", |it| it.board.outbox().is_kept(message));
     let is_right = |board: &ClientState| {
         let (drafts, sent) = (board.drafts(), board.outbox().get(message).unwrap());
         let left: Vec<_> = drafts.attached(&of).iter().map(|file| file.id).collect();
@@ -867,13 +877,11 @@ fn a_thread_that_never_went_comes_back_as_you_wrote_it() {
     let written = driven
         .board
         .drafts()
-        .written(&Of::New, "Read this", &[file]);
-    let Written { content, origin } = written.unwrap();
-    let start = StartThread {
-        content,
-        ..start(&atlas, "")
-    };
-    let message = driven.board.start(start, origin).unwrap();
+        .written(&Of::New, "Read this", &[file])
+        .unwrap();
+    let start = start(&atlas, "");
+    let message = driven.board.start(start, written).unwrap();
+    driven.until("prepared and kept", |it| it.board.outbox().is_kept(message));
     assert_eq!(driven.board.drafts().of(&Of::New), None);
     driven.board.types(&Of::New, "Another");
     let of_the_outbox = |home: &Path| {
@@ -1612,4 +1620,173 @@ fn pairing_with_a_different_gateway_leaves_nothing_from_the_old_one() {
     assert_eq!(driven.board.drafts().text(&Of::Thread(thread)), "");
     assert!(driven.board.unsent(thread).is_empty());
     assert_eq!(atlas.told(thread), ["First"]);
+}
+
+#[test]
+fn sending_png_and_bmp_clears_draft_keeps_stable_blob_ids_and_delivers() {
+    use meh_client::pending_messages::{ReadBlob, Sending};
+    use meh_proto::content::{Data, Size};
+
+    let atlas = Atlas::new();
+    let (App { link, home, .. }, thread) = with_a_thread(&atlas);
+    let mut driven = Driven::open(&atlas, link, &home);
+    driven.until("it's online", |it| {
+        it.board.index.threads.contains_key(&thread)
+    });
+    let of = Of::Thread(thread);
+    let mut png = vec![0u8; 64 * 1024];
+    png[..24].copy_from_slice(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x07\x80\0\0\x04\x38");
+    let mut bmp = vec![0xABu8; 64 * 1024];
+    bmp[..2].copy_from_slice(b"BM");
+    let png_id = attaches(&mut driven.board, &of, "shot.png", &png);
+    let bmp_id = attaches(&mut driven.board, &of, "capture.bmp", &bmp);
+    driven.board.types(&of, "Look at both images");
+
+    let written = driven
+        .board
+        .drafts()
+        .written(&of, "Look at both images", &[png_id, bmp_id])
+        .unwrap();
+    let id = driven.board.write(thread, written).unwrap();
+    assert_eq!(driven.board.drafts().text(&of), "");
+    assert!(driven.board.drafts().attached(&of).is_empty());
+
+    let mut sending = Sending::default();
+    let rows = driven.board.unsent(thread);
+    assert!(sending.update(thread, rows, driven.board.outbox(), &driven.board.index));
+    let items = sending.items(thread);
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].content.len(), 3);
+    let Block::Image {
+        mime,
+        data:
+            Data::Blob {
+                id: png_blob,
+                bytes: png_bytes,
+                text: false,
+            },
+        looks,
+        ..
+    } = &items[0].content[0]
+    else {
+        panic!("expected image block: {:?}", items[0].content[0]);
+    };
+    assert_eq!(mime, "image/png");
+    assert_eq!(*png_bytes, png.len() as u64);
+    assert_eq!(
+        looks.size,
+        Some(Size {
+            width: 1920,
+            height: 1080
+        })
+    );
+    let Block::Resource {
+        mime: bmp_mime,
+        data:
+            Data::Blob {
+                id: bmp_blob,
+                bytes: bmp_bytes,
+                text: false,
+            },
+        ..
+    } = &items[0].content[1]
+    else {
+        panic!("expected resource block: {:?}", items[0].content[1]);
+    };
+    assert_eq!(bmp_mime, "application/octet-stream");
+    assert_eq!(*bmp_bytes, bmp.len() as u64);
+    let (png_blob, bmp_blob) = (*png_blob, *bmp_blob);
+
+    driven.until("prepared and kept", |it| it.board.outbox().is_kept(id));
+    let rows = driven.board.unsent(thread);
+    sending.update(thread, rows, driven.board.outbox(), &driven.board.index);
+    let items = sending.items(thread);
+    if !items.is_empty() {
+        let Block::Image {
+            data: Data::Blob { id: after_png, .. },
+            ..
+        } = &items[0].content[0]
+        else {
+            panic!();
+        };
+        let Block::Resource {
+            data: Data::Blob { id: after_bmp, .. },
+            ..
+        } = &items[0].content[1]
+        else {
+            panic!();
+        };
+        assert_eq!((*after_png, *after_bmp), (png_blob, bmp_blob));
+        match sending.blob(png_blob).unwrap().read() {
+            ReadBlob::Bytes(mime, bytes) => {
+                assert_eq!(mime, "image/png");
+                assert_eq!(bytes, png);
+            }
+            _ => panic!("expected readable png blob"),
+        }
+    }
+
+    driven.until("delivered", |_| atlas.told(thread).len() == 2);
+    assert_eq!(atlas.told(thread), ["First", "Look at both images"]);
+}
+
+#[test]
+fn taking_back_a_new_thread_before_preparation_finishes_keeps_attached_files() {
+    let atlas = Atlas::new();
+    let App { link, home, .. } = App::new(&atlas);
+    let mut driven = Driven::open(&atlas, link, &home);
+    driven.until("it's online", |it| {
+        it.board.index.state.projects.contains_key(&atlas.project)
+    });
+    driven.is_cut_off();
+    let file = attaches(&mut driven.board, &Of::New, "capture.bmp", b"BM123456");
+    driven.board.types(&Of::New, "Check this");
+    let written = driven
+        .board
+        .drafts()
+        .written(&Of::New, "Check this", &[file])
+        .unwrap();
+    let message = driven.board.start(start(&atlas, ""), written).unwrap();
+    let back = driven.board.takes_back(message).unwrap();
+    assert_eq!(back.text, "Check this");
+    let driven = driven.quits_and_opens(&home);
+    assert!(!driven.board.outbox().holds(message));
+    assert_eq!(driven.board.drafts().text(&Of::New), "Check this");
+    let [restored] = driven.board.drafts().attached(&Of::New) else {
+        panic!(
+            "expected restored file: {:?}",
+            driven.board.drafts().attached(&Of::New)
+        );
+    };
+    assert_eq!(restored.name, "capture.bmp");
+    assert_eq!(restored.read().unwrap(), b"BM123456");
+}
+
+#[test]
+fn flush_drafts_reports_prepare_failure_notices() {
+    let atlas = Atlas::new();
+    let (App { link, home, .. }, thread) = with_a_thread(&atlas);
+    let mut driven = Driven::open(&atlas, link, &home);
+    driven.until("it's online", |it| {
+        it.board.index.threads.contains_key(&thread)
+    });
+    let of = Of::Thread(thread);
+    let file_id = attaches(&mut driven.board, &of, "missing.bmp", b"BM123456");
+    let path = driven.board.drafts().attached(&of)[0]
+        .path()
+        .unwrap()
+        .to_path_buf();
+    let written = driven
+        .board
+        .drafts()
+        .written(&of, "Send it", &[file_id])
+        .unwrap();
+    std::fs::remove_file(&path).unwrap();
+    driven.board.write(thread, written).unwrap();
+    driven.board.flush_drafts();
+    driven.until("notice delivered", |it| !it.said.is_empty());
+    assert!(matches!(
+        driven.said.as_slice(),
+        [client_state::Notice::NotSent(t, _)] if *t == thread
+    ));
 }

@@ -107,8 +107,9 @@ fn whats_sent_goes_and_whats_beside_it_stays() {
     let one = attach(&mut drafts, &of, "one.txt", b"1");
     attach(&mut drafts, &of, "two.txt", b"2");
     let written = drafts.written(&of, "Go on", &[one]).unwrap();
-    let file = attachments::block("one.txt", b"1".into());
-    assert_eq!(written.content, [file, Block::text("Go on")]);
+    assert_eq!(written.content, [Block::text("Go on")]);
+    assert_eq!(written.files.len(), 1);
+    assert_eq!(written.files[0].id, one);
     drafts.takes(written.origin, true, NOW);
     assert_eq!(drafts.text(&of), "And then?");
     crashes(drafts);
