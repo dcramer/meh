@@ -10,9 +10,9 @@ function snakeCase(name) {
 }
 
 function knownAsks() {
-  const source = readFileSync(join(root, 'crates/meh-phone/src/ask.rs'), 'utf8');
+  const source = readFileSync(join(root, 'crates/meh-phone/src/commands.rs'), 'utf8');
   const start = source.indexOf('pub enum Ask {');
-  assert.ok(start >= 0, 'Ask enum missing from crates/meh-phone/src/ask.rs');
+  assert.ok(start >= 0, 'Ask enum missing from crates/meh-phone/src/commands.rs');
   const body = source.slice(start + 'pub enum Ask {'.length);
   const names = new Set();
   let depth = 0;

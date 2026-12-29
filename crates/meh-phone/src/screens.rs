@@ -1,4 +1,4 @@
-pub mod glass;
+pub mod viewport;
 
 use meh_client::{
     formatting::sentence,
@@ -21,7 +21,7 @@ use std::{
 };
 use tokio::{runtime::Handle, sync::watch, task::AbortHandle};
 
-use glass::Glass;
+use viewport::Glass;
 
 pub type Eye = Arc<dyn Fn(u64, &Frame) + Send + Sync>;
 
@@ -306,7 +306,7 @@ mod tests {
 
         let tap = serde_json::from_value(json!({"do": "taps", "x": 9, "y": 9})).unwrap();
         let wants = screens.glass().does(tap, Instant::now());
-        let [glass::Wants::AsksAbout(at)] = wants[..] else {
+        let [viewport::Wants::AsksAbout(at)] = wants[..] else {
             panic!("it asks one thing: {wants:?}");
         };
         let thing = Pointed {

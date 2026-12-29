@@ -1,5 +1,7 @@
 use super::{Actor, Done, ISNT_THERE, answer_to};
-use crate::{ask::PageOf, handed::Handed, paired, panel::large::ShownId, savings};
+use crate::{
+    commands::PageOf, downloads, paired, panel::expanded_item::ShownId, temp_files::Handed,
+};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use meh_client::{
     blocks::{self, Clip},
@@ -248,7 +250,7 @@ impl Actor {
         );
         self.runtime.spawn(async move {
             let kept = match asked.await {
-                Ok(bytes) => savings::keeps(folder, &name, &bytes).map_err(|it| it.to_string()),
+                Ok(bytes) => downloads::keeps(folder, &name, &bytes).map_err(|it| it.to_string()),
                 Err(error) => Err(paired::words(&error)),
             };
             let kept = kept.map_err(|why| (format!("Couldn't save {name}"), why));

@@ -1,9 +1,9 @@
 use super::{Actor, Done, ON_YOUR_COMPUTER, Standing, ToApp, around, page};
 use crate::{
-    ask::PageOf,
+    commands::PageOf,
     panel::{
         self, Click,
-        large::{Large, Opens as OpensThing, ShownId},
+        expanded_item::{Large, Opens as OpensThing, ShownId},
         overview::{Around as AroundList, is_only_for_a_computer},
     },
 };

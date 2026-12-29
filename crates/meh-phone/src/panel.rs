@@ -1,10 +1,9 @@
-pub mod drawn;
+pub mod expanded_item;
 pub mod html_page;
-pub mod large;
 pub mod overview;
-mod step;
+mod query;
+pub mod serialize;
 
-use drawn::{Around as Drawing, MOST_UNFOLDED, Pictures, read, text_of};
 use html_page::{Source, Visible};
 use meh_client::{
     client_state::ClientState,
@@ -24,13 +23,14 @@ use meh_proto::{
     ui::{Asks, Search, View},
 };
 use overview::{Around, Overview};
+use query::{Now, Step, Where, view_of};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use serialize::{Around as Drawing, MOST_UNFOLDED, Pictures, read, text_of};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
-use step::{Now, Step, Where, view_of};
 use tokio::sync::Semaphore;
 
 const PICTURES_AT_ONCE: usize = 8;
@@ -188,7 +188,7 @@ impl Told {
         let files = self.view().map(View::files).unwrap_or_default();
         let times = |path: &str| tried.get(path).copied().unwrap_or_default();
         let tried = files.into_iter().map(times).collect();
-        let leads = self.view().map(|view| drawn::threads_of(view, index));
+        let leads = self.view().map(|view| serialize::threads_of(view, index));
         Self {
             tried,
             leads: leads.unwrap_or_default(),
@@ -255,7 +255,7 @@ impl OnScreen {
                 };
                 (place.name.clone(), Some(of))
             }
-            (Some(place), Where::Panel { .. }) => drawn::title(place, read(at).as_ref(), view),
+            (Some(place), Where::Panel { .. }) => serialize::title(place, read(at).as_ref(), view),
             (None, _) => Default::default(),
         };
         let mut said = self.tells(
@@ -307,27 +307,27 @@ impl OnScreen {
         });
         let around = Drawing::of(before, index, pictures, told.picked.as_ref());
         if unfolded.is_some() {
-            said["view"] = json!(view.map(|view| drawn::whole(view, &around)));
+            said["view"] = json!(view.map(|view| serialize::whole(view, &around)));
             return said;
         }
         let is_a_page = self.on.is_a_page();
         if is_a_page {
-            said["picks"] = json!(drawn::picks(before, &around));
+            said["picks"] = json!(serialize::picks(before, &around));
         }
         let below = is_a_page.then(|| before.below_the_top());
         let below = below.as_ref().unwrap_or(before);
         let Some(view) = view.map(|_| below) else {
-            said["view"] = json!(drawn::still_open(below, &around));
+            said["view"] = json!(serialize::still_open(below, &around));
             return said;
         };
         if is_a_page || told.search.is_some() {
-            let first = drawn::first(view).filter(|_| !told.typed.is_empty());
+            let first = serialize::first(view).filter(|_| !told.typed.is_empty());
             said["first"] = json!(first.map(text_of));
-            said["view"] = drawn::whole(view, &around);
+            said["view"] = serialize::whole(view, &around);
             return said;
         }
         let asked = self.asked.as_deref().and_then(read);
-        let drawn = drawn::page(view, &around, asked.as_ref());
+        let drawn = serialize::page(view, &around, asked.as_ref());
         let goes_on = drawn.sum.is_none() && !matches!(view, View::Nothing { .. });
         said["view"] = drawn.view;
         said["sum"] = json!(drawn.sum);
@@ -552,7 +552,7 @@ impl Panel {
     fn told_on(&mut self, index: &Index) -> Option<Told> {
         let typed = self.on.as_ref()?.typed.clone();
         let page = Told::on_a_step(self.step.now());
-        let fills_the_page = page.view().is_some_and(drawn::fills_the_page);
+        let fills_the_page = page.view().is_some_and(serialize::fills_the_page);
         let search = self.step.here().filter(|_| !fills_the_page);
         let search = search.and_then(|its| its.around.search.clone());
         let (now, typed) = match self.found.as_ref().map(LiveQuery::now) {

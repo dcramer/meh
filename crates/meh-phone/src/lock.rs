@@ -1,4 +1,4 @@
-use crate::ask::Asked;
+use crate::commands::Asked;
 use meh_link::keys::replace_private;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};

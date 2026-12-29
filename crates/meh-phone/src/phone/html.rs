@@ -1,5 +1,5 @@
 use super::{Actor, Done};
-use crate::{paired, panel::html_page::Confirmed, writing};
+use crate::{drafts, paired, panel::html_page::Confirmed};
 use meh_client::{
     drafts::Of,
     formatting::sentence,
@@ -195,7 +195,7 @@ impl Actor {
     ) {
         *self.draft_generations.entry(Of::New).or_default() += 1;
         self.board.replace_prompt(&text, source, project.is_none());
-        self.tell_each(writing::replaced(&self.board, &Of::New, &text));
+        self.tell_each(drafts::replaced(&self.board, &Of::New, &text));
         match project {
             Some(project) => self.starting.go_to(&self.board.index, project),
             None => self.starting.choose_project(),

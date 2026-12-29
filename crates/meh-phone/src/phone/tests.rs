@@ -1,5 +1,5 @@
 use super::*;
-use crate::{older_drafts, panel::overview::is_only_for_a_computer};
+use crate::{draft_migration, panel::overview::is_only_for_a_computer};
 use meh_client::{
     empty_states::{Moment, say},
     link::needs_a_newer_mehd,
@@ -826,7 +826,7 @@ fn what_an_older_app_left_waiting_is_taken_over_once() {
     let outgoing = json!({"thread": thread, "message": MessageId::made_at(5), "text": "One"});
     let old = json!({"typed": {"new": "Then this"}, "outbox": [outgoing]});
     std::fs::remove_dir_all(drafts::folder(&bench.home)).ok();
-    let file = older_drafts::file(&bench.home);
+    let file = draft_migration::file(&bench.home);
     std::fs::write(&file, old.to_string()).expect("the old file");
     let folder = outbox::folder(&bench.home);
     let waits = |home: &Path| {
@@ -1965,7 +1965,7 @@ fn mock_mode_connects_in_memory_and_forgets_without_touching_disk() {
         None,
         "mock mode never writes drafts to disk"
     );
-    let older = older_drafts::file(&bench.home);
+    let older = draft_migration::file(&bench.home);
     std::fs::write(&older, b"{}").expect("a file");
     bench.actor.told(Told::Refused("it was removed".into()));
     assert!(older.exists(), "a demo leaves what's yours alone");

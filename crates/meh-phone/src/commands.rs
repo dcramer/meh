@@ -3,10 +3,10 @@ use crate::{
     menu::Pick,
     panel::{
         self, Click,
-        large::{Opens as OpensThing, ShownId},
+        expanded_item::{Opens as OpensThing, ShownId},
         overview::Listing,
     },
-    profiles::adding,
+    profiles::create,
     sign_ins::{BackFromChatGpt, ToAnAgent},
     skills,
     usage::ShownBy,
@@ -267,9 +267,9 @@ pub enum Ask {
     UpdateAgent {
         harness: String,
     },
-    AddFoundProfile(adding::Found),
-    AddKeyProfile(adding::WithAKey),
-    AddProviderProfile(adding::AtAProvider),
+    AddFoundProfile(create::Found),
+    AddKeyProfile(create::WithAKey),
+    AddProviderProfile(create::AtAProvider),
     LookAtKey {
         #[serde(default)]
         key: Option<KeyId>,
@@ -289,7 +289,7 @@ pub enum Ask {
         heard: String,
         on: bool,
     },
-    AddCloudProfile(adding::InACloud),
+    AddCloudProfile(create::InACloud),
     StartAgentSignIn(ToAnAgent),
     SendAgentSignInCode {
         code: String,

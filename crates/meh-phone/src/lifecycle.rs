@@ -1,4 +1,4 @@
-use crate::last::Last;
+use crate::session_state::Last;
 use meh_client::{
     client_state::ClientState,
     presence::PresenceTracker,

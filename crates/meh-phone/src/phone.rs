@@ -7,39 +7,38 @@ mod project_icons;
 mod screens;
 
 use crate::{
-    ask::{Ask, Asked, PageOf, WhileLocked},
-    handed::AllHanded,
+    commands::{Ask, Asked, PageOf, WhileLocked},
+    device_model::name_to_pair_with,
+    downloads::Savings,
+    drafts::Writing,
     keys::{self, Keys},
-    last::{self, Last},
+    lifecycle::You,
     load::DeviceLoad,
     lock::{self, Lock, Moment},
     models::{self, Models},
-    naming::name_to_pair_with,
+    new_thread::Starting,
+    notification_reply::{FromOutside, Outside},
     notifications::Notifications,
-    outside::{FromOutside, Outside},
     paired,
     panel::{
         Panel,
+        expanded_item::{Large, ShownId},
         html_page::HtmlView,
-        large::{Large, ShownId},
     },
     profiles,
-    savings::Savings,
     screens::{
-        Eye, Screens, Which,
-        glass::{Does as OnGlass, Glass, Wants as FromGlass},
-        locked,
+        Eye, Screens, Which, locked,
+        viewport::{Does as OnGlass, Glass, Wants as FromGlass},
     },
+    session_state::{self, Last},
     sign_ins::{self, Goes, ISNT_OPEN, SignIns},
     skills,
     speech::{Speech, YourWords},
-    starting::Starting,
+    temp_files::AllHanded,
     toasts::PhoneToasts,
     todos,
     usage::Usage,
     view,
-    writing::{self, Writing},
-    you::You,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use jiff::tz::TimeZone;
@@ -431,7 +430,7 @@ impl Actor {
             words: YourWords::default(),
             fence: Arc::new(Mutex::new(fence)),
             lock: Lock::load(lock::file(&home)),
-            you: You::were_in(Last::load(last::file(&home))),
+            you: You::were_in(Last::load(session_state::file(&home))),
             told_new: None,
             large: None,
             attachments: Attachments::default(),
@@ -1135,7 +1134,7 @@ impl Actor {
             Ask::Detach { key, file } => {
                 if let Some(of) = Of::keyed(&key) {
                     self.board.detaches(&of, file);
-                    self.tell(writing::attached(&self.board, &of));
+                    self.tell(crate::drafts::attached(&self.board, &of));
                 }
             }
             Ask::InFront => {

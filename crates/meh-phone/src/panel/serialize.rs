@@ -1,4 +1,4 @@
-use crate::panel::large::ShownId;
+use crate::panel::expanded_item::ShownId;
 use meh_client::{
     attachments,
     files::{

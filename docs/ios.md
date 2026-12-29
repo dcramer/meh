@@ -28,7 +28,7 @@ On purpose. Anything else that differs is a bug.
 - **The GPU is refused in the background.** The speech model is let go then, and the text is made once the app is back.
 - **SwiftUI's `TextField` never offers Paste for a picture.** So the message field is our own `UITextView`.
 - **Rust can't find the time zone** and takes UTC. The app tells it.
-- **Apps hear only "iPhone" as the device's name.** Apple's models are in `meh-phone/src/naming.rs`. Add new ones each autumn.
+- **Apps hear only "iPhone" as the device's name.** Apple's models are in `meh-phone/src/device_model.rs`. Add new ones each autumn.
 - **A notification has at most four actions,** and an answer given there goes only to the question it showed.
 - **An icon that Rust names** must be in the desktop's Lucide pack or `Assets.xcassets/Icons`, unless an extension brings it.
 

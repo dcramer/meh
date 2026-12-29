@@ -15,7 +15,7 @@ fn was_away(bench: &mut Bench, minutes: u64) {
         "thread": bench.actor.page.thread(), "is_covered": false,
         "left_ms": now_ms() - minutes * 60_000, "used_ms": 1,
     });
-    let file = last::file(&bench.home);
+    let file = session_state::file(&bench.home);
     std::fs::write(&file, kept.to_string()).unwrap();
     bench.actor.you.remembers(Last::load(file));
     bench.heard();
@@ -175,7 +175,7 @@ fn a_phone_that_was_closed_opens_the_thread_it_had() {
     bench
         .actor
         .you
-        .remembers(Last::load(last::file(&bench.home)));
+        .remembers(Last::load(session_state::file(&bench.home)));
     let last = |bench: &mut Bench| viewed(bench)["last"].clone();
     let is = json!({"thread": thread, "covered": false});
     assert_eq!(last(&mut bench), is);

@@ -1,4 +1,4 @@
-use crate::older_drafts::{self, OlderDrafts};
+use crate::draft_migration::{self, OlderDrafts};
 use meh_client::{
     client_state::Stores,
     drafts::{self, Of},
@@ -23,14 +23,14 @@ const LOCAL_BYTES: u64 = 100_000_000;
 pub fn stores_in(home: &Path) -> io::Result<Stores> {
     let stores = Stores::open_after(home, |outbox| older_drafts(home, outbox))?;
     if drafts::folder(home).exists() {
-        let _ = std::fs::remove_file(older_drafts::file(home));
+        let _ = std::fs::remove_file(draft_migration::file(home));
     }
     stores.local.set_most(LOCAL_BYTES);
     Ok(stores)
 }
 
 fn older_drafts(home: &Path, outbox: &mut Outbox) -> Result<Vec<(Of, String)>, String> {
-    let file = older_drafts::file(home);
+    let file = draft_migration::file(home);
     let mut older = OlderDrafts::load(&file).map_err(|error| error.to_string())?;
     if older.waits_for_a_gateway() {
         let paired = kept_in(home).ok_or("this phone isn't paired")?;
@@ -133,7 +133,7 @@ mod tests {
     #[test]
     fn what_an_older_app_kept_is_asked_for_again_if_it_cant_be_read() {
         let home = meh_testing::TestDir::new();
-        let file = older_drafts::file(&home);
+        let file = draft_migration::file(&home);
         std::fs::create_dir(&file).expect("it can't be read");
         let mut stores = stores_in(&home).expect("the rest opens");
         assert!(stores.drafts.couldnt_save().is_some());

@@ -1,4 +1,4 @@
-use super::gate::Gate;
+use super::pause_gate::Gate;
 use meh_proto::speech::{Heard, Trouble};
 use meh_speech::{Sound, Transcriber, without_words};
 use std::{

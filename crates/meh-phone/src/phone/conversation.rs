@@ -1,7 +1,7 @@
 use super::{Actor, Done, ON_YOUR_COMPUTER, ToastKind, ToastWords};
 use crate::{
-    ask::Does, older_drafts, outside::FromOutside, panel::large::ShownId, starting::Starting,
-    writing,
+    commands::Does, draft_migration, new_thread::Starting, notification_reply::FromOutside,
+    panel::expanded_item::ShownId,
 };
 use meh_client::{
     answers::Answer,
@@ -48,7 +48,7 @@ impl Actor {
         if self.mock.is_some() {
             return;
         }
-        let _ = std::fs::remove_file(older_drafts::file(&self.home));
+        let _ = std::fs::remove_file(draft_migration::file(&self.home));
     }
 
     pub(super) fn attach(&mut self, id: Option<u64>, of: Of, name: String, brings: Brings) {
@@ -84,7 +84,7 @@ impl Actor {
         let kept = kept.map(|file| {
             self.board.attaches(&of, file);
             if !self.shut_out.is_shut_out() {
-                self.tell(writing::attached(&self.board, &of));
+                self.tell(crate::drafts::attached(&self.board, &of));
             }
             Value::Null
         });
@@ -93,7 +93,7 @@ impl Actor {
 
     fn put_back(&mut self, thread: ThreadId, words: &str) {
         self.board.puts_back(&Of::Thread(thread), words);
-        self.tell(writing::back(&Of::Thread(thread), words));
+        self.tell(crate::drafts::back(&Of::Thread(thread), words));
     }
 
     pub(super) fn answered(&mut self, answer: &Answer) {
@@ -105,7 +105,7 @@ impl Actor {
 
     pub(super) fn not_answered(&mut self, answer: &Answer, Problem { what, why, .. }: &Problem) {
         if let Some(words) = &answer.typed {
-            self.tell(writing::back(&Of::Thread(answer.thread), words));
+            self.tell(crate::drafts::back(&Of::Thread(answer.thread), words));
         }
         if let Some(id) = self.outside.ended(answer.question) {
             self.reply(Some(id), Err(format!("{what}: {why}")));
@@ -139,7 +139,7 @@ impl Actor {
             .sends(&mut self.board, answer, is_in_the_composer);
         match sent {
             Ok(()) if is_in_the_composer => {
-                self.tell_each(writing::taken(&self.board, &Of::Thread(thread), text));
+                self.tell_each(crate::drafts::taken(&self.board, &Of::Thread(thread), text));
             }
             Ok(()) => {}
             Err(why) => {
@@ -175,9 +175,11 @@ impl Actor {
     fn wants(&mut self, thread: ThreadId, wants: Wants, of: Option<ShownId>) {
         match wants {
             Wants::Unsent(changed) => self.unsent_changed(changed),
-            Wants::Answers { typed, .. } => {
-                self.tell_each(writing::taken(&self.board, &Of::Thread(thread), &typed))
-            }
+            Wants::Answers { typed, .. } => self.tell_each(crate::drafts::taken(
+                &self.board,
+                &Of::Thread(thread),
+                &typed,
+            )),
             Wants::Thread(thread) => self.go(thread),
             Wants::ThreadThing {
                 thread,
@@ -334,8 +336,8 @@ impl Actor {
         self.board.clear_prompt_source(&Of::New);
         self.starting.again(its.project, its.start);
         self.dirty = true;
-        self.tell(writing::back(&Of::New, &its.text));
-        self.tell(writing::attached(&self.board, &Of::New));
+        self.tell(crate::drafts::back(&Of::New, &its.text));
+        self.tell(crate::drafts::attached(&self.board, &Of::New));
         self.start_over(its.project);
     }
 
@@ -396,7 +398,7 @@ impl Actor {
         if self.page.write(&mut self.board, thread, written).is_none() {
             return self.reply(id, Err("That thread isn't there any more".into()));
         }
-        self.tell_each(writing::taken(&self.board, &of, text));
+        self.tell_each(crate::drafts::taken(&self.board, &of, text));
         self.flush();
         self.reply(id, Ok(Value::Null));
     }
@@ -456,7 +458,7 @@ impl Actor {
         self.starting = Starting::default();
         let started = self.page.start(&mut self.board, start, written);
         if started.is_some() {
-            self.tell_each(writing::taken(&self.board, &Of::New, text));
+            self.tell_each(crate::drafts::taken(&self.board, &Of::New, text));
             self.flush();
         }
         self.reply(id, Ok(json!(thread)));

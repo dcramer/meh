@@ -1,12 +1,11 @@
-mod choice;
+mod config;
 mod engine;
-mod gate;
-mod write;
+mod pause_gate;
+mod transcript_edit;
 
 use crate::phone::Ear;
-use choice::{Choice, Fetch, Pick, Row, has_the_neural_engine_for_it};
+use config::{Choice, Fetch, Pick, Row, has_the_neural_engine_for_it};
 use engine::{Engine, Listens, Opens, Order, opens_the_model};
-use gate::Gate;
 use meh_client::{
     formatting,
     speech::{Listener, Models, Vocabulary, why_not},
@@ -14,6 +13,7 @@ use meh_client::{
 use meh_link::release::FetchError;
 use meh_proto::speech::{Heard, Trouble};
 use meh_speech::{AudioChunk, Sound, process_audio};
+use pause_gate::Gate;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -199,7 +199,7 @@ impl Speech {
     }
 
     pub fn write(&self, asked: &str) -> Option<String> {
-        let write: write::Write = serde_json::from_str(asked).ok()?;
+        let write: transcript_edit::Write = serde_json::from_str(asked).ok()?;
         serde_json::to_string(&write.down(&locked(&self.words))).ok()
     }
 }

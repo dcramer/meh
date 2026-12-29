@@ -274,9 +274,9 @@ phone_build() {
 }
 
 look_start() {
-  cargo build --locked --quiet -p mehd -p meh-phone --bin mehd --bin meh-phone-look
+  cargo build --locked --quiet -p mehd -p meh-phone --bin mehd --bin meh-phone-seed
   host=${CARGO_TARGET_DIR:-$repo/target}/debug
-  node scripts/ios-look.mjs start "$host/mehd" "$host/meh-phone-look" "$@"
+  node scripts/ios-look.mjs start "$host/mehd" "$host/meh-phone-seed" "$@"
 }
 
 drop_left_simulators() {

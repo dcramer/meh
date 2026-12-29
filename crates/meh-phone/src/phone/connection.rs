@@ -1,12 +1,13 @@
 use super::{Actor, Done, ISNT_PAIRED, LEFT, Standing};
 use crate::{
-    last::{self, Last},
+    draft_migration,
     lock::{self, Lock},
     models::Models,
-    notifications, older_drafts, paired,
+    new_thread::Starting,
+    notifications, paired,
     panel::Panel,
+    session_state::{self, Last},
     sign_ins::SignIns,
-    starting::Starting,
 };
 use meh_client::{
     access_revoked::{AccessRevoked, AccessRevokedStore},
@@ -170,7 +171,8 @@ impl Actor {
         self.copies.moves_to(self.board.local());
         self.shut_out = AccessRevokedStore::open(&self.home);
         self.lock.turns_into(Lock::load(lock::file(&self.home)));
-        self.you.remembers(Last::load(last::file(&self.home)));
+        self.you
+            .remembers(Last::load(session_state::file(&self.home)));
         self.tell_drafts();
         self.set_standing(Standing::Unpaired);
         self.resume();
@@ -247,7 +249,7 @@ impl Actor {
                 self.starting = Starting::default();
                 self.models = Models::default();
                 if same_gateway
-                    && older_drafts::file(&self.home).exists()
+                    && draft_migration::file(&self.home).exists()
                     && let Ok(stores) = paired::stores_in(&self.home)
                 {
                     self.board.swap_stores(stores);
