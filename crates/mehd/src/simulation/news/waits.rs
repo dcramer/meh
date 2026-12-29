@@ -35,33 +35,6 @@ async fn two_waits_that_end_at_once_tell_the_same_news_once() {
 }
 
 #[tokio::test]
-async fn an_older_device_tells_again_after_a_wait_that_took_in_its_first_news() {
-    let its = Family::new().await;
-    let far = ThreadId::made_at(7);
-    let wait = wait_for(Awaited::Threads { threads: vec![far] });
-    let id = wait.id;
-    its.worker().wait(its.parent, wait).await.unwrap();
-    let news = || from_elsewhere(far, its.parent, None);
-    its.worker().put_news(news(), None).unwrap();
-    its.hears(1).await;
-    let ended = are_over(&[id], &[(far, 5)]);
-    its.worker().know(its.parent, ended).await.unwrap();
-    its.simulation.until_delivered(its.parent, 2).await;
-    its.simulation
-        .ends(LOCAL_DEVICE, its.parent, "Parent")
-        .await;
-
-    let again = Finished {
-        summary: "it went on, and this is new".into(),
-        ..news()
-    };
-    its.worker().put_news(again, None).unwrap();
-    its.hears(2).await;
-    let words = its.next_words_to(its.parent).await;
-    assert!(words.contains("this is new"), "{words}");
-}
-
-#[tokio::test]
 async fn a_woken_subthread_in_line_isnt_over() {
     let its = Family::new().await;
     its.simulation

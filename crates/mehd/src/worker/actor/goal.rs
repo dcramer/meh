@@ -97,7 +97,6 @@ impl Item {
     fn for_the_goal(goal: &Goal) -> Self {
         Self {
             id: format!("{GOAL_TURN}:{}", new_uuid()),
-            place: u64::MAX,
             body: Body::Goal {
                 text: goes_on(goal),
             },

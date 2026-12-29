@@ -487,39 +487,6 @@ async fn a_wait_that_ends_takes_in_news_about_the_same_also_if_it_comes_later() 
 }
 
 #[tokio::test]
-async fn an_older_device_tells_again_after_a_wait_that_began_once_its_first_news_was_heard() {
-    let its = Family::new().await;
-    let [far, other] = [7, 8].map(ThreadId::made_at);
-    let news = || from_elsewhere(far, its.parent, None);
-    its.worker().put_news(news(), None).unwrap();
-    its.hears(1).await;
-    its.next_words_to(its.parent).await;
-    let wait = wait_for(Awaited::Threads {
-        threads: vec![far, other],
-    });
-    let id = wait.id;
-    its.worker().wait(its.parent, wait).await.unwrap();
-    its.simulation
-        .ends(LOCAL_DEVICE, its.parent, "Parent")
-        .await;
-    let ended = are_over(&[id], &[(far, 5), (other, 9)]);
-    its.worker().know(its.parent, ended).await.unwrap();
-    its.simulation.until_delivered(its.parent, 3).await;
-    its.simulation
-        .ends(LOCAL_DEVICE, its.parent, "Parent")
-        .await;
-
-    let again = Finished {
-        summary: "it went on, and this is new".into(),
-        ..news()
-    };
-    its.worker().put_news(again, None).unwrap();
-    its.hears(2).await;
-    let words = its.next_words_to(its.parent).await;
-    assert!(words.contains("this is new"), "{words}");
-}
-
-#[tokio::test]
 async fn a_question_that_blocks_is_news_whatever_runs_in_the_background() {
     let its = Family::new().await;
     its.runs(false);
@@ -550,16 +517,6 @@ async fn deleting_a_subthread_in_line_is_news_also_if_it_had_finished_before() {
     its.worker().delete(its.child).await.unwrap();
     its.worker().settled().await;
     assert_eq!(its.hears(2).await[1].0, SubthreadEnd::Stopped);
-}
-
-#[tokio::test]
-async fn news_from_an_older_device_gets_an_id_when_it_arrives() {
-    let its = Family::new().await;
-    let news = from_elsewhere(ThreadId::made_at(7), its.parent, None);
-    its.worker().put_news(news, None).unwrap();
-    its.hears(1).await;
-    let words = its.next_words_to(its.parent).await;
-    assert_eq!(words.matches("subthread \"Far\"").count(), 1, "{words}");
 }
 
 #[tokio::test]

@@ -745,7 +745,6 @@ mod tests {
         };
         let item = Item {
             id: "1".into(),
-            place: 1,
             body: Body::Message {
                 message: MessageId::made_at(3),
                 content: vec![

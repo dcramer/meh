@@ -20,11 +20,11 @@ use meh_link::{
         Index, Listed, PutAway, ThreadCommand, UsableProfile, WorkerRequest,
         agents::{self, EVERY_DEVICE_TAKES, Has, Offered, has},
         files::{About, GetEnclosed},
-        gateway_rpc, with_families,
+        with_families,
         worker_rpc::{self, KnownComputer, KnownThread},
     },
     placement::{self, Computer},
-    rpc::{RpcError, RpcErrorKind, RpcResult, answer, answer_now, fine, written},
+    rpc::{RpcError, RpcResult, answer, answer_now, fine},
     shared::Where,
 };
 use meh_proto::{
@@ -121,7 +121,7 @@ pub async fn answers(agent: &AgentGateway, what: WorkerRequest) -> RpcResult {
         }
         WorkerRequest::Describe(describe) => agent.describe_thread(describe).await,
         WorkerRequest::Commits(commits) => agent.commits_of(commits).await,
-        WorkerRequest::Finished(finished) => pass_on_news(agent, finished).await,
+        WorkerRequest::Finished(finished) => agent.tell_parent(finished).await,
         WorkerRequest::Search(search) => {
             answer(search, async |its| {
                 agent.search(&its.search, its.in_group_of).await
@@ -230,16 +230,6 @@ fn usable_profiles(
         }
     };
     all.map(usable).collect()
-}
-
-async fn pass_on_news(agent: &AgentGateway, news: gateway_rpc::Finished) -> RpcResult {
-    let gives_up_when_told = news.finished.line.is_some();
-    match agent.tell_parent(news).await {
-        Err(gone) if gone.kind == RpcErrorKind::NoThread && !gives_up_when_told => {
-            written::<gateway_rpc::Finished>(())
-        }
-        answer => answer,
-    }
 }
 
 pub async fn enclosed(agent: &AgentGateway, asked: GetEnclosed) -> Result<(About, Body)> {

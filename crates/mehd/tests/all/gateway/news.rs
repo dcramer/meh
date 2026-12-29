@@ -1,6 +1,5 @@
 use super::*;
 use meh_link::api::Finished;
-use meh_proto::event::SubthreadEnd;
 use mehd::worker::NewThread;
 use tokio::task::AbortHandle;
 
@@ -192,38 +191,6 @@ async fn news_for_a_parent_you_deleted_is_dropped() {
     })
     .await;
     letters(&apart.here, <[_]>::is_empty).await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn an_older_device_sends_news_without_a_line_and_isnt_asked_to_keep_it() {
-    let mut apart = Apart::new().await;
-    apart.links().await;
-    let parent = apart.starts(&apart.there, "Parent", None).await;
-    apart.knows(parent).await;
-    let older = |parent| Finished {
-        from_chat: None,
-        thread: ThreadId::made_at(7),
-        parent,
-        title: "Old".into(),
-        summary: "It works.".into(),
-        end: SubthreadEnd::Finished,
-        waits_for_you: false,
-        line: None,
-        question: None,
-        from_project: None,
-        from_space: None,
-        shown: None,
-    };
-    let send = |parent| {
-        let finished = older(parent);
-        apart
-            .here
-            .ask(meh_link::api::gateway_rpc::Finished { finished })
-    };
-    send(parent).await.unwrap();
-    apart.hears(&apart.there, parent, &["Old"]).await;
-    let nobody = ThreadId::made_at(9);
-    send(nobody).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]

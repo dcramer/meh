@@ -125,7 +125,6 @@ pub enum GoesOn {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
     pub id: String,
-    pub place: u64,
     pub body: Body,
     pub starts: bool,
     pub is_doubtful: bool,
@@ -267,7 +266,7 @@ fn whats_coming(db: &Connection, thread: ThreadId, summary: &Summary) -> Result<
         return Ok(PendingOutcome::Nothing);
     }
     let mut query = db.prepare_cached(
-        "SELECT id, place, body, starts, doubtful, event FROM inbox
+        "SELECT id, body, starts, doubtful, event FROM inbox
          WHERE thread = ?1 AND state IN ('waiting', 'handed') AND starts",
     )?;
     let mut items = vec![];
@@ -463,10 +462,7 @@ fn send(db: &Connection, finished: Finished) -> Result<()> {
 
 fn put_news(db: &Connection, finished: Finished, work: Option<String>) -> Result<bool> {
     let parent = finished.parent;
-    let id = match finished.line {
-        Some(line) => over(finished.thread, line),
-        None => format!("over:{}:at:{}", finished.thread, crate::now_ms()),
-    };
+    let id = over(finished.thread, finished.line.unwrap_or_default());
     let (id, body, starts) = (
         Id::Is(id),
         Body::Over {
@@ -662,7 +658,7 @@ fn hear(db: &Connection, thread: &str, handover: &str) -> Result<()> {
     Ok(())
 }
 
-type Raw = (String, i64, String, bool, bool, Option<i64>);
+type Raw = (String, String, bool, bool, Option<i64>);
 
 fn raw(row: &Row<'_>) -> rusqlite::Result<Raw> {
     Ok((
@@ -671,14 +667,13 @@ fn raw(row: &Row<'_>) -> rusqlite::Result<Raw> {
         row.get(2)?,
         row.get(3)?,
         row.get(4)?,
-        row.get(5)?,
     ))
 }
 
 impl Store {
     pub fn waiting(&self, thread: ThreadId) -> Result<Vec<Item>> {
         let mut query = self.db.prepare_cached(
-            "SELECT id, place, body, starts, doubtful, event FROM inbox
+            "SELECT id, body, starts, doubtful, event FROM inbox
              WHERE thread = ?1 AND state = 'waiting'
              ORDER BY heard_as IS NULL, heard_as, place",
         )?;
@@ -688,7 +683,7 @@ impl Store {
 
     pub fn told_in(&self, thread: ThreadId, handover: &str) -> Result<Vec<Item>> {
         let mut query = self.db.prepare_cached(
-            "SELECT id, place, body, starts, doubtful, event FROM inbox
+            "SELECT id, body, starts, doubtful, event FROM inbox
              WHERE thread = ?1 AND body IS NOT NULL
              AND handover = ?2 AND state IN ('handed', 'heard')
              ORDER BY heard_as IS NULL, heard_as, place",
@@ -970,10 +965,7 @@ impl Store {
             let Ok(seen) = serde_json::from_str::<Seen>(&seen?) else {
                 continue;
             };
-            let is_the_same = match finished.line {
-                Some(line) => line <= seen.line,
-                None => self.is_the_first(thread, finished.thread, item.place)?,
-            };
+            let is_the_same = finished.line.unwrap_or_default() <= seen.line;
             let has_told =
                 finished.question.is_none() && (seen.needs_you || !finished.waits_for_you);
             if is_the_same && has_told {
@@ -983,23 +975,8 @@ impl Store {
         Ok(false)
     }
 
-    fn is_the_first(&self, thread: ThreadId, child: ThreadId, before: u64) -> Result<bool> {
-        let others = "SELECT NOT EXISTS (
-                 SELECT 1 FROM inbox WHERE thread = ?1 AND id GLOB ?2 AND place < ?3
-             )";
-        let (thread, its) = (thread.to_string(), format!("over:{child}:*"));
-        let first = self
-            .db
-            .query_row(others, params![thread, its, before as i64], |row| {
-                row.get(0)
-            })?;
-        Ok(first)
-    }
-
     pub fn has_news(&self, finished: &Finished) -> Result<bool> {
-        let Some(line) = finished.line else {
-            return Ok(false);
-        };
+        let line = finished.line.unwrap_or_default();
         let known = "SELECT EXISTS (SELECT 1 FROM inbox WHERE thread = ?1 AND id = ?2)";
         let its = [finished.parent.to_string(), over(finished.thread, line)];
         Ok(self.db.query_row(known, its, |row| row.get(0))?)
@@ -1093,10 +1070,9 @@ impl Item {
         sent.iter().any(is_it)
     }
 
-    fn read((id, place, body, starts, is_doubtful, event): Raw) -> serde_json::Result<Self> {
+    fn read((id, body, starts, is_doubtful, event): Raw) -> serde_json::Result<Self> {
         Ok(Self {
             id,
-            place: place as u64,
             body: serde_json::from_str(&body)?,
             starts,
             is_doubtful,
