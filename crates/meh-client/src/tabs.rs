@@ -812,6 +812,22 @@ impl Tabs {
         key
     }
 
+    pub fn open_in_split(&mut self, tab: Tab) -> Key {
+        if let Some(existing) = self.split.iter().find(|t| is_same_key(&t.key, &tab.key)) {
+            let key = existing.key.clone();
+            if self.at.as_ref().is_some_and(|cur| is_same_key(cur, &key)) {
+                self.go_home();
+            }
+            self.pin_preview(&key);
+            self.split_at = Some(key.clone());
+            self.main_at = None;
+            self.active_subthread = None;
+            return key;
+        }
+        let end = self.split.len();
+        self.open_split_at(tab, end)
+    }
+
     pub fn move_split(&mut self, key: &Key, to: usize) -> bool {
         let Some(from) = self.split.iter().position(|t| is_same_key(&t.key, key)) else {
             return false;
@@ -3207,5 +3223,35 @@ mod tests {
         assert!(!dedup.absorb_legacy_side());
         assert_eq!(dedup.main.len(), 2);
         assert_eq!(dedup.main_at, Some(Key::Tool("files".into())));
+    }
+
+    #[test]
+    fn open_in_split_moves_from_main_and_keeps_existing_split_position() {
+        let mut tabs = Tabs::default();
+        let files = tool("files");
+        let changes = tool("changes");
+        let terminal = tool("terminal");
+        tabs.open_in_main_at(files.clone(), 0);
+        tabs.open_split(changes.clone(), SplitOpen::Preview);
+        tabs.open_split(terminal.clone(), SplitOpen::Pinned);
+
+        let moved = tabs.open_in_split(files.clone());
+        assert_eq!(moved, files.key);
+        assert!(tabs.main.is_empty());
+        assert_eq!(tabs.main_at, None);
+        assert_eq!(
+            tabs.split.iter().map(|t| t.key.clone()).collect::<Vec<_>>(),
+            vec![changes.key.clone(), terminal.key.clone(), files.key.clone()]
+        );
+        assert_eq!(tabs.split_at, Some(files.key.clone()));
+
+        let kept = tabs.open_in_split(changes.clone());
+        assert_eq!(kept, changes.key);
+        assert!(!tabs.is_preview(&changes.key));
+        assert_eq!(
+            tabs.split.iter().map(|t| t.key.clone()).collect::<Vec<_>>(),
+            vec![changes.key.clone(), terminal.key, files.key]
+        );
+        assert_eq!(tabs.split_at, Some(changes.key));
     }
 }

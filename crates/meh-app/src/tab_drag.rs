@@ -748,18 +748,8 @@ impl Shell {
                         }
                         self.side.clicked = None;
                         self.side.subthreads = AllSubthreads::default();
-                        match self
-                            .side
-                            .tabs
-                            .open_split(tab.clone(), meh_client::tabs::SplitOpen::Pinned)
-                        {
-                            meh_client::tabs::OpenedIn::Main(key) => {
-                                self.finish_open_dropped_main(drag, key, window, cx);
-                            }
-                            meh_client::tabs::OpenedIn::Split(key) => {
-                                self.finish_open_dropped_split(drag, key, window, cx);
-                            }
-                        }
+                        let key = self.side.tabs.open_in_split(tab.clone());
+                        self.finish_open_dropped_split(drag, key, window, cx);
                     }
                     DragFrom::SplitTab => {}
                 }
