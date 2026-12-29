@@ -10,7 +10,7 @@ const STARTS_WITHIN_MS = 20_000;
 const GPU_ANSWERS_WITHIN_MS = 5_000;
 const GPU_FLAGS = ["--enable-features=Vulkan", "--use-angle=gl-egl"];
 const CLOSES_WITHIN_MS = 2_000;
-const COPIES_WITHIN_MS = 300;
+const FRAMES_ANSWER_WITHIN_MS = 300;
 const POINTS_WITHIN_MS = 1500;
 const MOVES_EVERY_MS = 30;
 const TOLD_WITHIN_MS = 300;
@@ -429,7 +429,6 @@ const pages = new Map();
 const lists = new Map();
 const frames = new Map();
 let shown = "[]";
-let copying;
 let lastUsed = Date.now();
 let lastTouched = 0;
 let lastScrolled = 0;
@@ -555,10 +554,23 @@ const watches = (link, page) => {
   return cast(link, page);
 };
 
-const hasCopied = (text) => {
-  if (!copying) return;
-  show({ screen: copying, copied: text });
-  copying = undefined;
+const answerCopy = (copy, text) => {
+  if (!copy?.page.pendingCopies.delete(copy)) return;
+  show({ screen: copy.page.id, ask: copy.ask, copied: text });
+};
+
+const copySelection = async (link, page, { cut, ask }) => {
+  const copy = { page, ask };
+  (page.pendingCopies ??= new Set()).add(copy);
+  const keys = inputs.key({ key: cut ? "x" : "c", held: { ctrl: true } });
+  await Promise.allSettled(keys.map(([method, params]) => link.ask(method, params, page.session)));
+  const handled = (session) => quietly(link.ask("Runtime.evaluate", { expression: "0" }, session));
+  const inside = [...frames.values()].filter((frame) => frame.page === page);
+  await Promise.all([
+    handled(page.session),
+    within(FRAMES_ANSWER_WITHIN_MS, Promise.all(inside.map(({ session }) => handled(session)))),
+  ]);
+  answerCopy(copy, "");
 };
 
 const closeLists = () => {
@@ -570,6 +582,7 @@ const closeLists = () => {
 };
 
 const pageOf = (session) => [...pages.values()].find((page) => page.session === session);
+const pageAround = (session) => pageOf(session) ?? [...frames.values()].find((frame) => frame.session === session)?.page;
 
 const agentIsAt = (page, { at, clicks }) => {
   const isAtWork = calls.size > 0 || Date.now() - lastCalled < TOLD_WITHIN_MS;
@@ -605,7 +618,10 @@ const hears = (link) => (method, params, session) => {
     const told = JSON.parse(params.payload);
     if (told.list) lists.set(session, params.executionContextId);
     else if (told.list === false) lists.delete(session);
-    if (told.copied !== undefined) hasCopied(told.copied);
+    if (told.copied !== undefined) {
+      const [oldest] = pageAround(session)?.pendingCopies ?? [];
+      answerCopy(oldest, told.copied);
+    }
     if (told.at) agentIsAt(pageOf(session), told);
     const page = told.title === undefined ? undefined : pageOf(session);
     if (page) {
@@ -616,10 +632,10 @@ const hears = (link) => (method, params, session) => {
     pages.get(params.targetId)?.film?.close();
     if (pages.delete(params.targetId)) tell();
   } else if (its?.type === "iframe" && method === "Target.attachedToTarget") {
-    frames.set(its.targetId, params.sessionId);
+    frames.set(its.targetId, { session: params.sessionId, page: pageAround(session) });
     quietly(isOurs(link, params.sessionId));
   } else if (method === "Target.detachedFromTarget") {
-    if (frames.get(params.targetId) === params.sessionId) frames.delete(params.targetId);
+    if (frames.get(params.targetId)?.session === params.sessionId) frames.delete(params.targetId);
   } else if (its?.type === "page" && method !== "Target.attachedToTarget") {
     const known = pages.get(its.targetId);
     const page = known ?? { id: its.targetId, wantsNext: true };
@@ -775,7 +791,7 @@ const isPointedAt = async (link, page, session, x, y, isOver) => {
     const { objectId } = await asks(all.objectId, isUnder, [x, y], false);
     if (!objectId) return NOTHING;
     const { node } = await link.ask("DOM.describeNode", { objectId }, session);
-    const inside = frames.get(node.frameId);
+    const inside = frames.get(node.frameId)?.session;
     if (inside) {
       const { model } = await link.ask("DOM.getBoxModel", { objectId }, session);
       const [left, top] = model.content;
@@ -855,11 +871,6 @@ const inputs = {
     ];
   },
   text: ({ text }) => [["Input.insertText", { text }]],
-  copy: ({ cut, screen }) => {
-    copying = screen;
-    setTimeout(hasCopied, COPIES_WITHIN_MS, "");
-    return inputs.key({ key: cut ? "x" : "c", held: { ctrl: true } });
-  },
 };
 
 createInterface({ input: screen }).on("line", (line) => {
@@ -887,6 +898,9 @@ createInterface({ input: screen }).on("line", (line) => {
     quietly(presses[about.button]?.(link, page));
   } else if (page.isReady && what === "go") {
     if (isWeb(about.to)) quietly(link.ask("Page.navigate", { url: about.to }, page.session));
+  } else if (page.isReady && what === "copy") {
+    lastTouched = Date.now();
+    copySelection(link, page, about);
   } else if (page.isReady) {
     if (what === "wheel" && isDragging()) return;
     if (what === "wheel") lastScrolled = Date.now();

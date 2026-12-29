@@ -15,6 +15,7 @@ const PAGE = `<!doctype html><title>ready</title>
 <input style="${at(300)}" value="some words">
 <input style="${at(340)}" type="password" value="a secret">
 <button style="${at(380)}" onclick="getSelection().selectAllChildren(document.body); document.execCommand('copy'); document.title = 'pressed'">Copy</button>
+<input style="${at(420)}" value="slow words" onkeydown="if (event.key === 'c') for (const began = Date.now(); Date.now() - began < 1000;);">
 <script>new MutationObserver(() => document.title = list.value + (document.querySelector("[popover]") ? " open" : " closed")).observe(document.documentElement, { childList: true })</script>`;
 
 const isBuiltFromFiles = () => {
@@ -250,6 +251,19 @@ const tests = ({ name, path }) => {
     click(395);
     await titled(page, "pressed");
     assert.deepEqual(said.slice(before).filter((it) => "copied" in it), []);
+  });
+
+  test("each copy gets its own words, also while the page is busy", async () => {
+    await open("slow");
+    const before = said.length;
+    for (const [ask, y] of [[1, 435], [2, 315], [3, 355]]) {
+      click(y);
+      key("a", { ctrl: true, meta: true });
+      use({ do: "copy", ask });
+    }
+    const answers = () => said.slice(before).filter((it) => "copied" in it);
+    await until(answers, (all) => all.length === 3);
+    assert.deepEqual(answers().map(({ ask, copied }) => [ask, copied]), [[1, "slow words"], [2, "some words"], [3, ""]]);
   });
 
   const pointsAt = async (y) => {
