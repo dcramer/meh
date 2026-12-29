@@ -206,3 +206,28 @@ fn a_repository_listed_before_goes_on_with_any_sign_in() {
     adds.apply(&mut state, 1).unwrap();
     assert_eq!(state.sign_in_use(ITS), SignInUse::Always);
 }
+
+#[test]
+fn an_extension_used_by_a_space_counts_as_used_on_its_device() {
+    let mut state = State::default();
+    let device = DeviceId::made_at(1);
+    let space = meh_proto::id::SpaceId::made_at(2);
+    let key = crate::keys::DeviceKey::generate().public();
+    let mut computer = Device::new("atlas".into(), DeviceKind::Computer, key);
+    computer.group = Some("Work".into());
+    state.devices.insert(device, computer);
+    state.spaces.insert(
+        space,
+        SpaceRef {
+            name: "Launch".into(),
+            group: Some("Work".into()),
+        },
+    );
+    let scope: ProjectScope = serde_json::from_value(json!({"group": "Work"})).unwrap();
+    let other: ProjectScope = serde_json::from_value(json!({"group": "Personal"})).unwrap();
+    state.extensions_used_in.insert("own:ext".into(), scope);
+    state.extensions_used_in.insert("own:other".into(), other);
+    assert!(state.uses(space, "own:ext"));
+    assert!(state.is_used_on(device, "own:ext"));
+    assert!(!state.is_used_on(device, "own:other"));
+}

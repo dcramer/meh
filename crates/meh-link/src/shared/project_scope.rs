@@ -838,8 +838,9 @@ impl State {
             return false;
         };
         let projects = self.projects.keys().copied().map(ThreadTarget::Project);
+        let spaces = self.spaces.keys().copied().map(ThreadTarget::Space);
         let chats = self.chats.keys().copied().map(ThreadTarget::Chat);
-        let mut all = projects.chain(chats);
+        let mut all = projects.chain(spaces).chain(chats);
         all.any(|target| {
             let group = self.group_of(target);
             group.is_some_and(|group| may_run_in(device, group).is_ok())

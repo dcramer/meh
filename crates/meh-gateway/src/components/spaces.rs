@@ -20,8 +20,9 @@ use meh_link::{
         SpaceSummary,
         spaces::{can_link, valid_links},
     },
+    placement,
     rpc::RpcError,
-    shared::{State as Settings, shares},
+    shared::State as Settings,
 };
 use meh_proto::id::{DeviceId, SpaceId, ThreadId};
 use std::{
@@ -58,17 +59,9 @@ pub fn find_editable(view: &View, space: SpaceId) -> Result<SpaceSummary> {
 }
 
 pub fn can_own(settings: &Settings, device: DeviceId, group: &Option<String>) -> Result<()> {
-    let name = settings.device_name(device);
     let its = settings.devices.get(&device);
     let its = its.ok_or_else(|| RpcError::from("that device was removed"))?;
-    let refused = match &its.group {
-        _ if its.suspended.is_some() => format!("{name} is blocked"),
-        _ if its.no_threads => format!("{name} doesn't run threads"),
-        _ if its.is_outdated() => its.has_to_update(),
-        Some(only) if !shares(group, &its.group) => format!("{name} is only for {only}"),
-        _ => return Ok(()),
-    };
-    Err(RpcError::from(refused).into())
+    placement::may_run_in(its, group).map_err(|why| RpcError::from(why).into())
 }
 
 pub fn edit(

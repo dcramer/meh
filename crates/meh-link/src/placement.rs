@@ -741,9 +741,6 @@ pub fn can_start_space(
     }
     runs_space(index, on, space)?;
     let device = state.device_name(on);
-    if !could_use_one_in(state, on, &its.group) {
-        return Err(format!("{device} is for another group").into());
-    }
     if !index
         .workers
         .get(&on)

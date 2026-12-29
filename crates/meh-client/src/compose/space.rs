@@ -15,12 +15,11 @@ use meh_proto::{
 };
 
 fn suits(index: &Index, its: &SpaceSummary, profile: ProfileId) -> bool {
-    let state = &index.state;
-    let Some(shared) = state.profiles.get(&profile) else {
+    let Some(shared) = index.state.profiles.get(&profile) else {
         return false;
     };
-    let is_in_its_group = shared.group.is_none() || shares(&its.group, &shared.group);
-    is_in_its_group && placement::why_off(index, Some(its.owner_device_id), profile).is_none()
+    shares(&its.group, &shared.group)
+        && placement::why_off(index, Some(its.owner_device_id), profile).is_none()
 }
 
 fn is_signed_in(index: &Index, its: &SpaceSummary, profile: ProfileId) -> bool {
