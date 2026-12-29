@@ -2724,7 +2724,7 @@ impl Render for Shell {
             .on_action(cx.listener(|shell, _: &Complete, window, cx| shell.complete(window, cx)))
             .capture_any_mouse_down(cx.listener(|shell, _, _, cx| {
                 shell.is_used(cx);
-                shell.prompt_enter_guard.on_non_enter();
+                shell.prompt_enter_guard.on_mouse_down();
                 shell.let_go_of_page(cx);
             }))
             .on_drag_move(

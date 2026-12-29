@@ -52,7 +52,6 @@ const LONG_PASTE: usize = 2_000;
 const MOST_ROWS: usize = 14;
 const REPEAT_FOLLOWS_RELEASE_WITHIN: Duration = Duration::from_millis(40);
 const FIRST_REPEAT_WITHIN: Duration = Duration::from_millis(1200);
-const HANDOFF_COOLDOWN: Duration = Duration::from_millis(600);
 
 #[derive(Default)]
 pub struct PromptEnterGuard {
@@ -65,7 +64,6 @@ pub struct PromptEnterGuard {
 impl PromptEnterGuard {
     pub fn arm(&mut self, now: Instant) {
         self.armed_at = Some(now);
-        self.pressed_at = Some(now);
         self.released_since_arm = false;
     }
 
@@ -82,8 +80,12 @@ impl PromptEnterGuard {
     }
 
     pub fn on_non_enter(&mut self) {
-        self.armed_at = None;
+        self.on_mouse_down();
         self.pressed_at = None;
+    }
+
+    pub fn on_mouse_down(&mut self) {
+        self.armed_at = None;
         self.released_since_arm = false;
     }
 
@@ -91,20 +93,14 @@ impl PromptEnterGuard {
         if self.armed_at.is_none() && !in_prompt_context {
             return false;
         }
-        let is_down = self
-            .pressed_at
-            .is_some_and(|at| now.duration_since(at) < FIRST_REPEAT_WITHIN);
+        let may_repeat = |at: Instant| now.duration_since(at) < FIRST_REPEAT_WITHIN;
+        let may_have_opened_it = self.armed_at.filter(|_| !self.released_since_arm);
+        let is_down =
+            self.pressed_at.is_some_and(may_repeat) || may_have_opened_it.is_some_and(may_repeat);
         let repeat_after_release = self
             .released_at
             .is_some_and(|at| now.duration_since(at) < REPEAT_FOLLOWS_RELEASE_WITHIN);
         if is_down || repeat_after_release {
-            self.pressed_at = Some(now);
-            return true;
-        }
-        if let Some(armed_at) = self.armed_at
-            && !self.released_since_arm
-            && now.duration_since(armed_at) < HANDOFF_COOLDOWN
-        {
             self.pressed_at = Some(now);
             return true;
         }
@@ -1469,6 +1465,27 @@ mod tests {
         assert!(guard.blocks_action(t0 + Duration::from_millis(50), true));
         guard.mark_held(t0 + Duration::from_millis(80));
         assert!(guard.blocks_action(t0 + Duration::from_millis(100), true));
+    }
+
+    #[test]
+    fn a_click_keeps_a_held_enter_blocked() {
+        let mut guard = PromptEnterGuard::default();
+        let t0 = Instant::now();
+        guard.arm(t0);
+        assert!(guard.blocks_action(t0 + Duration::from_millis(900), true));
+        guard.on_mouse_down();
+        assert!(guard.blocks_action(t0 + Duration::from_millis(930), true));
+        guard.release_enter(t0 + Duration::from_millis(950));
+        assert!(!guard.blocks_action(t0 + Duration::from_millis(1050), true));
+    }
+
+    #[test]
+    fn a_new_enter_counts_after_a_click() {
+        let mut guard = PromptEnterGuard::default();
+        let t0 = Instant::now();
+        guard.arm(t0);
+        guard.on_mouse_down();
+        assert!(!guard.blocks_action(t0 + Duration::from_millis(300), true));
     }
 
     #[test]
