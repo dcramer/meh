@@ -2,7 +2,7 @@ use super::{LATER, Mock, Pacing, World, fixtures::ThreadLog, parse, reply, skill
 use meh_client::link::{Told, unavailable};
 use meh_link::{
     api::{
-        Endpoint as _, News,
+        Endpoint as _, ErrorCode, News,
         permissions::{
             ApprovalAnswer, ApprovePermission, Asked, Asker, ChangedPermission, DeclinePermission,
             FORMAT, GetPermission, Line, PermissionQuestion, PermissionRequest, PermissionState,
@@ -22,6 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const MINUTE: u64 = 60_000;
 const CHANGED: &str = "It isn't the same as when you opened this, so nothing was done.";
+const TOO_OLD_TO_SHOW: &str = "this app can't show all of it. Update meh to answer";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Goes {
@@ -749,7 +750,13 @@ impl Mock {
                 if let Some(next) = asks.next() {
                     asks.question = next;
                 }
-                if hash != asks.question.hash || format < asks.question.format {
+                if format < asks.question.format {
+                    return Err(ClientError::Refused {
+                        code: ErrorCode::Refused,
+                        message: TOO_OLD_TO_SHOW.into(),
+                    });
+                }
+                if hash != asks.question.hash {
                     let changed = Some(ChangedPermission {
                         why: CHANGED.into(),
                         now: asks.question.clone(),

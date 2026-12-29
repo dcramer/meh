@@ -91,7 +91,7 @@ fn says_yes_to(
     looked: &ApprovePermission,
 ) -> Result<ApprovedRequest> {
     match approve::<Rename>(view, caller, request, looked)? {
-        Approved::Is(approved) => Ok(approved),
+        Approved::Is { request, .. } => Ok(request),
         _ => panic!("it asks again"),
     }
 }

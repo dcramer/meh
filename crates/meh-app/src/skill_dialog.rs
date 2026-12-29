@@ -703,13 +703,15 @@ impl Shell {
     }
 
     fn buttons_of_skill(&self, dialog: &SkillDialog, asks: Asks, cx: &mut Context<Self>) -> Div {
-        let leaves_off = matches!(asks, Asks::TurnOnOrLeaveOff | Asks::ApproveOrLeaveOff);
-        let of = leaves_off.then(|| dialog.of.clone());
         let its = &dialog.confirmation;
+        let is_closed = its.waits || its.is_over();
+        let leaves_off =
+            !is_closed && matches!(asks, Asks::TurnOnOrLeaveOff | Asks::ApproveOrLeaveOff);
+        let of = leaves_off.then(|| dialog.of.clone());
         let [leave, does] = asks.words();
         let question = dialog.question.as_ref();
         let does = question.map_or(does, |question| &question.button);
-        let leave = if its.is_over() { "Close" } else { leave };
+        let leave = if is_closed { "Close" } else { leave };
         let leave = ui::button("leave-skill", leave, Weight::Plain, cx);
         let leave = leave.on_click(cx.listener(move |shell, _, window, cx| {
             shell.dismiss(window, cx);

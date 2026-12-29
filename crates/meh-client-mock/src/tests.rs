@@ -670,3 +670,31 @@ async fn a_yes_to_some_skills_names_them_and_only_what_was_asked_can_be_read() {
     let says = "You turned on release-notes and db-migrate from acme/skills";
     assert!(matches!(last, EventKind::Note { text, .. } if text == says));
 }
+
+#[tokio::test]
+async fn an_older_format_is_refused_before_changed_even_when_hash_is_stale() {
+    let mock = Mock::new(Scenario::Permissions, Pacing::Instant);
+    let link = mock.link(Handle::current());
+    let index = link.index().await.unwrap();
+    let title = "Turn on 4 skills from acme/skills?";
+    let permission = index
+        .permissions
+        .iter()
+        .find_map(|(id, its)| (its.title == title).then_some(*id))
+        .unwrap();
+    let asked = link.ask(GetPermission { permission }).await.unwrap();
+    assert!(asked.format > 0);
+    let err = link
+        .tell(ApprovePermission {
+            permission,
+            hash: "stale".to_owned(),
+            format: asked.format - 1,
+            leaves_out: BTreeSet::new(),
+        })
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, ClientError::Refused { ref message, .. } if message.contains("Update meh")),
+        "{err:?}"
+    );
+}

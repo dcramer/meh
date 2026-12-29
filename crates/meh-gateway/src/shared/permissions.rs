@@ -183,7 +183,10 @@ impl AnyAction {
 }
 
 pub enum Approved {
-    Is(ApprovedRequest),
+    Is {
+        request: ApprovedRequest,
+        shown: BTreeSet<String>,
+    },
     Changed(PermissionQuestion),
     Moot(Moot),
 }
@@ -317,10 +320,17 @@ pub fn approve<A: GuardedAction>(
     if asked.hash != now.hash {
         return Ok(Approved::Changed(now));
     }
+    let shown: BTreeSet<_> = now
+        .question
+        .skills
+        .iter()
+        .map(|its| its.id.clone())
+        .collect();
     if asked.leaves_out.is_empty() {
-        return Ok(Approved::Is(
-            approved.with_approval(&approval, (hash, asked)),
-        ));
+        return Ok(Approved::Is {
+            request: approved.with_approval(&approval, (hash, asked)),
+            shown,
+        });
     }
     let action = narrowed(approval.action(), &now.question, &asked.leaves_out)?;
     let approval = Approval { action, ..approval };
@@ -331,9 +341,10 @@ pub fn approve<A: GuardedAction>(
     let hash = prompted::hash(approval.action(), request.revision(), &prompt);
     approved.is_now(&prompt);
     approved.leaves_some_out();
-    Ok(Approved::Is(
-        approved.with_approval(&approval, (hash, asked)),
-    ))
+    Ok(Approved::Is {
+        request: approved.with_approval(&approval, (hash, asked)),
+        shown,
+    })
 }
 
 fn narrowed<A: GuardedAction>(

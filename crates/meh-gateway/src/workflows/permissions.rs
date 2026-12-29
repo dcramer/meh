@@ -189,9 +189,8 @@ async fn approve_permission(
             }
         }
         let kind = handler_of(&request).ok_or_else(|| refused(NEWER))?;
-        let shown = shown_skills(kind, &view, &request);
-        let approved = match (kind.approve)(&view, &caller, &request, &asked)? {
-            Approved::Is(approved) => approved,
+        let (approved, shown) = match (kind.approve)(&view, &caller, &request, &asked)? {
+            Approved::Is { request, shown } => (request, shown),
             Approved::Changed(now) => {
                 let why = CHANGED.to_owned();
                 let changed = Some(ChangedPermission { why, now });
