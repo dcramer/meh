@@ -507,3 +507,109 @@ async fn a_projectless_space_coordinates_work_through_chat_subthreads() {
     assert_eq!(read_other["title"], "Gutter cleaning", "{read_other}");
     assert!(read_other.get("project").is_none(), "{read_other}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_space_sends_files_to_a_remote_chat_subthread() {
+    let remote = remote().await;
+    remote.net.works();
+    remote.ready().await;
+    let own = remote.net.own_local_device();
+    let own_id = own.own();
+    remote.is_signed_in(own_id).await;
+    tokio::spawn(remote.local_device.clone().follow());
+    tokio::spawn(remote.local_device.clone().bring_facts_to_threads());
+    tokio::spawn(
+        remote
+            .local_device
+            .clone()
+            .deliver_subthread_notifications(),
+    );
+    let enable = Change::Advanced {
+        limit: LimitChange::Spaces(true),
+        from: None,
+    };
+    change(&remote.app, [Asks::Set(enable)]).await;
+    let space = SpaceId::made_at(3);
+    remote
+        .app
+        .ask(CreateSpace {
+            id: space,
+            name: "Trips".into(),
+            owner_device_id: remote.worker,
+            group: None,
+            linked_projects: Default::default(),
+            icon: None,
+            brief: None,
+        })
+        .await
+        .unwrap();
+    let first = SendToSpace {
+        space,
+        id: MessageId::made_at(1),
+        content: vec![Block::text("Plan Kyoto")],
+        profile: Some(remote.profile),
+        choice: Some(ModelChoice {
+            model: "m".into(),
+            effort: None,
+        }),
+        seen: None,
+    };
+    let thread = remote.app.ask(first).await.unwrap().thread;
+    settled(remote.local_device.worker()).await;
+    let chat = remote.net.gateway.index().state.chat_in(&None).unwrap();
+    let ready = async || {
+        let index = remote.net.gateway.index();
+        index.threads.contains_key(&thread)
+            && index
+                .workers
+                .get(&own_id)
+                .is_some_and(|info| info.online && info.takes_chat(chat))
+            && remote.local_device.state().chat_for(space) == Some(chat)
+    };
+    meh_testing::until(ready, |ready| *ready).await;
+
+    let spaces_dir = remote.net.dir.join("gpu-01/spaces").join(space.to_string());
+    fs::write(spaces_dir.join("files/itinerary.txt"), "Day 1: Arashiyama").unwrap();
+
+    let tools = Tools::new();
+    tools.connect(remote.local_device.clone());
+    let own_name = remote.net.gateway.index().state.device_name(own_id);
+    let started = soon(tools.run(
+        thread,
+        "thread_start",
+        json!({
+            "prompt": "Book trains",
+            "title": "Train tickets",
+            "on": own_name,
+        }),
+    ))
+    .await
+    .unwrap();
+    let started: Value = serde_json::from_str(&started).unwrap();
+    let child: ThreadId = started["id"].as_str().unwrap().parse().unwrap();
+    let is_remote = async || {
+        let index = remote.net.gateway.index();
+        index
+            .threads
+            .get(&child)
+            .is_some_and(|its| its.worker == own_id && !its.summary.now().is_running())
+    };
+    meh_testing::until(is_remote, |done| *done).await;
+
+    let sent = soon(tools.run(
+        thread,
+        "thread_send",
+        json!({
+            "thread": child.to_string(),
+            "message": "Use this itinerary",
+            "files": ["files/itinerary.txt"],
+        }),
+    ))
+    .await
+    .unwrap();
+    let sent: Value = serde_json::from_str(&sent).unwrap();
+    assert_eq!(sent["sent"], true, "{sent}");
+    settled(own.worker()).await;
+    let saw_file = async || told(&own, child).contains("itinerary.txt");
+    meh_testing::until(saw_file, |saw| *saw).await;
+}

@@ -479,7 +479,7 @@ impl Tools {
                     let enroll = !waits_for_you.is_some_and(WaitsForYou::needs_a_person);
                     (sent(to, waits_for_you, enroll && is_child), enroll, None)
                 } else {
-                    let transfer = offer(local_device, thread, target, files).await?;
+                    let transfer = offer(local_device, thread, listed.target, files).await?;
                     let command = ThreadCommand::Send {
                         id: Some(id),
                         content: vec![words],
