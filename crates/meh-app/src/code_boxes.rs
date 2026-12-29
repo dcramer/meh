@@ -1,5 +1,5 @@
 use crate::{
-    look::{Look, MONO},
+    theme::{AppTheme, MONO},
     ui,
 };
 use gpui_kit::{component::input::InputState, prelude::FluentBuilder as _, *};
@@ -39,7 +39,7 @@ pub fn clear(field: &Entity<InputState>, window: &mut Window, cx: &mut App) {
 
 pub fn render(
     field: &Entity<InputState>,
-    look: &Look,
+    look: &AppTheme,
     is_inverted: bool,
     window: &Window,
     cx: &App,

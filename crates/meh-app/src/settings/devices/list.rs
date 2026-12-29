@@ -1,7 +1,6 @@
 use super::{CANT_UPDATE, joined, load::says};
 use crate::{
     logos,
-    look::look,
     rows::group,
     settings::{
         search::Search,
@@ -9,6 +8,7 @@ use crate::{
     },
     shell::{At, Shell},
     table::{Table, TableRow, small, title},
+    theme::look,
     ui,
 };
 use gpui_kit::prelude::FluentBuilder as _;

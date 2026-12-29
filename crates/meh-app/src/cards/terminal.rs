@@ -1,8 +1,8 @@
 use super::{CardEvent, OpenCard, OpenCardArgs, RenderCardCtx, watch};
 use crate::{
-    hub::Hub,
-    launching::shown_once_drawn,
+    app_state::AppState,
     shell::Shell,
+    startup_trace::shown_once_drawn,
     terminal::Terminal,
     ui::{self, Weight, sentence},
 };
@@ -16,7 +16,7 @@ use meh_proto::{
 
 struct TerminalView {
     thread: ThreadId,
-    hub: Entity<Hub>,
+    hub: Entity<AppState>,
     terminal: Option<Entity<Terminal>>,
     starting: Option<Task<()>>,
     trouble: Option<String>,
@@ -31,7 +31,7 @@ impl EventEmitter<CardEvent> for TerminalView {}
 impl TerminalView {
     fn new(
         thread: ThreadId,
-        hub: Entity<Hub>,
+        hub: Entity<AppState>,
         quiet: bool,
         window: &mut Window,
         cx: &mut Context<Self>,

@@ -1,5 +1,5 @@
 use super::{Did, Holds, Screen, paint::tones};
-use crate::{look::look, names::Named as _, rows, ui};
+use crate::{rows, theme::look, ui, ui_inspector::Named as _};
 use gpui_kit::*;
 use meh_link::api::Input;
 use meh_screens::{

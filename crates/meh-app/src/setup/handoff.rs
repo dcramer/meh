@@ -1,9 +1,9 @@
 use crate::{
-    hub::Status,
-    look::look,
+    app_state::Status,
     setup::{Step, terminal_box},
     shell::{At, Shell},
     terminal::Terminal,
+    theme::look,
     ui::{self, Hangs as _, Weight, busy, field, text},
 };
 use gpui_kit::*;

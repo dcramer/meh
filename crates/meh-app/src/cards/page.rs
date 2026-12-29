@@ -1,5 +1,5 @@
 use super::{CardEvent, HEAVY_BYTES, OpenCard, OpenCardArgs, RenderCardCtx, WebSurface, watch};
-use crate::{fence, hub::Hub, panel::Region, shell::Shell, ui, web::Web};
+use crate::{app_state::AppState, panel::Region, shell::Shell, ui, web::Web, webview_sandbox};
 use gpui_kit::{
     component::input::{InputEvent, InputState},
     *,
@@ -34,7 +34,7 @@ type Loading = Arc<Mutex<Option<LoadTrace>>>;
 
 struct PageView {
     thread: ThreadId,
-    hub: Entity<Hub>,
+    hub: Entity<AppState>,
     url: String,
     web: Rc<Web>,
     bounds: Region,
@@ -67,7 +67,7 @@ fn take_shortcut(
 impl PageView {
     fn new(
         live: LiveSessions,
-        hub: Entity<Hub>,
+        hub: Entity<AppState>,
         thread: ThreadId,
         url: String,
         only_leads_out: bool,
@@ -81,7 +81,7 @@ impl PageView {
         let serves = loading.clone();
         cx.spawn_in(window, async move |view, cx| {
             let mut context = None;
-            let builder = fence::outside(&mut context).with_incognito(true);
+            let builder = webview_sandbox::outside(&mut context).with_incognito(true);
             #[cfg(not(target_os = "macos"))]
             let builder = builder.with_background_color((0xff, 0xff, 0xff, 0xff));
             let builder = builder
@@ -190,7 +190,7 @@ impl PageView {
             .child(back)
             .child(reload)
             .child(
-                crate::names::field("Address", ui::input(&self.field).aria_label("Address"))
+                crate::ui_inspector::field("Address", ui::input(&self.field).aria_label("Address"))
                     .flex_1()
                     .min_w_0(),
             )

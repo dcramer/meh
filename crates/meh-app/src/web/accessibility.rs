@@ -1,4 +1,4 @@
-use super::holder::Holder;
+use super::hit_test_view::Holder;
 use objc2::{
     msg_send,
     rc::Retained,

@@ -1,7 +1,7 @@
 mod platform;
 mod window;
 
-use crate::{ActualSize, ZoomIn, ZoomOut, hub::hub, titlebar};
+use crate::{ActualSize, ZoomIn, ZoomOut, app_state::hub, titlebar};
 use gpui_kit::*;
 use std::{cell::Cell, rc::Rc};
 

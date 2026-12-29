@@ -2,22 +2,21 @@
 #[path = "../../src/web/accessibility.rs"]
 mod accessibility;
 #[cfg(target_os = "macos")]
-#[path = "../../src/web/around.rs"]
+#[path = "../../src/web/clip_rects.rs"]
 #[expect(dead_code, reason = "the app has the rest")]
-mod around;
+mod clip_rects;
 #[path = "../../src/web/crashes.rs"]
 mod crashes;
-#[path = "../../src/fence.rs"]
-#[expect(dead_code, unused_imports, reason = "the app has the rest")]
-mod fence;
 #[cfg(target_os = "macos")]
-#[path = "../../src/web/holder.rs"]
-mod holder;
+#[path = "../../src/web/hit_test_view.rs"]
+mod hit_test_view;
+#[path = "../../src/webview_sandbox.rs"]
+#[expect(dead_code, unused_imports, reason = "the app has the rest")]
+mod webview_sandbox;
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 #[cfg_attr(target_os = "macos", path = "mac.rs")]
 mod window;
 
-use fence::Reaches;
 use meh_proto::content::frame::{Hosts, policy};
 use std::{
     cell::RefCell,
@@ -30,6 +29,7 @@ use std::{
     task::{Context, Poll, Waker},
     time::{Duration, Instant},
 };
+use webview_sandbox::Reaches;
 use window::{NeverShown, close, crashes_now, never_shown, turns};
 use wry::{WebView, http::Response};
 
@@ -197,7 +197,7 @@ const PICTURE: &str = "<svg xmlns='http://www.w3.org/2000/svg' width='1' height=
 
 fn shows(reaches: Reaches, asks: &[&str], parent: &NeverShown, page: &str) -> WebView {
     let mut context = None;
-    let inside = finishes(fence::inside(reaches, &mut context));
+    let inside = finishes(webview_sandbox::inside(reaches, &mut context));
     assert!(inside.is_closed);
     let told = Rc::new(RefCell::new(Vec::new()));
     let hears = told.clone();
@@ -228,7 +228,7 @@ fn shows(reaches: Reaches, asks: &[&str], parent: &NeverShown, page: &str) -> We
         .build_as_child(parent)
         .unwrap();
     #[cfg(target_os = "linux")]
-    fence::close_ways_out(&view, &inside.rules.unwrap()).unwrap();
+    webview_sandbox::close_ways_out(&view, &inside.rules.unwrap()).unwrap();
     for expected in ["picture", "ran, WebRTC is undefined"] {
         waits_for(expected, || {
             let told = told.borrow();
@@ -283,15 +283,18 @@ fn a_page_that_crashed_says_so_and_loads_again() {
     let told = Rc::new(RefCell::new(Vec::new()));
     let [hears, crashes] = [told.clone(), told.clone()];
     let mut context = None;
-    let builder = finishes(fence::inside(Reaches::WhatACardNames, &mut context))
-        .builder
-        .with_custom_protocol("meh".into(), |_, _| {
-            let page = "<!doctype html><script>window.ipc.postMessage('ready')</script>";
-            let answer = Response::builder().header("Content-Type", "text/html");
-            answer.body(page.as_bytes().into()).unwrap()
-        })
-        .with_ipc_handler(move |said| hears.borrow_mut().push(said.into_body()))
-        .with_url(ADDRESS);
+    let builder = finishes(webview_sandbox::inside(
+        Reaches::WhatACardNames,
+        &mut context,
+    ))
+    .builder
+    .with_custom_protocol("meh".into(), |_, _| {
+        let page = "<!doctype html><script>window.ipc.postMessage('ready')</script>";
+        let answer = Response::builder().header("Content-Type", "text/html");
+        answer.body(page.as_bytes().into()).unwrap()
+    })
+    .with_ipc_handler(move |said| hears.borrow_mut().push(said.into_body()))
+    .with_url(ADDRESS);
     let crashed = move || crashes.borrow_mut().push("crashed".to_owned());
     let view = crashes::build(&parent, builder, crashed).unwrap();
     let hears = |all: &[&str]| waits_for(&all.join(", "), || (*told.borrow() == all).then_some(()));
@@ -308,7 +311,11 @@ fn a_screen_reader_finds_the_page() {
     let shown = never_shown();
     let reader = window::ScreenReader::on(&shown);
     let mut context = None;
-    let builder = finishes(fence::inside(Reaches::WhatACardNames, &mut context)).builder;
+    let builder = finishes(webview_sandbox::inside(
+        Reaches::WhatACardNames,
+        &mut context,
+    ))
+    .builder;
     let view = builder.with_html("<button>Send</button>");
     let view = view.build_as_child(&shown).unwrap();
     waits_for("the page's accessible content", || {
@@ -333,7 +340,7 @@ fn a_page_only_gets_to_a_host_its_connector_named() {
     };
     let reaches = |asks: &[&str]| shown_in(Reaches::WhatACardNames, asks, &page);
     assert!(!reaches(&[NAMED]), "nobody opened it");
-    let gate = fence::gates().open(vec![NAMED.to_owned()]);
+    let gate = webview_sandbox::gates().open(vec![NAMED.to_owned()]);
     assert!(reaches(&[NAMED]), "its connector named it");
     let hinted = shown_in(Reaches::WhatACardNames, &[NAMED], HINTS);
     assert!(!hinted, "the rules let no hint out");

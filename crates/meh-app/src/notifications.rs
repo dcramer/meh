@@ -1,15 +1,15 @@
+mod active_updates;
 mod security;
 mod todos;
-mod underway;
 
 use self::todos::Place;
 use crate::{
-    look::look,
-    names::Named as _,
-    over::Over,
+    overlays::Overlay,
     rows::{segment, segments},
     shell::{At, Shell},
+    theme::look,
     ui::{self, Lit as _, Ring as _, heading},
+    ui_inspector::Named as _,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -161,7 +161,7 @@ impl Shell {
         let look = look(cx);
         let hub = self.hub.read(cx);
         let news = notifications::news(&hub.index, hub.device);
-        let is_open = matches!(self.over, Some(Over::Notifications(_)));
+        let is_open = matches!(self.over, Some(Overlay::Notifications(_)));
         let updating = meh_client::active_updates::mark(&self.underway(cx));
         let says = match news {
             Some(State::NeedsYou) => "Inbox, needs you",
@@ -171,7 +171,7 @@ impl Shell {
         };
         let (mark, edge) = match news {
             Some(state) => (Some(ui::mark(state, false, &look, cx)), 3.),
-            None => (updating.map(|mark| underway::ring(mark, &look)), 1.),
+            None => (updating.map(|mark| active_updates::ring(mark, &look)), 1.),
         };
         ui::icon_button("bell", "bell", says, &self.holes, cx)
             .relative()
@@ -193,12 +193,12 @@ impl Shell {
     }
 
     pub fn show_unread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if matches!(self.over, Some(Over::Notifications(_))) {
+        if matches!(self.over, Some(Overlay::Notifications(_))) {
             return self.dismiss(window, cx);
         }
         self.make_way(window, cx);
         self.list_focus.focus(window, cx);
-        self.over = Some(Over::Notifications(Popover {
+        self.over = Some(Overlay::Notifications(Popover {
             opened: self.next_opened(),
             chosen: None,
             scroll: ScrollHandle::new(),
@@ -214,7 +214,7 @@ impl Shell {
     pub fn step_notification(&mut self, by: isize, cx: &mut Context<Self>) {
         let lines = self.unread_lines(cx);
         let above = usize::from(self.has_todos(cx)) + usize::from(!self.underway(cx).is_empty());
-        let Some(Over::Notifications(popover)) = &mut self.over else {
+        let Some(Overlay::Notifications(popover)) = &mut self.over else {
             return;
         };
         let here = lines
@@ -232,7 +232,7 @@ impl Shell {
     }
 
     pub fn take_notification(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Over::Notifications(popover)) = &self.over else {
+        let Some(Overlay::Notifications(popover)) = &self.over else {
             return;
         };
         let lines = self.unread_lines(cx);
@@ -549,7 +549,7 @@ impl Shell {
                     .flex_1()
                     .min_w_0()
                     .child(
-                        underway::name_and_version(&line.title, line.version.as_ref(), &look)
+                        active_updates::name_and_version(&line.title, line.version.as_ref(), &look)
                             .text_color(if is_unread { look.text } else { look.thread })
                             .when(is_unread, |title| title.font_weight(FontWeight::SEMIBOLD)),
                     )

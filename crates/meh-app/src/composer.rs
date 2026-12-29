@@ -2,13 +2,13 @@ mod lists;
 mod skills;
 
 use crate::{
-    look::{SLAB, look},
+    mascot_peek,
     middle_click::{MiddleClick as _, insert, point_at},
-    names::{self, Named as _},
-    over::{Kind, then},
-    peek,
+    overlays::{Kind, then},
     shell::{At, Shell},
+    theme::{SLAB, look},
     ui::{self, Ring as _, Weight, sentence, shortcut},
+    ui_inspector::{self, Named as _},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -1088,7 +1088,7 @@ impl Shell {
             .bg(if looks_off { look.raise_3 } else { look.text })
             .ring_outside(&look)
             .when(!empty, |button| button.cursor_pointer())
-            .children(names::off(empty))
+            .children(ui_inspector::off(empty))
             .tooltip(ui::tip(
                 format!("Send. {} for a new line", shortcut("Enter")),
                 &self.holes,
@@ -1203,7 +1203,7 @@ impl Shell {
                     .line_height(px(23.))
                     .on_middle_click_paste(pastes)
                     .child(field)
-                    .children(names::spot("Message")),
+                    .children(ui_inspector::spot("Message")),
             )
             .child(chips)
             .child(self.holes.record())
@@ -1331,7 +1331,7 @@ impl Shell {
 
     fn render_greeting(&self, notice: Option<Div>) -> Div {
         let words_need = if notice.is_some() { 400. } else { 240. };
-        let has_room_to_peek = self.room.get() >= px(peek::WIDTH + words_need);
+        let has_room_to_peek = self.room.get() >= px(mascot_peek::WIDTH + words_need);
         let peek = self.peek.clone().filter(|_| has_room_to_peek);
         div()
             .flex()

@@ -1,15 +1,15 @@
 mod details;
-mod work;
+mod tasks;
 
-use self::work::Up;
-pub(crate) use self::work::render_pull_request_row;
+use self::tasks::Up;
+pub(crate) use self::tasks::render_pull_request_row;
 use crate::{
-    look::{Look, MONO, button_ground, button_pointed_at, look},
-    names::Named as _,
-    over::{Kind, Line},
+    overlays::{Kind, Line},
     shell::Shell,
     tab_drag::DragFrom,
+    theme::{AppTheme, MONO, button_ground, button_pointed_at, look},
     ui::{self, Ring as _},
+    ui_inspector::Named as _,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -564,12 +564,12 @@ pub(crate) fn name(name: String) -> Div {
         .child(name)
 }
 
-pub(crate) fn quietly(words: String, look: &Look) -> Div {
+pub(crate) fn quietly(words: String, look: &AppTheme) -> Div {
     let words = div().truncate().text_color(look.quiet).child(words);
     div().flex_1().min_w_0().child(words)
 }
 
-pub(crate) fn note(words: String, look: &Look) -> Div {
+pub(crate) fn note(words: String, look: &AppTheme) -> Div {
     div()
         .flex_none()
         .text_size(px(12.))
@@ -577,7 +577,7 @@ pub(crate) fn note(words: String, look: &Look) -> Div {
         .child(words)
 }
 
-pub fn added_and_removed((added, removed): (impl Display, impl Display), look: &Look) -> Div {
+pub fn added_and_removed((added, removed): (impl Display, impl Display), look: &AppTheme) -> Div {
     div()
         .flex()
         .flex_none()

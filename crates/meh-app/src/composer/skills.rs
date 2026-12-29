@@ -1,5 +1,5 @@
 use crate::{
-    over::{Kind, Line, NOTHING, Over, Tail, then},
+    overlays::{Kind, Line, NOTHING, Overlay, Tail, then},
     shell::{At, Shell},
 };
 use gpui_kit::*;
@@ -18,7 +18,7 @@ type Left = (Whose, usize);
 
 impl Shell {
     pub fn is_offering_skills(&self) -> bool {
-        matches!(&self.over, Some(Over::List(list)) if matches!(list.kind, Kind::Skills))
+        matches!(&self.over, Some(Overlay::List(list)) if matches!(list.kind, Kind::Skills))
     }
 
     fn whose_skills(&self) -> Option<Whose> {
@@ -119,7 +119,7 @@ impl Shell {
     }
 
     pub fn is_enter_for_sending(&self, cx: &App) -> bool {
-        let Some(Over::List(list)) = self.over.as_ref().filter(|_| self.is_offering_skills())
+        let Some(Overlay::List(list)) = self.over.as_ref().filter(|_| self.is_offering_skills())
         else {
             return false;
         };
@@ -204,7 +204,7 @@ impl Shell {
     fn know_skills(&mut self, there: Arc<SkillsThere>, window: &Window, cx: &mut Context<Self>) {
         let likely = self.likely_skill(cx);
         let picked = match &self.over {
-            Some(Over::List(list)) if self.is_offering_skills() && list.chosen != likely => {
+            Some(Overlay::List(list)) if self.is_offering_skills() && list.chosen != likely => {
                 self.lines(cx).into_iter().nth(list.chosen)
             }
             _ => None,

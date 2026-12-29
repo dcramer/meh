@@ -1,10 +1,10 @@
 use crate::{
-    look::{look, mix},
-    names::Named as _,
     notifications::centred,
     rows::{segment, segments},
     shell::{At, Shell},
+    theme::{look, mix},
     ui::{self, Lit as _, Ring as _, busy, heading},
+    ui_inspector::Named as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
@@ -907,7 +907,7 @@ impl Shell {
     }
 }
 
-fn token_tone_color(tone: TokenTone, look: &crate::look::Look) -> Rgba {
+fn token_tone_color(tone: TokenTone, look: &crate::theme::AppTheme) -> Rgba {
     match tone {
         TokenTone::CacheRead => mix(look.ink, look.text, 0.52),
         TokenTone::CacheWrite => mix(look.ink, look.text, 0.36),

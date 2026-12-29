@@ -1,9 +1,9 @@
 use crate::{
     logos,
-    look::{Look, MONO, button_ground, button_pointed_at, look, mix},
     middle_click::MiddleClick as _,
     motion::{self, News},
-    names::{self, Named as _},
+    theme::{AppTheme, MONO, button_ground, button_pointed_at, look, mix},
+    ui_inspector::{self, Named as _},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -205,7 +205,7 @@ pub fn icon(name: &str) -> Svg {
     drawing.size(px(16.)).flex_none()
 }
 
-pub fn pr(name: &'static str, tone: Tone, look: &Look) -> Svg {
+pub fn pr(name: &'static str, tone: Tone, look: &AppTheme) -> Svg {
     icon(name).text_color(look.tone(tone))
 }
 
@@ -259,7 +259,7 @@ pub enum RingWave {
     Turn(usize, usize),
 }
 
-pub fn mark(state: State, is_working: bool, look: &Look, cx: &App) -> AnyElement {
+pub fn mark(state: State, is_working: bool, look: &AppTheme, cx: &App) -> AnyElement {
     mark_with_wave(state, is_working, None, look, cx)
 }
 
@@ -267,7 +267,7 @@ pub fn mark_in_turn(
     state: State,
     is_working: bool,
     turn: Option<(usize, usize)>,
-    look: &Look,
+    look: &AppTheme,
     cx: &App,
 ) -> AnyElement {
     mark_with_wave(
@@ -283,7 +283,7 @@ pub fn mark_in_group(
     state: State,
     is_working: bool,
     wave: Option<(ElementId, RingGroup)>,
-    look: &Look,
+    look: &AppTheme,
     cx: &App,
 ) -> AnyElement {
     mark_with_wave(
@@ -299,7 +299,7 @@ fn mark_with_wave(
     state: State,
     is_working: bool,
     wave: Option<RingWave>,
-    look: &Look,
+    look: &AppTheme,
     cx: &App,
 ) -> AnyElement {
     let dot = |colour| {
@@ -487,7 +487,7 @@ pub fn corner_mark(
     is_live: bool,
     id: impl Into<SharedString>,
     news: &News,
-    look: &Look,
+    look: &AppTheme,
     cx: &App,
 ) -> Option<AnyElement> {
     let dot = |colour| {
@@ -526,7 +526,7 @@ pub fn dot(colour: Rgba) -> Div {
     div().size(px(8.)).rounded_full().bg(colour)
 }
 
-pub fn unread_color(unread: meh_proto::ui::PageUnread, look: &Look) -> Rgba {
+pub fn unread_color(unread: meh_proto::ui::PageUnread, look: &AppTheme) -> Rgba {
     match unread.tone {
         None | Some(meh_proto::ui::Tone::Unknown) => look.news,
         Some(meh_proto::ui::Tone::Warn) => look.needs_you,
@@ -541,7 +541,7 @@ pub fn icon_with_dot(
     colour: Rgba,
     unread: Option<meh_proto::ui::PageUnread>,
     (ground, hover): (Rgba, Option<(SharedString, Rgba)>),
-    look: &Look,
+    look: &AppTheme,
 ) -> AnyElement {
     let glyph = icon(name).size(size).text_color(colour);
     let Some(unread) = unread else {
@@ -577,7 +577,7 @@ pub fn live_mark(
     is_working: bool,
     id: impl Into<SharedString>,
     news: &News,
-    look: &Look,
+    look: &AppTheme,
     cx: &App,
 ) -> AnyElement {
     live_mark_in_group(state, is_working, id, None, news, look, cx)
@@ -589,7 +589,7 @@ pub fn live_mark_in_group(
     id: impl Into<SharedString>,
     wave: Option<(ElementId, RingGroup)>,
     news: &News,
-    look: &Look,
+    look: &AppTheme,
     cx: &App,
 ) -> AnyElement {
     let mark = mark_in_group(state, is_working, wave, look, cx);
@@ -599,7 +599,7 @@ pub fn live_mark_in_group(
     }
 }
 
-pub fn spinner(look: &Look) -> AnyElement {
+pub fn spinner(look: &AppTheme) -> AnyElement {
     turning(icon("loader-circle").size(px(13.)), look.quiet)
 }
 
@@ -613,13 +613,13 @@ const TAG_SIDES: f32 = 7.;
 
 pub const AGENT: Pixels = px(15.);
 
-pub fn agent(harness: Harness, look: &Look) -> Svg {
+pub fn agent(harness: Harness, look: &AppTheme) -> Svg {
     icon(&agent_icon(harness)).size(AGENT).text_color(look.code)
 }
 
 pub const OLD: f32 = 0.6;
 
-pub fn meter(left: f64, width: f32, old: bool, look: &Look) -> Div {
+pub fn meter(left: f64, width: f32, old: bool, look: &AppTheme) -> Div {
     let share = (left / 100.).clamp(0., 1.) as f32;
     let level = div().h_full().w(relative(share)).rounded_full();
     let level = level.bg(look.quiet).when(old, |level| level.opacity(OLD));
@@ -983,7 +983,7 @@ impl Render for Tip {
             .rounded(px(6.))
             .bg(look.raise_3)
             .text_color(look.text)
-            .font_family(crate::look::SANS)
+            .font_family(crate::theme::SANS)
             .text_size(px(12.))
             .child(self.text.clone())
             .child(self.holes.record())
@@ -1236,7 +1236,7 @@ pub fn field(name: &'static str, state: &Entity<InputState>, cx: &App) -> AnyEle
         .flex_col()
         .gap(px(5.))
         .child(label(name, cx))
-        .child(names::field(name, input(state).aria_label(name)))
+        .child(ui_inspector::field(name, input(state).aria_label(name)))
         .into_any_element()
 }
 
@@ -1310,7 +1310,7 @@ pub fn width_of(words: &str, size: Pixels, weight: FontWeight, window: &Window) 
         len: words.len(),
         font: Font {
             weight,
-            ..font(crate::look::SANS)
+            ..font(crate::theme::SANS)
         },
         color: black(),
         background_color: None,

@@ -1,9 +1,9 @@
 use crate::{
-    look::look,
-    names::Named as _,
     rows::{Row, panel, section_with},
     shell::{At, Shell},
+    theme::look,
     ui::{self, Ring as _, busy},
+    ui_inspector::Named as _,
 };
 use gpui_kit::*;
 use meh_client::{

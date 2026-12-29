@@ -1,6 +1,6 @@
 use super::{Side, TERMINAL};
 use crate::{
-    hub::{Hub, Status},
+    app_state::{AppState, Status},
     panel::subthreads::AllSubthreads,
     shell::{At, Shell},
     ui::sentence,
@@ -41,7 +41,11 @@ impl Side {
 }
 
 impl Shell {
-    pub(crate) fn tabs_of_thread<'a>(&'a self, thread: ThreadId, hub: &'a Hub) -> Option<&'a Tabs> {
+    pub(crate) fn tabs_of_thread<'a>(
+        &'a self,
+        thread: ThreadId,
+        hub: &'a AppState,
+    ) -> Option<&'a Tabs> {
         if self.side.thread == Some(thread) {
             return Some(&self.side.tabs);
         }

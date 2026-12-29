@@ -1,13 +1,13 @@
+pub(crate) mod artifacts;
 pub(crate) mod media;
 pub(crate) mod page;
 pub(crate) mod panel;
 pub(crate) mod screen;
 pub(crate) mod terminal;
-pub(crate) mod things;
 
 use crate::{
-    html_page::Frame, hub::Hub, names::InPage, page::Page, panel::Region, screen::Screen,
-    shell::Shell, ui, web::Web,
+    app_state::AppState, html_page::Frame, page::Page, panel::Region, screen::Screen, shell::Shell,
+    ui, ui_inspector::InPage, web::Web,
 };
 use gpui_kit::*;
 use meh_client::{
@@ -53,7 +53,7 @@ pub struct RenderCardCtx<'a> {
 }
 
 pub struct OpenCardArgs<'a> {
-    pub hub: Entity<Hub>,
+    pub hub: Entity<AppState>,
     pub main_page: Entity<Page>,
     pub holes: ui::Holes,
     pub tab: Option<&'a Tab>,
@@ -285,7 +285,7 @@ pub fn open(
             media::MediaCard::open(id.thread, id.key.clone(), args, window, cx)
                 .map(|card| Box::new(card) as Box<dyn OpenCard>)
         }
-        Key::Things => Some(Box::new(things::ThingsCard::open(
+        Key::Things => Some(Box::new(artifacts::ThingsCard::open(
             id.thread, args, window, cx,
         ))),
     }

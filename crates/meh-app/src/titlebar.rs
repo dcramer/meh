@@ -1,4 +1,4 @@
-use crate::{engraving::Sky, look::look, names::Named as _, ui};
+use crate::{mascot_renderer::Sky, theme::look, ui, ui_inspector::Named as _};
 use gpui_kit::component::GlobalState;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;

@@ -1,6 +1,5 @@
 use crate::{
     logos,
-    names::Named as _,
     rows::{Row, section},
     setup::{
         Setup, Step,
@@ -8,6 +7,7 @@ use crate::{
     },
     shell::Shell,
     ui::{self, Weight, busy, field, text, trouble_line},
+    ui_inspector::Named as _,
 };
 use gpui_kit::*;
 use meh_client::actions::{Ended, NotDone};

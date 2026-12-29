@@ -1,4 +1,4 @@
-use crate::{look::look, names, shell::Shell, ui};
+use crate::{shell::Shell, theme::look, ui, ui_inspector};
 use gpui_kit::{
     component::input::{InputEvent, InputState},
     *,
@@ -117,7 +117,7 @@ impl Shell {
         };
         Search {
             typed: field.read(cx).value().trim().to_owned(),
-            field: Some(names::field(words, input).into_any_element()),
+            field: Some(ui_inspector::field(words, input).into_any_element()),
         }
     }
 }

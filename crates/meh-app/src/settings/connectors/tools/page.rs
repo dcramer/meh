@@ -1,7 +1,7 @@
 use crate::{
     Confirm, Down, Up,
     rows::{CORNER, Head, Row, group, segment, segments},
-    settings::{long_list::LongList, page::centred, search::Search},
+    settings::{page::centred, search::Search, virtual_list::LongList},
     shell::{At, Shell},
     ui,
 };

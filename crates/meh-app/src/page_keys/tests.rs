@@ -1,7 +1,7 @@
 use super::{KeySource, PageKey, keystroke, resolve};
 use crate::{
     linux::mock_shell::{draws, runs_in_a_window, until},
-    over::{Over, then},
+    overlays::{Overlay, then},
     shell::{At, Shell},
 };
 use gpui_kit::*;
@@ -135,7 +135,7 @@ fn a_page_cannot_answer_a_dialog() {
         });
         draws(3, window, cx).await;
         let is_the_dialog = its.does(cx, |shell, _, _| {
-            matches!(shell.over, Some(Over::Dialog(_)))
+            matches!(shell.over, Some(Overlay::Dialog(_)))
         });
         assert!(is_the_dialog, "a key from just before replaced it");
     });

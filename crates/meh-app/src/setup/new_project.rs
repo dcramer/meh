@@ -4,10 +4,10 @@ use super::{
     online,
 };
 use crate::{
-    look::look,
-    names,
     shell::Shell,
+    theme::look,
     ui::{self, busy, field, text},
+    ui_inspector,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -272,7 +272,7 @@ impl Shell {
         };
         let row = answer("new-project", title, "Starts empty.", waiting, cx)
             .when(waiting, |row| row.opacity(0.5))
-            .children(names::off(waiting))
+            .children(ui_inspector::off(waiting))
             .child(super::first_run::chevron(cx))
             .on_click(cx.listener(move |shell, _, window, cx| {
                 if !waiting {

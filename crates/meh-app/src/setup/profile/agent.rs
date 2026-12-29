@@ -1,9 +1,9 @@
 use super::{Adding, NOWHERE, Stage, Tried};
 use crate::{
-    look::look,
     rows::{CORNER, Row, grid, group},
     setup::{Setup, Step},
     shell::{At, Shell},
+    theme::look,
     ui::{self, Weight},
 };
 use gpui_kit::*;

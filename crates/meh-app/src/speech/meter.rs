@@ -1,4 +1,4 @@
-use crate::{look::look, motion};
+use crate::{motion, theme::look};
 use gpui_kit::*;
 
 const BARS: usize = 4;

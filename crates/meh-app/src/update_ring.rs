@@ -1,8 +1,8 @@
 use crate::{
-    look::look,
     motion,
-    names::Named as _,
+    theme::look,
     ui::{self, Holes},
+    ui_inspector::Named as _,
 };
 use gpui_kit::*;
 use meh_client::devices::Shows;

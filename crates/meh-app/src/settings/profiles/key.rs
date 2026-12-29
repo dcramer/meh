@@ -1,10 +1,10 @@
 use super::{big, big_logo};
 use crate::{
     groups::Grouped,
-    look::look,
-    over::{Answer, then},
+    overlays::{Answer, then},
     rows::{Head, Row, group, needs_you, section},
     shell::{At, Shell},
+    theme::look,
     ui::{self, Weight},
 };
 use gpui_kit::*;

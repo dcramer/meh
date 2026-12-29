@@ -1,6 +1,6 @@
 use crate::{
     Talk, keys,
-    over::{Kind, Line},
+    overlays::{Kind, Line},
     rows::Row,
     shell::Shell,
     speech::Download,

@@ -1,4 +1,4 @@
-use crate::{look::look, names::Named as _, shell::Shell, ui};
+use crate::{shell::Shell, theme::look, ui, ui_inspector::Named as _};
 use gpui_kit::*;
 use meh_link::system_load::ResourcePressure;
 use std::cmp::Reverse;

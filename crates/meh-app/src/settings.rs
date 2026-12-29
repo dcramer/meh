@@ -9,27 +9,27 @@ pub use profiles::Unfolded;
 mod general;
 pub mod habitat;
 mod licenses;
-mod long_list;
 pub mod meters;
 mod page;
 mod profiles;
+mod virtual_list;
 
+mod breadcrumbs;
 mod projects;
+mod queries;
 mod repository;
+mod scope_controls;
 mod search;
-mod shown;
 mod skills;
 mod speech;
 pub mod themes;
-mod trail;
 mod usage;
-mod used_in;
+mod vocabulary;
 mod warnings;
-mod words;
 
 use crate::{
     activity,
-    hub::Hub,
+    app_state::AppState,
     notifications::AllNotifications,
     panel::{InputsInView, ItsView},
     rows::{Standing, needs_you},
@@ -44,7 +44,7 @@ use meh_client::{settings::Wanted, sidebar::Page};
 use meh_link::system_load::ResourcePressure;
 use meh_proto::id::DeviceId;
 use page::page;
-use shown::Shown;
+use queries::Shown;
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
@@ -70,7 +70,7 @@ pub struct Fields {
     pub your_threads: advanced::Unsent,
     pub licenses: Option<Entity<licenses::LicenseList>>,
     pub notifications: Option<AllNotifications>,
-    adds_word: words::Adds,
+    adds_word: vocabulary::Adds,
     pub activity: activity::View,
     pub connectors: connectors::State,
     pub extensions: extensions::Shown,
@@ -141,19 +141,19 @@ impl Shell {
                 }
                 self.fields.searches.remove(connectors::FOUND);
                 self.fields.searches.remove(connectors::ADDING);
-                self.hub.update(cx, Hub::look_for_icons);
+                self.hub.update(cx, AppState::look_for_icons);
             }
             At::Project(project) => {
                 self.fields.unfolded.clear();
                 self.fields.searches.remove(projects::ITS_SKILLS);
                 self.fields.searches.remove(projects::ITS_CONNECTORS);
                 self.fields.connectors.adds_only_for(project);
-                self.hub.update(cx, Hub::look_for_icons);
+                self.hub.update(cx, AppState::look_for_icons);
             }
-            At::Settings(Page::Skills) => self.hub.update(cx, Hub::look_for_icons),
+            At::Settings(Page::Skills) => self.hub.update(cx, AppState::look_for_icons),
             At::Skills(_) => {
                 self.fields.searches.remove(skills::SEARCH);
-                self.hub.update(cx, Hub::look_for_icons);
+                self.hub.update(cx, AppState::look_for_icons);
             }
             At::ConnectorTools(_) => self.start_searching_tools(window, cx),
             At::Notifications => self.arrive_at_notifications(cx),

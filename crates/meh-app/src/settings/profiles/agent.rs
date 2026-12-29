@@ -1,9 +1,8 @@
 use crate::{
-    names,
     rows::{Row, section},
     shell::Shell,
     ui::{self, Weight},
-    update_ring,
+    ui_inspector, update_ring,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -39,7 +38,7 @@ impl Shell {
             };
             ui::button("agent", label, Weight::Plain, cx)
                 .when(is_waiting, |button| button.opacity(0.5))
-                .children(names::off(is_waiting))
+                .children(ui_inspector::off(is_waiting))
                 .children(ui::working(is_waiting, Weight::Plain, cx))
                 .on_click(
                     cx.listener(move |shell, _, _, cx| shell.bring_agent_up_to_date(of, act, cx)),

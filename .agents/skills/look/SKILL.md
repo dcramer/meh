@@ -67,7 +67,7 @@ after `stop`. Look there before reading code or taking more pictures.
 
 | It says | Do |
 | --- | --- |
-| `nothing is called …` | Use a name from the list it gives. If it can be clicked and isn't in the list, give it one with `.named()` from `crates/meh-app/src/names.rs` |
+| `nothing is called …` | Use a name from the list it gives. If it can be clicked and isn't in the list, give it one with `.named()` from `crates/meh-app/src/ui_inspector.rs` |
 | nothing, but the picture is of the screen before | `wait:` for something on the new screen before `shot:` |
 | nothing, but a field didn't save when you left it | Use `key:enter`. The hidden display never tells the app that a field lost the keyboard |
 | `run this first: mise setup` | Ask the user to run `mise setup`. It needs their password |

@@ -1,8 +1,8 @@
 use crate::{
-    look::look,
-    names::Named as _,
     rows::{CORNER, panel},
+    theme::look,
     ui::{self, Ring as _},
+    ui_inspector::Named as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_link::api::permissions::{Asked, Asker, Line, Question, Source};

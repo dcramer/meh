@@ -1,5 +1,5 @@
 use super::load::{PANE, thread_list};
-use crate::{look::look, rows::section_with, shell::Shell, ui};
+use crate::{rows::section_with, shell::Shell, theme::look, ui};
 use gpui_kit::*;
 use meh_client::{
     disk::{self, Breakdown, NAMED},

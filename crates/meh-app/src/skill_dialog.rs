@@ -1,9 +1,9 @@
 use crate::{
-    look::{button_ground, button_pointed_at, faint_ground, look},
-    names::{self, Named as _},
-    over::{Over, Then, centred, scroll_bar},
+    overlays::{Overlay, Then, centred, scroll_bar},
     shell::Shell,
+    theme::{button_ground, button_pointed_at, faint_ground, look},
     ui::{self, Ring as _, Weight},
+    ui_inspector::{self, Named as _},
 };
 use gpui_kit::{component::FocusTrapElement as _, prelude::FluentBuilder as _, *};
 use meh_client::actions::InWords as _;
@@ -130,7 +130,7 @@ impl Shell {
         let listed = of.listed(&self.hub.read(cx).index);
         let asks = listed.and_then(|(its, id)| Asks::about(its.is.skill(id)?));
         let asks = asks.or_else(|| once_its_on.is_some().then_some(Asks::TurnOn));
-        self.over = Some(Over::Skill(SkillDialog {
+        self.over = Some(Overlay::Skill(SkillDialog {
             opened,
             of,
             once_its_on,
@@ -163,14 +163,14 @@ impl Shell {
 
     fn skill_dialog(&mut self, opened: usize) -> Option<&mut SkillDialog> {
         match &mut self.over {
-            Some(Over::Skill(dialog)) if dialog.opened == opened => Some(dialog),
+            Some(Overlay::Skill(dialog)) if dialog.opened == opened => Some(dialog),
             _ => None,
         }
     }
 
     fn open_skill_file(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
         let link = self.link(cx);
-        let Some(Over::Skill(dialog)) = &mut self.over else {
+        let Some(Overlay::Skill(dialog)) = &mut self.over else {
             return;
         };
         path.clone_into(&mut dialog.open);
@@ -197,7 +197,7 @@ impl Shell {
     }
 
     pub fn turn_open_skill_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Over::Skill(dialog)) = &mut self.over else {
+        let Some(Overlay::Skill(dialog)) = &mut self.over else {
             return;
         };
         let sum = dialog.whole.as_ref().map(|whole| whole.sum.clone());
@@ -232,7 +232,7 @@ impl Shell {
     }
 
     pub fn open_skill_asks(&self) -> bool {
-        matches!(&self.over, Some(Over::Skill(dialog)) if dialog.asks.is_some())
+        matches!(&self.over, Some(Overlay::Skill(dialog)) if dialog.asks.is_some())
     }
 
     pub fn turn_skill(&self, name: &str, turn: SetSkills, cx: &mut Context<Self>) {
@@ -442,7 +442,7 @@ impl Shell {
         if file.is_gone {
             return row
                 .opacity(0.5)
-                .children(names::off(true))
+                .children(ui_inspector::off(true))
                 .into_any_element();
         }
         row.tab_index(0)
@@ -510,7 +510,7 @@ impl Shell {
     }
 
     fn follow_in_skill(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Over::Skill(dialog)) = &self.over else {
+        let Some(Overlay::Skill(dialog)) = &self.over else {
             return;
         };
         let files = dialog.whole.as_ref().map_or(&[][..], |it| &it.files);
@@ -540,7 +540,7 @@ impl Shell {
         let is_ready = dialog.whole.is_some() && !dialog.waits;
         let turn = ui::button("turn-skill-on", does, Weight::Main, cx)
             .when(!is_ready, |button| button.opacity(0.5))
-            .children(names::off(!is_ready))
+            .children(ui_inspector::off(!is_ready))
             .children(ui::working(dialog.waits, Weight::Main, cx))
             .on_click(cx.listener(|shell, _, window, cx| shell.turn_open_skill_on(window, cx)));
         div()

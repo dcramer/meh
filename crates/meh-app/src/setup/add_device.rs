@@ -1,13 +1,13 @@
 use crate::{
     code_boxes,
-    door::WRONG,
     groups::Grouped,
-    look::look,
-    names::{self, Named as _},
+    pairing_approval::WRONG,
     rows::{self, Row, group},
     setup::{Agents, Pick, Setup, Step, first_run::own_name, online},
     shell::{At, Shell},
+    theme::look,
     ui::{self, Hangs as _, Weight, busy, done, failed, field, sentence, text},
+    ui_inspector::{self, Named as _},
 };
 use gpui_kit::{component::scroll::ScrollableElement as _, prelude::FluentBuilder as _, *};
 use meh_client::{
@@ -741,7 +741,7 @@ impl Shell {
         let button = ui::button(key, label, Weight::Plain, cx)
             .named(format!("{} {name}", label.trim_end_matches('…')))
             .when(waiting, |button| button.opacity(0.5))
-            .children(names::off(waiting))
+            .children(ui_inspector::off(waiting))
             .on_click(cx.listener(move |shell, _, window, cx| match gateway {
                 _ if waiting => {}
                 true if !is_back => shell.use_own_gateway(what.clone(), cx),
@@ -1211,7 +1211,7 @@ impl Shell {
             };
             rows.push(row.child(ui::quiet(state, cx)));
         }
-        let mut content = vec![names::field("Find a system", find).into_any_element()];
+        let mut content = vec![ui_inspector::field("Find a system", find).into_any_element()];
         content.push(match rows.is_empty() {
             true => text("No matches.", cx).into_any_element(),
             false => div()
@@ -1231,7 +1231,7 @@ impl Shell {
         };
         let add = ui::button("add-systems", label, Weight::Main, cx)
             .when(ticked.is_empty(), |button| button.opacity(0.5))
-            .children(names::off(ticked.is_empty()))
+            .children(ui_inspector::off(ticked.is_empty()))
             .on_click(cx.listener(move |shell, _, window, cx| {
                 let all = ticked.iter().cloned().map(Pick::Wsl).collect();
                 shell.add_from_here(all, window, cx);

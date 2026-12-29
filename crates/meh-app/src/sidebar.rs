@@ -1,15 +1,15 @@
 mod pages;
 
 use crate::{
-    edge::Edge,
-    emblem,
-    hub::Status,
-    look::look,
-    names::Named as _,
-    over::{Line, then},
+    app_state::Status,
+    icon_tiles,
+    overlays::{Line, then},
+    pane_resize::ResizeEdge,
     rows::needs_you,
     shell::{At, Shell},
+    theme::look,
     ui::{self, Lit as _, Ring as _},
+    ui_inspector::Named as _,
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -51,7 +51,7 @@ impl Render for Dragged {
             .rounded(px(6.))
             .bg(look.raise_3)
             .text_color(look.text)
-            .font_family(crate::look::SANS)
+            .font_family(crate::theme::SANS)
             .text_size(ui::CONTROL)
             .child(self.title.clone())
     }
@@ -133,7 +133,7 @@ impl Shell {
             .child(div().flex_1())
             .children(self.render_trouble_line(cx))
             .child(div().h(px(8.)))
-            .child(self.render_edge(Edge::Sidebar, cx))
+            .child(self.render_edge(ResizeEdge::Sidebar, cx))
             .into_any_element()
     }
 
@@ -232,7 +232,7 @@ impl Shell {
                     .child(self.render_activity_button(cx))
                     .child(self.render_bell(cx)),
             )
-            .child(self.render_edge(Edge::Sidebar, cx))
+            .child(self.render_edge(ResizeEdge::Sidebar, cx))
             .into_any_element()
     }
 
@@ -402,7 +402,7 @@ impl Shell {
     ) -> AnyElement {
         let (base_ground, hover_ground) = grounds;
         let look = look(cx);
-        let tile = emblem::project_tile(
+        let tile = icon_tiles::project_tile(
             &row.project_icon,
             ICON_TILE,
             px(5.),

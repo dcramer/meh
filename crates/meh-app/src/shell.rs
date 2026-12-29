@@ -1,6 +1,6 @@
 mod bounds;
-mod coming;
-mod place;
+mod pending_thread;
+mod thread_header;
 mod top_row;
 
 use crate::{
@@ -8,35 +8,34 @@ use crate::{
     GoOut, Jump, Minimize, MoveTab, NewThread, NextTab, NextThread, NextWaiting, OpenNth,
     OpenSettings, Pick, PreviousTab, PreviousThread, ShowKeys, Talk as TalkAction, ThreadAbove,
     ThreadBelow, ToggleSidePanel, ToggleSidebar, ToggleTerminal, Up, ZoomWindow,
+    app_state::{AppState, AppStateEvent, Status, hub},
     cards::OpenCard,
     composer::{Composer, PromptEnterGuard, is_plain_enter},
-    door::LettingIn,
-    edge::Held,
-    escape::Escape,
+    escape_key::EscapeKey,
+    file_download::FileDownload,
     html_page::{HtmlView, HtmlViewEvent},
-    hub::{Hub, HubEvent, Status, hub},
-    launching::Launching,
-    look::{SLAB, look},
+    mascot_peek::MascotPeek,
     motion::{News, pace},
-    names::{self, PageAt},
-    over::{Answer, Kind, Over, Wait, then},
+    overlays::{Answer, Kind, Overlay, Wait, then},
     page::{self, PageEvent},
     page_keys::KeySource,
+    pairing_approval::PairingApproval,
+    pane_resize::Held,
     panel::{InProjects, Region, Side},
-    peek::Peek,
-    places::Places,
-    saving::Saving,
+    row_transitions::RowTransitions,
     settings::Fields,
     setup::{Settling, Setup, Step, add_device::Added, first_run::own_name},
     speech::{Talk, TalkKey},
+    startup_trace::StartupTrace,
     tab_drag::{ActiveTabDrag, TabRects},
+    theme::{SLAB, look},
     tips::Tips,
     titlebar,
     toasts::Toasts,
     ui::{self, Holes, Spots, Weight, heading, sentence},
+    ui_inspector::{self, PageAt},
     zoom,
 };
-use coming::{By, Coming, returning_to};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::actions::{Act, Ended, NotDone};
@@ -70,6 +69,7 @@ use meh_proto::{
     extension::ExtensionId,
     id::{ConnectorId, DeviceId, KeyId, ProfileId, ProjectId, ThreadId},
 };
+use pending_thread::{By, Coming, returning_to};
 use std::{
     cell::Cell,
     collections::BTreeSet,
@@ -197,7 +197,7 @@ pub(crate) enum TabFocus {
 pub const GAP: f32 = 8.;
 
 pub struct Shell {
-    pub hub: Entity<Hub>,
+    pub hub: Entity<AppState>,
     pub page: Entity<page::Page>,
     page_failed: Option<String>,
     pub holes: Holes,
@@ -210,15 +210,15 @@ pub struct Shell {
     was_there: bool,
     back: Vec<At>,
     pub composer: Composer,
-    pub peek: Option<Entity<Peek>>,
+    pub peek: Option<Entity<MascotPeek>>,
     pub tips: Entity<Tips>,
-    pub over: Option<Over>,
+    pub over: Option<Overlay>,
     pub opened: usize,
     pub news: News,
-    pub places: Places,
+    pub places: RowTransitions,
     pub toasts: Toasts,
-    pub savings: Vec<Saving>,
-    pub letting_in: Option<LettingIn>,
+    pub savings: Vec<FileDownload>,
+    pub letting_in: Option<PairingApproval>,
     pub side: Side,
     pub(crate) tab_row_root: Option<ThreadId>,
     pub cards: Cards<Box<dyn OpenCard>>,
@@ -253,17 +253,17 @@ pub struct Shell {
     _watching: Vec<Subscription>,
     _ticking: Task<()>,
     pub taking_keys: Task<()>,
-    pub escape: Escape,
+    pub escape: EscapeKey,
     pub prompt_enter_guard: PromptEnterGuard,
     pub talk: Option<Talk>,
     pub talk_key: TalkKey,
-    launching: Option<Launching>,
+    launching: Option<StartupTrace>,
 }
 
 struct Opening;
 impl Global for Opening {}
 
-pub struct Launch(pub Option<Launching>);
+pub struct Launch(pub Option<StartupTrace>);
 impl Global for Launch {}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -289,7 +289,7 @@ pub fn come_back(to: Option<At>, cx: &mut App) {
         return;
     };
     if let Some(at) = to {
-        let opens = HubEvent::Open(at, window.window_id());
+        let opens = AppStateEvent::Open(at, window.window_id());
         hub(cx).update(cx, |_, cx| cx.emit(opens));
     } else {
         let _ = window.update(cx, |_, window, _| window.activate_window());
@@ -368,38 +368,38 @@ impl Shell {
             cx.subscribe_in(
                 &hub,
                 window,
-                |shell, _, event: &HubEvent, window, cx| match event {
-                    HubEvent::Problem(problem) => {
+                |shell, _, event: &AppStateEvent, window, cx| match event {
+                    AppStateEvent::Problem(problem) => {
                         if shell.is_the_last_used(window, cx) {
                             shell.show_problem(problem, cx);
                         }
                     }
-                    HubEvent::Moved(name) => {
+                    AppStateEvent::Moved(name) => {
                         shell.reopen(cx);
                         if shell.is_the_last_used(window, cx) {
                             shell.done_unseen(format!("{name} is your gateway now"), cx);
                         }
                     }
-                    HubEvent::Reconnected => shell.reopen(cx),
-                    HubEvent::Left(initiator) => {
+                    AppStateEvent::Reconnected => shell.reopen(cx),
+                    AppStateEvent::Left(initiator) => {
                         if *initiator == Some(cx.entity_id()) {
                             shell.leave_for_switch(window, cx);
                         } else {
                             shell.leave_everything(window, cx);
                         }
                     }
-                    HubEvent::Back => {
+                    AppStateEvent::Back => {
                         shell.search_again(cx);
                     }
-                    HubEvent::Unsent(thread, problem) => {
+                    AppStateEvent::Unsent(thread, problem) => {
                         if shell.is_the_last_used(window, cx) {
                             shell.say_it_wasnt_sent(*thread, problem, cx);
                         }
                     }
-                    HubEvent::NotAnswered(answer, problem) => {
+                    AppStateEvent::NotAnswered(answer, problem) => {
                         shell.answer_failed(answer, problem, window, cx);
                     }
-                    HubEvent::Open(at, by) => {
+                    AppStateEvent::Open(at, by) => {
                         if *by == window.window_handle().window_id() {
                             window.activate_window();
                             match *at {
@@ -451,7 +451,7 @@ impl Shell {
                 })
             },
             cx.observe_window_appearance(window, |shell, _, cx| {
-                crate::look::apply(shell.hub.read(cx).theme(), cx);
+                crate::theme::apply(shell.hub.read(cx).theme(), cx);
             }),
         ];
         if role == Role::Main {
@@ -529,7 +529,7 @@ impl Shell {
             over: None,
             opened: 0,
             news: News::default(),
-            places: Places::default(),
+            places: RowTransitions::default(),
             toasts: Toasts::default(),
             savings: vec![],
             letting_in: None,
@@ -571,7 +571,7 @@ impl Shell {
             _ticking: ticking,
             taking_keys: Task::ready(()),
             grip: titlebar::Grip::default(),
-            escape: Escape::default(),
+            escape: EscapeKey::default(),
             prompt_enter_guard: PromptEnterGuard::default(),
             talk: None,
             talk_key: TalkKey::default(),
@@ -608,7 +608,7 @@ impl Shell {
         }
         cx.on_next_frame(window, |_, window, cx| {
             cx.on_next_frame(window, |shell, _, _| {
-                shell.launching = shell.launching.take().and_then(Launching::drawn);
+                shell.launching = shell.launching.take().and_then(StartupTrace::drawn);
             });
         });
     }
@@ -1333,7 +1333,7 @@ impl Shell {
         self.was_there = self.is_there(at, cx);
         self.left_unread = None;
         let is_new = matches!(at, At::New(_));
-        self.peek = is_new.then(|| cx.new(Peek::new));
+        self.peek = is_new.then(|| cx.new(MascotPeek::new));
         self.tips.update(cx, |tips, cx| match is_new {
             true => tips.show(cx),
             false => tips.hide(),
@@ -1455,15 +1455,15 @@ impl Shell {
     pub fn point_top(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let field = match &self.over {
             None => return self.point_main(window, cx),
-            Some(Over::List(list)) if matches!(list.kind, Kind::Skills) => {
+            Some(Overlay::List(list)) if matches!(list.kind, Kind::Skills) => {
                 return self.point_main(window, cx);
             }
-            Some(Over::List(list)) if matches!(list.kind, Kind::Servers) => {
+            Some(Overlay::List(list)) if matches!(list.kind, Kind::Servers) => {
                 return self.focus_setup(window, cx);
             }
-            Some(Over::List(list)) => list.field.clone(),
-            Some(Over::Dialog(dialog)) => dialog.field.clone(),
-            Some(Over::Skill(_) | Over::Notifications(_)) => None,
+            Some(Overlay::List(list)) => list.field.clone(),
+            Some(Overlay::Dialog(dialog)) => dialog.field.clone(),
+            Some(Overlay::Skill(_) | Overlay::Notifications(_)) => None,
         };
         match field {
             Some(field) => field.update(cx, |field, cx| field.focus(window, cx)),
@@ -1554,7 +1554,7 @@ impl Shell {
             wants,
             Wants::Pressed | Wants::Entered | Wants::Place(_) | Wants::Key { .. }
         ) {
-            self.hub.update(cx, Hub::is_used);
+            self.hub.update(cx, AppState::is_used);
         }
         if matches!(wants, Wants::Pressed | Wants::Key { .. }) {
             self.is_used(cx);
@@ -1713,19 +1713,20 @@ impl Shell {
     }
 
     pub fn is_used_in_a_page(&mut self, cx: &mut Context<Self>) {
-        self.hub.update(cx, Hub::is_used);
+        self.hub.update(cx, AppState::is_used);
         self.is_used(cx);
     }
 
     pub fn blocks_prompt_enter(&mut self) -> bool {
         let in_prompt_context =
-            matches!(self.over, Some(Over::Dialog(_))) || matches!(self.at, At::New(_));
+            matches!(self.over, Some(Overlay::Dialog(_))) || matches!(self.at, At::New(_));
         self.prompt_enter_guard
             .blocks_action(Instant::now(), in_prompt_context)
     }
 
     pub fn a_page_was_pressed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let just_opened = matches!(&self.over, Some(Over::Dialog(dialog)) if dialog.just_opened());
+        let just_opened =
+            matches!(&self.over, Some(Overlay::Dialog(dialog)) if dialog.just_opened());
         if !just_opened && self.leave_over(window, cx) {
             cx.notify();
         }
@@ -2373,7 +2374,7 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let look = look(cx);
         self.holes.0.borrow_mut().clear();
-        names::forget();
+        ui_inspector::forget();
         self.holes.1.set(self.over.is_some() || self.away.get());
         self.region.set(None);
         self.sync_tab_drag(window, cx);
@@ -2446,7 +2447,7 @@ impl Render for Shell {
                 .flex_col()
                 .bg(bg)
                 .text_color(look.text)
-                .font_family(crate::look::SANS)
+                .font_family(crate::theme::SANS)
                 .text_size(ui::CONTROL)
                 .on_key_down(cx.listener(|shell, event: &KeyDownEvent, window, cx| {
                     let enter =
@@ -2480,9 +2481,11 @@ impl Render for Shell {
                 ))
                 .child(
                     deferred(
-                        canvas(place, |_, (), window, cx| names::tell(window, vec![], cx))
-                            .absolute()
-                            .size_0(),
+                        canvas(place, |_, (), window, cx| {
+                            ui_inspector::tell(window, vec![], cx)
+                        })
+                        .absolute()
+                        .size_0(),
                     )
                     .with_priority(100),
                 )
@@ -2565,7 +2568,7 @@ impl Render for Shell {
                     let bounds = region.get();
                     PageAt { names, bounds, tab }
                 });
-                names::tell(window, pages.collect(), cx);
+                ui_inspector::tell(window, pages.collect(), cx);
                 let shell_up = shell_weak.clone();
                 window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
                     if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
@@ -2602,7 +2605,7 @@ impl Render for Shell {
             .flex_col()
             .bg(look.rail)
             .text_color(look.text)
-            .font_family(crate::look::SANS)
+            .font_family(crate::theme::SANS)
             .text_size(ui::CONTROL)
             .on_key_down(cx.listener(|shell, event: &KeyDownEvent, window, cx| {
                 let enter = event.keystroke.key == "enter" && !event.keystroke.modifiers.modified();
@@ -2727,8 +2730,8 @@ impl Render for Shell {
             .on_drag_move(
                 cx.listener(|shell, event, window, cx| shell.drag_tab_move(event, window, cx)),
             )
-            .on_mouse_move(cx.listener(|shell, _, _, cx| shell.hub.update(cx, Hub::is_used)))
-            .on_scroll(cx.listener(|shell, _, _, cx| shell.hub.update(cx, Hub::is_used)))
+            .on_mouse_move(cx.listener(|shell, _, _, cx| shell.hub.update(cx, AppState::is_used)))
+            .on_scroll(cx.listener(|shell, _, _, cx| shell.hub.update(cx, AppState::is_used)))
             .children(titlebar::drag_strip(&self.grip, window))
             .when(self.is_covered(cx) && !is_first_run, |shell| {
                 shell.child(self.render_setup_top(window, cx))

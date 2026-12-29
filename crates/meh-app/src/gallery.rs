@@ -1,7 +1,7 @@
 use crate::{
-    look::{self, look},
     motion::{self, News, Pace},
-    places::Places,
+    row_transitions::RowTransitions,
+    theme::{self, look},
     toasts,
     ui::{self, Holes, Weight},
     update_ring,
@@ -51,12 +51,12 @@ struct Gallery {
     leaving: bool,
     pinned: Vec<usize>,
     news: News,
-    places: Places,
+    places: RowTransitions,
     holes: Holes,
 }
 
 pub fn open(cx: &mut App) {
-    look::apply(Theme::System, cx);
+    theme::apply(Theme::System, cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::centered(None, size(px(860.), px(900.)), cx)),
         titlebar: Some(TitlebarOptions {
@@ -77,7 +77,7 @@ pub fn open(cx: &mut App) {
             leaving: false,
             pinned: vec![],
             news: News::default(),
-            places: Places::default(),
+            places: RowTransitions::default(),
             holes: Holes::default(),
         })
     };
@@ -139,7 +139,7 @@ impl Gallery {
                     } else {
                         Theme::MehDark
                     };
-                    look::apply(next, cx);
+                    theme::apply(next, cx);
                 },
                 cx,
             ))
@@ -401,7 +401,7 @@ impl Render for Gallery {
             .size_full()
             .bg(look.ink)
             .text_color(look.text)
-            .font_family(look::SANS)
+            .font_family(theme::SANS)
             .text_size(ui::CONTROL)
             .flex()
             .flex_col()

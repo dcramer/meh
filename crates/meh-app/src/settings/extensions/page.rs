@@ -1,10 +1,10 @@
 use super::{runs_on::ON_A_PAGE, why_not};
 use crate::{
-    emblem,
-    look::look,
+    icon_tiles,
     question::{side_by_side, source_link},
     rows::{Head, Row, group, needs_you, section_of},
     shell::{At, Shell},
+    theme::look,
     ui::{self, Weight, sentence},
 };
 use gpui_kit::*;
@@ -38,7 +38,7 @@ impl Shell {
             return why.into_iter().collect();
         };
         let head = Head::new(name.clone())
-            .lead(emblem::tile(icon, emblem::ON_ITS_OWN, cx))
+            .lead(icon_tiles::tile(icon, icon_tiles::ON_ITS_OWN, cx))
             .beside(is_experimental.then(|| ui::experimental(cx)))
             .below(self.at, &cx.weak_entity(), cx);
         let Some(page) = page else {

@@ -1,4 +1,4 @@
-use crate::{look::look, shell::Shell, tab_drag::DragFrom, ui};
+use crate::{shell::Shell, tab_drag::DragFrom, theme::look, ui};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::tabs::{Key, is_same_key};

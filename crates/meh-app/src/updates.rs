@@ -1,5 +1,5 @@
 use crate::{
-    hub::{Hub, Status},
+    app_state::{AppState, Status},
     shell::Shell,
     ui::{self, Weight, sentence},
 };
@@ -103,7 +103,7 @@ impl AppUpdates {
     }
 }
 
-impl Hub {
+impl AppState {
     pub fn asked_to_start(&mut self, id: DeviceId, cx: &mut Context<Self>) {
         let Some(asked) = Asked::to_start(&self.index, id) else {
             return;
@@ -405,8 +405,8 @@ impl Shell {
             ui::button("app-update", name, weight, cx).on_click(cx.listener(
                 move |shell, _, _, cx| match standing {
                     Standing::ByHand(..) => cx.open_url(DOWNLOAD),
-                    Standing::Ready(_) => shell.hub.update(cx, Hub::restart_to_update),
-                    _ => shell.hub.update(cx, Hub::update_app),
+                    Standing::Ready(_) => shell.hub.update(cx, AppState::restart_to_update),
+                    _ => shell.hub.update(cx, AppState::update_app),
                 },
             ))
         });

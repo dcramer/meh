@@ -6,12 +6,12 @@ pub use models::{SEARCH, Unfolded};
 
 use crate::{
     groups::Grouped,
-    look::{button_ground, look},
-    over::{Line, then},
+    overlays::{Line, then},
     rows::{Head, Row, group, needs_you, panel, section},
     settings::meters::meters,
     shell::{At, Shell},
     table::{Table, TableRow, small, title},
+    theme::{button_ground, look},
     ui::{self, Weight},
 };
 use gpui_kit::prelude::FluentBuilder as _;

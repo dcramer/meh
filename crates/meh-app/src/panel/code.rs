@@ -1,8 +1,8 @@
-use super::line::{self, Line};
+use super::line_scroll::{self, Line};
 use crate::{
-    look::{Look, MONO, mix},
-    names::Named as _,
+    theme::{AppTheme, MONO, mix},
     ui::{self, Holes, Ring as _, mono},
+    ui_inspector::Named as _,
 };
 use gpui_kit::{
     base::{ElementExt as _, SelectableText},
@@ -43,7 +43,7 @@ struct HighlightPalette {
 }
 
 impl HighlightPalette {
-    fn of(look: &Look) -> Self {
+    fn of(look: &AppTheme) -> Self {
         Self {
             syntax: look.its.syntax,
             text: look.its.colours.text,
@@ -174,7 +174,7 @@ impl PreparedDiff {
         px(3.) + self.num_width * 2. + px(18.) + px(14.)
     }
 
-    pub(crate) fn line(&self, hunk_idx: usize, line_idx: usize, look: &Look) -> PreparedLine {
+    pub(crate) fn line(&self, hunk_idx: usize, line_idx: usize, look: &AppTheme) -> PreparedLine {
         let palette = HighlightPalette::of(look);
         let chunk_idx = line_idx / CHUNK_LINES;
         let offset = line_idx % CHUNK_LINES;
@@ -405,7 +405,7 @@ pub(crate) fn tool_pill(
     label: &'static str,
     name: impl Into<SharedString>,
     active: bool,
-    look: &Look,
+    look: &AppTheme,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     div()
@@ -432,7 +432,7 @@ pub(crate) fn tool_pill(
         .child(label)
 }
 
-pub(crate) fn file_card_header(header: FileHeader<'_>, look: &Look) -> Stateful<Div> {
+pub(crate) fn file_card_header(header: FileHeader<'_>, look: &AppTheme) -> Stateful<Div> {
     let FileHeader {
         id,
         path,
@@ -563,7 +563,7 @@ pub(crate) fn render_hunk_header(
     is_first_hunk: bool,
     in_list: bool,
     holes: &Holes,
-    look: &Look,
+    look: &AppTheme,
 ) -> Div {
     let hunk = &diff.hunks[hunk_idx];
     let hunk_bg = mix(look.panel, look.raise, 0.45);
@@ -626,7 +626,7 @@ pub(crate) fn render_diff_line(
     doc_order: u64,
     wrap: bool,
     scroll_x: Pixels,
-    look: &Look,
+    look: &AppTheme,
 ) -> Div {
     #[cfg(test)]
     RENDERED_DIFF_LINES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -754,7 +754,7 @@ pub(crate) struct DiffBody<'a> {
     pub holes: &'a Holes,
 }
 
-pub(crate) fn diff_body(body: DiffBody<'_>, look: &Look) -> AnyElement {
+pub(crate) fn diff_body(body: DiffBody<'_>, look: &AppTheme) -> AnyElement {
     let prepared = prepared_diff(body.path, body.text);
     render_prepared_diff(
         &prepared,
@@ -767,7 +767,7 @@ pub(crate) fn diff_body(body: DiffBody<'_>, look: &Look) -> AnyElement {
     )
 }
 
-pub(crate) fn diff(spec: StandaloneDiff<'_>, look: &Look) -> AnyElement {
+pub(crate) fn diff(spec: StandaloneDiff<'_>, look: &AppTheme) -> AnyElement {
     let StandaloneDiff {
         path,
         text,
@@ -815,7 +815,7 @@ fn render_prepared_diff(
     limit: usize,
     on_show_more: ClickHandler,
     holes: &Holes,
-    look: &Look,
+    look: &AppTheme,
 ) -> AnyElement {
     if prepared.is_empty {
         return div()
@@ -926,7 +926,7 @@ fn render_unwrapped_inline_line(
     line_idx: usize,
     line_id: ElementId,
     doc_order: u64,
-    look: &Look,
+    look: &AppTheme,
 ) -> Div {
     let line = diff.line(hunk_idx, line_idx, look);
     let (row_bg, accent, sign, base_color) = match line.kind {
@@ -1031,7 +1031,7 @@ fn split_path(path: &str) -> (&str, &str) {
     }
 }
 
-fn token_color(kind: TokenKind, look: &Look) -> Rgba {
+fn token_color(kind: TokenKind, look: &AppTheme) -> Rgba {
     match kind {
         TokenKind::Keyword => look.syntax.keyword,
         TokenKind::String => look.syntax.string,
@@ -1046,7 +1046,7 @@ fn merge_highlights(
     tokens: &[Token],
     changed: &[Span],
     word_bg: Option<Rgba>,
-    look: &Look,
+    look: &AppTheme,
 ) -> Vec<(Range<usize>, HighlightStyle)> {
     if len == 0 || (tokens.is_empty() && changed.is_empty()) {
         return Vec::new();
@@ -1148,7 +1148,7 @@ pub(super) fn code(
     text: &str,
     line: Option<(u32, Option<(&Line, &ScrollHandle)>)>,
     key: &str,
-    look: &Look,
+    look: &AppTheme,
 ) -> AnyElement {
     let marked = line.map(|(line, _)| line as usize);
     let lines: Vec<_> = text
@@ -1172,7 +1172,7 @@ pub(super) fn code(
         .into_any_element()
 }
 
-fn code_box(path: Option<&str>, key: &str, look: &Look) -> Stateful<Div> {
+fn code_box(path: Option<&str>, key: &str, look: &AppTheme) -> Stateful<Div> {
     div()
         .id(SharedString::from(format!("code-{key}")))
         .flex()
@@ -1190,7 +1190,7 @@ fn line_list(key: &str, lines: Vec<(String, Option<Rgba>, Rgba)>) -> UniformList
     let count = lines.len();
     let longest = longest(lines.iter().map(|(text, ..)| text.as_str()));
     let lines = Rc::new(lines);
-    let height = px((count as f32 * line::HEIGHT).min(2400.));
+    let height = px((count as f32 * line_scroll::HEIGHT).min(2400.));
     uniform_list(
         SharedString::from(format!("lines-{key}")),
         count,
@@ -1199,8 +1199,8 @@ fn line_list(key: &str, lines: Vec<(String, Option<Rgba>, Rgba)>) -> UniformList
                 .map(|at| {
                     let (text, back, front) = &lines[at];
                     div()
-                        .h(px(line::HEIGHT))
-                        .line_height(px(line::HEIGHT))
+                        .h(px(line_scroll::HEIGHT))
+                        .line_height(px(line_scroll::HEIGHT))
                         .px(px(16.))
                         .whitespace_nowrap()
                         .font_family(MONO)
@@ -1226,7 +1226,7 @@ fn longest<'a>(lines: impl Iterator<Item = &'a str>) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::{CHUNK_LINES, PreparedDiff, longest, merge_highlights, split_path};
-    use crate::look::Look;
+    use crate::theme::AppTheme;
     use meh_client::{
         diff::Span,
         syntax::{Token, TokenKind},
@@ -1247,7 +1247,7 @@ mod tests {
 
     #[test]
     fn merged_highlights_stay_ordered_and_non_overlapping() {
-        let look = Look::from(theme::ThemePalette::of(Theme::SentryDark, true));
+        let look = AppTheme::from(theme::ThemePalette::of(Theme::SentryDark, true));
         let tokens = [
             Token {
                 start: 0,
@@ -1272,7 +1272,7 @@ mod tests {
 
     #[test]
     fn removed_markdown_fence_does_not_invert_added_fence_state() {
-        let look = Look::from(theme::ThemePalette::of(Theme::SentryDark, true));
+        let look = AppTheme::from(theme::ThemePalette::of(Theme::SentryDark, true));
         let raw = "@@ -1,3 +1,3 @@\n-```js\n+```ts\n const x = 1;\n ```\n";
         let prepared = PreparedDiff::new("notes.md", raw);
         let line = prepared.line(0, 2, &look);
@@ -1285,8 +1285,8 @@ mod tests {
 
     #[test]
     fn lazy_chunk_jump_preserves_block_comment_and_theme_switches() {
-        let dark = Look::from(theme::ThemePalette::of(Theme::SentryDark, true));
-        let light = Look::from(theme::ThemePalette::of(Theme::SentryLight, false));
+        let dark = AppTheme::from(theme::ThemePalette::of(Theme::SentryDark, true));
+        let light = AppTheme::from(theme::ThemePalette::of(Theme::SentryLight, false));
         let mut raw = String::from("@@ -1,600 +1,600 @@\n");
         raw.push_str(" /* open comment\n");
         for i in 1..CHUNK_LINES * 2 {
@@ -1324,7 +1324,7 @@ mod tests {
 
     #[test]
     fn prepared_diff_matches_eager_parse_and_highlight_on_modified_hunks() {
-        let look = Look::from(theme::ThemePalette::of(Theme::SentryDark, true));
+        let look = AppTheme::from(theme::ThemePalette::of(Theme::SentryDark, true));
         let mut raw = String::from("@@ -1,600 +1,600 @@ fn handle()\n");
         for i in 0..300 {
             raw.push_str(&format!(

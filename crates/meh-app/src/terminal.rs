@@ -1,7 +1,7 @@
 use crate::{
     ClearTerminal,
-    look::{Look, MONO, look},
     middle_click::MiddleClick as _,
+    theme::{AppTheme, MONO, look},
     ui,
 };
 use alacritty_terminal::{
@@ -357,7 +357,7 @@ impl Terminal {
         cx.notify();
     }
 
-    fn rows(&self, look: &Look) -> Vec<(SharedString, Vec<TextRun>)> {
+    fn rows(&self, look: &AppTheme) -> Vec<(SharedString, Vec<TextRun>)> {
         let content = self.term.renderable_content();
         let selection = content.selection;
         let mut rows = vec![(String::new(), Vec::<TextRun>::new()); self.dims.rows];
@@ -611,7 +611,7 @@ fn encode(keystroke: &Keystroke, mode: TermMode, system: &str) -> Option<Vec<u8>
     Some(escaped(typed.into_bytes()))
 }
 
-fn style(cell: &alacritty_terminal::term::cell::Cell, look: &Look) -> TextRun {
+fn style(cell: &alacritty_terminal::term::cell::Cell, look: &AppTheme) -> TextRun {
     let (mut front, mut back) = (colour(cell.fg, look), cell_background(cell.bg, look));
     if cell.flags.contains(Flags::INVERSE) {
         (front, back) = (back.unwrap_or(look.ink), Some(front));
@@ -650,11 +650,11 @@ fn style(cell: &alacritty_terminal::term::cell::Cell, look: &Look) -> TextRun {
     }
 }
 
-fn cell_background(colour_: Color, look: &Look) -> Option<Rgba> {
+fn cell_background(colour_: Color, look: &AppTheme) -> Option<Rgba> {
     (colour_ != Color::Named(NamedColor::Background)).then(|| colour(colour_, look))
 }
 
-fn colour(colour: Color, look: &Look) -> Rgba {
+fn colour(colour: Color, look: &AppTheme) -> Rgba {
     match colour {
         Color::Spec(Rgb { r, g, b }) => {
             rgb((u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b))
@@ -669,7 +669,7 @@ fn colour(colour: Color, look: &Look) -> Rgba {
     }
 }
 
-fn indexed(at: u8, look: &Look) -> Rgba {
+fn indexed(at: u8, look: &AppTheme) -> Rgba {
     match at {
         0..=15 => look.terminal[at as usize],
         16..=231 => {

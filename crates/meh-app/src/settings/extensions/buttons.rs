@@ -1,10 +1,10 @@
 use super::dialog::Dialog;
 use crate::{
-    look::look,
-    names,
-    over::then,
+    overlays::then,
     shell::{At, Shell},
+    theme::look,
     ui::{self, Weight},
+    ui_inspector,
 };
 use gpui_kit::*;
 use meh_client::{
@@ -123,7 +123,7 @@ impl Shell {
             return Some(
                 ui::button_progress(drawn, weight, cx)
                     .opacity(0.5)
-                    .children(names::off(true)),
+                    .children(ui_inspector::off(true)),
             );
         }
         let it = it.clone();

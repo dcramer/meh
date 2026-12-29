@@ -1,14 +1,14 @@
 mod agent;
 
 use crate::{
-    hub::Hub,
-    look::look,
-    names::{self, Named as _},
+    app_state::AppState,
     rows::{CORNER, Row, grid, group},
     settings::Unfolded,
     setup::{Setup, Step, handoff::Handoff, listen, new_field, next_id},
     shell::{At, Shell},
+    theme::look,
     ui::{self, Hangs as _, Ring as _, Weight, busy, failed, field, text},
+    ui_inspector::{self, Named as _},
 };
 use agent::{SetsUp, could_sign_in_on};
 use gpui_kit::{component::input::InputState, *};
@@ -162,7 +162,7 @@ impl Adding {
         }
     }
 
-    pub fn has_its_agent(&self, hub: &Hub) -> bool {
+    pub fn has_its_agent(&self, hub: &AppState) -> bool {
         let its = hub.index.device(self.worker);
         matches!(self.stage, Stage::Installing) && its.presence(self.harness) == Presence::Here
     }
@@ -214,7 +214,7 @@ impl Shell {
 
     pub fn add_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let gateway = self.link(cx).map(|link| link.paired().gateway);
-        let is_online = |id: &DeviceId, hub: &Hub| hub.index.device(*id).is_online();
+        let is_online = |id: &DeviceId, hub: &AppState| hub.index.device(*id).is_online();
         let hub = self.hub.read(cx);
         let here = match (self.at, &self.composer.start().on) {
             (At::New(Some(project)), Some(on)) => placement::sign_in_at(&hub.index, project, on),
@@ -1155,7 +1155,7 @@ impl Shell {
             .rounded(CORNER)
             .child(models);
         let search = ui::input(&setup.field).cleanable();
-        let search = names::field("Search models", search.aria_label("Search models"));
+        let search = ui_inspector::field("Search models", search.aria_label("Search models"));
         let on = on.map(|on| ui::quiet(on, cx).into_any_element());
         let done = match self.lists_models_for() {
             Some(_) => self.next_button("Next", self.may_leave_models(cx), cx),

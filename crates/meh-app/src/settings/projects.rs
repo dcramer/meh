@@ -3,10 +3,10 @@ mod page;
 pub use page::{ITS_CONNECTORS, ITS_SKILLS};
 
 use crate::{
-    look::look,
-    over::{Line, then},
+    overlays::{Line, then},
     rows::{Head, Row, group},
     shell::{At, Shell},
+    theme::look,
     ui::{self, Weight},
 };
 use gpui_kit::*;
@@ -43,10 +43,16 @@ impl Shell {
         let rows = projects.into_iter().enumerate().map(|(at, (id, project))| {
             let from = self.where_from(id, &project, cx);
             let tile = match icons.get(&id) {
-                Some(icon) => {
-                    crate::emblem::project_tile(icon, px(20.), px(5.), px(11.), px(9.5), hub, cx)
-                        .into_any_element()
-                }
+                Some(icon) => crate::icon_tiles::project_tile(
+                    icon,
+                    px(20.),
+                    px(5.),
+                    px(11.),
+                    px(9.5),
+                    hub,
+                    cx,
+                )
+                .into_any_element(),
                 None => ui::icon("folder").text_color(look.quiet).into_any_element(),
             };
             let row = Row::new(project.name.clone()).lead(tile);

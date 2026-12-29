@@ -13,7 +13,7 @@ The app's are in `meh-app/src/motion.rs`, and the page's in `web/conversation/sr
 | You opened it: a menu, a dialog | `ui::float` | `open` |
 | It goes away | `leave` | |
 | A value changes: a switch, a meter | `follow` | a CSS transition |
-| A list's order changes | `Places` | `slide` |
+| A list's order changes | `RowTransitions` | `slide` |
 | An agent is working | turn-taking ring through `ui::mark`, or corner spinner on sidebar project tiles | in the styles |
 | You wait for meh itself | `ui::spinner`, or `update_ring` for a device | `ring` |
 | Something finished, or needs you | `pop`, `ripple` | |

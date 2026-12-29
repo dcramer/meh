@@ -77,7 +77,7 @@ looking. It ends when `mcp.json` or a file the program brings changes.
 | **Cards in the conversation** | `crates/meh-cards`: `card_meta.rs` checks what a tool said. `mehd/src/mcp_proxy/result_card.rs` reads its files. `web/conversation/src/cards/` draws them |
 | **Running its views, and what a click does** | `meh-gateway/src/workflows/views/` |
 | **Asking for them** | `meh-client/src/views` |
-| **Showing them** | `meh-app/src/cards/panel.rs`, `panel/clicks.rs`, `panel/view.rs`, `panel/its_view.rs` |
+| **Showing them** | `meh-app/src/cards/panel.rs`, `panel/actions.rs`, `panel/view.rs`, `panel/extension_pages.rs` |
 | **Showing its HTML** | `meh-client/src/html_page.rs` reads what a page asks for, for every app. `web/conversation/src/frame/` has the closed frame, and `bridge.ts`, which connects `meh` in it |
 
 **Something meh can do for extensions is a crate of its own,** as `meh-screens` is. It has the rules and what's said to the

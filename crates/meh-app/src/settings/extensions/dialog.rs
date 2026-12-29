@@ -1,12 +1,12 @@
 use super::runs_on::IN_A_DIALOG;
 use crate::{
-    look::look,
-    names::{self, Named as _},
-    over::{centred, dialog_body, dialog_trouble, tallest_dialog},
+    overlays::{centred, dialog_body, dialog_trouble, tallest_dialog},
     question::DrawnQuestion,
     setup::{TO_ADD_A_PROFILE, top_of_a_setup},
     shell::{At, Shell},
+    theme::look,
     ui::{self, Weight, sentence},
+    ui_inspector::{self, Named as _},
 };
 use gpui_kit::{component::FocusTrapElement as _, prelude::FluentBuilder as _, *};
 use meh_client::{connectors, query::Fresh};
@@ -417,7 +417,7 @@ impl Shell {
         let begins = |id: &'static str, words: String, is_at_it: bool, cx: &App| {
             ui::button(id, words, Weight::Main, cx)
                 .when(is_at_it, |button| button.opacity(0.5))
-                .children(names::off(is_at_it))
+                .children(ui_inspector::off(is_at_it))
                 .children(ui::working(is_at_it, Weight::Main, cx))
         };
         let last = match foot {

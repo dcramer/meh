@@ -1,6 +1,6 @@
 use super::{
-    around::{Area, around},
-    holder::{Holder, area},
+    clip_rects::{Area, around},
+    hit_test_view::{Holder, area},
     *,
 };
 use objc2::rc::Retained;

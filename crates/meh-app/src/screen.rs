@@ -1,17 +1,16 @@
+mod annotations;
 mod dock;
 mod frames;
-mod hands;
+mod input;
 mod keys;
 mod paint;
-mod sight;
-mod things;
+mod viewport;
 
 use crate::{
-    Dismiss,
-    look::look,
-    motion,
-    names::Named as _,
+    Dismiss, motion,
+    theme::look,
     ui::{self, Ring as _},
+    ui_inspector::Named as _,
 };
 use frames::{Decodes, Shown};
 use gpui_kit::{
@@ -29,11 +28,11 @@ use meh_screens::{
     viewer::{Viewer, asks_what_is_at, asks_what_its_over},
     viewport::{AgentCursor, GLIDES_FOR},
 };
-use sight::{Sight, sides};
 use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+use viewport::{Sight, sides};
 
 const SAYS_IT_STARTS_AFTER: Duration = Duration::from_millis(500);
 

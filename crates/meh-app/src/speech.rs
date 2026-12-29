@@ -1,11 +1,11 @@
+mod dictation;
 mod keys;
 mod meter;
-mod talk;
 
+pub use dictation::Talk;
 pub use keys::TalkKey;
-pub use talk::Talk;
 
-use crate::{hub::hub, shell::Shell};
+use crate::{app_state::hub, shell::Shell};
 use gpui_kit::*;
 use meh_client::speech::{Listener, Models, Vocabulary, used, why_not};
 use meh_desktop::{

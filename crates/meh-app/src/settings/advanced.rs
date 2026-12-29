@@ -1,13 +1,12 @@
-mod your_threads;
+mod export;
 
 use super::Fields;
 use crate::{
-    hub::Status,
-    names,
-    over::{Line, then},
+    app_state::Status,
+    overlays::{Line, then},
     rows::{Head, Row, section},
     shell::Shell,
-    ui,
+    ui, ui_inspector,
 };
 use gpui_kit::{
     component::input::{InputEvent, InputState},
@@ -18,7 +17,7 @@ use meh_client::settings::advanced::{
 };
 use meh_link::shared::limits::LimitChange;
 
-pub use your_threads::Unsent;
+pub use export::Unsent;
 
 const FIELD: Pixels = px(150.);
 
@@ -53,7 +52,7 @@ impl Shell {
             return Row::new(row.name)
                 .refused(refused.is_some())
                 .detail(refused.unwrap_or_else(|| row.detail.to_owned()))
-                .show(names::field(row.name, field).w(FIELD).ml_auto())
+                .show(ui_inspector::field(row.name, field).w(FIELD).ml_auto())
                 .render(cx);
         }
         let (id, name, choices) = (row.id, row.name, row.choices);

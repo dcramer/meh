@@ -1,10 +1,10 @@
 use crate::{
-    look::{Look, look},
     motion,
-    names::Named as _,
-    over::Then,
+    overlays::Then,
     shell::Shell,
+    theme::{AppTheme, look},
     ui::{self, Ring as _, Weight},
+    ui_inspector::Named as _,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -47,7 +47,7 @@ impl Toasts {
 
 pub const CORNER: Pixels = px(10.);
 
-pub fn card(look: &Look) -> Div {
+pub fn card(look: &AppTheme) -> Div {
     div()
         .flex()
         .items_start()

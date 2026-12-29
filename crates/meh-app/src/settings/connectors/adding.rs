@@ -1,4 +1,4 @@
-use super::found::is_match;
+use super::discovered::is_match;
 use crate::{
     rows::{Head, group, section, section_of},
     shell::{At, Shell},

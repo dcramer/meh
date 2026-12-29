@@ -1,7 +1,7 @@
 use crate::{
-    look::look,
     panel::subthreads::AllSubthreads,
     shell::{At, GAP, Shell},
+    theme::look,
     titlebar, ui,
 };
 use gpui_kit::*;
@@ -142,7 +142,7 @@ impl Render for DragGhost {
             .rounded(px(9.))
             .bg(look.raise_3)
             .text_color(look.text)
-            .font_family(crate::look::SANS)
+            .font_family(crate::theme::SANS)
             .text_size(px(13.))
             .shadow(vec![BoxShadow {
                 color: hsla(0., 0., 0., 0.2),

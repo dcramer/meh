@@ -1,8 +1,8 @@
 use crate::{
-    fence::{self, Reaches},
-    hub::Hub,
-    names::InPage,
+    app_state::AppState,
+    ui_inspector::InPage,
     web::Web,
+    webview_sandbox::{self, Reaches},
 };
 use gpui_kit::*;
 use meh_client::{
@@ -52,7 +52,7 @@ impl View for InWindow {
 }
 
 pub struct Page {
-    hub: Entity<Hub>,
+    hub: Entity<AppState>,
     conversation: Conversation<InWindow>,
     names: InPage,
 }
@@ -79,7 +79,7 @@ impl EventEmitter<PageEvent> for Page {}
 
 impl Page {
     pub fn new(
-        hub: Entity<Hub>,
+        hub: Entity<AppState>,
         copies: ThreadCache,
         on_panel: bool,
         window: &Window,
@@ -91,7 +91,7 @@ impl Page {
                 runs_pages: true,
             },
             frames: format!("{}/", origin("meh-app", "frame")),
-            gates: fence::gates(),
+            gates: webview_sandbox::gates(),
             this_device: "this device",
             traces: true,
         };
@@ -199,7 +199,7 @@ impl Page {
     }
 
     fn sync_background(&self, cx: &App) {
-        let colours = crate::look::look(cx).its.colours;
+        let colours = crate::theme::look(cx).its.colours;
         let background = if self.conversation.on_panel() {
             colours.panel
         } else {
@@ -266,7 +266,7 @@ impl Closed {
         let crashes = self.post.clone();
         let crashed = move || drop(crashes.send(WebMessage::Crashed));
         let background = cx.update(|_, cx| {
-            let colours = crate::look::look(cx).its.colours;
+            let colours = crate::theme::look(cx).its.colours;
             if self.on_panel {
                 colours.panel
             } else {
@@ -274,12 +274,12 @@ impl Closed {
             }
         })?;
         let mut context = None;
-        let fence::Inside {
+        let webview_sandbox::Inside {
             builder,
             is_closed,
             #[cfg(target_os = "linux")]
             rules,
-        } = fence::inside(self.reaches, &mut context).await;
+        } = webview_sandbox::inside(self.reaches, &mut context).await;
         let builder = builder
             .with_background_color(colour_rgba(background))
             .with_incognito(true)
@@ -291,15 +291,17 @@ impl Closed {
             .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
             .with_download_started_handler(|_, _| false)
             .with_url(address);
-        let builder = if crate::names::wanted() {
-            builder.with_initialization_script_for_main_only(crate::names::PAGE, true)
+        let builder = if crate::ui_inspector::wanted() {
+            builder.with_initialization_script_for_main_only(crate::ui_inspector::PAGE, true)
         } else {
             builder
         };
         Web::make(web, cx, builder, crashed)?;
         #[cfg(target_os = "linux")]
         if let (Some(web), Some(rules)) = (web.upgrade(), rules)
-            && let Some(Err(error)) = web.view().map(|view| fence::close_ways_out(view, &rules))
+            && let Some(Err(error)) = web
+                .view()
+                .map(|view| webview_sandbox::close_ways_out(view, &rules))
         {
             meh_telemetry::report!(error, "pages in a conversation can't be shown");
             return Ok(false);

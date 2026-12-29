@@ -1,7 +1,7 @@
-use super::{Screen, sight::sides};
+use super::{Screen, viewport::sides};
 use crate::{
-    look::{Look, look, mix},
     motion,
+    theme::{AppTheme, look, mix},
 };
 use gpui_kit::*;
 use meh_link::api::Area;
@@ -20,7 +20,7 @@ pub struct Tones {
     pub dark: Rgba,
 }
 
-pub fn tones(look: &Look) -> Tones {
+pub fn tones(look: &AppTheme) -> Tones {
     match look.dark {
         true => Tones {
             light: look.text,

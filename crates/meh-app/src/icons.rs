@@ -1,4 +1,4 @@
-use crate::{hub::Hub, motion};
+use crate::{app_state::AppState, motion};
 use gpui_kit::*;
 use meh_client::link::Link;
 use meh_link::{api::icons::LookForIcons, client::ClientError, icons::Icon};
@@ -34,7 +34,7 @@ impl Picture {
     }
 }
 
-impl Hub {
+impl AppState {
     pub fn icon(&self, site: Option<&String>) -> Option<Picture> {
         let icon = self.index.icons.get(site?)?;
         self.icons.here.get(&icon.sum).cloned()

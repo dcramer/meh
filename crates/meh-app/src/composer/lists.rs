@@ -1,4 +1,4 @@
-use crate::{look::look, ui};
+use crate::{theme::look, ui};
 use gpui_kit::{
     component::input::{InlineToken, InlineTokenContext, InputContent, TextareaState},
     *,

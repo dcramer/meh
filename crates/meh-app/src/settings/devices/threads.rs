@@ -1,11 +1,11 @@
 use crate::{
-    look::look,
-    names::off,
-    over::{Line, then},
+    overlays::{Line, then},
     rows::{CORNER, Head, Row, group},
-    settings::{long_list::LongList, page::centred},
+    settings::{page::centred, virtual_list::LongList},
     shell::{At, Shell},
+    theme::look,
     ui::{self, Hangs as _, Weight},
+    ui_inspector::off,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{

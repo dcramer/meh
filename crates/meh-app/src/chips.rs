@@ -1,12 +1,12 @@
-mod glance;
+mod gauges;
 
 use crate::{
-    emblem, logos,
-    look::look,
-    names::Named as _,
-    over::{Kind, Line, Over},
+    icon_tiles, logos,
+    overlays::{Kind, Line, Overlay},
     shell::{At, Shell},
+    theme::look,
     ui::{self, Ring as _},
+    ui_inspector::Named as _,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -290,7 +290,7 @@ impl Shell {
             Lead::Project(icon) => {
                 let size = if is_only_an_icon { ui::AGENT } else { px(15.) };
                 Some(
-                    emblem::project_tile_sized(&icon, size, self.hub.read(cx), cx)
+                    icon_tiles::project_tile_sized(&icon, size, self.hub.read(cx), cx)
                         .into_any_element(),
                 )
             }
@@ -362,13 +362,13 @@ impl Shell {
         let picks_a_profile = matches!(kind, Kind::Profiles);
         let usage = picks_a_profile.then(|| self.hub.read(cx).board.shows(EachDayKept));
         self.show_list(kind, window, cx);
-        if let Some(Over::List(list)) = &mut self.over {
+        if let Some(Overlay::List(list)) = &mut self.over {
             list.usage = usage;
         }
     }
 
     pub fn usage_to_pick_by(&self) -> Option<Arc<UsageKept>> {
-        let Some(Over::List(list)) = &self.over else {
+        let Some(Overlay::List(list)) = &self.over else {
             return None;
         };
         list.usage.as_ref()?.now().here().cloned()
@@ -407,12 +407,12 @@ impl Shell {
                 };
                 match chip.opens {
                     None => Line {
-                        then: Some(crate::over::then(|_, _, _| {})),
+                        then: Some(crate::overlays::then(|_, _, _| {})),
                         off: true,
                         ..line
                     },
                     Some(kind) => Line {
-                        then: Some(crate::over::then(move |shell, window, cx| {
+                        then: Some(crate::overlays::then(move |shell, window, cx| {
                             shell.open_picker(kind.clone(), window, cx)
                         })),
                         ..line

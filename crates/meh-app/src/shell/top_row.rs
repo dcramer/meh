@@ -1,12 +1,12 @@
 use super::{At, GAP, Shell, logo_with_face};
 use crate::{
-    hub::Status,
-    look::{button_ground, look},
-    names::Named as _,
-    over::{Line as MenuLine, Sits},
+    app_state::Status,
+    overlays::{Line as MenuLine, Sits},
     tab_drag::{DragFrom, DragKind, DragScope, DraggedTab, DropTarget},
+    theme::{button_ground, look},
     titlebar,
     ui::{self, Ring as _, Weight, shortcut},
+    ui_inspector::Named as _,
     zoom,
 };
 use gpui_kit::prelude::FluentBuilder as _;

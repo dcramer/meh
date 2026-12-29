@@ -1,30 +1,29 @@
-mod finding;
+mod diff_list;
 mod pull_request;
-mod unfolding;
+mod search;
 
-pub(crate) use self::finding::first_that_fits;
-use self::finding::{Finding, Places, SavedPlace};
+pub(crate) use self::search::first_that_fits;
+use self::search::{Finding, Places, SavedPlace};
 use super::{
     CardEvent, CardMenuLine, HEAVY_BYTES, OpenCard, OpenCardArgs, PanelAction, RenderCardCtx,
     WebSurface, watch,
 };
 use crate::{
+    app_state::AppState,
+    block_viewer::{BlockViewer, BlockViewerEvent, BlockViewerHost},
     html_page::{Frame, HtmlView, HtmlViewEvent},
-    hub::Hub,
-    large::{Large, LargeEvent, LargeHost},
-    launching::shown_once_drawn,
-    look::look,
     page::{InWindow, Page},
     panel::{
-        AROUND, code, image_format,
-        line::Line,
-        surface::{
-            ClickFn, Clicked, InputsInView, LinkFn, RunFn, Seen, TypedSubscription, ViewHost,
-        },
-        typed::Typed,
+        AROUND, code,
+        host::{ClickFn, Clicked, InputsInView, LinkFn, RunFn, Seen, TypedSubscription, ViewHost},
+        image_format,
+        line_scroll::Line,
+        prompts::Typed,
         view,
     },
     shell::Shell,
+    startup_trace::shown_once_drawn,
+    theme::look,
     ui::{self, Hangs as _, Weight, sentence},
 };
 use gpui_kit::{
@@ -121,7 +120,7 @@ fn cant_show(view: &mut InView, path: String, why: String) {
 pub(super) struct PanelView {
     pub(super) thread: ThreadId,
     pub(super) panel: String,
-    pub(super) hub: Entity<Hub>,
+    pub(super) hub: Entity<AppState>,
     title: String,
     look: Option<LiveQuery<LookAtPanel>>,
     pub(super) view: Option<Arc<Looked>>,
@@ -143,8 +142,8 @@ pub(super) struct PanelView {
     pub(super) unfolded_seen: Option<Seen>,
     pub(super) diff_nowrap: bool,
     pub(super) diff_limit: BTreeMap<String, usize>,
-    diff_list: unfolding::DiffList,
-    file_view: Option<(String, Entity<Large>, [Subscription; 2])>,
+    diff_list: diff_list::DiffList,
+    file_view: Option<(String, Entity<BlockViewer>, [Subscription; 2])>,
     files: InView,
     files_to_come: VecDeque<String>,
     html: Option<(Entity<HtmlView>, [Subscription; 2])>,
@@ -208,7 +207,7 @@ impl PanelView {
             unfolded_seen: None,
             diff_nowrap: saved.diff_nowrap,
             diff_limit: BTreeMap::new(),
-            diff_list: unfolding::DiffList::default(),
+            diff_list: diff_list::DiffList::default(),
             file_view: None,
             files: InView::new(),
             files_to_come: VecDeque::new(),
@@ -218,7 +217,7 @@ impl PanelView {
         }
     }
 
-    pub(super) fn surface_look(&self, cx: &App) -> crate::look::Look {
+    pub(super) fn surface_look(&self, cx: &App) -> crate::theme::AppTheme {
         let look = look(cx);
         if self.in_tab { look } else { look.on_panel() }
     }
@@ -454,15 +453,15 @@ impl PanelView {
                 shown == &path && !large.read(cx).is_retryable(cx)
             });
             if !same {
-                let host = LargeHost {
+                let host = BlockViewerHost {
                     link: &link,
                     thread: self.thread,
                     hub: &self.hub,
                     on_panel: !self.in_tab,
                 };
-                let large = Large::new_file(path.clone(), mime, 0, host, window, cx);
+                let large = BlockViewer::new_file(path.clone(), mime, 0, host, window, cx);
                 let events = cx.subscribe_in(&large, window, |this, _, event, _, cx| match event {
-                    LargeEvent::Wants {
+                    BlockViewerEvent::Wants {
                         page,
                         thread,
                         wants,
@@ -471,7 +470,7 @@ impl PanelView {
                         thread: *thread,
                         wants: wants.clone(),
                     }),
-                    LargeEvent::Failed(why) => {
+                    BlockViewerEvent::Failed(why) => {
                         this.file_view = None;
                         this.trouble = Some(sentence(why));
                         cx.notify();
@@ -1120,7 +1119,8 @@ impl PanelView {
             }
             (Some(view), _) => {
                 #[cfg(all(test, target_os = "linux"))]
-                crate::names::LAST_DRAWN_VIEW.with_borrow_mut(|last| *last = Some(view.clone()));
+                crate::ui_inspector::LAST_DRAWN_VIEW
+                    .with_borrow_mut(|last| *last = Some(view.clone()));
                 match view {
                     View::PullRequest(its) => self.render_pull_request_view(its, ctx, window, cx),
                     View::PullRequests { groups } => {
@@ -1230,7 +1230,7 @@ impl<'a> PanelViewHost<'a> {
 }
 
 impl ViewHost for PanelViewHost<'_> {
-    fn hub(&self) -> Entity<Hub> {
+    fn hub(&self) -> Entity<AppState> {
         self.panel.hub.clone()
     }
 

@@ -1,7 +1,7 @@
 use super::{CardEvent, HEAVY_BYTES, OpenCard, OpenCardArgs, RenderCardCtx, WebSurface, watch};
 use crate::{
-    hub::Hub,
-    large::{Large, LargeEvent, LargeHost},
+    app_state::AppState,
+    block_viewer::{BlockViewer, BlockViewerEvent, BlockViewerHost},
     page::Page,
     shell::Shell,
     ui::{self, sentence},
@@ -21,11 +21,11 @@ struct MediaView {
     thread: ThreadId,
     key: Key,
     title: String,
-    hub: Entity<Hub>,
+    hub: Entity<AppState>,
     main_page: Entity<Page>,
     file_meta: Option<(String, u64)>,
     mime_hint: Option<String>,
-    large: Option<Entity<Large>>,
+    large: Option<Entity<BlockViewer>>,
     trouble: Option<String>,
     gallery_at: usize,
     in_tab: bool,
@@ -83,7 +83,7 @@ impl MediaView {
         let Some(link) = self.hub.read(cx).link.clone() else {
             return;
         };
-        let host = LargeHost {
+        let host = BlockViewerHost {
             link: &link,
             thread: self.thread,
             hub: &self.hub,
@@ -99,9 +99,9 @@ impl MediaView {
                         .unwrap_or_else(|| "application/octet-stream".to_owned());
                     (mime, 0)
                 });
-                Large::new_file(path.clone(), mime, size, host, window, cx)
+                BlockViewer::new_file(path.clone(), mime, size, host, window, cx)
             }
-            Key::Gallery(items) => Large::new_gallery(
+            Key::Gallery(items) => BlockViewer::new_gallery(
                 items.clone(),
                 self.gallery_at,
                 host,
@@ -114,12 +114,12 @@ impl MediaView {
                     seq: *seq,
                     index: *index,
                 };
-                Large::new(block, host, &self.main_page, window, cx)
+                BlockViewer::new(block, host, &self.main_page, window, cx)
             }
             _ => return,
         };
         let events = cx.subscribe_in(&large, window, |this, _, event, _, cx| match event {
-            LargeEvent::Wants {
+            BlockViewerEvent::Wants {
                 page,
                 thread,
                 wants,
@@ -128,7 +128,7 @@ impl MediaView {
                 thread: *thread,
                 wants: wants.clone(),
             }),
-            LargeEvent::Failed(why) => {
+            BlockViewerEvent::Failed(why) => {
                 this.large = None;
                 this.trouble = Some(sentence(why));
                 cx.notify();

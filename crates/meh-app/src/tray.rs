@@ -1,5 +1,5 @@
 use crate::{
-    hub::{Hub, hub},
+    app_state::{AppState, hub},
     shell::come_back,
 };
 use gpui_kit::*;
@@ -28,7 +28,7 @@ pub struct Tray {
 
 impl Global for Tray {}
 
-pub fn start(hub: &Entity<Hub>, cx: &mut App) {
+pub fn start(hub: &Entity<AppState>, cx: &mut App) {
     let (picks, mut picked) = unbounded_channel();
     cx.set_global(Tray {
         icon: None,

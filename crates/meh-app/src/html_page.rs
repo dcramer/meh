@@ -1,9 +1,9 @@
 use crate::{
-    fence::Reaches,
-    names::InPage,
     page::{Closed, InWindow, Serve, WebMessage, its_frame, its_page, missing, origin},
     panel::Region,
+    ui_inspector::InPage,
     web::Web,
+    webview_sandbox::Reaches,
 };
 use gpui_kit::*;
 use meh_client::html_page::{Page, PageAction, PageHost, PageKey, PageLocation, PageServer};
@@ -308,7 +308,7 @@ impl HtmlView {
     }
 
     fn page_look(&self, cx: &App) -> meh_client::theme::ThemePalette {
-        let look = crate::look::look(cx).its;
+        let look = crate::theme::look(cx).its;
         if self.on_panel {
             look.for_panel_page()
         } else {

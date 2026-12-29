@@ -1,26 +1,26 @@
 mod adding;
+mod auth;
+mod catalog;
+mod click_guard;
 mod devices;
-pub mod fit;
-mod found;
-mod lines;
-mod offers;
-mod still;
+mod discovered;
+pub mod row_layout;
+mod rows;
 pub mod tools;
-mod way_in;
 
 use crate::{
-    emblem::{self, emblem},
-    look::{button_ground, look},
-    over::{Answer, Line, then},
+    icon_tiles::{self, emblem},
+    overlays::{Answer, Line, then},
     rows::{Head, group},
     setup::Setup,
     shell::Shell,
+    theme::{button_ground, look},
     ui::{self, Weight, field, mono},
 };
 pub use adding::{SEARCH as ADDING, TITLE as ADD_CONNECTOR};
-pub use found::SEARCH as FOUND;
+use click_guard::Still;
+pub use discovered::SEARCH as FOUND;
 use gpui_kit::*;
-use lines::Pointed;
 use meh_client::{
     actions::{Ended, NotDone, SignedIn, SignsIn},
     connectors::{self, Act, JustAdded, Offer, Row as Connector, Shown},
@@ -43,8 +43,8 @@ use meh_link::{
     shared::{Connector as Known, LegacyScope, McpServer, ProjectScope, ToolOwner},
 };
 use meh_proto::id::{ConnectorId, ProjectId};
+use rows::Pointed;
 use std::sync::Arc;
-use still::Still;
 
 #[derive(Default)]
 pub struct State {
@@ -182,8 +182,8 @@ impl Shell {
             ];
             is_pointed_at || search.finds(&it.name, &about)
         });
-        shown.offers.retain(|it| found::is_match(&search, it));
-        shown.found.retain(|it| found::is_match(&search, it));
+        shown.offers.retain(|it| discovered::is_match(&search, it));
+        shown.found.retain(|it| discovered::is_match(&search, it));
         let rows = shown.yours.into_iter();
         let rows = rows.map(|it| self.render_connector_line(it, window, cx));
         let rows: Vec<_> = rows.collect();
@@ -237,7 +237,7 @@ impl Shell {
                 shell.show_connector_menu(id, at, window, cx)
             }));
         let icon = self.hub.read(cx).icon(it.site.as_ref());
-        let icon = emblem(icon, emblem::ON_ITS_OWN, cx);
+        let icon = emblem(icon, icon_tiles::ON_ITS_OWN, cx);
         let about = mono(it.address.clone()).text_color(look(cx).quiet);
         let way_in = self.way_in_rows(&it, cx);
         let how_it_goes = self.how_it_goes(&it, cx);

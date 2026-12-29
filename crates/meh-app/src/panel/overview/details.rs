@@ -1,10 +1,10 @@
-use super::{super::numbers::bars, note, work::Up};
+use super::{super::charts::bars, note, tasks::Up};
 use crate::{
-    look::look,
-    names::Named as _,
     rows::chevron,
     shell::{At, Shell},
+    theme::look,
     ui::{self, Ring as _, mono},
+    ui_inspector::Named as _,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;

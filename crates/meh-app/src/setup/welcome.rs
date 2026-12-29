@@ -1,11 +1,11 @@
 use crate::{
-    engraving::Sky,
-    face::Face,
-    look::SLAB,
-    names::Named as _,
+    mascot::Mascot,
+    mascot_renderer::Sky,
     setup::{Setup, Step},
     shell::Shell,
+    theme::SLAB,
     ui::{self, Ring as _, Weight},
+    ui_inspector::Named as _,
 };
 use gpui_kit::*;
 
@@ -28,7 +28,7 @@ impl Shell {
 
     pub fn render_welcome(
         &self,
-        face: &Entity<Face>,
+        face: &Entity<Mascot>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {

@@ -1,10 +1,10 @@
 use crate::{
     Confirm, Down, Up,
-    look::look,
-    names::{self, Named as _},
     rows::{Head, scrolls_by_page},
     shell::{At, Shell},
+    theme::look,
     ui::{self, Lit as _},
+    ui_inspector::{self, Named as _},
 };
 use gpui_kit::{
     component::{
@@ -271,7 +271,7 @@ impl Render for LicenseList {
                                 .below(At::Licenses, &self.shell, cx)
                                 .render(),
                         )
-                        .child(names::field("Search packages", search)),
+                        .child(ui_inspector::field("Search packages", search)),
                 ),
             )
             .child(

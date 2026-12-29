@@ -1,16 +1,16 @@
 use crate::{
-    emblem,
     groups::Grouped,
-    look::{button_ground, button_pointed_at, look},
-    names::{self, Named as _},
+    icon_tiles,
     rows::{Head, Row, failed, group, needs_you, panel, section, section_of},
     settings::{
         ProjectIconBusy,
-        connectors::{ADD_CONNECTOR, fit::name_and_host},
+        connectors::{ADD_CONNECTOR, row_layout::name_and_host},
         habitat::HabitatOf,
     },
     shell::{At, Shell},
+    theme::{button_ground, button_pointed_at, look},
     ui::{self, Ring as _, Weight, mono},
+    ui_inspector::{self, Named as _},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -110,7 +110,7 @@ impl Shell {
             ProjectIcon::Chat => ("?".to_owned(), 0, false),
         };
         let preview =
-            emblem::project_tile(&current_icon, px(26.), px(6.), px(13.), px(11.), hub, cx);
+            icon_tiles::project_tile(&current_icon, px(26.), px(6.), px(13.), px(11.), hub, cx);
         let work = self.fields.project_icons.get(&id);
         let busy = work.and_then(|it| it.busy);
         let is_busy = busy.is_some();
@@ -129,7 +129,7 @@ impl Shell {
                 .size(px(20.))
                 .rounded_full()
                 .bg(s_bg)
-                .children(names::off(is_busy))
+                .children(ui_inspector::off(is_busy))
                 .ring(look.focus)
                 .border_2()
                 .border_color(if selected { look.text } else { s_bg })
@@ -722,7 +722,7 @@ impl Shell {
         turns_off_in: Option<ProjectId>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let icon = self.emblem_of(&from.icon, emblem::IN_A_ROW, cx);
+        let icon = self.emblem_of(&from.icon, icon_tiles::IN_A_ROW, cx);
         let words = name_and_host(from.name.clone().into(), None, from.about, cx);
         let who = div()
             .flex_1()
@@ -852,7 +852,7 @@ fn steady_action_button(
         })
         .when(any_busy, |it| it.cursor_default())
         .when(dimmed, |it| it.opacity(0.5))
-        .children(names::off(any_busy));
+        .children(ui_inspector::off(any_busy));
     match busy_label {
         Some(words) => base
             .child(ui::spinner(&look))

@@ -3,10 +3,10 @@ use super::{
     first_run::{group, led_by},
 };
 use crate::{
-    face::Face,
-    look::look,
+    mascot::Mascot,
     settings::Take,
     shell::{At, Shell},
+    theme::look,
     ui::{self, Weight, heading, sign, text},
 };
 use gpui_kit::*;
@@ -14,7 +14,7 @@ use meh_link::api::extensions::view_model::{ExtensionRow, StatusBadge, Tone};
 use meh_proto::id::ProjectId;
 
 impl Setup {
-    fn into_face(self) -> Option<Entity<Face>> {
+    fn into_face(self) -> Option<Entity<Mascot>> {
         self.face.or_else(|| self.before?.into_face())
     }
 }

@@ -1,12 +1,12 @@
 use super::why_not;
 use crate::{
-    look::{button_ground, look},
-    names::Named as _,
-    over::Line,
+    overlays::Line,
     rows::{Head, Row, group, needs_you},
     setup::RepositoryFor,
     shell::{At, Shell},
+    theme::{button_ground, look},
     ui::{self, Weight},
+    ui_inspector::Named as _,
 };
 use gpui_kit::*;
 use meh_link::api::extensions::{

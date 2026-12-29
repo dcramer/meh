@@ -1,9 +1,9 @@
 mod shirt;
 
 use crate::{
-    look::{SLAB, look},
     rows::Head,
     shell::{At, Shell},
+    theme::{SLAB, look},
     ui::{self, Weight},
 };
 use gpui_kit::*;

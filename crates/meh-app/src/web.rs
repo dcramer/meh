@@ -14,13 +14,13 @@ use wry::{
 #[path = "web/accessibility.rs"]
 mod accessibility;
 #[cfg(any(target_os = "macos", test))]
-#[path = "web/around.rs"]
-mod around;
+#[path = "web/clip_rects.rs"]
+mod clip_rects;
 #[path = "web/crashes.rs"]
 mod crashes;
 #[cfg(target_os = "macos")]
-#[path = "web/holder.rs"]
-mod holder;
+#[path = "web/hit_test_view.rs"]
+mod hit_test_view;
 #[cfg_attr(target_os = "linux", path = "web/linux.rs")]
 #[cfg_attr(target_os = "macos", path = "web/mac.rs")]
 #[cfg_attr(windows, path = "web/windows.rs")]

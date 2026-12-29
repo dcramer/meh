@@ -46,7 +46,7 @@ impl Shell {
                         .min_w_0()
                         .items_center()
                         .tooltip(ui::tip(why.clone(), &self.holes))
-                        .child(ui::icon("x").text_color(crate::look::look(cx).failed))
+                        .child(ui::icon("x").text_color(crate::theme::look(cx).failed))
                         .child(div().min_w_0().truncate().child(why.clone()))
                         .into_any_element()
                 });

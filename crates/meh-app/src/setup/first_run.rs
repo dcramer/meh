@@ -1,15 +1,18 @@
 use crate::{
-    engraving::Sky,
-    face::Face,
-    hub::Status,
+    app_state::Status,
     logos,
-    look::look,
-    names::{self, Named as _},
-    over::Line,
-    setup::{Pick, Setup, Step, Whose, let_in::place_name, like_ssh::Place, online, stage::Stage},
+    mascot::Mascot,
+    mascot_renderer::Sky,
+    overlays::Line,
+    setup::{
+        Pick, Setup, Step, Whose, online, pairing_request::place_name, pairing_stage::Stage,
+        security_notice::Place,
+    },
     shell::{Shell, logo},
+    theme::look,
     titlebar,
     ui::{self, Hangs as _, Ring as _, Weight, busy, field, heading, sentence, text, trouble_line},
+    ui_inspector::{self, Named as _},
     zoom,
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -116,7 +119,7 @@ pub fn answer(
         .role(Role::Button)
         .named(title)
         .tab_index(0)
-        .children(names::off(is_off))
+        .children(ui_inspector::off(is_off))
         .when(!is_off, |row| {
             row.cursor_pointer().hover(|style| style.bg(look.raise_2))
         })
@@ -131,7 +134,7 @@ pub fn chevron(cx: &App) -> Svg {
 impl Shell {
     pub fn render_first_run(
         &mut self,
-        face: &Entity<Face>,
+        face: &Entity<Mascot>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -356,7 +359,7 @@ impl Shell {
         }
         let back = ui::button("stay", "Back", Weight::Plain, cx)
             .when(waiting, |button| button.opacity(0.5))
-            .children(names::off(waiting))
+            .children(ui_inspector::off(waiting))
             .on_click(cx.listener(move |shell, _, window, cx| match is_leaving {
                 true => shell.stay(window, cx),
                 false if !waiting => shell.back_to_the_start(cx),
@@ -461,7 +464,7 @@ impl Shell {
         let is_let_in = setup.stage.is_let_in();
         let back = ui::button("start-over", "Back", Weight::Plain, cx)
             .when(is_let_in, |button| button.opacity(0.5))
-            .children(names::off(is_let_in))
+            .children(ui_inspector::off(is_let_in))
             .on_click(cx.listener(move |shell, _, window, cx| match is_reaching {
                 true => shell.stop_reaching(window, cx),
                 false => shell.back_to_the_start(cx),
@@ -546,7 +549,7 @@ impl Shell {
             .hangs_right()
             .text_color(look(cx).quiet)
             .when(waiting, |button| button.opacity(0.5))
-            .children(names::off(waiting))
+            .children(ui_inspector::off(waiting))
             .on_click(cx.listener(|shell, _, window, cx| {
                 let Some(setup) = shell.setup.as_mut().filter(|setup| !setup.waiting) else {
                     return;
@@ -582,7 +585,7 @@ impl Shell {
             .hangs_right()
             .text_color(look(cx).quiet)
             .when(waiting, |button| button.opacity(0.5))
-            .children(names::off(waiting))
+            .children(ui_inspector::off(waiting))
             .on_click(cx.listener(move |shell, _, window, cx| {
                 if !waiting {
                     shell.leave_projects(None, window, cx);
@@ -622,7 +625,7 @@ impl Shell {
         content.extend(which_device);
         let box_name = "Search, or paste a repo URL or a folder's path";
         content.push(
-            names::field(
+            ui_inspector::field(
                 box_name,
                 ui::input(&setup.field).large().aria_label(box_name),
             )

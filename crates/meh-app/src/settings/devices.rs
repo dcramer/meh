@@ -1,20 +1,20 @@
 mod agent_limit;
 mod channel;
 mod client;
-mod day;
 mod disk;
 mod list;
 mod load;
+mod load_chart;
 mod threads;
 
 use crate::{
     groups::Grouped,
     logos,
-    look::{button_ground, look},
-    over::{Line, then},
+    overlays::{Line, then},
     rows::{Head, Row, failed, group, panel, section},
     settings::habitat::HabitatOf,
     shell::{At, Shell},
+    theme::{button_ground, look},
     ui::{self, Weight, sentence},
     update_ring,
     updates::Standing,
@@ -402,7 +402,7 @@ impl Shell {
         };
         let look = ui::button("check", "Check now", Weight::Plain, cx)
             .when(is_looking, |button| button.opacity(0.5))
-            .children(crate::names::off(is_looking))
+            .children(crate::ui_inspector::off(is_looking))
             .on_click(cx.listener(|shell, _, window, cx| shell.look_for_updates(window, cx)));
         let switch = ui::switch("updates", "Update automatically", on, cx).on_click(cx.listener(
             move |shell, _, _, cx| shell.change(Change::AutomaticUpdates { on: !on }, cx),

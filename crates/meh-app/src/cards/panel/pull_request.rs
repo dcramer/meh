@@ -1,15 +1,15 @@
 use super::{PanelView, PanelViewHost};
 use crate::{
     cards::{CardEvent, RenderCardCtx},
-    look::{Look, look},
-    names::{self, Named as _},
     panel::{
         AROUND,
         overview::{self, BESIDE_A_ROW},
-        typed::{self, Typed},
+        prompts::{self, Typed},
         view,
     },
+    theme::{AppTheme, look},
     ui::{self, Ring as _},
+    ui_inspector::{self, Named as _},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -26,7 +26,7 @@ const LINES_OF_ONE: usize = 8;
 const LETTERS_OF_ONE: usize = 480;
 const TALLEST_OF_ONE: f32 = 168.;
 
-fn mark(stands: Standing, look: &Look) -> Div {
+fn mark(stands: Standing, look: &AppTheme) -> Div {
     let (name, size, colour) = match stands {
         Standing::Passed => ("check", px(MARK), look.quiet),
         Standing::Failed => ("x", px(MARK), look.failed),
@@ -51,7 +51,7 @@ fn row(id: impl Into<SharedString>) -> Stateful<Div> {
         .text_size(ui::CONTROL)
 }
 
-fn clickable(row: Stateful<Div>, name: String, look: &Look) -> Stateful<Div> {
+fn clickable(row: Stateful<Div>, name: String, look: &AppTheme) -> Stateful<Div> {
     row.role(Role::Button)
         .named(name)
         .tab_index(0)
@@ -60,7 +60,7 @@ fn clickable(row: Stateful<Div>, name: String, look: &Look) -> Stateful<Div> {
         .ring(look.focus)
 }
 
-fn arrow(is_open: bool, look: &Look) -> Svg {
+fn arrow(is_open: bool, look: &AppTheme) -> Svg {
     let name = match is_open {
         true => "chevron-down",
         false => "chevron-right",
@@ -117,7 +117,7 @@ impl PanelView {
             let field = {
                 let mut host =
                     PanelViewHost::new(self, entity.clone(), ctx.holes.clone(), ctx.spots.clone());
-                typed::render_typed(&mut host, typed, "pull-request", window, cx)
+                prompts::render_typed(&mut host, typed, "pull-request", window, cx)
             };
             div().flex_none().px(px(AROUND)).pb(px(12.)).child(field)
         });
@@ -196,7 +196,7 @@ impl PanelView {
         }
         let field = field.map(|field| {
             let input = ui::input(&field).cleanable().aria_label(FIND);
-            names::field(FIND.to_owned(), input)
+            ui_inspector::field(FIND.to_owned(), input)
         });
         ui::vertical_scroll(
             "tool",

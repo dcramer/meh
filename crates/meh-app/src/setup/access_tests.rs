@@ -1,10 +1,9 @@
 use crate::{
-    hub::{Hub, hub},
+    app_state::{AppState, hub},
     linux::screen::{Ends, runs_on, screen},
-    look,
     setup::{Setup, Step},
     shell::{At, Shell},
-    web,
+    theme, web,
     zoom::{self, Zoom},
 };
 use futures_channel::oneshot;
@@ -60,10 +59,10 @@ fn first_pairing_reaches_project_and_removal_never_auto_pairs() {
 
 fn on_the_screen(cx: &mut App) {
     gpui_kit::init(cx);
-    look::load_fonts(cx).unwrap();
+    theme::load_fonts(cx).unwrap();
     web::start(cx).unwrap();
-    let hub = Hub::start(cx).unwrap();
-    look::apply(hub.read(cx).theme(), cx);
+    let hub = AppState::start(cx).unwrap();
+    theme::apply(hub.read(cx).theme(), cx);
     zoom::start(Zoom::default(), None, cx);
     cx.spawn(async |cx| {
         verify_flows(cx).await;

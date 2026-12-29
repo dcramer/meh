@@ -1,50 +1,46 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod activity;
+mod app_state;
+mod block_viewer;
 mod cards;
 mod chips;
 mod code_boxes;
 mod composer;
 #[cfg(all(debug_assertions, target_os = "macos"))]
 mod dock;
-mod door;
-mod edge;
-mod emblem;
-mod engraving;
-mod escape;
-mod face;
-mod fence;
+mod escape_key;
+mod file_download;
 #[cfg(debug_assertions)]
 mod gallery;
 mod groups;
 mod html_page;
-mod hub;
+mod icon_tiles;
 mod icons;
-mod jump;
 mod keys;
-mod large;
-mod launching;
 #[cfg(target_os = "linux")]
 mod linux;
 mod logos;
-mod look;
+mod mascot;
+mod mascot_peek;
+mod mascot_renderer;
+mod mascot_shading;
 mod menus;
 mod middle_click;
 mod motion;
-mod names;
 mod notifications;
-mod over;
+mod overlays;
 mod page;
 mod page_keys;
+mod pairing_approval;
+mod pane_resize;
 mod panel;
-mod peek;
 mod picker;
 mod pickers;
-mod places;
 mod question;
-mod relief;
+mod quick_open;
+mod row_transitions;
 mod rows;
-mod saving;
 mod screen;
 mod settings;
 mod setup;
@@ -52,20 +48,24 @@ mod shell;
 mod sidebar;
 mod skill_dialog;
 mod speech;
+mod startup_trace;
 mod switch_list;
 mod tab_drag;
 mod table;
 mod terminal;
+mod theme;
 mod tips;
 mod titlebar;
 mod toasts;
 #[cfg(not(target_os = "macos"))]
 mod tray;
 mod ui;
+mod ui_inspector;
 mod unsent;
 mod update_ring;
 mod updates;
 mod web;
+mod webview_sandbox;
 mod zoom;
 
 use gpui_kit::*;
@@ -132,7 +132,7 @@ pub struct Pick(pub char);
 #[action(namespace = meh, no_json)]
 pub struct OpenNth(pub usize);
 
-fn parse_mock() -> Option<(hub::MockLaunch, Option<shell::At>)> {
+fn parse_mock() -> Option<(app_state::MockLaunch, Option<shell::At>)> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |flag: &str| args.iter().any(|arg| arg == flag);
     let value = |flag: &str| {
@@ -186,7 +186,7 @@ fn parse_mock() -> Option<(hub::MockLaunch, Option<shell::At>)> {
         _ => None,
     });
     Some((
-        hub::MockLaunch {
+        app_state::MockLaunch {
             scenario,
             pacing,
             theme,
@@ -199,11 +199,11 @@ fn parse_mock() -> Option<(hub::MockLaunch, Option<shell::At>)> {
 fn start(
     openings: Option<Openings>,
     zoom: zoom::Zoom,
-    launching: launching::Launching,
+    launching: startup_trace::StartupTrace,
     cx: &mut App,
 ) -> anyhow::Result<()> {
     gpui_kit::init(cx);
-    look::load_fonts(cx)?;
+    theme::load_fonts(cx)?;
     #[cfg(all(debug_assertions, target_os = "macos"))]
     dock::show_own_icon();
     #[cfg(debug_assertions)]
@@ -221,28 +221,28 @@ fn start(
     web::start(cx)?;
     cx.bind_keys(keys::bindings());
     let (hub, initial_at) = match parse_mock() {
-        Some((launch, at)) => (hub::Hub::start_mock(launch, cx)?, at),
-        None => (hub::Hub::start(cx)?, None),
+        Some((launch, at)) => (app_state::AppState::start_mock(launch, cx)?, at),
+        None => (app_state::AppState::start(cx)?, None),
     };
-    look::apply(hub.read(cx).theme(), cx);
+    theme::apply(hub.read(cx).theme(), cx);
     let prefs = hub.read(cx).prefs.clone();
     zoom::start(zoom, prefs.zoom, cx);
     cx.set_reduce_motion(prefs.system_less_motion);
     menus::start(cx);
     cx.on_system_notification_response(|response, cx| {
-        if hub::hub(cx).read(cx).shut_out().is_some() {
+        if app_state::hub(cx).read(cx).shut_out().is_some() {
             return;
         }
         let tag = notifications::Tag::read(&response.tag);
         if let (Some(notifications::Tag::Door(device)), Some(action)) = (tag, &response.action_id) {
-            let hub = hub::hub(cx);
-            if action == hub::NOT_MINE {
+            let hub = app_state::hub(cx);
+            if action == app_state::NOT_MINE {
                 return hub.update(cx, |hub, cx| hub.turn_away(device, cx));
             }
             hub.update(cx, |hub, cx| hub.approve(device, cx));
         }
         if let Some(notifications::Tag::SignIn(to)) = tag {
-            hub::hub(cx).update(cx, |hub, cx| {
+            app_state::hub(cx).update(cx, |hub, cx| {
                 hub.signs_in_to = Some(to);
                 cx.notify();
             });
@@ -333,7 +333,7 @@ fn main() {
     #[cfg(target_os = "linux")]
     linux::let_pages_draw();
     #[cfg(windows)]
-    fence::folder::tidy();
+    webview_sandbox::folder::tidy();
     #[cfg(windows)]
     if let Some(home) = std::env::home_dir() {
         let _ = std::env::set_current_dir(home);
@@ -347,7 +347,7 @@ fn main() {
     if !is_mock && let Ok(prefs) = Folder::usual().load() {
         prefs.diagnostics.apply(prefs.install);
     }
-    let launching = launching::Launching::start();
+    let launching = startup_trace::StartupTrace::start();
     let zoom = zoom::Zoom::default();
     let app = zoom.application().with_assets(logos::Assets);
     app.on_reopen(|cx| shell::come_back(None, cx));

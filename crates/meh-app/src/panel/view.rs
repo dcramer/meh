@@ -1,16 +1,16 @@
 use super::{
-    code,
-    in_project::WIDEST_TEXT,
-    numbers, pick,
-    surface::{ShellViewHost, ViewHost},
-    typed::{self, Typed},
+    charts, code,
+    host::{ShellViewHost, ViewHost},
+    project_pages::WIDEST_TEXT,
+    prompts::{self, Typed},
+    select,
 };
 use crate::{
-    look::{Look, look},
-    names::{self, Named as _},
     rows::{self, group, panel},
     shell::Shell,
+    theme::{AppTheme, look},
     ui::{self, Ring as _, Weight, mono},
+    ui_inspector::{self, Named as _},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{component::input::InputState, *};
@@ -130,7 +130,7 @@ pub(crate) fn render_view<H: ViewHost>(
                 let key = format!("{key}.{at}");
                 match Typed::asked_by(button) {
                     Some(typed) => {
-                        typed::render_typed(host, typed, &key, window, cx).into_any_element()
+                        prompts::render_typed(host, typed, &key, window, cx).into_any_element()
                     }
                     None => render_view_button(host, button, key, cx).into_any_element(),
                 }
@@ -142,10 +142,10 @@ pub(crate) fn render_view<H: ViewHost>(
             action,
         } => {
             let typed = Typed::comment(placeholder, button, action);
-            typed::render_typed(host, typed, &key, window, cx).into_any_element()
+            prompts::render_typed(host, typed, &key, window, cx).into_any_element()
         }
         View::Pick { .. } => {
-            let pick = SelectControl::of(view).map(|pick| pick::render_pick(host, pick, key, cx));
+            let pick = SelectControl::of(view).map(|pick| select::render_pick(host, pick, key, cx));
             group(pick)
         }
         View::Bars {
@@ -156,13 +156,13 @@ pub(crate) fn render_view<H: ViewHost>(
         } => {
             let say = |at: usize| formatting::tokens(values[at].max(0.) as u64);
             let holes = host.holes();
-            numbers::bars(label, values, [first, last], say, &holes, cx)
+            charts::bars(label, values, [first, last], say, &holes, cx)
         }
         View::Meter { label, percent } => {
-            numbers::meter(format!("{}.{key}", host.meter_scope()), label, *percent, cx)
+            charts::meter(format!("{}.{key}", host.meter_scope()), label, *percent, cx)
         }
-        View::Shares { shares } => numbers::shares(shares, card_look.panel, cx),
-        View::Stats { stats } => numbers::stats(stats, card_look.panel, cx),
+        View::Shares { shares } => charts::shares(shares, card_look.panel, cx),
+        View::Stats { stats } => charts::stats(stats, card_look.panel, cx),
         View::Chart {
             label,
             labels,
@@ -171,7 +171,7 @@ pub(crate) fn render_view<H: ViewHost>(
             unit,
         } => {
             let holes = host.holes();
-            numbers::chart(
+            charts::chart(
                 label,
                 labels,
                 series,
@@ -183,7 +183,7 @@ pub(crate) fn render_view<H: ViewHost>(
                 cx,
             )
         }
-        View::Table { head, rows } => numbers::table(head, rows, card_look.panel, cx),
+        View::Table { head, rows } => charts::table(head, rows, card_look.panel, cx),
         View::Nothing {
             title,
             text,
@@ -257,7 +257,7 @@ pub(crate) fn render_view_button<H: ViewHost>(
     )
     .min_w_0()
     .max_w_full()
-    .children(names::room(button.label.clone().into()))
+    .children(ui_inspector::room(button.label.clone().into()))
     .when(waits, |button| button.opacity(0.6))
     .on_click(move |event, window, cx| click(event, window, cx))
 }
@@ -270,7 +270,7 @@ fn render_as_a_row<H: ViewHost>(
     cx: &mut App,
 ) -> Option<Stateful<Div>> {
     if let Some(pick) = SelectControl::of(view) {
-        return Some(pick::render_pick(host, pick, key.to_owned(), cx));
+        return Some(select::render_pick(host, pick, key.to_owned(), cx));
     }
     let View::Buttons { buttons } = view else {
         return None;
@@ -341,7 +341,7 @@ fn render_rows_section<H: ViewHost>(
                 .w(px(230.))
                 .max_w_full()
                 .flex_none()
-                .child(names::field(name, input));
+                .child(ui_inspector::field(name, input));
             Some(
                 div()
                     .flex()
@@ -357,7 +357,7 @@ fn render_rows_section<H: ViewHost>(
         (None, Some(field), Some(placeholder)) => {
             let name = placeholder.to_owned();
             let input = ui::input(&field).cleanable().aria_label(name.clone());
-            Some(div().pb(px(8.)).child(names::field(name, input)))
+            Some(div().pb(px(8.)).child(ui_inspector::field(name, input)))
         }
         _ => None,
     };
@@ -433,9 +433,9 @@ fn follow<H: ViewHost>(host: &H, to: To) -> rows::Open {
     host.on_open(to, clicked)
 }
 
-fn tone_dot(tone: Option<Tone>, look: &Look) -> Option<Div> {
+fn tone_dot(tone: Option<Tone>, look: &AppTheme) -> Option<Div> {
     let tone = tone.filter(|tone| *tone != Tone::Unknown)?;
-    Some(ui::dot(numbers::tone_colour(tone, look)).size(px(6.)))
+    Some(ui::dot(charts::tone_colour(tone, look)).size(px(6.)))
 }
 
 trait MarksRow {
@@ -492,13 +492,13 @@ fn render_told_row<H: ViewHost>(
             .flex()
             .flex_none()
             .gap(px(6.))
-            .font_family(crate::look::MONO)
+            .font_family(crate::theme::MONO)
             .text_size(px(12.))
             .child(div().text_color(look.added).child(format!("+{added}")))
             .child(div().text_color(look.removed).child(format!("−{removed}")))
     });
-    let trend = (!row.trend.is_empty()).then(|| numbers::trend(&row.trend, key, &holes, cx));
-    let says = (!row.says.is_empty()).then(|| numbers::number(row.says.clone()).flex_none());
+    let trend = (!row.trend.is_empty()).then(|| charts::trend(&row.trend, key, &holes, cx));
+    let says = (!row.says.is_empty()).then(|| charts::number(row.says.clone()).flex_none());
     let mut its = rows::Row::new(title)
         .title_mono(row.mono)
         .detail(row.detail.clone())
@@ -569,11 +569,11 @@ fn render_view_row<H: ViewHost>(host: &H, row: &Row, key: String, cx: &App) -> A
     } else {
         div().text_size(ui::CONTROL).child(name.clone())
     };
-    let title = title.children(names::room(name.clone().into()));
+    let title = title.children(ui_inspector::room(name.clone().into()));
     let is_a_place = row.mono && !row.detail.is_empty();
     let holes = host.holes();
-    let trend = (!row.trend.is_empty()).then(|| numbers::trend(&row.trend, &key, &holes, cx));
-    let says = (!row.says.is_empty()).then(|| numbers::number(row.says.clone()).flex_none());
+    let trend = (!row.trend.is_empty()).then(|| charts::trend(&row.trend, &key, &holes, cx));
+    let says = (!row.says.is_empty()).then(|| charts::number(row.says.clone()).flex_none());
     let head = div()
         .flex()
         .items_center()
@@ -603,7 +603,7 @@ fn render_view_row<H: ViewHost>(host: &H, row: &Row, key: String, cx: &App) -> A
                     .flex()
                     .flex_none()
                     .gap(px(6.))
-                    .font_family(crate::look::MONO)
+                    .font_family(crate::theme::MONO)
                     .text_size(px(12.))
                     .child(div().text_color(look.added).child(format!("+{added}")))
                     .child(div().text_color(look.removed).child(format!("−{removed}"))),
@@ -701,7 +701,7 @@ fn render_view_in_rows<H: ViewHost>(
     vec![row_of(its, &key, ground, cx)]
 }
 
-fn icon_of(icon: Icon, look: &Look) -> AnyElement {
+fn icon_of(icon: Icon, look: &AppTheme) -> AnyElement {
     let (name, colour) = match icon {
         Icon::Folder => ("folder", look.quiet),
         Icon::File => ("file", look.faint),

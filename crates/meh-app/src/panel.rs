@@ -1,38 +1,38 @@
-mod clicks;
+mod actions;
+mod charts;
 pub(crate) mod code;
-mod header;
-mod html_page;
-mod in_project;
-mod its_view;
-pub(crate) mod line;
-mod numbers;
-mod opens;
-pub(crate) mod overview;
 #[cfg(all(test, target_os = "linux"))]
-mod parts;
-mod pick;
+mod component_tests;
+mod extension_pages;
+mod extension_trial;
+mod header;
+pub(crate) mod host;
+mod html_page;
+pub(crate) mod line_scroll;
+pub(crate) mod overview;
+mod project_pages;
+pub(crate) mod prompts;
+mod routing;
+mod select;
 pub(crate) mod subthreads;
-pub(crate) mod surface;
 mod tabs;
-mod trial;
-pub(crate) mod typed;
 pub(crate) mod view;
 
-pub(crate) use self::numbers::meter;
+pub(crate) use self::charts::meter;
 use self::subthreads::AllSubthreads;
-pub use self::{in_project::InProjects, its_view::ItsView, surface::InputsInView};
+pub use self::{extension_pages::ItsView, host::InputsInView, project_pages::InProjects};
 use crate::{
+    app_state::Status,
     cards::{self, CardCtx, CardEvent, OpenCardArgs, RenderCardCtx},
-    edge::Edge,
-    hub::Status,
-    look::look,
-    names::InPage,
-    over::{Line as MenuLine, Sits, then},
+    overlays::{Line as MenuLine, Sits, then},
     page::Page,
     page_keys::KeySource,
+    pane_resize::ResizeEdge,
     shell::{At, GAP, Shell, TabFocus},
+    theme::look,
     titlebar,
     ui::{self, sentence},
+    ui_inspector::InPage,
     web::Web,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -94,7 +94,7 @@ pub struct Side {
     lost_gateway: bool,
     prints: BTreeSet<String>,
     details_scroll: ScrollHandle,
-    doing: Option<clicks::Doing>,
+    doing: Option<actions::Doing>,
     pub(crate) on_screen: Vec<OnScreen>,
     following: Option<Task<()>>,
     file_meta: BTreeMap<String, (String, u64)>,
@@ -1239,7 +1239,7 @@ impl Shell {
             .p(px(GAP))
             .child(inner)
             .when(!wide, |panel| {
-                panel.child(self.render_edge(Edge::Panel, cx))
+                panel.child(self.render_edge(ResizeEdge::Panel, cx))
             })
             .into_any_element()
     }

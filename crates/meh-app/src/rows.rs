@@ -1,10 +1,10 @@
 use crate::{
     groups::{Grouped, waits_for_a_project},
-    look::look,
     motion,
-    names::{self, Named as _},
     shell::Shell,
+    theme::look,
     ui::{self, Holes, Ring as _, done, heading},
+    ui_inspector::{self, Named as _},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -231,7 +231,7 @@ impl Row {
             } else {
                 ui::CONTROL
             })
-            .when(self.title_mono, |name| name.font_family(crate::look::MONO))
+            .when(self.title_mono, |name| name.font_family(crate::theme::MONO))
             .font_weight(weight)
             .flex()
             .items_center()
@@ -241,7 +241,7 @@ impl Row {
                     .relative()
                     .min_w_0()
                     .child(self.name.clone())
-                    .children(names::room(self.name.clone())),
+                    .children(ui_inspector::room(self.name.clone())),
             )
             .children(self.beside);
         let words = div()
@@ -700,7 +700,7 @@ impl Shell {
         let input = input.aria_label(name.clone());
         let input = if is_code { input.code() } else { input };
         let note = key.and_then(|key| self.field_note(key, window, cx));
-        let field = names::field(name, input).w(FIELD).max_w_full();
+        let field = ui_inspector::field(name, input).w(FIELD).max_w_full();
         row.show_some(note).control(field)
     }
 

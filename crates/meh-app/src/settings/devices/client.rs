@@ -1,8 +1,8 @@
 use super::joined;
 use crate::{
-    look::{button_ground, look},
     rows::{Head, Row, group, section},
     shell::Shell,
+    theme::{button_ground, look},
     ui,
 };
 use gpui_kit::*;

@@ -1,9 +1,9 @@
 use crate::{
-    look::{MONO, look},
-    names::Named as _,
     rows::CORNER,
     shell::Shell,
+    theme::{MONO, look},
     ui::{self, Lit as _, Ring as _},
+    ui_inspector::Named as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::notifications::{Line, Mark, Proof, Security, Text};

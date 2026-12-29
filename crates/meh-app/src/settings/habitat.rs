@@ -1,5 +1,5 @@
 use crate::{
-    over::{Kind, Line},
+    overlays::{Kind, Line},
     rows::Row,
     shell::Shell,
     ui,

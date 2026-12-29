@@ -1,15 +1,15 @@
 use super::search::Search;
 use crate::{
-    emblem,
     groups::Grouped,
-    look::{button_ground, look},
-    names,
-    over::{Line, then},
+    icon_tiles,
+    overlays::{Line, then},
     rows::{Head, Row, failed, group, needs_you},
     setup::RepositoryFor,
     shell::{At, Shell},
     switch_list::SwitchList,
+    theme::{button_ground, look},
     ui::{self, Weight, sentence},
+    ui_inspector,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -166,7 +166,7 @@ impl Shell {
             .flex()
             .items_center()
             .gap(px(12.))
-            .child(self.emblem_of(&it.icon, emblem::IN_A_ROW, cx))
+            .child(self.emblem_of(&it.icon, icon_tiles::IN_A_ROW, cx))
             .child(words);
         let is_narrow = self.room_on_a_page(window) < NARROW;
         let mut ends = vec![];
@@ -237,7 +237,7 @@ impl Shell {
                     .font_weight(FontWeight::NORMAL);
                 let its = its.min_w_0().truncate();
                 let beside = div().min_w_0().flex().items_center().gap(px(6.));
-                row.lead(self.emblem_of(&source.icon, emblem::IN_A_ROW, cx))
+                row.lead(self.emblem_of(&source.icon, icon_tiles::IN_A_ROW, cx))
                     .beside(Some(beside.child(its).children(tag)))
             }
             false => row,
@@ -311,7 +311,7 @@ impl Shell {
         };
         let tag = it.only_for.clone().map(|name| ui::tag(name, true, cx));
         let head = Head::new(it.is.name.clone())
-            .lead(self.emblem_of(&it.icon, emblem::ON_ITS_OWN, cx))
+            .lead(self.emblem_of(&it.icon, icon_tiles::ON_ITS_OWN, cx))
             .beside(tag)
             .below(self.at, &cx.weak_entity(), cx)
             .action(self.action_of_source(&it, cx));
@@ -412,7 +412,7 @@ impl Shell {
         let is_checking = is_checking || self.is_checking_skills(&repository, cx);
         ui::button("check-skills", "Check now", Weight::Plain, cx)
             .when(is_checking, |button| button.opacity(0.5))
-            .children(names::off(is_checking))
+            .children(ui_inspector::off(is_checking))
             .children(ui::working(is_checking, Weight::Plain, cx))
             .on_click(cx.listener(move |shell, _, _, cx| {
                 let repository = repository.clone();

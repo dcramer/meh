@@ -1,12 +1,12 @@
 use super::security::AFTER;
 use crate::{
-    emblem::emblem,
-    hub::Hub,
+    app_state::AppState,
+    icon_tiles::emblem,
     logos,
-    look::look,
-    names::Named as _,
     shell::{At, Shell},
+    theme::look,
     ui::{self, Ring as _, Weight},
+    ui_inspector::Named as _,
     updates::Standing,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
@@ -273,7 +273,7 @@ impl Shell {
                 |shell, _, window, cx| {
                     shell.over = None;
                     shell.focus_main(window, cx);
-                    shell.hub.update(cx, Hub::restart_to_update);
+                    shell.hub.update(cx, AppState::restart_to_update);
                     cx.notify();
                 },
             ));

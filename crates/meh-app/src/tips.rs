@@ -1,7 +1,7 @@
 use crate::{
     Jump, NextWaiting, ToggleTerminal, keys,
-    look::{MONO, SANS, look},
     motion::{self, News, USUAL},
+    theme::{MONO, SANS, look},
 };
 use gpui_kit::*;
 use std::time::Duration;

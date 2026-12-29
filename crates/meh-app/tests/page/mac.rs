@@ -1,4 +1,4 @@
-use super::holder::Holder;
+use super::hit_test_view::Holder;
 use accesskit::{
     ActionHandler, ActionRequest, ActivationHandler, Node, NodeId, Role, Tree, TreeId, TreeUpdate,
 };

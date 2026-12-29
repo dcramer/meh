@@ -1,9 +1,9 @@
 use crate::{
-    names,
     rows::{Head, Row, section, segment, segments},
     settings::habitat::HabitatOf,
     shell::{At, Shell},
     ui::{self, Weight},
+    ui_inspector,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -114,7 +114,7 @@ impl Shell {
         let copy = self
             .copy_button(DEBUG_REPORT, words, cx)
             .when(asking, |button| button.opacity(0.5))
-            .children(names::off(asking))
+            .children(ui_inspector::off(asking))
             .on_click(cx.listener(Self::copy_debug_report));
         Row::new("Debug report")
             .detail("A checkup of each device and the end of its log, minus the secrets.")

@@ -1,4 +1,4 @@
-use crate::{hub::Hub, ui};
+use crate::{app_state::AppState, ui};
 use base64::{Engine as _, prelude::BASE64_STANDARD as STANDARD};
 use gpui_kit::{AssetSource, Result, SharedString, assets::AllAssets};
 use meh_client::{
@@ -94,14 +94,14 @@ impl AssetSource for Assets {
     }
 }
 
-pub fn place(hub: &Hub, on: &Where) -> &'static str {
+pub fn place(hub: &AppState, on: &Where) -> &'static str {
     match on {
         Where::Tag { tag } => ui::known_icon(&hub.index.tag(tag).icon),
         Where::Anywhere | Where::Computer { .. } => place_icon(on, |id| device(hub, id)),
     }
 }
 
-pub fn device(hub: &Hub, id: DeviceId) -> &'static str {
+pub fn device(hub: &AppState, id: DeviceId) -> &'static str {
     let runs = match id == hub.device {
         true => System::here(),
         false => System::of(&hub.index, id),

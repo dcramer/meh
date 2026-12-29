@@ -1,33 +1,33 @@
 #[cfg(all(test, target_os = "linux"))]
 mod access_tests;
 pub mod add_device;
-mod bring;
 mod clones;
+mod discovery;
 mod extensions;
 pub mod first_run;
 mod handoff;
 mod installer;
-mod let_in;
-mod like_ssh;
-mod meet;
+mod migration;
 mod new_project;
+mod pairing_request;
+mod pairing_stage;
 mod profile;
-mod reach;
+mod security_notice;
 mod servers;
-mod stage;
+mod ssh_connect;
 mod welcome;
 
 use crate::{
-    face::Face,
-    hub::{Hub, Status},
-    look::look,
-    names,
-    over::Then,
+    app_state::{AppState, Status},
+    mascot::Mascot,
+    overlays::Then,
     rows::{self, Row},
     shell::{At, Shell},
     terminal::Terminal,
+    theme::look,
     titlebar,
     ui::{self, Weight, busy, failed, mono, sentence, trouble_line, working},
+    ui_inspector,
 };
 use gpui_kit::component::{FocusTrapElement as _, scroll::ScrollableElement as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -77,15 +77,15 @@ use std::{
 };
 use {
     add_device::NewDevice,
-    bring::Bring,
-    let_in::LetIn,
-    like_ssh::Place,
-    meet::Looking,
+    discovery::Looking,
+    migration::Bring,
     new_project::Making,
+    pairing_request::LetIn,
+    pairing_stage::Stage,
     profile::Adding,
-    reach::{Reaching, SwitchTo},
+    security_notice::Place,
     servers::Servers,
-    stage::Stage,
+    ssh_connect::{Reaching, SwitchTo},
 };
 
 pub const TO_ADD_A_PROFILE: Size<Pixels> = size(px(520.), px(540.));
@@ -197,7 +197,7 @@ pub struct Settling {
 pub struct Setup {
     pub id: u64,
     pub step: Step,
-    pub face: Option<Entity<Face>>,
+    pub face: Option<Entity<Mascot>>,
     pub picked: Option<Pick>,
     pub here: Option<DeviceRole>,
     pub systems: Option<Vec<wsl::System>>,
@@ -273,7 +273,7 @@ fn standing_here() -> Option<DeviceRole> {
 }
 
 impl Setup {
-    pub fn again(hub: &Entity<Hub>, window: &mut Window, cx: &mut Context<Shell>) -> Self {
+    pub fn again(hub: &Entity<AppState>, window: &mut Window, cx: &mut Context<Shell>) -> Self {
         let mut setup = Self::another_gateway(hub, window, cx);
         setup.step = Step::another(Whose::Either);
         setup.start_typing("atlas", window, cx);
@@ -281,7 +281,7 @@ impl Setup {
     }
 
     pub fn another_gateway(
-        hub: &Entity<Hub>,
+        hub: &Entity<AppState>,
         window: &mut Window,
         cx: &mut Context<Shell>,
     ) -> Self {
@@ -336,25 +336,25 @@ impl Setup {
         });
     }
 
-    pub fn removed(hub: &Entity<Hub>, window: &mut Window, cx: &mut Context<Shell>) -> Self {
+    pub fn removed(hub: &Entity<AppState>, window: &mut Window, cx: &mut Context<Shell>) -> Self {
         Self::unpaired(hub, window, cx)
     }
 
-    pub fn first(hub: &Entity<Hub>, window: &mut Window, cx: &mut Context<Shell>) -> Self {
+    pub fn first(hub: &Entity<AppState>, window: &mut Window, cx: &mut Context<Shell>) -> Self {
         let mut setup = Self::unpaired(hub, window, cx);
         setup.step = Step::Meet;
         if !hub.read(cx).prefs.welcomed {
             setup.step = Step::Welcome;
-            setup.face = Some(cx.new(|_| Face::new()));
+            setup.face = Some(cx.new(|_| Mascot::new()));
         }
         setup
     }
 
-    fn unpaired(hub: &Entity<Hub>, window: &mut Window, cx: &mut Context<Shell>) -> Self {
+    fn unpaired(hub: &Entity<AppState>, window: &mut Window, cx: &mut Context<Shell>) -> Self {
         look_for_systems(cx);
         let answered = hub.read(cx).prefs.diagnostics.is_on();
         Self {
-            face: Some(cx.new(|_| Face::beside_questions())),
+            face: Some(cx.new(|_| Mascot::beside_questions())),
             here: standing_here(),
             systems: (!wsl::is_here()).then(Vec::new),
             shares: meh_telemetry::is_built_in().then_some(answered),
@@ -419,7 +419,7 @@ impl Setup {
         Self::new(Step::Repository(for_what), example, window, cx)
     }
 
-    pub fn hub_changed(&mut self, hub: &Entity<Hub>, cx: &App) -> Moved {
+    pub fn hub_changed(&mut self, hub: &Entity<AppState>, cx: &App) -> Moved {
         let hub = hub.read(cx);
         let was_let_in = self.stage.is_let_in();
         self.stage = self.stage.with(&hub.status);
@@ -487,7 +487,7 @@ pub fn top_of_a_setup(window: Size<Pixels>) -> Pixels {
     (window.height * 0.14).min(px(120.))
 }
 
-pub fn online(hub: &Hub) -> Vec<DeviceId> {
+pub fn online(hub: &AppState) -> Vec<DeviceId> {
     let all = hub.index.workers.keys().copied();
     all.filter(|id| hub.index.device(*id).is_online()).collect()
 }
@@ -1186,7 +1186,7 @@ impl Shell {
             if let Step::Computer(_) = setup.step {
                 setup.step = Step::another(Whose::Either);
                 setup.leaving = Some(gateway);
-                setup.face = Some(cx.new(|_| Face::beside_questions()));
+                setup.face = Some(cx.new(|_| Mascot::beside_questions()));
             }
             setup.stage = Stage::LetIn;
         }
@@ -1504,7 +1504,7 @@ impl Shell {
         let waiting = setup.is_some_and(|setup| setup.waiting);
         let is_its_own = setup.is_some_and(|setup| setup.picked.is_none());
         let button = ui::button("next", label, Weight::Main, cx)
-            .children(names::off(waiting || !ready))
+            .children(ui_inspector::off(waiting || !ready))
             .when(waiting && is_its_own, |button| {
                 if matches!(
                     setup.map(|it| &it.step),

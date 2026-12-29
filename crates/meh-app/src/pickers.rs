@@ -1,9 +1,9 @@
 use crate::{
     chips::NO_AGENTS,
     logos,
-    look::look,
-    over::{Line, Sits, below, then},
+    overlays::{Line, Sits, below, then},
     shell::{At, Shell},
+    theme::look,
     ui::{self, Hangs as _},
 };
 use gpui_kit::prelude::FluentBuilder as _;

@@ -1,7 +1,7 @@
 use crate::{
-    look::look,
     rows::{Row, failed, group, panel, section_with},
     shell::Shell,
+    theme::look,
     ui::{self, mono},
 };
 use gpui_kit::*;

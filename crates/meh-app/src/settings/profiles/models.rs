@@ -1,9 +1,9 @@
 use crate::{
-    look::look,
-    names::off,
     rows::{Head, Row, group},
     shell::{At, Shell},
+    theme::look,
     ui,
+    ui_inspector::off,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;

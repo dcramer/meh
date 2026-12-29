@@ -1,11 +1,10 @@
 use super::{CardEvent, CardMenuLine, OpenCard, OpenCardArgs, RenderCardCtx, watch};
 use crate::{
-    hub::Hub,
-    look::look,
-    names,
+    app_state::AppState,
     screen::{Did, Screen},
     shell::Shell,
-    ui,
+    theme::look,
+    ui, ui_inspector,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -18,7 +17,7 @@ struct ScreenCardView {
     thread: ThreadId,
     by: String,
     id: String,
-    hub: Entity<Hub>,
+    hub: Entity<AppState>,
     screen: Entity<Screen>,
     its: OnScreen,
     is_shown: bool,
@@ -143,7 +142,7 @@ impl ScreenCardView {
         let icons: Vec<_> = lacks.into_iter().chain(icons).collect();
         let about = its.about.clone();
         let address = self.screen.read(cx).address_field.clone().map(|field| {
-            names::field("Address", ui::input(&field).aria_label("Address"))
+            ui_inspector::field("Address", ui::input(&field).aria_label("Address"))
                 .flex_1()
                 .min_w_0()
         });

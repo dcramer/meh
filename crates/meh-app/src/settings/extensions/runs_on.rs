@@ -1,7 +1,7 @@
 use crate::{
-    look::look,
     rows::{needs_you, panel},
     shell::Shell,
+    theme::look,
     ui::{self, Weight},
 };
 use gpui_kit::*;

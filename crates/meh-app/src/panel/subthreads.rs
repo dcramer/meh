@@ -3,10 +3,10 @@ use super::{
     overview::{BESIDE_A_ROW, line, note, quietly, section},
 };
 use crate::{
-    look::look,
-    names,
     shell::Shell,
+    theme::look,
     ui::{self, RingGroup},
+    ui_inspector,
 };
 use gpui_kit::{
     component::{
@@ -216,7 +216,7 @@ impl Shell {
                 .flex_none()
                 .px(px(AROUND))
                 .pb(px(8.))
-                .child(names::field(all.search.clone(), input))
+                .child(ui_inspector::field(all.search.clone(), input))
         });
         let entries_rc = self.side.subthreads.entries.clone();
         let count = entries_rc.len();
@@ -226,7 +226,7 @@ impl Shell {
                 let Some(entry) = entries_rc.get(at) else {
                     return div().into_any_element();
                 };
-                let look = crate::look::look(cx);
+                let look = crate::theme::look(cx);
                 match entry {
                     Entry::Heading {
                         name,

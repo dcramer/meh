@@ -1,11 +1,11 @@
 use crate::{
     Down,
-    look::look,
-    names::{self, Named as _},
-    over::{Kind, Line, NOTHING, Over},
+    overlays::{Kind, Line, NOTHING, Overlay},
     setup::{Setup, Step, Whose},
     shell::Shell,
+    theme::look,
     ui,
+    ui_inspector::{self, Named as _},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -70,7 +70,7 @@ fn default_selection(matches: &[String], typed: &str) -> usize {
 
 impl Shell {
     pub fn is_server_list_open(&self) -> bool {
-        matches!(&self.over, Some(Over::List(list)) if matches!(list.kind, Kind::Servers))
+        matches!(&self.over, Some(Overlay::List(list)) if matches!(list.kind, Kind::Servers))
     }
 
     pub fn load_servers(&self, window: &Window, cx: &mut Context<Self>) {
@@ -187,7 +187,7 @@ impl Shell {
     }
 
     pub fn confirm_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Over::List(list)) = &self.over else {
+        let Some(Overlay::List(list)) = &self.over else {
             return;
         };
         let picked = self.visible_servers(cx).into_iter().nth(list.chosen);
@@ -217,7 +217,7 @@ impl Shell {
     ) -> Div {
         let input = ui::input(&setup.field).aria_label(name);
         if !setup.has_server_list() {
-            return names::field(name, input);
+            return ui_inspector::field(name, input);
         }
         let is_open = self.is_server_list_open();
         let chevron = ui::icon("chevron-down").size(px(12.));
@@ -244,7 +244,7 @@ impl Shell {
                     }
                 }),
             );
-        names::field(name, input.ends_with(chevron))
+        ui_inspector::field(name, input.ends_with(chevron))
             .relative()
             .key_context(match is_open {
                 true => "Servers List",

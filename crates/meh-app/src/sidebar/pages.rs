@@ -1,9 +1,9 @@
 use super::{BETWEEN, line_with_unread};
 use crate::{
     Confirm,
-    look::{button_ground, look},
-    over::{Kind, Line, Over},
+    overlays::{Kind, Line, Overlay},
     shell::{At, Shell},
+    theme::{button_ground, look},
     ui::{self, Ring as _},
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -61,7 +61,7 @@ impl Shell {
         }
         let is_open = matches!(
             self.over,
-            Some(Over::List(ref list)) if matches!(list.kind, Kind::Pages(_))
+            Some(Overlay::List(ref list)) if matches!(list.kind, Kind::Pages(_))
         );
         let is_elsewhere = all.all().any(|its| !its.is_pinned && self.is_at_page(its));
         let on = is_open || is_elsewhere;
@@ -99,7 +99,7 @@ impl Shell {
             .on_click(cx.listener(|shell, _, window, cx| {
                 if matches!(
                     shell.over,
-                    Some(Over::List(ref list)) if matches!(list.kind, Kind::Pages(_))
+                    Some(Overlay::List(ref list)) if matches!(list.kind, Kind::Pages(_))
                 ) {
                     return shell.dismiss(window, cx);
                 }

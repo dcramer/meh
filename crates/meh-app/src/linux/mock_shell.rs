@@ -1,9 +1,9 @@
 use super::screen::{Ends, runs_on, screen};
 use crate::{
-    hub::{Hub, MockLaunch, hub},
-    keys, look,
+    app_state::{AppState, MockLaunch, hub},
+    keys,
     shell::{At, Shell},
-    web,
+    theme, web,
     zoom::{self, Zoom},
 };
 use futures_channel::oneshot;
@@ -48,7 +48,7 @@ pub fn runs_in_a_window(
 
 fn starts(scenario: Scenario, cx: &mut App) {
     gpui_kit::init(cx);
-    look::load_fonts(cx).unwrap();
+    theme::load_fonts(cx).unwrap();
     web::start(cx).unwrap();
     cx.bind_keys(keys::bindings());
     let launch = MockLaunch {
@@ -57,8 +57,8 @@ fn starts(scenario: Scenario, cx: &mut App) {
         theme: None,
         size: Some([900., 600.]),
     };
-    let hub = Hub::start_mock(launch, cx).unwrap();
-    look::apply(hub.read(cx).theme(), cx);
+    let hub = AppState::start_mock(launch, cx).unwrap();
+    theme::apply(hub.read(cx).theme(), cx);
     zoom::start(Zoom::default(), None, cx);
 }
 

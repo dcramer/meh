@@ -1,13 +1,13 @@
 use crate::{
-    look::look,
-    names::Named as _,
     rows::{
         BETWEEN_ROWS, Row, chosen_segment, group, needs_you, panel, section_of, section_with,
         segments,
     },
     settings::meters::bar_on,
     shell::{At, Shell},
+    theme::look,
     ui::{self, Hangs as _, Ring as _, Weight},
+    ui_inspector::Named as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{

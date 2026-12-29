@@ -1,10 +1,10 @@
 use crate::{
-    look::{Look, look},
-    names::Named as _,
-    over::{Kind, Line},
+    overlays::{Kind, Line},
     rows::Row,
     shell::Shell,
+    theme::{AppTheme, look},
     ui,
+    ui_inspector::Named as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::theme::Theme;
@@ -70,8 +70,8 @@ impl Shell {
     }
 }
 
-fn worn(theme: Theme, cx: &App) -> Look {
-    Look::from(meh_client::theme::ThemePalette::of(theme, look(cx).dark))
+fn worn(theme: Theme, cx: &App) -> AppTheme {
+    AppTheme::from(meh_client::theme::ThemePalette::of(theme, look(cx).dark))
 }
 
 pub fn dots(theme: Theme, ground: Rgba, cx: &App) -> Div {
@@ -101,7 +101,7 @@ pub fn dots(theme: Theme, ground: Rgba, cx: &App) -> Div {
 }
 
 pub fn picture(theme: Theme, cx: &App) -> Div {
-    let look_of = |is_dark| Look::from(meh_client::theme::ThemePalette::of(theme, is_dark));
+    let look_of = |is_dark| AppTheme::from(meh_client::theme::ThemePalette::of(theme, is_dark));
     div().flex().flex_none().map(|picture| match theme {
         Theme::System => picture
             .child(small_window(&look_of(true)).rounded_l(CORNER))
@@ -110,7 +110,7 @@ pub fn picture(theme: Theme, cx: &App) -> Div {
     })
 }
 
-fn small_window(look: &Look) -> Div {
+fn small_window(look: &AppTheme) -> Div {
     let line =
         |colour: Rgba, wide: f32| div().h(px(3.)).w(relative(wide)).rounded(px(2.)).bg(colour);
     let sidebar = div()
